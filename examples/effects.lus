@@ -1,0 +1,20 @@
+// effects.lus
+// Effects as a token. Depends on prelude.lus and memory.lus.
+//
+// World is the capability to do anything observable. main receives one and must
+// give one back; every effectful function consumes a World and returns a new one.
+// Order comes from the data dependency, so there is no monad and no hidden state.
+// Everything a program can do derives from the World that main received.
+
+World : Type;
+Str : Type;                            // string literals; plain data, bind with `*`
+
+main : fn(world: World) -> World;      // provided by the program; see hello.lus
+
+puts : fn(world: World, * text: Str) -> World;
+
+// Memory is a capability carved out of World. A program opens a Heap, threads it
+// through allocations, and closes it. Closing does not check that everything was
+// freed: a leak is allowed, a double free is not.
+open_heap : fn(world: World) -> Pair(World, Heap);
+close_heap : fn(world: World, heap: Heap) -> World;

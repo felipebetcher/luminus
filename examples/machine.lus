@@ -1,0 +1,30 @@
+// machine.lus
+// Machine integers. Depends on prelude.lus.
+//
+// A u64 is plain data: bind it with `*` everywhere. The checker reasons about it
+// through `nat`, its mathematical value, which only exists erased. Every operation
+// follows one pattern: the "no overflow" fact is an erased argument, and the result
+// is an Exists carrying the equality with the Nat operation. At runtime the
+// operation is one instruction and the result is one register.
+
+u64 : Type;                            // 64-bit unsigned integer; layout from the backend
+
+0 nat : fn(0 x: u64) -> Nat;           // the number x stands for. nat(literal) reduces to the literal.
+0 pow2_64 : Nat;                       // 2^64
+0 u64_bound : fn(0 x: u64) -> Lt(nat(x), pow2_64);
+0 copy_u64 : Copy(u64);
+
+// One comparison. The proof or refutation is free: Dec is a tag.
+lt_u64 : fn(* a: u64, * b: u64) -> Dec(Lt(nat(a), nat(b)));
+
+// x + 1, given that it fits.
+succ_u64 : fn(* x: u64, 0 no_overflow: Lt(succ(nat(x)), pow2_64))
+           -> Exists(u64, fn(y) { Eq(Nat, nat(y), succ(nat(x))) });
+
+// a + b, given that it fits.
+add_u64 : fn(* a: u64, * b: u64, 0 no_overflow: Lt(add(nat(a), nat(b)), pow2_64))
+          -> Exists(u64, fn(sum) { Eq(Nat, nat(sum), add(nat(a), nat(b))) });
+
+// When no proof is at hand: the checked variant decides at runtime.
+add_u64_checked : fn(* a: u64, * b: u64)
+                  -> Option(Exists(u64, fn(sum) { Eq(Nat, nat(sum), add(nat(a), nat(b))) }));
