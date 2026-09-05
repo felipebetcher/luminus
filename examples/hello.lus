@@ -6,15 +6,17 @@
 // new one. The same goes for the Heap: it is opened from the World, threaded
 // through allocation, and closed at the end.
 
-main : fn(world: World) -> World
-  = fn(world) {
-      world = puts(world, "hello");
-      world = puts(world, "world");
-      match open_heap(world) { pair(world, heap) =>
-      match new(u64, heap, 16) { pair(heap, numbers) =>
-        // numbers : Vec(u64, nil). An empty Vec may be freed: length(nil) = zero by
-        // computation, so the proof is refl.
-        heap = free(u64, nil, refl, heap, numbers);
-        close_heap(world, heap)
-      }}
+main = function (1 world: World) -> World {
+    world = puts(world, "hello");
+    world = puts(world, "world");
+    match open_heap(world) {
+        pair(world, heap) => match new(heap, 16, T: u64) {
+            pair(heap, numbers) => {
+                // numbers : Vec(u64, nil). An empty Vec may be freed: length(nil) is
+                // zero by computation, so the proof is refl.
+                heap = free(heap, numbers, refl);
+                close_heap(world, heap);
+            },
+        },
     };
+};

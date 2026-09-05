@@ -1,163 +1,333 @@
 // prelude.lus
-// Base types and lemmas every other example assumes.
+// Base types and lemmas that every other example assumes.
 //
-// Reading guide:
-//   0 name     erased: exists only for the checker, never at runtime
-//   name       owned: used exactly once at runtime (the default)
-//   * name     copyable: used any number of times
-//   _          "infer this argument by unification"
-// Constructors never take the enum's parameters; those come from the expected type.
-// Lemmas written as `0 name : T;` are axioms here to keep the file short. Each one
-// is provable by induction on Nat or List and would be a real definition in a library.
+// Marks on binders:
+//   0 name    erased: exists only for the checker, never at runtime
+//   1 name    owned: used exactly once at runtime
+//   * name    copyable: used any number of times
+// A `0` parameter whose name appears in a later parameter's type or in the
+// result type is implicit: omitted at calls and in patterns, inferred by the
+// checker, passed by name when inference fails. Type formers (`type` and
+// functions returning `Type`) have no implicit parameters.
+// Bindings (`x = ...;`) carry no mark; the checker counts uses. Whether a
+// definition is erased is inferred the same way.
+// Every lemma here has a body. The only assumptions in the library are the
+// `extern` declarations in machine.lus, memory.lus and effects.lus.
 // `pub` is omitted in the library files; vec.lus shows the visibility story.
 
-enum Unit: Type { unit: Unit }
-enum Empty: Type { }
+Unit = type { unit; };
+Empty = type { };
 
-// Not(P) is a function from a proof of P to the empty type.
-Not : fn(0 P: Type) -> Type
-  = fn(P) { fn(0 proof: P) -> Empty };
+// Not(P) is the type of functions from a proof of P to the empty type.
+Not = function (0 P: Type) -> Type {
+    function (0 proof: P) -> Empty;
+};
 
-// ---- Equality ---------------------------------------------------------------
+// ---- Equality --------------------------------------------------------------
 
-enum Eq(0 T: Type, 0 left: T, 0 right: T): Type { refl: Eq(T, left, left) }
+Eq = type Eq(0 T: Type, 0 left: T, 0 right: T) {
+    refl: Eq(T, left, left);
+};
 
-0 sym : fn(0 T: Type, 0 a: T, 0 b: T, 0 eq: Eq(T, a, b)) -> Eq(T, b, a)
-  = fn(T, a, b, eq) { match eq { refl => refl } };
+sym = function (0 T: Type, 0 a: T, 0 b: T, 0 eq: Eq(T, a, b)) -> Eq(T, b, a) {
+    match eq {
+        refl => refl,
+    };
+};
 
-0 trans : fn(0 T: Type, 0 a: T, 0 b: T, 0 c: T, 0 ab: Eq(T, a, b), 0 bc: Eq(T, b, c)) -> Eq(T, a, c)
-  = fn(T, a, b, c, ab, bc) { match bc { refl => ab } };
+trans = function (
+    0 T: Type,
+    0 a: T,
+    0 b: T,
+    0 c: T,
+    0 ab: Eq(T, a, b),
+    0 bc: Eq(T, b, c),
+) -> Eq(T, a, c) {
+    match bc {
+        refl => ab,
+    };
+};
+
+// Apply a function to both sides. `f` is implicit but never inferable, so
+// calls name it: cong(eq, f: function (n) { succ(n); }).
+cong = function (
+    0 A: Type,
+    0 B: Type,
+    0 f: function (0 x: A) -> B,
+    0 a: A,
+    0 b: A,
+    0 eq: Eq(A, a, b),
+) -> Eq(B, f(a), f(b)) {
+    match eq {
+        refl => refl,
+    };
+};
 
 // Transport: give `value` the type Family(to) using a proof that from = to.
-// Eq has one constructor and no fields, so this match is allowed in runtime code
-// even though `eq` is erased. It compiles to `value`.
-cast : fn(0 T: Type, 0 from: T, 0 to: T, 0 Family: fn(0 x: T) -> Type,
-          0 eq: Eq(T, from, to), value: Family(from)) -> Family(to)
-  = fn(T, from, to, Family, eq, value) { match eq { refl => value } };
+// Eq has one constructor and no fields, so matching an erased Eq is allowed in
+// runtime code. It compiles to `value`.
+cast = function (
+    0 T: Type,
+    0 from: T,
+    0 to: T,
+    0 Family: function (0 x: T) -> Type,
+    1 value: Family(from),
+    0 eq: Eq(T, from, to),
+) -> Family(to) {
+    match eq {
+        refl => value,
+    };
+};
 
-// ---- Pairs ------------------------------------------------------------------
+// ---- Pairs -----------------------------------------------------------------
 // Multiplicity lives on binders, so a pair type fixes how each component may be
 // used after a match. Four flavors cover the library.
 
 // Both components owned.
-enum Pair(0 A: Type, 0 B: Type): Type { pair(first: A, second: B): Pair(A, B) }
+Pair = type (0 A: Type, 0 B: Type) {
+    pair(1 first: A, 1 second: B);
+};
 
 // Copyable witness, owned rest whose type depends on the witness.
 // Used for "an address plus the permission for it".
-enum Sigma(0 T: Type, 0 Rest: fn(0 x: T) -> Type): Type {
-  sigma(* witness: T, rest: Rest(witness)): Sigma(T, Rest)
-}
+Sigma = type (0 T: Type, 0 Rest: function (0 x: T) -> Type) {
+    sigma(* witness: T, 1 rest: Rest(witness));
+};
 
 // Copyable value plus an erased proof about it. At runtime it is just the value.
-enum Exists(0 T: Type, 0 Pred: fn(0 x: T) -> Type): Type {
-  exists(* value: T, 0 proof: Pred(value)): Exists(T, Pred)
-}
+Exists = type (0 T: Type, 0 Pred: function (0 x: T) -> Type) {
+    exists(* value: T, 0 proof: Pred(value));
+};
 
 // Owned value plus an erased proof about it. At runtime it is just the value.
-enum Refined(0 T: Type, 0 Pred: fn(0 x: T) -> Type): Type {
-  refined(value: T, 0 proof: Pred(value)): Refined(T, Pred)
-}
+Refined = type (0 T: Type, 0 Pred: function (0 x: T) -> Type) {
+    refined(1 value: T, 0 proof: Pred(value));
+};
 
-// ---- Option and decisions ---------------------------------------------------
+// ---- Option and decisions --------------------------------------------------
 
-enum Option(0 T: Type): Type { none: Option(T), some(value: T): Option(T) }
+Option = type (0 T: Type) {
+    none;
+    some(1 value: T);
+};
 
 // A runtime decision about an erased proposition. Both fields are erased, so at
 // runtime Dec(P) is one tag: a boolean whose meaning the checker remembers.
-enum Dec(0 P: Type): Type {
-  yes(0 proof: P): Dec(P),
-  no(0 refutation: Not(P)): Dec(P)
-}
+Dec = type (0 P: Type) {
+    yes(0 proof: P);
+    no(0 refutation: Not(P));
+};
 
-// ---- Copy -------------------------------------------------------------------
+// ---- Copy ------------------------------------------------------------------
 // Copy(T) is the library's promise that a bitwise copy of a T is a valid T.
 // No constructors: instances come from the library (copy_u64 in machine.lus).
 // It gates `read` in memory.lus.
 
-Copy : fn(0 T: Type) -> Type;
+extern Copy: function (0 T: Type) -> Type;
 
-// ---- Natural numbers --------------------------------------------------------
-// Nat is the mathematical number the checker reasons with. It is unary and, in
-// these examples, only ever appears erased; that is why its functions are erased
-// definitions. Machine integers live in machine.lus.
-// Literal `3 : Nat` is sugar for succ(succ(succ(zero))).
+// ---- Natural numbers -------------------------------------------------------
+// Nat is the number the checker reasons with. It is unary and, in these
+// examples, only ever appears in erased positions. Machine integers live in
+// machine.lus. Literal `3 : Nat` is sugar for succ(succ(succ(zero))).
 
-enum Nat: Type { zero: Nat, succ(pred: Nat): Nat }
+Nat = type Nat {
+    zero;
+    succ(* pred: Nat);
+};
 
-0 add : fn(0 a: Nat, 0 b: Nat) -> Nat
-  = fn(a, b) { match a { zero => b, succ(a1) => succ(add(a1, b)) } };
+add = function add(* a: Nat, * b: Nat) -> Nat {
+    match a {
+        zero => b,
+        succ(a1) => succ(add(a1, b)),
+    };
+};
 
 // Truncated subtraction: sub(a, b) = 0 when b > a. Recursion is on b, so
 // sub(n, zero) reduces to n by computation alone.
-0 sub : fn(0 a: Nat, 0 b: Nat) -> Nat
-  = fn(a, b) {
-      match b {
+sub = function sub(* a: Nat, * b: Nat) -> Nat {
+    match b {
         zero => a,
-        succ(b1) => match a { zero => zero, succ(a1) => sub(a1, b1) }
-      }
+        succ(b1) => match a {
+            zero => zero,
+            succ(a1) => sub(a1, b1),
+        },
     };
+};
 
 // Le(m, n): m <= n. `m` is a parameter (same in every constructor), `n` an index.
-enum Le(0 m: Nat, 0 n: Nat): Type {
-  le_refl: Le(m, m),
-  le_step(0 k: Nat, 0 rest: Le(m, k)): Le(m, succ(k))
-}
+Le = type Le(0 m: Nat, 0 n: Nat) {
+    le_refl: Le(m, m);
+    le_step(0 k: Nat, 0 rest: Le(m, k)): Le(m, succ(k));
+};
 
 // Lt(m, n): m < n, defined as succ(m) <= n.
-Lt : fn(0 m: Nat, 0 n: Nat) -> Type
-  = fn(m, n) { Le(succ(m), n) };
+Lt = function (0 m: Nat, 0 n: Nat) -> Type {
+    Le(succ(m), n);
+};
 
-0 le_zero : fn(0 n: Nat) -> Le(zero, n);
-0 lt_pred : fn(0 a: Nat, 0 b: Nat, 0 lt: Lt(succ(a), succ(b))) -> Lt(a, b);
+le_zero = function le_zero(0 n: Nat) -> Le(zero, n) {
+    match n {
+        zero => le_refl,
+        succ(pred) => le_step(le_zero()),
+    };
+};
+
+le_succ_both = function le_succ_both(0 m: Nat, 0 n: Nat, 0 le: Le(m, n)) -> Le(succ(m), succ(n)) {
+    match le {
+        le_refl => le_refl,
+        le_step(rest) => le_step(le_succ_both(rest)),
+    };
+};
+
+le_trans = function le_trans(
+    0 a: Nat,
+    0 b: Nat,
+    0 c: Nat,
+    0 ab: Le(a, b),
+    0 bc: Le(b, c),
+) -> Le(a, c) {
+    match bc {
+        le_refl => ab,
+        le_step(rest) => le_step(le_trans(ab, rest)),
+    };
+};
+
+le_of_succ_le = function le_of_succ_le(0 m: Nat, 0 n: Nat, 0 le: Le(succ(m), n)) -> Le(m, n) {
+    match le {
+        le_refl => le_step(le_refl),
+        le_step(rest) => le_step(le_of_succ_le(rest)),
+    };
+};
+
+le_pred_both = function (0 m: Nat, 0 n: Nat, 0 le: Le(succ(m), succ(n))) -> Le(m, n) {
+    match le {
+        le_refl => le_refl,
+        le_step(rest) => le_of_succ_le(rest),
+    };
+};
+
+lt_pred = function (0 a: Nat, 0 b: Nat, 0 lt: Lt(succ(a), succ(b))) -> Lt(a, b) {
+    le_pred_both(lt);
+};
+
 // a < b and b < c give a + 1 < c.
-0 succ_lt_of_lt_lt : fn(0 a: Nat, 0 b: Nat, 0 c: Nat, 0 ab: Lt(a, b), 0 bc: Lt(b, c)) -> Lt(succ(a), c);
+succ_lt_of_lt_lt = function (
+    0 a: Nat,
+    0 b: Nat,
+    0 c: Nat,
+    0 ab: Lt(a, b),
+    0 bc: Lt(b, c),
+) -> Lt(succ(a), c) {
+    le_trans(le_succ_both(ab), bc);
+};
+
 // a < b and s = a + 1 give s <= b.
-0 le_of_lt : fn(0 a: Nat, 0 b: Nat, 0 s: Nat, 0 lt: Lt(a, b), 0 eq: Eq(Nat, s, succ(a))) -> Le(s, b);
-
-// ---- Lists ------------------------------------------------------------------
-// Like Nat, List is used only as specification here, so its functions are erased.
-
-enum List(0 T: Type): Type { nil: List(T), cons(head: T, tail: List(T)): List(T) }
-
-0 length : fn(0 T: Type, 0 items: List(T)) -> Nat
-  = fn(T, items) { match items { nil => zero, cons(head, tail) => succ(length(T, tail)) } };
-
-0 append : fn(0 T: Type, 0 left: List(T), 0 right: List(T)) -> List(T)
-  = fn(T, left, right) {
-      match left { nil => right, cons(head, tail) => cons(head, append(T, tail, right)) }
+le_of_lt = function (
+    0 a: Nat,
+    0 b: Nat,
+    0 s: Nat,
+    0 lt: Lt(a, b),
+    0 eq: Eq(Nat, s, succ(a)),
+) -> Le(s, b) {
+    match eq {
+        refl => lt,
     };
+};
 
-0 replicate : fn(0 T: Type, 0 count: Nat, 0 item: T) -> List(T)
-  = fn(T, count, item) {
-      match count { zero => nil, succ(count1) => cons(item, replicate(T, count1, item)) }
+// With len < cap, cap - len is one more than cap - (len + 1).
+sub_succ = function sub_succ(0 len: Nat, 0 cap: Nat, 0 has_room: Lt(len, cap))
+    -> Eq(Nat, sub(cap, len), succ(sub(cap, succ(len)))) {
+    match len {
+        zero => match cap {
+            zero => match has_room { },
+            succ(cap1) => refl,
+        },
+        succ(len1) => match cap {
+            zero => match has_room { },
+            succ(cap1) => sub_succ(le_pred_both(has_room)),
+        },
     };
+};
 
-0 take : fn(0 T: Type, 0 count: Nat, 0 items: List(T)) -> List(T)
-  = fn(T, count, items) {
-      match count {
+// ---- Lists -----------------------------------------------------------------
+// Like Nat, List is used only as specification here. Its data parameters are
+// `*` because that is how specification data is used; the checker only ever
+// sees these calls in erased positions.
+
+List = type List(0 T: Type) {
+    nil;
+    cons(1 head: T, 1 tail: List(T));
+};
+
+length = function length(0 T: Type, * items: List(T)) -> Nat {
+    match items {
+        nil => zero,
+        cons(head, tail) => succ(length(tail)),
+    };
+};
+
+append = function append(0 T: Type, * left: List(T), * right: List(T)) -> List(T) {
+    match left {
+        nil => right,
+        cons(head, tail) => cons(head, append(tail, right)),
+    };
+};
+
+replicate = function replicate(0 T: Type, * count: Nat, * item: T) -> List(T) {
+    match count {
         zero => nil,
-        succ(count1) => match items { nil => nil, cons(head, tail) => cons(head, take(T, count1, tail)) }
-      }
+        succ(count1) => cons(item, replicate(count1, item)),
     };
+};
 
-0 drop : fn(0 T: Type, 0 count: Nat, 0 items: List(T)) -> List(T)
-  = fn(T, count, items) {
-      match count {
-        zero => items,
-        succ(count1) => match items { nil => nil, cons(head, tail) => drop(T, count1, tail) }
-      }
+take = function take(0 T: Type, * count: Nat, * items: List(T)) -> List(T) {
+    match count {
+        zero => nil,
+        succ(count1) => match items {
+            nil => nil,
+            cons(head, tail) => cons(head, take(count1, tail)),
+        },
     };
+};
+
+drop = function drop(0 T: Type, * count: Nat, * items: List(T)) -> List(T) {
+    match count {
+        zero => items,
+        succ(count1) => match items {
+            nil => nil,
+            cons(head, tail) => drop(count1, tail),
+        },
+    };
+};
 
 // The element at `index`. The proof makes the nil case impossible: Lt(index, zero)
 // is Le(succ(index), zero), which no constructor of Le produces, so the empty
 // match is accepted.
-0 nth : fn(0 T: Type, 0 items: List(T), 0 index: Nat, 0 in_bounds: Lt(index, length(T, items))) -> T
-  = fn(T, items, index, in_bounds) {
-      match items {
+nth = function nth(0 T: Type, * items: List(T), * index: Nat, 0 in_bounds: Lt(index, length(items))) -> T {
+    match items {
         nil => match in_bounds { },
         cons(head, tail) => match index {
-          zero => head,
-          succ(index1) => nth(T, tail, index1, lt_pred(_, _, in_bounds))
-        }
-      }
+            zero => head,
+            succ(index1) => nth(tail, index1, lt_pred(in_bounds)),
+        },
     };
+};
+
+length_append_one = function length_append_one(0 T: Type, 0 items: List(T), 0 item: T)
+    -> Eq(Nat, length(append(items, cons(item, nil))), succ(length(items))) {
+    match items {
+        nil => refl,
+        cons(head, tail) => cong(length_append_one(items: tail, item: item), f: function (n) { succ(n); }),
+    };
+};
+
+length_take = function length_take(0 T: Type, 0 items: List(T), 0 count: Nat, 0 in_bounds: Lt(count, length(items)))
+    -> Eq(Nat, length(take(count, items)), count) {
+    match count {
+        zero => refl,
+        succ(count1) => match items {
+            nil => match in_bounds { },
+            cons(head, tail) => cong(length_take(lt_pred(in_bounds)), f: function (n) { succ(n); }),
+        },
+    };
+};

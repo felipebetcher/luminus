@@ -1,84 +1,113 @@
 // memory.lus
 // Memory as a library. Depends on prelude.lus and machine.lus.
 //
-// Nothing here is part of the language. Every operation is a postulate implemented
-// in C or by the backend, and the checker only sees its type. The types say:
-// PointsTo and Arr are permissions that must be used exactly once, they have no
-// size, and each operation states which permission it needs and which it returns.
-// This is the design of Verus (linear ghost permissions) and ATS (views).
+// Nothing here is part of the language. Every operation is an extern, and the
+// checker only sees its type. The types say: PointsTo and Arr are permissions
+// that must be used exactly once, they have no size, and each operation states
+// which permission it needs and which it returns. This is the design of Verus
+// (linear ghost permissions) and ATS (views).
 
-Loc : Type;                            // a machine address. Plain data: bind with `*`.
+extern Loc: Type;                      // a machine address. Plain data: bind with `*`.
 
 // The linear token that allocation consumes and returns. Without it a fresh
 // permission could be bound with `*`, copied, and freed twice. effects.lus shows
 // how main obtains one from World.
-Heap : Type;
+extern Heap: Type;
 
 // What a cell holds, as the checker tracks it. Only ever appears erased.
-enum Mem(0 T: Type): Type { uninit: Mem(T), init(0 value: T): Mem(T) }
+Mem = type (0 T: Type) {
+    uninit;
+    init(0 value: T);
+};
 
-// ---- Cells ------------------------------------------------------------------
+// ---- Cells -----------------------------------------------------------------
 
 // Permission over the cell at `loc`, currently in state `state`.
 // No constructors: it only comes out of the operations below.
-PointsTo : fn(0 T: Type, 0 loc: Loc, 0 state: Mem(T)) -> Type;
+extern PointsTo: function (0 T: Type, 0 loc: Loc, 0 state: Mem(T)) -> Type;
 
-alloc_cell : fn(0 T: Type, heap: Heap)
-             -> Pair(Heap, Sigma(Loc, fn(loc) { PointsTo(T, loc, uninit) }));
+extern alloc_cell: function (0 T: Type, 1 heap: Heap)
+    -> Pair(Heap, Sigma(Loc, function (loc) { PointsTo(T, loc, uninit); }));
 
-free_cell : fn(0 T: Type, heap: Heap, * loc: Loc, perm: PointsTo(T, loc, uninit)) -> Heap;
+extern free_cell: function (0 T: Type, 1 heap: Heap, * loc: Loc, 1 perm: PointsTo(T, loc, uninit)) -> Heap;
 
 // Only into an empty cell. The permission now remembers the value.
-write : fn(0 T: Type, * loc: Loc, perm: PointsTo(T, loc, uninit), value: T)
-        -> PointsTo(T, loc, init(value));
+extern write: function (0 T: Type, * loc: Loc, 1 perm: PointsTo(T, loc, uninit), 1 value: T)
+    -> PointsTo(T, loc, init(value));
 
 // Only for copyable T: the cell keeps its value, and the caller gets a copy plus
 // the fact that the copy is the stored value.
-read : fn(0 T: Type, 0 copy: Copy(T), * loc: Loc, 0 stored: T, perm: PointsTo(T, loc, init(stored)))
-       -> Pair(Exists(T, fn(got) { Eq(T, got, stored) }), PointsTo(T, loc, init(stored)));
+extern read: function (
+    0 T: Type,
+    * loc: Loc,
+    0 stored: T,
+    1 perm: PointsTo(T, loc, init(stored)),
+    0 copy: Copy(T),
+) -> Pair(Exists(T, function (got) { Eq(T, got, stored); }), PointsTo(T, loc, init(stored)));
 
 // For any T: the value moves out and the cell is empty again.
-take_cell : fn(0 T: Type, * loc: Loc, 0 stored: T, perm: PointsTo(T, loc, init(stored)))
-            -> Pair(Refined(T, fn(got) { Eq(T, got, stored) }), PointsTo(T, loc, uninit));
+extern take_cell: function (0 T: Type, * loc: Loc, 0 stored: T, 1 perm: PointsTo(T, loc, init(stored)))
+    -> Pair(Refined(T, function (got) { Eq(T, got, stored); }), PointsTo(T, loc, uninit));
 
-// ---- Arrays -----------------------------------------------------------------
+// ---- Arrays ----------------------------------------------------------------
 // A contiguous block with one permission indexed by the list of cell states.
 // Slicing and joining are the iterated separating conjunction of ATS's array_v.
 // split, join, cell, uncell compile to nothing. alloc_arr, free_arr and move_arr
 // are malloc, free and memmove. at is base + index * size_of(T), with T
-// monomorphized.
+// monomorphized; T cannot be inferred from its arguments, so it is explicit.
 
-at : fn(0 T: Type, * base: Loc, * index: u64) -> Loc;
+extern at: function (0 T: Type, * base: Loc, * index: u64) -> Loc;
 
-Arr : fn(0 T: Type, 0 base: Loc, 0 cells: List(Mem(T))) -> Type;
+extern Arr: function (0 T: Type, 0 base: Loc, 0 cells: List(Mem(T))) -> Type;
 
-alloc_arr : fn(0 T: Type, heap: Heap, * count: u64)
-            -> Pair(Heap, Sigma(Loc, fn(base) { Arr(T, base, replicate(_, nat(count), uninit)) }));
+extern alloc_arr: function (0 T: Type, 1 heap: Heap, * count: u64)
+    -> Pair(Heap, Sigma(Loc, function (base) { Arr(T, base, replicate(nat(count), uninit)); }));
 
-free_arr : fn(0 T: Type, heap: Heap, * base: Loc, 0 count: Nat,
-              perm: Arr(T, base, replicate(_, count, uninit))) -> Heap;
+extern free_arr: function (
+    0 T: Type,
+    1 heap: Heap,
+    * base: Loc,
+    0 count: Nat,
+    1 perm: Arr(T, base, replicate(count, uninit)),
+) -> Heap;
 
-move_arr : fn(0 T: Type, 0 cells: List(Mem(T)), * src: Loc, * dst: Loc,
-              * count: u64, 0 count_ok: Eq(Nat, nat(count), length(_, cells)),
-              src_perm: Arr(T, src, cells),
-              dst_perm: Arr(T, dst, replicate(_, length(_, cells), uninit)))
-           -> Pair(Arr(T, src, replicate(_, length(_, cells), uninit)), Arr(T, dst, cells));
+extern move_arr: function (
+    0 T: Type,
+    0 cells: List(Mem(T)),
+    * src: Loc,
+    * dst: Loc,
+    1 src_perm: Arr(T, src, cells),
+    1 dst_perm: Arr(T, dst, replicate(length(cells), uninit)),
+    * count: u64,
+    0 count_ok: Eq(Nat, nat(count), length(cells)),
+) -> Pair(Arr(T, src, replicate(length(cells), uninit)), Arr(T, dst, cells));
 
 // Cut one permission into two at `split_at` cells from the base.
-split : fn(0 T: Type, 0 base: Loc, 0 left: List(Mem(T)), 0 right: List(Mem(T)),
-           * split_at: u64, 0 split_ok: Eq(Nat, nat(split_at), length(_, left)),
-           perm: Arr(T, base, append(_, left, right)))
-        -> Pair(Arr(T, base, left), Arr(T, at(T, base, split_at), right));
+extern split: function (
+    0 T: Type,
+    0 base: Loc,
+    0 left: List(Mem(T)),
+    0 right: List(Mem(T)),
+    1 perm: Arr(T, base, append(left, right)),
+    * split_at: u64,
+    0 split_ok: Eq(Nat, nat(split_at), length(left)),
+) -> Pair(Arr(T, base, left), Arr(T, at(T, base, split_at), right));
 
 // Inverse of split.
-join : fn(0 T: Type, 0 base: Loc, 0 left: List(Mem(T)), 0 right: List(Mem(T)),
-          * split_at: u64, 0 split_ok: Eq(Nat, nat(split_at), length(_, left)),
-          left_perm: Arr(T, base, left), right_perm: Arr(T, at(T, base, split_at), right))
-       -> Arr(T, base, append(_, left, right));
+extern join: function (
+    0 T: Type,
+    0 base: Loc,
+    0 left: List(Mem(T)),
+    0 right: List(Mem(T)),
+    * split_at: u64,
+    1 left_perm: Arr(T, base, left),
+    1 right_perm: Arr(T, at(T, base, split_at), right),
+    0 split_ok: Eq(Nat, nat(split_at), length(left)),
+) -> Arr(T, base, append(left, right));
 
 // A one-cell array is a cell.
-cell : fn(0 T: Type, 0 loc: Loc, 0 state: Mem(T), perm: Arr(T, loc, cons(state, nil)))
-       -> PointsTo(T, loc, state);
+extern cell: function (0 T: Type, 0 loc: Loc, 0 state: Mem(T), 1 perm: Arr(T, loc, cons(state, nil)))
+    -> PointsTo(T, loc, state);
 
-uncell : fn(0 T: Type, 0 loc: Loc, 0 state: Mem(T), perm: PointsTo(T, loc, state))
-         -> Arr(T, loc, cons(state, nil));
+extern uncell: function (0 T: Type, 0 loc: Loc, 0 state: Mem(T), 1 perm: PointsTo(T, loc, state))
+    -> Arr(T, loc, cons(state, nil));
