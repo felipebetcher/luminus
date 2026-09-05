@@ -1,0 +1,171 @@
+// vec.lus
+// A growable array. Depends on prelude.lus, machine.lus, memory.lus.
+//
+// Vec(T, items) is indexed by the list of elements it holds, so push returns
+// Vec(T, items ++ [item]) and get returns "the element at index, and a proof that it
+// is nth(items, index)". At runtime a Vec is three words: base, len, cap. The
+// permission, the index and the two facts are erased.
+//
+// The cost is in writing: each array operation carries three or four casts with
+// list lemmas. Nothing of that reaches the binary.
+
+// ---- Specification ----------------------------------------------------------
+
+// The cell states of a block holding `items`.
+0 contents : fn(0 T: Type, 0 items: List(T)) -> List(Mem(T))
+  = fn(T, items) {
+      match items { nil => nil, cons(head, tail) => cons(init(head), contents(T, tail)) }
+    };
+
+// `items` followed by `spare` empty cells.
+0 shape : fn(0 T: Type, 0 items: List(T), 0 spare: Nat) -> List(Mem(T))
+  = fn(T, items, spare) { append(_, contents(T, items), replicate(_, spare, uninit)) };
+
+// Lemmas about shape. Axioms here; each is an induction on `items`.
+0 len_contents : fn(0 T: Type, 0 items: List(T))
+                 -> Eq(Nat, length(_, contents(T, items)), length(_, items));
+
+// With room to spare, the block is: contents, one empty cell, the rest empty.
+0 shape_hole : fn(0 T: Type, 0 items: List(T), 0 len: Nat, 0 cap: Nat, 0 has_room: Lt(len, cap))
+               -> Eq(List(Mem(T)),
+                     shape(T, items, sub(cap, len)),
+                     append(_, contents(T, items), cons(uninit, replicate(_, sub(cap, succ(len)), uninit))));
+
+// Filling that cell gives the shape of items ++ [item].
+0 shape_snoc : fn(0 T: Type, 0 items: List(T), 0 item: T, 0 spare: Nat)
+               -> Eq(List(Mem(T)),
+                     append(_, contents(T, items), cons(init(item), replicate(_, spare, uninit))),
+                     shape(T, append(_, items, cons(item, nil)), spare));
+
+0 len_snoc : fn(0 T: Type, 0 items: List(T), 0 item: T, 0 len: Nat, 0 len_ok: Eq(Nat, len, length(_, items)))
+             -> Eq(Nat, succ(len), length(_, append(_, items, cons(item, nil))));
+
+// The block is: the elements before index, the element at index, the elements
+// after it, the spare cells.
+0 shape_at : fn(0 T: Type, 0 items: List(T), 0 index: Nat, 0 in_bounds: Lt(index, length(_, items)), 0 spare: Nat)
+             -> Eq(List(Mem(T)),
+                   shape(T, items, spare),
+                   append(_, contents(T, take(_, index, items)),
+                          cons(init(nth(T, items, index, in_bounds)),
+                               append(_, contents(T, drop(_, succ(index), items)),
+                                      replicate(_, spare, uninit)))));
+
+0 len_take : fn(0 T: Type, 0 items: List(T), 0 index: Nat, 0 in_bounds: Lt(index, length(_, items)))
+             -> Eq(Nat, index, length(_, contents(T, take(_, index, items))));
+
+0 shape_empty : fn(0 T: Type, 0 items: List(T), 0 empty: Eq(Nat, length(_, items), zero), 0 spare: Nat)
+                -> Eq(List(Mem(T)), shape(T, items, spare), replicate(_, spare, uninit));
+
+// ---- The type ---------------------------------------------------------------
+// The type is exported, the constructor is not: outside this file a Vec can only
+// be made by `new` and destroyed by `free`. base, len and cap are plain data, so
+// they are `*`; perm is the owned permission over the whole block.
+
+pub enum Vec(0 T: Type, 0 items: List(T)): Type {
+  vec(* base: Loc, * len: u64, * cap: u64,
+      0 len_ok: Eq(Nat, nat(len), length(_, items)),
+      0 cap_ok: Le(nat(len), nat(cap)),
+      perm: Arr(T, base, shape(T, items, sub(nat(cap), nat(len))))
+  ): Vec(T, items)
+}
+
+// ---- new --------------------------------------------------------------------
+
+pub new : fn(0 T: Type, heap: Heap, * cap: u64) -> Pair(Heap, Vec(T, nil))
+  = fn(T, heap, cap) {
+      match alloc_arr(T, heap, cap) { pair(heap, sigma(base, perm)) =>
+        // perm : Arr(T, base, replicate(nat(cap), uninit))
+        // needed: Arr(T, base, shape(T, nil, sub(nat(cap), nat(0))))
+        // shape(T, nil, s) computes to replicate(s, uninit), sub(n, zero) computes to n,
+        // and nat(0) computes to zero. So the two types are already equal.
+        pair(heap, vec(base, 0, cap, refl, le_zero(nat(cap)), perm))
+      }
+    };
+
+// ---- get --------------------------------------------------------------------
+// Only for copyable T. Returns the element, the fact that it is the index-th one,
+// and the Vec back. No bounds check at runtime: it became the erased `in_bounds`,
+// which the caller obtained from an earlier lt_u64 or from a type index.
+
+pub get : fn(0 T: Type, 0 items: List(T), 0 copy: Copy(T),
+             vector: Vec(T, items), * index: u64, 0 in_bounds: Lt(nat(index), length(_, items)))
+          -> Pair(Exists(T, fn(got) { Eq(T, got, nth(T, items, nat(index), in_bounds)) }), Vec(T, items))
+  = fn(T, items, copy, vector, index, in_bounds) {
+      match vector { vec(base, len, cap, len_ok, cap_ok, perm) =>
+        0 spare = sub(nat(cap), nat(len));
+        // View the block as: prefix ++ [the element] ++ rest.
+        perm = cast(_, _, _, fn(cells) { Arr(T, base, cells) }, shape_at(T, items, nat(index), in_bounds, spare), perm);
+        match split(T, base, _, _, index, len_take(T, items, nat(index), in_bounds), perm) { pair(prefix, from_index) =>
+        match split(T, at(T, base, index), cons(init(nth(T, items, nat(index), in_bounds)), nil), _, 1, refl, from_index) { pair(target, rest) =>
+        match read(T, copy, at(T, base, index), _, cell(T, _, _, target)) { pair(found, target) =>
+          // Reassemble the permission and undo the view.
+          from_index = join(T, at(T, base, index), _, _, 1, refl, uncell(T, _, _, target), rest);
+          perm = join(T, base, _, _, index, len_take(T, items, nat(index), in_bounds), prefix, from_index);
+          perm = cast(_, _, _, fn(cells) { Arr(T, base, cells) }, sym(_, _, _, shape_at(T, items, nat(index), in_bounds, spare)), perm);
+          pair(found, vec(base, len, cap, len_ok, cap_ok, perm))
+        }}}
+      }
+    };
+
+// ---- push -------------------------------------------------------------------
+// One comparison, one store, one increment. The increment has no overflow check:
+// len < cap and cap < 2^64 give len + 1 < 2^64.
+
+pub push : fn(0 T: Type, 0 items: List(T), heap: Heap, vector: Vec(T, items), item: T)
+           -> Pair(Heap, Vec(T, append(_, items, cons(item, nil))))
+  = fn(T, items, heap, vector, item) {
+      match vector { vec(base, len, cap, len_ok, cap_ok, perm) =>
+      match lt_u64(len, cap) {
+        no(full) => grow_push(T, items, heap, vec(base, len, cap, len_ok, cap_ok, perm), item),
+        yes(has_room) => {
+          // nat(len) = length(contents(items)), the split point.
+          0 len_eq = trans(_, _, _, _, len_ok, sym(_, _, _, len_contents(T, items)));
+          // View the block as: contents ++ [empty] ++ rest.
+          perm = cast(_, _, _, fn(cells) { Arr(T, base, cells) }, shape_hole(T, items, nat(len), nat(cap), has_room), perm);
+          match split(T, base, _, _, len, len_eq, perm) { pair(filled, spare) =>
+          match split(T, at(T, base, len), cons(uninit, nil), _, 1, refl, spare) { pair(hole, rest) =>
+            hole = write(T, at(T, base, len), cell(T, _, _, hole), item);
+            spare = join(T, at(T, base, len), _, _, 1, refl, uncell(T, _, _, hole), rest);
+            perm = join(T, base, _, _, len, len_eq, filled, spare);
+            // perm : Arr(T, base, contents(items) ++ [init(item)] ++ replicate(cap - (len + 1), uninit))
+            perm = cast(_, _, _, fn(cells) { Arr(T, base, cells) }, shape_snoc(T, items, item, _), perm);
+            match succ_u64(len, succ_lt_of_lt_lt(_, _, _, has_room, u64_bound(cap))) { exists(len1, len1_eq) =>
+              // perm mentions cap - succ(nat(len)); the constructor wants cap - nat(len1).
+              perm = cast(_, _, _,
+                          fn(n) { Arr(T, base, shape(T, append(_, items, cons(item, nil)), sub(nat(cap), n))) },
+                          sym(_, _, _, len1_eq), perm);
+              pair(heap, vec(base, len1, cap,
+                             trans(_, _, _, _, len1_eq, len_snoc(T, items, item, nat(len), len_ok)),
+                             le_of_lt(_, _, _, has_room, len1_eq),
+                             perm))
+            }
+          }}
+        }
+      }}
+    };
+
+// Full block: allocate twice the capacity (one when cap is zero), move_arr the
+// cells over, free_arr the old block, then write the item directly. It does not
+// call push back, so push stays structurally total. Body still to be written.
+grow_push : fn(0 T: Type, 0 items: List(T), heap: Heap, vector: Vec(T, items), item: T)
+            -> Pair(Heap, Vec(T, append(_, items, cons(item, nil))));
+
+// ---- free -------------------------------------------------------------------
+// Only an empty Vec can be freed: the elements might be resources themselves.
+// A Vec of copyable elements still needs to be emptied first (open item).
+
+pub free : fn(0 T: Type, 0 items: List(T), 0 empty: Eq(Nat, length(_, items), zero),
+              heap: Heap, vector: Vec(T, items)) -> Heap
+  = fn(T, items, empty, heap, vector) {
+      match vector { vec(base, len, cap, len_ok, cap_ok, perm) =>
+        perm = cast(_, _, _, fn(cells) { Arr(T, base, cells) }, shape_empty(T, items, empty, _), perm);
+        free_arr(T, heap, base, _, perm)
+      }
+    };
+
+// ---- What the backend sees --------------------------------------------------
+// Vec is { base, len, cap }.
+// get(v, i) is one load at base + i * size_of(T).
+// push(v, x) is a compare, a store and an increment, or a call to grow_push.
+// free(v) is one call to free. The Vec cannot be forgotten (it is owned) and cannot
+// be freed with elements inside (the type demands length(items) = 0).
