@@ -56,7 +56,7 @@ disagree): "usage of `name` does not match its binder".
 ### 1.2 Where marks are written and where they are inferred
 
 Marks are written exactly where there is no body to count uses in: function
-types, constructor fields, `extern` declarations. Everywhere a body exists the
+types, tuple types, constructor fields, `extern` declarations. Everywhere a body exists the
 checker infers the smallest mark that works:
 
 - **Bindings** (`x = e;`, at top level or in a block) carry no mark. Zero
@@ -120,6 +120,8 @@ stmt    ::= [pub] [partial] name = expr ;                 definition
           | [pub] [partial] name : expr = expr ;          definition with declared type
           | [pub] name : expr ;                           forward declaration
           | [pub] extern name : expr ;                    extern
+          | pattern = expr ;                              irrefutable binding (inside blocks only)
+          | pattern = expr else { branch, ... } ;         binding with exits (inside blocks only)
           | expr ;                                        (inside blocks only)
 
 expr    ::= Type
@@ -127,19 +129,26 @@ expr    ::= Type
           | type [Self] { ctor ; ... }                    inductive type, no parameters
           | function [self] ( binder, ... ) -> expr       function type
           | function [self] ( binder, ... ) -> expr { stmt* }   function
-          | function ( name, ... ) { stmt* }              lambda, types from context
+          | function ( pattern, ... ) { stmt* }           lambda, types from context
+          | tuple [self] ( binder, ... )                  tuple type (section 2.13)
+          | ( expr , expr, ... )                          tuple value
           | expr ( arg, ... )                             application
           | expr . name                                   field read
           | Ctor { name : expr, ... , .. expr }           record update
           | match expr [as name return expr] { branch, ... }
           | { stmt* }                                     block
+          | expr op expr                                  machine operator (section 2.12)
+          | ( expr )                                      grouping
+          | arith                                         decided proof (section 3.1)
           | name | Ctor | _ | literal
+
+op      ::= + | - | / | < | ==
 
 binder  ::= ( 0 | 1 | * ) name : expr
 ctor    ::= Ctor [ ( binder, ... ) ] [ : expr ]
 arg     ::= expr | name : expr
 branch  ::= pattern => expr
-pattern ::= Ctor [ ( pattern, ... ) ] | name | _
+pattern ::= Ctor [ ( pattern, ... ) ] | ( pattern , pattern, ... ) | name | _
 ```
 
 Punctuation: `;` ends a statement, including a definition whose body ends in
@@ -147,9 +156,9 @@ Punctuation: `;` ends a statement, including a definition whose body ends in
 fields, match branches); a trailing `,` is allowed. The value of a block is its
 last statement.
 
-Things that do not exist: `&`, `?`, `return`, `if`, loops, operators,
-implicit destructors, implicit copies, unwinding, type classes with instance
-search.
+Things that do not exist: `&`, `?`, `return`, `if`, loops, operator
+overloading, implicit destructors, implicit copies, unwinding, type classes
+with instance search.
 
 ### 2.2 Definitions
 
@@ -237,8 +246,10 @@ not share a constructor name (a qualified form is open, section 8).
 ### 2.5 Functions
 
 `function self(binders) -> T { body }` is a function with a declared type.
-`self` is optional and is the only way to recurse. `function (names) { body }`
-is a lambda whose parameter types and marks come from the expected type.
+`self` is optional and is the only way to recurse. `function (patterns) { body }`
+is a lambda whose parameter types and marks come from the expected type. A
+lambda parameter is a name or an irrefutable pattern (section 2.7):
+`function ((heap, log), item) { ... }`.
 `function (binders) -> T` with no body is a function type.
 
 Named definitions are the same expression bound to a name:
@@ -259,8 +270,37 @@ Lt = function (0 m: Nat, 0 n: Nat) -> Type {
 A function whose result is `Type` is a type former: it is unfolded when types
 are compared, has no implicit parameters, and is only usable in type positions.
 
-A lambda that captures an owned variable counts as one use of it; passing that
-lambda where a `*` is expected scales the count and fails.
+**Capture.** In an erased position a lambda captures anything; nothing there
+runs. In a runtime position capture follows the usage count and needs no rule
+of its own. A lambda that captures an owned variable counts as one use of it,
+so the lambda is itself a value to be used once; passing it where a `*` is
+expected scales the count and fails. What a lambda may capture is therefore
+decided by the binder that receives it:
+
+| The lambda is bound by | It may capture | Rust calls it |
+|---|---|---|
+| `* f: function (...) -> T` | `*` and `0` variables | `Fn` |
+| `1 f: function (...) -> T` | anything, owned variables included | `FnOnce` |
+
+There is no third kind for a lambda with mutable state (`FnMut`). Mutation is
+rebinding everywhere in the language, so the state of such a lambda goes in as
+an argument and comes out in the result:
+`heap = fold(items, heap, function (heap, item) { log(heap, prefix, item); });`.
+Here `heap` is threaded and `prefix` is captured. A rebind inside a lambda does
+not reach the enclosing scope, exactly as in a `match` branch.
+
+Lambdas stay in runtime code because most of what a body uses in this language
+is erased context: indices, invariants, the facts `arith` reads. A named
+function has to restate each of them in its signature. A lambda captures them,
+and a `0` capture costs nothing.
+
+**Exactly once.** On a lambda, `1` means exactly once, not at most once. There
+are no implicit destructors, so an owned lambda that is never called would
+strand what it captured. Whoever receives `1 f` calls it, passes it to another
+`1` binder, or stores it in an owned field, which then carries the obligation.
+It cannot be discarded, and it cannot be taken apart to get the captures back.
+For the caller this is a guarantee that Rust's `FnOnce` does not give: the body
+ran. Section 4.5 says what this means for library signatures.
 
 ### 2.6 `match`
 
@@ -275,7 +315,7 @@ counts are computed per branch and every branch must agree.
 
 Patterns list the explicit fields of a constructor in order; implicit fields
 are omitted and may be bound by name (`le_step(rest, k: k)`). Patterns may
-nest (`pair(exists(value, proof), perm)`): the core sees one level and the
+nest (`some((value, proof))`): the core sees one level and the
 surface expands nesting into chained matches. `_` ignores a field, which is
 allowed only when that field is `0` or `*`.
 
@@ -290,6 +330,23 @@ transparent: the checker may unfold it. It is not recursive. Repeating a name
 is a rebind, which is how an owned value is "mutated":
 `world = puts(world, text);`. Evaluation order is textual order. This is the
 only sequencing construct. Its value is its last statement.
+
+A statement may bind a pattern instead of a name. Both forms are sugar for
+`match`, so indices refine and usage is counted exactly as in 2.6.
+
+- **Irrefutable binding.** `pattern = e; rest` is `match e { pattern => { rest } }`.
+  It is accepted when exactly one constructor can unify with the type of `e`:
+  `(heap, numbers) = new(heap, 16, T: u64);`, `refl = proof;`. A bare
+  name on the left is a constructor when one is in scope, as in any pattern.
+- **Binding with exits.** `pattern = e else { branch, ... }; rest` is
+  `match e { pattern => { rest }, branch, ... }`. The branches after `else`
+  cover the other constructors, and each one is a value of the enclosing
+  block: `yes(has_room) = len < cap else { no(_) => grow(heap, vector) };`.
+
+The convention is: a type with one constructor is taken apart with a binding,
+a real decision between constructors that both continue is a `match`, and a
+decision where one side leaves early is a binding with exits. A one-branch
+`match` stays legal, because the binding is defined by it.
 
 ### 2.8 Termination and `partial`
 
@@ -328,18 +385,106 @@ at once, which is what allows replacing fields that other fields depend on.
 
 ### 2.11 Literals
 
-Decimal literals are typed by the expected type: `Nat` (sugar for a `succ`
-chain) or `u64`. String literals have type `Str`. A literal has no free
-variables, so it is usable at `*`.
+Decimal literals are typed by the expected type: `Nat` or `u64`. String
+literals have type `Str`. A literal has no free variables, so it is usable at
+`*`.
 
-The checker knows one fact about `nat` from `machine.lus`: on a `u64` literal
+`Nat` is declared in the prelude with `zero` and `succ`, and the checker keeps
+closed `Nat` values in binary. `3` and `succ(succ(succ(zero)))` are the same
+value, `match` sees `zero` and `succ`, and `pow2_64` is the literal
+`18446744073709551616` instead of an extern.
+
+The checker knows two facts about `nat` from `machine.lus`. On a `u64` literal
 it reduces to the same literal as a `Nat`, so `nat(1)` and `succ(zero)` are
-definitionally equal.
+definitionally equal. And `arith` (section 3.1) assumes `u64_bound` for every
+`nat(x)` it meets.
+
+### 2.12 Operators
+
+Operators exist for machine integers only. The table is fixed: no user type
+can use them and there is no overloading, so an operator is never a hidden
+call. Each one is sugar for the extern of `machine.lus` that is one
+instruction.
+
+| Operator | Extern | Obligation, handed to `arith` |
+|---|---|---|
+| `a + b` | `add_u64` | `Lt(add(nat(a), nat(b)), pow2_64)` |
+| `a - b` | `sub_u64` | `Le(nat(b), nat(a))` |
+| `a / 2` | `half_u64` | none |
+| `a < b` | `lt_u64` | none; the value is a `Dec` |
+| `a == b` | `eq_u64` | none; the value is a `Dec` |
+
+`/` binds tighter than `+` and `-`, which bind tighter than `<` and `==`.
+Arithmetic is left associative. `/` takes only the literal `2` for now
+(section 8).
+
+`+` does not wrap and does not trap. It compiles only when `arith` proves that
+the sum fits, and when it cannot, the error is the counterexample. Where the
+proof is not available the program calls the checked extern by name
+(`add_u64_checked`) and handles the `Option`.
+
+An operator expression is hoisted, left to right, into bindings in front of
+the statement or branch body it appears in. `mid = lower + (upper - lower) / 2;`
+is
+
+```
+(t1, e1) = sub_u64(upper, lower, arith);
+(t2, e2) = half_u64(t1);
+(mid, e3) = add_u64(lower, t2, arith);
+```
+
+with fresh names. The equations `e1`, `e2`, `e3` cannot be named by the
+program, but they are in scope as hypotheses for every later `arith`. Code
+that needs an equation by name, for a `cast` for instance, calls the extern
+directly.
+
+### 2.13 Tuples
+
+A tuple type is a list of binders. It is how a function returns several
+values, and each field carries its own mark:
+
+```
+extern alloc_cell: function (0 T: Type, 1 heap: Heap)
+    -> tuple out (1 heap: Heap, * loc: Loc, 1 perm: PointsTo(T, out.loc, uninit));
+
+extern succ_u64: function (* x: u64, 0 no_overflow: Lt(succ(nat(x)), pow2_64))
+    -> tuple out (* y: u64, 0 eq: Eq(Nat, nat(out.y), succ(nat(x))));
+
+(heap, loc, perm) = alloc_cell(heap, T: u64);
+```
+
+- **Self name.** `tuple self (...)` names the tuple being described, in the
+  style of `function self` and `type Self`. A field is mentioned only through
+  it: `out.loc`. Field names are never in scope bare. This matters because
+  rebinding makes results reuse the names of parameters: in a function that
+  takes `1 heap` and returns a field `heap`, a bare `heap` inside the result
+  type means the parameter and nothing else. The name is omitted when no
+  field mentions another: `tuple (1 world: World, 1 heap: Heap)`.
+- **Order.** `self.field` reaches only fields declared earlier, so a tuple
+  type is an ordinary dependent telescope. Inside a type everything counts 0,
+  so an owned field may be mentioned without being consumed (rule 1 of 1.3).
+- **Values and patterns** are positional: `(heap, loc, perm)`. A `0` field
+  that a later field mentions through the self name is implicit, as for
+  constructors: omitted, inferred, and bound by name when needed,
+  `(opened, content, others: others)`. A tuple value takes its marks from the
+  expected type, so it appears where one exists (a result, an argument, a
+  binding with a declared type). There is no tuple of one; `(e)` is grouping.
+- **Equality is structural**: same marks and types in the same order, up to
+  renaming of fields and of the self name. Field names still serve for
+  reading a `*` or `0` field, `result.loc`, as in 2.10.
+- **Not a resource.** Anyone can build a tuple. A resource stays a `type`
+  with a private constructor (section 4.1); a tuple only carries resources.
+- **Layout.** The runtime fields in order. `0` fields are gone, so
+  `tuple out (* y: u64, 0 eq: ...)` is one register.
+
+Constructor fields keep the older convention: a later field names an earlier
+one bare, `vec(* base: Loc, ..., 1 perm: Arr(T, base, ...))`. A `type`
+declaration has no parameters of the same name nearby to confuse them with.
 
 ## 3. Proofs
 
 A proposition is an inductive type. A proof is a value of it, in an erased
-position. Proofs come from four places:
+position. Proofs come from five places:
 
 - library lemmas: total definitions, checked like any other code. The prelude
   proves every lemma it states;
@@ -348,18 +493,48 @@ position. Proofs come from four places:
   refutation. At runtime `Dec` is one tag;
 - indices of an indexed type: `match` on the value refines the context;
 - an `extern` whose type is a proposition: an assumption about the machine,
-  such as `u64_bound`. These are the only unproved statements in a program.
+  such as `u64_bound`. These are the only unproved statements in a program;
+- `arith`, for linear arithmetic (section 3.1).
 
-Carrying a proof next to a value uses `Exists` (copyable value) or `Refined`
-(owned value); both erase to just the value. See `examples/prelude.lus`.
+Carrying a proof next to a value is a tuple with a `0` field:
+`tuple out (* got: T, 0 same: Eq(T, out.got, stored))`. It erases to just the
+value.
 
 Transport is `cast`: `match eq { refl => value }` on an erased `Eq`, allowed by
 rule 5 of 1.3, compiling to `value`.
 
-There is no SMT solver and no built-in decision procedure. Equalities such as
-`len + 1 = 1 + len` are proved by lemmas. A decision procedure for `Nat` and
-`List` equalities would be a checker extension that removes lemmas from the
-source, not code from the binary.
+### 3.1 `arith`
+
+`arith` is a proof term for erased positions. It is accepted where the
+expected type is `Eq(Nat, a, b)`, `Le(a, b)`, `Lt(a, b)` or `Not` of one of
+these, and the checker decides the goal instead of reading a proof.
+
+- **Terms.** `Nat` literals, `zero`, `succ`, `add`, `sub` (truncated) and
+  `half` are interpreted. Any other term of type `Nat` is an atom:
+  `nat(len)`, `length(items)`.
+- **Hypotheses.** Every erased variable in scope whose type has one of the
+  goal forms, including the equations that operators leave behind
+  (section 2.12). A variable bound with `_` is not in scope. An `Eq` between
+  terms that are not `Nat` identifies atoms: with `Eq(u64, a, b)` in scope,
+  `nat(a)` and `nat(b)` are one atom.
+- **Built in.** `Lt(nat(x), pow2_64)` for every atom `nat(x)`.
+- **When.** The goal is decided last, after unification has fixed the
+  expected type, so `arith` can stand for a field or an argument whose type
+  depends on its neighbours.
+
+This fragment is linear integer arithmetic with division by a constant, which
+is decidable. `arith` therefore has two outcomes and no third: the goal holds,
+or the error is a counterexample, an assignment of numbers to the atoms that
+satisfies the hypotheses and breaks the goal. There is no timeout and no
+heuristic, and a goal outside the fragment (a product of two variables, a fact
+about `List`) is rejected for that reason and proved by a lemma as before.
+
+`arith` does not build a term for the core to check: closed `Nat` values are
+binary and a unary derivation about `2^64` cannot be written down. The
+procedure is part of the trusted checker. It produces no code, like every
+other proof.
+
+There is still no SMT solver. Equalities about `List` are proved by lemmas.
 
 ## 4. Resources
 
@@ -409,30 +584,95 @@ the library (`copy_u64`). It is not a type class; the checker never searches
 for it. It exists to gate `read` from memory, which is the one operation that
 turns a stored `T` into a copyable one.
 
-### 4.4 Pairs come in four flavors
+### 4.4 Returning a token with a result
 
-A pair type fixes the multiplicity of its fields, so the prelude has:
+Threading tokens means most functions return more than one value. They return
+a tuple (section 2.13), and the mark of each field says what the caller may do
+with it:
 
-| Type | first | second | Used for |
-|---|---|---|---|
-| `Pair(A, B)` | owned | owned | returning a token with a result |
-| `Sigma(T, Rest)` | `*` | owned, depends on first | an address plus its permission |
-| `Exists(T, Pred)` | `*` | `0`, depends on first | a copyable result plus a fact about it |
-| `Refined(T, Pred)` | owned | `0`, depends on first | an owned result plus a fact about it |
+| Returned | Tuple type |
+|---|---|
+| a token and an owned result | `tuple (1 heap: Heap, 1 vector: Vec(T, nil))` |
+| an address and its permission | `tuple out (1 heap: Heap, * loc: Loc, 1 perm: PointsTo(T, out.loc, uninit))` |
+| a copyable result and a fact about it | `tuple out (* y: u64, 0 eq: Eq(Nat, nat(out.y), succ(nat(x))))` |
+| an owned result and a fact about it | `tuple out (1 got: T, 0 same: Eq(T, out.got, stored))` |
+| an erased witness and what depends on it | `tuple out (0 region: Region, 1 heap: Heap, 1 pools: Pools(out.region))` |
 
-`Exists` and `Refined` erase to just the value.
+### 4.5 Lambdas and resources
+
+How a function receives a lambda follows from what it does with it:
+
+| The receiver | Signature |
+|---|---|
+| always calls it, once: a thread body, open/run/close, a continuation | `1 f`. The lambda captures freely. |
+| may call it, or calls it many times: `unwrap_or_else`, `fold`, a comparator | `* f`. Owned state is an argument that goes in and comes back. |
+| chooses between paths that consume the same resources | Not a library function. A `match` at the use site. |
+
+The second row, for a fallback that needs the `Heap` to build its value:
+
+```
+unwrap_or_else = function (
+    0 T: Type,
+    0 S: Type,
+    1 option: Option(T),
+    1 state: S,
+    * make: function (1 state: S) -> tuple (1 state: S, 1 value: T),
+) -> tuple (1 state: S, 1 value: T) {
+    match option {
+        some(value) => (state, value),
+        none => make(state),
+    };
+};
+
+(heap, numbers) = unwrap_or_else(cached, heap, function (heap) { new(heap, 16, T: u64); });
+```
+
+The lambda owns nothing; the `Heap` passes through it and comes back on both
+paths. When the fallback needs no resource, `state` is `unit` and costs
+nothing.
+
+The third row is where this language parts from Rust. A fallback that consumes
+a `buffer` the other path does not use is, in Rust,
+`cached.unwrap_or_else(move || convert(buffer))`, and on the `Some` path the
+closure is dropped and a destructor frees `buffer`: a conditional call that is
+written nowhere. Here an owned lambda holding `buffer` would be left unused on
+that path, which is an error, and no signature can fix it, because a function
+taking "what to do if called" and "what to do if not" over the same state is
+`match` spelled as a function. So the program writes the `match`, and both
+paths say where `buffer` goes:
+
+```
+(heap, numbers) = match cached {
+    some(value) => (release(heap, buffer), value),
+    none => (heap, convert(buffer)),
+};
+```
+
+One convention for libraries: a function that takes `1 f` and can fail before
+calling it returns `f` in the failure branch of its result. The caller still
+owes the call.
 
 ## 5. Compilation
 
 After erasing every `0` binder and every erased definition:
 
 - inductives get a fixed layout; a single-constructor type has no tag; `Dec`
-  is one tag; `Exists`, `Refined` and permissions have no representation;
+  is one tag; a tuple is its runtime fields in order; `0` fields and
+  permissions have no representation;
 - every `Type` binder is monomorphized. Polymorphic recursion is rejected (a
   definition may not call itself at a structurally larger type), which is what
   makes monomorphization terminate;
 - `match` is a jump on the tag;
 - a tail call to the enclosing definition is a jump. It is the only loop;
+- a lambda becomes a closed top-level function plus a struct of the runtime
+  variables it captures, passed by value as the first argument. `0` captures
+  vanish. Nothing is allocated. A lambda with no runtime captures is just the
+  address of its function;
+- a parameter of function type makes the receiving function generic in the
+  type of that struct, and it is monomorphized like any `Type` binder. In a
+  field or a result, a function type is a code address (section 8);
+- a call through a function value is an indirect call. The optimizer makes it
+  direct when it sees the target, as in C. The language does not promise it;
 - `*` values are copied bit by bit; owned values are moved. No reference
   counting, no garbage collector: if a function does not return an owned
   value, it passed it to someone who destroyed it;
@@ -450,15 +690,21 @@ All of it is `extern` declarations plus definitions. Details are in
 
 | File | Contents |
 |---|---|
-| `prelude.lus` | `Unit`, `Empty`, `Not`, `Eq`, `cast`, `cong`, the four pairs, `Option`, `Dec`, `Copy`, `Nat`, `Le`, `Lt`, `List`, lemmas with proofs |
-| `machine.lus` | `u64` with its `Nat` shadow, `lt_u64`, `succ_u64`, `add_u64` |
+| `prelude.lus` | `Unit`, `Empty`, `Not`, `Eq`, `cast`, `cong`, `Option`, `Dec`, `Copy`, `Nat`, `Le`, `Lt`, `List`, lemmas with proofs |
+| `machine.lus` | `u64` with its `Nat` shadow, `lt_u64`, `eq_u64`, `succ_u64`, `sub_u64`, `half_u64`, `add_u64` |
 | `memory.lus` | `Loc`, `Heap`, `Mem`, `PointsTo`, cells, arrays |
 | `effects.lus` | `World`, `Str`, `puts`, `open_heap`, `close_heap` |
-| `vec.lus` | `Vec` with `new`, `get`, `push`, `free`, and its lemmas |
+| `vec.lus` | `Vec` with `new`, `size`, `get`, `push`, `free`, and its lemmas |
+| `pool.lus` | counted sharing: the `Pools` token, `Share`, `open`, `issue`, `close`, `dissolve` |
+| `rc.lus` | `Rc` with `rc_new`, `rc_get`, `rc_clone`, `rc_release`, and its lemmas |
 | `hello.lus` | a `main` |
+| `rc_main.lus` | a `main` that shares a `Vec` through two `Rc` handles |
+
+The `comparison/` folder holds one program, binary search, in C, Rust and
+Luminus. The C and Rust files are copied unchanged from Rosetta Code.
 
 The pattern for machine operations is always the same: a proof of "no
-overflow" as an erased argument, and an `Exists` result carrying the equality
+overflow" as an erased argument, and a tuple result carrying the equality
 with the mathematical operation. Where the proof is not available, a checked
 variant returns `Option`.
 
@@ -490,6 +736,18 @@ Recorded so the reasoning survives.
 | Nested patterns as surface sugar | Core stays one level. |
 | Literals typed by expectation; `nat(literal)` reduces | Removes the `zero_u64`/`nat_zero` axioms and their casts. |
 | `succ_u64` requires `succ(nat(x)) < 2^64` | The earlier `nat(x) < 2^64` was always true and did not prevent overflow. |
+| Pattern bindings, with and without `else` | Most nesting came from taking apart types with one constructor. Both forms are defined by `match`, so the core does not grow. |
+| `arith` decides linear arithmetic; nothing else is automated | Bounds and overflow are most of what machine code proves, and the fragment is decidable: a proof or a counterexample, never a timeout. It lives in the erased layer, so it hides nothing that runs. |
+| `arith` is trusted, not checked by the core | A unary derivation about `2^64` cannot be written down. |
+| `Nat` kept in binary by the checker | Needed by `arith`, and it turns `pow2_64` from an extern into a literal. |
+| Tuple types replace the pair types of the library | `Pair`, `Sigma`, `Exists`, `Refined` and `Pack` were one idea, fields with marks where a later one may depend on an earlier one, written five times with predicates encoded as lambdas. Signatures are what a person reads, and they were the ugliest part. |
+| A tuple field is named through the tuple's self name, never bare | Rebinding makes results reuse parameter names, so a bare name would let a field hide a parameter silently. Same mechanism as `function self` and `type Self`. |
+| `tuple` is a keyword, not a form of `type` | A `type` whose body lists fields was tried on paper and read as a nominal declaration; tuples are structural. Constructor fields keep bare names. |
+| Lambdas stay in runtime code, with capture | Most of what a body uses here is erased context. A named function restates every hypothesis in its signature; a lambda captures them for free. |
+| Capture follows multiplicity: `*` lambdas capture `*` and `0`, `1` lambdas capture anything | The binder already says what Rust needs `Fn` and `FnOnce` for. `FnMut` is state in and out, because mutation is rebinding. |
+| `1` on a lambda means exactly once | No implicit destructors: an unused owned lambda would strand its captures. In exchange `1 body` proves the body ran. "Maybe call" takes `* f` plus explicit state, and a choice between consuming paths is a `match`. |
+| A function value is a code address plus captures by value; static dispatch is not guaranteed | The C trade: what you read is what runs, and the optimizer removes the indirection when it sees the target. A keyword for compile-time parameters and placement rules in the style of Futhark were both considered and rejected as more language than the gain was worth. |
+| Operators for machine integers only, fixed table | Each is one instruction and none can be a user call, which was the reason operators were left out. `+` compiles only with a proof that it fits. |
 
 ## 8. Open
 
@@ -505,7 +763,19 @@ Recorded so the reasoning survives.
 - Whether `close_heap` should demand that everything was freed (today a leak
   is allowed; it is not unsafe).
 - A lint for `*` on a field whose type is a resource.
-- A decision procedure for `Nat` and `List` equalities.
+- A decision procedure for `List` equalities.
+- `/` by something other than the literal `2`, and `*`. Both need `div` and
+  `mul` as `Nat` functions, and `arith` only stays decidable when one side is
+  a literal. `*` also has to be told apart from the multiplicity mark.
+- Integer widths other than `u64`, and which operators they share.
+- Tuple fields without a name when nothing mentions them,
+  `tuple (1 Heap, 1 Vec(T, nil))`: less noise, two spellings of one type.
+- Whether `()` replaces `Unit`.
+- Storing a capturing lambda in a field, or returning one from a runtime
+  function. Both need a way to name the type of its captures. Today a
+  function type outside a parameter position is a code address, which fits
+  named functions and lambdas without runtime captures. When the captures are
+  only known at runtime the program allocates them by hand.
 - Borrowing: expressible as rank-2 polymorphism over an erased region. It is
   a library; until then reading is consume-and-return.
 
