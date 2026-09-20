@@ -1,0 +1,170 @@
+// rc.lus
+// A reference-counted cell. Depends on prelude.lus, machine.lus, memory.lus, pool.lus.
+//
+// Rc(region, T, value) is one handle to a shared `value`. Handles are owned, so
+// each one is released exactly once, and that is what keeps the count right. The
+// last release frees the cells and hands the value back.
+//
+// The count is not a multiplicity. It is an erased Nat that indexes the content
+// of a pool, and the content carries the proof that the u64 in the count cell
+// has that value. The binders in this file are 0, 1 and *.
+//
+// At runtime a handle is two addresses. One block holding the count and the
+// value would be one address and one allocation, but memory.lus has no
+// permission for a block with cells of two types.
+
+// ---- Specification ---------------------------------------------------------
+
+// What the pool holds while `shares` handles exist: the permission for both
+// cells, and the fact that the stored count is `shares`.
+Cells = type (0 T: Type, 0 count_loc: Loc, 0 value_loc: Loc, 0 value: T, 0 shares: Nat) {
+    cells(
+        0 count: u64,
+        0 count_ok: Eq(Nat, nat(count), shares),
+        1 count_perm: PointsTo(u64, count_loc, init(count)),
+        1 value_perm: PointsTo(T, value_loc, init(value)),
+    );
+};
+
+// ---- The type --------------------------------------------------------------
+// The type is exported, the constructor is not. Outside this file a handle comes
+// from rc_new or rc_clone and ends in rc_release.
+//
+// This file has no lemmas. Every fact it needs relates the count to the number
+// of shares, which is linear arithmetic, so `arith` decides it.
+
+pub Rc = type (0 region: Region, 0 T: Type, 0 value: T) {
+    rc(
+        * count_loc: Loc,
+        * value_loc: Loc,
+        1 share: Share(region, function (shares) { Cells(T, count_loc, value_loc, value, shares); }),
+    );
+};
+
+// ---- rc_new ----------------------------------------------------------------
+
+pub rc_new = function (0 region: Region, 0 T: Type, 1 pools: Pools(region), 1 heap: Heap, 1 value: T)
+    -> tuple (1 pools: Pools(region), 1 heap: Heap, 1 handle: Rc(region, T, value)) {
+    (heap, count_loc, count_perm) = alloc_cell(heap, T: u64);
+    (heap, value_loc, value_perm) = alloc_cell(heap, T: T);
+    count_perm = write(count_loc, count_perm, 1);
+    value_perm = write(value_loc, value_perm, value);
+    // nat(1) is succ(zero) by computation, so count_ok is refl.
+    content: Cells(T, count_loc, value_loc, value, succ(zero)) = cells(refl, count_perm, value_perm);
+    (pools, share) = pool_new(
+        pools,
+        content,
+        R: function (shares) { Cells(T, count_loc, value_loc, value, shares); },
+    );
+    (pools, heap, rc(count_loc, value_loc, share));
+};
+
+// ---- rc_get ----------------------------------------------------------------
+// Only for copyable T. The share that open absorbed is issued again and the
+// content goes back unchanged. The count cell is not touched: one load.
+
+pub rc_get = function (
+    0 region: Region,
+    0 T: Type,
+    0 value: T,
+    1 pools: Pools(region),
+    1 handle: Rc(region, T, value),
+    0 copy: Copy(T),
+) -> tuple out (
+    1 pools: Pools(region),
+    * got: T,
+    0 same: Eq(T, out.got, value),
+    1 handle: Rc(region, T, value),
+) {
+    rc(count_loc, value_loc, share) = handle;
+    (opened, cells(count_ok, count_perm, value_perm)) = open(pools, share);
+    (opened, share) = issue(opened);
+    (found, same, value_perm) = read(value_loc, value_perm, copy);
+    pools = close(opened, cells(count_ok, count_perm, value_perm));
+    (pools, found, same, rc(count_loc, value_loc, share));
+};
+
+// ---- rc_clone --------------------------------------------------------------
+// A load, a checked add and a store. The add is checked because nothing in the
+// types bounds the number of handles, so this is add_u64_checked and not `+`.
+// When the count is at 2^64 - 1 the caller gets the original handle back and no
+// second one. It is the same gap as `push` in vec.lus: without a way to abort, a
+// function that may run out of room has to say so in its result.
+
+pub rc_clone = function (
+    0 region: Region,
+    0 T: Type,
+    0 value: T,
+    1 pools: Pools(region),
+    1 handle: Rc(region, T, value),
+) -> tuple (1 pools: Pools(region), 1 handle: Rc(region, T, value), 1 cloned: Option(Rc(region, T, value))) {
+    rc(count_loc, value_loc, share) = handle;
+    (opened, cells(count_ok, count_perm, value_perm)) = open(pools, share);
+    (opened, share) = issue(opened);
+    (count, count_eq, count_perm) = read(count_loc, count_perm, copy_u64);
+    some((count1, count1_eq)) = add_u64_checked(1, count) else {
+        none => {
+            pools = close(opened, cells(count_ok, count_perm, value_perm));
+            (pools, rc(count_loc, value_loc, share), none);
+        },
+    };
+    (opened, second) = issue(opened);
+    count_perm = write(count_loc, clear_cell(count_perm, copy_u64), count1);
+    // Two shares are outside now. arith: the cell held others + 1 (count_ok),
+    // `count` is what was read (count_eq), and count1 is 1 + count (count1_eq).
+    pools = close(opened, cells(arith, count_perm, value_perm));
+    (pools, rc(count_loc, value_loc, share), some(rc(count_loc, value_loc, second)));
+};
+
+// ---- rc_release ------------------------------------------------------------
+// One comparison decides. Above 1: decrement, and the pool closes with one share
+// fewer because this handle's share is never issued again. At 1: the erased
+// count says no share is outside, so the pool dissolves, the permissions stay
+// here, both cells are freed and the value moves out.
+
+pub rc_release = function (
+    0 region: Region,
+    0 T: Type,
+    0 value: T,
+    1 pools: Pools(region),
+    1 heap: Heap,
+    1 handle: Rc(region, T, value),
+) -> tuple (
+    1 pools: Pools(region),
+    1 heap: Heap,
+    1 returned: Option(tuple out (1 got: T, 0 same: Eq(T, out.got, value))),
+) {
+    rc(count_loc, value_loc, share) = handle;
+    (opened, cells(count_ok, count_perm, value_perm), others: others) = open(pools, share);
+    (count, count_eq, count_perm) = read(count_loc, count_perm, copy_u64);
+    no(not_more) = 1 < count else {
+        yes(has_more) => {
+            // count - 1 needs 1 <= count, which has_more gives.
+            count1 = count - 1;
+            count_perm = write(count_loc, clear_cell(count_perm, copy_u64), count1);
+            pools = close(opened, cells(arith, count_perm, value_perm));
+            (pools, heap, none);
+        },
+    };
+    // The cell held others + 1 and the count is not above 1. Binding the
+    // equality turns `others` into zero everywhere, including in the type of
+    // `opened`.
+    last: Eq(Nat, others, zero) = arith;
+    refl = last;
+    pools = dissolve(opened);
+    heap = free_cell(heap, count_loc, clear_cell(count_perm, copy_u64));
+    (found, same, value_perm) = take_cell(value_loc, value_perm);
+    heap = free_cell(heap, value_loc, value_perm);
+    (pools, heap, some((found, same)));
+};
+
+// ---- What the backend sees -------------------------------------------------
+// Rc is { count_loc, value_loc }. Share, Opened, Pools and Cells have no
+// representation, and open, issue, close, dissolve and clear_cell produce no code.
+// rc_new is two allocations and two stores.
+// rc_get is one load.
+// rc_clone is a load, a checked add and a store.
+// rc_release is a load and a compare, then either a decrement and a store, or
+// two calls to free and the move of the value.
+// A handle cannot be forgotten (it is owned), so the count never stays above the
+// number of handles. It cannot be released twice either.

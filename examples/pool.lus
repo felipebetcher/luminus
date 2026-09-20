@@ -1,0 +1,84 @@
+// pool.lus
+// Counted sharing as a library. Depends on prelude.lus and memory.lus.
+//
+// A pool is a ghost container for one resource that several owners share. The
+// type of the resource depends on how many shares exist: the content is R(shares).
+// That index is how a reference count in memory gets tied to the number of
+// handles alive. rc.lus is the client.
+//
+// Everything here is an extern with no runtime representation. Every operation
+// compiles to nothing. The checker only sees the protocol:
+//   - a Share is owned, so every share that is issued is eventually given back;
+//   - opening a pool absorbs one share and hands out the content;
+//   - closing demands the content for the number of shares then outside.
+//
+// This is the counting permission of separation logic and the LocalInvariant of
+// Verus. Verus stops a pool from being opened twice with a mask of open
+// invariants. Here the same job is done by a linear token: open consumes
+// Pools(region) and only close or dissolve returns it.
+
+// ---- The token -------------------------------------------------------------
+// Pools(region) means "no pool of this region is open". If two tokens could
+// open the same pool, its content would exist twice, so a share only opens with
+// the token of its own region. open_pools makes a fresh region on every call.
+// The checker cannot unify two of them.
+//
+// open_pools consumes a Heap for the reason given in lang.md 4.2: a token made
+// from nothing could be bound with `*`.
+
+extern Region: Type;
+extern Pools: function (0 region: Region) -> Type;
+
+extern open_pools: function (1 heap: Heap) -> tuple out (0 region: Region, 1 heap: Heap, 1 pools: Pools(out.region));
+extern close_pools: function (0 region: Region, 1 heap: Heap, 1 pools: Pools(region)) -> Heap;
+
+// ---- Shares ----------------------------------------------------------------
+
+// One of the counted shares of a pool whose content family is R.
+extern Share: function (0 region: Region, 0 R: function (0 shares: Nat) -> Type) -> Type;
+
+// A pool that is open, with exactly `shares` shares outside.
+extern Opened: function (0 region: Region, 0 R: function (0 shares: Nat) -> Type, 0 shares: Nat) -> Type;
+
+// A new pool with one share. R cannot be inferred from the content, so calls
+// name it: pool_new(pools, content, R: function (shares) { ... }).
+extern pool_new: function (
+    0 region: Region,
+    0 R: function (0 shares: Nat) -> Type,
+    1 pools: Pools(region),
+    1 content: R(succ(zero)),
+) -> tuple (1 pools: Pools(region), 1 share: Share(region, R));
+
+// The share is absorbed. `others` is how many shares stay outside, so the
+// content is the one for others + 1.
+extern open: function (
+    0 region: Region,
+    0 R: function (0 shares: Nat) -> Type,
+    1 pools: Pools(region),
+    1 share: Share(region, R),
+) -> tuple out (0 others: Nat, 1 opened: Opened(region, R, out.others), 1 content: R(succ(out.others)));
+
+// One more share outside.
+extern issue: function (
+    0 region: Region,
+    0 R: function (0 shares: Nat) -> Type,
+    0 shares: Nat,
+    1 opened: Opened(region, R, shares),
+) -> tuple (1 opened: Opened(region, R, succ(shares)), 1 share: Share(region, R));
+
+// Put back the content for the shares that are outside now.
+extern close: function (
+    0 region: Region,
+    0 R: function (0 shares: Nat) -> Type,
+    0 shares: Nat,
+    1 opened: Opened(region, R, shares),
+    1 content: R(shares),
+) -> Pools(region);
+
+// No share is outside, so nobody can open this pool again. The caller keeps the
+// content.
+extern dissolve: function (
+    0 region: Region,
+    0 R: function (0 shares: Nat) -> Type,
+    1 opened: Opened(region, R, zero),
+) -> Pools(region);
