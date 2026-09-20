@@ -9,14 +9,10 @@
 main = function (1 world: World) -> World {
     world = puts(world, "hello");
     world = puts(world, "world");
-    match open_heap(world) {
-        pair(world, heap) => match new(heap, 16, T: u64) {
-            pair(heap, numbers) => {
-                // numbers : Vec(u64, nil). An empty Vec may be freed: length(nil) is
-                // zero by computation, so the proof is refl.
-                heap = free(heap, numbers, refl);
-                close_heap(world, heap);
-            },
-        },
-    };
+    (world, heap) = open_heap(world);
+    (heap, numbers) = new(heap, 16, T: u64);
+    // numbers : Vec(u64, nil). An empty Vec may be freed: length(nil) is
+    // zero by computation, so the proof is refl.
+    heap = free(heap, numbers, refl);
+    close_heap(world, heap);
 };

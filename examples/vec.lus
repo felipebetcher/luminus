@@ -129,21 +129,28 @@ pub Vec = type Vec(0 T: Type, 0 items: List(T)) {
 
 // ---- new -------------------------------------------------------------------
 
-pub new = function (0 T: Type, 1 heap: Heap, * cap: u64) -> Pair(Heap, Vec(T, nil)) {
-    match alloc_arr(heap, cap, T: T) {
-        pair(heap, sigma(base, perm)) => {
-            // perm : Arr(T, base, replicate(nat(cap), uninit)).
-            // The constructor wants shape(nil, sub(nat(cap), nat(0))), which computes
-            // to the same list: contents(nil) is nil, nat(0) is zero, sub(n, zero) is n.
-            pair(heap, vec(base, 0, cap, refl, le_zero(), perm));
-        },
-    };
+pub new = function (0 T: Type, 1 heap: Heap, * cap: u64) -> tuple (1 heap: Heap, 1 vector: Vec(T, nil)) {
+    (heap, base, perm) = alloc_arr(heap, cap, T: T);
+    // perm : Arr(T, base, replicate(nat(cap), uninit)).
+    // The constructor wants shape(nil, sub(nat(cap), nat(0))), which computes
+    // to the same list: contents(nil) is nil, nat(0) is zero, sub(n, zero) is n.
+    (heap, vec(base, 0, cap, refl, arith, perm));
+};
+
+// ---- size ------------------------------------------------------------------
+// The constructor is private, so the length leaves through a function. It comes
+// with the fact that it is the length of `items`.
+
+pub size = function (0 T: Type, 0 items: List(T), 1 vector: Vec(T, items))
+    -> tuple out (* count: u64, 0 count_ok: Eq(Nat, nat(out.count), length(items)), 1 vector: Vec(T, items)) {
+    vec(base, len, cap, len_ok, cap_ok, perm) = vector;
+    (len, len_ok, vec(base, len, cap, len_ok, cap_ok, perm));
 };
 
 // ---- get -------------------------------------------------------------------
 // Only for copyable T. Returns the element, the fact that it is the index-th one,
 // and the Vec back. No bounds check at runtime: it became the erased `in_bounds`,
-// which the caller obtained from an earlier lt_u64 or from a type index.
+// which the caller obtained from an earlier comparison or from `arith`.
 
 pub get = function (
     0 T: Type,
@@ -152,45 +159,36 @@ pub get = function (
     * index: u64,
     0 copy: Copy(T),
     0 in_bounds: Lt(nat(index), length(items)),
-) -> Pair(Exists(T, function (got) { Eq(T, got, nth(items, nat(index), in_bounds)); }), Vec(T, items)) {
-    match vector {
-        vec(base, len, cap, len_ok, cap_ok, perm) => {
-            spare = sub(nat(cap), nat(len));
-            // View the block as prefix ++ [the element] ++ rest.
-            perm = cast(
-                perm,
-                shape_at(index: nat(index), in_bounds: in_bounds, spare: spare),
-                Family: function (cells) { Arr(T, base, cells); },
-            );
-            match split(perm, index, len_take(in_bounds)) {
-                pair(prefix, from_index) => match split(
-                    from_index,
-                    1,
-                    refl,
-                    left: cons(init(nth(items, nat(index), in_bounds)), nil),
-                ) {
-                    pair(target, rest) => match read(at(T, base, index), cell(target), copy) {
-                        pair(found, target) => {
-                            // Reassemble the permission and undo the view.
-                            from_index = join(1, uncell(target), rest, refl);
-                            perm = join(index, prefix, from_index, len_take(in_bounds));
-                            perm = cast(
-                                perm,
-                                sym(shape_at(index: nat(index), in_bounds: in_bounds, spare: spare)),
-                                Family: function (cells) { Arr(T, base, cells); },
-                            );
-                            pair(found, vec(base, len, cap, len_ok, cap_ok, perm));
-                        },
-                    },
-                },
-            };
-        },
-    };
+) -> tuple out (
+    * got: T,
+    0 same: Eq(T, out.got, nth(items, nat(index), in_bounds)),
+    1 vector: Vec(T, items),
+) {
+    vec(base, len, cap, len_ok, cap_ok, perm) = vector;
+    spare = sub(nat(cap), nat(len));
+    // View the block as prefix ++ [the element] ++ rest.
+    perm = cast(
+        perm,
+        shape_at(index: nat(index), in_bounds: in_bounds, spare: spare),
+        Family: function (cells) { Arr(T, base, cells); },
+    );
+    (prefix, from_index) = split(perm, index, len_take(in_bounds));
+    (target, rest) = split(from_index, 1, refl, left: cons(init(nth(items, nat(index), in_bounds)), nil));
+    (found, same, target) = read(at(T, base, index), cell(target), copy);
+    // Reassemble the permission and undo the view.
+    from_index = join(1, uncell(target), rest, refl);
+    perm = join(index, prefix, from_index, len_take(in_bounds));
+    perm = cast(
+        perm,
+        sym(shape_at(index: nat(index), in_bounds: in_bounds, spare: spare)),
+        Family: function (cells) { Arr(T, base, cells); },
+    );
+    (found, same, vec(base, len, cap, len_ok, cap_ok, perm));
 };
 
 // ---- push ------------------------------------------------------------------
 // One comparison, one store, one increment. The increment has no overflow check:
-// len < cap and cap < 2^64 give len + 1 < 2^64.
+// len < cap and cap < 2^64 give len + 1 < 2^64, and `arith` sees both.
 
 pub push = function (
     0 T: Type,
@@ -198,49 +196,32 @@ pub push = function (
     1 heap: Heap,
     1 vector: Vec(T, items),
     1 item: T,
-) -> Pair(Heap, Vec(T, append(items, cons(item, nil)))) {
-    match vector {
-        vec(base, len, cap, len_ok, cap_ok, perm) => match lt_u64(len, cap) {
-            no(full) => grow_push(heap, vec(base, len, cap, len_ok, cap_ok, perm), item),
-            yes(has_room) => {
-                // nat(len) = length(contents(items)): where the block splits.
-                len_eq = trans(len_ok, sym(len_contents(items: items)));
-                // View the block as contents ++ [empty cell] ++ rest.
-                perm = cast(perm, shape_hole(has_room), Family: function (cells) { Arr(T, base, cells); });
-                match split(perm, len, len_eq) {
-                    pair(filled, spare) => match split(spare, 1, refl, left: cons(uninit, nil)) {
-                        pair(hole, rest) => {
-                            hole = write(at(T, base, len), cell(hole), item);
-                            spare = join(1, uncell(hole), rest, refl);
-                            perm = join(len, filled, spare, len_eq);
-                            // perm : Arr(T, base, contents(items) ++ [init(item)] ++ replicate(cap - (len + 1), uninit))
-                            perm = cast(perm, shape_snoc(), Family: function (cells) { Arr(T, base, cells); });
-                            match succ_u64(len, succ_lt_of_lt_lt(has_room, u64_bound())) {
-                                exists(len1, len1_eq) => {
-                                    // perm mentions cap - succ(nat(len)); the constructor wants cap - nat(len1).
-                                    perm = cast(
-                                        perm,
-                                        sym(len1_eq),
-                                        Family: function (n) {
-                                            Arr(T, base, shape(append(items, cons(item, nil)), sub(nat(cap), n)));
-                                        },
-                                    );
-                                    pair(heap, vec(
-                                        base,
-                                        len1,
-                                        cap,
-                                        trans(len1_eq, len_snoc(len_ok)),
-                                        le_of_lt(has_room, len1_eq),
-                                        perm,
-                                    ));
-                                },
-                            };
-                        },
-                    },
-                };
-            },
-        },
+) -> tuple (1 heap: Heap, 1 vector: Vec(T, append(items, cons(item, nil)))) {
+    vec(base, len, cap, len_ok, cap_ok, perm) = vector;
+    yes(has_room) = len < cap else {
+        no(_) => grow_push(heap, vec(base, len, cap, len_ok, cap_ok, perm), item),
     };
+    // nat(len) = length(contents(items)): where the block splits. A fact about
+    // a List, so it is a lemma and not `arith`.
+    len_eq = trans(len_ok, sym(len_contents(items: items)));
+    // View the block as contents ++ [empty cell] ++ rest.
+    perm = cast(perm, shape_hole(has_room), Family: function (cells) { Arr(T, base, cells); });
+    (filled, spare) = split(perm, len, len_eq);
+    (hole, rest) = split(spare, 1, refl, left: cons(uninit, nil));
+    hole = write(at(T, base, len), cell(hole), item);
+    spare = join(1, uncell(hole), rest, refl);
+    perm = join(len, filled, spare, len_eq);
+    // perm : Arr(T, base, contents(items) ++ [init(item)] ++ replicate(cap - (len + 1), uninit))
+    perm = cast(perm, shape_snoc(), Family: function (cells) { Arr(T, base, cells); });
+    // The cast below needs the equation by name, so this is the extern and not `len + 1`.
+    (len1, len1_eq) = succ_u64(len, arith);
+    // perm mentions cap - succ(nat(len)); the constructor wants cap - nat(len1).
+    perm = cast(
+        perm,
+        sym(len1_eq),
+        Family: function (n) { Arr(T, base, shape(append(items, cons(item, nil)), sub(nat(cap), n))); },
+    );
+    (heap, vec(base, len1, cap, trans(len1_eq, len_snoc(len_ok)), arith, perm));
 };
 
 // Full block: allocate a bigger block, move_arr the cells over, free_arr the old
@@ -253,7 +234,7 @@ grow_push: function (
     1 heap: Heap,
     1 vector: Vec(T, items),
     1 item: T,
-) -> Pair(Heap, Vec(T, append(items, cons(item, nil))));
+) -> tuple (1 heap: Heap, 1 vector: Vec(T, append(items, cons(item, nil))));
 
 // ---- free ------------------------------------------------------------------
 // Only an empty Vec can be freed: the elements might be resources themselves.
@@ -266,12 +247,9 @@ pub free = function (
     1 vector: Vec(T, items),
     0 empty: Eq(Nat, length(items), zero),
 ) -> Heap {
-    match vector {
-        vec(base, len, cap, len_ok, cap_ok, perm) => {
-            perm = cast(perm, shape_empty(empty), Family: function (cells) { Arr(T, base, cells); });
-            free_arr(heap, base, perm);
-        },
-    };
+    vec(base, len, cap, len_ok, cap_ok, perm) = vector;
+    perm = cast(perm, shape_empty(empty), Family: function (cells) { Arr(T, base, cells); });
+    free_arr(heap, base, perm);
 };
 
 // ---- What the backend sees -------------------------------------------------

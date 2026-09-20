@@ -27,7 +27,7 @@ Mem = type (0 T: Type) {
 extern PointsTo: function (0 T: Type, 0 loc: Loc, 0 state: Mem(T)) -> Type;
 
 extern alloc_cell: function (0 T: Type, 1 heap: Heap)
-    -> Pair(Heap, Sigma(Loc, function (loc) { PointsTo(T, loc, uninit); }));
+    -> tuple out (1 heap: Heap, * loc: Loc, 1 perm: PointsTo(T, out.loc, uninit));
 
 extern free_cell: function (0 T: Type, 1 heap: Heap, * loc: Loc, 1 perm: PointsTo(T, loc, uninit)) -> Heap;
 
@@ -43,11 +43,18 @@ extern read: function (
     0 stored: T,
     1 perm: PointsTo(T, loc, init(stored)),
     0 copy: Copy(T),
-) -> Pair(Exists(T, function (got) { Eq(T, got, stored); }), PointsTo(T, loc, init(stored)));
+) -> tuple out (* got: T, 0 same: Eq(T, out.got, stored), 1 perm: PointsTo(T, loc, init(stored)));
 
 // For any T: the value moves out and the cell is empty again.
 extern take_cell: function (0 T: Type, * loc: Loc, 0 stored: T, 1 perm: PointsTo(T, loc, init(stored)))
-    -> Pair(Refined(T, function (got) { Eq(T, got, stored); }), PointsTo(T, loc, uninit));
+    -> tuple out (1 got: T, 0 same: Eq(T, out.got, stored), 1 perm: PointsTo(T, loc, uninit));
+
+// Only for copyable T: the stored value needs no destructor, so the cell is just
+// empty again. Compiles to nothing. Without it a cell of copyable data could be
+// neither overwritten nor freed, because take_cell hands back an owned value
+// that nothing consumes.
+extern clear_cell: function (0 T: Type, 0 loc: Loc, 0 stored: T, 1 perm: PointsTo(T, loc, init(stored)), 0 copy: Copy(T))
+    -> PointsTo(T, loc, uninit);
 
 // ---- Arrays ----------------------------------------------------------------
 // A contiguous block with one permission indexed by the list of cell states.
@@ -61,7 +68,7 @@ extern at: function (0 T: Type, * base: Loc, * index: u64) -> Loc;
 extern Arr: function (0 T: Type, 0 base: Loc, 0 cells: List(Mem(T))) -> Type;
 
 extern alloc_arr: function (0 T: Type, 1 heap: Heap, * count: u64)
-    -> Pair(Heap, Sigma(Loc, function (base) { Arr(T, base, replicate(nat(count), uninit)); }));
+    -> tuple out (1 heap: Heap, * base: Loc, 1 perm: Arr(T, out.base, replicate(nat(count), uninit)));
 
 extern free_arr: function (
     0 T: Type,
@@ -80,7 +87,7 @@ extern move_arr: function (
     1 dst_perm: Arr(T, dst, replicate(length(cells), uninit)),
     * count: u64,
     0 count_ok: Eq(Nat, nat(count), length(cells)),
-) -> Pair(Arr(T, src, replicate(length(cells), uninit)), Arr(T, dst, cells));
+) -> tuple (1 src_perm: Arr(T, src, replicate(length(cells), uninit)), 1 dst_perm: Arr(T, dst, cells));
 
 // Cut one permission into two at `split_at` cells from the base.
 extern split: function (
@@ -91,7 +98,7 @@ extern split: function (
     1 perm: Arr(T, base, append(left, right)),
     * split_at: u64,
     0 split_ok: Eq(Nat, nat(split_at), length(left)),
-) -> Pair(Arr(T, base, left), Arr(T, at(T, base, split_at), right));
+) -> tuple (1 left_perm: Arr(T, base, left), 1 right_perm: Arr(T, at(T, base, split_at), right));
 
 // Inverse of split.
 extern join: function (

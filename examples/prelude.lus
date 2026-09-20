@@ -79,30 +79,13 @@ cast = function (
     };
 };
 
-// ---- Pairs -----------------------------------------------------------------
-// Multiplicity lives on binders, so a pair type fixes how each component may be
-// used after a match. Four flavors cover the library.
-
-// Both components owned.
-Pair = type (0 A: Type, 0 B: Type) {
-    pair(1 first: A, 1 second: B);
-};
-
-// Copyable witness, owned rest whose type depends on the witness.
-// Used for "an address plus the permission for it".
-Sigma = type (0 T: Type, 0 Rest: function (0 x: T) -> Type) {
-    sigma(* witness: T, 1 rest: Rest(witness));
-};
-
-// Copyable value plus an erased proof about it. At runtime it is just the value.
-Exists = type (0 T: Type, 0 Pred: function (0 x: T) -> Type) {
-    exists(* value: T, 0 proof: Pred(value));
-};
-
-// Owned value plus an erased proof about it. At runtime it is just the value.
-Refined = type (0 T: Type, 0 Pred: function (0 x: T) -> Type) {
-    refined(1 value: T, 0 proof: Pred(value));
-};
+// ---- Tuples ----------------------------------------------------------------
+// There are no pair types here. A function that returns several values writes a
+// tuple type, and each field carries its own mark:
+//   tuple out (1 heap: Heap, * loc: Loc, 1 perm: PointsTo(T, out.loc, uninit))
+// A field is named through the tuple's own name (`out.loc`), never bare, so a
+// field called `heap` cannot hide a parameter called `heap`. Values and patterns
+// are positional: (heap, loc, perm). See lang.md 2.13.
 
 // ---- Option and decisions --------------------------------------------------
 
@@ -126,9 +109,13 @@ Dec = type (0 P: Type) {
 extern Copy: function (0 T: Type) -> Type;
 
 // ---- Natural numbers -------------------------------------------------------
-// Nat is the number the checker reasons with. It is unary and, in these
-// examples, only ever appears in erased positions. Machine integers live in
-// machine.lus. Literal `3 : Nat` is sugar for succ(succ(succ(zero))).
+// Nat is the number the checker reasons with. In these examples it only ever
+// appears in erased positions. Machine integers live in machine.lus. It is
+// declared unary and the checker keeps closed values in binary, so `3` and
+// succ(succ(succ(zero))) are the same value.
+//
+// add, sub and half are the functions `arith` interprets (lang.md 3.1). The
+// lemmas about Le below are still proved by hand. New code asks `arith`.
 
 Nat = type Nat {
     zero;
@@ -150,6 +137,17 @@ sub = function sub(* a: Nat, * b: Nat) -> Nat {
         succ(b1) => match a {
             zero => zero,
             succ(a1) => sub(a1, b1),
+        },
+    };
+};
+
+// n / 2, rounded down. Recursion is two steps at a time. The spec of half_u64.
+half = function half(* n: Nat) -> Nat {
+    match n {
+        zero => zero,
+        succ(n1) => match n1 {
+            zero => zero,
+            succ(n2) => succ(half(n2)),
         },
     };
 };

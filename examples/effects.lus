@@ -17,5 +17,5 @@ extern puts: function (1 world: World, * text: Str) -> World;
 // Memory is a capability carved out of World. A program opens a Heap, threads it
 // through allocations, and closes it. Closing does not check that everything was
 // freed: a leak is allowed, a double free is not.
-extern open_heap: function (1 world: World) -> Pair(World, Heap);
+extern open_heap: function (1 world: World) -> tuple (1 world: World, 1 heap: Heap);
 extern close_heap: function (1 world: World, 1 heap: Heap) -> World;
