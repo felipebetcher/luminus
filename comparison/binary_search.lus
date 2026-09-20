@@ -1,0 +1,82 @@
+// binary_search.lus
+// The Luminus version of binary_search.c and binary_search.rs.
+// Depends on prelude.lus, machine.lus, memory.lus, vec.lus.
+//
+// It follows the Rust file line by line: a half-open range [lower, upper), the
+// same midpoint, the same three-way test. The C file uses a closed range with
+// signed indices, which a u64 cannot do: `j = k - 1` underflows when k is 0.
+// The loop is a tail call to itself, so in shape it is the C file's bsearch_r,
+// and it compiles to the jump of the C file's bsearch.
+//
+// What the type says, that the other two do not:
+//   - every read is inside the array, and no check runs to make sure;
+//   - lower + (upper - lower) / 2 does not overflow, and neither does mid + 1.
+//     Neither is checked at runtime and neither wraps: `+` compiles only with
+//     the proof, and `arith` finds it;
+//   - an index that comes back is in bounds and holds the key.
+// What it does not say: that `none` means the key is absent. That needs the
+// array to be sorted, and nothing here asks for a sorted array.
+
+// ---- Specification ---------------------------------------------------------
+
+// items[index] is key.
+Holds = type (0 items: List(u64), 0 key: u64, 0 index: u64) {
+    holds(
+        0 in_bounds: Lt(nat(index), length(items)),
+        0 same: Eq(u64, nth(items, nat(index), in_bounds), key),
+    );
+};
+
+// Option<usize> in the Rust file, -1 or an index in the C file.
+Found = function (0 items: List(u64), 0 key: u64) -> Type {
+    Option(tuple out (* index: u64, 0 holds: Holds(items, key, out.index)));
+};
+
+// ---- The loop --------------------------------------------------------------
+// `partial` because the language has no syntax yet for "upper - lower gets
+// smaller" (lang.md, Open). Everything else about the loop is proved.
+//
+// The only fact carried from one turn to the next is upper <= length. Nothing is
+// needed about `lower`: lower < upper comes from the test at the top of each turn.
+//
+// There are no lemmas. The three operators in the midpoint leave their equations
+// in scope, and `arith` uses them with `nonempty` and `upper_ok`:
+//   upper - lower       needs lower <= upper
+//   lower + ... / 2     needs the sum below 2^64: it is below upper
+//   mid_ok              mid < upper <= length
+//   mid + 1             mid < upper < 2^64
+
+partial search = function search(
+    0 items: List(u64),
+    1 vector: Vec(u64, items),
+    * key: u64,
+    * lower: u64,
+    * upper: u64,
+    0 upper_ok: Le(nat(upper), length(items)),
+) -> tuple (1 found: Found(items, key), 1 vector: Vec(u64, items)) {
+    yes(nonempty) = lower < upper else {
+        no(_) => (none, vector),
+    };
+    mid = lower + (upper - lower) / 2;
+    mid_ok: Lt(nat(mid), length(items)) = arith;
+    (found, found_eq, vector) = get(vector, mid, copy_u64, in_bounds: mid_ok);
+    match found == key {
+        yes(same) => (some((mid, holds(trans(sym(found_eq), same)))), vector),
+        no(_) => match key < found {
+            yes(_) => search(vector, key, lower, mid, arith),
+            no(_) => search(vector, key, mid + 1, upper, upper_ok),
+        },
+    };
+};
+
+pub partial binary_search = function (0 items: List(u64), 1 vector: Vec(u64, items), * key: u64)
+    -> tuple (1 found: Found(items, key), 1 vector: Vec(u64, items)) {
+    (count, count_ok, vector) = size(vector);
+    search(vector, key, 0, count, arith);
+};
+
+// ---- What the backend sees -------------------------------------------------
+// One turn of the loop is: compare, subtract, shift, add, load, compare, compare,
+// and on one side an increment. There is no bounds check and no overflow check.
+// `vector` is three words that do not change, so they stay in registers.
+// Found is a tag and an index. Holds and every proof are gone.
