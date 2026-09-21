@@ -312,7 +312,12 @@ and in patterns; the checker infers them by unification with the other
 arguments and the expected type. When inference fails, the argument is passed
 by name, after the positional ones. Only an implicit parameter is passed by
 name; an explicit one has its position. Whether a name "occurs" is read off
-the text of the signature, so it never depends on what the checker inferred:
+the text of the signature, so it never depends on what the checker inferred.
+The order of the arguments by name does not decide whether a call checks: an
+argument that takes its type from where it stands (a constructor name, a
+number, a lambda, a tuple) is checked after the others when its type is
+still unknown, so `f(item: uninit, T: CellState(T))` and
+`f(T: CellState(T), item: uninit)` are the same call:
 
 ```
 length(items)                        // T inferred from items
@@ -1592,6 +1597,7 @@ Recorded so the reasoning survives.
 | A binding whose value may not end is at least `1` | The value runs, so what it returns exists. Dropping it without a word would be the one silent leak in the language. `match absurd { };` is one line. |
 | Three codes for "this only works erased" | A model has to tell "I forgot a mark" (LUS4001 at `0`) from "this lemma cannot run" (LUS4002) and from "this value is not there to look at" (LUS4003). The repairs differ: add a mark, move the call into a type or a proof argument, or pass a runtime test. |
 | Codes that start with 9 are limits of the compiler | A model that reads LUS2001 repairs its program. One that reads "too deep" or "not built yet" must not: nothing in the program is wrong, and a repair would make it worse. A family of its own says so in the first digit. |
+| The order of arguments by name does not matter | The writer is a model; a rule "the argument that gives the type must come first" is one more thing to guess, and a wrong guess is an error that has nothing to do with the program. Agda and Lean postpone an argument whose type is not known yet for the same reason. The cost is nil: the term keeps the order of the parameters. |
 | An equation that waits to the end is "cannot infer", not a mismatch | It waits because an unknown is open, and nothing showed its two sides different. "Type mismatch" between two types with unknowns in them sends the writer to repair a type that may be right. "Cannot infer", at the hole or the call that made the unknown, with the waiting equations, says what to write: the argument by name. |
 | A runtime unknown is solved only by what holds where it stands | In the branch where `b` is `a`, `?m = succ(a)` and `?m = succ(b)` are the same equation, and outside it they are two programs. An erased unknown may take either: it is checked and never runs. A runtime one that takes either makes what runs depend on how an equation was spelled. So it waits, and "cannot infer" asks the writer for the value. |
 | Inside a constructor only the parameters of the type are names | A field of a constructor is kept under the parameters, which every value of the type shares. An index differs from value to value, so its name in the header could only mean a hidden field of each constructor that uses it. Hidden fields are what this language does not have: the constructor writes `k: Nat` and the reader sees it. |
