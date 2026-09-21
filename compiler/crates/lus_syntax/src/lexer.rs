@@ -1,7 +1,7 @@
 //! The lexer: from the text of a file to a vector of tokens.
 
-use lus_diag::codes::{LUS0002, LUS0003, LUS0004};
-use lus_diag::diagnostic::{Code, Data, Diagnostic};
+use lus_diag::codes::{CHARACTER_STARTS_NO_TOKEN, Code, STRING_NOT_CLOSED, UNKNOWN_ESCAPE};
+use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::{FileId, Loc, Span};
 
 use crate::token::{Token, TokenKind};
@@ -230,7 +230,7 @@ impl Lexer<'_> {
             // quote that opened the string.
             self.at = self.line_end(self.at);
             let quote = Span::new(offset(start), offset(start + 1));
-            self.report(LUS0003, quote, String::new(), Vec::new());
+            self.report(STRING_NOT_CLOSED, quote, String::new(), Vec::new());
         }
         self.push(TokenKind::Str, start);
     }
@@ -261,7 +261,7 @@ impl Lexer<'_> {
             return true;
         }
         let span = Span::new(offset(backslash), offset(self.at));
-        self.report(LUS0004, span, String::new(), Vec::new());
+        self.report(UNKNOWN_ESCAPE, span, String::new(), Vec::new());
         true
     }
 
@@ -285,7 +285,12 @@ impl Lexer<'_> {
             None => String::new(),
         };
         let found = Data::Str(format!("`{}`", first.map_or(String::new(), shown)));
-        self.report(LUS0002, span, message, vec![("found", found)]);
+        self.report(
+            CHARACTER_STARTS_NO_TOKEN,
+            span,
+            message,
+            vec![("found", found)],
+        );
         self.tokens.push(Token::new(TokenKind::Error, span));
     }
 

@@ -75,6 +75,22 @@ codes! {
     UNIVERSE_CYCLE = 2006, "universe levels form a cycle";
     /// A field path on a permission whose value is still stored whole.
     PATH_ON_STORED_PERMISSION = 2007, "a path on a permission whose stored value is not taken apart";
+    /// A call with too few or too many positional arguments.
+    WRONG_NUMBER_OF_ARGUMENTS = 2008, "wrong number of arguments";
+    /// An argument by name that names no implicit parameter of the callee.
+    NO_IMPLICIT_PARAMETER = 2009, "no implicit parameter of that name";
+    /// A call of something whose type is not a function type.
+    NOT_A_FUNCTION = 2010, "a value that is not a function is called";
+    /// A path on a value whose type has no field of that name.
+    NO_SUCH_FIELD = 2011, "a value has no such field";
+    /// A block whose last statement is a binding and so has no value.
+    BLOCK_ENDS_WITH_BINDING = 2012, "a block ends with a binding";
+    /// A `match` on a value of a declared type, or of no inductive type.
+    MATCH_WITHOUT_CONSTRUCTORS = 2013, "a match on a value whose type has no constructors to look at";
+    /// A constructor that fits the scrutinee and that no branch takes.
+    CONSTRUCTOR_HAS_NO_BRANCH = 2014, "a constructor has no branch";
+    /// A `u64` literal of `2^64` or more.
+    U64_LITERAL_DOES_NOT_FIT = 2015, "a u64 literal does not fit";
     /// An arithmetic goal that section 3.1 could not close.
     ARITHMETIC_HOLE_FAILS = 3001, "an arithmetic hole fails";
     /// An equality goal that section 3.2 could not close.
@@ -196,8 +212,10 @@ mod tests {
             let Some(number) = number_of(&code) else {
                 panic!("{code} is not a code");
             };
+            // Whoever adds a row to lang.md adds its constant here, in the same
+            // commit, so a code can never exist in the reference alone.
             let Some(found) = ours.get(&Code(number)) else {
-                continue;
+                panic!("{code} has a row in lang.md and no constant in codes.rs");
             };
             assert_eq!(
                 *found, expected,
