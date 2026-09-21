@@ -299,7 +299,7 @@ fn quote_match(
     let branches: Vec<BranchData> = cx.store().branches(data.branches).to_vec();
     let mut out = Vec::with_capacity(branches.len());
     for branch in branches {
-        let fields = branch_fields(cx, &branch);
+        let fields = branch_fields(cx, &branch)?;
         let mut env = made_in.clone();
         let mut level = depth;
         for _ in 0..fields {
@@ -337,13 +337,16 @@ fn quote_match(
 
 /// How many variables a branch binds: the fields its constructor declares, or,
 /// for the branch of a tuple, the names the pattern wrote.
-fn branch_fields(cx: &Cx, branch: &BranchData) -> u32 {
+fn branch_fields(cx: &Cx, branch: &BranchData) -> Result<u32, CoreError> {
     match branch.ctor {
         Some(ctor) => cx
             .signature()
             .ctor(ctor)
-            .map_or(0, |decl| cx.store().telescope_len(decl.fields)),
-        None => names_len(cx.store().names(branch.names).len()),
+            .map(|decl| cx.store().telescope_len(decl.fields))
+            // A branch of a constructor nobody declared would be read under the
+            // wrong number of binders (m2.md A1).
+            .ok_or(CoreError::BadId),
+        None => Ok(names_len(cx.store().names(branch.names).len())),
     }
 }
 

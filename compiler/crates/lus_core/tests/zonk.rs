@@ -213,6 +213,37 @@ fn a_let_whose_value_is_a_constructor_keeps_the_match_on_it() {
 }
 
 #[test]
+fn a_branch_of_a_constructor_nobody_declared_is_a_bad_id() {
+    let mut f = Fixture::new();
+    // match x { <constructor 99> => x, }, under one variable. With no fields
+    // counted for it, the body would be read under too few binders.
+    let unknown = CtorId::new(99);
+    let scrutinee = f.b.var(0);
+    let body = f.b.var(0);
+    let term = f.b.match_full(
+        scrutinee,
+        Some(f.nat),
+        "s",
+        f.nat_ty,
+        &[Arm {
+            ctor: Some(unknown),
+            names: &[],
+            body,
+        }],
+        None,
+    );
+    let mut cx = f.b.take_cx();
+    assert!(cx.signature().ctor(unknown).is_none());
+    assert_eq!(zonk(&mut cx, Lvl(1), term).err(), Some(CoreError::BadId));
+    // Quoting the stuck `match` reads the branches the same way.
+    let value = ok(eval(&cx, &context(1), term));
+    assert_eq!(
+        quote(&mut cx, Lvl(1), &value, QuoteMode::Folded).err(),
+        Some(CoreError::BadId)
+    );
+}
+
+#[test]
 fn the_branch_of_a_tuple_binds_the_fields_its_pattern_names() {
     // A tuple branch names no constructor, so the count of fields it binds can
     // only come from the names the pattern wrote. It is the rule quoting

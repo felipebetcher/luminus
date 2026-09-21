@@ -160,7 +160,7 @@ fn zonk_match(
     let mut branches = Vec::with_capacity(written.len());
     let mut branches_changed = false;
     for branch in &written {
-        let fields = branch_fields(cx, branch);
+        let fields = branch_fields(cx, branch)?;
         let body = zonk_at(cx, Lvl(depth.0.saturating_add(fields)), branch.body, rec)?;
         branches_changed |= body != branch.body;
         branches.push(BranchData { body, ..*branch });
@@ -280,15 +280,18 @@ fn add_like(cx: &mut Cx, old: TermId, node: Term) -> Result<TermId, CoreError> {
 /// How many variables a branch binds: the fields its constructor declares, or,
 /// for the branch of a tuple, the names the pattern wrote. It is the rule
 /// quoting follows, so the two agree on every term.
-fn branch_fields(cx: &Cx, branch: &BranchData) -> u32 {
+fn branch_fields(cx: &Cx, branch: &BranchData) -> Result<u32, CoreError> {
     match branch.ctor {
         Some(ctor) => cx
             .signature()
             .ctor(ctor)
-            .map_or(0, |decl| cx.store().telescope_len(decl.fields)),
+            .map(|decl| cx.store().telescope_len(decl.fields))
+            // A branch of a constructor nobody declared would be read under the
+            // wrong number of binders (m2.md A1).
+            .ok_or(CoreError::BadId),
         // A tuple branch names no constructor, and the term says nothing else
         // about how many fields its scrutinee has.
-        None => count(cx.store().names(branch.names).len()),
+        None => Ok(count(cx.store().names(branch.names).len())),
     }
 }
 
