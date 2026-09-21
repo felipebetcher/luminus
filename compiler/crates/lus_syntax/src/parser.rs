@@ -17,7 +17,8 @@ mod pat;
 mod stmt;
 
 use lus_diag::codes::{
-    IMPORT_AFTER_DEFINITION, NESTING_TOO_DEEP, STATEMENT_NOT_ALLOWED, SYNTAX_ERROR,
+    CHARACTER_STARTS_NO_TOKEN, IMPORT_AFTER_DEFINITION, NESTING_TOO_DEEP, STATEMENT_NOT_ALLOWED,
+    STRING_NOT_CLOSED, SYNTAX_ERROR,
 };
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::{FileId, Loc, Span};
@@ -45,8 +46,8 @@ const A_BINDER: &str = "a binder";
 const A_CONSTRUCTOR: &str = "a constructor";
 
 /// Lexes and parses one file. It never fails and never panics: every input
-/// gives a tree. The diagnostics are those of the lexer when it has any, and
-/// those of the parser when it has none (P14).
+/// gives a tree. When the lexer found a bad character or an open string the
+/// diagnostics are its own only; otherwise the parser's follow them (P14).
 pub fn parse(file: FileId, text: &str, interner: &mut Interner) -> (Ast, Vec<Diagnostic>) {
     let (mut tokens, mut diags) = lex(file, text);
     // P14: an error at the end of the file sits at the end of the last token,
@@ -72,13 +73,20 @@ pub fn parse(file: FileId, text: &str, interner: &mut Interner) -> (Ast, Vec<Dia
         diags: Vec::new(),
     };
     let top = parser.file_statements();
-    // P14: one cause gets one error. A bad character or an open string nearly
-    // always breaks the statement around it, so when the lexer spoke the
-    // parser keeps quiet. The tree is built either way.
-    if diags.is_empty() {
+    // P14: one cause gets one error, so a file the lexer found a bad character
+    // or an open string in keeps its errors only. The tree is built either way.
+    if !diags.iter().any(breaks_the_tokens) {
         diags.append(&mut parser.diags);
     }
     (parser.builder.finish(top), diags)
+}
+
+/// True for the two errors of the lexer that leave a token the language has no
+/// place for, so that the parser's own error next to one is the same cause and
+/// is dropped (P14). An unknown escape is not one of them: the string is still
+/// one whole token, so a syntax error beside it is a second cause.
+fn breaks_the_tokens(diag: &Diagnostic) -> bool {
+    diag.code == CHARACTER_STARTS_NO_TOKEN || diag.code == STRING_NOT_CLOSED
 }
 
 /// The empty span at the end of the last token of a file, which is where an
@@ -322,20 +330,33 @@ mod tests {
         assert!(diags.is_empty());
     }
 
+    /// The codes `source` gives, in the order they come out.
+    fn codes_of(source: &str) -> Vec<u16> {
+        parse_text(source)
+            .1
+            .iter()
+            .map(|diag| diag.code.0)
+            .collect()
+    }
+
     #[test]
-    fn the_diagnostics_of_the_lexer_are_the_only_ones() {
-        // P14: the `Error` token breaks the statement around it, and one cause
-        // gets one error, so the parser's own is dropped.
-        let (_, diags) = parse_text("x = 1 \u{00a7} ;");
-        let codes: Vec<u16> = diags.iter().map(|diag| diag.code.0).collect();
-        assert_eq!(codes, vec![2]);
+    fn a_bad_character_or_an_open_string_is_the_only_error() {
+        // P14: these two leave a token the language has no place for, so the
+        // parser's own error beside one is the same cause and is dropped.
+        assert_eq!(codes_of("x = 1 \u{00a7} ;"), vec![2]);
+        assert_eq!(codes_of("x = \"not closed\ny = 1;\n"), vec![3]);
+    }
+
+    #[test]
+    fn an_unknown_escape_does_not_silence_the_parser() {
+        // P14: the string is still one whole token, so a syntax error next to
+        // it is a second cause.
+        assert_eq!(codes_of("x = \"a\\q\";\ny = (b,);\n"), vec![4, 1]);
     }
 
     #[test]
     fn a_file_the_lexer_likes_keeps_the_errors_of_the_parser() {
-        let (_, diags) = parse_text("x = 1\ny = 2;\n");
-        let codes: Vec<u16> = diags.iter().map(|diag| diag.code.0).collect();
-        assert_eq!(codes, vec![1]);
+        assert_eq!(codes_of("x = 1\ny = 2;\n"), vec![1]);
     }
 
     #[test]

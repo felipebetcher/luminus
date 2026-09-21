@@ -381,13 +381,14 @@ fn a_file_of_garbage_reports_and_ends() {
 // ---- what the lexer leaves behind ------------------------------------------
 
 #[test]
-fn a_bad_escape_is_the_only_error_of_a_string_that_closes() {
-    // The token is a string like any other, so the parser reads the statement.
+fn a_bad_escape_leaves_a_string_the_parser_reads() {
+    // The token is a string like any other, so the parser reads the statement
+    // and has nothing to add.
     assert_eq!(codes("x = \"a\\q\";\n"), vec![4]);
 }
 
 #[test]
-fn a_file_the_lexer_reported_keeps_no_error_of_the_parser() {
+fn a_bad_character_or_an_open_string_keeps_no_error_of_the_parser() {
     // P14: the `Error` token and the open string break the statement around
     // them, and one cause gets one error.
     assert_eq!(codes("x = 1 \u{00a7} 2;\n"), vec![2]);
@@ -395,4 +396,23 @@ fn a_file_the_lexer_reported_keeps_no_error_of_the_parser() {
     // The tree is still built: the statement that follows is there.
     let (tree, _) = run("x = 1 \u{00a7} 2;\ny = 3;\n");
     assert_eq!(tree, "(error)\n(def y\n  (number 3))\n");
+}
+
+#[test]
+fn an_unknown_escape_and_a_syntax_error_are_two_causes() {
+    // P14: a string with a bad escape is still one whole token, so it silences
+    // nothing. Both errors come out, each at its own place.
+    let source = "x = \"a\\q\";\ny = (b,);\n";
+    let (tree, diags) = run(source);
+    assert_eq!(codes(source), vec![4, 1]);
+    // The escape is on the first line and the tuple of one on the second, so
+    // what `parse` gives is already in the order of the positions.
+    assert_eq!(diags[0].loc.span.start, 6);
+    assert_eq!(diags[1].loc.span.start, 15);
+    // The first statement is whole: only the second one failed.
+    assert_eq!(tree, "(def x\n  (str \"a\\q\"))\n(error)\n");
+
+    // The other way round, the lexer still speaks first: `parse` puts its
+    // errors in front and `lus_diag::sort` is what orders them by position.
+    assert_eq!(codes("x = (b,);\ny = \"a\\q\";\n"), vec![4, 1]);
 }

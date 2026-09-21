@@ -1,0 +1,9 @@
+// unknown_escape_and_a_syntax_error.lus
+// An unknown escape does not silence the parser (P14). A string with a bad
+// escape is still one whole token, so the statement around it parses and a
+// syntax error elsewhere is a second cause, not the same one. Both come out:
+// the LUS0004 of the lexer at the backslash, and the LUS0001 of the parser at
+// the tuple of one on the line below.
+
+greeting = "a\qb";   //~ ERROR LUS0004
+single = (a,);       //~ ERROR LUS0001
