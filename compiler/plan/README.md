@@ -186,7 +186,6 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M1.1 | done |
 | M1.2 | done |
 | M1.3 | merged; a wording round and the review of M1 are running |
-| M1.2, M1.3 | not started |
 | G2 parts A and B | written |
 | M2.1 | done |
 | M2.3 | done |
