@@ -487,7 +487,8 @@ fn a_self_name_with_a_declared_type_is_the_definition() {
 #[test]
 fn every_form_that_is_not_built_yet_says_so() {
     let cases = [
-        ("pub T = type { };\n", "a `type` definition"),
+        // A `type` definition is built: M2.7 replaced its stub, and
+        // `elab_inductive.rs` has the tests of the form.
         // The tuple type of this list is built: M2.9 replaced its stub, and
         // `elab_forms.rs` has the tests of the form.
         ("pub n: Nat = match one { };\n", "a `match`"),
@@ -521,13 +522,15 @@ fn a_lambda_and_a_tuple_take_their_type_from_where_they_are_used() {
 // built both; `elab_forms.rs` has the tests of the two forms.
 
 #[test]
-fn a_constructor_of_the_expected_type_reaches_the_stub_of_its_wave() {
-    // Rule 1 of B3 on the table that the test filled by hand.
+fn a_constructor_of_the_expected_type_is_the_constructor() {
+    // Rule 1 of B3 on the table that the test filled by hand. M2.7 built what
+    // was a stub here.
     let out = main("pub n: Nat = zero;\n");
-    assert_eq!(out.codes(), vec!["LUS9001"]);
-    assert_eq!(out.field("what"), vec!["a constructor"]);
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(out.dump, "n : Nat\nn = zero\n");
+    // A definition with no self name is not in scope in its own body.
     let out = main("pub n: Nat = succ(n);\n");
-    assert_eq!(out.codes(), vec!["LUS9001"]);
+    assert_eq!(out.codes(), vec!["LUS1004"]);
 }
 
 #[test]
