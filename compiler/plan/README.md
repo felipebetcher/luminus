@@ -180,8 +180,9 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | WP | State |
 |---|---|
 | M0.0 to M0.3 (waves 0 and 1) | done |
-| M0.4, M0.5, M0.6 (wave 2) | done; the review of M0.4 is running |
-| M0.7 | waits for that review |
+| M0.4, M0.5, M0.6 (wave 2) | done, M0.4 reviewed |
+| M0.7 | running |
+| The test cases of M1 | done |
 | M1.1 | running |
 | M1.2, M1.3 | not started |
 | G2 parts A and B | written |
