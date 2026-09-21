@@ -3,3 +3,64 @@
 /// The big integer a closed `Nat` is kept in. It is re-exported so that the
 /// rest of the compiler needs no direct dependency on `num-bigint`.
 pub use num_bigint::BigUint;
+
+/// `a + b`.
+pub fn add(a: &BigUint, b: &BigUint) -> BigUint {
+    a + b
+}
+
+/// `a - b`, and zero when `b` is the larger: `sub` of the prelude truncates.
+pub fn sub(a: &BigUint, b: &BigUint) -> BigUint {
+    if a >= b { a - b } else { BigUint::ZERO }
+}
+
+/// `a / 2`, rounded down.
+pub fn half(a: &BigUint) -> BigUint {
+    a >> 1u32
+}
+
+/// The number before `a`, or `None` for zero. It is how a `match` on a closed
+/// number finds what `succ` holds.
+pub fn pred(a: &BigUint) -> Option<BigUint> {
+    if *a == BigUint::ZERO {
+        None
+    } else {
+        Some(a - 1u32)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn n(value: u64) -> BigUint {
+        BigUint::from(value)
+    }
+
+    #[test]
+    fn sub_truncates_at_zero() {
+        assert_eq!(sub(&n(7), &n(3)), n(4));
+        assert_eq!(sub(&n(3), &n(7)), n(0));
+        assert_eq!(sub(&n(3), &n(3)), n(0));
+    }
+
+    #[test]
+    fn half_rounds_down() {
+        assert_eq!(half(&n(0)), n(0));
+        assert_eq!(half(&n(1)), n(0));
+        assert_eq!(half(&n(7)), n(3));
+    }
+
+    #[test]
+    fn zero_has_no_number_before_it() {
+        assert_eq!(pred(&n(0)), None);
+        assert_eq!(pred(&n(1)), Some(n(0)));
+    }
+
+    #[test]
+    fn numbers_past_the_machine_word_add_up() {
+        let big = BigUint::from(u64::MAX);
+        assert_eq!(add(&big, &n(1)), BigUint::from(1u128 << 64));
+        assert_eq!(pred(&add(&big, &n(1))), Some(big));
+    }
+}
