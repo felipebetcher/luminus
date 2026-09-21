@@ -42,6 +42,14 @@
 //! results, in the same cycle, which is not `None`. Neither a `jump` nor an arm
 //! of a `switch` goes to `b0`: the entry block of LLVM may have no predecessor.
 //!
+//! Of the declarations of a program: a variant has two constructors or more,
+//! whether or not anything uses it, because one constructor is a record, which
+//! is flattened before the RIR, and none has no value; and no C type of a
+//! symbol holds a code address, straight or as a leaf of the struct it names,
+//! however deep. A function of the program is called with the plain convention
+//! of the emitter, C calls what it is given with its own, and LLVM makes a call
+//! under the wrong convention undefined, silently.
+//!
 //! A value is visible in the block that defines it, after its definition, and
 //! in every block that block dominates. The dominators come from the iterative
 //! algorithm of Cooper, Harvey and Kennedy over a reverse postorder; nothing
@@ -105,6 +113,13 @@ pub enum RirErrorKind {
     JumpToTheEntry,
     /// `code` names a function that has a cycle.
     CodeInACycle(FuncId),
+    /// A C type of a symbol holds a code address, straight or inside a struct.
+    CodeCrossesToC {
+        /// The symbol that takes it or gives it back.
+        symbol: SymbolId,
+        /// Which of its C types holds it.
+        place: CPlace,
+    },
     /// The variant has fewer than two constructors.
     TooFewCtors(VariantId),
     /// The variant holds itself by value, straight or through another.
@@ -194,6 +209,15 @@ pub enum Want {
     IntOrAddress,
     /// Any variant.
     SomeVariant,
+}
+
+/// Which C type of a symbol an error is about.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CPlace {
+    /// One parameter, counted from zero.
+    Param(u32),
+    /// What the symbol gives back.
+    Result,
 }
 
 /// What a count is a count of.
@@ -335,19 +359,52 @@ fn check_layouts(program: &Program, errors: &mut Vec<RirError>) {
 
 /// The symbols: every C type they name is there.
 fn check_symbols(program: &Program, errors: &mut Vec<RirError>) {
+    for (index, symbol) in program.symbols.iter().enumerate() {
+        let id = SymbolId::new(as_index(index));
+        for (number, ctype) in symbol.params.iter().enumerate() {
+            let place = CPlace::Param(as_index(number));
+            check_ctype(program, id, *ctype, place, errors);
+        }
+        if let Some(result) = symbol.result {
+            check_ctype(program, id, result, CPlace::Result, errors);
+        }
+    }
+}
+
+/// One C type of a symbol: what it names is there, and no code address crosses
+/// to C.
+fn check_ctype(
+    program: &Program,
+    symbol: SymbolId,
+    ctype: CType,
+    place: CPlace,
+    errors: &mut Vec<RirError>,
+) {
     let at = Place::program();
-    for symbol in &program.symbols {
-        for ctype in symbol.params.iter().chain(symbol.result.iter()) {
-            match ctype {
-                CType::Int => {}
-                CType::Leaf(ty) => check_ty(program, *ty, at, errors),
-                CType::Struct(id) => {
-                    if program.layout(*id).is_none() {
-                        report(errors, at, RirErrorKind::UnknownLayout(*id));
-                    }
-                }
+    match ctype {
+        CType::Int => {}
+        CType::Leaf(ty) => check_ty(program, ty, at, errors),
+        CType::Struct(id) => {
+            if program.layout(id).is_none() {
+                report(errors, at, RirErrorKind::UnknownLayout(id));
             }
         }
+    }
+    if holds_code(program, ctype) {
+        report(errors, at, RirErrorKind::CodeCrossesToC { symbol, place });
+    }
+}
+
+/// True when a C type holds a code address: as its own leaf, or as a leaf of
+/// the struct it names, however deep. A struct that holds itself gives no
+/// leaves and is an error of its own, so the walk cannot loop.
+fn holds_code(program: &Program, ctype: CType) -> bool {
+    match ctype {
+        CType::Int => false,
+        CType::Leaf(ty) => ty == Ty::Code,
+        CType::Struct(id) => program
+            .layout_leaves(id)
+            .is_ok_and(|leaves| leaves.contains(&Ty::Code)),
     }
 }
 
@@ -1485,6 +1542,11 @@ fn write_kind(
         RirErrorKind::JumpToTheEntry => {
             out.write_str("this goes to b0, and nothing goes to the entry block")
         }
+        RirErrorKind::CodeCrossesToC { symbol, place } => write!(
+            out,
+            "{place} of the symbol {} holds a code address, and a code address may not cross to C",
+            symbol_text(names, *symbol)
+        ),
         RirErrorKind::CodeInACycle(id) => write!(
             out,
             "the function {} is in a cycle, and the address of a function is called with the plain convention",
@@ -1573,6 +1635,15 @@ fn write_kind(
 impl fmt::Display for Want {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.write_str(&want_text(None, *self))
+    }
+}
+
+impl fmt::Display for CPlace {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CPlace::Param(number) => write!(out, "parameter {number}"),
+            CPlace::Result => out.write_str("the result"),
+        }
     }
 }
 

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use lus_backend::rir::build::Builder;
 use lus_backend::rir::parse::parse_program;
-use lus_backend::rir::verify::{Count, RirError, RirErrorKind, Want, verify};
+use lus_backend::rir::verify::{CPlace, Count, RirError, RirErrorKind, Want, verify};
 use lus_backend::rir::{
     Block, BlockId, CArg, CType, CtorDef, End, FuncId, Function, FunctionFacts, Inst, Lay,
     LayoutId, Op, ParamFacts, Program, StringId, Symbol, SymbolId, Ty, ValueId, VariantDef,
@@ -388,29 +388,183 @@ fn a_chain_of_fifty_thousand_blocks_verifies_without_the_rust_stack() {
 
 #[test]
 fn a_variant_has_two_constructors_or_more() {
-    // The reader refuses it too, so the program is built here.
-    assert_eq!(
-        one_of(&one_ctor()),
-        at(
-            None,
-            None,
-            None,
-            RirErrorKind::TooFewCtors(VariantId::new(0))
-        )
+    // The reader refuses each of these, so the programs are built here. The
+    // variant is reported although no function names it.
+    let want = at(
+        None,
+        None,
+        None,
+        RirErrorKind::TooFewCtors(VariantId::new(0)),
     );
+    // No constructor at all: the type has no value.
+    assert_eq!(one_of(&with_ctors(Vec::new())), want);
+    // One constructor with no field.
+    assert_eq!(one_of(&one_ctor()), want);
+    // One constructor with fields: that is a record, which is flattened before
+    // the RIR.
+    assert_eq!(
+        one_of(&with_ctors(vec![CtorDef {
+            name: "only".to_string(),
+            fields: vec![Ty::I64, Ty::Ptr],
+        }])),
+        want
+    );
+}
+
+#[test]
+fn a_variant_of_two_constructors_passes_although_nothing_uses_it() {
+    let built = with_ctors(vec![
+        CtorDef {
+            name: "yes".to_string(),
+            fields: Vec::new(),
+        },
+        CtorDef {
+            name: "no".to_string(),
+            fields: vec![Ty::I64],
+        },
+    ]);
+    assert!(verify(&built).is_ok());
+}
+
+/// A program whose only variant has the constructors it is given.
+fn with_ctors(ctors: Vec<CtorDef>) -> Program {
+    let mut built = Program::new();
+    built.variants.push(VariantDef {
+        name: "One".to_string(),
+        ctors,
+    });
+    built
 }
 
 /// A program whose only variant has one constructor.
 fn one_ctor() -> Program {
-    let mut built = Program::new();
-    built.variants.push(VariantDef {
-        name: "One".to_string(),
-        ctors: vec![CtorDef {
-            name: "only".to_string(),
-            fields: Vec::new(),
-        }],
-    });
-    built
+    with_ctors(vec![CtorDef {
+        name: "only".to_string(),
+        fields: Vec::new(),
+    }])
+}
+
+#[test]
+fn a_code_address_may_not_cross_to_c_as_a_parameter() {
+    let text = "symbol take(code)\n";
+    let error = one(text);
+    assert_eq!(
+        error,
+        at(
+            None,
+            None,
+            None,
+            RirErrorKind::CodeCrossesToC {
+                symbol: SymbolId::new(0),
+                place: CPlace::Param(0),
+            }
+        )
+    );
+    let told = error.describe(&program(text));
+    assert!(told.contains("the symbol take"), "{told}");
+    assert!(told.starts_with("parameter 0 of the symbol take"), "{told}");
+}
+
+#[test]
+fn a_code_address_may_not_cross_to_c_as_a_later_parameter() {
+    assert_eq!(
+        one("symbol take(ptr, i64, code) -> int\n"),
+        at(
+            None,
+            None,
+            None,
+            RirErrorKind::CodeCrossesToC {
+                symbol: SymbolId::new(0),
+                place: CPlace::Param(2),
+            }
+        )
+    );
+}
+
+#[test]
+fn a_code_address_may_not_cross_to_c_as_the_result() {
+    let text = "symbol give(i64) -> code\n";
+    let error = one(text);
+    assert_eq!(
+        error,
+        at(
+            None,
+            None,
+            None,
+            RirErrorKind::CodeCrossesToC {
+                symbol: SymbolId::new(0),
+                place: CPlace::Result,
+            }
+        )
+    );
+    let told = error.describe(&program(text));
+    assert!(told.starts_with("the result of the symbol give"), "{told}");
+}
+
+#[test]
+fn a_code_address_may_not_cross_to_c_inside_a_struct() {
+    assert_eq!(
+        one("layout Holder = struct { i64, code }\nsymbol take(Holder)\n"),
+        at(
+            None,
+            None,
+            None,
+            RirErrorKind::CodeCrossesToC {
+                symbol: SymbolId::new(0),
+                place: CPlace::Param(0),
+            }
+        )
+    );
+}
+
+#[test]
+fn a_code_address_may_not_cross_to_c_inside_a_struct_of_a_struct() {
+    let text = "layout Inner = struct { ptr, code }
+layout Middle = struct { i64, Inner }
+layout Outer = struct { Middle, i64 }
+symbol give() -> Outer
+";
+    assert_eq!(
+        one(text),
+        at(
+            None,
+            None,
+            None,
+            RirErrorKind::CodeCrossesToC {
+                symbol: SymbolId::new(0),
+                place: CPlace::Result,
+            }
+        )
+    );
+}
+
+#[test]
+fn what_is_no_code_address_still_crosses_to_c() {
+    // An address, a machine word, C's `int`, a struct of them, and a variant
+    // of two constructors all cross.
+    clean(
+        "variant Dec { yes; no; }
+layout Pair = struct { i64, ptr }
+layout Deep = struct { Pair, i64 }
+symbol puts(ptr) -> int
+symbol take(Pair, Dec, i64, int)
+symbol give(Deep) -> ptr
+",
+    );
+}
+
+#[test]
+fn a_struct_that_holds_itself_does_not_loop_the_walk_for_a_code_address() {
+    // The struct is an error of its own, and the walk into it stops there.
+    assert_eq!(
+        one("layout Loop = struct { i64, Loop }\nsymbol take(Loop)\n"),
+        at(
+            None,
+            None,
+            None,
+            RirErrorKind::LayoutHoldsItself(LayoutId::new(0))
+        )
+    );
 }
 
 #[test]
