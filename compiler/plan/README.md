@@ -181,7 +181,7 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 |---|---|
 | M0.0 to M0.3 (waves 0 and 1) | done |
 | M0.4, M0.5, M0.6 (wave 2) | done, M0.4 reviewed |
-| M0.7 | running |
+| M0.7 | done: M0 is closed |
 | The test cases of M1 | done |
 | M1.1 | done |
 | M1.2 | running |
