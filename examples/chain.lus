@@ -1,0 +1,166 @@
+// chain.lus
+// A linked stack of u64.
+//
+// At runtime a Stack is one address, and a node is two words in a cell. What
+// says that the addresses form a list is Chain, a permission written in this
+// file. It has two constructors and still no size: every runtime field has no
+// size, and the two results, Chain(head, nil) and Chain(head, cons(...)), can
+// never be confused, so no tag is needed (NoSize, lang.md 3.3). Runtime code
+// may take a Chain apart only where one constructor fits (rule 5 of lang.md
+// 1.3), so the program first learns which one from a comparison with null.
+//
+// A node is read field by field (lang.md 2.10): head.item is the address of
+// the field and perm.item the permission over it, so each read is one load at
+// an offset, as p->item is in C.
+
+import memory (
+    Ptr, Heap, Block, CellPerm, block_not_null, null, eq_ptr, copy_ptr,
+    alloc_cell, free_cell, read, write, clear_cell,
+);
+
+// Node mentions itself inside Ptr(Node). Ptr is extern, and the checker takes
+// an extern or axiom former to be positive in its Type arguments (lang.md 2.4).
+// The layout is finite because a Ptr is one word whatever it points to.
+Node = type Node {
+    node(* item: u64, * next: Ptr(Node));
+};
+
+// ---- The permission --------------------------------------------------------
+
+// Everything reachable from `head`, holding `items` in order.
+Chain = type Chain(head: Ptr(Node), items: List(u64)) {
+    chain_end(at_end: Eq(Ptr(Node), head, null())): Chain(head, nil);
+    chain_node(
+        item: u64,
+        next: Ptr(Node),
+        tail: List(u64),
+        1 block: Block(Node, head, 1),
+        1 perm: CellPerm(Node, head, init(node(item, next)), whole),
+        1 rest: Chain(next, tail),
+    ): Chain(head, cons(item, tail));
+};
+
+// A chain at null holds nothing. A node has a block, and no block is at null.
+chain_nil = function (
+    head: Ptr(Node),
+    items: List(u64),
+    chain: Chain(head, items),
+    at_end: Eq(Ptr(Node), head, null()),
+) -> Eq(List(u64), items, nil) {
+    match chain {
+        chain_end(_) => refl,
+        chain_node(block, perm, rest) => match block_not_null(block)(at_end) { },
+    };
+};
+
+IsCons = type (items: List(u64)) {
+    is_cons(item: u64, tail: List(u64), same: Eq(List(u64), items, cons(item, tail)));
+};
+
+// A chain that is not at null holds at least one item.
+chain_cons = function (
+    head: Ptr(Node),
+    items: List(u64),
+    chain: Chain(head, items),
+    has_node: Not(Eq(Ptr(Node), head, null())),
+) -> IsCons(items) {
+    match chain {
+        chain_end(at_end) => match has_node(at_end) { },
+        chain_node(block, perm, rest) => is_cons(refl),
+    };
+};
+
+// ---- The type --------------------------------------------------------------
+
+pub Stack = type (items: List(u64)) {
+    stack(* head: Ptr(Node), 1 chain: Chain(head, items));
+};
+
+// Nothing is allocated, so no Heap is consumed. An empty Stack bound with `*`
+// is harmless: it owns no memory, and each push on it starts its own chain.
+pub empty = function () -> Stack(nil) {
+    stack(null(), chain_end(refl));
+};
+
+// ---- push ------------------------------------------------------------------
+// One allocation and one store of two words. On failure the Stack comes back.
+
+pub push = function (items: List(u64), 1 heap: Heap, 1 pile: Stack(items), * item: u64)
+    -> tuple (1 heap: Heap, 1 pushed: Result(Stack(cons(item, items)), Stack(items))) {
+    (heap, cell) = alloc_cell(heap, T: Node);
+    some((ptr, block, perm)) = cell else {
+        none => (heap, error(pile)),
+    };
+    perm = write(ptr, perm, node(item, pile.head));
+    (heap, ok(stack(ptr, chain_node(block, perm, pile.chain))));
+};
+
+// ---- pop -------------------------------------------------------------------
+// One comparison, two loads and a free. An empty Stack comes back with the fact
+// that it is empty.
+
+pub Popped = function (items: List(u64)) -> Type {
+    Result(
+        tuple out (
+            * item: u64,
+            tail: List(u64),
+            same: Eq(List(u64), items, cons(out.item, out.tail)),
+            1 pile: Stack(out.tail),
+        ),
+        tuple (1 pile: Stack(items), empty: Eq(List(u64), items, nil)),
+    );
+};
+
+pub pop = function (items: List(u64), 1 heap: Heap, 1 pile: Stack(items))
+    -> tuple (1 heap: Heap, 1 popped: Popped(items)) {
+    no(has_node) = eq_ptr(pile.head, null()) else {
+        // pile.chain is only looked at by the lemma: an erased use, which does
+        // not consume it. `pile` goes back whole.
+        yes(at_end) => (heap, error((pile, chain_nil(pile.chain, at_end)))),
+    };
+    // Tell the checker that the list is a cons. After `refl = same`, `items` is
+    // cons(first, tail) everywhere, and only chain_node fits the type of the
+    // chain, so runtime code may take it apart. None of this is an instruction.
+    is_cons(same, item: first, tail: tail) = chain_cons(pile.chain, has_node);
+    refl = same;
+    chain_node(block, perm, rest, next: next) = pile.chain;
+    // perm : CellPerm(Node, pile.head, init(node(first, next)), whole)
+    (item, item_same, perm.item) = read(pile.head.item, perm.item, copy_u64);
+    (after, after_same, perm.next) = read(pile.head.next, perm.next, copy_ptr());
+    // Both fields are plain data. Emptied one by one, they make the cell empty.
+    perm.item = clear_cell(perm.item, copy_u64);
+    perm.next = clear_cell(perm.next, copy_ptr());
+    heap = free_cell(heap, pile.head, block, perm);
+    // `rest` is a chain from `next`, and the address that was read is `after`.
+    // after_same says they are the same address, so the declared type is
+    // accepted with no cast (lang.md 3.4). The hole in the result is the same
+    // step for `item` and `first`.
+    rest: Chain(after, tail) = rest;
+    (heap, ok((item, _, stack(after, rest))));
+};
+
+// ---- free ------------------------------------------------------------------
+// Pops until the Stack is empty. The list of what is left is erased state, and
+// its length is the measure.
+
+pub free = function (items: List(u64), 1 heap: Heap, 1 pile: Stack(items)) -> Heap {
+    loop drain(heap, items, pile: Stack(items) = pile) decreases length(items) {
+        (heap, popped) = pop(heap, pile);
+        ok((_, same, rest, tail: tail)) = popped else {
+            error((pile, empty)) => {
+                // An empty Stack is one null address and a chain_end: nothing to free.
+                refl = empty;
+                stack(_, chain_end(_)) = pile;
+                heap;
+            },
+        };
+        refl = same;
+        drain(heap, tail, rest);
+    };
+};
+
+// ---- What the backend sees -------------------------------------------------
+// Stack is { head }. Node is { item, next }. Chain, IsCons and both lemmas are gone.
+// push is a malloc and two stores.
+// pop is a compare with null, a load at head, a load at head + 8, and a free.
+// free is a loop around pop with `heap` and `head` in registers.
