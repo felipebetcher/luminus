@@ -1,0 +1,5 @@
+error[LUS0001]: syntax error: found end of file, expected `;`
+ --> examples/empty.lus:1:10
+  |
+1 | let x = 1
+  |          ^

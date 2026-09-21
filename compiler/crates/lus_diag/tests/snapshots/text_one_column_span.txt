@@ -1,0 +1,5 @@
+error[LUS0002]: a character that starts no token: found `x`
+ --> examples/one.lus:1:5
+  |
+1 | let x = 1;
+  |     ^

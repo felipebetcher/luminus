@@ -1,0 +1,9 @@
+error[LUS0001]: syntax error: found `;`, expected an expression
+  --> examples/vec.lus:12:9
+   |
+12 |     foo(;
+   |         ^
+   = found: `;`
+   = expected: an expression
+note: the block starts here
+  --> examples/vec.lus:10:1
