@@ -84,6 +84,8 @@ pub struct Builtins {
     pub u64_type: Option<GlobalId>,
     /// `nat` of `machine.lus`, which reads a `u64` as a `Nat`.
     pub nat_of_u64: Option<GlobalId>,
+    /// `Str` of `effects.lus`, the type of a string literal.
+    pub str_type: Option<GlobalId>,
 }
 
 /// Everything the core knows about the top level of a program.
