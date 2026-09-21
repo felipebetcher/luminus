@@ -10,7 +10,11 @@ main = function (1 world: World) -> World {
     world = puts(world, "hello");
     world = puts(world, "world");
     (world, heap) = open_heap(world);
-    (heap, numbers) = new(heap, 16, T: u64);
+    (heap, made) = new(heap, 16, T: u64);
+    // No memory: there is nothing to free, so the program says so and ends.
+    some(numbers) = made else {
+        none => close_heap(puts(world, "out of memory"), heap),
+    };
     // numbers : Vec(u64, nil). An empty Vec may be freed: length(nil) is
     // zero by computation, so the proof is refl.
     heap = free(heap, numbers, refl);

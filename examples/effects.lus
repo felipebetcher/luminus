@@ -15,7 +15,35 @@ extern Str: Type;                      // string literals; plain data, bind with
 extern puts: function (1 world: World, * text: Str) -> World;
 
 // Memory is a capability carved out of World. A program opens a Heap, threads it
-// through allocations, and closes it. Closing does not check that everything was
-// freed: a leak is allowed, a double free is not.
+// through allocations, and closes it. There is one allocator behind every Heap,
+// so opening two is harmless, and close_heap does nothing at runtime. It does
+// not have to count what is still allocated: a Block (memory.lus) is owned, and
+// only free_cell and free_arr consume one. A main that returns has freed every
+// block it allocated.
 extern open_heap: function (1 world: World) -> tuple (1 world: World, 1 heap: Heap);
 extern close_heap: function (1 world: World, 1 heap: Heap) -> World;
+
+// ---- Stopping --------------------------------------------------------------
+// `exit` ends the process with a status. Its type says it returns, because an
+// extern that returned Empty would be an axiom of falsehood: in an erased
+// position every count is 0, so a proof could call it on the shadow of a World
+// and get its Empty for free.
+//
+// `abort` is the honest version. It is a definition, and its loop is unbounded,
+// so it may not end, and the checker never erases such a definition or lets it
+// stand for a proof (lang.md 2.8). It only gives an Empty where it really runs.
+// What runs is one call to exit. The loop is never taken.
+//
+//   some(block) = found else { none => match abort(world, 1) { } };
+//
+// A match with no branches agrees with any usage (lang.md 2.6), so the owned
+// values in scope at that point are not an error. No cleanup runs: the process
+// is gone.
+
+extern exit: function (1 world: World, * status: u64) -> World;
+
+abort = function (1 world: World, * status: u64) -> Empty {
+    loop spin(world) unbounded {
+        spin(exit(world, status));
+    };
+};

@@ -12,7 +12,7 @@
 // Bindings (`x = ...;`) carry no mark; the checker counts uses. Whether a
 // definition is erased is inferred the same way.
 // Every lemma here has a body. The only assumptions in the library are the
-// `extern` declarations in machine.lus, memory.lus and effects.lus.
+// `extern` declarations in machine.lus, memory.lus, pool.lus and effects.lus.
 // `pub` is omitted in the library files; vec.lus shows the visibility story.
 
 Unit = type { unit; };
@@ -82,16 +82,23 @@ cast = function (
 // ---- Tuples ----------------------------------------------------------------
 // There are no pair types here. A function that returns several values writes a
 // tuple type, and each field carries its own mark:
-//   tuple out (1 heap: Heap, * loc: Loc, 1 perm: PointsTo(T, out.loc, uninit))
-// A field is named through the tuple's own name (`out.loc`), never bare, so a
-// field called `heap` cannot hide a parameter called `heap`. Values and patterns
-// are positional: (heap, loc, perm). See lang.md 2.13.
+//   tuple out (1 got: T, 0 same: Eq(T, out.got, stored), 1 perm: PointsTo(T, loc, uninit))
+// A field is named through the tuple's own name (`out.got`), never bare, so a
+// field called `perm` cannot hide a parameter called `perm`. Values and patterns
+// are positional: (found, same, perm). See lang.md 2.13.
 
 // ---- Option and decisions --------------------------------------------------
 
 Option = type (0 T: Type) {
     none;
     some(1 value: T);
+};
+
+// A result that can fail. Both sides are owned: a function that gives up hands
+// back what it was given, because nothing here can be dropped.
+Result = type (0 T: Type, 0 E: Type) {
+    ok(1 value: T);
+    error(1 reason: E);
 };
 
 // A runtime decision about an erased proposition. Both fields are erased, so at
@@ -339,6 +346,29 @@ nth = function nth(0 T: Type, * items: List(T), * index: Nat, 0 in_bounds: Lt(in
         cons(head, tail) => match index {
             zero => head,
             succ(index1) => nth(tail, index1, lt_pred(in_bounds)),
+        },
+    };
+};
+
+// nth does not depend on which proof of the bound it was given. Two reads of the
+// same index speak of two proofs, and this is what makes them the same element.
+nth_same = function nth_same(
+    0 T: Type,
+    0 items: List(T),
+    0 index: Nat,
+    0 first: Lt(index, length(items)),
+    0 second: Lt(index, length(items)),
+) -> Eq(T, nth(items, index, first), nth(items, index, second)) {
+    match items {
+        nil => match first { },
+        cons(head, tail) => match index {
+            zero => refl,
+            succ(index1) => nth_same(
+                items: tail,
+                index: index1,
+                first: lt_pred(first),
+                second: lt_pred(second),
+            ),
         },
     };
 };

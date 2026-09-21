@@ -79,7 +79,9 @@ pub binary_search = function (0 items: List(u64), 1 vector: Vec(u64, items), * k
 
 // ---- What the backend sees -------------------------------------------------
 // One turn of the loop is: compare, subtract, shift, add, load, compare, compare,
-// and on one side an increment, then a jump to the top. There is no call, no
-// bounds check and no overflow check. `vector` is three words that do not
-// change, so they stay in registers. Found is a tag and an index. Holds, the
-// measure and every proof are gone.
+// and on one side an increment, then a jump to the top. There is no bounds
+// check and no overflow check. The operators are instructions, not calls
+// (lang.md section 5). `get` is a direct call to a function whose body is one
+// load, and inlining it is the optimizer's job, as it is for a small function
+// in C. `vector` is three words that do not change, so they stay in registers.
+// Found is a tag and an index. Holds, the measure and every proof are gone.

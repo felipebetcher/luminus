@@ -7,10 +7,18 @@
 // handles alive. rc.lus is the client.
 //
 // Everything here is an extern with no runtime representation. Every operation
-// compiles to nothing. The checker only sees the protocol:
+// compiles to nothing, which is only right when the content has no size: a
+// permission, or a record of permissions like Cells in rc.lus. Nothing checks
+// that yet (lang.md, Open). The checker only sees the protocol:
 //   - a Share is owned, so every share that is issued is eventually given back;
 //   - opening a pool absorbs one share and hands out the content;
-//   - closing demands the content for the number of shares then outside.
+//   - closing demands the content for the number of shares then outside, and at
+//     least one share outside.
+//
+// No content is ever lost. A share can only be consumed by open, and what open
+// returns can only be closed with a share outside or dissolved with the content
+// handed back. A share that is still around after close_pools could never be
+// consumed, so that program does not check: every pool was dissolved by then.
 //
 // This is the counting permission of separation logic and the LocalInvariant of
 // Verus. Verus stops a pool from being opened twice with a mask of open
@@ -66,13 +74,17 @@ extern issue: function (
     1 opened: Opened(region, R, shares),
 ) -> tuple (1 opened: Opened(region, R, succ(shares)), 1 share: Share(region, R));
 
-// Put back the content for the shares that are outside now.
+// Put back the content for the shares that are outside now. At least one has to
+// be: a pool closed with no share outside could never be opened again, and its
+// content would be lost. With a family R that ignores its index that would be a
+// way to drop any owned value. With no share outside, the way out is dissolve.
 extern close: function (
     0 region: Region,
     0 R: function (0 shares: Nat) -> Type,
     0 shares: Nat,
     1 opened: Opened(region, R, shares),
     1 content: R(shares),
+    0 outside: Lt(zero, shares),
 ) -> Pools(region);
 
 // No share is outside, so nobody can open this pool again. The caller keeps the

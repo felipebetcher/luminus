@@ -4,7 +4,8 @@
 //
 // The value inside the Rc is itself a resource: a Vec has to be freed. No
 // release can lose it. Each one returns an Option, and the Vec it may hold is
-// owned, so the program does not check until every branch frees it.
+// owned, so the program does not check until every branch frees it. The same
+// goes for an allocation that fails: rc_new hands the Vec back.
 
 // Free whatever a release handed back.
 settle = function (
@@ -39,8 +40,22 @@ main = function (1 world: World) -> World {
     // `region` is the erased first field of what open_pools returns. It never
     // leaves main.
     (heap, pools) = open_pools(heap);
-    (heap, numbers) = new(heap, 16, T: u64);
-    (pools, heap, first) = rc_new(pools, heap, numbers);
+    // Out of memory this program stops. Both ways of doing it are here. The
+    // first has nothing allocated yet and calls abort: `heap` and `pools` are
+    // owned and still in scope, and a match with no branches accepts that.
+    (heap, made) = new(heap, 16, T: u64);
+    some(numbers) = made else {
+        none => match abort(world, 1) { },
+    };
+    // The second gets the Vec back from rc_new and leaves in order.
+    (pools, heap, shared) = rc_new(pools, heap, numbers);
+    ok(first) = shared else {
+        error((found, _)) => {
+            heap = free(heap, found, refl);
+            heap = close_pools(heap, pools);
+            close_heap(world, heap);
+        },
+    };
     (pools, first, cloned) = rc_clone(pools, first);
     some(second) = cloned else {
         none => finish(world, heap, pools, first),

@@ -4,7 +4,8 @@
 // Vec(T, items) is indexed by the list of elements it holds, so push returns
 // Vec(T, items ++ [item]) and get returns "the element at index, and a proof that
 // it is nth(items, index)". At runtime a Vec is three words: base, len, cap. The
-// permission, the index and the two facts are erased.
+// permission and the block token have no size, and the index and the two facts
+// are erased.
 //
 // The cost is in writing: each array operation carries a few casts with list
 // lemmas. Nothing of that reaches the binary.
@@ -119,7 +120,8 @@ shape_empty = function (0 T: Type, 0 items: List(T), 0 empty: Eq(Nat, length(ite
 // ---- The type --------------------------------------------------------------
 // The type is exported, the constructor is not: outside this file a Vec can only
 // be made by `new` and destroyed by `free`. base, len and cap are plain data, so
-// they are `*`; perm is the owned permission over the whole block.
+// they are `*`; perm is the owned permission over the whole block, and block is
+// the right to free it, for the `cap` cells it was allocated with.
 
 pub Vec = type Vec(0 T: Type, 0 items: List(T)) {
     vec(
@@ -128,18 +130,26 @@ pub Vec = type Vec(0 T: Type, 0 items: List(T)) {
         * cap: u64,
         0 len_ok: Eq(Nat, nat(len), length(items)),
         0 cap_ok: Le(nat(len), nat(cap)),
+        1 block: Block(T, base, nat(cap)),
         1 perm: Arr(T, base, shape(items, sub(nat(cap), nat(len)))),
     );
 };
 
 // ---- new -------------------------------------------------------------------
 
-pub new = function (0 T: Type, 1 heap: Heap, * cap: u64) -> tuple (1 heap: Heap, 1 vector: Vec(T, nil)) {
-    (heap, base, perm) = alloc_arr(heap, cap, T: T);
+// Allocation can fail, so `new` can: `none` means no memory, and the Heap comes
+// back either way.
+
+pub new = function (0 T: Type, 1 heap: Heap, * cap: u64)
+    -> tuple (1 heap: Heap, 1 vector: Option(Vec(T, nil))) {
+    (heap, array) = alloc_arr(heap, cap, T: T);
+    some((base, block, perm)) = array else {
+        none => (heap, none),
+    };
     // perm : Arr(T, base, replicate(nat(cap), uninit)).
     // The constructor wants shape(nil, sub(nat(cap), nat(0))), which computes
     // to the same list: contents(nil) is nil, nat(0) is zero, sub(n, zero) is n.
-    (heap, vec(base, 0, cap, refl, _, perm));
+    (heap, some(vec(base, 0, cap, refl, _, block, perm)));
 };
 
 // ---- size ------------------------------------------------------------------
@@ -226,7 +236,8 @@ pub push = function (
         Family: function (n) { Arr(T, vector.base, shape(append(items, cons(item, nil)), sub(nat(vector.cap), n))); },
     );
     // The index changes, so this is a new Vec and not `vector` put back together.
-    (heap, vec(vector.base, len1, vector.cap, trans(len1_eq, len_snoc(vector.len_ok)), _, perm));
+    // vector.block moves into it: the block is the same, and so is cap.
+    (heap, vec(vector.base, len1, vector.cap, trans(len1_eq, len_snoc(vector.len_ok)), _, vector.block, perm));
 };
 
 // Full block: allocate a bigger block, move_arr the cells over, free_arr the old
@@ -252,14 +263,21 @@ pub free = function (
     1 vector: Vec(T, items),
     0 empty: Eq(Nat, length(items), zero),
 ) -> Heap {
-    // The Vec ends here: its one owned field is moved out and never put back.
+    // The Vec ends here: its two owned fields are moved out and never put back.
     perm = cast(vector.perm, shape_empty(empty), Family: function (cells) { Arr(T, vector.base, cells); });
-    free_arr(heap, vector.base, perm);
+    // perm covers cap - len empty cells, and the block token says cap. With no
+    // elements len is 0: the hole reads vector.len_ok and `empty`.
+    whole: Eq(Nat, sub(nat(vector.cap), nat(vector.len)), nat(vector.cap)) = _;
+    perm = cast(perm, whole, Family: function (count) { Arr(T, vector.base, replicate(count, uninit)); });
+    free_arr(heap, vector.base, vector.block, perm);
 };
 
 // ---- What the backend sees -------------------------------------------------
 // Vec is { base, len, cap }.
-// get(v, i) is one load at base + i * size_of(T).
+// get(v, i) is one load at base + i * size_of(T): read and at are instructions,
+// and cast, split, join, cell and uncell produce nothing (lang.md section 5).
 // push(v, x) is a compare, a store and an increment, or a call to grow_push.
 // free(v) is one call to free. The Vec cannot be forgotten (it is owned) and cannot
-// be freed with elements inside (the type demands length(items) = 0).
+// be freed with elements inside (the type demands length(items) = 0). It cannot
+// be freed in part either: free_arr wants the block token, and with it the
+// permission over all `cap` cells.

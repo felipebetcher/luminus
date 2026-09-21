@@ -6,6 +6,15 @@
 // that must be used exactly once, they have no size, and each operation states
 // which permission it needs and which it returns. This is the design of Verus
 // (linear ghost permissions) and ATS (views).
+//
+// What the backend does with each extern (lang.md section 5):
+//   instructions   at, read, write, take_cell
+//   nothing        clear_cell, split, join, cell, uncell
+//   a call to C    alloc_cell, alloc_arr (malloc), free_cell, free_arr (free),
+//                  move_arr (memmove)
+// at, the allocators and move_arr need the size of T. The backend fills it in
+// after monomorphization, which is why these are in its table and are not plain
+// external symbols: a symbol sees nothing of an erased T.
 
 extern Loc: Type;                      // a machine address. Plain data: bind with `*`.
 
@@ -20,6 +29,22 @@ Mem = type (0 T: Type) {
     init(0 value: T);
 };
 
+// ---- Blocks ----------------------------------------------------------------
+// Block(T, base, count) is the right to free the block of `count` cells of T that
+// one allocation returned at `base`. It is a token with no size. Allocation is
+// the only source, and free_cell and free_arr consume it together with the
+// permission over the whole block. A permission alone is not enough: split cuts
+// a permission into parts that all look like small blocks, and freeing one part
+// would leave the others pointing into freed memory. ATS pairs malloc with the
+// same kind of token (mfree_gc_v).
+//
+// Allocation can fail, so it says so in its result, like add_u64_checked. `none`
+// is what malloc returning null looks like here, and it also covers a count
+// whose size in bytes does not fit in 64 bits. A program that prefers to stop
+// calls abort (effects.lus) in the `none` branch.
+
+extern Block: function (0 T: Type, 0 base: Loc, 0 count: Nat) -> Type;
+
 // ---- Cells -----------------------------------------------------------------
 
 // Permission over the cell at `loc`, currently in state `state`.
@@ -27,9 +52,18 @@ Mem = type (0 T: Type) {
 extern PointsTo: function (0 T: Type, 0 loc: Loc, 0 state: Mem(T)) -> Type;
 
 extern alloc_cell: function (0 T: Type, 1 heap: Heap)
-    -> tuple out (1 heap: Heap, * loc: Loc, 1 perm: PointsTo(T, out.loc, uninit));
+    -> tuple (
+        1 heap: Heap,
+        1 cell: Option(tuple out (* loc: Loc, 1 block: Block(T, out.loc, 1), 1 perm: PointsTo(T, out.loc, uninit))),
+    );
 
-extern free_cell: function (0 T: Type, 1 heap: Heap, * loc: Loc, 1 perm: PointsTo(T, loc, uninit)) -> Heap;
+extern free_cell: function (
+    0 T: Type,
+    1 heap: Heap,
+    * loc: Loc,
+    1 block: Block(T, loc, 1),
+    1 perm: PointsTo(T, loc, uninit),
+) -> Heap;
 
 // Only into an empty cell. The permission now remembers the value.
 extern write: function (0 T: Type, * loc: Loc, 1 perm: PointsTo(T, loc, uninit), 1 value: T)
@@ -68,13 +102,23 @@ extern at: function (0 T: Type, * base: Loc, * index: u64) -> Loc;
 extern Arr: function (0 T: Type, 0 base: Loc, 0 cells: List(Mem(T))) -> Type;
 
 extern alloc_arr: function (0 T: Type, 1 heap: Heap, * count: u64)
-    -> tuple out (1 heap: Heap, * base: Loc, 1 perm: Arr(T, out.base, replicate(nat(count), uninit)));
+    -> tuple (
+        1 heap: Heap,
+        1 array: Option(tuple out (
+            * base: Loc,
+            1 block: Block(T, out.base, nat(count)),
+            1 perm: Arr(T, out.base, replicate(nat(count), uninit)),
+        )),
+    );
 
+// The permission has to cover the `count` cells the block was allocated with,
+// all of them empty. `count` comes from the type of `block`.
 extern free_arr: function (
     0 T: Type,
     1 heap: Heap,
     * base: Loc,
     0 count: Nat,
+    1 block: Block(T, base, count),
     1 perm: Arr(T, base, replicate(count, uninit)),
 ) -> Heap;
 
