@@ -8,6 +8,11 @@
 //
 // The cost is in writing: each array operation carries a few casts with list
 // lemmas. Nothing of that reaches the binary.
+//
+// The functions reach the fields of a Vec by path (lang.md 2.10): vector.len is
+// read, vector.perm is moved out, worked on and put back, and `vector` alone is
+// the whole Vec again. Only this file can do that, because only this file sees
+// the constructor.
 
 // ---- Specification ---------------------------------------------------------
 
@@ -134,7 +139,7 @@ pub new = function (0 T: Type, 1 heap: Heap, * cap: u64) -> tuple (1 heap: Heap,
     // perm : Arr(T, base, replicate(nat(cap), uninit)).
     // The constructor wants shape(nil, sub(nat(cap), nat(0))), which computes
     // to the same list: contents(nil) is nil, nat(0) is zero, sub(n, zero) is n.
-    (heap, vec(base, 0, cap, refl, arith, perm));
+    (heap, vec(base, 0, cap, refl, _, perm));
 };
 
 // ---- size ------------------------------------------------------------------
@@ -143,14 +148,13 @@ pub new = function (0 T: Type, 1 heap: Heap, * cap: u64) -> tuple (1 heap: Heap,
 
 pub size = function (0 T: Type, 0 items: List(T), 1 vector: Vec(T, items))
     -> tuple out (* count: u64, 0 count_ok: Eq(Nat, nat(out.count), length(items)), 1 vector: Vec(T, items)) {
-    vec(base, len, cap, len_ok, cap_ok, perm) = vector;
-    (len, len_ok, vec(base, len, cap, len_ok, cap_ok, perm));
+    (vector.len, vector.len_ok, vector);
 };
 
 // ---- get -------------------------------------------------------------------
 // Only for copyable T. Returns the element, the fact that it is the index-th one,
 // and the Vec back. No bounds check at runtime: it became the erased `in_bounds`,
-// which the caller obtained from an earlier comparison or from `arith`.
+// which the caller obtained from an earlier comparison or from a hole `_`.
 
 pub get = function (
     0 T: Type,
@@ -164,31 +168,30 @@ pub get = function (
     0 same: Eq(T, out.got, nth(items, nat(index), in_bounds)),
     1 vector: Vec(T, items),
 ) {
-    vec(base, len, cap, len_ok, cap_ok, perm) = vector;
-    spare = sub(nat(cap), nat(len));
-    // View the block as prefix ++ [the element] ++ rest.
+    spare = sub(nat(vector.cap), nat(vector.len));
+    // Move the permission out and view the block as prefix ++ [the element] ++ rest.
     perm = cast(
-        perm,
+        vector.perm,
         shape_at(index: nat(index), in_bounds: in_bounds, spare: spare),
-        Family: function (cells) { Arr(T, base, cells); },
+        Family: function (cells) { Arr(T, vector.base, cells); },
     );
     (prefix, from_index) = split(perm, index, len_take(in_bounds));
     (target, rest) = split(from_index, 1, refl, left: cons(init(nth(items, nat(index), in_bounds)), nil));
-    (found, same, target) = read(at(T, base, index), cell(target), copy);
-    // Reassemble the permission and undo the view.
+    (found, same, target) = read(at(T, vector.base, index), cell(target), copy);
+    // Reassemble the permission, undo the view and put it back.
     from_index = join(1, uncell(target), rest, refl);
     perm = join(index, prefix, from_index, len_take(in_bounds));
-    perm = cast(
+    vector.perm = cast(
         perm,
         sym(shape_at(index: nat(index), in_bounds: in_bounds, spare: spare)),
-        Family: function (cells) { Arr(T, base, cells); },
+        Family: function (cells) { Arr(T, vector.base, cells); },
     );
-    (found, same, vec(base, len, cap, len_ok, cap_ok, perm));
+    (found, same, vector);
 };
 
 // ---- push ------------------------------------------------------------------
 // One comparison, one store, one increment. The increment has no overflow check:
-// len < cap and cap < 2^64 give len + 1 < 2^64, and `arith` sees both.
+// len < cap and cap < 2^64 give len + 1 < 2^64, and the hole `_` sees both.
 
 pub push = function (
     0 T: Type,
@@ -197,31 +200,33 @@ pub push = function (
     1 vector: Vec(T, items),
     1 item: T,
 ) -> tuple (1 heap: Heap, 1 vector: Vec(T, append(items, cons(item, nil)))) {
-    vec(base, len, cap, len_ok, cap_ok, perm) = vector;
-    yes(has_room) = len < cap else {
-        no(_) => grow_push(heap, vec(base, len, cap, len_ok, cap_ok, perm), item),
+    // Both sides use every field of `vector` once: the exit passes it whole,
+    // the rest of the body moves vector.perm out and reads the other fields.
+    yes(has_room) = vector.len < vector.cap else {
+        no(_) => grow_push(heap, vector, item),
     };
     // nat(len) = length(contents(items)): where the block splits. A fact about
-    // a List, so it is a lemma and not `arith`.
-    len_eq = trans(len_ok, sym(len_contents(items: items)));
+    // a List, so it is a lemma and not a hole.
+    len_eq = trans(vector.len_ok, sym(len_contents(items: items)));
     // View the block as contents ++ [empty cell] ++ rest.
-    perm = cast(perm, shape_hole(has_room), Family: function (cells) { Arr(T, base, cells); });
-    (filled, spare) = split(perm, len, len_eq);
+    perm = cast(vector.perm, shape_hole(has_room), Family: function (cells) { Arr(T, vector.base, cells); });
+    (filled, spare) = split(perm, vector.len, len_eq);
     (hole, rest) = split(spare, 1, refl, left: cons(uninit, nil));
-    hole = write(at(T, base, len), cell(hole), item);
+    hole = write(at(T, vector.base, vector.len), cell(hole), item);
     spare = join(1, uncell(hole), rest, refl);
-    perm = join(len, filled, spare, len_eq);
+    perm = join(vector.len, filled, spare, len_eq);
     // perm : Arr(T, base, contents(items) ++ [init(item)] ++ replicate(cap - (len + 1), uninit))
-    perm = cast(perm, shape_snoc(), Family: function (cells) { Arr(T, base, cells); });
+    perm = cast(perm, shape_snoc(), Family: function (cells) { Arr(T, vector.base, cells); });
     // The cast below needs the equation by name, so this is the extern and not `len + 1`.
-    (len1, len1_eq) = succ_u64(len, arith);
+    (len1, len1_eq) = succ_u64(vector.len, _);
     // perm mentions cap - succ(nat(len)); the constructor wants cap - nat(len1).
     perm = cast(
         perm,
         sym(len1_eq),
-        Family: function (n) { Arr(T, base, shape(append(items, cons(item, nil)), sub(nat(cap), n))); },
+        Family: function (n) { Arr(T, vector.base, shape(append(items, cons(item, nil)), sub(nat(vector.cap), n))); },
     );
-    (heap, vec(base, len1, cap, trans(len1_eq, len_snoc(len_ok)), arith, perm));
+    // The index changes, so this is a new Vec and not `vector` put back together.
+    (heap, vec(vector.base, len1, vector.cap, trans(len1_eq, len_snoc(vector.len_ok)), _, perm));
 };
 
 // Full block: allocate a bigger block, move_arr the cells over, free_arr the old
@@ -247,9 +252,9 @@ pub free = function (
     1 vector: Vec(T, items),
     0 empty: Eq(Nat, length(items), zero),
 ) -> Heap {
-    vec(base, len, cap, len_ok, cap_ok, perm) = vector;
-    perm = cast(perm, shape_empty(empty), Family: function (cells) { Arr(T, base, cells); });
-    free_arr(heap, base, perm);
+    // The Vec ends here: its one owned field is moved out and never put back.
+    perm = cast(vector.perm, shape_empty(empty), Family: function (cells) { Arr(T, vector.base, cells); });
+    free_arr(heap, vector.base, perm);
 };
 
 // ---- What the backend sees -------------------------------------------------

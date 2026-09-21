@@ -31,7 +31,11 @@ Cells = type (0 T: Type, 0 count_loc: Loc, 0 value_loc: Loc, 0 value: T, 0 share
 // from rc_new or rc_clone and ends in rc_release.
 //
 // This file has no lemmas. Every fact it needs relates the count to the number
-// of shares, which is linear arithmetic, so `arith` decides it.
+// of shares, which is linear arithmetic, so a hole `_` decides it.
+//
+// A handle and the content of its pool are records, and the functions below
+// reach into them by path (lang.md 2.10): handle.share is moved out and put
+// back, content.count_perm is replaced, and `handle` alone is the whole handle.
 
 pub Rc = type (0 region: Region, 0 T: Type, 0 value: T) {
     rc(
@@ -76,12 +80,11 @@ pub rc_get = function (
     0 same: Eq(T, out.got, value),
     1 handle: Rc(region, T, value),
 ) {
-    rc(count_loc, value_loc, share) = handle;
-    (opened, cells(count_ok, count_perm, value_perm)) = open(pools, share);
-    (opened, share) = issue(opened);
-    (found, same, value_perm) = read(value_loc, value_perm, copy);
-    pools = close(opened, cells(count_ok, count_perm, value_perm));
-    (pools, found, same, rc(count_loc, value_loc, share));
+    (opened, content) = open(pools, handle.share);
+    (opened, handle.share) = issue(opened);
+    (found, same, content.value_perm) = read(handle.value_loc, content.value_perm, copy);
+    pools = close(opened, content);
+    (pools, found, same, handle);
 };
 
 // ---- rc_clone --------------------------------------------------------------
@@ -98,22 +101,22 @@ pub rc_clone = function (
     1 pools: Pools(region),
     1 handle: Rc(region, T, value),
 ) -> tuple (1 pools: Pools(region), 1 handle: Rc(region, T, value), 1 cloned: Option(Rc(region, T, value))) {
-    rc(count_loc, value_loc, share) = handle;
-    (opened, cells(count_ok, count_perm, value_perm)) = open(pools, share);
-    (opened, share) = issue(opened);
-    (count, count_eq, count_perm) = read(count_loc, count_perm, copy_u64);
+    (opened, content) = open(pools, handle.share);
+    (opened, handle.share) = issue(opened);
+    (count, count_eq, content.count_perm) = read(handle.count_loc, content.count_perm, copy_u64);
     some((count1, count1_eq)) = add_u64_checked(1, count) else {
         none => {
-            pools = close(opened, cells(count_ok, count_perm, value_perm));
-            (pools, rc(count_loc, value_loc, share), none);
+            pools = close(opened, content);
+            (pools, handle, none);
         },
     };
     (opened, second) = issue(opened);
-    count_perm = write(count_loc, clear_cell(count_perm, copy_u64), count1);
-    // Two shares are outside now. arith: the cell held others + 1 (count_ok),
-    // `count` is what was read (count_eq), and count1 is 1 + count (count1_eq).
-    pools = close(opened, cells(arith, count_perm, value_perm));
-    (pools, rc(count_loc, value_loc, share), some(rc(count_loc, value_loc, second)));
+    count_perm = write(handle.count_loc, clear_cell(content.count_perm, copy_u64), count1);
+    // Two shares are outside now. The hole: the cell held others + 1
+    // (content.count_ok), `count` is what was read (count_eq), and count1 is
+    // 1 + count (count1_eq). The count changed, so this is a new `cells`.
+    pools = close(opened, cells(_, count_perm, content.value_perm));
+    (pools, handle, some(rc(handle.count_loc, handle.value_loc, second)));
 };
 
 // ---- rc_release ------------------------------------------------------------
@@ -134,27 +137,27 @@ pub rc_release = function (
     1 heap: Heap,
     1 returned: Option(tuple out (1 got: T, 0 same: Eq(T, out.got, value))),
 ) {
-    rc(count_loc, value_loc, share) = handle;
-    (opened, cells(count_ok, count_perm, value_perm), others: others) = open(pools, share);
-    (count, count_eq, count_perm) = read(count_loc, count_perm, copy_u64);
+    // The handle ends here: its share is moved out and never put back.
+    (opened, content, others: others) = open(pools, handle.share);
+    (count, count_eq, content.count_perm) = read(handle.count_loc, content.count_perm, copy_u64);
     no(not_more) = 1 < count else {
         yes(has_more) => {
             // count - 1 needs 1 <= count, which has_more gives.
             count1 = count - 1;
-            count_perm = write(count_loc, clear_cell(count_perm, copy_u64), count1);
-            pools = close(opened, cells(arith, count_perm, value_perm));
+            count_perm = write(handle.count_loc, clear_cell(content.count_perm, copy_u64), count1);
+            pools = close(opened, cells(_, count_perm, content.value_perm));
             (pools, heap, none);
         },
     };
     // The cell held others + 1 and the count is not above 1. Binding the
     // equality turns `others` into zero everywhere, including in the type of
     // `opened`.
-    last: Eq(Nat, others, zero) = arith;
+    last: Eq(Nat, others, zero) = _;
     refl = last;
     pools = dissolve(opened);
-    heap = free_cell(heap, count_loc, clear_cell(count_perm, copy_u64));
-    (found, same, value_perm) = take_cell(value_loc, value_perm);
-    heap = free_cell(heap, value_loc, value_perm);
+    heap = free_cell(heap, handle.count_loc, clear_cell(content.count_perm, copy_u64));
+    (found, same, value_perm) = take_cell(handle.value_loc, content.value_perm);
+    heap = free_cell(heap, handle.value_loc, value_perm);
     (pools, heap, some((found, same)));
 };
 

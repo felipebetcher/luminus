@@ -114,8 +114,8 @@ extern Copy: function (0 T: Type) -> Type;
 // declared unary and the checker keeps closed values in binary, so `3` and
 // succ(succ(succ(zero))) are the same value.
 //
-// add, sub and half are the functions `arith` interprets (lang.md 3.1). The
-// lemmas about Le below are still proved by hand. New code asks `arith`.
+// add, sub and half are the functions a hole `_` interprets (lang.md 3.1). The
+// lemmas about Le below are still proved by hand. New code writes `_`.
 
 Nat = type Nat {
     zero;
@@ -245,6 +245,38 @@ sub_succ = function sub_succ(0 len: Nat, 0 cap: Nat, 0 has_room: Lt(len, cap))
             succ(cap1) => sub_succ(le_pred_both(has_room)),
         },
     };
+};
+
+// ---- Termination -----------------------------------------------------------
+// Acc(n): every chain n > m1 > m2 > ... is finite. To hold an Acc(n) is to hold
+// an Acc(m) for every m below n. A function that takes `0 fuel: Acc(measure)`
+// and calls itself with below(less) recurses structurally on fuel, which is the
+// only recursion the core knows (lang.md 2.8). The `decreases` clause of a loop
+// is sugar for that. Acc has one constructor and only erased fields, so runtime
+// code may take it apart, and nothing of it reaches the binary.
+
+Acc = type Acc(0 n: Nat) {
+    acc(0 below: function (0 m: Nat, 0 less: Lt(m, n)) -> Acc(m));
+};
+
+// Everything below n is accessible. Recursion is on n, which is implicit: both
+// calls are at n1, the predecessor.
+//   less : Le(succ(m), succ(n1))
+//   le_refl        m is n1, and what lies below n1 is the recursive call
+//   le_step(rest)  rest : Lt(m, n1), so m was already below n1
+acc_below = function acc_below(0 n: Nat, 0 m: Nat, 0 less: Lt(m, n)) -> Acc(m) {
+    match n {
+        zero => match less { },
+        succ(n1) => match less {
+            le_refl => acc(function (lower) { acc_below(lower); }),
+            le_step(rest) => acc_below(rest),
+        },
+    };
+};
+
+// Every Nat is accessible. This is what starts a loop: wf_nat().
+wf_nat = function (0 n: Nat) -> Acc(n) {
+    acc(function (less) { acc_below(less); });
 };
 
 // ---- Lists -----------------------------------------------------------------

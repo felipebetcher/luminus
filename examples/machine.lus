@@ -13,9 +13,9 @@
 // only ever used in erased positions, so the backend never needs them.
 //
 // The operators of lang.md 2.12 are these externs: `+` is add_u64, `-` is
-// sub_u64, `/ 2` is half_u64, `<` is lt_u64, `==` is eq_u64. An operator hands
-// the proof argument to `arith`. Call the extern by name when the equation it
-// returns has to be named.
+// sub_u64, `/ 2` is half_u64, `<` is lt_u64, `==` is eq_u64. An operator leaves
+// the proof argument as a hole `_`, which the checker decides (lang.md 3.1).
+// Call the extern by name when the equation it returns has to be named.
 
 extern u64: Type;
 extern nat: function (0 x: u64) -> Nat;          // nat(literal) reduces to the literal
