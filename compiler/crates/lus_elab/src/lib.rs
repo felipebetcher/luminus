@@ -14,6 +14,7 @@ pub mod graph;
 pub mod items;
 pub mod lookup;
 pub mod session;
+pub mod unify;
 
 pub use files::{DiskFiles, Files, ReadError};
 pub use graph::load;
