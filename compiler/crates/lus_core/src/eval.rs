@@ -60,6 +60,19 @@ impl SavedDefs {
     pub fn is_empty(&self) -> bool {
         self.defs.is_empty()
     }
+
+    /// True when every definition of this one is in `other`, at the same
+    /// place: what held here still holds there, and `other` may know more. A
+    /// definition is told by the number it was pushed with, so two pushes of
+    /// one value are two definitions.
+    pub fn is_prefix_of(&self, other: &SavedDefs) -> bool {
+        self.defs.len() <= other.defs.len()
+            && self
+                .defs
+                .iter()
+                .zip(other.defs.iter())
+                .all(|(mine, theirs)| mine.number == theirs.number)
+    }
 }
 
 /// What evaluation reads: the terms, the top level, the metavariables, and the

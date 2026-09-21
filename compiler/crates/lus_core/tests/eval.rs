@@ -1181,6 +1181,26 @@ fn a_cache_is_right_under_saved_definitions_that_come_back() {
 }
 
 #[test]
+fn saved_definitions_know_when_another_stack_only_adds_to_them() {
+    let p = Prelude::new(true);
+    let mut p = p;
+    let mut cx = p.b.take_cx();
+    let none = cx.save_defs();
+    cx.push_def(Lvl(0), Value::Nat(big(3)));
+    let outer = cx.save_defs();
+    cx.push_def(Lvl(1), Value::Nat(big(4)));
+    let inner = cx.save_defs();
+    assert!(none.is_prefix_of(&outer) && none.is_prefix_of(&inner));
+    assert!(outer.is_prefix_of(&inner) && outer.is_prefix_of(&outer));
+    assert!(!inner.is_prefix_of(&outer));
+    // The same value pushed again, in another branch, is another definition.
+    cx.truncate_defs(0);
+    cx.push_def(Lvl(0), Value::Nat(big(3)));
+    let again = cx.save_defs();
+    assert!(!outer.is_prefix_of(&again) && !again.is_prefix_of(&inner));
+}
+
+#[test]
 fn a_unary_sum_of_four_thousand_is_quick() {
     // A clone of a value is one step (m2.md A5). While a constructor held a
     // `Vec` of fields this took seconds and grew fourfold at every doubling.
