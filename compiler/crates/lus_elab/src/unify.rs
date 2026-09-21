@@ -51,6 +51,20 @@ impl UnifyAt {
     }
 }
 
+/// Where a comparison found two values different: the sub-values, the path
+/// to them, and the binders they stand under, outermost first.
+#[derive(Clone, Debug)]
+pub struct Found {
+    /// What was found there.
+    pub left: Value,
+    /// What was expected there.
+    pub right: Value,
+    /// The steps from the top of the comparison to the place.
+    pub path: Vec<Step>,
+    /// The binders between the top and the place, in order.
+    pub under: Vec<Name>,
+}
+
 /// An equation that cannot hold: what LUS2001 is made of.
 #[derive(Clone)]
 pub struct Mismatch {
@@ -60,9 +74,9 @@ pub struct Mismatch {
     pub left: Value,
     /// What was expected.
     pub right: Value,
-    /// The sub-values where the difference is, and the path to them, when the
-    /// comparison got that far.
-    pub found: Option<(Value, Value, Vec<Step>)>,
+    /// The sub-values where the difference is, the path to them, and the
+    /// binders they stand under, when the comparison got that far.
+    pub found: Option<Found>,
     /// The local definitions the values are to be forced and printed under.
     pub defs: SavedDefs,
 }
@@ -151,7 +165,7 @@ impl Postponed {
 
     /// The error this equation reports, with the sub-values a comparison found
     /// when one got that far.
-    fn mismatch(&self, found: Option<(Value, Value, Vec<Step>)>) -> Box<Mismatch> {
+    fn mismatch(&self, found: Option<Found>) -> Box<Mismatch> {
         Box::new(Mismatch {
             at: self.at.clone(),
             left: self.left.clone(),
@@ -256,11 +270,17 @@ impl Unifier {
             Conv::Equal => {}
             Conv::Stuck(_) => self.postponed.push(equation),
             Conv::Different {
-                left, right, path, ..
+                left,
+                right,
+                path,
+                under,
             } => {
-                return Err(UnifyError::Mismatch(
-                    equation.mismatch(Some((left, right, path))),
-                ));
+                return Err(UnifyError::Mismatch(equation.mismatch(Some(Found {
+                    left,
+                    right,
+                    path,
+                    under,
+                }))));
             }
         }
         // A solution may be what another equation was waiting for, and the
@@ -398,13 +418,19 @@ impl Unifier {
                     Ok(Conv::Equal) => {}
                     Ok(Conv::Stuck(_)) => kept.push(equation),
                     Ok(Conv::Different {
-                        left, right, path, ..
+                        left,
+                        right,
+                        path,
+                        under,
                     }) => {
                         // The error is this equation's own, with the values and
                         // the definitions it was made with.
-                        failure = Some(Failed::Mismatch(
-                            equation.mismatch(Some((left, right, path))),
-                        ));
+                        failure = Some(Failed::Mismatch(equation.mismatch(Some(Found {
+                            left,
+                            right,
+                            path,
+                            under,
+                        }))));
                     }
                 }
             }

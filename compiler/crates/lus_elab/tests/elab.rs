@@ -651,11 +651,6 @@ pub one = function (* n: Nat) -> Nat { n; };
 pub other = function (* n: Nat) -> Nat { succ(n); };
 ";
 
-/// True once `Conv::Different` carries `under`, the binders between the top of
-/// the comparison and the place of the difference, and `Mismatch` hands them
-/// on. Until then a sub-value found under a binder cannot be written out.
-const DIFFERENT_CARRIES_UNDER: bool = false;
-
 fn with_show(text: &str) -> (Vec<String>, Vec<String>, String) {
     with_prelude(SHOW, text)
 }
@@ -752,15 +747,6 @@ fn a_difference_under_a_binder_is_written_under_that_binder() {
         difference.iter().any(|entry| entry == "at=the result"),
         "{difference:?}"
     );
-    if !DIFFERENT_CARRIES_UNDER {
-        // The binder is not in scope for the printer, so neither side can be
-        // written out.
-        assert!(
-            difference.iter().any(|entry| entry.ends_with("=?")),
-            "{difference:?}"
-        );
-        return;
-    }
     // `expected` is what the declared type asks for, which is the body of
     // `other`; `found` is what `refl` gives, which is the body of `one`.
     assert!(

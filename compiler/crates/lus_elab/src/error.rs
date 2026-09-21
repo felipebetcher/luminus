@@ -117,15 +117,12 @@ impl Ctx<'_> {
         let was = self.cx_mut().swap_defs(defs);
         let found = self.show(&mismatch.left, &names);
         let expected = self.show(&mismatch.right, &names);
-        let difference = mismatch.found.as_ref().map(|(left, right, path)| {
-            // The binders between the top of the comparison and the place of
-            // the difference. `Conv::Different` carries them as `under` and
-            // `Mismatch` hands them on; until it does, a difference under a
-            // binder prints that binder as `#i`.
-            let under: &[Name] = &[];
-            let left = self.show_under(left, &names, under);
-            let right = self.show_under(right, &names, under);
-            (left, right, steps(path))
+        let difference = mismatch.found.as_ref().map(|found| {
+            // The sub-values stand under the binders the comparison went
+            // through, so they are shown with those names in scope.
+            let left = self.show_under(&found.left, &names, &found.under);
+            let right = self.show_under(&found.right, &names, &found.under);
+            (left, right, steps(&found.path))
         });
         self.cx_mut().swap_defs(was);
         let mut diagnostic = Diagnostic::new(
