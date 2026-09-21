@@ -13,7 +13,7 @@ use lus_core::level::LevelGraph;
 use lus_core::nat::BigUint;
 use lus_core::term::{Binder, Term};
 use lus_core::testing::Prelude;
-use lus_core::value::{Args, Env, Value};
+use lus_core::value::{Args, Env, UnfoldHead, Value};
 
 /// The answer, or a test that fails saying what the core said.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -436,5 +436,141 @@ fn a_constructor_that_does_not_hold_every_field_leaves_the_question_open() {
     let whole = f.pair((f.nat_ty.clone(), f.nat_ty.clone()), (f.zero(), f.var(0)));
     let partial = Value::Ctor(f.pair_of, args(vec![f.nat_ty.clone(), f.nat_ty.clone()]));
     let answer = f.run(1, &[(whole, partial)]);
+    assert!(matches!(answer, Indices::Open { .. }), "found {answer:?}");
+}
+
+// ---- what an answer carries -------------------------------------------------
+
+#[test]
+fn an_open_answer_carries_the_equation_as_it_stood() {
+    // `add` is recursive, so forcing its call gives the `match` of its body.
+    // The answer holds the call as it was written, which is what an error
+    // shows.
+    let mut f = Fixture::new(true);
+    let zero = f.zero();
+    let stuck = f.stuck.clone();
+    let answer = f.run(2, &[(zero, stuck)]);
+    let Indices::Open { left, right } = &answer else {
+        panic!("expected an open answer, found {answer:?}");
+    };
+    assert!(matches!(left, Value::Ctor(..)), "found {left:?}");
+    assert!(
+        matches!(right, Value::Unfold(UnfoldHead::Global(_), _, _)),
+        "found {right:?}"
+    );
+}
+
+#[test]
+fn a_no_answer_carries_the_equation_as_it_stood() {
+    let mut f = Fixture::new(true);
+    let zero = f.zero();
+    let answer = f.run(1, &[(Value::Nat(big(2)), zero)]);
+    let Indices::No { left, right } = &answer else {
+        panic!("expected a refusal, found {answer:?}");
+    };
+    assert!(
+        matches!(left, Value::Nat(n) if *n == big(2)),
+        "found {left:?}"
+    );
+    assert!(matches!(right, Value::Ctor(..)), "found {right:?}");
+}
+
+#[test]
+fn the_fields_of_a_constructor_pair_are_the_equations_that_answer() {
+    // The answer is about the fields and not about the pair they came from.
+    let mut f = Fixture::new(true);
+    let left = f.succ(f.zero());
+    let right = f.succ(f.var(0));
+    let cyclic = f.succ(right.clone());
+    let answer = f.run(1, &[(left, cyclic)]);
+    let Indices::No { left, right } = &answer else {
+        panic!("expected a refusal, found {answer:?}");
+    };
+    // `succ(zero) = succ(succ(n))` gives `zero = succ(n)`.
+    assert!(
+        matches!(left, Value::Ctor(id, _) if *id == f.zero),
+        "found {left:?}"
+    );
+    assert!(
+        matches!(right, Value::Ctor(id, _) if *id == f.succ),
+        "found {right:?}"
+    );
+}
+
+// ---- what an error leaves behind --------------------------------------------
+
+#[test]
+fn an_error_leaves_the_definitions_as_it_found_them() {
+    // A variable defined as itself makes `force` go round until the depth
+    // runs out. The definitions the equations before it made go away all the
+    // same, so the caller can go on and report something else.
+    let mut f = Fixture::new(true);
+    f.cx.push_def(Lvl(0), Value::var(Lvl(0)));
+    let before = f.cx.def_count();
+    let succ = f.succ(f.var(1));
+    let (m, looping, zero) = (f.var(2), f.var(0), f.zero());
+    let answer = unify_indices(
+        &mut f.cx,
+        &mut f.levels,
+        Lvl(3),
+        Origin::CHECKER,
+        &[(succ, m), (looping, zero)],
+    );
+    assert_eq!(answer.err(), Some(CoreError::TooDeep));
+    assert_eq!(f.cx.def_count(), before);
+}
+
+// ---- closed numbers that are far apart --------------------------------------
+
+#[test]
+fn two_closed_numbers_are_compared_as_numbers_and_not_peeled() {
+    // Counting `20000` down to `10001` one `succ` at a time would pass the
+    // depth the core stops at.
+    let mut f = Fixture::new(true);
+    let answer = f.run(0, &[(Value::Nat(big(20000)), Value::Nat(big(10001)))]);
+    assert!(matches!(answer, Indices::No { .. }), "found {answer:?}");
+
+    let answer = f.run(0, &[(Value::Nat(big(20000)), Value::Nat(big(20000)))]);
+    assert_eq!(levels_of(&answer), Vec::<Lvl>::new());
+}
+
+#[test]
+fn a_closed_number_against_a_constructor_still_peels_one() {
+    let mut f = Fixture::new(true);
+    let succ = f.succ(f.var(0));
+    let answer = f.run(1, &[(Value::Nat(big(20000)), succ)]);
+    assert_eq!(levels_of(&answer), vec![Lvl(0)]);
+    let forced = ok(force(&f.cx, Value::var(Lvl(0))));
+    assert!(
+        matches!(forced, Value::Nat(ref n) if *n == big(19999)),
+        "found {forced:?}"
+    );
+}
+
+// ---- a constructor that is not there yet ------------------------------------
+
+#[test]
+fn a_constructor_that_holds_fewer_than_its_parameters_is_open() {
+    // Two `pair`s holding their parameters and no field. Skipping the
+    // parameters without looking made both sides "no fields at all" and the
+    // answer a wrong `Yes`.
+    let mut f = Fixture::new(true);
+    let one = Value::Ctor(f.pair_of, args(vec![f.nat_ty.clone(), f.nat_ty.clone()]));
+    let other = Value::Ctor(f.pair_of, args(vec![f.pair_ty.clone(), f.nat_ty.clone()]));
+    let answer = f.run(0, &[(one, other)]);
+    assert!(matches!(answer, Indices::Open { .. }), "found {answer:?}");
+}
+
+#[test]
+fn a_constructor_that_holds_fewer_than_its_fields_is_open_on_either_side() {
+    let mut f = Fixture::new(true);
+    let whole = f.pair((f.nat_ty.clone(), f.nat_ty.clone()), (f.zero(), f.var(0)));
+    let partial = Value::Ctor(
+        f.pair_of,
+        args(vec![f.nat_ty.clone(), f.nat_ty.clone(), f.zero()]),
+    );
+    let answer = f.run(1, &[(whole.clone(), partial.clone())]);
+    assert!(matches!(answer, Indices::Open { .. }), "found {answer:?}");
+    let answer = f.run(1, &[(partial, whole)]);
     assert!(matches!(answer, Indices::Open { .. }), "found {answer:?}");
 }

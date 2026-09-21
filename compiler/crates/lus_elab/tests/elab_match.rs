@@ -1,27 +1,30 @@
 //! The tests of M2.8: `match`, index unification in the elaborator, and the
 //! pattern binding (m2.md B11, `lang.md` 2.6 and 2.7).
 //!
-//! `type` is M2.7, so the types a test matches on are put behind the `axiom`s
-//! of a prelude written here, exactly as `elab_lib` puts `Nat` behind its own.
-//! The section at the end holds what needs another package of wave B-2 and is
-//! gated on [`WAVE_B2_MERGED`].
+//! The types a test matches on are put behind the `axiom`s of a prelude
+//! written here, exactly as `elab_lib` puts `Nat` behind its own: the fixture
+//! stays the same whichever package of wave B-2 built `type`.
+//!
+//! A test that has to know what a term MEANS and not only what it prints
+//! evaluates it with [`evaluating`], which calls a definition on numbers and
+//! writes the normal form out.
 
 mod elab_lib;
 
-use lus_core::ids::{CtorId, Ix, Mark, Origin, TermId, TypeConId};
+use lus_core::eval::eval;
+use lus_core::ids::{CtorId, Ix, Lvl, Mark, Origin, TermId, TypeConId};
+use lus_core::nat::BigUint;
+use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::{CtorDecl, GlobalDecl, GlobalKind, TypeConDecl};
 use lus_core::term::{Binder, Term, Unfold};
+use lus_core::value::Env;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_elab::ctx::{CtorInfo, Ctx, TypeInfo};
 use lus_elab::items::ItemRef;
 use lus_elab::session::Session;
+use lus_elab::top::Elaboration;
 use lus_elab::{dump, top};
 use lus_syntax::intern::Symbol;
-
-/// True once the rest of wave B-2 is merged, so that a test which needs
-/// `type`, a tuple, a lambda or a path from the source can run. The
-/// orchestrator flips it at the merge.
-const WAVE_B2_MERGED: bool = true;
 
 /// The `prelude` every test of this file gets. Each `axiom` has an inductive
 /// type put behind it by [`prepare`].
@@ -37,6 +40,10 @@ pub axiom up: function (* n: Nat) -> Nat;
 pub axiom same: function (T: Type, * x: T) -> Eq(T, x, x);
 pub axiom rebuild: function (T: Type, k: Nat, * h: T, * t: Vec(T, k)) -> Vec(T, up(k));
 pub axiom told: function (l: Nat, r: Nat, * e: Eq(Nat, add(l, r), add(l, r))) -> Nat;
+pub axiom Copy: function (T: Type) -> Type;
+pub sum = function sum(* a: Nat, * b: Nat) -> Nat {
+    match a { zero => b, succ(a1) => succ(sum(a1, b)), };
+};
 ";
 
 /// The `machine` every test gets, which nothing here uses but the run reads.
@@ -46,6 +53,8 @@ const MACHINE: &str = "pub extern u64: Type;\n";
 struct Out {
     diagnostics: Vec<Diagnostic>,
     dump: String,
+    /// What the probe of [`evaluating`] computed, when a test asked for one.
+    value: Option<String>,
 }
 
 impl Out {
@@ -113,8 +122,18 @@ fn main(text: &str) -> Out {
     run(&[("main.lus", text)])
 }
 
-/// The same, with files of the caller's own.
+/// The same, and then `name(args)` evaluated to its normal form, so that a
+/// test can say what a term means and not only what it prints.
+fn evaluating(text: &str, name: &str, args: &[u64]) -> Out {
+    run_probing(&[("main.lus", text)], Some((name, args)))
+}
+
+/// The same as [`main`], with files of the caller's own.
 fn run(files: &[(&str, &str)]) -> Out {
+    run_probing(files, None)
+}
+
+fn run_probing(files: &[(&str, &str)], probe: Option<(&str, &[u64])>) -> Out {
     let mut all: Vec<(&str, &str)> =
         vec![("lib/prelude.lus", PRELUDE), ("lib/machine.lus", MACHINE)];
     all.extend_from_slice(files);
@@ -132,10 +151,35 @@ fn run(files: &[(&str, &str)]) -> Out {
         Some(module) => dump::print_module(&mut elaboration, module),
         None => String::new(),
     };
+    let value = probe.and_then(|(name, args)| evaluated(&mut elaboration, name, args));
     Out {
         diagnostics: elaboration.diagnostics().to_vec(),
         dump,
+        value,
     }
+}
+
+/// `name(args)` in what the run built, evaluated whole and written out. It is
+/// how a test tells a term that means the right thing from one that only
+/// prints the right way.
+fn evaluated(run: &mut Elaboration, name: &str, args: &[u64]) -> Option<String> {
+    let global = run
+        .definitions()
+        .iter()
+        .find(|defined| run.ctx().text_of(defined.name) == name)?
+        .global;
+    let ctx = run.ctx_mut();
+    let head = ctx.add(Term::Global(global), Origin::CHECKER);
+    let mut written = Vec::with_capacity(args.len());
+    for number in args {
+        let id = ctx.cx_mut().store_mut().add_nat(BigUint::from(*number));
+        written.push(ctx.add(Term::Nat(id), Origin::CHECKER));
+    }
+    let range = ctx.cx_mut().store_mut().add_terms(&written);
+    let call = ctx.add(Term::App(head, range), Origin::CHECKER);
+    let value = eval(ctx.cx(), &Env::empty(), call).ok()?;
+    let term = quote(ctx.cx_mut(), Lvl(0), &value, QuoteMode::Unfolded).ok()?;
+    Some(ctx.print(term, &[]))
 }
 
 // ---- the types behind the axioms --------------------------------------------
@@ -711,7 +755,8 @@ fn a_branch_the_indices_rule_out_is_unreachable() {
                   };\n";
     let out = main(source);
     assert_eq!(out.codes(), vec!["LUS2003"]);
-    assert_eq!(out.field("indices"), vec!["succ(n)", "0"]);
+    // The index is shown as the program wrote it, not as `up` unfolds.
+    assert_eq!(out.field("indices"), vec!["up(n)", "0"]);
     assert_eq!(out.line(source), 3);
 }
 
@@ -741,7 +786,9 @@ fn a_match_on_a_type_with_no_constructors_needs_no_branch() {
 
 #[test]
 fn an_index_that_is_a_stuck_call_cannot_be_decided() {
-    let source = "pub f = function (a: Nat, b: Nat, * p: Le(0, add(a, b))) -> Nat {\n\
+    // `sum` is recursive, so forcing it gives the `match` of its body. The
+    // error shows the call as it was written.
+    let source = "pub f = function (a: Nat, b: Nat, * p: Le(0, sum(a, b))) -> Nat {\n\
                   \x20   match p {\n\
                   \x20       le_refl => a,\n\
                   \x20       le_step(rest) => a,\n\
@@ -750,6 +797,7 @@ fn an_index_that_is_a_stuck_call_cannot_be_decided() {
     let out = main(source);
     assert_eq!(out.codes(), vec!["LUS2005"]);
     assert_eq!(out.field("constructor"), vec!["le_refl"]);
+    assert_eq!(out.field("equation"), vec!["`0` = `sum(a, b)`"]);
     assert_eq!(out.line(source), 2, "the marker is at the scrutinee");
 }
 
@@ -773,7 +821,7 @@ fn a_nil_branch_on_a_vector_of_succ_is_unreachable() {
                   };\n";
     let out = main(source);
     assert_eq!(out.codes(), vec!["LUS2003"]);
-    assert_eq!(out.field("indices"), vec!["0", "succ(n)"]);
+    assert_eq!(out.field("indices"), vec!["0", "up(n)"]);
     assert_eq!(out.line(source), 3);
 }
 
@@ -1029,15 +1077,11 @@ fn an_equation_postponed_inside_a_branch_is_solved_after_it() {
     assert_eq!(out.codes(), Vec::<String>::new());
 }
 
-// ---- what needs the rest of wave B-2 ----------------------------------------
+// ---- tuples and a type written in the source --------------------------------
 
-/// A `match` on a tuple is step 6 of B11 and needs a tuple type, which M2.9
-/// builds. The rule is pinned here and runs once that package is merged.
+/// A `match` on a tuple is step 6 of B11.
 #[test]
 fn a_match_on_a_tuple_binds_every_field() {
-    if !WAVE_B2_MERGED {
-        return;
-    }
     let out = main(
         "pub f = function (* p: tuple (* a: Nat, * b: Nat)) -> Nat {\n\
          \x20   match p { (a, b) => a, };\n\
@@ -1052,9 +1096,6 @@ fn a_match_on_a_tuple_binds_every_field() {
 /// is (`lang.md` 2.7).
 #[test]
 fn a_tuple_binding_takes_every_field() {
-    if !WAVE_B2_MERGED {
-        return;
-    }
     let out = main(
         "pub f = function (* p: tuple (* a: Nat, * b: Nat)) -> Nat {\n\
          \x20   (a, b) = p;\n\
@@ -1064,13 +1105,10 @@ fn a_tuple_binding_takes_every_field() {
     assert_eq!(out.codes(), Vec::<String>::new());
 }
 
-/// A `type` written in the source, which M2.7 builds: the same `match` with
-/// nothing put behind an `axiom`.
+/// A `type` written in the source: the same `match` with nothing put behind
+/// an `axiom`.
 #[test]
 fn a_match_on_a_type_written_in_the_source() {
-    if !WAVE_B2_MERGED {
-        return;
-    }
     let out = main(
         "pub Bit = type Bit { off; on; };\n\
          pub g = function (* b: Bit) -> Nat {\n\
@@ -1078,4 +1116,225 @@ fn a_match_on_a_type_written_in_the_source() {
          };\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
+}
+
+// ---- nested patterns beside one another -------------------------------------
+//
+// Each nested match stands inside the one before it, so a field's variable has
+// a different index in each. These evaluate the term and do not only read it.
+
+/// Two one-constructor types, so that every nested pattern is the only case.
+const NESTED: &str = "\
+pub Two = type Two { two(* x: Nat, * y: Nat); };
+pub Four = type Four { four(* l: Two, * r: Two); };
+pub Six = type Six { six(* l: Two, * m: Two, * r: Two); };
+pub Deep = type Deep { deep(* l: Four, * r: Two); };
+";
+
+#[test]
+fn two_nested_fields_in_one_pattern_read_their_own_variables() {
+    let out = evaluating(
+        &format!(
+            "{NESTED}\
+             pub g = function (* a: Nat, * b: Nat, * c: Nat, * d: Nat) -> Nat {{\n\
+             \x20   f: Four = four(two(a, b), two(c, d));\n\
+             \x20   match f {{ four(two(q, r), two(s, t)) => s, }};\n\
+             }};\n"
+        ),
+        "g",
+        &[1, 2, 3, 4],
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    // `s` is the third number. Reading the second nested match at the depth
+    // the first one left gave `r`, or a term that could not be evaluated.
+    assert_eq!(out.value, Some("3".to_string()));
+}
+
+#[test]
+fn each_of_three_nested_fields_reads_its_own_variable() {
+    for (want, body) in [("1", "q"), ("3", "s"), ("6", "w")] {
+        let out = evaluating(
+            &format!(
+                "{NESTED}\
+                 pub g = function (* a: Nat, * b: Nat, * c: Nat,\n\
+                 \x20                 * d: Nat, * e: Nat, * f: Nat) -> Nat {{\n\
+                 \x20   x: Six = six(two(a, b), two(c, d), two(e, f));\n\
+                 \x20   match x {{ six(two(q, r), two(s, t), two(v, w)) => {body}, }};\n\
+                 }};\n"
+            ),
+            "g",
+            &[1, 2, 3, 4, 5, 6],
+        );
+        assert_eq!(out.codes(), Vec::<String>::new(), "for {body}");
+        assert_eq!(out.value, Some(want.to_string()), "for {body}");
+    }
+}
+
+#[test]
+fn a_nested_pattern_inside_a_nested_pattern_beside_another_one() {
+    let out = evaluating(
+        &format!(
+            "{NESTED}\
+             pub g = function (* a: Nat, * b: Nat, * c: Nat,\n\
+             \x20                 * d: Nat, * e: Nat, * f: Nat) -> Nat {{\n\
+             \x20   x: Deep = deep(four(two(a, b), two(c, d)), two(e, f));\n\
+             \x20   match x {{ deep(four(two(q, r), two(s, t)), two(v, w)) => w, }};\n\
+             }};\n"
+        ),
+        "g",
+        &[1, 2, 3, 4, 5, 6],
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(out.value, Some("6".to_string()));
+}
+
+#[test]
+fn two_nested_tuple_fields_in_one_pattern_read_their_own_variables() {
+    // The same shape with tuples, which bind every field in one branch.
+    let out = evaluating(
+        "pub g = function (* a: Nat, * b: Nat, * c: Nat, * d: Nat) -> Nat {\n\
+         \x20   p: tuple (* l: tuple (* x: Nat, * y: Nat), * r: tuple (* x: Nat, * y: Nat))\n\
+         \x20       = ((a, b), (c, d));\n\
+         \x20   match p { ((q, r), (s, t)) => s, };\n\
+         };\n",
+        "g",
+        &[1, 2, 3, 4],
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(out.value, Some("3".to_string()));
+}
+
+// ---- what LUS2003 says ------------------------------------------------------
+
+#[test]
+fn a_second_branch_for_a_real_constructor_is_no_variable() {
+    // The first branch is `zero`, a constructor of `Nat`, so the message says
+    // that it already covers this one and not that it is a variable.
+    let source = "pub f = function (* n: Nat) -> Nat {\n\
+                  \x20   match n {\n\
+                  \x20       zero => n,\n\
+                  \x20       succ(p) => p,\n\
+                  \x20       zero => n,\n\
+                  \x20   };\n\
+                  };\n";
+    let out = main(source);
+    assert_eq!(out.codes(), vec!["LUS2003"]);
+    assert!(
+        !out.only().message.contains("is a variable here"),
+        "{}",
+        out.only().message
+    );
+    assert!(
+        out.only().message.contains("`zero` already covers it"),
+        "{}",
+        out.only().message
+    );
+}
+
+#[test]
+fn a_catch_all_where_nothing_fits_blames_no_branch() {
+    // No constructor of `Le(up(n), 0)` fits, so the catch-all can never be
+    // taken and there is no earlier branch to point at.
+    let source = "pub f = function (n: Nat, * p: Le(up(n), 0)) -> Nat {\n\
+                  \x20   match p { rest => n, };\n\
+                  };\n";
+    let out = main(source);
+    assert_eq!(out.codes(), vec!["LUS2003"]);
+    assert!(
+        out.only()
+            .message
+            .contains("no constructor of this type fits"),
+        "{}",
+        out.only().message
+    );
+    assert!(out.only().notes.is_empty(), "it points at nothing else");
+    assert_eq!(out.line(source), 2);
+}
+
+// ---- a scrutinee that is a top-level name -----------------------------------
+
+#[test]
+fn a_global_scrutinee_is_a_path_and_gets_no_binding() {
+    let out = main(
+        "pub three: Nat = 3;\n\
+         pub f = function () -> Nat {\n\
+         \x20   match three { zero => 0, succ(p) => p, };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    let body = out.body("f");
+    assert!(body.contains("match three {"), "{body}");
+    assert!(!body.contains("_: Nat = three;"), "{body}");
+}
+
+// ---- an unknown among the indices -------------------------------------------
+
+#[test]
+fn an_index_the_checker_has_not_worked_out_is_cannot_infer() {
+    // The length of the vector is a hole, so index unification meets an
+    // unknown. What cannot be decided is the unknown, not the constructor
+    // (m2.md B11).
+    let source = "pub f = function (T: Type, * v: Vec(T, _)) -> Nat {\n\
+                  \x20   match v { nil => 0, cons(head, tail) => 1, };\n\
+                  };\n";
+    let out = main(source);
+    assert_eq!(out.codes(), vec!["LUS2002"]);
+    assert!(
+        out.only()
+            .message
+            .contains("cannot tell which constructors fit"),
+        "{}",
+        out.only().message
+    );
+    assert_eq!(out.field("waiting").len(), 1);
+    assert_eq!(out.line(source), 2, "the marker is at the scrutinee");
+}
+
+// ---- the failing files ------------------------------------------------------
+
+/// Every file of `compiler/tests/elab/fail/` whose marker carries a code of
+/// this package, run against the prelude of this file.
+///
+/// They are written against `examples/prelude.lus`, which the ladder of M2.10
+/// wires up; each of these uses only names this fixture also has, so the code
+/// and the line can be checked now.
+const FAILING: &[&str] = &[
+    "a_binding_that_is_not_the_only_case",
+    "a_binding_whose_index_is_a_stuck_call",
+    "a_branch_after_a_misspelled_constructor",
+    "a_branch_that_indices_rule_out",
+    "a_catch_all_with_nothing_left",
+    "a_constructor_with_no_branch",
+    "a_match_on_a_function",
+    "a_match_on_an_axiom_type",
+    "a_match_on_an_extern_type",
+    "a_second_branch_for_one_constructor",
+    "an_index_that_is_a_stuck_call",
+];
+
+#[test]
+fn the_failing_files_of_this_package_say_what_their_markers_do() {
+    for name in FAILING {
+        let path = lus_testkit::repo_root()
+            .join("compiler/tests/elab/fail")
+            .join(name)
+            .join("main.lus");
+        let source = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+        let out = main(&source);
+        let mut found: Vec<(u32, String)> = out
+            .diagnostics
+            .iter()
+            .map(|diag| (line_of(&source, diag.loc.span.start), diag.code.to_string()))
+            .collect();
+        found.sort();
+        assert_eq!(found, lus_testkit::expectations(&source), "in {name}");
+    }
+}
+
+/// The 1-based line a byte offset falls on.
+fn line_of(source: &str, offset: u32) -> u32 {
+    let offset = (offset as usize).min(source.len());
+    let before = source.get(..offset).unwrap_or("");
+    u32::try_from(before.lines().count().max(1)).unwrap_or(1)
 }

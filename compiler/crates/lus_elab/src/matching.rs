@@ -20,12 +20,15 @@
 use std::rc::Rc;
 
 use lus_core::error::CoreError;
-use lus_core::ids::{CtorId, Lvl, Name, Origin, TermId, TypeConId};
+use lus_core::eval::{Unfolding, force_at_with};
+use lus_core::ids::{CtorId, Lvl, MetaId, Name, Origin, TermId, TypeConId};
 use lus_core::index_unify::{Indices, unify_indices};
 use lus_core::level::LevelGraph;
+use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, BranchData, LetData, MatchData, Term};
 use lus_core::value::{Closure, Env, Head, Lazy, Value};
+use lus_core::zonk::has_unsolved_meta;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::{Branch, ExprId, FieldPat, Ident, MatchId, Pat, PatId, Range};
@@ -339,11 +342,11 @@ fn inductive(
                     return Err(ElabError::Core(CoreError::BadId));
                 };
                 if let Some(covered) = covered_by(&taken, position) {
-                    return Err(unreachable(ctx, cases, case.pat, covered, None));
+                    return Err(unreachable(ctx, cases, case.pat, covered, Some(type_con)));
                 }
                 if let Some(Fit::No(left, right)) = fits.get(position) {
-                    let clash = (left.clone(), right.clone());
-                    return Err(unreachable(ctx, cases, case.pat, place, Some(clash)));
+                    let (left, right) = (left.clone(), right.clone());
+                    return Err(ruled_out(ctx, case.pat, left, right));
                 }
                 if let Some(slot) = taken.get_mut(position) {
                     *slot = Taken::Branch(place);
@@ -358,9 +361,14 @@ fn inductive(
                     .collect();
                 if free.is_empty() {
                     // A catch-all takes every constructor that fits and has no
-                    // branch yet; with none left it can never be taken.
-                    let covered = last_branch(&taken).unwrap_or(place);
-                    return Err(unreachable(ctx, cases, case.pat, covered, None));
+                    // branch yet; with none left it can never be taken. With
+                    // no earlier branch to blame, nothing fits at all.
+                    return match last_branch(&taken) {
+                        Some(covered) => {
+                            Err(unreachable(ctx, cases, case.pat, covered, Some(type_con)))
+                        }
+                        None => Err(nothing_fits(ctx, case.pat)),
+                    };
                 }
                 for position in free {
                     if let Some(slot) = taken.get_mut(position) {
@@ -458,17 +466,17 @@ fn probe(
     let made: Elab<_> = (|ctx: &mut Ctx| {
         let fields = open_declared(ctx, ctor, params)?;
         let answer = index_answer(ctx, ctor, params, &fields, indices, origin)?;
+        // The two values mention the fields, which go out of scope below, so
+        // they are written out here.
         Ok(match answer {
             Indices::Yes(_) => Answer::Yes,
-            // The two values mention the fields, which go out of scope below,
-            // so they are written out here.
             Indices::No { left, right } => {
-                let names = ctx.names();
-                Answer::No(ctx.show(&left, &names), ctx.show(&right, &names))
+                Answer::No(written(ctx, &left)?.0, written(ctx, &right)?.0)
             }
             Indices::Open { left, right } => {
-                let names = ctx.names();
-                Answer::Open(ctx.show(&left, &names), ctx.show(&right, &names))
+                let (left, one) = written(ctx, &left)?;
+                let (right, other) = written(ctx, &right)?;
+                Answer::Open(left, right, one.or(other))
             }
         })
     })(ctx);
@@ -477,8 +485,13 @@ fn probe(
     match made? {
         Answer::Yes => Ok(Fit::Yes),
         Answer::No(left, right) => Ok(Fit::No(left, right)),
+        // What the checker cannot decide is the unknown, not the constructor
+        // (m2.md B11, what M2.8 chose).
+        Answer::Open(left, right, Some(meta)) => {
+            Err(cannot_infer_index(ctx, meta, left, right, origin))
+        }
         // No branch is read yet, so LUS2005 stands at the scrutinee.
-        Answer::Open(left, right) => Err(may_not_fit(ctx, ctor, left, right, origin)),
+        Answer::Open(left, right, None) => Err(may_not_fit(ctx, ctor, left, right, origin)),
     }
 }
 
@@ -489,8 +502,24 @@ enum Answer {
     Yes,
     /// It cannot fit: the two indices that clash.
     No(String, String),
-    /// No rule settles it: the two sides of the equation.
-    Open(String, String),
+    /// No rule settles it: the two sides of the equation, and the unsolved
+    /// unknown one of them mentions, when there is one.
+    Open(String, String, Option<MetaId>),
+}
+
+/// A value as an error shows it, and the first unsolved unknown it mentions.
+///
+/// `Ctx::show` forces first, so `add(a, b)` would come out as the `match` its
+/// body unfolds to. Here the value is forced through solved metas and defined
+/// variables only and quoted `Folded`, so an index reads as the program wrote
+/// it. The unknown is read off that same term.
+fn written(ctx: &mut Ctx, value: &Value) -> Elab<(String, Option<MetaId>)> {
+    let depth = ctx.depth();
+    let value = force_at_with(ctx.cx(), value.clone(), 0, Unfolding::No)?;
+    let term = quote(ctx.cx_mut(), depth, &value, QuoteMode::Folded)?;
+    let unknown = has_unsolved_meta(ctx.cx(), term);
+    let names = ctx.names();
+    Ok((ctx.print(term, &names), unknown))
 }
 
 /// The fields of a constructor as `Bound` locals with their declared names:
@@ -643,8 +672,10 @@ fn body_of(ctx: &mut Ctx, case: &Case, expected: &Value, rest: Rest<'_, '_>) -> 
 /// A field whose pattern is not a name is taken apart by a nested match on a
 /// fresh variable, around the branch body (B11 step 4).
 struct Nested {
-    /// The variable the field was bound to, read where the body stands.
-    term: TermId,
+    /// The level of the variable the field was bound to. It is a level and
+    /// not an index because each nested match stands inside the one before
+    /// it, so the same variable has a different index in each.
+    level: Lvl,
     /// Its type.
     ty: Value,
     /// The pattern that takes it apart.
@@ -652,6 +683,10 @@ struct Nested {
 }
 
 /// Wraps the body in one nested match for each field that asked for one.
+///
+/// The variable of a field is written out here and not where the fields were
+/// pushed: the nested matches open one inside the next, each with binders of
+/// its own, so an index taken once would be stale by the second one.
 fn open_nested(
     ctx: &mut Ctx,
     nested: &[Nested],
@@ -661,10 +696,13 @@ fn open_nested(
     let Some((first, later)) = nested.split_first() else {
         return body(ctx);
     };
+    let origin = ctx.origin_of_pat(first.pat);
+    let Some(ix) = first.level.to_index(ctx.depth()) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let term = ctx.add(Term::Var(ix), origin);
     let mut inner = |ctx: &mut Ctx| open_nested(ctx, later, expected, body);
-    pattern::bind_pattern(
-        ctx, first.term, &first.ty, first.pat, None, expected, &mut inner,
-    )
+    pattern::bind_pattern(ctx, term, &first.ty, first.pat, None, expected, &mut inner)
 }
 
 /// The catch-all: elaborated once, with its name a transparent binding equal
@@ -910,7 +948,7 @@ fn open_fields(
     let mut env = outer;
     let mut values = Vec::with_capacity(binders.len());
     let mut names = Vec::with_capacity(binders.len());
-    let mut levels: Vec<(Lvl, Value, PatId)> = Vec::new();
+    let mut nested: Vec<Nested> = Vec::new();
     for (at, binder) in binders.iter().enumerate() {
         let ty = ctx.eval_in(&env, binder.ty)?;
         let found = slots.get(at).copied().flatten();
@@ -930,23 +968,15 @@ fn open_fields(
         values.push(value);
         names.push(name);
         if let BoundAs::Nested(inner) = bound {
-            levels.push((level, ty, inner));
+            // The level, not an index: `open_nested` writes the variable out
+            // where that nested match stands, which is inside the ones before
+            // it and so at a depth of its own.
+            nested.push(Nested {
+                level,
+                ty,
+                pat: inner,
+            });
         }
-    }
-    // The nested matches stand around the body, so their variables are read
-    // at the depth every field has reached.
-    let depth = ctx.depth();
-    let mut nested = Vec::with_capacity(levels.len());
-    for (level, ty, inner) in levels {
-        let Some(ix) = level.to_index(depth) else {
-            return Err(ElabError::Core(CoreError::BadId));
-        };
-        let origin = ctx.origin_of_pat(inner);
-        nested.push(Nested {
-            term: ctx.add(Term::Var(ix), origin),
-            ty,
-            pat: inner,
-        });
     }
     Ok(Opened {
         values,
@@ -1042,15 +1072,16 @@ fn match_fields(
 
 // ---- what a scrutinee looks like --------------------------------------------
 
-/// Whether a term is a variable or a path on one, which is what a `Match` may
-/// take apart (m2.md B11 step 1).
+/// Whether a term is a variable, a top-level name, or a path on one, which is
+/// what a `Match` may take apart (m2.md B11 step 1). `path.rs` asks the same
+/// question of the base of a `Proj` (B9), and the two answers agree.
 fn is_path(ctx: &Ctx, term: TermId, depth: u32) -> bool {
     if depth >= MAX_PATH {
         return false;
     }
     match ctx.cx().store().term(term) {
-        Some(Term::Var(_)) => true,
-        Some(Term::Proj(base, _, _)) => is_path(ctx, base, depth.saturating_add(1)),
+        Some(Term::Var(_) | Term::Global(_)) => true,
+        Some(Term::Proj(base, ..)) => is_path(ctx, base, depth.saturating_add(1)),
         _ => false,
     }
 }
@@ -1140,6 +1171,41 @@ fn may_not_fit(
     )
 }
 
+/// LUS2002: index unification met an unknown, so what it cannot decide is
+/// that unknown and not the constructor (m2.md B11).
+///
+/// It stands at the scrutinee, as LUS2005 would, and the two indices are the
+/// equation that waits on the unknown.
+fn cannot_infer_index(
+    ctx: &mut Ctx,
+    meta: MetaId,
+    left: String,
+    right: String,
+    origin: Origin,
+) -> ElabError {
+    let loc = ctx.loc(origin);
+    let ty = ctx.cx().metas().ty(meta).cloned();
+    let text = match ty {
+        Some(ty) => ctx.show(&ty, &[]),
+        None => "?".to_string(),
+    };
+    let equation = format!("`{left}` = `{right}`");
+    ElabError::of(
+        Diagnostic::new(
+            codes::CANNOT_INFER,
+            loc,
+            format!(
+                "the checker cannot work out `?{}`, so it cannot tell which constructors fit \
+                 here",
+                meta.index()
+            ),
+        )
+        .with_data("type", Data::str(text))
+        .with_data("unknown", Data::str(format!("?{}", meta.index())))
+        .with_data("waiting", Data::List(vec![Data::Str(equation)])),
+    )
+}
+
 /// LUS2014: constructors that fit the scrutinee and that no branch takes.
 fn no_branch(ctx: &mut Ctx, missing: &[CtorId], at: Origin) -> ElabError {
     let names: Vec<String> = missing.iter().map(|ctor| ctor_text(ctx, *ctor)).collect();
@@ -1171,39 +1237,26 @@ fn no_branch_for_tuple(ctx: &mut Ctx, at: Origin) -> ElabError {
     )
 }
 
-/// LUS2003: a branch that can never be taken (`lang.md` section 10).
+/// LUS2003: a branch that can never be taken because an earlier one covers it
+/// (`lang.md` section 10).
 ///
-/// `covered` is the branch of the source that covers it. When that branch is a
-/// bare name, the message says that the name is a variable here. When the
-/// indices rule the constructor out instead, `clash` holds the two of them.
+/// `covered` is that earlier branch. The message says "is a variable here"
+/// only when its pattern is a bare name that the matched type has no
+/// constructor of, which is what makes a misspelt constructor harmless
+/// (`lang.md` 2.6); a second branch for a real constructor says that the
+/// first already covers it.
 fn unreachable(
     ctx: &mut Ctx,
     cases: &[Case],
     pat: PatId,
     covered: usize,
-    clash: Option<(String, String)>,
+    type_con: Option<TypeConId>,
 ) -> ElabError {
     let origin = ctx.origin_of_pat(pat);
     let loc = ctx.loc(origin);
-    if let Some((left, right)) = clash {
-        return ElabError::of(
-            Diagnostic::new(
-                codes::UNREACHABLE_BRANCH,
-                loc,
-                format!(
-                    "this branch can never be taken: its index `{left}` and the scrutinee's \
-                     `{right}` cannot be equal"
-                ),
-            )
-            .with_data(
-                "indices",
-                Data::List(vec![Data::Str(left), Data::Str(right)]),
-            ),
-        );
-    }
     let earlier = cases.get(covered).map(|case| case.pat);
     let (text, variable) = match earlier {
-        Some(found) => pattern_text(ctx, found),
+        Some(found) => pattern_text(ctx, found, type_con),
         None => ("an earlier branch".to_string(), None),
     };
     let message = match &variable {
@@ -1223,14 +1276,54 @@ fn unreachable(
     ElabError::of(diagnostic)
 }
 
+/// LUS2003 for a branch that no earlier one covers: the indices of the
+/// constructor and of the scrutinee cannot be equal.
+fn ruled_out(ctx: &mut Ctx, pat: PatId, left: String, right: String) -> ElabError {
+    let origin = ctx.origin_of_pat(pat);
+    let loc = ctx.loc(origin);
+    ElabError::of(
+        Diagnostic::new(
+            codes::UNREACHABLE_BRANCH,
+            loc,
+            format!(
+                "this branch can never be taken: its index `{left}` and the scrutinee's \
+                 `{right}` cannot be equal"
+            ),
+        )
+        .with_data(
+            "indices",
+            Data::List(vec![Data::Str(left), Data::Str(right)]),
+        ),
+    )
+}
+
+/// LUS2003 for a catch-all where no constructor of the type fits at all. It
+/// points at nothing else: there is no earlier branch to blame.
+fn nothing_fits(ctx: &mut Ctx, pat: PatId) -> ElabError {
+    let origin = ctx.origin_of_pat(pat);
+    let loc = ctx.loc(origin);
+    ElabError::of(
+        Diagnostic::new(
+            codes::UNREACHABLE_BRANCH,
+            loc,
+            "this branch can never be taken: no constructor of this type fits here, so the \
+             `match` takes no branch",
+        )
+        .with_data("covered_by", Data::str("no constructor fits")),
+    )
+}
+
 /// The text of a pattern, and the name it binds when it is a bare name that
-/// is no constructor.
-fn pattern_text(ctx: &Ctx, pat: PatId) -> (String, Option<String>) {
+/// the matched type has no constructor of. A tuple has no constructor names,
+/// so every bare name there is a variable.
+fn pattern_text(ctx: &Ctx, pat: PatId, type_con: Option<TypeConId>) -> (String, Option<String>) {
     match ctx.pat(pat) {
         Pat::Wildcard => ("_".to_string(), None),
         Pat::Name(name) => {
             let text = ctx.text(name.sym).to_string();
-            (text.clone(), Some(text))
+            let is_ctor = type_con.is_some_and(|owner| visible_ctor(ctx, owner, name).is_some());
+            let variable = if is_ctor { None } else { Some(text.clone()) };
+            (text, variable)
         }
         Pat::Ctor { name, .. } => (ctx.text(name.sym).to_string(), None),
         Pat::Tuple { .. } => ("a tuple pattern".to_string(), None),

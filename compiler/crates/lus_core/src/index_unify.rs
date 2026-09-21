@@ -96,7 +96,16 @@ pub fn unify_indices_at(
             return Err(CoreError::TooDeep);
         }
         steps = steps.saturating_add(1);
-        let step = one(cx, levels, depth, origin, &left, &right, rec)?;
+        // An error leaves the stack as it found it, as `No` and `Open` do:
+        // the caller goes on to report something else and nothing of this
+        // attempt may still be in force.
+        let step = match one(cx, levels, depth, origin, &left, &right, rec) {
+            Ok(step) => step,
+            Err(error) => {
+                cx.truncate_defs(before);
+                return Err(error);
+            }
+        };
         match step {
             Step::Drop => {}
             Step::Define(level, value) => {
@@ -110,11 +119,14 @@ pub fn unify_indices_at(
                     queue.push_front(pair);
                 }
             }
-            Step::No(left, right) => {
+            // The two values are the equation AS IT STOOD, before `force`
+            // looked through anything: an error shows what the program wrote,
+            // `zero = add(a, b)` and not the `match` that `add` unfolds to.
+            Step::No => {
                 cx.truncate_defs(before);
                 return Ok(Indices::No { left, right });
             }
-            Step::Open(left, right) => {
+            Step::Open => {
                 cx.truncate_defs(before);
                 return Ok(Indices::Open { left, right });
             }
@@ -123,7 +135,8 @@ pub fn unify_indices_at(
     Ok(Indices::Yes(made))
 }
 
-/// What one equation does to the list.
+/// What one equation does to the list. `No` and `Open` carry nothing: the
+/// caller has the two values as the queue held them.
 enum Step {
     /// The two sides are already equal: the K rule of `lang.md` 2.6.
     Drop,
@@ -134,9 +147,9 @@ enum Step {
     /// parameters left out.
     Fields(Vec<(Value, Value)>),
     /// The equation cannot hold.
-    No(Value, Value),
+    No,
     /// No rule fits.
-    Open(Value, Value),
+    Open,
 }
 
 /// One equation, with both sides forced first.
@@ -163,18 +176,10 @@ fn one(
         return Ok(Step::Drop);
     }
     if let Some(level) = variable(&left) {
-        return against_variable(cx, level, &left, &right, depth, rec);
+        return against_variable(cx, level, &right, depth, rec);
     }
     if let Some(level) = variable(&right) {
-        // The sides are swapped so that the variable is the one that takes a
-        // definition; a `No` or an `Open` keeps the order it was given.
-        return Ok(
-            match against_variable(cx, level, &right, &left, depth, rec)? {
-                Step::No(_, _) => Step::No(left, right),
-                Step::Open(_, _) => Step::Open(left, right),
-                other => other,
-            },
-        );
+        return against_variable(cx, level, &left, depth, rec);
     }
     constructors(cx, &left, &right)
 }
@@ -194,43 +199,49 @@ fn variable(value: &Value) -> Option<Lvl> {
 fn against_variable(
     cx: &Cx,
     level: Lvl,
-    variable: &Value,
     other: &Value,
     depth: Lvl,
     rec: u32,
 ) -> Result<Step, CoreError> {
     // Two variables: the one bound later takes the definition, so that what a
     // branch learns is written in terms of what was in scope before it.
-    if let Some(theirs) = self::variable(other) {
+    if let Some(theirs) = variable(other) {
         return Ok(if level.0 >= theirs.0 {
             Step::Define(level, other.clone())
         } else {
-            Step::Define(theirs, variable.clone())
+            Step::Define(theirs, Value::var(level))
         });
     }
     match occurs(cx, level, depth, other, true, rec)? {
         Occurs::Absent => Ok(Step::Define(level, other.clone())),
-        Occurs::UnderCtor => Ok(Step::No(variable.clone(), other.clone())),
-        Occurs::Elsewhere => Ok(Step::Open(variable.clone(), other.clone())),
+        Occurs::UnderCtor => Ok(Step::No),
+        Occurs::Elsewhere => Ok(Step::Open),
     }
 }
 
 /// Two values that are neither convertible nor a variable: the rule for
 /// constructors, and `Open` for anything else.
 fn constructors(cx: &Cx, left: &Value, right: &Value) -> Result<Step, CoreError> {
+    // Two closed numbers are compared as numbers, in one step. Peeling them
+    // one `succ` at a time would count `20000` against `10001` down until the
+    // depth ran out.
+    if let (Value::Nat(one), Value::Nat(other)) = (left, right) {
+        return Ok(if one == other { Step::Drop } else { Step::No });
+    }
     let Some(one) = as_constructor(cx, left) else {
-        return Ok(Step::Open(left.clone(), right.clone()));
+        return Ok(Step::Open);
     };
     let Some(other) = as_constructor(cx, right) else {
-        return Ok(Step::Open(left.clone(), right.clone()));
+        return Ok(Step::Open);
     };
     if one.ctor != other.ctor {
-        return Ok(Step::No(left.clone(), right.clone()));
+        return Ok(Step::No);
     }
-    // A constructor that does not hold every field yet cannot be taken apart,
-    // and the answer is neither yes nor no.
+    // The same constructor holds the same number of fields, so this cannot
+    // differ; a declaration the checker never made could, and `Open` is the
+    // answer that rules nothing out.
     if one.fields.len() != other.fields.len() {
-        return Ok(Step::Open(left.clone(), right.clone()));
+        return Ok(Step::Open);
     }
     Ok(Step::Fields(
         one.fields.into_iter().zip(other.fields).collect(),
@@ -247,16 +258,20 @@ struct Applied {
 /// The constructor a value is, if it is one. A closed number counts as `zero`
 /// or as `succ` of the number before it (`lang.md` 2.11), which needs the two
 /// builtins; with neither set no number is a constructor here.
+///
+/// A value that does not hold every parameter and every field is no
+/// constructor to these rules: `None` here means the caller answers `Open`,
+/// which rules nothing out. A value that holds more is a term that cannot be.
 fn as_constructor(cx: &Cx, value: &Value) -> Option<Applied> {
     match value {
         Value::Ctor(ctor, args) => {
-            let params = cx
-                .signature()
-                .ctor(*ctor)
-                .map(|decl| decl.type_con)
-                .and_then(|type_con| cx.signature().type_con(type_con))
-                .map(|decl| decl.params)
-                .map_or(0, |id| cx.store().telescope_len(id));
+            let decl = cx.signature().ctor(*ctor)?;
+            let owner = cx.signature().type_con(decl.type_con)?;
+            let params = cx.store().telescope_len(owner.params);
+            let fields = cx.store().telescope_len(decl.fields);
+            if count(args.len()) != params.saturating_add(fields) {
+                return None;
+            }
             Some(Applied {
                 ctor: *ctor,
                 fields: args.iter().skip(params as usize).cloned().collect(),
