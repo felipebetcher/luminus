@@ -1,0 +1,186 @@
+# M2, part C: what the rest of the library needs
+
+Goal: every `.lus` file of the repository elaborates to core terms, with the
+proof holes left open for M4. After this part only three things stand
+between the library and "checks": the decided holes (M4), `decreases _` (M4),
+and the paths of `Ptr` and `CellPerm` (M4, because they need "no size" of
+`lang.md` 3.3).
+
+It is built in `lus_elab` next to M3, which works in `lus_core`.
+
+Read first: `m2.md` part B, and `lang.md` sections 2.7, 2.8, 2.10, 2.11, 2.12,
+2.14 and 3 (the first page: what a hole is).
+
+Status of this file: the rules are final. File names and signatures are set
+against part B as built, before the first package opens.
+
+| Wave | Packages | Files |
+|---|---|---|
+| C-1 | M2.11 the `Decided` node and open holes | `lus_core`: `term.rs`, `store.rs`, `eval.rs`, `quote.rs`, `conv.rs`, `print.rs`; `lus_elab/src/holes.rs` |
+| C-2 | M2.12 operators, `u64` and string literals | `lus_elab/src/operator.rs`, `hoist.rs` |
+| C-2 | M2.13 `loop` and `decreases` (review) | `lus_elab/src/loops.rs`, `measure.rs` |
+| C-2 | M2.14 rebinding by path, the opened record (review) | `lus_elab/src/opened.rs` |
+| C-2 | M2.15 failing files for the codes of this part, from this file and `lang.md` only | `compiler/tests/elab/fail/` |
+| C-3 | M2.16 the library: every file elaborates; snapshots of `dump core` (review) | everything in `lus_elab` |
+
+The entry points of wave C-2 exist since M2.6 as stubs that say "not built
+yet" (`m2.md` B1). M2.11 changes their signatures where this file needs it, so
+that wave C-2 shares no file.
+
+## C1. Holes that stay open (M2.11)
+
+A hole `_` whose type is a proposition is not for unification to solve. M4
+decides it. Until then the elaborator has to be able to go on.
+
+- A *goal form* is a type that, forced, is `Le`, `Lt`, `Eq`, `Not` of a goal
+  form, `Lex`, or `NoSize`, of the prelude (`Builtins` grows by these). This is
+  the list of `lang.md` section 3 and M4 owns its final shape.
+- `Term::Decided(DecidedId)`, with `DecidedData { goal: TermId, certificate:
+  Option<CertificateId> }`. The goal is a closed type under the context where
+  the hole stood, kept as a term. It evaluates to a rigid head with no
+  spine. Two `Decided` values are always convertible: conversion runs on
+  values whose types already agree, and `lang.md` 3.1 says two decided holes
+  with one goal are equal. A `Decided` against anything else is `Different`.
+  A `match` on it is stuck. It prints as `_`.
+- At the end of a definition, after the pinned step of B5 and before the
+  errors: every unsolved meta in `Erased` mode whose type is a goal form goes
+  to the `HoleSolver`. The solver of M4 answers with a certificate or an
+  error. The solver of this part is `OpenHoles`: it solves the meta with
+  `Decided { goal, certificate: None }` and records the hole in
+  `Session::open_holes` (origin, goal printed, the hypotheses in scope by
+  name). It is how part C is tested before M4 exists.
+- `lus check` refuses a program with open holes unless the environment has
+  `LUS_OPEN_HOLES=1`: each open hole is then a line `open hole: FILE:LINE:COL
+  GOAL` on standard error and the status is still 0. Without the variable
+  each is LUS3001 or LUS3002 with the note "this build cannot decide holes
+  yet". M4 removes `OpenHoles` and the variable, and the core checker rejects
+  a `Decided` with no certificate from then on.
+- `lus dump holes FILE` prints every hole of a file with its goal and its
+  hypotheses. It stays after M4: it is what the writer of a proof wants to
+  see.
+
+## C2. Literals and strings (M2.12)
+
+Numbers are in `m2.md` B4. A string literal: `Term::Str`, of the type `Str` of
+the module `effects` (`Builtins.str_type`, set when that module defines it).
+When no module of the run is `effects`, the error is LUS1004 for the name
+`Str` with the note "a string literal has the type `Str` of the module
+`effects`".
+
+## C3. Operators (M2.12)
+
+`lang.md` 2.12. The five externs are `Builtins` of the module `machine`.
+
+- **Hoist points.** A statement of a block, the body of a `match` branch, and
+  a branch after `else`. `hoist::operators(ast, expr)` lists the operator
+  nodes under `expr` that are not under a nearer hoist point (a nested block,
+  a lambda body, a loop body, a branch body), operands before their operator,
+  left before right.
+- Before a hoist point is elaborated, each listed operator is, in order:
+  its two operands checked against `u64` (an operand that is an earlier
+  operator of the list is the variable that one made); then the binding that
+  `lang.md` shows, as if the source had it: `(t, e) = add_u64(a, b, _);` for
+  `+`, `sub_u64` for `-`, `half_u64(a)` for `/`, and `t = lt_u64(a, b);`,
+  `t = eq_u64(a, b);` for `<` and `==`. `t` and `e` have no surface name. `e` is
+  an erased local, so M4 finds it among the hypotheses. Then the hoist point
+  is elaborated with a side table from the operator's `ExprId` to `t`.
+- A branch body that gets bindings in front becomes a block. When nothing is
+  hoisted the term is what it was.
+- LUS2016, "an operator cannot be used here", with data `reason`: `in a type
+  or an erased argument, where there is no statement to put it in front of`
+  (the position is `Erased`), or `` `/` takes only the literal `2` ``.
+- The state list of a `loop`, the measure, and the first values belong to
+  the statement the `loop` stands in. The measure is erased, so an operator
+  in it is LUS2016.
+
+## C4. `loop` (M2.13)
+
+`lang.md` 2.14, the translation at its end.
+
+1. **State.** Left to right. `x: T = e`: `T` is elaborated in `Erased` position
+   with the state variables before it in scope as `Bound` locals, and `e` is
+   checked, in the scope outside the loop, against `T` under the first values
+   of those variables. Without `: T`: `infer e`, and `T` is that type quoted
+   `Folded`; it must not mention a state variable, and it cannot, since `e` is
+   outside. Without `= e`: `e` is the name `x`, looked up outside. The binders
+   get the mark `Erased` as a placeholder: `FixKind::Loop` tells every reader
+   that M3 infers them (`m3.md` 6.7). Metas made for an argument of a call of
+   the loop are in `Runtime` mode, the stricter one.
+2. **Result.** `-> R` elaborated with the state in scope; else the expected
+   type in `check`, which must not mention the state; else a fresh meta.
+3. **How it ends.**
+   - `unbounded`: a `Fix` with `unfold: Opaque`, no fuel.
+   - `decreases m`: `m` is elaborated in `Erased` position with the state in
+     scope. One measure is checked against `Nat`. A tuple `(a, b)` is two
+     measures, and `(a, (b, c))` nests. The `Fix` gets one more binder, last,
+     erased and explicit: `fuel: Acc(Nat, Lt, m)`, or over pairs under `Lex`
+     with `Lt` at every leaf, as `wf_lex` of the prelude builds it
+     (`measure.rs` builds the type and the first fuel from the shape of the
+     tuple). The body is opened with the binding `acc(below) = fuel;`, which
+     is a `Match` on `fuel`.
+   - `decreases _`: LUS3004 with the note "this build cannot infer a measure
+     yet". M4.
+4. **The name.** A local of kind `SelfLoop`. It is only legal as the callee of
+   a call. The call takes the state positionally, with `decreases: p` as the
+   one argument by name it knows: LUS2009 for any other. The elaborated call
+   is `App(self, args ++ [below(y, p)])`, where `y` is a meta that the type of
+   `fuel` at the new arguments solves, and `p` is the named proof, or a hole
+   of type `less(y, m)` when none is given, which C1 leaves open. With
+   `unbounded` there is no last argument and `decreases:` is LUS2009.
+5. **The body** is a block checked against the result type, in a scope where
+   a rebind does not reach outside (as a `match` branch).
+6. **The value** of the `loop` expression is `App(Fix, firsts ++ [wf])`, with
+   `wf` the term `wf_nat(m first)` or the `wf_lex` term of `measure.rs`.
+   Tail position and capture are M3.
+
+A `function` with `decreases` (`lang.md` 2.8): the declared function is a `Lam`,
+or the body of the `Global`, over the declared binders. Its body is the inner
+`Fix` with the same binders plus `fuel`, `FixKind::Function`, applied to the
+binders and the first fuel. The self name is the inner `Fix`, with the rule of
+point 4 for its calls. Marks are the declared ones.
+
+`Builtins` grows by `Acc`, `acc`, `wf_nat`, `Lex`, `wf_lex`, `Lt`. When the
+prelude of the run does not define one that a `decreases` needs, the error is
+LUS1004 for that name.
+
+## C5. Rebinding by path (M2.14)
+
+`lang.md` 2.10, "A record is its fields" and "Rebind". Memory paths are M4.
+
+- The context keeps, for a local `v` of record or tuple type, an *opened
+  record* once a path of it is rebound: for each field, `Original` (the value
+  is `Proj(v, i)`), `Rebound(local)`, or a nested opened record. It is scoped
+  like the locals: what a branch or a loop body rebinds is gone at its end.
+- `v.f = e;`: `infer e`, a `Let` with no surface name, and the field becomes
+  `Rebound`. A path in a binding pattern, `(found, same, v.f) = call;`, binds
+  a fresh variable in the match and then does the same.
+- Reading `v.f`: the rebound local with its own type, or `Proj(v, i)` with the
+  type of `m2.md` B9, in which the fields before it are the *original*
+  projections. An original field keeps its original type whatever was
+  rebound around it.
+- Reading `v` whole, when something in it is rebound:
+  - a record: the constructor of its type applied to the fields as they are
+    now, elaborated as a constructor call in `infer` (`m2.md` B10) with the
+    parameters as metas, so the result may be the type at other parameters:
+    `Vec(T, items)` comes back as `Vec(T, append(items, one))`. A field that
+    does not fit is LUS2001 at this use, with the field's path in the data.
+  - a tuple: `check` only, against the expected tuple type, as the tuple
+    value of the current fields. In `infer` it is LUS2002 as for any tuple
+    value.
+- A field that was moved out and not put back is not seen here. It is a
+  `Proj(v, i)` used twice, and M3 reports it with the path.
+
+## C6. Codes this part adds
+
+LUS2016 (C3). It is in `lang.md` section 10 and in `codes.rs`.
+
+## C7. Done
+
+- `LUS_OPEN_HOLES=1 lus check --root examples examples comparison` exits with
+  status 0 for every file that has no memory path, and the files that have
+  one fail only with the "not built yet" of those paths. The report lists
+  which files those are.
+- `lus dump holes` on `comparison/binary_search.lus` was read by the reviewer
+  against the source: every operator and every call of the loop owes what
+  `lang.md` says it owes, with the hypotheses a reader expects.
+- Every code this part can raise has a failing file.
