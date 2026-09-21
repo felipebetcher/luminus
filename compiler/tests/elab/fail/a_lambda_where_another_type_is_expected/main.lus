@@ -1,0 +1,6 @@
+// A lambda takes the types and the marks of its parameters from the expected
+// type (lang.md 2.5), and only a function type can give them. `Nat` is known
+// and is another kind of type, so m2.md B1 and B4 answer LUS2001 with that
+// type and "a function" as what was found. The marker is on the lambda.
+
+bad: Nat = function (x) { x; };   //~ ERROR LUS2001

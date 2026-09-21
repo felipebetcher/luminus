@@ -1,5 +1,0 @@
-// A literal is a `Nat` or a `u64` and nothing else (lang.md 2.11). With
-// `Unit` expected, m2.md B4 answers LUS2002 and not a type mismatch: the
-// literal has no type of its own to compare. The marker is on the literal.
-
-bad: Unit = 3;   //~ ERROR LUS2002

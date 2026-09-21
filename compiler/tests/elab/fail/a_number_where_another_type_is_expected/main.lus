@@ -1,0 +1,7 @@
+// A decimal literal is a `Nat` or a `u64` and nothing else (lang.md 2.11).
+// `Unit` is known and is another kind of type, so m2.md B1 and B4 answer
+// LUS2001 with that type and "a number" as what was found: the type is
+// already written, and "cannot infer" would send the writer to write it
+// again. The marker is on the literal.
+
+bad: Unit = 3;   //~ ERROR LUS2001

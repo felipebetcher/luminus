@@ -1,0 +1,10 @@
+// The middle answer of m2.md B1. `T` of `to_many` is implicit (prelude.lus),
+// and this definition declares no type, so the type expected for the first
+// argument is still an unknown when the literal is checked. That is not a
+// mismatch: nothing says which type it will be, so B4 answers LUS2002. The
+// marker is on the argument.
+
+bad = to_many(
+    3,   //~ ERROR LUS2002
+    copy_u64,
+);
