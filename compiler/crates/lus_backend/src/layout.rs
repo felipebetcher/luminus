@@ -1,1 +1,604 @@
 //! Size, alignment and field offsets of a layout, per target (M5.B3).
+//!
+//! `lang.md` section 5: a struct is laid out as the C compiler of the target
+//! does. Everything here comes from one table of scalars ([`Target::scalar`])
+//! and one struct rule ([`struct_layout`]), so a scalar of another size is one
+//! new row in that table and nothing else.
+
+use crate::rir::{CtorDef, Layout, LayoutId, Program, Ty, VariantId};
+
+/// The machine the layout is for. A target names nothing today but its C ABI.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Target {
+    /// 64 bit ARM, Apple.
+    Arm64Apple,
+    /// 64 bit x86, Linux.
+    X8664Linux,
+}
+
+impl Target {
+    /// The LLVM target triple.
+    pub fn triple(self) -> &'static str {
+        match self {
+            Target::Arm64Apple => "arm64-apple-macosx",
+            Target::X8664Linux => "x86_64-unknown-linux-gnu",
+        }
+    }
+
+    /// The target this compiler runs on, or `None` when it is neither of the
+    /// two.
+    pub fn host() -> Option<Target> {
+        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            Some(Target::Arm64Apple)
+        } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            Some(Target::X8664Linux)
+        } else {
+            None
+        }
+    }
+
+    /// The size and alignment of one scalar, or `None` for a variant, whose
+    /// layout needs the program. A new scalar (`I8`, `I32`) is one new row.
+    pub fn scalar(self, ty: Ty) -> Option<SizeAlign> {
+        let (arm64_apple, x86_64_linux) = match ty {
+            Ty::I64 => (SizeAlign::new(8, 8), SizeAlign::new(8, 8)),
+            Ty::Ptr => (SizeAlign::new(8, 8), SizeAlign::new(8, 8)),
+            Ty::Code => (SizeAlign::new(8, 8), SizeAlign::new(8, 8)),
+            Ty::Variant(_) => return None,
+        };
+        Some(match self {
+            Target::Arm64Apple => arm64_apple,
+            Target::X8664Linux => x86_64_linux,
+        })
+    }
+
+    /// One machine word: what the tag of a variant in memory takes.
+    pub fn word(self) -> SizeAlign {
+        match self {
+            Target::Arm64Apple => SizeAlign::new(8, 8),
+            Target::X8664Linux => SizeAlign::new(8, 8),
+        }
+    }
+}
+
+/// How many bytes a thing takes and what its address is a multiple of.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct SizeAlign {
+    /// The size in bytes.
+    pub size: u64,
+    /// The alignment in bytes.
+    pub align: u64,
+}
+
+impl SizeAlign {
+    /// A size and an alignment.
+    pub fn new(size: u64, align: u64) -> SizeAlign {
+        SizeAlign { size, align }
+    }
+}
+
+/// A struct in memory: its size, its alignment and where each field sits.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct StructLayout {
+    /// The size in bytes, rounded up to the alignment.
+    pub size: u64,
+    /// The alignment in bytes: the largest of its fields', or 1.
+    pub align: u64,
+    /// The offset of each field, in the order the fields are declared.
+    pub offsets: Vec<u64>,
+}
+
+impl StructLayout {
+    /// Its size and alignment together.
+    pub fn size_align(&self) -> SizeAlign {
+        SizeAlign::new(self.size, self.align)
+    }
+
+    /// The offset of one field, or `None` when the struct has no such field.
+    pub fn offset(&self, field: u32) -> Option<u64> {
+        self.offsets.get(field as usize).copied()
+    }
+}
+
+/// A variant in memory: the tag, then the payload of one constructor.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct VariantLayout {
+    /// The size in bytes: it covers the largest constructor.
+    pub size: u64,
+    /// The alignment in bytes.
+    pub align: u64,
+    /// Where the tag sits. It is 0.
+    pub tag_offset: u64,
+    /// Where the payload starts: the next offset its alignment divides.
+    pub payload_offset: u64,
+    /// The leaves of each constructor as a struct. The offsets are from the
+    /// start of the payload.
+    pub ctors: Vec<StructLayout>,
+}
+
+impl VariantLayout {
+    /// Its size and alignment together.
+    pub fn size_align(&self) -> SizeAlign {
+        SizeAlign::new(self.size, self.align)
+    }
+
+    /// The payload of one constructor, or `None` when the variant has no such
+    /// constructor.
+    pub fn ctor(&self, number: u32) -> Option<&StructLayout> {
+        self.ctors.get(number as usize)
+    }
+}
+
+/// Why a program has no layout.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum LayoutError {
+    /// A struct layout holds itself by value, straight or through another.
+    LayoutCycle {
+        /// Which layout.
+        id: LayoutId,
+        /// What it is called.
+        name: String,
+    },
+    /// A variant holds itself by value, straight or through another.
+    VariantCycle {
+        /// Which variant.
+        id: VariantId,
+        /// What it is called.
+        name: String,
+    },
+    /// A layout id no definition has.
+    UnknownLayout(LayoutId),
+    /// A variant id no definition has.
+    UnknownVariant(VariantId),
+    /// A type the target has no row for. Only a new scalar can cause it.
+    NoScalar(Ty),
+    /// A size or an offset does not fit in a machine word.
+    Overflow,
+}
+
+impl std::fmt::Display for LayoutError {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LayoutError::LayoutCycle { name, .. } => {
+                write!(out, "the layout `{name}` holds itself by value")
+            }
+            LayoutError::VariantCycle { name, .. } => {
+                write!(out, "the variant `{name}` holds itself by value")
+            }
+            LayoutError::UnknownLayout(id) => {
+                write!(out, "no layout has the id {}", id.index())
+            }
+            LayoutError::UnknownVariant(id) => {
+                write!(out, "no variant has the id {}", id.index())
+            }
+            LayoutError::NoScalar(ty) => {
+                write!(out, "the target has no size for the type {ty:?}")
+            }
+            LayoutError::Overflow => {
+                write!(out, "the size does not fit in a machine word")
+            }
+        }
+    }
+}
+
+/// Lays out fields as the C compiler of the target does: each field at the
+/// next offset its alignment divides, the size rounded up to the largest
+/// alignment. With no field the size is 0 and the alignment 1.
+pub fn struct_layout(fields: &[SizeAlign]) -> Result<StructLayout, LayoutError> {
+    let mut size = 0u64;
+    let mut align = 1u64;
+    let mut offsets = Vec::with_capacity(fields.len());
+    for field in fields {
+        // An alignment of zero divides nothing; reading it as 1 keeps this
+        // function total for a caller that builds a `SizeAlign` by hand.
+        let field_align = field.align.max(1);
+        align = align.max(field_align);
+        let offset = round_up(size, field_align)?;
+        offsets.push(offset);
+        size = offset
+            .checked_add(field.size)
+            .ok_or(LayoutError::Overflow)?;
+    }
+    Ok(StructLayout {
+        size: round_up(size, align)?,
+        align,
+        offsets,
+    })
+}
+
+/// The next multiple of `align` at or above `value`.
+fn round_up(value: u64, align: u64) -> Result<u64, LayoutError> {
+    let align = align.max(1);
+    let bumped = value.checked_add(align - 1).ok_or(LayoutError::Overflow)?;
+    Ok(bumped - bumped % align)
+}
+
+/// The size, the alignment and the offsets of everything one program puts in
+/// memory, on one target. It is computed once and then only read.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Layouts {
+    target: Target,
+    /// By the index of a `LayoutId`.
+    layouts: Vec<SizeAlign>,
+    /// By the index of a `LayoutId`, `None` for a leaf.
+    structs: Vec<Option<StructLayout>>,
+    /// By the index of a `VariantId`.
+    variants: Vec<VariantLayout>,
+}
+
+impl Layouts {
+    /// Lays out every layout and every variant of a program. A layout or a
+    /// variant that holds itself by value, or a size that does not fit, is a
+    /// `LayoutError`.
+    pub fn new(program: &Program, target: Target) -> Result<Layouts, LayoutError> {
+        Walk::new(program, target)?.run()
+    }
+
+    /// The target these layouts are for.
+    pub fn target(&self) -> Target {
+        self.target
+    }
+
+    /// The size and alignment of a runtime type, or `None` when it names a
+    /// variant this program does not have.
+    pub fn of_ty(&self, ty: Ty) -> Option<SizeAlign> {
+        match ty {
+            Ty::Variant(id) => self.of_variant(id).map(VariantLayout::size_align),
+            scalar => self.target.scalar(scalar),
+        }
+    }
+
+    /// The size and alignment of a layout, or `None` when no layout has that
+    /// id.
+    pub fn of_layout(&self, id: LayoutId) -> Option<SizeAlign> {
+        self.layouts.get(id.index() as usize).copied()
+    }
+
+    /// The fields of a struct layout, or `None` when that id is a leaf or has
+    /// no layout.
+    pub fn of_struct(&self, id: LayoutId) -> Option<&StructLayout> {
+        self.structs.get(id.index() as usize)?.as_ref()
+    }
+
+    /// A variant in memory, or `None` when no variant has that id.
+    pub fn of_variant(&self, id: VariantId) -> Option<&VariantLayout> {
+        self.variants.get(id.index() as usize)
+    }
+}
+
+/// What the walk has done to one node.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Colour {
+    /// Not seen.
+    White,
+    /// On the stack: reaching it again is a cycle.
+    Grey,
+    /// Laid out.
+    Black,
+}
+
+/// The depth first walk that lays a whole program out. A node is a layout or a
+/// variant, and its children are what it holds by value. The stack is its own,
+/// so a program that holds itself gives an error and never a crash.
+struct Walk<'a> {
+    program: &'a Program,
+    target: Target,
+    /// How many nodes are layouts. A node below it is a layout, by index; a
+    /// node at or above it is a variant, by the difference.
+    layout_count: usize,
+    /// The children of each node, by node number.
+    children: Vec<Vec<usize>>,
+    colours: Vec<Colour>,
+    layouts: Vec<Option<SizeAlign>>,
+    structs: Vec<Option<StructLayout>>,
+    variants: Vec<Option<VariantLayout>>,
+}
+
+impl<'a> Walk<'a> {
+    /// Reads the program and finds the children of every node. An id no
+    /// definition has is an error here.
+    fn new(program: &'a Program, target: Target) -> Result<Walk<'a>, LayoutError> {
+        let layout_count = program.layouts.len();
+        let variant_count = program.variants.len();
+        let mut children = Vec::with_capacity(layout_count + variant_count);
+        for layout in &program.layouts {
+            let mut kids = Vec::new();
+            match layout {
+                Layout::Leaf(ty) => {
+                    if let Ty::Variant(id) = ty {
+                        kids.push(variant_node(*id, layout_count));
+                    }
+                }
+                Layout::Struct { fields, .. } => {
+                    for field in fields {
+                        let index = field.index() as usize;
+                        if index >= layout_count {
+                            return Err(LayoutError::UnknownLayout(*field));
+                        }
+                        kids.push(index);
+                    }
+                }
+            }
+            children.push(kids);
+        }
+        for variant in &program.variants {
+            let mut kids = Vec::new();
+            for ctor in &variant.ctors {
+                for field in &ctor.fields {
+                    if let Ty::Variant(id) = field {
+                        kids.push(variant_node(*id, layout_count));
+                    }
+                }
+            }
+            children.push(kids);
+        }
+        // A child that points past the end names nothing. It is checked here
+        // so that the walk itself only ever reads what exists.
+        for kids in &children {
+            for &kid in kids {
+                if kid >= layout_count + variant_count {
+                    return Err(LayoutError::UnknownVariant(variant_id(kid - layout_count)));
+                }
+            }
+        }
+        Ok(Walk {
+            program,
+            target,
+            layout_count,
+            children,
+            colours: vec![Colour::White; layout_count + variant_count],
+            layouts: vec![None; layout_count],
+            structs: vec![None; layout_count],
+            variants: vec![None; variant_count],
+        })
+    }
+
+    /// Lays every node out and gives the result.
+    fn run(mut self) -> Result<Layouts, LayoutError> {
+        for node in 0..self.colours.len() {
+            self.visit(node)?;
+        }
+        let mut layouts = Vec::with_capacity(self.layout_count);
+        for (index, found) in self.layouts.iter().enumerate() {
+            // Every node is black by now, so each of these is filled in.
+            let found = found.ok_or_else(|| LayoutError::UnknownLayout(layout_id(index)))?;
+            layouts.push(found);
+        }
+        let mut variants = Vec::with_capacity(self.variants.len());
+        for (index, found) in self.variants.iter().enumerate() {
+            let found = found
+                .clone()
+                .ok_or_else(|| LayoutError::UnknownVariant(variant_id(index)))?;
+            variants.push(found);
+        }
+        Ok(Layouts {
+            target: self.target,
+            layouts,
+            structs: self.structs,
+            variants,
+        })
+    }
+
+    /// Lays out one node and everything below it, deepest first.
+    fn visit(&mut self, root: usize) -> Result<(), LayoutError> {
+        if self.colour(root) == Colour::Black {
+            return Ok(());
+        }
+        self.paint(root, Colour::Grey);
+        let mut stack = vec![(root, 0usize)];
+        while let Some(&(node, next)) = stack.last() {
+            let kid = self.children.get(node).and_then(|kids| kids.get(next));
+            match kid {
+                Some(&kid) => {
+                    if let Some(top) = stack.last_mut() {
+                        top.1 = next + 1;
+                    }
+                    match self.colour(kid) {
+                        Colour::Black => {}
+                        Colour::Grey => return Err(self.cycle(kid)),
+                        Colour::White => {
+                            self.paint(kid, Colour::Grey);
+                            stack.push((kid, 0));
+                        }
+                    }
+                }
+                None => {
+                    self.lay_out(node)?;
+                    self.paint(node, Colour::Black);
+                    stack.pop();
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Lays out one node, whose children are all laid out already.
+    fn lay_out(&mut self, node: usize) -> Result<(), LayoutError> {
+        match self.split(node) {
+            Ok(index) => self.lay_out_layout(index),
+            Err(index) => self.lay_out_variant(index),
+        }
+    }
+
+    /// Lays out one layout: a leaf is its type, a struct its fields.
+    fn lay_out_layout(&mut self, index: usize) -> Result<(), LayoutError> {
+        let id = layout_id(index);
+        let layout = self
+            .program
+            .layouts
+            .get(index)
+            .ok_or(LayoutError::UnknownLayout(id))?;
+        match layout {
+            Layout::Leaf(ty) => {
+                let found = self.of_ty(*ty)?;
+                self.put_layout(index, found, None)
+            }
+            Layout::Struct { fields, .. } => {
+                let mut sizes = Vec::with_capacity(fields.len());
+                for field in fields {
+                    sizes.push(self.laid_out_layout(*field)?);
+                }
+                let found = struct_layout(&sizes)?;
+                self.put_layout(index, found.size_align(), Some(found))
+            }
+        }
+    }
+
+    /// Lays out one variant: the tag, then the payload of the largest
+    /// constructor.
+    fn lay_out_variant(&mut self, index: usize) -> Result<(), LayoutError> {
+        let id = variant_id(index);
+        let def = self
+            .program
+            .variants
+            .get(index)
+            .ok_or(LayoutError::UnknownVariant(id))?;
+        let ctors = self.ctor_payloads(&def.ctors)?;
+        let tag = self.target.word();
+        let mut payload_align = 1u64;
+        let mut payload_size = 0u64;
+        for ctor in &ctors {
+            payload_align = payload_align.max(ctor.align);
+            payload_size = payload_size.max(ctor.size);
+        }
+        let payload_offset = round_up(tag.size, payload_align)?;
+        let align = tag.align.max(payload_align);
+        let end = payload_offset
+            .checked_add(payload_size)
+            .ok_or(LayoutError::Overflow)?;
+        let found = VariantLayout {
+            size: round_up(end, align)?,
+            align,
+            tag_offset: 0,
+            payload_offset,
+            ctors,
+        };
+        match self.variants.get_mut(index) {
+            Some(slot) => {
+                *slot = Some(found);
+                Ok(())
+            }
+            None => Err(LayoutError::UnknownVariant(id)),
+        }
+    }
+
+    /// The payload of each constructor: its leaves, as a struct.
+    fn ctor_payloads(&self, ctors: &[CtorDef]) -> Result<Vec<StructLayout>, LayoutError> {
+        let mut found = Vec::with_capacity(ctors.len());
+        for ctor in ctors {
+            let mut sizes = Vec::with_capacity(ctor.fields.len());
+            for field in &ctor.fields {
+                sizes.push(self.of_ty(*field)?);
+            }
+            found.push(struct_layout(&sizes)?);
+        }
+        Ok(found)
+    }
+
+    /// The size and alignment of a type whose variants are laid out already.
+    fn of_ty(&self, ty: Ty) -> Result<SizeAlign, LayoutError> {
+        match ty {
+            Ty::Variant(id) => {
+                let index = id.index() as usize;
+                let found = self
+                    .variants
+                    .get(index)
+                    .and_then(Option::as_ref)
+                    // The walk paints every child black first, so a variant
+                    // read here is laid out; this keeps the function total.
+                    .ok_or(LayoutError::UnknownVariant(id))?;
+                Ok(found.size_align())
+            }
+            scalar => self
+                .target
+                .scalar(scalar)
+                .ok_or(LayoutError::NoScalar(scalar)),
+        }
+    }
+
+    /// The size and alignment of a layout that is laid out already.
+    fn laid_out_layout(&self, id: LayoutId) -> Result<SizeAlign, LayoutError> {
+        self.layouts
+            .get(id.index() as usize)
+            .and_then(|found| *found)
+            .ok_or(LayoutError::UnknownLayout(id))
+    }
+
+    /// Stores what one layout came out as.
+    fn put_layout(
+        &mut self,
+        index: usize,
+        size: SizeAlign,
+        fields: Option<StructLayout>,
+    ) -> Result<(), LayoutError> {
+        let id = layout_id(index);
+        let slot = self
+            .layouts
+            .get_mut(index)
+            .ok_or(LayoutError::UnknownLayout(id))?;
+        *slot = Some(size);
+        let slot = self
+            .structs
+            .get_mut(index)
+            .ok_or(LayoutError::UnknownLayout(id))?;
+        *slot = fields;
+        Ok(())
+    }
+
+    /// The error for a node the walk met a second time on its own stack.
+    fn cycle(&self, node: usize) -> LayoutError {
+        match self.split(node) {
+            Ok(index) => LayoutError::LayoutCycle {
+                id: layout_id(index),
+                name: match self.program.layouts.get(index).and_then(Layout::name) {
+                    Some(name) => name.to_string(),
+                    None => format!("layout {index}"),
+                },
+            },
+            Err(index) => LayoutError::VariantCycle {
+                id: variant_id(index),
+                name: match self.program.variants.get(index) {
+                    Some(def) => def.name.clone(),
+                    None => format!("variant {index}"),
+                },
+            },
+        }
+    }
+
+    /// A node number as a layout index, or as a variant index.
+    fn split(&self, node: usize) -> Result<usize, usize> {
+        match node.checked_sub(self.layout_count) {
+            None => Ok(node),
+            Some(index) => Err(index),
+        }
+    }
+
+    fn colour(&self, node: usize) -> Colour {
+        match self.colours.get(node) {
+            Some(colour) => *colour,
+            // A node number always comes from the vectors above.
+            None => Colour::Black,
+        }
+    }
+
+    fn paint(&mut self, node: usize, colour: Colour) {
+        if let Some(slot) = self.colours.get_mut(node) {
+            *slot = colour;
+        }
+    }
+}
+
+/// The node number of a variant.
+fn variant_node(id: VariantId, layout_count: usize) -> usize {
+    layout_count.saturating_add(id.index() as usize)
+}
+
+/// The id of the layout at an index.
+fn layout_id(index: usize) -> LayoutId {
+    LayoutId::new(u32::try_from(index).unwrap_or(u32::MAX))
+}
+
+/// The id of the variant at an index.
+fn variant_id(index: usize) -> VariantId {
+    VariantId::new(u32::try_from(index).unwrap_or(u32::MAX))
+}
