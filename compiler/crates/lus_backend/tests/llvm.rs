@@ -1,0 +1,697 @@
+//! The LLVM IR of a program (M5.B5).
+//!
+//! Every snapshot under `tests/snapshots/llvm/` is the text the emitter gives
+//! back for one program, and one test hands every one of them to the real
+//! `clang`, for the host and for Linux. The programs of `compiler/tests/rir/`
+//! are the ones the compiler has to build; the small programs here are written
+//! for one rule each.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use lus_backend::layout::Target;
+use lus_backend::llvm::{EmitError, EmitOptions, emit};
+use lus_backend::rir::parse::parse_program;
+use lus_backend::rir::verify::verify;
+use lus_backend::rir::{
+    Block, End, FuncId, Function, FunctionFacts, Inst, Op, Program, Ty, ValueId,
+};
+
+/// The programs of `compiler/tests/rir/` that this package builds.
+const BUILT: [&str; 7] = [
+    "closure",
+    "exit_status",
+    "hello",
+    "sum_loop",
+    "switch_less",
+    "tail_cycle",
+    "three_results",
+];
+
+/// The programs of `compiler/tests/rir/` that wait for a later package, each
+/// with what the emitter says about it.
+const WAITING: [(&str, &str); 8] = [
+    ("add_checked", "`add checked`"),
+    (
+        "array_sum",
+        "the memory ops `fieldaddr`, `elemaddr`, `load` and `store`",
+    ),
+    ("binary_search", "a variant that holds a field"),
+    ("nested_variant", "a variant that holds a field"),
+    ("option", "a variant that holds a field"),
+    (
+        "struct_memory",
+        "the memory ops `fieldaddr`, `elemaddr`, `load` and `store`",
+    ),
+    (
+        "struct_to_c",
+        "a `callsymbol` that takes or gives back a struct",
+    ),
+    ("unreachable_arm", "`add checked`"),
+];
+
+/// Where the snapshots live.
+fn snapshots() -> PathBuf {
+    lus_testkit::repo_root().join("compiler/crates/lus_backend/tests/snapshots/llvm")
+}
+
+/// The text of a program of `compiler/tests/rir/`.
+fn test_program(name: &str) -> String {
+    let path = lus_testkit::repo_root().join(format!("compiler/tests/rir/{name}.rir"));
+    match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) => panic!("cannot read {}: {error}", path.display()),
+    }
+}
+
+/// Reads a program and checks that the verifier takes it: the emitter is only
+/// promised a program the verifier accepted.
+fn read(name: &str, text: &str) -> Program {
+    let program = match parse_program(text) {
+        Ok(program) => program,
+        Err(errors) => {
+            let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
+            panic!("{name} does not read:\n{}", lines.join("\n"));
+        }
+    };
+    if let Err(found) = verify(&program) {
+        let lines: Vec<String> = found.iter().map(ToString::to_string).collect();
+        panic!("{name} does not verify:\n{}", lines.join("\n"));
+    }
+    program
+}
+
+/// The LLVM IR of a program, or what stopped the emitter.
+fn ir(name: &str, text: &str, target: Target, facts: bool) -> Result<String, EmitError> {
+    let program = read(name, text);
+    emit(&program, target, EmitOptions { facts })
+}
+
+/// Emits a program and writes its snapshot. A program that does not come out
+/// is a failure of the test, not a snapshot.
+fn snapshot(name: &str, text: &str, target: Target, facts: bool) {
+    let found = match ir(name, text, target, facts) {
+        Ok(found) => found,
+        Err(error) => panic!("{name} has no LLVM IR: {error}"),
+    };
+    lus_testkit::snapshot(&snapshots().join(format!("{name}.ll")), &found);
+}
+
+/// Emits one of the programs of `compiler/tests/rir/` for the Apple target.
+fn snapshot_test_program(name: &str) {
+    snapshot(name, &test_program(name), Target::Arm64Apple, true);
+}
+
+// The programs of `compiler/tests/rir/` this package builds.
+
+#[test]
+fn exit_status_has_its_ir() {
+    snapshot_test_program("exit_status");
+}
+
+#[test]
+fn sum_loop_has_its_ir() {
+    snapshot_test_program("sum_loop");
+}
+
+#[test]
+fn switch_less_has_its_ir() {
+    snapshot_test_program("switch_less");
+}
+
+#[test]
+fn three_results_has_its_ir() {
+    snapshot_test_program("three_results");
+}
+
+#[test]
+fn tail_cycle_has_its_ir() {
+    snapshot_test_program("tail_cycle");
+}
+
+#[test]
+fn hello_has_its_ir() {
+    snapshot_test_program("hello");
+}
+
+#[test]
+fn closure_has_its_ir() {
+    snapshot_test_program("closure");
+}
+
+#[test]
+fn a_target_is_the_triple_of_the_module() {
+    snapshot(
+        "hello_linux",
+        &test_program("hello"),
+        Target::X8664Linux,
+        true,
+    );
+    let apple = ir("hello", &test_program("hello"), Target::Arm64Apple, true);
+    let linux = ir("hello", &test_program("hello"), Target::X8664Linux, true);
+    assert_ne!(apple, linux);
+}
+
+// One small program for each rule.
+
+/// A `switch` on a variant of three constructors with one of them ruled out, a
+/// `switch` on a variant of two with one of them ruled out, and an end a proof
+/// says control never gets to.
+const RULED_OUT: &str = r#"
+variant Dec { yes; no; }
+variant Colour { red; green; blue; }
+symbol puts(ptr) -> int
+string s0 = "red"
+string s1 = "green"
+
+// A proof ruled `blue` out, so the switch has no arm for it.
+function show(v0: Colour) -> () {
+b0(v0: Colour):
+    switch v0 { red => b1, green => b2 }
+b1():
+    v1 = string s0
+    v2 = callsymbol puts(v1)
+    return
+b2():
+    v3 = string s1
+    v4 = callsymbol puts(v3)
+    return
+}
+
+// A proof ruled `no` out, so the switch of two constructors has one arm.
+function first(v0: i64, v1: i64) -> (i64) {
+b0(v0: i64, v1: i64):
+    v2 = less v0, v1 : Dec
+    switch v2 { yes => b1 }
+b1():
+    return v0
+}
+
+// A proof says control never gets here.
+function nowhere() -> (i64) {
+b0():
+    unreachable
+}
+
+function start() -> () {
+b0():
+    v0 = make Colour.red()
+    call show(v0)
+    v1 = make Colour.green()
+    call show(v1)
+    v2 = make Colour.blue()
+    v3 = const 1
+    v4 = const 2
+    v5 = call first(v3, v4)
+    return
+}
+
+main = start
+"#;
+
+#[test]
+fn a_constructor_a_proof_ruled_out_goes_nowhere() {
+    snapshot("ruled_out", RULED_OUT, Target::Arm64Apple, true);
+}
+
+#[test]
+fn without_the_proofs_the_program_stops_where_it_cannot_go() {
+    let found = match ir("ruled_out", RULED_OUT, Target::Arm64Apple, false) {
+        Ok(found) => found,
+        Err(error) => panic!("ruled_out has no LLVM IR: {error}"),
+    };
+    lus_testkit::snapshot(&snapshots().join("ruled_out_no_facts.ll"), &found);
+    assert!(found.contains("declare void @llvm.trap()"));
+    assert!(found.contains("call void @llvm.trap()"));
+}
+
+/// A block two jumps meet at, and a `switch` whose two arms go to one block.
+const TWO_EDGES: &str = r#"
+variant Dec { yes; no; }
+symbol putchar(int) -> int
+
+// b3 is reached from b1 and from b2, so its parameter is a phi of two edges.
+// Both arms of the switch of b3 go to b4, which is two edges from one block
+// into a block that takes nothing.
+function pick(v0: i64, v1: i64) -> (i64) {
+b0(v0: i64, v1: i64):
+    v2 = less v0, v1 : Dec
+    switch v2 { yes => b1, no => b2 }
+b1():
+    jump b3(v0)
+b2():
+    jump b3(v1)
+b3(v3: i64):
+    v4 = less v3, v3 : Dec
+    switch v4 { yes => b4, no => b4 }
+b4():
+    return v3
+}
+
+function start() -> () {
+b0():
+    v0 = const 51
+    v1 = const 52
+    v2 = call pick(v0, v1)
+    v3 = callsymbol putchar(v2)
+    return
+}
+
+main = start
+"#;
+
+#[test]
+fn a_block_parameter_is_a_phi_with_one_entry_for_each_edge() {
+    snapshot("two_edges", TWO_EDGES, Target::Arm64Apple, true);
+}
+
+/// A call through a code address that is a parameter, so nothing can fold it
+/// into a direct call.
+const CALL_CODE: &str = r#"
+symbol putchar(int) -> int
+
+function twice(v0: i64) -> (i64) {
+b0(v0: i64):
+    v1 = const 2
+    v2 = mul nowrap v0, v1
+    return v2
+}
+
+// The code address comes in as a parameter, so the call is really indirect.
+function apply(v0: code, v1: i64) -> (i64) {
+b0(v0: code, v1: i64):
+    v2 = callcode v0(v1) : (i64) -> (i64)
+    return v2
+}
+
+function start() -> () {
+b0():
+    v0 = code twice
+    v1 = const 25
+    v2 = call apply(v0, v1)
+    v3 = callsymbol putchar(v2)
+    return
+}
+
+main = start
+"#;
+
+#[test]
+fn a_code_address_is_called_through() {
+    snapshot("call_code", CALL_CODE, Target::Arm64Apple, true);
+}
+
+/// C's `int` in and out, a C function that gives back an address, one that
+/// gives back nothing, `null`, `sizeof` and `equal` on two addresses.
+const C_TYPES: &str = r#"
+variant Dec { yes; no; }
+layout Pair = struct { i64, i64 }
+symbol malloc(i64) -> ptr
+symbol free(ptr)
+symbol putchar(int) -> int
+symbol exit(int)
+
+// `sizeof` is a constant, `null` is an operand, and `equal` on two addresses
+// is an icmp like any other.
+function start() -> () {
+b0():
+    v0 = sizeof Pair
+    v1 = callsymbol malloc(v0)
+    v2 = null
+    v3 = equal v1, v2 : Dec
+    switch v3 { yes => b1, no => b2 }
+b1():
+    v4 = const 1
+    callsymbol exit(v4)
+    return
+b2():
+    callsymbol free(v1)
+    v5 = const 65
+    v6 = callsymbol putchar(v5)
+    return
+}
+
+main = start
+"#;
+
+#[test]
+fn a_c_int_is_truncated_going_in_and_sign_extended_coming_out() {
+    snapshot("c_types", C_TYPES, Target::Arm64Apple, true);
+}
+
+/// Every `nowrap` a proof gave, and a `shr`.
+const NO_WRAP: &str = r#"
+symbol putchar(int) -> int
+
+// Each `nowrap` is a fact a proof gave, so `--no-attributes` drops them all.
+function mix(v0: i64, v1: i64) -> (i64) {
+b0(v0: i64, v1: i64):
+    v2 = add nowrap v0, v1
+    v3 = sub nowrap v2, v1
+    v4 = mul nowrap v3, v0
+    v5 = shr v4, 1
+    v6 = add v5, v1
+    return v6
+}
+
+function start() -> () {
+b0():
+    v0 = const 3
+    v1 = const 4
+    v2 = call mix(v0, v1)
+    v3 = callsymbol putchar(v2)
+    return
+}
+
+main = start
+"#;
+
+#[test]
+fn a_no_wrap_a_proof_gave_is_nuw() {
+    snapshot("no_wrap", NO_WRAP, Target::Arm64Apple, true);
+    let found = match ir("no_wrap", NO_WRAP, Target::Arm64Apple, false) {
+        Ok(found) => found,
+        Err(error) => panic!("no_wrap has no LLVM IR: {error}"),
+    };
+    lus_testkit::snapshot(&snapshots().join("no_wrap_no_facts.ll"), &found);
+    assert!(!found.contains("nuw"));
+}
+
+/// A function with no parameter and no result, one with three results of
+/// three types, and the largest word there is.
+const PLAIN: &str = r#"
+function nothing() -> () {
+b0():
+    return
+}
+
+function three() -> (i64, ptr, code) {
+b0():
+    v0 = const 18446744073709551615
+    v1 = null
+    v2 = code nothing
+    return v0, v1, v2
+}
+
+function start() -> () {
+b0():
+    call nothing()
+    v0, v1, v2 = call three()
+    callcode v2() : () -> ()
+    return
+}
+
+main = start
+"#;
+
+#[test]
+fn a_function_may_take_nothing_and_give_back_nothing_or_several_things() {
+    snapshot("plain", PLAIN, Target::Arm64Apple, true);
+}
+
+/// A cycle whose functions give nothing back, called from outside it.
+const VOID_CYCLE: &str = r#"
+variant Dec { yes; no; }
+
+// Two functions of one cycle that give nothing back: the `musttail` of a
+// `void` result is the call and a bare `ret void`. `start` is outside the
+// cycle and still calls into it with the cycle's convention.
+function ping(v0: i64) -> () cycle 0 {
+b0(v0: i64):
+    v1 = const 0
+    v2 = equal v0, v1 : Dec
+    switch v2 { yes => b1, no => b2 }
+b1():
+    return
+b2():
+    v3 = const 1
+    v4 = sub nowrap v0, v3
+    tailcall pong(v4)
+}
+
+function pong(v0: i64) -> () cycle 0 {
+b0(v0: i64):
+    tailcall ping(v0)
+}
+
+function start() -> () {
+b0():
+    v0 = const 4
+    call ping(v0)
+    return
+}
+
+main = start
+"#;
+
+#[test]
+fn a_call_from_outside_a_cycle_uses_the_cycle_s_convention() {
+    snapshot("void_cycle", VOID_CYCLE, Target::Arm64Apple, true);
+}
+
+// What waits for a later package, and what is broken.
+
+#[test]
+fn every_program_of_the_folder_is_built_or_waits() {
+    let folder = lus_testkit::repo_root().join("compiler/tests/rir");
+    let listing = match fs::read_dir(&folder) {
+        Ok(listing) => listing,
+        Err(error) => panic!("cannot read {}: {error}", folder.display()),
+    };
+    let mut names: Vec<String> = listing
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|found| found == "rir"))
+        .filter_map(|path| {
+            path.file_stem()
+                .map(|stem| stem.to_string_lossy().to_string())
+        })
+        .collect();
+    names.sort();
+    let mut together: Vec<String> = BUILT.iter().map(|name| (*name).to_string()).collect();
+    together.extend(WAITING.iter().map(|(name, _)| (*name).to_string()));
+    together.sort();
+    assert_eq!(names, together);
+}
+
+#[test]
+fn what_waits_for_a_later_package_says_so() {
+    for (name, what) in WAITING {
+        let text = test_program(name);
+        let found = ir(name, &text, Target::Arm64Apple, true);
+        assert_eq!(
+            found,
+            Err(EmitError::NotBuiltYet(what)),
+            "{name} does not wait for what it should"
+        );
+    }
+}
+
+#[test]
+fn everything_this_package_builds_comes_out_on_both_targets() {
+    for name in BUILT {
+        let text = test_program(name);
+        for target in [Target::Arm64Apple, Target::X8664Linux] {
+            for facts in [true, false] {
+                if let Err(error) = ir(name, &text, target, facts) {
+                    panic!("{name} has no LLVM IR for {target:?}: {error}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_value_that_is_defined_nowhere_is_broken() {
+    // A function that adds a value no instruction and no parameter defines.
+    // It is built by hand, because neither the reader nor the verifier lets
+    // such a program through.
+    let mut program = Program::new();
+    program.functions.push(Function {
+        name: "start".to_string(),
+        results: Vec::new(),
+        blocks: vec![Block {
+            params: Vec::new(),
+            insts: vec![
+                Inst {
+                    results: vec![ValueId::new(0)],
+                    op: Op::ConstI64(1),
+                },
+                Inst {
+                    results: vec![ValueId::new(1)],
+                    op: Op::Add {
+                        a: ValueId::new(0),
+                        b: ValueId::new(7),
+                        no_wrap: false,
+                    },
+                },
+            ],
+            end: End::Return(Vec::new()),
+        }],
+        cycle: None,
+        facts: FunctionFacts::default(),
+    });
+    program.main = Some(FuncId::new(0));
+    let found = emit(&program, Target::Arm64Apple, EmitOptions { facts: true });
+    let Err(EmitError::Broken(where_)) = found else {
+        panic!("a dangling value is not broken: {found:?}");
+    };
+    assert!(where_.contains("v7"), "{where_}");
+    assert!(where_.contains("start"), "{where_}");
+}
+
+#[test]
+fn a_jump_to_the_entry_block_is_broken() {
+    // LLVM's entry block may have no predecessor. The verifier refuses such a
+    // program; the emitter says where instead of writing IR LLVM refuses.
+    let mut program = Program::new();
+    program.functions.push(Function {
+        name: "start".to_string(),
+        results: Vec::new(),
+        blocks: vec![Block {
+            params: Vec::new(),
+            insts: Vec::new(),
+            end: End::Jump {
+                to: lus_backend::rir::BlockId::new(0),
+                args: Vec::new(),
+            },
+        }],
+        cycle: None,
+        facts: FunctionFacts::default(),
+    });
+    let found = emit(&program, Target::Arm64Apple, EmitOptions { facts: true });
+    assert!(
+        matches!(&found, Err(EmitError::Broken(where_)) if where_.contains("b0")),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_function_with_no_block_is_broken() {
+    let mut program = Program::new();
+    program.functions.push(Function {
+        name: "start".to_string(),
+        results: vec![Ty::I64],
+        blocks: Vec::new(),
+        cycle: None,
+        facts: FunctionFacts::default(),
+    });
+    let found = emit(&program, Target::Arm64Apple, EmitOptions { facts: true });
+    assert!(
+        matches!(&found, Err(EmitError::Broken(where_)) if where_.contains("no block")),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn the_same_program_comes_out_the_same_twice() {
+    for name in BUILT {
+        let text = test_program(name);
+        let once = ir(name, &text, Target::Arm64Apple, true);
+        let again = ir(name, &text, Target::Arm64Apple, true);
+        assert_eq!(once, again, "{name} does not come out the same twice");
+    }
+    let once = ir("ruled_out", RULED_OUT, Target::Arm64Apple, true);
+    let again = ir("ruled_out", RULED_OUT, Target::Arm64Apple, true);
+    assert_eq!(once, again);
+}
+
+// Every snapshot, read by the real `clang`.
+
+/// The `clang` to run: `$LUS_CLANG`, then `clang` on the path.
+fn clang() -> String {
+    match std::env::var("LUS_CLANG") {
+        Ok(found) if !found.is_empty() => found,
+        _ => "clang".to_string(),
+    }
+}
+
+/// Every snapshot, sorted by name.
+fn snapshot_files() -> Vec<PathBuf> {
+    let folder = snapshots();
+    let listing = match fs::read_dir(&folder) {
+        Ok(listing) => listing,
+        Err(error) => panic!("cannot read {}: {error}", folder.display()),
+    };
+    let mut found: Vec<PathBuf> = listing
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|found| found == "ll"))
+        .collect();
+    found.sort();
+    found
+}
+
+/// Hands one module to `clang`, which reads it and writes an object file.
+/// `extra` names a target other than the host.
+fn compiles(path: &Path, extra: &[&str], object: &Path) {
+    let clang = clang();
+    let found = Command::new(&clang)
+        .args(["-x", "ir", "-Wno-override-module", "-c", "-o"])
+        .arg(object)
+        .args(extra)
+        .arg(path)
+        .output();
+    let found = match found {
+        Ok(found) => found,
+        Err(error) => panic!(
+            "cannot run `{clang}`: {error}. The test needs clang: name it in \
+             $LUS_CLANG or put it on the path."
+        ),
+    };
+    assert!(
+        found.status.success(),
+        "`{clang}` does not read {}:\n{}",
+        path.display(),
+        String::from_utf8_lossy(&found.stderr)
+    );
+}
+
+/// A folder of this test's own, under the temporary directory of the build.
+fn temporary(name: &str) -> PathBuf {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    if let Err(error) = fs::create_dir_all(&folder) {
+        panic!("cannot make {}: {error}", folder.display());
+    }
+    folder
+}
+
+#[test]
+fn clang_reads_every_snapshot() {
+    let files = snapshot_files();
+    assert!(files.len() >= 15, "{files:?}");
+    let folder = temporary("llvm");
+    for path in files {
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        compiles(&path, &[], &folder.join(format!("{stem}.host.o")));
+        compiles(
+            &path,
+            &["-target", "x86_64-unknown-linux-gnu"],
+            &folder.join(format!("{stem}.linux.o")),
+        );
+    }
+}
+
+#[test]
+fn clang_reads_what_comes_out_without_the_facts() {
+    // The snapshots are the IR with the facts on. `--no-attributes` is the
+    // other half of the suite, so what it gives goes to `clang` too.
+    let folder = temporary("llvm_no_facts");
+    for name in BUILT {
+        let text = match ir(name, &test_program(name), Target::Arm64Apple, false) {
+            Ok(text) => text,
+            Err(error) => panic!("{name} has no LLVM IR without the facts: {error}"),
+        };
+        let path = folder.join(format!("{name}.ll"));
+        if let Err(error) = fs::write(&path, &text) {
+            panic!("cannot write {}: {error}", path.display());
+        }
+        compiles(&path, &[], &folder.join(format!("{name}.host.o")));
+        compiles(
+            &path,
+            &["-target", "x86_64-unknown-linux-gnu"],
+            &folder.join(format!("{name}.linux.o")),
+        );
+    }
+}
