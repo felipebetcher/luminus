@@ -1,0 +1,10 @@
+error[LUS0001]: syntax error: found `else`, expected a name
+ --> compiler/tests/modules/fail/syntax_error_two_imports_away/broken.lus:3:18
+  |
+3 | size = function (else: Type) -> Type { Type; };   //~ ERROR LUS0001
+  |                  ^^^^
+  = found: `else`
+  = expected: a name
+not checked: middle (imports broken)
+not checked: main (imports middle)
+1 error

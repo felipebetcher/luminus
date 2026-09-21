@@ -1,0 +1,19 @@
+error[LUS1003]: imports form a cycle: `left_back` imports `left`, which reaches it again
+ --> compiler/tests/modules/fail/two_cycles/left_back.lus:3:1
+  |
+3 | import left;   //~ ERROR LUS1003
+  | ^^^^^^^^^^^^
+  = cycle: left, left_back, left
+
+error[LUS1003]: imports form a cycle: `right_back` imports `right`, which reaches it again
+ --> compiler/tests/modules/fail/two_cycles/right_back.lus:3:1
+  |
+3 | import right;   //~ ERROR LUS1003
+  | ^^^^^^^^^^^^^
+  = cycle: right, right_back, right
+not checked: left (imports left_back)
+not checked: left_back (imports left)
+not checked: main (imports left)
+not checked: right (imports right_back)
+not checked: right_back (imports right)
+2 errors

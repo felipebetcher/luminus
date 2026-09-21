@@ -1,0 +1,8 @@
+error[LUS1003]: imports form a cycle: `main` imports itself
+ --> compiler/tests/modules/fail/cycle_of_one/main.lus:5:1
+  |
+5 | import main;   //~ ERROR LUS1003
+  | ^^^^^^^^^^^^
+  = cycle: main, main
+not checked: main (imports main)
+1 error

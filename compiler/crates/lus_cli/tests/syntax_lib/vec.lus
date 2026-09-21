@@ -1,0 +1,2 @@
+// The other module `import_after_a_definition.lus` imports, empty for the
+// same reason as `memory.lus`.

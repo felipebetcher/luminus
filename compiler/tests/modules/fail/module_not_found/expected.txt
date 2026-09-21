@@ -1,0 +1,9 @@
+error[LUS1002]: a module is not found: no root has `missing.lus`
+ --> compiler/tests/modules/fail/module_not_found/main.lus:8:8
+  |
+8 | import missing;   //~ ERROR LUS1002
+  |        ^^^^^^^
+  = module: missing
+  = tried: compiler/tests/modules/fail/module_not_found/missing.lus, compiler/tests/modules/lib/missing.lus
+not checked: main (imports missing)
+1 error

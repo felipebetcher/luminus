@@ -1,0 +1,4 @@
+// The module of the second `import`. Both files are there: what goes wrong is
+// the alias the two share, not a path.
+
+pub other = Type;

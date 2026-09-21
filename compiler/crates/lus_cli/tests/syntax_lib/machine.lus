@@ -1,0 +1,2 @@
+// The other module every module imports without saying so. It is empty: no
+// file of the syntax suite needs a machine name.

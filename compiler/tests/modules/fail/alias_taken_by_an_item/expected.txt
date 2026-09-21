@@ -1,0 +1,9 @@
+error[LUS1001]: a binding takes the name of a module: `vec` is the name of a module here
+ --> compiler/tests/modules/fail/alias_taken_by_an_item/main.lus:8:1
+  |
+8 | vec = Type;   //~ ERROR LUS1001
+  | ^^^
+  = name: vec
+note: the `import` that makes `vec` a module
+ --> compiler/tests/modules/fail/alias_taken_by_an_item/main.lus:5:8
+1 error

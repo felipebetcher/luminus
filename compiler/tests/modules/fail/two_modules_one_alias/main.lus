@@ -1,0 +1,7 @@
+// Two `import` statements of different modules that end in one name. The
+// alias of an import is the last name of its path, so both bind `vec` and the
+// second is LUS1007. The note points at the first, and the name in the data is
+// the alias, `vec`.
+
+import std.vec;
+import vec;   //~ ERROR LUS1007

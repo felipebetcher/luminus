@@ -1,7 +1,8 @@
 //! What the command prints: the diagnostics in one of the two forms, the
-//! count at the end of a text run, and the one line a file that cannot be read
-//! gives.
+//! modules that were not checked, the count at the end of a text run, and the
+//! one line a file that cannot be read gives.
 
+use std::fmt::Write as _;
 use std::io::Write;
 
 use lus_diag::diagnostic::Diagnostic;
@@ -35,6 +36,47 @@ pub(crate) fn write_diagnostics(
             }
         }
     }
+}
+
+/// Writes one line for each module that was not checked, in module order,
+/// before the count of errors. A module that was not checked is no error of
+/// its own: the error that stopped it was reported already.
+pub(crate) fn write_not_checked(err: &mut dyn Write, modules: &[(&str, &str)]) {
+    for (module, because) in modules {
+        let _ = writeln!(err, "not checked: {module} (imports {because})");
+    }
+}
+
+/// Writes one JSON object for each module that was not checked, after the
+/// errors and on a line of its own.
+pub(crate) fn write_not_checked_json(out: &mut dyn Write, modules: &[(&str, &str)]) {
+    for (module, because) in modules {
+        let _ = writeln!(
+            out,
+            "{{\"not_checked\": {}, \"because\": {}}}",
+            quoted(module),
+            quoted(because)
+        );
+    }
+}
+
+/// A JSON string, written by hand as `lus_diag` writes one: `"` and `\` and
+/// the control characters are escaped and every other character stays.
+fn quoted(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for letter in text.chars() {
+        match letter {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            control if control < ' ' => {
+                let _ = write!(out, "\\u{:04x}", control as u32);
+            }
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// Writes `1 error` or `N errors`, the last line of a text run that found

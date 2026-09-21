@@ -1,0 +1,3 @@
+// `compiler/tests/syntax/fail/import_after_a_definition.lus` imports this
+// module. It is empty: what that file shows is where the `import` is written,
+// not what it brings in.

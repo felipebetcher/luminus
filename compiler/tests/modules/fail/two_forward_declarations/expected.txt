@@ -1,0 +1,9 @@
+error[LUS1007]: a name is defined twice: `size` is defined twice
+ --> compiler/tests/modules/fail/two_forward_declarations/main.lus:6:1
+  |
+6 | size: Type;   //~ ERROR LUS1007
+  | ^^^^
+  = name: size
+note: the first is here
+ --> compiler/tests/modules/fail/two_forward_declarations/main.lus:5:1
+1 error

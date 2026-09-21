@@ -5,6 +5,12 @@
 //! the file expect: an error that no marker expects fails the test as much as
 //! one that is missing. The text form of the same run is a snapshot beside the
 //! file, so that a change of wording is seen in review.
+//!
+//! From M1 on, `check` finds the modules of a run, so every file needs a
+//! `prelude` and a `machine` and gets the modules it imports. These files are
+//! about the parser, so the run is given the root `tests/syntax_lib/`, which
+//! answers those imports with empty modules and leaves each file with the
+//! errors its own markers name.
 
 mod support;
 
@@ -61,6 +67,13 @@ fn the_text_output_of_every_failing_file_is_the_snapshot_beside_it() {
     }
 }
 
+/// The root that holds the modules the files of the suite import: `prelude`
+/// and `machine`, which every module imports, and the two an `import` of one
+/// file names.
+fn syntax_lib() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/syntax_lib")
+}
+
 /// The files of `compiler/tests/syntax/fail/`. There has to be one for each
 /// code, so an empty folder is a failure and not a suite that passes.
 fn failing_files() -> Vec<PathBuf> {
@@ -75,6 +88,8 @@ fn failing_files() -> Vec<PathBuf> {
 fn check(before: &[&str], path: &Path) -> (u8, String, String) {
     let mut args: Vec<String> = vec!["check".to_string()];
     args.extend(before.iter().map(|arg| (*arg).to_string()));
+    args.push("--root".to_string());
+    args.push(syntax_lib().to_string_lossy().into_owned());
     args.push(path.to_string_lossy().into_owned());
     let mut out = Vec::new();
     let mut err = Vec::new();

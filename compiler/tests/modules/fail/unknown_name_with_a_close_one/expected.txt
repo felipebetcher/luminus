@@ -1,0 +1,9 @@
+error[LUS1004]: unknown name: `nw` is not a name of `vec`
+ --> compiler/tests/modules/fail/unknown_name_with_a_close_one/main.lus:5:13
+  |
+5 | import vec (nw);   //~ ERROR LUS1004
+  |             ^^
+  = name: nw
+  = module: vec
+  = closest: new
+1 error

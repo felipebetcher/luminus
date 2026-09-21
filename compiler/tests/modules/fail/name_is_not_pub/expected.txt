@@ -1,0 +1,10 @@
+error[LUS1005]: a name is not pub: `hidden` is not `pub` in `vec`
+ --> compiler/tests/modules/fail/name_is_not_pub/main.lus:5:13
+  |
+5 | import vec (hidden);   //~ ERROR LUS1005
+  |             ^^^^^^
+  = name: hidden
+  = module: vec
+note: `hidden` is defined here without `pub`
+ --> compiler/tests/modules/fail/name_is_not_pub/vec.lus:3:1
+1 error

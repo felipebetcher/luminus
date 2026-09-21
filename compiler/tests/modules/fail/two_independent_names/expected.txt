@@ -1,0 +1,18 @@
+error[LUS1007]: a name is defined twice: `size` is defined twice
+ --> compiler/tests/modules/fail/two_independent_names/main.lus:6:1
+  |
+6 | size = Type;   //~ ERROR LUS1007
+  | ^^^^
+  = name: size
+note: the first is here
+ --> compiler/tests/modules/fail/two_independent_names/main.lus:5:1
+
+error[LUS1007]: a name is defined twice: `count` is defined twice
+ --> compiler/tests/modules/fail/two_independent_names/main.lus:8:1
+  |
+8 | count = Type;   //~ ERROR LUS1007
+  | ^^^^^
+  = name: count
+note: the first is here
+ --> compiler/tests/modules/fail/two_independent_names/main.lus:7:1
+2 errors

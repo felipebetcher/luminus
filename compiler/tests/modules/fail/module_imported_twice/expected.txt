@@ -1,0 +1,10 @@
+error[LUS1007]: a name is defined twice: `one` is imported twice
+ --> compiler/tests/modules/fail/module_imported_twice/main.lus:6:8
+  |
+6 | import one;   //~ ERROR LUS1007
+  |        ^^^
+  = name: one
+  = module: one
+note: the first is here
+ --> compiler/tests/modules/fail/module_imported_twice/main.lus:5:8
+1 error

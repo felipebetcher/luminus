@@ -1,0 +1,7 @@
+error[LUS1006]: a forward declaration has no definition: `first` is declared and never defined
+ --> compiler/tests/modules/fail/forward_with_no_definition/main.lus:5:1
+  |
+5 | first: Type;   //~ ERROR LUS1006
+  | ^^^^^
+  = name: first
+1 error

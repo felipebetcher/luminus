@@ -26,6 +26,7 @@ name = "lus_cli"
 version = "0.0.0"
 dependencies = [
  "lus_diag",
+ "lus_elab",
  "lus_syntax",
  "lus_testkit",
  "serde_json",

@@ -1,0 +1,7 @@
+error[LUS1001]: a binding takes the name of a module: `machine` is the name of a module here
+ --> compiler/tests/modules/fail/item_named_machine/main.lus:5:1
+  |
+5 | machine = Type;   //~ ERROR LUS1001
+  | ^^^^^^^
+  = name: machine
+1 error

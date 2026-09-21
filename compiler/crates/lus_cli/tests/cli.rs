@@ -37,6 +37,14 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+/// Writes the two modules every module imports without saying so. From M1 on
+/// a run that has no `prelude` and no `machine` reports LUS1002 twice, so a
+/// directory a test gives to `check` holds them both.
+fn write_lib(dir: &Path) {
+    write(&dir.join("prelude.lus"), b"");
+    write(&dir.join("machine.lus"), b"");
+}
+
 /// Writes a file and the directories above it.
 fn write(path: &Path, bytes: &[u8]) {
     if let Some(parent) = path.parent() {
@@ -109,7 +117,7 @@ fn a_wrong_use_prints_the_usage_and_returns_two() {
         let (status, out, err) = call(wrong);
         assert_eq!(status, 2, "{wrong:?}");
         assert!(out.is_empty(), "{wrong:?}: {out}");
-        assert_eq!(err.lines().count(), 4, "{wrong:?}: {err}");
+        assert_eq!(err.lines().count(), 5, "{wrong:?}: {err}");
         assert!(err.starts_with("lus check "), "{wrong:?}: {err}");
         assert!(err.ends_with("lus --version\n"), "{wrong:?}: {err}");
     }
@@ -145,6 +153,7 @@ fn a_file_that_is_not_there_gives_one_line_and_status_two() {
 #[test]
 fn a_file_that_is_not_utf8_gives_one_line_and_status_two() {
     let dir = scratch("not_utf8");
+    write_lib(&dir);
     // A lone 0xff byte is no UTF-8 text.
     write(&dir.join("bad.lus"), &[b'x', b' ', 0xff, b'\n']);
     write(&dir.join("good.lus"), SMALL.as_bytes());
@@ -268,6 +277,7 @@ fn a_path_is_printed_the_way_it_was_reached() {
 #[test]
 fn check_on_files_that_read_prints_nothing_and_returns_zero() {
     let dir = scratch("clean");
+    write_lib(&dir);
     write(&dir.join("a.lus"), SMALL.as_bytes());
     write(&dir.join("deep/b.lus"), SMALL.as_bytes());
     let path = dir.to_string_lossy().into_owned();
@@ -285,6 +295,7 @@ fn check_on_files_that_read_prints_nothing_and_returns_zero() {
 #[test]
 fn the_json_form_is_one_object_on_each_line_and_the_text_form_is_not() {
     let dir = scratch("formats");
+    write_lib(&dir);
     write(&dir.join("a.lus"), SMALL.as_bytes());
     let path = dir.to_string_lossy().into_owned();
 
@@ -300,7 +311,8 @@ fn the_json_form_is_one_object_on_each_line_and_the_text_form_is_not() {
     for line in text.lines() {
         assert!(!line.starts_with('{'), "{line}");
     }
-    // `--root` is taken and changes nothing in M0.
+    // A root that holds nothing changes nothing: the directory of the file is
+    // a root of its own and answers `prelude` and `machine`.
     let (status, with_roots, _) = call(&[
         "check", "--root", "lib", "--root", "vendor", "--format", "text", &path,
     ]);
@@ -311,6 +323,7 @@ fn the_json_form_is_one_object_on_each_line_and_the_text_form_is_not() {
 #[test]
 fn the_count_of_errors_is_the_last_line_of_a_text_run() {
     let dir = scratch("count");
+    write_lib(&dir);
     write(&dir.join("a.lus"), SMALL.as_bytes());
     let path = dir.to_string_lossy().into_owned();
 
@@ -384,6 +397,13 @@ fn dump_ast_prints_the_tree() {
     assert_eq!(out, tree, "{out}");
 }
 
+/// Writes the two modules `TWO_ERRORS` imports, so that the run reports the
+/// two errors of the parser and no LUS1002 on top.
+fn write_imports_of_two_errors(dir: &Path) {
+    write(&dir.join("memory.lus"), b"");
+    write(&dir.join("vec.lus"), b"");
+}
+
 /// The output of a run with the path of this machine put back the way the
 /// snapshot writes it, so that the file is the same everywhere.
 fn without_the_machine(path: &Path, text: &str) -> String {
@@ -394,6 +414,8 @@ fn without_the_machine(path: &Path, text: &str) -> String {
 #[test]
 fn check_prints_the_errors_of_a_real_file_in_text_form() {
     let dir = scratch("end_to_end_text");
+    write_lib(&dir);
+    write_imports_of_two_errors(&dir);
     let file = dir.join("two_errors.lus");
     write(&file, TWO_ERRORS.as_bytes());
     let path = file.to_string_lossy().into_owned();
@@ -411,6 +433,8 @@ fn check_prints_the_errors_of_a_real_file_in_text_form() {
 #[test]
 fn check_prints_the_errors_of_a_real_file_in_json_form() {
     let dir = scratch("end_to_end_json");
+    write_lib(&dir);
+    write_imports_of_two_errors(&dir);
     let file = dir.join("two_errors.lus");
     write(&file, TWO_ERRORS.as_bytes());
     let path = file.to_string_lossy().into_owned();
@@ -437,6 +461,7 @@ fn check_prints_the_errors_of_a_real_file_in_json_form() {
 #[test]
 fn the_run_has_three_exit_statuses() {
     let dir = scratch("statuses");
+    write_lib(&dir);
     let clean = dir.join("clean.lus");
     write(&clean, SMALL.as_bytes());
     let bad = dir.join("bad.lus");

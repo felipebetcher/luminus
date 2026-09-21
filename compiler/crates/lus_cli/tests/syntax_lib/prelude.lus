@@ -1,0 +1,4 @@
+// Every module imports `prelude` without saying so, so a run that has no
+// prelude reports LUS1002. The files of `compiler/tests/syntax/fail/` are
+// about the parser, so this root answers the imports they make and leaves
+// each file with the errors its markers name. It is empty on purpose.

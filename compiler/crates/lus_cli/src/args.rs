@@ -4,6 +4,7 @@
 //! lus check [--root DIR]... [--format text|json] PATH...
 //! lus dump tokens FILE
 //! lus dump ast FILE
+//! lus dump modules [--root DIR]... PATH...
 //! lus --version
 //! ```
 //!
@@ -14,15 +15,10 @@
 /// What the run was asked to do.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum Command {
-    /// `lus check`: parse each file and report.
+    /// `lus check`: find the modules, name the top level and report.
     Check(Check),
-    /// `lus dump tokens FILE` or `lus dump ast FILE`.
-    Dump {
-        /// What to print.
-        what: Dump,
-        /// The one file to read.
-        file: String,
-    },
+    /// `lus dump ...`: print what one phase made.
+    Dump(Dump),
     /// `lus --version`.
     Version,
 }
@@ -30,7 +26,7 @@ pub(crate) enum Command {
 /// The arguments of `check`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Check {
-    /// The directories that M1 will look for modules in. M0 only stores them.
+    /// The directories a module is looked for in, in the order they were given.
     pub(crate) roots: Vec<String>,
     /// The form the diagnostics are printed in.
     pub(crate) format: Format,
@@ -39,12 +35,19 @@ pub(crate) struct Check {
 }
 
 /// What `dump` prints.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum Dump {
-    /// The tokens of the file, one on each line.
-    Tokens,
-    /// The tree of the file, as S-expressions.
-    Ast,
+    /// The tokens of one file, one on each line.
+    Tokens(String),
+    /// The tree of one file, as S-expressions.
+    Ast(String),
+    /// The modules of a run, in order.
+    Modules {
+        /// The directories a module is looked for in.
+        roots: Vec<String>,
+        /// The files and directories of the run, as they were given.
+        paths: Vec<String>,
+    },
 }
 
 /// The form the diagnostics are printed in.
@@ -114,20 +117,49 @@ fn check(args: &[String]) -> Option<Command> {
     }))
 }
 
-/// The arguments after `dump`: what to print and the one file.
+/// The arguments after `dump`: what to print, and what to print it of.
 fn dump(args: &[String]) -> Option<Command> {
-    let [what, file] = args else {
-        return None;
-    };
+    let (what, rest) = args.split_first()?;
     let what = match what.as_str() {
-        "tokens" => Dump::Tokens,
-        "ast" => Dump::Ast,
+        "tokens" => Dump::Tokens(one_file(rest)?),
+        "ast" => Dump::Ast(one_file(rest)?),
+        "modules" => modules(rest)?,
         _ => return None,
     };
-    Some(Command::Dump {
-        what,
-        file: file.clone(),
-    })
+    Some(Command::Dump(what))
+}
+
+/// The one file `dump tokens` and `dump ast` read. They take nothing else.
+fn one_file(args: &[String]) -> Option<String> {
+    let [file] = args else {
+        return None;
+    };
+    Some(file.clone())
+}
+
+/// The arguments after `dump modules`: the roots and the paths, as `check`
+/// takes them, without `--format`.
+fn modules(args: &[String]) -> Option<Dump> {
+    let mut roots = Vec::new();
+    let mut paths = Vec::new();
+    let mut at = 0;
+    while let Some(arg) = args.get(at) {
+        match arg.as_str() {
+            "--root" => {
+                roots.push(args.get(at + 1)?.clone());
+                at += 2;
+            }
+            option if option.starts_with('-') => return None,
+            path => {
+                paths.push(path.to_string());
+                at += 1;
+            }
+        }
+    }
+    if paths.is_empty() {
+        return None;
+    }
+    Some(Dump::Modules { roots, paths })
 }
 
 #[cfg(test)]
@@ -223,17 +255,11 @@ mod tests {
     fn dump_takes_one_word_and_one_file() {
         assert_eq!(
             read(&["dump", "tokens", "a.lus"]),
-            Some(Command::Dump {
-                what: Dump::Tokens,
-                file: "a.lus".to_string(),
-            })
+            Some(Command::Dump(Dump::Tokens("a.lus".to_string())))
         );
         assert_eq!(
             read(&["dump", "ast", "a.lus"]),
-            Some(Command::Dump {
-                what: Dump::Ast,
-                file: "a.lus".to_string(),
-            })
+            Some(Command::Dump(Dump::Ast("a.lus".to_string())))
         );
     }
 
@@ -244,5 +270,45 @@ mod tests {
         assert_eq!(read(&["dump", "ast", "a.lus", "b.lus"]), None);
         assert_eq!(read(&["dump", "types", "a.lus"]), None);
         assert_eq!(read(&["dump", "ast", "--format", "json"]), None);
+    }
+
+    #[test]
+    fn dump_modules_takes_the_roots_and_the_paths() {
+        assert_eq!(
+            read(&[
+                "dump",
+                "modules",
+                "--root",
+                "examples",
+                "examples",
+                "comparison"
+            ]),
+            Some(Command::Dump(Dump::Modules {
+                roots: vec!["examples".to_string()],
+                paths: vec!["examples".to_string(), "comparison".to_string()],
+            }))
+        );
+        // A root may come after the paths and may repeat, as for `check`.
+        assert_eq!(
+            read(&[
+                "dump", "modules", "a.lus", "--root", "lib", "--root", "vendor"
+            ]),
+            Some(Command::Dump(Dump::Modules {
+                roots: vec!["lib".to_string(), "vendor".to_string()],
+                paths: vec!["a.lus".to_string()],
+            }))
+        );
+    }
+
+    #[test]
+    fn dump_modules_needs_a_path_and_takes_no_other_option() {
+        assert_eq!(read(&["dump", "modules"]), None);
+        assert_eq!(read(&["dump", "modules", "--root", "lib"]), None);
+        assert_eq!(read(&["dump", "modules", "a.lus", "--root"]), None);
+        assert_eq!(
+            read(&["dump", "modules", "--format", "json", "a.lus"]),
+            None
+        );
+        assert_eq!(read(&["dump", "modules", "-r", "lib", "a.lus"]), None);
     }
 }

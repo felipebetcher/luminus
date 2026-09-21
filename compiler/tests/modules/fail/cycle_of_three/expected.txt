@@ -1,0 +1,10 @@
+error[LUS1003]: imports form a cycle: `last` imports `main`, which reaches it again
+ --> compiler/tests/modules/fail/cycle_of_three/last.lus:3:1
+  |
+3 | import main;   //~ ERROR LUS1003
+  | ^^^^^^^^^^^^
+  = cycle: main, middle, last, main
+not checked: last (imports main)
+not checked: main (imports middle)
+not checked: middle (imports last)
+1 error

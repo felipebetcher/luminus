@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 lus_diag = { workspace = true }
+lus_elab = { workspace = true }
 lus_syntax = { workspace = true }
 
 [dev-dependencies]
