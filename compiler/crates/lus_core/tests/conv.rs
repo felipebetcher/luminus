@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use lus_core::conv::{Conv, ConvMode, FlexHandler, NoSolving, Step, convert};
+use lus_core::conv::{Conv, ConvAt, ConvMode, FlexHandler, NoSolving, Step, convert};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval, force};
 use lus_core::ids::{Lvl, Mark, MetaId, Name, Origin, TermId};
@@ -40,6 +40,15 @@ fn context(depth: u32) -> Env {
 /// A run of values, as one shared list.
 fn args(values: Vec<Value>) -> Args {
     Args::from(values)
+}
+
+/// A comparison under `depth` binders, in `Full` mode, made by the checker.
+fn at(depth: u32) -> ConvAt {
+    ConvAt {
+        depth: Lvl(depth),
+        mode: ConvMode::Full,
+        origin: Origin::CHECKER,
+    }
 }
 
 /// What kind of answer a comparison gave, which is what symmetry is about.
@@ -80,10 +89,9 @@ impl Run {
         convert(
             &mut self.cx,
             &mut self.levels,
-            Lvl(depth),
+            at(depth),
             left,
             right,
-            ConvMode::Full,
             &mut NoSolving,
         )
     }
@@ -144,18 +152,17 @@ impl FlexHandler for SolveIdentity {
     fn flex(
         &mut self,
         cx: &mut Cx,
-        depth: Lvl,
-        meta: MetaId,
-        spine: &Spine,
+        at: ConvAt,
+        flexible: (MetaId, &Spine),
         other: &Value,
-        mode: ConvMode,
     ) -> Result<Option<Conv>, CoreError> {
         // The speculative attempt may be thrown away, so nothing is solved in
         // it (m2.md A9).
-        if mode == ConvMode::Rigid {
+        if at.mode == ConvMode::Rigid {
             return Ok(None);
         }
-        let [Elim::App(spine)] = spine.as_slice() else {
+        let (meta, depth) = (flexible.0, at.depth);
+        let [Elim::App(spine)] = flexible.1.as_slice() else {
             return Ok(None);
         };
         if spine.len() as u32 != depth.0 {
@@ -624,10 +631,9 @@ fn a_meta_the_handler_does_not_solve_is_stuck_and_one_it_solves_is_equal() {
     let answer = ok(convert(
         &mut run.cx,
         &mut run.levels,
-        Lvl(2),
+        at(2),
         &applied,
         &target,
-        ConvMode::Full,
         &mut handler,
     ));
     assert_eq!(kind(&answer), "equal");
@@ -657,6 +663,98 @@ fn the_same_meta_with_the_same_spine_needs_no_handler() {
     assert_eq!(run.both_ways(2, &one, &one), "equal");
     // The same meta on two spines that differ is not decided here.
     assert_eq!(run.both_ways(2, &one, &other), "stuck");
+}
+
+/// `f(left, right)`, where `f` is the variable at level 0: a stuck call, so
+/// that the two arguments are compared one after the other.
+fn call_of(left: Value, right: Value) -> Value {
+    Value::Rigid(Head::Var(Lvl(0)), vec![Elim::App(args(vec![left, right]))])
+}
+
+#[test]
+fn a_difference_in_a_later_argument_wins_over_a_meta_in_an_earlier_one() {
+    let p = Prelude::new(true);
+    let mut run = Run::of(p);
+    let ty = Value::TypeCon(run.p.nat, args(Vec::new()));
+    let meta = run
+        .cx
+        .metas_mut()
+        .fresh(ty, MetaMode::Erased, Origin::CHECKER);
+    let unknown = Value::Flex(meta, Spine::new());
+    let a = Value::Nat(big(1));
+    let b = Value::var(Lvl(1));
+    let left = call_of(unknown, a.clone());
+
+    // `f(?m, 1)` against `f(b, 2)` cannot hold, whatever `?m` is, so the
+    // answer is the difference and not the meta: the elaborator reports it
+    // now instead of postponing an equation that never moves.
+    let right = call_of(b.clone(), Value::Nat(big(2)));
+    let answer = run.convert(2, &left, &right);
+    match &answer {
+        Conv::Different { path, .. } => assert_eq!(path.as_slice(), [Step::Argument(1)]),
+        other => panic!("{}", kind(other)),
+    }
+    assert_eq!(run.both_ways(2, &left, &right), "different");
+
+    // With that argument equal, the meta is the only thing in the way.
+    let right = call_of(b, a);
+    let answer = run.convert(2, &left, &right);
+    assert!(
+        matches!(answer, Conv::Stuck(found) if found == meta),
+        "{}",
+        kind(&answer)
+    );
+    assert_eq!(run.both_ways(2, &left, &right), "stuck");
+}
+
+#[test]
+fn a_later_argument_is_solved_although_an_earlier_one_was_stuck() {
+    let p = Prelude::new(true);
+    let nat_ty = p.nat_ty;
+    let mut run = Run::of(p);
+    let ty = Value::TypeCon(run.p.nat, args(Vec::new()));
+    let first = run
+        .cx
+        .metas_mut()
+        .fresh(ty.clone(), MetaMode::Erased, Origin::CHECKER);
+    let second = run
+        .cx
+        .metas_mut()
+        .fresh(ty, MetaMode::Erased, Origin::CHECKER);
+    // `f(?first, ?second(x, y))` against `f(x, 5)`. This handler declines the
+    // first, whose spine is not a list of variables, and solves the second.
+    let applied = Value::Flex(
+        second,
+        vec![Elim::App(args(vec![
+            Value::var(Lvl(0)),
+            Value::var(Lvl(1)),
+        ]))],
+    );
+    let left = call_of(Value::Flex(first, Spine::new()), applied);
+    let right = call_of(Value::var(Lvl(0)), Value::Nat(big(5)));
+
+    let mut handler = SolveIdentity {
+        ty: nat_ty,
+        solved: Vec::new(),
+    };
+    let answer = ok(convert(
+        &mut run.cx,
+        &mut run.levels,
+        at(2),
+        &left,
+        &right,
+        &mut handler,
+    ));
+    assert!(
+        matches!(answer, Conv::Stuck(found) if found == first),
+        "{}",
+        kind(&answer)
+    );
+    // The first argument was stuck and the second was still compared, and
+    // solved. The elaborator retries the equation itself.
+    assert_eq!(handler.solved, vec![second]);
+    assert!(run.cx.metas().is_solved(second));
+    assert!(!run.cx.metas().is_solved(first));
 }
 
 // ---- the path of a difference -----------------------------------------------

@@ -14,6 +14,13 @@
 //! caller. Conversion itself only reads: every `&mut Cx` it holds is passed on
 //! to the handler and nowhere else.
 //!
+//! **A `Different` wins over a `Stuck`.** Where a comparison has several
+//! places — a list of arguments, a spine, a telescope, the branches of two
+//! `match`es — every place is looked at, and the answer is the first
+//! `Different`, else the first `Stuck`, else `Equal`. An equation that cannot
+//! hold is an error at once and not one the elaborator postpones and reports
+//! late.
+//!
 //! **Why the work is bounded.** Two glued calls of the same thing are first
 //! compared by their spines, with nothing unfolded. If that says `Equal` the
 //! answer is `Equal` and neither body was ever run. If it does not, both are
@@ -117,6 +124,20 @@ pub enum ConvMode {
     Full,
 }
 
+/// Where a comparison stands and what made it: the binders the two values are
+/// under, whether this is the speculative attempt, and the use that asked. The
+/// origin goes on the level edges, so that a universe cycle can say which use
+/// made each of its steps (`lang.md` section 10).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct ConvAt {
+    /// How many binders the two values stand under.
+    pub depth: Lvl,
+    /// Whether what is in the way may be unfolded.
+    pub mode: ConvMode,
+    /// The use this comparison stands for.
+    pub origin: Origin,
+}
+
 /// What decides an equation with an unsolved metavariable on one side.
 ///
 /// `convert` asks the handler when it meets `?m` applied to a spine. `Some`
@@ -124,16 +145,15 @@ pub enum ConvMode {
 /// solved the meta; `None` means it does not solve, and the answer is
 /// [`Conv::Stuck`].
 pub trait FlexHandler {
-    /// Settles `?meta spine` against `other`, or declines. It gets `&mut Cx`
-    /// because solving writes to the metavariables and, in B5, to the terms.
+    /// Settles the meta of `flexible`, applied to its spine, against `other`,
+    /// or declines. It gets `&mut Cx` because solving writes to the
+    /// metavariables and, in B5, to the terms.
     fn flex(
         &mut self,
         cx: &mut Cx,
-        depth: Lvl,
-        meta: MetaId,
-        spine: &Spine,
+        at: ConvAt,
+        flexible: (MetaId, &Spine),
         other: &Value,
-        mode: ConvMode,
     ) -> Result<Option<Conv>, CoreError>;
 }
 
@@ -145,30 +165,40 @@ impl FlexHandler for NoSolving {
     fn flex(
         &mut self,
         _cx: &mut Cx,
-        _depth: Lvl,
-        _meta: MetaId,
-        _spine: &Spine,
+        _at: ConvAt,
+        _flexible: (MetaId, &Spine),
         _other: &Value,
-        _mode: ConvMode,
     ) -> Result<Option<Conv>, CoreError> {
         Ok(None)
     }
 }
 
-/// Whether two values are the same, in a context of `depth` binders.
+/// Whether two values are the same, where `at` says they stand.
 ///
-/// `levels` takes the `a = b` that two `Sort`s record; the cycle is looked for
-/// once at the end of the run, so conversion never fails on a level. `flex` is
-/// asked about every unsolved metavariable; pass [`NoSolving`] to compare
-/// without solving anything.
+/// `levels` takes the `a = b` that two `Sort`s record, with `at.origin` on the
+/// edges; the cycle is looked for once at the end of the run, so conversion
+/// never fails on a level. `flex` is asked about every unsolved metavariable;
+/// pass [`NoSolving`] to compare without solving anything.
 pub fn convert(
     cx: &mut Cx,
     levels: &mut LevelGraph,
-    depth: Lvl,
+    at: ConvAt,
     left: &Value,
     right: &Value,
-    mode: ConvMode,
     flex: &mut dyn FlexHandler,
+) -> Result<Conv, CoreError> {
+    convert_at(cx, levels, at, left, right, flex, 0)
+}
+
+/// The same, counting from a depth a caller already reached.
+pub fn convert_at(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    at: ConvAt,
+    left: &Value,
+    right: &Value,
+    flex: &mut dyn FlexHandler,
+    rec: u32,
 ) -> Result<Conv, CoreError> {
     let mut run = Conversion {
         cx,
@@ -176,27 +206,39 @@ pub fn convert(
         flex,
         path: Vec::new(),
     };
-    run.values(
-        At {
-            depth,
-            rec: 0,
-            mode,
-        },
-        left,
-        right,
-    )
+    run.values(At::of(at, rec), left, right)
 }
 
-/// Where one comparison stands: the binders the two values are under, how deep
-/// the recursion has gone, and whether this is the speculative attempt.
+/// What a comparison carries through its own recursion: what the caller asked
+/// for, and how deep it has gone.
 #[derive(Clone, Copy)]
 struct At {
     depth: Lvl,
-    rec: u32,
     mode: ConvMode,
+    origin: Origin,
+    rec: u32,
 }
 
 impl At {
+    /// The place a caller named, at a depth it already reached.
+    fn of(at: ConvAt, rec: u32) -> At {
+        At {
+            depth: at.depth,
+            mode: at.mode,
+            origin: at.origin,
+            rec,
+        }
+    }
+
+    /// The part of it a handler is given.
+    fn outer(self) -> ConvAt {
+        ConvAt {
+            depth: self.depth,
+            mode: self.mode,
+            origin: self.origin,
+        }
+    }
+
     /// One step deeper, or `TooDeep` at the limit. Every recursion of a
     /// comparison goes through this, and the count is the one that `eval`,
     /// `force` and `apply` are given, so one number bounds the whole stack.
@@ -303,13 +345,15 @@ impl Conversion<'_> {
         left: (&UnfoldHead, &Spine),
         right: (&UnfoldHead, &Spine),
     ) -> Result<Conv, CoreError> {
+        let mut places = Places::default();
         if let (UnfoldHead::Fix(_, left_env), UnfoldHead::Fix(_, right_env)) = (left.0, right.0) {
             let captured = self.envs(at, here, left_env, right_env)?;
-            if !captured.is_equal() {
-                return Ok(captured);
+            if let Some(settled) = places.add(captured) {
+                return Ok(settled);
             }
         }
-        self.spines(at, here, left.1, right.1)
+        let spines = self.spines(at, here, left.1, right.1)?;
+        Ok(places.add(spines).unwrap_or_else(|| places.done()))
     }
 
     // ---- metavariables -----------------------------------------------------
@@ -328,16 +372,12 @@ impl Conversion<'_> {
             return Ok(Conv::Equal);
         }
         if let Value::Flex(meta, spine) = left
-            && let Some(answer) = self
-                .flex
-                .flex(self.cx, at.depth, *meta, spine, right, at.mode)?
+            && let Some(answer) = self.flex.flex(self.cx, at.outer(), (*meta, spine), right)?
         {
             return Ok(answer);
         }
         if let Value::Flex(meta, spine) = right
-            && let Some(answer) = self
-                .flex
-                .flex(self.cx, at.depth, *meta, spine, left, at.mode)?
+            && let Some(answer) = self.flex.flex(self.cx, at.outer(), (*meta, spine), left)?
         {
             return Ok(answer);
         }
@@ -416,32 +456,35 @@ impl Conversion<'_> {
                 } else {
                     self.step(Step::Scrutinee, |run| run.heads(at, left_head, right_head))?
                 };
-                if !heads.is_equal() {
-                    return Ok(heads);
+                let mut places = Places::default();
+                if let Some(settled) = places.add(heads) {
+                    return Ok(settled);
                 }
-                self.spines(at, (left, right), left_spine, right_spine)
+                let spines = self.spines(at, (left, right), left_spine, right_spine)?;
+                Ok(places.add(spines).unwrap_or_else(|| places.done()))
             }
             // Levels are never a reason to fail: the equality is recorded and
             // the graph is checked once, at the end of the run (m2.md A10).
             (Value::Sort(left_level), Value::Sort(right_level)) => {
                 if left_level != right_level {
-                    self.levels
-                        .add_eq(*left_level, *right_level, Origin::CHECKER)?;
+                    self.levels.add_eq(*left_level, *right_level, at.origin)?;
                 }
                 Ok(Conv::Equal)
             }
             (Value::Pi(left_closure), Value::Pi(right_closure)) => {
                 let binders = self.binders(at, (left, right), left_closure, right_closure)?;
-                if !binders.is_equal() {
-                    return Ok(binders);
+                let mut places = Places::default();
+                if let Some(settled) = places.add(binders) {
+                    return Ok(settled);
                 }
                 let count = self.cx.store().telescope_len(left_closure.telescope);
                 let fresh = fresh_values(at.depth, count);
                 let left_result = close_body(self.cx, left_closure, &fresh, at.rec)?;
                 let right_result = close_body(self.cx, right_closure, &fresh, at.rec)?;
-                self.step(Step::Result, |run| {
+                let result = self.step(Step::Result, |run| {
                     run.values(at.under(count), &left_result, &right_result)
-                })
+                })?;
+                Ok(places.add(result).unwrap_or_else(|| places.done()))
             }
             // A tuple type is its binders: its closure has no body, and the
             // self name is a name, which no rule of the core reads.
@@ -524,16 +567,17 @@ impl Conversion<'_> {
         let fresh = fresh_values(at.depth, count);
         let left = open_telescope(self.cx, left, &fresh, at.rec)?;
         let right = open_telescope(self.cx, right, &fresh, at.rec)?;
+        let mut places = Places::default();
         for (place, (left, right)) in left.iter().zip(right.iter()).enumerate() {
             let place = index(place);
             let answer = self.step(Step::Binder(place), |run| {
                 run.binder(at.under(place), here, left, right)
             })?;
-            if !answer.is_equal() {
-                return Ok(answer);
+            if let Some(settled) = places.add(answer) {
+                return Ok(settled);
             }
         }
-        Ok(Conv::Equal)
+        Ok(places.done())
     }
 
     /// One binder against another.
@@ -561,13 +605,14 @@ impl Conversion<'_> {
         if values.0.len() != values.1.len() {
             return Ok(self.different(here.0, here.1));
         }
+        let mut places = Places::default();
         for (place, (left, right)) in values.0.iter().zip(values.1.iter()).enumerate() {
             let answer = self.step(step(index(place)), |run| run.values(at, left, right))?;
-            if !answer.is_equal() {
-                return Ok(answer);
+            if let Some(settled) = places.add(answer) {
+                return Ok(settled);
             }
         }
-        Ok(Conv::Equal)
+        Ok(places.done())
     }
 
     /// Every value of two environments, pairwise.
@@ -581,6 +626,7 @@ impl Conversion<'_> {
         if left.len() != right.len() {
             return Ok(self.different(here.0, here.1));
         }
+        let mut places = Places::default();
         for place in 0..left.len() {
             let (Some(left), Some(right)) = (left.lookup(Ix(place)), right.lookup(Ix(place)))
             else {
@@ -589,11 +635,11 @@ impl Conversion<'_> {
             };
             let (left, right) = (left.clone(), right.clone());
             let answer = self.step(Step::Captured(place), |run| run.values(at, &left, &right))?;
-            if !answer.is_equal() {
-                return Ok(answer);
+            if let Some(settled) = places.add(answer) {
+                return Ok(settled);
             }
         }
-        Ok(Conv::Equal)
+        Ok(places.done())
     }
 
     // ---- spines ------------------------------------------------------------
@@ -611,6 +657,7 @@ impl Conversion<'_> {
         if left.len() != right.len() {
             return Ok(self.different(here.0, here.1));
         }
+        let mut places = Places::default();
         for (left, right) in left.iter().zip(right.iter()) {
             let answer = match (left, right) {
                 (Elim::App(left), Elim::App(right)) => {
@@ -624,11 +671,11 @@ impl Conversion<'_> {
                 }
                 _ => self.different(here.0, here.1),
             };
-            if !answer.is_equal() {
-                return Ok(answer);
+            if let Some(settled) = places.add(answer) {
+                return Ok(settled);
             }
         }
-        Ok(Conv::Equal)
+        Ok(places.done())
     }
 
     /// Two stuck `match` eliminations. The same `match` under convertible
@@ -681,8 +728,9 @@ impl Conversion<'_> {
         let motive = self.step(Step::Motive, |run| {
             run.values(at.under(1), &left_motive, &right_motive)
         })?;
-        if !motive.is_equal() {
-            return Ok(motive);
+        let mut places = Places::default();
+        if let Some(settled) = places.add(motive) {
+            return Ok(settled);
         }
 
         let left_branches = self.cx.store().branches(left_data.branches).to_vec();
@@ -713,21 +761,22 @@ impl Conversion<'_> {
             let answer = self.step(Step::Branch(index(place)), |run| {
                 run.values(at.under(fields), &left_body, &right_body)
             })?;
-            if !answer.is_equal() {
-                return Ok(answer);
+            if let Some(settled) = places.add(answer) {
+                return Ok(settled);
             }
         }
 
         // A catch-all stands under no binder: its name is the scrutinee.
-        match (left_data.default, right_data.default) {
-            (None, None) => Ok(Conv::Equal),
+        let default = match (left_data.default, right_data.default) {
+            (None, None) => Conv::Equal,
             (Some(left_body), Some(right_body)) => {
                 let left_body = eval_at(self.cx, left.1, left_body, at.rec)?;
                 let right_body = eval_at(self.cx, right.1, right_body, at.rec)?;
-                self.step(Step::Default, |run| run.values(at, &left_body, &right_body))
+                self.step(Step::Default, |run| run.values(at, &left_body, &right_body))?
             }
-            _ => Ok(self.different(here.0, here.1)),
-        }
+            _ => self.different(here.0, here.1),
+        };
+        Ok(places.add(default).unwrap_or_else(|| places.done()))
     }
 
     /// How many variables a branch binds: the fields its constructor declares,
@@ -807,6 +856,41 @@ impl Conversion<'_> {
     }
 }
 
+/// The answer of a comparison that has several places: a list of arguments,
+/// a spine, a telescope, the branches of two `match`es. A `Different` ends it
+/// and wins over a `Stuck`, so an equation that cannot hold is an error now
+/// and not one the elaborator postpones and reports late. With a solving
+/// handler this also lets a later place solve a meta that an earlier one was
+/// stuck on.
+#[derive(Default)]
+struct Places {
+    /// The first meta a place was stuck on.
+    stuck: Option<MetaId>,
+}
+
+impl Places {
+    /// Takes the answer of one place. `Some` means the whole comparison is
+    /// settled there and the places after it are not looked at.
+    fn add(&mut self, answer: Conv) -> Option<Conv> {
+        match answer {
+            Conv::Equal => None,
+            Conv::Stuck(meta) => {
+                self.stuck = self.stuck.or(Some(meta));
+                None
+            }
+            different => Some(different),
+        }
+    }
+
+    /// The answer when every place was looked at and none was `Different`.
+    fn done(self) -> Conv {
+        match self.stuck {
+            Some(meta) => Conv::Stuck(meta),
+            None => Conv::Equal,
+        }
+    }
+}
+
 /// True when two glued calls are calls of the same thing. For a local function
 /// the environment it was made in is compared apart, as part of the attempt.
 fn same_head(left: &UnfoldHead, right: &UnfoldHead) -> bool {
@@ -850,19 +934,20 @@ mod tests {
     use super::*;
     use crate::ids::StrId;
 
+    /// A comparison at the top of an empty context, made by the checker.
+    fn top() -> ConvAt {
+        ConvAt {
+            depth: Lvl(0),
+            mode: ConvMode::Full,
+            origin: Origin::CHECKER,
+        }
+    }
+
     /// The comparison of two values that need no context.
     fn compare(left: &Value, right: &Value) -> Result<Conv, CoreError> {
         let mut cx = Cx::default();
         let mut levels = LevelGraph::new();
-        convert(
-            &mut cx,
-            &mut levels,
-            Lvl(0),
-            left,
-            right,
-            ConvMode::Full,
-            &mut NoSolving,
-        )
+        convert(&mut cx, &mut levels, top(), left, right, &mut NoSolving)
     }
 
     #[test]
@@ -893,22 +978,31 @@ mod tests {
     }
 
     #[test]
-    fn two_sorts_record_their_equality() {
+    fn two_sorts_record_their_equality_with_the_origin_of_the_use() {
         let mut cx = Cx::default();
         let mut levels = LevelGraph::new();
         let (left, right) = (levels.fresh(), levels.fresh());
+        let at = ConvAt {
+            origin: Origin(7),
+            ..top()
+        };
         let answer = convert(
             &mut cx,
             &mut levels,
-            Lvl(0),
+            at,
             &Value::Sort(left),
             &Value::Sort(right),
-            ConvMode::Full,
             &mut NoSolving,
         );
         assert!(matches!(answer, Ok(Conv::Equal)));
-        // `a = b` is the two edges `a <= b` and `b <= a`.
+        // `a = b` is the two edges `a <= b` and `b <= a`, and a cycle through
+        // one of them says which use made the step (`lang.md` section 10).
         assert_eq!(levels.edge_count(), 2);
+        assert!(
+            levels.edges().iter().all(|edge| edge.origin == Origin(7)),
+            "{:?}",
+            levels.edges()
+        );
     }
 
     #[test]
@@ -919,10 +1013,9 @@ mod tests {
         let answer = convert(
             &mut cx,
             &mut levels,
-            Lvl(0),
+            top(),
             &Value::Sort(level),
             &Value::Sort(level),
-            ConvMode::Full,
             &mut NoSolving,
         );
         assert!(matches!(answer, Ok(Conv::Equal)));
@@ -933,20 +1026,39 @@ mod tests {
     fn nothing_compares_past_the_depth_limit() {
         let mut cx = Cx::default();
         let mut levels = LevelGraph::new();
-        let mut solver = NoSolving;
-        let mut run = Conversion {
-            cx: &mut cx,
-            levels: &mut levels,
-            flex: &mut solver,
-            path: Vec::new(),
-        };
-        let at = At {
-            depth: Lvl(0),
-            rec: MAX_DEPTH,
-            mode: ConvMode::Full,
-        };
-        let answer = run.values(at, &Value::U64(1), &Value::U64(1));
+        // The twin that goes on from a caller's count, at the limit.
+        let answer = convert_at(
+            &mut cx,
+            &mut levels,
+            top(),
+            &Value::U64(1),
+            &Value::U64(1),
+            &mut NoSolving,
+            MAX_DEPTH,
+        );
         assert_eq!(answer.err(), Some(CoreError::TooDeep));
+    }
+
+    #[test]
+    fn a_different_in_a_later_place_wins_over_a_stuck_in_an_earlier_one() {
+        let mut places = Places::default();
+        assert!(places.add(Conv::Stuck(MetaId::new(0))).is_none());
+        let settled = places.add(Conv::Different {
+            left: Value::U64(1),
+            right: Value::U64(2),
+            path: Vec::new(),
+        });
+        assert!(matches!(settled, Some(Conv::Different { .. })));
+    }
+
+    #[test]
+    fn a_list_of_places_with_no_difference_keeps_the_first_stuck() {
+        let mut places = Places::default();
+        assert!(places.add(Conv::Equal).is_none());
+        assert!(places.add(Conv::Stuck(MetaId::new(1))).is_none());
+        assert!(places.add(Conv::Stuck(MetaId::new(2))).is_none());
+        assert!(matches!(places.done(), Conv::Stuck(meta) if meta == MetaId::new(1)));
+        assert!(matches!(Places::default().done(), Conv::Equal));
     }
 
     #[test]
