@@ -1,2 +1,1657 @@
-//! A pass of M3 (m3.md). This file is the empty one the orchestrator made
-//! before the waves; its package fills it.
+//! Usage (m3.md section 6): every binder is used as many times as its mark
+//! says, and the marks a body does not write — those of a `Let` and those of
+//! the state of a `loop` — are inferred.
+//!
+//! [`check_body`] walks the body of one definition once, keeping for each
+//! variable in scope a [`Tree`] of what the walk has counted. A position has a
+//! scale, the product of the marks around it; at `Erased` nothing is counted
+//! and the term is only read for what may not end (`lang.md` 2.8). A binder
+//! that goes out of scope is checked leaf by leaf against the mark of its path
+//! (`lang.md` 2.10), and what does not fit is LUS4001.
+//!
+//! Three of the errors mean "this only works erased" (m3.md 6.6). They carry
+//! an [`ErasedKind`], because M3.7 drops them when it infers that the whole
+//! definition is erased and reports them when it does not.
+//!
+//! Nothing here changes a term. Types come from `check::typing`, which adds
+//! the nodes it has to write, and one depth count goes through the walk and
+//! through every call into `typing` and `ends`, so a term nested past
+//! `MAX_DEPTH` is `CoreError::TooDeep` and never a deep stack.
+
+use super::count::{Count, How, Tree, Uses, mark_times};
+use super::ends::term_may_not_end_at;
+use super::typing::type_of_at;
+use super::typing::{
+    Entered, Locals, callee_binders, enter_branch_at, field_type_at, leave_branch,
+};
+use super::{CheckCode, CheckError, CheckInfo, Datum};
+use crate::error::{CoreError, MAX_DEPTH};
+use crate::eval::{Cx, eval_at, force_at, project_at};
+use crate::ids::{FixId, GlobalId, LetId, Lvl, Mark, MatchId, Name, Origin, TelescopeId, TermId};
+use crate::level::LevelGraph;
+use crate::store::TermStore;
+use crate::term::{BranchData, FixData, FixKind, MatchData, Range, Term};
+use crate::value::{Env, Value};
+
+/// The three errors that only mean "this definition is erased" (m3.md 6.6).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum ErasedKind {
+    /// E1: a runtime `match` on an erased value outside rule 5 of `lang.md`
+    /// 1.3. Reported as LUS4003.
+    MatchOnErased,
+    /// E2: a runtime mention of an erased definition or axiom. Reported as
+    /// LUS4002.
+    ErasedDefinition,
+    /// E3: a runtime use of a path whose mark is `Erased`. Reported as
+    /// LUS4001.
+    ErasedPath,
+}
+
+/// One thing the pass refuses, with whether it is a reason for the definition
+/// to be erased instead.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct UsageError {
+    /// What is refused.
+    pub error: CheckError,
+    /// Which erased kind it is, or `None` when it is an error whatever the
+    /// definition turns out to be.
+    pub kind: Option<ErasedKind>,
+}
+
+/// Counts the body of one definition, under no binder, at scale `Many`.
+///
+/// It reads `erased` and `may_not_end` as they stand and writes `let_marks`
+/// and `loop_marks`, growing both to the ids it meets. The errors come in the
+/// order of the walk; the driver sorts them by span.
+///
+/// A definition is counted again when a state variable of a loop in it turns
+/// out to be `One` (m3.md 6.7 step 4), at most once for each state variable,
+/// and the second count writes over the marks of the first.
+pub fn check_body(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    info: &mut CheckInfo,
+    body: TermId,
+) -> Result<Vec<UsageError>, CoreError> {
+    let states = loop_states(cx.store(), body, 0)?;
+    let mut forced: Vec<(FixId, u32)> = Vec::new();
+    let mut errors = Vec::new();
+    // Each round past the first forces one more state variable to `One`, and
+    // no state variable is forced twice, so `states` rounds past the first is
+    // the whole of it.
+    for _ in 0..=states {
+        let mut walk = Walk::new(cx, levels, info, &forced);
+        walk.count(body, Mark::Many, 0)?;
+        let again = walk.recount.filter(|which| !forced.contains(which));
+        errors = walk.errors;
+        match again {
+            Some(which) => forced.push(which),
+            None => return Ok(errors),
+        }
+    }
+    Ok(errors)
+}
+
+// ---- what the walk carries ---------------------------------------------------
+
+/// One binder in scope, with what the walk has counted for it.
+#[derive(Clone, Debug)]
+struct Slot {
+    /// What the walk has counted, by path.
+    tree: Tree,
+    /// How many times it may be used at runtime. A `Let` starts at `Erased`
+    /// and m3.md 6.3 infers the real one when the binding goes out of scope.
+    mark: Mark,
+    /// Its name, for the path an error shows.
+    name: Name,
+    /// Where the binder stands, which is where an error about a count of
+    /// `Zero` goes.
+    origin: Origin,
+    /// Uses that the first value of a loop would make (m3.md 6.7 step 4).
+    pending: Vec<Pending>,
+}
+
+/// The uses the first value of a state variable that is only passed on would
+/// make, kept until the binder it mentions is checked (m3.md 6.7 step 4).
+#[derive(Clone, Debug)]
+struct Pending {
+    /// The loop the state variable belongs to.
+    fix: FixId,
+    /// Which state variable it is.
+    index: u32,
+    /// What its first value would use of this binder.
+    tree: Tree,
+}
+
+/// A loop whose body the walk is inside, so that a call of its name counts
+/// each argument at the mark of the state variable that receives it.
+#[derive(Clone, Debug)]
+struct ActiveLoop {
+    /// The level of its name inside its body.
+    self_level: Lvl,
+    /// The marks of its state, as this round of the fixed point has them.
+    marks: Vec<Mark>,
+}
+
+/// Whether a term can be reached past. A `match` with no branch never lets
+/// control through, so it agrees with any usage (`lang.md` 2.6).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Flow {
+    /// The value of the term is a value.
+    Normal,
+    /// Control never gets past the term: the neutral element of the join.
+    Neutral,
+}
+
+/// How the branches of a `match` are put together.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Joining {
+    /// Two branches that disagree give `Many`, which is the real rule.
+    Join,
+    /// The greater of the two, which is what "on every path" asks for while
+    /// the marks of a loop are raised (m3.md 6.7 step 1).
+    Greater,
+}
+
+/// What a path stands on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Base {
+    /// A variable in scope.
+    Var(Lvl),
+    /// A top-level name, which is never counted (`lang.md` 2.2).
+    Global(GlobalId),
+}
+
+/// A variable or a top-level name under zero or more projections (m2.md B11).
+#[derive(Clone, Debug)]
+struct Path {
+    /// What it stands on.
+    base: Base,
+    /// Where the base stands.
+    base_origin: Origin,
+    /// Where the whole path stands.
+    origin: Origin,
+    /// Each field, by number and by the name the source wrote.
+    fields: Vec<(u32, Name)>,
+}
+
+/// One leaf of the tree of a binder: a path, the marks of the fields on the
+/// way multiplied together, and what the walk counted there.
+#[derive(Clone, Debug)]
+struct Leaf {
+    /// The fields of the path, by number.
+    path: Vec<u32>,
+    /// The same, by name, for the error.
+    names: Vec<Name>,
+    /// The marks of those fields, multiplied.
+    fields_mark: Mark,
+    /// What was counted there.
+    uses: Uses,
+}
+
+/// What one round over the body of a loop found.
+struct Round {
+    /// True when a mark of the state was raised.
+    raised: bool,
+    /// What the body used of the binders outside it: its captures.
+    delta: Vec<Tree>,
+}
+
+/// One walk over the body of one definition.
+struct Walk<'a> {
+    cx: &'a mut Cx,
+    levels: &'a mut LevelGraph,
+    info: &'a mut CheckInfo,
+    /// The binders in scope, for the types the walk asks `typing` for.
+    locals: Locals,
+    /// What has been counted, one for each level of `locals`.
+    slots: Vec<Slot>,
+    /// The loops the walk is inside, the outermost first.
+    loops: Vec<ActiveLoop>,
+    /// What the walk refuses, in the order it found it.
+    errors: Vec<UsageError>,
+    /// False in a round whose errors are thrown away: the fixed point of
+    /// m3.md 6.7 step 1, and the shadow count of its step 4.
+    report: bool,
+    /// How the branches of a `match` are put together here.
+    joining: Joining,
+    /// The binding whose value is counted at `Many`, which an error about a
+    /// name inside that value names (m3.md 6.3).
+    binding_origin: Option<Origin>,
+    /// The state variables this count starts at `One` (m3.md 6.7 step 4).
+    forced: Vec<(FixId, u32)>,
+    /// The state variable that asks for the definition to be counted again.
+    recount: Option<(FixId, u32)>,
+}
+
+impl<'a> Walk<'a> {
+    /// A walk that has counted nothing yet.
+    fn new(
+        cx: &'a mut Cx,
+        levels: &'a mut LevelGraph,
+        info: &'a mut CheckInfo,
+        forced: &[(FixId, u32)],
+    ) -> Walk<'a> {
+        Walk {
+            cx,
+            levels,
+            info,
+            locals: Locals::new(),
+            slots: Vec::new(),
+            loops: Vec::new(),
+            errors: Vec::new(),
+            report: true,
+            joining: Joining::Join,
+            binding_origin: None,
+            forced: forced.to_vec(),
+            recount: None,
+        }
+    }
+
+    // ---- the scope ---------------------------------------------------------
+
+    /// Brings a variable into scope at its mark. `slots` and `locals` grow
+    /// together, so the index of a slot is the level of its binder.
+    fn push_binder(&mut self, ty: Value, mark: Mark, name: Name, origin: Origin) -> Lvl {
+        let level = self.locals.push_bound(ty, mark);
+        self.slots.push(Slot {
+            tree: Tree::new(),
+            mark,
+            name,
+            origin,
+            pending: Vec::new(),
+        });
+        level
+    }
+
+    /// Brings a transparent binding into scope, with no mark yet.
+    fn push_binding(&mut self, ty: Value, value: Value, name: Name, origin: Origin) -> Lvl {
+        let level = self.locals.push_defined(ty, value);
+        self.slots.push(Slot {
+            tree: Tree::new(),
+            mark: Mark::Erased,
+            name,
+            origin,
+            pending: Vec::new(),
+        });
+        level
+    }
+
+    /// Leaves a scope, in both lists at once.
+    fn shrink(&mut self, len: usize) {
+        self.locals.truncate(len);
+        self.slots.truncate(len);
+    }
+
+    /// Takes what the first `width` binders hold and leaves them empty, which
+    /// is how a body is counted apart from what stands around it.
+    fn take_trees(&mut self, width: usize) -> Vec<Tree> {
+        self.slots
+            .iter_mut()
+            .take(width)
+            .map(|slot| std::mem::take(&mut slot.tree))
+            .collect()
+    }
+
+    /// Puts back what [`Walk::take_trees`] took.
+    fn put_trees(&mut self, trees: Vec<Tree>) {
+        for (slot, tree) in self.slots.iter_mut().zip(trees) {
+            slot.tree = tree;
+        }
+    }
+
+    /// Adds what a body used of the binders around it, times the scale of the
+    /// position the body stands in.
+    fn merge(&mut self, delta: Vec<Tree>, factor: Mark, rec: u32) -> Result<(), CoreError> {
+        let note = self.binding_origin.map(|at| (at, "the binding"));
+        for (slot, tree) in self.slots.iter_mut().zip(delta) {
+            let scaled = tree.times(factor, note, rec)?;
+            slot.tree = slot.tree.combine(&scaled, How::Add, rec)?;
+        }
+        Ok(())
+    }
+
+    /// Counts a term with everything around it set aside, and gives what it
+    /// used of the binders in scope. Nothing it refuses is reported.
+    fn count_apart(&mut self, term: TermId, scale: Mark, rec: u32) -> Result<Vec<Tree>, CoreError> {
+        let width = self.slots.len();
+        let saved = self.take_trees(width);
+        let before = self.report;
+        self.report = false;
+        let answer = self.count(term, scale, rec);
+        self.report = before;
+        answer?;
+        let delta = self.take_trees(width);
+        self.put_trees(saved);
+        Ok(delta)
+    }
+
+    // ---- small readers -----------------------------------------------------
+
+    /// Where a node stands.
+    fn origin_of(&self, term: TermId) -> Origin {
+        self.cx.store().origin(term).unwrap_or_default()
+    }
+
+    /// Where a binder stands: at its written type, or at the term that binds
+    /// it when the type is one the checker made, as the type of loop state is.
+    fn binder_origin(&self, ty: TermId, fallback: Origin) -> Origin {
+        let origin = self.origin_of(ty);
+        if origin.is_checker() {
+            fallback
+        } else {
+            origin
+        }
+    }
+
+    /// Keeps an error, unless this round throws its errors away.
+    fn push_error(&mut self, error: UsageError) {
+        if self.report {
+            self.errors.push(error);
+        }
+    }
+
+    /// How two branches are put together here.
+    fn how(&self, left: Origin, right: Origin) -> How {
+        match self.joining {
+            Joining::Join => How::Join { left, right },
+            Joining::Greater => How::Greater,
+        }
+    }
+
+    // ---- the walk ----------------------------------------------------------
+
+    /// Counts one term at a scale, the product of the marks of the positions
+    /// around it (m3.md 6.2).
+    fn count(&mut self, term: TermId, scale: Mark, rec: u32) -> Result<Flow, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        if scale == Mark::Erased {
+            self.erased_position(term, next)?;
+            return Ok(Flow::Normal);
+        }
+        let node = self.cx.store().term(term).ok_or(CoreError::BadId)?;
+        let origin = self.origin_of(term);
+        match node {
+            Term::Var(_) | Term::Proj(_, _, _) => {
+                self.use_path(term, scale, next)?;
+                Ok(Flow::Normal)
+            }
+            Term::Global(id) => {
+                self.mention(id, scale, origin);
+                Ok(Flow::Normal)
+            }
+            // A constructor with no field, a type former, a literal: nothing
+            // to count.
+            Term::TypeCon(_) | Term::Ctor(_) | Term::Nat(_) | Term::U64(_) | Term::Str(_) => {
+                Ok(Flow::Normal)
+            }
+            // No metavariable is left after M2.
+            Term::Meta(_) => Err(CoreError::BadId),
+            // A type is an erased position wherever it stands (`lang.md` 1.3).
+            Term::Sort(_) | Term::Pi(_, _) | Term::TupleTy(_, _) => {
+                self.erased_position(term, next)?;
+                Ok(Flow::Normal)
+            }
+            Term::App(fun, args) => self.app(fun, args, scale, next),
+            Term::Tuple(ty, fields) => {
+                self.tuple(ty, fields, scale, next)?;
+                Ok(Flow::Normal)
+            }
+            Term::Let(id) => self.binding(id, origin, scale, next),
+            Term::Match(id) => self.match_on(id, origin, scale, next),
+            Term::Lam(telescope, body) => {
+                self.lam(telescope, body, origin, scale, next)?;
+                Ok(Flow::Normal)
+            }
+            Term::Fix(id) => {
+                self.local_function(id, None, origin, scale, next)?;
+                Ok(Flow::Normal)
+            }
+        }
+    }
+
+    /// A term at scale `Erased`: nothing is counted, and it is only read for
+    /// what may not end, which is LUS5003 (`lang.md` 2.8).
+    fn erased_position(&mut self, term: TermId, rec: u32) -> Result<(), CoreError> {
+        let found = term_may_not_end_at(self.cx.store(), self.info, term, rec)?;
+        if let Some(origin) = found {
+            self.push_error(UsageError {
+                error: CheckError::new(origin, CheckCode::MayNotEndInErasedPosition),
+                kind: None,
+            });
+        }
+        Ok(())
+    }
+
+    // ---- paths -------------------------------------------------------------
+
+    /// The path a term is, or nothing when it is not one.
+    fn read_path(&self, term: TermId, rec: u32) -> Result<Option<Path>, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        let node = self.cx.store().term(term).ok_or(CoreError::BadId)?;
+        let origin = self.origin_of(term);
+        match node {
+            Term::Var(ix) => {
+                let level = Lvl::of_index(self.locals.depth(), ix).ok_or(CoreError::BadId)?;
+                Ok(Some(Path {
+                    base: Base::Var(level),
+                    base_origin: origin,
+                    origin,
+                    fields: Vec::new(),
+                }))
+            }
+            Term::Global(id) => Ok(Some(Path {
+                base: Base::Global(id),
+                base_origin: origin,
+                origin,
+                fields: Vec::new(),
+            })),
+            Term::Proj(base, field, name) => {
+                let Some(mut path) = self.read_path(base, next)? else {
+                    return Ok(None);
+                };
+                path.fields.push((field, name));
+                path.origin = origin;
+                Ok(Some(path))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Counts one use of a path. A `Proj` whose base is not a path only stands
+    /// in an erased position, so at runtime it is a term that cannot be.
+    fn use_path(&mut self, term: TermId, scale: Mark, rec: u32) -> Result<(), CoreError> {
+        let Some(path) = self.read_path(term, rec)? else {
+            return Err(CoreError::Malformed);
+        };
+        self.add_use(&path, scale, rec)
+    }
+
+    /// Adds `scale` at the node of the tree the path names.
+    fn add_use(&mut self, path: &Path, scale: Mark, rec: u32) -> Result<(), CoreError> {
+        match path.base {
+            Base::Global(id) => {
+                self.mention(id, scale, path.base_origin);
+                Ok(())
+            }
+            Base::Var(level) => {
+                let note = self.binding_origin.map(|at| (at, "the binding"));
+                let uses = Uses::once(Count::of(scale), path.origin, note);
+                let fields: Vec<u32> = path.fields.iter().map(|(number, _)| *number).collect();
+                match self.slots.get_mut(level.0 as usize) {
+                    Some(slot) => slot.tree.add_at(&fields, &uses, rec),
+                    None => Err(CoreError::BadId),
+                }
+            }
+        }
+    }
+
+    /// The mark of a path: the mark of its base times the mark of every field
+    /// on the way (`lang.md` 2.4).
+    ///
+    /// A binding carries no mark until m3.md 6.3 infers one, and this use is
+    /// one of the uses that inference reads. So a binding stands at `unknown`,
+    /// the scale of the position it is used in, which is what the use adds to
+    /// its tree and therefore a lower bound on the mark it will get.
+    fn path_mark(&mut self, path: &Path, unknown: Mark, rec: u32) -> Result<Mark, CoreError> {
+        let (mut mark, mut value, mut ty) = match path.base {
+            Base::Var(level) => {
+                let mark = match self.locals.mark(level) {
+                    Some(_) => self
+                        .slots
+                        .get(level.0 as usize)
+                        .map(|slot| slot.mark)
+                        .ok_or(CoreError::BadId)?,
+                    None => unknown,
+                };
+                let ty = self.locals.ty(level).cloned().ok_or(CoreError::BadId)?;
+                (mark, Value::var(level), ty)
+            }
+            // A top-level name is unrestricted (`lang.md` 2.2).
+            Base::Global(id) => {
+                let declared = self.cx.signature().global(id).ok_or(CoreError::BadId)?.ty;
+                let ty = eval_at(self.cx, &Env::empty(), declared, rec)?;
+                let head = self.cx.store_mut().add(Term::Global(id), Origin::CHECKER);
+                let value = eval_at(self.cx, &Env::empty(), head, rec)?;
+                (Mark::Many, value, ty)
+            }
+        };
+        for (field, name) in &path.fields {
+            let (field_mark, field_ty) = field_type_at(self.cx, &value, &ty, *field, rec)?;
+            mark = mark_times(mark, field_mark);
+            value = project_at(self.cx, value, *field, *name, rec)?;
+            ty = field_ty;
+        }
+        Ok(mark)
+    }
+
+    /// The name of the base of a path, for what an error shows.
+    fn base_name(&self, path: &Path) -> Name {
+        match path.base {
+            Base::Var(level) => self
+                .slots
+                .get(level.0 as usize)
+                .map(|slot| slot.name)
+                .unwrap_or(Name(0)),
+            Base::Global(id) => self
+                .cx
+                .signature()
+                .global(id)
+                .map(|decl| decl.name)
+                .unwrap_or(Name(0)),
+        }
+    }
+
+    /// A mention of a top-level name. Nothing is counted; a definition the
+    /// checker has already found to be erased is kind E2 (m3.md 6.6).
+    fn mention(&mut self, id: GlobalId, scale: Mark, origin: Origin) {
+        if scale == Mark::Erased || !erased_global(self.info, id) {
+            return;
+        }
+        self.push_error(UsageError {
+            error: CheckError::new(origin, CheckCode::ErasedDefinitionAtRuntime)
+                .with("definition", Datum::Global(id)),
+            kind: Some(ErasedKind::ErasedDefinition),
+        });
+    }
+
+    // ---- calls, tuples -----------------------------------------------------
+
+    /// A call. The callee stands at the scale of the call, and argument `i` at
+    /// that scale times the mark of binder `i` of the callee's type.
+    fn app(
+        &mut self,
+        fun: TermId,
+        args: Range<TermId>,
+        scale: Mark,
+        rec: u32,
+    ) -> Result<Flow, CoreError> {
+        let args = self.cx.store().terms(args).to_vec();
+        // A `loop` is a `Fix` applied where it is written (m3.md 6.7).
+        if let Some(Term::Fix(id)) = self.cx.store().term(fun) {
+            let kind = self.cx.store().fix_data(id).ok_or(CoreError::BadId)?.kind;
+            if kind == FixKind::Loop {
+                let origin = self.origin_of(fun);
+                self.local_function(id, Some(&args), origin, scale, rec)?;
+                return Ok(Flow::Normal);
+            }
+        }
+        // A call of the name of a loop that is being counted.
+        if let Some(marks) = self.loop_call(fun)? {
+            for (at, arg) in args.iter().enumerate() {
+                let mark = marks.get(at).copied().unwrap_or(Mark::Many);
+                self.count(*arg, mark_times(scale, mark), rec)?;
+            }
+            return Ok(Flow::Normal);
+        }
+        self.count(fun, scale, rec)?;
+        let ty = type_of_at(self.cx, self.levels, &mut self.locals, fun, rec)?;
+        // Forced here, so that the force inside `callee_binders` is a step and
+        // not a walk of its own past the depth this call already reached.
+        let ty = force_at(self.cx, ty, rec)?;
+        let binders = callee_binders(self.cx, &ty)?;
+        if binders.len() != args.len() {
+            return Err(CoreError::Arity);
+        }
+        for (at, arg) in args.iter().enumerate() {
+            let mark = binders.get(at).copied().unwrap_or(Mark::Many);
+            self.count(*arg, mark_times(scale, mark), rec)?;
+        }
+        Ok(Flow::Normal)
+    }
+
+    /// The marks of the state of the loop a term is the name of, when it is
+    /// one.
+    fn loop_call(&self, fun: TermId) -> Result<Option<Vec<Mark>>, CoreError> {
+        let Some(Term::Var(ix)) = self.cx.store().term(fun) else {
+            return Ok(None);
+        };
+        let level = Lvl::of_index(self.locals.depth(), ix).ok_or(CoreError::BadId)?;
+        Ok(self
+            .loops
+            .iter()
+            .rev()
+            .find(|one| one.self_level == level)
+            .map(|one| one.marks.clone()))
+    }
+
+    /// A tuple value: its type term is a type, and field `i` stands at the
+    /// scale times its mark in that type.
+    fn tuple(
+        &mut self,
+        ty: TermId,
+        fields: Range<TermId>,
+        scale: Mark,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        self.erased_position(ty, rec)?;
+        let env = self.locals.env().clone();
+        let value = eval_at(self.cx, &env, ty, rec)?;
+        let Value::TupleTy(closure, _) = force_at(self.cx, value, rec)? else {
+            return Err(CoreError::Malformed);
+        };
+        let marks: Vec<Mark> = self
+            .cx
+            .store()
+            .telescope(closure.telescope)
+            .ok_or(CoreError::BadId)?
+            .iter()
+            .map(|binder| binder.mark)
+            .collect();
+        let written = self.cx.store().terms(fields).to_vec();
+        if marks.len() != written.len() {
+            return Err(CoreError::Malformed);
+        }
+        for (at, field) in written.iter().enumerate() {
+            let mark = marks.get(at).copied().unwrap_or(Mark::Many);
+            self.count(*field, mark_times(scale, mark), rec)?;
+        }
+        Ok(())
+    }
+
+    // ---- bindings ----------------------------------------------------------
+
+    /// A `Let` (m3.md 6.3): the body is counted first with the binding in
+    /// scope and no mark, the smallest mark under which every leaf fits is the
+    /// mark of the binding, and then its value is counted at the scale times
+    /// that mark.
+    fn binding(
+        &mut self,
+        id: LetId,
+        origin: Origin,
+        scale: Mark,
+        rec: u32,
+    ) -> Result<Flow, CoreError> {
+        let data = self.cx.store().let_data(id).ok_or(CoreError::BadId)?;
+        self.erased_position(data.ty, rec)?;
+        let env = self.locals.env().clone();
+        let ty = eval_at(self.cx, &env, data.ty, rec)?;
+        let value = eval_at(self.cx, &env, data.value, rec)?;
+        let here = self.locals.len();
+        let level = self.push_binding(ty.clone(), value, data.name, origin);
+        let flow = self.count(data.body, scale, rec)?;
+        let slot = self.slots.get(here).cloned().ok_or(CoreError::BadId)?;
+        self.shrink(here);
+
+        let leaves = self.leaves_of(&slot.tree, level, &ty, rec)?;
+        let mut mark = smallest_mark(&leaves);
+        // A value that may not end runs where it is written, so the binding is
+        // never erased away (`lang.md` 2.8).
+        if mark == Mark::Erased
+            && term_may_not_end_at(self.cx.store(), self.info, data.value, rec)?.is_some()
+        {
+            mark = Mark::One;
+        }
+        // A binding the rest of the block never reaches is dropped in a body
+        // control never gets past, which `lang.md` 2.6 excuses.
+        let reported = keep_of(leaves, flow);
+        self.report_leaves(&slot, &reported, mark);
+        set_let_mark(self.info, id, mark);
+
+        let before = self.binding_origin;
+        if mark == Mark::Many {
+            self.binding_origin = Some(origin);
+        }
+        self.count(data.value, mark_times(scale, mark), rec)?;
+        self.binding_origin = before;
+        Ok(flow)
+    }
+
+    // ---- what a binder owes ------------------------------------------------
+
+    /// Every leaf of the tree of a binder, with the marks of the fields on the
+    /// way multiplied together. A field of a record that no path reached is a
+    /// leaf too when another field of the same record was reached (m3.md 6.3).
+    fn leaves_of(
+        &self,
+        tree: &Tree,
+        level: Lvl,
+        ty: &Value,
+        rec: u32,
+    ) -> Result<Vec<Leaf>, CoreError> {
+        let mut out = Vec::new();
+        let mut path = Vec::new();
+        let mut names = Vec::new();
+        self.walk_leaves(
+            tree,
+            &Value::var(level),
+            ty,
+            Mark::One,
+            &mut path,
+            &mut names,
+            &mut out,
+            rec,
+        )?;
+        Ok(out)
+    }
+
+    /// The walk of [`Walk::leaves_of`], reading the tree against the type so
+    /// that each field is met at the mark its record declares.
+    #[allow(clippy::too_many_arguments)]
+    fn walk_leaves(
+        &self,
+        tree: &Tree,
+        base: &Value,
+        ty: &Value,
+        fields_mark: Mark,
+        path: &mut Vec<u32>,
+        names: &mut Vec<Name>,
+        out: &mut Vec<Leaf>,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        if tree.fields().is_empty() {
+            out.push(Leaf {
+                path: path.clone(),
+                names: names.clone(),
+                fields_mark,
+                uses: tree.rest().clone(),
+            });
+            return Ok(());
+        }
+        let binders = self.record_binders(ty, next)?;
+        for (at, (name, mark)) in binders.iter().enumerate() {
+            let number = u32::try_from(at).unwrap_or(u32::MAX);
+            let here = mark_times(fields_mark, *mark);
+            path.push(number);
+            names.push(*name);
+            match tree.field(number) {
+                Some(sub) => {
+                    let (_, field_ty) = field_type_at(self.cx, base, ty, number, next)?;
+                    let field_base = project_at(self.cx, base.clone(), number, *name, next)?;
+                    self.walk_leaves(sub, &field_base, &field_ty, here, path, names, out, next)?;
+                }
+                None => out.push(Leaf {
+                    path: path.clone(),
+                    names: names.clone(),
+                    fields_mark: here,
+                    uses: tree.rest().clone(),
+                }),
+            }
+            path.pop();
+            names.pop();
+        }
+        Ok(())
+    }
+
+    /// The name and the mark of each field of a record type: a tuple, or a
+    /// type with one constructor that refines no index (`lang.md` 2.10).
+    fn record_binders(&self, ty: &Value, rec: u32) -> Result<Vec<(Name, Mark)>, CoreError> {
+        let telescope = match force_at(self.cx, ty.clone(), rec)? {
+            Value::TupleTy(closure, _) => closure.telescope,
+            Value::TypeCon(id, _) => {
+                let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+                let [only] = decl.ctors.as_slice() else {
+                    return Err(CoreError::Malformed);
+                };
+                let ctor = *self.cx.signature().ctor(*only).ok_or(CoreError::BadId)?;
+                if !ctor.result_indices.is_empty() {
+                    return Err(CoreError::Malformed);
+                }
+                ctor.fields
+            }
+            _ => return Err(CoreError::Malformed),
+        };
+        Ok(self
+            .cx
+            .store()
+            .telescope(telescope)
+            .ok_or(CoreError::BadId)?
+            .iter()
+            .map(|binder| (binder.name, binder.mark))
+            .collect())
+    }
+
+    /// Checks one binder on its way out of scope (m3.md 6.5).
+    ///
+    /// A body that control never gets past satisfies the check for a value it
+    /// drops (`lang.md` 2.6), but not for one it used twice: the code before
+    /// the empty `match` is what runs if the axiom that made the `Empty` was
+    /// wrong.
+    fn check_binder(
+        &mut self,
+        at: usize,
+        mark: Mark,
+        flow: Flow,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        let slot = self.slots.get(at).cloned().ok_or(CoreError::BadId)?;
+        let level = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
+        let ty = self.locals.ty(level).cloned().ok_or(CoreError::BadId)?;
+        let leaves = self.leaves_of(&slot.tree, level, &ty, rec)?;
+        let leaves = keep_of(leaves, flow);
+        self.report_leaves(&slot, &leaves, mark);
+        Ok(())
+    }
+
+    /// The same for the binders around a branch that control never gets past.
+    /// Its counts are no part of the join (m3.md 6.4), so only what it used
+    /// twice is read out of them.
+    fn report_excess(&mut self, delta: &[Tree], rec: u32) -> Result<(), CoreError> {
+        for (at, tree) in delta.iter().enumerate() {
+            if tree.is_empty() {
+                continue;
+            }
+            let level = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
+            // A binding has no mark to break: m3.md 6.3 gives it one that fits.
+            if self.locals.mark(level).is_none() {
+                continue;
+            }
+            let slot = self.slots.get(at).cloned().ok_or(CoreError::BadId)?;
+            let ty = self.locals.ty(level).cloned().ok_or(CoreError::BadId)?;
+            let leaves = self.leaves_of(tree, level, &ty, rec)?;
+            let leaves = keep_of(leaves, Flow::Neutral);
+            let mark = slot.mark;
+            self.report_leaves(&slot, &leaves, mark);
+        }
+        Ok(())
+    }
+
+    /// Reports every leaf that does not fit the mark of its path.
+    fn report_leaves(&mut self, slot: &Slot, leaves: &[Leaf], mark: Mark) {
+        for leaf in leaves {
+            let want = mark_times(mark, leaf.fields_mark);
+            if leaf.uses.count.fits(want) {
+                continue;
+            }
+            // The first value of a loop may be what consumes this path
+            // (m3.md 6.7 step 4).
+            if leaf.uses.count == Count::Zero && self.ask_again(slot, leaf) {
+                continue;
+            }
+            let erased_path = want == Mark::Erased && leaf.uses.count != Count::Zero;
+            let (at, related) = if leaf.uses.count == Count::Zero {
+                (slot.origin, Vec::new())
+            } else if erased_path {
+                (leaf.uses.first.unwrap_or(slot.origin), Vec::new())
+            } else {
+                match &leaf.uses.blame {
+                    Some(blame) => (blame.at, blame.related.clone()),
+                    None => (leaf.uses.first.unwrap_or(slot.origin), Vec::new()),
+                }
+            };
+            let mut error = CheckError::new(at, CheckCode::Usage)
+                .with("path", Datum::Path(slot.name, leaf.names.clone()))
+                .with("mark", Datum::Mark(want))
+                .with("count", Datum::Text(leaf.uses.count.text()));
+            for (origin, what) in related {
+                error = error.at(origin, what);
+            }
+            self.push_error(UsageError {
+                error,
+                kind: erased_path.then_some(ErasedKind::ErasedPath),
+            });
+        }
+    }
+
+    /// Whether a leaf that nothing used is what the first value of a loop
+    /// would have consumed. The definition is then counted again with that
+    /// state variable at `One` (m3.md 6.7 step 4).
+    fn ask_again(&mut self, slot: &Slot, leaf: &Leaf) -> bool {
+        if !self.report {
+            return false;
+        }
+        for pending in &slot.pending {
+            if pending.tree.total_at(&leaf.path) == Count::Zero {
+                continue;
+            }
+            if self.recount.is_none() {
+                self.recount = Some((pending.fix, pending.index));
+            }
+            return true;
+        }
+        false
+    }
+
+    // ---- functions ---------------------------------------------------------
+
+    /// A lambda: its body is counted apart with the binders at the marks of
+    /// its telescope, each binder is checked, and what the body used of the
+    /// binders outside is added times the scale (m3.md 6.2).
+    fn lam(
+        &mut self,
+        telescope: TelescopeId,
+        body: TermId,
+        origin: Origin,
+        scale: Mark,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        let here = self.locals.len();
+        let binders = self.open_telescope(telescope, origin, &[], rec)?;
+        let saved = self.take_trees(here);
+        let flow = self.count(body, Mark::One, rec)?;
+        for at in here..here.saturating_add(binders) {
+            let mark = self
+                .slots
+                .get(at)
+                .map(|slot| slot.mark)
+                .unwrap_or(Mark::Many);
+            self.check_binder(at, mark, flow, rec)?;
+        }
+        self.shrink(here);
+        let delta = self.take_trees(here);
+        self.put_trees(saved);
+        self.merge(delta, scale, rec)
+    }
+
+    /// Brings the binders of a telescope into scope, each at its own mark or
+    /// at the mark `marks` gives it, and gives how many there were. Every
+    /// binder type is an erased position.
+    fn open_telescope(
+        &mut self,
+        telescope: TelescopeId,
+        origin: Origin,
+        marks: &[Mark],
+        rec: u32,
+    ) -> Result<usize, CoreError> {
+        let binders = self
+            .cx
+            .store()
+            .telescope(telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        for (at, binder) in binders.iter().enumerate() {
+            self.erased_position(binder.ty, rec)?;
+            let env = self.locals.env().clone();
+            let ty = eval_at(self.cx, &env, binder.ty, rec)?;
+            let mark = marks.get(at).copied().unwrap_or(binder.mark);
+            let stands = self.binder_origin(binder.ty, origin);
+            self.push_binder(ty, mark, binder.name, stands);
+        }
+        Ok(binders.len())
+    }
+
+    /// A local function or a loop. `firsts` are the arguments a loop is
+    /// applied to where it is written (m3.md 6.7).
+    fn local_function(
+        &mut self,
+        id: FixId,
+        firsts: Option<&[TermId]>,
+        origin: Origin,
+        scale: Mark,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        let data = self.cx.store().fix_data(id).ok_or(CoreError::BadId)?;
+        match data.kind {
+            FixKind::Function => self.fix_function(&data, origin, scale, rec),
+            FixKind::Loop => self.fix_loop(id, &data, firsts, origin, scale, rec),
+        }
+    }
+
+    /// The type of the name a local function calls itself by, where the `Fix`
+    /// stands. A function of no binder is called where it is written (m2.md
+    /// A6), so its name stands for its result.
+    fn self_type(&mut self, data: &FixData, rec: u32) -> Result<Value, CoreError> {
+        let env = self.locals.env().clone();
+        if self.cx.store().telescope_len(data.telescope) == 0 {
+            return eval_at(self.cx, &env, data.result, rec);
+        }
+        let pi = self
+            .cx
+            .store_mut()
+            .add(Term::Pi(data.telescope, data.result), Origin::CHECKER);
+        eval_at(self.cx, &env, pi, rec)
+    }
+
+    /// A local function: a lambda that also has its own name in scope. A body
+    /// that calls itself runs many times, so its captures are multiplied by
+    /// `Many` first (m3.md 6.2).
+    fn fix_function(
+        &mut self,
+        data: &FixData,
+        origin: Origin,
+        scale: Mark,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        self.erased_position(data.result, rec)?;
+        let self_ty = self.self_type(data, rec)?;
+        let here = self.locals.len();
+        let binders = self.open_telescope(data.telescope, origin, &[], rec)?;
+        let self_level = self.push_binder(self_ty, Mark::Many, data.name, origin);
+        let saved = self.take_trees(here);
+        let flow = self.count(data.body, Mark::One, rec)?;
+        let repeats = self
+            .slots
+            .get(self_level.0 as usize)
+            .map(|slot| !slot.tree.is_empty())
+            .unwrap_or(false);
+        for at in here..here.saturating_add(binders) {
+            let mark = self
+                .slots
+                .get(at)
+                .map(|slot| slot.mark)
+                .unwrap_or(Mark::Many);
+            self.check_binder(at, mark, flow, rec)?;
+        }
+        self.shrink(here);
+        let delta = self.take_trees(here);
+        self.put_trees(saved);
+        let factor = if repeats {
+            mark_times(Mark::Many, scale)
+        } else {
+            scale
+        };
+        self.merge(delta, factor, rec)
+    }
+
+    /// A loop (m3.md 6.7). The marks of its state start at `Erased` and are
+    /// raised until each covers the uses on every path; then the body is
+    /// counted once more with the branches joined as they really are, which is
+    /// what says whether a state variable at `One` is used on every path.
+    fn fix_loop(
+        &mut self,
+        id: FixId,
+        data: &FixData,
+        firsts: Option<&[TermId]>,
+        origin: Origin,
+        scale: Mark,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        let arity = self.cx.store().telescope_len(data.telescope) as usize;
+        let mut marks = vec![Mark::Erased; arity];
+        // A state variable an earlier count already found to be `One`
+        // (m3.md 6.7 step 4).
+        for (fix, index) in self.forced.clone() {
+            if fix == id
+                && let Some(mark) = marks.get_mut(index as usize)
+            {
+                *mark = Mark::One;
+            }
+        }
+        // Each round raises at least one mark, and a mark rises at most twice,
+        // so two rounds for each state variable and one that raises nothing is
+        // the whole of the fixed point.
+        let rounds = arity.saturating_mul(2).saturating_add(1);
+        for _ in 0..rounds {
+            let round = self.round(data, &mut marks, origin, Joining::Greater, rec)?;
+            if !round.raised {
+                break;
+            }
+        }
+        let round = self.round(data, &mut marks.clone(), origin, Joining::Join, rec)?;
+        // The body runs many times, so its captures do too.
+        self.merge(round.delta, mark_times(Mark::Many, scale), rec)?;
+
+        if let Some(firsts) = firsts {
+            self.keep_pending(id, &marks, firsts, arity, rec)?;
+            for (at, first) in firsts.iter().enumerate() {
+                let mark = marks.get(at).copied().unwrap_or(Mark::Erased);
+                self.count(*first, mark_times(scale, mark), rec)?;
+            }
+        }
+        set_loop_marks(self.info, id, marks);
+        Ok(())
+    }
+
+    /// Brings the state of a loop and its own name into scope, and gives where
+    /// the scope began, how many state variables there are and the level of
+    /// the name.
+    fn open_loop(
+        &mut self,
+        data: &FixData,
+        marks: &[Mark],
+        origin: Origin,
+        rec: u32,
+    ) -> Result<(usize, usize, Lvl), CoreError> {
+        self.erased_position(data.result, rec)?;
+        let self_ty = self.self_type(data, rec)?;
+        let here = self.locals.len();
+        let arity = self.open_telescope(data.telescope, origin, marks, rec)?;
+        let self_level = self.push_binder(self_ty, Mark::Many, data.name, origin);
+        Ok((here, arity, self_level))
+    }
+
+    /// One round over the body of a loop, with the state at the marks it has
+    /// so far. In `Greater` a mark that the uses do not fit is raised; in
+    /// `Join` every state variable is checked as in 6.5.
+    fn round(
+        &mut self,
+        data: &FixData,
+        marks: &mut [Mark],
+        origin: Origin,
+        joining: Joining,
+        rec: u32,
+    ) -> Result<Round, CoreError> {
+        // The rounds that only raise marks say nothing a reader should see:
+        // the round after them walks the same body and reports it once.
+        let before_join = self.joining;
+        let before_report = self.report;
+        self.joining = joining;
+        self.report = self.report && joining == Joining::Join;
+        let opened = self.open_loop(data, marks, origin, rec);
+        let (here, arity, self_level) = match opened {
+            Ok(opened) => opened,
+            Err(error) => {
+                self.joining = before_join;
+                self.report = before_report;
+                return Err(error);
+            }
+        };
+        self.loops.push(ActiveLoop {
+            self_level,
+            marks: marks.to_vec(),
+        });
+        let saved = self.take_trees(here);
+        let flow = self.count(data.body, Mark::One, rec);
+        self.joining = before_join;
+        self.report = before_report;
+        self.loops.pop();
+        let flow = flow?;
+
+        let mut raised = false;
+        for at in 0..arity {
+            let slot_at = here.saturating_add(at);
+            let mark = marks.get(at).copied().unwrap_or(Mark::Erased);
+            if joining == Joining::Join {
+                self.check_binder(slot_at, mark, flow, rec)?;
+                continue;
+            }
+            let slot = self.slots.get(slot_at).cloned().ok_or(CoreError::BadId)?;
+            let level = Lvl(u32::try_from(slot_at).unwrap_or(u32::MAX));
+            let ty = self.locals.ty(level).cloned().ok_or(CoreError::BadId)?;
+            let leaves = self.leaves_of(&slot.tree, level, &ty, rec)?;
+            if leaves
+                .iter()
+                .all(|leaf| leaf.uses.count.fits(mark_times(mark, leaf.fields_mark)))
+            {
+                continue;
+            }
+            // `One` when every leaf is `Zero` or `One` on every path, `Many`
+            // when not. Marks only rise, so this ends.
+            let cover = if leaves.iter().all(|leaf| leaf.uses.count != Count::Many) {
+                Mark::One
+            } else {
+                Mark::Many
+            };
+            let higher = if cover > mark { cover } else { mark };
+            if higher != mark
+                && let Some(slot) = marks.get_mut(at)
+            {
+                *slot = higher;
+                raised = true;
+            }
+        }
+        self.shrink(here);
+        let delta = self.take_trees(here);
+        self.put_trees(saved);
+        Ok(Round { raised, delta })
+    }
+
+    /// Keeps the uses the first value of each state variable that is only
+    /// passed on would make (m3.md 6.7 step 4).
+    ///
+    /// Only passed on is read off the count alone: a state variable that ends
+    /// the fixed point at `Erased` has no use to count (`lang.md` 1.2),
+    /// whatever its occurrences look like. A use that is only read at the mark
+    /// of the variable itself — an argument of its own position, or the value
+    /// of a binding whose mark that argument decides — counts nothing while
+    /// the variable is erased, so there is nothing else to ask.
+    fn keep_pending(
+        &mut self,
+        id: FixId,
+        marks: &[Mark],
+        firsts: &[TermId],
+        arity: usize,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        for at in 0..arity {
+            if marks.get(at).copied() != Some(Mark::Erased) {
+                continue;
+            }
+            let Some(first) = firsts.get(at) else {
+                continue;
+            };
+            let index = u32::try_from(at).unwrap_or(u32::MAX);
+            let pending = self.count_apart(*first, Mark::One, rec)?;
+            for (slot, tree) in self.slots.iter_mut().zip(pending) {
+                if tree.is_empty() {
+                    continue;
+                }
+                slot.pending.push(Pending {
+                    fix: id,
+                    index,
+                    tree,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    // ---- `match` -----------------------------------------------------------
+
+    /// A `match` (m3.md 6.4). Each branch is counted apart and the branches
+    /// are joined leaf by leaf; a branch that control never gets past is the
+    /// neutral element of that join.
+    fn match_on(
+        &mut self,
+        id: MatchId,
+        origin: Origin,
+        scale: Mark,
+        rec: u32,
+    ) -> Result<Flow, CoreError> {
+        let data = self.cx.store().match_data(id).ok_or(CoreError::BadId)?;
+        self.erased_position(data.motive, rec)?;
+        let Some(path) = self.read_path(data.scrutinee, rec)? else {
+            return Err(CoreError::Malformed);
+        };
+        let mark = self.path_mark(&path, scale, rec)?;
+        // A top-level name is never counted, but an erased one may not be
+        // mentioned at runtime at all (`lang.md` 2.2).
+        if let Base::Global(global) = path.base {
+            self.mention(global, scale, path.base_origin);
+        }
+        self.branches(&data, &path, mark, origin, scale, rec)
+    }
+
+    /// The branches of a `match`, once its scrutinee is read.
+    fn branches(
+        &mut self,
+        data: &MatchData,
+        path: &Path,
+        mark: Mark,
+        origin: Origin,
+        scale: Mark,
+        rec: u32,
+    ) -> Result<Flow, CoreError> {
+        // Rule 5 of `lang.md` 1.3. An erased scrutinee is never counted, so a
+        // `match` outside the rule is the one error and not two.
+        if mark == Mark::Erased && !self.subsingleton(data, rec)? {
+            let mut error = CheckError::new(origin, CheckCode::RuntimeMatchOnErased).with(
+                "value",
+                Datum::Path(
+                    self.base_name(path),
+                    path.fields.iter().map(|(_, name)| *name).collect(),
+                ),
+            );
+            if let Some(id) = data.type_con {
+                error = error.with("type", Datum::TypeCon(id));
+            }
+            self.push_error(UsageError {
+                error,
+                kind: Some(ErasedKind::MatchOnErased),
+            });
+        }
+        let written = self.cx.store().branches(data.branches).to_vec();
+        if u32::try_from(written.len()).unwrap_or(u32::MAX) != data.branches.len() {
+            return Err(CoreError::BadId);
+        }
+        let width = self.slots.len();
+        let mut joined: Option<(Vec<Tree>, Origin)> = None;
+        for branch in &written {
+            let stands = self.origin_of(branch.body);
+            let (delta, flow) = self.branch(data, branch, path, mark, origin, scale, rec)?;
+            if flow == Flow::Neutral {
+                self.report_excess(&delta, rec)?;
+                continue;
+            }
+            joined = Some(self.fold(joined, delta, stands, rec)?);
+        }
+        if let Some(default) = data.default {
+            // A catch-all does not take the value apart: the elaborator wrote
+            // its name as a `Let` of the scrutinee, so its uses land on the
+            // scrutinee (m2.md B11).
+            let stands = self.origin_of(default);
+            let saved = self.take_trees(width);
+            let flow = self.count(default, scale, rec)?;
+            let delta = self.take_trees(width);
+            self.put_trees(saved);
+            if flow == Flow::Normal {
+                joined = Some(self.fold(joined, delta, stands, rec)?);
+            } else {
+                self.report_excess(&delta, rec)?;
+            }
+        }
+        let Some((trees, _)) = joined else {
+            // Control never gets past a `match` that has nothing to run.
+            return Ok(Flow::Neutral);
+        };
+        for (slot, tree) in self.slots.iter_mut().zip(trees) {
+            slot.tree = slot.tree.combine(&tree, How::Add, rec)?;
+        }
+        Ok(Flow::Normal)
+    }
+
+    /// Joins one more branch into what the branches before it gave.
+    fn fold(
+        &mut self,
+        joined: Option<(Vec<Tree>, Origin)>,
+        delta: Vec<Tree>,
+        stands: Origin,
+        rec: u32,
+    ) -> Result<(Vec<Tree>, Origin), CoreError> {
+        let Some((left, at)) = joined else {
+            return Ok((delta, stands));
+        };
+        let how = self.how(at, stands);
+        let mut out = Vec::with_capacity(left.len());
+        for (one, other) in left.iter().zip(delta.iter()) {
+            out.push(one.combine(other, how, rec)?);
+        }
+        Ok((out, at))
+    }
+
+    /// One branch of a constructor: taking the value apart is one use of the
+    /// scrutinee, its fields come into scope at the mark of the scrutinee
+    /// times their own, and each is checked on the way out.
+    #[allow(clippy::too_many_arguments)]
+    fn branch(
+        &mut self,
+        data: &MatchData,
+        branch: &BranchData,
+        path: &Path,
+        mark: Mark,
+        origin: Origin,
+        scale: Mark,
+        rec: u32,
+    ) -> Result<(Vec<Tree>, Flow), CoreError> {
+        let width = self.slots.len();
+        let names = self.branch_names(branch)?;
+        let saved = self.take_trees(width);
+        let entered = enter_branch_at(self.cx, self.levels, &mut self.locals, *data, *branch, rec)?;
+        self.open_fields(&entered, &names, mark, origin);
+        if mark != Mark::Erased {
+            self.add_use(path, scale, rec)?;
+        }
+        let flow = self.count(branch.body, scale, rec)?;
+        for at in width..self.slots.len() {
+            let field_mark = self
+                .slots
+                .get(at)
+                .map(|slot| slot.mark)
+                .unwrap_or(Mark::Many);
+            self.check_binder(at, field_mark, flow, rec)?;
+        }
+        self.slots.truncate(width);
+        leave_branch(self.cx, &mut self.locals, entered);
+        let delta = self.take_trees(width);
+        self.put_trees(saved);
+        Ok((delta, flow))
+    }
+
+    /// Gives a slot to each field a branch brought into scope. A field stands
+    /// at the mark of the scrutinee times its own (`lang.md` 2.4), and the
+    /// error of one that nothing uses points at the `match`, since the type it
+    /// is declared with is written somewhere else.
+    fn open_fields(&mut self, entered: &Entered, names: &[Name], mark: Mark, origin: Origin) {
+        for (at, (_, field_mark)) in entered.fields.iter().enumerate() {
+            self.slots.push(Slot {
+                tree: Tree::new(),
+                mark: mark_times(mark, *field_mark),
+                name: names.get(at).copied().unwrap_or(Name(0)),
+                origin,
+                pending: Vec::new(),
+            });
+        }
+    }
+
+    /// The name of each field of a branch: the one the pattern wrote, or the
+    /// declared name of the field when the pattern wrote fewer (m2.md A3).
+    fn branch_names(&self, branch: &BranchData) -> Result<Vec<Name>, CoreError> {
+        let written = self.cx.store().names(branch.names).to_vec();
+        let Some(ctor) = branch.ctor else {
+            return Ok(written);
+        };
+        let fields = self
+            .cx
+            .signature()
+            .ctor(ctor)
+            .ok_or(CoreError::BadId)?
+            .fields;
+        let declared = self
+            .cx
+            .store()
+            .telescope(fields)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        Ok(declared
+            .iter()
+            .enumerate()
+            .map(|(at, binder)| written.get(at).copied().unwrap_or(binder.name))
+            .collect())
+    }
+
+    /// Whether the type of a scrutinee has at most one constructor with every
+    /// field erased, which is what rule 5 of `lang.md` 1.3 allows a runtime
+    /// `match` on an erased value to be.
+    fn subsingleton(&mut self, data: &MatchData, rec: u32) -> Result<bool, CoreError> {
+        let ty = type_of_at(self.cx, self.levels, &mut self.locals, data.scrutinee, rec)?;
+        let telescope = match force_at(self.cx, ty, rec)? {
+            Value::TupleTy(closure, _) => closure.telescope,
+            Value::TypeCon(id, _) => {
+                let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+                match decl.ctors.as_slice() {
+                    [] => return Ok(true),
+                    [only] => {
+                        self.cx
+                            .signature()
+                            .ctor(*only)
+                            .ok_or(CoreError::BadId)?
+                            .fields
+                    }
+                    _ => return Ok(false),
+                }
+            }
+            _ => return Err(CoreError::Malformed),
+        };
+        Ok(self
+            .cx
+            .store()
+            .telescope(telescope)
+            .ok_or(CoreError::BadId)?
+            .iter()
+            .all(|binder| binder.mark == Mark::Erased))
+    }
+}
+
+// ---- the tables the pass writes and reads ------------------------------------
+
+/// Whether the checker has already found this definition to be erased.
+fn erased_global(info: &CheckInfo, id: GlobalId) -> bool {
+    info.erased
+        .get(id.index() as usize)
+        .copied()
+        .unwrap_or(false)
+}
+
+/// Writes the mark of one `Let`, growing the list to it.
+fn set_let_mark(info: &mut CheckInfo, id: LetId, mark: Mark) {
+    let at = id.index() as usize;
+    if info.let_marks.len() <= at {
+        info.let_marks.resize(at.saturating_add(1), Mark::Erased);
+    }
+    if let Some(slot) = info.let_marks.get_mut(at) {
+        *slot = mark;
+    }
+}
+
+/// Writes the marks of the state of one loop, growing the list to it.
+fn set_loop_marks(info: &mut CheckInfo, id: FixId, marks: Vec<Mark>) {
+    let at = id.index() as usize;
+    if info.loop_marks.len() <= at {
+        info.loop_marks.resize(at.saturating_add(1), Vec::new());
+    }
+    if let Some(slot) = info.loop_marks.get_mut(at) {
+        *slot = marks;
+    }
+}
+
+/// The leaves a check reads: all of them, or, when control never gets past
+/// the body, only the ones that were used more than once.
+fn keep_of(leaves: Vec<Leaf>, flow: Flow) -> Vec<Leaf> {
+    match flow {
+        Flow::Normal => leaves,
+        Flow::Neutral => leaves
+            .into_iter()
+            .filter(|leaf| leaf.uses.count == Count::Many)
+            .collect(),
+    }
+}
+
+/// The smallest of `Erased`, `One` and `Many` under which every leaf fits, the
+/// mark of a leaf being that mark times the marks of its fields (m3.md 6.3).
+///
+/// When no mark fits, a leaf whose own fields multiply to `Erased` is used
+/// anyway. `Many` is what then lets the check of 6.5 report that use as kind
+/// E3, which is the error m3.md 6.3 asks for.
+fn smallest_mark(leaves: &[Leaf]) -> Mark {
+    for mark in [Mark::Erased, Mark::One, Mark::Many] {
+        let fits = leaves
+            .iter()
+            .all(|leaf| leaf.uses.count.fits(mark_times(mark, leaf.fields_mark)));
+        if fits {
+            return mark;
+        }
+    }
+    Mark::Many
+}
+
+// ---- two readings of a term --------------------------------------------------
+
+/// How many state variables the loops of a term have together, which bounds
+/// how often m3.md 6.7 step 4 can ask for the definition to be counted again.
+fn loop_states(store: &TermStore, term: TermId, rec: u32) -> Result<u32, CoreError> {
+    let mut found = 0u32;
+    let mut stack = vec![(term, rec)];
+    while let Some((term, rec)) = stack.pop() {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        let node = store.term(term).ok_or(CoreError::BadId)?;
+        if let Term::Fix(id) = node {
+            let data = store.fix_data(id).ok_or(CoreError::BadId)?;
+            if data.kind == FixKind::Loop {
+                found = found.saturating_add(store.telescope_len(data.telescope));
+            }
+        }
+        for part in children(store, node)? {
+            stack.push((part, next));
+        }
+    }
+    Ok(found)
+}
+
+/// Every term one node holds, in the order it is written.
+fn children(store: &TermStore, node: Term) -> Result<Vec<TermId>, CoreError> {
+    let telescope = |id| -> Result<Vec<TermId>, CoreError> {
+        Ok(store
+            .telescope(id)
+            .ok_or(CoreError::BadId)?
+            .iter()
+            .map(|binder| binder.ty)
+            .collect())
+    };
+    let terms = |range: Range<TermId>| -> Result<Vec<TermId>, CoreError> {
+        let written = store.terms(range);
+        if u32::try_from(written.len()).unwrap_or(u32::MAX) != range.len() {
+            return Err(CoreError::BadId);
+        }
+        Ok(written.to_vec())
+    };
+    let mut parts = Vec::new();
+    match node {
+        Term::Var(_)
+        | Term::Global(_)
+        | Term::TypeCon(_)
+        | Term::Ctor(_)
+        | Term::Meta(_)
+        | Term::Sort(_)
+        | Term::Nat(_)
+        | Term::U64(_)
+        | Term::Str(_) => {}
+        Term::Pi(id, result) => {
+            parts.extend(telescope(id)?);
+            parts.push(result);
+        }
+        Term::Lam(id, body) => {
+            parts.extend(telescope(id)?);
+            parts.push(body);
+        }
+        Term::App(fun, args) => {
+            parts.push(fun);
+            parts.extend(terms(args)?);
+        }
+        Term::Let(id) => {
+            let data = store.let_data(id).ok_or(CoreError::BadId)?;
+            parts.extend([data.ty, data.value, data.body]);
+        }
+        Term::TupleTy(id, _) => parts.extend(telescope(id)?),
+        Term::Tuple(ty, fields) => {
+            parts.push(ty);
+            parts.extend(terms(fields)?);
+        }
+        Term::Proj(base, _, _) => parts.push(base),
+        Term::Match(id) => {
+            let data = store.match_data(id).ok_or(CoreError::BadId)?;
+            parts.extend([data.scrutinee, data.motive]);
+            let branches = store.branches(data.branches);
+            if u32::try_from(branches.len()).unwrap_or(u32::MAX) != data.branches.len() {
+                return Err(CoreError::BadId);
+            }
+            parts.extend(branches.iter().map(|branch| branch.body));
+            parts.extend(data.default);
+        }
+        Term::Fix(id) => {
+            let data = store.fix_data(id).ok_or(CoreError::BadId)?;
+            parts.extend(telescope(data.telescope)?);
+            parts.extend([data.result, data.body]);
+        }
+    }
+    Ok(parts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_table_grows_to_the_id_it_is_written_at() {
+        let mut info = CheckInfo::default();
+        set_let_mark(&mut info, LetId::new(2), Mark::Many);
+        assert_eq!(info.let_marks, vec![Mark::Erased, Mark::Erased, Mark::Many]);
+        set_loop_marks(&mut info, FixId::new(1), vec![Mark::One]);
+        assert_eq!(info.loop_marks, vec![Vec::new(), vec![Mark::One]]);
+    }
+
+    #[test]
+    fn the_smallest_mark_is_the_first_one_every_leaf_fits() {
+        let leaf = |count: Count, fields_mark: Mark| Leaf {
+            path: Vec::new(),
+            names: Vec::new(),
+            fields_mark,
+            uses: Uses::once(count, Origin(1), None),
+        };
+        assert_eq!(smallest_mark(&[leaf(Count::Zero, Mark::One)]), Mark::Erased);
+        assert_eq!(smallest_mark(&[leaf(Count::One, Mark::One)]), Mark::One);
+        assert_eq!(smallest_mark(&[leaf(Count::Many, Mark::One)]), Mark::Many);
+        // One field used once and one that nothing reached: only `Many` takes
+        // both.
+        assert_eq!(
+            smallest_mark(&[leaf(Count::One, Mark::One), leaf(Count::Zero, Mark::One)]),
+            Mark::Many
+        );
+        // A leaf whose fields are erased and that is used anyway: no mark
+        // fits, and `Many` is what reports it.
+        assert_eq!(smallest_mark(&[leaf(Count::One, Mark::Erased)]), Mark::Many);
+    }
+
+    #[test]
+    fn a_definition_that_the_store_does_not_hold_is_an_error_and_not_a_crash() {
+        let mut cx = Cx::default();
+        let mut levels = LevelGraph::new();
+        let mut info = CheckInfo::default();
+        assert_eq!(
+            check_body(&mut cx, &mut levels, &mut info, TermId::new(0)),
+            Err(CoreError::BadId)
+        );
+    }
+}

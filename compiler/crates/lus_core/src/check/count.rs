@@ -1,2 +1,737 @@
-//! A pass of M3 (m3.md). This file is the empty one the orchestrator made
-//! before the waves; its package fills it.
+//! Counts and the tree of uses of one variable (m3.md 6.1).
+//!
+//! Nothing here holds a term or a context. It is the arithmetic of `lang.md`
+//! 1.1 — the two tables and what a binder takes — and the shape that carries a
+//! count for a variable and for each field of it that a path reached.
+//!
+//! A [`Tree`] keeps totals, not increments: [`Tree::rest`] is the count of
+//! every field of the node that no path reached, and a field that a path did
+//! reach has a subtree whose counts already hold everything the nodes above it
+//! carry. So a use of `v` as a whole, which is one use of every field of `v`
+//! (`lang.md` 2.10), is added to the node and to every subtree under it, and
+//! reading a leaf is reading one count.
+//!
+//! Every use also carries where it stands, so that the error of m3.md 6.5 can
+//! point at the second use, at the branch that does not use the value, or at
+//! the binding that asked for many uses.
+
+use crate::error::{CoreError, MAX_DEPTH};
+use crate::ids::{Mark, Origin};
+
+// ---- counts ------------------------------------------------------------------
+
+/// How many times something is used at runtime (`lang.md` 1.1).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
+pub enum Count {
+    /// Never.
+    #[default]
+    Zero,
+    /// Exactly once.
+    One,
+    /// More than once, or a number the checker cannot pin down.
+    Many,
+}
+
+impl Count {
+    /// One use standing in a position of that multiplicity.
+    pub fn of(scale: Mark) -> Count {
+        Count::One.times(scale)
+    }
+
+    /// The `x` table of `lang.md` 1.1: this count inside a position of that
+    /// multiplicity.
+    pub fn times(self, mark: Mark) -> Count {
+        match (self, mark) {
+            (Count::Zero, _) | (_, Mark::Erased) => Count::Zero,
+            (Count::One, Mark::One) => Count::One,
+            _ => Count::Many,
+        }
+    }
+
+    /// Two branches of a `match`, leaf by leaf: the same count stays, two that
+    /// differ give `Many` (m3.md 6.4).
+    pub fn join(self, other: Count) -> Count {
+        if self == other { self } else { Count::Many }
+    }
+
+    /// The greater of two counts, which is what "on every path" asks for when
+    /// the marks of a loop are raised (m3.md 6.7 step 1).
+    pub fn greater(self, other: Count) -> Count {
+        if self >= other { self } else { other }
+    }
+
+    /// Whether a binder of that mark takes this count: `0` needs `Zero`, `1`
+    /// needs `One`, `*` takes any (m3.md 6.1).
+    pub fn fits(self, mark: Mark) -> bool {
+        match mark {
+            Mark::Erased => self == Count::Zero,
+            Mark::One => self == Count::One,
+            Mark::Many => true,
+        }
+    }
+
+    /// The words an error writes for a count (m3.md 6.9).
+    pub fn text(self) -> &'static str {
+        match self {
+            Count::Zero => "0 times",
+            Count::One => "once",
+            Count::Many => "more than once",
+        }
+    }
+}
+
+/// The `+` table of `lang.md` 1.1: two counts that stand side by side, which
+/// is what two uses in one run of the program are.
+impl std::ops::Add for Count {
+    type Output = Count;
+
+    fn add(self, other: Count) -> Count {
+        match (self, other) {
+            (Count::Zero, any) | (any, Count::Zero) => any,
+            _ => Count::Many,
+        }
+    }
+}
+
+/// The `x` table of `lang.md` 1.1 on two multiplicities. The mark of a path is
+/// the mark of its variable times the mark of every field on the way
+/// (`lang.md` 2.4).
+pub fn mark_times(left: Mark, right: Mark) -> Mark {
+    match (left, right) {
+        (Mark::Erased, _) | (_, Mark::Erased) => Mark::Erased,
+        (Mark::One, Mark::One) => Mark::One,
+        _ => Mark::Many,
+    }
+}
+
+// ---- one leaf ----------------------------------------------------------------
+
+/// Where the error about a count stands, and what else it points at.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Blame {
+    /// Where the error stands: the second use, or the branch that does not use
+    /// the value.
+    pub at: Origin,
+    /// The other places the message names, each with what it is.
+    pub related: Vec<(Origin, &'static str)>,
+}
+
+/// The uses of one node of a tree: how many, and where they stand.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Uses {
+    /// How many times.
+    pub count: Count,
+    /// Where the first use stands, when there is one.
+    pub first: Option<Origin>,
+    /// Where an error about this count stands, when the count went past `One`.
+    pub blame: Option<Blame>,
+}
+
+impl Uses {
+    /// No use at all.
+    pub fn none() -> Uses {
+        Uses::default()
+    }
+
+    /// One use at `at`, counted at `count`. `note` is a place the error names
+    /// when this one use is already too many, which is the binding of m3.md
+    /// 6.3.
+    pub fn once(count: Count, at: Origin, note: Option<(Origin, &'static str)>) -> Uses {
+        Uses {
+            count,
+            first: (count != Count::Zero).then_some(at),
+            blame: (count == Count::Many).then(|| Blame {
+                at,
+                related: note.into_iter().collect(),
+            }),
+        }
+    }
+
+    /// Two counts side by side. The error of a count that goes past `One` here
+    /// stands at the later use, and names the first (m3.md 6.9).
+    pub fn add(&self, other: &Uses) -> Uses {
+        let count = self.count + other.count;
+        let first = self.first.or(other.first);
+        let blame = if count != Count::Many {
+            None
+        } else if let Some(blame) = &self.blame {
+            Some(blame.clone())
+        } else if let Some(blame) = &other.blame {
+            // The later use was already too many on its own; an earlier use is
+            // still worth naming.
+            let mut blame = blame.clone();
+            if let Some(earlier) = self.first {
+                blame.related.insert(0, (earlier, "first use"));
+            }
+            Some(blame)
+        } else {
+            other.first.or(self.first).map(|at| Blame {
+                at,
+                related: self
+                    .first
+                    .filter(|_| other.first.is_some())
+                    .map(|earlier| vec![(earlier, "first use")])
+                    .unwrap_or_default(),
+            })
+        };
+        Uses {
+            count,
+            first,
+            blame,
+        }
+    }
+
+    /// Two branches of a `match`, each with where its body stands. The error of
+    /// a disagreement stands where the value is not used, and names a place
+    /// where it is (m3.md 6.9).
+    pub fn join(&self, other: &Uses, left: Origin, right: Origin) -> Uses {
+        let first = self.first.or(other.first);
+        if self.count == other.count {
+            return Uses {
+                count: self.count,
+                first,
+                blame: self.blame.clone().or_else(|| other.blame.clone()),
+            };
+        }
+        let used_here = |uses: &Uses| {
+            uses.first
+                .map(|at| vec![(at, "used here")])
+                .unwrap_or_default()
+        };
+        let blame = if self.count == Count::Zero {
+            Blame {
+                at: left,
+                related: used_here(other),
+            }
+        } else if other.count == Count::Zero {
+            Blame {
+                at: right,
+                related: used_here(self),
+            }
+        } else {
+            // One against many: the side that uses it too often is at fault,
+            // and it already says where.
+            let (heavy, fallback) = if self.count == Count::Many {
+                (&self.blame, left)
+            } else {
+                (&other.blame, right)
+            };
+            heavy.clone().unwrap_or(Blame {
+                at: fallback,
+                related: Vec::new(),
+            })
+        };
+        Uses {
+            count: Count::Many,
+            first,
+            blame: Some(blame),
+        }
+    }
+
+    /// The greater of two counts, for the fixed point of m3.md 6.7 step 1. No
+    /// error is reported out of those rounds, so the trace of the greater side
+    /// is enough.
+    pub fn greater(&self, other: &Uses) -> Uses {
+        if self.count >= other.count {
+            self.clone()
+        } else {
+            other.clone()
+        }
+    }
+
+    /// This count inside a position of that multiplicity. `note` is a place the
+    /// error names when the scaling is what made the count too many.
+    pub fn times(&self, mark: Mark, note: Option<(Origin, &'static str)>) -> Uses {
+        let count = self.count.times(mark);
+        if count == Count::Zero {
+            return Uses::none();
+        }
+        let blame = if count != Count::Many {
+            None
+        } else if let Some(blame) = &self.blame {
+            Some(blame.clone())
+        } else {
+            self.first.map(|at| Blame {
+                at,
+                related: note.into_iter().collect(),
+            })
+        };
+        Uses {
+            count,
+            first: self.first,
+            blame,
+        }
+    }
+}
+
+// ---- the tree ----------------------------------------------------------------
+
+/// How two trees are put together.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum How {
+    /// One after the other, in one path of the program.
+    Add,
+    /// Two branches of a `match`, each with where its body stands.
+    Join {
+        /// Where the branch on the left stands.
+        left: Origin,
+        /// Where the branch on the right stands.
+        right: Origin,
+    },
+    /// The greater of the two, which is what m3.md 6.7 step 1 reads.
+    Greater,
+}
+
+/// The uses of one variable: a count for every field no path reached, and a
+/// tree for each field that a path did reach (m3.md 6.1).
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Tree {
+    rest: Uses,
+    /// By field number, in order, so that nothing that reaches an error
+    /// depends on the order the fields were met in.
+    fields: Vec<(u32, Tree)>,
+}
+
+impl Tree {
+    /// A variable nothing has used yet.
+    pub fn new() -> Tree {
+        Tree::default()
+    }
+
+    /// The uses of every field of this node that no path reached, which is the
+    /// whole node when no path went deeper.
+    pub fn rest(&self) -> &Uses {
+        &self.rest
+    }
+
+    /// The fields a path reached, by number, in order.
+    pub fn fields(&self) -> &[(u32, Tree)] {
+        &self.fields
+    }
+
+    /// The subtree of one field, when a path reached it.
+    pub fn field(&self, at: u32) -> Option<&Tree> {
+        self.fields
+            .iter()
+            .find(|(number, _)| *number == at)
+            .map(|(_, tree)| tree)
+    }
+
+    /// True when nothing has been counted anywhere in the tree.
+    pub fn is_empty(&self) -> bool {
+        self.rest.count == Count::Zero && self.fields.is_empty()
+    }
+
+    /// The count of a path, the fields it does not reach standing for the
+    /// nearest node above them.
+    pub fn total_at(&self, path: &[u32]) -> Count {
+        let mut node = self;
+        for step in path {
+            match node.field(*step) {
+                Some(next) => node = next,
+                None => return node.rest.count,
+            }
+        }
+        node.rest.count
+    }
+
+    /// Adds uses at the node a path names, bringing the fields on the way into
+    /// the tree.
+    pub fn add_at(&mut self, path: &[u32], uses: &Uses, rec: u32) -> Result<(), CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        let Some((step, rest)) = path.split_first() else {
+            return self.add_here(uses, next);
+        };
+        let inherited = self.rest.clone();
+        let at = match self.fields.iter().position(|(number, _)| number == step) {
+            Some(at) => at,
+            None => {
+                // The fields stay in order, and a field met for the first time
+                // carries what the node above it already holds.
+                let at = self
+                    .fields
+                    .iter()
+                    .position(|(number, _)| number > step)
+                    .unwrap_or(self.fields.len());
+                self.fields.insert(
+                    at,
+                    (
+                        *step,
+                        Tree {
+                            rest: inherited,
+                            fields: Vec::new(),
+                        },
+                    ),
+                );
+                at
+            }
+        };
+        match self.fields.get_mut(at) {
+            Some((_, tree)) => tree.add_at(rest, uses, next),
+            None => Err(CoreError::Malformed),
+        }
+    }
+
+    /// Adds uses of this node as a whole, which is one use of every field under
+    /// it (`lang.md` 2.10).
+    fn add_here(&mut self, uses: &Uses, rec: u32) -> Result<(), CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        self.rest = self.rest.add(uses);
+        for (_, tree) in &mut self.fields {
+            tree.add_here(uses, next)?;
+        }
+        Ok(())
+    }
+
+    /// The whole tree inside a position of that multiplicity.
+    pub fn times(
+        &self,
+        mark: Mark,
+        note: Option<(Origin, &'static str)>,
+        rec: u32,
+    ) -> Result<Tree, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        let mut fields = Vec::with_capacity(self.fields.len());
+        for (number, tree) in &self.fields {
+            fields.push((*number, tree.times(mark, note, next)?));
+        }
+        Ok(Tree {
+            rest: self.rest.times(mark, note),
+            fields,
+        })
+    }
+
+    /// Two trees put together, field by field. A field only one of them reached
+    /// stands against what the other holds for the fields it did not reach.
+    pub fn combine(&self, other: &Tree, how: How, rec: u32) -> Result<Tree, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        let mut numbers: Vec<u32> = self.fields.iter().map(|(number, _)| *number).collect();
+        for (number, _) in &other.fields {
+            if !numbers.contains(number) {
+                numbers.push(*number);
+            }
+        }
+        numbers.sort_unstable();
+        let mut fields = Vec::with_capacity(numbers.len());
+        for number in numbers {
+            let left = self.field(number).cloned().unwrap_or_else(|| self.leaf());
+            let right = other.field(number).cloned().unwrap_or_else(|| other.leaf());
+            fields.push((number, left.combine(&right, how, next)?));
+        }
+        Ok(Tree {
+            rest: combine_uses(&self.rest, &other.rest, how),
+            fields,
+        })
+    }
+
+    /// What this node holds for a field no path reached.
+    fn leaf(&self) -> Tree {
+        Tree {
+            rest: self.rest.clone(),
+            fields: Vec::new(),
+        }
+    }
+}
+
+/// One node of two trees put together.
+fn combine_uses(left: &Uses, right: &Uses, how: How) -> Uses {
+    match how {
+        How::Add => left.add(right),
+        How::Join {
+            left: at_left,
+            right: at_right,
+        } => left.join(right, at_left, at_right),
+        How::Greater => left.greater(right),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const COUNTS: [Count; 3] = [Count::Zero, Count::One, Count::Many];
+    const MARKS: [Mark; 3] = [Mark::Erased, Mark::One, Mark::Many];
+
+    /// The `+` table of `lang.md` 1.1, every pair.
+    #[test]
+    fn counts_add_by_the_table() {
+        let table = [
+            [Count::Zero, Count::One, Count::Many],
+            [Count::One, Count::Many, Count::Many],
+            [Count::Many, Count::Many, Count::Many],
+        ];
+        for (row, left) in COUNTS.iter().enumerate() {
+            for (column, right) in COUNTS.iter().enumerate() {
+                assert_eq!(
+                    Some(*left + *right),
+                    table.get(row).and_then(|row| row.get(column)).copied(),
+                    "{left:?} + {right:?}"
+                );
+            }
+        }
+    }
+
+    /// The `x` table of `lang.md` 1.1, every pair.
+    #[test]
+    fn a_count_in_a_position_multiplies_by_the_table() {
+        let table = [
+            [Count::Zero, Count::Zero, Count::Zero],
+            [Count::Zero, Count::One, Count::Many],
+            [Count::Zero, Count::Many, Count::Many],
+        ];
+        for (row, count) in COUNTS.iter().enumerate() {
+            for (column, mark) in MARKS.iter().enumerate() {
+                assert_eq!(
+                    Some(count.times(*mark)),
+                    table.get(row).and_then(|row| row.get(column)).copied(),
+                    "{count:?} x {mark:?}"
+                );
+            }
+        }
+    }
+
+    /// The same table on two multiplicities, every pair.
+    #[test]
+    fn marks_multiply_by_the_table() {
+        let table = [
+            [Mark::Erased, Mark::Erased, Mark::Erased],
+            [Mark::Erased, Mark::One, Mark::Many],
+            [Mark::Erased, Mark::Many, Mark::Many],
+        ];
+        for (row, left) in MARKS.iter().enumerate() {
+            for (column, right) in MARKS.iter().enumerate() {
+                assert_eq!(
+                    Some(mark_times(*left, *right)),
+                    table.get(row).and_then(|row| row.get(column)).copied(),
+                    "{left:?} x {right:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn one_use_at_a_scale_is_the_row_of_one() {
+        assert_eq!(Count::of(Mark::Erased), Count::Zero);
+        assert_eq!(Count::of(Mark::One), Count::One);
+        assert_eq!(Count::of(Mark::Many), Count::Many);
+    }
+
+    #[test]
+    fn a_binder_takes_the_counts_of_its_mark_and_no_other() {
+        let fitting = [
+            (Mark::Erased, [true, false, false]),
+            (Mark::One, [false, true, false]),
+            (Mark::Many, [true, true, true]),
+        ];
+        for (mark, row) in fitting {
+            for (at, count) in COUNTS.iter().enumerate() {
+                assert_eq!(
+                    Some(count.fits(mark)),
+                    row.get(at).copied(),
+                    "{count:?} {mark:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn branches_that_agree_keep_their_count_and_others_give_many() {
+        for left in COUNTS {
+            for right in COUNTS {
+                let joined = left.join(right);
+                if left == right {
+                    assert_eq!(joined, left);
+                } else {
+                    assert_eq!(joined, Count::Many);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_greater_count_is_the_one_further_from_zero() {
+        for left in COUNTS {
+            for right in COUNTS {
+                let greater = left.greater(right);
+                assert!(greater >= left && greater >= right);
+                assert!(greater == left || greater == right);
+            }
+        }
+    }
+
+    #[test]
+    fn every_count_has_words() {
+        assert_eq!(Count::Zero.text(), "0 times");
+        assert_eq!(Count::One.text(), "once");
+        assert_eq!(Count::Many.text(), "more than once");
+    }
+
+    // ---- the tree ----------------------------------------------------------
+
+    fn use_at(count: Count, at: u32) -> Uses {
+        Uses::once(count, Origin(at), None)
+    }
+
+    #[test]
+    fn a_new_tree_counts_nothing_anywhere() {
+        let tree = Tree::new();
+        assert!(tree.is_empty());
+        assert_eq!(tree.total_at(&[]), Count::Zero);
+        assert_eq!(tree.total_at(&[0, 1]), Count::Zero);
+    }
+
+    #[test]
+    fn a_use_of_the_whole_is_a_use_of_every_field() {
+        let mut tree = Tree::new();
+        assert!(tree.add_at(&[], &use_at(Count::One, 1), 0).is_ok());
+        assert_eq!(tree.total_at(&[]), Count::One);
+        assert_eq!(tree.total_at(&[3]), Count::One);
+        assert_eq!(tree.total_at(&[3, 7]), Count::One);
+    }
+
+    #[test]
+    fn a_use_of_a_path_reaches_that_path_and_no_other() {
+        let mut tree = Tree::new();
+        assert!(tree.add_at(&[1], &use_at(Count::One, 1), 0).is_ok());
+        assert_eq!(tree.total_at(&[1]), Count::One);
+        assert_eq!(tree.total_at(&[0]), Count::Zero);
+        assert_eq!(tree.total_at(&[]), Count::Zero);
+    }
+
+    #[test]
+    fn the_whole_and_then_one_field_add_up_on_that_field() {
+        let mut tree = Tree::new();
+        assert!(tree.add_at(&[], &use_at(Count::One, 1), 0).is_ok());
+        assert!(tree.add_at(&[1], &use_at(Count::One, 2), 0).is_ok());
+        assert_eq!(tree.total_at(&[1]), Count::Many);
+        assert_eq!(tree.total_at(&[0]), Count::One);
+        // The error of the field stands at the second use and names the first.
+        let blame = tree.field(1).and_then(|tree| tree.rest().blame.clone());
+        assert_eq!(
+            blame,
+            Some(Blame {
+                at: Origin(2),
+                related: vec![(Origin(1), "first use")],
+            })
+        );
+    }
+
+    #[test]
+    fn a_field_met_after_a_whole_use_keeps_that_use() {
+        let mut tree = Tree::new();
+        assert!(tree.add_at(&[], &use_at(Count::One, 1), 0).is_ok());
+        assert!(tree.add_at(&[2], &use_at(Count::Zero, 2), 0).is_ok());
+        assert_eq!(tree.total_at(&[2]), Count::One);
+    }
+
+    #[test]
+    fn fields_stay_in_order_whatever_order_they_were_met_in() {
+        let mut tree = Tree::new();
+        for field in [3u32, 0, 2] {
+            assert!(tree.add_at(&[field], &use_at(Count::One, 1), 0).is_ok());
+        }
+        let numbers: Vec<u32> = tree.fields().iter().map(|(number, _)| *number).collect();
+        assert_eq!(numbers, vec![0, 2, 3]);
+    }
+
+    #[test]
+    fn scaling_a_tree_scales_every_node_of_it() {
+        let mut tree = Tree::new();
+        assert!(tree.add_at(&[0], &use_at(Count::One, 1), 0).is_ok());
+        assert!(tree.add_at(&[], &use_at(Count::One, 2), 0).is_ok());
+        let erased = tree.times(Mark::Erased, None, 0);
+        assert_eq!(erased.map(|tree| tree.total_at(&[0])), Ok(Count::Zero));
+        let mut once = Tree::new();
+        assert!(once.add_at(&[0], &use_at(Count::One, 1), 0).is_ok());
+        let many = once.times(Mark::Many, Some((Origin(9), "the binding")), 0);
+        let many = many.expect("a tree that shallow is not too deep");
+        assert_eq!(many.total_at(&[0]), Count::Many);
+        assert_eq!(
+            many.field(0).and_then(|tree| tree.rest().blame.clone()),
+            Some(Blame {
+                at: Origin(1),
+                related: vec![(Origin(9), "the binding")],
+            })
+        );
+    }
+
+    #[test]
+    fn two_paths_of_one_run_add_up() {
+        let mut left = Tree::new();
+        assert!(left.add_at(&[0], &use_at(Count::One, 1), 0).is_ok());
+        let mut right = Tree::new();
+        assert!(right.add_at(&[0], &use_at(Count::One, 2), 0).is_ok());
+        let both = left
+            .combine(&right, How::Add, 0)
+            .expect("a tree that shallow is not too deep");
+        assert_eq!(both.total_at(&[0]), Count::Many);
+        assert_eq!(both.total_at(&[1]), Count::Zero);
+    }
+
+    #[test]
+    fn a_branch_that_uses_the_whole_and_one_that_uses_a_field_disagree_on_the_rest() {
+        let mut whole = Tree::new();
+        assert!(whole.add_at(&[], &use_at(Count::One, 1), 0).is_ok());
+        let mut part = Tree::new();
+        assert!(part.add_at(&[0], &use_at(Count::One, 2), 0).is_ok());
+        let joined = whole
+            .combine(
+                &part,
+                How::Join {
+                    left: Origin(10),
+                    right: Origin(20),
+                },
+                0,
+            )
+            .expect("a tree that shallow is not too deep");
+        // The field both branches use agrees; every other field does not.
+        assert_eq!(joined.total_at(&[0]), Count::One);
+        assert_eq!(joined.total_at(&[1]), Count::Many);
+        assert_eq!(
+            joined.rest().blame.clone(),
+            Some(Blame {
+                at: Origin(20),
+                related: vec![(Origin(1), "used here")],
+            })
+        );
+    }
+
+    #[test]
+    fn the_greater_of_two_branches_is_what_raises_a_loop() {
+        let mut used = Tree::new();
+        assert!(used.add_at(&[], &use_at(Count::One, 1), 0).is_ok());
+        let joined = used
+            .combine(&Tree::new(), How::Greater, 0)
+            .expect("a tree that shallow is not too deep");
+        assert_eq!(joined.total_at(&[]), Count::One);
+    }
+
+    #[test]
+    fn every_tree_operation_stops_at_the_depth_limit() {
+        let tree = Tree::new();
+        assert_eq!(
+            tree.times(Mark::One, None, MAX_DEPTH),
+            Err(CoreError::TooDeep)
+        );
+        assert_eq!(
+            tree.combine(&tree, How::Add, MAX_DEPTH),
+            Err(CoreError::TooDeep)
+        );
+        assert_eq!(
+            Tree::new().add_at(&[], &Uses::none(), MAX_DEPTH),
+            Err(CoreError::TooDeep)
+        );
+    }
+}
