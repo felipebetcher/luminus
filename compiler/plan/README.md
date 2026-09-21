@@ -209,7 +209,7 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M5.B6 | done |
 | M5.B5 | done: reviewed, its round merged |
 | M5.B7 | done: reviewed, its round merged |
-| M6.B1 | running |
+| M6.B1 | done (37 prototypes agree with `clang` on both triples; 25 programs run); its review is running |
 | M3.1 | merged; reviewed (no wrong type, eight items); the round is running |
 | M3.2, M3.3, M3.4 | done |
 | M3.5 | done: 51 cases, 9 of them wait for part C of M2 |
