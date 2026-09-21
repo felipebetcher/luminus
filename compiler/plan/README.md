@@ -181,13 +181,14 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | WP | State |
 |---|---|
 | M0.0 to M0.3 (waves 0 and 1) | done |
-| M0.5, M0.6 | done |
-| M0.4 (wave 2) | running |
-| M0.7, M1.1 (wave 3) | not started |
+| M0.4, M0.5, M0.6 (wave 2) | done; the review of M0.4 is running |
+| M0.7 | waits for that review |
+| M1.1 | running |
 | M1.2, M1.3 | not started |
 | G2 parts A and B | written |
 | M2.1 | done |
-| M2.2, M2.3 (wave A-2) | running |
+| M2.3 | done |
+| M2.2 | running |
 | M2.4 | not started |
 | G3 | written |
 | First part of G5: the runtime IR, track B | written |
