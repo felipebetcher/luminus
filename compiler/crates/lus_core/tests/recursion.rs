@@ -1,0 +1,806 @@
+//! `recursion`: structural calls and tail position (m3.md section 4,
+//! `lang.md` 2.8 and 2.14), on terms built by hand with `lus_core::testing`.
+//!
+//! Every function here is written as the core holds it: a global whose value
+//! is a `Fix`, whose body stands under the binders and then the function
+//! itself, so in the body the function is index 0 and the last parameter is
+//! index 1 (m2.md A3).
+
+use lus_core::check::recursion::{check_globals, check_term};
+use lus_core::check::{CheckCode, CheckError, Datum};
+use lus_core::error::CoreError;
+use lus_core::ids::{CtorId, GlobalId, Mark, Origin, TermId, TypeConId};
+use lus_core::signature::GlobalKind;
+use lus_core::term::{Binder, FixData, FixKind, LetData, Term, Unfold};
+use lus_core::testing::{Arm, Prelude};
+
+/// The value, or a test that fails saying why.
+fn ok<T>(result: Result<T, CoreError>) -> T {
+    match result {
+        Ok(value) => value,
+        Err(error) => panic!("the core said: {error}"),
+    }
+}
+
+/// The code of each error, in order.
+fn codes(errors: &[CheckError]) -> Vec<u16> {
+    errors.iter().map(|error| error.code.number()).collect()
+}
+
+/// What an error shows under a key.
+fn shown<'a>(error: &'a CheckError, key: &str) -> Option<&'a Datum> {
+    error
+        .data
+        .iter()
+        .find(|(name, _)| *name == key)
+        .map(|(_, datum)| datum)
+}
+
+/// The one error of a definition, or a test that fails saying what came
+/// instead.
+fn only(errors: Vec<CheckError>) -> CheckError {
+    match <[CheckError; 1]>::try_from(errors) {
+        Ok([error]) => error,
+        Err(errors) => panic!(
+            "one error was expected and {} came: {errors:?}",
+            errors.len()
+        ),
+    }
+}
+
+// ---- writing a function ------------------------------------------------------
+
+/// A binder of type `Nat`.
+fn nat(p: &mut Prelude, name: &str) -> Binder {
+    let ty = p.nat_ty;
+    p.b.binder(Mark::Many, name, ty)
+}
+
+/// `match n { zero => on_zero, succ(pred) => on_succ }`.
+fn on_nat(p: &mut Prelude, scrutinee: TermId, on_zero: TermId, on_succ: TermId) -> TermId {
+    let (type_con, zero, succ, motive) = (p.nat, p.zero, p.succ, p.nat_ty);
+    p.b.match_on(
+        scrutinee,
+        type_con,
+        motive,
+        &[(zero, on_zero), (succ, on_succ)],
+    )
+}
+
+/// `function name(binders) -> Nat { body }` as a global whose value is a
+/// `Fix`. In `body` the scope is the binders and then the function.
+fn define(p: &mut Prelude, name: &str, binders: &[Binder], body: TermId) -> GlobalId {
+    let result = p.nat_ty;
+    let ty = p.b.pi(binders, result);
+    let value = p.b.fix(name, binders, result, body, Unfold::Transparent);
+    p.b.define(name, ty, value)
+}
+
+/// The errors of a definition.
+fn check(p: &mut Prelude, global: GlobalId) -> Vec<CheckError> {
+    let cx = p.b.take_cx();
+    ok(check_globals(&cx, &[global]))
+}
+
+/// The errors of a term that no global holds.
+fn check_in(p: &mut Prelude, term: TermId) -> Vec<CheckError> {
+    let cx = p.b.take_cx();
+    ok(check_term(&cx, term))
+}
+
+// ---- terms that stand at a place of their own --------------------------------
+//
+// The builder gives every term the checker origin. These three write the store
+// by hand so that a test can say which term an error points at.
+
+/// A call that stands at `origin`.
+fn app_at(p: &mut Prelude, fun: TermId, args: &[TermId], origin: Origin) -> TermId {
+    let range = p.b.store.add_terms(args);
+    p.b.add_at(Term::App(fun, range), origin)
+}
+
+/// A binding that stands at `origin`.
+fn let_at(p: &mut Prelude, text: &str, value: TermId, body: TermId, origin: Origin) -> TermId {
+    let name = p.b.name(text);
+    let ty = p.nat_ty;
+    let id = p.b.store.add_let(LetData {
+        name,
+        ty,
+        value,
+        body,
+    });
+    p.b.add_at(Term::Let(id), origin)
+}
+
+/// A lambda that stands at `origin`.
+fn lam_at(p: &mut Prelude, binders: &[Binder], body: TermId, origin: Origin) -> TermId {
+    let telescope = p.b.telescope(binders);
+    p.b.add_at(Term::Lam(telescope, body), origin)
+}
+
+/// A local function or loop that stands at `origin`.
+fn fix_at(
+    p: &mut Prelude,
+    text: &str,
+    kind: FixKind,
+    binders: &[Binder],
+    body: TermId,
+    origin: Origin,
+) -> TermId {
+    let name = p.b.name(text);
+    let result = p.nat_ty;
+    let telescope = p.b.telescope(binders);
+    let id = p.b.store.add_fix(FixData {
+        name,
+        kind,
+        telescope,
+        result,
+        body,
+        unfold: Unfold::Opaque,
+    });
+    p.b.add_at(Term::Fix(id), origin)
+}
+
+// ---- which argument decreases ------------------------------------------------
+
+#[test]
+fn add_recurses_on_its_first_argument() {
+    // `add` as `prelude.lus` writes it: `succ(a1) => succ(add(a1, b))`.
+    let mut p = Prelude::new(false);
+    let add = p.add;
+    let cx = p.b.take_cx();
+    assert_eq!(ok(check_globals(&cx, &[add])), Vec::new());
+}
+
+#[test]
+fn a_function_may_recurse_on_its_second_parameter() {
+    // `f(a, b) = match b { zero => a, succ(k) => f(a, k) }`: the first
+    // parameter never decreases, so the choice rule takes the second.
+    let mut p = Prelude::new(false);
+    let a = nat(&mut p, "a");
+    let b = nat(&mut p, "b");
+    let scrutinee = p.b.var(1);
+    let on_zero = p.b.var(2);
+    let itself = p.b.var(1);
+    let a_again = p.b.var(3);
+    let k = p.b.var(0);
+    let call = p.b.app(itself, &[a_again, k]);
+    let body = on_nat(&mut p, scrutinee, on_zero, call);
+    let f = define(&mut p, "f", &[a, b], body);
+    assert_eq!(check(&mut p, f), Vec::new());
+}
+
+#[test]
+fn a_call_on_the_parameter_itself_is_not_structural() {
+    // `f(a) = f(a)`.
+    let mut p = Prelude::new(false);
+    let a = nat(&mut p, "a");
+    let itself = p.b.var(0);
+    let same = p.b.var(1);
+    let call = p.b.app(itself, &[same]);
+    let f = define(&mut p, "f", &[a], call);
+    let error = only(check(&mut p, f));
+    assert_eq!(error.code, CheckCode::NotStructural);
+    assert_eq!(shown(&error, "call"), Some(&Datum::Term(call)));
+    assert_eq!(shown(&error, "argument"), Some(&Datum::Term(same)));
+    assert_eq!(
+        error.notes,
+        vec!["add `decreases` to the function, or write a `loop`"]
+    );
+}
+
+#[test]
+fn a_piece_that_went_through_a_constructor_is_not_a_piece() {
+    // `f(a) = match a { zero => zero, succ(k) => f(succ(k)) }`.
+    let mut p = Prelude::new(false);
+    let a = nat(&mut p, "a");
+    let scrutinee = p.b.var(1);
+    let on_zero = p.b.ctor(p.zero);
+    let itself = p.b.var(1);
+    let k = p.b.var(0);
+    let head = p.b.ctor(p.succ);
+    let rebuilt = p.b.app(head, &[k]);
+    let call = p.b.app(itself, &[rebuilt]);
+    let body = on_nat(&mut p, scrutinee, on_zero, call);
+    let f = define(&mut p, "f", &[a], body);
+    let error = only(check(&mut p, f));
+    assert_eq!(error.code, CheckCode::NotStructural);
+    assert_eq!(shown(&error, "argument"), Some(&Datum::Term(rebuilt)));
+}
+
+/// `f(a) = match a { zero => zero,
+///                   succ(k) => match k { zero => zero, succ(j) => f(passed) } }`,
+/// where `passed` is the piece of a piece `j`, or the parameter `a`.
+fn two_deep(structural: bool) -> (Prelude, GlobalId) {
+    let mut p = Prelude::new(false);
+    let a = nat(&mut p, "a");
+    let scrutinee = p.b.var(1);
+    let on_zero = p.b.ctor(p.zero);
+    // In the branch `succ(k)` the scope is [a, f, k]; in `succ(j)` under it,
+    // [a, f, k, j].
+    let inner_scrutinee = p.b.var(0);
+    let inner_zero = p.b.ctor(p.zero);
+    let itself = p.b.var(2);
+    let passed = if structural { p.b.var(0) } else { p.b.var(3) };
+    let call = p.b.app(itself, &[passed]);
+    let inner = on_nat(&mut p, inner_scrutinee, inner_zero, call);
+    let body = on_nat(&mut p, scrutinee, on_zero, inner);
+    let f = define(&mut p, "f", &[a], body);
+    (p, f)
+}
+
+#[test]
+fn a_piece_of_a_piece_is_a_piece() {
+    let (mut p, f) = two_deep(true);
+    assert_eq!(check(&mut p, f), Vec::new());
+}
+
+#[test]
+fn the_parameter_under_two_matches_is_still_the_parameter() {
+    let (mut p, f) = two_deep(false);
+    assert_eq!(codes(&check(&mut p, f)), vec![5001]);
+}
+
+/// `f(a) = match a { zero => zero, succ(k) => { y = alias; f(y) } }`, where
+/// `alias` is the piece `k` or the parameter `a`.
+fn with_alias(of_the_piece: bool) -> (Prelude, GlobalId) {
+    let mut p = Prelude::new(false);
+    let a = nat(&mut p, "a");
+    let scrutinee = p.b.var(1);
+    let on_zero = p.b.ctor(p.zero);
+    // In the branch the scope is [a, f, k]; under the binding, [a, f, k, y].
+    let value = if of_the_piece { p.b.var(0) } else { p.b.var(2) };
+    let itself = p.b.var(2);
+    let y = p.b.var(0);
+    let call = p.b.app(itself, &[y]);
+    let ty = p.nat_ty;
+    let bound = p.b.let_in("y", ty, value, call);
+    let body = on_nat(&mut p, scrutinee, on_zero, bound);
+    let f = define(&mut p, "f", &[a], body);
+    (p, f)
+}
+
+#[test]
+fn a_binding_of_a_piece_is_a_piece() {
+    let (mut p, f) = with_alias(true);
+    assert_eq!(check(&mut p, f), Vec::new());
+}
+
+#[test]
+fn a_binding_of_the_parameter_is_not_a_piece() {
+    let (mut p, f) = with_alias(false);
+    assert_eq!(codes(&check(&mut p, f)), vec![5001]);
+}
+
+#[test]
+fn a_catch_all_over_a_piece_names_a_piece() {
+    // `f(a) = match a { zero => zero, succ(k) => match k { c => f(c) } }`. The
+    // elaborator writes the name of a catch-all as a `Let` of the scrutinee
+    // (m2.md B11).
+    let mut p = Prelude::new(false);
+    let (nat_con, zero, succ, ty) = (p.nat, p.zero, p.succ, p.nat_ty);
+    let a = nat(&mut p, "a");
+    // In the branch the scope is [a, f, k]; under the name of the catch-all,
+    // [a, f, k, c].
+    let inner_scrutinee = p.b.var(0);
+    let value = p.b.var(0);
+    let itself = p.b.var(2);
+    let name = p.b.var(0);
+    let call = p.b.app(itself, &[name]);
+    let default = p.b.let_in("c", ty, value, call);
+    let inner =
+        p.b.match_full(inner_scrutinee, Some(nat_con), "s", ty, &[], Some(default));
+    let scrutinee = p.b.var(1);
+    let on_zero = p.b.ctor(zero);
+    let body =
+        p.b.match_on(scrutinee, nat_con, ty, &[(zero, on_zero), (succ, inner)]);
+    let f = define(&mut p, "f", &[a], body);
+    assert_eq!(check(&mut p, f), Vec::new());
+}
+
+#[test]
+fn a_catch_all_over_the_parameter_names_the_parameter() {
+    // `f(a) = match a { c => f(c) }`: a catch-all takes the value as it is.
+    let mut p = Prelude::new(false);
+    let (nat_con, ty) = (p.nat, p.nat_ty);
+    let a = nat(&mut p, "a");
+    // At the match the scope is [a, f]; under the name, [a, f, c].
+    let scrutinee = p.b.var(1);
+    let value = p.b.var(1);
+    let itself = p.b.var(1);
+    let name = p.b.var(0);
+    let call = p.b.app(itself, &[name]);
+    let default = p.b.let_in("c", ty, value, call);
+    let body =
+        p.b.match_full(scrutinee, Some(nat_con), "s", ty, &[], Some(default));
+    let f = define(&mut p, "f", &[a], body);
+    assert_eq!(codes(&check(&mut p, f)), vec![5001]);
+}
+
+/// `f(p: Pair(Nat, Nat)) = f(passed)`, where `passed` is the path `p.first`
+/// or the record itself.
+fn with_a_path(structural: bool) -> (Prelude, GlobalId) {
+    let mut p = Prelude::new(false);
+    let nat_ty = p.nat_ty;
+    let pair = p.b.type_con(p.pair);
+    let pair_ty = p.b.app(pair, &[nat_ty, nat_ty]);
+    let param = p.b.binder(Mark::Many, "p", pair_ty);
+    let itself = p.b.var(0);
+    let base = p.b.var(1);
+    let passed = if structural {
+        p.b.proj(base, 0, "first")
+    } else {
+        base
+    };
+    let call = p.b.app(itself, &[passed]);
+    let ty = p.b.pi(&[param], nat_ty);
+    let value = p.b.fix("f", &[param], nat_ty, call, Unfold::Transparent);
+    let f = p.b.define("f", ty, value);
+    (p, f)
+}
+
+#[test]
+fn a_field_of_a_record_parameter_is_a_piece() {
+    // A path takes the parameter apart, so what it gives is a piece
+    // (`lang.md` 2.8).
+    let (mut p, f) = with_a_path(true);
+    assert_eq!(check(&mut p, f), Vec::new());
+}
+
+#[test]
+fn a_record_parameter_passed_whole_is_not_a_piece() {
+    let (mut p, f) = with_a_path(false);
+    assert_eq!(codes(&check(&mut p, f)), vec![5001]);
+}
+
+#[test]
+fn two_parameters_that_each_fail_one_call_are_refused() {
+    // `f(a, b) = match a { zero => match b { zero => zero, succ(j) => f(a, j) },
+    //                      succ(k) => f(k, b) }`.
+    // The second parameter is the last choice the order tries, and the first
+    // call that fails under it is `f(k, b)`.
+    let mut p = Prelude::new(false);
+    let a = nat(&mut p, "a");
+    let b = nat(&mut p, "b");
+    let (nat_con, zero, succ, ty) = (p.nat, p.zero, p.succ, p.nat_ty);
+    // The zero branch of `a` binds nothing: the scope is [a, b, f] still.
+    let inner_scrutinee = p.b.var(1);
+    let inner_zero = p.b.ctor(zero);
+    // Under `succ(j)`: [a, b, f, j].
+    let itself = p.b.var(1);
+    let a_again = p.b.var(3);
+    let j = p.b.var(0);
+    let first = p.b.app(itself, &[a_again, j]);
+    let on_zero = p.b.match_on(
+        inner_scrutinee,
+        nat_con,
+        ty,
+        &[(zero, inner_zero), (succ, first)],
+    );
+    // Under `succ(k)`: [a, b, f, k].
+    let itself = p.b.var(1);
+    let k = p.b.var(0);
+    let b_again = p.b.var(2);
+    let second = p.b.app(itself, &[k, b_again]);
+    let scrutinee = p.b.var(2);
+    let body =
+        p.b.match_on(scrutinee, nat_con, ty, &[(zero, on_zero), (succ, second)]);
+    let f = define(&mut p, "f", &[a, b], body);
+    let error = only(check(&mut p, f));
+    assert_eq!(error.code, CheckCode::NotStructural);
+    assert_eq!(shown(&error, "call"), Some(&Datum::Term(second)));
+    assert_eq!(shown(&error, "argument"), Some(&Datum::Term(b_again)));
+}
+
+// ---- a cycle of globals ------------------------------------------------------
+
+/// The body of one half of `even` and `odd`: a lambda that matches its
+/// parameter and calls the other name on the piece `k`, or on the parameter.
+fn parity_body(p: &mut Prelude, callee: GlobalId, structural: bool) -> TermId {
+    // Under the lambda the scope is [n]; in the branch `succ(k)`, [n, k].
+    let scrutinee = p.b.var(0);
+    let on_zero = p.b.ctor(p.zero);
+    let head = p.b.global(callee);
+    let passed = if structural { p.b.var(0) } else { p.b.var(1) };
+    let call = p.b.app(head, &[passed]);
+    let inner = on_nat(p, scrutinee, on_zero, call);
+    let n = nat(p, "n");
+    p.b.lam(&[n], inner)
+}
+
+/// `even` and `odd`, two forward declarations that call each other.
+fn parity(structural: bool) -> (Prelude, GlobalId, GlobalId) {
+    let mut p = Prelude::new(false);
+    let ty = p.nat_ty;
+    let n = nat(&mut p, "n");
+    let pi = p.b.pi(&[n], ty);
+    let even =
+        p.b.declare_global("even", pi, None, Unfold::Transparent, GlobalKind::Def);
+    let n = nat(&mut p, "n");
+    let pi = p.b.pi(&[n], ty);
+    let odd =
+        p.b.declare_global("odd", pi, None, Unfold::Transparent, GlobalKind::Def);
+    let even_body = parity_body(&mut p, odd, structural);
+    let odd_body = parity_body(&mut p, even, structural);
+    assert!(p.b.signature.set_global_body(even, even_body).is_ok());
+    assert!(p.b.signature.set_global_body(odd, odd_body).is_ok());
+    (p, even, odd)
+}
+
+#[test]
+fn a_cycle_of_two_globals_recurses_on_a_piece() {
+    let (mut p, even, odd) = parity(true);
+    let cx = p.b.take_cx();
+    assert_eq!(ok(check_globals(&cx, &[even, odd])), Vec::new());
+}
+
+#[test]
+fn a_cycle_that_passes_the_parameter_on_is_refused() {
+    let (mut p, even, odd) = parity(false);
+    let cx = p.b.take_cx();
+    let error = only(ok(check_globals(&cx, &[even, odd])));
+    assert_eq!(error.code, CheckCode::NotStructural);
+}
+
+// ---- the name is no value ----------------------------------------------------
+
+#[test]
+fn the_self_name_is_not_a_value() {
+    // `f(a) = apply(f)`: the name stands where a value stands.
+    let mut p = Prelude::new(false);
+    let nat_ty = p.nat_ty;
+    let a = nat(&mut p, "a");
+    let taker_ty = p.b.pi(&[a], nat_ty);
+    let taker_binder = p.b.binder(Mark::Many, "g", taker_ty);
+    let taker_pi = p.b.pi(&[taker_binder], nat_ty);
+    let taker = p.b.define("apply", taker_pi, nat_ty);
+    let a = nat(&mut p, "a");
+    let head = p.b.global(taker);
+    let itself = p.b.var(0);
+    let body = p.b.app(head, &[itself]);
+    let f = define(&mut p, "f", &[a], body);
+    let error = only(check(&mut p, f));
+    assert_eq!(error.code, CheckCode::NotStructural);
+    assert_eq!(shown(&error, "occurrence"), Some(&Datum::Term(itself)));
+    assert_eq!(
+        error.notes,
+        vec!["the name of a function is not a value inside it"]
+    );
+}
+
+#[test]
+fn the_self_name_partly_applied_is_not_a_call() {
+    // `f(a, b) = f(a)`: a call that leaves an argument out is the name as a
+    // value again.
+    let mut p = Prelude::new(false);
+    let a = nat(&mut p, "a");
+    let b = nat(&mut p, "b");
+    let itself = p.b.var(0);
+    let a_again = p.b.var(2);
+    let call = p.b.app(itself, &[a_again]);
+    let f = define(&mut p, "f", &[a, b], call);
+    let error = only(check(&mut p, f));
+    assert_eq!(error.code, CheckCode::NotStructural);
+    assert_eq!(shown(&error, "call"), Some(&Datum::Term(call)));
+    assert_eq!(
+        error.notes,
+        vec!["the name of a function is not a value inside it"]
+    );
+}
+
+// ---- an inner function -------------------------------------------------------
+
+/// `f(a) = match a { zero => zero,
+///                   succ(k) => { function g(x) { f(passed) }; g(zero) } }`,
+/// where `passed` is the piece `k` or the parameter `a`.
+fn with_inner_function(structural: bool) -> (Prelude, GlobalId) {
+    let mut p = Prelude::new(false);
+    let ty = p.nat_ty;
+    let a = nat(&mut p, "a");
+    let scrutinee = p.b.var(1);
+    let on_zero = p.b.ctor(p.zero);
+    // In the branch the scope is [a, f, k]; in the body of `g`, [a, f, k, x, g].
+    let outer = p.b.var(3);
+    let passed = if structural { p.b.var(2) } else { p.b.var(4) };
+    let inner_body = p.b.app(outer, &[passed]);
+    let x = nat(&mut p, "x");
+    let inner = p.b.fix("g", &[x], ty, inner_body, Unfold::Transparent);
+    let zero = p.b.ctor(p.zero);
+    let called = p.b.app(inner, &[zero]);
+    let body = on_nat(&mut p, scrutinee, on_zero, called);
+    let f = define(&mut p, "f", &[a], body);
+    (p, f)
+}
+
+#[test]
+fn an_inner_function_may_call_the_outer_name_on_a_piece() {
+    let (mut p, f) = with_inner_function(true);
+    assert_eq!(check(&mut p, f), Vec::new());
+}
+
+#[test]
+fn an_inner_function_that_calls_the_outer_name_on_the_parameter_is_refused() {
+    let (mut p, f) = with_inner_function(false);
+    let error = only(check(&mut p, f));
+    assert_eq!(error.code, CheckCode::NotStructural);
+}
+
+// ---- recursion on a measure --------------------------------------------------
+
+/// `Acc` as the prelude has it, cut down to one order: one constructor whose
+/// field gives an `Acc` for every `Nat` below (`lang.md` 2.8).
+fn accessible(p: &mut Prelude) -> (TypeConId, TermId, CtorId) {
+    let type_con = p.b.declare_type("Acc", &[], &[]);
+    let ty = p.b.type_con(type_con);
+    let y = nat(p, "y");
+    let below_ty = p.b.pi(&[y], ty);
+    let below = p.b.binder(Mark::Erased, "below", below_ty);
+    let ctor = p.b.declare_ctor(type_con, "acc", &[below], &[]);
+    (type_con, ty, ctor)
+}
+
+/// `f(n, fuel) = match fuel { acc(below) => f(n, passed) }`, where `passed` is
+/// `below(n)`, the piece that comes out of the field, or `fuel` itself.
+fn with_fuel(structural: bool) -> (Prelude, GlobalId) {
+    let mut p = Prelude::new(false);
+    let (acc, acc_ty, acc_of) = accessible(&mut p);
+    let nat_ty = p.nat_ty;
+    let n = nat(&mut p, "n");
+    let fuel = p.b.binder(Mark::Erased, "fuel", acc_ty);
+    // In the body the scope is [n, fuel, f]; in the branch, [n, fuel, f, below].
+    let scrutinee = p.b.var(1);
+    let itself = p.b.var(1);
+    let n_again = p.b.var(3);
+    let passed = if structural {
+        let below = p.b.var(0);
+        let argument = p.b.var(3);
+        p.b.app(below, &[argument])
+    } else {
+        p.b.var(2)
+    };
+    let call = p.b.app(itself, &[n_again, passed]);
+    let arms = [Arm {
+        ctor: Some(acc_of),
+        names: &["below"],
+        body: call,
+    }];
+    let body =
+        p.b.match_full(scrutinee, Some(acc), "s", nat_ty, &arms, None);
+    let ty = p.b.pi(&[n, fuel], nat_ty);
+    let value = p.b.fix("f", &[n, fuel], nat_ty, body, Unfold::Transparent);
+    let f = p.b.define("f", ty, value);
+    (p, f)
+}
+
+#[test]
+fn a_function_recurses_on_the_piece_that_comes_out_of_its_fuel() {
+    let (mut p, f) = with_fuel(true);
+    assert_eq!(check(&mut p, f), Vec::new());
+}
+
+#[test]
+fn a_function_that_passes_its_fuel_on_whole_is_refused() {
+    let (mut p, f) = with_fuel(false);
+    let error = only(check(&mut p, f));
+    assert_eq!(error.code, CheckCode::NotStructural);
+}
+
+// ---- loops -------------------------------------------------------------------
+
+/// `loop l(x) unbounded { body }`, applied to `zero` where it is written
+/// (m3.md 6.7). In `body` the scope is [x, l].
+fn a_loop(p: &mut Prelude, body: TermId, unfold: Unfold) -> TermId {
+    let ty = p.nat_ty;
+    let x = nat(p, "x");
+    let fix = p.b.fix_of_kind("l", FixKind::Loop, &[x], ty, body, unfold);
+    let first = p.b.ctor(p.zero);
+    p.b.app(fix, &[first])
+}
+
+#[test]
+fn a_loop_may_be_called_in_every_tail_position() {
+    // `loop l(x) { y = zero; match x { zero => l(y), succ(k) => l(k),
+    //                                  other => l(other) } }`.
+    let mut p = Prelude::new(false);
+    let ty = p.nat_ty;
+    let (nat_con, zero, succ) = (p.nat, p.zero, p.succ);
+    // Under the binding the scope is [x, l, y].
+    let itself = p.b.var(1);
+    let y = p.b.var(0);
+    let from_zero = p.b.app(itself, &[y]);
+    // Under `succ(k)`: [x, l, y, k].
+    let itself = p.b.var(2);
+    let k = p.b.var(0);
+    let from_succ = p.b.app(itself, &[k]);
+    // The default stands under no binder: [x, l, y].
+    let itself = p.b.var(1);
+    let x_again = p.b.var(2);
+    let from_default = p.b.app(itself, &[x_again]);
+    let scrutinee = p.b.var(2);
+    let arms = [
+        Arm {
+            ctor: Some(zero),
+            names: &[],
+            body: from_zero,
+        },
+        Arm {
+            ctor: Some(succ),
+            names: &["k"],
+            body: from_succ,
+        },
+    ];
+    let matched =
+        p.b.match_full(scrutinee, Some(nat_con), "s", ty, &arms, Some(from_default));
+    let value = p.b.ctor(zero);
+    let body = p.b.let_in("y", ty, value, matched);
+    let term = a_loop(&mut p, body, Unfold::Opaque);
+    assert_eq!(check_in(&mut p, term), Vec::new());
+}
+
+#[test]
+fn a_loop_called_under_an_argument_is_not_in_tail_position() {
+    // `loop l(x) { succ(l(x)) }`: `succ` runs after the call.
+    let mut p = Prelude::new(false);
+    let itself = p.b.var(0);
+    let x = p.b.var(1);
+    let call = app_at(&mut p, itself, &[x], Origin(11));
+    let head = p.b.ctor(p.succ);
+    let body = app_at(&mut p, head, &[call], Origin(12));
+    let term = a_loop(&mut p, body, Unfold::Opaque);
+    let error = only(check_in(&mut p, term));
+    assert_eq!(error.code, CheckCode::NotInTailPosition);
+    assert_eq!(error.origin, Origin(11));
+    assert_eq!(shown(&error, "call"), Some(&Datum::Term(call)));
+    assert_eq!(error.related, vec![(Origin(12), "what runs after it")]);
+}
+
+#[test]
+fn a_loop_called_before_a_later_statement_is_not_in_tail_position() {
+    // `loop l(x) { l(x); zero; }`: the statement before the last one is a
+    // binding with no name (m2.md B8).
+    let mut p = Prelude::new(false);
+    let itself = p.b.var(0);
+    let x = p.b.var(1);
+    let call = app_at(&mut p, itself, &[x], Origin(21));
+    let rest = p.b.ctor(p.zero);
+    let body = let_at(&mut p, "_", call, rest, Origin(22));
+    let term = a_loop(&mut p, body, Unfold::Opaque);
+    let error = only(check_in(&mut p, term));
+    assert_eq!(error.code, CheckCode::NotInTailPosition);
+    assert_eq!(error.origin, Origin(21));
+    assert_eq!(error.related, vec![(Origin(22), "what runs after it")]);
+}
+
+#[test]
+fn a_loop_called_inside_a_lambda_is_not_in_tail_position() {
+    // `loop l(x) { function (w) { l(x) } }`.
+    let mut p = Prelude::new(false);
+    // In the body of the lambda the scope is [x, l, w].
+    let itself = p.b.var(1);
+    let x = p.b.var(2);
+    let call = app_at(&mut p, itself, &[x], Origin(31));
+    let w = nat(&mut p, "w");
+    let body = lam_at(&mut p, &[w], call, Origin(32));
+    let term = a_loop(&mut p, body, Unfold::Opaque);
+    let error = only(check_in(&mut p, term));
+    assert_eq!(error.code, CheckCode::NotInTailPosition);
+    assert_eq!(error.origin, Origin(31));
+    assert_eq!(error.related, vec![(Origin(32), "what runs after it")]);
+}
+
+#[test]
+fn a_loop_inside_a_loop_may_not_call_the_outer_name() {
+    // `loop l(x) { loop m(z) { l(x) } }`: the body of an inner `Fix` is no
+    // tail position of the outer loop (m3.md 4.3).
+    let mut p = Prelude::new(false);
+    // In the body of `m` the scope is [x, l, z, m].
+    let outer = p.b.var(2);
+    let x = p.b.var(3);
+    let call = app_at(&mut p, outer, &[x], Origin(41));
+    let z = nat(&mut p, "z");
+    let inner = fix_at(&mut p, "m", FixKind::Loop, &[z], call, Origin(42));
+    let first = p.b.ctor(p.zero);
+    let body = p.b.app(inner, &[first]);
+    let term = a_loop(&mut p, body, Unfold::Opaque);
+    let error = only(check_in(&mut p, term));
+    assert_eq!(error.code, CheckCode::NotInTailPosition);
+    assert_eq!(error.origin, Origin(41));
+    assert_eq!(error.related, vec![(Origin(42), "what runs after it")]);
+}
+
+#[test]
+fn a_loop_name_that_is_not_called_is_not_a_value() {
+    // `loop l(x) { l }`.
+    let mut p = Prelude::new(false);
+    let itself = p.b.var(0);
+    let term = a_loop(&mut p, itself, Unfold::Opaque);
+    let error = only(check_in(&mut p, term));
+    assert_eq!(error.code, CheckCode::NotInTailPosition);
+    assert_eq!(shown(&error, "occurrence"), Some(&Datum::Term(itself)));
+    assert_eq!(
+        error.notes,
+        vec!["the name of a loop is not a value inside it"]
+    );
+}
+
+/// `loop l(x, fuel) decreases { match fuel { acc(below) => call } }`: the loop
+/// a `decreases` clause makes, which recurses on its fuel like any other
+/// function (`lang.md` 2.14).
+fn a_loop_with_fuel(in_tail_position: bool) -> (Prelude, TermId) {
+    let mut p = Prelude::new(false);
+    let (acc, acc_ty, acc_of) = accessible(&mut p);
+    let nat_ty = p.nat_ty;
+    let x = nat(&mut p, "x");
+    let fuel = p.b.binder(Mark::Erased, "fuel", acc_ty);
+    // In the body the scope is [x, fuel, l]; in the branch, [x, fuel, l, below].
+    let scrutinee = p.b.var(1);
+    let itself = p.b.var(1);
+    let x_again = p.b.var(3);
+    let below = p.b.var(0);
+    let argument = p.b.var(3);
+    let smaller = p.b.app(below, &[argument]);
+    let call = app_at(&mut p, itself, &[x_again, smaller], Origin(51));
+    let branch = if in_tail_position {
+        call
+    } else {
+        let head = p.b.ctor(p.succ);
+        app_at(&mut p, head, &[call], Origin(52))
+    };
+    let arms = [Arm {
+        ctor: Some(acc_of),
+        names: &["below"],
+        body: branch,
+    }];
+    let body =
+        p.b.match_full(scrutinee, Some(acc), "s", nat_ty, &arms, None);
+    let fix = p.b.fix_of_kind(
+        "l",
+        FixKind::Loop,
+        &[x, fuel],
+        nat_ty,
+        body,
+        Unfold::Transparent,
+    );
+    let first = p.b.ctor(p.zero);
+    let start = p.b.ctor(acc_of);
+    let term = p.b.app(fix, &[first, start]);
+    (p, term)
+}
+
+#[test]
+fn a_loop_with_fuel_recurses_on_it_and_calls_itself_in_tail_position() {
+    let (mut p, term) = a_loop_with_fuel(true);
+    assert_eq!(check_in(&mut p, term), Vec::new());
+}
+
+#[test]
+fn a_loop_with_fuel_still_owes_the_tail_position() {
+    let (mut p, term) = a_loop_with_fuel(false);
+    let error = only(check_in(&mut p, term));
+    assert_eq!(error.code, CheckCode::NotInTailPosition);
+    assert_eq!(error.origin, Origin(51));
+    assert_eq!(error.related, vec![(Origin(52), "what runs after it")]);
+}
+
+// ---- what the core refuses to read ------------------------------------------
+
+#[test]
+fn a_term_that_is_nested_too_deep_is_an_error_and_not_a_crash() {
+    let mut p = Prelude::new(false);
+    let mut term = p.b.ctor(p.zero);
+    for _ in 0..12_000 {
+        term = p.b.proj(term, 0, "first");
+    }
+    let cx = p.b.take_cx();
+    assert_eq!(check_term(&cx, term), Err(CoreError::TooDeep));
+}
+
+#[test]
+fn a_global_the_signature_does_not_hold_is_an_error_and_not_a_crash() {
+    let mut p = Prelude::new(false);
+    let cx = p.b.take_cx();
+    assert_eq!(
+        check_globals(&cx, &[GlobalId::new(99)]),
+        Err(CoreError::BadId)
+    );
+}
