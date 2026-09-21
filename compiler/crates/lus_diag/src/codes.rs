@@ -122,6 +122,12 @@ codes! {
     RUNTIME_BINDER_HAS_NO_LAYOUT = 6002, "a runtime binder has no layout";
     /// A recursive call whose lambda type grows at every turn.
     RECURSIVE_CALL_NEEDS_A_NEW_LAMBDA_TYPE = 6003, "a recursive call needs a new lambda type at every turn";
+    /// Something of the language that this compiler does not check yet.
+    NOT_BUILT_YET = 9001, "this compiler cannot check this yet";
+    /// A term deeper than the checker goes.
+    TERM_TOO_DEEP = 9002, "a term is too deep for the checker";
+    /// The compiler found its own data wrong.
+    INTERNAL_ERROR = 9003, "an error inside the compiler";
 }
 
 /// What the code is called: the "Error" column of `lang.md` section 10, word
