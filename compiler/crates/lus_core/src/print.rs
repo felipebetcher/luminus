@@ -50,11 +50,29 @@ pub fn print_term(
     print_term_with(store, signature, names, term, PrintOptions::default())
 }
 
-/// Writes `term`, showing as much of it as `options` asks for.
+/// Writes a closed `term`, showing as much of it as `options` asks for.
 pub fn print_term_with(
     store: &TermStore,
     signature: &Signature,
     names: &dyn Fn(Name) -> String,
+    term: TermId,
+    options: PrintOptions,
+) -> String {
+    print_open_term(store, signature, names, &[], term, options)
+}
+
+/// Writes a term that stands under `scope`, the names of the variables of its
+/// context, outermost first. This is what an error of the elaborator needs:
+/// the type it shows is open, and its free variables are the locals of the
+/// place it was found.
+///
+/// A variable that points past `scope` is written `#i`, with the de Bruijn
+/// index it carries. The core knows nothing else about it.
+pub fn print_open_term(
+    store: &TermStore,
+    signature: &Signature,
+    names: &dyn Fn(Name) -> String,
+    scope: &[Name],
     term: TermId,
     options: PrintOptions,
 ) -> String {
@@ -67,6 +85,14 @@ pub fn print_term_with(
         tuples: Vec::new(),
         out: String::new(),
     };
+    for name in scope {
+        // A context variable is not a binder of the term, so nothing is known
+        // about its parameters: a call of it shows every argument. Two
+        // context variables of one name are told apart like any other pair,
+        // since `world = puts(world);` puts both in scope.
+        let text = printer.fresh(*name);
+        printer.scope.push(Entry::plain(text, None));
+    }
     printer.term(term, Place::Top, 0);
     printer.out
 }

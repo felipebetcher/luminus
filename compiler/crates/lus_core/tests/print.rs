@@ -6,9 +6,9 @@
 
 use std::path::PathBuf;
 
-use lus_core::ids::{CtorId, GlobalId, Mark, TermId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, Mark, Name, TermId, TypeConId};
 use lus_core::nat::BigUint;
-use lus_core::print::PrintOptions;
+use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::term::{FixKind, Unfold};
 use lus_core::testing::{Arm, Builder};
 
@@ -877,5 +877,122 @@ fn a_local_function_whose_name_one_of_its_binders_hides() {
     assert_eq!(
         b.print(term),
         "function again'1(* again: Nat) -> Nat { again'1(again); }"
+    );
+}
+
+/// Writes `term` under `scope`, the names of the variables of its context,
+/// outermost first, with the names the builder interned.
+fn print_under(b: &mut Builder, scope: &[&str], term: TermId) -> String {
+    let names: Vec<Name> = scope.iter().map(|text| b.name(text)).collect();
+    print_open_term(
+        &b.store,
+        &b.signature,
+        &|name| b.text(name),
+        &names,
+        term,
+        PrintOptions::default(),
+    )
+}
+
+#[test]
+fn a_free_variable_takes_its_name_from_the_context() {
+    // What LUS2001 shows: a type whose variables are the locals of the place,
+    // not binders of the term. `Vec(T, items)` with both free.
+    let mut prelude = Prelude::new();
+    let b = &mut prelude.builder;
+    let sort = b.sort();
+    let t_param = b.erased("T", sort);
+    let list_head = b.type_con(prelude.list);
+    let t_under_list = b.var(0);
+    let list_t = b.app(list_head, &[t_under_list]);
+    let items_param = b.erased("items", list_t);
+    let vec = b.declare_type("Vec", &[t_param, items_param], &[]);
+    let head = b.type_con(vec);
+    // The context is [T, items], so `items` is index 0 and `T` is index 1.
+    let items = b.var(0);
+    let t = b.var(1);
+    let term = b.app(head, &[t, items]);
+    assert_eq!(print_under(b, &["T", "items"], term), "Vec(T, items)");
+    // With no context the same term has nothing to name them with.
+    assert_eq!(b.print(term), "Vec(#1, #0)");
+}
+
+#[test]
+fn a_binder_of_the_term_shifts_the_free_variables() {
+    let mut prelude = Prelude::new();
+    let b = &mut prelude.builder;
+    let nat_ty = b.type_con(prelude.nat);
+    let add = b.global(prelude.add);
+    let x = b.binder(Mark::Many, "x", nat_ty);
+    // Under the binder the scope is [n, x], so `x` is 0 and the free `n` is 1.
+    let x_var = b.var(0);
+    let n = b.var(1);
+    let body = b.app(add, &[x_var, n]);
+    let term = b.lam(&[x], body);
+    assert_eq!(
+        print_under(b, &["n"], term),
+        "function (* x: Nat) { add(x, n); }"
+    );
+}
+
+#[test]
+fn a_call_of_a_context_variable_shows_every_argument() {
+    // A scope entry carries no telescope, so the printer knows nothing about
+    // which of its parameters a caller would leave out.
+    let mut prelude = Prelude::new();
+    let b = &mut prelude.builder;
+    let nat_ty = b.type_con(prelude.nat);
+    let f = b.var(0);
+    let one = b.nat_lit(1);
+    let term = b.app(f, &[nat_ty, one]);
+    assert_eq!(print_under(b, &["f"], term), "f(Nat, 1)");
+}
+
+#[test]
+fn a_variable_past_the_context_keeps_its_index() {
+    let mut prelude = Prelude::new();
+    let b = &mut prelude.builder;
+    // A context of two, and an index that reaches well past both.
+    let term = b.var(5);
+    assert_eq!(print_under(b, &["T", "items"], term), "#5");
+    // The one just past the end is the first with no name.
+    let term = b.var(2);
+    assert_eq!(print_under(b, &["T", "items"], term), "#2");
+    let term = b.var(1);
+    assert_eq!(print_under(b, &["T", "items"], term), "T");
+}
+
+#[test]
+fn a_binder_that_hides_a_context_name_is_told_apart() {
+    // The rule between two binders holds between a binder and the context.
+    let mut prelude = Prelude::new();
+    let b = &mut prelude.builder;
+    let nat_ty = b.type_con(prelude.nat);
+    let add = b.global(prelude.add);
+    let n = b.binder(Mark::Many, "n", nat_ty);
+    // Under the binder the scope is [n (of the context), n (of the term)].
+    let inner = b.var(0);
+    let outer = b.var(1);
+    let body = b.app(add, &[inner, outer]);
+    let term = b.lam(&[n], body);
+    assert_eq!(
+        print_under(b, &["n"], term),
+        "function (* n'1: Nat) { add(n'1, n); }"
+    );
+}
+
+#[test]
+fn two_context_variables_of_one_name_are_told_apart() {
+    // `world = puts(world, text);` leaves both in the context. They are two
+    // variables, so they may not print the same.
+    let mut prelude = Prelude::new();
+    let b = &mut prelude.builder;
+    let add = b.global(prelude.add);
+    let second = b.var(0);
+    let first = b.var(1);
+    let term = b.app(add, &[first, second]);
+    assert_eq!(
+        print_under(b, &["world", "world"], term),
+        "add(world, world'1)"
     );
 }
