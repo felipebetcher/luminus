@@ -4,5 +4,5 @@ error[LUS1003]: imports form a cycle: `main` imports itself
 5 | import main;   //~ ERROR LUS1003
   | ^^^^^^^^^^^^
   = cycle: main, main
-not checked: main (imports main)
+not checked: main (imports itself)
 1 error

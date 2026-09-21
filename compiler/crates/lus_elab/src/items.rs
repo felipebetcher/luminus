@@ -271,7 +271,7 @@ impl<'a> Collector<'a> {
     fn definition(&mut self, stmt: StmtId, name: Ident, is_pub: bool, at: u32) {
         if let Some((first, declaration, declared, scope)) = self.waiting(name.sym) {
             if declared != is_pub {
-                self.pub_disagrees(name, first);
+                self.pub_disagrees(name, first, is_pub);
             }
             self.out.items.push(Item {
                 name,
@@ -370,7 +370,7 @@ impl<'a> Collector<'a> {
         let mut diag = Diagnostic::new(
             BINDING_TAKES_MODULE_NAME,
             self.at(name),
-            format!("`{text}` is the name of a module here"),
+            format!("`{text}` is already the name of a module in this file"),
         )
         .with_data("name", Data::str(text.clone()));
         // `prelude` and `machine` are modules with no `import` to point at.
@@ -398,7 +398,9 @@ impl<'a> Collector<'a> {
     }
 
     /// Reports LUS1007 at the second `import` of one alias, with a note at the
-    /// first.
+    /// first. The three ways to take an alias twice read differently: the same
+    /// module twice, two modules whose paths end in one name, and an `import`
+    /// of `prelude` or `machine`, which every module has without saying so.
     fn imported_twice(
         &mut self,
         stmt: StmtId,
@@ -407,10 +409,26 @@ impl<'a> Collector<'a> {
         first: Option<StmtId>,
     ) {
         let text = self.text(alias);
+        // `me` is held for the whole module, so what is read from it here is
+        // not borrowed from the error that is built below.
+        let me = self.me;
+        let before = first.and_then(|stmt| {
+            me.imports
+                .iter()
+                .find(|import| import.stmt == Some(stmt))
+                .map(|import| import.module.as_str())
+        });
+        let message = match before {
+            None => {
+                format!("`{text}` is imported already: every module imports it without saying so")
+            }
+            Some(module) if module == written => format!("`{text}` is imported twice"),
+            Some(_) => format!("`{text}` is the name of two imports"),
+        };
         let mut diag = Diagnostic::new(
             NAME_DEFINED_TWICE,
-            self.loc(path_span(&self.me.ast, stmt)),
-            format!("`{text}` is imported twice"),
+            self.loc(path_span(&me.ast, stmt)),
+            message,
         )
         .with_data("name", Data::str(text))
         .with_data("module", Data::str(written));
@@ -461,16 +479,18 @@ impl<'a> Collector<'a> {
     }
 
     /// Reports LUS1009 at the definition, with a note at its forward
-    /// declaration.
-    fn pub_disagrees(&mut self, name: Ident, declaration: Ident) {
+    /// declaration. `is_pub` is what the definition says, so the message says
+    /// which of the two has the `pub`.
+    fn pub_disagrees(&mut self, name: Ident, declaration: Ident, is_pub: bool) {
         let text = self.text(name.sym);
-        let diag = Diagnostic::new(
-            PUB_DISAGREES,
-            self.at(name),
-            format!("`{text}` and its forward declaration disagree on `pub`"),
-        )
-        .with_data("name", Data::str(text))
-        .with_note(self.at(declaration), "the forward declaration is here");
+        let message = if is_pub {
+            format!("`{text}` is defined `pub` and declared without it")
+        } else {
+            format!("`{text}` is declared `pub` and defined without it")
+        };
+        let diag = Diagnostic::new(PUB_DISAGREES, self.at(name), message)
+            .with_data("name", Data::str(text))
+            .with_note(self.at(declaration), "the forward declaration is here");
         self.out.diags.push(diag);
     }
 

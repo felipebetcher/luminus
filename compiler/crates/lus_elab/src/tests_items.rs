@@ -452,6 +452,10 @@ fn an_item_that_takes_the_name_of_an_alias_is_reported_with_a_note() {
     assert_eq!(codes(&session), vec!["LUS1001"]);
     let diag = only(&session);
     assert_eq!(field(diag, "name"), vec!["vec"]);
+    assert_eq!(
+        diag.message,
+        "`vec` is already the name of a module in this file"
+    );
     assert_eq!(at(&session, diag), ("src/main.lus".to_string(), 3));
     assert_eq!(notes(&session, diag), vec![("src/main.lus".to_string(), 1)]);
 }
@@ -677,8 +681,25 @@ fn a_module_imported_twice_is_reported_at_the_second_import() {
     let diag = only(&session);
     assert_eq!(field(diag, "name"), vec!["one"]);
     assert_eq!(field(diag, "module"), vec!["one"]);
+    assert_eq!(diag.message, "`one` is imported twice");
     assert_eq!(at(&session, diag), ("src/main.lus".to_string(), 2));
     assert_eq!(notes(&session, diag), vec![("src/main.lus".to_string(), 1)]);
+}
+
+#[test]
+fn an_import_of_prelude_or_machine_says_that_every_module_has_it() {
+    for name in ["prelude", "machine"] {
+        let session = main_file(&format!("import {name};\n"));
+        assert_eq!(codes(&session), vec!["LUS1007"], "{name}");
+        let diag = only(&session);
+        assert_eq!(field(diag, "name"), vec![name], "{name}");
+        assert_eq!(
+            diag.message,
+            format!("`{name}` is imported already: every module imports it without saying so")
+        );
+        // The first import is silent, so there is no `import` to point at.
+        assert!(diag.notes.is_empty(), "{name}: {:?}", diag.notes);
+    }
 }
 
 #[test]
@@ -697,6 +718,8 @@ fn two_modules_that_end_in_one_name_are_imported_twice() {
     assert_eq!(field(diag, "name"), vec!["vec"]);
     // The module of the data is the path of the second import, as written.
     assert_eq!(field(diag, "module"), vec!["vec"]);
+    // Nothing was imported twice here: two modules share one alias.
+    assert_eq!(diag.message, "`vec` is the name of two imports");
     assert_eq!(at(&session, diag), ("src/main.lus".to_string(), 2));
     // The second import is ignored, so its list brings nothing in.
     assert!(session.bare_imports(module(&session, "main")).is_empty());
@@ -704,14 +727,24 @@ fn two_modules_that_end_in_one_name_are_imported_twice() {
 
 #[test]
 fn a_definition_that_disagrees_with_its_declaration_on_pub_is_reported() {
-    for (text, line) in [
-        ("size: Type;\npub size = Type;\n", 2),
-        ("pub size: Type;\nsize = Type;\n", 2),
+    // The message says which of the two has the `pub`.
+    for (text, line, message) in [
+        (
+            "size: Type;\npub size = Type;\n",
+            2,
+            "`size` is defined `pub` and declared without it",
+        ),
+        (
+            "pub size: Type;\nsize = Type;\n",
+            2,
+            "`size` is declared `pub` and defined without it",
+        ),
     ] {
         let session = main_file(text);
         assert_eq!(codes(&session), vec!["LUS1009"], "{text}");
         let diag = only(&session);
         assert_eq!(field(diag, "name"), vec!["size"]);
+        assert_eq!(diag.message, message, "{text}");
         assert_eq!(at(&session, diag), ("src/main.lus".to_string(), line));
         assert_eq!(notes(&session, diag), vec![("src/main.lus".to_string(), 1)]);
     }

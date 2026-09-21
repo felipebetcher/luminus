@@ -17,6 +17,7 @@ pub mod session;
 
 pub use files::{DiskFiles, Files, ReadError};
 pub use graph::load;
+pub use items::collect;
 pub use session::{Because, Import, Module, ModuleId, ModuleState, Session};
 
 #[cfg(test)]

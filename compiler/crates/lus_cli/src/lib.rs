@@ -12,8 +12,7 @@ use std::io::Write;
 
 use lus_diag::diagnostic::sort;
 use lus_diag::source::SourceMap;
-use lus_elab::items::collect;
-use lus_elab::{DiskFiles, ModuleState, Session, load};
+use lus_elab::{DiskFiles, ModuleState, Session, collect, load};
 use lus_syntax::intern::Interner;
 use lus_syntax::lexer::lex;
 use lus_syntax::parser::parse;

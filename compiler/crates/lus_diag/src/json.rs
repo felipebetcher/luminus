@@ -105,8 +105,10 @@ fn notes(sources: &SourceMap, notes: &[Note]) -> String {
 }
 
 /// A JSON string. It escapes `"`, `\` and the control characters, and leaves
-/// every other UTF-8 character as it is.
-fn quoted(text: &str) -> String {
+/// every other UTF-8 character as it is. It is public so that what a command
+/// writes beside the errors, such as the object of a module that was not
+/// checked, is escaped the same way.
+pub fn quoted(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
     for letter in text.chars() {

@@ -1,4 +1,4 @@
-error[LUS1001]: a binding takes the name of a module: `vec` is the name of a module here
+error[LUS1001]: a binding takes the name of a module: `vec` is already the name of a module in this file
  --> compiler/tests/modules/fail/alias_taken_by_a_bare_import/main.lus:6:13
   |
 6 | import bag (vec);   //~ ERROR LUS1001

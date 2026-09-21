@@ -1,4 +1,4 @@
-error[LUS1001]: a binding takes the name of a module: `prelude` is the name of a module here
+error[LUS1001]: a binding takes the name of a module: `prelude` is already the name of a module in this file
  --> compiler/tests/modules/fail/item_named_prelude/main.lus:5:1
   |
 5 | prelude = Type;   //~ ERROR LUS1001

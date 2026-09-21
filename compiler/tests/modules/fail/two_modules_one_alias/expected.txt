@@ -1,4 +1,4 @@
-error[LUS1007]: a name is defined twice: `vec` is imported twice
+error[LUS1007]: a name is defined twice: `vec` is the name of two imports
  --> compiler/tests/modules/fail/two_modules_one_alias/main.lus:7:8
   |
 7 | import vec;   //~ ERROR LUS1007

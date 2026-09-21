@@ -150,6 +150,29 @@ fn a_module_that_was_not_checked_is_reported_in_both_forms() {
 }
 
 #[test]
+fn a_file_that_imports_itself_says_so_in_the_text_form_only() {
+    let case = repo_root().join("compiler/tests/modules/fail/cycle_of_one");
+
+    let (_, _, err) = check(&case, &[]);
+    assert!(
+        err.starts_with("not checked: main (imports itself)\n"),
+        "{err}"
+    );
+
+    // The object keeps the name, so a program reads one field the same way
+    // whatever the cycle is.
+    let (_, out, _) = check(&case, &["--format", "json"]);
+    let object = out
+        .lines()
+        .find(|line| line.contains("not_checked"))
+        .unwrap_or_default();
+    let value: serde_json::Value =
+        serde_json::from_str(object).unwrap_or_else(|error| panic!("{object}: {error}"));
+    assert_eq!(value["not_checked"].as_str(), Some("main"), "{object}");
+    assert_eq!(value["because"].as_str(), Some("main"), "{object}");
+}
+
+#[test]
 fn an_input_that_cannot_be_read_gives_one_line_and_status_two() {
     let missing = repo_root().join("compiler/tests/modules/ok/diamond/no_such_file.lus");
     let (status, out, err) = call(&["check", &missing.to_string_lossy()]);
