@@ -26,7 +26,15 @@ Two layers, and only the first is the language:
   cells of its fields (section 2.10).
 
 The `extern` and `axiom` declarations are the trust boundary of a program.
-Everything else is checked.
+Everything else in the source is checked.
+
+The checker is trusted too, and it is more than the rules of section 1.
+Four parts of it are named here so that nobody has to find them: closed
+`Nat` values computed in binary (section 2.11), the rule for a record in a
+cell (2.10), the checker of arithmetic certificates (3.1), and the backend's
+table of instructions (section 5). A search that only proposes, such as the
+one that finds a certificate or an equality proof, is not trusted: what it
+proposes is checked.
 
 ## 1. Core theory
 
@@ -89,16 +97,26 @@ works:
   every path; when an owned value is not, the error names the path, not the
   mark. One case has no use to count: a variable that is only ever passed on.
   It is `1` when leaving it erased would leave its first value unconsumed
-  outside the loop, and erased when not. This only comes up in a loop with
+  outside the loop, and erased when not. The checker decides it by counting
+  the rest of the enclosing block with the variable erased: when an owned
+  name that the first value mentions ends at 0 there, the variable is `1`.
+  This only comes up in a loop with
   no exit, because when a loop leaves, an owned value has to go somewhere,
   and that is a use.
 - **Erased definitions** are inferred. The checker tries a definition's body in
-  runtime mode. If it fails only because of erased-mode operations (matching an
-  erased value, calling an erased definition), it checks the body in erased
-  mode and marks the definition erased. An erased definition can only be
-  referenced from erased positions; a runtime use is reported at the use.
-  Everything that passes in runtime mode also passes in erased mode, so the
-  result is deterministic.
+  runtime mode. Three kinds of error there mean "this only works erased": a
+  `match` on an erased value outside rule 5 of 1.3, a mention of an erased
+  definition or of an axiom that runtime code may not call (section 2.2),
+  and a runtime use of a name bound at `0`. When every error found is of
+  these kinds, the definition is erased and the errors are dropped. Any
+  other error is reported, and so are these three in a definition that may
+  not end, which is never erased (section 2.8). An erased definition can
+  only be referenced from erased positions; a runtime use is reported at the
+  use. Everything that passes in runtime mode also passes in erased mode, so
+  the result is deterministic. In a cycle of forward declarations every
+  definition starts as runtime. When one turns out erased, the others are
+  checked again, since a mention of it is now one of the three errors. A
+  definition only goes from runtime to erased, so this ends.
 - **Lambdas** and **pattern variables** inherit marks from the expected type
   and from the constructor.
 
@@ -142,6 +160,18 @@ written is the word `unbounded` on the loop that causes it.
 `Type` has levels, inferred by the checker and never written. A `Type` that
 mentions `Type` lives one level up. This is the only universe machinery and it
 never shows in source.
+
+Each `Type` in the source stands for a level the checker does not know yet.
+Checking collects constraints between levels. `a < b` comes from a `Type` at
+level `a` used as a value of a `Type` at level `b`. `a <= b` comes from a type
+at level `a` used where one at level `b` is expected: a type at one level is
+also a type at every level above. The level of a `type` is at least the
+level of every field of its constructors; its parameters do not count. The
+constraints of a whole program form one graph, and the program is accepted
+when no cycle of the graph goes through a `<`. That is the whole algorithm.
+There is no level polymorphism: a definition has one level for each `Type`
+in it, the same at every use. Levels are erased with the types, so nothing
+of this reaches the backend.
 
 ## 2. Syntax
 
@@ -202,6 +232,23 @@ Things that do not exist: `&`, `?`, `return`, `if`, `while`, `for`, `break`,
 mutable variables, operator overloading, implicit destructors, implicit
 copies, unwinding, type classes with instance search.
 
+**Tokens.** A source file is UTF-8, and outside comments and string literals
+it is ASCII. White space only separates tokens.
+
+- A comment runs from `//` to the end of the line. There is no block
+  comment.
+- A name is a letter or `_`, followed by letters, digits and `_`. Case has no
+  meaning to the checker. `_` by itself is the hole.
+- The reserved words are `Type`, `type`, `function`, `tuple`, `match`, `as`,
+  `return`, `else`, `loop`, `decreases`, `unbounded`, `import`, `pub`,
+  `extern` and `axiom`. None of them can be a name. The one exception is the
+  argument `decreases: proof` of a call to a loop (section 2.14).
+- A number is decimal digits and nothing else: no sign, no separator, no
+  other base.
+- A string is between `"` and `"` on one line. The escapes are `\n`, `\t`,
+  `\\`, `\"`, `\0` and `\xHH` for one byte in hexadecimal.
+- The marks `1` and `*` are marks only at the start of a binder.
+
 ### 2.2 Definitions
 
 `name = expr;` binds a name. It is not recursive: recursion goes through the
@@ -209,6 +256,14 @@ self name of a `type` or `function` expression (section 2.4, 2.5). For mutual
 recursion, write a forward declaration `g: T;` and define `g` later in the same
 file. A forward declaration with no definition in the file is an error:
 otherwise it would be an assumption without the word.
+
+A top-level name is in scope from the statement after its definition to the
+end of the file, and with a forward declaration from the statement after the
+declaration. Nothing is in scope before it is written. A definition that
+follows a forward declaration says `pub` exactly when the declaration does.
+`pub`, `extern`, `axiom`, `import` and a forward declaration are for the top
+level only; a pattern binding and an expression statement are for blocks
+only.
 
 Two words declare a name with a type and no body. In both the type is what
 the checker assumes, so both are the trust boundary. They differ in whether
@@ -269,8 +324,12 @@ written; they come from the expected type: `nil`, never `nil(u64)`. The name
 comes from there as well. `none` is looked up among the constructors of the
 type that is expected, and in a pattern among those of the type that is
 matched, so two types may share a constructor name and a constructor needs
-no import and no qualified form. With no expected type to look in, the error
-is "ambiguous constructor", and the binding declares its type. A
+no import and no qualified form. The expected type is asked first: where a
+`Fraction` is expected, `half(part)` is the constructor of `memory.lus`, even
+with `half` of the prelude in scope. It is the rule of patterns
+(section 2.6), and the definition stays reachable as `prelude.half`. With no
+expected type to look in, the error is "ambiguous constructor", and the
+binding declares its type. A
 constructor with no explicit fields is written bare (`refl`, `zero`); a
 function with no explicit parameters is called with empty parentheses
 (`le_zero()`).
@@ -285,6 +344,15 @@ same defined function that do not reduce are unified argument by argument, so
 lists. That step may choose one solution among several. In an erased position
 that is harmless: the solution is checked like any term and nothing of it
 runs. A runtime unknown never takes that step.
+
+The step is taken last and in one way, so that two checkers agree. An
+equation that pattern unification cannot solve waits. When nothing else can
+move, the checker takes the first waiting equation, in the order of the
+source, whose two sides are stuck calls of the same defined function and
+that mentions an erased unknown. It replaces it by one equation for each
+pair of arguments, left to right, and goes on. It never goes back on a
+step: when the new equations fail, the error is the mismatch of the
+equation it started from.
 
 `_` in place of an expression is a hole: the checker finds the value. It
 tries unification first. In a runtime position that is all it tries, because
@@ -362,6 +430,10 @@ lambda parameter is a name or an irrefutable pattern (section 2.7):
 `function (binders) -> T` with no body is a function type.
 `function self(binders) -> T decreases m { body }` recurses on a measure
 (section 2.8).
+A `{` after the result type, or after the measure, starts the body of the
+nearest `function`. In `function (x: A) -> function (y: B) -> C { ... }` the
+body is the inner function's, and the outer one is a type. To give the outer
+one a body, the result type goes in parentheses.
 
 Named definitions are the same expression bound to a name:
 
@@ -420,6 +492,19 @@ scrutinee's type are unified with the constructor's result type, and the
 equalities that produces are applied to the whole context (Agda style, with
 the K rule). A branch whose constructor cannot unify is omitted, and a `match`
 with no branches is allowed when no constructor fits (`match absurd { }`).
+
+Unifying the indices goes equation by equation, left to right, with five
+rules. A variable against a term that does not mention it is solved, on
+either side. Two applications of one constructor give an equation for each
+pair of fields. Two different constructors do not unify. A variable against
+a term that has it under a constructor does not unify. An equation between
+two terms that are already equal is dropped, which is the K rule. A closed
+`Nat` counts as `zero` or `succ`. An equation that no rule fits, such as
+`add(a, b)` against `succ(n)`, leaves the question open, and the answer is
+then neither yes nor no: it is the error "cannot decide whether a
+constructor fits", with the equation. A wrong yes would ask for a branch
+that cannot be written, and a wrong no would drop a case that can happen.
+The same procedure answers rule 5 of 1.3 and the question of 3.3.
 
 Taking a value apart consumes it. Field multiplicities follow 2.4. Usage
 counts are computed per branch and every branch must agree. A `match` with no
@@ -486,10 +571,24 @@ one side leaves early is a binding with exits. A one-branch
 
 Code ends unless it says otherwise, and only a `loop` can say otherwise. The
 core accepts one kind of recursion: structural recursion on an inductive
-argument, translated to the recursor. The argument of the recursive call is
+argument, the kind the recursor of the type can express. The argument of the recursive call is
 a piece of the argument received. Applying a field of function type gives a
 piece too: with `acc(below) = fuel;`, the value `below(less)` is a piece of
 `fuel`.
+
+Exactly: the function recurses on one of its parameters, and the checker
+takes the first one, in order, for which every recursive call passes. A
+**piece** of that parameter is a variable that a pattern bound while taking
+apart the parameter or a piece of it, at any depth, in a `match`, a binding
+or a path; or a piece of function type applied to any arguments. A binding
+`y = piece;` is a piece, because bindings are transparent. Nothing else
+is: a piece that went into a tuple, a constructor or a call and came back
+is not. In a cycle of forward declarations each function has its own
+parameter, and every call inside the cycle passes a piece of the caller's
+to the callee's. The checker tries the choices in order, the parameters of
+the first function first, and takes the first that passes. The check is the
+guarantee; the core keeps the function as it is written and does not
+rewrite it into the recursor.
 
 Recursion on a measure is built from that, in the prelude and not in the
 core. `Acc(n)` says that every chain `n > m1 > m2 > ...` is finite. It has one
@@ -576,9 +675,16 @@ import std.vec;                    // folder std, file vec.lus; the name bound i
   files that import it, and a reader cannot tell where a name comes from.
 - A constructor needs no import (section 2.3). Its type's module has to
   export it.
-- `prelude.lus` and `machine.lus` are always in scope. They are part of the
+- `prelude.lus` and `machine.lus` are always in scope: their `pub` names
+  bare, and `prelude` and `machine` as module names. They are part of the
   language already: the checker knows `Nat`, `Eq` and `Acc` by name, and the
   operators are sugar for `machine.lus`.
+- Imports come before the first definition of a file, and a module is
+  imported by one `import` only. The roots are tried in the order they were
+  given, and the first one that has the file wins.
+- At the head of a path, `a.b`, a module name is found before a name of the
+  prelude: `import add;` and then `add.x` is the module, while a bare `add` is
+  still the function.
 - Imports do not form a cycle, and there is no re-export. A forward
   declaration is local to a file, so recursion never crosses one.
 
@@ -642,6 +748,14 @@ longer fits and the whole does not check, so such a record is taken out,
 changed and put back. Erased fields and fields with no size occupy no cell.
 They are part of the stored value and have no path in memory. A variant has
 a tag and is read whole.
+
+A path on a permission needs the state in one of those two forms. When it is
+`init(stored)` with `stored` a variable, the program takes `stored` apart
+first, in an erased binding: `node(item, next) = stored;`. That is no
+instruction, and from there on the type of `perm` names the fields. There is
+no rule that makes a record equal to the constructor applied to its own
+fields, so the core needs none. An `ArrayPerm` has no paths: its cells are
+reached with `at`.
 
 This is the one fact about memory that the checker knows, and `Ptr` and
 `CellPerm` are the two names it knows it for. It cannot be a library: a
@@ -799,6 +913,10 @@ parameters are the state, and calling the name is the back edge.
   `a && b` of C, where `b` needs the proof of `a`, is two of them in a row.
   Several values leave as a tuple. The example after this list has both
   ways out.
+  A loop with no exit has the type that is expected or that `-> T` gives,
+  whatever it is, since no value ever has to fit it: `abort` in
+  `effects.lus` is such a loop at `Empty`. With neither, the error is
+  "cannot infer".
 - **Tail position.** The name may be called in tail position only, and
   anywhere else it is an error. It is not a value: it cannot be passed or
   stored. The tail positions of a block are its last
@@ -935,15 +1053,36 @@ timeout and no heuristic, and a goal outside the fragment (a product of two
 variables, a fact about `List`) is rejected for that reason and proved by a
 lemma as before.
 
+The procedure always ends, and its cost is said here. `sub` is truncated, so
+each `sub` in play is two cases, and in the worst case the work doubles
+with each one. Two things keep it small, and neither loses a proof. A `sub`
+is split only when the goal is not decided without it. And the hypotheses
+that share no atom with the goal, directly or through other hypotheses, are
+set aside and only checked for a contradiction among themselves. `half(n)`
+costs one unknown `h` with `2h <= n <= 2h + 1`, and no case.
+
 Atoms are opaque, so a counterexample may give `length(items)` and
 `length(cons(item, items))` numbers that no list has. The goal is then true
 and outside the fragment: the missing fact is a lemma, and once it is in
 scope as a hypothesis the hole closes.
 
-The procedure does not build a term for the core to check: closed `Nat`
-values are binary and a unary derivation about `2^64` cannot be written down.
-It is part of the trusted checker. It produces no code, like every other
-proof.
+The procedure does not build a term of `Le` and `Eq`: closed `Nat` values are
+binary and a unary derivation about `2^64` cannot be written down. It builds
+a **certificate**, and a separate small checker verifies it. A certificate
+is a tree of four steps over the hypotheses and the negated goal, read as
+inequalities between unknown numbers. Add inequalities, each multiplied by a
+number that is not negative. Divide an inequality by a common factor of its
+coefficients and round the constant. Split on `t <= c` or `t >= c + 1` for a
+term `t`, with one subtree for each side. End a branch at `0 <= -1`. Checking
+a certificate is multiplying and adding big integers, a page of code, and
+that page is the trusted part. The search that finds it is not trusted.
+
+In the core the filled hole is a `decided` term: the goal, the hypotheses it
+used and the certificate. The certificate speaks of the atoms as unknown
+numbers, so it stays valid whatever the atoms turn out to be later. Two
+`decided` terms with the same goal are the same term, whatever they used:
+`nth(items, index, _)` written twice is one value. It produces no code, like
+every other proof.
 
 There is still no SMT solver.
 
@@ -960,12 +1099,19 @@ left by operators.
   transitivity and congruence: equal functions applied to equal arguments.
 - Two `Nat` arguments in the same position count as equal when 3.1 decides
   `Eq(Nat, x, y)`. It is asked, it never asks back.
+- Congruence is taken at the argument positions that nothing depends on: no
+  later parameter's type and not the result type mentions that parameter.
+  `cong` of the prelude proves exactly these steps. At a position that
+  something depends on, such as `items` and `index` of
+  `nth(items, index, in_bounds)`, the two arguments have to be equal by
+  computation. A lemma covers the rest, once for each such function:
+  `nth_same`.
 
 Ground congruence closure is decidable and needs no heuristic, so this too
 is a proof or an error, and the error shows the two normal forms and the
-first place where they differ. Unlike arithmetic it emits a term, a chain of
-`trans`, `sym` and `cong` that the core checks, so it adds nothing to the
-trusted base. Its arithmetic leaves are trusted as in 3.1.
+first place where they differ. It emits a term, a chain of `trans`, `sym` and
+`cong` that the core checks, so it adds nothing to the trusted base. Its
+arithmetic leaves are the `decided` terms of 3.1.
 
 A lemma is used by bringing the instance into scope:
 `grown = length_append_one(items: items, item: item);`. The program says
@@ -990,6 +1136,12 @@ hole of that type is decided by looking at `T`:
 - a hypothesis `NoSize(T)` in scope counts, which is how a generic axiom such
   as `new` in `pool.lus` states what it needs of its content.
 
+Whether two result types unify is asked as in 2.6, with the fields of both
+constructors as variables. An equation left open counts as "may unify", so
+the type has a size and the error shows the equation. The types of a cycle
+of forward declarations are taken to have no size while the cycle is looked
+at, as `Self` is, and the answer stands when every one of them passes.
+
 This is the judgment behind rule 5 of 1.3, behind the check on `axiom`
 (section 2.2), and behind the rule that such code produces nothing
 (section 5). To pin a layout at the declaration, state it:
@@ -1004,6 +1156,16 @@ prove each pair of differing arguments equal by 3.1 and 3.2, and inserts the
 arguments of the call have been checked, and never for an argument of type
 `Type`. On failure the error is the ordinary type mismatch, followed by the
 equation it could not prove.
+
+The cast goes one argument at a time, left to right. With `A` as
+`F(a1, ..., an)` and `B` as `F(b1, ..., bn)`, the step for position `i` has
+the family `function (x) { F(b1, ..., x, ..., an); }`: the arguments before
+`i` already replaced, the ones after not yet. Each family has to be a type by
+itself. When the type of a later argument depends on position `i` it is
+not, and the checker tries nothing else: the error is the ordinary
+mismatch, and the program writes the `cast` with its `Family`. `F` is a
+`type`, a declared former, or a stuck call of a type former. Tuple types and
+function types are compared as they are.
 
 ```
 emptied = shape_empty(empty, spare: sub(nat(vector.cap), nat(vector.len)));
@@ -1174,7 +1336,9 @@ After erasing every `0` binder and every erased definition:
 
 - inductives get a fixed layout: the runtime fields in the order they are
   declared, laid out as a C struct, which is what a field path in memory
-  relies on (section 2.10). A single-constructor type has no tag; `Dec` is one
+  relies on (section 2.10). Each field sits at the next offset that its
+  alignment divides, and the size is rounded up to the largest alignment,
+  as the C compiler of the target does. A single-constructor type has no tag; `Dec` is one
   tag; a tuple is its runtime fields in order; `0` fields and fields of no
   size (section 3.3) have no representation. A `Ptr(T)` is one word whatever
   `T` is, so a record may hold the address of its own type;
@@ -1215,7 +1379,11 @@ After erasing every `0` binder and every erased definition:
   vanish. Nothing is allocated. A lambda with no runtime captures is just the
   address of its function;
 - a parameter of function type makes the receiving function generic in the
-  type of that struct, and it is monomorphized like any `Type` binder. In a
+  type of that struct, and it is monomorphized like any `Type` binder. The
+  rule against polymorphic recursion covers it: inside a recursion cycle, a
+  function-typed argument of a recursive call is a parameter passed on as
+  it is, a named function, or a lambda that captures no function value.
+  Anything else would need a new struct type at every turn. In a
   runtime field or a result, a function type is a code address, so only a
   named function or a lambda with no runtime captures may go there. Anything
   else, a parameter of function type included, is an error and not a lost
@@ -1318,7 +1486,7 @@ Recorded so the reasoning survives.
 | `succ_u64` requires `succ(nat(x)) < 2^64` | The earlier `nat(x) < 2^64` was always true and did not prevent overflow. |
 | Pattern bindings, with and without `else` | Most nesting came from taking apart types with one constructor. Both forms are defined by `match`, so the core does not grow. |
 | The checker decides linear arithmetic; nothing else is automated | Bounds and overflow are most of what machine code proves, and the fragment is decidable: a proof or a counterexample, never a timeout. It lives in the erased layer, so it hides nothing that runs. |
-| The arithmetic procedure is trusted, not checked by the core | A unary derivation about `2^64` cannot be written down. |
+| The arithmetic procedure emits a certificate, and a small checker verifies it | A unary derivation about `2^64` cannot be written down, and that was the reason to trust the whole procedure. A certificate needs no such derivation: it is sums, divisions and case splits over big integers. The complete search is thousands of lines and the certificate checker is a page, so the trusted part shrinks by that much. Rocq's `lia` is built the same way. |
 | `Nat` kept in binary by the checker | Needed by decided arithmetic, and it turns `pow2_64` from an extern into a literal. |
 | A decided proof is written `_`; the keyword `arith` is gone | `_` already meant "the checker finds it", and operators already asked for these proofs without a word. One spelling also covers a later procedure for `List`. In a runtime position a hole is still unification only, so no value that runs is ever guessed. |
 | Tuple types replace the pair types of the library | `Pair`, `Sigma`, `Exists`, `Refined` and `Pack` were one idea, fields with marks where a later one may depend on an earlier one, written five times with predicates encoded as lambdas. Signatures are what a person reads, and they were the ugliest part. |
@@ -1329,7 +1497,6 @@ Recorded so the reasoning survives.
 | `1` on a lambda means exactly once | No implicit destructors: an unused owned lambda would strand its captures. In exchange `1 body` proves the body ran. "Maybe call" takes `* f` plus explicit state, and a choice between consuming paths is a `match`. |
 | A function value is a code address plus captures by value; static dispatch is not guaranteed | The C trade: what you read is what runs, and the optimizer removes the indirection when it sees the target. A keyword for compile-time parameters and placement rules in the style of Futhark were both considered and rejected as more language than the gain was worth. |
 | Operators for machine integers only, fixed table | Each is one instruction and none can be a user call, which was the reason operators were left out. `+` compiles only with a proof that it fits. |
-
 | `loop` is a function called where it is written; the back edge is a call | A loop must give, at the back edge, the new value of every state variable and the new proof of every fact about them. There is no SMT solver to find those proofs again, so they are passed by hand, and an argument list is where they go. It is also what the backend builds: a block with parameters. ATS has both forms and recommends this one. |
 | No mutable variables | The type of a resource is its state and changes at almost every operation: `perm` has four types in `push`. An assignment that may change the type is a rebind. Mutation that is real is in memory, through `write`. |
 | The name of a `loop` is callable in tail position only, and that is checked | Constant stack is what makes it a loop, so the reader must not have to check it. There are no implicit destructors, so nothing runs after the call and every syntactic tail call is a real one. A `function` may still recurse on the stack. |
@@ -1350,7 +1517,7 @@ Recorded so the reasoning survives.
 | `NoSize` is a judgment the checker decides, not a keyword on the type | ATS has `dataview` and Verus has `tracked`. Here it is a proposition filled by a hole, like `Copy` and like arithmetic: written where it is demanded, so the error is there, and no new construct. The rule that constructors must not unify is what tells `Dec`, which needs its tag, from a permission with two shapes, which does not. |
 | `Ptr(T)` is typed, and a record in memory is its fields in memory | `p->next` has to be one load. Without it a field is read by reading the record, which costs instructions and needs `Copy` of the whole. As a library it takes one hand-written axiom per record saying where each field is, and a wrong offset there is a memory bug in the trusted base. VST (`field_at`) and RefinedC build it in for the same reason. The cost: the checker knows `Ptr` and `CellPerm` by name, and field order is a commitment, as in C. |
 | Fractions on memory permissions now, and no borrowing construct | Two readers, static data and threads all need a read-only part of a permission. Adding the index later changes every memory signature and every client; now it costs the word `whole` in a type. Fractional permissions are settled theory (Boyland; VeriFast, Viper). A lambda that receives the borrowed value does not work here, because its body is never in tail position. |
-| Equalities are decided by congruence closure and emit a term | The chains of `trans`, `sym` and `cong` were the longest proofs in `vec.lus`, and explicit proof terms are where language models fail most (Lean 27% against Dafny 82% on the same kind of task). Congruence closure is decidable and complete for ground equations, and its output is checked by the core. A normalizer with built-in `List` rules was considered: the rule set is a choice that can be wrong, and the closure needs none. |
+| Equalities are decided by congruence closure and emit a term | The chains of `trans`, `sym` and `cong` were the longest proofs in `vec.lus`, and language models do worst where every step is an explicit proof term: on the same tasks, 27% in Lean, 44% in Verus and 82% in Dafny (Bursuc et al., 2025). Verus has a solver and sits in the middle, so automation is not the whole story, but the routine steps are where it helps. Congruence closure is decidable and complete for ground equations, and its output is checked by the core. A normalizer with built-in `List` rules was considered: the rule set is a choice that can be wrong, and the closure needs none. |
 | A mismatch between equal types is closed by the checker | It only acts where there was an error, only with decided procedures, and only on erased arguments, so nothing that runs is affected and failure is the old error plus the equation. It removes the casts whose target type is already written. |
 | `import module (names);`, qualified by default, never everything | No quotes and no extension: a module is a file. A form that imports everything makes adding a `pub` name a breaking change and hides where names come from. `.` serves for modules and fields, and a binding may not take a module's name, which is the one way Go gets that wrong. The prelude is always in scope because the checker already knows its names. |
 | Constructors are looked up in the type that is expected or matched | Type parameters already came from there. It removes qualified constructor names, lets two types share a name, and stops an unrelated constructor in scope from capturing a pattern variable. |
@@ -1366,6 +1533,24 @@ Recorded so the reasoning survives.
 | No prefix on exported names; the module qualifies | `rc_new` and `pool_new` had a prefix because there was no import, and `vec.lus` had none, so `push` of two libraries collided. Now it is `rc.new`, `pool.open`, `vec.push`, as in Go and Zig. A file lists the names it wants bare, which is how `vec.lus` uses the memory operations. |
 | Errors are part of the reference | The writer is a language model, and what it reads back decides whether it can fix its code (section 10). |
 | Field paths, with usage counted per path | Taking a record apart and building it again to touch one field was most of the text in `vec.lus`. A record is its fields, so ownership splits by field. It is defined by the irrefutable binding and the constructor, and it closed a gap: record update did not say where a replaced owned field went. |
+| The trusted parts of the checker are listed in section 0 | "`extern` and `axiom` are the only trust boundary" was true of a program and silent about the checker. Binary `Nat`, the record-in-a-cell rule, the certificate checker and the instruction table are all believed, and a reader should not have to find that out. |
+| Universe levels: one constraint graph, no cycle through `<`, no level polymorphism | It is the oldest algorithm that works (typical ambiguity in Coq) and fits in a page. Level polymorphism buys the use of one definition at two levels that depend on each other, which no library here does, and costs level variables in every signature of the core. Levels are erased, so a later change cannot reach a running program. |
+| The extra unification step is taken last, first equation in source order, left to right, never undone | The earlier text said two checkers would disagree. Backtracking would find more solutions and make the result depend on the search. A fixed order gives one solution or one error, and the error names the equation. |
+| Index unification has five rules, and an open equation is an error | "A branch that cannot unify is omitted" and "a branch that can never be taken is an error" both need an exact answer. An incomplete procedure that guesses is unsound one way and rejects good code the other. The rules are Agda's without its extensions, and what they cannot decide goes to a helper function or a lemma, where the program says it. |
+| "A piece" is defined by patterns, paths, transparent bindings and applied function fields | It is what stops erased code from proving `Empty`, so it cannot be a sketch. The definition is the syntactic one of Coq's guard without its special cases. What it rejects takes `decreases`, which is the general tool. The core checks the recursion and keeps it, because the backend needs the function as written. |
+| Erased inference: three kinds of error mean "erased", and a cycle is a fixpoint | "Fails only because of erased-mode operations" needed the list. A runtime use of a `0` name belongs in it: without it a lemma with unmarked parameters that returns one of them is an error and not an erased definition. |
+| Where a constructor and a definition share a name, the expected type decides | `half` is both in the library. Patterns already worked this way, and an expression that follows another rule would be the surprise. The definition stays reachable through its module. |
+| Congruence only at positions that nothing depends on | `cong` cannot be stated for a position that a later type mentions without an equality between values of two types, and that brings a second equality, its lemmas and uniqueness of identity proofs into the core. Lean pays that price. Here the dependent positions are the indices of `nth` and its kin, and a lemma for each was already the rule (`nth_same`). |
+| A `decided` term is equal to any other with the same goal | The procedure can find different certificates for one goal, and a term that depended on which would make two reads of one index differ by luck. These goals are facts about numbers with nothing to tell their proofs apart, so nothing is lost. It is not a `Prop` universe: a proof written by hand is still compared as a term. |
+| The cost of `sub` is stated, and there is no limit on it | A limit on case splits would be a third outcome next to the proof and the counterexample, and 3.1 promises two. Lazy splits and setting aside unrelated hypotheses keep every library goal small. A goal that is slow has many truncated subtractions in it, and the repair is visible: fewer hypotheses in scope, or a lemma. |
+| An inserted cast goes one position at a time, and stops where a family is not a type | Finding which occurrences to abstract is higher-order and has no best answer. One position at a time has one answer. Every cast that the library lets the checker insert has this shape. |
+| A path on a permission needs the stored value taken apart, and the core has no eta rule for records | The other way was to make every record equal to its constructor applied to its fields, in the conversion check. That is a rule in the trusted core for the sake of one line, and the line (`node(item, next) = stored;`) is erased and says what the program relies on. |
+| Layout is the C struct of the target, padding included | "Laid out as a C struct" already meant it. Said in full because `ptr.field` is an offset and an `extern` symbol reads the same bytes. |
+| A recursive call may not build a lambda over a function value | The struct of a lambda is a type that monomorphization copies the callee for. A lambda that captures the function parameter it sits under has a larger type at each turn, which is polymorphic recursion in another form. Rust meets the same limit and reports it as a recursion depth. |
+| A top-level name is in scope after it is written, imports come first, one `import` for each module | The library was already written this way. One order to read a file in, and a name that is used before its line is a spelling mistake far more often than a plan. Mutual recursion has the forward declaration. |
+| A body belongs to the nearest `function` | `function (x: A) -> function (y: B) -> C { ... }` has two readings and a parser has to pick one without looking at types. The inner one is what a reader expects of a closing brace, and parentheses say the other. |
+| Tokens: `//` comments, decimal numbers, six string escapes, fifteen reserved words | The grammar used all of them and defined none. One spelling for each thing: no block comment, no digit separator, no second base. Other bases come with the integer layer if bytes need them. |
+| One error for each definition, stable codes, JSON by line | A model repairs a root cause better than its echoes, and most errors after the first in a dependently typed definition are echoes. Retries help little after the first few (DafnyBench), so the first message has to be complete. A code that never changes lets a model, and a test, name an error without matching prose. |
 
 ## 8. Open
 
@@ -1378,7 +1563,9 @@ No rule is open. What follows is decided (section 7) and not written yet.
   operator table for `*`, `%` and `/` by any literal. The decided fragment
   grows with them by `div` and `mod` by a literal.
 - A source of `frozen` data. The bytes of a `Str` need a byte type, which is
-  the item above.
+  the item above. Only static data is born frozen: a heap block that was
+  frozen could never be freed, since `free_array` wants `whole`, and its
+  `Block` would have nowhere to go.
 - Views of the containers over half a permission, so that two parts of a
   program read one `Vec`.
 - A lint for `*` on a field whose type is a resource. The checker cannot
@@ -1403,6 +1590,14 @@ Theory the core follows:
 
 - Nelson and Oppen, *Fast Decision Procedures Based on Congruence Closure*,
   JACM 1980. Section 3.2.
+- Nieuwenhuis and Oliveras, *Proof-Producing Congruence Closure*, RTA 2005.
+  How the closure of 3.2 gives back a proof.
+- Pugh, *The Omega Test*, CACM 1992. A complete procedure for the
+  inequalities of 3.1.
+- Besson, *Fast Reflexive Arithmetic Tactics: the Linear Case and Beyond*,
+  TYPES 2006. An untrusted search and a checked certificate, as in 3.1.
+- Bursuc et al., *A benchmark for vericoding: formally verified program
+  synthesis*, arXiv 2509.22908, 2025. The numbers in section 7.
 
 Systems the externs come from:
 
@@ -1421,22 +1616,88 @@ Systems the externs come from:
 
 The writer is a language model, and what it reads back decides whether it
 can repair its code. So what each error carries is part of the reference.
-Every error is also available as structured data with the same fields.
 
-| Error | What it shows |
-|---|---|
-| usage of `name` does not match its binder | The path (`vector.perm`), the mark, the count that was found, and the branch or exit where it differs, with its line. |
-| type mismatch | Both types in normal form and the first argument where they differ. When section 3.4 was tried, the equation it could not prove, with what the next two rows show. |
-| an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, and the counterexample: a number for each atom. |
-| an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read. |
-| `NoSize` fails | The field that has a size, or the two constructors whose results unify. |
-| cannot infer | The expected type of the hole, and the unknown that stayed open. |
-| cannot infer the measure | Each candidate that was tried and the counterexample that ruled it out. |
-| unreachable branch | The earlier branch that covers it. When that branch is a bare name, the message says that the name is a variable here because the type has no such constructor. |
-| ambiguous constructor | The types in scope that have it. |
-| recursion is not structural | The call. The message says to add `decreases` or to write a `loop`. |
-| the loop name is not in tail position | The call, and what runs after it. |
-| something that may not end is in an erased position | The `unbounded` loop it comes from. |
-| an axiom handles a value with a size | The parameter or result, and why its type has a size. |
-| a runtime binder has no layout | The erased value the type is stuck on. |
-| a binding takes the name of a module | The `import`. |
+Every error has a code that never changes and is never used again. The first
+digit is the phase: 0 syntax, 1 names and modules, 2 types, 3 holes, 4 usage,
+5 recursion, 6 layout. The table lists every code. It grows with the compiler,
+and the compiler has a test that reads it.
+
+| Code | Error | What it shows |
+|---|---|---|
+| LUS0001 | syntax error | The token that was found and the tokens that could come there. |
+| LUS0002 | a character that starts no token | The character. |
+| LUS0003 | a string is not closed | The opening quote. A string ends on the line it starts on. |
+| LUS0004 | an unknown escape in a string | The escape. |
+| LUS0005 | a statement that is not allowed here | What the statement is, and whether this is the top level or a block. |
+| LUS0006 | an import after a definition | The first statement that is not an import. |
+| LUS0007 | nesting is too deep | The place where the depth passes 256. |
+| LUS1001 | a binding takes the name of a module | The `import`. |
+| LUS1002 | a module is not found | The module, and each path that was tried, in the order of the roots. |
+| LUS1003 | imports form a cycle | The modules along the cycle. |
+| LUS1004 | unknown name | The name, where it was looked for, and up to three names that are close to it. |
+| LUS1005 | a name is not pub | The name, its module, and where it is defined. |
+| LUS1006 | a forward declaration has no definition | The name. |
+| LUS1007 | a name is defined twice | The name and the first definition or import. |
+| LUS1008 | a module is used as a value | The `import` that makes the name a module. |
+| LUS1009 | a definition and its forward declaration disagree on pub | The declaration. |
+| LUS2001 | type mismatch | Both types in normal form and the first argument where they differ. When section 3.4 was tried, the equation it could not prove, with what LUS3001 and LUS3002 show. |
+| LUS2002 | cannot infer | The expected type of the hole, and the unknown that stayed open. |
+| LUS2003 | unreachable branch | The earlier branch that covers it. When that branch is a bare name, the message says that the name is a variable here because the type has no such constructor. |
+| LUS2004 | ambiguous constructor | The types in scope that have it. |
+| LUS2005 | cannot decide whether a constructor fits | The constructor and the equation between indices that no rule of 2.6 fits. The message says to move the `match` into a helper function that takes the index as a parameter. |
+| LUS2006 | universe levels form a cycle | The definitions along the cycle, each with the use that put it there. |
+| LUS2007 | a path on a permission whose stored value is not taken apart | The state as it is, and the binding to write. |
+| LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, and the counterexample: a number for each atom. |
+| LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read. When the place is an argument that something depends on (section 3.2), the message says so. |
+| LUS3003 | `NoSize` fails | The field that has a size, or the two constructors whose results unify or may unify. |
+| LUS3004 | cannot infer the measure | Each candidate that was tried and the counterexample that ruled it out. |
+| LUS4001 | usage of `name` does not match its binder | The path (`vector.perm`), the mark, the count that was found, and the branch or exit where it differs, with its line. |
+| LUS5001 | recursion is not structural | The call. The message says to add `decreases` or to write a `loop`. |
+| LUS5002 | the loop name is not in tail position | The call, and what runs after it. |
+| LUS5003 | something that may not end is in an erased position | The `unbounded` loop it comes from. |
+| LUS6001 | an axiom handles a value with a size | The parameter or result, and why its type has a size. |
+| LUS6002 | a runtime binder has no layout | The erased value the type is stuck on. |
+| LUS6003 | a recursive call needs a new lambda type at every turn | The call and the function value that the lambda captures. |
+
+A failed hole also says what asked for it: the program wrote `_`, an operator
+left it (with the operator), a loop owes the decrease of its measure, or the
+checker tried a cast of 3.4.
+
+**What a run reports.** Every syntax error of every file. A file with a
+syntax error is not checked further, and neither is a module that imports
+it. In a module that is checked, each top-level definition gives at most one
+error, the first one in it: what follows a first error in a body is mostly
+its echo. A definition that failed keeps its declared type, so the ones that
+mention it are still checked. With no declared type they are not, and the
+run lists them as not checked. A module that imports a file with a syntax
+error, a module that was not found, or a module on a cycle, is listed the
+same way: `not checked: NAME (imports NAME)` in the text form, and an object
+`{"not_checked": NAME, "because": NAME}` after the errors in the JSON form. Errors come in the order of the modules, a
+module after the ones it imports and ties by path, and inside a module by
+position. The same source gives the same bytes. The exit status is not zero
+when there is any error.
+
+**Structured form.** `lus check --format json` writes one JSON object for
+each error, one on each line, with the same content as the text. Here it is
+for the loop of 2.14 with `mid` written where `mid + 1` is, on one line in
+the real output:
+
+```
+{"code": "LUS3001",
+ "error": "an arithmetic hole fails",
+ "file": "comparison/binary_search.lus",
+ "start": {"line": 75, "column": 26, "offset": 3601},
+ "end": {"line": 75, "column": 62, "offset": 3637},
+ "message": "the measure does not go down",
+ "data": {"asked_by": "measure",
+          "goal": "Lt(sub(nat(upper), nat(mid)), sub(nat(upper), nat(lower)))",
+          "hypotheses": ["nonempty", "upper_ok"],
+          "counterexample": {"nat(lower)": "0", "nat(upper)": "1", "nat(mid)": "0"}},
+ "notes": []}
+```
+
+Lines and columns start at 1, a column counts bytes, and `offset` counts
+bytes from 0. `data` has one field for each thing the table lists for that
+code. A number that may pass `2^53` is a string. `notes` are further
+positions, each with `file`, `start`, `end` and `message`: the earlier branch,
+the `import`, the `unbounded` loop.
