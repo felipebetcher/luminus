@@ -44,7 +44,10 @@
 //!
 //! Of the declarations of a program: a variant has two constructors or more,
 //! whether or not anything uses it, because one constructor is a record, which
-//! is flattened before the RIR, and none has no value; and no C type of a
+//! is flattened before the RIR, and none has no value; a variant nests at most
+//! `VARIANT_DEPTH_LIMIT` levels deep and holds at most `VARIANT_SCALAR_LIMIT`
+//! scalars, the limits the emitter enforces, each reported at the outermost
+//! variant, the depth before the count; and no C type of a
 //! symbol holds a code address, straight, in the struct it names, or in a
 //! field of a constructor of a variant it holds, however deep. A variant
 //! crosses as its tag and the leaves of its largest constructor, so a `Code` in
@@ -66,6 +69,15 @@ use super::{
     BlockId, CArg, CType, End, FuncId, Function, Lay, LayoutId, LeavesError, Op, Program, StringId,
     SymbolId, Ty, ValueId, VariantDef, VariantId,
 };
+
+/// How deep one variant may nest inside another. The variant itself is level
+/// one, and the emitter enforces the same limit.
+pub const VARIANT_DEPTH_LIMIT: u32 = 64;
+
+/// How many scalars a variant may hold: its tag, every scalar field of every
+/// constructor, and the scalars of every field that is a variant. It is an
+/// upper bound of the slots the emitter makes, which enforces the same limit.
+pub const VARIANT_SCALAR_LIMIT: u64 = 4096;
 
 /// One error of a program in the runtime IR, and where it is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -127,6 +139,10 @@ pub enum RirErrorKind {
     TooFewCtors(VariantId),
     /// The variant holds itself by value, straight or through another.
     VariantHoldsItself(VariantId),
+    /// The variant nests deeper than `VARIANT_DEPTH_LIMIT`.
+    VariantTooDeep(VariantId),
+    /// The variant holds more scalars than `VARIANT_SCALAR_LIMIT`.
+    VariantTooBig(VariantId),
     /// The struct layout holds itself, straight or through another.
     LayoutHoldsItself(LayoutId),
     /// The function has no block, so it has no entry.
@@ -327,7 +343,9 @@ fn check_lay(program: &Program, lay: Lay, at: Place, errors: &mut Vec<RirError>)
 /// The variants: two constructors or more, known field types, and none that
 /// holds itself.
 fn check_variants(program: &Program, errors: &mut Vec<RirError>) {
-    let cycles = on_a_cycle(&variant_edges(program));
+    let edges = variant_edges(program);
+    let cycles = on_a_cycle(&edges);
+    let sizes = variant_sizes(program, &edges);
     let at = Place::program();
     for (index, def) in program.variants.iter().enumerate() {
         let id = VariantId::new(as_index(index));
@@ -342,7 +360,126 @@ fn check_variants(program: &Program, errors: &mut Vec<RirError>) {
         if cycles.get(index).copied().unwrap_or(false) {
             report(errors, at, RirErrorKind::VariantHoldsItself(id));
         }
+        // A variant that holds itself, or holds one that does, has no depth and
+        // no count. It is reported above, or the one it holds is.
+        let Some(size) = sizes.get(index).copied().flatten() else {
+            continue;
+        };
+        if size.depth > VARIANT_DEPTH_LIMIT {
+            report(errors, at, RirErrorKind::VariantTooDeep(id));
+        }
+        if size.scalars > VARIANT_SCALAR_LIMIT {
+            report(errors, at, RirErrorKind::VariantTooBig(id));
+        }
     }
+}
+
+/// How deep one variant nests inside another, and how many scalars it holds.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Size {
+    /// The variant itself is level one.
+    depth: u32,
+    /// Its tag, every scalar field of every constructor, and the scalars of
+    /// every field that is a variant. It saturates.
+    scalars: u64,
+}
+
+/// The depth and the scalars of each variant, or `None` for one that holds
+/// itself or holds one that does. The walk keeps its own stack and reads each
+/// variant once, so it is linear in the fields of the program.
+fn variant_sizes(program: &Program, edges: &[Vec<usize>]) -> Vec<Option<Size>> {
+    let count = edges.len();
+    let own = own_scalars(program);
+    let mut sizes: Vec<Option<Size>> = vec![None; count];
+    let mut done = vec![false; count];
+    let mut waiting = vec![false; count];
+    for start in 0..count {
+        if done.get(start).copied().unwrap_or(true) {
+            continue;
+        }
+        let mut stack: Vec<(usize, usize)> = vec![(start, 0)];
+        if let Some(mark) = waiting.get_mut(start) {
+            *mark = true;
+        }
+        while let Some(&(node, index)) = stack.last() {
+            match edges.get(node).and_then(|held| held.get(index)) {
+                Some(&next) => {
+                    if let Some(top) = stack.last_mut() {
+                        top.1 = index + 1;
+                    }
+                    // A variant already on the walk holds itself through this
+                    // one. It stays without a size, and so does this one.
+                    if !done.get(next).copied().unwrap_or(true)
+                        && !waiting.get(next).copied().unwrap_or(true)
+                    {
+                        if let Some(mark) = waiting.get_mut(next) {
+                            *mark = true;
+                        }
+                        stack.push((next, 0));
+                    }
+                }
+                None => {
+                    let size = fold_size(node, edges, &own, &done, &sizes);
+                    if let Some(slot) = sizes.get_mut(node) {
+                        *slot = size;
+                    }
+                    if let Some(mark) = done.get_mut(node) {
+                        *mark = true;
+                    }
+                    if let Some(mark) = waiting.get_mut(node) {
+                        *mark = false;
+                    }
+                    stack.pop();
+                }
+            }
+        }
+    }
+    sizes
+}
+
+/// The size of one variant from the sizes of the variants it holds. A variant
+/// that has none, or one without a size of its own, gives `None`.
+fn fold_size(
+    node: usize,
+    edges: &[Vec<usize>],
+    own: &[u64],
+    done: &[bool],
+    sizes: &[Option<Size>],
+) -> Option<Size> {
+    let mut size = Size {
+        depth: 1,
+        // The tag, plus the scalar fields of every constructor.
+        scalars: 1u64.saturating_add(own.get(node).copied().unwrap_or(0)),
+    };
+    for &held in edges.get(node).map(Vec::as_slice).unwrap_or(&[]) {
+        if !done.get(held).copied().unwrap_or(false) {
+            return None;
+        }
+        let below = sizes.get(held).copied().flatten()?;
+        size.depth = size.depth.max(below.depth.saturating_add(1));
+        size.scalars = size.scalars.saturating_add(below.scalars);
+    }
+    Some(size)
+}
+
+/// How many scalar fields each variant holds over all its constructors. A
+/// field that is a variant is not one: its own scalars are counted instead.
+fn own_scalars(program: &Program) -> Vec<u64> {
+    program
+        .variants
+        .iter()
+        .map(|def| {
+            let mut scalars = 0u64;
+            for ctor in &def.ctors {
+                for field in &ctor.fields {
+                    if !matches!(field, Ty::Variant(_)) {
+                        scalars = scalars.saturating_add(1);
+                    }
+                }
+            }
+            scalars
+        })
+        .collect()
 }
 
 /// The layouts: known fields, and none that holds itself.
@@ -1621,6 +1758,16 @@ fn write_kind(
         RirErrorKind::VariantHoldsItself(id) => write!(
             out,
             "the variant {} holds itself by value",
+            variant_text(names, *id)
+        ),
+        RirErrorKind::VariantTooDeep(id) => write!(
+            out,
+            "the variant {} holds variants more than {VARIANT_DEPTH_LIMIT} levels deep",
+            variant_text(names, *id)
+        ),
+        RirErrorKind::VariantTooBig(id) => write!(
+            out,
+            "the variant {} holds more than {VARIANT_SCALAR_LIMIT} scalars, its tag counted",
             variant_text(names, *id)
         ),
         RirErrorKind::LayoutHoldsItself(id) => write!(

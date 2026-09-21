@@ -6,6 +6,7 @@
 //! twice, or that give an instruction the wrong number of results, are built
 //! here as `Program` values.
 
+use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use lus_backend::rir::build::Builder;
@@ -442,6 +443,140 @@ fn one_ctor() -> Program {
         name: "only".to_string(),
         fields: Vec::new(),
     }])
+}
+
+/// `L0` and then one variant for each level, each holding `held` of the level
+/// below. With one, the depth grows; with two, the scalars double.
+fn nested_variants(levels: u32, held: usize) -> String {
+    let mut text = String::from("variant L0 { a; b; }\n");
+    for level in 1..=levels {
+        let below = level - 1;
+        let fields: Vec<String> = (0..held).map(|_| format!("L{below}")).collect();
+        let _ = writeln!(
+            text,
+            "variant L{level} {{ one({}); two; }}",
+            fields.join(", ")
+        );
+    }
+    text
+}
+
+#[test]
+fn variants_nest_sixty_four_levels_deep() {
+    // `L63` is the sixty-fourth level, counting `L0` as the first.
+    clean(&nested_variants(63, 1));
+}
+
+#[test]
+fn variants_do_not_nest_sixty_five_levels_deep() {
+    // Only the outermost is reported: the one below it is sixty-four deep.
+    assert_eq!(
+        one(&nested_variants(64, 1)),
+        at(
+            None,
+            None,
+            None,
+            RirErrorKind::VariantTooDeep(VariantId::new(64))
+        )
+    );
+}
+
+#[test]
+fn a_variant_holds_four_thousand_scalars() {
+    // A level that holds two of the level below has 2^(n+1) - 1 scalars, so
+    // `L11` has 4095 and `L12` has 8191.
+    clean(&nested_variants(11, 2));
+}
+
+#[test]
+fn a_variant_does_not_hold_more_scalars_than_the_limit() {
+    assert_eq!(
+        one(&nested_variants(12, 2)),
+        at(
+            None,
+            None,
+            None,
+            RirErrorKind::VariantTooBig(VariantId::new(12))
+        )
+    );
+}
+
+#[test]
+fn a_chain_that_doubles_eighty_times_is_answered_at_once() {
+    // The scalars saturate instead of overflowing, and the walk reads each
+    // variant once. Every level from 12 up is too big and every level from 64
+    // up is too deep as well, the depth before the count.
+    let started = std::time::Instant::now();
+    let found = errors(&nested_variants(80, 2));
+    let took = started.elapsed();
+    let mut want = Vec::new();
+    for level in 12..=80u32 {
+        if level >= 64 {
+            want.push(at(
+                None,
+                None,
+                None,
+                RirErrorKind::VariantTooDeep(VariantId::new(level)),
+            ));
+        }
+        want.push(at(
+            None,
+            None,
+            None,
+            RirErrorKind::VariantTooBig(VariantId::new(level)),
+        ));
+    }
+    assert_eq!(found, want, "{}", shown(&found));
+    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+}
+
+#[test]
+fn a_variant_that_holds_itself_gets_no_depth_and_no_count() {
+    // It is refused for holding itself, and once.
+    assert_eq!(
+        one("variant Loop { a(Loop); b; }\n"),
+        at(
+            None,
+            None,
+            None,
+            RirErrorKind::VariantHoldsItself(VariantId::new(0))
+        )
+    );
+    // The one that holds it has no size of its own either, so it is not
+    // reported a second time for a depth nobody can measure.
+    let found = errors("variant Loop { a(Loop); b; }\nvariant Holder { one(Loop); two; }\n");
+    assert_eq!(
+        found,
+        vec![at(
+            None,
+            None,
+            None,
+            RirErrorKind::VariantHoldsItself(VariantId::new(0))
+        )],
+        "{}",
+        shown(&found)
+    );
+}
+
+#[test]
+fn the_scalars_of_a_variant_count_every_constructor_and_the_tag() {
+    // Eight scalar fields over two constructors, plus the tag, is nine; a
+    // variant field counts what that variant counts, not one.
+    let text = "variant Flat { a(i64, ptr, i64, ptr); b(i64, ptr, code, code); }\n";
+    clean(text);
+    // A variant that holds four of the level below: `L0` is 1, `L1` is 5, and
+    // then 21, 85, 341, `L5` 1365, all under the limit.
+    clean(&nested_variants(5, 4));
+    // `L6` is 1365 * 4 + 1, which is 5461, and crosses it.
+    assert_eq!(
+        one(&nested_variants(6, 4)),
+        at(
+            None,
+            None,
+            None,
+            RirErrorKind::VariantTooBig(VariantId::new(6))
+        )
+    );
 }
 
 #[test]
