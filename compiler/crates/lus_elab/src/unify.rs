@@ -8,13 +8,18 @@
 //! else waits, and a whole round of the waiting equations is run again after
 //! every `convert` in which a meta was solved.
 //!
-//! The end of a definition takes the pinned step of `lang.md` 2.3, asks the
+//! A `Runtime` meta is solved only under the local definitions that were in
+//! force where it was made ([`Unifier::made_runtime`]), because a value that
+//! rests on what a branch taught is not the value that runs.
+//!
+//! The end of a definition runs a round, takes the pinned step of `lang.md` 2.3, asks the
 //! [`HoleSolver`] about every unsolved erased meta, and then reports the first
 //! error that is left. An equation that only waits is no error of its own:
 //! nothing showed it false. What is reported is the meta it waits on.
 
 mod rename;
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use lus_core::conv::{Conv, ConvAt, ConvMode, FlexHandler, Step, convert};
@@ -196,6 +201,9 @@ pub struct Unifier {
     postponed: Vec<Postponed>,
     /// The number of metas there were when the definition began.
     first_meta: u32,
+    /// For each `Runtime` meta the elaborator announced, the local definitions
+    /// that were in force where it was made.
+    runtime: BTreeMap<MetaId, SavedDefs>,
 }
 
 impl Unifier {
@@ -209,6 +217,19 @@ impl Unifier {
     pub fn begin_definition(&mut self, cx: &Cx) {
         self.first_meta = cx.metas().count();
         self.postponed.clear();
+        self.runtime.clear();
+    }
+
+    /// Notes where a `Runtime` meta was made. The elaborator calls this for
+    /// every one it makes.
+    ///
+    /// Such a meta is solved only under the local definitions that were in
+    /// force here (`lang.md` 2.3): in the branch where `b` is `a`,
+    /// `?m = succ(a)` and `?m = succ(b)` are one equation, and outside it they
+    /// are two programs, so a solution found inside the branch is not the
+    /// value that runs.
+    pub fn made_runtime(&mut self, cx: &Cx, meta: MetaId) {
+        self.runtime.insert(meta, cx.save_defs());
     }
 
     /// Makes `left`, what was found, equal to `right`, what was expected. `Ok`
@@ -228,7 +249,7 @@ impl Unifier {
             defs: cx.save_defs(),
             metas: Vec::new(),
         };
-        let mut solver = Solver::new();
+        let mut solver = Solver::new(&self.runtime);
         let answer = convert(cx, levels, equation.conv_at(), left, right, &mut solver)?;
         let solved = solver.solved;
         match answer {
@@ -256,6 +277,10 @@ impl Unifier {
         levels: &mut LevelGraph,
         holes: &mut dyn HoleSolver,
     ) -> Result<(), EndError> {
+        // A meta may have been solved after the last equation was tried, so
+        // an equation that became true is found true here and never reported
+        // (m2.md B5).
+        self.round(cx, levels)?;
         self.pinned_steps(cx, levels)?;
         // M4 decides the holes here, between the pinned step and the errors
         // (m2.md B5). `NoHoles` decides none.
@@ -316,7 +341,9 @@ impl Unifier {
     ///
     /// A value that cannot be written out is left mentioning nothing: this
     /// only decides what an error shows under LUS2002, and the error itself
-    /// is reported either way.
+    /// is reported either way. So an empty list under LUS2002 means either
+    /// that no equation waits on that meta or that one could not be written
+    /// out.
     fn record_waiting(&mut self, cx: &mut Cx) {
         let waiting = std::mem::take(&mut self.postponed);
         let mut out = Vec::with_capacity(waiting.len());
@@ -352,7 +379,7 @@ impl Unifier {
                     kept.push(equation);
                     continue;
                 }
-                let mut solver = Solver::new();
+                let mut solver = Solver::new(&self.runtime);
                 let saved = cx.swap_defs(equation.defs.clone());
                 let answer = convert(
                     cx,
@@ -468,14 +495,16 @@ fn pinned_parts(cx: &mut Cx, equation: &Postponed) -> Result<Option<Parts>, Core
     let Some(parts) = spine_parts(left_spine, right_spine) else {
         return Ok(None);
     };
-    // A runtime unknown never takes the step (`lang.md` 2.3): the step may
-    // choose one solution among several, which is harmless only where nothing
-    // of it runs.
+    // The step may choose one solution among several, which is harmless only
+    // where nothing of it runs. So the equation has to have an unknown in it,
+    // and every unknown it has has to be erased (`lang.md` 2.3): an equation
+    // that mentions a runtime one does not take the step either.
     let mut metas = mentioned_metas(cx, depth, &left)?;
     metas.extend(mentioned_metas(cx, depth, &right)?);
-    if !metas
-        .iter()
-        .any(|&meta| cx.metas().mode(meta) == Some(MetaMode::Erased))
+    if metas.is_empty()
+        || !metas
+            .iter()
+            .all(|&meta| cx.metas().mode(meta) == Some(MetaMode::Erased))
     {
         return Ok(None);
     }
@@ -627,17 +656,43 @@ fn collect_in_fix(cx: &Cx, id: FixId, rec: u32, found: &mut Vec<MetaId>) {
 
 /// The handler of B5: higher-order pattern unification. It solves and never
 /// compares, so it never calls `convert`.
-#[derive(Default)]
-struct Solver {
+struct Solver<'a> {
     /// True once this run solved a meta, which is what asks for a new round of
     /// the waiting equations.
     solved: bool,
+    /// Where each `Runtime` meta of the definition was made.
+    runtime: &'a BTreeMap<MetaId, SavedDefs>,
 }
 
-impl Solver {
+impl<'a> Solver<'a> {
     /// A handler that has solved nothing yet.
-    fn new() -> Solver {
-        Solver::default()
+    fn new(runtime: &'a BTreeMap<MetaId, SavedDefs>) -> Solver<'a> {
+        Solver {
+            solved: false,
+            runtime,
+        }
+    }
+
+    /// True when this meta may be solved where the comparison stands.
+    ///
+    /// An `Erased` meta always may: its solution is checked by the core where
+    /// it stands and never runs. A `Runtime` one may only under the local
+    /// definitions that were in force where it was made (`lang.md` 2.3), so
+    /// leaving a branch is fine and entering one is not. One nobody announced
+    /// may only when no definition is in force at all.
+    fn may_solve(&self, cx: &Cx, meta: MetaId) -> bool {
+        if cx.metas().mode(meta) != Some(MetaMode::Runtime) {
+            return true;
+        }
+        // Nothing was taught, so no solution can rest on it. It is also the
+        // common case, and answering it here costs no copy of the stack.
+        if cx.def_count() == 0 {
+            return true;
+        }
+        match self.runtime.get(&meta) {
+            Some(kept) => cx.save_defs().is_prefix_of(kept),
+            None => false,
+        }
     }
 
     /// Solves `meta`, applied to the variables of `pattern`, with `value`, and
@@ -651,6 +706,9 @@ impl Solver {
         pattern: &[Lvl],
         value: &Value,
     ) -> Result<bool, CoreError> {
+        if !self.may_solve(cx, meta) {
+            return Ok(false);
+        }
         let body = match rename(cx, meta, at.depth, pattern, value) {
             Ok(body) => body,
             Err(RenameError::Blocked(_)) => return Ok(false),
@@ -663,7 +721,7 @@ impl Solver {
     }
 }
 
-impl FlexHandler for Solver {
+impl FlexHandler for Solver<'_> {
     fn flex(
         &mut self,
         cx: &mut Cx,
@@ -789,7 +847,8 @@ mod tests {
         let mut cx = p.b.take_cx();
         let ty = Value::TypeCon(p.nat, Args::from(Vec::new()));
         let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
-        let mut solver = Solver::new();
+        let nowhere = BTreeMap::new();
+        let mut solver = Solver::new(&nowhere);
         let at = ConvAt {
             depth: Lvl(0),
             mode: ConvMode::Rigid,

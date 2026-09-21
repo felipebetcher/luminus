@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, apply, eval};
-use lus_core::ids::{Lvl, Mark, MetaId, Name, Origin, TermId};
+use lus_core::ids::{Ix, Lvl, Mark, MetaId, Name, Origin, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
@@ -64,6 +64,18 @@ impl Run {
     /// A fresh meta that is a function of one binder for each name, as the
     /// elaborator makes one (m2.md B2).
     fn meta(&mut self, binders: &[&str], mode: MetaMode) -> MetaId {
+        let ty = self.meta_type(binders);
+        let meta = self.cx.metas_mut().fresh(ty, mode, Origin::CHECKER);
+        // The elaborator announces every runtime meta where it makes it.
+        if mode == MetaMode::Runtime {
+            self.unifier.made_runtime(&self.cx, meta);
+        }
+        meta
+    }
+
+    /// The type of such a meta: a `Pi` of one `Nat` binder for each name, and
+    /// `Nat` itself when there is none.
+    fn meta_type(&mut self, binders: &[&str]) -> Value {
         let nat = self.nat;
         let written: Vec<Binder> = binders
             .iter()
@@ -82,8 +94,7 @@ impl Run {
                 .store_mut()
                 .add(Term::Pi(telescope, nat), Origin::CHECKER)
         };
-        let ty = ok(eval(&self.cx, &Env::empty(), ty));
-        self.cx.metas_mut().fresh(ty, mode, Origin::CHECKER)
+        ok(eval(&self.cx, &Env::empty(), ty))
     }
 
     /// The meta applied to the variables at these levels, which is how the
@@ -158,6 +169,33 @@ impl Run {
     /// True when the meta has a solution.
     fn solved(&self, meta: MetaId) -> bool {
         self.cx.metas().is_solved(meta)
+    }
+
+    /// A meta the elaborator never announced, for the rule that covers one.
+    fn unannounced(&mut self, binders: &[&str], mode: MetaMode) -> MetaId {
+        let ty = self.meta_type(binders);
+        self.cx.metas_mut().fresh(ty, mode, Origin::CHECKER)
+    }
+
+    /// Solves a meta of one binder with the identity, as something that is not
+    /// `unify` would: no round of the waiting equations follows it.
+    fn solve_with_identity(&mut self, meta: MetaId) {
+        let nat = self.nat;
+        let name = self.p.b.name("a");
+        let binder = Binder {
+            mark: Mark::Many,
+            name,
+            implicit: false,
+            ty: nat,
+        };
+        let telescope = self.cx.store_mut().add_telescope(&[binder]);
+        let body = self.cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER);
+        let lam = self
+            .cx
+            .store_mut()
+            .add(Term::Lam(telescope, body), Origin::CHECKER);
+        let value = ok(eval(&self.cx, &Env::empty(), lam));
+        ok(self.cx.metas_mut().solve(meta, value));
     }
 }
 
@@ -484,7 +522,10 @@ fn the_speculative_attempt_never_solves_a_meta() {
 
 /// `add(?l, ?r)` against `add(a, b)`, with the metas in the mode the test
 /// asks for. It is the equation the pinned step is for (`lang.md` 2.3).
-fn stuck_calls_of_one_global(mode: MetaMode) -> (Run, MetaId, MetaId, Value, Value) {
+fn stuck_calls_of_one_global(
+    left_mode: MetaMode,
+    right_mode: MetaMode,
+) -> (Run, MetaId, MetaId, Value, Value) {
     let mut p = Prelude::new(true);
     // Under two binders, index 1 is the variable at level 0.
     let a = p.b.var(1);
@@ -492,8 +533,8 @@ fn stuck_calls_of_one_global(mode: MetaMode) -> (Run, MetaId, MetaId, Value, Val
     let right = p.call(p.add, &[a, b]);
     let mut run = Run::of(p);
     let right = run.value(right, 2);
-    let left_meta = run.meta(&["p", "q"], mode);
-    let right_meta = run.meta(&["p", "q"], mode);
+    let left_meta = run.meta(&["p", "q"], left_mode);
+    let right_meta = run.meta(&["p", "q"], right_mode);
     let args = Args::from(vec![
         run.applied(left_meta, &[0, 1]),
         run.applied(right_meta, &[0, 1]),
@@ -508,7 +549,8 @@ fn stuck_calls_of_one_global(mode: MetaMode) -> (Run, MetaId, MetaId, Value, Val
 
 #[test]
 fn the_pinned_step_splits_two_calls_of_one_global_with_an_erased_meta() {
-    let (mut run, left_meta, right_meta, left, right) = stuck_calls_of_one_global(MetaMode::Erased);
+    let (mut run, left_meta, right_meta, left, right) =
+        stuck_calls_of_one_global(MetaMode::Erased, MetaMode::Erased);
     run.assert_unify(&["a", "b"], &left, &right);
     // Pattern unification alone cannot move: the call is stuck on `?l`.
     assert_eq!(run.unifier.postponed(), 1);
@@ -527,7 +569,7 @@ fn the_pinned_step_splits_two_calls_of_one_global_with_an_erased_meta() {
 #[test]
 fn the_pinned_step_is_not_taken_for_a_runtime_meta() {
     let (mut run, left_meta, right_meta, left, right) =
-        stuck_calls_of_one_global(MetaMode::Runtime);
+        stuck_calls_of_one_global(MetaMode::Runtime, MetaMode::Runtime);
     run.assert_unify(&["a", "b"], &left, &right);
     assert_eq!(run.unifier.postponed(), 1);
     // The equation waits to the end, and what is reported there is the oldest
@@ -538,6 +580,164 @@ fn the_pinned_step_is_not_taken_for_a_runtime_meta() {
     // Both metas of the call are what it waits on.
     assert_eq!(run.unifier.waiting_on(left_meta).len(), 1);
     assert_eq!(run.unifier.waiting_on(right_meta).len(), 1);
+}
+
+#[test]
+fn the_pinned_step_is_not_taken_when_one_unknown_of_the_equation_runs() {
+    // `?l` runs and `?r` does not: the step would choose a value for `?l`
+    // among several, so the equation does not take it (`lang.md` 2.3).
+    let (mut run, left_meta, right_meta, left, right) =
+        stuck_calls_of_one_global(MetaMode::Runtime, MetaMode::Erased);
+    run.assert_unify(&["a", "b"], &left, &right);
+    assert_eq!(run.unifier.postponed(), 1);
+    assert!(matches!(run.end(), Err(EndError::Unsolved(meta)) if meta == left_meta));
+    assert!(!run.solved(left_meta));
+    assert!(!run.solved(right_meta));
+}
+
+// ---- what a round at the end catches ----------------------------------------
+
+#[test]
+fn an_equation_that_became_true_is_found_true_at_the_end() {
+    let mut run = Run::of(Prelude::new(true));
+    let meta = run.meta(&["a"], MetaMode::Runtime);
+    // ?m zero = zero waits: the argument of the spine is no variable.
+    let zero = Value::Nat(0u32.into());
+    let applied_to_zero = Value::Flex(meta, vec![Elim::App(Args::from(vec![zero.clone()]))]);
+    run.assert_unify(&["x"], &applied_to_zero, &zero);
+    assert_eq!(run.unifier.postponed(), 1);
+    // Something outside `unify` solves the meta with the identity, so no round
+    // ran. The end has to try the equation again before it reports anything.
+    run.solve_with_identity(meta);
+    assert!(run.end().is_ok());
+    assert_eq!(run.unifier.postponed(), 0);
+}
+
+#[test]
+fn a_solution_that_is_a_local_function_is_convertible_with_it() {
+    let mut p = Prelude::new(true);
+    // function go(n: Nat) -> Nat { n; }, never applied. Its body stands under
+    // [go's binder, go], so `n` is index 1.
+    let n = p.b.binder(Mark::Many, "n", p.nat_ty);
+    let body = p.b.var(1);
+    let go = p.b.fix(
+        "go",
+        &[n],
+        p.nat_ty,
+        body,
+        lus_core::term::Unfold::Transparent,
+    );
+
+    let mut run = Run::of(p);
+    let go = run.value(go, 1);
+    let meta = run.meta(&["a"], MetaMode::Runtime);
+    // ?m zero = go waits: the argument of the spine is no variable.
+    let zero = Value::Nat(0u32.into());
+    let applied_to_zero = Value::Flex(meta, vec![Elim::App(Args::from(vec![zero]))]);
+    run.assert_unify(&["x"], &applied_to_zero, &go);
+    // ?m x = go solves it. Renaming makes a new `FixId`, so the round that
+    // follows compares the solution with `go` itself.
+    let left = run.applied(meta, &[0]);
+    run.assert_unify(&["x"], &left, &go);
+    assert!(run.solved(meta));
+    assert_eq!(run.unifier.postponed(), 0);
+    assert!(run.end().is_ok());
+}
+
+// ---- what a branch taught ---------------------------------------------------
+
+#[test]
+fn a_runtime_meta_made_outside_a_branch_is_not_solved_inside_it() {
+    // In the branch, `b` at level 1 is `a` at level 0. `?m a b = succ(a)` and
+    // `?m a b = succ(b)` are one equation there and two programs outside, so
+    // a runtime meta made outside takes neither (`lang.md` 2.3).
+    for level in [0u32, 1] {
+        let mut run = Run::of(Prelude::new(true));
+        let meta = run.meta(&["p", "q"], MetaMode::Runtime);
+        run.cx.push_def(Lvl(1), Value::var(Lvl(0)));
+        let left = run.applied(meta, &[0, 1]);
+        let successor = Value::Ctor(run.p.succ, Args::from(vec![Value::var(Lvl(level))]));
+        run.assert_unify(&["a", "b"], &left, &successor);
+        assert!(!run.solved(meta));
+        assert_eq!(run.unifier.postponed(), 1);
+        assert!(run.cx.pop_def());
+        assert!(matches!(run.end(), Err(EndError::Unsolved(open)) if open == meta));
+    }
+}
+
+#[test]
+fn a_runtime_meta_made_inside_a_branch_is_solved_in_it_and_after_it() {
+    // Made inside and solved there: what it rests on is what it was made
+    // under.
+    let mut run = Run::of(Prelude::new(true));
+    run.cx.push_def(Lvl(1), Value::var(Lvl(0)));
+    let meta = run.meta(&["p", "q"], MetaMode::Runtime);
+    let left = run.applied(meta, &[0, 1]);
+    let successor = Value::Ctor(run.p.succ, Args::from(vec![Value::var(Lvl(0))]));
+    run.assert_unify(&["a", "b"], &left, &successor);
+    assert_eq!(
+        run.solution(meta),
+        "function (* p: Nat, * q: Nat) { succ(p); }"
+    );
+
+    // Made inside and solved after the branch was left: leaving is fine.
+    let mut run = Run::of(Prelude::new(true));
+    run.cx.push_def(Lvl(1), Value::var(Lvl(0)));
+    let meta = run.meta(&["p", "q"], MetaMode::Runtime);
+    assert!(run.cx.pop_def());
+    let left = run.applied(meta, &[0, 1]);
+    let successor = Value::Ctor(run.p.succ, Args::from(vec![Value::var(Lvl(0))]));
+    run.assert_unify(&["a", "b"], &left, &successor);
+    assert_eq!(
+        run.solution(meta),
+        "function (* p: Nat, * q: Nat) { succ(p); }"
+    );
+}
+
+#[test]
+fn an_erased_meta_is_solved_wherever_the_equation_stands() {
+    // The same three places, with nothing that runs: an erased solution is
+    // checked by the core where it stands, so no branch stops it.
+    let places: [(bool, bool); 3] = [(false, true), (true, true), (true, false)];
+    for (inside_when_made, inside_when_solved) in places {
+        let mut run = Run::of(Prelude::new(true));
+        if inside_when_made {
+            run.cx.push_def(Lvl(1), Value::var(Lvl(0)));
+        }
+        let meta = run.meta(&["p", "q"], MetaMode::Erased);
+        if inside_when_made && !inside_when_solved {
+            assert!(run.cx.pop_def());
+        }
+        if !inside_when_made && inside_when_solved {
+            run.cx.push_def(Lvl(1), Value::var(Lvl(0)));
+        }
+        let left = run.applied(meta, &[0, 1]);
+        let successor = Value::Ctor(run.p.succ, Args::from(vec![Value::var(Lvl(0))]));
+        run.assert_unify(&["a", "b"], &left, &successor);
+        assert_eq!(
+            run.solution(meta),
+            "function (* p: Nat, * q: Nat) { succ(p); }"
+        );
+    }
+}
+
+#[test]
+fn a_runtime_meta_nobody_announced_is_solved_only_under_no_definition() {
+    let mut run = Run::of(Prelude::new(true));
+    let quiet = run.unannounced(&["p", "q"], MetaMode::Runtime);
+    run.cx.push_def(Lvl(1), Value::var(Lvl(0)));
+    let left = run.applied(quiet, &[0, 1]);
+    let successor = Value::Ctor(run.p.succ, Args::from(vec![Value::var(Lvl(0))]));
+    run.assert_unify(&["a", "b"], &left, &successor);
+    assert!(!run.solved(quiet));
+    // With no definition in force there is nothing a solution could rest on.
+    assert!(run.cx.pop_def());
+    let left = run.applied(quiet, &[0, 1]);
+    run.assert_unify(&["a", "b"], &left, &successor);
+    assert_eq!(
+        run.solution(quiet),
+        "function (* p: Nat, * q: Nat) { succ(p); }"
+    );
 }
 
 // ---- the order of the errors ------------------------------------------------
