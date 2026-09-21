@@ -345,6 +345,12 @@ impl<'s> Ctx<'s> {
         &mut self.levels
     }
 
+    /// The core and the levels at once, for what needs both: conversion and
+    /// index unification take the two.
+    pub fn core_mut(&mut self) -> (&mut Cx, &mut LevelGraph) {
+        (&mut self.cx, &mut self.levels)
+    }
+
     /// The equations that wait.
     pub fn unifier(&self) -> &Unifier {
         &self.unifier
