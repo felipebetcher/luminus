@@ -1,0 +1,107 @@
+// array_sum.rir
+// What it shows: an array of 1000 i64 from `malloc`, filled and summed with
+// `elemaddr inbounds`, then freed. The null `malloc` may give back is checked
+// with `equal` on two addresses.
+// What it stands for: `alloc_array`, `at`, `write`, `read` and `free_array`
+// of examples/memory.lus. The ArrayPerm and the Block have no size, so the
+// array is its base alone; `inbounds` is all that is left of the proof that
+// the index is below the count, and the null branch is the `none` of the
+// Option that `alloc_array` gives back.
+// What it prints: 499500, the sum of 0 to 999.
+
+variant Dec { yes; no; }
+symbol malloc(i64) -> ptr
+symbol free(ptr)
+symbol puts(ptr) -> i64
+symbol exit(i64)
+symbol putchar(i64) -> i64
+string s0 = "out of memory"
+
+// Prints an i64 in decimal, with no line end. There is no `div` op, so ten is
+// taken away again and again: what is left under ten is the last digit, and
+// the count of the subtractions is the rest of the number, printed by one
+// recursive call. Printing 499500 costs about 55000 subtractions.
+function print_u64(v0: i64) -> () {
+b0(v0: i64):
+    v1 = const 0
+    jump b1(v0, v1)
+b1(v2: i64, v3: i64):
+    v4 = const 10
+    v5 = less v2, v4 : Dec
+    switch v5 { yes => b2, no => b3 }
+b2():
+    v6 = const 0
+    v7 = equal v3, v6 : Dec
+    switch v7 { yes => b4, no => b5 }
+b3():
+    v8 = sub nowrap v2, v4
+    v9 = const 1
+    v10 = add nowrap v3, v9
+    jump b1(v8, v10)
+b4():
+    v11 = const 48
+    v12 = add nowrap v2, v11
+    v13 = callsymbol putchar(v12)
+    return
+b5():
+    call print_u64(v3)
+    jump b4()
+}
+
+// The number and a line end.
+function print_line(v0: i64) -> () {
+b0(v0: i64):
+    call print_u64(v0)
+    v1 = const 10
+    v2 = callsymbol putchar(v1)
+    return
+}
+
+function start() -> () {
+b0():
+    v0 = const 1000
+    v1 = sizeof i64
+    v2 = mul nowrap v0, v1
+    v3 = callsymbol malloc(v2)
+    v4 = null
+    v5 = equal v3, v4 : Dec
+    switch v5 { yes => b1, no => b2 }
+b1():
+    v6 = string s0
+    v7 = callsymbol puts(v6)
+    v8 = const 1
+    callsymbol exit(v8)
+    unreachable
+b2():
+    v9 = const 0
+    jump b3(v9)
+b3(v10: i64):
+    v11 = less v10, v0 : Dec
+    switch v11 { yes => b4, no => b5 }
+b4():
+    v12 = elemaddr inbounds v3, i64, v10
+    store v12, v10
+    v13 = const 1
+    v14 = add nowrap v10, v13
+    jump b3(v14)
+b5():
+    v15 = const 0
+    v16 = const 0
+    jump b6(v15, v16)
+b6(v17: i64, v18: i64):
+    v19 = less v17, v0 : Dec
+    switch v19 { yes => b7, no => b8 }
+b7():
+    v20 = elemaddr inbounds v3, i64, v17
+    v21 = load v20 : i64
+    v22 = add nowrap v18, v21
+    v23 = const 1
+    v24 = add nowrap v17, v23
+    jump b6(v24, v22)
+b8():
+    call print_line(v18)
+    callsymbol free(v3)
+    return
+}
+
+main = start

@@ -1,0 +1,207 @@
+//! The test programs of `compiler/tests/rir/` (M5.B4).
+//!
+//! Each program is written by hand in the text form of m5.md A4, and each has
+//! an `NAME.expected` file next to it: the standard output of the program,
+//! then a last line `exit N` with its status. The emitter that runs them does
+//! not exist yet, so what is checked here is what can be checked without it:
+//! every program reads, prints back to a text that reads as the same program,
+//! and has an expected file of the right shape.
+//!
+//! The verifier (m5.md A5) is deliberately not called: it is written in
+//! another package of the same wave, and the orchestrator runs it over these
+//! files once both are in.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use lus_backend::rir::parse::parse_program;
+use lus_backend::rir::print::print_program;
+
+/// The folder that holds the programs.
+fn folder() -> PathBuf {
+    lus_testkit::repo_root().join("compiler/tests/rir")
+}
+
+/// The path of a file, from the root of the repository.
+fn relative(path: &Path) -> String {
+    path.strip_prefix(lus_testkit::repo_root())
+        .unwrap_or(path)
+        .display()
+        .to_string()
+}
+
+/// Every file under the folder whose name ends in `extension`, sorted by name.
+fn files_with(extension: &str) -> Vec<PathBuf> {
+    let dir = folder();
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) => panic!("cannot read {}: {error}", dir.display()),
+    };
+    let mut found: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|found| found == extension))
+        .collect();
+    found.sort();
+    found
+}
+
+/// The text of a file.
+fn read(path: &Path) -> String {
+    match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) => panic!("cannot read {}: {error}", path.display()),
+    }
+}
+
+/// Reads a program and says where it is when it does not read.
+fn read_program(path: &Path, text: &str) -> lus_backend::rir::Program {
+    match parse_program(text) {
+        Ok(program) => program,
+        Err(errors) => {
+            let lines: Vec<String> = errors.iter().map(|error| error.to_string()).collect();
+            panic!("{} does not read:\n{}", relative(path), lines.join("\n"));
+        }
+    }
+}
+
+#[test]
+fn the_folder_holds_the_programs() {
+    let dir = folder();
+    assert!(dir.is_dir(), "{} is missing", dir.display());
+    // The list of m5.md B1, and the four this package adds: a nested variant,
+    // an arm a proof ruled out, a struct across the C boundary, and a status.
+    let mut names: Vec<String> = files_with("rir")
+        .iter()
+        .filter_map(|path| path.file_stem())
+        .map(|stem| stem.to_string_lossy().to_string())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        vec![
+            "add_checked",
+            "array_sum",
+            "binary_search",
+            "closure",
+            "exit_status",
+            "hello",
+            "nested_variant",
+            "option",
+            "struct_memory",
+            "struct_to_c",
+            "sum_loop",
+            "switch_less",
+            "tail_cycle",
+            "three_results",
+            "unreachable_arm",
+        ]
+    );
+}
+
+#[test]
+fn every_program_reads_prints_and_reads_again() {
+    for path in files_with("rir") {
+        let text = read(&path);
+        let program = read_program(&path, &text);
+        let printed = print_program(&program);
+        let again = match parse_program(&printed) {
+            Ok(again) => again,
+            Err(errors) => {
+                let lines: Vec<String> = errors.iter().map(|error| error.to_string()).collect();
+                panic!(
+                    "what {} printed does not read:\n{}",
+                    relative(&path),
+                    lines.join("\n")
+                );
+            }
+        };
+        assert_eq!(
+            again,
+            program,
+            "{} does not read back as itself",
+            relative(&path)
+        );
+    }
+}
+
+#[test]
+fn every_program_starts_somewhere() {
+    for path in files_with("rir") {
+        let text = read(&path);
+        let program = read_program(&path, &text);
+        let main = program
+            .main
+            .and_then(|id| program.function(id))
+            .unwrap_or_else(|| panic!("{} has no main", relative(&path)));
+        let takes = main.blocks.first().map(|block| block.params.len());
+        assert_eq!(
+            takes,
+            Some(0),
+            "the main of {} takes something",
+            relative(&path)
+        );
+        assert!(
+            main.results.is_empty(),
+            "the main of {} gives something back",
+            relative(&path)
+        );
+    }
+}
+
+#[test]
+fn every_program_says_what_it_prints_and_what_it_gives_back() {
+    for path in files_with("rir") {
+        let expected = path.with_extension("expected");
+        assert!(
+            expected.is_file(),
+            "{} has no expected file",
+            relative(&path)
+        );
+        let text = read(&expected);
+        let last = text
+            .lines()
+            .next_back()
+            .unwrap_or_else(|| panic!("{} is empty", relative(&expected)));
+        let status = last
+            .strip_prefix("exit ")
+            .unwrap_or_else(|| panic!("{} does not end in `exit N`", relative(&expected)));
+        assert!(
+            status.parse::<u8>().is_ok(),
+            "the status of {} is not a number below 256",
+            relative(&expected)
+        );
+        assert!(
+            text.ends_with('\n'),
+            "{} has no line end at its end",
+            relative(&expected)
+        );
+    }
+}
+
+#[test]
+fn every_program_says_what_it_shows() {
+    for path in files_with("rir") {
+        let text = read(&path);
+        let first = text.lines().next().unwrap_or("");
+        assert!(
+            first.starts_with("//"),
+            "{} does not start with a comment",
+            relative(&path)
+        );
+    }
+}
+
+#[test]
+fn every_c_file_belongs_to_a_program() {
+    // A `NAME.c` next to `NAME.rir` is compiled and linked with it. Today
+    // struct_to_c is the only one, and its first comment says so.
+    for path in files_with("c") {
+        let program = path.with_extension("rir");
+        assert!(
+            program.is_file(),
+            "{} belongs to no program",
+            relative(&path)
+        );
+    }
+}

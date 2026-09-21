@@ -1,0 +1,17 @@
+// exit_status.rir
+// What it shows: the C symbol `exit` ends the program with a status of its
+// own, so `main` never returns.
+// What it stands for: `exit(world, 7)` of examples/effects.lus. The World
+// token has no size, so nothing of it is left and only the status crosses.
+// What it prints: nothing. The status is 7.
+
+symbol exit(i64)
+
+function start() -> () {
+b0():
+    v0 = const 7
+    callsymbol exit(v0)
+    return
+}
+
+main = start

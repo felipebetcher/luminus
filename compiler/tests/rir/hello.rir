@@ -1,0 +1,24 @@
+// hello.rir
+// What it shows: `puts` of a string constant. The emitter adds the final 0 to
+// the bytes, so the string in the file holds none.
+// What it stands for: examples/hello.lus. `puts` takes the World token and
+// gives a World back; the token has no size, so all that crosses is the
+// address of the bytes, and the order of the two calls is the order of the
+// instructions. The Heap and the empty Vec of that program are what
+// array_sum.rir shows, and they are left out here.
+// What it prints: hello, then world. `puts` adds the line end.
+
+symbol puts(ptr) -> i64
+string s0 = "hello"
+string s1 = "world"
+
+function start() -> () {
+b0():
+    v0 = string s0
+    v1 = callsymbol puts(v0)
+    v2 = string s1
+    v3 = callsymbol puts(v2)
+    return
+}
+
+main = start

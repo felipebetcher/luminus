@@ -1,0 +1,113 @@
+// nested_variant.rir
+// What it shows: a variant that holds a variant, and a variant held in a
+// struct in memory, with `store` and `load` of a variant type.
+// What it stands for: `Option(Option(u64))` of prelude.lus, and a record with
+// an Option field written to a cell (examples/memory.lus). A variant in memory
+// is one word for the tag and then the leaves of the largest constructor
+// (m5.md A3), so OptionI64 is 16 bytes and Cell is 24.
+// What it prints: 7, none and `outer none` from the three values in registers,
+// then 5 and 7 read back from memory.
+
+variant Dec { yes; no; }
+variant OptionI64 { some(i64); none; }
+variant OptionOption { outer(OptionI64); nothing; }
+layout Cell = struct { i64, OptionI64 }
+symbol malloc(i64) -> ptr
+symbol free(ptr)
+symbol puts(ptr) -> i64
+symbol putchar(i64) -> i64
+string s0 = "none"
+string s1 = "outer none"
+
+// Prints an i64 in decimal, with no line end. There is no `div` op, so ten is
+// taken away again and again: what is left under ten is the last digit, and
+// the count of the subtractions is the rest of the number, printed by one
+// recursive call.
+function print_u64(v0: i64) -> () {
+b0(v0: i64):
+    v1 = const 0
+    jump b1(v0, v1)
+b1(v2: i64, v3: i64):
+    v4 = const 10
+    v5 = less v2, v4 : Dec
+    switch v5 { yes => b2, no => b3 }
+b2():
+    v6 = const 0
+    v7 = equal v3, v6 : Dec
+    switch v7 { yes => b4, no => b5 }
+b3():
+    v8 = sub nowrap v2, v4
+    v9 = const 1
+    v10 = add nowrap v3, v9
+    jump b1(v8, v10)
+b4():
+    v11 = const 48
+    v12 = add nowrap v2, v11
+    v13 = callsymbol putchar(v12)
+    return
+b5():
+    call print_u64(v3)
+    jump b4()
+}
+
+// The number and a line end.
+function print_line(v0: i64) -> () {
+b0(v0: i64):
+    call print_u64(v0)
+    v1 = const 10
+    v2 = callsymbol putchar(v1)
+    return
+}
+
+function show_option(v0: OptionI64) -> () {
+b0(v0: OptionI64):
+    switch v0 { some => b1, none => b2 }
+b1(v1: i64):
+    call print_line(v1)
+    return
+b2():
+    v2 = string s0
+    v3 = callsymbol puts(v2)
+    return
+}
+
+// The arm of `outer` takes an OptionI64: a variant is a leaf like any other.
+function show_nested(v0: OptionOption) -> () {
+b0(v0: OptionOption):
+    switch v0 { outer => b1, nothing => b2 }
+b1(v1: OptionI64):
+    call show_option(v1)
+    return
+b2():
+    v2 = string s1
+    v3 = callsymbol puts(v2)
+    return
+}
+
+function start() -> () {
+b0():
+    v0 = const 7
+    v1 = make OptionI64.some(v0)
+    v2 = make OptionOption.outer(v1)
+    call show_nested(v2)
+    v3 = make OptionI64.none()
+    v4 = make OptionOption.outer(v3)
+    call show_nested(v4)
+    v5 = make OptionOption.nothing()
+    call show_nested(v5)
+    v6 = sizeof Cell
+    v7 = callsymbol malloc(v6)
+    v8 = fieldaddr v7, Cell, 0
+    v9 = const 5
+    store v8, v9
+    v10 = fieldaddr v7, Cell, 1
+    store v10, v1
+    v11 = load v8 : i64
+    call print_line(v11)
+    v12 = load v10 : OptionI64
+    call show_option(v12)
+    callsymbol free(v7)
+    return
+}
+
+main = start

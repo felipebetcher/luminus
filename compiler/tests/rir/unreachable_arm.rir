@@ -1,0 +1,69 @@
+// unreachable_arm.rir
+// What it shows: a `switch` with no arm for a constructor a proof ruled out,
+// and an `unreachable` end after a call of `exit`. Both are facts a proof
+// gave; under `--no-attributes` the emitter traps on them instead, and
+// neither trap is reached.
+// What it stands for: a `match` whose impossible branch is `match absurd { }`
+// (lang.md 5), and the `abort` of examples/effects.lus, whose unbounded loop
+// after `exit` never runs a turn.
+// What it prints: 7. The status is 3.
+
+variant Dec { yes; no; }
+variant OptionI64 { some(i64); none; }
+symbol putchar(i64) -> i64
+symbol exit(i64)
+
+// Prints an i64 in decimal, with no line end. There is no `div` op, so ten is
+// taken away again and again: what is left under ten is the last digit, and
+// the count of the subtractions is the rest of the number, printed by one
+// recursive call.
+function print_u64(v0: i64) -> () {
+b0(v0: i64):
+    v1 = const 0
+    jump b1(v0, v1)
+b1(v2: i64, v3: i64):
+    v4 = const 10
+    v5 = less v2, v4 : Dec
+    switch v5 { yes => b2, no => b3 }
+b2():
+    v6 = const 0
+    v7 = equal v3, v6 : Dec
+    switch v7 { yes => b4, no => b5 }
+b3():
+    v8 = sub nowrap v2, v4
+    v9 = const 1
+    v10 = add nowrap v3, v9
+    jump b1(v8, v10)
+b4():
+    v11 = const 48
+    v12 = add nowrap v2, v11
+    v13 = callsymbol putchar(v12)
+    return
+b5():
+    call print_u64(v3)
+    jump b4()
+}
+
+// The number and a line end.
+function print_line(v0: i64) -> () {
+b0(v0: i64):
+    call print_u64(v0)
+    v1 = const 10
+    v2 = callsymbol putchar(v1)
+    return
+}
+
+function start() -> () {
+b0():
+    v0 = const 3
+    v1 = const 4
+    v2 = add checked v0, v1 : OptionI64
+    switch v2 { some => b1 }
+b1(v3: i64):
+    call print_line(v3)
+    v4 = const 3
+    callsymbol exit(v4)
+    unreachable
+}
+
+main = start

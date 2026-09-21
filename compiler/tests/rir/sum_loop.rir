@@ -1,0 +1,71 @@
+// sum_loop.rir
+// What it shows: a loop is a block with parameters and a jump. The state is
+// the parameters of b1, and going around is `jump b1` with the new values.
+// What it stands for: `loop sum(total = 0, i = 1) { ... }` of lang.md 2.14,
+// which is compiled in place: no call, no closure, and `fuel` is gone.
+// What it prints: 5050, the sum of 1 to 100.
+
+variant Dec { yes; no; }
+symbol putchar(i64) -> i64
+
+// Prints an i64 in decimal, with no line end. There is no `div` op, so ten is
+// taken away again and again: what is left under ten is the last digit, and
+// the count of the subtractions is the rest of the number, printed by one
+// recursive call. It costs about n/10 subtractions, which is small for the
+// numbers these programs print.
+function print_u64(v0: i64) -> () {
+b0(v0: i64):
+    v1 = const 0
+    jump b1(v0, v1)
+b1(v2: i64, v3: i64):
+    v4 = const 10
+    v5 = less v2, v4 : Dec
+    switch v5 { yes => b2, no => b3 }
+b2():
+    v6 = const 0
+    v7 = equal v3, v6 : Dec
+    switch v7 { yes => b4, no => b5 }
+b3():
+    v8 = sub nowrap v2, v4
+    v9 = const 1
+    v10 = add nowrap v3, v9
+    jump b1(v8, v10)
+b4():
+    v11 = const 48
+    v12 = add nowrap v2, v11
+    v13 = callsymbol putchar(v12)
+    return
+b5():
+    call print_u64(v3)
+    jump b4()
+}
+
+// The number and a line end.
+function print_line(v0: i64) -> () {
+b0(v0: i64):
+    call print_u64(v0)
+    v1 = const 10
+    v2 = callsymbol putchar(v1)
+    return
+}
+
+function start() -> () {
+b0():
+    v0 = const 0
+    v1 = const 1
+    jump b1(v0, v1)
+b1(v2: i64, v3: i64):
+    v4 = const 101
+    v5 = less v3, v4 : Dec
+    switch v5 { yes => b2, no => b3 }
+b2():
+    v6 = add nowrap v2, v3
+    v7 = const 1
+    v8 = add nowrap v3, v7
+    jump b1(v6, v8)
+b3():
+    call print_line(v2)
+    return
+}
+
+main = start

@@ -1,0 +1,96 @@
+// tail_cycle.rir
+// What it shows: two functions of one `cycle` call each other with
+// `tailcall`. Each turn is a jump, so a million turns do not grow the stack.
+// The program has to run in constant stack; it is built with optimization, but
+// `musttail` is what makes that a promise and not a hope (m5.md B2).
+// What it stands for: a state machine written as mutually recursive
+// definitions (lang.md 5): a call in tail position to a definition of the
+// same cycle of forward declarations is a jump.
+// What it prints: 1, because a million is even, then 0, because a million and
+// one is not.
+
+variant Dec { yes; no; }
+symbol putchar(i64) -> i64
+
+// Prints an i64 in decimal, with no line end. There is no `div` op, so ten is
+// taken away again and again: what is left under ten is the last digit, and
+// the count of the subtractions is the rest of the number, printed by one
+// recursive call.
+function print_u64(v0: i64) -> () {
+b0(v0: i64):
+    v1 = const 0
+    jump b1(v0, v1)
+b1(v2: i64, v3: i64):
+    v4 = const 10
+    v5 = less v2, v4 : Dec
+    switch v5 { yes => b2, no => b3 }
+b2():
+    v6 = const 0
+    v7 = equal v3, v6 : Dec
+    switch v7 { yes => b4, no => b5 }
+b3():
+    v8 = sub nowrap v2, v4
+    v9 = const 1
+    v10 = add nowrap v3, v9
+    jump b1(v8, v10)
+b4():
+    v11 = const 48
+    v12 = add nowrap v2, v11
+    v13 = callsymbol putchar(v12)
+    return
+b5():
+    call print_u64(v3)
+    jump b4()
+}
+
+// The number and a line end.
+function print_line(v0: i64) -> () {
+b0(v0: i64):
+    call print_u64(v0)
+    v1 = const 10
+    v2 = callsymbol putchar(v1)
+    return
+}
+
+// 1 when the number is even.
+function is_even(v0: i64) -> (i64) cycle 0 {
+b0(v0: i64):
+    v1 = const 0
+    v2 = equal v0, v1 : Dec
+    switch v2 { yes => b1, no => b2 }
+b1():
+    v3 = const 1
+    return v3
+b2():
+    v4 = const 1
+    v5 = sub nowrap v0, v4
+    tailcall is_odd(v5)
+}
+
+// 1 when the number is odd.
+function is_odd(v0: i64) -> (i64) cycle 0 {
+b0(v0: i64):
+    v1 = const 0
+    v2 = equal v0, v1 : Dec
+    switch v2 { yes => b1, no => b2 }
+b1():
+    v3 = const 0
+    return v3
+b2():
+    v4 = const 1
+    v5 = sub nowrap v0, v4
+    tailcall is_even(v5)
+}
+
+function start() -> () {
+b0():
+    v0 = const 1000000
+    v1 = call is_even(v0)
+    call print_line(v1)
+    v2 = const 1000001
+    v3 = call is_even(v2)
+    call print_line(v3)
+    return
+}
+
+main = start

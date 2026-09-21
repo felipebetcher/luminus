@@ -1,0 +1,83 @@
+// struct_to_c.rir
+// The harness has to compile struct_to_c.c, the file next to this one, and
+// link it with this program.
+// What it shows: a `callsymbol` with a struct argument by value, and two with
+// a struct result. A struct is built from its leaves in order on the way out,
+// and a struct result gives the leaves of the struct as the results of the
+// instruction (m5.md A2).
+// What it stands for: an `extern` that is a symbol and not an instruction
+// (lang.md 5): a tuple that crosses the C boundary is a C struct of its
+// runtime fields, laid out as the C compiler of the target lays it out.
+// What it prints: 3 and 2, the quotient and the remainder of 17 by 5 from
+// `lldiv`; 30, the sum of the pair {10, 20}; then 20 and 10, the pair that
+// lus_pair_swap gives back.
+// lldiv gives an lldiv_t of `quot` then `rem` on both first targets. The C
+// standard lets an implementation hold the two members in either order, so
+// this is what those two libcs do, not what C promises.
+
+variant Dec { yes; no; }
+layout LlDiv = struct { i64, i64 }
+layout Pair = struct { i64, i64 }
+symbol lldiv(i64, i64) -> LlDiv
+symbol lus_pair_sum(Pair) -> i64
+symbol lus_pair_swap(Pair) -> Pair
+symbol putchar(i64) -> i64
+
+// Prints an i64 in decimal, with no line end. There is no `div` op, so ten is
+// taken away again and again: what is left under ten is the last digit, and
+// the count of the subtractions is the rest of the number, printed by one
+// recursive call.
+function print_u64(v0: i64) -> () {
+b0(v0: i64):
+    v1 = const 0
+    jump b1(v0, v1)
+b1(v2: i64, v3: i64):
+    v4 = const 10
+    v5 = less v2, v4 : Dec
+    switch v5 { yes => b2, no => b3 }
+b2():
+    v6 = const 0
+    v7 = equal v3, v6 : Dec
+    switch v7 { yes => b4, no => b5 }
+b3():
+    v8 = sub nowrap v2, v4
+    v9 = const 1
+    v10 = add nowrap v3, v9
+    jump b1(v8, v10)
+b4():
+    v11 = const 48
+    v12 = add nowrap v2, v11
+    v13 = callsymbol putchar(v12)
+    return
+b5():
+    call print_u64(v3)
+    jump b4()
+}
+
+// The number and a line end.
+function print_line(v0: i64) -> () {
+b0(v0: i64):
+    call print_u64(v0)
+    v1 = const 10
+    v2 = callsymbol putchar(v1)
+    return
+}
+
+function start() -> () {
+b0():
+    v0 = const 17
+    v1 = const 5
+    v2, v3 = callsymbol lldiv(v0, v1)
+    call print_line(v2)
+    call print_line(v3)
+    v4 = const 10
+    v5 = const 20
+    v6 = callsymbol lus_pair_sum(Pair{v4, v5})
+    call print_line(v6)
+    v7, v8 = callsymbol lus_pair_swap(Pair{v4, v5})
+    call print_line(v7)
+    call print_line(v8)
+    return
+}
+
+main = start
