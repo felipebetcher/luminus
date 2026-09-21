@@ -68,6 +68,12 @@ pub fn print_term_with(
 ///
 /// A variable that points past `scope` is written `#i`, with the de Bruijn
 /// index it carries. The core knows nothing else about it.
+///
+/// Among the entries of `scope` that share a name the innermost keeps the
+/// plain name, and each outer one it hides takes `'1`, `'2`, counting
+/// outward. The message is read next to the source, and at that place the
+/// plain `world` means the innermost one, because a rebind hides the old:
+/// `add(world'1, world)` is the old world and then the new one.
 pub fn print_open_term(
     store: &TermStore,
     signature: &Signature,
@@ -85,12 +91,19 @@ pub fn print_open_term(
         tuples: Vec::new(),
         out: String::new(),
     };
-    for name in scope {
+    // The whole scope is known before the walk, so it is read from the inside
+    // out and the name goes to the entry that the source would reach. Inside
+    // the term the printer cannot do this: it writes a binder before it meets
+    // what hides it, so there the inner one takes the mark.
+    let mut texts: Vec<String> = Vec::with_capacity(scope.len());
+    for name in scope.iter().rev() {
+        let text = free_text(&names(*name), &texts);
+        texts.push(text);
+    }
+    texts.reverse();
+    for text in texts {
         // A context variable is not a binder of the term, so nothing is known
-        // about its parameters: a call of it shows every argument. Two
-        // context variables of one name are told apart like any other pair,
-        // since `world = puts(world);` puts both in scope.
-        let text = printer.fresh(*name);
+        // about its parameters: a call of it shows every argument.
         printer.scope.push(Entry::plain(text, None));
     }
     printer.term(term, Place::Top, 0);
@@ -721,6 +734,27 @@ impl Printer<'_> {
 /// A length as a `u32`. A term never nests more tuple types than that.
 fn count(length: usize) -> u32 {
     u32::try_from(length).unwrap_or(u32::MAX)
+}
+
+/// `base`, or `base` with the first mark that `taken` does not already hold.
+/// It is what `fresh_text` does, against a list instead of the scope, for the
+/// entries of a context that are named before the walk begins.
+///
+/// A mark can never be a name of the source: an identifier is `_`, a letter or
+/// a digit (`lus_syntax::lexer`), so no name holds a `'`.
+fn free_text(base: &str, taken: &[String]) -> String {
+    if !taken.iter().any(|text| text == base) {
+        return base.to_string();
+    }
+    let mut tick: u32 = 1;
+    loop {
+        let candidate = format!("{base}'{tick}");
+        if !taken.contains(&candidate) {
+            return candidate;
+        }
+        // The context is finite, so some number is free.
+        tick = tick.saturating_add(1);
+    }
 }
 
 /// A string literal with its quotes, using the six escapes of `lang.md` 2.1.

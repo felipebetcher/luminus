@@ -984,15 +984,54 @@ fn a_binder_that_hides_a_context_name_is_told_apart() {
 #[test]
 fn two_context_variables_of_one_name_are_told_apart() {
     // `world = puts(world, text);` leaves both in the context. They are two
-    // variables, so they may not print the same.
+    // variables, so they may not print the same, and at that place of the
+    // source the plain `world` is the one the rebind made: the innermost.
     let mut prelude = Prelude::new();
     let b = &mut prelude.builder;
     let add = b.global(prelude.add);
-    let second = b.var(0);
-    let first = b.var(1);
-    let term = b.app(add, &[first, second]);
+    let inner = b.var(0);
+    let outer = b.var(1);
+    // The old world first, then the new one.
+    let term = b.app(add, &[outer, inner]);
     assert_eq!(
         print_under(b, &["world", "world"], term),
-        "add(world, world'1)"
+        "add(world'1, world)"
+    );
+}
+
+#[test]
+fn three_context_variables_of_one_name_count_outward() {
+    // Two rebinds. The innermost keeps the name and the marks grow outward,
+    // so the oldest world is the one with the largest number.
+    let mut prelude = Prelude::new();
+    let b = &mut prelude.builder;
+    let add = b.global(prelude.add);
+    let inner = b.var(0);
+    let middle = b.var(1);
+    let outer = b.var(2);
+    let rest = b.app(add, &[middle, inner]);
+    let term = b.app(add, &[outer, rest]);
+    assert_eq!(
+        print_under(b, &["world", "world", "world"], term),
+        "add(world'2, add(world'1, world))"
+    );
+}
+
+#[test]
+fn a_mark_of_the_context_does_not_take_another_name() {
+    // The marks of the outer entries may not collide with each other or with
+    // a plain name, whatever order the names come in.
+    let mut prelude = Prelude::new();
+    let b = &mut prelude.builder;
+    let add = b.global(prelude.add);
+    let third = b.var(0);
+    let second = b.var(1);
+    let first = b.var(2);
+    let rest = b.app(add, &[second, third]);
+    let term = b.app(add, &[first, rest]);
+    // `heap` sits between the two `world`s and keeps its own name.
+    assert_eq!(
+        print_under(b, &["world", "heap", "world"], term),
+        "add(world'1, add(heap, world))"
     );
 }
