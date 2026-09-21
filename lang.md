@@ -539,8 +539,11 @@ code does not run.
 Patterns list the explicit fields of a constructor in order; implicit fields
 are omitted and may be bound by name (`le_step(rest, k: k)`). Patterns may
 nest (`some((value, proof))`): the core sees one level and the
-surface expands nesting into chained matches. `_` ignores a field, which is
-allowed only when that field is `0` or `*`.
+surface expands nesting into chained matches. A constructor still has one
+branch. The nested pattern becomes a `match` of its own inside that branch,
+so it covers its type alone: `succ(succ(k))` beside `zero` leaves `succ(zero)`
+with no branch, and the program writes the inner `match`. `_` ignores a
+field, which is allowed only when that field is `0` or `*`.
 
 A bare name in a pattern is a constructor when the type being matched has a
 constructor of that name, and a variable otherwise. A variable or `_` as a
@@ -1588,6 +1591,7 @@ Recorded so the reasoning survives.
 | An equation that waits to the end is "cannot infer", not a mismatch | It waits because an unknown is open, and nothing showed its two sides different. "Type mismatch" between two types with unknowns in them sends the writer to repair a type that may be right. "Cannot infer", at the hole or the call that made the unknown, with the waiting equations, says what to write: the argument by name. |
 | A runtime unknown is solved only by what holds where it stands | In the branch where `b` is `a`, `?m = succ(a)` and `?m = succ(b)` are the same equation, and outside it they are two programs. An erased unknown may take either: it is checked and never runs. A runtime one that takes either makes what runs depend on how an equation was spelled. So it waits, and "cannot infer" asks the writer for the value. |
 | Inside a constructor only the parameters of the type are names | A field of a constructor is kept under the parameters, which every value of the type shares. An index differs from value to value, so its name in the header could only mean a hidden field of each constructor that uses it. Hidden fields are what this language does not have: the constructor writes `k: Nat` and the reader sees it. |
+| A constructor has one branch, and a nested pattern covers its type alone | Branches that overlap on a constructor (`succ(zero)`, `succ(succ(k))`) need a pattern matrix, whose output no longer looks like what was written. One branch for each constructor keeps the core `match` the source `match`, and the writer of the inner case analysis sees it as a `match`. |
 
 ## 8. Open
 
