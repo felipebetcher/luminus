@@ -43,8 +43,8 @@ const BIG_STACK: usize = 1 << 30;
 
 /// Runs the command. It writes what the user asked for to `out`, the
 /// diagnostics of `dump` and the errors of the run to `err`, and returns the
-/// exit status: 0 with no error, 1 with errors, 2 on a wrong use, when a
-/// file cannot be read, or when the checker itself went wrong.
+/// exit status: 0 with no error, 1 with errors, 2 on a wrong use or when a
+/// file cannot be read, 3 when the checker itself went wrong.
 pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     match args::parse(args) {
         Some(Command::Version) => {
@@ -95,8 +95,10 @@ fn on_a_big_stack_with(work: impl FnOnce() -> Made + Send + 'static) -> Made {
         Ok(handle) => handle.join().map_err(|panic| panic_reason(&*panic)),
         Err(error) => Err(format!("cannot start the thread of the run: {error}")),
     };
+    // Status 3 and not 2: a caller has to tell "the command was wrong" from
+    // "the compiler broke, the program may be fine" (m0.md 6.1).
     joined.unwrap_or_else(|reason| Made {
-        status: 2,
+        status: 3,
         out: Vec::new(),
         err: format!("lus: internal error: {reason}\n").into_bytes(),
     })
@@ -344,7 +346,7 @@ mod tests {
         // The thread of a run carries a panic back as text, so a defect of
         // the checker is reported and the process still ends on its own.
         let made = on_a_big_stack_with(|| panic!("a defect of the checker"));
-        assert_eq!(made.status, 2);
+        assert_eq!(made.status, 3);
         assert!(made.out.is_empty());
         assert_eq!(
             String::from_utf8(made.err).unwrap_or_default(),
