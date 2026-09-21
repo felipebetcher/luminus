@@ -22,7 +22,7 @@ use lus_elab::{dump, top};
 
 /// True once `match`, tuples, lambdas and paths are merged. The tests below it
 /// pin rules of this package that cannot run without them.
-const WAVE_B2_MERGED: bool = false;
+const WAVE_B2_MERGED: bool = true;
 
 /// The prelude most tests of this file read: the types of the library that
 /// M2.7 has to build, written as `prelude.lus` writes them.
@@ -801,7 +801,7 @@ fn a_constructor_in_a_pattern_takes_the_type_of_the_scrutinee() {
     }
     let out = main(
         "pub f: function (* n: Nat) -> Nat = function (* n: Nat) -> Nat {\n\
-         \x20   match n { zero => zero; succ(k) => k; };\n\
+         \x20   match n { zero => zero, succ(k) => k, };\n\
          };\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());

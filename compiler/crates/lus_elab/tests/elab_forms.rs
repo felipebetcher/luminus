@@ -22,7 +22,7 @@ use lus_syntax::intern::Symbol;
 
 /// True when the source of a test may say `type` or `match`. Wave B-2 brings
 /// both; the orchestrator flips this at the merge.
-const WAVE_B2_MERGED: bool = false;
+const WAVE_B2_MERGED: bool = true;
 
 /// True when a field of a tuple type that a later field names through the self
 /// name is read as implicit (`lang.md` 2.13). `function::implicit_binders`

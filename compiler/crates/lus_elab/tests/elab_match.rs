@@ -21,7 +21,7 @@ use lus_syntax::intern::Symbol;
 /// True once the rest of wave B-2 is merged, so that a test which needs
 /// `type`, a tuple, a lambda or a path from the source can run. The
 /// orchestrator flips it at the merge.
-const WAVE_B2_MERGED: bool = false;
+const WAVE_B2_MERGED: bool = true;
 
 /// The `prelude` every test of this file gets. Each `axiom` has an inductive
 /// type put behind it by [`prepare`].
