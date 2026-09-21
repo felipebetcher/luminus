@@ -1,0 +1,666 @@
+//! Unification (m2.md B5), on values built by hand with `lus_core::testing`.
+//!
+//! Every test writes the equation the elaborator would make, runs it through
+//! [`Unifier`], and reads the solution back in the surface syntax.
+
+use std::rc::Rc;
+
+use lus_core::error::CoreError;
+use lus_core::eval::{Cx, apply, eval};
+use lus_core::ids::{Lvl, Mark, MetaId, Name, Origin, TermId};
+use lus_core::level::LevelGraph;
+use lus_core::meta::MetaMode;
+use lus_core::quote::{QuoteMode, quote};
+use lus_core::term::{Binder, Term};
+use lus_core::testing::Prelude;
+use lus_core::value::{Args, Elim, Env, Spine, Value};
+use lus_elab::unify::{EndError, NoHoles, Unifier, UnifyAt, UnifyError};
+
+/// The value, or a test that fails saying why.
+fn ok<T>(result: Result<T, CoreError>) -> T {
+    match result {
+        Ok(value) => value,
+        Err(error) => panic!("the core said: {error}"),
+    }
+}
+
+/// An environment of `depth` variables: the context a term is read in.
+fn context(depth: u32) -> Env {
+    (0..depth).fold(Env::empty(), |env, level| env.push(Value::var(Lvl(level))))
+}
+
+/// The prelude, moved into a context, with the metavariables and the equations
+/// of one definition.
+struct Run {
+    p: Prelude,
+    cx: Cx,
+    levels: LevelGraph,
+    unifier: Unifier,
+    /// The term `Nat`, which every binder a test makes is given as its type.
+    nat: TermId,
+}
+
+impl Run {
+    fn of(mut p: Prelude) -> Run {
+        let levels = p.b.level_graph();
+        let mut cx = p.b.take_cx();
+        let nat = cx.store_mut().add(Term::TypeCon(p.nat), Origin::CHECKER);
+        let mut unifier = Unifier::new();
+        unifier.begin_definition(&cx);
+        Run {
+            p,
+            cx,
+            levels,
+            unifier,
+            nat,
+        }
+    }
+
+    /// The value of a term under `depth` fresh variables.
+    fn value(&mut self, term: TermId, depth: u32) -> Value {
+        ok(eval(&self.cx, &context(depth), term))
+    }
+
+    /// A fresh meta that is a function of one binder for each name, as the
+    /// elaborator makes one (m2.md B2).
+    fn meta(&mut self, binders: &[&str], mode: MetaMode) -> MetaId {
+        let nat = self.nat;
+        let written: Vec<Binder> = binders
+            .iter()
+            .map(|text| Binder {
+                mark: Mark::Many,
+                name: self.p.b.name(text),
+                implicit: false,
+                ty: nat,
+            })
+            .collect();
+        let ty = if written.is_empty() {
+            nat
+        } else {
+            let telescope = self.cx.store_mut().add_telescope(&written);
+            self.cx
+                .store_mut()
+                .add(Term::Pi(telescope, nat), Origin::CHECKER)
+        };
+        let ty = ok(eval(&self.cx, &Env::empty(), ty));
+        self.cx.metas_mut().fresh(ty, mode, Origin::CHECKER)
+    }
+
+    /// The meta applied to the variables at these levels, which is how the
+    /// elaborator writes it into a term.
+    fn applied(&self, meta: MetaId, levels: &[u32]) -> Value {
+        if levels.is_empty() {
+            return Value::Flex(meta, Spine::new());
+        }
+        let args: Vec<Value> = levels.iter().map(|&level| Value::var(Lvl(level))).collect();
+        Value::Flex(meta, vec![Elim::App(Args::from(args))])
+    }
+
+    /// Where an equation of a context of these names stands.
+    fn at(&mut self, names: &[&str]) -> UnifyAt {
+        let names: Vec<Name> = names.iter().map(|text| self.p.b.name(text)).collect();
+        UnifyAt {
+            origin: Origin(1),
+            names: Rc::from(names),
+        }
+    }
+
+    /// One equation.
+    fn unify(&mut self, names: &[&str], left: &Value, right: &Value) -> Result<(), UnifyError> {
+        let at = self.at(names);
+        self.unifier
+            .unify(&mut self.cx, &mut self.levels, at, left, right)
+    }
+
+    /// One equation that has to hold or to wait.
+    fn assert_unify(&mut self, names: &[&str], left: &Value, right: &Value) {
+        if let Err(error) = self.unify(names, left, right) {
+            panic!("the equation failed: {}", self.show_error(&error));
+        }
+    }
+
+    /// The end of the definition, with no hole decided.
+    fn end(&mut self) -> Result<(), EndError> {
+        self.unifier
+            .end_of_definition(&mut self.cx, &mut self.levels, &mut NoHoles)
+    }
+
+    /// The solution of a meta, in the surface syntax.
+    fn solution(&mut self, meta: MetaId) -> String {
+        let Some(solution) = self.cx.metas().lookup(meta).cloned() else {
+            return "<unsolved>".to_string();
+        };
+        self.show(&solution, 0)
+    }
+
+    /// A value under `depth` binders, in the surface syntax.
+    fn show(&mut self, value: &Value, depth: u32) -> String {
+        let term = ok(quote(&mut self.cx, Lvl(depth), value, QuoteMode::Folded));
+        self.p.b.print_in(&self.cx, term)
+    }
+
+    /// What a failed equation says, for a test that did not expect one.
+    fn show_error(&mut self, error: &UnifyError) -> String {
+        match error {
+            UnifyError::Core(error) => error.to_string(),
+            UnifyError::Mismatch(mismatch) => {
+                let depth = mismatch.at.depth().0;
+                let (left, right) = (mismatch.left.clone(), mismatch.right.clone());
+                format!(
+                    "{} against {}",
+                    self.show(&left, depth),
+                    self.show(&right, depth)
+                )
+            }
+        }
+    }
+
+    /// True when the meta has a solution.
+    fn solved(&self, meta: MetaId) -> bool {
+        self.cx.metas().is_solved(meta)
+    }
+}
+
+// ---- solving ----------------------------------------------------------------
+
+#[test]
+fn a_meta_applied_to_a_variable_is_the_identity() {
+    let mut run = Run::of(Prelude::new(true));
+    let meta = run.meta(&["a"], MetaMode::Runtime);
+    let left = run.applied(meta, &[0]);
+    run.assert_unify(&["x"], &left, &Value::var(Lvl(0)));
+    assert_eq!(run.solution(meta), "function (* a: Nat) { a; }");
+    assert_eq!(run.unifier.postponed(), 0);
+    assert!(run.end().is_ok());
+}
+
+#[test]
+fn a_meta_whose_solution_uses_no_argument_is_a_constant() {
+    let mut p = Prelude::new(true);
+    let c = p.b.axiom("c", p.nat_ty);
+    let c = p.b.global(c);
+    let mut run = Run::of(p);
+    let c = run.value(c, 0);
+    let meta = run.meta(&["a"], MetaMode::Runtime);
+    let left = run.applied(meta, &[0]);
+    run.assert_unify(&["x"], &left, &c);
+    assert_eq!(run.solution(meta), "function (* a: Nat) { c; }");
+}
+
+#[test]
+fn a_solution_may_stand_under_binders_of_its_own() {
+    let mut p = Prelude::new(true);
+    // axiom f: function (x: Nat, y: Nat) -> Nat;
+    let x = p.b.binder(Mark::Many, "x", p.nat_ty);
+    let y = p.b.binder(Mark::Many, "y", p.nat_ty);
+    let ty = p.b.pi(&[x, y], p.nat_ty);
+    let f = p.b.axiom("f", ty);
+    // function (y: Nat) { f(x, y); }, with `x` the one variable of the context.
+    let head = p.b.global(f);
+    let outer = p.b.var(1);
+    let inner = p.b.var(0);
+    let call = p.b.app(head, &[outer, inner]);
+    let y = p.b.binder(Mark::Many, "y", p.nat_ty);
+    let lambda = p.b.lam(&[y], call);
+
+    let mut run = Run::of(p);
+    let lambda = run.value(lambda, 1);
+    let meta = run.meta(&["a"], MetaMode::Runtime);
+    let left = run.applied(meta, &[0]);
+    run.assert_unify(&["x"], &left, &lambda);
+    assert_eq!(
+        run.solution(meta),
+        "function (* a: Nat) { function (* y: Nat) { f(a, y); }; }"
+    );
+}
+
+#[test]
+fn a_solution_may_be_a_function_type_or_a_tuple_type() {
+    let mut p = Prelude::new(true);
+    // function (y: Nat) -> Nat, and tuple (first: Nat, second: Nat), both with
+    // the variable of the context in them.
+    let x = p.b.var(0);
+    let y = p.b.binder(Mark::Many, "y", x);
+    let x = p.b.var(1);
+    let function_type = p.b.pi(&[y], x);
+    let x = p.b.var(0);
+    let first = p.b.binder(Mark::Many, "first", x);
+    let x = p.b.var(1);
+    let second = p.b.binder(Mark::Many, "second", x);
+    let tuple_type = p.b.tuple_ty(&[first, second]);
+
+    let mut run = Run::of(p);
+    let function_type = run.value(function_type, 1);
+    let tuple_type = run.value(tuple_type, 1);
+    let first_meta = run.meta(&["a"], MetaMode::Erased);
+    let left = run.applied(first_meta, &[0]);
+    run.assert_unify(&["x"], &left, &function_type);
+    assert_eq!(
+        run.solution(first_meta),
+        "function (* a: Nat) { function (* y: a) -> a; }"
+    );
+    let second_meta = run.meta(&["a"], MetaMode::Erased);
+    let left = run.applied(second_meta, &[0]);
+    run.assert_unify(&["x"], &left, &tuple_type);
+    assert_eq!(
+        run.solution(second_meta),
+        "function (* a: Nat) { tuple (* first: a, * second: a); }"
+    );
+}
+
+#[test]
+fn a_solution_may_be_a_match_that_is_stuck_on_a_variable() {
+    let mut p = Prelude::new(true);
+    // match x { zero => zero; succ(k) => k; }
+    let scrutinee = p.b.var(0);
+    let zero = p.b.ctor(p.zero);
+    let field = p.b.var(0);
+    let nat_ty = p.nat_ty;
+    let (nat, zero_ctor, succ_ctor) = (p.nat, p.zero, p.succ);
+    let matched = p.b.match_on(
+        scrutinee,
+        nat,
+        nat_ty,
+        &[(zero_ctor, zero), (succ_ctor, field)],
+    );
+
+    let mut run = Run::of(p);
+    let matched = run.value(matched, 1);
+    let meta = run.meta(&["a"], MetaMode::Runtime);
+    let left = run.applied(meta, &[0]);
+    run.assert_unify(&["x"], &left, &matched);
+    assert_eq!(
+        run.solution(meta),
+        "function (* a: Nat) { match a { zero => 0, succ(pred) => pred, }; }"
+    );
+}
+
+// ---- the checks -------------------------------------------------------------
+
+#[test]
+fn a_meta_that_occurs_in_its_own_solution_waits() {
+    let mut run = Run::of(Prelude::new(true));
+    let meta = run.meta(&["a"], MetaMode::Runtime);
+    let left = run.applied(meta, &[0]);
+    // ?m x = succ(?m x)
+    let bigger = Value::Ctor(run.p.succ, Args::from(vec![left.clone()]));
+    run.assert_unify(&["x"], &left, &bigger);
+    assert!(!run.solved(meta));
+    assert_eq!(run.unifier.postponed(), 1);
+    // It waits on `?m`, and nothing showed it false, so the error is the meta
+    // and not the equation (`lang.md` 2.3).
+    assert!(matches!(run.end(), Err(EndError::Unsolved(left)) if left == meta));
+}
+
+#[test]
+fn a_solution_that_would_mention_a_variable_the_meta_cannot_see_waits() {
+    let mut run = Run::of(Prelude::new(true));
+    // ?m y = x, where the meta is a function of `y` only.
+    let meta = run.meta(&["a"], MetaMode::Runtime);
+    let left = run.applied(meta, &[1]);
+    run.assert_unify(&["x", "y"], &left, &Value::var(Lvl(0)));
+    assert!(!run.solved(meta));
+    assert_eq!(run.unifier.postponed(), 1);
+}
+
+#[test]
+fn an_unapplied_local_function_that_captured_too_much_waits() {
+    let mut p = Prelude::new(true);
+    // function spin(n: Nat) -> Nat { y; }, never applied. Under the context
+    // [x, y] its body stands in the scope [x, y, n, spin], so `y` is index 2.
+    let n = p.b.binder(Mark::Many, "n", p.nat_ty);
+    let captured = p.b.var(2);
+    let spin = p.b.fix(
+        "spin",
+        &[n],
+        p.nat_ty,
+        captured,
+        lus_core::term::Unfold::Transparent,
+    );
+
+    let mut run = Run::of(p);
+    let spin = run.value(spin, 2);
+    // ?m x = spin, where the meta is a function of `x` only. Forcing gives the
+    // function back, so there is nothing more to look at and the equation
+    // waits instead of asking a function of one binder for its body.
+    let meta = run.meta(&["a"], MetaMode::Runtime);
+    let left = run.applied(meta, &[0]);
+    run.assert_unify(&["x", "y"], &left, &spin);
+    assert!(!run.solved(meta));
+    assert_eq!(run.unifier.postponed(), 1);
+}
+
+#[test]
+fn a_spine_that_is_not_distinct_variables_waits_and_another_equation_solves_it() {
+    let mut run = Run::of(Prelude::new(true));
+    let meta = run.meta(&["a"], MetaMode::Runtime);
+    // ?m zero = zero: the argument is no variable, so the equation waits.
+    let zero = Value::Nat(0u32.into());
+    let applied_to_zero = Value::Flex(meta, vec![Elim::App(Args::from(vec![zero.clone()]))]);
+    run.assert_unify(&["x"], &applied_to_zero, &zero);
+    assert_eq!(run.unifier.postponed(), 1);
+    assert!(!run.solved(meta));
+    // ?m x = x solves it, and the round that follows discharges the first.
+    let left = run.applied(meta, &[0]);
+    run.assert_unify(&["x"], &left, &Value::var(Lvl(0)));
+    assert_eq!(run.solution(meta), "function (* a: Nat) { a; }");
+    assert_eq!(run.unifier.postponed(), 0);
+    assert!(run.end().is_ok());
+}
+
+#[test]
+fn the_same_meta_twice_against_two_values_is_a_mismatch() {
+    let mut run = Run::of(Prelude::new(true));
+    // Pair(?m, ?m) against Pair(a, b): the first place solves ?m with `a`, and
+    // the second then compares `a` with `b` (m2.md A9).
+    let meta = run.meta(&["p", "q"], MetaMode::Runtime);
+    let applied = run.applied(meta, &[0, 1]);
+    let left = Value::TypeCon(run.p.pair, Args::from(vec![applied.clone(), applied]));
+    let right = Value::TypeCon(
+        run.p.pair,
+        Args::from(vec![Value::var(Lvl(0)), Value::var(Lvl(1))]),
+    );
+    let answer = run.unify(&["a", "b"], &left, &right);
+    assert!(matches!(answer, Err(UnifyError::Mismatch(_))));
+    assert_eq!(run.solution(meta), "function (* p: Nat, * q: Nat) { p; }");
+}
+
+// ---- local definitions ------------------------------------------------------
+
+#[test]
+fn a_spine_variable_that_a_match_defined_is_still_a_variable() {
+    let mut run = Run::of(Prelude::new(true));
+    // In a branch, `n` at level 0 is `succ(k)` with `k` at level 1.
+    let refined = Value::Ctor(run.p.succ, Args::from(vec![Value::var(Lvl(1))]));
+    run.cx.push_def(Lvl(0), refined);
+    let meta = run.meta(&["a"], MetaMode::Runtime);
+    let left = run.applied(meta, &[0]);
+    // ?m n = succ(n). The argument `n` is read as it stands, so the spine is a
+    // pattern, and `n` inside the value becomes that binder and not `succ(k)`,
+    // which the meta could not even mention (m2.md B5).
+    let successor = Value::Ctor(run.p.succ, Args::from(vec![Value::var(Lvl(0))]));
+    run.assert_unify(&["n", "k"], &left, &successor);
+    assert_eq!(run.solution(meta), "function (* a: Nat) { succ(a); }");
+}
+
+#[test]
+fn a_value_that_mentions_a_defined_variable_is_read_through_its_definition() {
+    let mut run = Run::of(Prelude::new(true));
+    let refined = Value::Ctor(run.p.succ, Args::from(vec![Value::var(Lvl(1))]));
+    run.cx.push_def(Lvl(0), refined);
+    // ?m k = n, where `n` is no binder of the meta but is `succ(k)` here.
+    let meta = run.meta(&["a"], MetaMode::Runtime);
+    let left = run.applied(meta, &[1]);
+    run.assert_unify(&["n", "k"], &left, &Value::var(Lvl(0)));
+    assert_eq!(run.solution(meta), "function (* a: Nat) { succ(a); }");
+}
+
+#[test]
+fn an_equation_that_waited_is_tried_again_under_the_definitions_it_was_made_with() {
+    let mut run = Run::of(Prelude::new(true));
+    // In a branch, `n` at level 0 is `succ(zero)`.
+    let refined = Value::Ctor(run.p.succ, Args::from(vec![Value::Nat(0u32.into())]));
+    run.cx.push_def(Lvl(0), refined);
+    let meta = run.meta(&["a"], MetaMode::Runtime);
+    // ?m zero = n: the argument is no variable, so it waits.
+    let zero = Value::Nat(0u32.into());
+    let applied_to_zero = Value::Flex(meta, vec![Elim::App(Args::from(vec![zero]))]);
+    run.assert_unify(&["n", "k"], &applied_to_zero, &Value::var(Lvl(0)));
+    assert_eq!(run.unifier.postponed(), 1);
+    // The branch is left, and the definition with it.
+    assert!(run.cx.pop_def());
+    // ?m k = succ(k) solves the meta, and the equation that waited is tried
+    // again with `n` defined once more: `succ(zero)` against `succ(zero)`.
+    let left = run.applied(meta, &[1]);
+    let successor = Value::Ctor(run.p.succ, Args::from(vec![Value::var(Lvl(1))]));
+    run.assert_unify(&["n", "k"], &left, &successor);
+    assert_eq!(run.solution(meta), "function (* a: Nat) { succ(a); }");
+    assert_eq!(run.unifier.postponed(), 0);
+    assert!(run.end().is_ok());
+}
+
+// ---- two metas --------------------------------------------------------------
+
+#[test]
+fn of_two_metas_the_one_made_later_is_solved() {
+    let mut run = Run::of(Prelude::new(true));
+    let older = run.meta(&["a"], MetaMode::Runtime);
+    let newer = run.meta(&["a"], MetaMode::Runtime);
+    let left = run.applied(older, &[0]);
+    let right = run.applied(newer, &[0]);
+    run.assert_unify(&["x"], &left, &right);
+    assert!(!run.solved(older));
+    assert_eq!(run.solution(newer), "function (* a: Nat) { ?0(a); }");
+}
+
+#[test]
+fn the_other_meta_is_solved_when_the_scope_check_refuses_the_first() {
+    let mut run = Run::of(Prelude::new(true));
+    // ?m x y = ?n x, with ?n made later. Solving ?n would need `y`, which ?n
+    // cannot see, so ?m is solved instead.
+    let older = run.meta(&["p", "q"], MetaMode::Runtime);
+    let newer = run.meta(&["a"], MetaMode::Runtime);
+    let left = run.applied(older, &[0, 1]);
+    let right = run.applied(newer, &[0]);
+    run.assert_unify(&["x", "y"], &left, &right);
+    assert!(!run.solved(newer));
+    assert_eq!(
+        run.solution(older),
+        "function (* p: Nat, * q: Nat) { ?1(p); }"
+    );
+}
+
+// ---- the speculative attempt ------------------------------------------------
+
+#[test]
+fn the_speculative_attempt_never_solves_a_meta() {
+    let mut p = Prelude::new(true);
+    // f = function (a: Nat) { zero; }: a call of it says nothing about `a`.
+    let a = p.b.binder(Mark::Many, "a", p.nat_ty);
+    let ty = p.b.pi(&[a], p.nat_ty);
+    let a = p.b.binder(Mark::Many, "a", p.nat_ty);
+    let zero = p.b.ctor(p.zero);
+    let body = p.b.lam(&[a], zero);
+    let f = p.b.define("f", ty, body);
+    let head = p.b.global(f);
+    let meta_node = p.b.meta(0);
+    let left = p.b.app(head, &[meta_node]);
+    let head = p.b.global(f);
+    let zero = p.b.ctor(p.zero);
+    let right = p.b.app(head, &[zero]);
+
+    let mut run = Run::of(p);
+    let meta = run.meta(&[], MetaMode::Runtime);
+    assert_eq!(meta, MetaId::new(0));
+    let (left, right) = (run.value(left, 0), run.value(right, 0));
+    run.assert_unify(&[], &left, &right);
+    // The two calls are equal once they are unfolded, and the meta the first
+    // attempt met is left alone (m2.md A9).
+    assert!(!run.solved(meta));
+    assert_eq!(run.unifier.postponed(), 0);
+}
+
+// ---- the pinned step --------------------------------------------------------
+
+/// `add(?l, ?r)` against `add(a, b)`, with the metas in the mode the test
+/// asks for. It is the equation the pinned step is for (`lang.md` 2.3).
+fn stuck_calls_of_one_global(mode: MetaMode) -> (Run, MetaId, MetaId, Value, Value) {
+    let mut p = Prelude::new(true);
+    // Under two binders, index 1 is the variable at level 0.
+    let a = p.b.var(1);
+    let b = p.b.var(0);
+    let right = p.call(p.add, &[a, b]);
+    let mut run = Run::of(p);
+    let right = run.value(right, 2);
+    let left_meta = run.meta(&["p", "q"], mode);
+    let right_meta = run.meta(&["p", "q"], mode);
+    let args = Args::from(vec![
+        run.applied(left_meta, &[0, 1]),
+        run.applied(right_meta, &[0, 1]),
+    ]);
+    // The call is built as a value, since its arguments are metas.
+    let add = run.p.add;
+    let head = run.cx.store_mut().add(Term::Global(add), Origin::CHECKER);
+    let head = ok(eval(&run.cx, &Env::empty(), head));
+    let call = ok(apply(&run.cx, head, args));
+    (run, left_meta, right_meta, call, right)
+}
+
+#[test]
+fn the_pinned_step_splits_two_calls_of_one_global_with_an_erased_meta() {
+    let (mut run, left_meta, right_meta, left, right) = stuck_calls_of_one_global(MetaMode::Erased);
+    run.assert_unify(&["a", "b"], &left, &right);
+    // Pattern unification alone cannot move: the call is stuck on `?l`.
+    assert_eq!(run.unifier.postponed(), 1);
+    assert!(!run.solved(left_meta));
+    assert!(run.end().is_ok());
+    assert_eq!(
+        run.solution(left_meta),
+        "function (* p: Nat, * q: Nat) { p; }"
+    );
+    assert_eq!(
+        run.solution(right_meta),
+        "function (* p: Nat, * q: Nat) { q; }"
+    );
+}
+
+#[test]
+fn the_pinned_step_is_not_taken_for_a_runtime_meta() {
+    let (mut run, left_meta, right_meta, left, right) =
+        stuck_calls_of_one_global(MetaMode::Runtime);
+    run.assert_unify(&["a", "b"], &left, &right);
+    assert_eq!(run.unifier.postponed(), 1);
+    // The equation waits to the end, and what is reported there is the oldest
+    // meta nothing solved (m2.md B5).
+    assert!(matches!(run.end(), Err(EndError::Unsolved(meta)) if meta == left_meta));
+    assert!(!run.solved(left_meta));
+    assert!(!run.solved(right_meta));
+    // Both metas of the call are what it waits on.
+    assert_eq!(run.unifier.waiting_on(left_meta).len(), 1);
+    assert_eq!(run.unifier.waiting_on(right_meta).len(), 1);
+}
+
+// ---- the order of the errors ------------------------------------------------
+
+#[test]
+fn an_equation_that_only_waits_is_reported_as_the_meta_it_waits_on() {
+    let mut run = Run::of(Prelude::new(true));
+    // A meta that nothing will solve, made first.
+    let alone = run.meta(&["a"], MetaMode::Runtime);
+    // An equation that cannot be solved and cannot fail: the scope check.
+    let meta = run.meta(&["a"], MetaMode::Runtime);
+    let left = run.applied(meta, &[1]);
+    run.assert_unify(&["x", "y"], &left, &Value::var(Lvl(0)));
+    // Nothing showed the equation false, so it is no mismatch of its own: the
+    // error is the oldest meta nothing solved (`lang.md` 2.3).
+    match run.end() {
+        Err(EndError::Unsolved(reported)) => assert_eq!(reported, alone),
+        _ => panic!("a meta nothing solved should be reported"),
+    }
+    // The equations are still there, for the note under LUS2002.
+    assert_eq!(run.unifier.postponed(), 1);
+    let waiting = run.unifier.waiting_on(meta);
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].at.origin, Origin(1));
+    assert!(waiting[0].found.is_none());
+    // The other meta is in no equation, so nothing waits on it.
+    assert!(run.unifier.waiting_on(alone).is_empty());
+}
+
+#[test]
+fn waiting_on_lists_the_equations_of_that_meta_and_no_other() {
+    let mut run = Run::of(Prelude::new(true));
+    let first = run.meta(&["a"], MetaMode::Runtime);
+    let second = run.meta(&["a"], MetaMode::Runtime);
+    // Two equations that wait, one on each meta: the scope check refuses both.
+    let left = run.applied(first, &[1]);
+    run.assert_unify(&["x", "y"], &left, &Value::var(Lvl(0)));
+    let left = run.applied(second, &[1]);
+    let successor = Value::Ctor(run.p.succ, Args::from(vec![Value::var(Lvl(0))]));
+    run.assert_unify(&["x", "y"], &left, &successor);
+    assert_eq!(run.unifier.postponed(), 2);
+    assert!(matches!(run.end(), Err(EndError::Unsolved(meta)) if meta == first));
+
+    // Each meta gets its own equation and not the other one's.
+    let waiting = run.unifier.waiting_on(first);
+    assert_eq!(waiting.len(), 1);
+    assert!(matches!(waiting[0].right, Value::Rigid(..)));
+    let waiting = run.unifier.waiting_on(second);
+    assert_eq!(waiting.len(), 1);
+    assert!(matches!(waiting[0].right, Value::Ctor(..)));
+}
+
+#[test]
+fn an_equation_found_different_when_it_was_tried_again_is_the_mismatch() {
+    let mut run = Run::of(Prelude::new(true));
+    let meta = run.meta(&["a"], MetaMode::Runtime);
+    // ?m zero = succ(zero) waits: the argument of the spine is no variable.
+    let zero = Value::Nat(0u32.into());
+    let applied_to_zero = Value::Flex(meta, vec![Elim::App(Args::from(vec![zero.clone()]))]);
+    let one = Value::Ctor(run.p.succ, Args::from(vec![zero]));
+    run.assert_unify(&["x"], &applied_to_zero, &one);
+    assert_eq!(run.unifier.postponed(), 1);
+    // ?m x = x solves the meta, and the round that follows finds the first
+    // equation false: `zero` against `succ(zero)`.
+    let left_meta = meta;
+    let left = run.applied(meta, &[0]);
+    let answer = run.unify(&["x"], &left, &Value::var(Lvl(0)));
+    match answer {
+        Err(UnifyError::Mismatch(mismatch)) => {
+            // The error is the equation that waited, with its own values and
+            // the sub-values the comparison that failed found.
+            assert_eq!(run.show(&mismatch.right.clone(), 1), "succ(0)");
+            assert!(matches!(mismatch.left, Value::Flex(meta, _) if meta == left_meta));
+            assert!(mismatch.found.is_some());
+        }
+        _ => panic!("the equation that was tried again should be the mismatch"),
+    }
+}
+
+#[test]
+fn a_meta_that_nothing_solved_is_reported_oldest_first() {
+    let mut run = Run::of(Prelude::new(true));
+    let first = run.meta(&["a"], MetaMode::Runtime);
+    let second = run.meta(&["a"], MetaMode::Runtime);
+    // The second one is solved, so the first is what is left.
+    let left = run.applied(second, &[0]);
+    run.assert_unify(&["x"], &left, &Value::var(Lvl(0)));
+    match run.end() {
+        Err(EndError::Unsolved(meta)) => assert_eq!(meta, first),
+        _ => panic!("the meta nothing solved should be reported"),
+    }
+}
+
+#[test]
+fn a_definition_that_solved_everything_ends_with_no_error() {
+    let mut run = Run::of(Prelude::new(true));
+    let meta = run.meta(&["a"], MetaMode::Runtime);
+    let left = run.applied(meta, &[0]);
+    run.assert_unify(&["x"], &left, &Value::var(Lvl(0)));
+    assert!(run.end().is_ok());
+    // A second definition starts with nothing waiting and counts its own metas.
+    run.unifier.begin_definition(&run.cx);
+    assert_eq!(run.unifier.postponed(), 0);
+    assert!(run.end().is_ok());
+}
+
+// ---- depth ------------------------------------------------------------------
+
+#[test]
+fn a_deep_value_is_renamed_without_touching_the_stack_limit() {
+    lus_testkit::with_big_stack(|| {
+        let mut p = Prelude::new(true);
+        // succ(succ(... x)), which stays a chain of constructors because `x`
+        // is no closed number.
+        let mut term = p.b.var(0);
+        for _ in 0..2_000 {
+            term = p.successor(term);
+        }
+        let mut run = Run::of(p);
+        let deep = run.value(term, 1);
+        let meta = run.meta(&["a"], MetaMode::Runtime);
+        let left = run.applied(meta, &[0]);
+        run.assert_unify(&["x"], &left, &deep);
+        assert!(run.solved(meta));
+    });
+}
