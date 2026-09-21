@@ -1,0 +1,48 @@
+-- a transparent binding
+{ x: Nat = 3; succ(x); }
+
+-- a tuple type with no self name
+tuple (* first: Nat, * second: Nat)
+
+-- a tuple type that names itself
+function (stored: Nat) -> tuple out (1 got: Nat, same: Eq(Nat, out.got, stored))
+
+-- a tuple type that needed a self name
+function (stored: Nat) -> tuple self (1 got: Nat, same: Eq(Nat, self.got, stored))
+
+-- a tuple value
+(1, 2)
+
+-- a tuple with an implicit field
+(3, 4)
+
+-- the same tuple with every field
+(?7, 3, 4)
+
+-- a projection of a projection
+function (* pair: tuple (* first: Nat, * second: Nat)) { pair.first.second; }
+
+-- a projection of a call
+add(1, 1).perm
+
+-- a projection of a lambda
+(function (* n: Nat) { n; }).len
+
+-- a match on a constructor
+function (* n: Nat) { match n { zero => zero, succ(pred) => pred, }; }
+
+-- a match with no branch
+function (in_bounds: Le(zero, zero)) { match in_bounds { }; }
+
+-- a match whose branch binds fields
+function (le: Le(zero, zero)) { match le { le_refl => le_refl, le_step(rest, k: k) => rest, }; }
+
+-- a branch that names its own fields
+function (* n: Nat) { match n { zero => zero, succ(a1) => a1, }; }
+
+-- a match on a tuple
+function (* pair: tuple (* first: Nat, * second: Nat)) { match pair { (first, second) => add(first, second), }; }
+
+-- a match with a catch-all
+function (* n: Nat) { match n { zero => 0, _ => 1, }; }
+

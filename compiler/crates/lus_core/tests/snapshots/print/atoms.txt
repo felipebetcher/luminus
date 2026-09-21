@@ -1,0 +1,36 @@
+-- a variable with no binder above it
+#0
+
+-- a global
+add
+
+-- a type former with no parameter
+Nat
+
+-- a constructor with no field
+zero
+
+-- the first unknown
+?0
+
+-- an unknown further on
+?12
+
+-- a sort
+Type
+
+-- a closed natural number
+3
+
+-- a natural number past 2^64
+18446744073709551616
+
+-- a machine integer
+18446744073709551615
+
+-- a string with escapes
+"hello\n\tworld \"quoted\" \\ done"
+
+-- the empty string
+""
+

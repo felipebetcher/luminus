@@ -1,0 +1,491 @@
+//! The store of terms (m2.md A3): one vector for each kind of node and one for
+//! each side list, as in the AST of M0. Terms are not hash-consed in M2.
+//!
+//! Every reader is total. An id the store does not hold gives `None`, and a
+//! range that does not fit gives an empty slice, so no malformed id can make
+//! the compiler panic.
+
+use std::collections::HashMap;
+
+use num_bigint::BigUint;
+
+use crate::ids::{FixId, LetId, MatchId, Name, NatId, Origin, StrId, TelescopeId, TermId};
+use crate::term::{Binder, BranchData, FixData, LetData, MatchData, Range, Term};
+
+/// Holds every term of a run and the side lists they point into.
+#[derive(Default)]
+pub struct TermStore {
+    /// The nodes. `TermId` indexes this.
+    terms: Vec<Term>,
+    /// Where each node came from, one for each node.
+    origins: Vec<Origin>,
+    /// The binders of every telescope, as neighbours.
+    binders: Vec<Binder>,
+    /// The run of binders of each telescope. `TelescopeId` indexes this.
+    telescopes: Vec<Range<Binder>>,
+    /// The arguments of calls and the fields of tuples, as neighbours.
+    term_lists: Vec<TermId>,
+    /// The branches of every `match`, as neighbours.
+    branch_lists: Vec<BranchData>,
+    /// The names a branch gives the fields it binds, as neighbours.
+    name_lists: Vec<Name>,
+    /// The parts of every `Let`. `LetId` indexes this.
+    lets: Vec<LetData>,
+    /// Every `match`. `MatchId` indexes this.
+    matches: Vec<MatchData>,
+    /// Every local recursive function. `FixId` indexes this.
+    fixes: Vec<FixData>,
+    /// Every closed natural number. `NatId` indexes this.
+    nats: Vec<BigUint>,
+    /// The bytes of every string literal. `StrId` indexes this.
+    strings: Vec<Box<[u8]>>,
+    /// From the bytes of a string to its id, so that equal literals share one
+    /// id and conversion can compare strings by id. It is never iterated, so
+    /// no output of the compiler depends on the order of a hash map.
+    string_ids: HashMap<Box<[u8]>, StrId>,
+}
+
+impl TermStore {
+    /// A store that holds nothing.
+    pub fn new() -> Self {
+        TermStore::default()
+    }
+
+    // ---- terms -------------------------------------------------------------
+
+    /// Adds a node and says where it came from.
+    pub fn add(&mut self, term: Term, origin: Origin) -> TermId {
+        let id = TermId::new(count(self.terms.len()));
+        self.terms.push(term);
+        self.origins.push(origin);
+        id
+    }
+
+    /// The node under `id`, or `None` when the store does not hold it.
+    pub fn term(&self, id: TermId) -> Option<Term> {
+        self.terms.get(id.index() as usize).copied()
+    }
+
+    /// Where the node under `id` came from.
+    pub fn origin(&self, id: TermId) -> Option<Origin> {
+        self.origins.get(id.index() as usize).copied()
+    }
+
+    /// How many nodes the store holds.
+    pub fn term_count(&self) -> u32 {
+        count(self.terms.len())
+    }
+
+    // ---- telescopes --------------------------------------------------------
+
+    /// Adds a list of binders as neighbours and gives the id of the telescope.
+    pub fn add_telescope(&mut self, binders: &[Binder]) -> TelescopeId {
+        let range = append(&mut self.binders, binders);
+        let id = TelescopeId::new(count(self.telescopes.len()));
+        self.telescopes.push(range);
+        id
+    }
+
+    /// The binders of a telescope, or `None` when the store has no such
+    /// telescope.
+    pub fn telescope(&self, id: TelescopeId) -> Option<&[Binder]> {
+        let range = self.telescopes.get(id.index() as usize)?;
+        Some(slice(&self.binders, *range))
+    }
+
+    /// How many binders a telescope has. An unknown telescope has none.
+    pub fn telescope_len(&self, id: TelescopeId) -> u32 {
+        self.telescope(id).map_or(0, |binders| count(binders.len()))
+    }
+
+    // ---- side lists --------------------------------------------------------
+
+    /// Adds the arguments of a call or the fields of a tuple as neighbours.
+    pub fn add_terms(&mut self, terms: &[TermId]) -> Range<TermId> {
+        append(&mut self.term_lists, terms)
+    }
+
+    /// The terms a range points at. A range that does not fit gives nothing.
+    pub fn terms(&self, range: Range<TermId>) -> &[TermId] {
+        slice(&self.term_lists, range)
+    }
+
+    /// Adds the branches of a `match` as neighbours.
+    pub fn add_branches(&mut self, branches: &[BranchData]) -> Range<BranchData> {
+        append(&mut self.branch_lists, branches)
+    }
+
+    /// The branches a range points at. A range that does not fit gives
+    /// nothing.
+    pub fn branches(&self, range: Range<BranchData>) -> &[BranchData] {
+        slice(&self.branch_lists, range)
+    }
+
+    /// Adds the names a branch gives the fields it binds, as neighbours.
+    pub fn add_names(&mut self, names: &[Name]) -> Range<Name> {
+        append(&mut self.name_lists, names)
+    }
+
+    /// The names a range points at. A range that does not fit gives nothing.
+    pub fn names(&self, range: Range<Name>) -> &[Name] {
+        slice(&self.name_lists, range)
+    }
+
+    // ---- nodes with their own vector ---------------------------------------
+
+    /// Adds the parts of a `Let`.
+    pub fn add_let(&mut self, data: LetData) -> LetId {
+        let id = LetId::new(count(self.lets.len()));
+        self.lets.push(data);
+        id
+    }
+
+    /// The parts of a `Let`.
+    pub fn let_data(&self, id: LetId) -> Option<LetData> {
+        self.lets.get(id.index() as usize).copied()
+    }
+
+    /// Adds a `match`.
+    pub fn add_match(&mut self, data: MatchData) -> MatchId {
+        let id = MatchId::new(count(self.matches.len()));
+        self.matches.push(data);
+        id
+    }
+
+    /// The parts of a `match`.
+    pub fn match_data(&self, id: MatchId) -> Option<MatchData> {
+        self.matches.get(id.index() as usize).copied()
+    }
+
+    /// Adds a local recursive function.
+    pub fn add_fix(&mut self, data: FixData) -> FixId {
+        let id = FixId::new(count(self.fixes.len()));
+        self.fixes.push(data);
+        id
+    }
+
+    /// The parts of a local recursive function.
+    pub fn fix_data(&self, id: FixId) -> Option<FixData> {
+        self.fixes.get(id.index() as usize).copied()
+    }
+
+    // ---- literals ----------------------------------------------------------
+
+    /// Adds a closed natural number. Equal numbers are not shared: closed
+    /// `Nat` values are compared as numbers and never as ids.
+    pub fn add_nat(&mut self, value: BigUint) -> NatId {
+        let id = NatId::new(count(self.nats.len()));
+        self.nats.push(value);
+        id
+    }
+
+    /// The number under `id`.
+    pub fn nat(&self, id: NatId) -> Option<&BigUint> {
+        self.nats.get(id.index() as usize)
+    }
+
+    /// Adds the bytes of a string literal. Equal literals share one id, so
+    /// conversion may compare two strings by their ids.
+    pub fn add_str(&mut self, bytes: &[u8]) -> StrId {
+        if let Some(&id) = self.string_ids.get(bytes) {
+            return id;
+        }
+        let stored: Box<[u8]> = Box::from(bytes);
+        let id = StrId::new(count(self.strings.len()));
+        self.strings.push(stored.clone());
+        self.string_ids.insert(stored, id);
+        id
+    }
+
+    /// The bytes of the string under `id`.
+    pub fn str_bytes(&self, id: StrId) -> Option<&[u8]> {
+        self.strings.get(id.index() as usize).map(|bytes| &**bytes)
+    }
+}
+
+/// A length as a `u32`. A run never makes more nodes than that.
+fn count(length: usize) -> u32 {
+    u32::try_from(length).unwrap_or(u32::MAX)
+}
+
+/// Puts `items` at the end of `side` as neighbours and gives the run they now
+/// occupy.
+fn append<T: Copy>(side: &mut Vec<T>, items: &[T]) -> Range<T> {
+    let start = count(side.len());
+    side.extend_from_slice(items);
+    Range::new(start, count(items.len()))
+}
+
+/// The slice a range points at, or nothing when it does not fit.
+fn slice<T>(side: &[T], range: Range<T>) -> &[T] {
+    let start = range.start as usize;
+    let end = start.saturating_add(range.len as usize);
+    side.get(start..end).unwrap_or(&[])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ids::{CtorId, Ix, Mark, Name, TypeConId};
+    use crate::term::{FixKind, Unfold};
+
+    fn binder(name: u32, ty: TermId) -> Binder {
+        Binder {
+            mark: Mark::Many,
+            name: Name(name),
+            implicit: false,
+            ty,
+        }
+    }
+
+    #[test]
+    fn a_term_comes_back_with_its_origin() {
+        let mut store = TermStore::new();
+        let first = store.add(Term::Var(Ix(0)), Origin(7));
+        let second = store.add(Term::U64(9), Origin::CHECKER);
+        assert_eq!(store.term(first), Some(Term::Var(Ix(0))));
+        assert_eq!(store.origin(first), Some(Origin(7)));
+        assert_eq!(store.term(second), Some(Term::U64(9)));
+        assert_eq!(store.origin(second), Some(Origin::CHECKER));
+        assert_eq!(store.term_count(), 2);
+    }
+
+    #[test]
+    fn an_id_the_store_does_not_hold_gives_nothing() {
+        let store = TermStore::new();
+        assert_eq!(store.term(TermId::new(0)), None);
+        assert_eq!(store.origin(TermId::new(3)), None);
+        assert_eq!(store.telescope(TelescopeId::new(0)), None);
+        assert_eq!(store.let_data(LetId::new(0)), None);
+        assert_eq!(store.match_data(MatchId::new(0)), None);
+        assert_eq!(store.fix_data(FixId::new(0)), None);
+        assert_eq!(store.nat(NatId::new(0)), None);
+        assert_eq!(store.str_bytes(StrId::new(0)), None);
+    }
+
+    #[test]
+    fn a_range_that_does_not_fit_gives_nothing() {
+        let store = TermStore::new();
+        assert!(store.terms(Range::new(4, 2)).is_empty());
+        assert!(store.branches(Range::new(0, 1)).is_empty());
+        // A range whose count would run past the end gives nothing either.
+        let mut store = TermStore::new();
+        let one = store.add(Term::U64(1), Origin::CHECKER);
+        let _ = store.add_terms(&[one]);
+        assert!(store.terms(Range::new(0, 5)).is_empty());
+    }
+
+    #[test]
+    fn two_lists_are_two_runs_of_neighbours() {
+        let mut store = TermStore::new();
+        let a = store.add(Term::U64(1), Origin::CHECKER);
+        let b = store.add(Term::U64(2), Origin::CHECKER);
+        let c = store.add(Term::U64(3), Origin::CHECKER);
+        let first = store.add_terms(&[a, b]);
+        let second = store.add_terms(&[c]);
+        assert_eq!(store.terms(first), &[a, b]);
+        assert_eq!(store.terms(second), &[c]);
+        assert_eq!(first.start, 0);
+        assert_eq!(second.start, 2);
+    }
+
+    #[test]
+    fn an_empty_list_takes_no_room() {
+        let mut store = TermStore::new();
+        let range = store.add_terms(&[]);
+        assert!(range.is_empty());
+        assert!(store.terms(range).is_empty());
+    }
+
+    #[test]
+    fn a_telescope_keeps_its_binders_in_order() {
+        let mut store = TermStore::new();
+        let ty = store.add(Term::Var(Ix(0)), Origin::CHECKER);
+        let first = store.add_telescope(&[binder(1, ty), binder(2, ty)]);
+        let second = store.add_telescope(&[binder(3, ty)]);
+        let names: Vec<u32> = store
+            .telescope(first)
+            .unwrap_or(&[])
+            .iter()
+            .map(|b| b.name.0)
+            .collect();
+        assert_eq!(names, vec![1, 2]);
+        assert_eq!(store.telescope_len(first), 2);
+        assert_eq!(store.telescope_len(second), 1);
+        assert_eq!(store.telescope_len(TelescopeId::new(9)), 0);
+    }
+
+    #[test]
+    fn the_parts_of_a_let_come_back() {
+        let mut store = TermStore::new();
+        let ty = store.add(Term::Sort(crate::ids::LevelId::new(0)), Origin::CHECKER);
+        let value = store.add(Term::U64(4), Origin::CHECKER);
+        let body = store.add(Term::Var(Ix(0)), Origin::CHECKER);
+        let data = LetData {
+            name: Name(5),
+            ty,
+            value,
+            body,
+        };
+        let id = store.add_let(data);
+        assert_eq!(store.let_data(id), Some(data));
+        let term = store.add(Term::Let(id), Origin::CHECKER);
+        assert_eq!(store.term(term), Some(Term::Let(id)));
+    }
+
+    #[test]
+    fn a_match_keeps_its_branches_in_order() {
+        let mut store = TermStore::new();
+        let scrutinee = store.add(Term::Var(Ix(0)), Origin::CHECKER);
+        let motive = store.add(Term::Sort(crate::ids::LevelId::new(0)), Origin::CHECKER);
+        let names = store.add_names(&[Name(7), Name(8)]);
+        let branches = store.add_branches(&[
+            BranchData {
+                ctor: Some(CtorId::new(0)),
+                names: Range::empty(),
+                body: scrutinee,
+            },
+            BranchData {
+                ctor: Some(CtorId::new(1)),
+                names,
+                body: motive,
+            },
+        ]);
+        let id = store.add_match(MatchData {
+            scrutinee,
+            type_con: Some(TypeConId::new(0)),
+            motive_name: Name(1),
+            motive,
+            branches,
+            default: Some(scrutinee),
+        });
+        let data = store.match_data(id).unwrap_or(MatchData {
+            scrutinee,
+            type_con: None,
+            motive_name: Name(0),
+            motive,
+            branches: Range::empty(),
+            default: None,
+        });
+        let taken: Vec<Option<CtorId>> = store
+            .branches(data.branches)
+            .iter()
+            .map(|b| b.ctor)
+            .collect();
+        assert_eq!(taken, vec![Some(CtorId::new(0)), Some(CtorId::new(1))]);
+        assert_eq!(data.motive_name, Name(1));
+        assert_eq!(data.default, Some(scrutinee));
+        // The second branch names the fields its pattern wrote.
+        let second = store.branches(data.branches).get(1).map(|b| b.names);
+        assert_eq!(
+            second.map(|range| store.names(range).to_vec()),
+            Some(vec![Name(7), Name(8)])
+        );
+    }
+
+    #[test]
+    fn a_match_on_a_tuple_has_no_type_former_and_one_branch() {
+        let mut store = TermStore::new();
+        let scrutinee = store.add(Term::Var(Ix(0)), Origin::CHECKER);
+        let names = store.add_names(&[Name(2), Name(3)]);
+        let branches = store.add_branches(&[BranchData {
+            ctor: None,
+            names,
+            body: scrutinee,
+        }]);
+        let id = store.add_match(MatchData {
+            scrutinee,
+            type_con: None,
+            motive_name: Name(1),
+            motive: scrutinee,
+            branches,
+            default: None,
+        });
+        let data = store.match_data(id);
+        assert_eq!(data.map(|d| d.type_con), Some(None));
+        assert_eq!(data.map(|d| store.branches(d.branches).len()), Some(1));
+        assert_eq!(
+            data.map(|d| store.branches(d.branches).first().map(|b| b.ctor)),
+            Some(Some(None))
+        );
+    }
+
+    #[test]
+    fn two_name_lists_are_two_runs_of_neighbours() {
+        let mut store = TermStore::new();
+        let first = store.add_names(&[Name(1), Name(2)]);
+        let second = store.add_names(&[Name(3)]);
+        assert_eq!(store.names(first), &[Name(1), Name(2)]);
+        assert_eq!(store.names(second), &[Name(3)]);
+        assert!(store.names(Range::new(9, 2)).is_empty());
+    }
+
+    #[test]
+    fn a_fix_keeps_what_it_was_given() {
+        let mut store = TermStore::new();
+        let body = store.add(Term::Var(Ix(0)), Origin::CHECKER);
+        let telescope = store.add_telescope(&[binder(1, body)]);
+        let id = store.add_fix(FixData {
+            name: Name(2),
+            kind: FixKind::Loop,
+            telescope,
+            result: body,
+            body,
+            unfold: Unfold::Opaque,
+        });
+        assert_eq!(store.fix_data(id).map(|f| f.unfold), Some(Unfold::Opaque));
+        assert_eq!(store.fix_data(id).map(|f| f.name), Some(Name(2)));
+        assert_eq!(store.fix_data(id).map(|f| f.kind), Some(FixKind::Loop));
+    }
+
+    #[test]
+    fn a_number_is_kept_as_it_was_given() {
+        let mut store = TermStore::new();
+        let small = store.add_nat(BigUint::from(3u32));
+        // Past `2^64`, which is why the store keeps a big integer.
+        let big = store.add_nat(BigUint::from(1u32) << 64);
+        assert_eq!(store.nat(small), Some(&BigUint::from(3u32)));
+        assert_eq!(
+            store.nat(big).map(|n| n.to_string()).as_deref(),
+            Some("18446744073709551616")
+        );
+    }
+
+    #[test]
+    fn two_numbers_of_the_same_value_are_two_ids() {
+        // Closed `Nat` values are compared as numbers, so sharing them buys
+        // nothing and hashing a big integer at every literal would cost.
+        let mut store = TermStore::new();
+        let first = store.add_nat(BigUint::from(3u32));
+        let second = store.add_nat(BigUint::from(3u32));
+        assert_ne!(first, second);
+        assert_eq!(store.nat(first), store.nat(second));
+    }
+
+    #[test]
+    fn two_equal_strings_share_one_id() {
+        let mut store = TermStore::new();
+        let first = store.add_str(b"hello");
+        let second = store.add_str(b"hello");
+        let other = store.add_str(b"bye");
+        assert_eq!(first, second);
+        assert_ne!(first, other);
+        assert_eq!(store.str_bytes(first), Some(&b"hello"[..]));
+        assert_eq!(store.str_bytes(other), Some(&b"bye"[..]));
+    }
+
+    #[test]
+    fn a_string_may_hold_any_byte() {
+        let mut store = TermStore::new();
+        let id = store.add_str(&[0, 0xff, b'a']);
+        assert_eq!(store.str_bytes(id), Some(&[0u8, 0xff, b'a'][..]));
+    }
+
+    #[test]
+    fn the_empty_string_is_a_string_like_any_other() {
+        let mut store = TermStore::new();
+        let id = store.add_str(b"");
+        assert_eq!(store.str_bytes(id), Some(&[][..]));
+        assert_eq!(store.add_str(b""), id);
+    }
+}

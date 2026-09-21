@@ -1,0 +1,12 @@
+-- one name hidden once
+function (* n: Nat) -> function (* n'1: Nat) -> add(n'1, n)
+
+-- one name hidden twice, in one telescope
+function (* n: Nat, * n'1: Nat, * n'2: Nat) -> add(n'2, add(n'1, n))
+
+-- a binding that hides a parameter
+function (* x: Nat) { { x'1: Nat = x; add(x'1, x); }; }
+
+-- a field that hides a parameter
+function (* pred: Nat) { match pred { zero => zero, succ(pred'1) => add(pred'1, pred), }; }
+

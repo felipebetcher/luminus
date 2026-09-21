@@ -1,0 +1,372 @@
+//! What the core knows about top-level things (m2.md A4). The elaborator
+//! fills it as it goes; evaluation only reads it.
+
+use crate::error::CoreError;
+use crate::ids::{CtorId, GlobalId, LevelId, Name, TelescopeId, TermId, TypeConId};
+use crate::term::{Range, Unfold};
+
+/// What kind of top-level thing a global is.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum GlobalKind {
+    /// A definition written in Luminus.
+    Def,
+    /// Something that exists when the program runs and is implemented outside.
+    Extern,
+    /// Something only the checker sees. It produces no code.
+    Axiom,
+}
+
+/// A definition, an `extern` or an `axiom`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct GlobalDecl {
+    /// The name, for printing only.
+    pub name: Name,
+    /// Its type, closed.
+    pub ty: TermId,
+    /// Its body. `None` for an `extern`, an `axiom`, or a declaration whose
+    /// definition has not come yet.
+    pub body: Option<TermId>,
+    /// `Opaque` for what may not end.
+    pub unfold: Unfold,
+    /// Which of the three it is.
+    pub kind: GlobalKind,
+}
+
+/// An inductive type former.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct TypeConDecl {
+    /// The name, for printing only.
+    pub name: Name,
+    /// The parameters: the same variable in every constructor's result.
+    pub params: TelescopeId,
+    /// The indices, under the parameters.
+    pub indices: TelescopeId,
+    /// The universe level of the type.
+    pub level: LevelId,
+    /// Its constructors, in declaration order. `add_ctor` fills this.
+    pub ctors: Vec<CtorId>,
+}
+
+/// One constructor of one type former.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct CtorDecl {
+    /// The name, for printing only.
+    pub name: Name,
+    /// The type it belongs to.
+    pub type_con: TypeConId,
+    /// Its fields, under the parameters of the type.
+    pub fields: TelescopeId,
+    /// The indices of its result, under the parameters and the fields.
+    pub result_indices: Range<TermId>,
+    /// Its position in the type. `add_ctor` sets this from the position, so a
+    /// caller need not count.
+    pub number: u32,
+}
+
+/// The names the checker treats specially (`lang.md` 2.11). Each one is set
+/// when `prelude.lus` or `machine.lus` defines it. When one is not set, none
+/// of the rules that need it fire.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct Builtins {
+    /// `Nat` of the prelude.
+    pub nat: Option<TypeConId>,
+    /// Its `zero` constructor.
+    pub zero: Option<CtorId>,
+    /// Its `succ` constructor.
+    pub succ: Option<CtorId>,
+    /// `add` of the prelude.
+    pub add: Option<GlobalId>,
+    /// `sub` of the prelude, which truncates at zero.
+    pub sub: Option<GlobalId>,
+    /// `half` of the prelude.
+    pub half: Option<GlobalId>,
+    /// `u64` of `machine.lus`.
+    pub u64_type: Option<GlobalId>,
+    /// `nat` of `machine.lus`, which reads a `u64` as a `Nat`.
+    pub nat_of_u64: Option<GlobalId>,
+}
+
+/// Everything the core knows about the top level of a program.
+#[derive(Default)]
+pub struct Signature {
+    globals: Vec<GlobalDecl>,
+    type_cons: Vec<TypeConDecl>,
+    ctors: Vec<CtorDecl>,
+    builtins: Builtins,
+}
+
+impl Signature {
+    /// A signature that holds nothing.
+    pub fn new() -> Self {
+        Signature::default()
+    }
+
+    // ---- globals -----------------------------------------------------------
+
+    /// Adds a definition, an `extern` or an `axiom`.
+    pub fn add_global(&mut self, decl: GlobalDecl) -> GlobalId {
+        let id = GlobalId::new(count(self.globals.len()));
+        self.globals.push(decl);
+        id
+    }
+
+    /// What is known about a global, or `None` when there is no such global.
+    pub fn global(&self, id: GlobalId) -> Option<&GlobalDecl> {
+        self.globals.get(id.index() as usize)
+    }
+
+    /// Gives a body to a global that was declared without one. A forward
+    /// declaration gets its body this way. Setting it twice is an error and
+    /// never a panic.
+    pub fn set_global_body(&mut self, id: GlobalId, body: TermId) -> Result<(), CoreError> {
+        let decl = self
+            .globals
+            .get_mut(id.index() as usize)
+            .ok_or(CoreError::BadId)?;
+        if decl.body.is_some() {
+            return Err(CoreError::BodyAlreadySet);
+        }
+        decl.body = Some(body);
+        Ok(())
+    }
+
+    /// How many globals the signature holds.
+    pub fn global_count(&self) -> u32 {
+        count(self.globals.len())
+    }
+
+    // ---- type formers ------------------------------------------------------
+
+    /// Adds a type former. Its list of constructors starts empty, and
+    /// `add_ctor` fills it in declaration order.
+    pub fn add_type_con(&mut self, mut decl: TypeConDecl) -> TypeConId {
+        decl.ctors.clear();
+        let id = TypeConId::new(count(self.type_cons.len()));
+        self.type_cons.push(decl);
+        id
+    }
+
+    /// What is known about a type former.
+    pub fn type_con(&self, id: TypeConId) -> Option<&TypeConDecl> {
+        self.type_cons.get(id.index() as usize)
+    }
+
+    /// How many type formers the signature holds.
+    pub fn type_con_count(&self) -> u32 {
+        count(self.type_cons.len())
+    }
+
+    // ---- constructors ------------------------------------------------------
+
+    /// Adds a constructor to the type it names and gives it the next number in
+    /// that type. A type the signature does not hold is an error.
+    pub fn add_ctor(&mut self, mut decl: CtorDecl) -> Result<CtorId, CoreError> {
+        let owner = self
+            .type_cons
+            .get_mut(decl.type_con.index() as usize)
+            .ok_or(CoreError::BadId)?;
+        decl.number = count(owner.ctors.len());
+        let id = CtorId::new(count(self.ctors.len()));
+        owner.ctors.push(id);
+        self.ctors.push(decl);
+        Ok(id)
+    }
+
+    /// What is known about a constructor.
+    pub fn ctor(&self, id: CtorId) -> Option<&CtorDecl> {
+        self.ctors.get(id.index() as usize)
+    }
+
+    /// How many constructors the signature holds, over every type.
+    pub fn ctor_count(&self) -> u32 {
+        count(self.ctors.len())
+    }
+
+    // ---- builtins ----------------------------------------------------------
+
+    /// The names the checker treats specially.
+    pub fn builtins(&self) -> &Builtins {
+        &self.builtins
+    }
+
+    /// The names the checker treats specially, to set them as the prelude and
+    /// `machine.lus` are read.
+    pub fn builtins_mut(&mut self) -> &mut Builtins {
+        &mut self.builtins
+    }
+}
+
+/// A length as a `u32`. A program never declares more than that.
+fn count(length: usize) -> u32 {
+    u32::try_from(length).unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ids::Origin;
+    use crate::store::TermStore;
+    use crate::term::Term;
+
+    fn a_term(store: &mut TermStore) -> TermId {
+        store.add(Term::Sort(LevelId::new(0)), Origin::CHECKER)
+    }
+
+    fn a_type(signature: &mut Signature, store: &mut TermStore, name: u32) -> TypeConId {
+        let empty = store.add_telescope(&[]);
+        signature.add_type_con(TypeConDecl {
+            name: Name(name),
+            params: empty,
+            indices: empty,
+            level: LevelId::new(0),
+            ctors: Vec::new(),
+        })
+    }
+
+    fn a_ctor(type_con: TypeConId, store: &mut TermStore, name: u32) -> CtorDecl {
+        CtorDecl {
+            name: Name(name),
+            type_con,
+            fields: store.add_telescope(&[]),
+            result_indices: Range::empty(),
+            // A wrong number on purpose: `add_ctor` sets the right one.
+            number: 99,
+        }
+    }
+
+    #[test]
+    fn a_global_comes_back_as_it_was_declared() {
+        let mut store = TermStore::new();
+        let mut signature = Signature::new();
+        let ty = a_term(&mut store);
+        let id = signature.add_global(GlobalDecl {
+            name: Name(1),
+            ty,
+            body: None,
+            unfold: Unfold::Transparent,
+            kind: GlobalKind::Axiom,
+        });
+        let decl = signature.global(id);
+        assert_eq!(decl.map(|d| d.name), Some(Name(1)));
+        assert_eq!(decl.map(|d| d.kind), Some(GlobalKind::Axiom));
+        assert_eq!(decl.and_then(|d| d.body), None);
+        assert_eq!(signature.global_count(), 1);
+    }
+
+    #[test]
+    fn a_forward_declaration_gets_its_body_later() {
+        let mut store = TermStore::new();
+        let mut signature = Signature::new();
+        let ty = a_term(&mut store);
+        let body = a_term(&mut store);
+        let id = signature.add_global(GlobalDecl {
+            name: Name(1),
+            ty,
+            body: None,
+            unfold: Unfold::Transparent,
+            kind: GlobalKind::Def,
+        });
+        assert_eq!(signature.set_global_body(id, body), Ok(()));
+        assert_eq!(signature.global(id).and_then(|d| d.body), Some(body));
+    }
+
+    #[test]
+    fn setting_a_body_twice_is_an_error_and_not_a_panic() {
+        let mut store = TermStore::new();
+        let mut signature = Signature::new();
+        let ty = a_term(&mut store);
+        let body = a_term(&mut store);
+        let other = a_term(&mut store);
+        let id = signature.add_global(GlobalDecl {
+            name: Name(1),
+            ty,
+            body: None,
+            unfold: Unfold::Transparent,
+            kind: GlobalKind::Def,
+        });
+        assert_eq!(signature.set_global_body(id, body), Ok(()));
+        assert_eq!(
+            signature.set_global_body(id, other),
+            Err(CoreError::BodyAlreadySet)
+        );
+        // The first body stays.
+        assert_eq!(signature.global(id).and_then(|d| d.body), Some(body));
+    }
+
+    #[test]
+    fn a_body_for_a_global_that_is_not_there_is_an_error() {
+        let mut store = TermStore::new();
+        let mut signature = Signature::new();
+        let body = a_term(&mut store);
+        assert_eq!(
+            signature.set_global_body(GlobalId::new(0), body),
+            Err(CoreError::BadId)
+        );
+    }
+
+    #[test]
+    fn a_type_former_collects_its_constructors_in_order() {
+        let mut store = TermStore::new();
+        let mut signature = Signature::new();
+        let nat = a_type(&mut signature, &mut store, 1);
+        let zero = signature.add_ctor(a_ctor(nat, &mut store, 2)).ok();
+        let succ = signature.add_ctor(a_ctor(nat, &mut store, 3)).ok();
+        assert!(zero.is_some() && succ.is_some());
+        let both: Vec<CtorId> = zero.into_iter().chain(succ).collect();
+        assert_eq!(signature.type_con(nat).map(|d| d.ctors.clone()), Some(both));
+        let number = |id: Option<CtorId>| id.and_then(|id| signature.ctor(id)).map(|c| c.number);
+        assert_eq!(number(zero), Some(0));
+        assert_eq!(number(succ), Some(1));
+        assert_eq!(signature.ctor_count(), 2);
+        assert_eq!(signature.type_con_count(), 1);
+    }
+
+    #[test]
+    fn two_types_keep_their_own_constructors() {
+        let mut store = TermStore::new();
+        let mut signature = Signature::new();
+        let first = a_type(&mut signature, &mut store, 1);
+        let second = a_type(&mut signature, &mut store, 2);
+        let a = signature.add_ctor(a_ctor(first, &mut store, 3));
+        let b = signature.add_ctor(a_ctor(second, &mut store, 4));
+        assert_eq!(signature.type_con(first).map(|d| d.ctors.len()), Some(1));
+        assert_eq!(signature.type_con(second).map(|d| d.ctors.len()), Some(1));
+        // Each one is the first of its own type.
+        assert_eq!(
+            a.ok().and_then(|id| signature.ctor(id)).map(|c| c.number),
+            Some(0)
+        );
+        assert_eq!(
+            b.ok().and_then(|id| signature.ctor(id)).map(|c| c.number),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn a_constructor_of_a_type_that_is_not_there_is_an_error() {
+        let mut store = TermStore::new();
+        let mut signature = Signature::new();
+        let decl = a_ctor(TypeConId::new(0), &mut store, 1);
+        assert_eq!(signature.add_ctor(decl), Err(CoreError::BadId));
+    }
+
+    #[test]
+    fn an_id_the_signature_does_not_hold_gives_nothing() {
+        let signature = Signature::new();
+        assert!(signature.global(GlobalId::new(0)).is_none());
+        assert!(signature.type_con(TypeConId::new(0)).is_none());
+        assert!(signature.ctor(CtorId::new(0)).is_none());
+    }
+
+    #[test]
+    fn the_builtins_start_unset_and_are_set_one_by_one() {
+        let mut store = TermStore::new();
+        let mut signature = Signature::new();
+        assert_eq!(signature.builtins(), &Builtins::default());
+        assert!(signature.builtins().nat.is_none());
+        let nat = a_type(&mut signature, &mut store, 1);
+        signature.builtins_mut().nat = Some(nat);
+        assert_eq!(signature.builtins().nat, Some(nat));
+        assert!(signature.builtins().succ.is_none());
+    }
+}

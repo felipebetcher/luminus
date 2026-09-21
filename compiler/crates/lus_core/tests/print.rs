@@ -1,0 +1,834 @@
+//! Snapshot tests of the printer (m2.md A11 and A12), on terms built by hand
+//! with `lus_core::testing`.
+//!
+//! The snapshots are under `tests/snapshots/print/`. Run the tests with
+//! `LUS_BLESS=1` to write them.
+
+use std::path::PathBuf;
+
+use lus_core::ids::{CtorId, GlobalId, Mark, TermId, TypeConId};
+use lus_core::nat::BigUint;
+use lus_core::print::PrintOptions;
+use lus_core::term::{FixKind, Unfold};
+use lus_core::testing::{Arm, Builder};
+
+/// What one snapshot file holds: a label and the text for each case.
+#[derive(Default)]
+struct Cases {
+    out: String,
+}
+
+impl Cases {
+    fn new() -> Self {
+        Cases::default()
+    }
+
+    fn add(&mut self, label: &str, text: &str) {
+        self.out.push_str("-- ");
+        self.out.push_str(label);
+        self.out.push('\n');
+        self.out.push_str(text);
+        self.out.push_str("\n\n");
+    }
+
+    fn check(&self, name: &str) {
+        let path: PathBuf = lus_testkit::repo_root()
+            .join("compiler/crates/lus_core/tests/snapshots/print")
+            .join(format!("{name}.txt"));
+        lus_testkit::snapshot(&path, &self.out);
+    }
+}
+
+/// The pieces of `prelude.lus` that the cases below are written against.
+struct Prelude {
+    builder: Builder,
+    nat: TypeConId,
+    zero: CtorId,
+    succ: CtorId,
+    eq: TypeConId,
+    refl: CtorId,
+    le: TypeConId,
+    le_refl: CtorId,
+    le_step: CtorId,
+    list: TypeConId,
+    nil: CtorId,
+    cons: CtorId,
+    add: GlobalId,
+}
+
+impl Prelude {
+    /// Declares the types and the globals, with the telescopes `prelude.lus`
+    /// gives them.
+    fn new() -> Self {
+        let mut builder = Builder::new();
+
+        // Nat = type Nat { zero; succ(* pred: Nat); };
+        let nat = builder.declare_type("Nat", &[], &[]);
+        let nat_ty = builder.type_con(nat);
+        let zero = builder.declare_ctor(nat, "zero", &[], &[]);
+        let pred = builder.binder(Mark::Many, "pred", nat_ty);
+        let succ = builder.declare_ctor(nat, "succ", &[pred], &[]);
+
+        // Eq = type Eq(T: Type, left: T, right: T) { refl: Eq(T, left, left); };
+        // `T` and `left` are the same in the result, so they are parameters,
+        // and `right` is the index.
+        let sort = builder.sort();
+        let t_param = builder.erased("T", sort);
+        let t_var = builder.var(0);
+        let left = builder.erased("left", t_var);
+        let t_again = builder.var(1);
+        let right = builder.erased("right", t_again);
+        let eq = builder.declare_type("Eq", &[t_param, left], &[right]);
+        // refl: Eq(T, left, left), under the parameters.
+        let left_in_result = builder.var(0);
+        let refl = builder.declare_ctor(eq, "refl", &[], &[left_in_result]);
+
+        // Le = type Le(m: Nat, n: Nat) { le_refl: Le(m, m);
+        //                                le_step(k: Nat, rest: Le(m, k)): Le(m, succ(k)); };
+        let m_param = builder.erased("m", nat_ty);
+        let n_index = builder.erased("n", nat_ty);
+        let le = builder.declare_type("Le", &[m_param], &[n_index]);
+        let m_in_result = builder.var(0);
+        let le_refl = builder.declare_ctor(le, "le_refl", &[], &[m_in_result]);
+        // The fields are under the parameter `m`, so `m` is index 1 under `k`.
+        // `k` is mentioned by `rest`, so it is implicit: `le_step(rest, k: k)`.
+        let k_field = builder.implicit(Mark::Erased, "k", nat_ty);
+        let le_head = builder.type_con(le);
+        let m_under_k = builder.var(1);
+        let k_under_k = builder.var(0);
+        let le_m_k = builder.app(le_head, &[m_under_k, k_under_k]);
+        let rest_field = builder.erased("rest", le_m_k);
+        // Le(m, succ(k)), under `m`, `k` and `rest`.
+        let succ_head = builder.ctor(succ);
+        let k_in_result = builder.var(1);
+        let succ_k = builder.app(succ_head, &[k_in_result]);
+        let le_step = builder.declare_ctor(le, "le_step", &[k_field, rest_field], &[succ_k]);
+
+        // List = type List(T: Type) { nil; cons(1 head: T, 1 tail: List(T)); };
+        let sort = builder.sort();
+        let t_of_list = builder.erased("T", sort);
+        let list = builder.declare_type("List", &[t_of_list], &[]);
+        let nil = builder.declare_ctor(list, "nil", &[], &[]);
+        let t_under_list = builder.var(0);
+        let head = builder.binder(Mark::One, "head", t_under_list);
+        let list_head = builder.type_con(list);
+        let t_under_head = builder.var(1);
+        let list_t = builder.app(list_head, &[t_under_head]);
+        let tail = builder.binder(Mark::One, "tail", list_t);
+        let cons = builder.declare_ctor(list, "cons", &[head, tail], &[]);
+
+        // add: function (* a: Nat, * b: Nat) -> Nat
+        let a_binder = builder.binder(Mark::Many, "a", nat_ty);
+        let b_binder = builder.binder(Mark::Many, "b", nat_ty);
+        let add_ty = builder.pi(&[a_binder, b_binder], nat_ty);
+        let add_body = add_of_the_prelude(&mut builder, nat, zero, succ, nat_ty);
+        let add = builder.define("add", add_ty, add_body);
+
+        Prelude {
+            builder,
+            nat,
+            zero,
+            succ,
+            eq,
+            refl,
+            le,
+            le_refl,
+            le_step,
+            list,
+            nil,
+            cons,
+            add,
+        }
+    }
+}
+
+/// `add` as `prelude.lus` writes it. It is its own function because the de
+/// Bruijn indices only make sense read together.
+fn add_of_the_prelude(
+    b: &mut Builder,
+    nat: TypeConId,
+    zero: CtorId,
+    succ: CtorId,
+    nat_ty: TermId,
+) -> TermId {
+    // Inside the body the scope is [add, a, b], so `b` is 0 and `a` is 1.
+    let a = b.binder(Mark::Many, "a", nat_ty);
+    let bb = b.binder(Mark::Many, "b", nat_ty);
+    let scrutinee = b.var(1);
+    // zero => b
+    let zero_body = b.var(0);
+    // succ(pred) => succ(add(pred, b)); the scope is [add, a, b, pred].
+    let self_call = b.var(3);
+    let pred = b.var(0);
+    let b_in_branch = b.var(1);
+    let recursive = b.app(self_call, &[pred, b_in_branch]);
+    let succ_head = b.ctor(succ);
+    let succ_body = b.app(succ_head, &[recursive]);
+    let body = b.match_on(
+        scrutinee,
+        nat,
+        nat_ty,
+        &[(zero, zero_body), (succ, succ_body)],
+    );
+    b.fix("add", &[a, bb], nat_ty, body, Unfold::Transparent)
+}
+
+#[test]
+fn every_atom_prints() {
+    let mut prelude = Prelude::new();
+    let b = &mut prelude.builder;
+    let mut cases = Cases::new();
+
+    let term = b.var(0);
+    cases.add("a variable with no binder above it", &b.print(term));
+
+    let term = b.global(prelude.add);
+    cases.add("a global", &b.print(term));
+
+    let term = b.type_con(prelude.nat);
+    cases.add("a type former with no parameter", &b.print(term));
+
+    let term = b.ctor(prelude.zero);
+    cases.add("a constructor with no field", &b.print(term));
+
+    let term = b.meta(0);
+    cases.add("the first unknown", &b.print(term));
+
+    let term = b.meta(12);
+    cases.add("an unknown further on", &b.print(term));
+
+    let term = b.sort();
+    cases.add("a sort", &b.print(term));
+
+    let term = b.nat_lit(3);
+    cases.add("a closed natural number", &b.print(term));
+
+    let term = b.big_nat_lit(BigUint::from(1u32) << 64);
+    cases.add("a natural number past 2^64", &b.print(term));
+
+    let term = b.u64_lit(18_446_744_073_709_551_615);
+    cases.add("a machine integer", &b.print(term));
+
+    let term = b.str_lit("hello\n\tworld \"quoted\" \\ done");
+    cases.add("a string with escapes", &b.print(term));
+
+    let term = b.str_lit("");
+    cases.add("the empty string", &b.print(term));
+
+    cases.check("atoms");
+}
+
+#[test]
+fn functions_print() {
+    let mut prelude = Prelude::new();
+    let b = &mut prelude.builder;
+    let mut cases = Cases::new();
+    let nat_ty = b.type_con(prelude.nat);
+
+    // function (* a: Nat, * b: Nat) -> Nat
+    let a = b.binder(Mark::Many, "a", nat_ty);
+    let bb = b.binder(Mark::Many, "b", nat_ty);
+    let term = b.pi(&[a, bb], nat_ty);
+    cases.add("a function type", &b.print(term));
+
+    // function (proof: P) -> Empty, with the marks of the three kinds.
+    let sort = b.sort();
+    let erased = b.erased("proof", sort);
+    let owned = b.binder(Mark::One, "value", nat_ty);
+    let copyable = b.binder(Mark::Many, "index", nat_ty);
+    let term = b.pi(&[erased, owned, copyable], nat_ty);
+    cases.add("every mark on a binder", &b.print(term));
+
+    // function () -> Nat: a function with no parameter at all.
+    let term = b.pi(&[], nat_ty);
+    cases.add("a function type with no parameter", &b.print(term));
+
+    // A telescope where a later binder reads an earlier one.
+    let sort = b.sort();
+    let t = b.erased("T", sort);
+    let t_var = b.var(0);
+    let items = b.binder(Mark::Many, "items", t_var);
+    let t_result = b.var(1);
+    let term = b.pi(&[t, items], t_result);
+    cases.add("a dependent function type", &b.print(term));
+
+    // function (* n: Nat) { succ(n); }
+    let n = b.binder(Mark::Many, "n", nat_ty);
+    let n_var = b.var(0);
+    let succ_head = b.ctor(prelude.succ);
+    let body = b.app(succ_head, &[n_var]);
+    let term = b.lam(&[n], body);
+    cases.add("a lambda", &b.print(term));
+
+    // A call of a global.
+    let add = b.global(prelude.add);
+    let one = b.nat_lit(1);
+    let two = b.nat_lit(2);
+    let term = b.app(add, &[one, two]);
+    cases.add("a call", &b.print(term));
+
+    // A parameter of function type, called in the body. Its implicit
+    // parameter is left out too, as `below(less)` is in `lang.md` 2.8.
+    let sort = b.sort();
+    let t = b.implicit(Mark::Erased, "T", sort);
+    let t_var = b.var(0);
+    let x = b.binder(Mark::Many, "x", t_var);
+    let t_result = b.var(1);
+    let f_ty = b.pi(&[t, x], t_result);
+    let f = b.binder(Mark::Many, "f", f_ty);
+    let f_var = b.var(0);
+    let three = b.nat_lit(3);
+    let body = b.app(f_var, &[nat_ty, three]);
+    let term = b.lam(&[f], body);
+    cases.add("a call of a parameter of function type", &b.print(term));
+    cases.add(
+        "the same call with every argument",
+        &b.print_with(term, PrintOptions::verbose()),
+    );
+
+    // A call of a lambda needs the lambda in parentheses.
+    let n = b.binder(Mark::Many, "n", nat_ty);
+    let n_var = b.var(0);
+    let identity = b.lam(&[n], n_var);
+    let three = b.nat_lit(3);
+    let term = b.app(identity, &[three]);
+    cases.add("a call of a lambda", &b.print(term));
+
+    // A global with no explicit parameter keeps its parentheses.
+    let unit_ty = b.pi(&[], nat_ty);
+    let le_zero = b.define("le_zero", unit_ty, nat_ty);
+    let head = b.global(le_zero);
+    let term = b.app(head, &[]);
+    cases.add("a call with no argument", &b.print(term));
+
+    // add, as `prelude.lus` writes it.
+    let term = add_of_the_prelude(b, prelude.nat, prelude.zero, prelude.succ, nat_ty);
+    cases.add("add, a local function that calls itself", &b.print(term));
+
+    // A loop, which is the same node with another kind.
+    let state = b.binder(Mark::Many, "lower", nat_ty);
+    let lower = b.var(0);
+    let go = b.var(1);
+    let again = b.app(go, &[lower]);
+    let term = b.fix_of_kind(
+        "search",
+        FixKind::Loop,
+        &[state],
+        nat_ty,
+        again,
+        Unfold::Transparent,
+    );
+    cases.add("a loop", &b.print(term));
+
+    // A loop with no end, which is what `unbounded` says.
+    let state = b.binder(Mark::Many, "world", nat_ty);
+    let world = b.var(0);
+    let go = b.var(1);
+    let again = b.app(go, &[world]);
+    let term = b.fix_of_kind(
+        "spin",
+        FixKind::Loop,
+        &[state],
+        nat_ty,
+        again,
+        Unfold::Opaque,
+    );
+    cases.add("an unbounded loop", &b.print(term));
+
+    cases.check("functions");
+}
+
+#[test]
+fn data_prints() {
+    let mut prelude = Prelude::new();
+    let b = &mut prelude.builder;
+    let mut cases = Cases::new();
+    let nat_ty = b.type_con(prelude.nat);
+
+    // { x: Nat = 3; succ(x); }
+    let three = b.nat_lit(3);
+    let x = b.var(0);
+    let succ_head = b.ctor(prelude.succ);
+    let body = b.app(succ_head, &[x]);
+    let term = b.let_in("x", nat_ty, three, body);
+    cases.add("a transparent binding", &b.print(term));
+
+    // A tuple type with no self name, whose fields stand alone.
+    let first = b.binder(Mark::Many, "first", nat_ty);
+    let second = b.binder(Mark::Many, "second", nat_ty);
+    let term = b.tuple_ty(&[first, second]);
+    cases.add("a tuple type with no self name", &b.print(term));
+
+    // tuple out (1 got: Nat, same: Eq(Nat, out.got, stored)), as lang.md 2.13
+    // writes it: a field is named only through the self name.
+    let stored = b.erased("stored", nat_ty);
+    let got = b.binder(Mark::One, "got", nat_ty);
+    let eq_head = b.type_con(prelude.eq);
+    let got_var = b.var(0);
+    let stored_var = b.var(1);
+    let same_ty = b.app(eq_head, &[nat_ty, got_var, stored_var]);
+    let same = b.erased("same", same_ty);
+    let tuple_ty = b.tuple_ty_named("out", &[got, same]);
+    let term = b.pi(&[stored], tuple_ty);
+    cases.add("a tuple type that names itself", &b.print(term));
+
+    // The same without a self name in the term. A later field mentions an
+    // earlier one, so the printer has to invent one to stay valid Luminus.
+    let stored = b.erased("stored", nat_ty);
+    let got = b.binder(Mark::One, "got", nat_ty);
+    let eq_head = b.type_con(prelude.eq);
+    let got_var = b.var(0);
+    let stored_var = b.var(1);
+    let same_ty = b.app(eq_head, &[nat_ty, got_var, stored_var]);
+    let same = b.erased("same", same_ty);
+    let tuple_ty = b.tuple_ty(&[got, same]);
+    let term = b.pi(&[stored], tuple_ty);
+    cases.add("a tuple type that needed a self name", &b.print(term));
+
+    // (1, 2), which carries its type and does not write it.
+    let first = b.binder(Mark::Many, "first", nat_ty);
+    let second = b.binder(Mark::Many, "second", nat_ty);
+    let pair_ty = b.tuple_ty(&[first, second]);
+    let one = b.nat_lit(1);
+    let two = b.nat_lit(2);
+    let term = b.tuple(pair_ty, &[one, two]);
+    cases.add("a tuple value", &b.print(term));
+
+    // A tuple with an implicit field, which is left out as in a call. It is
+    // the `(opened, content, others: others)` of `lang.md` 2.13.
+    let others = b.implicit(Mark::Erased, "others", nat_ty);
+    let opened = b.binder(Mark::One, "opened", nat_ty);
+    let content = b.binder(Mark::One, "content", nat_ty);
+    let opened_ty = b.tuple_ty(&[others, opened, content]);
+    let proof = b.meta(7);
+    let three = b.nat_lit(3);
+    let four = b.nat_lit(4);
+    let term = b.tuple(opened_ty, &[proof, three, four]);
+    cases.add("a tuple with an implicit field", &b.print(term));
+    cases.add(
+        "the same tuple with every field",
+        &b.print_with(term, PrintOptions::verbose()),
+    );
+
+    // pair.first.second under a binder: a projection writes the name.
+    let first = b.binder(Mark::Many, "first", nat_ty);
+    let second = b.binder(Mark::Many, "second", nat_ty);
+    let pair_ty = b.tuple_ty(&[first, second]);
+    let pair = b.binder(Mark::Many, "pair", pair_ty);
+    let pair_var = b.var(0);
+    let one_deep = b.proj(pair_var, 0, "first");
+    let two_deep = b.proj(one_deep, 1, "second");
+    let term = b.lam(&[pair], two_deep);
+    cases.add("a projection of a projection", &b.print(term));
+
+    // A projection of a call, and one of a lambda, which needs parentheses.
+    let add = b.global(prelude.add);
+    let one = b.nat_lit(1);
+    let call = b.app(add, &[one, one]);
+    let term = b.proj(call, 2, "perm");
+    cases.add("a projection of a call", &b.print(term));
+
+    let n = b.binder(Mark::Many, "n", nat_ty);
+    let n_var = b.var(0);
+    let identity = b.lam(&[n], n_var);
+    let term = b.proj(identity, 0, "len");
+    cases.add("a projection of a lambda", &b.print(term));
+
+    // match n { zero => zero, succ(pred) => pred, }
+    let n = b.binder(Mark::Many, "n", nat_ty);
+    let scrutinee = b.var(0);
+    let zero_head = b.ctor(prelude.zero);
+    let pred = b.var(0);
+    let body = b.match_on(
+        scrutinee,
+        prelude.nat,
+        nat_ty,
+        &[(prelude.zero, zero_head), (prelude.succ, pred)],
+    );
+    let term = b.lam(&[n], body);
+    cases.add("a match on a constructor", &b.print(term));
+
+    // A match with no branch: `match in_bounds { }` of `sub_succ`.
+    let le_head = b.type_con(prelude.le);
+    let zero_head = b.ctor(prelude.zero);
+    let le_ty = b.app(le_head, &[zero_head, zero_head]);
+    let in_bounds = b.erased("in_bounds", le_ty);
+    let scrutinee = b.var(0);
+    let body = b.match_on(scrutinee, prelude.le, nat_ty, &[]);
+    let term = b.lam(&[in_bounds], body);
+    cases.add("a match with no branch", &b.print(term));
+
+    // A branch whose constructor has an implicit field: le_step binds `k` and
+    // `rest`, and `k` is bound by name.
+    let le_head = b.type_con(prelude.le);
+    let zero_head = b.ctor(prelude.zero);
+    let le_ty = b.app(le_head, &[zero_head, zero_head]);
+    let le_binder = b.erased("le", le_ty);
+    let scrutinee = b.var(0);
+    let le_refl_head = b.ctor(prelude.le_refl);
+    let rest = b.var(0);
+    let body = b.match_on(
+        scrutinee,
+        prelude.le,
+        nat_ty,
+        &[(prelude.le_refl, le_refl_head), (prelude.le_step, rest)],
+    );
+    let term = b.lam(&[le_binder], body);
+    cases.add("a match whose branch binds fields", &b.print(term));
+
+    // The names the source wrote win over the declared field names: `add` of
+    // the prelude writes `succ(a1)`, not `succ(pred)`.
+    let n = b.binder(Mark::Many, "n", nat_ty);
+    let scrutinee = b.var(0);
+    let zero_head = b.ctor(prelude.zero);
+    let a1 = b.var(0);
+    let body = b.match_full(
+        scrutinee,
+        Some(prelude.nat),
+        "n",
+        nat_ty,
+        &[
+            Arm {
+                ctor: Some(prelude.zero),
+                names: &[],
+                body: zero_head,
+            },
+            Arm {
+                ctor: Some(prelude.succ),
+                names: &["a1"],
+                body: a1,
+            },
+        ],
+        None,
+    );
+    let term = b.lam(&[n], body);
+    cases.add("a branch that names its own fields", &b.print(term));
+
+    // A match on a tuple: no type former, one branch, every field bound. It
+    // is what `(first, second) = pair;` becomes.
+    let first = b.binder(Mark::Many, "first", nat_ty);
+    let second = b.binder(Mark::Many, "second", nat_ty);
+    let pair_ty = b.tuple_ty(&[first, second]);
+    let pair = b.binder(Mark::Many, "pair", pair_ty);
+    let scrutinee = b.var(0);
+    let add = b.global(prelude.add);
+    let first_var = b.var(1);
+    let second_var = b.var(0);
+    let sum = b.app(add, &[first_var, second_var]);
+    let body = b.match_full(
+        scrutinee,
+        None,
+        "pair",
+        nat_ty,
+        &[Arm {
+            ctor: None,
+            names: &["first", "second"],
+            body: sum,
+        }],
+        None,
+    );
+    let term = b.lam(&[pair], body);
+    cases.add("a match on a tuple", &b.print(term));
+
+    // A match with a catch-all, which binds nothing.
+    let n = b.binder(Mark::Many, "n", nat_ty);
+    let scrutinee = b.var(0);
+    let one = b.nat_lit(1);
+    let zero_body = b.nat_lit(0);
+    let body = b.match_full(
+        scrutinee,
+        Some(prelude.nat),
+        "n",
+        nat_ty,
+        &[Arm {
+            ctor: Some(prelude.zero),
+            names: &[],
+            body: zero_body,
+        }],
+        Some(one),
+    );
+    let term = b.lam(&[n], body);
+    cases.add("a match with a catch-all", &b.print(term));
+
+    cases.check("data");
+}
+
+#[test]
+fn implicit_arguments_are_left_out() {
+    let mut prelude = Prelude::new();
+    let b = &mut prelude.builder;
+    let mut cases = Cases::new();
+    let nat_ty = b.type_con(prelude.nat);
+    let sort = b.sort();
+
+    // nth: function (T: Type, * items: List(T), * index: Nat, in_bounds: Lt(...)) -> T
+    // `T` is implicit; `in_bounds` is not mentioned later, so it is positional.
+    let t = b.implicit(Mark::Erased, "T", sort);
+    let list_head = b.type_con(prelude.list);
+    let t_var = b.var(0);
+    let list_t = b.app(list_head, &[t_var]);
+    let items = b.binder(Mark::Many, "items", list_t);
+    let index = b.binder(Mark::Many, "index", nat_ty);
+    let in_bounds = b.erased("in_bounds", nat_ty);
+    let t_result = b.var(3);
+    let nth_ty = b.pi(&[t, items, index, in_bounds], t_result);
+    let nth = b.define("nth", nth_ty, t_result);
+
+    let head = b.global(nth);
+    let the_list = b.str_lit("items");
+    let the_index = b.nat_lit(2);
+    let the_proof = b.meta(4);
+    let call = b.app(head, &[nat_ty, the_list, the_index, the_proof]);
+    cases.add("a call that leaves the implicit out", &b.print(call));
+    cases.add(
+        "the same call with every argument",
+        &b.print_with(call, PrintOptions::verbose()),
+    );
+
+    // nil and cons take the parameter of List, which is never written.
+    let nil_head = b.ctor(prelude.nil);
+    let nil = b.app(nil_head, &[nat_ty]);
+    cases.add("a constructor whose type has a parameter", &b.print(nil));
+    cases.add(
+        "the same constructor with every argument",
+        &b.print_with(nil, PrintOptions::verbose()),
+    );
+
+    let cons_head = b.ctor(prelude.cons);
+    let one = b.nat_lit(1);
+    let cons = b.app(cons_head, &[nat_ty, one, nil]);
+    cases.add("a constructor with fields", &b.print(cons));
+    cases.add(
+        "the same constructor with every argument",
+        &b.print_with(cons, PrintOptions::verbose()),
+    );
+
+    // A type former shows every argument, implicit or not (lang.md 2.3).
+    let list_head = b.type_con(prelude.list);
+    let list_of_nat = b.app(list_head, &[nat_ty]);
+    cases.add("a type former writes its parameters", &b.print(list_of_nat));
+
+    // The motive of a match, which the surface only writes when it must. It
+    // is under one binder, the scrutinee, and the match carries its name.
+    let n = b.binder(Mark::Many, "n", nat_ty);
+    let scrutinee = b.var(0);
+    let zero_head = b.ctor(prelude.zero);
+    let pred = b.var(0);
+    // The motive mentions the scrutinee: `Le(zero, x)`.
+    let le_head = b.type_con(prelude.le);
+    let zero_in_motive = b.ctor(prelude.zero);
+    let x = b.var(0);
+    let motive = b.app(le_head, &[zero_in_motive, x]);
+    let body = b.match_full(
+        scrutinee,
+        Some(prelude.nat),
+        "x",
+        motive,
+        &[
+            Arm {
+                ctor: Some(prelude.zero),
+                names: &[],
+                body: zero_head,
+            },
+            Arm {
+                ctor: Some(prelude.succ),
+                names: &["pred"],
+                body: pred,
+            },
+        ],
+        None,
+    );
+    let term = b.lam(&[n], body);
+    cases.add("a match without its motive", &b.print(term));
+    cases.add(
+        "the same match with its motive",
+        &b.print_with(term, PrintOptions::verbose()),
+    );
+
+    cases.check("implicits");
+}
+
+#[test]
+fn an_inner_binder_of_the_same_name_is_told_apart() {
+    let mut prelude = Prelude::new();
+    let b = &mut prelude.builder;
+    let mut cases = Cases::new();
+    let nat_ty = b.type_con(prelude.nat);
+    let add = b.global(prelude.add);
+
+    // function (n: Nat) -> function (n: Nat) -> add(n, n)
+    let outer = b.binder(Mark::Many, "n", nat_ty);
+    let inner = b.binder(Mark::Many, "n", nat_ty);
+    let innermost = b.var(0);
+    let outermost = b.var(1);
+    let sum = b.app(add, &[innermost, outermost]);
+    let inner_pi = b.pi(&[inner], sum);
+    let term = b.pi(&[outer], inner_pi);
+    cases.add("one name hidden once", &b.print(term));
+
+    // Three binders of one name, each reached in turn.
+    let first = b.binder(Mark::Many, "n", nat_ty);
+    let second = b.binder(Mark::Many, "n", nat_ty);
+    let third = b.binder(Mark::Many, "n", nat_ty);
+    let zero = b.var(0);
+    let one = b.var(1);
+    let two = b.var(2);
+    let inner_sum = b.app(add, &[one, two]);
+    let sum = b.app(add, &[zero, inner_sum]);
+    let term = b.pi(&[first, second, third], sum);
+    cases.add("one name hidden twice, in one telescope", &b.print(term));
+
+    // A binding inside a lambda of the same name.
+    let x = b.binder(Mark::Many, "x", nat_ty);
+    let outer_x = b.var(0);
+    let inner_x = b.var(0);
+    let outer_again = b.var(1);
+    let sum = b.app(add, &[inner_x, outer_again]);
+    let binding = b.let_in("x", nat_ty, outer_x, sum);
+    let term = b.lam(&[x], binding);
+    cases.add("a binding that hides a parameter", &b.print(term));
+
+    // A branch field of the same name as a parameter.
+    let pred = b.binder(Mark::Many, "pred", nat_ty);
+    let scrutinee = b.var(0);
+    let zero_head = b.ctor(prelude.zero);
+    let field = b.var(0);
+    let parameter = b.var(1);
+    let sum = b.app(add, &[field, parameter]);
+    let body = b.match_on(
+        scrutinee,
+        prelude.nat,
+        nat_ty,
+        &[(prelude.zero, zero_head), (prelude.succ, sum)],
+    );
+    let term = b.lam(&[pred], body);
+    cases.add("a field that hides a parameter", &b.print(term));
+
+    cases.check("shadowing");
+}
+
+#[test]
+fn terms_of_the_prelude_print() {
+    let mut prelude = Prelude::new();
+    let b = &mut prelude.builder;
+    let mut cases = Cases::new();
+    let nat_ty = b.type_con(prelude.nat);
+    let sort = b.sort();
+
+    // sym: function (T: Type, a: T, b: T, eq: Eq(T, a, b)) -> Eq(T, b, a)
+    let t = b.implicit(Mark::Erased, "T", sort);
+    let t_var = b.var(0);
+    let a = b.implicit(Mark::Erased, "a", t_var);
+    let t_var = b.var(1);
+    let bee = b.implicit(Mark::Erased, "b", t_var);
+    let eq_head = b.type_con(prelude.eq);
+    let t_var = b.var(2);
+    let a_var = b.var(1);
+    let b_var = b.var(0);
+    let eq_ty = b.app(eq_head, &[t_var, a_var, b_var]);
+    let eq_binder = b.erased("eq", eq_ty);
+    let eq_head = b.type_con(prelude.eq);
+    let t_var = b.var(3);
+    let b_var = b.var(1);
+    let a_var = b.var(2);
+    let result = b.app(eq_head, &[t_var, b_var, a_var]);
+    let sym_ty = b.pi(&[t, a, bee, eq_binder], result);
+    cases.add("the type of sym", &b.print(sym_ty));
+
+    // A call of sym leaves T, a and b out: sym(proof).
+    let sym = b.define("sym", sym_ty, sym_ty);
+    let head = b.global(sym);
+    let proof = b.meta(1);
+    let call = b.app(head, &[nat_ty, nat_ty, nat_ty, proof]);
+    cases.add("a call of sym", &b.print(call));
+    cases.add(
+        "the same call with every argument",
+        &b.print_with(call, PrintOptions::verbose()),
+    );
+
+    // sym itself: function (eq: Eq(Nat, zero, zero)) { match eq { refl => refl, }; }
+    let eq_head = b.type_con(prelude.eq);
+    let zero_head = b.ctor(prelude.zero);
+    let eq_of_nat = b.app(eq_head, &[nat_ty, zero_head, zero_head]);
+    let eq_binder = b.erased("eq", eq_of_nat);
+    let scrutinee = b.var(0);
+    let refl_head = b.ctor(prelude.refl);
+    let body = b.match_on(scrutinee, prelude.eq, nat_ty, &[(prelude.refl, refl_head)]);
+    let term = b.lam(&[eq_binder], body);
+    cases.add("the body of sym", &b.print(term));
+
+    // add, as prelude.lus writes it.
+    let add_body = add_of_the_prelude(b, prelude.nat, prelude.zero, prelude.succ, nat_ty);
+    cases.add("add", &b.print(add_body));
+
+    // Lt = function (m: Nat, n: Nat) -> Type { Le(succ(m), n); }
+    let m = b.erased("m", nat_ty);
+    let n = b.erased("n", nat_ty);
+    let le_head = b.type_con(prelude.le);
+    let succ_head = b.ctor(prelude.succ);
+    let m_var = b.var(1);
+    let succ_m = b.app(succ_head, &[m_var]);
+    let n_var = b.var(0);
+    let body = b.app(le_head, &[succ_m, n_var]);
+    let lt = b.lam(&[m, n], body);
+    cases.add("Lt", &b.print(lt));
+
+    // le_succ_both's body: match le { le_refl => le_refl,
+    //                                 le_step(rest, k: k) => le_step(rest, k: k), }
+    // Every argument is in the core term, the parameter `m` of Le included.
+    let le_head = b.type_con(prelude.le);
+    let zero_head = b.ctor(prelude.zero);
+    let le_ty = b.app(le_head, &[zero_head, zero_head]);
+    let le_binder = b.erased("le", le_ty);
+    let scrutinee = b.var(0);
+    let le_refl_head = b.ctor(prelude.le_refl);
+    let le_step_head = b.ctor(prelude.le_step);
+    // In the branch the scope is [le, k, rest].
+    let m = b.ctor(prelude.zero);
+    let k = b.var(1);
+    let rest = b.var(0);
+    let step = b.app(le_step_head, &[m, k, rest]);
+    let body = b.match_on(
+        scrutinee,
+        prelude.le,
+        nat_ty,
+        &[(prelude.le_refl, le_refl_head), (prelude.le_step, step)],
+    );
+    let term = b.lam(&[le_binder], body);
+    cases.add("a match on Le", &b.print(term));
+
+    // length, which calls itself over a list.
+    let list_head = b.type_con(prelude.list);
+    let sort = b.sort();
+    let t = b.implicit(Mark::Erased, "T", sort);
+    let t_var = b.var(0);
+    let list_t = b.app(list_head, &[t_var]);
+    let items = b.binder(Mark::Many, "items", list_t);
+    let length_ty = b.pi(&[t, items], nat_ty);
+    // match items { nil => zero, cons(head, tail) => succ(length(tail)), }
+    // Inside the body the scope is [length, T, items].
+    let scrutinee = b.var(0);
+    let zero_head = b.ctor(prelude.zero);
+    // In the cons branch the scope is [length, T, items, head, tail].
+    let self_call = b.var(4);
+    let t_in_branch = b.var(3);
+    let tail = b.var(0);
+    let recursive = b.app(self_call, &[t_in_branch, tail]);
+    let succ_head = b.ctor(prelude.succ);
+    let cons_body = b.app(succ_head, &[recursive]);
+    let body = b.match_on(
+        scrutinee,
+        prelude.list,
+        nat_ty,
+        &[(prelude.nil, zero_head), (prelude.cons, cons_body)],
+    );
+    let length = b.fix("length", &[t, items], nat_ty, body, Unfold::Transparent);
+    cases.add("length", &b.print(length));
+    cases.add(
+        "length with every argument",
+        &b.print_with(length, PrintOptions::verbose()),
+    );
+    let _ = length_ty;
+
+    cases.check("prelude");
+}

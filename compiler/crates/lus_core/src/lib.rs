@@ -1,0 +1,21 @@
+//! The core language: terms, values, evaluation, conversion. It knows no
+//! spans and no files, and depends on no other crate of the workspace.
+
+#![forbid(unsafe_code)]
+
+pub mod conv;
+pub mod error;
+pub mod eval;
+pub mod ids;
+pub mod level;
+pub mod meta;
+pub mod nat;
+pub mod print;
+pub mod quote;
+pub mod signature;
+pub mod store;
+pub mod term;
+pub mod value;
+
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;

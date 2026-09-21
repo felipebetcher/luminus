@@ -1,0 +1,27 @@
+-- the type of sym
+function (T: Type, a: T, b: T, eq: Eq(T, a, b)) -> Eq(T, b, a)
+
+-- a call of sym
+sym(?1)
+
+-- the same call with every argument
+sym(Nat, Nat, Nat, ?1)
+
+-- the body of sym
+function (eq: Eq(Nat, zero, zero)) { match eq { refl => refl, }; }
+
+-- add
+function add(* a: Nat, * b: Nat) -> Nat { match a { zero => b, succ(pred) => succ(add(pred, b)), }; }
+
+-- Lt
+function (m: Nat, n: Nat) { Le(succ(m), n); }
+
+-- a match on Le
+function (le: Le(zero, zero)) { match le { le_refl => le_refl, le_step(rest, k: k) => le_step(rest), }; }
+
+-- length
+function length(T: Type, * items: List(T)) -> Nat { match items { nil => zero, cons(head, tail) => succ(length(tail)), }; }
+
+-- length with every argument
+function length(T: Type, * items: List(T)) -> Nat { match items as scrutinee return Nat { nil => zero, cons(head, tail) => succ(length(T, tail)), }; }
+
