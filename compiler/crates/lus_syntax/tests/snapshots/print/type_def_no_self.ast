@@ -1,0 +1,4 @@
+(def x
+  (type_def
+    (ctor_decl unit
+      (fields))))

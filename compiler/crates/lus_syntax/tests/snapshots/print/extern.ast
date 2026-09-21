@@ -1,0 +1,6 @@
+(extern (pub) add_u64
+  (type
+    (name T)))
+(extern puts
+  (type
+    (name T)))

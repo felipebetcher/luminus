@@ -1,0 +1,9 @@
+(def x
+  (type_def
+    (self Nat)
+    (ctor_decl zero)
+    (ctor_decl succ
+      (fields
+        (binder * pred
+          (type
+            (name Nat)))))))

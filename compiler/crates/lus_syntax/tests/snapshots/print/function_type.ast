@@ -1,0 +1,7 @@
+(def x
+  (function
+    (binder 0 proof
+      (type
+        (name P)))
+    (result
+      (name Empty))))

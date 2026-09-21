@@ -1,0 +1,3 @@
+(axiom (pub) nat
+  (type
+    (name T)))

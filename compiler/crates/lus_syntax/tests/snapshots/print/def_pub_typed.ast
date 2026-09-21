@@ -1,0 +1,4 @@
+(def (pub) x
+  (type
+    (name Nat))
+  (number 1))

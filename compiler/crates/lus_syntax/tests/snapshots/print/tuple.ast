@@ -1,0 +1,5 @@
+(def x
+  (tuple
+    (name found)
+    (name same)
+    (name perm)))

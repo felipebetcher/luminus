@@ -1,0 +1,14 @@
+(def x
+  (tuple_type
+    (self out)
+    (binder * y
+      (type
+        (name u64)))
+    (binder 0 eq
+      (type
+        (name Eq)))))
+(def y
+  (tuple_type
+    (binder 1 heap
+      (type
+        (name Heap)))))

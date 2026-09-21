@@ -1,0 +1,17 @@
+(def x
+  (type_def
+    (self Eq)
+    (params
+      (binder 0 T
+        (type
+          (type))))
+    (ctor_decl (pub) refl
+      (result
+        (call
+          (name Eq)
+          (arg
+            (name T))
+          (arg
+            (name left))
+          (arg
+            (name left)))))))

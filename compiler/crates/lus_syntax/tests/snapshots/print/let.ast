@@ -1,0 +1,10 @@
+(def x
+  (block
+    (let
+      (name world)
+      (call
+        (name puts)
+        (arg
+          (name world))))
+    (expr
+      (name world))))

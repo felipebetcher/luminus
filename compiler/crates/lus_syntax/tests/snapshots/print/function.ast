@@ -1,0 +1,20 @@
+(def x
+  (function
+    (self walk)
+    (binder 0 T
+      (type
+        (type)))
+    (binder 1 a
+      (type
+        (name T)))
+    (binder * b
+      (type
+        (name T)))
+    (result
+      (name T))
+    (decreases
+      (name m))
+    (body
+      (block
+        (expr
+          (name a))))))

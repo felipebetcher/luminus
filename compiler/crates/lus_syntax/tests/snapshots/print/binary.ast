@@ -1,0 +1,14 @@
+(def x
+  (binary <
+    (binary +
+      (name lower)
+      (binary /
+        (binary -
+          (name upper)
+          (name lower))
+        (number 2)))
+    (name count)))
+(def y
+  (binary ==
+    (name a)
+    (name b)))
