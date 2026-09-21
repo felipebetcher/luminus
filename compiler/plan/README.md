@@ -208,7 +208,8 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M5.B6 | done |
 | M5.B5 | done: reviewed, its round merged |
 | M5.B7 | merged and reviewed; the round on the review's findings is running |
-| M6.B2 | running |
+| M6.B2 | done |
+| M3: `check/mod.rs` | written |
 | G2 part C (`m2c.md`) | written |
 | G4 (`m4.md`) | written |
 | The rest of G5, G6 | not started |
