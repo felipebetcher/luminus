@@ -5,8 +5,9 @@
 
 use std::collections::BTreeMap;
 
-/// A set of files in memory, each with its text. The paths are normalized, so
-/// that `./a/b.lus` and `a/b.lus` are one file.
+/// A set of files in memory, each with its text. The paths are made plain, so
+/// that `./a/b.lus`, `a//b.lus` and `a/c/../b.lus` are one file, as they are
+/// on a disk.
 #[derive(Clone, Default, Debug)]
 pub struct MemoryFiles {
     files: BTreeMap<String, String>,
@@ -29,15 +30,15 @@ impl MemoryFiles {
 
     /// Adds a file, or replaces the text of the one that is there already.
     pub fn insert(&mut self, path: &str, text: &str) {
-        self.files.insert(normalize(path), text.to_string());
+        self.files.insert(plain(path), text.to_string());
     }
 
     /// The text of a file, or `None` when no file sits at that path.
     pub fn get(&self, path: &str) -> Option<&str> {
-        self.files.get(&normalize(path)).map(String::as_str)
+        self.files.get(&plain(path)).map(String::as_str)
     }
 
-    /// Every path of the set, normalized, in the order of their bytes.
+    /// Every path of the set, made plain, in the order of their bytes.
     pub fn paths(&self) -> impl Iterator<Item = &str> {
         self.files.keys().map(String::as_str)
     }
@@ -53,23 +54,34 @@ impl MemoryFiles {
     }
 }
 
-/// The path as the map keeps it: no trailing `/`, no leading `./`, and the
-/// empty text for the directory that holds everything. It is the form the
-/// command prints, so a test writes its paths the way a run shows them.
-pub fn normalize(path: &str) -> String {
-    let mut base = path;
-    // A trailing separator names the same directory. The root is only a
-    // separator, so it keeps it.
-    while base.len() > 1 && base.ends_with('/') {
-        base = base.get(..base.len() - 1).unwrap_or(base);
+/// The path as the map keeps it, made plain by the text alone: `//` is `/`, a
+/// `.` part is dropped, and `dir/..` is dropped. The directory that holds
+/// everything is the empty text. A leading `..` stays, because no text can say
+/// what it leads to.
+///
+/// It is the form paths are compared by, not the form a run prints: the
+/// compiler has the same rule, so that a file in memory is one file however a
+/// test spells it, as `canonicalize` makes it one on a disk.
+pub fn plain(path: &str) -> String {
+    let rooted = path.starts_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            // `//` and `/./` name the place they are in.
+            "" | "." => {}
+            ".." => match parts.last() {
+                Some(last) if *last != ".." => {
+                    parts.pop();
+                }
+                // The directory that holds everything holds itself.
+                None if rooted => {}
+                _ => parts.push(".."),
+            },
+            name => parts.push(name),
+        }
     }
-    while let Some(rest) = base.strip_prefix("./") {
-        base = rest;
-    }
-    if base == "." {
-        base = "";
-    }
-    base.to_string()
+    let joined = parts.join("/");
+    if rooted { format!("/{joined}") } else { joined }
 }
 
 #[cfg(test)]
@@ -104,8 +116,10 @@ mod tests {
         let mut files = MemoryFiles::new();
         files.insert("./src/a.lus", "one");
         assert_eq!(files.get("src/a.lus"), Some("one"));
-        files.insert("src/a.lus", "two");
+        files.insert("src//a.lus", "two");
         assert_eq!(files.get("./src/a.lus"), Some("two"));
+        files.insert("src/deep/../a.lus", "three");
+        assert_eq!(files.get("src/a.lus"), Some("three"));
         assert_eq!(files.len(), 1);
     }
 
@@ -117,14 +131,28 @@ mod tests {
     }
 
     #[test]
-    fn normalize_drops_what_names_the_same_place() {
-        assert_eq!(normalize("src/"), "src");
-        assert_eq!(normalize("src///"), "src");
-        assert_eq!(normalize("./src"), "src");
-        assert_eq!(normalize("././src"), "src");
-        assert_eq!(normalize("."), "");
-        assert_eq!(normalize("./"), "");
-        assert_eq!(normalize("/"), "/");
-        assert_eq!(normalize("../src"), "../src");
+    fn plain_drops_what_names_the_same_place() {
+        assert_eq!(plain("src/"), "src");
+        assert_eq!(plain("src///"), "src");
+        assert_eq!(plain("./src"), "src");
+        assert_eq!(plain("././src"), "src");
+        assert_eq!(plain("src//a.lus"), "src/a.lus");
+        assert_eq!(plain("src/./a.lus"), "src/a.lus");
+        assert_eq!(plain("."), "");
+        assert_eq!(plain("./"), "");
+        assert_eq!(plain("/"), "/");
+    }
+
+    #[test]
+    fn plain_drops_a_directory_that_dot_dot_leaves() {
+        assert_eq!(plain("src/../a.lus"), "a.lus");
+        assert_eq!(plain("a/b/../../c.lus"), "c.lus");
+        assert_eq!(plain("src/.."), "");
+        assert_eq!(plain("/a/../b.lus"), "/b.lus");
+        // The root holds itself, and a `..` that leads out of the path stays.
+        assert_eq!(plain("/../a.lus"), "/a.lus");
+        assert_eq!(plain("../src"), "../src");
+        assert_eq!(plain("../../src"), "../../src");
+        assert_eq!(plain("a/../../src"), "../src");
     }
 }

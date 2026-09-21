@@ -143,7 +143,14 @@ impl Session {
         self.by_file.get(&file).copied()
     }
 
-    /// The module of that name. Two files that give one name keep the first.
+    /// The first module of that name, in the order of the modules.
+    ///
+    /// A run may hold two modules of one name, because it may check two
+    /// programs at once: `--root r1 --root r2 r1/m.lus r2/a.lus` with an
+    /// `r1/a.lus` and an `r2/a.lus` has two modules `a`, one for each program.
+    /// That is no error. An import is never resolved by this: it goes through
+    /// the roots and the identity of the file it lands on, so each program
+    /// reaches its own.
     pub fn module_by_name(&self, name: &str) -> Option<ModuleId> {
         self.by_name.get(name).copied()
     }

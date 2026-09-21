@@ -144,10 +144,188 @@ fn two_spellings_of_one_path_are_one_module() {
     let session = run(
         &[("src/a.lus", "")],
         &["src"],
-        &["src/a.lus", "./src/a.lus"],
+        &["src/a.lus", "./src/a.lus", "src/deep/../a.lus"],
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
     assert_eq!(names(&session), vec!["prelude", "machine", "a"]);
+}
+
+#[test]
+fn a_file_is_named_by_the_root_that_holds_it_most_closely() {
+    // `lus check --root . examples` over a library that holds `prelude` and
+    // `machine`: the closest root is `examples`, so the files are `prelude`
+    // and `machine`, the names their own silent imports reach them by. Named
+    // by the first root they would be `examples.prelude` and
+    // `examples.machine`, which import themselves.
+    let session = bare(
+        &[
+            ("examples/prelude.lus", ""),
+            ("examples/machine.lus", ""),
+            ("examples/hello.lus", ""),
+        ],
+        &["."],
+        &["examples"],
+    );
+    assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
+    assert_eq!(names(&session), vec!["prelude", "machine", "hello"]);
+    assert!(
+        session
+            .modules()
+            .iter()
+            .all(|module| module.state == ModuleState::Ok),
+        "{:?}",
+        session
+            .modules()
+            .iter()
+            .map(|module| (module.name.as_str(), &module.state))
+            .collect::<Vec<_>>()
+    );
+    assert!(imports(&session, "prelude").is_empty());
+    assert_eq!(imports(&session, "machine"), vec!["prelude"]);
+    // The path is still the one it was reached by, below the argument.
+    assert_eq!(
+        session
+            .module_by_name("prelude")
+            .map(|id| session.path_of(id)),
+        Some("examples/prelude.lus")
+    );
+}
+
+#[test]
+fn a_module_has_the_same_name_whichever_way_it_is_reached_first() {
+    // The files are read in the order of their printed path, so `main.lus`
+    // comes before `src/a.lus` and `zmain.lus` after it: `a` is reached by an
+    // import first in one run and by the command line first in the other.
+    let by_import = run(
+        &[("main.lus", "import a;\n"), ("src/a.lus", "")],
+        &["", "src"],
+        &["main.lus", "src/a.lus"],
+    );
+    let by_argument = run(
+        &[("zmain.lus", "import a;\n"), ("src/a.lus", "")],
+        &["", "src"],
+        &["zmain.lus", "src/a.lus"],
+    );
+    assert!(
+        by_import.diagnostics().is_empty(),
+        "{:?}",
+        codes(&by_import)
+    );
+    assert!(
+        by_argument.diagnostics().is_empty(),
+        "{:?}",
+        codes(&by_argument)
+    );
+    for session in [&by_import, &by_argument] {
+        let a = session
+            .module_by_name("a")
+            .and_then(|id| session.module(id));
+        assert_eq!(
+            a.map(|module| session.sources.path(module.file)),
+            Some("src/a.lus")
+        );
+        assert_eq!(session.modules().len(), 4);
+    }
+    assert_eq!(names(&by_import), vec!["prelude", "machine", "a", "main"]);
+    assert_eq!(
+        names(&by_argument),
+        vec!["prelude", "machine", "a", "zmain"]
+    );
+}
+
+#[test]
+fn a_root_that_is_not_a_directory_is_passed_over() {
+    // `CLAUDE.md` is a file, so `CLAUDE.md/prelude.lus` is `ENOTDIR`: a root
+    // with no file in it, which the next root answers for.
+    let root = lus_testkit::repo_root();
+    let not_a_directory = root.join("CLAUDE.md").to_string_lossy().into_owned();
+    let examples = root.join("examples").to_string_lossy().into_owned();
+    let hello = root
+        .join("examples/hello.lus")
+        .to_string_lossy()
+        .into_owned();
+    let session = load(&DiskFiles, &[not_a_directory, examples], &[hello]);
+    assert!(
+        session.diagnostics().is_empty(),
+        "{:?}",
+        session
+            .diagnostics()
+            .iter()
+            .map(|diag| diag.code.to_string())
+            .collect::<Vec<_>>()
+    );
+    assert!(session.input_errors().is_empty());
+    assert_eq!(names(&session).first().copied(), Some("prelude"));
+    assert_eq!(names(&session).get(1).copied(), Some("machine"));
+}
+
+#[test]
+fn a_path_is_made_plain_before_it_names_or_compares() {
+    // `--root src/ --root lib src//main.lus`: the root of the argument is the
+    // root that was given, so it is not asked twice, and the module is `main`
+    // and not `.main`.
+    let session = run(
+        &[("src/main.lus", "import ghost;\n")],
+        &["src/"],
+        &["src//main.lus"],
+    );
+    assert_eq!(codes(&session), vec!["LUS1002"]);
+    assert!(
+        session.module_by_name("main").is_some(),
+        "{:?}",
+        names(&session)
+    );
+    let Some(diag) = session.diagnostics().first() else {
+        panic!("no error");
+    };
+    assert_eq!(field(diag, "tried"), vec!["src/ghost.lus", "lib/ghost.lus"]);
+    // The path is printed as it was given, `//` and all.
+    assert_eq!(
+        session.module_by_name("main").map(|id| session.path_of(id)),
+        Some("src//main.lus")
+    );
+}
+
+#[test]
+fn a_directory_with_no_module_in_it_is_no_error() {
+    let session = run(&[("src/notes.txt", "")], &[], &["src"]);
+    assert!(
+        session.input_errors().is_empty(),
+        "{:?}",
+        session.input_errors()
+    );
+    assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
+    assert!(session.modules().is_empty(), "{:?}", names(&session));
+}
+
+#[test]
+fn two_modules_of_one_name_may_be_in_one_session() {
+    // A run may check two programs, each with its own `a`. They are two
+    // modules, and `module_by_name` gives the first.
+    let session = run(
+        &[
+            ("r1/m.lus", "import a;\n"),
+            ("r1/a.lus", ""),
+            ("r2/a.lus", ""),
+        ],
+        &["r1", "r2"],
+        &["r1/m.lus", "r2/a.lus"],
+    );
+    assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
+    // `r1/m.lus` is ready as soon as the `a` it imports is out, and its path
+    // comes before `r2/a.lus`.
+    assert_eq!(names(&session), vec!["prelude", "machine", "a", "m", "a"]);
+    let paths: Vec<&str> = session
+        .modules()
+        .iter()
+        .filter(|module| module.name == "a")
+        .map(|module| session.sources.path(module.file))
+        .collect();
+    assert_eq!(paths, vec!["r1/a.lus", "r2/a.lus"]);
+    assert_eq!(
+        session.module_by_name("a").map(|id| session.path_of(id)),
+        Some("r1/a.lus")
+    );
 }
 
 #[test]

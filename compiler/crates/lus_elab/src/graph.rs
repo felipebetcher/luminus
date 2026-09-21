@@ -84,12 +84,21 @@ enum Silent {
     Found(Option<ModuleId>),
 }
 
+/// One directory a module is looked for in, in both forms a path comes in.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Root {
+    /// The root as it was given, which a file found below it is printed with.
+    given: String,
+    /// The root made plain, which a path is compared with.
+    plain: String,
+}
+
 /// Everything the walk carries: the session it fills and what it knows about
 /// the modules it has reached.
 struct Loader<'a> {
     files: &'a dyn Files,
-    /// The roots, normalized, in the order they are tried.
-    roots: Vec<String>,
+    /// The roots, in the order they are tried.
+    roots: Vec<Root>,
     session: Session,
     /// The imports of each module, by the index of the module.
     specs: Vec<Vec<Spec>>,
@@ -128,11 +137,11 @@ impl<'a> Loader<'a> {
     /// order of `m0.md` section 6.2, sorted by their printed path.
     fn take_inputs(&mut self, roots: &[String], inputs: &[String]) -> Vec<String> {
         for root in roots {
-            add_root(&mut self.roots, normalize(root));
+            add_root(&mut self.roots, printed(root));
         }
         let mut found = Vec::new();
         for arg in inputs {
-            let base = normalize(arg);
+            let base = printed(arg);
             match self.files.list(&base) {
                 Some(below) => {
                     add_root(&mut self.roots, base.clone());
@@ -152,8 +161,9 @@ impl<'a> Loader<'a> {
     }
 
     /// The module of a file of the command line: the one it was reached by
-    /// already, or a new one named by its path below the first root that has
-    /// it. A file that cannot be read gives one entry of `input_errors`.
+    /// already, or a new one named by its path below the root that holds it
+    /// most closely. A file that cannot be read gives one entry of
+    /// `input_errors`.
     fn input_module(&mut self, path: &str) -> Option<ModuleId> {
         if let Some(id) = self.known(path) {
             return Some(id);
@@ -324,14 +334,19 @@ impl<'a> Loader<'a> {
     }
 
     /// The module of that name: the file `ROOT/a/b/c.lus` in the first root
-    /// that has it. It gives back the paths it tried when it found none, and
-    /// a file that is there and cannot be read ends the search with its
-    /// reason as one more entry.
+    /// that has it. A root that is a plain file, or that is not there, has no
+    /// file and the next root is asked. It gives back the paths it tried when
+    /// it found none, and a file that is there and cannot be read ends the
+    /// search with its reason as one more entry.
     fn find(&mut self, name: &str) -> Result<ModuleId, Vec<String>> {
         let relative = format!("{}.lus", name.replace('.', "/"));
         let mut tried = Vec::new();
         for index in 0..self.roots.len() {
-            let root = self.roots.get(index).cloned().unwrap_or_default();
+            let root = self
+                .roots
+                .get(index)
+                .map(|root| root.given.clone())
+                .unwrap_or_default();
             let path = join(&root, &relative);
             if let Some(id) = self.known(&path) {
                 return Ok(id);
@@ -653,18 +668,27 @@ fn silent(name: &str, interner: &mut Interner) -> Spec {
     }
 }
 
-/// Adds a root, if it is not one already. The first spelling of a root is the
-/// one that is kept, and it is the one a path below it is printed with.
-fn add_root(roots: &mut Vec<String>, root: String) {
-    if !roots.contains(&root) {
+/// Adds a root, if a root of the same plain form is not there already. The
+/// first spelling is the one that is kept, and it is the one a path below it
+/// is printed with.
+fn add_root(roots: &mut Vec<Root>, given: String) {
+    let root = Root {
+        plain: plain(&given),
+        given,
+    };
+    if !roots.iter().any(|found| found.plain == root.plain) {
         roots.push(root);
     }
 }
 
-/// The path as the run prints it: no trailing `/`, no leading `./`, and the
-/// empty text for the directory that holds everything. It is what
-/// `m0.md` section 6.2 says a path argument prints as.
-fn normalize(path: &str) -> String {
+/// A path holds two forms, and each has its function. [`printed`] makes the
+/// one a run shows, which is the path as it was given. [`plain`] makes the one
+/// a path is named and compared by.
+///
+/// The path as the run prints it, which `m0.md` section 6.2 fixes: the
+/// argument as it was given, with a leading `./` and a trailing `/` dropped.
+/// Everything else stays, `..` and `//` included.
+fn printed(path: &str) -> String {
     let mut base = path;
     // A trailing separator names the same directory. The root is only a
     // separator, so it keeps it.
@@ -680,8 +704,40 @@ fn normalize(path: &str) -> String {
     base.to_string()
 }
 
+/// The path made plain, by the text alone: `//` is `/`, a `.` part is dropped,
+/// and `dir/..` is dropped. The directory that holds everything is the empty
+/// text. A leading `..` stays, because no text can say what it leads to.
+///
+/// It is the form a path is named and compared by, and never the form a run
+/// prints; that is [`printed`]. `lus_testkit::memory_files` has the same rule,
+/// so that a file in memory answers as one on a disk. The text alone is
+/// enough here because the file system is asked afterwards, and because a
+/// link that a `..` walks back through is rare and gives a name, not a wrong
+/// file: what a path leads to is `identity`'s answer, not this one.
+fn plain(path: &str) -> String {
+    let rooted = path.starts_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            // `//` and `/./` name the place they are in.
+            "" | "." => {}
+            ".." => match parts.last() {
+                Some(last) if *last != ".." => {
+                    parts.pop();
+                }
+                // The directory that holds everything holds itself.
+                None if rooted => {}
+                _ => parts.push(".."),
+            },
+            name => parts.push(name),
+        }
+    }
+    let joined = parts.join("/");
+    if rooted { format!("/{joined}") } else { joined }
+}
+
 /// The directory that holds a file, as a root: the empty text when the path
-/// has no directory in it.
+/// has no directory in it. It keeps the form it was given.
 fn parent(path: &str) -> String {
     match path.rfind('/') {
         Some(0) => "/".to_string(),
@@ -701,28 +757,51 @@ fn join(root: &str, below: &str) -> String {
     }
 }
 
-/// The module a file of the command line is: its path below the first root
-/// that has it, without `.lus`, with `.` for `/`.
-fn module_name(roots: &[String], path: &str) -> String {
+/// The module a file of the command line is: its path below the root that
+/// holds it most closely, without `.lus`, with `.` for `/`.
+///
+/// The closest root and not the first: the directory of a file argument is a
+/// root, so with `--root . examples` the file `examples/prelude.lus` has to be
+/// `prelude`, the name every silent import reaches it by, and not
+/// `examples.prelude`, which would make it import itself. The closest root is
+/// one root, so the name does not turn on the order the roots came in or on
+/// which file of the run was read first.
+fn module_name(roots: &[Root], path: &str) -> String {
+    let path = plain(path);
+    let mut closest: Option<&str> = None;
     for root in roots {
-        let below = if root.is_empty() {
-            Some(path)
-        } else if root == "/" {
-            path.strip_prefix('/')
-        } else {
-            path.strip_prefix(root.as_str())
-                .and_then(|rest| rest.strip_prefix('/'))
+        let Some(below) = below_root(&root.plain, &path) else {
+            continue;
         };
-        if let Some(below) = below {
-            return as_module(below);
+        // The longest root leaves the shortest path below it.
+        if closest.is_none_or(|found| below.len() < found.len()) {
+            closest = Some(below);
         }
     }
-    // No root has it, which the caller does not let happen: the directory of
+    // No root holds it, which the caller does not let happen: the directory of
     // a file argument is a root of its own.
-    as_module(path.rsplit('/').next().unwrap_or(path))
+    as_module(closest.unwrap_or_else(|| path.rsplit('/').next().unwrap_or(&path)))
 }
 
-/// A path below a root as a module name.
+/// The part of a plain path below a plain root, or `None` when the root does
+/// not hold it.
+fn below_root<'a>(root: &str, path: &'a str) -> Option<&'a str> {
+    if root.is_empty() {
+        // The directory that holds everything holds every path but one that
+        // starts at the root of the file system.
+        return if path.starts_with('/') {
+            None
+        } else {
+            Some(path)
+        };
+    }
+    if root == "/" {
+        return path.strip_prefix('/');
+    }
+    path.strip_prefix(root)?.strip_prefix('/')
+}
+
+/// A plain path below a root as a module name.
 fn as_module(below: &str) -> String {
     below
         .strip_suffix(".lus")
@@ -739,20 +818,48 @@ fn last_name(name: &str) -> &str {
 mod tests {
     use super::*;
 
-    fn roots(names: &[&str]) -> Vec<String> {
-        names.iter().map(|name| (*name).to_string()).collect()
+    fn roots(names: &[&str]) -> Vec<Root> {
+        let mut found = Vec::new();
+        for name in names {
+            add_root(&mut found, (*name).to_string());
+        }
+        found
+    }
+
+    fn given(roots: &[Root]) -> Vec<&str> {
+        roots.iter().map(|root| root.given.as_str()).collect()
     }
 
     #[test]
-    fn normalize_drops_what_names_the_same_place() {
-        assert_eq!(normalize("examples/"), "examples");
-        assert_eq!(normalize("examples///"), "examples");
-        assert_eq!(normalize("./examples"), "examples");
-        assert_eq!(normalize("././examples"), "examples");
-        assert_eq!(normalize("."), "");
-        assert_eq!(normalize("./"), "");
-        assert_eq!(normalize("/"), "/");
-        assert_eq!(normalize("../examples"), "../examples");
+    fn printed_keeps_the_path_as_it_was_given() {
+        assert_eq!(printed("examples/"), "examples");
+        assert_eq!(printed("examples///"), "examples");
+        assert_eq!(printed("./examples"), "examples");
+        assert_eq!(printed("././examples"), "examples");
+        assert_eq!(printed("."), "");
+        assert_eq!(printed("./"), "");
+        assert_eq!(printed("/"), "/");
+        assert_eq!(printed("../examples"), "../examples");
+        // The two forms part here: the printed one shows the path as it was
+        // reached, whatever is in the middle of it.
+        assert_eq!(printed("a//b.lus"), "a//b.lus");
+        assert_eq!(printed("a/../b.lus"), "a/../b.lus");
+    }
+
+    #[test]
+    fn plain_drops_what_names_the_same_place() {
+        assert_eq!(plain("examples/"), "examples");
+        assert_eq!(plain("./examples"), "examples");
+        assert_eq!(plain("a//b.lus"), "a/b.lus");
+        assert_eq!(plain("a/./b.lus"), "a/b.lus");
+        assert_eq!(plain("a/../b.lus"), "b.lus");
+        assert_eq!(plain("a/b/../../c.lus"), "c.lus");
+        assert_eq!(plain("/a/../b.lus"), "/b.lus");
+        assert_eq!(plain("."), "");
+        assert_eq!(plain("/"), "/");
+        // A `..` that leads out of the path has nothing to drop and stays.
+        assert_eq!(plain("../examples"), "../examples");
+        assert_eq!(plain("a/../../examples"), "../examples");
     }
 
     #[test]
@@ -772,7 +879,7 @@ mod tests {
     }
 
     #[test]
-    fn a_module_is_its_path_below_the_first_root_that_has_it() {
+    fn a_module_is_its_path_below_a_root() {
         let roots = roots(&["examples", "comparison"]);
         assert_eq!(module_name(&roots, "examples/vec.lus"), "vec");
         assert_eq!(module_name(&roots, "examples/std/vec.lus"), "std.vec");
@@ -780,6 +887,32 @@ mod tests {
             module_name(&roots, "comparison/binary_search.lus"),
             "binary_search"
         );
+    }
+
+    #[test]
+    fn a_module_is_named_by_the_root_that_holds_it_most_closely() {
+        // `.` holds `examples/prelude.lus` as well, and would name it
+        // `examples.prelude`, which is the name of no silent import.
+        let here_first = roots(&[".", "examples"]);
+        assert_eq!(module_name(&here_first, "examples/prelude.lus"), "prelude");
+        assert_eq!(module_name(&here_first, "examples/machine.lus"), "machine");
+        // The order the roots came in does not change the answer.
+        let examples_first = roots(&["examples", "."]);
+        assert_eq!(
+            module_name(&examples_first, "examples/prelude.lus"),
+            "prelude"
+        );
+        // A file the closest root does not hold keeps the longer name.
+        assert_eq!(module_name(&here_first, "other/a.lus"), "other.a");
+    }
+
+    #[test]
+    fn a_module_is_named_by_the_plain_path() {
+        let src = roots(&["src/"]);
+        assert_eq!(module_name(&src, "src//main.lus"), "main");
+        assert_eq!(module_name(&src, "src/./main.lus"), "main");
+        assert_eq!(module_name(&src, "src/deep/../main.lus"), "main");
+        assert_eq!(module_name(&roots(&[""]), "dir/../x.lus"), "x");
     }
 
     #[test]
@@ -793,6 +926,8 @@ mod tests {
     fn the_directory_that_holds_everything_is_a_root() {
         assert_eq!(module_name(&roots(&[""]), "a/b.lus"), "a.b");
         assert_eq!(module_name(&roots(&["/"]), "/a/b.lus"), "a.b");
+        // It holds no path that starts at the root of the file system.
+        assert_eq!(module_name(&roots(&["", "/a"]), "/a/b.lus"), "b");
     }
 
     #[test]
@@ -813,6 +948,17 @@ mod tests {
         add_root(&mut found, "one".to_string());
         add_root(&mut found, "two".to_string());
         add_root(&mut found, "one".to_string());
-        assert_eq!(found, roots(&["one", "two"]));
+        assert_eq!(given(&found), vec!["one", "two"]);
+    }
+
+    #[test]
+    fn two_spellings_of_one_root_are_one_root() {
+        let mut found = Vec::new();
+        add_root(&mut found, "src".to_string());
+        add_root(&mut found, "src/".to_string());
+        add_root(&mut found, "./src".to_string());
+        add_root(&mut found, "src/deep/..".to_string());
+        // The first spelling is the one a file below it is printed with.
+        assert_eq!(given(&found), vec!["src"]);
     }
 }

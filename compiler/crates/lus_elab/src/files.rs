@@ -80,42 +80,59 @@ impl Files for DiskFiles {
         if !fs::metadata(dir).ok()?.is_dir() {
             return None;
         }
-        let mut found = Vec::new();
-        walk(Path::new(dir), &mut Vec::new(), &mut found)?;
+        let mut found = walk(Path::new(dir))?;
         found.sort();
         Some(found)
     }
 }
 
-/// Adds every `*.lus` file under `dir` to `found`. `below` holds the names
-/// that lead from the directory the walk started at to `dir`. It gives `None`
-/// when `dir` itself cannot be read; a directory below it that cannot be read
-/// is left out.
-fn walk(dir: &Path, below: &mut Vec<String>, found: &mut Vec<String>) -> Option<()> {
-    for entry in fs::read_dir(dir).ok()?.flatten() {
-        // The kind of the entry itself, so a link to a directory is not walked
-        // and a loop of links cannot turn the walk into a circle.
-        let Ok(kind) = entry.file_type() else {
-            continue;
+/// Every `*.lus` file under `top`, each as the path below it, in no order. It
+/// gives `None` when `top` itself cannot be read; a directory below it that
+/// cannot be read is left out.
+///
+/// The directories that are still to be read are held in a `Vec` and not in
+/// the call stack, so that a deep tree cannot fill it.
+fn walk(top: &Path) -> Option<Vec<String>> {
+    let mut found = Vec::new();
+    let mut stack = vec![(top.to_path_buf(), String::new())];
+    let mut at_top = true;
+    while let Some((dir, below)) = stack.pop() {
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            // Only the first turn reads the directory the walk starts at.
+            Err(_) if at_top => return None,
+            Err(_) => continue,
         };
-        let path = entry.path();
-        below.push(entry.file_name().to_string_lossy().into_owned());
-        if kind.is_dir() {
-            let _ = walk(&path, below, found);
-        } else if path.extension().is_some_and(|end| end == "lus") {
-            found.push(below.join("/"));
+        at_top = false;
+        for entry in entries.flatten() {
+            // The kind of the entry itself, so a link to a directory is not
+            // walked and a loop of links cannot turn the walk into a circle.
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = if below.is_empty() {
+                name
+            } else {
+                format!("{below}/{name}")
+            };
+            if kind.is_dir() {
+                stack.push((entry.path(), path));
+            } else if entry.path().extension().is_some_and(|end| end == "lus") {
+                found.push(path);
+            }
         }
-        below.pop();
     }
-    Some(())
+    Some(found)
 }
 
 /// What the file system said, as a [`ReadError`].
 fn of_io(error: io::Error) -> ReadError {
-    if error.kind() == io::ErrorKind::NotFound {
-        ReadError::NotFound
-    } else {
-        ReadError::Other(error.to_string())
+    match error.kind() {
+        // A root that is a plain file has no file below it, as one that is not
+        // there has none: the run asks the next root and says nothing.
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => ReadError::NotFound,
+        _ => ReadError::Other(error.to_string()),
     }
 }
 
@@ -168,14 +185,15 @@ mod memory {
         }
 
         fn identity(&self, path: &str) -> Option<String> {
-            // The normalized path names one file, so `./a.lus` and `a.lus` are
-            // one module, which is what the disk gives through `canonicalize`.
+            // The plain path names one file, so `./a.lus`, `a.lus` and
+            // `b/../a.lus` are one module here as `canonicalize` makes them one
+            // on a disk.
             self.map.get(path)?;
-            Some(memory_files::normalize(path))
+            Some(memory_files::plain(path))
         }
 
         fn list(&self, dir: &str) -> Option<Vec<String>> {
-            let dir = memory_files::normalize(dir);
+            let dir = memory_files::plain(dir);
             let prefix = if dir.is_empty() {
                 String::new()
             } else if dir.ends_with('/') {
@@ -183,17 +201,21 @@ mod memory {
             } else {
                 format!("{dir}/")
             };
+            let mut below_it = false;
             let mut found = Vec::new();
             for path in self.map.paths() {
                 let Some(below) = path.strip_prefix(prefix.as_str()) else {
                     continue;
                 };
+                // A map holds files only, so a directory is a path that files
+                // sit below. One with no `*.lus` file is still a directory,
+                // and the disk answers for it with an empty list.
+                below_it = true;
                 if below.ends_with(".lus") {
                     found.push(below.to_string());
                 }
             }
-            // A path with no file under it is not a directory of this map.
-            if found.is_empty() {
+            if !below_it {
                 return None;
             }
             found.sort();
@@ -228,8 +250,15 @@ mod tests {
     #[test]
     fn two_spellings_of_one_path_have_one_identity() {
         let files = MemoryFiles::with(&[("src/a.lus", "")]);
-        assert_eq!(files.identity("src/a.lus"), files.identity("./src/a.lus"));
+        let one = files.identity("src/a.lus");
+        assert!(one.is_some());
+        assert_eq!(files.identity("./src/a.lus"), one);
+        assert_eq!(files.identity("src//a.lus"), one);
+        assert_eq!(files.identity("src/deep/../a.lus"), one);
+        assert_eq!(files.identity("./src/./a.lus"), one);
         assert_eq!(files.identity("src/b.lus"), None);
+        // A file that is read by either spelling is the same file.
+        assert_eq!(files.read("src/deep/../a.lus"), files.read("src/a.lus"));
     }
 
     #[test]
@@ -243,8 +272,41 @@ mod tests {
             files.list("src"),
             Some(vec!["a.lus".to_string(), "deep/b.lus".to_string()])
         );
+        assert_eq!(files.list("./src/"), files.list("src"));
         assert_eq!(files.list("src/a.lus"), None);
         assert_eq!(files.list("nowhere"), None);
+    }
+
+    #[test]
+    fn a_directory_in_memory_with_no_lus_file_lists_nothing() {
+        // The disk answers for such a directory with an empty list, so the map
+        // does too: it is a directory, and it holds no module.
+        let files = MemoryFiles::with(&[("notes/one.txt", ""), ("notes/two.md", "")]);
+        assert_eq!(files.list("notes"), Some(Vec::new()));
+    }
+
+    #[test]
+    fn the_disk_lists_a_directory_with_no_lus_file_as_empty() {
+        let root = lus_testkit::repo_root();
+        // The plan of the compiler is all Markdown, so it holds no module.
+        assert_eq!(
+            DiskFiles.list(&root.join("compiler/plan").to_string_lossy()),
+            Some(Vec::new())
+        );
+    }
+
+    #[test]
+    fn a_root_that_is_not_a_directory_has_no_file() {
+        // `CLAUDE.md/prelude.lus` is `ENOTDIR`, which is a file that is not
+        // there: the run asks the next root instead of stopping at this one.
+        let root = lus_testkit::repo_root();
+        let path = root.join("CLAUDE.md/prelude.lus");
+        assert_eq!(
+            DiskFiles.read(&path.to_string_lossy()),
+            Err(ReadError::NotFound)
+        );
+        assert_eq!(DiskFiles.identity(&path.to_string_lossy()), None);
+        assert_eq!(DiskFiles.list(&path.to_string_lossy()), None);
     }
 
     #[test]
