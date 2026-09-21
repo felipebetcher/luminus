@@ -25,8 +25,9 @@ use lus_backend::layout::{Layouts, Target};
 use lus_backend::llvm::ty::symbol_declaration;
 use lus_backend::llvm::{EmitError, EmitOptions, emit};
 use lus_backend::rir::parse::parse_program;
+use lus_backend::rir::verify::verify;
 use lus_backend::rir::{
-    CArg, CType, Lay, LayoutId, Program, StructDef, Symbol, SymbolId, Ty, VariantId,
+    CArg, CType, Lay, LayoutId, Program, StructDef, Symbol, SymbolId, Ty, ValueId, VariantId,
 };
 
 /// The C declarations every prototype below is written over.
@@ -43,6 +44,8 @@ struct pp { void *a; void *b; };
 struct inner { uint64_t a; void *b; };
 struct nest { struct inner in; };
 struct nest3 { uint64_t a; struct inner in; };
+struct v1 { uint64_t tag; };
+struct v3 { uint64_t tag; };
 struct OptionI64 { uint64_t tag; union { uint64_t some; } payload; };
 struct Either { uint64_t tag; union { uint64_t word; void *address; } payload; };
 struct Swapped { uint64_t tag; union { void *address; uint64_t word; } payload; };
@@ -51,7 +54,9 @@ struct Wide { uint64_t tag; union { struct { uint64_t a; uint64_t b; } big; } pa
 
 /// The same types in the text form of the RIR. A variant crosses as the tag
 /// and the payload of m5.md A3, which is the struct with a union above it.
-const RIR_TYPES: &str = r#"variant OptionI64 { some(i64); none; }
+const RIR_TYPES: &str = r#"variant Dec { yes; no; }
+variant Colour { red; green; blue; }
+variant OptionI64 { some(i64); none; }
 variant Either { word(i64); address(ptr); }
 variant Swapped { address(ptr); word(i64); }
 variant Wide { big(i64, i64); none; }
@@ -66,6 +71,8 @@ layout pp = struct { ptr, ptr }
 layout inner = struct { i64, ptr }
 layout nest = struct { inner }
 layout nest3 = struct { i64, inner }
+layout v1 = struct { Dec }
+layout v3 = struct { Colour }
 "#;
 
 /// One prototype the C compiler and this crate have to agree on.
@@ -366,6 +373,125 @@ const CASES: &[Case] = &[
         result: "struct Wide",
         params: &[],
         symbol: "symbol g_wide() -> Wide",
+    },
+    // A one word struct that finds no register. `clang` lets the one eightbyte
+    // land on the stack as a plain `i64` and does not go through `byval`, and
+    // it writes `i64` there whatever the word holds: an address as well, and a
+    // struct that stands for a variant with no field as well.
+    Case {
+        name: "f_w1_after6",
+        result: "void",
+        params: &[
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "struct w1",
+        ],
+        symbol: "symbol f_w1_after6(i64, i64, i64, i64, i64, i64, w1)",
+    },
+    Case {
+        name: "f_p1_after6",
+        result: "void",
+        params: &[
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "struct p1",
+        ],
+        symbol: "symbol f_p1_after6(i64, i64, i64, i64, i64, i64, p1)",
+    },
+    Case {
+        name: "f_v1_after6",
+        result: "void",
+        params: &[
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "struct v1",
+        ],
+        symbol: "symbol f_v1_after6(i64, i64, i64, i64, i64, i64, v1)",
+    },
+    Case {
+        name: "f_v3_after6",
+        result: "void",
+        params: &[
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "struct v3",
+        ],
+        symbol: "symbol f_v3_after6(i64, i64, i64, i64, i64, i64, v3)",
+    },
+    Case {
+        name: "f_w1_after7",
+        result: "void",
+        params: &[
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "struct w1",
+        ],
+        symbol: "symbol f_w1_after7(i64, i64, i64, i64, i64, i64, i64, w1)",
+    },
+    Case {
+        name: "f_p1_after7",
+        result: "void",
+        params: &[
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "struct p1",
+        ],
+        symbol: "symbol f_p1_after7(i64, i64, i64, i64, i64, i64, i64, p1)",
+    },
+    // The same struct with one register free: it keeps the type of its word.
+    Case {
+        name: "f_p1_after5",
+        result: "void",
+        params: &[
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "struct p1",
+        ],
+        symbol: "symbol f_p1_after5(i64, i64, i64, i64, i64, p1)",
+    },
+    // With a result through memory the fifth word fills the registers, so the
+    // very same parameter list ends on the stack.
+    Case {
+        name: "g_w3_p1_after5",
+        result: "struct w3",
+        params: &[
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "struct p1",
+        ],
+        symbol: "symbol g_w3_p1_after5(i64, i64, i64, i64, i64, p1) -> w3",
     },
     Case {
         name: "f_option_after5",
@@ -1116,4 +1242,135 @@ fn a_c_type_of_more_parts_than_the_abi_reads_is_answered() {
         Err(_) => None,
     };
     assert_eq!(pass, Some(Pass::Memory { size: 2048 }));
+}
+
+/// A tower of `depth` levels of `struct { A, A }` over a struct with no field,
+/// with `top` as one more layout above it when it is given.
+///
+/// The tower has twice as many nodes at every level and not one leaf, so a
+/// walk bounded by what it FINDS never comes back from it. The verifier takes
+/// such a program, so `abi/` has to answer it.
+fn empty_tower(depth: u32, top: Option<Vec<Lay>>) -> Program {
+    let mut program = Program::new();
+    program.layouts.push(StructDef {
+        name: "E0".to_string(),
+        fields: Vec::new(),
+    });
+    for level in 1..=depth {
+        let below = Lay::Struct(LayoutId::new(level - 1));
+        program.layouts.push(StructDef {
+            name: format!("E{level}"),
+            fields: vec![below, below],
+        });
+    }
+    if let Some(fields) = top {
+        program.layouts.push(StructDef {
+            name: "Top".to_string(),
+            fields,
+        });
+    }
+    program
+}
+
+/// Adds `symbol lus_take(LAYOUT) -> i64` and a `start` that calls it with
+/// `leaves`, and says `start` is the main.
+fn takes_a_struct(program: &mut Program, layout: LayoutId, leaves: Vec<ValueId>) {
+    use lus_backend::rir::{Block, End, FuncId, Function, FunctionFacts, Inst, Op};
+    program.symbols.push(Symbol {
+        name: "lus_take".to_string(),
+        params: vec![CType::Struct(layout)],
+        result: Some(CType::Leaf(Ty::I64)),
+    });
+    let mut insts = vec![Inst {
+        results: vec![ValueId::new(0)],
+        op: Op::ConstI64(7),
+    }];
+    insts.push(Inst {
+        results: vec![ValueId::new(1)],
+        op: Op::CallSymbol {
+            symbol: SymbolId::new(0),
+            args: vec![CArg::Struct(layout, leaves)],
+        },
+    });
+    program.functions.push(Function {
+        name: "start".to_string(),
+        results: Vec::new(),
+        blocks: vec![Block {
+            params: Vec::new(),
+            insts,
+            end: End::Return(Vec::new()),
+        }],
+        cycle: None,
+        facts: FunctionFacts::default(),
+    });
+    program.main = Some(FuncId::new(0));
+}
+
+/// The program is one the verifier takes, or the test fails: what `abi/`
+/// answers only matters for a program it was promised.
+fn verified(program: &Program) {
+    if let Err(found) = verify(program) {
+        let lines: Vec<String> = found.iter().map(ToString::to_string).collect();
+        panic!("the program does not verify:\n{}", lines.join("\n"));
+    }
+}
+
+/// How long a walk over layouts may take. Everything here is microseconds; the
+/// bound is only there so that a walk that went back to two steps for every
+/// level fails instead of hanging the suite.
+const SOON: std::time::Duration = std::time::Duration::from_secs(2);
+
+#[test]
+fn a_tower_of_empty_structs_does_not_cross_and_says_so_at_once() {
+    // The reviewer's shape: 40 levels of `struct { A, A }` over an empty
+    // struct. Its size is 0, so it is refused from its size before anything
+    // walks over it.
+    let started = std::time::Instant::now();
+    let mut program = empty_tower(40, None);
+    takes_a_struct(&mut program, LayoutId::new(40), Vec::new());
+    verified(&program);
+    for target in [Target::Arm64Apple, Target::X8664Linux] {
+        let found = emit(&program, target, EmitOptions { facts: true });
+        assert!(
+            matches!(&found, Err(EmitError::Broken(what)) if what.contains("empty struct")),
+            "{found:?}"
+        );
+    }
+    let took = started.elapsed();
+    assert!(took < SOON, "it took {took:?}");
+}
+
+#[test]
+fn a_word_beside_a_tower_of_empty_structs_crosses_as_that_one_word() {
+    // The same tower under a word. The struct is eight bytes and holds one
+    // leaf, so it crosses in one register; the tower beside it holds no scalar
+    // and the walk steps over it instead of going into it.
+    let started = std::time::Instant::now();
+    let mut program = empty_tower(
+        40,
+        Some(vec![Lay::Leaf(Ty::I64), Lay::Struct(LayoutId::new(40))]),
+    );
+    let top = LayoutId::new(41);
+    takes_a_struct(&mut program, top, vec![ValueId::new(0)]);
+    verified(&program);
+    let found = layouts(&program, Target::X8664Linux);
+    let crossed = crossing(&program, &found, CType::Struct(top));
+    let pass = match &crossed {
+        Ok(found) => Some(found.pass),
+        Err(_) => None,
+    };
+    assert_eq!(pass, Some(Pass::Words(1)), "{crossed:?}");
+    for target in [Target::Arm64Apple, Target::X8664Linux] {
+        let text = emit(&program, target, EmitOptions { facts: true });
+        let text = match text {
+            Ok(text) => text,
+            Err(error) => panic!("it has no LLVM IR for {}: {error}", target.triple()),
+        };
+        assert!(
+            text.contains("declare i64 @lus_take(i64 noundef)"),
+            "{text}"
+        );
+    }
+    let took = started.elapsed();
+    assert!(took < SOON, "it took {took:?}");
 }

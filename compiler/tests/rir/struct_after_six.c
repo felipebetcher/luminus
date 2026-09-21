@@ -32,3 +32,35 @@ long long lus_compete(long long a, long long b, long long c, long long d,
                       struct pair p, struct pair q, long long g) {
     return a + b + c + d + p.a + p.b + q.a + q.b + g;
 }
+
+// A struct of ONE word after six words. C does not put it through memory: the
+// one eightbyte lands on the stack as a plain word. The three below are the
+// three things that one word can hold.
+
+struct one {
+    long long a;
+};
+
+struct cell {
+    long long *a;
+};
+
+struct flag {
+    unsigned long long tag;
+};
+
+long long lus_one_after_six(long long a, long long b, long long c, long long d,
+                            long long e, long long f, struct one s) {
+    return a + b + c + d + e + f + s.a;
+}
+
+// The address has to arrive as an address, whatever LLVM type it crossed in.
+long long lus_cell_after_six(long long a, long long b, long long c, long long d,
+                             long long e, long long f, struct cell s) {
+    return a + b + c + d + e + f + *s.a;
+}
+
+long long lus_flag_after_six(long long a, long long b, long long c, long long d,
+                             long long e, long long f, struct flag s) {
+    return a + b + c + d + e + f + (long long)s.tag;
+}

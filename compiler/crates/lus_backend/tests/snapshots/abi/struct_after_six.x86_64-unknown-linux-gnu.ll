@@ -2,9 +2,14 @@
 target triple = "x86_64-unknown-linux-gnu"
 
 declare i32 @putchar(i32 noundef)
+declare ptr @malloc(i64 noundef)
+declare void @free(ptr noundef)
 declare i64 @lus_after_six(i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef, ptr noundef byval([2 x i64]) align 8)
 declare i64 @lus_after_five(i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef, ptr noundef byval([2 x i64]) align 8)
 declare i64 @lus_compete(i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef, ptr noundef byval([2 x i64]) align 8, i64 noundef)
+declare i64 @lus_one_after_six(i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef)
+declare i64 @lus_cell_after_six(i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef)
+declare i64 @lus_flag_after_six(i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef)
 
 ; function print_u64
 define internal fastcc void @f.print_u64(i64 noundef %v0) nounwind {
@@ -52,32 +57,58 @@ b0:
   %t.1 = alloca [2 x i64], align 8
   %t.2 = alloca [2 x i64], align 8
   %t.3 = alloca [2 x i64], align 8
+  %t.4 = alloca [1 x i64], align 8
+  %t.5 = alloca [1 x i64], align 8
+  %t.6 = alloca [1 x i64], align 8
   store i64 3, ptr %t.0
-  %t.4 = getelementptr i8, ptr %t.0, i64 8
-  store i64 3, ptr %t.4
-  %t.5 = call i64 @lus_after_six(i64 noundef 1, i64 noundef 2, i64 noundef 3, i64 noundef 4, i64 noundef 5, i64 noundef 6, ptr noundef byval([2 x i64]) align 8 %t.0)
-  %v7 = freeze i64 %t.5
+  %t.7 = getelementptr i8, ptr %t.0, i64 8
+  store i64 3, ptr %t.7
+  %t.8 = call i64 @lus_after_six(i64 noundef 1, i64 noundef 2, i64 noundef 3, i64 noundef 4, i64 noundef 5, i64 noundef 6, ptr noundef byval([2 x i64]) align 8 %t.0)
+  %v7 = freeze i64 %t.8
   call fastcc void @f.print_line(i64 noundef %v7)
   store i64 3, ptr %t.1
-  %t.6 = getelementptr i8, ptr %t.1, i64 8
-  store i64 3, ptr %t.6
-  %t.7 = call i64 @lus_after_five(i64 noundef 1, i64 noundef 2, i64 noundef 3, i64 noundef 4, i64 noundef 5, ptr noundef byval([2 x i64]) align 8 %t.1)
-  %v8 = freeze i64 %t.7
+  %t.9 = getelementptr i8, ptr %t.1, i64 8
+  store i64 3, ptr %t.9
+  %t.10 = call i64 @lus_after_five(i64 noundef 1, i64 noundef 2, i64 noundef 3, i64 noundef 4, i64 noundef 5, ptr noundef byval([2 x i64]) align 8 %t.1)
+  %v8 = freeze i64 %t.10
   call fastcc void @f.print_line(i64 noundef %v8)
   store i64 1, ptr %t.2
-  %t.8 = getelementptr i8, ptr %t.2, i64 8
-  store i64 2, ptr %t.8
-  %t.9 = load i64, ptr %t.2
-  %t.10 = freeze i64 %t.9
   %t.11 = getelementptr i8, ptr %t.2, i64 8
-  %t.12 = load i64, ptr %t.11
+  store i64 2, ptr %t.11
+  %t.12 = load i64, ptr %t.2
   %t.13 = freeze i64 %t.12
+  %t.14 = getelementptr i8, ptr %t.2, i64 8
+  %t.15 = load i64, ptr %t.14
+  %t.16 = freeze i64 %t.15
   store i64 3, ptr %t.3
-  %t.14 = getelementptr i8, ptr %t.3, i64 8
-  store i64 4, ptr %t.14
-  %t.15 = call i64 @lus_compete(i64 noundef 1, i64 noundef 2, i64 noundef 3, i64 noundef 4, i64 noundef %t.10, i64 noundef %t.13, ptr noundef byval([2 x i64]) align 8 %t.3, i64 noundef 7)
-  %v9 = freeze i64 %t.15
+  %t.17 = getelementptr i8, ptr %t.3, i64 8
+  store i64 4, ptr %t.17
+  %t.18 = call i64 @lus_compete(i64 noundef 1, i64 noundef 2, i64 noundef 3, i64 noundef 4, i64 noundef %t.13, i64 noundef %t.16, ptr noundef byval([2 x i64]) align 8 %t.3, i64 noundef 7)
+  %v9 = freeze i64 %t.18
   call fastcc void @f.print_line(i64 noundef %v9)
+  %t.19 = call ptr @malloc(i64 noundef 8)
+  %v11 = freeze ptr %t.19
+  store i64 100, ptr %v11
+  store i64 7, ptr %t.4
+  %t.20 = load i64, ptr %t.4
+  %t.21 = freeze i64 %t.20
+  %t.22 = call i64 @lus_one_after_six(i64 noundef 1, i64 noundef 2, i64 noundef 3, i64 noundef 4, i64 noundef 5, i64 noundef 6, i64 noundef %t.21)
+  %v13 = freeze i64 %t.22
+  call fastcc void @f.print_line(i64 noundef %v13)
+  store ptr %v11, ptr %t.5
+  %t.23 = load i64, ptr %t.5
+  %t.24 = freeze i64 %t.23
+  %t.25 = call i64 @lus_cell_after_six(i64 noundef 1, i64 noundef 2, i64 noundef 3, i64 noundef 4, i64 noundef 5, i64 noundef 6, i64 noundef %t.24)
+  %v14 = freeze i64 %t.25
+  call fastcc void @f.print_line(i64 noundef %v14)
+  %t.26 = zext i1 true to i64
+  store i64 %t.26, ptr %t.6
+  %t.27 = load i64, ptr %t.6
+  %t.28 = freeze i64 %t.27
+  %t.29 = call i64 @lus_flag_after_six(i64 noundef 1, i64 noundef 2, i64 noundef 3, i64 noundef 4, i64 noundef 5, i64 noundef 6, i64 noundef %t.28)
+  %v16 = freeze i64 %t.29
+  call fastcc void @f.print_line(i64 noundef %v16)
+  call void @free(ptr noundef %v11)
   ret void
 }
 

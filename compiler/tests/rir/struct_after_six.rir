@@ -7,17 +7,31 @@
 // whole. `lus_compete` takes four words and then two structs of two: the first
 // takes the last two registers, the second does not fit, and the word after
 // them is passed all the same.
+// The last three take a struct of ONE word after six words. That one does not
+// go through memory: a struct of one word that finds no register lands on the
+// stack as a plain word, which is what C does with it, and it does so whatever
+// the word holds: a number, an address, or the tag of a variant with no field.
 // What it stands for: a call of a C function with many arguments, where the
 // ABI and not the emitter decides where each one goes (lang.md 5).
 // What it prints: 27, the sum of 1 to 6 and of the pair {3, 3}; 21, the sum of
-// 1 to 5 and of that pair; then 27, the sum of 1 to 4, of both pairs and of 7.
+// 1 to 5 and of that pair; 27, the sum of 1 to 4, of both pairs and of 7; then
+// 28, 121 and 22, the sum of 1 to 6 and the one word of each last struct: the
+// number 7, the 100 C read through the address, and the tag of `no`.
 
 variant Dec { yes; no; }
 layout Pair = struct { i64, i64 }
+layout One = struct { i64 }
+layout Cell = struct { ptr }
+layout Flag = struct { Dec }
 symbol putchar(int) -> int
+symbol malloc(i64) -> ptr
+symbol free(ptr)
 symbol lus_after_six(i64, i64, i64, i64, i64, i64, Pair) -> i64
 symbol lus_after_five(i64, i64, i64, i64, i64, Pair) -> i64
 symbol lus_compete(i64, i64, i64, i64, Pair, Pair, i64) -> i64
+symbol lus_one_after_six(i64, i64, i64, i64, i64, i64, One) -> i64
+symbol lus_cell_after_six(i64, i64, i64, i64, i64, i64, Cell) -> i64
+symbol lus_flag_after_six(i64, i64, i64, i64, i64, i64, Flag) -> i64
 
 // Prints an i64 in decimal, with no line end. There is no `div` op, so ten is
 // taken away again and again: what is left under ten is the last digit, and
@@ -74,6 +88,18 @@ b0():
     call print_line(v8)
     v9 = callsymbol lus_compete(v0, v1, v2, v3, Pair{v0, v1}, Pair{v2, v3}, v6)
     call print_line(v9)
+    v10 = const 8
+    v11 = callsymbol malloc(v10)
+    v12 = const 100
+    store v11, v12
+    v13 = callsymbol lus_one_after_six(v0, v1, v2, v3, v4, v5, One{v6})
+    call print_line(v13)
+    v14 = callsymbol lus_cell_after_six(v0, v1, v2, v3, v4, v5, Cell{v11})
+    call print_line(v14)
+    v15 = make Dec.no()
+    v16 = callsymbol lus_flag_after_six(v0, v1, v2, v3, v4, v5, Flag{v15})
+    call print_line(v16)
+    callsymbol free(v11)
     return
 }
 

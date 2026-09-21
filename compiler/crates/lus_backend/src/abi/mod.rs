@@ -35,9 +35,11 @@ use crate::rir::{CType, Lay, LayoutId, Program, Symbol, Ty, VariantId};
 /// How many integer registers the C ABI of x86-64 hands arguments in.
 const INTEGER_REGISTERS: u8 = 6;
 
-/// The most parts one C type may be taken into. A struct of forty thousand
-/// bytes by value is not a program anyone writes, and the bound keeps the
-/// walks below total on a program the verifier let through.
+/// The most nodes a walk over one C type may visit: its leaves, the structs
+/// above them, and the tag and the fields of each variant. A struct of forty
+/// thousand bytes by value is not a program anyone writes, and the bound is on
+/// what is VISITED and not on what is found, so that a shape with more nodes
+/// than leaves is bounded too.
 const MOST_PARTS: usize = 4096;
 
 /// How one parameter or one result of a C function crosses.
@@ -87,8 +89,16 @@ impl std::fmt::Display for AbiError {
     }
 }
 
-/// The LLVM type of one machine word that crosses. An address stays an
-/// address, so nothing is ever a `ptrtoint`.
+/// The LLVM type of one machine word that crosses.
+///
+/// An address stays an address wherever the C ABI lets it: word by word on
+/// x86-64, and on arm64 for a struct whose every scalar is an address. It does
+/// not everywhere. A mixed struct on arm64 is `[2 x i64]`, a struct result on
+/// arm64 is a word array whatever it holds, and a one-word struct that finds
+/// no register on x86-64 is one plain `i64`. In each of those an address
+/// crosses as a word, which `clang` writes as a `ptrtoint` of the value; the
+/// emitter has the value in a block of memory already, so it stores an address
+/// and loads a word and writes no `ptrtoint` of its own.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Word {
     /// `i64`.
@@ -131,6 +141,11 @@ pub struct Crossing {
     /// True when every scalar it holds is an address. `clang` writes a pointer
     /// and not a word for such a struct on arm64.
     pub all_pointers: bool,
+    /// True when this parameter is a `Words(1)` that found no register free,
+    /// so its one word lands on the stack. `clang` coerces such a struct to a
+    /// plain `i64` whatever its word holds, and does not go through `byval`.
+    /// Only the register counting of x86-64 sets it.
+    pub on_stack: bool,
     /// Where each of its leaves sits, when it crosses through a block of
     /// memory. A leaf that crosses on its own has none.
     pub leaves: Vec<LeafPlace>,
@@ -181,7 +196,7 @@ pub fn crossings(
     if target == Target::X8664Linux {
         count_registers(
             &mut passes,
-            &params,
+            &mut params,
             result.as_ref().map(|found| found.pass),
         );
     }
@@ -195,11 +210,16 @@ pub fn crossings(
     })
 }
 
-/// The register counting of x86-64 System V. A struct is never split between
-/// registers and the stack, so a `Words` that does not fit goes through memory
-/// whole and takes no register at all; the arguments after it still take what
-/// is free.
-fn count_registers(passes: &mut [Pass], params: &[Crossing], result: Option<Pass>) {
+/// The register counting of x86-64 System V.
+///
+/// A struct is never split between registers and the stack, so a `Words(2)`
+/// that does not fit goes through memory whole and takes no register at all. A
+/// `Words(1)` that finds none stays a `Words(1)`: `clang` lets one eightbyte
+/// land on the stack as a plain `i64` and does not go through `byval`, so the
+/// pass does not change and only the type of its word does
+/// ([`Crossing::on_stack`]). The arguments after either still take what is
+/// free.
+fn count_registers(passes: &mut [Pass], params: &mut [Crossing], result: Option<Pass>) {
     let mut free = INTEGER_REGISTERS;
     if matches!(result, Some(Pass::Memory { .. })) {
         // The address the result is written to is the first argument.
@@ -211,6 +231,8 @@ fn count_registers(passes: &mut [Pass], params: &[Crossing], result: Option<Pass
             Pass::Words(count) => {
                 if free >= count {
                     free -= count;
+                } else if count <= 1 {
+                    found.on_stack = true;
                 } else {
                     *pass = Pass::Memory { size: found.size };
                 }
@@ -252,6 +274,12 @@ pub fn crossing(program: &Program, layouts: &Layouts, ctype: CType) -> Result<Cr
                     AbiError::Broken(format!("the struct `{}` has no layout", def.name))
                 })?
                 .size;
+            // A struct of size 0 is refused from its size, before anything
+            // walks over it: it holds no scalar however deep it is, and a tree
+            // of empty structs has more nodes than leaves.
+            if size == 0 {
+                return Err(AbiError::EmptyStruct(def.name.clone()));
+            }
             let leaves = leaf_places(program, layouts, id)?;
             aggregate(program, layouts, ctype, &def.name, size, leaves)
         }
@@ -265,6 +293,7 @@ fn direct(size: u64) -> Crossing {
         size,
         words: Vec::new(),
         all_pointers: false,
+        on_stack: false,
         leaves: Vec::new(),
     }
 }
@@ -290,6 +319,7 @@ fn aggregate(
             size,
             words: Vec::new(),
             all_pointers: false,
+            on_stack: false,
             leaves,
         });
     }
@@ -314,6 +344,8 @@ fn aggregate(
         size,
         words,
         all_pointers,
+        // Only the register counting knows, and it runs over a whole symbol.
+        on_stack: false,
         leaves,
     })
 }
@@ -356,8 +388,10 @@ fn leaf_places(
 ) -> Result<Vec<LeafPlace>, AbiError> {
     let mut found = Vec::new();
     let mut stack = vec![Part::Struct(id, 0)];
+    let mut visited = 0usize;
     while let Some(part) = stack.pop() {
-        if found.len() >= MOST_PARTS {
+        visited = visited.saturating_add(1);
+        if visited > MOST_PARTS {
             return Err(too_many());
         }
         match part {
@@ -379,7 +413,14 @@ fn leaf_places(
     Ok(found)
 }
 
-/// The fields of one struct with the byte each of them sits at.
+/// The fields of one struct with the byte each of them sits at, the ones that
+/// hold nothing left out.
+///
+/// A field of size 0 is a struct of empty structs, however deep it goes, and
+/// it holds no scalar and no leaf. Leaving it out here is what `layout_leaves`
+/// comes out with anyway, and it is what keeps both walks below linear in what
+/// they find: without it, a struct of two of a struct of two of an empty
+/// struct, thirty deep, is a billion nodes and not one leaf.
 fn struct_fields(
     program: &Program,
     layouts: &Layouts,
@@ -402,6 +443,18 @@ fn struct_fields(
             ))
         })?;
         let at = base.checked_add(inside).ok_or_else(past)?;
+        let holds = layouts
+            .of_lay(*field)
+            .ok_or_else(|| {
+                AbiError::Broken(format!(
+                    "the field {number} of the struct `{}` has no layout",
+                    def.name
+                ))
+            })?
+            .size;
+        if holds == 0 {
+            continue;
+        }
         found.push((*field, at));
     }
     Ok(found)
@@ -435,8 +488,10 @@ fn scalar_parts(
         CType::Leaf(ty) => vec![Scalar::Leaf(ty, 0)],
         CType::Struct(id) => vec![Scalar::Struct(id, 0)],
     };
+    let mut visited = 0usize;
     while let Some(part) = stack.pop() {
-        if found.len() >= MOST_PARTS {
+        visited = visited.saturating_add(1);
+        if visited > MOST_PARTS {
             return Err(too_many());
         }
         match part {
@@ -521,9 +576,11 @@ fn too_many() -> AbiError {
 
 /// The LLVM type of each word a struct crosses in as an ARGUMENT, in order.
 ///
-/// On x86-64 each word keeps what sits at its offset. On arm64 `clang` writes
-/// one type for the whole struct: a pointer when every scalar of it is an
-/// address, and a word otherwise.
+/// On x86-64 each word keeps what sits at its offset, unless the struct found
+/// no register: `clang` coerces the one eightbyte that lands on the stack to a
+/// plain `i64` ([`Crossing::on_stack`]). On arm64 `clang` writes one type for
+/// the whole struct: a pointer when every scalar of it is an address, and a
+/// word otherwise.
 pub fn parameter_words(target: Target, found: &Crossing) -> Vec<Word> {
     match target {
         Target::Arm64Apple => {
@@ -534,6 +591,7 @@ pub fn parameter_words(target: Target, found: &Crossing) -> Vec<Word> {
             };
             vec![kind; found.words.len()]
         }
+        Target::X8664Linux if found.on_stack => vec![Word::Int; found.words.len()],
         Target::X8664Linux => found.words.clone(),
     }
 }
@@ -712,6 +770,10 @@ mod tests {
             StructDef {
                 name: "Both".to_string(),
                 fields: vec![Lay::Leaf(Ty::Ptr), Lay::Leaf(Ty::Ptr)],
+            },
+            StructDef {
+                name: "Address".to_string(),
+                fields: vec![Lay::Leaf(Ty::Ptr)],
             },
         ];
         program
@@ -896,6 +958,68 @@ mod tests {
         params.push(two);
         let found = abi(Target::Arm64Apple, &symbol(params, None));
         assert_eq!(found.params.last(), Some(&Pass::Words(2)));
+    }
+
+    /// How a symbol crosses, with what each parameter holds.
+    fn crossings_of(target: Target, symbol: &Symbol) -> Crossings {
+        match crossings(&program(), &layouts(target), target, symbol) {
+            Ok(found) => found,
+            Err(error) => panic!("`{}` does not cross: {error}", symbol.name),
+        }
+    }
+
+    #[test]
+    fn a_one_word_struct_with_no_register_free_stays_one_word_and_is_a_plain_i64() {
+        // `clang` lets one eightbyte land on the stack as an integer and does
+        // not go through `byval`, so the pass does not change; only the type of
+        // its word does, and an address becomes a word there too.
+        let address = CType::Struct(LayoutId::new(6));
+        let mut params = vec![CType::Leaf(Ty::I64); 6];
+        params.push(address);
+        let found = crossings_of(Target::X8664Linux, &symbol(params, None));
+        assert_eq!(found.abi.params.last(), Some(&Pass::Words(1)));
+        let last = found.params.last().expect("the struct");
+        assert!(last.on_stack);
+        assert_eq!(last.words, vec![Word::Pointer], "what sits there is a ptr");
+        assert_eq!(
+            parameter_words(Target::X8664Linux, last),
+            vec![Word::Int],
+            "and it crosses as a word all the same"
+        );
+        assert_eq!(
+            struct_parameters(Target::X8664Linux, Pass::Words(1), last),
+            vec!["i64 noundef".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_one_word_struct_that_finds_a_register_keeps_the_type_of_its_word() {
+        let address = CType::Struct(LayoutId::new(6));
+        let mut params = vec![CType::Leaf(Ty::I64); 5];
+        params.push(address);
+        let found = crossings_of(Target::X8664Linux, &symbol(params.clone(), None));
+        let last = found.params.last().expect("the struct");
+        assert!(!last.on_stack);
+        assert_eq!(
+            struct_parameters(Target::X8664Linux, Pass::Words(1), last),
+            vec!["ptr noundef".to_string()]
+        );
+        // The address of a result through memory takes the register that one
+        // was going to have, and then the same parameter list ends on the
+        // stack.
+        let three = CType::Struct(LayoutId::new(2));
+        let found = crossings_of(Target::X8664Linux, &symbol(params.clone(), Some(three)));
+        let last = found.params.last().expect("the struct");
+        assert!(last.on_stack);
+        assert_eq!(found.abi.params.last(), Some(&Pass::Words(1)));
+        // Nothing is counted on arm64, so nothing lands on the stack there.
+        let found = crossings_of(Target::Arm64Apple, &symbol(params, Some(three)));
+        let last = found.params.last().expect("the struct");
+        assert!(!last.on_stack);
+        assert_eq!(
+            struct_parameters(Target::Arm64Apple, Pass::Words(1), last),
+            vec!["ptr noundef".to_string()]
+        );
     }
 
     #[test]
