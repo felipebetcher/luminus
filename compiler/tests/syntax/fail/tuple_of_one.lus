@@ -1,0 +1,6 @@
+// tuple_of_one.lus
+// There is no tuple of one: `(e)` is grouping, so a final comma after a lone
+// element is an error (P6). The whole parenthesized form is on one line, so
+// the error is on that line wherever P6 puts its span.
+
+single = (a,);   //~ ERROR LUS0001

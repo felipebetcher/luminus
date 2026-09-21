@@ -1,0 +1,5 @@
+// chained_comparison.lus
+// `<` and `==` have no associativity (P7), so a second `<` at the same level
+// is the unexpected token and the error is on its line.
+
+compared = a < b < c;   //~ ERROR LUS0001

@@ -1,0 +1,10 @@
+// p5_by_name.lus
+// P5: a name and a `:` at the start of an argument make an argument by name,
+// and `decreases` is an ordinary name there. The same shape in a field
+// pattern binds an implicit field by name.
+
+measured = walk(next, tail, decreases: shorter(tail));
+
+made = vec.new(heap, 16, T: u64);
+
+bound = function (rest, k: k) { rest; };

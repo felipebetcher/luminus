@@ -1,0 +1,10 @@
+// path_in_a_match_pattern.lus
+// A path pattern rebinds a field and a binding is the only place that takes
+// one (P9). In a branch of a `match` the `.` is the unexpected token, so the
+// error is on the line of the branch.
+
+take = function (1 v: Cell) -> u64 {
+    match v {
+        a.b => 1,   //~ ERROR LUS0001
+    };
+};

@@ -1,0 +1,6 @@
+// loop_without_ends.lus
+// Every loop says how it ends. After the state list the parser wants
+// `decreases` or `unbounded` and finds the `{` of the body, so that `{` is
+// the unexpected token and the error is on its line.
+
+spin = loop go(n) { go(n); };   //~ ERROR LUS0001

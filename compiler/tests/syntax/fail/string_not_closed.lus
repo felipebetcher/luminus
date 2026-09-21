@@ -1,0 +1,8 @@
+// string_not_closed.lus
+// A string ends on the line it starts on, so this one is never closed. The
+// error is at the opening quote, on the line the string starts on. The `;` on
+// the next line ends the statement, so the parser has nothing to add.
+
+greeting = "hello
+;
+//~^^ ERROR LUS0003

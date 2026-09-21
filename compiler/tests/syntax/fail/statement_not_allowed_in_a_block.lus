@@ -1,0 +1,10 @@
+// statement_not_allowed_in_a_block.lus
+// `pub` and a declaration with no value are for the top level only (P1), so
+// each of them is an error where it stands. Each statement is on one line, so
+// each error is on its own line.
+
+value = function () -> u64 {
+    pub helper = 1;   //~ ERROR LUS0005
+    count: u64;       //~ ERROR LUS0005
+    helper;
+};

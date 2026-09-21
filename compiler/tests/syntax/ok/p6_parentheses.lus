@@ -1,0 +1,14 @@
+// p6_parentheses.lus
+// P6: one element in parentheses is grouping and makes no node. Two or more
+// are a tuple, a final comma is allowed, and an element may go by name as in
+// a call. Patterns read the same way.
+
+grouped = (1 + 2);
+pair = (found, same);
+trailing = (found, same,);
+named = (opened, content, others: o);
+
+unpack = function (1 both: Pair) -> u64 {
+    (left, right) = both;
+    left;
+};

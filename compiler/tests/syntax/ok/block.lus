@@ -1,0 +1,14 @@
+// block.lus
+// A block is statements between braces, each ended by `;`, and its value is
+// its last statement. A binding may declare a type, may take a pattern, and
+// may have exits after `else`.
+
+value = function (* limit: u64) -> u64 {
+    total = 0;
+    step: u64 = 1;
+    (lower, upper) = split(limit);
+    yes(room) = lower < upper else {
+        no(_) => 0,
+    };
+    total;
+};

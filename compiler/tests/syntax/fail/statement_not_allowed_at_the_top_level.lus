@@ -1,0 +1,7 @@
+// statement_not_allowed_at_the_top_level.lus
+// An expression statement belongs in a block. The scan of P1 meets the `;`
+// before any `=`, and at the top level that shape is a declaration without a
+// value, which this is not. The statement is on one line, so the error is on
+// that line.
+
+count(1);   //~ ERROR LUS0005

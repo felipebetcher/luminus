@@ -1,0 +1,6 @@
+// missing_paren.lus
+// An argument list that no `)` closes. After the argument `a` the parser
+// wants `,` or `)` and finds `;`, so the unexpected token is that `;` and the
+// error is on its line.
+
+value = f(a;   //~ ERROR LUS0001

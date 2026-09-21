@@ -1,0 +1,8 @@
+// import_after_a_definition.lus
+// Imports come before the first definition of a file. The error is on the
+// `import` that comes too late, and its note points at the first statement
+// that is not an import. The late import is still parsed.
+
+import memory;
+count = 1;
+import vec;   //~ ERROR LUS0006

@@ -1,0 +1,8 @@
+// p7_operators.lus
+// P7: `<` and `==` bind least, then `+` and `-`, then `/`, then the postfix
+// forms. Arithmetic is left associative, so the first line is
+// `((a + (b / 2)) - c) < d`. A field path binds tighter than any operator.
+
+order = a + b / 2 - c < d;
+paths = a.b + c.d;
+equal = x == y;

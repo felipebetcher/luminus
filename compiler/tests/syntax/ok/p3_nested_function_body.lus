@@ -1,0 +1,8 @@
+// p3_nested_function_body.lus
+// P3: no expression takes a `{` that follows it, so the body belongs to the
+// inner function and the outer one is a function type. Parentheses around the
+// result give the body to the outer one.
+
+inner_has_the_body = function (x: A) -> function (y: B) -> C { y; };
+
+outer_has_the_body = function (x: A) -> (function (y: B) -> C) { x; };

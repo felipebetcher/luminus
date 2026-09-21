@@ -1,0 +1,14 @@
+// loop.lus
+// A loop is a function called where it is written; its state is its
+// parameters and its name is the back edge. A state variable may leave out
+// its type, its first value, or both. The result type is optional and
+// `decreases` gives the measure.
+
+count = function (* upper: u64, * items: List(u64)) -> u64 {
+    loop go(items, lower: u64 = 0, seen = 0, rest: List(u64))
+        -> u64
+        decreases sub(nat(upper), nat(lower))
+    {
+        go(items, lower, seen, rest);
+    };
+};

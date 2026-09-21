@@ -1,0 +1,6 @@
+// named_lambda.lus
+// After the `)` that closes the list comes `{` and not `->`, so this is a
+// lambda (P2), and a lambda has no self name. Everything is on one line, so
+// the error is on that line.
+
+named = function f(a) { a; };   //~ ERROR LUS0001

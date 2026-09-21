@@ -1,0 +1,7 @@
+// number_then_name.lus
+// A number is digits and nothing else, so `12ab` lexes as the number `12` and
+// the name `ab`, with no error from the lexer. The value of the definition
+// ends at `12` and the parser then wants `;` and finds `ab`, so the error is
+// at that name, on this line.
+
+value = 12ab;   //~ ERROR LUS0001

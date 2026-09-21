@@ -1,0 +1,9 @@
+// bad_character.lus
+// `$` starts no token. The lexer makes one `Error` token for the run and
+// reports LUS0002 on it. The parser then has a value and an unexpected token
+// where it wants `;`, so LUS0001 lands on the same line. Two errors on one
+// line are two markers below it, each with one more caret.
+
+value = 1 $ 2;
+//~^ ERROR LUS0001
+//~^^ ERROR LUS0002

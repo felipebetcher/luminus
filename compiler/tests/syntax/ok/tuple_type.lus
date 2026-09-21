@@ -1,0 +1,7 @@
+// tuple_type.lus
+// A tuple type is a list of binders, each with its own mark. With a self name
+// a later field may mention an earlier one through it.
+
+Opened = tuple (1 world: World, 1 heap: Heap);
+
+Taken = tuple out (1 got: u64, same: Eq(u64, out.got, stored));

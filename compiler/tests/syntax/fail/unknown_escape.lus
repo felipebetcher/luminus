@@ -1,0 +1,7 @@
+// unknown_escape.lus
+// The escapes are `\n`, `\t`, `\\`, `\"`, `\0` and `\xHH`. A backslash before
+// anything else is an unknown escape, and its span is the backslash and the
+// character after it, so the error is on this line. Lexing goes on, the
+// string closes, and nothing else is reported.
+
+greeting = "a\qb";   //~ ERROR LUS0004

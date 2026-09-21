@@ -1,0 +1,9 @@
+// type_def.lus
+// An inductive type with a self name and parameters. A constructor may be
+// `pub`, may have no fields, may have fields with marks, and may declare its
+// own result type.
+
+Le = type Le(m: Nat, n: Nat) {
+    pub le_refl: Le(m, m);
+    le_step(k: Nat, * rest: Le(m, k)): Le(m, succ(k));
+};

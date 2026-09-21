@@ -1,0 +1,5 @@
+// bad_mark.lus
+// The only marks are `1` and `*` (P4). Another number at the start of a
+// binder is the unexpected token, so the error is on this line.
+
+weighed = function (2 a: u64) -> u64 { a; };   //~ ERROR LUS0001

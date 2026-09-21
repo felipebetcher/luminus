@@ -1,0 +1,10 @@
+// two_bad_statements.lus
+// Recovery is per statement: each bad statement gives one error at its
+// unexpected token, the parser skips to the `;` that ends it, and the good
+// statement between the two is parsed as usual.
+
+value = function () -> u64 {
+    a b;   //~ ERROR LUS0001
+    c;
+    d e;   //~ ERROR LUS0001
+};

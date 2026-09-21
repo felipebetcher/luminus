@@ -1,0 +1,7 @@
+// missing_semi.lus
+// A definition with no `;` after its value. The parser has the value `1` and
+// then wants `;`; what it finds is the name that starts the next statement,
+// so the unexpected token, and the error with it, is on the line below.
+
+count = 1
+total = 2;   //~ ERROR LUS0001

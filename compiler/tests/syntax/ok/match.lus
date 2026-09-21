@@ -1,0 +1,14 @@
+// match.lus
+// A `match` takes a scrutinee and a list of branches, each a pattern, `=>`
+// and an expression. A `match` with no branch is written too.
+
+first = function (1 items: List(u64)) -> Option(u64) {
+    match items {
+        nil => none,
+        cons(item, rest) => some(item),
+    };
+};
+
+never = function (1 bad: Empty) -> u64 {
+    match bad { };
+};

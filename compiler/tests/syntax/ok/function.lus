@@ -1,0 +1,18 @@
+// function.lus
+// A function with a body. The self name is optional and is the only way to
+// recurse. `decreases` gives the measure the recursion goes down on.
+
+add = function add(* a: Nat, * b: Nat) -> Nat {
+    match a {
+        zero => b,
+        succ(a1) => succ(add(a1, b)),
+    };
+};
+
+Lt = function (m: Nat, n: Nat) -> Type {
+    Le(succ(m), n);
+};
+
+walk = function walk(* n: Nat, * rest: List(u64)) -> Nat decreases length(rest) {
+    walk(n, rest);
+};

@@ -1,0 +1,8 @@
+// p2_function_or_lambda.lus
+// P2 looks at the token after the `)` that closes the list. The same text
+// `(x: A)` is a list of binders when `->` follows, and a list of field
+// patterns when the body follows at once.
+
+typed = function (x: A) -> u64 { x; };
+
+untyped = function (x: A) { x; };

@@ -1,0 +1,5 @@
+// empty_tuple.lus
+// There is no empty tuple (P6). Empty parentheses are a call with no
+// argument, never a value on their own, so the error is on this line.
+
+nothing = ();   //~ ERROR LUS0001
