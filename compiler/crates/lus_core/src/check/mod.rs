@@ -1,0 +1,161 @@
+//! The passes over the core (m3.md): typing of terms, positivity, recursion,
+//! what may not end, usage, erased definitions.
+//!
+//! A pass reads core terms and nothing else, and never changes one. What it
+//! infers goes into [`CheckInfo`]. What it refuses is a [`CheckError`], which
+//! is data: `lus_elab` knows spans and names and makes the diagnostic.
+
+pub mod count;
+pub mod ends;
+pub mod erased;
+pub mod positivity;
+pub mod recursion;
+pub mod typing;
+pub mod usage;
+
+use crate::ids::{CtorId, GlobalId, Mark, Name, Origin, TermId, TypeConId};
+
+/// What the passes inferred about a run. Each list is indexed by the id its
+/// comment names, and a pass grows it to the ids it has seen.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct CheckInfo {
+    /// The mark of each `Let`, by `LetId`.
+    pub let_marks: Vec<Mark>,
+    /// The marks of the state of each loop, by `FixId`. Empty for a function.
+    pub loop_marks: Vec<Vec<Mark>>,
+    /// Whether each global only works erased, by `GlobalId`.
+    pub erased: Vec<bool>,
+    /// Whether each global may not end, by `GlobalId`.
+    pub may_not_end: Vec<bool>,
+    /// For each type former, by `TypeConId`, whether each of its parameters is
+    /// only used strictly positively.
+    pub positive_params: Vec<Vec<bool>>,
+}
+
+/// Which row of `lang.md` section 10 an error of a pass is.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum CheckCode {
+    /// LUS4001: usage does not match the binder.
+    Usage,
+    /// LUS4002: an erased definition or an axiom is used at runtime.
+    ErasedDefinitionAtRuntime,
+    /// LUS4003: a runtime match on an erased value.
+    RuntimeMatchOnErased,
+    /// LUS5001: recursion is not structural.
+    NotStructural,
+    /// LUS5002: the loop name is not in tail position.
+    NotInTailPosition,
+    /// LUS5003: something that may not end is in an erased position.
+    MayNotEndInErasedPosition,
+    /// LUS5004: a type mentions itself where it is not strictly positive.
+    NotStrictlyPositive,
+}
+
+impl CheckCode {
+    /// The number of the code, as `lang.md` section 10 and `lus_diag` have it.
+    pub fn number(self) -> u16 {
+        match self {
+            CheckCode::Usage => 4001,
+            CheckCode::ErasedDefinitionAtRuntime => 4002,
+            CheckCode::RuntimeMatchOnErased => 4003,
+            CheckCode::NotStructural => 5001,
+            CheckCode::NotInTailPosition => 5002,
+            CheckCode::MayNotEndInErasedPosition => 5003,
+            CheckCode::NotStrictlyPositive => 5004,
+        }
+    }
+}
+
+/// One piece of what an error shows. The core cannot print a name or a term
+/// for a reader, so it hands over the thing itself.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Datum {
+    /// Words the pass chose: a rule that failed, a reason.
+    Text(&'static str),
+    /// A count: how many uses, which argument.
+    Count(u64),
+    /// A multiplicity.
+    Mark(Mark),
+    /// A name of a binder, a field or a definition.
+    Name(Name),
+    /// A path: the name of a variable and the fields after it.
+    Path(Name, Vec<Name>),
+    /// A definition.
+    Global(GlobalId),
+    /// A type former.
+    TypeCon(TypeConId),
+    /// A constructor.
+    Ctor(CtorId),
+    /// A term, to be printed under the names of the place of the error.
+    Term(TermId),
+}
+
+/// An error of a pass. `data` is what `lang.md` section 10 says the code
+/// shows, by key, in the order it is to be shown; `related` is other places
+/// the message points at, each with what it is.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct CheckError {
+    /// Where the error stands.
+    pub origin: Origin,
+    /// Which error it is.
+    pub code: CheckCode,
+    /// What it shows.
+    pub data: Vec<(&'static str, Datum)>,
+    /// Other places it points at.
+    pub related: Vec<(Origin, &'static str)>,
+    /// Notes of the pass, in order.
+    pub notes: Vec<&'static str>,
+}
+
+impl CheckError {
+    /// An error with nothing to show yet.
+    pub fn new(origin: Origin, code: CheckCode) -> CheckError {
+        CheckError {
+            origin,
+            code,
+            data: Vec::new(),
+            related: Vec::new(),
+            notes: Vec::new(),
+        }
+    }
+
+    /// Adds one thing the error shows.
+    pub fn with(mut self, key: &'static str, datum: Datum) -> CheckError {
+        self.data.push((key, datum));
+        self
+    }
+
+    /// Adds a place the error points at.
+    pub fn at(mut self, origin: Origin, what: &'static str) -> CheckError {
+        self.related.push((origin, what));
+        self
+    }
+
+    /// Adds a note.
+    pub fn note(mut self, note: &'static str) -> CheckError {
+        self.notes.push(note);
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_code_has_the_number_of_its_row() {
+        assert_eq!(CheckCode::Usage.number(), 4001);
+        assert_eq!(CheckCode::NotStrictlyPositive.number(), 5004);
+    }
+
+    #[test]
+    fn an_error_is_built_piece_by_piece() {
+        let error = CheckError::new(Origin(3), CheckCode::NotStructural)
+            .with("argument", Datum::Count(1))
+            .at(Origin(4), "the call")
+            .note("the name of a function is not a value inside it");
+        assert_eq!(error.data.len(), 1);
+        assert_eq!(error.related, vec![(Origin(4), "the call")]);
+        assert_eq!(error.notes.len(), 1);
+    }
+}
