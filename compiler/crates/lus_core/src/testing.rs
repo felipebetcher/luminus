@@ -12,6 +12,7 @@ use num_bigint::BigUint;
 use crate::eval::Cx;
 use crate::ids::{CtorId, FixId, GlobalId, Ix, LetId, LevelId, Mark};
 use crate::ids::{MatchId, MetaId, Name, Origin, TelescopeId, TermId, TypeConId};
+use crate::level::LevelGraph;
 use crate::meta::MetaStore;
 use crate::print::{PrintOptions, print_term_with};
 use crate::signature::{CtorDecl, GlobalDecl, GlobalKind, Signature, TypeConDecl};
@@ -455,4 +456,150 @@ impl Builder {
     pub fn no_terms() -> Range<TermId> {
         Range::empty()
     }
+
+    // ---- levels ------------------------------------------------------------
+
+    /// A level graph that holds every level this builder has handed out, in
+    /// the same order, so that the `LevelId` of a `Sort` it made is one the
+    /// graph knows. Call it after the last term, since a level made later is
+    /// not in it.
+    pub fn level_graph(&self) -> LevelGraph {
+        let mut graph = LevelGraph::new();
+        for _ in 0..self.levels {
+            graph.fresh();
+        }
+        graph
+    }
+}
+
+// ---- a fixture --------------------------------------------------------------
+
+/// The pieces of `prelude.lus` that the tests of the core are written
+/// against: `Nat` with `zero` and `succ`, `add`, and a `Pair` with one
+/// constructor, on which a field path is allowed (`lang.md` 2.10).
+///
+/// With `binary` the checker knows them by name, so the rules of `lang.md`
+/// 2.11 fire; without it they are ordinary definitions and the same programs
+/// compute on `zero` and `succ`.
+pub struct Prelude {
+    /// The builder that made them. It makes more terms, and it prints.
+    pub b: Builder,
+    /// `Nat`.
+    pub nat: TypeConId,
+    /// The term `Nat`, to write a type with.
+    pub nat_ty: TermId,
+    /// `zero`.
+    pub zero: CtorId,
+    /// `succ`.
+    pub succ: CtorId,
+    /// `add`, a global whose value is a local function that calls itself.
+    pub add: GlobalId,
+    /// `Pair(A, B)`.
+    pub pair: TypeConId,
+    /// `pair(first, second)`, the one constructor of `Pair`.
+    pub pair_of: CtorId,
+}
+
+impl Prelude {
+    /// The fixture, with the builtins set when `binary` asks for it.
+    pub fn new(binary: bool) -> Prelude {
+        let mut b = Builder::new();
+
+        // Nat = type Nat { zero; succ(* pred: Nat); };
+        let nat = b.declare_type("Nat", &[], &[]);
+        let nat_ty = b.type_con(nat);
+        let zero = b.declare_ctor(nat, "zero", &[], &[]);
+        let pred = b.binder(Mark::Many, "pred", nat_ty);
+        let succ = b.declare_ctor(nat, "succ", &[pred], &[]);
+
+        let add = define_add(&mut b, nat, zero, succ, nat_ty);
+
+        // Pair = type Pair(A: Type, B: Type) { pair(first: A, second: B); };
+        let sort = b.sort();
+        let a_param = b.erased("A", sort);
+        let sort = b.sort();
+        let b_param = b.erased("B", sort);
+        let pair = b.declare_type("Pair", &[a_param, b_param], &[]);
+        // The fields stand under the parameters: `A` is index 1 under [A, B],
+        // and `B` is index 1 again under [A, B, first].
+        let a_var = b.var(1);
+        let first = b.binder(Mark::Many, "first", a_var);
+        let b_var = b.var(1);
+        let second = b.binder(Mark::Many, "second", b_var);
+        let pair_of = b.declare_ctor(pair, "pair", &[first, second], &[]);
+
+        if binary {
+            let builtins = b.signature.builtins_mut();
+            builtins.nat = Some(nat);
+            builtins.zero = Some(zero);
+            builtins.succ = Some(succ);
+            builtins.add = Some(add);
+        }
+
+        Prelude {
+            b,
+            nat,
+            nat_ty,
+            zero,
+            succ,
+            add,
+            pair,
+            pair_of,
+        }
+    }
+
+    /// `succ(succ(...zero))`, the number written out.
+    pub fn unary(&mut self, value: u64) -> TermId {
+        let mut term = self.b.ctor(self.zero);
+        for _ in 0..value {
+            let head = self.b.ctor(self.succ);
+            term = self.b.app(head, &[term]);
+        }
+        term
+    }
+
+    /// A call of a global with every argument.
+    pub fn call(&mut self, global: GlobalId, args: &[TermId]) -> TermId {
+        let head = self.b.global(global);
+        self.b.app(head, args)
+    }
+
+    /// `succ(term)`.
+    pub fn successor(&mut self, term: TermId) -> TermId {
+        let head = self.b.ctor(self.succ);
+        self.b.app(head, &[term])
+    }
+}
+
+/// `add` as `prelude.lus` writes it: a global whose value is a local function
+/// that calls itself. The de Bruijn indices only make sense read together.
+fn define_add(
+    b: &mut Builder,
+    nat: TypeConId,
+    zero: CtorId,
+    succ: CtorId,
+    nat_ty: TermId,
+) -> GlobalId {
+    let a = b.binder(Mark::Many, "a", nat_ty);
+    let second = b.binder(Mark::Many, "b", nat_ty);
+    let ty = b.pi(&[a, second], nat_ty);
+    // Inside the body the scope is [a, b, add]: the body stands under the
+    // binders and then the function, which is index 0 (m2.md A3).
+    let scrutinee = b.var(2);
+    let zero_body = b.var(1);
+    // succ(a1) => succ(add(a1, b)); the scope is [a, b, add, a1].
+    let itself = b.var(1);
+    let a1 = b.var(0);
+    let b_in_branch = b.var(2);
+    let recursive = b.app(itself, &[a1, b_in_branch]);
+    let head = b.ctor(succ);
+    let succ_body = b.app(head, &[recursive]);
+    let body = b.match_on(
+        scrutinee,
+        nat,
+        nat_ty,
+        &[(zero, zero_body), (succ, succ_body)],
+    );
+    let value = b.fix("add", &[a, second], nat_ty, body, Unfold::Transparent);
+    b.define("add", ty, value)
 }

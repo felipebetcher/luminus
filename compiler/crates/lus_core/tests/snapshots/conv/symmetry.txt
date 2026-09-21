@@ -1,0 +1,33 @@
+-- a function against itself
+equal
+
+-- two functions
+different
+
+-- a sum that reduces
+equal
+
+-- a sum that is stuck
+different
+
+-- a number two ways
+equal
+
+-- two sorts
+equal
+
+-- a type against a function
+different
+
+-- two strings
+different
+
+-- a string against a machine word
+different
+
+-- a stuck match against a variable
+different
+
+-- a number against a function
+different
+

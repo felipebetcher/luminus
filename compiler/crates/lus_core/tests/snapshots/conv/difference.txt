@@ -1,0 +1,15 @@
+-- three levels down
+at argument 2, then argument 2, then argument 0
+  left:  #1
+  right: 0
+
+-- no step
+at the value itself
+  left:  1
+  right: 2
+
+-- two numbers
+at the value itself
+  left:  0
+  right: 1
+

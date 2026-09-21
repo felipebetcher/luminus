@@ -1,0 +1,819 @@
+//! Conversion (m2.md A9, and the M2.4 lines of A12), on values built by hand
+//! with `lus_core::testing`.
+//!
+//! The snapshots are under `tests/snapshots/conv/`. Run the tests with
+//! `LUS_BLESS=1` to write them.
+
+use std::path::PathBuf;
+
+use lus_core::conv::{Conv, ConvMode, FlexHandler, NoSolving, Step, convert};
+use lus_core::error::CoreError;
+use lus_core::eval::{Cx, eval, force};
+use lus_core::ids::{Lvl, Mark, MetaId, Name, Origin, TermId};
+use lus_core::level::LevelGraph;
+use lus_core::meta::MetaMode;
+use lus_core::nat::BigUint;
+use lus_core::quote::{QuoteMode, quote};
+use lus_core::signature::GlobalKind;
+use lus_core::term::{Binder, Term, Unfold};
+use lus_core::testing::{Arm, Prelude};
+use lus_core::value::{Args, Elim, Env, Head, Spine, Value};
+
+/// The value, or a test that fails saying why.
+fn ok<T>(result: Result<T, CoreError>) -> T {
+    match result {
+        Ok(value) => value,
+        Err(error) => panic!("the core said: {error}"),
+    }
+}
+
+/// A small number as the big integer a closed `Nat` is kept in.
+fn big(value: u64) -> BigUint {
+    BigUint::from(value)
+}
+
+/// An environment of `depth` variables: the context a term is read in.
+fn context(depth: u32) -> Env {
+    (0..depth).fold(Env::empty(), |env, level| env.push(Value::var(Lvl(level))))
+}
+
+/// A run of values, as one shared list.
+fn args(values: Vec<Value>) -> Args {
+    Args::from(values)
+}
+
+/// What kind of answer a comparison gave, which is what symmetry is about.
+fn kind(answer: &Conv) -> &'static str {
+    match answer {
+        Conv::Equal => "equal",
+        Conv::Different { .. } => "different",
+        Conv::Stuck(_) => "stuck",
+    }
+}
+
+/// The prelude, moved into a context, with a level graph that holds the levels
+/// it handed out. Terms are built before this and compared after.
+struct Run {
+    p: Prelude,
+    cx: Cx,
+    levels: LevelGraph,
+}
+
+impl Run {
+    fn of(mut p: Prelude) -> Run {
+        let levels = p.b.level_graph();
+        let cx = p.b.take_cx();
+        Run { p, cx, levels }
+    }
+
+    /// The value of a term under `depth` fresh variables.
+    fn value(&mut self, term: TermId, depth: u32) -> Value {
+        ok(eval(&self.cx, &context(depth), term))
+    }
+
+    /// Whether two values are the same, with nothing solving metas.
+    fn convert(&mut self, depth: u32, left: &Value, right: &Value) -> Conv {
+        ok(self.try_convert(depth, left, right))
+    }
+
+    fn try_convert(&mut self, depth: u32, left: &Value, right: &Value) -> Result<Conv, CoreError> {
+        convert(
+            &mut self.cx,
+            &mut self.levels,
+            Lvl(depth),
+            left,
+            right,
+            ConvMode::Full,
+            &mut NoSolving,
+        )
+    }
+
+    /// The two directions of one comparison. They must agree, which is what
+    /// makes conversion a relation and not a procedure.
+    fn both_ways(&mut self, depth: u32, left: &Value, right: &Value) -> &'static str {
+        let there = self.convert(depth, left, right);
+        let back = self.convert(depth, right, left);
+        assert_eq!(kind(&there), kind(&back), "the two directions do not agree");
+        kind(&there)
+    }
+
+    /// A value in the surface syntax, under `depth` binders.
+    fn show(&mut self, value: &Value, depth: u32) -> String {
+        let term = ok(quote(&mut self.cx, Lvl(depth), value, QuoteMode::Folded));
+        self.p.b.print_in(&self.cx, term)
+    }
+
+    /// A difference written out: where it is, and the two values there.
+    fn difference(&mut self, answer: &Conv, depth: u32) -> String {
+        match answer {
+            Conv::Different { left, right, path } => {
+                let steps: Vec<String> = path.iter().map(Step::to_string).collect();
+                let (left, right) = (left.clone(), right.clone());
+                format!(
+                    "at {}\n  left:  {}\n  right: {}",
+                    if steps.is_empty() {
+                        "the value itself".to_string()
+                    } else {
+                        steps.join(", then ")
+                    },
+                    self.show(&left, depth),
+                    self.show(&right, depth),
+                )
+            }
+            other => kind(other).to_string(),
+        }
+    }
+}
+
+// ---- a handler that solves --------------------------------------------------
+
+/// A handler that solves `?m` applied to the variables of its own context, in
+/// order, by the identity substitution: the solution is the other side under
+/// one binder for each of them. It proves that the shape of `convert` carries
+/// a handler that writes; B5 does the real thing, with an occurs check, a
+/// scope check and a renaming.
+struct SolveIdentity {
+    /// The type every binder of a solution is given. Nothing in the core reads
+    /// it, and the elaborator has the real one.
+    ty: TermId,
+    /// The metas this handler solved, in order.
+    solved: Vec<MetaId>,
+}
+
+impl FlexHandler for SolveIdentity {
+    fn flex(
+        &mut self,
+        cx: &mut Cx,
+        depth: Lvl,
+        meta: MetaId,
+        spine: &Spine,
+        other: &Value,
+        mode: ConvMode,
+    ) -> Result<Option<Conv>, CoreError> {
+        // The speculative attempt may be thrown away, so nothing is solved in
+        // it (m2.md A9).
+        if mode == ConvMode::Rigid {
+            return Ok(None);
+        }
+        let [Elim::App(spine)] = spine.as_slice() else {
+            return Ok(None);
+        };
+        if spine.len() as u32 != depth.0 {
+            return Ok(None);
+        }
+        for (place, argument) in spine.iter().enumerate() {
+            let level = Lvl(place as u32);
+            match force(cx, argument.clone())? {
+                Value::Rigid(Head::Var(found), rest) if rest.is_empty() && found == level => {}
+                _ => return Ok(None),
+            }
+        }
+        let body = quote(cx, depth, other, QuoteMode::Folded)?;
+        let binders: Vec<Binder> = (0..depth.0)
+            .map(|_| Binder {
+                mark: Mark::Many,
+                name: Name(0),
+                implicit: false,
+                ty: self.ty,
+            })
+            .collect();
+        let telescope = cx.store_mut().add_telescope(&binders);
+        let lam = cx
+            .store_mut()
+            .add(Term::Lam(telescope, body), Origin::CHECKER);
+        let solution = eval(cx, &Env::empty(), lam)?;
+        cx.metas_mut().solve(meta, solution)?;
+        self.solved.push(meta);
+        Ok(Some(Conv::Equal))
+    }
+}
+
+// ---- functions --------------------------------------------------------------
+
+#[test]
+fn terms_that_differ_only_in_their_names_are_equal() {
+    let mut p = Prelude::new(true);
+    // function (x: Nat, y: Nat) { x; } against the same with other names.
+    let x = p.b.binder(Mark::Many, "x", p.nat_ty);
+    let y = p.b.binder(Mark::Many, "y", p.nat_ty);
+    let body = p.b.var(1);
+    let left = p.b.lam(&[x, y], body);
+    let first = p.b.binder(Mark::Many, "first", p.nat_ty);
+    let second = p.b.binder(Mark::Many, "second", p.nat_ty);
+    let body = p.b.var(1);
+    let right = p.b.lam(&[first, second], body);
+    let mut run = Run::of(p);
+    let (left, right) = (run.value(left, 0), run.value(right, 0));
+    assert_eq!(run.both_ways(0, &left, &right), "equal");
+}
+
+#[test]
+fn a_function_is_equal_to_its_eta_expansion_both_ways() {
+    let mut p = Prelude::new(true);
+    // axiom f: function (x: Nat) -> Nat;
+    let x = p.b.binder(Mark::Many, "x", p.nat_ty);
+    let ty = p.b.pi(&[x], p.nat_ty);
+    let f = p.b.axiom("f", ty);
+    let bare = p.b.global(f);
+    // function (x: Nat) { f(x); }
+    let x = p.b.binder(Mark::Many, "x", p.nat_ty);
+    let argument = p.b.var(0);
+    let call = p.b.app(bare, &[argument]);
+    let expanded = p.b.lam(&[x], call);
+    // function (x: Nat) { f(succ(x)); }, which is another function.
+    let x = p.b.binder(Mark::Many, "x", p.nat_ty);
+    let argument = p.b.var(0);
+    let bigger = p.successor(argument);
+    let call = p.b.app(bare, &[bigger]);
+    let other = p.b.lam(&[x], call);
+
+    let mut run = Run::of(p);
+    let (bare, expanded, other) = (
+        run.value(bare, 0),
+        run.value(expanded, 0),
+        run.value(other, 0),
+    );
+    assert_eq!(run.both_ways(0, &expanded, &bare), "equal");
+    assert_eq!(run.both_ways(0, &other, &bare), "different");
+}
+
+#[test]
+fn an_unapplied_local_function_is_a_function() {
+    let mut p = Prelude::new(true);
+    // function again(m: Nat) -> Nat { m; }, never applied. Its body stands
+    // under [m, again], so `m` is index 1.
+    let m = p.b.binder(Mark::Many, "m", p.nat_ty);
+    let body = p.b.var(1);
+    let again = p.b.fix("again", &[m], p.nat_ty, body, Unfold::Transparent);
+    // function (m: Nat) { m; }
+    let m = p.b.binder(Mark::Many, "m", p.nat_ty);
+    let body = p.b.var(0);
+    let identity = p.b.lam(&[m], body);
+    // function (m: Nat) { succ(m); }
+    let m = p.b.binder(Mark::Many, "m", p.nat_ty);
+    let body = p.b.var(0);
+    let body = p.successor(body);
+    let bigger = p.b.lam(&[m], body);
+
+    let mut run = Run::of(p);
+    let (again, identity, bigger) = (
+        run.value(again, 0),
+        run.value(identity, 0),
+        run.value(bigger, 0),
+    );
+    assert!(
+        matches!(again, Value::Unfold(..)),
+        "an unapplied local function is a glued value: {again:?}"
+    );
+    assert_eq!(run.both_ways(0, &again, &identity), "equal");
+    assert_eq!(run.both_ways(0, &again, &bigger), "different");
+    // And against itself, where no body has to run.
+    assert_eq!(run.both_ways(0, &again, &again), "equal");
+}
+
+#[test]
+fn two_opaque_local_functions_compare_what_they_captured() {
+    let mut p = Prelude::new(true);
+    // function spin(n: Nat) -> Nat unbounded { spin(m); }, where `m` comes
+    // from outside. Its body stands under [m, n, spin], so `m` is index 2. An
+    // `unbounded` loop never unfolds, so the body never runs here.
+    let n = p.b.binder(Mark::Many, "n", p.nat_ty);
+    let itself = p.b.var(0);
+    let captured = p.b.var(2);
+    let body = p.b.app(itself, &[captured]);
+    let spin = p.b.fix("spin", &[n], p.nat_ty, body, Unfold::Opaque);
+
+    let mut run = Run::of(p);
+    let here = ok(eval(&run.cx, &Env::empty().push(Value::var(Lvl(0))), spin));
+    let there = ok(eval(&run.cx, &Env::empty().push(Value::Nat(big(7))), spin));
+    assert!(
+        matches!(here, Value::Rigid(Head::Fix(..), _)),
+        "an unbounded loop stays rigid: {here:?}"
+    );
+    assert_eq!(run.both_ways(1, &here, &here), "equal");
+    // Eta applies both, and what is left is the two heads and what they hold.
+    let answer = run.convert(1, &here, &there);
+    match &answer {
+        Conv::Different { path, .. } => assert_eq!(
+            path.as_slice(),
+            [Step::Result, Step::Scrutinee, Step::Captured(0)]
+        ),
+        other => panic!("{}", kind(other)),
+    }
+    assert_eq!(run.both_ways(1, &here, &there), "different");
+}
+
+// ---- telescopes -------------------------------------------------------------
+
+#[test]
+fn a_binder_that_differs_in_its_mark_or_its_flag_is_not_the_same_binder() {
+    let mut p = Prelude::new(true);
+    let many = p.b.binder(Mark::Many, "a", p.nat_ty);
+    let once = p.b.binder(Mark::One, "a", p.nat_ty);
+    let implicit = p.b.implicit(Mark::Many, "a", p.nat_ty);
+    let named = p.b.binder(Mark::Many, "other", p.nat_ty);
+    let many = p.b.pi(&[many], p.nat_ty);
+    let once = p.b.pi(&[once], p.nat_ty);
+    let implicit = p.b.pi(&[implicit], p.nat_ty);
+    let named = p.b.pi(&[named], p.nat_ty);
+
+    let mut run = Run::of(p);
+    let (many, once, implicit, named) = (
+        run.value(many, 0),
+        run.value(once, 0),
+        run.value(implicit, 0),
+        run.value(named, 0),
+    );
+    assert_eq!(run.both_ways(0, &many, &once), "different");
+    assert_eq!(run.both_ways(0, &many, &implicit), "different");
+    // The name is carried for printing and no rule of the core reads it.
+    assert_eq!(run.both_ways(0, &many, &named), "equal");
+}
+
+#[test]
+fn a_tuple_type_ignores_its_names_and_not_its_marks() {
+    let mut p = Prelude::new(true);
+    let first = p.b.binder(Mark::Many, "first", p.nat_ty);
+    let second = p.b.binder(Mark::Many, "second", p.nat_ty);
+    let plain = p.b.tuple_ty(&[first, second]);
+    // Other field names, another self name: the same type.
+    let a = p.b.binder(Mark::Many, "a", p.nat_ty);
+    let b = p.b.binder(Mark::Many, "b", p.nat_ty);
+    let renamed = p.b.tuple_ty_named("out", &[a, b]);
+    // Another mark: another type.
+    let first = p.b.binder(Mark::Many, "first", p.nat_ty);
+    let second = p.b.binder(Mark::One, "second", p.nat_ty);
+    let marked = p.b.tuple_ty(&[first, second]);
+    // One field fewer.
+    let first = p.b.binder(Mark::Many, "first", p.nat_ty);
+    let shorter = p.b.tuple_ty(&[first]);
+
+    let mut run = Run::of(p);
+    let (plain, renamed, marked, shorter) = (
+        run.value(plain, 0),
+        run.value(renamed, 0),
+        run.value(marked, 0),
+        run.value(shorter, 0),
+    );
+    assert_eq!(run.both_ways(0, &plain, &renamed), "equal");
+    assert_eq!(run.both_ways(0, &plain, &marked), "different");
+    assert_eq!(run.both_ways(0, &plain, &shorter), "different");
+}
+
+#[test]
+fn a_tuple_compares_its_fields_and_not_its_type() {
+    let mut p = Prelude::new(true);
+    let first = p.b.binder(Mark::Many, "first", p.nat_ty);
+    let second = p.b.binder(Mark::Many, "second", p.nat_ty);
+    let ty = p.b.tuple_ty(&[first, second]);
+    // A type term that cannot be evaluated: a tuple holds it lazily and
+    // conversion never asks for it (m2.md A3).
+    let broken = p.b.var(9);
+    let one = p.b.nat_lit(1);
+    let two = p.b.nat_lit(2);
+    let left = p.b.tuple(ty, &[one, two]);
+    let right = p.b.tuple(broken, &[one, two]);
+    let other = p.b.tuple(ty, &[two, one]);
+
+    let mut run = Run::of(p);
+    let (left, right, other) = (run.value(left, 0), run.value(right, 0), run.value(other, 0));
+    assert_eq!(run.both_ways(0, &left, &right), "equal");
+    assert_eq!(run.both_ways(0, &left, &other), "different");
+}
+
+// ---- globals and the two attempts -------------------------------------------
+
+#[test]
+fn add_of_zero_on_the_left_is_the_number_and_on_the_right_is_not() {
+    let mut p = Prelude::new(true);
+    let zero = p.b.ctor(p.zero);
+    let n = p.b.var(0);
+    let left = p.call(p.add, &[zero, n]);
+    let n = p.b.var(0);
+    let right = p.call(p.add, &[n, zero]);
+
+    let mut run = Run::of(p);
+    // One variable in the context: `n`.
+    let (left, right) = (run.value(left, 1), run.value(right, 1));
+    let n = Value::var(Lvl(0));
+    assert_eq!(run.both_ways(1, &left, &n), "equal");
+    assert_eq!(run.both_ways(1, &right, &n), "different");
+}
+
+#[test]
+fn two_calls_with_convertible_arguments_are_decided_without_unfolding() {
+    let mut p = Prelude::new(true);
+    let three = p.b.nat_lit(3);
+    let n = p.b.var(0);
+    let left = p.call(p.add, &[three, n]);
+    // The same number written out: the checker keeps it in binary either way
+    // (`lang.md` 2.11), so the arguments are the same value.
+    let three = p.unary(3);
+    let n = p.b.var(0);
+    let right = p.call(p.add, &[three, n]);
+
+    let mut run = Run::of(p);
+    let (left, right) = (run.value(left, 1), run.value(right, 1));
+    let before = run.cx.forces();
+    assert_eq!(run.both_ways(1, &left, &right), "equal");
+    assert_eq!(run.cx.forces(), before, "the first attempt unfolded");
+}
+
+#[test]
+fn two_calls_with_other_arguments_are_decided_by_the_second_attempt() {
+    let mut p = Prelude::new(true);
+    // add(add(zero, a), b) against add(a, b): the arguments are not the same
+    // until the inner call is unfolded.
+    let zero = p.b.ctor(p.zero);
+    let a = p.b.var(1);
+    let inner = p.call(p.add, &[zero, a]);
+    let b = p.b.var(0);
+    let left = p.call(p.add, &[inner, b]);
+    let a = p.b.var(1);
+    let b = p.b.var(0);
+    let right = p.call(p.add, &[a, b]);
+
+    let mut run = Run::of(p);
+    let (left, right) = (run.value(left, 2), run.value(right, 2));
+    let before = run.cx.forces();
+    assert_eq!(run.both_ways(2, &left, &right), "equal");
+    assert!(
+        run.cx.forces() > before,
+        "the second attempt should have unfolded"
+    );
+}
+
+#[test]
+fn an_opaque_global_is_only_itself() {
+    let mut p = Prelude::new(true);
+    let body = p.b.nat_lit(3);
+    let opaque = p.b.declare_global(
+        "opaque",
+        p.nat_ty,
+        Some(body),
+        Unfold::Opaque,
+        GlobalKind::Def,
+    );
+    let call = p.b.global(opaque);
+
+    let mut run = Run::of(p);
+    let (call, body) = (run.value(call, 0), run.value(body, 0));
+    assert!(
+        matches!(call, Value::Rigid(Head::Global(_), _)),
+        "an opaque global stays rigid: {call:?}"
+    );
+    assert_eq!(run.both_ways(0, &call, &call), "equal");
+    assert_eq!(run.both_ways(0, &call, &body), "different");
+}
+
+// ---- local definitions ------------------------------------------------------
+
+#[test]
+fn a_definition_of_a_branch_holds_inside_it_and_not_outside() {
+    let p = Prelude::new(true);
+    let mut run = Run::of(p);
+    // In the branch for `succ(k)`, the variable `n` is `succ(k)`
+    // (`lang.md` 2.6). `n` is level 0 and `k` is level 1.
+    let n = Value::var(Lvl(0));
+    let successor = Value::Ctor(run.p.succ, args(vec![Value::var(Lvl(1))]));
+    assert_eq!(run.both_ways(2, &n, &successor), "different");
+
+    run.cx.push_def(Lvl(0), successor.clone());
+    assert_eq!(run.both_ways(2, &n, &successor), "equal");
+
+    assert!(run.cx.pop_def());
+    assert_eq!(run.both_ways(2, &n, &successor), "different");
+}
+
+// ---- closed numbers ---------------------------------------------------------
+
+#[test]
+fn a_closed_number_is_the_constructors_it_stands_for() {
+    let p = Prelude::new(true);
+    let mut run = Run::of(p);
+    let (zero, succ) = (run.p.zero, run.p.succ);
+
+    // A number past 2^64, which no chain of `succ` could be written out.
+    let huge = big(u64::MAX) + 5u32;
+    let before = Value::Nat(&huge - 1u32);
+    let chain = Value::Ctor(succ, args(vec![before.clone()]));
+    assert_eq!(run.both_ways(0, &Value::Nat(huge.clone()), &chain), "equal");
+
+    let smaller = Value::Ctor(succ, args(vec![Value::Nat(&huge - 2u32)]));
+    assert_eq!(run.both_ways(0, &Value::Nat(huge), &smaller), "different");
+
+    // Zero on both sides, and zero against a `succ`.
+    let nothing = Value::Ctor(zero, args(Vec::new()));
+    assert_eq!(run.both_ways(0, &Value::Nat(big(0)), &nothing), "equal");
+    assert_eq!(run.both_ways(0, &Value::Nat(big(1)), &nothing), "different");
+    let one = Value::Ctor(succ, args(vec![nothing.clone()]));
+    assert_eq!(run.both_ways(0, &Value::Nat(big(0)), &one), "different");
+
+    // `succ` of a variable is a number only once the variable is one.
+    let stuck = Value::Ctor(succ, args(vec![Value::var(Lvl(0))]));
+    assert_eq!(run.both_ways(1, &Value::Nat(big(3)), &stuck), "different");
+    run.cx.push_def(Lvl(0), Value::Nat(big(2)));
+    assert_eq!(run.both_ways(1, &Value::Nat(big(3)), &stuck), "equal");
+}
+
+// ---- stuck matches ----------------------------------------------------------
+
+/// `match n { zero => m; succ(k) => k; }`, where the scope is `[n, m]`, so
+/// that `n` is index 1 and `m` is index 0.
+fn stuck_match(p: &mut Prelude) -> TermId {
+    let scrutinee = p.b.var(1);
+    let zero_body = p.b.var(0);
+    let succ_body = p.b.var(0);
+    let nat = p.nat;
+    let nat_ty = p.nat_ty;
+    let (zero, succ) = (p.zero, p.succ);
+    p.b.match_on(
+        scrutinee,
+        nat,
+        nat_ty,
+        &[(zero, zero_body), (succ, succ_body)],
+    )
+}
+
+#[test]
+fn two_stuck_matches_are_equal_by_their_id_or_by_their_branches() {
+    let mut p = Prelude::new(true);
+    let one = stuck_match(&mut p);
+    // The same `match`, written a second time: another `MatchId`, the same
+    // branches.
+    let two = stuck_match(&mut p);
+    // And one whose branches differ.
+    let scrutinee = p.b.var(1);
+    let zero_body = p.b.var(1);
+    let succ_body = p.b.var(0);
+    let (nat, nat_ty, zero, succ) = (p.nat, p.nat_ty, p.zero, p.succ);
+    let other = p.b.match_full(
+        scrutinee,
+        Some(nat),
+        "scrutinee",
+        nat_ty,
+        &[
+            Arm {
+                ctor: Some(zero),
+                names: &[],
+                body: zero_body,
+            },
+            Arm {
+                ctor: Some(succ),
+                names: &[],
+                body: succ_body,
+            },
+        ],
+        None,
+    );
+
+    let mut run = Run::of(p);
+    // The environment is [n, m], so `n` is level 0 and `m` is level 1.
+    let first = run.value(one, 2);
+    let same_id = run.value(one, 2);
+    let other_id = run.value(two, 2);
+    let other_branches = run.value(other, 2);
+    assert!(
+        matches!(&first, Value::Rigid(Head::Var(_), spine) if spine.len() == 1),
+        "the match waits on the variable: {first:?}"
+    );
+    assert_eq!(run.both_ways(2, &first, &same_id), "equal");
+    assert_eq!(run.both_ways(2, &first, &other_id), "equal");
+    assert_eq!(run.both_ways(2, &first, &other_branches), "different");
+
+    // The same `MatchId` under environments that differ.
+    let in_another_env = ok(eval(
+        &run.cx,
+        &Env::empty()
+            .push(Value::var(Lvl(0)))
+            .push(Value::Nat(big(7))),
+        one,
+    ));
+    assert_eq!(run.both_ways(2, &first, &in_another_env), "different");
+}
+
+// ---- metavariables ----------------------------------------------------------
+
+#[test]
+fn a_meta_the_handler_does_not_solve_is_stuck_and_one_it_solves_is_equal() {
+    let p = Prelude::new(true);
+    let nat_ty = p.nat_ty;
+    let mut run = Run::of(p);
+    let ty = Value::TypeCon(run.p.nat, args(Vec::new()));
+    let meta = run
+        .cx
+        .metas_mut()
+        .fresh(ty, MetaMode::Erased, Origin::CHECKER);
+    // `?m(x, y)` in a context of two variables, against `x`.
+    let applied = Value::Flex(
+        meta,
+        vec![Elim::App(args(vec![
+            Value::var(Lvl(0)),
+            Value::var(Lvl(1)),
+        ]))],
+    );
+    let target = Value::var(Lvl(0));
+
+    // The core's own handler never solves.
+    assert_eq!(run.both_ways(2, &applied, &target), "stuck");
+
+    let mut handler = SolveIdentity {
+        ty: nat_ty,
+        solved: Vec::new(),
+    };
+    let answer = ok(convert(
+        &mut run.cx,
+        &mut run.levels,
+        Lvl(2),
+        &applied,
+        &target,
+        ConvMode::Full,
+        &mut handler,
+    ));
+    assert_eq!(kind(&answer), "equal");
+    assert_eq!(handler.solved, vec![meta]);
+    // The solution stands: the meta now is that very function.
+    assert!(run.cx.metas().is_solved(meta));
+    let forced = ok(force(&run.cx, applied.clone()));
+    assert!(
+        matches!(forced, Value::Rigid(Head::Var(Lvl(0)), _)),
+        "{forced:?}"
+    );
+    // And the comparison that was stuck is now equal with no handler at all.
+    assert_eq!(run.both_ways(2, &applied, &target), "equal");
+}
+
+#[test]
+fn the_same_meta_with_the_same_spine_needs_no_handler() {
+    let p = Prelude::new(true);
+    let mut run = Run::of(p);
+    let ty = Value::TypeCon(run.p.nat, args(Vec::new()));
+    let meta = run
+        .cx
+        .metas_mut()
+        .fresh(ty, MetaMode::Erased, Origin::CHECKER);
+    let one = Value::Flex(meta, vec![Elim::App(args(vec![Value::var(Lvl(0))]))]);
+    let other = Value::Flex(meta, vec![Elim::App(args(vec![Value::var(Lvl(1))]))]);
+    assert_eq!(run.both_ways(2, &one, &one), "equal");
+    // The same meta on two spines that differ is not decided here.
+    assert_eq!(run.both_ways(2, &one, &other), "stuck");
+}
+
+// ---- the path of a difference -----------------------------------------------
+
+#[test]
+fn a_difference_says_where_it_is() {
+    let mut p = Prelude::new(true);
+    // pair(Nat, Nat, pair(Nat, Nat, succ(a), b), b) against the same with
+    // `succ(b)` inside: the difference is three levels down.
+    let nat_ty = p.nat_ty;
+    let inner = |p: &mut Prelude, held: TermId| {
+        let head = p.b.ctor(p.pair_of);
+        let b = p.b.var(0);
+        p.b.app(head, &[nat_ty, nat_ty, held, b])
+    };
+    let a = p.b.var(1);
+    let left_held = p.successor(a);
+    // `succ(zero)` is the closed number `1` (`lang.md` 2.11), so the step into
+    // it is the step into what a `succ` holds.
+    let zero = p.b.ctor(p.zero);
+    let right_held = p.successor(zero);
+    let left_inner = inner(&mut p, left_held);
+    let right_inner = inner(&mut p, right_held);
+    let left = inner(&mut p, left_inner);
+    let right = inner(&mut p, right_inner);
+
+    let mut run = Run::of(p);
+    let (left, right) = (run.value(left, 2), run.value(right, 2));
+    let answer = run.convert(2, &left, &right);
+    match &answer {
+        Conv::Different { path, .. } => assert_eq!(
+            path.as_slice(),
+            [Step::Argument(2), Step::Argument(2), Step::Argument(0)]
+        ),
+        other => panic!("{}", kind(other)),
+    }
+    let mut cases = Cases::new();
+    let text = run.difference(&answer, 2);
+    cases.add("three levels down", &text);
+
+    // A difference at the top of the two values, with no step at all.
+    let answer = run.convert(2, &Value::U64(1), &Value::U64(2));
+    let text = run.difference(&answer, 2);
+    cases.add("no step", &text);
+
+    // A difference under a binder: the result of a function type.
+    let nothing = Value::Nat(big(0));
+    let one = Value::Nat(big(1));
+    let answer = run.convert(2, &nothing, &one);
+    let text = run.difference(&answer, 2);
+    cases.add("two numbers", &text);
+
+    cases.check("difference");
+}
+
+// ---- depth ------------------------------------------------------------------
+
+#[test]
+fn a_comparison_that_goes_too_deep_stops() {
+    // The two values are nested deeper than `MAX_DEPTH`, so the comparison
+    // runs out of depth before it runs out of values (m2.md A1).
+    let answer = lus_testkit::with_big_stack(|| {
+        let p = Prelude::new(false);
+        let mut run = Run::of(p);
+        let (zero, succ) = (run.p.zero, run.p.succ);
+        let deep = |count: u32| {
+            let mut value = Value::Ctor(zero, args(Vec::new()));
+            for _ in 0..count {
+                value = Value::Ctor(succ, args(vec![value]));
+            }
+            value
+        };
+        let (left, right) = (deep(12_000), deep(12_000));
+        run.try_convert(0, &left, &right).err()
+    });
+    assert_eq!(answer, Some(CoreError::TooDeep));
+}
+
+// ---- symmetry ---------------------------------------------------------------
+
+#[test]
+fn every_pair_answers_the_same_in_both_directions() {
+    let mut p = Prelude::new(true);
+    // A suite of pairs of terms, each with the answer it should give.
+    let x = p.b.binder(Mark::Many, "x", p.nat_ty);
+    let body = p.b.var(0);
+    let identity = p.b.lam(&[x], body);
+    let x = p.b.binder(Mark::Many, "x", p.nat_ty);
+    let body = p.b.var(0);
+    let body = p.successor(body);
+    let bigger = p.b.lam(&[x], body);
+    let zero = p.b.ctor(p.zero);
+    let n = p.b.var(0);
+    let left_sum = p.call(p.add, &[zero, n]);
+    let n = p.b.var(0);
+    let right_sum = p.call(p.add, &[n, zero]);
+    let n = p.b.var(0);
+    let three = p.b.nat_lit(3);
+    let unary = p.unary(3);
+    let sort = p.b.sort();
+    let other_sort = p.b.sort();
+    let first = p.b.binder(Mark::Many, "first", p.nat_ty);
+    let tuple_ty = p.b.tuple_ty(&[first]);
+    let text = p.b.str_lit("hello");
+    let other_text = p.b.str_lit("goodbye");
+    let machine = p.b.u64_lit(7);
+    let stuck = stuck_match(&mut p);
+
+    let pairs: Vec<(&str, TermId, TermId)> = vec![
+        ("a function against itself", identity, identity),
+        ("two functions", identity, bigger),
+        ("a sum that reduces", left_sum, n),
+        ("a sum that is stuck", right_sum, n),
+        ("a number two ways", three, unary),
+        ("two sorts", sort, other_sort),
+        ("a type against a function", tuple_ty, identity),
+        ("two strings", text, other_text),
+        ("a string against a machine word", text, machine),
+        ("a stuck match against a variable", stuck, n),
+        ("a number against a function", three, identity),
+    ];
+
+    let mut run = Run::of(p);
+    let mut cases = Cases::new();
+    for (label, left, right) in pairs {
+        // Two variables stand in the context: `n` and one for the `match`.
+        let (left, right) = (run.value(left, 2), run.value(right, 2));
+        cases.add(label, run.both_ways(2, &left, &right));
+    }
+    cases.check("symmetry");
+}
+
+// ---- snapshots --------------------------------------------------------------
+
+/// What one snapshot file holds: a label and the text for each case.
+#[derive(Default)]
+struct Cases {
+    out: String,
+}
+
+impl Cases {
+    fn new() -> Self {
+        Cases::default()
+    }
+
+    fn add(&mut self, label: &str, text: &str) {
+        self.out.push_str("-- ");
+        self.out.push_str(label);
+        self.out.push('\n');
+        self.out.push_str(text);
+        self.out.push_str("\n\n");
+    }
+
+    fn check(&self, name: &str) {
+        let path: PathBuf = lus_testkit::repo_root()
+            .join("compiler/crates/lus_core/tests/snapshots/conv")
+            .join(format!("{name}.txt"));
+        lus_testkit::snapshot(&path, &self.out);
+    }
+}

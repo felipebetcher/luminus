@@ -1,1 +1,968 @@
 //! Conversion: whether two values are the same, and where they differ (m2.md A9).
+//!
+//! [`convert`] is one traversal of two values. It is also unification: the
+//! elaborator passes a [`FlexHandler`] that solves metavariables, and the same
+//! walk that decides two closed types decides an equation with unknowns in it.
+//! The core's own handler, [`NoSolving`], never solves, so `convert` itself
+//! never changes a meta.
+//!
+//! **Why it takes `&mut Cx`.** A9 wrote `&Cx`, as evaluation takes. A handler
+//! that solves needs the metavariables, which `Cx` owns, and B5 solves by
+//! quoting the other side with a renaming, which writes terms to the store. A
+//! handler cannot be given `&mut Cx` from a `&Cx`, and the crate has no
+//! interior mutability (m2.md A6), so the borrow has to come in from the
+//! caller. Conversion itself only reads: every `&mut Cx` it holds is passed on
+//! to the handler and nowhere else.
+//!
+//! **Why the work is bounded.** Two glued calls of the same thing are first
+//! compared by their spines, with nothing unfolded. If that says `Equal` the
+//! answer is `Equal` and neither body was ever run. If it does not, both are
+//! unfolded and compared again. That second attempt runs in [`ConvMode::Rigid`]
+//! and starts no speculation of its own: it fails, and the caller that started
+//! it unfolds. So on any path into a term there is at most one speculative
+//! attempt, and the work is at most twice the work of comparing the unfolded
+//! forms. This is the scheme of smalltt.
+
+use std::fmt;
+
+use crate::error::{CoreError, MAX_DEPTH};
+use crate::eval::{Cx, Unfolding, apply_at, close_body, eval_at, force_at, force_at_with};
+use crate::eval::{OpenBinder, open_telescope};
+use crate::ids::{CtorId, FixId, Ix, Lvl, MatchId, MetaId, Origin};
+use crate::level::LevelGraph;
+use crate::nat::{self, BigUint};
+use crate::term::BranchData;
+use crate::value::{Args, Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
+
+/// What a comparison says about two values.
+#[derive(Clone, Debug)]
+pub enum Conv {
+    /// They are the same value.
+    Equal,
+    /// They are not. The two values are the sub-values where the difference
+    /// was found, and the path says where those stand inside the values that
+    /// were compared.
+    Different {
+        /// The sub-value on the left.
+        left: Value,
+        /// The sub-value on the right.
+        right: Value,
+        /// How to get to them, outermost step first.
+        path: Vec<Step>,
+    },
+    /// The comparison met an unsolved metavariable and the handler did not
+    /// solve it, so the answer waits on that meta.
+    Stuck(MetaId),
+}
+
+impl Conv {
+    /// True for `Equal` only.
+    pub fn is_equal(&self) -> bool {
+        matches!(self, Conv::Equal)
+    }
+}
+
+/// One step into a value, for the path of a [`Conv::Different`]. This is what
+/// the type mismatch error of `lang.md` section 10 walks.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Step {
+    /// The argument at this place of a call, or of a constructor.
+    Argument(u32),
+    /// The field at this place of a tuple.
+    Field(u32),
+    /// The result of a function type, or the body of a function under its
+    /// binders.
+    Result,
+    /// The type of the binder at this place of a telescope.
+    Binder(u32),
+    /// The motive of a stuck `match`.
+    Motive,
+    /// The body of the branch at this place.
+    Branch(u32),
+    /// The body of a catch-all branch.
+    Default,
+    /// What the eliminations of a spine wait on: the scrutinee of a stuck
+    /// `match`, the function of a call, the base of a projection.
+    Scrutinee,
+    /// The value at this place of an environment that a local function or a
+    /// stuck `match` carries.
+    Captured(u32),
+}
+
+impl fmt::Display for Step {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Step::Argument(place) => write!(out, "argument {place}"),
+            Step::Field(place) => write!(out, "field {place}"),
+            Step::Result => out.write_str("the result"),
+            Step::Binder(place) => write!(out, "binder {place}"),
+            Step::Motive => out.write_str("the motive"),
+            Step::Branch(place) => write!(out, "branch {place}"),
+            Step::Default => out.write_str("the catch-all"),
+            Step::Scrutinee => out.write_str("the scrutinee"),
+            Step::Captured(place) => write!(out, "captured {place}"),
+        }
+    }
+}
+
+/// Whether a comparison may unfold what it meets.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum ConvMode {
+    /// The speculative attempt: nothing is unfolded, and an answer that is not
+    /// `Equal` only means that this attempt failed. A [`FlexHandler`] must not
+    /// solve and must not record anything here, because the attempt may be
+    /// thrown away; it answers `None`.
+    Rigid,
+    /// What a caller asks for: unfold whatever stands in the way.
+    Full,
+}
+
+/// What decides an equation with an unsolved metavariable on one side.
+///
+/// `convert` asks the handler when it meets `?m` applied to a spine. `Some`
+/// means the handler settled it, and `Some(Conv::Equal)` usually means it
+/// solved the meta; `None` means it does not solve, and the answer is
+/// [`Conv::Stuck`].
+pub trait FlexHandler {
+    /// Settles `?meta spine` against `other`, or declines. It gets `&mut Cx`
+    /// because solving writes to the metavariables and, in B5, to the terms.
+    fn flex(
+        &mut self,
+        cx: &mut Cx,
+        depth: Lvl,
+        meta: MetaId,
+        spine: &Spine,
+        other: &Value,
+        mode: ConvMode,
+    ) -> Result<Option<Conv>, CoreError>;
+}
+
+/// The handler of the core: it never solves, so every unsolved meta a
+/// comparison meets makes the answer [`Conv::Stuck`].
+pub struct NoSolving;
+
+impl FlexHandler for NoSolving {
+    fn flex(
+        &mut self,
+        _cx: &mut Cx,
+        _depth: Lvl,
+        _meta: MetaId,
+        _spine: &Spine,
+        _other: &Value,
+        _mode: ConvMode,
+    ) -> Result<Option<Conv>, CoreError> {
+        Ok(None)
+    }
+}
+
+/// Whether two values are the same, in a context of `depth` binders.
+///
+/// `levels` takes the `a = b` that two `Sort`s record; the cycle is looked for
+/// once at the end of the run, so conversion never fails on a level. `flex` is
+/// asked about every unsolved metavariable; pass [`NoSolving`] to compare
+/// without solving anything.
+pub fn convert(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    left: &Value,
+    right: &Value,
+    mode: ConvMode,
+    flex: &mut dyn FlexHandler,
+) -> Result<Conv, CoreError> {
+    let mut run = Conversion {
+        cx,
+        levels,
+        flex,
+        path: Vec::new(),
+    };
+    run.values(
+        At {
+            depth,
+            rec: 0,
+            mode,
+        },
+        left,
+        right,
+    )
+}
+
+/// Where one comparison stands: the binders the two values are under, how deep
+/// the recursion has gone, and whether this is the speculative attempt.
+#[derive(Clone, Copy)]
+struct At {
+    depth: Lvl,
+    rec: u32,
+    mode: ConvMode,
+}
+
+impl At {
+    /// One step deeper, or `TooDeep` at the limit. Every recursion of a
+    /// comparison goes through this, and the count is the one that `eval`,
+    /// `force` and `apply` are given, so one number bounds the whole stack.
+    fn deeper(self) -> Result<At, CoreError> {
+        if self.rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        Ok(At {
+            rec: self.rec.saturating_add(1),
+            ..self
+        })
+    }
+
+    /// The same place, under `binders` more binders.
+    fn under(self, binders: u32) -> At {
+        At {
+            depth: Lvl(self.depth.0.saturating_add(binders)),
+            ..self
+        }
+    }
+
+    /// The same place, as the speculative attempt.
+    fn rigid(self) -> At {
+        At {
+            mode: ConvMode::Rigid,
+            ..self
+        }
+    }
+}
+
+/// One run of `convert`, with the path it has walked so far.
+struct Conversion<'a> {
+    cx: &'a mut Cx,
+    levels: &'a mut LevelGraph,
+    flex: &'a mut dyn FlexHandler,
+    /// The steps from the two values that were given to the two that are being
+    /// compared now. A `Different` copies it.
+    path: Vec<Step>,
+}
+
+impl Conversion<'_> {
+    // ---- the top of the comparison -----------------------------------------
+
+    /// Whether two values are the same. Both are forced first, without
+    /// unfolding anything: the rules below decide what to unfold and when.
+    fn values(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
+        let at = at.deeper()?;
+        let left = force_at_with(self.cx, left.clone(), at.rec, Unfolding::No)?;
+        let right = force_at_with(self.cx, right.clone(), at.rec, Unfolding::No)?;
+
+        // A meta is asked about before anything is unfolded, so that a handler
+        // solves it with the call as it was written and not with its value.
+        if matches!(left, Value::Flex(..)) || matches!(right, Value::Flex(..)) {
+            return self.flex_values(at, &left, &right);
+        }
+        // Eta for functions. It comes before the glued rules because an
+        // unapplied local function is a value that forcing leaves as it is
+        // (m2.md A6): only applying it makes the comparison move.
+        if self.is_function(&left) || self.is_function(&right) {
+            return self.eta(at, &left, &right);
+        }
+        if let (Value::Unfold(left_head, left_spine, _), Value::Unfold(right_head, right_spine, _)) =
+            (&left, &right)
+            && same_head(left_head, right_head)
+        {
+            let attempt = self.glued(
+                at.rigid(),
+                (&left, &right),
+                (left_head, left_spine),
+                (right_head, right_spine),
+            )?;
+            if attempt.is_equal() {
+                return Ok(Conv::Equal);
+            }
+            // Inside an attempt that is already speculative there is no second
+            // one: this attempt fails and the caller that started it unfolds.
+            if at.mode == ConvMode::Rigid {
+                return Ok(attempt);
+            }
+            return self.unfolded(at, &left, &right);
+        }
+        if matches!(left, Value::Unfold(..)) || matches!(right, Value::Unfold(..)) {
+            if at.mode == ConvMode::Rigid {
+                return Ok(self.different(&left, &right));
+            }
+            return self.unfolded(at, &left, &right);
+        }
+        self.shapes(at, &left, &right)
+    }
+
+    /// The two values with everything in the way unfolded, compared again.
+    fn unfolded(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
+        let left = force_at(self.cx, left.clone(), at.rec)?;
+        let right = force_at(self.cx, right.clone(), at.rec)?;
+        self.values(at, &left, &right)
+    }
+
+    /// Two glued calls of the same thing, compared without unfolding: the
+    /// environments of a local function, then the spines.
+    fn glued(
+        &mut self,
+        at: At,
+        here: (&Value, &Value),
+        left: (&UnfoldHead, &Spine),
+        right: (&UnfoldHead, &Spine),
+    ) -> Result<Conv, CoreError> {
+        if let (UnfoldHead::Fix(_, left_env), UnfoldHead::Fix(_, right_env)) = (left.0, right.0) {
+            let captured = self.envs(at, here, left_env, right_env)?;
+            if !captured.is_equal() {
+                return Ok(captured);
+            }
+        }
+        self.spines(at, here, left.1, right.1)
+    }
+
+    // ---- metavariables -----------------------------------------------------
+
+    /// One side, or both, is an unsolved meta applied to a spine. The same
+    /// meta on both sides is settled here; everything else goes to the
+    /// handler, and `Stuck` is what a handler that declines gives.
+    fn flex_values(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
+        if let (Value::Flex(left_meta, left_spine), Value::Flex(right_meta, right_spine)) =
+            (left, right)
+            && left_meta == right_meta
+            && self
+                .spines(at, (left, right), left_spine, right_spine)?
+                .is_equal()
+        {
+            return Ok(Conv::Equal);
+        }
+        if let Value::Flex(meta, spine) = left
+            && let Some(answer) = self
+                .flex
+                .flex(self.cx, at.depth, *meta, spine, right, at.mode)?
+        {
+            return Ok(answer);
+        }
+        if let Value::Flex(meta, spine) = right
+            && let Some(answer) = self
+                .flex
+                .flex(self.cx, at.depth, *meta, spine, left, at.mode)?
+        {
+            return Ok(answer);
+        }
+        match (left, right) {
+            (Value::Flex(meta, _), _) | (_, Value::Flex(meta, _)) => Ok(Conv::Stuck(*meta)),
+            // `flex_values` is only called with a `Flex` on one side.
+            _ => Ok(self.different(left, right)),
+        }
+    }
+
+    // ---- functions ---------------------------------------------------------
+
+    /// True for a value that is a function and has nothing applied to it: a
+    /// `Lam`, or a local function waiting for its arguments (m2.md A6).
+    fn is_function(&self, value: &Value) -> bool {
+        self.arity(value).is_some()
+    }
+
+    /// How many arguments such a function takes, and `None` for a value that
+    /// is not one.
+    fn arity(&self, value: &Value) -> Option<u32> {
+        match value {
+            Value::Lam(closure) => Some(self.cx.store().telescope_len(closure.telescope)),
+            Value::Unfold(UnfoldHead::Fix(id, _), spine, _) if spine.is_empty() => {
+                self.waiting_fix(*id)
+            }
+            Value::Rigid(Head::Fix(id, _), spine) if spine.is_empty() => self.waiting_fix(*id),
+            _ => None,
+        }
+    }
+
+    /// How many binders a local function has, when it has any. One with none
+    /// is a call and not a function value.
+    fn waiting_fix(&self, id: FixId) -> Option<u32> {
+        let data = self.cx.store().fix_data(id)?;
+        let binders = self.cx.store().telescope_len(data.telescope);
+        (binders > 0).then_some(binders)
+    }
+
+    /// Two functions, compared by applying both to the same fresh variables.
+    /// A value that is not a function is applied the same way, which is eta
+    /// for functions; there is no such rule for tuples and records
+    /// (`lang.md` 2.10).
+    fn eta(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
+        let (left_arity, right_arity) = (self.arity(left), self.arity(right));
+        if let (Some(left_arity), Some(right_arity)) = (left_arity, right_arity)
+            && left_arity != right_arity
+        {
+            return Ok(self.different(left, right));
+        }
+        let Some(count) = left_arity.or(right_arity) else {
+            return Ok(self.different(left, right));
+        };
+        // A value that takes no argument is no function, whatever its type
+        // says, and applying it would be an arity error and not an answer.
+        if !takes_arguments(left) || !takes_arguments(right) {
+            return Ok(self.different(left, right));
+        }
+        let fresh = fresh_values(at.depth, count);
+        let left = apply_at(self.cx, left.clone(), fresh.clone(), at.rec)?;
+        let right = apply_at(self.cx, right.clone(), fresh, at.rec)?;
+        self.step(Step::Result, |run| {
+            run.values(at.under(count), &left, &right)
+        })
+    }
+
+    // ---- the shapes that are left ------------------------------------------
+
+    /// Two values that are neither glued nor functions nor metas: compared by
+    /// what they are.
+    fn shapes(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
+        match (left, right) {
+            (Value::Rigid(left_head, left_spine), Value::Rigid(right_head, right_spine)) => {
+                let heads = if left_spine.is_empty() && right_spine.is_empty() {
+                    self.heads(at, left_head, right_head)?
+                } else {
+                    self.step(Step::Scrutinee, |run| run.heads(at, left_head, right_head))?
+                };
+                if !heads.is_equal() {
+                    return Ok(heads);
+                }
+                self.spines(at, (left, right), left_spine, right_spine)
+            }
+            // Levels are never a reason to fail: the equality is recorded and
+            // the graph is checked once, at the end of the run (m2.md A10).
+            (Value::Sort(left_level), Value::Sort(right_level)) => {
+                if left_level != right_level {
+                    self.levels
+                        .add_eq(*left_level, *right_level, Origin::CHECKER)?;
+                }
+                Ok(Conv::Equal)
+            }
+            (Value::Pi(left_closure), Value::Pi(right_closure)) => {
+                let binders = self.binders(at, (left, right), left_closure, right_closure)?;
+                if !binders.is_equal() {
+                    return Ok(binders);
+                }
+                let count = self.cx.store().telescope_len(left_closure.telescope);
+                let fresh = fresh_values(at.depth, count);
+                let left_result = close_body(self.cx, left_closure, &fresh, at.rec)?;
+                let right_result = close_body(self.cx, right_closure, &fresh, at.rec)?;
+                self.step(Step::Result, |run| {
+                    run.values(at.under(count), &left_result, &right_result)
+                })
+            }
+            // A tuple type is its binders: its closure has no body, and the
+            // self name is a name, which no rule of the core reads.
+            (Value::TupleTy(left_closure, _), Value::TupleTy(right_closure, _)) => {
+                self.binders(at, (left, right), left_closure, right_closure)
+            }
+            // The type a tuple was written with is not compared (m2.md A3), so
+            // it is never even evaluated here.
+            (Value::Tuple(_, left_fields), Value::Tuple(_, right_fields)) => {
+                self.list(at, (left, right), (left_fields, right_fields), Step::Field)
+            }
+            (Value::TypeCon(left_id, left_args), Value::TypeCon(right_id, right_args))
+                if left_id == right_id =>
+            {
+                self.list(at, (left, right), (left_args, right_args), Step::Argument)
+            }
+            (Value::Ctor(left_id, left_args), Value::Ctor(right_id, right_args))
+                if left_id == right_id =>
+            {
+                self.list(at, (left, right), (left_args, right_args), Step::Argument)
+            }
+            (Value::Nat(left_number), Value::Nat(right_number)) => {
+                Ok(self.answer(left_number == right_number, left, right))
+            }
+            // A closed number against the constructors it stands for
+            // (`lang.md` 2.11), in both directions.
+            (Value::Nat(number), Value::Ctor(id, args)) => {
+                self.number(at, (left, right), number, (*id, args), false)
+            }
+            (Value::Ctor(id, args), Value::Nat(number)) => {
+                self.number(at, (left, right), number, (*id, args), true)
+            }
+            (Value::U64(left_number), Value::U64(right_number)) => {
+                Ok(self.answer(left_number == right_number, left, right))
+            }
+            // Strings are interned, so equal bytes are equal ids (m2.md A1).
+            (Value::Str(left_id), Value::Str(right_id)) => {
+                Ok(self.answer(left_id == right_id, left, right))
+            }
+            _ => Ok(self.different(left, right)),
+        }
+    }
+
+    /// What two stuck values are stuck on. A local function is the one head
+    /// that carries values, so its environment is compared.
+    fn heads(&mut self, at: At, left: &Head, right: &Head) -> Result<Conv, CoreError> {
+        match (left, right) {
+            (Head::Var(left_level), Head::Var(right_level)) if left_level == right_level => {
+                Ok(Conv::Equal)
+            }
+            (Head::Global(left_id), Head::Global(right_id)) if left_id == right_id => {
+                Ok(Conv::Equal)
+            }
+            (Head::Fix(left_id, left_env), Head::Fix(right_id, right_env))
+                if left_id == right_id =>
+            {
+                let (left, right) = (bare(left), bare(right));
+                self.envs(at, (&left, &right), left_env, right_env)
+            }
+            _ => {
+                let (left, right) = (bare(left), bare(right));
+                Ok(self.different(&left, &right))
+            }
+        }
+    }
+
+    /// The binders of two telescopes, under the same fresh variables. The
+    /// marks and the implicit flags must be equal; the names are not compared.
+    fn binders(
+        &mut self,
+        at: At,
+        here: (&Value, &Value),
+        left: &Closure,
+        right: &Closure,
+    ) -> Result<Conv, CoreError> {
+        let count = self.cx.store().telescope_len(left.telescope);
+        if count != self.cx.store().telescope_len(right.telescope) {
+            return Ok(self.different(here.0, here.1));
+        }
+        let fresh = fresh_values(at.depth, count);
+        let left = open_telescope(self.cx, left, &fresh, at.rec)?;
+        let right = open_telescope(self.cx, right, &fresh, at.rec)?;
+        for (place, (left, right)) in left.iter().zip(right.iter()).enumerate() {
+            let place = index(place);
+            let answer = self.step(Step::Binder(place), |run| {
+                run.binder(at.under(place), here, left, right)
+            })?;
+            if !answer.is_equal() {
+                return Ok(answer);
+            }
+        }
+        Ok(Conv::Equal)
+    }
+
+    /// One binder against another.
+    fn binder(
+        &mut self,
+        at: At,
+        here: (&Value, &Value),
+        left: &OpenBinder,
+        right: &OpenBinder,
+    ) -> Result<Conv, CoreError> {
+        if left.mark != right.mark || left.implicit != right.implicit {
+            return Ok(self.different(here.0, here.1));
+        }
+        self.values(at, &left.ty, &right.ty)
+    }
+
+    /// Every value of two lists, pairwise.
+    fn list(
+        &mut self,
+        at: At,
+        here: (&Value, &Value),
+        values: (&[Value], &[Value]),
+        step: fn(u32) -> Step,
+    ) -> Result<Conv, CoreError> {
+        if values.0.len() != values.1.len() {
+            return Ok(self.different(here.0, here.1));
+        }
+        for (place, (left, right)) in values.0.iter().zip(values.1.iter()).enumerate() {
+            let answer = self.step(step(index(place)), |run| run.values(at, left, right))?;
+            if !answer.is_equal() {
+                return Ok(answer);
+            }
+        }
+        Ok(Conv::Equal)
+    }
+
+    /// Every value of two environments, pairwise.
+    fn envs(
+        &mut self,
+        at: At,
+        here: (&Value, &Value),
+        left: &Env,
+        right: &Env,
+    ) -> Result<Conv, CoreError> {
+        if left.len() != right.len() {
+            return Ok(self.different(here.0, here.1));
+        }
+        for place in 0..left.len() {
+            let (Some(left), Some(right)) = (left.lookup(Ix(place)), right.lookup(Ix(place)))
+            else {
+                // The length was read from the lists themselves.
+                return Err(CoreError::BadId);
+            };
+            let (left, right) = (left.clone(), right.clone());
+            let answer = self.step(Step::Captured(place), |run| run.values(at, &left, &right))?;
+            if !answer.is_equal() {
+                return Ok(answer);
+            }
+        }
+        Ok(Conv::Equal)
+    }
+
+    // ---- spines ------------------------------------------------------------
+
+    /// The eliminations that wait on two stuck values: the same number of
+    /// them, the same kind at each place, and their parts pairwise. The name
+    /// of a projection is not compared.
+    fn spines(
+        &mut self,
+        at: At,
+        here: (&Value, &Value),
+        left: &Spine,
+        right: &Spine,
+    ) -> Result<Conv, CoreError> {
+        if left.len() != right.len() {
+            return Ok(self.different(here.0, here.1));
+        }
+        for (left, right) in left.iter().zip(right.iter()) {
+            let answer = match (left, right) {
+                (Elim::App(left), Elim::App(right)) => {
+                    self.list(at, here, (left, right), Step::Argument)?
+                }
+                (Elim::Proj(left, _), Elim::Proj(right, _)) => {
+                    self.answer(left == right, here.0, here.1)
+                }
+                (Elim::Match(left_id, left_env), Elim::Match(right_id, right_env)) => {
+                    self.match_elim(at, here, (*left_id, left_env), (*right_id, right_env))?
+                }
+                _ => self.different(here.0, here.1),
+            };
+            if !answer.is_equal() {
+                return Ok(answer);
+            }
+        }
+        Ok(Conv::Equal)
+    }
+
+    /// Two stuck `match` eliminations. The same `match` under convertible
+    /// environments is equal, and that is the cheap answer; otherwise the
+    /// motive, the branches and the catch-all are compared under fresh
+    /// variables, which also settles two `match`es written twice.
+    fn match_elim(
+        &mut self,
+        at: At,
+        here: (&Value, &Value),
+        left: (MatchId, &Env),
+        right: (MatchId, &Env),
+    ) -> Result<Conv, CoreError> {
+        if left.0 == right.0 && self.envs(at, here, left.1, right.1)?.is_equal() {
+            return Ok(Conv::Equal);
+        }
+        self.match_bodies(at, here, left, right)
+    }
+
+    /// The motive, the branches and the catch-all of two `match`es, each under
+    /// its own environment and fresh variables for what it binds. The name of
+    /// the motive's binder and the names of the fields are not compared.
+    fn match_bodies(
+        &mut self,
+        at: At,
+        here: (&Value, &Value),
+        left: (MatchId, &Env),
+        right: (MatchId, &Env),
+    ) -> Result<Conv, CoreError> {
+        let left_data = self.cx.store().match_data(left.0).ok_or(CoreError::BadId)?;
+        let right_data = self
+            .cx
+            .store()
+            .match_data(right.0)
+            .ok_or(CoreError::BadId)?;
+
+        // The motive stands under one binder: the scrutinee.
+        let left_motive = eval_at(
+            self.cx,
+            &left.1.push(Value::var(at.depth)),
+            left_data.motive,
+            at.rec,
+        )?;
+        let right_motive = eval_at(
+            self.cx,
+            &right.1.push(Value::var(at.depth)),
+            right_data.motive,
+            at.rec,
+        )?;
+        let motive = self.step(Step::Motive, |run| {
+            run.values(at.under(1), &left_motive, &right_motive)
+        })?;
+        if !motive.is_equal() {
+            return Ok(motive);
+        }
+
+        let left_branches = self.cx.store().branches(left_data.branches).to_vec();
+        let right_branches = self.cx.store().branches(right_data.branches).to_vec();
+        if left_branches.len() != right_branches.len() {
+            return Ok(self.different(here.0, here.1));
+        }
+        for (place, (left_branch, right_branch)) in
+            left_branches.iter().zip(right_branches.iter()).enumerate()
+        {
+            let fields = self.branch_fields(left_branch);
+            if left_branch.ctor != right_branch.ctor || fields != self.branch_fields(right_branch) {
+                return Ok(self.different(here.0, here.1));
+            }
+            let fresh = fresh_values(at.depth, fields);
+            let left_body = eval_at(
+                self.cx,
+                &left.1.extend(fresh.iter().cloned()),
+                left_branch.body,
+                at.rec,
+            )?;
+            let right_body = eval_at(
+                self.cx,
+                &right.1.extend(fresh.iter().cloned()),
+                right_branch.body,
+                at.rec,
+            )?;
+            let answer = self.step(Step::Branch(index(place)), |run| {
+                run.values(at.under(fields), &left_body, &right_body)
+            })?;
+            if !answer.is_equal() {
+                return Ok(answer);
+            }
+        }
+
+        // A catch-all stands under no binder: its name is the scrutinee.
+        match (left_data.default, right_data.default) {
+            (None, None) => Ok(Conv::Equal),
+            (Some(left_body), Some(right_body)) => {
+                let left_body = eval_at(self.cx, left.1, left_body, at.rec)?;
+                let right_body = eval_at(self.cx, right.1, right_body, at.rec)?;
+                self.step(Step::Default, |run| run.values(at, &left_body, &right_body))
+            }
+            _ => Ok(self.different(here.0, here.1)),
+        }
+    }
+
+    /// How many variables a branch binds: the fields its constructor declares,
+    /// or, for the branch of a tuple, the names the pattern wrote.
+    fn branch_fields(&self, branch: &BranchData) -> u32 {
+        match branch.ctor {
+            Some(ctor) => self
+                .cx
+                .signature()
+                .ctor(ctor)
+                .map_or(0, |decl| self.cx.store().telescope_len(decl.fields)),
+            None => index(self.cx.store().names(branch.names).len()),
+        }
+    }
+
+    // ---- closed numbers ----------------------------------------------------
+
+    /// A closed number against a constructor application. `Nat(0)` is `zero`
+    /// and `Nat(n + 1)` is `succ` of `Nat(n)`; `swapped` says that the
+    /// constructor was the left side, so that the path and the answer keep the
+    /// order the caller gave.
+    fn number(
+        &mut self,
+        at: At,
+        here: (&Value, &Value),
+        number: &BigUint,
+        ctor: (CtorId, &Args),
+        swapped: bool,
+    ) -> Result<Conv, CoreError> {
+        let builtins = self.cx.signature().builtins();
+        let (zero, succ) = (builtins.zero, builtins.succ);
+        if zero == Some(ctor.0) && ctor.1.is_empty() {
+            return Ok(self.answer(*number == BigUint::ZERO, here.0, here.1));
+        }
+        if succ == Some(ctor.0)
+            && let [field] = ctor.1.as_ref()
+            && let Some(before) = nat::pred(number)
+        {
+            let before = Value::Nat(before);
+            let (left, right) = if swapped {
+                (field.clone(), before)
+            } else {
+                (before, field.clone())
+            };
+            return self.step(Step::Argument(0), |run| run.values(at, &left, &right));
+        }
+        Ok(self.different(here.0, here.1))
+    }
+
+    // ---- the path ----------------------------------------------------------
+
+    /// Runs `work` one step deeper in the path. The step is taken back
+    /// whatever the answer, so a failed attempt leaves nothing behind.
+    fn step<T>(&mut self, step: Step, work: impl FnOnce(&mut Self) -> T) -> T {
+        self.path.push(step);
+        let answer = work(self);
+        self.path.pop();
+        answer
+    }
+
+    /// `Equal`, or a difference at the place the path points at.
+    fn answer(&self, equal: bool, left: &Value, right: &Value) -> Conv {
+        if equal {
+            Conv::Equal
+        } else {
+            self.different(left, right)
+        }
+    }
+
+    /// A difference at the place the path points at.
+    fn different(&self, left: &Value, right: &Value) -> Conv {
+        Conv::Different {
+            left: left.clone(),
+            right: right.clone(),
+            path: self.path.clone(),
+        }
+    }
+}
+
+/// True when two glued calls are calls of the same thing. For a local function
+/// the environment it was made in is compared apart, as part of the attempt.
+fn same_head(left: &UnfoldHead, right: &UnfoldHead) -> bool {
+    match (left, right) {
+        (UnfoldHead::Global(left), UnfoldHead::Global(right)) => left == right,
+        (UnfoldHead::Fix(left, _), UnfoldHead::Fix(right, _)) => left == right,
+        _ => false,
+    }
+}
+
+/// True for a value that `apply` puts arguments on. Eta applies both sides, so
+/// it is only for these; anything else against a function is `Different`.
+fn takes_arguments(value: &Value) -> bool {
+    matches!(
+        value,
+        Value::Lam(_) | Value::Rigid(..) | Value::Unfold(..) | Value::Flex(..)
+    )
+}
+
+/// The head of a stuck value on its own, which is what a difference between
+/// two heads shows.
+fn bare(head: &Head) -> Value {
+    Value::Rigid(head.clone(), Spine::new())
+}
+
+/// `count` fresh variables, the first one at `depth`.
+fn fresh_values(depth: Lvl, count: u32) -> Args {
+    let values: Vec<Value> = (0..count)
+        .map(|step| Value::var(Lvl(depth.0.saturating_add(step))))
+        .collect();
+    Args::from(values)
+}
+
+/// A place in a list as a `u32`. A run never makes more of anything than that.
+fn index(place: usize) -> u32 {
+    u32::try_from(place).unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ids::StrId;
+
+    /// The comparison of two values that need no context.
+    fn compare(left: &Value, right: &Value) -> Result<Conv, CoreError> {
+        let mut cx = Cx::default();
+        let mut levels = LevelGraph::new();
+        convert(
+            &mut cx,
+            &mut levels,
+            Lvl(0),
+            left,
+            right,
+            ConvMode::Full,
+            &mut NoSolving,
+        )
+    }
+
+    #[test]
+    fn a_value_is_the_same_as_itself() {
+        let value = Value::U64(7);
+        assert!(matches!(compare(&value, &value), Ok(Conv::Equal)));
+    }
+
+    #[test]
+    fn two_literals_that_differ_are_different() {
+        let answer = compare(&Value::U64(7), &Value::U64(8));
+        assert!(matches!(answer, Ok(Conv::Different { .. })));
+    }
+
+    #[test]
+    fn a_string_is_compared_by_its_id() {
+        let left = Value::Str(StrId::new(0));
+        let right = Value::Str(StrId::new(1));
+        assert!(matches!(compare(&left, &left), Ok(Conv::Equal)));
+        assert!(matches!(compare(&left, &right), Ok(Conv::Different { .. })));
+    }
+
+    #[test]
+    fn a_meta_with_no_handler_is_stuck() {
+        let meta = Value::Flex(MetaId::new(3), Spine::new());
+        let answer = compare(&meta, &Value::U64(1));
+        assert!(matches!(answer, Ok(Conv::Stuck(_))));
+    }
+
+    #[test]
+    fn two_sorts_record_their_equality() {
+        let mut cx = Cx::default();
+        let mut levels = LevelGraph::new();
+        let (left, right) = (levels.fresh(), levels.fresh());
+        let answer = convert(
+            &mut cx,
+            &mut levels,
+            Lvl(0),
+            &Value::Sort(left),
+            &Value::Sort(right),
+            ConvMode::Full,
+            &mut NoSolving,
+        );
+        assert!(matches!(answer, Ok(Conv::Equal)));
+        // `a = b` is the two edges `a <= b` and `b <= a`.
+        assert_eq!(levels.edge_count(), 2);
+    }
+
+    #[test]
+    fn a_sort_against_itself_records_nothing() {
+        let mut cx = Cx::default();
+        let mut levels = LevelGraph::new();
+        let level = levels.fresh();
+        let answer = convert(
+            &mut cx,
+            &mut levels,
+            Lvl(0),
+            &Value::Sort(level),
+            &Value::Sort(level),
+            ConvMode::Full,
+            &mut NoSolving,
+        );
+        assert!(matches!(answer, Ok(Conv::Equal)));
+        assert_eq!(levels.edge_count(), 0);
+    }
+
+    #[test]
+    fn nothing_compares_past_the_depth_limit() {
+        let mut cx = Cx::default();
+        let mut levels = LevelGraph::new();
+        let mut solver = NoSolving;
+        let mut run = Conversion {
+            cx: &mut cx,
+            levels: &mut levels,
+            flex: &mut solver,
+            path: Vec::new(),
+        };
+        let at = At {
+            depth: Lvl(0),
+            rec: MAX_DEPTH,
+            mode: ConvMode::Full,
+        };
+        let answer = run.values(at, &Value::U64(1), &Value::U64(1));
+        assert_eq!(answer.err(), Some(CoreError::TooDeep));
+    }
+
+    #[test]
+    fn every_step_says_something() {
+        for step in [
+            Step::Argument(0),
+            Step::Field(1),
+            Step::Result,
+            Step::Binder(2),
+            Step::Motive,
+            Step::Branch(3),
+            Step::Default,
+            Step::Scrutinee,
+            Step::Captured(4),
+        ] {
+            assert!(!step.to_string().is_empty());
+        }
+    }
+}
