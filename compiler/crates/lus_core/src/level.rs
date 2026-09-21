@@ -1,1 +1,713 @@
 //! Universe levels: the graph of constraints and its check (m2.md A10).
+//!
+//! `lang.md` 1.4 is the specification. Checking a program collects `a <= b`
+//! and `a < b` between the levels its `Type`s stand for. The program is
+//! accepted when no cycle of the graph goes through a `<`. A cycle of `<=`
+//! only says that those levels are equal, which is fine.
+//!
+//! Nothing here recurses on the Rust stack and nothing here reads a hash map,
+//! so a program with a long chain of levels is checked without a deep stack
+//! and the answer of two equal runs is the same.
+
+use std::collections::VecDeque;
+
+use crate::error::CoreError;
+use crate::ids::{LevelId, Origin};
+
+/// The place of a node that no pass has reached yet.
+const NONE: u32 = u32::MAX;
+
+/// One constraint between two levels, with the use that made it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LevelEdge {
+    /// The smaller side.
+    pub from: LevelId,
+    /// The larger side.
+    pub to: LevelId,
+    /// True for `from < to`, false for `from <= to`.
+    pub strict: bool,
+    /// The use that made this constraint.
+    pub origin: Origin,
+}
+
+/// A cycle of the graph that goes through a `<`, which is what makes a program
+/// fail with LUS2006. The elaborator maps each `Origin` back to a span.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct LevelCycle {
+    /// The `<` edge the cycle starts at. It is also `edges[0]`; it is kept
+    /// apart so that reading it needs no bound check.
+    strict: LevelEdge,
+    /// The whole cycle: the `<` edge, then the path from its larger side back
+    /// to its smaller side. Each edge starts where the one before it ends, and
+    /// the last one ends where the first one starts.
+    edges: Vec<LevelEdge>,
+}
+
+impl LevelCycle {
+    /// The edges of the cycle, the `<` edge first.
+    pub fn edges(&self) -> &[LevelEdge] {
+        &self.edges
+    }
+
+    /// The `<` edge that makes this cycle an error.
+    pub fn strict_edge(&self) -> LevelEdge {
+        self.strict
+    }
+
+    /// How many edges the cycle has. It is at least one, since a `<` from a
+    /// level to itself is already a cycle.
+    pub fn len(&self) -> usize {
+        self.edges.len()
+    }
+
+    /// Always false: a cycle holds at least its `<` edge.
+    pub fn is_empty(&self) -> bool {
+        self.edges.is_empty()
+    }
+}
+
+/// The constraints between the universe levels of one program.
+///
+/// Levels are made by [`LevelGraph::fresh`], constraints by the `add_*`
+/// functions, and [`LevelGraph::check`] answers whether the program is
+/// accepted.
+#[derive(Default)]
+pub struct LevelGraph {
+    /// Every constraint, in the order it was added.
+    edges: Vec<LevelEdge>,
+    /// For each level, the places in `edges` of the constraints that leave it,
+    /// in the order they were added. `LevelId` indexes this, so its length is
+    /// also the number of levels.
+    out: Vec<Vec<u32>>,
+}
+
+impl LevelGraph {
+    /// A graph with no level and no constraint.
+    pub fn new() -> Self {
+        LevelGraph::default()
+    }
+
+    /// A new level, under no constraint yet.
+    pub fn fresh(&mut self) -> LevelId {
+        let id = LevelId::new(count(self.out.len()));
+        self.out.push(Vec::new());
+        id
+    }
+
+    /// Records `a <= b`: a type at level `a` used where one at level `b` is
+    /// expected. A level this graph did not make adds nothing and gives
+    /// `CoreError::BadId`.
+    pub fn add_le(&mut self, a: LevelId, b: LevelId, origin: Origin) -> Result<(), CoreError> {
+        self.add(a, b, false, origin)
+    }
+
+    /// Records `a < b`: a type at level `a` used as a value of a type at level
+    /// `b`. A level this graph did not make adds nothing and gives
+    /// `CoreError::BadId`.
+    pub fn add_lt(&mut self, a: LevelId, b: LevelId, origin: Origin) -> Result<(), CoreError> {
+        self.add(a, b, true, origin)
+    }
+
+    /// Records `a = b` as the two edges `a <= b` and `b <= a`, in that order.
+    /// A level this graph did not make adds neither and gives
+    /// `CoreError::BadId`.
+    pub fn add_eq(&mut self, a: LevelId, b: LevelId, origin: Origin) -> Result<(), CoreError> {
+        // Both ends are read first, so a bad id never leaves half an equality
+        // in the graph.
+        if !self.holds(a) || !self.holds(b) {
+            return Err(CoreError::BadId);
+        }
+        self.add(a, b, false, origin)?;
+        self.add(b, a, false, origin)
+    }
+
+    /// How many levels the graph holds.
+    pub fn level_count(&self) -> u32 {
+        count(self.out.len())
+    }
+
+    /// How many constraints the graph holds. An equality counts as two.
+    pub fn edge_count(&self) -> u32 {
+        count(self.edges.len())
+    }
+
+    /// Every constraint, in the order it was added.
+    pub fn edges(&self) -> &[LevelEdge] {
+        &self.edges
+    }
+
+    /// Accepts the program when no cycle of the graph goes through a `<`
+    /// (`lang.md` 1.4), and otherwise gives one such cycle.
+    ///
+    /// The answer is fixed by the sequence of `add_*` calls alone: no hash map
+    /// is read anywhere in the pass. The cycle starts at the first `<` edge,
+    /// by the order the edges were added, whose two ends lie in one strongly
+    /// connected component, and it is a shortest cycle through that edge,
+    /// found by breadth first search that follows the edges leaving a level in
+    /// the order they were added.
+    ///
+    /// Across two runs that add the same edges in another order, what stays
+    /// the same is the `<` edge the cycle starts at, as long as it is still
+    /// the first such edge, and the length of the cycle, which is the shortest
+    /// one. Which of several shortest paths closes it may differ, because the
+    /// search follows the edges of a level in the order they were added.
+    pub fn check(&self) -> Result<(), LevelCycle> {
+        let component = self.components();
+        let strict = self
+            .edges
+            .iter()
+            .copied()
+            .find(|edge| edge.strict && same_component(&component, edge.from, edge.to));
+        let Some(strict) = strict else {
+            return Ok(());
+        };
+        // Every level on a path from `strict.to` back to `strict.from` lies in
+        // their component, so the search stays inside it.
+        let back = self.shortest_path(strict.to, strict.from, &component);
+        let mut edges = Vec::with_capacity(back.len() + 1);
+        edges.push(strict);
+        edges.extend(back);
+        Err(LevelCycle { strict, edges })
+    }
+
+    /// Adds one edge, once both of its ends are levels this graph made.
+    fn add(
+        &mut self,
+        a: LevelId,
+        b: LevelId,
+        strict: bool,
+        origin: Origin,
+    ) -> Result<(), CoreError> {
+        if !self.holds(a) || !self.holds(b) {
+            return Err(CoreError::BadId);
+        }
+        let place = count(self.edges.len());
+        self.edges.push(LevelEdge {
+            from: a,
+            to: b,
+            strict,
+            origin,
+        });
+        if let Some(list) = self.out.get_mut(a.index() as usize) {
+            list.push(place);
+        }
+        Ok(())
+    }
+
+    /// True when this graph made `id`.
+    fn holds(&self, id: LevelId) -> bool {
+        (id.index() as usize) < self.out.len()
+    }
+
+    /// The strongly connected component of each level, as a number.
+    ///
+    /// This is Tarjan's pass with the search stack held in a vector, since a
+    /// program can chain more levels than the Rust stack has frames.
+    fn components(&self) -> Vec<u32> {
+        let size = self.out.len();
+        let mut place = vec![NONE; size];
+        let mut low = vec![NONE; size];
+        let mut on_stack = vec![false; size];
+        let mut component = vec![NONE; size];
+        // The levels of the component being built.
+        let mut pending: Vec<usize> = Vec::new();
+        // The search stack: a level and how many of its edges it has followed.
+        let mut work: Vec<(usize, usize)> = Vec::new();
+        let mut next_place = 0u32;
+        let mut next_component = 0u32;
+
+        for root in 0..size {
+            if read(&place, root) != NONE {
+                continue;
+            }
+            write(&mut place, root, next_place);
+            write(&mut low, root, next_place);
+            next_place += 1;
+            pending.push(root);
+            raise(&mut on_stack, root);
+            work.push((root, 0));
+
+            while let Some(&(node, step)) = work.last() {
+                let edge = self.out.get(node).and_then(|list| list.get(step)).copied();
+                let Some(edge) = edge else {
+                    work.pop();
+                    if read(&low, node) == read(&place, node) {
+                        // `node` is the root of a component: everything pushed
+                        // after it belongs to the same one.
+                        while let Some(member) = pending.pop() {
+                            lower(&mut on_stack, member);
+                            write(&mut component, member, next_component);
+                            if member == node {
+                                break;
+                            }
+                        }
+                        next_component += 1;
+                    }
+                    if let Some(&(parent, _)) = work.last() {
+                        let seen = read(&low, parent).min(read(&low, node));
+                        write(&mut low, parent, seen);
+                    }
+                    continue;
+                };
+                if let Some(top) = work.last_mut() {
+                    top.1 += 1;
+                }
+                let Some(edge) = self.edges.get(edge as usize) else {
+                    continue;
+                };
+                let next = edge.to.index() as usize;
+                if read(&place, next) == NONE {
+                    write(&mut place, next, next_place);
+                    write(&mut low, next, next_place);
+                    next_place += 1;
+                    pending.push(next);
+                    raise(&mut on_stack, next);
+                    work.push((next, 0));
+                } else if flag(&on_stack, next) {
+                    let seen = read(&low, node).min(read(&place, next));
+                    write(&mut low, node, seen);
+                }
+            }
+        }
+
+        component
+    }
+
+    /// A path of fewest edges from `start` to `target` inside the component
+    /// they share, or an empty path when they are one level. The edges leaving
+    /// a level are followed in the order they were added, so the path does not
+    /// depend on anything but the sequence of calls that built the graph.
+    fn shortest_path(&self, start: LevelId, target: LevelId, component: &[u32]) -> Vec<LevelEdge> {
+        let start = start.index() as usize;
+        let target = target.index() as usize;
+        if start == target {
+            return Vec::new();
+        }
+        let size = self.out.len();
+        let mut seen = vec![false; size];
+        // For each level, the place in `edges` of the edge that reached it.
+        let mut came = vec![NONE; size];
+        let mut queue: VecDeque<usize> = VecDeque::new();
+        raise(&mut seen, start);
+        queue.push_back(start);
+        let mut found = false;
+
+        'search: while let Some(node) = queue.pop_front() {
+            let Some(list) = self.out.get(node) else {
+                continue;
+            };
+            for &place in list {
+                let Some(edge) = self.edges.get(place as usize) else {
+                    continue;
+                };
+                let next = edge.to.index() as usize;
+                if !same_component(component, edge.from, edge.to) || flag(&seen, next) {
+                    continue;
+                }
+                raise(&mut seen, next);
+                write(&mut came, next, place);
+                if next == target {
+                    found = true;
+                    break 'search;
+                }
+                queue.push_back(next);
+            }
+        }
+        if !found {
+            return Vec::new();
+        }
+
+        let mut path = Vec::new();
+        let mut node = target;
+        // The edges that reached the levels form a tree, so this walk ends;
+        // the bound only keeps the function total.
+        for _ in 0..size {
+            if node == start {
+                break;
+            }
+            let place = read(&came, node);
+            let Some(edge) = self.edges.get(place as usize) else {
+                break;
+            };
+            path.push(*edge);
+            node = edge.from.index() as usize;
+        }
+        path.reverse();
+        path
+    }
+}
+
+/// True when both levels are known and lie in one strongly connected
+/// component. Two levels the pass never saw are never called equal.
+fn same_component(component: &[u32], a: LevelId, b: LevelId) -> bool {
+    match (
+        component.get(a.index() as usize),
+        component.get(b.index() as usize),
+    ) {
+        (Some(left), Some(right)) => left == right && *left != NONE,
+        _ => false,
+    }
+}
+
+/// The length of a vector as a `u32`. A run never makes `u32::MAX` levels, so
+/// the saturation below is not reachable; it only keeps this total.
+fn count(len: usize) -> u32 {
+    u32::try_from(len).unwrap_or(NONE)
+}
+
+/// Reads a slot. An index past the end is not reachable, since every index
+/// comes from a level the graph made; `NONE` keeps the read total.
+fn read(slot: &[u32], at: usize) -> u32 {
+    slot.get(at).copied().unwrap_or(NONE)
+}
+
+/// Writes a slot, and does nothing when the index is past the end.
+fn write(slot: &mut [u32], at: usize, value: u32) {
+    if let Some(cell) = slot.get_mut(at) {
+        *cell = value;
+    }
+}
+
+/// Reads a mark, and reads a slot past the end as not marked.
+fn flag(slot: &[bool], at: usize) -> bool {
+    slot.get(at).copied().unwrap_or(false)
+}
+
+/// Marks a slot.
+fn raise(slot: &mut [bool], at: usize) {
+    if let Some(cell) = slot.get_mut(at) {
+        *cell = true;
+    }
+}
+
+/// Unmarks a slot.
+fn lower(slot: &mut [bool], at: usize) {
+    if let Some(cell) = slot.get_mut(at) {
+        *cell = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Makes `many` levels in one graph.
+    fn levels(graph: &mut LevelGraph, many: usize) -> Vec<LevelId> {
+        (0..many).map(|_| graph.fresh()).collect()
+    }
+
+    /// The level at `place`, which the test just made.
+    fn at(ids: &[LevelId], place: usize) -> LevelId {
+        match ids.get(place) {
+            Some(id) => *id,
+            None => panic!("the test asked for a level it did not make"),
+        }
+    }
+
+    /// An edge as something that can be sorted, so that a test can look one up
+    /// without walking the whole graph.
+    fn key(edge: &LevelEdge) -> (u32, u32, bool, u32) {
+        (
+            edge.from.index(),
+            edge.to.index(),
+            edge.strict,
+            edge.origin.0,
+        )
+    }
+
+    /// Checks that the cycle is a real closed walk of the graph and that it
+    /// starts at a `<` edge.
+    fn assert_real_cycle(graph: &LevelGraph, cycle: &LevelCycle) {
+        let edges = cycle.edges();
+        let (first, rest) = match edges.split_first() {
+            Some(parts) => parts,
+            None => panic!("a cycle with no edge"),
+        };
+        assert!(first.strict, "the cycle does not start at a `<` edge");
+        assert_eq!(*first, cycle.strict_edge());
+        assert_eq!(cycle.len(), edges.len());
+        assert!(!cycle.is_empty());
+        let mut node = first.to;
+        for edge in rest {
+            assert_eq!(edge.from, node, "the cycle is not a walk");
+            node = edge.to;
+        }
+        assert_eq!(node, first.from, "the walk does not close");
+        let mut known: Vec<(u32, u32, bool, u32)> = graph.edges().iter().map(key).collect();
+        known.sort_unstable();
+        for edge in edges {
+            assert!(
+                known.binary_search(&key(edge)).is_ok(),
+                "the cycle holds an edge the graph does not"
+            );
+        }
+    }
+
+    #[test]
+    fn a_graph_with_no_edge_is_accepted() {
+        let mut graph = LevelGraph::new();
+        assert_eq!(graph.check(), Ok(()));
+        assert_eq!(graph.level_count(), 0);
+        assert_eq!(graph.edge_count(), 0);
+        let _ = levels(&mut graph, 5);
+        assert_eq!(graph.level_count(), 5);
+        assert_eq!(graph.edge_count(), 0);
+        assert_eq!(graph.check(), Ok(()));
+    }
+
+    #[test]
+    fn a_chain_is_accepted() {
+        let mut graph = LevelGraph::new();
+        let ids = levels(&mut graph, 4);
+        assert_eq!(graph.add_lt(at(&ids, 0), at(&ids, 1), Origin(1)), Ok(()));
+        assert_eq!(graph.add_le(at(&ids, 1), at(&ids, 2), Origin(2)), Ok(()));
+        assert_eq!(graph.add_lt(at(&ids, 2), at(&ids, 3), Origin(3)), Ok(()));
+        assert_eq!(graph.edge_count(), 3);
+        assert_eq!(graph.check(), Ok(()));
+    }
+
+    #[test]
+    fn a_cycle_of_le_only_is_accepted() {
+        let mut graph = LevelGraph::new();
+        let ids = levels(&mut graph, 3);
+        assert_eq!(graph.add_le(at(&ids, 0), at(&ids, 1), Origin(1)), Ok(()));
+        assert_eq!(graph.add_le(at(&ids, 1), at(&ids, 2), Origin(2)), Ok(()));
+        assert_eq!(graph.add_le(at(&ids, 2), at(&ids, 0), Origin(3)), Ok(()));
+        // A level equal to itself is fine too.
+        assert_eq!(graph.add_le(at(&ids, 0), at(&ids, 0), Origin(4)), Ok(()));
+        assert_eq!(graph.check(), Ok(()));
+    }
+
+    #[test]
+    fn a_level_below_itself_is_a_cycle_of_one_edge() {
+        let mut graph = LevelGraph::new();
+        let ids = levels(&mut graph, 1);
+        assert_eq!(graph.add_lt(at(&ids, 0), at(&ids, 0), Origin(7)), Ok(()));
+        let Err(cycle) = graph.check() else {
+            panic!("a `<` from a level to itself has to fail")
+        };
+        assert_real_cycle(&graph, &cycle);
+        assert_eq!(cycle.len(), 1);
+        assert_eq!(cycle.strict_edge().origin, Origin(7));
+        assert_eq!(cycle.strict_edge().from, at(&ids, 0));
+        assert_eq!(cycle.strict_edge().to, at(&ids, 0));
+    }
+
+    #[test]
+    fn a_cycle_through_one_lt_is_rejected_and_the_cycle_is_the_shortest() {
+        // `0 < 1`, then a long way back and a short way back. The long way is
+        // added first, so the search has to prefer the short one on length.
+        let mut graph = LevelGraph::new();
+        let ids = levels(&mut graph, 6);
+        assert_eq!(graph.add_lt(at(&ids, 0), at(&ids, 1), Origin(10)), Ok(()));
+        assert_eq!(graph.add_le(at(&ids, 1), at(&ids, 2), Origin(11)), Ok(()));
+        assert_eq!(graph.add_le(at(&ids, 2), at(&ids, 3), Origin(12)), Ok(()));
+        assert_eq!(graph.add_le(at(&ids, 3), at(&ids, 4), Origin(13)), Ok(()));
+        assert_eq!(graph.add_le(at(&ids, 4), at(&ids, 0), Origin(14)), Ok(()));
+        assert_eq!(graph.add_le(at(&ids, 1), at(&ids, 5), Origin(15)), Ok(()));
+        assert_eq!(graph.add_le(at(&ids, 5), at(&ids, 0), Origin(16)), Ok(()));
+
+        let Err(cycle) = graph.check() else {
+            panic!("a cycle through a `<` has to fail")
+        };
+        assert_real_cycle(&graph, &cycle);
+        let origins: Vec<u32> = cycle.edges().iter().map(|edge| edge.origin.0).collect();
+        assert_eq!(origins, vec![10, 15, 16]);
+        let strict = cycle.edges().iter().filter(|edge| edge.strict).count();
+        assert_eq!(strict, 1);
+    }
+
+    #[test]
+    fn two_bad_components_report_the_one_whose_lt_came_first() {
+        let mut graph = LevelGraph::new();
+        let ids = levels(&mut graph, 4);
+        let (a0, a1) = (at(&ids, 0), at(&ids, 1));
+        let (b0, b1) = (at(&ids, 2), at(&ids, 3));
+        // The component of `a` is built first, but its `<` comes last.
+        assert_eq!(graph.add_le(a0, a1, Origin(1)), Ok(()));
+        assert_eq!(graph.add_le(a1, a0, Origin(2)), Ok(()));
+        assert_eq!(graph.add_lt(b0, b1, Origin(3)), Ok(()));
+        assert_eq!(graph.add_le(b1, b0, Origin(4)), Ok(()));
+        assert_eq!(graph.add_lt(a0, a1, Origin(5)), Ok(()));
+
+        let Err(cycle) = graph.check() else {
+            panic!("two bad components have to fail")
+        };
+        assert_real_cycle(&graph, &cycle);
+        assert_eq!(cycle.strict_edge().origin, Origin(3));
+        let origins: Vec<u32> = cycle.edges().iter().map(|edge| edge.origin.0).collect();
+        assert_eq!(origins, vec![3, 4]);
+    }
+
+    #[test]
+    fn an_equality_and_then_a_lt_between_the_two_is_rejected() {
+        let mut graph = LevelGraph::new();
+        let ids = levels(&mut graph, 2);
+        let (a, b) = (at(&ids, 0), at(&ids, 1));
+        assert_eq!(graph.add_eq(a, b, Origin(1)), Ok(()));
+        assert_eq!(graph.edge_count(), 2, "an equality is two edges");
+        assert_eq!(graph.check(), Ok(()));
+        assert_eq!(graph.add_lt(a, b, Origin(2)), Ok(()));
+
+        let Err(cycle) = graph.check() else {
+            panic!("`a = b` and `a < b` have to fail")
+        };
+        assert_real_cycle(&graph, &cycle);
+        assert_eq!(cycle.len(), 2);
+        assert_eq!(cycle.strict_edge().origin, Origin(2));
+        let back = cycle.edges().get(1).copied();
+        assert_eq!(
+            back.map(|edge| (edge.from, edge.to, edge.strict)),
+            Some((b, a, false))
+        );
+    }
+
+    #[test]
+    fn the_same_edges_in_another_order_give_the_same_cycle() {
+        // One `<` and one way back, added first in one order then the other.
+        let build = |order: [usize; 2]| {
+            let mut graph = LevelGraph::new();
+            let ids = levels(&mut graph, 3);
+            let add = |which: usize, graph: &mut LevelGraph| match which {
+                0 => graph.add_le(at(&ids, 1), at(&ids, 2), Origin(21)),
+                _ => graph.add_le(at(&ids, 2), at(&ids, 0), Origin(22)),
+            };
+            let first = graph.add_lt(at(&ids, 0), at(&ids, 1), Origin(20));
+            assert_eq!(first, Ok(()));
+            for which in order {
+                assert_eq!(add(which, &mut graph), Ok(()));
+            }
+            let Err(cycle) = graph.check() else {
+                panic!("a cycle through a `<` has to fail")
+            };
+            assert_real_cycle(&graph, &cycle);
+            cycle
+        };
+        let one = build([0, 1]);
+        let other = build([1, 0]);
+        assert_eq!(one.strict_edge(), other.strict_edge());
+        assert_eq!(one, other);
+        let origins: Vec<u32> = one.edges().iter().map(|edge| edge.origin.0).collect();
+        assert_eq!(origins, vec![20, 21, 22]);
+    }
+
+    #[test]
+    fn a_reordered_graph_starts_at_the_same_lt_edge() {
+        // The two ways back are added in both orders; the `<` edge is added
+        // first in both, so both answers start at it and have one length.
+        let build = |long_first: bool| {
+            let mut graph = LevelGraph::new();
+            let ids = levels(&mut graph, 5);
+            assert_eq!(graph.add_lt(at(&ids, 0), at(&ids, 1), Origin(30)), Ok(()));
+            let long = |graph: &mut LevelGraph| {
+                assert_eq!(graph.add_le(at(&ids, 1), at(&ids, 2), Origin(31)), Ok(()));
+                assert_eq!(graph.add_le(at(&ids, 2), at(&ids, 3), Origin(32)), Ok(()));
+                assert_eq!(graph.add_le(at(&ids, 3), at(&ids, 0), Origin(33)), Ok(()));
+            };
+            let short = |graph: &mut LevelGraph| {
+                assert_eq!(graph.add_le(at(&ids, 1), at(&ids, 4), Origin(34)), Ok(()));
+                assert_eq!(graph.add_le(at(&ids, 4), at(&ids, 0), Origin(35)), Ok(()));
+            };
+            if long_first {
+                long(&mut graph);
+                short(&mut graph);
+            } else {
+                short(&mut graph);
+                long(&mut graph);
+            }
+            let Err(cycle) = graph.check() else {
+                panic!("a cycle through a `<` has to fail")
+            };
+            assert_real_cycle(&graph, &cycle);
+            cycle
+        };
+        let one = build(true);
+        let other = build(false);
+        assert_eq!(one.strict_edge(), other.strict_edge());
+        assert_eq!(one.strict_edge().origin, Origin(30));
+        assert_eq!(one.len(), other.len());
+        assert_eq!(one.len(), 3);
+    }
+
+    #[test]
+    fn a_long_chain_does_not_overflow_the_stack() {
+        // Two hundred thousand levels, one after the other, closed by a `<`.
+        // Both passes hold their stack in a vector, so this runs on the small
+        // stack of a test thread.
+        let many = 200_000usize;
+        let mut graph = LevelGraph::new();
+        let ids = levels(&mut graph, many);
+        for place in 0..many - 1 {
+            let step = graph.add_le(at(&ids, place), at(&ids, place + 1), Origin(1));
+            assert_eq!(step, Ok(()));
+        }
+        assert_eq!(graph.level_count() as usize, many);
+        assert_eq!(graph.edge_count() as usize, many - 1);
+        assert_eq!(graph.check(), Ok(()));
+
+        let last = at(&ids, many - 1);
+        assert_eq!(graph.add_lt(last, at(&ids, 0), Origin(2)), Ok(()));
+        let Err(cycle) = graph.check() else {
+            panic!("the chain is closed by a `<`, so it has to fail")
+        };
+        assert_real_cycle(&graph, &cycle);
+        assert_eq!(cycle.len(), many);
+        assert_eq!(cycle.strict_edge().origin, Origin(2));
+    }
+
+    #[test]
+    fn a_level_the_graph_did_not_make_is_reported() {
+        let mut graph = LevelGraph::new();
+        let ids = levels(&mut graph, 2);
+        let known = at(&ids, 0);
+        let mut side = LevelGraph::new();
+        let _ = side.fresh();
+        let other = side.fresh();
+        let unknown = LevelId::new(9);
+        assert_eq!(
+            graph.add_le(known, unknown, Origin(1)),
+            Err(CoreError::BadId)
+        );
+        assert_eq!(
+            graph.add_lt(unknown, known, Origin(1)),
+            Err(CoreError::BadId)
+        );
+        assert_eq!(
+            graph.add_eq(unknown, known, Origin(1)),
+            Err(CoreError::BadId)
+        );
+        assert_eq!(
+            graph.add_eq(known, unknown, Origin(1)),
+            Err(CoreError::BadId)
+        );
+        assert_eq!(graph.edge_count(), 0, "a bad id adds nothing");
+        // A level of another graph is only a number here, so it is known when
+        // that number is in range. Nothing panics either way.
+        assert_eq!(graph.add_lt(known, other, Origin(1)), Ok(()));
+        assert_eq!(graph.edge_count(), 1);
+        assert_eq!(graph.check(), Ok(()));
+    }
+
+    #[test]
+    fn an_equality_with_a_bad_id_leaves_no_half_edge() {
+        let mut graph = LevelGraph::new();
+        let ids = levels(&mut graph, 1);
+        let unknown = LevelId::new(4);
+        assert_eq!(
+            graph.add_eq(at(&ids, 0), unknown, Origin(1)),
+            Err(CoreError::BadId)
+        );
+        assert_eq!(graph.edge_count(), 0);
+    }
+
+    #[test]
+    fn a_lt_that_lies_outside_every_cycle_is_accepted() {
+        // A cycle of `<=` and a `<` that only leaves it.
+        let mut graph = LevelGraph::new();
+        let ids = levels(&mut graph, 3);
+        assert_eq!(graph.add_le(at(&ids, 0), at(&ids, 1), Origin(1)), Ok(()));
+        assert_eq!(graph.add_le(at(&ids, 1), at(&ids, 0), Origin(2)), Ok(()));
+        assert_eq!(graph.add_lt(at(&ids, 1), at(&ids, 2), Origin(3)), Ok(()));
+        assert_eq!(graph.check(), Ok(()));
+    }
+}
