@@ -398,10 +398,51 @@ fn a_tuple_holds_its_elements() {
     let found = tree.name("found");
     let same = tree.name("same");
     let perm = tree.name("perm");
-    let elems = tree.builder.add_expr_list(&[found, same, perm]);
+    let elems = tree.builder.add_args(&[
+        Arg {
+            name: None,
+            value: found,
+        },
+        Arg {
+            name: None,
+            value: same,
+        },
+        Arg {
+            name: None,
+            value: perm,
+        },
+    ]);
     let tuple = tree.expr(Expr::Tuple { elems });
     let stmt = tree.def("x", tuple);
     snap("tuple", &tree.print(&[stmt]));
+}
+
+/// `x = (opened, content, others: others);`, a tuple that passes an implicit
+/// field by name.
+#[test]
+fn a_tuple_passes_a_field_by_name() {
+    let mut tree = Tree::new();
+    let opened = tree.name("opened");
+    let content = tree.name("content");
+    let others = tree.name("others");
+    let by_name = tree.ident("others");
+    let elems = tree.builder.add_args(&[
+        Arg {
+            name: None,
+            value: opened,
+        },
+        Arg {
+            name: None,
+            value: content,
+        },
+        Arg {
+            name: Some(by_name),
+            value: others,
+        },
+    ]);
+    let tuple = tree.expr(Expr::Tuple { elems });
+    let stmt = tree.def("x", tuple);
+    snap("tuple_named", &tree.print(&[stmt]));
 }
 
 /// `x = lower + (upper - lower) / 2 < count;` and `y = a == b;`

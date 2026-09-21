@@ -21,6 +21,8 @@
 //!   next line.
 //! - The module of an `import` prints as one atom with its dots:
 //!   `(import std.vec)`.
+//! - An argument of a call and an element of a tuple are the same node: `(arg
+//!   ...)` by position, and `(arg NAME ...)` when the field is passed by name.
 //! - Spans are not printed, so a snapshot does not change when a comment does.
 //! - Every line ends with a newline, closing parentheses included. A file with
 //!   no statement prints nothing.
@@ -277,9 +279,9 @@ impl<'a> Printer<'a> {
             }
             Expr::Tuple { elems } => {
                 self.open("tuple");
-                for &elem in self.ast.expr_list(elems) {
+                for elem in self.ast.args(elems) {
                     self.line(level + 1);
-                    self.expr(level + 1, elem);
+                    self.arg(level + 1, *elem);
                 }
                 self.close();
             }
@@ -420,7 +422,7 @@ impl<'a> Printer<'a> {
         self.close();
     }
 
-    /// One argument of a call.
+    /// One argument of a call, or one element of a tuple.
     fn arg(&mut self, level: usize, arg: Arg) {
         self.open("arg");
         if let Some(name) = arg.name {

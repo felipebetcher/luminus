@@ -1,0 +1,8 @@
+(def x
+  (tuple
+    (arg
+      (name opened))
+    (arg
+      (name content))
+    (arg others
+      (name others))))

@@ -180,10 +180,11 @@ pub enum Expr {
         /// The arguments, in the order they were written.
         args: Range<Arg>,
     },
-    /// A tuple value of two elements or more.
+    /// A tuple value of two elements or more. An element may pass an implicit
+    /// field by name, as an argument of a call does.
     Tuple {
-        /// The elements, in order.
-        elems: Range<ExprId>,
+        /// The elements, in the order they were written.
+        elems: Range<Arg>,
     },
     /// `lhs op rhs`.
     Binary {
@@ -218,10 +219,11 @@ pub enum Expr {
     Loop(LoopId),
 }
 
-/// One argument of a call. The name is there when it is passed by name.
+/// One argument of a call, or one element of a tuple value. The name is there
+/// when the field is passed by name.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Arg {
-    /// The name in front of the colon, when the argument is passed by name.
+    /// The name in front of the colon, when the field is passed by name.
     pub name: Option<Ident>,
     /// The value.
     pub value: ExprId,
@@ -464,7 +466,6 @@ pub struct Ast {
     ctors: Vec<CtorDecl>,
     loop_states: Vec<LoopState>,
     idents: Vec<Ident>,
-    expr_lists: Vec<ExprId>,
     stmt_lists: Vec<StmtId>,
 
     matches: Vec<MatchData>,
@@ -548,7 +549,7 @@ impl Ast {
         self.loops.get(id.index())
     }
 
-    /// The arguments of a call.
+    /// The arguments of a call, or the elements of a tuple.
     pub fn args(&self, range: Range<Arg>) -> &[Arg] {
         slice(&self.args, range)
     }
@@ -581,11 +582,6 @@ impl Ast {
     /// The names of a module path, of an import list, or of a path pattern.
     pub fn idents(&self, range: Range<Ident>) -> &[Ident] {
         slice(&self.idents, range)
-    }
-
-    /// The elements of a tuple.
-    pub fn expr_list(&self, range: Range<ExprId>) -> &[ExprId] {
-        slice(&self.expr_lists, range)
     }
 
     /// The statements of a block, or of the file.
@@ -632,7 +628,6 @@ impl AstBuilder {
                 ctors: Vec::new(),
                 loop_states: Vec::new(),
                 idents: Vec::new(),
-                expr_lists: Vec::new(),
                 stmt_lists: Vec::new(),
                 matches: Vec::new(),
                 functions: Vec::new(),
@@ -699,7 +694,8 @@ impl AstBuilder {
         LoopId::from_index(self.ast.loops.len() - 1)
     }
 
-    /// Appends the arguments of one call as neighbours.
+    /// Appends the arguments of one call, or the elements of one tuple, as
+    /// neighbours.
     pub fn add_args(&mut self, args: &[Arg]) -> Range<Arg> {
         append(&mut self.ast.args, args)
     }
@@ -734,11 +730,6 @@ impl AstBuilder {
     /// pattern as neighbours.
     pub fn add_idents(&mut self, idents: &[Ident]) -> Range<Ident> {
         append(&mut self.ast.idents, idents)
-    }
-
-    /// Appends the elements of one tuple as neighbours.
-    pub fn add_expr_list(&mut self, exprs: &[ExprId]) -> Range<ExprId> {
-        append(&mut self.ast.expr_lists, exprs)
     }
 
     /// Appends the statements of one block, or of the file, as neighbours.
@@ -870,9 +861,13 @@ mod tests {
     fn a_range_of_another_tree_gives_nothing() {
         let mut other = builder();
         let hole = other.add_expr(Expr::Hole, Span::empty(0));
-        let range = other.add_expr_list(&[hole, hole]);
+        let argument = Arg {
+            name: None,
+            value: hole,
+        };
+        let range = other.add_args(&[argument, argument]);
         let ast = builder().finish(Range::EMPTY);
-        assert!(ast.expr_list(range).is_empty());
+        assert!(ast.args(range).is_empty());
     }
 
     #[test]
