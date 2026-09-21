@@ -2,7 +2,7 @@
 target triple = "arm64-apple-macosx"
 
 ; function walk
-define internal tailcc void @f.walk(ptr noundef %ret, i64 noundef %v0, ptr noundef %v1) nounwind {
+define internal tailcc void @f.walk(ptr noundef nonnull noalias %ret, i64 noundef %v0, ptr noundef %v1) nounwind {
 b0:
   %v3 = icmp ne i64 %v0, 0
   br i1 %v3, label %b2, label %b1
@@ -23,7 +23,7 @@ b2:
 }
 
 ; function back
-define internal tailcc void @f.back(ptr noundef %ret, i64 noundef %v0, ptr noundef %v1) nounwind {
+define internal tailcc void @f.back(ptr noundef nonnull noalias %ret, i64 noundef %v0, ptr noundef %v1) nounwind {
 b0:
   musttail call tailcc void @f.walk(ptr noundef %ret, i64 noundef %v0, ptr noundef %v1)
   ret void

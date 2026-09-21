@@ -20,13 +20,14 @@ use lus_backend::rir::{
 };
 
 /// The programs of `compiler/tests/rir/` that this package builds.
-const BUILT: [&str; 17] = [
+const BUILT: [&str; 18] = [
     "add_checked",
     "array_sum",
     "binary_search",
     "closure",
     "cycle_many_results",
     "exit_status",
+    "facts",
     "hello",
     "nested_variant",
     "option",
@@ -714,7 +715,9 @@ fn one_result_of_many_scalars_in_a_cycle_goes_through_memory() {
     // The struct of one result is a struct, and the cycle hands its address on.
     assert!(found.contains("alloca { i1, i64, ptr, i64 }"), "{found}");
     assert!(
-        found.contains("define internal tailcc void @f.walk(ptr noundef %ret"),
+        // M6.B2 gives `%ret` the facts of its construction, on the definition
+        // and not at the call site.
+        found.contains("define internal tailcc void @f.walk(ptr noundef nonnull noalias %ret"),
         "{found}"
     );
     assert!(

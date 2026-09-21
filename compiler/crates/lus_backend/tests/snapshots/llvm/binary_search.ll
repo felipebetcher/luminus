@@ -48,7 +48,7 @@ b0:
 }
 
 ; function search
-define internal fastcc noundef { i1, i64 } @f.search(ptr noundef %v0, i64 noundef %v1, i64 noundef %v2) nounwind {
+define internal fastcc noundef { i1, i64 } @f.search(ptr noundef noalias readonly %v0, i64 noundef %v1, i64 noundef %v2) mustprogress willreturn nounwind {
 b0:
   br label %b1
 b1:

@@ -15,6 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use crate::layout::Layouts;
+use crate::llvm::facts::{
+    function_attributes, parameter_attributes, proof_facts_written, result_address,
+};
 use crate::llvm::intrinsic::{Checked, Intrinsic, Used, checked_overflow};
 use crate::llvm::memory::{At, Mem, Step, elem_addr, field_addr};
 use crate::llvm::text::Names;
@@ -280,23 +283,34 @@ impl<'a> Func<'a> {
         let _ = write!(out, "{ret} @f.{}(", function.name);
         let mut written = 0;
         if self.through_memory {
-            let _ = write!(out, "ptr noundef {RESULT_ADDRESS}");
+            // The attributes of `%ret` are facts of the construction, so they
+            // stand with the facts on and off.
+            let _ = write!(out, "{}", result_address(RESULT_ADDRESS));
             written += 1;
         }
-        for (value, _) in function.params() {
+        let attributes = parameter_attributes(program, function, self.options)?;
+        for (index, (value, _)) in function.params().iter().enumerate() {
             // A parameter of the RIR is one LLVM parameter for each of its
-            // scalars. M6.B2 writes the facts of `FunctionFacts::params` on
-            // every scalar of the parameter they belong to.
+            // scalars, and the facts of `FunctionFacts::params` go on every
+            // scalar of the parameter they belong to. Only an address carries
+            // one, and an address is one scalar.
+            let fact = match attributes.get(index) {
+                Some(found) => found.as_str(),
+                None => "",
+            };
             for (kind, name) in self.typed(*value)? {
                 if written > 0 {
                     out.push_str(", ");
                 }
                 written += 1;
-                let _ = write!(out, "{kind} noundef {name}");
+                let _ = write!(out, "{kind} noundef{fact} {name}");
             }
         }
-        // M6.B2 adds `willreturn mustprogress` for a total function here.
-        out.push_str(") nounwind");
+        let _ = write!(
+            out,
+            "){} nounwind",
+            function_attributes(function, self.options)
+        );
         Ok(out)
     }
 
@@ -477,7 +491,7 @@ impl<'a> Func<'a> {
                     &format!("%v{result}"),
                     &base,
                     offset,
-                    self.options.facts,
+                    proof_facts_written(self.options),
                 ));
                 Ok(())
             }
@@ -502,7 +516,7 @@ impl<'a> Func<'a> {
                     &base,
                     size,
                     &index,
-                    *in_bounds && self.options.facts,
+                    *in_bounds && proof_facts_written(self.options),
                 ));
                 Ok(())
             }
@@ -535,7 +549,7 @@ impl<'a> Func<'a> {
         let left = self.operand(a)?;
         let right = self.operand(b)?;
         // `nuw` is a fact a proof gave, so `--no-attributes` drops it.
-        let flag = if no_wrap && self.options.facts {
+        let flag = if no_wrap && proof_facts_written(self.options) {
             " nuw"
         } else {
             ""
@@ -1182,7 +1196,7 @@ impl<'a> Func<'a> {
     /// A place a proof says control never gets to. Without the proof the
     /// program stops there instead of walking into what LLVM may do.
     fn unreachable(&mut self, out: &mut String) {
-        if !self.options.facts {
+        if !proof_facts_written(self.options) {
             self.collected.intrinsics.add(Intrinsic::Trap);
             out.push_str("  call void @llvm.trap()\n");
         }

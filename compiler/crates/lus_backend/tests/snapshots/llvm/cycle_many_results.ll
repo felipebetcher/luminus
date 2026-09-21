@@ -43,7 +43,7 @@ b0:
 }
 
 ; function walk_a
-define internal tailcc void @f.walk_a(ptr noundef %ret, i64 noundef %v0, i64 noundef %v1) nounwind {
+define internal tailcc void @f.walk_a(ptr noundef nonnull noalias %ret, i64 noundef %v0, i64 noundef %v1) nounwind {
 b0:
   %v3 = icmp ne i64 %v0, 0
   br i1 %v3, label %b2, label %b1
@@ -65,7 +65,7 @@ b2:
 }
 
 ; function walk_b
-define internal tailcc void @f.walk_b(ptr noundef %ret, i64 noundef %v0, i64 noundef %v1) nounwind {
+define internal tailcc void @f.walk_b(ptr noundef nonnull noalias %ret, i64 noundef %v0, i64 noundef %v1) nounwind {
 b0:
   %v3 = icmp ne i64 %v0, 0
   br i1 %v3, label %b2, label %b1

@@ -35,6 +35,7 @@ const RUNS: &[&str] = &[
     "closure",
     "cycle_many_results",
     "exit_status",
+    "facts",
     "hello",
     "nested_variant",
     "option",

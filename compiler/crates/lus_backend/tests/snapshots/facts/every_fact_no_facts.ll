@@ -1,0 +1,112 @@
+; the LLVM IR of a Luminus program (m5.md B2)
+target triple = "arm64-apple-macosx"
+
+declare ptr @malloc(i64 noundef)
+declare void @exit(i32 noundef)
+
+declare void @llvm.trap()
+
+; function read_pair
+define internal fastcc noundef i64 @f.read_pair(ptr noundef %v0, i64 noundef %v1) nounwind {
+b0:
+  %v2 = getelementptr i8, ptr %v0, i64 0
+  %v3 = load i64, ptr %v2
+  %v4 = getelementptr i8, ptr %v0, i64 8
+  %v5 = load i64, ptr %v4
+  %v6 = add i64 %v3, %v5
+  %v7 = mul i64 %v6, %v1
+  ret i64 %v7
+}
+
+; function at
+define internal fastcc noundef i64 @f.at(ptr noundef %v0, i64 noundef %v1) nounwind {
+b0:
+  %v2 = getelementptr [8 x i8], ptr %v0, i64 %v1
+  %v3 = load i64, ptr %v2
+  ret i64 %v3
+}
+
+; function walk
+define internal tailcc void @f.walk(ptr noundef nonnull noalias %ret, ptr noundef %v0, i64 noundef %v1) nounwind {
+b0:
+  %v3 = icmp ne i64 %v1, 0
+  br i1 %v3, label %b2, label %b1
+b1:
+  %t.0 = getelementptr inbounds { i1, i64, ptr, i64 }, ptr %ret, i32 0, i32 0
+  store i1 false, ptr %t.0
+  %t.1 = getelementptr inbounds { i1, i64, ptr, i64 }, ptr %ret, i32 0, i32 1
+  store i64 %v1, ptr %t.1
+  %t.2 = getelementptr inbounds { i1, i64, ptr, i64 }, ptr %ret, i32 0, i32 2
+  store ptr %v0, ptr %t.2
+  %t.3 = getelementptr inbounds { i1, i64, ptr, i64 }, ptr %ret, i32 0, i32 3
+  store i64 %v1, ptr %t.3
+  ret void
+b2:
+  %v6 = sub i64 %v1, 1
+  musttail call tailcc void @f.back(ptr noundef %ret, ptr noundef %v0, i64 noundef %v6)
+  ret void
+}
+
+; function back
+define internal tailcc void @f.back(ptr noundef nonnull noalias %ret, ptr noundef %v0, i64 noundef %v1) nounwind {
+b0:
+  musttail call tailcc void @f.walk(ptr noundef %ret, ptr noundef %v0, i64 noundef %v1)
+  ret void
+}
+
+; function only_full
+define internal fastcc noundef i64 @f.only_full(i1 noundef %v0.0, i64 noundef %v0.1, ptr noundef %v0.2, i64 noundef %v0.3) nounwind {
+b0:
+  br i1 %v0.0, label %b0.missing, label %b0.arm0
+b0.arm0:
+  br label %b1
+b0.missing:
+  call void @llvm.trap()
+  unreachable
+b1:
+  %v1 = phi i64 [ %v0.1, %b0.arm0 ]
+  %v2 = phi ptr [ %v0.2, %b0.arm0 ]
+  %v3 = phi i64 [ %v0.3, %b0.arm0 ]
+  ret i64 %v1
+}
+
+; function nowhere
+define internal fastcc noundef i64 @f.nowhere() nounwind {
+b0:
+  call void @llvm.trap()
+  unreachable
+}
+
+; function start
+define internal fastcc void @f.start() nounwind {
+b0:
+  %t.0 = alloca { i1, i64, ptr, i64 }
+  %t.1 = call ptr @malloc(i64 noundef 16)
+  %v1 = freeze ptr %t.1
+  %v3 = icmp ne ptr %v1, null
+  br i1 %v3, label %b2, label %b1
+b1:
+  %t.2 = trunc i64 1 to i32
+  call void @exit(i32 noundef %t.2)
+  call void @llvm.trap()
+  unreachable
+b2:
+  call tailcc void @f.walk(ptr noundef %t.0, ptr noundef %v1, i64 noundef 0)
+  %t.3 = getelementptr inbounds { i1, i64, ptr, i64 }, ptr %t.0, i32 0, i32 0
+  %v6.0 = load i1, ptr %t.3
+  %t.4 = getelementptr inbounds { i1, i64, ptr, i64 }, ptr %t.0, i32 0, i32 1
+  %v6.1 = load i64, ptr %t.4
+  %t.5 = getelementptr inbounds { i1, i64, ptr, i64 }, ptr %t.0, i32 0, i32 2
+  %v6.2 = load ptr, ptr %t.5
+  %t.6 = getelementptr inbounds { i1, i64, ptr, i64 }, ptr %t.0, i32 0, i32 3
+  %v6.3 = load i64, ptr %t.6
+  %v7 = call fastcc noundef i64 @f.only_full(i1 noundef %v6.0, i64 noundef %v6.1, ptr noundef %v6.2, i64 noundef %v6.3)
+  ret void
+}
+
+; the entry point of C
+define noundef i32 @main() nounwind {
+b0:
+  call fastcc void @f.start()
+  ret i32 0
+}

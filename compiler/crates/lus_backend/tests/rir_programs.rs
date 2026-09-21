@@ -86,6 +86,7 @@ fn the_folder_holds_the_programs() {
             "closure",
             "cycle_many_results",
             "exit_status",
+            "facts",
             "hello",
             "nested_variant",
             "option",

@@ -85,7 +85,7 @@ b0:
 }
 
 ; function wide_down
-define internal tailcc void @f.wide_down(ptr noundef %ret, i64 noundef %v0) nounwind {
+define internal tailcc void @f.wide_down(ptr noundef nonnull noalias %ret, i64 noundef %v0) nounwind {
 b0:
   %v2 = icmp ne i64 %v0, 0
   br i1 %v2, label %b2, label %b1
@@ -106,7 +106,7 @@ b2:
 }
 
 ; function wide_up
-define internal tailcc void @f.wide_up(ptr noundef %ret, i64 noundef %v0) nounwind {
+define internal tailcc void @f.wide_up(ptr noundef nonnull noalias %ret, i64 noundef %v0) nounwind {
 b0:
   musttail call tailcc void @f.wide_down(ptr noundef %ret, i64 noundef %v0)
   ret void
