@@ -193,7 +193,8 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M2.4 | not started |
 | G3 | written |
 | First part of G5: the runtime IR, track B | written |
-| M5.B1 (wave B-1 of track B) | running |
+| M5.B1 | merged; its review is running |
+| M5.B2, M5.B3, M5.B4 (wave B-2) | running |
 | G2 part C (`m2c.md`) | written |
 | G4 (`m4.md`) | written |
 | The rest of G5, G6 | not started |
