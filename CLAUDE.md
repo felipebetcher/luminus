@@ -28,8 +28,8 @@ There is no compiler yet. The repository is the design.
 
 - Keep `lang.md` and the `.lus` files in sync. A syntax or rule change updates
   both.
-- Prove every lemma. `extern` is the only trust boundary, so never add an
-  `extern` to skip a proof.
+- Prove every lemma. `extern` and `axiom` are the only trust boundary, so never
+  add one to skip a proof.
 - A design decision gets a row in section 7 of `lang.md`. An unresolved one goes
   in section 8.
 - Write in English, in plain short sentences, like `lang.md`.
