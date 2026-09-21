@@ -21,3 +21,5 @@ pub use session::{Because, Import, Module, ModuleId, ModuleState, Session};
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_items;

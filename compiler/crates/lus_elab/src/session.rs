@@ -7,8 +7,10 @@ use std::num::NonZeroU32;
 use lus_diag::diagnostic::{Diagnostic, sort};
 use lus_diag::source::SourceMap;
 use lus_diag::span::FileId;
-use lus_syntax::ast::{Ast, StmtId};
+use lus_syntax::ast::{Ast, Ident, StmtId};
 use lus_syntax::intern::{Interner, Symbol};
+
+use crate::items::{Item, ItemRef};
 
 /// One module of a run. The index into the modules of the session is the
 /// number minus one, so an `Option<ModuleId>` is still four bytes.
@@ -112,6 +114,11 @@ pub struct Session {
     pub(crate) by_file: BTreeMap<FileId, ModuleId>,
     pub(crate) by_name: BTreeMap<String, ModuleId>,
     pub(crate) input_errors: Vec<InputError>,
+    /// The items of each module, by the index of the module.
+    items: Vec<Vec<Item>>,
+    /// The names the import lists of each module bring in bare, by the index
+    /// of the module.
+    bare_imports: Vec<Vec<(Ident, ItemRef)>>,
 }
 
 impl Session {
@@ -150,6 +157,47 @@ impl Session {
     pub fn path_of(&self, id: ModuleId) -> &str {
         self.module(id)
             .map_or("", |module| self.sources.path(module.file))
+    }
+
+    /// The top-level names of a module, in source order. A module that is not
+    /// `Ok` has none, and neither has any module before
+    /// [`crate::items::collect`] has run.
+    pub fn items(&self, module: ModuleId) -> &[Item] {
+        self.items
+            .get(module.index() as usize)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The names the import lists of a module bring in bare, in source order,
+    /// each with the item of another module it stands for.
+    pub fn bare_imports(&self, module: ModuleId) -> &[(Ident, ItemRef)] {
+        self.bare_imports
+            .get(module.index() as usize)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Gives a module its items and its bare names. A module that was given
+    /// them already keeps the new ones.
+    pub(crate) fn set_items(
+        &mut self,
+        module: ModuleId,
+        items: Vec<Item>,
+        bare: Vec<(Ident, ItemRef)>,
+    ) {
+        let at = module.index() as usize;
+        let count = at.saturating_add(1);
+        if self.items.len() < count {
+            self.items.resize_with(count, Vec::new);
+        }
+        if self.bare_imports.len() < count {
+            self.bare_imports.resize_with(count, Vec::new);
+        }
+        if let Some(slot) = self.items.get_mut(at) {
+            *slot = items;
+        }
+        if let Some(slot) = self.bare_imports.get_mut(at) {
+            *slot = bare;
+        }
     }
 
     /// The errors of the run so far, in the order of the modules and then of
