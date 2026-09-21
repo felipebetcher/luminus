@@ -53,6 +53,9 @@ name must stay at 0. There is one error for everything the older
 "consumption rules" used to list (not consumed, consumed twice, branches
 disagree): "usage of `name` does not match its binder".
 
+A name that holds a record is counted field by field (section 2.10), so the
+error may name a path: "usage of `vector.perm` does not match its binder".
+
 ### 1.2 Where marks are written and where they are inferred
 
 Marks are written exactly where there is no body to count uses in: function
@@ -64,6 +67,10 @@ checker infers the smallest mark that works:
   anything else gives `*`. This is safe because every resource is created by
   consuming a token (section 4.2): an unused resource binding leaves that
   token unconsumed, and that is reported.
+- **Loop state** (section 2.14) carries no mark either. It is counted like a
+  binding, and an argument of a call to the loop counts at the mark of the
+  state variable that receives it. The checker takes the smallest marks that
+  check.
 - **Erased definitions** are inferred. The checker tries a definition's body in
   runtime mode. If it fails only because of erased-mode operations (matching an
   erased value, calling an erased definition), it checks the body in erased
@@ -133,22 +140,27 @@ expr    ::= Type
           | tuple [self] ( binder, ... )                  tuple type (section 2.13)
           | ( expr , expr, ... )                          tuple value
           | expr ( arg, ... )                             application
-          | expr . name                                   field read
+          | expr . name                                   field path (section 2.10)
           | Ctor { name : expr, ... , .. expr }           record update
           | match expr [as name return expr] { branch, ... }
           | { stmt* }                                     block
+          | [partial] loop name ( state, ... ) [-> expr] [decreases expr] { stmt* }
+                                                          loop (section 2.14)
           | expr op expr                                  machine operator (section 2.12)
           | ( expr )                                      grouping
-          | arith                                         decided proof (section 3.1)
-          | name | Ctor | _ | literal
+          | name | Ctor | literal
+          | _                                             hole (sections 2.3 and 3.1)
 
 op      ::= + | - | / | < | ==
 
 binder  ::= ( 0 | 1 | * ) name : expr
+state   ::= name [ : expr ] [ = expr ]
+path    ::= name . name { . name }
 ctor    ::= Ctor [ ( binder, ... ) ] [ : expr ]
 arg     ::= expr | name : expr
 branch  ::= pattern => expr
 pattern ::= Ctor [ ( pattern, ... ) ] | ( pattern , pattern, ... ) | name | _
+          | path                                          rebinds a field; in a binding only (section 2.10)
 ```
 
 Punctuation: `;` ends a statement, including a definition whose body ends in
@@ -156,9 +168,9 @@ Punctuation: `;` ends a statement, including a definition whose body ends in
 fields, match branches); a trailing `,` is allowed. The value of a block is its
 last statement.
 
-Things that do not exist: `&`, `?`, `return`, `if`, loops, operator
-overloading, implicit destructors, implicit copies, unwinding, type classes
-with instance search.
+Things that do not exist: `&`, `?`, `return`, `if`, `while`, `for`, `break`,
+mutable variables, operator overloading, implicit destructors, implicit
+copies, unwinding, type classes with instance search.
 
 ### 2.2 Definitions
 
@@ -202,7 +214,12 @@ constructor with no explicit fields is written bare (`refl`, `zero`); a
 function with no explicit parameters is called with empty parentheses
 (`le_zero()`).
 
-`_` in an argument asks for inference of that position.
+`_` in place of an expression is a hole: the checker finds the value. It
+tries unification first. In a runtime position that is all it tries, because
+there the value matters and it has to be the only one that fits. In an erased
+position any proof will do, so a hole that unification leaves open is decided
+as arithmetic when its type allows (section 3.1). A hole that neither fills
+is the error "cannot infer", and the program writes the term.
 
 ### 2.4 Inductive types
 
@@ -234,6 +251,11 @@ introduce erased variables for indices, like `k` above.
 
 A type with one constructor is a record; a type with several is a variant; a
 type with none (`Empty`) has no values. There is no other construct.
+
+`Self` may appear in a field only in a strictly positive position: as the
+type of the field, or as the result of a function type, never as a parameter
+of one. `Acc` in the prelude is the one library type with a field of the
+second kind.
 
 A field's multiplicity is its mark. Taking a value apart with multiplicity `m`
 brings each field into scope with `m x mult(field)`. So a `*` field of an owned
@@ -290,7 +312,7 @@ Here `heap` is threaded and `prefix` is captured. A rebind inside a lambda does
 not reach the enclosing scope, exactly as in a `match` branch.
 
 Lambdas stay in runtime code because most of what a body uses in this language
-is erased context: indices, invariants, the facts `arith` reads. A named
+is erased context: indices, invariants, the facts a hole reads. A named
 function has to restate each of them in its signature. A lambda captures them,
 and a `0` capture costs nothing.
 
@@ -343,17 +365,36 @@ A statement may bind a pattern instead of a name. Both forms are sugar for
   cover the other constructors, and each one is a value of the enclosing
   block: `yes(has_room) = len < cap else { no(_) => grow(heap, vector) };`.
 
-The convention is: a type with one constructor is taken apart with a binding,
-a real decision between constructors that both continue is a `match`, and a
-decision where one side leaves early is a binding with exits. A one-branch
+A binding pattern may have a path where it has a name, and that position
+rebinds the field (section 2.10):
+`(found, same, content.value_perm) = read(loc, content.value_perm, copy);`.
+
+The convention is: a record whose fields are used one at a time is reached by
+path, a record that ends here is taken apart with a binding, a real decision
+between constructors that both continue is a `match`, and a decision where
+one side leaves early is a binding with exits. A one-branch
 `match` stays legal, because the binding is defined by it.
 
 ### 2.8 Termination and `partial`
 
-A definition that appears in types or that the checker unfolds must be total:
-structural recursion on an inductive argument (translated to the recursor), or
-well-founded recursion on a measure with a proof of decrease (syntax still
-open, section 8).
+Every definition is total unless it says `partial`. The core accepts one kind
+of recursion: structural recursion on an inductive argument, translated to
+the recursor. The argument of the recursive call is a piece of the argument
+received. Applying a field of function type gives a piece too: with
+`acc(below) = fuel;`, the value `below(less)` is a piece of `fuel`.
+
+Recursion on a measure is built from that, in the prelude and not in the
+core. `Acc(n)` says that every chain `n > m1 > m2 > ...` is finite. It has one
+constructor, whose field gives an `Acc(m)` for every `m` below `n`, and
+`wf_nat` proves `Acc(n)` for every `Nat`. A function that takes
+`0 fuel: Acc(m)` and calls itself with `below(less)` recurses structurally on
+`fuel`. `Acc` has one constructor and only `0` fields, so rule 5 of 1.3 lets
+runtime code take it apart, and nothing of it is left at runtime. The
+`decreases` clause of a `loop` (section 2.14) is sugar for exactly this.
+
+Such a function is total, so total code may call it, but the checker cannot
+unfold it past the point where it takes an unknown `fuel` apart. Its type is
+its specification.
 
 `partial` is written explicitly. A `partial` definition runs but is opaque:
 never unfolded, not allowed in types, not callable from a total definition,
@@ -372,16 +413,47 @@ Private constructors by default is the rule that makes a resource leave a
 module only through an exported function that consumes it. Import syntax is
 open (section 8); the examples state their dependencies in a comment.
 
-### 2.10 Records: field read and update
+### 2.10 Records: field paths
 
-For a type with one constructor, `v.field` reads a field marked `*` or `0`
-without consuming `v`. It is sugar for taking `v` apart and rebuilding it
-unchanged. An owned field cannot be read this way; take the value apart with
-`match`.
+For a type with one constructor, and for a tuple, `v.field` names one field
+of `v`. A path may go deeper: `v.inner.field`. It needs the constructor to be
+visible (section 2.9), so outside its module a resource still leaves only
+through an exported function.
+
+**A record is its fields.** Usage is counted per path:
+
+- `v.field` is a use of that path and of no other. A `*` or `0` field is read
+  any number of times. An owned field is moved out, once.
+- `v` by itself is one use of every field of `v`.
+- Every owned path must reach exactly 1, and the branches of a `match` must
+  agree path by path.
+
+```
+perm = cast(vector.perm, ...);        // moves one field out
+(filled, spare) = split(perm, vector.len, len_eq);
+...
+vector.perm = cast(perm, ...);        // puts it back
+(found, same, vector);                // the whole Vec again
+```
+
+**Rebind.** `v.field = e;` rebinds that path, and only that path. Like every
+rebind it may change the type. A use of `v` as a whole is the constructor
+applied to the fields as they are now, checked in one go, so fields that
+depend on each other may be replaced one after the other and the error, if
+any, is at the whole use. A field that was moved out and not put back makes
+the whole use an error that names the path.
+
+Nothing here is new to the core. The first path through `v` is the
+irrefutable binding `ctor(f1, ..., fn) = v;` with fresh names, a path is one
+of those names, and `v` as a whole is `ctor(f1, ..., fn)`. A lambda that
+mentions `v.len` captures that field and not `v`. At runtime a path is a
+register or a move.
 
 `ctor { field: e, ..., ..v }` builds a new value from `v` with the listed
-fields replaced and consumes `v`. The whole constructor application is checked
-at once, which is what allows replacing fields that other fields depend on.
+fields replaced. `..v` is a use of every field that is not listed. A listed
+owned field is not touched by it, so it must have been moved out before;
+otherwise the old value would be lost. The whole constructor application is
+checked at once.
 
 ### 2.11 Literals
 
@@ -396,8 +468,8 @@ value, `match` sees `zero` and `succ`, and `pow2_64` is the literal
 
 The checker knows two facts about `nat` from `machine.lus`. On a `u64` literal
 it reduces to the same literal as a `Nat`, so `nat(1)` and `succ(zero)` are
-definitionally equal. And `arith` (section 3.1) assumes `u64_bound` for every
-`nat(x)` it meets.
+definitionally equal. And decided arithmetic (section 3.1) assumes
+`u64_bound` for every `nat(x)` it meets.
 
 ### 2.12 Operators
 
@@ -406,7 +478,7 @@ can use them and there is no overloading, so an operator is never a hidden
 call. Each one is sugar for the extern of `machine.lus` that is one
 instruction.
 
-| Operator | Extern | Obligation, handed to `arith` |
+| Operator | Extern | Obligation, decided as in 3.1 |
 |---|---|---|
 | `a + b` | `add_u64` | `Lt(add(nat(a), nat(b)), pow2_64)` |
 | `a - b` | `sub_u64` | `Le(nat(b), nat(a))` |
@@ -414,12 +486,13 @@ instruction.
 | `a < b` | `lt_u64` | none; the value is a `Dec` |
 | `a == b` | `eq_u64` | none; the value is a `Dec` |
 
+A field path binds tighter than every operator: `vector.len < vector.cap`.
 `/` binds tighter than `+` and `-`, which bind tighter than `<` and `==`.
 Arithmetic is left associative. `/` takes only the literal `2` for now
 (section 8).
 
-`+` does not wrap and does not trap. It compiles only when `arith` proves that
-the sum fits, and when it cannot, the error is the counterexample. Where the
+`+` does not wrap and does not trap. It compiles only when the checker proves
+that the sum fits, and when it cannot, the error is the counterexample. Where the
 proof is not available the program calls the checked extern by name
 (`add_u64_checked`) and handles the `Option`.
 
@@ -428,13 +501,13 @@ the statement or branch body it appears in. `mid = lower + (upper - lower) / 2;`
 is
 
 ```
-(t1, e1) = sub_u64(upper, lower, arith);
+(t1, e1) = sub_u64(upper, lower, _);
 (t2, e2) = half_u64(t1);
-(mid, e3) = add_u64(lower, t2, arith);
+(mid, e3) = add_u64(lower, t2, _);
 ```
 
 with fresh names. The equations `e1`, `e2`, `e3` cannot be named by the
-program, but they are in scope as hypotheses for every later `arith`. Code
+program, but they are in scope as hypotheses for every later hole. Code
 that needs an equation by name, for a `cast` for instance, calls the extern
 directly.
 
@@ -481,6 +554,89 @@ Constructor fields keep the older convention: a later field names an earlier
 one bare, `vec(* base: Loc, ..., 1 perm: Arr(T, base, ...))`. A `type`
 declaration has no parameters of the same name nearby to confuse them with.
 
+### 2.14 `loop`
+
+```
+loop search(vector, lower: u64 = 0, upper = count, upper_ok: Le(nat(upper), length(items)) = _)
+    decreases sub(nat(upper), nat(lower))
+{
+    yes(nonempty) = lower < upper else {
+        no(_) => (none, vector),
+    };
+    mid = lower + (upper - lower) / 2;
+    ...
+    match key < found {
+        yes(_) => search(vector, lower, mid, _),
+        no(_) => search(vector, mid + 1, upper, upper_ok),
+    };
+};
+```
+
+A `loop` is a function with a self name, called where it is written. Its
+parameters are the state, and calling the name is the back edge.
+
+- **State.** `name: T = e` declares a state variable, its type and its first
+  value. It reads like a binding and follows the rules of one: it carries no
+  mark (section 1.2). A type may mention the state variables before it, so
+  the list is a telescope, and the types together are the loop invariant.
+- **What may be left out.** Without `: T` the type is the type of `e` as it
+  stands. Without `= e` the first value is the variable of the same name:
+  `vector` is `vector = vector`. Write the type when it mentions another
+  state variable (`upper_ok` speaks of `upper`, not of `count`) and when `e`
+  is a literal. A type that was left out and turns out too narrow is never
+  unsound: the first call that does not fit is a type error.
+- **Continue and exit.** A call to the name gives a new value to every state
+  variable, in order, and jumps to the top. Any other value in tail position
+  leaves the loop and is the value of the loop. The type of that value comes
+  from the expected type, as for `match`, or from `-> T`. There is no `break`
+  and no `continue`: a binding with exits (section 2.7) leaves early, and
+  `a && b` of C, where `b` needs the proof of `a`, is two of them in a row.
+- **Tail position.** The name may be called in tail position only, and
+  anywhere else it is an error. The tail positions of a block are its last
+  statement, the branches after `else` of any binding with exits in it, and,
+  when the last statement is a `match` or a block, the tail positions of each
+  branch body or of that block. An argument is never in tail position, and
+  neither is the body of a lambda. An operator inside the call is hoisted in
+  front of it (section 2.12) and does not move it. No destructor runs after a
+  call, so a call in tail position is always a real tail call.
+- **Capture.** The body runs many times, so it captures like a lambda bound
+  with `*` (section 2.5): `*` and `0` variables of the enclosing scope. What
+  does not change is captured (`items`, `key`). What is owned is state.
+- **Scope.** A rebind inside the body does not reach the enclosing block, as
+  in a `match` branch. What the loop changed comes out in its value:
+  `(found, vector) = loop search(...) { ... };`.
+- **Termination.** `decreases m` gives the measure, an erased `Nat` written
+  with the state variables. Every call to the name owes
+  `Lt(m after, m now)`. The checker fills it as a hole (section 3.1), and
+  when the measure does not go down the error is the counterexample: with
+  `search(vector, mid, upper, upper_ok)` above it is `lower = 0, upper = 1`.
+  A proof outside that fragment is passed by name:
+  `walk(next, tail, decreases: shorter(tail))`. The measure does not have to
+  be a machine number: a walk over a linked structure decreases
+  `length(rest)`, the erased list of what is left.
+- **`partial loop`** has no `decreases` and owes nothing. It is for a loop
+  that is not meant to end, and it is allowed only in a `partial` definition
+  (section 2.8). A `loop` without `partial` must have `decreases`.
+
+`loop` adds nothing to the core. With `m1 ... mn` the inferred marks,
+
+```
+loop name(x1: T1 = e1, ..., xn: Tn = en) -> R decreases m { body }
+```
+
+is the function
+
+```
+function name(m1 x1: T1, ..., mn xn: Tn, 0 fuel: Acc(m)) -> R {
+    acc(below) = fuel;
+    body
+}
+```
+
+applied to `(e1, ..., en, wf_nat())`, where every call `name(a1, ..., an)` in
+`body` is `name(a1, ..., an, below(_))`. `Acc` and `wf_nat` are in the prelude
+(section 2.8). A `partial loop` is the same without `fuel`.
+
 ## 3. Proofs
 
 A proposition is an inductive type. A proof is a value of it, in an erased
@@ -494,7 +650,7 @@ position. Proofs come from five places:
 - indices of an indexed type: `match` on the value refines the context;
 - an `extern` whose type is a proposition: an assumption about the machine,
   such as `u64_bound`. These are the only unproved statements in a program;
-- `arith`, for linear arithmetic (section 3.1).
+- a hole `_`, for linear arithmetic (section 3.1).
 
 Carrying a proof next to a value is a tuple with a `0` field:
 `tuple out (* got: T, 0 same: Eq(T, out.got, stored))`. It erases to just the
@@ -503,36 +659,39 @@ value.
 Transport is `cast`: `match eq { refl => value }` on an erased `Eq`, allowed by
 rule 5 of 1.3, compiling to `value`.
 
-### 3.1 `arith`
+### 3.1 Decided arithmetic
 
-`arith` is a proof term for erased positions. It is accepted where the
-expected type is `Eq(Nat, a, b)`, `Le(a, b)`, `Lt(a, b)` or `Not` of one of
-these, and the checker decides the goal instead of reading a proof.
+A hole `_` in an erased position (section 2.3) whose expected type is
+`Eq(Nat, a, b)`, `Le(a, b)`, `Lt(a, b)` or `Not` of one of these is decided
+by the checker instead of being read as a proof:
+`mid_ok: Lt(nat(mid), length(items)) = _;`.
 
 - **Terms.** `Nat` literals, `zero`, `succ`, `add`, `sub` (truncated) and
   `half` are interpreted. Any other term of type `Nat` is an atom:
   `nat(len)`, `length(items)`.
 - **Hypotheses.** Every erased variable in scope whose type has one of the
-  goal forms, including the equations that operators leave behind
-  (section 2.12). A variable bound with `_` is not in scope. An `Eq` between
-  terms that are not `Nat` identifies atoms: with `Eq(u64, a, b)` in scope,
-  `nat(a)` and `nat(b)` are one atom.
+  goal forms, including the erased fields of a record in scope
+  (section 2.10) and the equations that operators leave behind
+  (section 2.12). A variable bound with `_` in a pattern is not in scope. An
+  `Eq` between terms that are not `Nat` identifies atoms: with
+  `Eq(u64, a, b)` in scope, `nat(a)` and `nat(b)` are one atom.
 - **Built in.** `Lt(nat(x), pow2_64)` for every atom `nat(x)`.
 - **When.** The goal is decided last, after unification has fixed the
-  expected type, so `arith` can stand for a field or an argument whose type
+  expected type, so a hole can stand for a field or an argument whose type
   depends on its neighbours.
 
 This fragment is linear integer arithmetic with division by a constant, which
-is decidable. `arith` therefore has two outcomes and no third: the goal holds,
-or the error is a counterexample, an assignment of numbers to the atoms that
-satisfies the hypotheses and breaks the goal. There is no timeout and no
-heuristic, and a goal outside the fragment (a product of two variables, a fact
-about `List`) is rejected for that reason and proved by a lemma as before.
+is decidable. A hole of these types therefore has two outcomes and no third:
+the goal holds, or the error is a counterexample, an assignment of numbers to
+the atoms that satisfies the hypotheses and breaks the goal. There is no
+timeout and no heuristic, and a goal outside the fragment (a product of two
+variables, a fact about `List`) is rejected for that reason and proved by a
+lemma as before.
 
-`arith` does not build a term for the core to check: closed `Nat` values are
-binary and a unary derivation about `2^64` cannot be written down. The
-procedure is part of the trusted checker. It produces no code, like every
-other proof.
+The procedure does not build a term for the core to check: closed `Nat`
+values are binary and a unary derivation about `2^64` cannot be written down.
+It is part of the trusted checker. It produces no code, like every other
+proof.
 
 There is still no SMT solver. Equalities about `List` are proved by lemmas.
 
@@ -663,7 +822,14 @@ After erasing every `0` binder and every erased definition:
   definition may not call itself at a structurally larger type), which is what
   makes monomorphization terminate;
 - `match` is a jump on the tag;
-- a tail call to the enclosing definition is a jump. It is the only loop;
+- a call to the enclosing definition in tail position (section 2.14) is a
+  jump. It is the only loop. In a `function` a self call anywhere else is an
+  ordinary call and uses the stack. In a `loop` it is an error;
+- a `loop` is compiled in place: the state variables are registers, the top
+  of the body is a label, and a call to the name moves the new values into
+  the registers and jumps. There is no call and no closure. `fuel` is gone;
+- a field path is a register or a move. Taking a record apart and putting it
+  back produce nothing;
 - a lambda becomes a closed top-level function plus a struct of the runtime
   variables it captures, passed by value as the first argument. `0` captures
   vanish. Nothing is allocated. A lambda with no runtime captures is just the
@@ -690,7 +856,7 @@ All of it is `extern` declarations plus definitions. Details are in
 
 | File | Contents |
 |---|---|
-| `prelude.lus` | `Unit`, `Empty`, `Not`, `Eq`, `cast`, `cong`, `Option`, `Dec`, `Copy`, `Nat`, `Le`, `Lt`, `List`, lemmas with proofs |
+| `prelude.lus` | `Unit`, `Empty`, `Not`, `Eq`, `cast`, `cong`, `Option`, `Dec`, `Copy`, `Nat`, `Le`, `Lt`, `Acc`, `wf_nat`, `List`, lemmas with proofs |
 | `machine.lus` | `u64` with its `Nat` shadow, `lt_u64`, `eq_u64`, `succ_u64`, `sub_u64`, `half_u64`, `add_u64` |
 | `memory.lus` | `Loc`, `Heap`, `Mem`, `PointsTo`, cells, arrays |
 | `effects.lus` | `World`, `Str`, `puts`, `open_heap`, `close_heap` |
@@ -737,9 +903,10 @@ Recorded so the reasoning survives.
 | Literals typed by expectation; `nat(literal)` reduces | Removes the `zero_u64`/`nat_zero` axioms and their casts. |
 | `succ_u64` requires `succ(nat(x)) < 2^64` | The earlier `nat(x) < 2^64` was always true and did not prevent overflow. |
 | Pattern bindings, with and without `else` | Most nesting came from taking apart types with one constructor. Both forms are defined by `match`, so the core does not grow. |
-| `arith` decides linear arithmetic; nothing else is automated | Bounds and overflow are most of what machine code proves, and the fragment is decidable: a proof or a counterexample, never a timeout. It lives in the erased layer, so it hides nothing that runs. |
-| `arith` is trusted, not checked by the core | A unary derivation about `2^64` cannot be written down. |
-| `Nat` kept in binary by the checker | Needed by `arith`, and it turns `pow2_64` from an extern into a literal. |
+| The checker decides linear arithmetic; nothing else is automated | Bounds and overflow are most of what machine code proves, and the fragment is decidable: a proof or a counterexample, never a timeout. It lives in the erased layer, so it hides nothing that runs. |
+| The arithmetic procedure is trusted, not checked by the core | A unary derivation about `2^64` cannot be written down. |
+| `Nat` kept in binary by the checker | Needed by decided arithmetic, and it turns `pow2_64` from an extern into a literal. |
+| A decided proof is written `_`; the keyword `arith` is gone | `_` already meant "the checker finds it", and operators already asked for these proofs without a word. One spelling also covers a later procedure for `List`. In a runtime position a hole is still unification only, so no value that runs is ever guessed. |
 | Tuple types replace the pair types of the library | `Pair`, `Sigma`, `Exists`, `Refined` and `Pack` were one idea, fields with marks where a later one may depend on an earlier one, written five times with predicates encoded as lambdas. Signatures are what a person reads, and they were the ugliest part. |
 | A tuple field is named through the tuple's self name, never bare | Rebinding makes results reuse parameter names, so a bare name would let a field hide a parameter silently. Same mechanism as `function self` and `type Self`. |
 | `tuple` is a keyword, not a form of `type` | A `type` whose body lists fields was tried on paper and read as a nominal declaration; tuples are structural. Constructor fields keep bare names. |
@@ -748,6 +915,14 @@ Recorded so the reasoning survives.
 | `1` on a lambda means exactly once | No implicit destructors: an unused owned lambda would strand its captures. In exchange `1 body` proves the body ran. "Maybe call" takes `* f` plus explicit state, and a choice between consuming paths is a `match`. |
 | A function value is a code address plus captures by value; static dispatch is not guaranteed | The C trade: what you read is what runs, and the optimizer removes the indirection when it sees the target. A keyword for compile-time parameters and placement rules in the style of Futhark were both considered and rejected as more language than the gain was worth. |
 | Operators for machine integers only, fixed table | Each is one instruction and none can be a user call, which was the reason operators were left out. `+` compiles only with a proof that it fits. |
+
+| `loop` is a function called where it is written; the back edge is a call | A loop must give, at the back edge, the new value of every state variable and the new proof of every fact about them. There is no SMT solver to find those proofs again, so they are passed by hand, and an argument list is where they go. It is also what the backend builds: a block with parameters. ATS has both forms and recommends this one. |
+| No mutable variables | The type of a resource is its state and changes at almost every operation: `perm` has four types in `push`. An assignment that may change the type is a rebind. Mutation that is real is in memory, through `write`. |
+| The name of a `loop` is callable in tail position only, and that is checked | Constant stack is what makes it a loop, so the reader must not have to check it. There are no implicit destructors, so nothing runs after the call and every syntactic tail call is a real one. A `function` may still recurse on the stack. |
+| Loop state carries no marks, and types only where they are the invariant | Section 1.2 already says marks are written where there is no body. The type of the first value is right whenever it mentions no other state variable. A wrong guess is a type error at the first call, never unsound. |
+| `decreases` is sugar over `Acc` in the prelude, and the proof is a hole | The core keeps one kind of recursion, and the trusted base does not grow: termination is a library, like memory. The word is the one Dafny, Verus and F\* use, which is what the target writer has seen. A symbol was considered: the grammar grows by the same production, and `<-` already means bind or assign elsewhere. |
+| No `for` and no iterator protocol in the language | `for x in v` calls a user's `next` that nobody wrote down, and finding that `next` is instance search. An iterator over a `Vec` is a resource, so every exit has to say where it goes, and then it is loop state. The bounds check that iterators remove in Rust is already gone here. A protocol can be a library convention used inside a `loop`. |
+| Field paths, with usage counted per path | Taking a record apart and building it again to touch one field was most of the text in `vec.lus`. A record is its fields, so ownership splits by field. It is defined by the irrefutable binding and the constructor, and it closes a gap: record update did not say where a replaced owned field went. |
 
 ## 8. Open
 
@@ -758,15 +933,36 @@ Recorded so the reasoning survives.
   copyable elements are not written either.
 - Import syntax between modules.
 - Qualified constructor names (`Option.none`) when two types share one.
-- Syntax for well-founded recursion measures.
+- `decreases` on a `function`. Today only a `loop` has it; a function takes
+  `0 fuel: Acc(m)` by hand. Lexicographic measures are in the same place.
+- A loop call that names only what changed, `search(upper: mid, upper_ok: _, ..)`,
+  with the rest taken from the variables of the same name. Wait for
+  `grow_push`, `pop` and `free_all` to show how much state a call repeats.
+- A guaranteed jump for a tail call to another function. Lexers and
+  interpreters are state machines, and today only the enclosing definition
+  is promised.
+- Owned types of zero size. Only `extern` types are permissions with no
+  representation today. A `type` whose fields are all `0` or of zero size
+  should have zero size too, be matched only where one constructor unifies
+  (rule 5 of 1.3 extended from `0` values to owned ones), and a total
+  function whose result has zero size should produce no code. Without it
+  there is no user-defined permission, so no linked list and no tree. ATS
+  has `dataview` and `prfun` for this, Verus has `tracked` and `proof fn`.
+- Field paths through a permission: `perm.next` as the permission over one
+  field of a record in memory, and `loc.next` as its address. Today reading
+  one field means `read` or `take_cell` of the whole record, which is the one
+  place where the design costs instructions. It needs the item above, a
+  typed `Loc(T)` so that `loc.next` knows the record, and one fact the
+  checker does not have today: a record occupies the cells of its fields.
+- Whether record update stays. `v.field = e;` followed by `v` says the same.
 - Full motive syntax for `match` when indices must be bound explicitly.
 - Whether `close_heap` should demand that everything was freed (today a leak
   is allowed; it is not unsafe).
 - A lint for `*` on a field whose type is a resource.
 - A decision procedure for `List` equalities.
 - `/` by something other than the literal `2`, and `*`. Both need `div` and
-  `mul` as `Nat` functions, and `arith` only stays decidable when one side is
-  a literal. `*` also has to be told apart from the multiplicity mark.
+  `mul` as `Nat` functions, and the arithmetic only stays decidable when one
+  side is a literal. `*` also has to be told apart from the multiplicity mark.
 - Integer widths other than `u64`, and which operators they share.
 - Tuple fields without a name when nothing mentions them,
   `tuple (1 Heap, 1 Vec(T, nil))`: less noise, two spellings of one type.
