@@ -1,0 +1,12 @@
+(def f
+  (lambda
+    (field_pat
+      (name heap))
+    (field_pat
+      (name item))
+    (field_pat y
+      (name pair))
+    (body
+      (block
+        (expr
+          (name item))))))

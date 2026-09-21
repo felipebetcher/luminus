@@ -1,0 +1,18 @@
+(extern (pub) u64
+  (type
+    (type)))
+(axiom nat
+  (type
+    (function
+      (binder 0 x
+        (type
+          (name u64)))
+      (result
+        (name Nat)))))
+(def (pub) pow2
+  (type
+    (name Nat))
+  (number 18446744073709551616))
+(def g
+  (type
+    (name T)))

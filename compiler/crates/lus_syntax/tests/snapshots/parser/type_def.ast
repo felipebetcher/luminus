@@ -1,0 +1,46 @@
+(def Le
+  (type_def
+    (self Le)
+    (params
+      (binder 0 m
+        (type
+          (name Nat)))
+      (binder 0 n
+        (type
+          (name Nat))))
+    (ctor_decl (pub) le_refl
+      (result
+        (call
+          (name Le)
+          (arg
+            (name m))
+          (arg
+            (name m)))))
+    (ctor_decl le_step
+      (fields
+        (binder 0 k
+          (type
+            (name Nat)))
+        (binder 0 rest
+          (type
+            (call
+              (name Le)
+              (arg
+                (name m))
+              (arg
+                (name k))))))
+      (result
+        (call
+          (name Le)
+          (arg
+            (name m))
+          (arg
+            (call
+              (name succ)
+              (arg
+                (name k)))))))))
+(def Unit
+  (type_def
+    (ctor_decl (pub) unit)))
+(def Empty
+  (type_def))

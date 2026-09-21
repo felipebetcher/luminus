@@ -1,0 +1,23 @@
+(def T
+  (tuple_type
+    (self out)
+    (binder * y
+      (type
+        (name u64)))
+    (binder 0 eq
+      (type
+        (call
+          (name Eq)
+          (arg
+            (name Nat))
+          (arg
+            (path
+              (name out)
+              y))
+          (arg
+            (name x)))))))
+(def U
+  (tuple_type
+    (binder 1 heap
+      (type
+        (name Heap)))))

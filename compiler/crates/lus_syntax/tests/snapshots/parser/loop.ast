@@ -1,0 +1,30 @@
+(def x
+  (function
+    (result
+      (name R))
+    (body
+      (block
+        (expr
+          (loop search
+            (loop_state vector)
+            (loop_state lower
+              (type
+                (name u64))
+              (number 0))
+            (loop_state upper
+              (name count))
+            (result
+              (name R))
+            (decreases
+              (name m))
+            (body
+              (block
+                (expr
+                  (call
+                    (name search)
+                    (arg
+                      (name vector))
+                    (arg
+                      (name lower))
+                    (arg
+                      (name upper))))))))))))

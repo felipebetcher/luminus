@@ -1,0 +1,17 @@
+(def x
+  (function
+    (result
+      (name Empty))
+    (body
+      (block
+        (expr
+          (loop spin
+            (loop_state world)
+            (unbounded)
+            (body
+              (block
+                (expr
+                  (call
+                    (name spin)
+                    (arg
+                      (name world))))))))))))

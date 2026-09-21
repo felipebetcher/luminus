@@ -1,34 +1,343 @@
-//! The parser. M0.4 builds it; this is the entry point it fills, so that the
-//! command and the tests can be written against the shape it will have.
+//! The parser: the tokens of one file become a tree.
+//!
+//! It is hand-written recursive descent with a Pratt loop for the operators,
+//! and it follows the decisions P1 to P13 of `compiler/plan/m0.md` section 5.3.
+//! Three rules hold everywhere, so that no input makes it panic, loop for ever
+//! or run out of stack:
+//!
+//! - every loop consumes a token or stops;
+//! - nesting is counted, and past [`MAX_DEPTH`] levels the parser reports
+//!   LUS0007 and gives the statement up;
+//! - an error unwinds to the statement it is in, which is then skipped to its
+//!   `;`, so one statement reports at most one syntax error.
 
-use lus_diag::diagnostic::Diagnostic;
-use lus_diag::span::FileId;
+mod cursor;
+mod expr;
+mod pat;
+mod stmt;
+
+use lus_diag::codes::{
+    IMPORT_AFTER_DEFINITION, NESTING_TOO_DEEP, STATEMENT_NOT_ALLOWED, SYNTAX_ERROR,
+};
+use lus_diag::diagnostic::{Data, Diagnostic};
+use lus_diag::span::{FileId, Loc, Span};
 
 use crate::ast::{Ast, AstBuilder};
 use crate::intern::Interner;
+use crate::lexer::lex;
+use crate::token::Token;
+
+/// How deep expressions, patterns and blocks may nest. Past it the parser
+/// reports LUS0007, which is what keeps a hostile file from filling the stack.
+const MAX_DEPTH: u32 = 256;
+
+/// How `expected` names a name, which is written many ways.
+const A_NAME: &str = "a name";
+/// How `expected` names an expression.
+const AN_EXPRESSION: &str = "an expression";
+/// How `expected` names a pattern.
+const A_PATTERN: &str = "a pattern";
+/// How `expected` names a statement.
+const A_STATEMENT: &str = "a statement";
+/// How `expected` names a binder.
+const A_BINDER: &str = "a binder";
 
 /// Lexes and parses one file. It never fails and never panics: every input
 /// gives a tree. The diagnostics are those of the lexer followed by those of
 /// the parser.
-///
-/// For now it gives a tree with no statement and no diagnostic.
 pub fn parse(file: FileId, text: &str, interner: &mut Interner) -> (Ast, Vec<Diagnostic>) {
-    let _ = (text, interner);
-    let mut builder = AstBuilder::new(file);
-    let top = builder.add_stmt_list(&[]);
-    (builder.finish(top), Vec::new())
+    let (tokens, mut diags) = lex(file, text);
+    let end = tokens.last().map_or(Span::empty(0), |token| token.span);
+    let mut parser = Parser {
+        file,
+        text,
+        tokens,
+        end,
+        at: 0,
+        depth: 0,
+        depth_error: false,
+        reported_at_end: false,
+        builder: AstBuilder::new(file),
+        interner,
+        diags: Vec::new(),
+    };
+    let top = parser.file_statements();
+    diags.append(&mut parser.diags);
+    (parser.builder.finish(top), diags)
+}
+
+/// What a parse gives back when it has reported an error and stopped. The
+/// statement it happened in recovers as P13 says, so it is the only error that
+/// statement reports.
+pub(crate) struct Bail;
+
+/// A parse that gives a node, or that reported an error and stopped.
+pub(crate) type Parsed<T> = Result<T, Bail>;
+
+/// Where a statement was written, for LUS0005.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Place {
+    /// Outside every block.
+    TopLevel,
+    /// Inside a block.
+    Block,
+}
+
+impl Place {
+    /// How the data field `place` names it.
+    fn name(self) -> &'static str {
+        match self {
+            Place::TopLevel => "the top level",
+            Place::Block => "a block",
+        }
+    }
+
+    /// How the message names it, with its preposition.
+    fn phrase(self) -> &'static str {
+        match self {
+            Place::TopLevel => "at the top level",
+            Place::Block => "in a block",
+        }
+    }
+}
+
+/// The state of one run over one file.
+struct Parser<'a> {
+    file: FileId,
+    text: &'a str,
+    tokens: Vec<Token>,
+    /// The span of the `Eof` token, which is empty at the end of the text.
+    end: Span,
+    /// The index of the token the parser is on.
+    at: usize,
+    /// How many expressions, patterns and blocks are open.
+    depth: u32,
+    /// True while LUS0007 is unwinding. Every statement inside the nesting
+    /// gives up without a word of its own, and the statement of the top level
+    /// clears it.
+    depth_error: bool,
+    /// True once a syntax error was reported at the end of the file. P13 asks
+    /// for one there, and both the statement and the block it is in would
+    /// otherwise report it.
+    reported_at_end: bool,
+    builder: AstBuilder,
+    interner: &'a mut Interner,
+    diags: Vec<Diagnostic>,
+}
+
+impl Parser<'_> {
+    /// The place `span` names in this file.
+    fn loc(&self, span: Span) -> Loc {
+        Loc::new(self.file, span)
+    }
+
+    /// Adds one error. A second syntax error at the end of the file is
+    /// dropped, because P13 asks for one there.
+    fn report(&mut self, diag: Diagnostic) {
+        if diag.code == SYNTAX_ERROR && diag.loc.span == self.end {
+            if self.reported_at_end {
+                return;
+            }
+            self.reported_at_end = true;
+        }
+        self.diags.push(diag);
+    }
+
+    /// Reports LUS0001 at the token the parser is on, naming what could come
+    /// there, and gives back [`Bail`].
+    fn syntax_error(&mut self, expected: &[&str]) -> Bail {
+        let span = self.here();
+        let found = self.peek().describe();
+        let message = format!("found {found}, expected {}", one_of(expected));
+        let list = expected.iter().map(|word| Data::str(*word)).collect();
+        let diag = Diagnostic::new(SYNTAX_ERROR, self.loc(span), message)
+            .with_data("found", Data::str(found))
+            .with_data("expected", Data::List(list));
+        self.report(diag);
+        Bail
+    }
+
+    /// Reports LUS0001 with a message of its own, for the cases of P6 and P7
+    /// where no list of tokens says what is wrong.
+    fn syntax_message(&mut self, span: Span, found: &str, message: &str) -> Bail {
+        let diag = Diagnostic::new(SYNTAX_ERROR, self.loc(span), message)
+            .with_data("found", Data::str(found));
+        self.report(diag);
+        Bail
+    }
+
+    /// Reports LUS0007 at the token the parser is on (P12). The error is
+    /// reported once and unwinds to the statement of the top level, because a
+    /// statement inside nesting that deep has nowhere to recover to.
+    fn too_deep(&mut self) -> Bail {
+        let span = self.here();
+        let diag = Diagnostic::new(
+            NESTING_TOO_DEEP,
+            self.loc(span),
+            format!("the parser goes {MAX_DEPTH} levels deep"),
+        );
+        self.report(diag);
+        self.depth_error = true;
+        Bail
+    }
+
+    /// Reports LUS0005 for a statement that its place does not take (P1).
+    fn not_allowed(&mut self, span: Span, statement: &str, place: Place) -> Bail {
+        let message = format!("{statement} is not allowed {}", place.phrase());
+        let diag = Diagnostic::new(STATEMENT_NOT_ALLOWED, self.loc(span), message)
+            .with_data("statement", Data::str(statement))
+            .with_data("place", Data::str(place.name()));
+        self.report(diag);
+        Bail
+    }
+
+    /// Reports LUS0006 for an `import` that comes after a definition. The
+    /// import is parsed all the same.
+    fn import_after_definition(&mut self, span: Span, first_other: Span) {
+        let diag = Diagnostic::new(
+            IMPORT_AFTER_DEFINITION,
+            self.loc(span),
+            "imports come before the first definition of a file",
+        )
+        .with_note(
+            self.loc(first_other),
+            "the first statement that is not an import",
+        );
+        self.report(diag);
+    }
+
+    /// Counts one level of nesting while `parse` runs, and reports LUS0007
+    /// when it is one level too many (P12).
+    fn nested<T>(&mut self, parse: impl FnOnce(&mut Self) -> Parsed<T>) -> Parsed<T> {
+        if self.depth >= MAX_DEPTH {
+            return Err(self.too_deep());
+        }
+        self.depth += 1;
+        let parsed = parse(self);
+        self.depth = self.depth.saturating_sub(1);
+        parsed
+    }
+
+    /// Skips what is left of a statement, as P13 says: to the `;` that ends it,
+    /// which is the first one at the bracket depth the statement began at. It
+    /// stops before a `}` that closes the block the statement is in, and at the
+    /// end of the file.
+    ///
+    /// The scan starts again at `first`, the first token of the statement,
+    /// because the depth that counts is the one it began at: the `}` of a
+    /// `match` inside the statement closes a level the statement opened and
+    /// does not end it.
+    fn recover(&mut self, first: usize, in_block: bool) {
+        use crate::token::TokenKind::{Eof, LBrace, LParen, RBrace, RParen, Semi};
+        self.at = first;
+        let mut depth = 0u32;
+        loop {
+            match self.peek() {
+                Eof => return,
+                Semi if depth == 0 => {
+                    self.bump();
+                    return;
+                }
+                LParen | LBrace => depth += 1,
+                RBrace if depth == 0 && in_block => return,
+                RParen | RBrace => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            self.bump();
+        }
+    }
+}
+
+/// The words of `expected`, joined as the message writes them.
+fn one_of(words: &[&str]) -> String {
+    let mut out = String::new();
+    for (index, word) in words.iter().enumerate() {
+        if index > 0 {
+            out.push_str(if index + 1 == words.len() {
+                " or "
+            } else {
+                ", "
+            });
+        }
+        out.push_str(word);
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ast::{Expr, Stmt};
+    use crate::print::print_ast;
+
+    /// Parses `source` and gives its printed tree and its diagnostics.
+    fn parse_text(source: &str) -> (String, Vec<Diagnostic>) {
+        let mut interner = Interner::new();
+        let (ast, diags) = parse(FileId::new(0), source, &mut interner);
+        (print_ast(&ast, source, &interner), diags)
+    }
 
     #[test]
-    fn the_stub_gives_an_empty_tree() {
+    fn an_empty_text_gives_an_empty_tree() {
+        let (tree, diags) = parse_text("");
+        assert_eq!(tree, "");
+        assert!(diags.is_empty());
+    }
+
+    #[test]
+    fn a_text_of_white_space_and_comments_gives_an_empty_tree() {
+        let (tree, diags) = parse_text("// nothing\n\n  \n");
+        assert_eq!(tree, "");
+        assert!(diags.is_empty());
+    }
+
+    #[test]
+    fn the_diagnostics_of_the_lexer_come_first() {
+        let (_, diags) = parse_text("x = 1 \u{00a7} ;");
+        let codes: Vec<u16> = diags.iter().map(|diag| diag.code.0).collect();
+        assert_eq!(codes, vec![2, 1]);
+    }
+
+    #[test]
+    fn a_definition_holds_its_name_and_its_value() {
         let mut interner = Interner::new();
-        let (ast, diagnostics) = parse(FileId::new(0), "x = 1;", &mut interner);
-        assert_eq!(ast.file, FileId::new(0));
-        assert!(ast.stmt_list(ast.top).is_empty());
-        assert!(diagnostics.is_empty());
+        let source = "x = 1;";
+        let (ast, diags) = parse(FileId::new(0), source, &mut interner);
+        assert!(diags.is_empty());
+        let stmts = ast.stmt_list(ast.top);
+        let [only] = stmts else {
+            panic!("one statement, not {}", stmts.len());
+        };
+        let Stmt::Def {
+            is_pub,
+            name,
+            ty,
+            value,
+        } = *ast.stmt(*only)
+        else {
+            panic!("a definition, not {:?}", ast.stmt(*only));
+        };
+        assert!(!is_pub);
+        assert_eq!(interner.get(name.sym), "x");
+        assert!(ty.is_none());
+        let value = value.expect("a value");
+        assert!(matches!(ast.expr(value), Expr::Number(_)));
+        // The span of a statement holds its `;`.
+        assert_eq!(ast.stmt_span(*only), Span::new(0, 6));
+        assert_eq!(ast.expr_span(value), Span::new(4, 5));
+    }
+
+    #[test]
+    fn one_of_joins_the_words_of_a_message() {
+        assert_eq!(one_of(&["`;`"]), "`;`");
+        assert_eq!(one_of(&["`;`", "`,`"]), "`;` or `,`");
+        assert_eq!(one_of(&["`;`", "`,`", "a name"]), "`;`, `,` or a name");
+        assert_eq!(one_of(&[]), "");
+    }
+
+    #[test]
+    fn a_place_names_itself_for_the_message_and_for_the_data() {
+        assert_eq!(Place::TopLevel.name(), "the top level");
+        assert_eq!(Place::Block.phrase(), "in a block");
     }
 }
