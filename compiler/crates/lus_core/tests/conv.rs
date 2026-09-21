@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use lus_core::conv::{Conv, ConvAt, ConvMode, FlexHandler, NoSolving, Step, convert};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval, force};
-use lus_core::ids::{Lvl, Mark, MetaId, Name, Origin, TermId};
+use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, MetaId, Name, Origin, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::meta::MetaMode;
 use lus_core::nat::BigUint;
@@ -191,6 +191,41 @@ impl FlexHandler for SolveIdentity {
         let solution = eval(cx, &Env::empty(), lam)?;
         cx.metas_mut().solve(meta, solution)?;
         self.solved.push(meta);
+        Ok(Some(Conv::Equal))
+    }
+}
+
+/// A handler that solves a meta applied to nothing, by the other side itself,
+/// and remembers every call it was made and in which mode.
+struct SolveBare {
+    /// Every call: the meta, and whether the comparison was speculative.
+    calls: Vec<(MetaId, ConvMode)>,
+}
+
+impl SolveBare {
+    /// The metas it was asked about outside a speculative attempt.
+    fn asked_in_full(&self) -> Vec<MetaId> {
+        self.calls
+            .iter()
+            .filter(|(_, mode)| *mode == ConvMode::Full)
+            .map(|(meta, _)| *meta)
+            .collect()
+    }
+}
+
+impl FlexHandler for SolveBare {
+    fn flex(
+        &mut self,
+        cx: &mut Cx,
+        at: ConvAt,
+        flexible: (MetaId, &Spine),
+        other: &Value,
+    ) -> Result<Option<Conv>, CoreError> {
+        self.calls.push((flexible.0, at.mode));
+        if at.mode == ConvMode::Rigid || !flexible.1.is_empty() {
+            return Ok(None);
+        }
+        cx.metas_mut().solve(flexible.0, other.clone())?;
         Ok(Some(Conv::Equal))
     }
 }
@@ -755,6 +790,226 @@ fn a_later_argument_is_solved_although_an_earlier_one_was_stuck() {
     assert_eq!(handler.solved, vec![second]);
     assert!(run.cx.metas().is_solved(second));
     assert!(!run.cx.metas().is_solved(first));
+}
+
+#[test]
+fn the_probe_of_one_meta_against_itself_commits_nothing() {
+    let p = Prelude::new(true);
+    let mut run = Run::of(p);
+    let ty = Value::TypeCon(run.p.nat, args(Vec::new()));
+    let outer = run
+        .cx
+        .metas_mut()
+        .fresh(ty.clone(), MetaMode::Erased, Origin::CHECKER);
+    let inner = run
+        .cx
+        .metas_mut()
+        .fresh(ty, MetaMode::Erased, Origin::CHECKER);
+    // `?m(?p, 1)` against `?m(7, 2)`. The same meta under convertible spines
+    // is equal, but that is sufficient and not necessary, so the comparison
+    // of the spines is a speculative attempt and nothing it does may stand.
+    let left = Value::Flex(
+        outer,
+        vec![Elim::App(args(vec![
+            Value::Flex(inner, Spine::new()),
+            Value::Nat(big(1)),
+        ]))],
+    );
+    let right = Value::Flex(
+        outer,
+        vec![Elim::App(args(vec![
+            Value::Nat(big(7)),
+            Value::Nat(big(2)),
+        ]))],
+    );
+
+    let mut handler = SolveBare { calls: Vec::new() };
+    let answer = ok(convert(
+        &mut run.cx,
+        &mut run.levels,
+        at(0),
+        &left,
+        &right,
+        &mut handler,
+    ));
+    assert!(
+        matches!(answer, Conv::Stuck(found) if found == outer),
+        "{}",
+        kind(&answer)
+    );
+    // `?p := 7` would rest on an equation that was never established.
+    assert!(!run.cx.metas().is_solved(inner));
+    // And the handler heard about this equation once, for the meta it is on.
+    assert_eq!(handler.asked_in_full(), vec![outer]);
+}
+
+// ---- the level graph --------------------------------------------------------
+
+/// `g = function (x: Type, y: Nat) -> Nat { 0; }`: a transparent global that
+/// drops both its arguments, so two calls of it are equal however they differ.
+fn define_dropper(p: &mut Prelude) -> GlobalId {
+    let sort = p.b.sort();
+    let x = p.b.erased("x", sort);
+    let y = p.b.binder(Mark::Many, "y", p.nat_ty);
+    let ty = p.b.pi(&[x, y], p.nat_ty);
+    let sort = p.b.sort();
+    let x = p.b.erased("x", sort);
+    let y = p.b.binder(Mark::Many, "y", p.nat_ty);
+    let zero = p.b.ctor(p.zero);
+    let body = p.b.lam(&[x, y], zero);
+    p.b.define("g", ty, body)
+}
+
+#[test]
+fn a_thrown_away_attempt_leaves_no_level_equality() {
+    let mut p = Prelude::new(true);
+    let g = define_dropper(&mut p);
+    let level_a = p.b.level();
+    let type_a = p.b.add(Term::Sort(level_a));
+    let level_b = p.b.level();
+    let type_b = p.b.add(Term::Sort(level_b));
+    let one = p.b.nat_lit(1);
+    let two = p.b.nat_lit(2);
+    let left = p.call(g, &[type_a, one]);
+    let right = p.call(g, &[type_b, two]);
+
+    let mut run = Run::of(p);
+    // One level is above the other, so `a = b` would close a cycle through a
+    // `<` and the program would fail LUS2006 (`lang.md` 1.4).
+    ok(run.levels.add_lt(level_a, level_b, Origin(1)));
+    let edges = run.levels.edge_count();
+
+    // The attempt gathers `a = b` and then fails on the second argument; both
+    // sides unfold to `0`, so the answer is `Equal` and rests on nothing the
+    // attempt found.
+    let (left, right) = (run.value(left, 0), run.value(right, 0));
+    assert_eq!(run.both_ways(0, &left, &right), "equal");
+    assert_eq!(run.levels.edge_count(), edges);
+    assert!(run.levels.check().is_ok(), "{:?}", run.levels.check());
+}
+
+#[test]
+fn an_attempt_that_holds_keeps_the_equalities_it_rests_on() {
+    let mut p = Prelude::new(true);
+    let g = define_dropper(&mut p);
+    let level_a = p.b.level();
+    let type_a = p.b.add(Term::Sort(level_a));
+    let level_b = p.b.level();
+    let type_b = p.b.add(Term::Sort(level_b));
+    let one = p.b.nat_lit(1);
+    let left = p.call(g, &[type_a, one]);
+    let right = p.call(g, &[type_b, one]);
+
+    let mut run = Run::of(p);
+    let (left, right) = (run.value(left, 0), run.value(right, 0));
+    let answer = ok(convert(
+        &mut run.cx,
+        &mut run.levels,
+        ConvAt {
+            origin: Origin(11),
+            ..at(0)
+        },
+        &left,
+        &right,
+        &mut NoSolving,
+    ));
+    assert_eq!(kind(&answer), "equal");
+    // `a = b` is the two edges `a <= b` and `b <= a`, with the use that made
+    // the comparison on both.
+    assert_eq!(run.levels.edge_count(), 2);
+    assert!(
+        run.levels
+            .edges()
+            .iter()
+            .all(|edge| edge.origin == Origin(11)),
+        "{:?}",
+        run.levels.edges()
+    );
+}
+
+#[test]
+fn an_answer_that_is_not_equal_records_no_level_equality() {
+    let mut p = Prelude::new(true);
+    let level_a = p.b.level();
+    let level_b = p.b.level();
+    let mut run = Run::of(p);
+    let ty = Value::TypeCon(run.p.nat, args(Vec::new()));
+    let meta = run
+        .cx
+        .metas_mut()
+        .fresh(ty, MetaMode::Erased, Origin::CHECKER);
+    let pair = run.p.pair_of;
+    // `pair(Type_a, Type_a, Type_a, x)` against
+    // `pair(Type_a, Type_a, Type_b, y)`: the third argument gathers `a = b`
+    // and the fourth settles the answer.
+    let of = |third: Value, fourth: Value| {
+        Value::Ctor(
+            pair,
+            args(vec![
+                Value::Sort(level_a),
+                Value::Sort(level_a),
+                third,
+                fourth,
+            ]),
+        )
+    };
+
+    let left = of(Value::Sort(level_a), Value::Nat(big(1)));
+    let right = of(Value::Sort(level_b), Value::Nat(big(2)));
+    assert_eq!(run.both_ways(0, &left, &right), "different");
+    assert_eq!(run.levels.edge_count(), 0);
+
+    let left = of(Value::Sort(level_a), Value::Flex(meta, Spine::new()));
+    let right = of(Value::Sort(level_b), Value::Nat(big(1)));
+    assert_eq!(run.both_ways(0, &left, &right), "stuck");
+    assert_eq!(run.levels.edge_count(), 0);
+}
+
+// ---- ids the signature does not hold ----------------------------------------
+
+#[test]
+fn a_branch_of_a_constructor_the_signature_does_not_hold_is_a_bad_id() {
+    let mut p = Prelude::new(true);
+    // Two `match`es on the same variable, with a branch for a constructor
+    // that was never declared. They are two ids, so the branches are what
+    // decides them.
+    let unknown = CtorId::new(99);
+    let (nat, nat_ty) = (p.nat, p.nat_ty);
+    let scrutinee = p.b.var(0);
+    let body = p.b.var(0);
+    let one = p.b.match_full(
+        scrutinee,
+        Some(nat),
+        "s",
+        nat_ty,
+        &[Arm {
+            ctor: Some(unknown),
+            names: &[],
+            body,
+        }],
+        None,
+    );
+    let scrutinee = p.b.var(0);
+    let body = p.b.nat_lit(5);
+    let two = p.b.match_full(
+        scrutinee,
+        Some(nat),
+        "s",
+        nat_ty,
+        &[Arm {
+            ctor: Some(unknown),
+            names: &[],
+            body,
+        }],
+        None,
+    );
+
+    let mut run = Run::of(p);
+    assert!(run.cx.signature().ctor(unknown).is_none());
+    let (one, two) = (run.value(one, 1), run.value(two, 1));
+    // A branch of no fields would read both bodies under an environment that
+    // is short, and two bodies that differ could come out equal.
+    assert_eq!(run.try_convert(1, &one, &two).err(), Some(CoreError::BadId));
 }
 
 // ---- the path of a difference -----------------------------------------------

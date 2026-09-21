@@ -14,6 +14,14 @@
 //! caller. Conversion itself only reads: every `&mut Cx` it holds is passed on
 //! to the handler and nowhere else.
 //!
+//! **The level equalities are a transaction.** `Sort(a)` against `Sort(b)`
+//! gathers `a = b` instead of writing it, and the graph takes the whole list,
+//! in order, only when the comparison comes out `Equal`: those constraints are
+//! what that answer rests on, and an answer of `Different` or `Stuck`, or a
+//! speculative attempt that failed, rests on nothing. Without this a thrown-away
+//! attempt would leave constraints behind and a program with no level error
+//! could fail LUS2006.
+//!
 //! **A `Different` wins over a `Stuck`.** Where a comparison has several
 //! places — a list of arguments, a spine, a telescope, the branches of two
 //! `match`es — every place is looked at, and the answer is the first
@@ -35,7 +43,7 @@ use std::fmt;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, apply_at, close_body, eval_at, force_at, force_at_with};
 use crate::eval::{OpenBinder, open_telescope};
-use crate::ids::{CtorId, FixId, Ix, Lvl, MatchId, MetaId, Origin};
+use crate::ids::{CtorId, FixId, Ix, LevelId, Lvl, MatchId, MetaId, Origin};
 use crate::level::LevelGraph;
 use crate::nat::{self, BigUint};
 use crate::term::BranchData;
@@ -176,7 +184,9 @@ impl FlexHandler for NoSolving {
 /// Whether two values are the same, where `at` says they stand.
 ///
 /// `levels` takes the `a = b` that two `Sort`s record, with `at.origin` on the
-/// edges; the cycle is looked for once at the end of the run, so conversion
+/// edges, and only when the whole comparison comes out `Equal`: they are the
+/// constraints that answer rests on, and an answer that is not `Equal` rests on
+/// nothing. The cycle is looked for once at the end of the run, so conversion
 /// never fails on a level. `flex` is asked about every unsolved metavariable;
 /// pass [`NoSolving`] to compare without solving anything.
 pub fn convert(
@@ -205,8 +215,13 @@ pub fn convert_at(
         levels,
         flex,
         path: Vec::new(),
+        pending: Vec::new(),
     };
-    run.values(At::of(at, rec), left, right)
+    let answer = run.values(At::of(at, rec), left, right)?;
+    if answer.is_equal() {
+        run.flush()?;
+    }
+    Ok(answer)
 }
 
 /// What a comparison carries through its own recursion: what the caller asked
@@ -269,7 +284,8 @@ impl At {
     }
 }
 
-/// One run of `convert`, with the path it has walked so far.
+/// One run of `convert`, with the path it has walked so far and the level
+/// equalities it has gathered.
 struct Conversion<'a> {
     cx: &'a mut Cx,
     levels: &'a mut LevelGraph,
@@ -277,6 +293,9 @@ struct Conversion<'a> {
     /// The steps from the two values that were given to the two that are being
     /// compared now. A `Different` copies it.
     path: Vec<Step>,
+    /// The `a = b` that `Sort` against `Sort` met, in order, and the use that
+    /// made each. They reach the graph only through `flush`.
+    pending: Vec<(LevelId, LevelId, Origin)>,
 }
 
 impl Conversion<'_> {
@@ -304,12 +323,14 @@ impl Conversion<'_> {
             (&left, &right)
             && same_head(left_head, right_head)
         {
-            let attempt = self.glued(
-                at.rigid(),
-                (&left, &right),
-                (left_head, left_spine),
-                (right_head, right_spine),
-            )?;
+            let attempt = self.attempt(at, |run, at| {
+                run.glued(
+                    at,
+                    (&left, &right),
+                    (left_head, left_spine),
+                    (right_head, right_spine),
+                )
+            })?;
             if attempt.is_equal() {
                 return Ok(Conv::Equal);
             }
@@ -327,6 +348,33 @@ impl Conversion<'_> {
             return self.unfolded(at, &left, &right);
         }
         self.shapes(at, &left, &right)
+    }
+
+    /// A speculative attempt, in `Rigid` mode. An answer that is not `Equal`
+    /// is thrown away, so the level equalities the attempt gathered are taken
+    /// back: they were the constraints of an answer that does not stand. The
+    /// path is taken back by `step`, and a meta that a handler solved is not,
+    /// which is why a handler must not solve in `Rigid` mode.
+    fn attempt(
+        &mut self,
+        at: At,
+        work: impl FnOnce(&mut Self, At) -> Result<Conv, CoreError>,
+    ) -> Result<Conv, CoreError> {
+        let mark = self.pending.len();
+        let answer = work(self, at.rigid());
+        if !matches!(answer, Ok(Conv::Equal)) {
+            self.pending.truncate(mark);
+        }
+        answer
+    }
+
+    /// Writes every level equality the comparison gathered, in the order they
+    /// were met. Only an answer of `Equal` does this.
+    fn flush(&mut self) -> Result<(), CoreError> {
+        for (left, right, origin) in std::mem::take(&mut self.pending) {
+            self.levels.add_eq(left, right, origin)?;
+        }
+        Ok(())
     }
 
     /// The two values with everything in the way unfolded, compared again.
@@ -362,14 +410,26 @@ impl Conversion<'_> {
     /// meta on both sides is settled here; everything else goes to the
     /// handler, and `Stuck` is what a handler that declines gives.
     fn flex_values(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
+        // `?m sp` against `?m sp'`: convertible spines make them equal, but
+        // they are not the only thing that does, so this is a speculative
+        // attempt. Nothing it does may stand, or a handler would solve a meta
+        // of `sp` on an equation that was never established.
         if let (Value::Flex(left_meta, left_spine), Value::Flex(right_meta, right_spine)) =
             (left, right)
             && left_meta == right_meta
-            && self
-                .spines(at, (left, right), left_spine, right_spine)?
-                .is_equal()
         {
-            return Ok(Conv::Equal);
+            let attempt = self.attempt(at, |run, at| {
+                run.spines(at, (left, right), left_spine, right_spine)
+            })?;
+            if attempt.is_equal() {
+                return Ok(Conv::Equal);
+            }
+            // One equation, one call: the handler hears about this meta once,
+            // so that B5 postpones it once.
+            let answer = self
+                .flex
+                .flex(self.cx, at.outer(), (*left_meta, left_spine), right)?;
+            return Ok(answer.unwrap_or(Conv::Stuck(*left_meta)));
         }
         if let Value::Flex(meta, spine) = left
             && let Some(answer) = self.flex.flex(self.cx, at.outer(), (*meta, spine), right)?
@@ -463,11 +523,13 @@ impl Conversion<'_> {
                 let spines = self.spines(at, (left, right), left_spine, right_spine)?;
                 Ok(places.add(spines).unwrap_or_else(|| places.done()))
             }
-            // Levels are never a reason to fail: the equality is recorded and
-            // the graph is checked once, at the end of the run (m2.md A10).
+            // Levels are never a reason to fail: the equality is gathered and
+            // the graph is checked once, at the end of the run (m2.md A10). It
+            // reaches the graph only if the whole comparison comes out
+            // `Equal`, since it is a constraint that answer rests on.
             (Value::Sort(left_level), Value::Sort(right_level)) => {
                 if left_level != right_level {
-                    self.levels.add_eq(*left_level, *right_level, at.origin)?;
+                    self.pending.push((*left_level, *right_level, at.origin));
                 }
                 Ok(Conv::Equal)
             }
@@ -741,8 +803,10 @@ impl Conversion<'_> {
         for (place, (left_branch, right_branch)) in
             left_branches.iter().zip(right_branches.iter()).enumerate()
         {
-            let fields = self.branch_fields(left_branch);
-            if left_branch.ctor != right_branch.ctor || fields != self.branch_fields(right_branch) {
+            let fields = self.branch_fields(left_branch)?;
+            if left_branch.ctor != right_branch.ctor
+                || fields != self.branch_fields(right_branch)?
+            {
                 return Ok(self.different(here.0, here.1));
             }
             let fresh = fresh_values(at.depth, fields);
@@ -781,14 +845,18 @@ impl Conversion<'_> {
 
     /// How many variables a branch binds: the fields its constructor declares,
     /// or, for the branch of a tuple, the names the pattern wrote.
-    fn branch_fields(&self, branch: &BranchData) -> u32 {
+    ///
+    /// A constructor the signature does not hold is `BadId` and not a branch
+    /// of no fields: with the wrong count both bodies would be read under an
+    /// environment that is short, and two bodies that differ could come out
+    /// equal (m2.md A1).
+    fn branch_fields(&self, branch: &BranchData) -> Result<u32, CoreError> {
         match branch.ctor {
-            Some(ctor) => self
-                .cx
-                .signature()
-                .ctor(ctor)
-                .map_or(0, |decl| self.cx.store().telescope_len(decl.fields)),
-            None => index(self.cx.store().names(branch.names).len()),
+            Some(ctor) => {
+                let decl = self.cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
+                Ok(self.cx.store().telescope_len(decl.fields))
+            }
+            None => Ok(index(self.cx.store().names(branch.names).len())),
         }
     }
 
