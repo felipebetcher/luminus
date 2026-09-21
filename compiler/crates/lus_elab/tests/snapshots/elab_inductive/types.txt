@@ -1,0 +1,17 @@
+Unit : Type
+Unit = Unit
+Empty : Type
+Empty = Empty
+Nat : Type
+Nat = Nat
+Eq : function (T: Type, left: T, right: T) -> Type
+Eq = function (T: Type, left: T, right: T) { Eq(T, left, right); }
+Le : function (m: Nat, n: Nat) -> Type
+Le = function (m: Nat, n: Nat) { Le(m, n); }
+Option : function (T: Type) -> Type
+Option = function (T: Type) { Option(T); }
+List : function (T: Type) -> Type
+List = function (T: Type) { List(T); }
+Vec : function (T: Type, n: Nat) -> Type
+Vec = function (T: Type, n: Nat) { Vec(T, n); }
+axiom add : function (* a: Nat, * b: Nat) -> Nat

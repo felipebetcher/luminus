@@ -1,0 +1,12 @@
+one : Nat
+one = succ(zero)
+list : List(Nat)
+list = cons(Nat, one, nil(Nat))
+empty : Vec(Nat, zero)
+empty = vnil(Nat)
+two : Vec(Nat, succ(zero))
+two = vcons(Nat, 0, one, vnil(Nat))
+proof : Le(zero, succ(zero))
+proof = le_step(0, 0, le_refl(0))
+same : Eq(Nat, one, 1)
+same = refl(Nat, one)
