@@ -1679,7 +1679,7 @@ and the compiler has a test that reads it.
 | LUS2009 | no implicit parameter of that name | The name, and the implicit parameters of what is called. |
 | LUS2010 | a value that is not a function is called | Its type. |
 | LUS2011 | a value has no such field | The type, and its fields when it has any, the closest first. |
-| LUS2012 | a block ends with a binding | The binding. A block's value is its last statement. |
+| LUS2012 | a block does not end with an expression | The binding it ends with, or the block when it is empty. A block's value is its last statement. |
 | LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `extern` or `axiom`, or what it is when it is not a declared type: a function type, `Type`. |
 | LUS2014 | a constructor has no branch | The constructors that fit and have none. |
 | LUS2015 | a u64 literal does not fit | The literal. |
@@ -1715,7 +1715,9 @@ mention it are still checked. With no declared type they are not, and the
 run lists them as not checked. A module that imports a file with a syntax
 error, a module that was not found, or a module on a cycle, is listed the
 same way: `not checked: NAME (imports NAME)` in the text form, and an object
-`{"not_checked": NAME, "because": NAME}` after the errors in the JSON form. Errors come in the order of the modules, a
+`{"not_checked": NAME, "because": NAME}` after the errors in the JSON form.
+A definition is `not checked: MODULE.NAME (mentions NAME)`, with the first
+name it mentions that has no type, and the same object. Errors come in the order of the modules, a
 module after the ones it imports and ties by path, and inside a module by
 position. The same source gives the same bytes. The exit status is not zero
 when there is any error.
