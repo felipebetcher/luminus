@@ -619,6 +619,160 @@ fn a_name_that_is_no_constructor_never_waits() {
     assert!(dump.contains("nat_copy"), "{dump}");
 }
 
+// ---- what an error shows (m2.md B6, the review of M2.10) -------------------
+
+/// A prelude whose functions have bodies, so that a call of one is a glued
+/// value and an error has something it could wrongly unfold.
+const SHOW: &str = "\
+pub Nat = type Nat { pub zero; pub succ(* pred: Nat); };
+pub List = type List(T: Type) { pub nil; pub cons(* head: T, * tail: List(T)); };
+pub Eq = type Eq(T: Type, left: T, right: T) { pub refl: Eq(T, left, left); };
+pub Colour = type Colour { pub red; pub blue; };
+pub Flag = type Flag { pub red; pub green; };
+pub add = function add(* a: Nat, * b: Nat) -> Nat {
+    match a {
+        zero => b,
+        succ(a1) => succ(add(a1, b)),
+    };
+};
+pub length = function length(T: Type, * items: List(T)) -> Nat {
+    match items {
+        nil => zero,
+        cons(head, tail) => succ(length(tail)),
+    };
+};
+pub append = function append(T: Type, * left: List(T), * right: List(T)) -> List(T) {
+    match left {
+        nil => right,
+        cons(head, tail) => cons(head, append(tail, right)),
+    };
+};
+pub one = function (* n: Nat) -> Nat { n; };
+pub other = function (* n: Nat) -> Nat { succ(n); };
+";
+
+/// True once `Conv::Different` carries `under`, the binders between the top of
+/// the comparison and the place of the difference, and `Mismatch` hands them
+/// on. Until then a sub-value found under a binder cannot be written out.
+const DIFFERENT_CARRIES_UNDER: bool = false;
+
+fn with_show(text: &str) -> (Vec<String>, Vec<String>, String) {
+    with_prelude(SHOW, text)
+}
+
+/// The errors of a run over [`SHOW`], with their data.
+fn errors_of_show(text: &str) -> Vec<lus_diag::diagnostic::Diagnostic> {
+    let session = elab_lib::session(&[("lib/prelude.lus", SHOW), ("main.lus", text)]);
+    let phase_one: Vec<String> = session
+        .diagnostics()
+        .iter()
+        .map(|diag| diag.code.to_string())
+        .collect();
+    assert!(phase_one.is_empty(), "phase 1 reported {phase_one:?}");
+    let run = lus_elab::top::elaborate(&session);
+    run.diagnostics().to_vec()
+}
+
+#[test]
+fn a_constructor_of_one_type_says_that_the_type_is_missing_and_not_that_it_is_ambiguous() {
+    // `succ` is a constructor of `Nat` alone, so "more than one type" was
+    // false. What is missing is the type of the place.
+    let (codes, messages, _) = with_show("pub bad = succ(zero);\n");
+    assert_eq!(codes, vec!["LUS2004"]);
+    assert_eq!(
+        messages,
+        vec!["`succ` is a constructor of `Nat`, and nothing here says which type is expected"]
+    );
+    let found = errors_of_show("pub bad = succ(zero);\n");
+    let only = &found[0];
+    assert_eq!(elab_lib::field(only, "types"), vec!["Nat"]);
+    assert_eq!(
+        only.notes.first().map(|note| note.message.as_str()),
+        Some("declare the type of the binding, or give the argument by name")
+    );
+}
+
+#[test]
+fn a_constructor_of_two_types_still_says_more_than_one() {
+    let (codes, messages, _) = with_show("pub bad = red;\n");
+    assert_eq!(codes, vec!["LUS2004"]);
+    assert_eq!(
+        messages,
+        vec!["`red` is a constructor of more than one type here"]
+    );
+    let found = errors_of_show("pub bad = red;\n");
+    let only = &found[0];
+    assert_eq!(elab_lib::field(only, "types"), vec!["Colour", "Flag"]);
+    assert_eq!(only.notes.len(), 1, "both forms say what to write");
+}
+
+#[test]
+fn cannot_infer_shows_the_type_of_the_hole_and_not_the_type_of_the_unknown() {
+    // The unknown is a function of the six parameters; the hole is a `Nat`.
+    let found = errors_of_show(
+        "pub bad = function (1 a: Nat, 1 b: Nat, 1 c: Nat,\n\
+         \x20   1 d: Nat, 1 e: Nat, 1 f: Nat) -> Nat {\n\
+         \x20   add(a, _);\n\
+         };\n",
+    );
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].code.to_string(), "LUS2002");
+    assert_eq!(elab_lib::field(&found[0], "type"), vec!["Nat"]);
+}
+
+#[test]
+fn a_mismatch_shows_the_two_types_as_they_stood() {
+    // A stuck call is its own normal form. Before, forcing took one step of
+    // delta and the error showed the `match` of the callee.
+    let found = errors_of_show(
+        "pub bad = function (T: Type, x: List(T), y: List(T))\n\
+         \x20   -> Eq(Nat, length(append(x, y)), add(length(y), length(x))) {\n\
+         \x20   refl;\n\
+         };\n",
+    );
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].code.to_string(), "LUS2001");
+    let expected = elab_lib::field(&found[0], "expected").join(" ");
+    let seen = elab_lib::field(&found[0], "found").join(" ");
+    let both = format!("{expected} {seen}");
+    assert!(both.contains("add(length(y), length(x))"), "{both}");
+    assert!(both.contains("length(append(x, y))"), "{both}");
+    assert!(!both.contains("match"), "no body of a callee: {both}");
+}
+
+#[test]
+fn a_difference_under_a_binder_is_written_under_that_binder() {
+    // `one` is `n` and `other` is `succ(n)`, so the two sides differ under
+    // the binder of the lambda.
+    let found = errors_of_show("pub bad: Eq(function (* n: Nat) -> Nat, one, other) = refl;\n");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].code.to_string(), "LUS2001");
+    let difference = elab_lib::field(&found[0], "difference");
+    assert!(
+        difference.iter().any(|entry| entry == "at=the result"),
+        "{difference:?}"
+    );
+    if !DIFFERENT_CARRIES_UNDER {
+        // The binder is not in scope for the printer, so neither side can be
+        // written out.
+        assert!(
+            difference.iter().any(|entry| entry.ends_with("=?")),
+            "{difference:?}"
+        );
+        return;
+    }
+    // `expected` is what the declared type asks for, which is the body of
+    // `other`; `found` is what `refl` gives, which is the body of `one`.
+    assert!(
+        difference.contains(&"expected=succ(n)".to_string()),
+        "{difference:?}"
+    );
+    assert!(
+        difference.contains(&"found=n".to_string()),
+        "{difference:?}"
+    );
+}
+
 // ---- blocks -----------------------------------------------------------------
 
 #[test]
@@ -999,10 +1153,8 @@ fn an_equation_that_only_waits_is_cannot_infer_with_that_equation() {
          };\n",
     );
     assert_eq!(out.codes(), vec!["LUS2002"]);
-    assert_eq!(
-        out.field("type"),
-        vec!["function (1 x: Nat) -> function (1 z: Nat) -> Nat"]
-    );
+    // The type of the unknown itself, under the locals it is a function of.
+    assert_eq!(out.field("type"), vec!["function (1 z: Nat) -> Nat"]);
     let waiting = out.field("waiting");
     assert_eq!(waiting.len(), 2, "one for each side of the equality");
     for equation in &waiting {

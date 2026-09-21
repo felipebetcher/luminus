@@ -211,21 +211,31 @@ fn type_names(ctx: &Ctx, types: &[TypeConId]) -> Vec<String> {
 
 /// LUS2004: a name that is a constructor of one or more types in scope and
 /// that no expected type tells apart.
+///
+/// With one type the name is not ambiguous between types; what is missing is
+/// the type of the place. The message says that, and both forms say what to
+/// write (`lang.md` 2.3).
 fn ambiguous(ctx: &mut Ctx, name: Ident, types: &[TypeConId]) -> ElabError {
     let text = ctx.text(name.sym).to_string();
     let loc = ctx.loc_of_span(name.span);
     let names = type_names(ctx, types);
-    ElabError::of(
-        Diagnostic::new(
-            codes::AMBIGUOUS_CONSTRUCTOR,
-            loc,
-            format!("`{text}` is a constructor of more than one type here"),
-        )
-        .with_data("name", Data::str(text))
-        .with_data(
-            "types",
-            Data::List(names.into_iter().map(Data::Str).collect()),
+    let message = match names.as_slice() {
+        [only] => format!(
+            "`{text}` is a constructor of `{only}`, and nothing here says which type is expected"
         ),
+        _ => format!("`{text}` is a constructor of more than one type here"),
+    };
+    ElabError::of(
+        Diagnostic::new(codes::AMBIGUOUS_CONSTRUCTOR, loc, message)
+            .with_data("name", Data::str(text))
+            .with_data(
+                "types",
+                Data::List(names.into_iter().map(Data::Str).collect()),
+            )
+            .with_note(
+                loc,
+                "declare the type of the binding, or give the argument by name",
+            ),
     )
 }
 

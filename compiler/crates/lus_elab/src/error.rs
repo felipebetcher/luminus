@@ -6,6 +6,7 @@
 
 use lus_core::conv::Step;
 use lus_core::error::CoreError;
+use lus_core::eval::{Unfolding, close_body, force_at_with};
 use lus_core::ids::{Lvl, MetaId, Name, TermId};
 use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
@@ -117,8 +118,13 @@ impl Ctx<'_> {
         let found = self.show(&mismatch.left, &names);
         let expected = self.show(&mismatch.right, &names);
         let difference = mismatch.found.as_ref().map(|(left, right, path)| {
-            let left = self.show(left, &names);
-            let right = self.show(right, &names);
+            // The binders between the top of the comparison and the place of
+            // the difference. `Conv::Different` carries them as `under` and
+            // `Mismatch` hands them on; until it does, a difference under a
+            // binder prints that binder as `#i`.
+            let under: &[Name] = &[];
+            let left = self.show_under(left, &names, under);
+            let right = self.show_under(right, &names, under);
             (left, right, steps(path))
         });
         self.cx_mut().swap_defs(was);
@@ -149,11 +155,7 @@ impl Ctx<'_> {
             Some(origin) if !origin.is_checker() => self.loc(origin),
             _ => at,
         };
-        let ty = self.cx().metas().ty(meta).cloned();
-        let text = match ty {
-            Some(ty) => self.show(&ty, &[]),
-            None => "?".to_string(),
-        };
+        let text = self.hole_type(meta);
         let mut diagnostic = Diagnostic::new(
             codes::CANNOT_INFER,
             loc,
@@ -184,6 +186,34 @@ impl Ctx<'_> {
         diagnostic
     }
 
+    /// The type the hole itself has: the result of the metavariable's `Pi`
+    /// under the locals it is a function of, and not that `Pi`
+    /// (`lang.md` section 10). For `add(a, _)` in a function of six
+    /// parameters it is `Nat`, not a function type of six binders.
+    fn hole_type(&mut self, meta: MetaId) -> String {
+        let Some(ty) = self.cx().metas().ty(meta).cloned() else {
+            return "?".to_string();
+        };
+        let Value::Pi(closure) = ty else {
+            // A metavariable made where no local was in scope is its type.
+            return self.show(&ty, &[]);
+        };
+        let count = self.cx().store().telescope_len(closure.telescope);
+        let names: Vec<Name> = self
+            .cx()
+            .store()
+            .telescope(closure.telescope)
+            .unwrap_or(&[])
+            .iter()
+            .map(|binder| binder.name)
+            .collect();
+        let values: Vec<Value> = (0..count).map(|at| Value::var(Lvl(at))).collect();
+        let Ok(result) = close_body(self.cx(), &closure, &values, 0) else {
+            return "?".to_string();
+        };
+        self.show(&result, &names)
+    }
+
     /// What a form that takes its type from where it is used answers when the
     /// expected type does not fit (m2.md B1).
     ///
@@ -207,7 +237,10 @@ impl Ctx<'_> {
             return ElabError::cannot_infer(loc, reason);
         }
         let names = self.names();
-        let expected = self.show(&forced, &names);
+        // What the place asks for, as it stands: forcing is what decided the
+        // kind, and showing the unfolded form would name a type the source
+        // did not write.
+        let expected = self.show(expected, &names);
         ElabError::of(
             Diagnostic::new(
                 codes::TYPE_MISMATCH,
@@ -219,18 +252,33 @@ impl Ctx<'_> {
         )
     }
 
-    /// A value as an error writes it: forced, written out under the names of
-    /// the context it was found in.
+    /// A value as an error writes it: as it stood, under the names of the
+    /// context it was found in.
+    ///
+    /// Forcing stops at a glued call (`Unfolding::No`) and quoting keeps every
+    /// call as it was written, so a stuck `add(a, b)` prints as `add(a, b)`:
+    /// it IS its normal form, and one step of delta would print the `match` of
+    /// the callee where the source wrote a call.
     pub fn show(&mut self, value: &Value, names: &[Name]) -> String {
-        let depth = Lvl(u32::try_from(names.len()).unwrap_or(u32::MAX));
-        let forced = match lus_core::eval::force(self.cx(), value.clone()) {
+        self.show_under(value, names, &[])
+    }
+
+    /// The same for a value that stands under more binders than the context:
+    /// a sub-value of a difference found inside a function type or a lambda.
+    /// `under` names those binders, outermost first, and they come after the
+    /// names of the context.
+    pub fn show_under(&mut self, value: &Value, names: &[Name], under: &[Name]) -> String {
+        let mut scope: Vec<Name> = names.to_vec();
+        scope.extend_from_slice(under);
+        let depth = Lvl(u32::try_from(scope.len()).unwrap_or(u32::MAX));
+        let forced = match force_at_with(self.cx(), value.clone(), 0, Unfolding::No) {
             Ok(forced) => forced,
             Err(_) => value.clone(),
         };
         let Ok(term) = quote(self.cx_mut(), depth, &forced, QuoteMode::Folded) else {
             return "?".to_string();
         };
-        self.print(term, names)
+        self.print(term, &scope)
     }
 
     /// A term as an error or a dump writes it, under the names of a context.
