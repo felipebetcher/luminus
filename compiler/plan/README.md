@@ -104,7 +104,7 @@ starts a milestone whose gate is not closed.
 | G3 | M3 | `m3.md`: the usage algorithm per path, positivity, the piece relation as code-level rules, may-not-end, the universe graph, the erased fixpoint. One failing `.lus` file for each error of phases 4 and 5, written first | while M2 is built |
 | G4 | M4 | `m4.md`: the constraint language of 3.1, the certificate format as Rust types, the engine, the closure with its proof forest, 3.3, 3.4, `decreases _`, memory paths. The integer layer of `lang.md` section 8 comes after M4, when its proofs can be checked | done |
 | G5 | M5 | `m5.md`: erasure, monomorphization, layout, the runtime IR as Rust types, the LLVM IR shape for each IR node, the instruction table | after M4 passes on the whole library |
-| G6 | M6 | `m6.md`: the attribute table as code-level rules, the two C ABIs, the parity method and its golden files | while M5 is built |
+| G6 | M6 | `m6.md`: the attribute table as code-level rules, the two C ABIs (written, track B); the parity method and its golden files (after M5 part C) | while M5 is built |
 
 Each gate also writes the worked examples that `compiler.md` section 6 lists as
 missing, for the features its milestone implements, so that no feature is
