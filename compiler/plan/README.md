@@ -75,7 +75,9 @@ things make a wave safe, and a milestone file has to provide them:
 
 - each WP of the wave owns files that no other WP of the wave touches;
 - every file that two of them would need, such as a `lib.rs`, a manifest or a
-  small shared type, was made by an earlier wave;
+  shared type, was made by an earlier wave. This includes a type that one WP
+  defines and another only names in a signature: wave 1 of M0 had to work
+  around `Diagnostic` being written next to the lexer that returns it;
 - a WP that depends on code of the same wave is built on a stub with the final
   signature, made by an earlier wave.
 
@@ -177,6 +179,10 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 
 | WP | State |
 |---|---|
-| M0.0 to M0.7 | not started |
+| M0.0 | done |
+| M0.1, M0.2, M0.3 (wave 1) | running |
+| M0.4 to M0.7 | not started |
 | M1.1 to M1.3 | not started |
-| G2, first part of G5 | not started |
+| G2 part A | written |
+| M2.1 | running, next to wave 1 |
+| G2 part B, first part of G5 | not started |
