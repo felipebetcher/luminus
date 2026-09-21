@@ -1570,6 +1570,7 @@ Recorded so the reasoning survives.
 | A name or a path is taken apart at its own mark; any other scrutinee is bound first | One rule for `match e`, `pattern = e;` and a path: the mark of a temporary is inferred like the mark of any binding, so nothing new is learned for it. It also makes a catch-all name the value and not compute it twice. |
 | A binding whose value may not end is at least `1` | The value runs, so what it returns exists. Dropping it without a word would be the one silent leak in the language. `match absurd { };` is one line. |
 | Three codes for "this only works erased" | A model has to tell "I forgot a mark" (LUS4001 at `0`) from "this lemma cannot run" (LUS4002) and from "this value is not there to look at" (LUS4003). The repairs differ: add a mark, move the call into a type or a proof argument, or pass a runtime test. |
+| Codes that start with 9 are limits of the compiler | A model that reads LUS2001 repairs its program. One that reads "too deep" or "not built yet" must not: nothing in the program is wrong, and a repair would make it worse. A family of its own says so in the first digit. |
 
 ## 8. Open
 
@@ -1638,7 +1639,8 @@ can repair its code. So what each error carries is part of the reference.
 
 Every error has a code that never changes and is never used again. The first
 digit is the phase: 0 syntax, 1 names and modules, 2 types, 3 holes, 4 usage,
-5 recursion, 6 layout. The table lists every code. It grows with the compiler,
+5 recursion, 6 layout. A code that starts with 9 says nothing about the
+program: it is a limit of the compiler. The table lists every code. It grows with the compiler,
 and the compiler has a test that reads it.
 
 | Code | Error | What it shows |
@@ -1689,6 +1691,9 @@ and the compiler has a test that reads it.
 | LUS6001 | an axiom handles a value with a size | The parameter or result, and why its type has a size. |
 | LUS6002 | a runtime binder has no layout | The erased value the type is stuck on. |
 | LUS6003 | a recursive call needs a new lambda type at every turn | The call and the function value that the lambda captures. |
+| LUS9001 | this compiler cannot check this yet | What is not built. The row goes away when the compiler is complete. |
+| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. |
+| LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data. It is a defect of the compiler. |
 
 A failed hole also says what asked for it: the program wrote `_`, an operator
 left it (with the operator), a loop owes the decrease of its measure, or the
