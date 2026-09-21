@@ -1,0 +1,5 @@
+// A name defined twice. LUS1007 is located at the second definition, so the
+// marker is on the second line, and the note points at the first.
+
+size = Type;
+size = Type;   //~ ERROR LUS1007

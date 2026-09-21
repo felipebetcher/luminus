@@ -1,0 +1,5 @@
+// The same error with no close name. `shrink` is more than two edits from
+// `new` and from `get`, so `closest` is empty and is left out of the data.
+// LUS1004 is located at the name, so the marker is on the `import`.
+
+import vec (shrink);   //~ ERROR LUS1004

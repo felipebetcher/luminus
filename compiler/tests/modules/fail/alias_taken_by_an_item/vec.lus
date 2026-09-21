@@ -1,0 +1,3 @@
+// The module the `import` of the case names.
+
+pub new = Type;

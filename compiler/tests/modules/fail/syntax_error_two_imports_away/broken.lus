@@ -1,0 +1,3 @@
+// A reserved word where a binder wants a name. The error is on that line.
+
+size = function (else: Type) -> Type { Type; };   //~ ERROR LUS0001

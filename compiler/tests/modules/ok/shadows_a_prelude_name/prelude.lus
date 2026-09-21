@@ -1,0 +1,4 @@
+// This folder is the first root, so this file is the prelude of the case and
+// the empty `lib/prelude.lus` is not read.
+
+pub size = Type;

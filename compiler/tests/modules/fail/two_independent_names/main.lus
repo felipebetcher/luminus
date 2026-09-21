@@ -1,0 +1,8 @@
+// Two names, each defined twice, in one file. Both LUS1007 are reported: the
+// rule of one error for each definition is about definitions, not files. Each
+// marker is on the second definition of its name.
+
+size = Type;
+size = Type;   //~ ERROR LUS1007
+count = Type;
+count = Type;   //~ ERROR LUS1007

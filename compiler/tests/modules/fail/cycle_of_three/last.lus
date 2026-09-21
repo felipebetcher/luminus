@@ -1,0 +1,3 @@
+// This import closes the cycle `main, middle, last, main`.
+
+import main;   //~ ERROR LUS1003

@@ -1,0 +1,6 @@
+// A forward declaration with no definition later in the file. 3.5 does not
+// say where LUS1006 sits; the declaration is the only place it can be, so the
+// marker is on it. `size` below shows that the other items are still checked.
+
+first: Type;   //~ ERROR LUS1006
+size = Type;

@@ -1,0 +1,4 @@
+// Two `pub` names, both far from `shrink`.
+
+pub new = Type;
+pub get = Type;

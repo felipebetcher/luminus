@@ -1,0 +1,9 @@
+// A forward declaration with its definition, once without `pub` and once with
+// it. The definition repeats `pub` exactly when the declaration has it, so
+// neither pair is LUS1009 and neither declaration is LUS1006.
+
+first: Type;
+first = Type;
+
+pub second: Type;
+pub second = Type;

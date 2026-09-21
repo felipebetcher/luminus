@@ -1,0 +1,6 @@
+// One module imported by two `import` statements. LUS1007 is located at the
+// second, so the marker is on it, and the note points at the first. The name
+// in the data is the alias, `one`.
+
+import one;
+import one;   //~ ERROR LUS1007

@@ -1,0 +1,6 @@
+// The definition says `pub` and its forward declaration does not. The data of
+// LUS1009 is the name and the note is at the declaration, so the error itself
+// is at the definition and the marker is on that line.
+
+size: Type;
+pub size = Type;   //~ ERROR LUS1009

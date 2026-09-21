@@ -1,0 +1,3 @@
+// The module that `main` imports twice.
+
+pub size = Type;

@@ -1,0 +1,6 @@
+// A forward declaration that comes after the definition. It declares the name
+// a second time, so LUS1007 sits on it and the note points at the definition.
+// One error for each definition, so no LUS1006 is expected here as well.
+
+size = Type;
+size: Type;   //~ ERROR LUS1007

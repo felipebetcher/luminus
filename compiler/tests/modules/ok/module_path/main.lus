@@ -1,0 +1,7 @@
+// A module path of two names: the folder `std` and the file `vec.lus` in it.
+// The alias is the last name of the path, `vec`, so `vec.new` reaches the
+// module and no name of this file may be `vec`.
+
+import std.vec;
+
+size = vec.new;

@@ -1,0 +1,7 @@
+// The same name declared twice. LUS1007 is located at the second declaration.
+// The definition below is there so that the first declaration has one: the
+// second declaration gives one error, its first, which is this LUS1007.
+
+size: Type;
+size: Type;   //~ ERROR LUS1007
+size = Type;

@@ -1,0 +1,5 @@
+// The right side of the diamond.
+
+import base;
+
+pub two = base.shared;

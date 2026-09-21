@@ -1,0 +1,8 @@
+// A module that no root has. LUS1002 is located at the module path in the
+// `import`, so the marker is on that line. `tried` has one path for each root,
+// in root order: this folder first, then the shared `lib`.
+
+// `main` imports a module that was not found, so it is listed as not checked:
+// `not checked: main (imports missing)`.
+
+import missing;   //~ ERROR LUS1002

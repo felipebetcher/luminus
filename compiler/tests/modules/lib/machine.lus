@@ -1,0 +1,2 @@
+// The machine module every case gets. It is empty: no case of M1 needs a
+// machine name.

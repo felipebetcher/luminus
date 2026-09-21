@@ -1,0 +1,7 @@
+// A module path of two names where the folder is there and the file is not.
+// LUS1002 is located at the module path, so the marker is on the `import`.
+// `tried` holds `CASE/std/missing.lus` and then `lib/std/missing.lus`.
+
+// `main` is listed as not checked: `not checked: main (imports std.missing)`.
+
+import std.missing;   //~ ERROR LUS1002

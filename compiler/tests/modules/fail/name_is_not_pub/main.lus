@@ -1,0 +1,5 @@
+// A name in an import list that is an item of the module and is not `pub`.
+// The marker is on the `import`. The note points at the item in `vec.lus`,
+// and a note carries no marker of its own.
+
+import vec (hidden);   //~ ERROR LUS1005

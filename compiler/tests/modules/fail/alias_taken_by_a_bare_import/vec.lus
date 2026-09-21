@@ -1,0 +1,3 @@
+// The module whose alias `vec` the bare import takes.
+
+pub new = Type;

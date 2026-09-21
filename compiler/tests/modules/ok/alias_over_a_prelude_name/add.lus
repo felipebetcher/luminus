@@ -1,0 +1,3 @@
+// The module whose alias is `add`.
+
+pub x = Type;

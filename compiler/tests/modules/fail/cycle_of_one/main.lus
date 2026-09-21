@@ -1,0 +1,5 @@
+// A file that imports itself. The walk of 3.1 puts `main` on the stack and
+// then reads its imports, so this `import` reaches a module that is on the
+// stack and closes the cycle `main, main`. The marker is on it.
+
+import main;   //~ ERROR LUS1003

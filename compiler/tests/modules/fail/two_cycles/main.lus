@@ -1,0 +1,7 @@
+// Two cycles that share no module, in one run. `main` is on neither of them.
+// The walk takes the imports in source order, depth first: `left`, then
+// `left_back`, which closes the first cycle; then `right`, then `right_back`,
+// which closes the second. So the two markers are in those two files.
+
+import left;
+import right;

@@ -1,0 +1,6 @@
+// The other way round: the declaration says `pub` and the definition does
+// not. The note is at the declaration, so the error is at the definition and
+// the marker is on that line.
+
+pub size: Type;
+size = Type;   //~ ERROR LUS1009

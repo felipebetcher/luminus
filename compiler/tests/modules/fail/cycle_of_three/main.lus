@@ -1,0 +1,5 @@
+// A cycle of three. The walk is `main`, `middle`, `last`, and `last` reaches
+// `main`, which is on the stack. So the `import` that closes the cycle is the
+// one in `last.lus` and the marker is there.
+
+import middle;

@@ -1,0 +1,3 @@
+// The prelude of this case. `add` is also the alias of the import in `main`.
+
+pub add = Type;
