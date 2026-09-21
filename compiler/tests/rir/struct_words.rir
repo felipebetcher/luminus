@@ -1,0 +1,87 @@
+// struct_words.rir
+// The harness has to compile struct_words.c, the file next to this one, and
+// link it with this program.
+// What it shows: a struct of one, two, three and four words handed to C by
+// value and taken back. One and two words cross in registers on both first
+// targets; three and four cross through memory, and so do the results of that
+// size, which C writes to an address this program hands it.
+// What it stands for: a tuple that crosses the C boundary is a C struct of its
+// runtime fields, laid out as the C compiler of the target lays it out
+// (lang.md 5).
+// What it prints: 2; then 2 and 1; then 3, 2 and 1; then 10, 2, 3 and 4.
+
+variant Dec { yes; no; }
+layout W1 = struct { i64 }
+layout W2 = struct { i64, i64 }
+layout W3 = struct { i64, i64, i64 }
+layout W4 = struct { i64, i64, i64, i64 }
+symbol putchar(int) -> int
+symbol lus_w1(W1) -> W1
+symbol lus_w2(W2) -> W2
+symbol lus_w3(W3) -> W3
+symbol lus_w4(W4) -> W4
+
+// Prints an i64 in decimal, with no line end. There is no `div` op, so ten is
+// taken away again and again: what is left under ten is the last digit, and
+// the count of the subtractions is the rest of the number, printed by one
+// recursive call.
+function print_u64(v0: i64) -> () {
+b0(v0: i64):
+    v1 = const 0
+    jump b1(v0, v1)
+b1(v2: i64, v3: i64):
+    v4 = const 10
+    v5 = less v2, v4 : Dec
+    switch v5 { yes => b2, no => b3 }
+b2():
+    v6 = const 0
+    v7 = equal v3, v6 : Dec
+    switch v7 { yes => b4, no => b5 }
+b3():
+    v8 = sub nowrap v2, v4
+    v9 = const 1
+    v10 = add nowrap v3, v9
+    jump b1(v8, v10)
+b4():
+    v11 = const 48
+    v12 = add nowrap v2, v11
+    v13 = callsymbol putchar(v12)
+    return
+b5():
+    call print_u64(v3)
+    jump b4()
+}
+
+// The number and a line end.
+function print_line(v0: i64) -> () {
+b0(v0: i64):
+    call print_u64(v0)
+    v1 = const 10
+    v2 = callsymbol putchar(v1)
+    return
+}
+
+function start() -> () {
+b0():
+    v0 = const 1
+    v1 = const 2
+    v2 = const 3
+    v3 = const 4
+    v4 = callsymbol lus_w1(W1{v0})
+    call print_line(v4)
+    v5, v6 = callsymbol lus_w2(W2{v0, v1})
+    call print_line(v5)
+    call print_line(v6)
+    v7, v8, v9 = callsymbol lus_w3(W3{v0, v1, v2})
+    call print_line(v7)
+    call print_line(v8)
+    call print_line(v9)
+    v10, v11, v12, v13 = callsymbol lus_w4(W4{v0, v1, v2, v3})
+    call print_line(v10)
+    call print_line(v11)
+    call print_line(v12)
+    call print_line(v13)
+    return
+}
+
+main = start

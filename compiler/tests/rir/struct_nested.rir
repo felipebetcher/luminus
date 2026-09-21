@@ -1,0 +1,102 @@
+// struct_nested.rir
+// The harness has to compile struct_nested.c, the file next to this one, and
+// link it with this program.
+// What it shows: a nested struct across the C boundary, and a struct with an
+// address in it that C reads through. `Cell` is a word and an address, which
+// is two words in registers with a pointer word on both first targets; `Nest`
+// holds a word and a whole `Cell`, which is three words and travels through
+// memory. A nested record stays nested, so C lays it out and the emitter reads
+// the offsets `layout.rs` gives.
+// What it stands for: a record with a record field and a borrowed address
+// handed to C (lang.md 5).
+// What it prints: 42, what C read through the address of the cell; then 7 and
+// 41 out of the nested struct C gave back, and `here` when the address that
+// came back is the one that went in.
+
+variant Dec { yes; no; }
+layout Cell = struct { i64, ptr }
+layout Nest = struct { i64, Cell }
+symbol putchar(int) -> int
+symbol puts(ptr) -> int
+symbol malloc(i64) -> ptr
+symbol free(ptr)
+symbol lus_read_cell(Cell) -> i64
+symbol lus_nest(Nest) -> Nest
+string s0 = "here"
+string s1 = "bad"
+
+// Prints an i64 in decimal, with no line end. There is no `div` op, so ten is
+// taken away again and again: what is left under ten is the last digit, and
+// the count of the subtractions is the rest of the number, printed by one
+// recursive call.
+function print_u64(v0: i64) -> () {
+b0(v0: i64):
+    v1 = const 0
+    jump b1(v0, v1)
+b1(v2: i64, v3: i64):
+    v4 = const 10
+    v5 = less v2, v4 : Dec
+    switch v5 { yes => b2, no => b3 }
+b2():
+    v6 = const 0
+    v7 = equal v3, v6 : Dec
+    switch v7 { yes => b4, no => b5 }
+b3():
+    v8 = sub nowrap v2, v4
+    v9 = const 1
+    v10 = add nowrap v3, v9
+    jump b1(v8, v10)
+b4():
+    v11 = const 48
+    v12 = add nowrap v2, v11
+    v13 = callsymbol putchar(v12)
+    return
+b5():
+    call print_u64(v3)
+    jump b4()
+}
+
+// The number and a line end.
+function print_line(v0: i64) -> () {
+b0(v0: i64):
+    call print_u64(v0)
+    v1 = const 10
+    v2 = callsymbol putchar(v1)
+    return
+}
+
+// `here` when an address is the one that went in, `bad` when it is not.
+function same(v0: ptr, v1: ptr) -> () {
+b0(v0: ptr, v1: ptr):
+    v2 = equal v0, v1 : Dec
+    switch v2 { yes => b1, no => b2 }
+b1():
+    v3 = string s0
+    v4 = callsymbol puts(v3)
+    return
+b2():
+    v5 = string s1
+    v6 = callsymbol puts(v5)
+    return
+}
+
+function start() -> () {
+b0():
+    v0 = const 8
+    v1 = callsymbol malloc(v0)
+    v2 = const 41
+    store v1, v2
+    v3 = const 1
+    v4 = callsymbol lus_read_cell(Cell{v3, v1})
+    call print_line(v4)
+    v5 = const 5
+    v6 = const 2
+    v7, v8, v9 = callsymbol lus_nest(Nest{v5, v6, v1})
+    call print_line(v7)
+    call print_line(v8)
+    call same(v9, v1)
+    callsymbol free(v1)
+    return
+}
+
+main = start

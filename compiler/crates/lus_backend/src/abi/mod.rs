@@ -1,1 +1,1011 @@
 //! The C ABI of `CallSymbol` for each target (M6.B1).
+//!
+//! LLVM does not classify a struct that crosses to C: `declare void @f({ i64,
+//! i64, i64 })` is not what a C compiler calls. This module answers, for a
+//! target and a symbol, how each parameter and the result are written, and the
+//! emitter follows the answer.
+//!
+//! What crosses: a leaf (`I64`, `Ptr`, a variant with no field as a word),
+//! `Int`, a struct, and a variant with fields, which crosses as the struct of
+//! m5.md A3: the tag word, then the payload. Every leaf is 8 bytes today, so
+//! every size here is a multiple of 8. A struct of size 0 does not cross,
+//! because C has no empty struct.
+//!
+//! **The rule, both targets.** A struct of 8 bytes is [`Pass::Words`] of one,
+//! of 16 bytes [`Pass::Words`] of two, larger is [`Pass::Memory`]. With only
+//! integer and pointer leaves there is no floating point class and no
+//! homogeneous aggregate; when `f64` comes, this rule grows and
+//! `tests/abi.rs` says so first.
+//!
+//! **x86-64 System V.** Six integer registers. A `Memory` result takes the
+//! first for its address. Parameters are taken left to right: `Direct` takes
+//! one, `Words(n)` takes `n` when `n` are free, and when they are not it
+//! becomes `Memory` and takes none. Later `Direct` arguments still take what
+//! is free.
+//!
+//! **arm64 macOS.** No counting: a small struct stays whole.
+//!
+//! `clang` is the specification here, as it is for [`crate::layout`], and
+//! `tests/abi.rs` compares every answer of this module with the `declare` line
+//! `clang -S -emit-llvm` writes for the same C prototype, on both triples.
+
+use crate::layout::{Layouts, Target};
+use crate::rir::{CType, Lay, LayoutId, Program, Symbol, Ty, VariantId};
+
+/// How many integer registers the C ABI of x86-64 hands arguments in.
+const INTEGER_REGISTERS: u8 = 6;
+
+/// The most parts one C type may be taken into. A struct of forty thousand
+/// bytes by value is not a program anyone writes, and the bound keeps the
+/// walks below total on a program the verifier let through.
+const MOST_PARTS: usize = 4096;
+
+/// How one parameter or one result of a C function crosses.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pass {
+    /// A leaf or an `Int`: one LLVM argument of the type it has.
+    Direct,
+    /// A struct as that many words in registers. It is 1 or 2.
+    Words(u8),
+    /// A struct through memory.
+    Memory {
+        /// How many bytes it takes.
+        size: u64,
+    },
+}
+
+/// How a whole C function is written: what each parameter does and what the
+/// result does.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SymbolAbi {
+    /// One entry for each parameter, in order.
+    pub params: Vec<Pass>,
+    /// What the result does, or `None` when the function gives nothing back.
+    pub result: Option<Pass>,
+}
+
+/// Why something cannot cross to C.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum AbiError {
+    /// A struct of size 0. C has no empty struct, so there is nothing to pass.
+    EmptyStruct(String),
+    /// Something the program does not have, or that holds itself, or that is
+    /// past the bounds of this module. The verifier refuses each of these; this
+    /// says which one instead of panicking.
+    Broken(String),
+}
+
+impl std::fmt::Display for AbiError {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AbiError::EmptyStruct(name) => write!(
+                out,
+                "the struct `{name}` has no field, and C has no empty struct"
+            ),
+            AbiError::Broken(what) => write!(out, "{what}"),
+        }
+    }
+}
+
+/// The LLVM type of one machine word that crosses. An address stays an
+/// address, so nothing is ever a `ptrtoint`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Word {
+    /// `i64`.
+    Int,
+    /// `ptr`.
+    Pointer,
+}
+
+impl Word {
+    /// What LLVM calls it.
+    pub fn text(self) -> &'static str {
+        match self {
+            Word::Int => "i64",
+            Word::Pointer => "ptr",
+        }
+    }
+}
+
+/// One leaf of what crosses, and the byte it sits at inside the block of
+/// memory the value crosses in.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LeafPlace {
+    /// How many bytes past the start of the block.
+    pub offset: u64,
+    /// What the leaf is. A variant is one leaf, however many scalars it takes.
+    pub ty: Ty,
+}
+
+/// Everything one C type needs to cross: how it is passed before the registers
+/// are counted, how large it is, what each of its words holds, and where each
+/// of its leaves sits.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Crossing {
+    /// How it is passed, before the register counting of x86-64.
+    pub pass: Pass,
+    /// Its size in bytes.
+    pub size: u64,
+    /// The LLVM type of each word, when it crosses in words.
+    pub words: Vec<Word>,
+    /// True when every scalar it holds is an address. `clang` writes a pointer
+    /// and not a word for such a struct on arm64.
+    pub all_pointers: bool,
+    /// Where each of its leaves sits, when it crosses through a block of
+    /// memory. A leaf that crosses on its own has none.
+    pub leaves: Vec<LeafPlace>,
+}
+
+/// Everything one C function needs to cross: how each of its parts is passed
+/// and what each of those parts holds.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Crossings {
+    /// How each parameter and the result are passed.
+    pub abi: SymbolAbi,
+    /// What each parameter holds, in order.
+    pub params: Vec<Crossing>,
+    /// What the result holds, when there is one.
+    pub result: Option<Crossing>,
+}
+
+/// How each parameter and the result of one C function cross, on one target.
+///
+/// This is what the emitter follows. A type that cannot cross is an
+/// [`AbiError`] and never a panic.
+pub fn classify(
+    program: &Program,
+    layouts: &Layouts,
+    target: Target,
+    symbol: &Symbol,
+) -> Result<SymbolAbi, AbiError> {
+    Ok(crossings(program, layouts, target, symbol)?.abi)
+}
+
+/// [`classify`], with what each parameter and the result hold kept as well:
+/// the emitter needs the words and the leaves to write the call.
+pub fn crossings(
+    program: &Program,
+    layouts: &Layouts,
+    target: Target,
+    symbol: &Symbol,
+) -> Result<Crossings, AbiError> {
+    let result = match symbol.result {
+        None => None,
+        Some(ctype) => Some(crossing(program, layouts, ctype)?),
+    };
+    let mut params = Vec::with_capacity(symbol.params.len());
+    for ctype in &symbol.params {
+        params.push(crossing(program, layouts, *ctype)?);
+    }
+    let mut passes: Vec<Pass> = params.iter().map(|found| found.pass).collect();
+    if target == Target::X8664Linux {
+        count_registers(
+            &mut passes,
+            &params,
+            result.as_ref().map(|found| found.pass),
+        );
+    }
+    Ok(Crossings {
+        abi: SymbolAbi {
+            params: passes,
+            result: result.as_ref().map(|found| found.pass),
+        },
+        params,
+        result,
+    })
+}
+
+/// The register counting of x86-64 System V. A struct is never split between
+/// registers and the stack, so a `Words` that does not fit goes through memory
+/// whole and takes no register at all; the arguments after it still take what
+/// is free.
+fn count_registers(passes: &mut [Pass], params: &[Crossing], result: Option<Pass>) {
+    let mut free = INTEGER_REGISTERS;
+    if matches!(result, Some(Pass::Memory { .. })) {
+        // The address the result is written to is the first argument.
+        free = free.saturating_sub(1);
+    }
+    for (pass, found) in passes.iter_mut().zip(params) {
+        match *pass {
+            Pass::Direct => free = free.saturating_sub(1),
+            Pass::Words(count) => {
+                if free >= count {
+                    free -= count;
+                } else {
+                    *pass = Pass::Memory { size: found.size };
+                }
+            }
+            // A struct through memory is on the stack and takes no register.
+            Pass::Memory { .. } => {}
+        }
+    }
+}
+
+/// What one C type needs to cross, worked out once.
+pub fn crossing(program: &Program, layouts: &Layouts, ctype: CType) -> Result<Crossing, AbiError> {
+    match ctype {
+        // C's `int` is four bytes and crosses in one register.
+        CType::Int => Ok(direct(4)),
+        CType::Leaf(Ty::I64 | Ty::Ptr | Ty::Code) => Ok(direct(8)),
+        CType::Leaf(Ty::Variant(id)) => {
+            let def = program
+                .variant(id)
+                .ok_or_else(|| AbiError::Broken(format!("no variant has the id {}", id.index())))?;
+            let size = variant_size(layouts, id, &def.name)?;
+            if def.ctors.iter().all(|ctor| ctor.fields.is_empty()) {
+                // A variant with no field is the word its tag is.
+                return Ok(direct(size));
+            }
+            let leaves = vec![LeafPlace {
+                offset: 0,
+                ty: Ty::Variant(id),
+            }];
+            aggregate(program, layouts, ctype, &def.name, size, leaves)
+        }
+        CType::Struct(id) => {
+            let def = program
+                .layout(id)
+                .ok_or_else(|| AbiError::Broken(format!("no layout has the id {}", id.index())))?;
+            let size = layouts
+                .of_layout(id)
+                .ok_or_else(|| {
+                    AbiError::Broken(format!("the struct `{}` has no layout", def.name))
+                })?
+                .size;
+            let leaves = leaf_places(program, layouts, id)?;
+            aggregate(program, layouts, ctype, &def.name, size, leaves)
+        }
+    }
+}
+
+/// A leaf or an `Int`, which crosses in one LLVM argument of its own type.
+fn direct(size: u64) -> Crossing {
+    Crossing {
+        pass: Pass::Direct,
+        size,
+        words: Vec::new(),
+        all_pointers: false,
+        leaves: Vec::new(),
+    }
+}
+
+/// A struct, or a variant with fields, which crosses through a block of
+/// memory: in registers when it is one or two words, and on the stack when it
+/// is larger.
+fn aggregate(
+    program: &Program,
+    layouts: &Layouts,
+    ctype: CType,
+    name: &str,
+    size: u64,
+    leaves: Vec<LeafPlace>,
+) -> Result<Crossing, AbiError> {
+    if size == 0 {
+        return Err(AbiError::EmptyStruct(name.to_string()));
+    }
+    let count = words_in(size);
+    if count > 2 {
+        return Ok(Crossing {
+            pass: Pass::Memory { size },
+            size,
+            words: Vec::new(),
+            all_pointers: false,
+            leaves,
+        });
+    }
+    // The words are only read when the struct crosses in registers, so the
+    // walk over the scalars runs for those alone.
+    let parts = scalar_parts(program, layouts, ctype)?;
+    let mut words = Vec::with_capacity(count as usize);
+    for index in 0..count {
+        let at = index.saturating_mul(8);
+        // The first scalar that starts at the word is what `clang` writes
+        // there, which for a union is its first member.
+        let found = parts
+            .iter()
+            .find(|(offset, _)| *offset == at)
+            .map(|(_, word)| *word);
+        words.push(found.unwrap_or(Word::Int));
+    }
+    let all_pointers = !parts.is_empty() && parts.iter().all(|(_, word)| *word == Word::Pointer);
+    let passed = u8::try_from(count).unwrap_or(2);
+    Ok(Crossing {
+        pass: Pass::Words(passed),
+        size,
+        words,
+        all_pointers,
+        leaves,
+    })
+}
+
+/// How many whole words a block of that many bytes takes. Every size is a
+/// multiple of 8 while every leaf is a word; the rounding up only keeps this
+/// total.
+pub fn words_in(size: u64) -> u64 {
+    size.div_ceil(8)
+}
+
+/// The LLVM type of the block of memory a struct crosses in.
+pub fn block_type(size: u64) -> String {
+    format!("[{} x i64]", words_in(size))
+}
+
+/// The size of a variant in memory.
+fn variant_size(layouts: &Layouts, id: VariantId, name: &str) -> Result<u64, AbiError> {
+    layouts
+        .of_variant(id)
+        .map(|found| found.size)
+        .ok_or_else(|| AbiError::Broken(format!("the variant `{name}` has no layout")))
+}
+
+/// One thing the walk over the leaves of a struct still has to take apart.
+enum Part {
+    /// One leaf at a byte offset.
+    Leaf(Ty, u64),
+    /// One struct at a byte offset.
+    Struct(LayoutId, u64),
+}
+
+/// Where every leaf of a struct sits, in the order the struct declares them,
+/// which is the order of `Program::layout_leaves`. A leaf that is a variant is
+/// one leaf here, because it is one value of the RIR.
+fn leaf_places(
+    program: &Program,
+    layouts: &Layouts,
+    id: LayoutId,
+) -> Result<Vec<LeafPlace>, AbiError> {
+    let mut found = Vec::new();
+    let mut stack = vec![Part::Struct(id, 0)];
+    while let Some(part) = stack.pop() {
+        if found.len() >= MOST_PARTS {
+            return Err(too_many());
+        }
+        match part {
+            Part::Leaf(ty, offset) => found.push(LeafPlace { offset, ty }),
+            Part::Struct(id, offset) => {
+                let mut kids = Vec::new();
+                for (field, at) in struct_fields(program, layouts, id, offset)? {
+                    kids.push(match field {
+                        Lay::Leaf(ty) => Part::Leaf(ty, at),
+                        Lay::Struct(id) => Part::Struct(id, at),
+                    });
+                }
+                // The stack takes the last field first, so the fields come out
+                // in the order they are declared.
+                stack.extend(kids.into_iter().rev());
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The fields of one struct with the byte each of them sits at.
+fn struct_fields(
+    program: &Program,
+    layouts: &Layouts,
+    id: LayoutId,
+    base: u64,
+) -> Result<Vec<(Lay, u64)>, AbiError> {
+    let def = program
+        .layout(id)
+        .ok_or_else(|| AbiError::Broken(format!("no layout has the id {}", id.index())))?;
+    let layout = layouts
+        .of_struct(id)
+        .ok_or_else(|| AbiError::Broken(format!("the struct `{}` has no layout", def.name)))?;
+    let mut found = Vec::with_capacity(def.fields.len());
+    for (index, field) in def.fields.iter().enumerate() {
+        let number = u32::try_from(index).unwrap_or(u32::MAX);
+        let inside = layout.offset(number).ok_or_else(|| {
+            AbiError::Broken(format!(
+                "the field {number} of the struct `{}` has no offset",
+                def.name
+            ))
+        })?;
+        let at = base.checked_add(inside).ok_or_else(past)?;
+        found.push((*field, at));
+    }
+    Ok(found)
+}
+
+/// One thing the walk over the scalars still has to take apart.
+enum Scalar {
+    /// A word that belongs to no leaf: the tag of a variant.
+    Tag(u64),
+    /// One leaf at a byte offset.
+    Leaf(Ty, u64),
+    /// One struct at a byte offset.
+    Struct(LayoutId, u64),
+}
+
+/// Every scalar one C type holds, with the byte it sits at and the LLVM type
+/// it has, in the order C declares them.
+///
+/// A variant is its tag and then the fields of each constructor, which is the
+/// struct with a union that C sees. Two constructors may keep two types at one
+/// byte, and then the first of them is what `clang` writes for that word, as
+/// it writes the first member of a union.
+fn scalar_parts(
+    program: &Program,
+    layouts: &Layouts,
+    ctype: CType,
+) -> Result<Vec<(u64, Word)>, AbiError> {
+    let mut found: Vec<(u64, Word)> = Vec::new();
+    let mut stack = match ctype {
+        CType::Int => return Ok(Vec::new()),
+        CType::Leaf(ty) => vec![Scalar::Leaf(ty, 0)],
+        CType::Struct(id) => vec![Scalar::Struct(id, 0)],
+    };
+    while let Some(part) = stack.pop() {
+        if found.len() >= MOST_PARTS {
+            return Err(too_many());
+        }
+        match part {
+            Scalar::Tag(offset) => found.push((offset, Word::Int)),
+            Scalar::Leaf(Ty::I64, offset) => found.push((offset, Word::Int)),
+            // A code address never reaches here: `no_code_across_c` refuses a
+            // symbol that holds one. It is an address all the same.
+            Scalar::Leaf(Ty::Ptr | Ty::Code, offset) => found.push((offset, Word::Pointer)),
+            Scalar::Leaf(Ty::Variant(id), offset) => {
+                let kids = variant_parts(program, layouts, id, offset)?;
+                stack.extend(kids.into_iter().rev());
+            }
+            Scalar::Struct(id, offset) => {
+                let mut kids = Vec::new();
+                for (field, at) in struct_fields(program, layouts, id, offset)? {
+                    kids.push(match field {
+                        Lay::Leaf(ty) => Scalar::Leaf(ty, at),
+                        Lay::Struct(id) => Scalar::Struct(id, at),
+                    });
+                }
+                stack.extend(kids.into_iter().rev());
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The tag of a variant and then the fields of each of its constructors, each
+/// with the byte it sits at.
+fn variant_parts(
+    program: &Program,
+    layouts: &Layouts,
+    id: VariantId,
+    base: u64,
+) -> Result<Vec<Scalar>, AbiError> {
+    let def = program
+        .variant(id)
+        .ok_or_else(|| AbiError::Broken(format!("no variant has the id {}", id.index())))?;
+    let layout = layouts
+        .of_variant(id)
+        .ok_or_else(|| AbiError::Broken(format!("the variant `{}` has no layout", def.name)))?;
+    let mut found = vec![Scalar::Tag(
+        base.checked_add(layout.tag_offset).ok_or_else(past)?,
+    )];
+    for (number, ctor) in def.ctors.iter().enumerate() {
+        let which = u32::try_from(number).unwrap_or(u32::MAX);
+        let payload = layout.ctor(which).ok_or_else(|| {
+            AbiError::Broken(format!(
+                "the constructor {which} of `{}` has no layout",
+                def.name
+            ))
+        })?;
+        for (index, ty) in ctor.fields.iter().enumerate() {
+            let field = u32::try_from(index).unwrap_or(u32::MAX);
+            let inside = payload.offset(field).ok_or_else(|| {
+                AbiError::Broken(format!(
+                    "the field {field} of the constructor {which} of `{}` has no offset",
+                    def.name
+                ))
+            })?;
+            let at = base
+                .checked_add(layout.payload_offset)
+                .and_then(|found| found.checked_add(inside))
+                .ok_or_else(past)?;
+            found.push(Scalar::Leaf(*ty, at));
+        }
+    }
+    Ok(found)
+}
+
+/// The error for an offset past the machine word.
+fn past() -> AbiError {
+    AbiError::Broken("an offset in a C type does not fit in a machine word".to_string())
+}
+
+/// The error for a C type of more parts than this module takes apart.
+fn too_many() -> AbiError {
+    AbiError::Broken(format!(
+        "a C type is taken into more than {MOST_PARTS} parts"
+    ))
+}
+
+/// The LLVM type of each word a struct crosses in as an ARGUMENT, in order.
+///
+/// On x86-64 each word keeps what sits at its offset. On arm64 `clang` writes
+/// one type for the whole struct: a pointer when every scalar of it is an
+/// address, and a word otherwise.
+pub fn parameter_words(target: Target, found: &Crossing) -> Vec<Word> {
+    match target {
+        Target::Arm64Apple => {
+            let kind = if found.all_pointers {
+                Word::Pointer
+            } else {
+                Word::Int
+            };
+            vec![kind; found.words.len()]
+        }
+        Target::X8664Linux => found.words.clone(),
+    }
+}
+
+/// The LLVM type of each word a struct comes back in as a RESULT, in order.
+///
+/// On arm64 a result is a word array whatever the words hold, which is not
+/// what a parameter of the same struct is; this is what `clang` writes.
+pub fn result_words(target: Target, found: &Crossing) -> Vec<Word> {
+    match target {
+        Target::Arm64Apple => vec![Word::Int; found.words.len()],
+        Target::X8664Linux => found.words.clone(),
+    }
+}
+
+/// The LLVM type the words of a struct are handed over as where they stay one
+/// value: the word itself for one, an array for two.
+pub fn words_type(words: &[Word]) -> String {
+    match words {
+        [only] => only.text().to_string(),
+        many => format!(
+            "[{} x {}]",
+            many.len(),
+            many.first().map_or("i64", |word| word.text())
+        ),
+    }
+}
+
+/// The LLVM type the words of a struct come back as on x86-64, where a result
+/// of two words is a literal struct.
+fn literal(words: &[Word]) -> String {
+    match words {
+        [only] => only.text().to_string(),
+        many => {
+            let mut out = String::from("{ ");
+            for (index, word) in many.iter().enumerate() {
+                if index > 0 {
+                    out.push_str(", ");
+                }
+                out.push_str(word.text());
+            }
+            out.push_str(" }");
+            out
+        }
+    }
+}
+
+/// True when the words of a struct argument are handed over as one LLVM value
+/// and not as one argument each. Only arm64 does that.
+pub fn words_stay_whole(target: Target) -> bool {
+    target == Target::Arm64Apple
+}
+
+/// The LLVM parameters a struct that crosses is written as, with the
+/// attributes that stand with each, in the order of the argument list.
+///
+/// A `Pass::Direct` has none of these: a leaf keeps the type
+/// [`crate::llvm::ty::ctype_text`] gives it.
+pub fn struct_parameters(target: Target, pass: Pass, found: &Crossing) -> Vec<String> {
+    match pass {
+        Pass::Direct => Vec::new(),
+        Pass::Words(_) => {
+            let words = parameter_words(target, found);
+            if words_stay_whole(target) {
+                vec![format!("{} noundef", words_type(&words))]
+            } else {
+                words
+                    .iter()
+                    .map(|word| format!("{} noundef", word.text()))
+                    .collect()
+            }
+        }
+        Pass::Memory { size } => match target {
+            // The caller makes the copy and passes its address.
+            Target::Arm64Apple => vec!["ptr noundef".to_string()],
+            Target::X8664Linux => {
+                vec![format!("ptr noundef byval({}) align 8", block_type(size))]
+            }
+        },
+    }
+}
+
+/// The LLVM type a struct result comes back as, or `None` when it comes back
+/// through memory and the function is `void`.
+pub fn struct_result(target: Target, pass: Pass, found: &Crossing) -> Option<String> {
+    match pass {
+        Pass::Direct | Pass::Memory { .. } => None,
+        Pass::Words(_) => {
+            let words = result_words(target, found);
+            Some(if words_stay_whole(target) {
+                words_type(&words)
+            } else {
+                literal(&words)
+            })
+        }
+    }
+}
+
+/// The first parameter of a C function whose result comes back through memory:
+/// the address the result is written to.
+pub fn sret_parameter(size: u64) -> String {
+    format!("ptr sret({}) align 8", block_type(size))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rir::{CtorDef, StructDef, VariantDef};
+
+    /// A program with the structs and variants the tests below cross with.
+    fn program() -> Program {
+        let mut program = Program::new();
+        program.variants = vec![
+            VariantDef {
+                name: "Dec".to_string(),
+                ctors: vec![bare("yes"), bare("no")],
+            },
+            VariantDef {
+                name: "OptionI64".to_string(),
+                ctors: vec![
+                    CtorDef {
+                        name: "some".to_string(),
+                        fields: vec![Ty::I64],
+                    },
+                    bare("none"),
+                ],
+            },
+            VariantDef {
+                name: "Either".to_string(),
+                ctors: vec![
+                    CtorDef {
+                        name: "word".to_string(),
+                        fields: vec![Ty::I64],
+                    },
+                    CtorDef {
+                        name: "address".to_string(),
+                        fields: vec![Ty::Ptr],
+                    },
+                ],
+            },
+            VariantDef {
+                name: "Swapped".to_string(),
+                ctors: vec![
+                    CtorDef {
+                        name: "address".to_string(),
+                        fields: vec![Ty::Ptr],
+                    },
+                    CtorDef {
+                        name: "word".to_string(),
+                        fields: vec![Ty::I64],
+                    },
+                ],
+            },
+        ];
+        program.layouts = vec![
+            StructDef {
+                name: "One".to_string(),
+                fields: vec![Lay::Leaf(Ty::I64)],
+            },
+            StructDef {
+                name: "Two".to_string(),
+                fields: vec![Lay::Leaf(Ty::I64), Lay::Leaf(Ty::Ptr)],
+            },
+            StructDef {
+                name: "Three".to_string(),
+                fields: vec![Lay::Leaf(Ty::I64); 3],
+            },
+            StructDef {
+                name: "Unit".to_string(),
+                fields: Vec::new(),
+            },
+            StructDef {
+                name: "Nested".to_string(),
+                fields: vec![Lay::Struct(LayoutId::new(1))],
+            },
+            StructDef {
+                name: "Both".to_string(),
+                fields: vec![Lay::Leaf(Ty::Ptr), Lay::Leaf(Ty::Ptr)],
+            },
+        ];
+        program
+    }
+
+    /// A constructor that holds nothing.
+    fn bare(name: &str) -> CtorDef {
+        CtorDef {
+            name: name.to_string(),
+            fields: Vec::new(),
+        }
+    }
+
+    /// The layouts of that program on one target.
+    fn layouts(target: Target) -> Layouts {
+        match Layouts::new(&program(), target) {
+            Ok(found) => found,
+            Err(error) => panic!("the program has no layout: {error}"),
+        }
+    }
+
+    /// What one C type crosses as.
+    fn crossed(ctype: CType) -> Crossing {
+        let found = crossing(&program(), &layouts(Target::Arm64Apple), ctype);
+        match found {
+            Ok(found) => found,
+            Err(error) => panic!("{ctype:?} does not cross: {error}"),
+        }
+    }
+
+    #[test]
+    fn a_leaf_and_an_int_cross_on_their_own() {
+        for ctype in [CType::Leaf(Ty::I64), CType::Leaf(Ty::Ptr), CType::Int] {
+            assert_eq!(crossed(ctype).pass, Pass::Direct, "{ctype:?}");
+            assert!(crossed(ctype).leaves.is_empty());
+        }
+        // A variant with no field is the word of its tag.
+        assert_eq!(
+            crossed(CType::Leaf(Ty::Variant(VariantId::new(0)))).pass,
+            Pass::Direct
+        );
+    }
+
+    #[test]
+    fn a_struct_crosses_in_words_up_to_two_and_through_memory_above() {
+        assert_eq!(
+            crossed(CType::Struct(LayoutId::new(0))).pass,
+            Pass::Words(1)
+        );
+        assert_eq!(
+            crossed(CType::Struct(LayoutId::new(1))).pass,
+            Pass::Words(2)
+        );
+        assert_eq!(
+            crossed(CType::Struct(LayoutId::new(2))).pass,
+            Pass::Memory { size: 24 }
+        );
+    }
+
+    #[test]
+    fn a_struct_with_no_field_does_not_cross() {
+        let found = crossing(
+            &program(),
+            &layouts(Target::Arm64Apple),
+            CType::Struct(LayoutId::new(3)),
+        );
+        assert_eq!(found, Err(AbiError::EmptyStruct("Unit".to_string())));
+        assert!(
+            AbiError::EmptyStruct("Unit".to_string())
+                .to_string()
+                .contains("Unit")
+        );
+    }
+
+    #[test]
+    fn an_id_the_program_does_not_have_is_answered() {
+        let found = crossing(
+            &program(),
+            &layouts(Target::Arm64Apple),
+            CType::Struct(LayoutId::new(40)),
+        );
+        assert!(matches!(found, Err(AbiError::Broken(_))), "{found:?}");
+        let found = crossing(
+            &program(),
+            &layouts(Target::Arm64Apple),
+            CType::Leaf(Ty::Variant(VariantId::new(40))),
+        );
+        assert!(matches!(found, Err(AbiError::Broken(_))), "{found:?}");
+    }
+
+    #[test]
+    fn a_word_keeps_what_sits_at_its_offset() {
+        // `Two` is a word and then an address.
+        assert_eq!(
+            crossed(CType::Struct(LayoutId::new(1))).words,
+            vec![Word::Int, Word::Pointer]
+        );
+        // A nested struct is flattened, as C flattens it.
+        assert_eq!(
+            crossed(CType::Struct(LayoutId::new(4))).words,
+            vec![Word::Int, Word::Pointer]
+        );
+        // Two addresses: `clang` writes a pointer array on arm64 for this one.
+        let both = crossed(CType::Struct(LayoutId::new(5)));
+        assert_eq!(both.words, vec![Word::Pointer, Word::Pointer]);
+        assert!(both.all_pointers);
+        assert!(!crossed(CType::Struct(LayoutId::new(1))).all_pointers);
+    }
+
+    #[test]
+    fn a_variant_with_fields_crosses_as_its_tag_and_its_payload() {
+        let option = crossed(CType::Leaf(Ty::Variant(VariantId::new(1))));
+        assert_eq!(option.pass, Pass::Words(2));
+        assert_eq!(option.words, vec![Word::Int, Word::Int]);
+        assert_eq!(
+            option.leaves,
+            vec![LeafPlace {
+                offset: 0,
+                ty: Ty::Variant(VariantId::new(1))
+            }]
+        );
+        // The constructors disagree on the payload word, so the first of them
+        // is what the word is, as the first member of a C union is.
+        let either = crossed(CType::Leaf(Ty::Variant(VariantId::new(2))));
+        assert_eq!(either.words, vec![Word::Int, Word::Int]);
+        let swapped = crossed(CType::Leaf(Ty::Variant(VariantId::new(3))));
+        assert_eq!(swapped.words, vec![Word::Int, Word::Pointer]);
+        // A variant always has its tag, so it is never all addresses.
+        assert!(!swapped.all_pointers);
+    }
+
+    #[test]
+    fn the_leaves_of_a_struct_come_out_where_they_sit() {
+        assert_eq!(
+            crossed(CType::Struct(LayoutId::new(4))).leaves,
+            vec![
+                LeafPlace {
+                    offset: 0,
+                    ty: Ty::I64
+                },
+                LeafPlace {
+                    offset: 8,
+                    ty: Ty::Ptr
+                },
+            ]
+        );
+        assert_eq!(
+            crossed(CType::Struct(LayoutId::new(2))).leaves.len(),
+            3,
+            "three words are three leaves"
+        );
+    }
+
+    /// A symbol of the program above.
+    fn symbol(params: Vec<CType>, result: Option<CType>) -> Symbol {
+        Symbol {
+            name: "f".to_string(),
+            params,
+            result,
+        }
+    }
+
+    /// How a symbol crosses on one target.
+    fn abi(target: Target, symbol: &Symbol) -> SymbolAbi {
+        match classify(&program(), &layouts(target), target, symbol) {
+            Ok(found) => found,
+            Err(error) => panic!("`{}` does not cross: {error}", symbol.name),
+        }
+    }
+
+    #[test]
+    fn a_struct_that_does_not_fit_the_registers_goes_through_memory() {
+        // Five words and a two word struct: one register is free and two are
+        // wanted, so the struct goes through memory and takes none.
+        let two = CType::Struct(LayoutId::new(1));
+        let mut params = vec![CType::Leaf(Ty::I64); 5];
+        params.push(two);
+        let found = abi(Target::X8664Linux, &symbol(params, None));
+        assert_eq!(found.params.last(), Some(&Pass::Memory { size: 16 }));
+        // On arm64 nothing is counted.
+        let mut params = vec![CType::Leaf(Ty::I64); 5];
+        params.push(two);
+        let found = abi(Target::Arm64Apple, &symbol(params, None));
+        assert_eq!(found.params.last(), Some(&Pass::Words(2)));
+    }
+
+    #[test]
+    fn a_direct_argument_after_a_struct_that_did_not_fit_still_takes_a_register() {
+        // Four words, then two structs of two words: the first takes the last
+        // two registers, the second does not fit.
+        let two = CType::Struct(LayoutId::new(1));
+        let mut params = vec![CType::Leaf(Ty::I64); 4];
+        params.extend([two, two, CType::Leaf(Ty::I64)]);
+        let found = abi(Target::X8664Linux, &symbol(params, None));
+        assert_eq!(
+            found.params,
+            vec![
+                Pass::Direct,
+                Pass::Direct,
+                Pass::Direct,
+                Pass::Direct,
+                Pass::Words(2),
+                Pass::Memory { size: 16 },
+                Pass::Direct,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_result_through_memory_takes_the_first_register() {
+        // Two words and two structs of two words are six registers, and the
+        // address of the result is a seventh: the second struct does not fit.
+        let two = CType::Struct(LayoutId::new(1));
+        let three = CType::Struct(LayoutId::new(2));
+        let mut params = vec![CType::Leaf(Ty::I64); 2];
+        params.extend([two, two]);
+        let found = abi(Target::X8664Linux, &symbol(params.clone(), Some(three)));
+        assert_eq!(found.result, Some(Pass::Memory { size: 24 }));
+        assert_eq!(
+            found.params.get(2..),
+            Some([Pass::Words(2), Pass::Memory { size: 16 }].as_slice())
+        );
+        // Without the address of a result the second struct fits as well.
+        let found = abi(Target::X8664Linux, &symbol(params, None));
+        assert_eq!(
+            found.params.get(2..),
+            Some([Pass::Words(2), Pass::Words(2)].as_slice())
+        );
+    }
+
+    #[test]
+    fn the_text_of_a_pass_follows_the_target() {
+        let two = crossed(CType::Struct(LayoutId::new(1)));
+        assert_eq!(
+            struct_parameters(Target::X8664Linux, Pass::Words(2), &two),
+            vec!["i64 noundef".to_string(), "ptr noundef".to_string()]
+        );
+        assert_eq!(
+            struct_parameters(Target::Arm64Apple, Pass::Words(2), &two),
+            vec!["[2 x i64] noundef".to_string()]
+        );
+        let both = crossed(CType::Struct(LayoutId::new(5)));
+        assert_eq!(
+            struct_parameters(Target::Arm64Apple, Pass::Words(2), &both),
+            vec!["[2 x ptr] noundef".to_string()]
+        );
+        let three = crossed(CType::Struct(LayoutId::new(2)));
+        assert_eq!(
+            struct_parameters(Target::X8664Linux, Pass::Memory { size: 24 }, &three),
+            vec!["ptr noundef byval([3 x i64]) align 8".to_string()]
+        );
+        assert_eq!(
+            struct_parameters(Target::Arm64Apple, Pass::Memory { size: 24 }, &three),
+            vec!["ptr noundef".to_string()]
+        );
+        assert_eq!(sret_parameter(24), "ptr sret([3 x i64]) align 8");
+    }
+
+    #[test]
+    fn a_result_in_words_is_a_struct_on_one_target_and_an_array_on_the_other() {
+        let two = crossed(CType::Struct(LayoutId::new(1)));
+        assert_eq!(
+            struct_result(Target::X8664Linux, Pass::Words(2), &two).as_deref(),
+            Some("{ i64, ptr }")
+        );
+        assert_eq!(
+            struct_result(Target::Arm64Apple, Pass::Words(2), &two).as_deref(),
+            Some("[2 x i64]")
+        );
+        // A result of two addresses is still a word array on arm64.
+        let both = crossed(CType::Struct(LayoutId::new(5)));
+        assert_eq!(
+            struct_result(Target::Arm64Apple, Pass::Words(2), &both).as_deref(),
+            Some("[2 x i64]")
+        );
+        assert_eq!(
+            struct_result(Target::X8664Linux, Pass::Words(2), &both).as_deref(),
+            Some("{ ptr, ptr }")
+        );
+        let one = crossed(CType::Struct(LayoutId::new(0)));
+        assert_eq!(
+            struct_result(Target::Arm64Apple, Pass::Words(1), &one).as_deref(),
+            Some("i64")
+        );
+        assert_eq!(
+            struct_result(Target::X8664Linux, Pass::Memory { size: 24 }, &one),
+            None
+        );
+    }
+
+    #[test]
+    fn a_block_of_memory_is_as_many_words_as_it_holds() {
+        assert_eq!(words_in(8), 1);
+        assert_eq!(words_in(24), 3);
+        assert_eq!(block_type(16), "[2 x i64]");
+    }
+}

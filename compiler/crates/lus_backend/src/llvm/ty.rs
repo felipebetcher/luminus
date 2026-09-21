@@ -3,6 +3,10 @@
 
 use std::fmt::Write as _;
 
+use crate::abi::{
+    AbiError, Crossings, Pass, crossings, sret_parameter, struct_parameters, struct_result,
+};
+use crate::layout::Layouts;
 use crate::llvm::EmitError;
 use crate::llvm::variant::{ADDRESS, BIT, WORD, slots_of};
 use crate::rir::{CType, Function, Program, Symbol, Ty, VariantDef, VariantId};
@@ -141,23 +145,27 @@ pub fn results_text(program: &Program, results: &[Ty]) -> Result<String, EmitErr
     }
 }
 
-/// The LLVM type of what a C type takes or gives back. C's `int` is an `i32`
-/// on both first targets; a variant with no field is a word, which the call
-/// site extends on the way out and truncates on the way in; a struct by value
-/// is M6.B1.
+/// The one LLVM type of a C type that crosses on its own. C's `int` is an
+/// `i32` on both first targets, and a variant with no field is a word, which
+/// the call site extends on the way out and truncates on the way in.
+///
+/// A struct and a variant with fields cross as the words of
+/// [`crate::abi`] and have no one type, so asking for one is a mistake of the
+/// emitter and not of the program; it says so and does not panic.
 pub fn ctype_text(program: &Program, ctype: CType) -> Result<&'static str, EmitError> {
+    let aggregate = |what: &str| {
+        Err(EmitError::Broken(format!(
+            "a {what} crosses to C in words and has no one LLVM type"
+        )))
+    };
     match ctype {
         CType::Leaf(Ty::Variant(id)) => match variant_kind(variant_def(program, id)?) {
             VariantKind::Bit | VariantKind::Word => Ok(WORD),
-            // This is the seam of M6.B1: a variant with fields crosses as the
-            // struct of A3, which needs the C ABI of the target.
-            VariantKind::Fields => Err(EmitError::NotBuiltYet(STRUCT_ACROSS_C)),
+            VariantKind::Fields => aggregate("variant with fields"),
         },
         CType::Leaf(ty) => ty_text(program, ty),
         CType::Int => Ok("i32"),
-        // This is the seam of M6.B1: a struct by value needs the C ABI of the
-        // target, which that package builds.
-        CType::Struct(_) => Err(EmitError::NotBuiltYet(STRUCT_ACROSS_C)),
+        CType::Struct(_) => aggregate("struct"),
     }
 }
 
@@ -171,9 +179,6 @@ pub fn ctype_is_a_bit(program: &Program, ctype: CType) -> Result<bool, EmitError
         _ => Ok(false),
     }
 }
-
-/// The text `emit` gives back for a `callsymbol` M6.B1 owns.
-pub const STRUCT_ACROSS_C: &str = "a `callsymbol` that takes or gives back a struct";
 
 /// A code address may not cross into C. Every function of the program is
 /// `fastcc` or `tailcc`, and C would call one with its own convention, so a
@@ -214,25 +219,64 @@ pub fn no_code_across_c(program: &Program, symbol: &Symbol) -> Result<(), EmitEr
     Ok(())
 }
 
+/// What a C symbol the emitter cannot classify says, with the symbol's name.
+pub fn abi_broken(symbol: &Symbol, error: &AbiError) -> EmitError {
+    EmitError::Broken(format!(
+        "the C symbol `{}` cannot cross: {error}",
+        symbol.name
+    ))
+}
+
+/// How every parameter and the result of a C symbol cross on this target.
+pub fn symbol_crossings(
+    program: &Program,
+    layouts: &Layouts,
+    symbol: &Symbol,
+) -> Result<Crossings, EmitError> {
+    crossings(program, layouts, layouts.target(), symbol)
+        .map_err(|error| abi_broken(symbol, &error))
+}
+
 /// One `declare` line for a C function: what it gives back, its name and what
-/// it takes. No result of a C function is `noundef`: that would be a claim
-/// about foreign code and not a fact of the construction, so the emitter
-/// freezes the value at the call site instead.
-pub fn symbol_declaration(program: &Program, symbol: &Symbol) -> Result<String, EmitError> {
+/// it takes, as the C ABI of the target writes them ([`crate::abi`]).
+///
+/// No result of a C function is `noundef`: that would be a claim about foreign
+/// code and not a fact of the construction, so the emitter freezes the value
+/// at the call site instead.
+pub fn symbol_declaration(
+    program: &Program,
+    layouts: &Layouts,
+    symbol: &Symbol,
+) -> Result<String, EmitError> {
     no_code_across_c(program, symbol)?;
-    let mut out = String::from("declare ");
-    match symbol.result {
-        None => out.push_str("void"),
-        Some(ctype) => out.push_str(ctype_text(program, ctype)?),
+    let target = layouts.target();
+    let found = symbol_crossings(program, layouts, symbol)?;
+    let mut list: Vec<String> = Vec::new();
+    let mut ret = "void".to_string();
+    match (symbol.result, found.abi.result, &found.result) {
+        (Some(ctype), Some(Pass::Direct), _) => ret = ctype_text(program, ctype)?.to_string(),
+        (Some(_), Some(pass), Some(result)) => match struct_result(target, pass, result) {
+            Some(text) => ret = text,
+            // A result that comes back through memory is the first argument,
+            // and the function itself is `void`.
+            None => list.push(sret_parameter(result.size)),
+        },
+        _ => {}
     }
-    let _ = write!(out, " @{}(", symbol.name);
-    for (index, ctype) in symbol.params.iter().enumerate() {
-        if index > 0 {
-            out.push_str(", ");
+    for ((ctype, pass), crossing) in symbol
+        .params
+        .iter()
+        .zip(&found.abi.params)
+        .zip(&found.params)
+    {
+        if *pass == Pass::Direct {
+            list.push(format!("{} noundef", ctype_text(program, *ctype)?));
+        } else {
+            list.extend(struct_parameters(target, *pass, crossing));
         }
-        let _ = write!(out, "{} noundef", ctype_text(program, *ctype)?);
     }
-    out.push(')');
+    let mut out = String::from("declare ");
+    let _ = write!(out, "{ret} @{}({})", symbol.name, list.join(", "));
     Ok(out)
 }
 
@@ -245,7 +289,21 @@ pub fn tag_text(def: &VariantDef) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::Target;
     use crate::rir::{CtorDef, VariantId};
+
+    /// The layouts of a program on the Apple target, or the test fails.
+    fn layouts(program: &Program) -> Layouts {
+        match Layouts::new(program, Target::Arm64Apple) {
+            Ok(found) => found,
+            Err(error) => panic!("the program has no layout: {error}"),
+        }
+    }
+
+    /// The `declare` line of a symbol on the Apple target.
+    fn declared(program: &Program, symbol: &Symbol) -> Result<String, EmitError> {
+        symbol_declaration(program, &layouts(program), symbol)
+    }
 
     /// A program with `Dec` of two constructors, `Colour` of three, and
     /// `OptionI64` whose first constructor holds a word.
@@ -456,7 +514,7 @@ mod tests {
             result: Some(CType::Int),
         };
         assert_eq!(
-            symbol_declaration(&program, &putchar).as_deref(),
+            declared(&program, &putchar).as_deref(),
             Ok("declare i32 @putchar(i32 noundef)")
         );
         // No result of a C function is `noundef`, whatever its type.
@@ -466,7 +524,7 @@ mod tests {
             result: Some(CType::Leaf(Ty::Ptr)),
         };
         assert_eq!(
-            symbol_declaration(&program, &malloc).as_deref(),
+            declared(&program, &malloc).as_deref(),
             Ok("declare ptr @malloc(i64 noundef)")
         );
         let exit = Symbol {
@@ -475,7 +533,7 @@ mod tests {
             result: None,
         };
         assert_eq!(
-            symbol_declaration(&program, &exit).as_deref(),
+            declared(&program, &exit).as_deref(),
             Ok("declare void @exit(i32 noundef)")
         );
     }
@@ -489,7 +547,7 @@ mod tests {
             result: Some(CType::Leaf(Ty::Variant(VariantId::new(1)))),
         };
         assert_eq!(
-            symbol_declaration(&program, &ask).as_deref(),
+            declared(&program, &ask).as_deref(),
             Ok("declare i64 @ask(i64 noundef)")
         );
         assert_eq!(
@@ -503,16 +561,32 @@ mod tests {
     }
 
     #[test]
-    fn a_variant_with_a_field_waits_for_the_structs_at_the_c_boundary() {
+    fn a_variant_with_a_field_crosses_as_the_struct_of_its_tag_and_its_payload() {
         let program = program();
+        let option = CType::Leaf(Ty::Variant(VariantId::new(2)));
         let give = Symbol {
             name: "give".to_string(),
-            params: Vec::new(),
-            result: Some(CType::Leaf(Ty::Variant(VariantId::new(2)))),
+            params: vec![option],
+            result: Some(option),
+        };
+        // An Option of a word is two words, so it crosses in registers: one
+        // value on arm64 and one argument for each word on x86-64.
+        assert_eq!(
+            symbol_declaration(&program, &layouts(&program), &give).as_deref(),
+            Ok("declare [2 x i64] @give([2 x i64] noundef)")
+        );
+        let linux = match Layouts::new(&program, Target::X8664Linux) {
+            Ok(found) => found,
+            Err(error) => panic!("the program has no layout: {error}"),
         };
         assert_eq!(
-            symbol_declaration(&program, &give),
-            Err(EmitError::NotBuiltYet(STRUCT_ACROSS_C))
+            symbol_declaration(&program, &linux, &give).as_deref(),
+            Ok("declare { i64, i64 } @give(i64 noundef, i64 noundef)")
         );
+        // It is not one LLVM type on this side of the boundary.
+        assert!(matches!(
+            ctype_text(&program, option),
+            Err(EmitError::Broken(_))
+        ));
     }
 }

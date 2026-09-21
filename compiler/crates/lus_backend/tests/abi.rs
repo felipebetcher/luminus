@@ -1,0 +1,1119 @@
+//! The C ABI of `CallSymbol` (M6.B1).
+//!
+//! `clang` is the specification, as it is for `layout.rs`. The first test
+//! writes a C file that declares and calls a list of prototypes, runs
+//! `clang -S -emit-llvm -O0 -target TRIPLE` on it for both first targets,
+//! reads the `declare` line of each prototype, and compares its result and
+//! parameter types, its `byval`, its `sret` and its `align` with what
+//! `crate::abi` and the emitter write for the same symbol of the RIR.
+//!
+//! `clang` names the struct in `byval(%struct.S)` where the emitter writes
+//! `byval([N x i64])`, so the size of the named struct is read from the
+//! `%struct.S = type { .. }` line of the same module. Attributes `clang` adds
+//! beyond these (`dead_on_unwind`, `writable`, `noundef`) are not compared.
+//!
+//! `clang` is never skipped: a machine without one fails these tests.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use lus_backend::abi::{AbiError, Pass, classify, crossing};
+use lus_backend::layout::{Layouts, Target};
+use lus_backend::llvm::ty::symbol_declaration;
+use lus_backend::llvm::{EmitError, EmitOptions, emit};
+use lus_backend::rir::parse::parse_program;
+use lus_backend::rir::{
+    CArg, CType, Lay, LayoutId, Program, StructDef, Symbol, SymbolId, Ty, VariantId,
+};
+
+/// The C declarations every prototype below is written over.
+const C_TYPES: &str = r#"#include <stdint.h>
+
+struct w1 { uint64_t a; };
+struct w2 { uint64_t a; uint64_t b; };
+struct w3 { uint64_t a; uint64_t b; uint64_t c; };
+struct w4 { uint64_t a; uint64_t b; uint64_t c; uint64_t d; };
+struct p1 { void *a; };
+struct pw { void *a; uint64_t b; };
+struct wp { uint64_t a; void *b; };
+struct pp { void *a; void *b; };
+struct inner { uint64_t a; void *b; };
+struct nest { struct inner in; };
+struct nest3 { uint64_t a; struct inner in; };
+struct OptionI64 { uint64_t tag; union { uint64_t some; } payload; };
+struct Either { uint64_t tag; union { uint64_t word; void *address; } payload; };
+struct Swapped { uint64_t tag; union { void *address; uint64_t word; } payload; };
+struct Wide { uint64_t tag; union { struct { uint64_t a; uint64_t b; } big; } payload; };
+"#;
+
+/// The same types in the text form of the RIR. A variant crosses as the tag
+/// and the payload of m5.md A3, which is the struct with a union above it.
+const RIR_TYPES: &str = r#"variant OptionI64 { some(i64); none; }
+variant Either { word(i64); address(ptr); }
+variant Swapped { address(ptr); word(i64); }
+variant Wide { big(i64, i64); none; }
+layout w1 = struct { i64 }
+layout w2 = struct { i64, i64 }
+layout w3 = struct { i64, i64, i64 }
+layout w4 = struct { i64, i64, i64, i64 }
+layout p1 = struct { ptr }
+layout pw = struct { ptr, i64 }
+layout wp = struct { i64, ptr }
+layout pp = struct { ptr, ptr }
+layout inner = struct { i64, ptr }
+layout nest = struct { inner }
+layout nest3 = struct { i64, inner }
+"#;
+
+/// One prototype the C compiler and this crate have to agree on.
+struct Case {
+    /// The name of the C function, which is the name of the symbol too.
+    name: &'static str,
+    /// The C type of the result, `void` when there is none.
+    result: &'static str,
+    /// The C type of each parameter, in order.
+    params: &'static [&'static str],
+    /// The same prototype as a symbol of the RIR, in the text form.
+    symbol: &'static str,
+}
+
+/// Every prototype, in the order the C file declares them.
+const CASES: &[Case] = &[
+    // Structs of one, two, three and four words.
+    Case {
+        name: "f_w1",
+        result: "void",
+        params: &["struct w1"],
+        symbol: "symbol f_w1(w1)",
+    },
+    Case {
+        name: "f_w2",
+        result: "void",
+        params: &["struct w2"],
+        symbol: "symbol f_w2(w2)",
+    },
+    Case {
+        name: "f_w3",
+        result: "void",
+        params: &["struct w3"],
+        symbol: "symbol f_w3(w3)",
+    },
+    Case {
+        name: "f_w4",
+        result: "void",
+        params: &["struct w4"],
+        symbol: "symbol f_w4(w4)",
+    },
+    // A pointer word first, second and both.
+    Case {
+        name: "f_p1",
+        result: "void",
+        params: &["struct p1"],
+        symbol: "symbol f_p1(p1)",
+    },
+    Case {
+        name: "f_pw",
+        result: "void",
+        params: &["struct pw"],
+        symbol: "symbol f_pw(pw)",
+    },
+    Case {
+        name: "f_wp",
+        result: "void",
+        params: &["struct wp"],
+        symbol: "symbol f_wp(wp)",
+    },
+    Case {
+        name: "f_pp",
+        result: "void",
+        params: &["struct pp"],
+        symbol: "symbol f_pp(pp)",
+    },
+    // Nested structs.
+    Case {
+        name: "f_nest",
+        result: "void",
+        params: &["struct nest"],
+        symbol: "symbol f_nest(nest)",
+    },
+    Case {
+        name: "f_nest3",
+        result: "void",
+        params: &["struct nest3"],
+        symbol: "symbol f_nest3(nest3)",
+    },
+    // A struct after five and after six word arguments.
+    Case {
+        name: "f_after5",
+        result: "void",
+        params: &[
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "struct w2",
+        ],
+        symbol: "symbol f_after5(i64, i64, i64, i64, i64, w2)",
+    },
+    Case {
+        name: "f_after6",
+        result: "void",
+        params: &[
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "struct w2",
+        ],
+        symbol: "symbol f_after6(i64, i64, i64, i64, i64, i64, w2)",
+    },
+    Case {
+        name: "f_after4",
+        result: "void",
+        params: &[
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "struct w2",
+            "uint64_t",
+        ],
+        symbol: "symbol f_after4(i64, i64, i64, i64, w2, i64)",
+    },
+    // Two structs that compete for the last registers, and a word after them.
+    Case {
+        name: "f_compete",
+        result: "void",
+        params: &[
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "struct w2",
+            "struct w2",
+            "uint64_t",
+        ],
+        symbol: "symbol f_compete(i64, i64, i64, i64, w2, w2, i64)",
+    },
+    Case {
+        name: "f_compete2",
+        result: "void",
+        params: &[
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "struct w2",
+            "struct w2",
+            "uint64_t",
+        ],
+        symbol: "symbol f_compete2(i64, i64, i64, w2, w2, i64)",
+    },
+    // A struct result of each size, with and without struct parameters.
+    Case {
+        name: "g_w1",
+        result: "struct w1",
+        params: &[],
+        symbol: "symbol g_w1() -> w1",
+    },
+    Case {
+        name: "g_w2",
+        result: "struct w2",
+        params: &[],
+        symbol: "symbol g_w2() -> w2",
+    },
+    Case {
+        name: "g_w3",
+        result: "struct w3",
+        params: &[],
+        symbol: "symbol g_w3() -> w3",
+    },
+    Case {
+        name: "g_w4",
+        result: "struct w4",
+        params: &[],
+        symbol: "symbol g_w4() -> w4",
+    },
+    Case {
+        name: "g_p1",
+        result: "struct p1",
+        params: &[],
+        symbol: "symbol g_p1() -> p1",
+    },
+    Case {
+        name: "g_wp",
+        result: "struct wp",
+        params: &[],
+        symbol: "symbol g_wp() -> wp",
+    },
+    Case {
+        name: "g_pp",
+        result: "struct pp",
+        params: &[],
+        symbol: "symbol g_pp() -> pp",
+    },
+    // `sret` takes the first register on x86-64, so what follows it shifts.
+    Case {
+        name: "g_w3_of",
+        result: "struct w3",
+        params: &["struct w3", "uint64_t"],
+        symbol: "symbol g_w3_of(w3, i64) -> w3",
+    },
+    Case {
+        name: "g_w4_of",
+        result: "struct w4",
+        params: &[
+            "struct w2",
+            "struct w2",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+        ],
+        symbol: "symbol g_w4_of(w2, w2, i64, i64, i64, i64) -> w4",
+    },
+    // The same parameters with and without a result through memory: the
+    // address of that result takes a register, so the second struct fits in
+    // the one and not in the other.
+    Case {
+        name: "f_w2_two",
+        result: "void",
+        params: &["uint64_t", "uint64_t", "struct w2", "struct w2"],
+        symbol: "symbol f_w2_two(i64, i64, w2, w2)",
+    },
+    Case {
+        name: "g_w3_two",
+        result: "struct w3",
+        params: &["uint64_t", "uint64_t", "struct w2", "struct w2"],
+        symbol: "symbol g_w3_two(i64, i64, w2, w2) -> w3",
+    },
+    Case {
+        name: "g_w2_after5",
+        result: "struct w2",
+        params: &[
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "struct w2",
+        ],
+        symbol: "symbol g_w2_after5(i64, i64, i64, i64, i64, w2) -> w2",
+    },
+    // C's `int`, mixed in with a struct.
+    Case {
+        name: "f_int",
+        result: "int",
+        params: &["int", "struct w2", "int"],
+        symbol: "symbol f_int(int, w2, int) -> int",
+    },
+    Case {
+        name: "g_int",
+        result: "int",
+        params: &[],
+        symbol: "symbol g_int() -> int",
+    },
+    // A variant with fields: the tag and then a union of the payloads.
+    Case {
+        name: "f_option",
+        result: "void",
+        params: &["struct OptionI64"],
+        symbol: "symbol f_option(OptionI64)",
+    },
+    Case {
+        name: "g_option",
+        result: "struct OptionI64",
+        params: &[],
+        symbol: "symbol g_option() -> OptionI64",
+    },
+    Case {
+        name: "f_either",
+        result: "void",
+        params: &["struct Either"],
+        symbol: "symbol f_either(Either)",
+    },
+    Case {
+        name: "g_either",
+        result: "struct Either",
+        params: &[],
+        symbol: "symbol g_either() -> Either",
+    },
+    Case {
+        name: "f_swapped",
+        result: "void",
+        params: &["struct Swapped"],
+        symbol: "symbol f_swapped(Swapped)",
+    },
+    Case {
+        name: "g_swapped",
+        result: "struct Swapped",
+        params: &[],
+        symbol: "symbol g_swapped() -> Swapped",
+    },
+    Case {
+        name: "f_wide",
+        result: "void",
+        params: &["struct Wide"],
+        symbol: "symbol f_wide(Wide)",
+    },
+    Case {
+        name: "g_wide",
+        result: "struct Wide",
+        params: &[],
+        symbol: "symbol g_wide() -> Wide",
+    },
+    Case {
+        name: "f_option_after5",
+        result: "void",
+        params: &[
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "struct OptionI64",
+        ],
+        symbol: "symbol f_option_after5(i64, i64, i64, i64, i64, OptionI64)",
+    },
+];
+
+// The C side.
+
+/// The C file that declares every prototype and calls each one, so that
+/// `clang` writes a `declare` line for all of them.
+fn c_source() -> String {
+    let mut out = String::from(C_TYPES);
+    out.push('\n');
+    for case in CASES {
+        let _ = writeln!(out, "{} {}({});", case.result, case.name, c_params(case));
+    }
+    out.push('\n');
+    for case in CASES {
+        for (index, ty) in case.params.iter().enumerate() {
+            let _ = writeln!(out, "static {ty} {}_a{index};", case.name);
+        }
+        let mut args = String::new();
+        for index in 0..case.params.len() {
+            if index > 0 {
+                args.push_str(", ");
+            }
+            let _ = write!(args, "{}_a{index}", case.name);
+        }
+        let _ = writeln!(
+            out,
+            "void call_{}(void) {{ {}({args}); }}",
+            case.name, case.name
+        );
+    }
+    out
+}
+
+/// The parameter list of one prototype in C, `void` when it takes nothing.
+fn c_params(case: &Case) -> String {
+    if case.params.is_empty() {
+        return "void".to_string();
+    }
+    case.params.join(", ")
+}
+
+/// The C compiler: `$LUS_CLANG`, else `clang` on the path.
+fn clang() -> String {
+    match std::env::var("LUS_CLANG") {
+        Ok(found) if !found.is_empty() => found,
+        _ => "clang".to_string(),
+    }
+}
+
+/// A folder of this test's own, under the temporary directory of the build.
+fn temporary(name: &str) -> PathBuf {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    if let Err(error) = fs::create_dir_all(&folder) {
+        panic!("cannot make {}: {error}", folder.display());
+    }
+    folder
+}
+
+/// The LLVM IR `clang` writes for the C file, for one triple.
+fn clang_ir(target: Target) -> String {
+    let folder = temporary("abi");
+    let source = folder.join("prototypes.c");
+    if let Err(error) = fs::write(&source, c_source()) {
+        panic!("cannot write {}: {error}", source.display());
+    }
+    let out = folder.join(format!("prototypes.{}.ll", target.triple()));
+    let compiler = clang();
+    let found = Command::new(&compiler)
+        .args(["-S", "-emit-llvm", "-O0", "-std=c17", "-target"])
+        .arg(target.triple())
+        .arg("-o")
+        .arg(&out)
+        .arg(&source)
+        .output();
+    let found = match found {
+        Ok(found) => found,
+        Err(error) => panic!(
+            "cannot run `{compiler}`: {error}. The test needs clang: name it in \
+             $LUS_CLANG or put it on the path."
+        ),
+    };
+    if !found.status.success() {
+        panic!(
+            "`{compiler}` refused {} for {}:\n{}",
+            source.display(),
+            target.triple(),
+            String::from_utf8_lossy(&found.stderr)
+        );
+    }
+    match fs::read_to_string(&out) {
+        Ok(text) => text,
+        Err(error) => panic!("cannot read {}: {error}", out.display()),
+    }
+}
+
+// Reading a module.
+
+/// One `declare` line, taken apart: what it gives back and what it takes.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Signature {
+    /// The LLVM result type.
+    result: String,
+    /// One entry for each LLVM parameter, with its attributes.
+    params: Vec<String>,
+}
+
+/// Splits a list on the commas that stand outside every bracket.
+fn split_top(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut depth = 0i32;
+    let mut held = String::new();
+    for letter in text.chars() {
+        match letter {
+            '{' | '[' | '(' | '<' => depth += 1,
+            '}' | ']' | ')' | '>' => depth -= 1,
+            ',' if depth == 0 => {
+                found.push(held.trim().to_string());
+                held.clear();
+                continue;
+            }
+            _ => {}
+        }
+        held.push(letter);
+    }
+    let last = held.trim();
+    if !last.is_empty() {
+        found.push(last.to_string());
+    }
+    found
+}
+
+/// Takes one `declare` or `declare`-shaped line apart. The name is everything
+/// between `@` and the `(` that opens the parameters.
+fn read_signature(line: &str) -> Option<(String, Signature)> {
+    let rest = line.trim().strip_prefix("declare ")?;
+    let at = rest.find('@')?;
+    let result = rest.get(..at)?.trim().to_string();
+    let after = rest.get(at + 1..)?;
+    let open = after.find('(')?;
+    let name = after.get(..open)?.to_string();
+    let inside = after.get(open + 1..)?;
+    let mut depth = 0i32;
+    let mut end = None;
+    for (index, letter) in inside.char_indices() {
+        match letter {
+            '(' | '[' | '{' => depth += 1,
+            ')' if depth == 0 => {
+                end = Some(index);
+                break;
+            }
+            ')' | ']' | '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    let params = split_top(inside.get(..end?)?);
+    Some((name, Signature { result, params }))
+}
+
+/// Every `declare` line of a module, by the name of the function.
+fn signatures(module: &str) -> BTreeMap<String, Signature> {
+    let mut found = BTreeMap::new();
+    for line in module.lines() {
+        if let Some((name, signature)) = read_signature(line) {
+            found.insert(name, signature);
+        }
+    }
+    found
+}
+
+/// The body of every `%name = type { .. }` line of a module, by name.
+fn named_types(module: &str) -> BTreeMap<String, String> {
+    let mut found = BTreeMap::new();
+    for line in module.lines() {
+        let Some(rest) = line.strip_prefix('%') else {
+            continue;
+        };
+        let Some((name, body)) = rest.split_once(" = type ") else {
+            continue;
+        };
+        found.insert(format!("%{name}"), body.trim().to_string());
+    }
+    found
+}
+
+/// How many bytes one LLVM type takes. Every leaf that crosses here is a word,
+/// so the members of a struct are summed and the whole is rounded up.
+fn size_of(text: &str, named: &BTreeMap<String, String>, depth: usize) -> u64 {
+    if depth > 16 {
+        panic!("the LLVM type `{text}` is nested deeper than this test goes");
+    }
+    let text = text.trim();
+    if let Some(body) = text.strip_prefix('{').and_then(|it| it.strip_suffix('}')) {
+        return split_top(body)
+            .iter()
+            .map(|member| size_of(member, named, depth + 1))
+            .sum();
+    }
+    if let Some(body) = text.strip_prefix('[').and_then(|it| it.strip_suffix(']')) {
+        let Some((count, inner)) = body.split_once(" x ") else {
+            panic!("the array type `{text}` makes no sense");
+        };
+        let Ok(count) = count.trim().parse::<u64>() else {
+            panic!("the array type `{text}` has no count");
+        };
+        return count.saturating_mul(size_of(inner, named, depth + 1));
+    }
+    if text.starts_with('%') {
+        let Some(body) = named.get(text) else {
+            panic!("the module has no type `{text}`");
+        };
+        return size_of(&body.clone(), named, depth + 1);
+    }
+    match text {
+        "ptr" | "i64" | "double" => 8,
+        "i32" | "float" => 4,
+        "i16" => 2,
+        "i8" | "i1" => 1,
+        other => panic!("this test has no size for the LLVM type `{other}`"),
+    }
+}
+
+/// The attributes `clang` writes that say nothing about the ABI.
+const IGNORED: [&str; 3] = ["noundef", "dead_on_unwind", "writable"];
+
+/// One parameter with what is not compared taken away, and the struct `clang`
+/// names in `byval` and `sret` written as the block of words the emitter
+/// writes there.
+fn normalise(param: &str, named: &BTreeMap<String, String>) -> String {
+    let mut found: Vec<String> = Vec::new();
+    for word in param.split_whitespace() {
+        if IGNORED.contains(&word) {
+            continue;
+        }
+        let carried = ["byval", "sret"].iter().find_map(|kind| {
+            let rest = word.strip_prefix(kind)?;
+            let inside = rest.strip_prefix('(')?.strip_suffix(')')?;
+            let size = size_of(inside, named, 0);
+            Some(format!("{kind}([{} x i64])", size.div_ceil(8)))
+        });
+        found.push(carried.unwrap_or_else(|| word.to_string()));
+    }
+    found.join(" ")
+}
+
+/// A whole signature with the same taken away, so that two sides can be
+/// compared word for word.
+fn compared(signature: &Signature, named: &BTreeMap<String, String>) -> Signature {
+    Signature {
+        result: signature.result.clone(),
+        params: signature
+            .params
+            .iter()
+            .map(|param| normalise(param, named))
+            .collect(),
+    }
+}
+
+// The side of this crate.
+
+/// The program every case is read out of: the types, then every symbol.
+fn rir_program() -> Program {
+    let mut text = String::from(RIR_TYPES);
+    for case in CASES {
+        let _ = writeln!(text, "{}", case.symbol);
+    }
+    match parse_program(&text) {
+        Ok(program) => program,
+        Err(errors) => {
+            let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
+            panic!("the prototypes do not read:\n{}", lines.join("\n"));
+        }
+    }
+}
+
+/// The layouts of a program on one target, or the test fails.
+fn layouts(program: &Program, target: Target) -> Layouts {
+    match Layouts::new(program, target) {
+        Ok(found) => found,
+        Err(error) => panic!("the program has no layout: {error}"),
+    }
+}
+
+/// The symbol of a name.
+fn symbol_named<'a>(program: &'a Program, name: &str) -> &'a Symbol {
+    match program.symbols.iter().find(|found| found.name == name) {
+        Some(found) => found,
+        None => panic!("the program has no symbol `{name}`"),
+    }
+}
+
+/// The `declare` line this crate writes for one symbol on one target.
+fn our_declaration(program: &Program, found: &Layouts, name: &str) -> String {
+    match symbol_declaration(program, found, symbol_named(program, name)) {
+        Ok(text) => text,
+        Err(error) => panic!("`{name}` has no declaration: {error}"),
+    }
+}
+
+#[test]
+fn clang_and_this_crate_write_the_same_declaration() {
+    let program = rir_program();
+    for target in [Target::Arm64Apple, Target::X8664Linux] {
+        let module = clang_ir(target);
+        let theirs = signatures(&module);
+        let named = named_types(&module);
+        let found = layouts(&program, target);
+        for case in CASES {
+            let Some(want) = theirs.get(case.name) else {
+                panic!(
+                    "`clang` wrote no declaration of `{}` for {}:\n{module}",
+                    case.name,
+                    target.triple()
+                );
+            };
+            let line = our_declaration(&program, &found, case.name);
+            let Some((_, ours)) = read_signature(&line) else {
+                panic!("this crate wrote `{line}`, which is no declaration");
+            };
+            assert_eq!(
+                compared(&ours, &named),
+                compared(want, &named),
+                "`{}` on {}\n  clang: declare {} @{}({})\n   ours: {line}",
+                case.name,
+                target.triple(),
+                want.result,
+                case.name,
+                want.params.join(", ")
+            );
+        }
+    }
+}
+
+#[test]
+fn every_prototype_is_written_once_and_is_called() {
+    // The C file has to declare and call each name, or `clang` writes nothing
+    // about it and the comparison above would pass on an empty list.
+    let source = c_source();
+    for case in CASES {
+        assert!(
+            source.contains(&format!("void call_{}(void)", case.name)),
+            "`{}` is not called",
+            case.name
+        );
+    }
+    let mut names: Vec<&str> = CASES.iter().map(|case| case.name).collect();
+    let before = names.len();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(before, names.len(), "a prototype is listed twice");
+    assert!(names.len() >= 30, "only {} prototypes", names.len());
+}
+
+// What the register counting does, read off the passes themselves.
+
+/// How a symbol of the program above crosses on one target.
+fn abi_of(program: &Program, target: Target, name: &str) -> Vec<Pass> {
+    let found = layouts(program, target);
+    match classify(program, &found, target, symbol_named(program, name)) {
+        Ok(abi) => abi.params,
+        Err(error) => panic!("`{name}` does not cross: {error}"),
+    }
+}
+
+#[test]
+fn the_registers_of_x86_64_are_counted_and_those_of_arm64_are_not() {
+    let program = rir_program();
+    // Five words leave one register free, and a two word struct wants two.
+    assert_eq!(
+        abi_of(&program, Target::X8664Linux, "f_after5").last(),
+        Some(&Pass::Memory { size: 16 })
+    );
+    assert_eq!(
+        abi_of(&program, Target::Arm64Apple, "f_after5").last(),
+        Some(&Pass::Words(2))
+    );
+    // The first of two structs takes the last two registers and the second
+    // does not fit; the word after them still takes a register on arm64 and
+    // finds none on x86-64, and is `Direct` either way.
+    assert_eq!(
+        abi_of(&program, Target::X8664Linux, "f_compete").get(4..),
+        Some([Pass::Words(2), Pass::Memory { size: 16 }, Pass::Direct].as_slice())
+    );
+    assert_eq!(
+        abi_of(&program, Target::Arm64Apple, "f_compete").get(4..),
+        Some([Pass::Words(2), Pass::Words(2), Pass::Direct].as_slice())
+    );
+    // The address of a result through memory is the first argument, so one
+    // register fewer is free for what follows: the same parameters, and the
+    // second struct fits without it and not with it.
+    assert_eq!(
+        abi_of(&program, Target::X8664Linux, "f_w2_two"),
+        vec![Pass::Direct, Pass::Direct, Pass::Words(2), Pass::Words(2)]
+    );
+    assert_eq!(
+        abi_of(&program, Target::X8664Linux, "g_w3_two"),
+        vec![
+            Pass::Direct,
+            Pass::Direct,
+            Pass::Words(2),
+            Pass::Memory { size: 16 }
+        ]
+    );
+    // Nothing is counted on arm64, so the result changes nothing there.
+    assert_eq!(
+        abi_of(&program, Target::Arm64Apple, "g_w3_two"),
+        vec![Pass::Direct, Pass::Direct, Pass::Words(2), Pass::Words(2)]
+    );
+}
+
+// The IR of programs that hand a struct over.
+
+/// Where the snapshots of this test live.
+fn snapshots() -> PathBuf {
+    lus_testkit::repo_root().join("compiler/crates/lus_backend/tests/snapshots/abi")
+}
+
+/// The text of a program of `compiler/tests/rir/`.
+fn test_program(name: &str) -> String {
+    let path = lus_testkit::repo_root().join(format!("compiler/tests/rir/{name}.rir"));
+    match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) => panic!("cannot read {}: {error}", path.display()),
+    }
+}
+
+/// The LLVM IR of a program of that folder, for one target.
+fn program_ir(name: &str, target: Target) -> String {
+    let text = test_program(name);
+    let program = match parse_program(&text) {
+        Ok(program) => program,
+        Err(errors) => {
+            let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
+            panic!("{name} does not read:\n{}", lines.join("\n"));
+        }
+    };
+    match emit(&program, target, EmitOptions { facts: true }) {
+        Ok(found) => found,
+        Err(error) => panic!("{name} has no LLVM IR for {}: {error}", target.triple()),
+    }
+}
+
+/// Snapshots the IR of one program for both triples and hands each to `clang`.
+fn both_triples(name: &str) {
+    let folder = temporary("abi_ir");
+    for target in [Target::Arm64Apple, Target::X8664Linux] {
+        let found = program_ir(name, target);
+        let file = format!("{name}.{}.ll", target.triple());
+        lus_testkit::snapshot(&snapshots().join(&file), &found);
+        let path = folder.join(&file);
+        if let Err(error) = fs::write(&path, &found) {
+            panic!("cannot write {}: {error}", path.display());
+        }
+        compiles(&path, target, &folder.join(format!("{file}.o")));
+    }
+}
+
+/// Hands one module to `clang`, which reads it and writes an object file.
+fn compiles(path: &Path, target: Target, object: &Path) {
+    let compiler = clang();
+    let found = Command::new(&compiler)
+        .args(["-x", "ir", "-Wno-override-module", "-c", "-o"])
+        .arg(object)
+        .args(["-target", target.triple()])
+        .arg(path)
+        .output();
+    let found = match found {
+        Ok(found) => found,
+        Err(error) => panic!(
+            "cannot run `{compiler}`: {error}. The test needs clang: name it in \
+             $LUS_CLANG or put it on the path."
+        ),
+    };
+    assert!(
+        found.status.success(),
+        "`{compiler}` does not read {} for {}:\n{}",
+        path.display(),
+        target.triple(),
+        String::from_utf8_lossy(&found.stderr)
+    );
+}
+
+#[test]
+fn a_struct_of_every_size_has_its_ir() {
+    both_triples("struct_words");
+}
+
+#[test]
+fn a_struct_after_six_words_has_its_ir() {
+    both_triples("struct_after_six");
+}
+
+#[test]
+fn a_variant_with_fields_across_c_has_its_ir() {
+    both_triples("variant_across_c");
+}
+
+#[test]
+fn a_nested_struct_has_its_ir() {
+    both_triples("struct_nested");
+}
+
+// What cannot cross.
+
+/// A program with one layout, one symbol that names it, and a `start` that
+/// calls that symbol with `leaves`.
+fn calling(layout: StructDef, symbol: Symbol, leaves: Vec<CArg>) -> Program {
+    use lus_backend::rir::{Block, End, FuncId, Function, FunctionFacts, Inst, Op, ValueId};
+    let mut program = Program::new();
+    program.layouts.push(layout);
+    program.symbols.push(symbol);
+    let mut insts = vec![Inst {
+        results: vec![ValueId::new(0)],
+        op: Op::ConstI64(1),
+    }];
+    insts.push(Inst {
+        results: Vec::new(),
+        op: Op::CallSymbol {
+            symbol: SymbolId::new(0),
+            args: leaves,
+        },
+    });
+    program.functions.push(Function {
+        name: "start".to_string(),
+        results: Vec::new(),
+        blocks: vec![Block {
+            params: Vec::new(),
+            insts,
+            end: End::Return(Vec::new()),
+        }],
+        cycle: None,
+        facts: FunctionFacts::default(),
+    });
+    program.main = Some(FuncId::new(0));
+    program
+}
+
+/// What the emitter says about a program that cannot come out.
+fn broken_place(program: &Program) -> String {
+    let found = emit(program, Target::Arm64Apple, EmitOptions { facts: true });
+    match found {
+        Err(EmitError::Broken(where_)) => where_,
+        other => panic!("this program is not broken: {other:?}"),
+    }
+}
+
+#[test]
+fn a_struct_with_no_field_cannot_cross() {
+    let unit = StructDef {
+        name: "Unit".to_string(),
+        fields: Vec::new(),
+    };
+    let symbol = Symbol {
+        name: "take".to_string(),
+        params: vec![CType::Struct(LayoutId::new(0))],
+        result: None,
+    };
+    let program = calling(
+        unit,
+        symbol,
+        vec![CArg::Struct(LayoutId::new(0), Vec::new())],
+    );
+    let where_ = broken_place(&program);
+    assert!(
+        where_.contains("Unit") && where_.contains("empty struct"),
+        "{where_}"
+    );
+    // The error says the same on its own.
+    let error = AbiError::EmptyStruct("Unit".to_string());
+    assert!(error.to_string().contains("no field"), "{error}");
+}
+
+#[test]
+fn a_c_type_that_names_nothing_is_answered_and_never_a_panic() {
+    let mut program = Program::new();
+    program.layouts.push(StructDef {
+        name: "Pair".to_string(),
+        fields: vec![Lay::Leaf(Ty::I64), Lay::Leaf(Ty::I64)],
+    });
+    let found = layouts(&program, Target::Arm64Apple);
+    // A struct id and a variant id no definition has.
+    for ctype in [
+        CType::Struct(LayoutId::new(7)),
+        CType::Leaf(Ty::Variant(VariantId::new(3))),
+    ] {
+        let answer = crossing(&program, &found, ctype);
+        assert!(
+            matches!(&answer, Err(AbiError::Broken(what)) if !what.is_empty()),
+            "{answer:?}"
+        );
+    }
+}
+
+#[test]
+fn an_argument_of_the_wrong_kind_is_broken() {
+    use lus_backend::rir::ValueId;
+    let pair = StructDef {
+        name: "Pair".to_string(),
+        fields: vec![Lay::Leaf(Ty::I64), Lay::Leaf(Ty::I64)],
+    };
+    let symbol = Symbol {
+        name: "take".to_string(),
+        params: vec![CType::Struct(LayoutId::new(0))],
+        result: None,
+    };
+    // A leaf where a struct of two leaves crosses.
+    let program = calling(
+        pair.clone(),
+        symbol.clone(),
+        vec![CArg::Leaf(ValueId::new(0))],
+    );
+    let where_ = broken_place(&program);
+    assert!(where_.contains("leaves"), "{where_}");
+    // A struct of one leaf where two cross.
+    let program = calling(
+        pair,
+        symbol,
+        vec![CArg::Struct(LayoutId::new(0), vec![ValueId::new(0)])],
+    );
+    let where_ = broken_place(&program);
+    assert!(where_.contains("leaves"), "{where_}");
+}
+
+#[test]
+fn a_struct_where_a_leaf_crosses_is_broken() {
+    use lus_backend::rir::ValueId;
+    let pair = StructDef {
+        name: "Pair".to_string(),
+        fields: vec![Lay::Leaf(Ty::I64), Lay::Leaf(Ty::I64)],
+    };
+    let symbol = Symbol {
+        name: "take".to_string(),
+        params: vec![CType::Leaf(Ty::I64)],
+        result: None,
+    };
+    let program = calling(
+        pair,
+        symbol,
+        vec![CArg::Struct(
+            LayoutId::new(0),
+            vec![ValueId::new(0), ValueId::new(0)],
+        )],
+    );
+    let where_ = broken_place(&program);
+    assert!(where_.contains("struct"), "{where_}");
+}
+
+#[test]
+fn a_struct_result_whose_leaves_are_not_named_is_broken() {
+    use lus_backend::rir::{Block, End, FuncId, Function, FunctionFacts, Inst, Op, ValueId};
+    let mut program = Program::new();
+    program.layouts.push(StructDef {
+        name: "Pair".to_string(),
+        fields: vec![Lay::Leaf(Ty::I64), Lay::Leaf(Ty::I64)],
+    });
+    program.symbols.push(Symbol {
+        name: "give".to_string(),
+        params: Vec::new(),
+        result: Some(CType::Struct(LayoutId::new(0))),
+    });
+    program.functions.push(Function {
+        name: "start".to_string(),
+        results: Vec::new(),
+        blocks: vec![Block {
+            params: Vec::new(),
+            // The struct has two leaves and one value is named.
+            insts: vec![Inst {
+                results: vec![ValueId::new(0)],
+                op: Op::CallSymbol {
+                    symbol: SymbolId::new(0),
+                    args: Vec::new(),
+                },
+            }],
+            end: End::Return(Vec::new()),
+        }],
+        cycle: None,
+        facts: FunctionFacts::default(),
+    });
+    program.main = Some(FuncId::new(0));
+    let where_ = broken_place(&program);
+    assert!(where_.contains("leaves"), "{where_}");
+}
+
+#[test]
+fn a_code_address_inside_a_struct_still_cannot_cross() {
+    use lus_backend::rir::ValueId;
+    let held = StructDef {
+        name: "Held".to_string(),
+        fields: vec![Lay::Leaf(Ty::I64), Lay::Leaf(Ty::Code)],
+    };
+    let symbol = Symbol {
+        name: "take".to_string(),
+        params: vec![CType::Struct(LayoutId::new(0))],
+        result: None,
+    };
+    let program = calling(
+        held,
+        symbol,
+        vec![CArg::Struct(
+            LayoutId::new(0),
+            vec![ValueId::new(0), ValueId::new(0)],
+        )],
+    );
+    let where_ = broken_place(&program);
+    assert!(where_.contains("code address"), "{where_}");
+}
+
+#[test]
+fn a_c_type_of_more_parts_than_the_abi_reads_is_answered() {
+    // Level 13 of `struct { A, A }` is 8192 leaves. The answer comes as an
+    // error and not as a walk that never ends.
+    let mut program = Program::new();
+    program.layouts.push(StructDef {
+        name: "L0".to_string(),
+        fields: vec![Lay::Leaf(Ty::I64)],
+    });
+    for level in 1..14u32 {
+        let below = Lay::Struct(LayoutId::new(level - 1));
+        program.layouts.push(StructDef {
+            name: format!("L{level}"),
+            fields: vec![below, below],
+        });
+    }
+    let found = layouts(&program, Target::Arm64Apple);
+    let answer = crossing(&program, &found, CType::Struct(LayoutId::new(13)));
+    let said = match &answer {
+        Err(error) => error.to_string(),
+        Ok(found) => format!("it crossed as {:?}", found.pass),
+    };
+    assert!(said.contains("parts"), "{said}");
+    // A struct that fits still crosses, through memory.
+    let smaller = crossing(&program, &found, CType::Struct(LayoutId::new(8)));
+    let pass = match &smaller {
+        Ok(found) => Some(found.pass),
+        Err(_) => None,
+    };
+    assert_eq!(pass, Some(Pass::Memory { size: 2048 }));
+}

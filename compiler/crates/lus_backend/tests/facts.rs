@@ -255,9 +255,6 @@ fn no_attributes_takes_every_fact_of_every_program_away() {
                     no_attributes_holds(&name, &found);
                     seen += 1;
                 }
-                // A program that waits for a later package has no text to
-                // walk. The lists of `tests/llvm.rs` say which those are.
-                Err(EmitError::NotBuiltYet(_)) => {}
                 Err(error) => panic!("`{name}` has no LLVM IR: {error}"),
             }
         }

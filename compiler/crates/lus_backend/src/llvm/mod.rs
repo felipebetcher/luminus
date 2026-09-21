@@ -3,13 +3,9 @@
 //!
 //! One program is one module, as text, for one target. [`emit`] expects a
 //! program the verifier of m5.md A5 accepted; on one it did not it gives back
-//! [`EmitError::Broken`] with the place, and it never panics.
-//!
-//! One thing waits for a later package and gives back
-//! [`EmitError::NotBuiltYet`]: a `callsymbol` that takes or gives back a
-//! struct, which needs the C ABI of the target (M6.B1). A variant with fields
-//! that crosses to C is such a struct; one with no field is a word and crosses
-//! today.
+//! [`EmitError::Broken`] with the place, and it never panics. Nothing waits
+//! for a later package any more: a `callsymbol` that hands a struct over or
+//! takes one back crosses in the C ABI of [`crate::abi`] (M6.B1).
 
 pub mod facts;
 pub mod func;
@@ -40,8 +36,6 @@ pub struct EmitOptions {
 /// Why a program has no LLVM IR.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum EmitError {
-    /// The program uses something a later package builds. The text says what.
-    NotBuiltYet(&'static str),
     /// A type of the program has no layout.
     Layout(LayoutError),
     /// The program is not one that `verify` accepts. The text says where.
@@ -51,7 +45,6 @@ pub enum EmitError {
 impl std::fmt::Display for EmitError {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            EmitError::NotBuiltYet(what) => write!(out, "{what} is not built yet"),
             EmitError::Layout(error) => write!(out, "{error}"),
             EmitError::Broken(where_) => write!(out, "the program is broken: {where_}"),
         }
@@ -99,7 +92,7 @@ pub fn emit(program: &Program, target: Target, options: EmitOptions) -> Result<S
             );
         }
     }
-    let declarations = declarations(program, &collected)?;
+    let declarations = declarations(program, &layouts, &collected)?;
     if !declarations.is_empty() {
         out.push('\n');
         out.push_str(&declarations);
@@ -114,8 +107,13 @@ pub fn emit(program: &Program, target: Target, options: EmitOptions) -> Result<S
 }
 
 /// The C functions the program calls, declared once each, in the order the
-/// program declares them. A symbol it never calls is left out.
-fn declarations(program: &Program, collected: &Collected) -> Result<String, EmitError> {
+/// program declares them. A symbol it never calls is left out. The target
+/// decides how a struct crosses, so the layouts come along.
+fn declarations(
+    program: &Program,
+    layouts: &Layouts,
+    collected: &Collected,
+) -> Result<String, EmitError> {
     let mut out = String::new();
     let mut names = BTreeSet::new();
     for index in &collected.symbols {
@@ -133,7 +131,7 @@ fn declarations(program: &Program, collected: &Collected) -> Result<String, Emit
                 "a C symbol is called `main`, which is the entry point of the program".to_string(),
             ));
         }
-        let _ = writeln!(out, "{}", symbol_declaration(program, symbol)?);
+        let _ = writeln!(out, "{}", symbol_declaration(program, layouts, symbol)?);
     }
     Ok(out)
 }

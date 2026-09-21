@@ -14,7 +14,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use crate::layout::Layouts;
+use crate::abi::{
+    Crossing, Crossings, Pass, Word, block_type, parameter_words, result_words, sret_parameter,
+    struct_parameters, struct_result, words_stay_whole, words_type,
+};
+use crate::layout::{Layouts, Target};
 use crate::llvm::facts::{
     function_attributes, parameter_attributes, proof_facts_written, result_address,
 };
@@ -22,16 +26,16 @@ use crate::llvm::intrinsic::{Checked, Intrinsic, Used, checked_overflow};
 use crate::llvm::memory::{At, Mem, Step, elem_addr, field_addr, splits};
 use crate::llvm::text::Names;
 use crate::llvm::ty::{
-    RESULT_ADDRESS, STRUCT_ACROSS_C, VariantKind, ctype_is_a_bit, ctype_text, no_code_across_c,
-    result_types, results_text, returns_through_memory, scalar_types, scalars_of, ty_text,
+    RESULT_ADDRESS, VariantKind, ctype_is_a_bit, ctype_text, no_code_across_c, result_types,
+    results_text, returns_through_memory, scalar_types, scalars_of, symbol_crossings, ty_text,
     variant_def, variant_kind,
 };
 use crate::llvm::variant::{fields_of, make_operands, slots_of};
 use crate::llvm::{EmitError, EmitOptions};
 use crate::rir::build::is_name;
 use crate::rir::{
-    Block, BlockId, CArg, CType, End, FuncId, Function, Inst, Op, Program, SymbolId, Ty, ValueId,
-    VariantId,
+    Block, BlockId, CArg, CType, End, FuncId, Function, Inst, Op, Program, Symbol, SymbolId, Ty,
+    ValueId, VariantId,
 };
 
 /// What the module gathers while its functions are written: everything that is
@@ -103,6 +107,39 @@ struct Landing {
     address: String,
     /// The literal struct the results make.
     whole: String,
+}
+
+/// The blocks of memory one call of a C function hands a struct over in, and
+/// takes one back in. Each is an `alloca` of the entry block, one for each
+/// call site, since the callee may write to the copy it was given.
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+struct Places {
+    /// The `alloca` of each argument that crosses as a struct, by the number of
+    /// the argument.
+    args: BTreeMap<usize, String>,
+    /// The `alloca` the result comes back in, when it is a struct.
+    result: Option<String>,
+}
+
+/// Where the result of one call of a C function goes.
+enum Back {
+    /// The function gives nothing back.
+    None,
+    /// One leaf, an `Int` or a variant with no field comes back in a register.
+    Direct(CType),
+    /// The words of a struct come back in registers and are written into the
+    /// block of memory its leaves are then read out of.
+    Words {
+        /// The LLVM type of each word.
+        words: Vec<Word>,
+        /// The LLVM type the call gives back.
+        whole: String,
+        /// The block of memory the words are written into.
+        place: String,
+    },
+    /// A struct comes back written into the block of memory the call handed
+    /// the callee.
+    Block(String),
 }
 
 /// Which comparison an `icmp` is for.
@@ -187,6 +224,12 @@ struct Func<'a> {
     /// Where each call that gives its results back through memory puts them,
     /// by the number of the call's first result.
     landings: BTreeMap<u32, Landing>,
+    /// The blocks of memory each call of a C function needs, in the order the
+    /// calls stand in the function.
+    places: Vec<Places>,
+    /// How many calls of a C function have been written, which is the entry of
+    /// `places` the next one reads.
+    symbols_written: usize,
     names: Names,
     collected: &'a mut Collected,
     /// The block being written, for the messages.
@@ -230,6 +273,10 @@ impl<'a> Func<'a> {
         let mut names = Names::new();
         let mut allocas = Vec::new();
         let landings = landings(program, function, &mut names, &mut allocas)?;
+        // The block of memory a struct crosses to C in is an `alloca` of the
+        // entry block for the same reason, so it is made here too. It comes
+        // after the landings, so a function with no such call keeps its names.
+        let places = places(program, layouts, function, &mut names, &mut allocas);
         Ok(Func {
             program,
             layouts,
@@ -242,6 +289,8 @@ impl<'a> Func<'a> {
             through_memory: returns_through_memory(program, function)?,
             allocas,
             landings,
+            places,
+            symbols_written: 0,
             names,
             collected,
             at: 0,
@@ -530,7 +579,7 @@ impl<'a> Func<'a> {
                 results,
                 args,
             } => self.call_code(out, inst, *code, params, results, args),
-            Op::CallSymbol { symbol, args } => self.call_symbol(out, inst, *symbol, args),
+            Op::CallSymbol { symbol, args } => self.call_symbol(out, number, inst, *symbol, args),
         }
     }
 
@@ -848,30 +897,42 @@ impl<'a> Func<'a> {
         self.bind(out, inst, &call, results)
     }
 
-    /// A call of a C function. An `int` argument is truncated and an `int`
-    /// result sign extended, which is what makes the `i64` of the RIR; a
-    /// variant with no field crosses as a word, so an `i1` is extended on the
-    /// way out and truncated on the way in.
+    /// A call of a C function, in the C ABI of the target ([`crate::abi`]).
     ///
-    /// Every result is frozen. C is outside what the checker proved, so a
-    /// `noundef` on it would be a claim and not a fact; `freeze` costs no
-    /// instruction and makes the value defined whatever C gave, which is what
-    /// keeps the `noundef` on the program's own parameters true.
+    /// An `int` argument is truncated and an `int` result sign extended, which
+    /// is what makes the `i64` of the RIR; a variant with no field crosses as
+    /// a word, so an `i1` is extended on the way out and truncated on the way
+    /// in.
+    ///
+    /// A struct, and a variant with fields, cross one way and one way only:
+    /// the leaves are written into a block of memory the entry block made, and
+    /// then its words are loaded and handed over, or its address is. A result
+    /// comes back the same way round.
+    ///
+    /// Every value read back from C is frozen. C is outside what the checker
+    /// proved, so a `noundef` on it would be a claim and not a fact; `freeze`
+    /// costs no instruction and makes the value defined whatever C gave, which
+    /// is what keeps the `noundef` on the program's own parameters true. A
+    /// word that goes OUT is frozen too: a variant writes the payload of the
+    /// live constructor and leaves the rest of the block as it found it.
     fn call_symbol(
         &mut self,
         out: &mut String,
+        number: usize,
         inst: &Inst,
         symbol: SymbolId,
         args: &[CArg],
     ) -> Result<(), EmitError> {
-        let found = self
-            .program
+        let which = self.symbols_written;
+        self.symbols_written = which.saturating_add(1);
+        let program = self.program;
+        let found = program
             .symbol(symbol)
             .ok_or_else(|| self.broken(format!("no symbol has the id {}", symbol.index())))?;
         if !is_name(&found.name) {
             return Err(self.broken("a C symbol has a name the text form cannot write"));
         }
-        no_code_across_c(self.program, found)?;
+        no_code_across_c(program, found)?;
         if args.len() != found.params.len() {
             return Err(self.broken(format!(
                 "the symbol `{}` takes {} arguments and this call has {}",
@@ -880,51 +941,104 @@ impl<'a> Func<'a> {
                 args.len()
             )));
         }
-        let result = found.result;
-        let list = self.c_argument_list(out, found.params.clone(), args)?;
+        let target = self.layouts.target();
+        let crossings = symbol_crossings(program, self.layouts, found)?;
+        let opens = symbol_splits(program, self.layouts, found);
+        let Some(places) = self.places.get(which).cloned() else {
+            return Err(self.broken("this call of a C function has no place for its structs"));
+        };
+        let path = format!("b{}.i{number}", self.at);
+        let mut list =
+            self.c_argument_list(out, &path, &found.params, &crossings, &places, args)?;
         self.collected.symbols.insert(symbol.index());
-        let head = "call".to_string();
-        let target = format!("@{}", found.name);
-        match result {
-            None => {
-                let call = CallText {
-                    head,
-                    ret: "void".to_string(),
-                    noundef: false,
-                    target,
-                    args: list,
-                };
-                self.bind(out, inst, &call, &[])
+
+        // Where the result goes, and what the call therefore gives back.
+        let mut ret = "void".to_string();
+        let mut back = Back::None;
+        if let Some(ctype) = found.result {
+            match (crossings.abi.result, &crossings.result) {
+                (Some(Pass::Direct), _) => {
+                    ret = ctype_text(program, ctype)?.to_string();
+                    back = Back::Direct(ctype);
+                }
+                (Some(Pass::Memory { size }), Some(_)) => {
+                    let Some(place) = places.result.clone() else {
+                        return Err(self.broken("this call has no place for its result"));
+                    };
+                    // The address the result is written to is the first
+                    // argument of the call.
+                    let first = format!("{} {place}", sret_parameter(size));
+                    list = if list.is_empty() {
+                        first
+                    } else {
+                        format!("{first}, {list}")
+                    };
+                    back = Back::Block(place);
+                }
+                (Some(pass), Some(crossing)) => {
+                    let Some(place) = places.result.clone() else {
+                        return Err(self.broken("this call has no place for its result"));
+                    };
+                    let Some(whole) = struct_result(target, pass, crossing) else {
+                        return Err(self.broken("this call gives back a struct of no LLVM type"));
+                    };
+                    ret = whole.clone();
+                    back = Back::Words {
+                        words: result_words(target, crossing),
+                        whole,
+                        place,
+                    };
+                }
+                _ => {}
             }
-            Some(CType::Int) => {
-                let call = CallText {
-                    head,
-                    ret: "i32".to_string(),
-                    noundef: false,
-                    target,
-                    args: list,
-                };
-                let result = self.one_result(inst)?;
-                let given = self.names.take();
-                let frozen = self.names.take();
-                let _ = writeln!(out, "  {given} = {}", call.text());
-                let _ = writeln!(out, "  {frozen} = freeze i32 {given}");
-                let _ = writeln!(out, "  %v{result} = sext i32 {frozen} to i64");
+        }
+
+        let call = CallText {
+            head: "call".to_string(),
+            ret,
+            noundef: false,
+            target: format!("@{}", found.name),
+            args: list,
+        };
+        self.write_call(out, inst, &call, &back)?;
+        self.read_result(out, &path, inst, &crossings, &back)?;
+        if opens {
+            // The call is one instruction of its block, so what comes after it
+            // stands in one label whatever the moves inside it opened. `ends`
+            // works the same label out without writing anything.
+            let join = format!("{path}.join");
+            let _ = writeln!(out, "  br label %{join}");
+            let _ = writeln!(out, "{join}:");
+            self.here = join;
+        }
+        Ok(())
+    }
+
+    /// Writes the call itself and binds what comes back in registers.
+    fn write_call(
+        &mut self,
+        out: &mut String,
+        inst: &Inst,
+        call: &CallText,
+        back: &Back,
+    ) -> Result<(), EmitError> {
+        match back {
+            Back::None => self.bind(out, inst, call, &[]),
+            // The leaves are read out of the block of memory afterwards.
+            Back::Block(_) => {
+                let _ = writeln!(out, "  {}", call.text());
                 Ok(())
             }
-            Some(ctype) => {
-                let text = ctype_text(self.program, ctype)?;
-                let call = CallText {
-                    head,
-                    ret: text.to_string(),
-                    noundef: false,
-                    target,
-                    args: list,
-                };
+            Back::Direct(ctype) => {
                 let result = self.one_result(inst)?;
                 let given = self.names.take();
                 let _ = writeln!(out, "  {given} = {}", call.text());
-                if ctype_is_a_bit(self.program, ctype)? {
+                let text = call.ret.clone();
+                if *ctype == CType::Int {
+                    let frozen = self.names.take();
+                    let _ = writeln!(out, "  {frozen} = freeze i32 {given}");
+                    let _ = writeln!(out, "  %v{result} = sext i32 {frozen} to i64");
+                } else if ctype_is_a_bit(self.program, *ctype)? {
                     let frozen = self.names.take();
                     let _ = writeln!(out, "  {frozen} = freeze {text} {given}");
                     let _ = writeln!(out, "  %v{result} = trunc {text} {frozen} to i1");
@@ -933,7 +1047,70 @@ impl<'a> Func<'a> {
                 }
                 Ok(())
             }
+            Back::Words {
+                words,
+                whole,
+                place,
+            } => {
+                let (words, whole, place) = (words.clone(), whole.clone(), place.clone());
+                let given = self.names.take();
+                let _ = writeln!(out, "  {given} = {}", call.text());
+                for (index, word) in words.iter().enumerate() {
+                    let piece = if words.len() == 1 {
+                        given.clone()
+                    } else {
+                        let piece = self.names.take();
+                        let _ = writeln!(out, "  {piece} = extractvalue {whole} {given}, {index}");
+                        piece
+                    };
+                    let frozen = self.names.take();
+                    let _ = writeln!(out, "  {frozen} = freeze {} {piece}", word.text());
+                    let at = u64::try_from(index).unwrap_or(0);
+                    let address = self.word_address(out, &place, at);
+                    let _ = writeln!(out, "  store {} {frozen}, ptr {address}", word.text());
+                }
+                Ok(())
+            }
         }
+    }
+
+    /// Reads the leaves of a struct result out of the block of memory it came
+    /// back in. Every scalar is frozen: C wrote those bytes.
+    fn read_result(
+        &mut self,
+        out: &mut String,
+        path: &str,
+        inst: &Inst,
+        crossings: &Crossings,
+        back: &Back,
+    ) -> Result<(), EmitError> {
+        let (Back::Words { place, .. } | Back::Block(place)) = back else {
+            return Ok(());
+        };
+        let place = place.clone();
+        let leaves = match &crossings.result {
+            Some(crossing) => crossing.leaves.clone(),
+            None => Vec::new(),
+        };
+        if inst.results.len() != leaves.len() {
+            return Err(self.broken(format!(
+                "this call gives back {} leaves and {} are named",
+                leaves.len(),
+                inst.results.len()
+            )));
+        }
+        for (index, (value, leaf)) in inst.results.iter().zip(&leaves).enumerate() {
+            if self.ty_of(*value)? != leaf.ty {
+                return Err(self.broken(format!(
+                    "the value v{} is not the type the leaf {index} of this result is",
+                    value.index()
+                )));
+            }
+            let into = self.names_of(*value)?;
+            let below = format!("{path}.r{index}");
+            self.move_out(out, &below, &place, leaf.offset, leaf.ty, &into)?;
+        }
+        Ok(())
     }
 
     /// Writes a call and binds what it gives back: nothing, one scalar, or a
@@ -1219,40 +1396,242 @@ impl<'a> Func<'a> {
         Ok(out)
     }
 
-    /// The arguments of a call of a C function. An `i64` that crosses as C's
-    /// `int` is truncated first, and a variant of two constructors is extended
-    /// to a word; both are a line of their own.
+    /// The arguments of a call of a C function, and the lines that make them.
+    ///
+    /// An `i64` that crosses as C's `int` is truncated first, and a variant of
+    /// two constructors is extended to a word; both are a line of their own. A
+    /// struct is written into its block of memory and then handed over as the
+    /// words of that block, or as its address.
     fn c_argument_list(
         &mut self,
         out: &mut String,
-        params: Vec<CType>,
+        path: &str,
+        params: &[CType],
+        crossings: &Crossings,
+        places: &Places,
         args: &[CArg],
     ) -> Result<String, EmitError> {
-        let mut list = String::new();
+        let target = self.layouts.target();
+        let mut list: Vec<String> = Vec::with_capacity(args.len());
         for (index, (arg, ctype)) in args.iter().zip(params).enumerate() {
-            if index > 0 {
-                list.push_str(", ");
-            }
-            let CArg::Leaf(value) = arg else {
-                // This is the seam of M6.B1: a struct is built from its leaves
-                // as the C ABI of the target wants it.
-                return Err(EmitError::NotBuiltYet(STRUCT_ACROSS_C));
+            let (Some(pass), Some(crossing)) = (
+                crossings.abi.params.get(index).copied(),
+                crossings.params.get(index),
+            ) else {
+                return Err(self.broken(format!(
+                    "the argument {index} of this callsymbol has no C type"
+                )));
             };
-            let ty = ctype_text(self.program, ctype)?;
-            let operand = self.operand(*value)?;
-            if ctype == CType::Int {
-                let temporary = self.names.take();
-                let _ = writeln!(out, "  {temporary} = trunc i64 {operand} to i32");
-                let _ = write!(list, "i32 noundef {temporary}");
-            } else if ctype_is_a_bit(self.program, ctype)? {
-                let temporary = self.names.take();
-                let _ = writeln!(out, "  {temporary} = zext i1 {operand} to {ty}");
-                let _ = write!(list, "{ty} noundef {temporary}");
-            } else {
-                let _ = write!(list, "{ty} noundef {operand}");
+            if pass == Pass::Direct {
+                let CArg::Leaf(value) = arg else {
+                    return Err(self.broken(format!(
+                        "the argument {index} of this callsymbol is a struct and its parameter is not"
+                    )));
+                };
+                list.push(self.direct_argument(out, *ctype, *value)?);
+                continue;
             }
+            let Some(place) = places.args.get(&index).cloned() else {
+                return Err(self.broken(format!(
+                    "the argument {index} of this callsymbol has no block of memory"
+                )));
+            };
+            self.write_struct(out, path, index, crossing, arg, &place)?;
+            list.extend(self.hand_over(out, target, pass, crossing, &place)?);
         }
-        Ok(list)
+        Ok(list.join(", "))
+    }
+
+    /// One argument that crosses on its own: a leaf, a variant with no field,
+    /// or C's `int`.
+    fn direct_argument(
+        &mut self,
+        out: &mut String,
+        ctype: CType,
+        value: ValueId,
+    ) -> Result<String, EmitError> {
+        let ty = ctype_text(self.program, ctype)?;
+        let operand = self.operand(value)?;
+        if ctype == CType::Int {
+            let temporary = self.names.take();
+            let _ = writeln!(out, "  {temporary} = trunc i64 {operand} to i32");
+            return Ok(format!("i32 noundef {temporary}"));
+        }
+        if ctype_is_a_bit(self.program, ctype)? {
+            let temporary = self.names.take();
+            let _ = writeln!(out, "  {temporary} = zext i1 {operand} to {ty}");
+            return Ok(format!("{ty} noundef {temporary}"));
+        }
+        Ok(format!("{ty} noundef {operand}"))
+    }
+
+    /// Writes the leaves of one struct argument into its block of memory, each
+    /// at the offset `layout.rs` gives it. A leaf that is a variant goes in by
+    /// the `Store` of M5.B7, which is the layout C reads.
+    fn write_struct(
+        &mut self,
+        out: &mut String,
+        path: &str,
+        index: usize,
+        crossing: &Crossing,
+        arg: &CArg,
+        place: &str,
+    ) -> Result<(), EmitError> {
+        let values: Vec<ValueId> = match arg {
+            CArg::Leaf(value) => vec![*value],
+            CArg::Struct(_, leaves) => leaves.clone(),
+        };
+        if values.len() != crossing.leaves.len() {
+            return Err(self.broken(format!(
+                "the argument {index} of this callsymbol is {} leaves and its C type is {}",
+                values.len(),
+                crossing.leaves.len()
+            )));
+        }
+        for (number, (value, leaf)) in values.iter().zip(&crossing.leaves).enumerate() {
+            if self.ty_of(*value)? != leaf.ty {
+                return Err(self.broken(format!(
+                    "the value v{} is not the type the leaf {number} of the argument {index} is",
+                    value.index()
+                )));
+            }
+            let scalars = self.operands(*value)?;
+            let below = format!("{path}.a{index}.l{number}");
+            self.move_in(out, &below, place, leaf.offset, leaf.ty, &scalars)?;
+        }
+        Ok(())
+    }
+
+    /// Hands a struct over: its address when it crosses through memory, and
+    /// the words of its block when it crosses in registers.
+    fn hand_over(
+        &mut self,
+        out: &mut String,
+        target: Target,
+        pass: Pass,
+        crossing: &Crossing,
+        place: &str,
+    ) -> Result<Vec<String>, EmitError> {
+        let texts = struct_parameters(target, pass, crossing);
+        let short = || EmitError::Broken("a struct crosses as no argument at all".to_string());
+        if matches!(pass, Pass::Memory { .. }) {
+            let head = texts.first().cloned().ok_or_else(short)?;
+            return Ok(vec![format!("{head} {place}")]);
+        }
+        let words = parameter_words(target, crossing);
+        let mut loaded = Vec::with_capacity(words.len());
+        for (index, word) in words.iter().enumerate() {
+            let at = u64::try_from(index).unwrap_or(0);
+            let address = self.word_address(out, place, at);
+            let raw = self.names.take();
+            let _ = writeln!(out, "  {raw} = load {}, ptr {address}", word.text());
+            let frozen = self.names.take();
+            let _ = writeln!(out, "  {frozen} = freeze {} {raw}", word.text());
+            loaded.push(frozen);
+        }
+        if words_stay_whole(target) {
+            let kind = words_type(&words);
+            let value = if let [only] = loaded.as_slice() {
+                only.clone()
+            } else {
+                let mut held = "poison".to_string();
+                for (index, (word, name)) in words.iter().zip(&loaded).enumerate() {
+                    let temporary = self.names.take();
+                    let _ = writeln!(
+                        out,
+                        "  {temporary} = insertvalue {kind} {held}, {} {name}, {index}",
+                        word.text()
+                    );
+                    held = temporary;
+                }
+                held
+            };
+            let head = texts.first().cloned().ok_or_else(short)?;
+            return Ok(vec![format!("{head} {value}")]);
+        }
+        let mut found = Vec::with_capacity(loaded.len());
+        for (text, value) in texts.iter().zip(&loaded) {
+            found.push(format!("{text} {value}"));
+        }
+        if found.len() != loaded.len() {
+            return Err(short());
+        }
+        Ok(found)
+    }
+
+    /// The address of one word of a block of memory.
+    fn word_address(&mut self, out: &mut String, base: &str, index: u64) -> String {
+        let offset = index.saturating_mul(8);
+        if offset == 0 {
+            return base.to_string();
+        }
+        let name = self.names.take();
+        // No `inbounds` here: this is a step inside one block the emitter made,
+        // not a path a proof gave.
+        out.push_str(&field_addr(&name, base, offset, false));
+        name
+    }
+
+    /// Writes one value of the RIR into a block of memory a struct crosses in.
+    fn move_in(
+        &mut self,
+        out: &mut String,
+        path: &str,
+        base: &str,
+        offset: u64,
+        ty: Ty,
+        values: &[String],
+    ) -> Result<(), EmitError> {
+        let here = self.here.clone();
+        let mut mem = Mem::new(self.program, self.layouts, &mut self.names);
+        let end = mem.store(
+            out,
+            Step { path, here: &here },
+            At { base, offset },
+            ty,
+            values,
+        )?;
+        self.here = end;
+        Ok(())
+    }
+
+    /// Reads one value of the RIR back out of such a block and freezes every
+    /// scalar of it: what C wrote there is outside what the checker proved.
+    fn move_out(
+        &mut self,
+        out: &mut String,
+        path: &str,
+        base: &str,
+        offset: u64,
+        ty: Ty,
+        into: &[String],
+    ) -> Result<(), EmitError> {
+        let kinds = scalar_types(self.program, ty)?;
+        if kinds.len() != into.len() {
+            return Err(self.broken(format!(
+                "a leaf of a result is {} scalars and {} names are ready",
+                kinds.len(),
+                into.len()
+            )));
+        }
+        let mut temporaries = Vec::with_capacity(kinds.len());
+        for _ in &kinds {
+            temporaries.push(self.names.take());
+        }
+        let here = self.here.clone();
+        let mut mem = Mem::new(self.program, self.layouts, &mut self.names);
+        let end = mem.load(
+            out,
+            Step { path, here: &here },
+            At { base, offset },
+            ty,
+            &temporaries,
+        )?;
+        self.here = end;
+        for ((name, kind), temporary) in into.iter().zip(&kinds).zip(&temporaries) {
+            let _ = writeln!(out, "  {name} = freeze {kind} {temporary}");
+        }
+        Ok(())
     }
 
     /// Checks that a list of values is the list of types it has to be.
@@ -1474,6 +1853,92 @@ fn landings(
         }
     }
     Ok(found)
+}
+
+/// The blocks of memory every call of a C function in this function hands a
+/// struct over in, in the order the calls stand in the function, with the
+/// `alloca` line the entry block makes for each.
+///
+/// A symbol this cannot read gets an empty entry: the call itself says what is
+/// wrong with it, where the message can name the block it stands in.
+fn places(
+    program: &Program,
+    layouts: &Layouts,
+    function: &Function,
+    names: &mut Names,
+    allocas: &mut Vec<String>,
+) -> Vec<Places> {
+    let mut found = Vec::new();
+    for block in &function.blocks {
+        for inst in &block.insts {
+            let Op::CallSymbol { symbol, .. } = &inst.op else {
+                continue;
+            };
+            let crossings = program
+                .symbol(*symbol)
+                .and_then(|def| symbol_crossings(program, layouts, def).ok());
+            let Some(crossings) = crossings else {
+                found.push(Places::default());
+                continue;
+            };
+            let mut place = Places::default();
+            for (number, (pass, crossing)) in crossings
+                .abi
+                .params
+                .iter()
+                .zip(&crossings.params)
+                .enumerate()
+            {
+                if *pass != Pass::Direct {
+                    place
+                        .args
+                        .insert(number, block_of_memory(crossing.size, names, allocas));
+                }
+            }
+            if let (Some(pass), Some(crossing)) = (crossings.abi.result, &crossings.result)
+                && pass != Pass::Direct
+            {
+                place.result = Some(block_of_memory(crossing.size, names, allocas));
+            }
+            found.push(place);
+        }
+    }
+    found
+}
+
+/// One `alloca` of the entry block for a struct that crosses to C, and its
+/// name.
+fn block_of_memory(size: u64, names: &mut Names, allocas: &mut Vec<String>) -> String {
+    let address = names.take();
+    // The `byval` and `sret` of the C ABI both want an alignment of 8, which
+    // is what a block of words has anyway.
+    allocas.push(format!(
+        "  {address} = alloca {}, align 8",
+        block_type(size)
+    ));
+    address
+}
+
+/// True when handing a struct to a C function, or taking one back, opens
+/// blocks of its own: a variant with fields that is not flat moves with a
+/// branch, so what comes after such a call stands in another block.
+///
+/// `ends` and the call itself both read this, and they have to agree: the call
+/// closes with a jump to its own join exactly when this is true.
+fn symbol_splits(program: &Program, layouts: &Layouts, symbol: &Symbol) -> bool {
+    let Ok(found) = symbol_crossings(program, layouts, symbol) else {
+        // A symbol the emitter cannot read opens nothing: the call that names
+        // it says what is wrong with it.
+        return false;
+    };
+    let every = found.params.iter().chain(found.result.iter());
+    every
+        .flat_map(|crossing| crossing.leaves.iter())
+        .any(|leaf| {
+            // A leaf that crosses on its own has no block of memory at all, and a
+            // `Crossing` of one holds no leaf.
+            splits(program, layouts, leaf.ty)
+        })
 }
 
 /// What a value that writes no instruction comes out as.
@@ -1787,6 +2252,17 @@ fn ends(
                     // writing of the instruction says; nothing splits here.
                     None => continue,
                 },
+                // A struct that crosses to C may hold a variant that moves with
+                // a branch, and the call then closes with a jump to its join.
+                Op::CallSymbol { symbol, .. } => {
+                    let opens = program
+                        .symbol(*symbol)
+                        .is_some_and(|def| symbol_splits(program, layouts, def));
+                    if opens {
+                        label = format!("b{index}.i{number}.join");
+                    }
+                    continue;
+                }
                 _ => continue,
             };
             if splits(program, layouts, moved) {

@@ -69,8 +69,9 @@ fn read_program(path: &Path, text: &str) -> lus_backend::rir::Program {
 fn the_folder_holds_the_programs() {
     let dir = folder();
     assert!(dir.is_dir(), "{} is missing", dir.display());
-    // The list of m5.md B1, and the four this package adds: a nested variant,
-    // an arm a proof ruled out, a struct across the C boundary, and a status.
+    // The list of m5.md B1, the four M5.B4 added (a nested variant, an arm a
+    // proof ruled out, a struct across the C boundary and a status), and the
+    // four of M6.B1 that hand a struct or a variant with fields to C.
     let mut names: Vec<String> = files_with("rir")
         .iter()
         .filter_map(|path| path.file_stem())
@@ -90,13 +91,17 @@ fn the_folder_holds_the_programs() {
             "hello",
             "nested_variant",
             "option",
+            "struct_after_six",
             "struct_memory",
+            "struct_nested",
             "struct_to_c",
+            "struct_words",
             "sum_loop",
             "switch_less",
             "tail_cycle",
             "three_results",
             "unreachable_arm",
+            "variant_across_c",
             "variant_bytes",
             "variant_flat",
             "variant_memory",

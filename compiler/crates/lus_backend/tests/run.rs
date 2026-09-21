@@ -2,11 +2,9 @@
 //! verified, emitted, built by `clang` and run, and what it prints and the
 //! status it ends with are compared with its `NAME.expected` file.
 //!
-//! Two lists say what the back end can do today. A program the emitter builds
-//! is on [`RUNS`] and is run; a program it cannot build yet is on
-//! [`NOT_BUILT_YET`]. The two together are exactly the folder, which a test
-//! checks, so a package that teaches the emitter something new has to move a
-//! name from the second list to the first and cannot forget one.
+//! [`RUNS`] is every program of the folder, which a test checks: nothing waits
+//! for a later package any more, so a program that is added has to be one the
+//! emitter builds.
 //!
 //! The LLVM IR written by hand under `tests/run/` proves the harness apart
 //! from the emitter: it goes through [`build_and_run`], the very same function
@@ -21,13 +19,13 @@ use std::time::Duration;
 
 use lus_backend::driver::{BuildJob, Clang, DriverError, OptLevel, RunResult, Supported, run};
 use lus_backend::layout::Target;
-use lus_backend::llvm::{EmitError, EmitOptions, emit};
+use lus_backend::llvm::{EmitOptions, emit};
 use lus_backend::rir::Program;
 use lus_backend::rir::parse::parse_program;
 use lus_backend::rir::verify::verify;
 
-/// The programs the emitter builds today. A package moves a name here from
-/// [`NOT_BUILT_YET`] when it can build it.
+/// The programs the emitter builds, which is every program of the folder. A
+/// test says so, so a program that is added and cannot be built is caught.
 const RUNS: &[&str] = &[
     "add_checked",
     "array_sum",
@@ -39,21 +37,22 @@ const RUNS: &[&str] = &[
     "hello",
     "nested_variant",
     "option",
+    "struct_after_six",
     "struct_memory",
+    "struct_nested",
+    "struct_to_c",
+    "struct_words",
     "sum_loop",
     "switch_less",
     "tail_cycle",
     "three_results",
     "unreachable_arm",
+    "variant_across_c",
     "variant_bytes",
     "variant_flat",
     "variant_memory",
     "variant_moves",
 ];
-
-/// The programs that wait for a later package: the ones that hand a struct to
-/// a C function or take one back (M6.B1).
-const NOT_BUILT_YET: &[&str] = &["struct_to_c"];
 
 /// The time a test program gets before it is killed. Every program of the
 /// folder is a fraction of a second; this is only there so that a program that
@@ -223,20 +222,20 @@ fn checked_program(path: &Path) -> Program {
 }
 
 #[test]
-fn the_two_lists_are_the_programs_of_the_folder() {
-    let mut both: Vec<&str> = RUNS.iter().chain(NOT_BUILT_YET).copied().collect();
-    let before = both.len();
-    both.sort_unstable();
-    both.dedup();
-    assert_eq!(before, both.len(), "a name is on both lists: {both:?}");
+fn the_list_is_the_programs_of_the_folder() {
+    let mut listed: Vec<&str> = RUNS.to_vec();
+    let before = listed.len();
+    listed.sort_unstable();
+    listed.dedup();
+    assert_eq!(before, listed.len(), "a name is listed twice: {listed:?}");
 
     let mut names: Vec<String> = every_program().iter().map(|path| name_of(path)).collect();
     names.sort();
-    let both: Vec<String> = both.iter().map(|name| (*name).to_string()).collect();
+    let listed: Vec<String> = listed.iter().map(|name| (*name).to_string()).collect();
     assert_eq!(
-        both,
+        listed,
         names,
-        "the two lists of this file and {} have drifted apart",
+        "the list of this file and {} have drifted apart",
         programs().display()
     );
 }
@@ -313,20 +312,7 @@ fn every_program_is_on_the_list_that_fits_it() {
         for facts in [true, false] {
             let options = EmitOptions { facts };
             let ir = match emit(&program, host(), options) {
-                Ok(ir) => {
-                    assert!(
-                        RUNS.contains(&name.as_str()),
-                        "the emitter builds `{name}`: move it to RUNS in tests/run.rs"
-                    );
-                    ir
-                }
-                Err(EmitError::NotBuiltYet(what)) => {
-                    assert!(
-                        NOT_BUILT_YET.contains(&name.as_str()),
-                        "`{name}` is on RUNS but the emitter says it is not built yet: {what}"
-                    );
-                    continue;
-                }
+                Ok(ir) => ir,
                 Err(error) => panic!("`{name}` has no LLVM IR: {error:?}"),
             };
             let marks = if facts { "facts" } else { "no_facts" };

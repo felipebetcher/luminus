@@ -19,8 +19,9 @@ use lus_backend::rir::{
     SymbolId, Ty, ValueId, VariantDef, VariantId,
 };
 
-/// The programs of `compiler/tests/rir/` that this package builds.
-const BUILT: [&str; 20] = [
+/// The programs of `compiler/tests/rir/`. Every one of them is built; nothing
+/// waits for a later package.
+const BUILT: [&str; 25] = [
     "add_checked",
     "array_sum",
     "binary_search",
@@ -31,24 +32,22 @@ const BUILT: [&str; 20] = [
     "hello",
     "nested_variant",
     "option",
+    "struct_after_six",
     "struct_memory",
+    "struct_nested",
+    "struct_to_c",
+    "struct_words",
     "sum_loop",
     "switch_less",
     "tail_cycle",
     "three_results",
     "unreachable_arm",
+    "variant_across_c",
     "variant_bytes",
     "variant_flat",
     "variant_memory",
     "variant_moves",
 ];
-
-/// The programs of `compiler/tests/rir/` that wait for a later package, each
-/// with what the emitter says about it.
-const WAITING: [(&str, &str); 1] = [(
-    "struct_to_c",
-    "a `callsymbol` that takes or gives back a struct",
-)];
 
 /// Where the snapshots live.
 fn snapshots() -> PathBuf {
@@ -859,10 +858,10 @@ fn a_variant_with_no_field_crosses_to_c_as_a_word() {
     assert!(found.contains("call i64 @paint(i64 noundef 1)"), "{found}");
 }
 
-// What waits for a later package, and what is broken.
+// What is broken.
 
 #[test]
-fn every_program_of_the_folder_is_built_or_waits() {
+fn every_program_of_the_folder_is_built() {
     let folder = lus_testkit::repo_root().join("compiler/tests/rir");
     let listing = match fs::read_dir(&folder) {
         Ok(listing) => listing,
@@ -879,22 +878,8 @@ fn every_program_of_the_folder_is_built_or_waits() {
         .collect();
     names.sort();
     let mut together: Vec<String> = BUILT.iter().map(|name| (*name).to_string()).collect();
-    together.extend(WAITING.iter().map(|(name, _)| (*name).to_string()));
     together.sort();
     assert_eq!(names, together);
-}
-
-#[test]
-fn what_waits_for_a_later_package_says_so() {
-    for (name, what) in WAITING {
-        let text = test_program(name);
-        let found = ir(name, &text, Target::Arm64Apple, true);
-        assert_eq!(
-            found,
-            Err(EmitError::NotBuiltYet(what)),
-            "{name} does not wait for what it should"
-        );
-    }
 }
 
 #[test]
