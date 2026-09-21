@@ -197,7 +197,7 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M2.6 | done, with one round |
 | M2.7, M2.9 | done |
 | M2.8 | done: reviewed, its round merged |
-| M2.10 | done: the eight steps of the ladder pass, the 64 failing files agree; its review is running. The comparison that never ended on `vec.lus` is fixed (`conv.rs`, merged) |
+| M2.10 | done; reviewed (no wrong acceptance in ~130 programs; nine findings on diagnostics and tests): the rounds are running. The comparison that never ended on `vec.lus` is fixed (`conv.rs`, merged) |
 | G6, track B | written |
 | The failing files of M2 (61 cases) | done; they run when M2.10 wires the command |
 | G3 | written |
