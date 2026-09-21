@@ -303,7 +303,9 @@ A call gives its explicit arguments in declaration order. A parameter is
 parameter or in the result type. Implicit parameters are omitted at the call
 and in patterns; the checker infers them by unification with the other
 arguments and the expected type. When inference fails, the argument is passed
-by name, after the positional ones:
+by name, after the positional ones. Only an implicit parameter is passed by
+name; an explicit one has its position. Whether a name "occurs" is read off
+the text of the signature, so it never depends on what the checker inferred:
 
 ```
 length(items)                        // T inferred from items
@@ -718,9 +720,14 @@ depend on each other may be replaced one after the other and the error, if
 any, is at the whole use. A field that was moved out and not put back makes
 the whole use an error that names the path.
 
-Nothing here is new to the core. The first path through `v` is the
-irrefutable binding `ctor(f1, ..., fn) = v;` with fresh names, a path is one
-of those names, and `v` as a whole is `ctor(f1, ..., fn)`. A lambda that
+What this adds to the core is projection: `v.field` is the field of a tuple
+or of a constructor application, and is stuck on anything else. A type needs
+it, since `Lt(nat(vector.len), nat(vector.cap))` has no block to bind the
+fields in. There is no rule that makes `v` equal to its constructor applied
+to its projections. A pattern binding, `ctor(f1, ..., fn) = v;` or
+`(first, second) = pair;`, is what teaches the checker that, and from there
+on `v.f1` is `f1`. A path is for a type with one constructor that refines no
+index; any other value is taken apart with a binding. A lambda that
 mentions `v.len` captures that field and not `v`. At runtime a path is a
 register or a move.
 
@@ -1544,6 +1551,7 @@ Recorded so the reasoning survives.
 | A `decided` term is equal to any other with the same goal | The procedure can find different certificates for one goal, and a term that depended on which would make two reads of one index differ by luck. These goals are facts about numbers with nothing to tell their proofs apart, so nothing is lost. It is not a `Prop` universe: a proof written by hand is still compared as a term. |
 | The cost of `sub` is stated, and there is no limit on it | A limit on case splits would be a third outcome next to the proof and the counterexample, and 3.1 promises two. Lazy splits and setting aside unrelated hypotheses keep every library goal small. A goal that is slow has many truncated subtractions in it, and the repair is visible: fewer hypotheses in scope, or a lemma. |
 | An inserted cast goes one position at a time, and stops where a family is not a type | Finding which occurrences to abstract is higher-order and has no best answer. One position at a time has one answer. Every cast that the library lets the checker insert has this shape. |
+| The core has projection, and paths are projections | The first text made a path a hidden pattern binding, so that the core had nothing new. But a path inside a type, as in `Lt(nat(vector.len), nat(vector.cap))`, has no block to put a binding in, and a binding changes what the checker knows about `v` while a read of one field should not. Projection without an eta rule is the small addition: it computes on a constructor and is stuck on a variable. |
 | A path on a permission needs the stored value taken apart, and the core has no eta rule for records | The other way was to make every record equal to its constructor applied to its fields, in the conversion check. That is a rule in the trusted core for the sake of one line, and the line (`node(item, next) = stored;`) is erased and says what the program relies on. |
 | Layout is the C struct of the target, padding included | "Laid out as a C struct" already meant it. Said in full because `ptr.field` is an offset and an `extern` symbol reads the same bytes. |
 | A recursive call may not build a lambda over a function value | The struct of a lambda is a type that monomorphization copies the callee for. A lambda that captures the function parameter it sits under has a larger type at each turn, which is polymorphic recursion in another form. Rust meets the same limit and reports it as a recursion depth. |
@@ -1647,6 +1655,14 @@ and the compiler has a test that reads it.
 | LUS2005 | cannot decide whether a constructor fits | The constructor and the equation between indices that no rule of 2.6 fits. The message says to move the `match` into a helper function that takes the index as a parameter. |
 | LUS2006 | universe levels form a cycle | The definitions along the cycle, each with the use that put it there. |
 | LUS2007 | a path on a permission whose stored value is not taken apart | The state as it is, and the binding to write. |
+| LUS2008 | wrong number of arguments | The explicit parameters, by name, and how many arguments came. |
+| LUS2009 | no implicit parameter of that name | The name, and the implicit parameters of what is called. |
+| LUS2010 | a value that is not a function is called | Its type. |
+| LUS2011 | a value has no such field | The type, and its fields when it has any, the closest first. |
+| LUS2012 | a block ends with a binding | The binding. A block's value is its last statement. |
+| LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `extern` or `axiom`. |
+| LUS2014 | a constructor has no branch | The constructors that fit and have none. |
+| LUS2015 | a u64 literal does not fit | The literal. |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, and the counterexample: a number for each atom. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read. When the place is an argument that something depends on (section 3.2), the message says so. |
 | LUS3003 | `NoSize` fails | The field that has a size, or the two constructors whose results unify or may unify. |
