@@ -224,7 +224,8 @@ pub struct FixData {
     pub telescope: TelescopeId,
     /// Its result type, under the binders.
     pub result: TermId,
-    /// Its body, under the function itself and then the binders.
+    /// Its body, under the binders and then the function itself: the
+    /// function is index 0 (m2.md A3).
     pub body: TermId,
     /// `Opaque` for an `unbounded` loop, `Transparent` otherwise.
     pub unfold: Unfold,
