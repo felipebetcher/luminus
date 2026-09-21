@@ -1,0 +1,17 @@
+(def marks
+  (function
+    (binder 1 a
+      (type
+        (name u64)))
+    (binder * b
+      (type
+        (name u64)))
+    (binder 0 c
+      (type
+        (name u64)))
+    (result
+      (name u64))
+    (body
+      (block
+        (expr
+          (name b))))))

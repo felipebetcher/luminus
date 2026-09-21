@@ -1,0 +1,42 @@
+(def value
+  (function
+    (binder * limit
+      (type
+        (name u64)))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (name total)
+          (number 0))
+        (let
+          (name step)
+          (type
+            (name u64))
+          (number 1))
+        (let
+          (tuple
+            (field_pat
+              (name lower))
+            (field_pat
+              (name upper)))
+          (call
+            (name split)
+            (arg
+              (name limit))))
+        (let
+          (ctor yes
+            (field_pat
+              (name room)))
+          (binary <
+            (name lower)
+            (name upper))
+          (else
+            (branch
+              (ctor no
+                (field_pat
+                  (wildcard)))
+              (number 0))))
+        (expr
+          (name total))))))

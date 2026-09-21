@@ -59,7 +59,8 @@ impl Parser<'_> {
     fn pattern_parentheses(&mut self, paths: bool) -> Parsed<PatId> {
         let open = self.bump().span;
         if self.at_kind(TokenKind::RParen) {
-            let span = self.here();
+            // P14: the span of these three is the pair of parentheses.
+            let span = open.join(self.here());
             let found = self.peek().describe();
             return Err(self.syntax_message(span, found, "there is no empty tuple"));
         }
@@ -88,7 +89,8 @@ impl Parser<'_> {
                 return Ok(only.pat);
             }
             let found = TokenKind::RParen.describe();
-            return Err(self.syntax_message(close, found, "there is no tuple of one"));
+            let span = open.join(close);
+            return Err(self.syntax_message(span, found, "there is no tuple of one"));
         }
         let fields = self.builder.add_field_pats(&fields);
         Ok(self

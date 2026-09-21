@@ -1,0 +1,357 @@
+(import memory
+  (names Heap))
+(axiom (pub) Region
+  (type
+    (type)))
+(axiom (pub) Pools
+  (type
+    (function
+      (binder 0 region
+        (type
+          (name Region)))
+      (result
+        (type)))))
+(axiom (pub) open_pools
+  (type
+    (function
+      (binder 1 heap
+        (type
+          (name Heap)))
+      (result
+        (tuple_type
+          (self out)
+          (binder 0 region
+            (type
+              (name Region)))
+          (binder 1 heap
+            (type
+              (name Heap)))
+          (binder 1 pools
+            (type
+              (call
+                (name Pools)
+                (arg
+                  (path
+                    (name out)
+                    region))))))))))
+(axiom (pub) close_pools
+  (type
+    (function
+      (binder 0 region
+        (type
+          (name Region)))
+      (binder 1 heap
+        (type
+          (name Heap)))
+      (binder 1 pools
+        (type
+          (call
+            (name Pools)
+            (arg
+              (name region)))))
+      (result
+        (name Heap)))))
+(axiom (pub) Share
+  (type
+    (function
+      (binder 0 region
+        (type
+          (name Region)))
+      (binder 0 R
+        (type
+          (function
+            (binder 0 shares
+              (type
+                (name Nat)))
+            (result
+              (type)))))
+      (result
+        (type)))))
+(axiom (pub) Opened
+  (type
+    (function
+      (binder 0 region
+        (type
+          (name Region)))
+      (binder 0 R
+        (type
+          (function
+            (binder 0 shares
+              (type
+                (name Nat)))
+            (result
+              (type)))))
+      (binder 0 shares
+        (type
+          (name Nat)))
+      (result
+        (type)))))
+(axiom (pub) new
+  (type
+    (function
+      (binder 0 region
+        (type
+          (name Region)))
+      (binder 0 R
+        (type
+          (function
+            (binder 0 shares
+              (type
+                (name Nat)))
+            (result
+              (type)))))
+      (binder 1 pools
+        (type
+          (call
+            (name Pools)
+            (arg
+              (name region)))))
+      (binder 1 content
+        (type
+          (call
+            (name R)
+            (arg
+              (call
+                (name succ)
+                (arg
+                  (name zero)))))))
+      (binder 0 flat
+        (type
+          (function
+            (binder 0 shares
+              (type
+                (name Nat)))
+            (result
+              (call
+                (name NoSize)
+                (arg
+                  (call
+                    (name R)
+                    (arg
+                      (name shares)))))))))
+      (result
+        (tuple_type
+          (binder 1 pools
+            (type
+              (call
+                (name Pools)
+                (arg
+                  (name region)))))
+          (binder 1 share
+            (type
+              (call
+                (name Share)
+                (arg
+                  (name region))
+                (arg
+                  (name R))))))))))
+(axiom (pub) open
+  (type
+    (function
+      (binder 0 region
+        (type
+          (name Region)))
+      (binder 0 R
+        (type
+          (function
+            (binder 0 shares
+              (type
+                (name Nat)))
+            (result
+              (type)))))
+      (binder 1 pools
+        (type
+          (call
+            (name Pools)
+            (arg
+              (name region)))))
+      (binder 1 share
+        (type
+          (call
+            (name Share)
+            (arg
+              (name region))
+            (arg
+              (name R)))))
+      (binder 0 flat
+        (type
+          (function
+            (binder 0 shares
+              (type
+                (name Nat)))
+            (result
+              (call
+                (name NoSize)
+                (arg
+                  (call
+                    (name R)
+                    (arg
+                      (name shares)))))))))
+      (result
+        (tuple_type
+          (self out)
+          (binder 0 others
+            (type
+              (name Nat)))
+          (binder 1 opened
+            (type
+              (call
+                (name Opened)
+                (arg
+                  (name region))
+                (arg
+                  (name R))
+                (arg
+                  (path
+                    (name out)
+                    others)))))
+          (binder 1 content
+            (type
+              (call
+                (name R)
+                (arg
+                  (call
+                    (name succ)
+                    (arg
+                      (path
+                        (name out)
+                        others))))))))))))
+(axiom (pub) issue
+  (type
+    (function
+      (binder 0 region
+        (type
+          (name Region)))
+      (binder 0 R
+        (type
+          (function
+            (binder 0 shares
+              (type
+                (name Nat)))
+            (result
+              (type)))))
+      (binder 0 shares
+        (type
+          (name Nat)))
+      (binder 1 opened
+        (type
+          (call
+            (name Opened)
+            (arg
+              (name region))
+            (arg
+              (name R))
+            (arg
+              (name shares)))))
+      (result
+        (tuple_type
+          (binder 1 opened
+            (type
+              (call
+                (name Opened)
+                (arg
+                  (name region))
+                (arg
+                  (name R))
+                (arg
+                  (call
+                    (name succ)
+                    (arg
+                      (name shares)))))))
+          (binder 1 share
+            (type
+              (call
+                (name Share)
+                (arg
+                  (name region))
+                (arg
+                  (name R))))))))))
+(axiom (pub) close
+  (type
+    (function
+      (binder 0 region
+        (type
+          (name Region)))
+      (binder 0 R
+        (type
+          (function
+            (binder 0 shares
+              (type
+                (name Nat)))
+            (result
+              (type)))))
+      (binder 0 shares
+        (type
+          (name Nat)))
+      (binder 1 opened
+        (type
+          (call
+            (name Opened)
+            (arg
+              (name region))
+            (arg
+              (name R))
+            (arg
+              (name shares)))))
+      (binder 1 content
+        (type
+          (call
+            (name R)
+            (arg
+              (name shares)))))
+      (binder 0 flat
+        (type
+          (function
+            (binder 0 shares
+              (type
+                (name Nat)))
+            (result
+              (call
+                (name NoSize)
+                (arg
+                  (call
+                    (name R)
+                    (arg
+                      (name shares)))))))))
+      (binder 0 outside
+        (type
+          (call
+            (name Lt)
+            (arg
+              (name zero))
+            (arg
+              (name shares)))))
+      (result
+        (call
+          (name Pools)
+          (arg
+            (name region)))))))
+(axiom (pub) dissolve
+  (type
+    (function
+      (binder 0 region
+        (type
+          (name Region)))
+      (binder 0 R
+        (type
+          (function
+            (binder 0 shares
+              (type
+                (name Nat)))
+            (result
+              (type)))))
+      (binder 1 opened
+        (type
+          (call
+            (name Opened)
+            (arg
+              (name region))
+            (arg
+              (name R))
+            (arg
+              (name zero)))))
+      (result
+        (call
+          (name Pools)
+          (arg
+            (name region)))))))

@@ -1,0 +1,356 @@
+(extern (pub) u64
+  (type
+    (type)))
+(axiom (pub) nat
+  (type
+    (function
+      (binder 0 x
+        (type
+          (name u64)))
+      (result
+        (name Nat)))))
+(def (pub) pow2_64
+  (type
+    (name Nat))
+  (number 18446744073709551616))
+(axiom (pub) u64_bound
+  (type
+    (function
+      (binder 0 x
+        (type
+          (name u64)))
+      (result
+        (call
+          (name Lt)
+          (arg
+            (call
+              (name nat)
+              (arg
+                (name x))))
+          (arg
+            (name pow2_64)))))))
+(axiom (pub) copy_u64
+  (type
+    (call
+      (name Copy)
+      (arg
+        (name u64)))))
+(axiom (pub) nat_inj
+  (type
+    (function
+      (binder 0 a
+        (type
+          (name u64)))
+      (binder 0 b
+        (type
+          (name u64)))
+      (binder 0 same
+        (type
+          (call
+            (name Eq)
+            (arg
+              (name Nat))
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name a))))
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name b)))))))
+      (result
+        (call
+          (name Eq)
+          (arg
+            (name u64))
+          (arg
+            (name a))
+          (arg
+            (name b)))))))
+(extern (pub) lt_u64
+  (type
+    (function
+      (binder * a
+        (type
+          (name u64)))
+      (binder * b
+        (type
+          (name u64)))
+      (result
+        (call
+          (name Dec)
+          (arg
+            (call
+              (name Lt)
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name a))))
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name b)))))))))))
+(extern (pub) eq_u64
+  (type
+    (function
+      (binder * a
+        (type
+          (name u64)))
+      (binder * b
+        (type
+          (name u64)))
+      (result
+        (call
+          (name Dec)
+          (arg
+            (call
+              (name Eq)
+              (arg
+                (name u64))
+              (arg
+                (name a))
+              (arg
+                (name b)))))))))
+(extern (pub) succ_u64
+  (type
+    (function
+      (binder * x
+        (type
+          (name u64)))
+      (binder 0 no_overflow
+        (type
+          (call
+            (name Lt)
+            (arg
+              (call
+                (name succ)
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (name x))))))
+            (arg
+              (name pow2_64)))))
+      (result
+        (tuple_type
+          (self out)
+          (binder * y
+            (type
+              (name u64)))
+          (binder 0 eq
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (name Nat))
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (path
+                        (name out)
+                        y))))
+                (arg
+                  (call
+                    (name succ)
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name x))))))))))))))
+(extern (pub) sub_u64
+  (type
+    (function
+      (binder * a
+        (type
+          (name u64)))
+      (binder * b
+        (type
+          (name u64)))
+      (binder 0 no_underflow
+        (type
+          (call
+            (name Le)
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name b))))
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name a)))))))
+      (result
+        (tuple_type
+          (self out)
+          (binder * diff
+            (type
+              (name u64)))
+          (binder 0 eq
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (name Nat))
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (path
+                        (name out)
+                        diff))))
+                (arg
+                  (call
+                    (name sub)
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name a))))
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name b))))))))))))))
+(extern (pub) half_u64
+  (type
+    (function
+      (binder * x
+        (type
+          (name u64)))
+      (result
+        (tuple_type
+          (self out)
+          (binder * h
+            (type
+              (name u64)))
+          (binder 0 eq
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (name Nat))
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (path
+                        (name out)
+                        h))))
+                (arg
+                  (call
+                    (name half)
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name x))))))))))))))
+(extern (pub) add_u64
+  (type
+    (function
+      (binder * a
+        (type
+          (name u64)))
+      (binder * b
+        (type
+          (name u64)))
+      (binder 0 no_overflow
+        (type
+          (call
+            (name Lt)
+            (arg
+              (call
+                (name add)
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (name a))))
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (name b))))))
+            (arg
+              (name pow2_64)))))
+      (result
+        (tuple_type
+          (self out)
+          (binder * sum
+            (type
+              (name u64)))
+          (binder 0 eq
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (name Nat))
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (path
+                        (name out)
+                        sum))))
+                (arg
+                  (call
+                    (name add)
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name a))))
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name b))))))))))))))
+(extern (pub) add_u64_checked
+  (type
+    (function
+      (binder * a
+        (type
+          (name u64)))
+      (binder * b
+        (type
+          (name u64)))
+      (result
+        (call
+          (name Option)
+          (arg
+            (tuple_type
+              (self out)
+              (binder * sum
+                (type
+                  (name u64)))
+              (binder 0 eq
+                (type
+                  (call
+                    (name Eq)
+                    (arg
+                      (name Nat))
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (path
+                            (name out)
+                            sum))))
+                    (arg
+                      (call
+                        (name add)
+                        (arg
+                          (call
+                            (name nat)
+                            (arg
+                              (name a))))
+                        (arg
+                          (call
+                            (name nat)
+                            (arg
+                              (name b))))))))))))))))

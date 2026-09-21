@@ -1,0 +1,7 @@
+error[LUS0001]: syntax error: there is no tuple of one
+ --> compiler/tests/syntax/fail/tuple_of_one.lus:6:10
+  |
+6 | single = (a,);   //~ ERROR LUS0001
+  |          ^^^^
+  = found: `)`
+1 error

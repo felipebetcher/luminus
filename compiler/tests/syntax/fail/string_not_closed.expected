@@ -1,0 +1,6 @@
+error[LUS0003]: a string is not closed
+ --> compiler/tests/syntax/fail/string_not_closed.lus:6:12
+  |
+6 | greeting = "hello
+  |            ^
+1 error

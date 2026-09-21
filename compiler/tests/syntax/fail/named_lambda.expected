@@ -1,0 +1,7 @@
+error[LUS0001]: syntax error: a function with a name declares its result: write `-> T` after the `)`, or drop the name
+ --> compiler/tests/syntax/fail/named_lambda.lus:6:18
+  |
+6 | named = function f(a) { a; };   //~ ERROR LUS0001
+  |                  ^
+  = found: a name
+1 error

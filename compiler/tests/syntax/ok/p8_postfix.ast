@@ -1,0 +1,20 @@
+(def curried
+  (call
+    (call
+      (name f)
+      (arg
+        (name x)))
+    (arg
+      (name y))))
+(def mixed
+  (path
+    (call
+      (path
+        (name a)
+        b)
+      (arg
+        (name c)))
+    d))
+(def empty
+  (call
+    (name g)))

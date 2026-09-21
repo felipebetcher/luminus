@@ -1,0 +1,14 @@
+error[LUS0006]: an import after a definition: imports come before the first definition of a file
+ --> two_errors.lus:4:1
+  |
+4 | import vec;
+  | ^^^^^^
+note: the first statement that is not an import
+ --> two_errors.lus:3:1
+
+error[LUS0001]: syntax error: there is no tuple of one
+ --> two_errors.lus:5:9
+  |
+5 | other = (b,);
+  |         ^^^^
+  = found: `)`

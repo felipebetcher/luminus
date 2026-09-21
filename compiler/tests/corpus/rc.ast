@@ -1,0 +1,1061 @@
+(import memory
+  (names Ptr Heap Block CellPerm alloc_cell free_cell read write take_cell clear_cell))
+(import pool
+  (names Region Pools Share))
+(def Cells
+  (type_def
+    (params
+      (binder 0 T
+        (type
+          (type)))
+      (binder 0 count_ptr
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (name u64)))))
+      (binder 0 value_ptr
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (name T)))))
+      (binder 0 value
+        (type
+          (name T)))
+      (binder 0 shares
+        (type
+          (name Nat))))
+    (ctor_decl cells
+      (fields
+        (binder 0 count
+          (type
+            (name u64)))
+        (binder 0 count_ok
+          (type
+            (call
+              (name Eq)
+              (arg
+                (name Nat))
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name count))))
+              (arg
+                (name shares)))))
+        (binder 1 count_perm
+          (type
+            (call
+              (name CellPerm)
+              (arg
+                (name u64))
+              (arg
+                (name count_ptr))
+              (arg
+                (call
+                  (name init)
+                  (arg
+                    (name count))))
+              (arg
+                (name whole)))))
+        (binder 1 value_perm
+          (type
+            (call
+              (name CellPerm)
+              (arg
+                (name T))
+              (arg
+                (name value_ptr))
+              (arg
+                (call
+                  (name init)
+                  (arg
+                    (name value))))
+              (arg
+                (name whole)))))
+        (binder 1 count_block
+          (type
+            (call
+              (name Block)
+              (arg
+                (name u64))
+              (arg
+                (name count_ptr))
+              (arg
+                (number 1)))))
+        (binder 1 value_block
+          (type
+            (call
+              (name Block)
+              (arg
+                (name T))
+              (arg
+                (name value_ptr))
+              (arg
+                (number 1)))))))))
+(def (pub) Rc
+  (type_def
+    (params
+      (binder 0 region
+        (type
+          (name Region)))
+      (binder 0 T
+        (type
+          (type)))
+      (binder 0 value
+        (type
+          (name T))))
+    (ctor_decl rc
+      (fields
+        (binder * count_ptr
+          (type
+            (call
+              (name Ptr)
+              (arg
+                (name u64)))))
+        (binder * value_ptr
+          (type
+            (call
+              (name Ptr)
+              (arg
+                (name T)))))
+        (binder 1 share
+          (type
+            (call
+              (name Share)
+              (arg
+                (name region))
+              (arg
+                (lambda
+                  (field_pat
+                    (name shares))
+                  (body
+                    (block
+                      (expr
+                        (call
+                          (name Cells)
+                          (arg
+                            (name T))
+                          (arg
+                            (name count_ptr))
+                          (arg
+                            (name value_ptr))
+                          (arg
+                            (name value))
+                          (arg
+                            (name shares)))))))))))))))
+(def (pub) new
+  (function
+    (binder 0 region
+      (type
+        (name Region)))
+    (binder 0 T
+      (type
+        (type)))
+    (binder 1 pools
+      (type
+        (call
+          (name Pools)
+          (arg
+            (name region)))))
+    (binder 1 heap
+      (type
+        (name Heap)))
+    (binder 1 value
+      (type
+        (name T)))
+    (result
+      (tuple_type
+        (binder 1 pools
+          (type
+            (call
+              (name Pools)
+              (arg
+                (name region)))))
+        (binder 1 heap
+          (type
+            (name Heap)))
+        (binder 1 made
+          (type
+            (call
+              (name Result)
+              (arg
+                (call
+                  (name Rc)
+                  (arg
+                    (name region))
+                  (arg
+                    (name T))
+                  (arg
+                    (name value))))
+              (arg
+                (tuple_type
+                  (self out)
+                  (binder 1 got
+                    (type
+                      (name T)))
+                  (binder 0 same
+                    (type
+                      (call
+                        (name Eq)
+                        (arg
+                          (name T))
+                        (arg
+                          (path
+                            (name out)
+                            got))
+                        (arg
+                          (name value))))))))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name heap))
+            (field_pat
+              (name count_cell)))
+          (call
+            (name alloc_cell)
+            (arg
+              (name heap))
+            (arg T
+              (name u64))))
+        (let
+          (ctor some
+            (field_pat
+              (tuple
+                (field_pat
+                  (name count_ptr))
+                (field_pat
+                  (name count_block))
+                (field_pat
+                  (name count_perm)))))
+          (name count_cell)
+          (else
+            (branch
+              (name none)
+              (tuple
+                (arg
+                  (name pools))
+                (arg
+                  (name heap))
+                (arg
+                  (call
+                    (name error)
+                    (arg
+                      (tuple
+                        (arg
+                          (name value))
+                        (arg
+                          (name refl))))))))))
+        (let
+          (tuple
+            (field_pat
+              (name heap))
+            (field_pat
+              (name value_cell)))
+          (call
+            (name alloc_cell)
+            (arg
+              (name heap))
+            (arg T
+              (name T))))
+        (let
+          (ctor some
+            (field_pat
+              (tuple
+                (field_pat
+                  (name value_ptr))
+                (field_pat
+                  (name value_block))
+                (field_pat
+                  (name value_perm)))))
+          (name value_cell)
+          (else
+            (branch
+              (name none)
+              (block
+                (let
+                  (name heap)
+                  (call
+                    (name free_cell)
+                    (arg
+                      (name heap))
+                    (arg
+                      (name count_ptr))
+                    (arg
+                      (name count_block))
+                    (arg
+                      (name count_perm))))
+                (expr
+                  (tuple
+                    (arg
+                      (name pools))
+                    (arg
+                      (name heap))
+                    (arg
+                      (call
+                        (name error)
+                        (arg
+                          (tuple
+                            (arg
+                              (name value))
+                            (arg
+                              (name refl))))))))))))
+        (let
+          (name count_perm)
+          (call
+            (name write)
+            (arg
+              (name count_ptr))
+            (arg
+              (name count_perm))
+            (arg
+              (number 1))))
+        (let
+          (name value_perm)
+          (call
+            (name write)
+            (arg
+              (name value_ptr))
+            (arg
+              (name value_perm))
+            (arg
+              (name value))))
+        (let
+          (name content)
+          (type
+            (call
+              (name Cells)
+              (arg
+                (name T))
+              (arg
+                (name count_ptr))
+              (arg
+                (name value_ptr))
+              (arg
+                (name value))
+              (arg
+                (call
+                  (name succ)
+                  (arg
+                    (name zero))))))
+          (call
+            (name cells)
+            (arg
+              (name refl))
+            (arg
+              (name count_perm))
+            (arg
+              (name value_perm))
+            (arg
+              (name count_block))
+            (arg
+              (name value_block))))
+        (let
+          (tuple
+            (field_pat
+              (name pools))
+            (field_pat
+              (name share)))
+          (call
+            (path
+              (name pool)
+              new)
+            (arg
+              (name pools))
+            (arg
+              (name content))
+            (arg
+              (hole))
+            (arg R
+              (lambda
+                (field_pat
+                  (name shares))
+                (body
+                  (block
+                    (expr
+                      (call
+                        (name Cells)
+                        (arg
+                          (name T))
+                        (arg
+                          (name count_ptr))
+                        (arg
+                          (name value_ptr))
+                        (arg
+                          (name value))
+                        (arg
+                          (name shares))))))))))
+        (expr
+          (tuple
+            (arg
+              (name pools))
+            (arg
+              (name heap))
+            (arg
+              (call
+                (name ok)
+                (arg
+                  (call
+                    (name rc)
+                    (arg
+                      (name count_ptr))
+                    (arg
+                      (name value_ptr))
+                    (arg
+                      (name share))))))))))))
+(def (pub) get
+  (function
+    (binder 0 region
+      (type
+        (name Region)))
+    (binder 0 T
+      (type
+        (type)))
+    (binder 0 value
+      (type
+        (name T)))
+    (binder 1 pools
+      (type
+        (call
+          (name Pools)
+          (arg
+            (name region)))))
+    (binder 1 handle
+      (type
+        (call
+          (name Rc)
+          (arg
+            (name region))
+          (arg
+            (name T))
+          (arg
+            (name value)))))
+    (binder 0 copy
+      (type
+        (call
+          (name Copy)
+          (arg
+            (name T)))))
+    (result
+      (tuple_type
+        (self out)
+        (binder 1 pools
+          (type
+            (call
+              (name Pools)
+              (arg
+                (name region)))))
+        (binder * got
+          (type
+            (name T)))
+        (binder 0 same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (name T))
+              (arg
+                (path
+                  (name out)
+                  got))
+              (arg
+                (name value)))))
+        (binder 1 handle
+          (type
+            (call
+              (name Rc)
+              (arg
+                (name region))
+              (arg
+                (name T))
+              (arg
+                (name value)))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name opened))
+            (field_pat
+              (name content)))
+          (call
+            (path
+              (name pool)
+              open)
+            (arg
+              (name pools))
+            (arg
+              (path
+                (name handle)
+                share))
+            (arg
+              (hole))))
+        (let
+          (tuple
+            (field_pat
+              (name opened))
+            (field_pat
+              (path handle share)))
+          (call
+            (path
+              (name pool)
+              issue)
+            (arg
+              (name opened))))
+        (let
+          (tuple
+            (field_pat
+              (name found))
+            (field_pat
+              (name same))
+            (field_pat
+              (path content value_perm)))
+          (call
+            (name read)
+            (arg
+              (path
+                (name handle)
+                value_ptr))
+            (arg
+              (path
+                (name content)
+                value_perm))
+            (arg
+              (name copy))))
+        (let
+          (name pools)
+          (call
+            (path
+              (name pool)
+              close)
+            (arg
+              (name opened))
+            (arg
+              (name content))
+            (arg
+              (hole))
+            (arg
+              (hole))))
+        (expr
+          (tuple
+            (arg
+              (name pools))
+            (arg
+              (name found))
+            (arg
+              (name same))
+            (arg
+              (name handle))))))))
+(def (pub) clone
+  (function
+    (binder 0 region
+      (type
+        (name Region)))
+    (binder 0 T
+      (type
+        (type)))
+    (binder 0 value
+      (type
+        (name T)))
+    (binder 1 pools
+      (type
+        (call
+          (name Pools)
+          (arg
+            (name region)))))
+    (binder 1 handle
+      (type
+        (call
+          (name Rc)
+          (arg
+            (name region))
+          (arg
+            (name T))
+          (arg
+            (name value)))))
+    (result
+      (tuple_type
+        (binder 1 pools
+          (type
+            (call
+              (name Pools)
+              (arg
+                (name region)))))
+        (binder 1 handle
+          (type
+            (call
+              (name Rc)
+              (arg
+                (name region))
+              (arg
+                (name T))
+              (arg
+                (name value)))))
+        (binder 1 cloned
+          (type
+            (call
+              (name Option)
+              (arg
+                (call
+                  (name Rc)
+                  (arg
+                    (name region))
+                  (arg
+                    (name T))
+                  (arg
+                    (name value)))))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name opened))
+            (field_pat
+              (name content)))
+          (call
+            (path
+              (name pool)
+              open)
+            (arg
+              (name pools))
+            (arg
+              (path
+                (name handle)
+                share))
+            (arg
+              (hole))))
+        (let
+          (tuple
+            (field_pat
+              (name opened))
+            (field_pat
+              (path handle share)))
+          (call
+            (path
+              (name pool)
+              issue)
+            (arg
+              (name opened))))
+        (let
+          (tuple
+            (field_pat
+              (name count))
+            (field_pat
+              (name count_eq))
+            (field_pat
+              (path content count_perm)))
+          (call
+            (name read)
+            (arg
+              (path
+                (name handle)
+                count_ptr))
+            (arg
+              (path
+                (name content)
+                count_perm))
+            (arg
+              (name copy_u64))))
+        (let
+          (ctor some
+            (field_pat
+              (tuple
+                (field_pat
+                  (name count1))
+                (field_pat
+                  (name count1_eq)))))
+          (call
+            (name add_u64_checked)
+            (arg
+              (number 1))
+            (arg
+              (name count)))
+          (else
+            (branch
+              (name none)
+              (block
+                (let
+                  (name pools)
+                  (call
+                    (path
+                      (name pool)
+                      close)
+                    (arg
+                      (name opened))
+                    (arg
+                      (name content))
+                    (arg
+                      (hole))
+                    (arg
+                      (hole))))
+                (expr
+                  (tuple
+                    (arg
+                      (name pools))
+                    (arg
+                      (name handle))
+                    (arg
+                      (name none))))))))
+        (let
+          (tuple
+            (field_pat
+              (name opened))
+            (field_pat
+              (name second)))
+          (call
+            (path
+              (name pool)
+              issue)
+            (arg
+              (name opened))))
+        (let
+          (name count_perm)
+          (call
+            (name write)
+            (arg
+              (path
+                (name handle)
+                count_ptr))
+            (arg
+              (call
+                (name clear_cell)
+                (arg
+                  (path
+                    (name content)
+                    count_perm))
+                (arg
+                  (name copy_u64))))
+            (arg
+              (name count1))))
+        (let
+          (name pools)
+          (call
+            (path
+              (name pool)
+              close)
+            (arg
+              (name opened))
+            (arg
+              (call
+                (name cells)
+                (arg
+                  (hole))
+                (arg
+                  (name count_perm))
+                (arg
+                  (path
+                    (name content)
+                    value_perm))
+                (arg
+                  (path
+                    (name content)
+                    count_block))
+                (arg
+                  (path
+                    (name content)
+                    value_block))))
+            (arg
+              (hole))
+            (arg
+              (hole))))
+        (expr
+          (tuple
+            (arg
+              (name pools))
+            (arg
+              (name handle))
+            (arg
+              (call
+                (name some)
+                (arg
+                  (call
+                    (name rc)
+                    (arg
+                      (path
+                        (name handle)
+                        count_ptr))
+                    (arg
+                      (path
+                        (name handle)
+                        value_ptr))
+                    (arg
+                      (name second))))))))))))
+(def (pub) release
+  (function
+    (binder 0 region
+      (type
+        (name Region)))
+    (binder 0 T
+      (type
+        (type)))
+    (binder 0 value
+      (type
+        (name T)))
+    (binder 1 pools
+      (type
+        (call
+          (name Pools)
+          (arg
+            (name region)))))
+    (binder 1 heap
+      (type
+        (name Heap)))
+    (binder 1 handle
+      (type
+        (call
+          (name Rc)
+          (arg
+            (name region))
+          (arg
+            (name T))
+          (arg
+            (name value)))))
+    (result
+      (tuple_type
+        (binder 1 pools
+          (type
+            (call
+              (name Pools)
+              (arg
+                (name region)))))
+        (binder 1 heap
+          (type
+            (name Heap)))
+        (binder 1 returned
+          (type
+            (call
+              (name Option)
+              (arg
+                (tuple_type
+                  (self out)
+                  (binder 1 got
+                    (type
+                      (name T)))
+                  (binder 0 same
+                    (type
+                      (call
+                        (name Eq)
+                        (arg
+                          (name T))
+                        (arg
+                          (path
+                            (name out)
+                            got))
+                        (arg
+                          (name value))))))))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name opened))
+            (field_pat
+              (name content))
+            (field_pat others
+              (name others)))
+          (call
+            (path
+              (name pool)
+              open)
+            (arg
+              (name pools))
+            (arg
+              (path
+                (name handle)
+                share))
+            (arg
+              (hole))))
+        (let
+          (tuple
+            (field_pat
+              (name count))
+            (field_pat
+              (name count_eq))
+            (field_pat
+              (path content count_perm)))
+          (call
+            (name read)
+            (arg
+              (path
+                (name handle)
+                count_ptr))
+            (arg
+              (path
+                (name content)
+                count_perm))
+            (arg
+              (name copy_u64))))
+        (let
+          (ctor no
+            (field_pat
+              (name not_more)))
+          (binary <
+            (number 1)
+            (name count))
+          (else
+            (branch
+              (ctor yes
+                (field_pat
+                  (name has_more)))
+              (block
+                (let
+                  (name count1)
+                  (binary -
+                    (name count)
+                    (number 1)))
+                (let
+                  (name count_perm)
+                  (call
+                    (name write)
+                    (arg
+                      (path
+                        (name handle)
+                        count_ptr))
+                    (arg
+                      (call
+                        (name clear_cell)
+                        (arg
+                          (path
+                            (name content)
+                            count_perm))
+                        (arg
+                          (name copy_u64))))
+                    (arg
+                      (name count1))))
+                (let
+                  (name pools)
+                  (call
+                    (path
+                      (name pool)
+                      close)
+                    (arg
+                      (name opened))
+                    (arg
+                      (call
+                        (name cells)
+                        (arg
+                          (hole))
+                        (arg
+                          (name count_perm))
+                        (arg
+                          (path
+                            (name content)
+                            value_perm))
+                        (arg
+                          (path
+                            (name content)
+                            count_block))
+                        (arg
+                          (path
+                            (name content)
+                            value_block))))
+                    (arg
+                      (hole))
+                    (arg
+                      (hole))))
+                (expr
+                  (tuple
+                    (arg
+                      (name pools))
+                    (arg
+                      (name heap))
+                    (arg
+                      (name none))))))))
+        (let
+          (name last)
+          (type
+            (call
+              (name Eq)
+              (arg
+                (name Nat))
+              (arg
+                (name others))
+              (arg
+                (name zero))))
+          (hole))
+        (let
+          (name refl)
+          (name last))
+        (let
+          (name pools)
+          (call
+            (path
+              (name pool)
+              dissolve)
+            (arg
+              (name opened))))
+        (let
+          (name heap)
+          (call
+            (name free_cell)
+            (arg
+              (name heap))
+            (arg
+              (path
+                (name handle)
+                count_ptr))
+            (arg
+              (path
+                (name content)
+                count_block))
+            (arg
+              (call
+                (name clear_cell)
+                (arg
+                  (path
+                    (name content)
+                    count_perm))
+                (arg
+                  (name copy_u64))))))
+        (let
+          (tuple
+            (field_pat
+              (name found))
+            (field_pat
+              (name same))
+            (field_pat
+              (name value_perm)))
+          (call
+            (name take_cell)
+            (arg
+              (path
+                (name handle)
+                value_ptr))
+            (arg
+              (path
+                (name content)
+                value_perm))))
+        (let
+          (name heap)
+          (call
+            (name free_cell)
+            (arg
+              (name heap))
+            (arg
+              (path
+                (name handle)
+                value_ptr))
+            (arg
+              (path
+                (name content)
+                value_block))
+            (arg
+              (name value_perm))))
+        (expr
+          (tuple
+            (arg
+              (name pools))
+            (arg
+              (name heap))
+            (arg
+              (call
+                (name some)
+                (arg
+                  (tuple
+                    (arg
+                      (name found))
+                    (arg
+                      (name same))))))))))))

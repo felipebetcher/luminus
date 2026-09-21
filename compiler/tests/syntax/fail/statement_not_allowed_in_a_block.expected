@@ -1,0 +1,16 @@
+error[LUS0005]: a statement that is not allowed here: `pub` is not allowed in a block
+ --> compiler/tests/syntax/fail/statement_not_allowed_in_a_block.lus:7:5
+  |
+7 |     pub helper = 1;   //~ ERROR LUS0005
+  |     ^^^
+  = statement: `pub`
+  = place: a block
+
+error[LUS0005]: a statement that is not allowed here: a declaration with no value is not allowed in a block
+ --> compiler/tests/syntax/fail/statement_not_allowed_in_a_block.lus:8:5
+  |
+8 |     count: u64;       //~ ERROR LUS0005
+  |     ^^^^^
+  = statement: a declaration with no value
+  = place: a block
+2 errors

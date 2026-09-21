@@ -1,0 +1,313 @@
+(import vec
+  (names Vec))
+(def Holds
+  (type_def
+    (params
+      (binder 0 items
+        (type
+          (call
+            (name List)
+            (arg
+              (name u64)))))
+      (binder 0 key
+        (type
+          (name u64)))
+      (binder 0 index
+        (type
+          (name u64))))
+    (ctor_decl holds
+      (fields
+        (binder 0 in_bounds
+          (type
+            (call
+              (name Lt)
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name index))))
+              (arg
+                (call
+                  (name length)
+                  (arg
+                    (name items)))))))
+        (binder 0 same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (name u64))
+              (arg
+                (call
+                  (name nth)
+                  (arg
+                    (name items))
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name index))))
+                  (arg
+                    (name in_bounds))))
+              (arg
+                (name key)))))))))
+(def Found
+  (function
+    (binder 0 items
+      (type
+        (call
+          (name List)
+          (arg
+            (name u64)))))
+    (binder 0 key
+      (type
+        (name u64)))
+    (result
+      (type))
+    (body
+      (block
+        (expr
+          (call
+            (name Option)
+            (arg
+              (tuple_type
+                (self out)
+                (binder * index
+                  (type
+                    (name u64)))
+                (binder 0 holds
+                  (type
+                    (call
+                      (name Holds)
+                      (arg
+                        (name items))
+                      (arg
+                        (name key))
+                      (arg
+                        (path
+                          (name out)
+                          index)))))))))))))
+(def (pub) binary_search
+  (function
+    (binder 0 items
+      (type
+        (call
+          (name List)
+          (arg
+            (name u64)))))
+    (binder 1 vector
+      (type
+        (call
+          (name Vec)
+          (arg
+            (name u64))
+          (arg
+            (name items)))))
+    (binder * key
+      (type
+        (name u64)))
+    (result
+      (tuple_type
+        (binder 1 found
+          (type
+            (call
+              (name Found)
+              (arg
+                (name items))
+              (arg
+                (name key)))))
+        (binder 1 vector
+          (type
+            (call
+              (name Vec)
+              (arg
+                (name u64))
+              (arg
+                (name items)))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name count))
+            (field_pat
+              (name count_ok))
+            (field_pat
+              (name vector)))
+          (call
+            (path
+              (name vec)
+              size)
+            (arg
+              (name vector))))
+        (expr
+          (loop search
+            (loop_state vector)
+            (loop_state lower
+              (type
+                (name u64))
+              (number 0))
+            (loop_state upper
+              (name count))
+            (loop_state upper_ok
+              (type
+                (call
+                  (name Le)
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name upper))))
+                  (arg
+                    (call
+                      (name length)
+                      (arg
+                        (name items))))))
+              (hole))
+            (decreases
+              (call
+                (name sub)
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (name upper))))
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (name lower))))))
+            (body
+              (block
+                (let
+                  (ctor yes
+                    (field_pat
+                      (name nonempty)))
+                  (binary <
+                    (name lower)
+                    (name upper))
+                  (else
+                    (branch
+                      (ctor no
+                        (field_pat
+                          (wildcard)))
+                      (tuple
+                        (arg
+                          (name none))
+                        (arg
+                          (name vector))))))
+                (let
+                  (name mid)
+                  (binary +
+                    (name lower)
+                    (binary /
+                      (binary -
+                        (name upper)
+                        (name lower))
+                      (number 2))))
+                (let
+                  (name mid_ok)
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (call
+                          (name nat)
+                          (arg
+                            (name mid))))
+                      (arg
+                        (call
+                          (name length)
+                          (arg
+                            (name items))))))
+                  (hole))
+                (let
+                  (tuple
+                    (field_pat
+                      (name found))
+                    (field_pat
+                      (name found_eq))
+                    (field_pat
+                      (name vector)))
+                  (call
+                    (path
+                      (name vec)
+                      get)
+                    (arg
+                      (name vector))
+                    (arg
+                      (name mid))
+                    (arg
+                      (name copy_u64))
+                    (arg in_bounds
+                      (name mid_ok))))
+                (expr
+                  (match
+                    (binary ==
+                      (name found)
+                      (name key))
+                    (branch
+                      (ctor yes
+                        (field_pat
+                          (name same)))
+                      (tuple
+                        (arg
+                          (call
+                            (name some)
+                            (arg
+                              (tuple
+                                (arg
+                                  (name mid))
+                                (arg
+                                  (call
+                                    (name holds)
+                                    (arg
+                                      (call
+                                        (name trans)
+                                        (arg
+                                          (call
+                                            (name sym)
+                                            (arg
+                                              (name found_eq))))
+                                        (arg
+                                          (name same))))))))))
+                        (arg
+                          (name vector))))
+                    (branch
+                      (ctor no
+                        (field_pat
+                          (wildcard)))
+                      (match
+                        (binary <
+                          (name key)
+                          (name found))
+                        (branch
+                          (ctor yes
+                            (field_pat
+                              (wildcard)))
+                          (call
+                            (name search)
+                            (arg
+                              (name vector))
+                            (arg
+                              (name lower))
+                            (arg
+                              (name mid))
+                            (arg
+                              (hole))))
+                        (branch
+                          (ctor no
+                            (field_pat
+                              (wildcard)))
+                          (call
+                            (name search)
+                            (arg
+                              (name vector))
+                            (arg
+                              (binary +
+                                (name mid)
+                                (number 1)))
+                            (arg
+                              (name upper))
+                            (arg
+                              (name upper_ok))))))))))))))))

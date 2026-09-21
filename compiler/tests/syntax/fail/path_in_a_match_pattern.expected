@@ -1,0 +1,7 @@
+error[LUS0001]: syntax error: a path rebinds a field, which only a binding does
+ --> compiler/tests/syntax/fail/path_in_a_match_pattern.lus:8:10
+  |
+8 |         a.b => 1,   //~ ERROR LUS0001
+  |          ^
+  = found: `.`
+1 error

@@ -1,0 +1,33 @@
+(def pick
+  (function
+    (binder * which
+      (type
+        (name Dec)))
+    (binder 1 value
+      (type
+        (name u64)))
+    (result
+      (call
+        (name Motive)
+        (arg
+          (name which))))
+    (body
+      (block
+        (expr
+          (match
+            (name which)
+            (motive w
+              (call
+                (name Motive)
+                (arg
+                  (name w))))
+            (branch
+              (ctor yes
+                (field_pat
+                  (wildcard)))
+              (name value))
+            (branch
+              (ctor no
+                (field_pat
+                  (wildcard)))
+              (name value))))))))

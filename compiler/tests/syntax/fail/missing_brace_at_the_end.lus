@@ -1,11 +1,9 @@
 // missing_brace_at_the_end.lus
 // A block that no `}` closes. P13 makes this one LUS0001 at the end of the
-// file. The span of the end of file is empty at the last byte of the text, so
-// the line of the error is the last line of the file. This file therefore
-// ends on the marker below, with no line end after it: a file that ended with
-// one would put the end of the text on a line that no marker can point at,
-// because a marker only ever points up.
+// file. The span of the end of the file is empty at the end of the last
+// token (P14), which is the `;` below, so the error is on that line and
+// never on a line the file does not have.
 
 value = function () -> u64 {
     1;
-//~ ERROR LUS0001
+//~^ ERROR LUS0001

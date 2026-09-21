@@ -1,0 +1,8 @@
+error[LUS0001]: syntax error: found `{`, expected `decreases` or `unbounded`
+ --> compiler/tests/syntax/fail/loop_without_ends.lus:6:19
+  |
+6 | spin = loop go(n) { go(n); };   //~ ERROR LUS0001
+  |                   ^
+  = found: `{`
+  = expected: `decreases`, `unbounded`
+1 error

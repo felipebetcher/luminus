@@ -1,0 +1,2378 @@
+(def (pub) Unit
+  (type_def
+    (ctor_decl (pub) unit)))
+(def (pub) Empty
+  (type_def))
+(def (pub) Not
+  (function
+    (binder 0 P
+      (type
+        (type)))
+    (result
+      (type))
+    (body
+      (block
+        (expr
+          (function
+            (binder 0 proof
+              (type
+                (name P)))
+            (result
+              (name Empty))))))))
+(def (pub) Eq
+  (type_def
+    (self Eq)
+    (params
+      (binder 0 T
+        (type
+          (type)))
+      (binder 0 left
+        (type
+          (name T)))
+      (binder 0 right
+        (type
+          (name T))))
+    (ctor_decl (pub) refl
+      (result
+        (call
+          (name Eq)
+          (arg
+            (name T))
+          (arg
+            (name left))
+          (arg
+            (name left)))))))
+(def (pub) sym
+  (function
+    (binder 0 T
+      (type
+        (type)))
+    (binder 0 a
+      (type
+        (name T)))
+    (binder 0 b
+      (type
+        (name T)))
+    (binder 0 eq
+      (type
+        (call
+          (name Eq)
+          (arg
+            (name T))
+          (arg
+            (name a))
+          (arg
+            (name b)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (name T))
+        (arg
+          (name b))
+        (arg
+          (name a))))
+    (body
+      (block
+        (expr
+          (match
+            (name eq)
+            (branch
+              (name refl)
+              (name refl))))))))
+(def (pub) trans
+  (function
+    (binder 0 T
+      (type
+        (type)))
+    (binder 0 a
+      (type
+        (name T)))
+    (binder 0 b
+      (type
+        (name T)))
+    (binder 0 c
+      (type
+        (name T)))
+    (binder 0 ab
+      (type
+        (call
+          (name Eq)
+          (arg
+            (name T))
+          (arg
+            (name a))
+          (arg
+            (name b)))))
+    (binder 0 bc
+      (type
+        (call
+          (name Eq)
+          (arg
+            (name T))
+          (arg
+            (name b))
+          (arg
+            (name c)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (name T))
+        (arg
+          (name a))
+        (arg
+          (name c))))
+    (body
+      (block
+        (expr
+          (match
+            (name bc)
+            (branch
+              (name refl)
+              (name ab))))))))
+(def (pub) cong
+  (function
+    (binder 0 A
+      (type
+        (type)))
+    (binder 0 B
+      (type
+        (type)))
+    (binder 0 f
+      (type
+        (function
+          (binder 0 x
+            (type
+              (name A)))
+          (result
+            (name B)))))
+    (binder 0 a
+      (type
+        (name A)))
+    (binder 0 b
+      (type
+        (name A)))
+    (binder 0 eq
+      (type
+        (call
+          (name Eq)
+          (arg
+            (name A))
+          (arg
+            (name a))
+          (arg
+            (name b)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (name B))
+        (arg
+          (call
+            (name f)
+            (arg
+              (name a))))
+        (arg
+          (call
+            (name f)
+            (arg
+              (name b))))))
+    (body
+      (block
+        (expr
+          (match
+            (name eq)
+            (branch
+              (name refl)
+              (name refl))))))))
+(def (pub) cast
+  (function
+    (binder 0 T
+      (type
+        (type)))
+    (binder 0 from
+      (type
+        (name T)))
+    (binder 0 to
+      (type
+        (name T)))
+    (binder 0 Family
+      (type
+        (function
+          (binder 0 x
+            (type
+              (name T)))
+          (result
+            (type)))))
+    (binder 1 value
+      (type
+        (call
+          (name Family)
+          (arg
+            (name from)))))
+    (binder 0 eq
+      (type
+        (call
+          (name Eq)
+          (arg
+            (name T))
+          (arg
+            (name from))
+          (arg
+            (name to)))))
+    (result
+      (call
+        (name Family)
+        (arg
+          (name to))))
+    (body
+      (block
+        (expr
+          (match
+            (name eq)
+            (branch
+              (name refl)
+              (name value))))))))
+(def (pub) Option
+  (type_def
+    (params
+      (binder 0 T
+        (type
+          (type))))
+    (ctor_decl (pub) none)
+    (ctor_decl (pub) some
+      (fields
+        (binder 1 value
+          (type
+            (name T)))))))
+(def (pub) Result
+  (type_def
+    (params
+      (binder 0 T
+        (type
+          (type)))
+      (binder 0 E
+        (type
+          (type))))
+    (ctor_decl (pub) ok
+      (fields
+        (binder 1 value
+          (type
+            (name T)))))
+    (ctor_decl (pub) error
+      (fields
+        (binder 1 reason
+          (type
+            (name E)))))))
+(def (pub) Dec
+  (type_def
+    (params
+      (binder 0 P
+        (type
+          (type))))
+    (ctor_decl (pub) yes
+      (fields
+        (binder 0 proof
+          (type
+            (name P)))))
+    (ctor_decl (pub) no
+      (fields
+        (binder 0 refutation
+          (type
+            (call
+              (name Not)
+              (arg
+                (name P)))))))))
+(axiom (pub) Copy
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (result
+        (type)))))
+(def (pub) Many
+  (type_def
+    (params
+      (binder 0 T
+        (type
+          (type))))
+    (ctor_decl (pub) many
+      (fields
+        (binder * value
+          (type
+            (name T)))))))
+(extern (pub) to_many
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (binder 1 value
+        (type
+          (name T)))
+      (binder 0 copy
+        (type
+          (call
+            (name Copy)
+            (arg
+              (name T)))))
+      (result
+        (call
+          (name Many)
+          (arg
+            (name T)))))))
+(axiom (pub) NoSize
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (result
+        (type)))))
+(def (pub) Nat
+  (type_def
+    (self Nat)
+    (ctor_decl (pub) zero)
+    (ctor_decl (pub) succ
+      (fields
+        (binder * pred
+          (type
+            (name Nat)))))))
+(def (pub) add
+  (function
+    (self add)
+    (binder * a
+      (type
+        (name Nat)))
+    (binder * b
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (expr
+          (match
+            (name a)
+            (branch
+              (name zero)
+              (name b))
+            (branch
+              (ctor succ
+                (field_pat
+                  (name a1)))
+              (call
+                (name succ)
+                (arg
+                  (call
+                    (name add)
+                    (arg
+                      (name a1))
+                    (arg
+                      (name b))))))))))))
+(def (pub) sub
+  (function
+    (self sub)
+    (binder * a
+      (type
+        (name Nat)))
+    (binder * b
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (expr
+          (match
+            (name b)
+            (branch
+              (name zero)
+              (name a))
+            (branch
+              (ctor succ
+                (field_pat
+                  (name b1)))
+              (match
+                (name a)
+                (branch
+                  (name zero)
+                  (name zero))
+                (branch
+                  (ctor succ
+                    (field_pat
+                      (name a1)))
+                  (call
+                    (name sub)
+                    (arg
+                      (name a1))
+                    (arg
+                      (name b1))))))))))))
+(def (pub) half
+  (function
+    (self half)
+    (binder * n
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (expr
+          (match
+            (name n)
+            (branch
+              (name zero)
+              (name zero))
+            (branch
+              (ctor succ
+                (field_pat
+                  (name n1)))
+              (match
+                (name n1)
+                (branch
+                  (name zero)
+                  (name zero))
+                (branch
+                  (ctor succ
+                    (field_pat
+                      (name n2)))
+                  (call
+                    (name succ)
+                    (arg
+                      (call
+                        (name half)
+                        (arg
+                          (name n2))))))))))))))
+(def (pub) Le
+  (type_def
+    (self Le)
+    (params
+      (binder 0 m
+        (type
+          (name Nat)))
+      (binder 0 n
+        (type
+          (name Nat))))
+    (ctor_decl (pub) le_refl
+      (result
+        (call
+          (name Le)
+          (arg
+            (name m))
+          (arg
+            (name m)))))
+    (ctor_decl (pub) le_step
+      (fields
+        (binder 0 k
+          (type
+            (name Nat)))
+        (binder 0 rest
+          (type
+            (call
+              (name Le)
+              (arg
+                (name m))
+              (arg
+                (name k))))))
+      (result
+        (call
+          (name Le)
+          (arg
+            (name m))
+          (arg
+            (call
+              (name succ)
+              (arg
+                (name k)))))))))
+(def (pub) Lt
+  (function
+    (binder 0 m
+      (type
+        (name Nat)))
+    (binder 0 n
+      (type
+        (name Nat)))
+    (result
+      (type))
+    (body
+      (block
+        (expr
+          (call
+            (name Le)
+            (arg
+              (call
+                (name succ)
+                (arg
+                  (name m))))
+            (arg
+              (name n))))))))
+(def (pub) le_zero
+  (function
+    (self le_zero)
+    (binder 0 n
+      (type
+        (name Nat)))
+    (result
+      (call
+        (name Le)
+        (arg
+          (name zero))
+        (arg
+          (name n))))
+    (body
+      (block
+        (expr
+          (match
+            (name n)
+            (branch
+              (name zero)
+              (name le_refl))
+            (branch
+              (ctor succ
+                (field_pat
+                  (name pred)))
+              (call
+                (name le_step)
+                (arg
+                  (call
+                    (name le_zero)))))))))))
+(def (pub) le_succ_both
+  (function
+    (self le_succ_both)
+    (binder 0 m
+      (type
+        (name Nat)))
+    (binder 0 n
+      (type
+        (name Nat)))
+    (binder 0 le
+      (type
+        (call
+          (name Le)
+          (arg
+            (name m))
+          (arg
+            (name n)))))
+    (result
+      (call
+        (name Le)
+        (arg
+          (call
+            (name succ)
+            (arg
+              (name m))))
+        (arg
+          (call
+            (name succ)
+            (arg
+              (name n))))))
+    (body
+      (block
+        (expr
+          (match
+            (name le)
+            (branch
+              (name le_refl)
+              (name le_refl))
+            (branch
+              (ctor le_step
+                (field_pat
+                  (name rest)))
+              (call
+                (name le_step)
+                (arg
+                  (call
+                    (name le_succ_both)
+                    (arg
+                      (name rest))))))))))))
+(def (pub) le_trans
+  (function
+    (self le_trans)
+    (binder 0 a
+      (type
+        (name Nat)))
+    (binder 0 b
+      (type
+        (name Nat)))
+    (binder 0 c
+      (type
+        (name Nat)))
+    (binder 0 ab
+      (type
+        (call
+          (name Le)
+          (arg
+            (name a))
+          (arg
+            (name b)))))
+    (binder 0 bc
+      (type
+        (call
+          (name Le)
+          (arg
+            (name b))
+          (arg
+            (name c)))))
+    (result
+      (call
+        (name Le)
+        (arg
+          (name a))
+        (arg
+          (name c))))
+    (body
+      (block
+        (expr
+          (match
+            (name bc)
+            (branch
+              (name le_refl)
+              (name ab))
+            (branch
+              (ctor le_step
+                (field_pat
+                  (name rest)))
+              (call
+                (name le_step)
+                (arg
+                  (call
+                    (name le_trans)
+                    (arg
+                      (name ab))
+                    (arg
+                      (name rest))))))))))))
+(def (pub) le_of_succ_le
+  (function
+    (self le_of_succ_le)
+    (binder 0 m
+      (type
+        (name Nat)))
+    (binder 0 n
+      (type
+        (name Nat)))
+    (binder 0 le
+      (type
+        (call
+          (name Le)
+          (arg
+            (call
+              (name succ)
+              (arg
+                (name m))))
+          (arg
+            (name n)))))
+    (result
+      (call
+        (name Le)
+        (arg
+          (name m))
+        (arg
+          (name n))))
+    (body
+      (block
+        (expr
+          (match
+            (name le)
+            (branch
+              (name le_refl)
+              (call
+                (name le_step)
+                (arg
+                  (name le_refl))))
+            (branch
+              (ctor le_step
+                (field_pat
+                  (name rest)))
+              (call
+                (name le_step)
+                (arg
+                  (call
+                    (name le_of_succ_le)
+                    (arg
+                      (name rest))))))))))))
+(def (pub) le_pred_both
+  (function
+    (binder 0 m
+      (type
+        (name Nat)))
+    (binder 0 n
+      (type
+        (name Nat)))
+    (binder 0 le
+      (type
+        (call
+          (name Le)
+          (arg
+            (call
+              (name succ)
+              (arg
+                (name m))))
+          (arg
+            (call
+              (name succ)
+              (arg
+                (name n)))))))
+    (result
+      (call
+        (name Le)
+        (arg
+          (name m))
+        (arg
+          (name n))))
+    (body
+      (block
+        (expr
+          (match
+            (name le)
+            (branch
+              (name le_refl)
+              (name le_refl))
+            (branch
+              (ctor le_step
+                (field_pat
+                  (name rest)))
+              (call
+                (name le_of_succ_le)
+                (arg
+                  (name rest))))))))))
+(def (pub) lt_pred
+  (function
+    (binder 0 a
+      (type
+        (name Nat)))
+    (binder 0 b
+      (type
+        (name Nat)))
+    (binder 0 lt
+      (type
+        (call
+          (name Lt)
+          (arg
+            (call
+              (name succ)
+              (arg
+                (name a))))
+          (arg
+            (call
+              (name succ)
+              (arg
+                (name b)))))))
+    (result
+      (call
+        (name Lt)
+        (arg
+          (name a))
+        (arg
+          (name b))))
+    (body
+      (block
+        (expr
+          (call
+            (name le_pred_both)
+            (arg
+              (name lt))))))))
+(def (pub) succ_lt_of_lt_lt
+  (function
+    (binder 0 a
+      (type
+        (name Nat)))
+    (binder 0 b
+      (type
+        (name Nat)))
+    (binder 0 c
+      (type
+        (name Nat)))
+    (binder 0 ab
+      (type
+        (call
+          (name Lt)
+          (arg
+            (name a))
+          (arg
+            (name b)))))
+    (binder 0 bc
+      (type
+        (call
+          (name Lt)
+          (arg
+            (name b))
+          (arg
+            (name c)))))
+    (result
+      (call
+        (name Lt)
+        (arg
+          (call
+            (name succ)
+            (arg
+              (name a))))
+        (arg
+          (name c))))
+    (body
+      (block
+        (expr
+          (call
+            (name le_trans)
+            (arg
+              (call
+                (name le_succ_both)
+                (arg
+                  (name ab))))
+            (arg
+              (name bc))))))))
+(def (pub) le_of_lt
+  (function
+    (binder 0 a
+      (type
+        (name Nat)))
+    (binder 0 b
+      (type
+        (name Nat)))
+    (binder 0 s
+      (type
+        (name Nat)))
+    (binder 0 lt
+      (type
+        (call
+          (name Lt)
+          (arg
+            (name a))
+          (arg
+            (name b)))))
+    (binder 0 eq
+      (type
+        (call
+          (name Eq)
+          (arg
+            (name Nat))
+          (arg
+            (name s))
+          (arg
+            (call
+              (name succ)
+              (arg
+                (name a)))))))
+    (result
+      (call
+        (name Le)
+        (arg
+          (name s))
+        (arg
+          (name b))))
+    (body
+      (block
+        (expr
+          (match
+            (name eq)
+            (branch
+              (name refl)
+              (name lt))))))))
+(def (pub) sub_succ
+  (function
+    (self sub_succ)
+    (binder 0 len
+      (type
+        (name Nat)))
+    (binder 0 cap
+      (type
+        (name Nat)))
+    (binder 0 has_room
+      (type
+        (call
+          (name Lt)
+          (arg
+            (name len))
+          (arg
+            (name cap)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (name Nat))
+        (arg
+          (call
+            (name sub)
+            (arg
+              (name cap))
+            (arg
+              (name len))))
+        (arg
+          (call
+            (name succ)
+            (arg
+              (call
+                (name sub)
+                (arg
+                  (name cap))
+                (arg
+                  (call
+                    (name succ)
+                    (arg
+                      (name len))))))))))
+    (body
+      (block
+        (expr
+          (match
+            (name len)
+            (branch
+              (name zero)
+              (match
+                (name cap)
+                (branch
+                  (name zero)
+                  (match
+                    (name has_room)))
+                (branch
+                  (ctor succ
+                    (field_pat
+                      (name cap1)))
+                  (name refl))))
+            (branch
+              (ctor succ
+                (field_pat
+                  (name len1)))
+              (match
+                (name cap)
+                (branch
+                  (name zero)
+                  (match
+                    (name has_room)))
+                (branch
+                  (ctor succ
+                    (field_pat
+                      (name cap1)))
+                  (call
+                    (name sub_succ)
+                    (arg
+                      (call
+                        (name le_pred_both)
+                        (arg
+                          (name has_room))))))))))))))
+(def (pub) Acc
+  (type_def
+    (self Acc)
+    (params
+      (binder 0 T
+        (type
+          (type)))
+      (binder 0 less
+        (type
+          (function
+            (binder 0 small
+              (type
+                (name T)))
+            (binder 0 big
+              (type
+                (name T)))
+            (result
+              (type)))))
+      (binder 0 x
+        (type
+          (name T))))
+    (ctor_decl (pub) acc
+      (fields
+        (binder 0 below
+          (type
+            (function
+              (binder 0 y
+                (type
+                  (name T)))
+              (binder 0 smaller
+                (type
+                  (call
+                    (name less)
+                    (arg
+                      (name y))
+                    (arg
+                      (name x)))))
+              (result
+                (call
+                  (name Acc)
+                  (arg
+                    (name T))
+                  (arg
+                    (name less))
+                  (arg
+                    (name y)))))))))))
+(def (pub) acc_below
+  (function
+    (self acc_below)
+    (binder 0 n
+      (type
+        (name Nat)))
+    (binder 0 m
+      (type
+        (name Nat)))
+    (binder 0 smaller
+      (type
+        (call
+          (name Lt)
+          (arg
+            (name m))
+          (arg
+            (name n)))))
+    (result
+      (call
+        (name Acc)
+        (arg
+          (name Nat))
+        (arg
+          (name Lt))
+        (arg
+          (name m))))
+    (body
+      (block
+        (expr
+          (match
+            (name n)
+            (branch
+              (name zero)
+              (match
+                (name smaller)))
+            (branch
+              (ctor succ
+                (field_pat
+                  (name n1)))
+              (match
+                (name smaller)
+                (branch
+                  (name le_refl)
+                  (call
+                    (name acc)
+                    (arg
+                      (lambda
+                        (field_pat
+                          (name lower))
+                        (body
+                          (block
+                            (expr
+                              (call
+                                (name acc_below)
+                                (arg
+                                  (name lower))))))))))
+                (branch
+                  (ctor le_step
+                    (field_pat
+                      (name rest)))
+                  (call
+                    (name acc_below)
+                    (arg
+                      (name rest))))))))))))
+(def (pub) wf_nat
+  (function
+    (binder 0 n
+      (type
+        (name Nat)))
+    (result
+      (call
+        (name Acc)
+        (arg
+          (name Nat))
+        (arg
+          (name Lt))
+        (arg
+          (name n))))
+    (body
+      (block
+        (expr
+          (call
+            (name acc)
+            (arg
+              (lambda
+                (field_pat
+                  (name smaller))
+                (body
+                  (block
+                    (expr
+                      (call
+                        (name acc_below)
+                        (arg
+                          (name smaller))))))))))))))
+(def (pub) Lex
+  (type_def
+    (params
+      (binder 0 A
+        (type
+          (type)))
+      (binder 0 B
+        (type
+          (type)))
+      (binder 0 less_a
+        (type
+          (function
+            (binder 0 small
+              (type
+                (name A)))
+            (binder 0 big
+              (type
+                (name A)))
+            (result
+              (type)))))
+      (binder 0 less_b
+        (type
+          (function
+            (binder 0 small
+              (type
+                (name B)))
+            (binder 0 big
+              (type
+                (name B)))
+            (result
+              (type)))))
+      (binder 0 small
+        (type
+          (tuple_type
+            (binder * first
+              (type
+                (name A)))
+            (binder * second
+              (type
+                (name B))))))
+      (binder 0 big
+        (type
+          (tuple_type
+            (binder * first
+              (type
+                (name A)))
+            (binder * second
+              (type
+                (name B)))))))
+    (ctor_decl (pub) lex_first
+      (fields
+        (binder 0 smaller
+          (type
+            (call
+              (name less_a)
+              (arg
+                (path
+                  (name small)
+                  first))
+              (arg
+                (path
+                  (name big)
+                  first)))))))
+    (ctor_decl (pub) lex_second
+      (fields
+        (binder 0 same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (name A))
+              (arg
+                (path
+                  (name small)
+                  first))
+              (arg
+                (path
+                  (name big)
+                  first)))))
+        (binder 0 smaller
+          (type
+            (call
+              (name less_b)
+              (arg
+                (path
+                  (name small)
+                  second))
+              (arg
+                (path
+                  (name big)
+                  second)))))))))
+(def (pub) lex_acc
+  (function
+    (self lex_acc)
+    (binder 0 A
+      (type
+        (type)))
+    (binder 0 B
+      (type
+        (type)))
+    (binder 0 less_a
+      (type
+        (function
+          (binder 0 small
+            (type
+              (name A)))
+          (binder 0 big
+            (type
+              (name A)))
+          (result
+            (type)))))
+    (binder 0 less_b
+      (type
+        (function
+          (binder 0 small
+            (type
+              (name B)))
+          (binder 0 big
+            (type
+              (name B)))
+          (result
+            (type)))))
+    (binder 0 all_b
+      (type
+        (function
+          (binder 0 b
+            (type
+              (name B)))
+          (result
+            (call
+              (name Acc)
+              (arg
+                (name B))
+              (arg
+                (name less_b))
+              (arg
+                (name b)))))))
+    (binder 0 a
+      (type
+        (name A)))
+    (binder 0 fuel_a
+      (type
+        (call
+          (name Acc)
+          (arg
+            (name A))
+          (arg
+            (name less_a))
+          (arg
+            (name a)))))
+    (binder 0 b
+      (type
+        (name B)))
+    (binder 0 fuel_b
+      (type
+        (call
+          (name Acc)
+          (arg
+            (name B))
+          (arg
+            (name less_b))
+          (arg
+            (name b)))))
+    (result
+      (call
+        (name Acc)
+        (arg
+          (tuple_type
+            (binder * first
+              (type
+                (name A)))
+            (binder * second
+              (type
+                (name B)))))
+        (arg
+          (lambda
+            (field_pat
+              (name small))
+            (field_pat
+              (name big))
+            (body
+              (block
+                (expr
+                  (call
+                    (name Lex)
+                    (arg
+                      (name A))
+                    (arg
+                      (name B))
+                    (arg
+                      (name less_a))
+                    (arg
+                      (name less_b))
+                    (arg
+                      (name small))
+                    (arg
+                      (name big))))))))
+        (arg
+          (tuple
+            (arg
+              (name a))
+            (arg
+              (name b))))))
+    (body
+      (block
+        (let
+          (ctor acc
+            (field_pat
+              (name below_a)))
+          (name fuel_a))
+        (let
+          (name inner)
+          (function
+            (self inner)
+            (binder 0 b
+              (type
+                (name B)))
+            (binder 0 fuel_b
+              (type
+                (call
+                  (name Acc)
+                  (arg
+                    (name B))
+                  (arg
+                    (name less_b))
+                  (arg
+                    (name b)))))
+            (result
+              (call
+                (name Acc)
+                (arg
+                  (tuple_type
+                    (binder * first
+                      (type
+                        (name A)))
+                    (binder * second
+                      (type
+                        (name B)))))
+                (arg
+                  (lambda
+                    (field_pat
+                      (name small))
+                    (field_pat
+                      (name big))
+                    (body
+                      (block
+                        (expr
+                          (call
+                            (name Lex)
+                            (arg
+                              (name A))
+                            (arg
+                              (name B))
+                            (arg
+                              (name less_a))
+                            (arg
+                              (name less_b))
+                            (arg
+                              (name small))
+                            (arg
+                              (name big))))))))
+                (arg
+                  (tuple
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))))))
+            (body
+              (block
+                (let
+                  (ctor acc
+                    (field_pat
+                      (name below_b)))
+                  (name fuel_b))
+                (expr
+                  (call
+                    (name acc)
+                    (arg
+                      (lambda
+                        (field_pat
+                          (name smaller))
+                        (field_pat y
+                          (name pair))
+                        (body
+                          (block
+                            (let
+                              (tuple
+                                (field_pat
+                                  (name first))
+                                (field_pat
+                                  (name second)))
+                              (name pair))
+                            (expr
+                              (match
+                                (name smaller)
+                                (branch
+                                  (ctor lex_first
+                                    (field_pat
+                                      (name down)))
+                                  (call
+                                    (name lex_acc)
+                                    (arg
+                                      (name all_b))
+                                    (arg
+                                      (call
+                                        (name below_a)
+                                        (arg
+                                          (name down))))
+                                    (arg
+                                      (call
+                                        (name all_b)
+                                        (arg b
+                                          (name second))))
+                                    (arg a
+                                      (name first))
+                                    (arg b
+                                      (name second))))
+                                (branch
+                                  (ctor lex_second
+                                    (field_pat
+                                      (name same))
+                                    (field_pat
+                                      (name down)))
+                                  (block
+                                    (let
+                                      (name refl)
+                                      (name same))
+                                    (expr
+                                      (call
+                                        (name inner)
+                                        (arg
+                                          (call
+                                            (name below_b)
+                                            (arg
+                                              (name down))))
+                                        (arg b
+                                          (name second))))))))))))))))))
+        (expr
+          (call
+            (name inner)
+            (arg
+              (name fuel_b))
+            (arg b
+              (name b))))))))
+(def (pub) wf_lex
+  (function
+    (binder 0 A
+      (type
+        (type)))
+    (binder 0 B
+      (type
+        (type)))
+    (binder 0 less_a
+      (type
+        (function
+          (binder 0 small
+            (type
+              (name A)))
+          (binder 0 big
+            (type
+              (name A)))
+          (result
+            (type)))))
+    (binder 0 less_b
+      (type
+        (function
+          (binder 0 small
+            (type
+              (name B)))
+          (binder 0 big
+            (type
+              (name B)))
+          (result
+            (type)))))
+    (binder 0 all_a
+      (type
+        (function
+          (binder 0 a
+            (type
+              (name A)))
+          (result
+            (call
+              (name Acc)
+              (arg
+                (name A))
+              (arg
+                (name less_a))
+              (arg
+                (name a)))))))
+    (binder 0 all_b
+      (type
+        (function
+          (binder 0 b
+            (type
+              (name B)))
+          (result
+            (call
+              (name Acc)
+              (arg
+                (name B))
+              (arg
+                (name less_b))
+              (arg
+                (name b)))))))
+    (binder 0 pair
+      (type
+        (tuple_type
+          (binder * first
+            (type
+              (name A)))
+          (binder * second
+            (type
+              (name B))))))
+    (result
+      (call
+        (name Acc)
+        (arg
+          (tuple_type
+            (binder * first
+              (type
+                (name A)))
+            (binder * second
+              (type
+                (name B)))))
+        (arg
+          (lambda
+            (field_pat
+              (name small))
+            (field_pat
+              (name big))
+            (body
+              (block
+                (expr
+                  (call
+                    (name Lex)
+                    (arg
+                      (name A))
+                    (arg
+                      (name B))
+                    (arg
+                      (name less_a))
+                    (arg
+                      (name less_b))
+                    (arg
+                      (name small))
+                    (arg
+                      (name big))))))))
+        (arg
+          (name pair))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name first))
+            (field_pat
+              (name second)))
+          (name pair))
+        (expr
+          (call
+            (name lex_acc)
+            (arg
+              (name all_b))
+            (arg
+              (call
+                (name all_a)
+                (arg a
+                  (name first))))
+            (arg
+              (call
+                (name all_b)
+                (arg b
+                  (name second))))
+            (arg a
+              (name first))
+            (arg b
+              (name second))))))))
+(def (pub) List
+  (type_def
+    (self List)
+    (params
+      (binder 0 T
+        (type
+          (type))))
+    (ctor_decl (pub) nil)
+    (ctor_decl (pub) cons
+      (fields
+        (binder 1 head
+          (type
+            (name T)))
+        (binder 1 tail
+          (type
+            (call
+              (name List)
+              (arg
+                (name T)))))))))
+(def (pub) length
+  (function
+    (self length)
+    (binder 0 T
+      (type
+        (type)))
+    (binder * items
+      (type
+        (call
+          (name List)
+          (arg
+            (name T)))))
+    (result
+      (name Nat))
+    (body
+      (block
+        (expr
+          (match
+            (name items)
+            (branch
+              (name nil)
+              (name zero))
+            (branch
+              (ctor cons
+                (field_pat
+                  (name head))
+                (field_pat
+                  (name tail)))
+              (call
+                (name succ)
+                (arg
+                  (call
+                    (name length)
+                    (arg
+                      (name tail))))))))))))
+(def (pub) append
+  (function
+    (self append)
+    (binder 0 T
+      (type
+        (type)))
+    (binder * left
+      (type
+        (call
+          (name List)
+          (arg
+            (name T)))))
+    (binder * right
+      (type
+        (call
+          (name List)
+          (arg
+            (name T)))))
+    (result
+      (call
+        (name List)
+        (arg
+          (name T))))
+    (body
+      (block
+        (expr
+          (match
+            (name left)
+            (branch
+              (name nil)
+              (name right))
+            (branch
+              (ctor cons
+                (field_pat
+                  (name head))
+                (field_pat
+                  (name tail)))
+              (call
+                (name cons)
+                (arg
+                  (name head))
+                (arg
+                  (call
+                    (name append)
+                    (arg
+                      (name tail))
+                    (arg
+                      (name right))))))))))))
+(def (pub) replicate
+  (function
+    (self replicate)
+    (binder 0 T
+      (type
+        (type)))
+    (binder * count
+      (type
+        (name Nat)))
+    (binder * item
+      (type
+        (name T)))
+    (result
+      (call
+        (name List)
+        (arg
+          (name T))))
+    (body
+      (block
+        (expr
+          (match
+            (name count)
+            (branch
+              (name zero)
+              (name nil))
+            (branch
+              (ctor succ
+                (field_pat
+                  (name count1)))
+              (call
+                (name cons)
+                (arg
+                  (name item))
+                (arg
+                  (call
+                    (name replicate)
+                    (arg
+                      (name count1))
+                    (arg
+                      (name item))))))))))))
+(def (pub) take
+  (function
+    (self take)
+    (binder 0 T
+      (type
+        (type)))
+    (binder * count
+      (type
+        (name Nat)))
+    (binder * items
+      (type
+        (call
+          (name List)
+          (arg
+            (name T)))))
+    (result
+      (call
+        (name List)
+        (arg
+          (name T))))
+    (body
+      (block
+        (expr
+          (match
+            (name count)
+            (branch
+              (name zero)
+              (name nil))
+            (branch
+              (ctor succ
+                (field_pat
+                  (name count1)))
+              (match
+                (name items)
+                (branch
+                  (name nil)
+                  (name nil))
+                (branch
+                  (ctor cons
+                    (field_pat
+                      (name head))
+                    (field_pat
+                      (name tail)))
+                  (call
+                    (name cons)
+                    (arg
+                      (name head))
+                    (arg
+                      (call
+                        (name take)
+                        (arg
+                          (name count1))
+                        (arg
+                          (name tail))))))))))))))
+(def (pub) drop
+  (function
+    (self drop)
+    (binder 0 T
+      (type
+        (type)))
+    (binder * count
+      (type
+        (name Nat)))
+    (binder * items
+      (type
+        (call
+          (name List)
+          (arg
+            (name T)))))
+    (result
+      (call
+        (name List)
+        (arg
+          (name T))))
+    (body
+      (block
+        (expr
+          (match
+            (name count)
+            (branch
+              (name zero)
+              (name items))
+            (branch
+              (ctor succ
+                (field_pat
+                  (name count1)))
+              (match
+                (name items)
+                (branch
+                  (name nil)
+                  (name nil))
+                (branch
+                  (ctor cons
+                    (field_pat
+                      (name head))
+                    (field_pat
+                      (name tail)))
+                  (call
+                    (name drop)
+                    (arg
+                      (name count1))
+                    (arg
+                      (name tail))))))))))))
+(def (pub) nth
+  (function
+    (self nth)
+    (binder 0 T
+      (type
+        (type)))
+    (binder * items
+      (type
+        (call
+          (name List)
+          (arg
+            (name T)))))
+    (binder * index
+      (type
+        (name Nat)))
+    (binder 0 in_bounds
+      (type
+        (call
+          (name Lt)
+          (arg
+            (name index))
+          (arg
+            (call
+              (name length)
+              (arg
+                (name items)))))))
+    (result
+      (name T))
+    (body
+      (block
+        (expr
+          (match
+            (name items)
+            (branch
+              (name nil)
+              (match
+                (name in_bounds)))
+            (branch
+              (ctor cons
+                (field_pat
+                  (name head))
+                (field_pat
+                  (name tail)))
+              (match
+                (name index)
+                (branch
+                  (name zero)
+                  (name head))
+                (branch
+                  (ctor succ
+                    (field_pat
+                      (name index1)))
+                  (call
+                    (name nth)
+                    (arg
+                      (name tail))
+                    (arg
+                      (name index1))
+                    (arg
+                      (call
+                        (name lt_pred)
+                        (arg
+                          (name in_bounds))))))))))))))
+(def (pub) nth_same
+  (function
+    (self nth_same)
+    (binder 0 T
+      (type
+        (type)))
+    (binder 0 items
+      (type
+        (call
+          (name List)
+          (arg
+            (name T)))))
+    (binder 0 index
+      (type
+        (name Nat)))
+    (binder 0 first
+      (type
+        (call
+          (name Lt)
+          (arg
+            (name index))
+          (arg
+            (call
+              (name length)
+              (arg
+                (name items)))))))
+    (binder 0 second
+      (type
+        (call
+          (name Lt)
+          (arg
+            (name index))
+          (arg
+            (call
+              (name length)
+              (arg
+                (name items)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (name T))
+        (arg
+          (call
+            (name nth)
+            (arg
+              (name items))
+            (arg
+              (name index))
+            (arg
+              (name first))))
+        (arg
+          (call
+            (name nth)
+            (arg
+              (name items))
+            (arg
+              (name index))
+            (arg
+              (name second))))))
+    (body
+      (block
+        (expr
+          (match
+            (name items)
+            (branch
+              (name nil)
+              (match
+                (name first)))
+            (branch
+              (ctor cons
+                (field_pat
+                  (name head))
+                (field_pat
+                  (name tail)))
+              (match
+                (name index)
+                (branch
+                  (name zero)
+                  (name refl))
+                (branch
+                  (ctor succ
+                    (field_pat
+                      (name index1)))
+                  (call
+                    (name nth_same)
+                    (arg items
+                      (name tail))
+                    (arg index
+                      (name index1))
+                    (arg first
+                      (call
+                        (name lt_pred)
+                        (arg
+                          (name first))))
+                    (arg second
+                      (call
+                        (name lt_pred)
+                        (arg
+                          (name second))))))))))))))
+(def (pub) append_nil
+  (function
+    (self append_nil)
+    (binder 0 T
+      (type
+        (type)))
+    (binder 0 list
+      (type
+        (call
+          (name List)
+          (arg
+            (name T)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name List)
+            (arg
+              (name T))))
+        (arg
+          (call
+            (name append)
+            (arg
+              (name list))
+            (arg
+              (name nil))))
+        (arg
+          (name list))))
+    (body
+      (block
+        (expr
+          (match
+            (name list)
+            (branch
+              (name nil)
+              (name refl))
+            (branch
+              (ctor cons
+                (field_pat
+                  (name head))
+                (field_pat
+                  (name tail)))
+              (call
+                (name cong)
+                (arg
+                  (call
+                    (name append_nil)
+                    (arg list
+                      (name tail))))
+                (arg f
+                  (lambda
+                    (field_pat
+                      (name rest))
+                    (body
+                      (block
+                        (expr
+                          (call
+                            (name cons)
+                            (arg
+                              (name head))
+                            (arg
+                              (name rest))))))))))))))))
+(def (pub) length_replicate
+  (function
+    (self length_replicate)
+    (binder 0 T
+      (type
+        (type)))
+    (binder 0 count
+      (type
+        (name Nat)))
+    (binder 0 item
+      (type
+        (name T)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (name Nat))
+        (arg
+          (call
+            (name length)
+            (arg
+              (call
+                (name replicate)
+                (arg
+                  (name count))
+                (arg
+                  (name item))))))
+        (arg
+          (name count))))
+    (body
+      (block
+        (expr
+          (match
+            (name count)
+            (branch
+              (name zero)
+              (name refl))
+            (branch
+              (ctor succ
+                (field_pat
+                  (name count1)))
+              (call
+                (name cong)
+                (arg
+                  (call
+                    (name length_replicate)
+                    (arg count
+                      (name count1))
+                    (arg item
+                      (name item))))
+                (arg f
+                  (lambda
+                    (field_pat
+                      (name n))
+                    (body
+                      (block
+                        (expr
+                          (call
+                            (name succ)
+                            (arg
+                              (name n))))))))))))))))
+(def (pub) replicate_split
+  (function
+    (self replicate_split)
+    (binder 0 T
+      (type
+        (type)))
+    (binder 0 item
+      (type
+        (name T)))
+    (binder 0 count
+      (type
+        (name Nat)))
+    (binder 0 first
+      (type
+        (name Nat)))
+    (binder 0 fits
+      (type
+        (call
+          (name Le)
+          (arg
+            (name first))
+          (arg
+            (name count)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name List)
+            (arg
+              (name T))))
+        (arg
+          (call
+            (name replicate)
+            (arg
+              (name count))
+            (arg
+              (name item))))
+        (arg
+          (call
+            (name append)
+            (arg
+              (call
+                (name replicate)
+                (arg
+                  (name first))
+                (arg
+                  (name item))))
+            (arg
+              (call
+                (name replicate)
+                (arg
+                  (call
+                    (name sub)
+                    (arg
+                      (name count))
+                    (arg
+                      (name first))))
+                (arg
+                  (name item))))))))
+    (body
+      (block
+        (expr
+          (match
+            (name first)
+            (branch
+              (name zero)
+              (name refl))
+            (branch
+              (ctor succ
+                (field_pat
+                  (name first1)))
+              (match
+                (name count)
+                (branch
+                  (name zero)
+                  (match
+                    (name fits)))
+                (branch
+                  (ctor succ
+                    (field_pat
+                      (name count1)))
+                  (call
+                    (name cong)
+                    (arg
+                      (call
+                        (name replicate_split)
+                        (arg
+                          (call
+                            (name le_pred_both)
+                            (arg
+                              (name fits))))
+                        (arg item
+                          (name item))
+                        (arg count
+                          (name count1))
+                        (arg first
+                          (name first1))))
+                    (arg f
+                      (lambda
+                        (field_pat
+                          (name rest))
+                        (body
+                          (block
+                            (expr
+                              (call
+                                (name cons)
+                                (arg
+                                  (name item))
+                                (arg
+                                  (name rest))))))))))))))))))
+(def (pub) length_append_one
+  (function
+    (self length_append_one)
+    (binder 0 T
+      (type
+        (type)))
+    (binder 0 items
+      (type
+        (call
+          (name List)
+          (arg
+            (name T)))))
+    (binder 0 item
+      (type
+        (name T)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (name Nat))
+        (arg
+          (call
+            (name length)
+            (arg
+              (call
+                (name append)
+                (arg
+                  (name items))
+                (arg
+                  (call
+                    (name cons)
+                    (arg
+                      (name item))
+                    (arg
+                      (name nil))))))))
+        (arg
+          (call
+            (name succ)
+            (arg
+              (call
+                (name length)
+                (arg
+                  (name items))))))))
+    (body
+      (block
+        (expr
+          (match
+            (name items)
+            (branch
+              (name nil)
+              (name refl))
+            (branch
+              (ctor cons
+                (field_pat
+                  (name head))
+                (field_pat
+                  (name tail)))
+              (call
+                (name cong)
+                (arg
+                  (call
+                    (name length_append_one)
+                    (arg items
+                      (name tail))
+                    (arg item
+                      (name item))))
+                (arg f
+                  (lambda
+                    (field_pat
+                      (name n))
+                    (body
+                      (block
+                        (expr
+                          (call
+                            (name succ)
+                            (arg
+                              (name n))))))))))))))))
+(def (pub) length_take
+  (function
+    (self length_take)
+    (binder 0 T
+      (type
+        (type)))
+    (binder 0 items
+      (type
+        (call
+          (name List)
+          (arg
+            (name T)))))
+    (binder 0 count
+      (type
+        (name Nat)))
+    (binder 0 in_bounds
+      (type
+        (call
+          (name Lt)
+          (arg
+            (name count))
+          (arg
+            (call
+              (name length)
+              (arg
+                (name items)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (name Nat))
+        (arg
+          (call
+            (name length)
+            (arg
+              (call
+                (name take)
+                (arg
+                  (name count))
+                (arg
+                  (name items))))))
+        (arg
+          (name count))))
+    (body
+      (block
+        (expr
+          (match
+            (name count)
+            (branch
+              (name zero)
+              (name refl))
+            (branch
+              (ctor succ
+                (field_pat
+                  (name count1)))
+              (match
+                (name items)
+                (branch
+                  (name nil)
+                  (match
+                    (name in_bounds)))
+                (branch
+                  (ctor cons
+                    (field_pat
+                      (name head))
+                    (field_pat
+                      (name tail)))
+                  (call
+                    (name cong)
+                    (arg
+                      (call
+                        (name length_take)
+                        (arg
+                          (call
+                            (name lt_pred)
+                            (arg
+                              (name in_bounds))))))
+                    (arg f
+                      (lambda
+                        (field_pat
+                          (name n))
+                        (body
+                          (block
+                            (expr
+                              (call
+                                (name succ)
+                                (arg
+                                  (name n))))))))))))))))))

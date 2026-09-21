@@ -1,0 +1,21 @@
+(def Endo
+  (function
+    (binder 0 T
+      (type
+        (type)))
+    (binder * x
+      (type
+        (name T)))
+    (result
+      (name T))))
+(extern (pub) puts
+  (type
+    (function
+      (binder 1 world
+        (type
+          (name World)))
+      (binder * text
+        (type
+          (name Str)))
+      (result
+        (name World)))))

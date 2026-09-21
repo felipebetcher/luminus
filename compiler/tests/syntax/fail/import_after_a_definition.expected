@@ -1,0 +1,8 @@
+error[LUS0006]: an import after a definition: imports come before the first definition of a file
+ --> compiler/tests/syntax/fail/import_after_a_definition.lus:8:1
+  |
+8 | import vec;   //~ ERROR LUS0006
+  | ^^^^^^
+note: the first statement that is not an import
+ --> compiler/tests/syntax/fail/import_after_a_definition.lus:7:1
+1 error

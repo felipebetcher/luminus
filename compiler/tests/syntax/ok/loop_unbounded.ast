@@ -1,0 +1,56 @@
+(def serve
+  (function
+    (binder 1 world
+      (type
+        (name World)))
+    (binder 1 heap
+      (type
+        (name Heap)))
+    (result
+      (name World))
+    (body
+      (block
+        (expr
+          (loop tick
+            (loop_state world)
+            (loop_state heap)
+            (unbounded)
+            (body
+              (block
+                (expr
+                  (call
+                    (name tick)
+                    (arg
+                      (name world))
+                    (arg
+                      (name heap))))))))))))
+(def scan
+  (function
+    (binder * items
+      (type
+        (call
+          (name List)
+          (arg
+            (name u64)))))
+    (result
+      (name u64))
+    (body
+      (block
+        (expr
+          (loop find
+            (loop_state items)
+            (loop_state index
+              (type
+                (name u64))
+              (number 0))
+            (decreases
+              (hole))
+            (body
+              (block
+                (expr
+                  (call
+                    (name find)
+                    (arg
+                      (name items))
+                    (arg
+                      (name index))))))))))))

@@ -1,0 +1,7 @@
+error[LUS0002]: a character that starts no token: found `$`
+ --> compiler/tests/syntax/fail/bad_character.lus:8:11
+  |
+8 | value = 1 $ 2;   //~ ERROR LUS0002
+  |           ^
+  = found: `$`
+1 error

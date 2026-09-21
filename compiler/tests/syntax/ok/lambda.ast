@@ -1,0 +1,32 @@
+(def plain
+  (lambda
+    (field_pat
+      (name x))
+    (body
+      (block
+        (expr
+          (name x))))))
+(def nested
+  (lambda
+    (field_pat
+      (tuple
+        (field_pat
+          (name heap))
+        (field_pat
+          (name log))))
+    (field_pat
+      (name item))
+    (body
+      (block
+        (expr
+          (name item))))))
+(def by_name
+  (lambda
+    (field_pat
+      (name smaller))
+    (field_pat y
+      (name pair))
+    (body
+      (block
+        (expr
+          (name smaller))))))

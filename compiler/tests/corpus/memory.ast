@@ -1,0 +1,1204 @@
+(extern (pub) Ptr
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (result
+        (type)))))
+(extern (pub) null
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (result
+        (call
+          (name Ptr)
+          (arg
+            (name T)))))))
+(extern (pub) eq_ptr
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (binder * a
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (name T)))))
+      (binder * b
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (name T)))))
+      (result
+        (call
+          (name Dec)
+          (arg
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name Ptr)
+                  (arg
+                    (name T))))
+              (arg
+                (name a))
+              (arg
+                (name b)))))))))
+(axiom (pub) copy_ptr
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (result
+        (call
+          (name Copy)
+          (arg
+            (call
+              (name Ptr)
+              (arg
+                (name T)))))))))
+(extern (pub) cast_ptr
+  (type
+    (function
+      (binder 0 A
+        (type
+          (type)))
+      (binder 0 B
+        (type
+          (type)))
+      (binder * ptr
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (name A)))))
+      (result
+        (call
+          (name Ptr)
+          (arg
+            (name B)))))))
+(axiom (pub) Heap
+  (type
+    (type)))
+(def (pub) CellState
+  (type_def
+    (params
+      (binder 0 T
+        (type
+          (type))))
+    (ctor_decl (pub) uninit)
+    (ctor_decl (pub) init
+      (fields
+        (binder 0 value
+          (type
+            (name T)))))))
+(def (pub) Fraction
+  (type_def
+    (self Fraction)
+    (ctor_decl (pub) whole)
+    (ctor_decl (pub) half
+      (fields
+        (binder 0 of
+          (type
+            (name Fraction)))))
+    (ctor_decl (pub) frozen)))
+(axiom (pub) Block
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (binder 0 base
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (name T)))))
+      (binder 0 count
+        (type
+          (name Nat)))
+      (result
+        (type)))))
+(axiom (pub) block_not_null
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (binder 0 base
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (name T)))))
+      (binder 0 count
+        (type
+          (name Nat)))
+      (binder 0 block
+        (type
+          (call
+            (name Block)
+            (arg
+              (name T))
+            (arg
+              (name base))
+            (arg
+              (name count)))))
+      (result
+        (call
+          (name Not)
+          (arg
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name Ptr)
+                  (arg
+                    (name T))))
+              (arg
+                (name base))
+              (arg
+                (call
+                  (name null))))))))))
+(axiom (pub) CellPerm
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (binder 0 ptr
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (name T)))))
+      (binder 0 state
+        (type
+          (call
+            (name CellState)
+            (arg
+              (name T)))))
+      (binder 0 part
+        (type
+          (name Fraction)))
+      (result
+        (type)))))
+(extern (pub) alloc_cell
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (binder 1 heap
+        (type
+          (name Heap)))
+      (result
+        (tuple_type
+          (binder 1 heap
+            (type
+              (name Heap)))
+          (binder 1 cell
+            (type
+              (call
+                (name Option)
+                (arg
+                  (tuple_type
+                    (self out)
+                    (binder * ptr
+                      (type
+                        (call
+                          (name Ptr)
+                          (arg
+                            (name T)))))
+                    (binder 1 block
+                      (type
+                        (call
+                          (name Block)
+                          (arg
+                            (name T))
+                          (arg
+                            (path
+                              (name out)
+                              ptr))
+                          (arg
+                            (number 1)))))
+                    (binder 1 perm
+                      (type
+                        (call
+                          (name CellPerm)
+                          (arg
+                            (name T))
+                          (arg
+                            (path
+                              (name out)
+                              ptr))
+                          (arg
+                            (name uninit))
+                          (arg
+                            (name whole)))))))))))))))
+(extern (pub) free_cell
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (binder 1 heap
+        (type
+          (name Heap)))
+      (binder * ptr
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (name T)))))
+      (binder 1 block
+        (type
+          (call
+            (name Block)
+            (arg
+              (name T))
+            (arg
+              (name ptr))
+            (arg
+              (number 1)))))
+      (binder 1 perm
+        (type
+          (call
+            (name CellPerm)
+            (arg
+              (name T))
+            (arg
+              (name ptr))
+            (arg
+              (name uninit))
+            (arg
+              (name whole)))))
+      (result
+        (name Heap)))))
+(extern (pub) write
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (binder * ptr
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (name T)))))
+      (binder 1 perm
+        (type
+          (call
+            (name CellPerm)
+            (arg
+              (name T))
+            (arg
+              (name ptr))
+            (arg
+              (name uninit))
+            (arg
+              (name whole)))))
+      (binder 1 value
+        (type
+          (name T)))
+      (result
+        (call
+          (name CellPerm)
+          (arg
+            (name T))
+          (arg
+            (name ptr))
+          (arg
+            (call
+              (name init)
+              (arg
+                (name value))))
+          (arg
+            (name whole)))))))
+(extern (pub) read
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (binder * ptr
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (name T)))))
+      (binder 0 stored
+        (type
+          (name T)))
+      (binder 0 part
+        (type
+          (name Fraction)))
+      (binder 1 perm
+        (type
+          (call
+            (name CellPerm)
+            (arg
+              (name T))
+            (arg
+              (name ptr))
+            (arg
+              (call
+                (name init)
+                (arg
+                  (name stored))))
+            (arg
+              (name part)))))
+      (binder 0 copy
+        (type
+          (call
+            (name Copy)
+            (arg
+              (name T)))))
+      (result
+        (tuple_type
+          (self out)
+          (binder * got
+            (type
+              (name T)))
+          (binder 0 same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (name T))
+                (arg
+                  (path
+                    (name out)
+                    got))
+                (arg
+                  (name stored)))))
+          (binder 1 perm
+            (type
+              (call
+                (name CellPerm)
+                (arg
+                  (name T))
+                (arg
+                  (name ptr))
+                (arg
+                  (call
+                    (name init)
+                    (arg
+                      (name stored))))
+                (arg
+                  (name part))))))))))
+(extern (pub) take_cell
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (binder * ptr
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (name T)))))
+      (binder 0 stored
+        (type
+          (name T)))
+      (binder 1 perm
+        (type
+          (call
+            (name CellPerm)
+            (arg
+              (name T))
+            (arg
+              (name ptr))
+            (arg
+              (call
+                (name init)
+                (arg
+                  (name stored))))
+            (arg
+              (name whole)))))
+      (result
+        (tuple_type
+          (self out)
+          (binder 1 got
+            (type
+              (name T)))
+          (binder 0 same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (name T))
+                (arg
+                  (path
+                    (name out)
+                    got))
+                (arg
+                  (name stored)))))
+          (binder 1 perm
+            (type
+              (call
+                (name CellPerm)
+                (arg
+                  (name T))
+                (arg
+                  (name ptr))
+                (arg
+                  (name uninit))
+                (arg
+                  (name whole))))))))))
+(axiom (pub) clear_cell
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (binder 0 ptr
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (name T)))))
+      (binder 0 stored
+        (type
+          (name T)))
+      (binder 1 perm
+        (type
+          (call
+            (name CellPerm)
+            (arg
+              (name T))
+            (arg
+              (name ptr))
+            (arg
+              (call
+                (name init)
+                (arg
+                  (name stored))))
+            (arg
+              (name whole)))))
+      (binder 0 copy
+        (type
+          (call
+            (name Copy)
+            (arg
+              (name T)))))
+      (result
+        (call
+          (name CellPerm)
+          (arg
+            (name T))
+          (arg
+            (name ptr))
+          (arg
+            (name uninit))
+          (arg
+            (name whole)))))))
+(extern (pub) at
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (binder * base
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (name T)))))
+      (binder * index
+        (type
+          (name u64)))
+      (result
+        (call
+          (name Ptr)
+          (arg
+            (name T)))))))
+(axiom (pub) ArrayPerm
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (binder 0 base
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (name T)))))
+      (binder 0 cells
+        (type
+          (call
+            (name List)
+            (arg
+              (call
+                (name CellState)
+                (arg
+                  (name T)))))))
+      (binder 0 part
+        (type
+          (name Fraction)))
+      (result
+        (type)))))
+(extern (pub) alloc_array
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (binder 1 heap
+        (type
+          (name Heap)))
+      (binder * count
+        (type
+          (name u64)))
+      (result
+        (tuple_type
+          (binder 1 heap
+            (type
+              (name Heap)))
+          (binder 1 array
+            (type
+              (call
+                (name Option)
+                (arg
+                  (tuple_type
+                    (self out)
+                    (binder * base
+                      (type
+                        (call
+                          (name Ptr)
+                          (arg
+                            (name T)))))
+                    (binder 1 block
+                      (type
+                        (call
+                          (name Block)
+                          (arg
+                            (name T))
+                          (arg
+                            (path
+                              (name out)
+                              base))
+                          (arg
+                            (call
+                              (name nat)
+                              (arg
+                                (name count)))))))
+                    (binder 1 perm
+                      (type
+                        (call
+                          (name ArrayPerm)
+                          (arg
+                            (name T))
+                          (arg
+                            (path
+                              (name out)
+                              base))
+                          (arg
+                            (call
+                              (name replicate)
+                              (arg
+                                (call
+                                  (name nat)
+                                  (arg
+                                    (name count))))
+                              (arg
+                                (name uninit))))
+                          (arg
+                            (name whole)))))))))))))))
+(extern (pub) free_array
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (binder 1 heap
+        (type
+          (name Heap)))
+      (binder * base
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (name T)))))
+      (binder 0 count
+        (type
+          (name Nat)))
+      (binder 1 block
+        (type
+          (call
+            (name Block)
+            (arg
+              (name T))
+            (arg
+              (name base))
+            (arg
+              (name count)))))
+      (binder 1 perm
+        (type
+          (call
+            (name ArrayPerm)
+            (arg
+              (name T))
+            (arg
+              (name base))
+            (arg
+              (call
+                (name replicate)
+                (arg
+                  (name count))
+                (arg
+                  (name uninit))))
+            (arg
+              (name whole)))))
+      (result
+        (name Heap)))))
+(extern (pub) move_array
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (binder 0 cells
+        (type
+          (call
+            (name List)
+            (arg
+              (call
+                (name CellState)
+                (arg
+                  (name T)))))))
+      (binder * src
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (name T)))))
+      (binder * dst
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (name T)))))
+      (binder 1 src_perm
+        (type
+          (call
+            (name ArrayPerm)
+            (arg
+              (name T))
+            (arg
+              (name src))
+            (arg
+              (name cells))
+            (arg
+              (name whole)))))
+      (binder 1 dst_perm
+        (type
+          (call
+            (name ArrayPerm)
+            (arg
+              (name T))
+            (arg
+              (name dst))
+            (arg
+              (call
+                (name replicate)
+                (arg
+                  (call
+                    (name length)
+                    (arg
+                      (name cells))))
+                (arg
+                  (name uninit))))
+            (arg
+              (name whole)))))
+      (binder * count
+        (type
+          (name u64)))
+      (binder 0 count_ok
+        (type
+          (call
+            (name Eq)
+            (arg
+              (name Nat))
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name count))))
+            (arg
+              (call
+                (name length)
+                (arg
+                  (name cells)))))))
+      (result
+        (tuple_type
+          (binder 1 src_perm
+            (type
+              (call
+                (name ArrayPerm)
+                (arg
+                  (name T))
+                (arg
+                  (name src))
+                (arg
+                  (call
+                    (name replicate)
+                    (arg
+                      (call
+                        (name length)
+                        (arg
+                          (name cells))))
+                    (arg
+                      (name uninit))))
+                (arg
+                  (name whole)))))
+          (binder 1 dst_perm
+            (type
+              (call
+                (name ArrayPerm)
+                (arg
+                  (name T))
+                (arg
+                  (name dst))
+                (arg
+                  (name cells))
+                (arg
+                  (name whole))))))))))
+(axiom (pub) split
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (binder 0 base
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (name T)))))
+      (binder 0 left
+        (type
+          (call
+            (name List)
+            (arg
+              (call
+                (name CellState)
+                (arg
+                  (name T)))))))
+      (binder 0 right
+        (type
+          (call
+            (name List)
+            (arg
+              (call
+                (name CellState)
+                (arg
+                  (name T)))))))
+      (binder 0 part
+        (type
+          (name Fraction)))
+      (binder 1 perm
+        (type
+          (call
+            (name ArrayPerm)
+            (arg
+              (name T))
+            (arg
+              (name base))
+            (arg
+              (call
+                (name append)
+                (arg
+                  (name left))
+                (arg
+                  (name right))))
+            (arg
+              (name part)))))
+      (binder * split_at
+        (type
+          (name u64)))
+      (binder 0 split_ok
+        (type
+          (call
+            (name Eq)
+            (arg
+              (name Nat))
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name split_at))))
+            (arg
+              (call
+                (name length)
+                (arg
+                  (name left)))))))
+      (result
+        (tuple_type
+          (binder 1 left_perm
+            (type
+              (call
+                (name ArrayPerm)
+                (arg
+                  (name T))
+                (arg
+                  (name base))
+                (arg
+                  (name left))
+                (arg
+                  (name part)))))
+          (binder 1 right_perm
+            (type
+              (call
+                (name ArrayPerm)
+                (arg
+                  (name T))
+                (arg
+                  (call
+                    (name at)
+                    (arg
+                      (name base))
+                    (arg
+                      (name split_at))))
+                (arg
+                  (name right))
+                (arg
+                  (name part))))))))))
+(axiom (pub) join
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (binder 0 base
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (name T)))))
+      (binder 0 left
+        (type
+          (call
+            (name List)
+            (arg
+              (call
+                (name CellState)
+                (arg
+                  (name T)))))))
+      (binder 0 right
+        (type
+          (call
+            (name List)
+            (arg
+              (call
+                (name CellState)
+                (arg
+                  (name T)))))))
+      (binder 0 part
+        (type
+          (name Fraction)))
+      (binder * split_at
+        (type
+          (name u64)))
+      (binder 1 left_perm
+        (type
+          (call
+            (name ArrayPerm)
+            (arg
+              (name T))
+            (arg
+              (name base))
+            (arg
+              (name left))
+            (arg
+              (name part)))))
+      (binder 1 right_perm
+        (type
+          (call
+            (name ArrayPerm)
+            (arg
+              (name T))
+            (arg
+              (call
+                (name at)
+                (arg
+                  (name base))
+                (arg
+                  (name split_at))))
+            (arg
+              (name right))
+            (arg
+              (name part)))))
+      (binder 0 split_ok
+        (type
+          (call
+            (name Eq)
+            (arg
+              (name Nat))
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name split_at))))
+            (arg
+              (call
+                (name length)
+                (arg
+                  (name left)))))))
+      (result
+        (call
+          (name ArrayPerm)
+          (arg
+            (name T))
+          (arg
+            (name base))
+          (arg
+            (call
+              (name append)
+              (arg
+                (name left))
+              (arg
+                (name right))))
+          (arg
+            (name part)))))))
+(axiom (pub) as_cell
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (binder 0 ptr
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (name T)))))
+      (binder 0 state
+        (type
+          (call
+            (name CellState)
+            (arg
+              (name T)))))
+      (binder 0 part
+        (type
+          (name Fraction)))
+      (binder 1 perm
+        (type
+          (call
+            (name ArrayPerm)
+            (arg
+              (name T))
+            (arg
+              (name ptr))
+            (arg
+              (call
+                (name cons)
+                (arg
+                  (name state))
+                (arg
+                  (name nil))))
+            (arg
+              (name part)))))
+      (result
+        (call
+          (name CellPerm)
+          (arg
+            (name T))
+          (arg
+            (name ptr))
+          (arg
+            (name state))
+          (arg
+            (name part)))))))
+(axiom (pub) as_array
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (binder 0 ptr
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (name T)))))
+      (binder 0 state
+        (type
+          (call
+            (name CellState)
+            (arg
+              (name T)))))
+      (binder 0 part
+        (type
+          (name Fraction)))
+      (binder 1 perm
+        (type
+          (call
+            (name CellPerm)
+            (arg
+              (name T))
+            (arg
+              (name ptr))
+            (arg
+              (name state))
+            (arg
+              (name part)))))
+      (result
+        (call
+          (name ArrayPerm)
+          (arg
+            (name T))
+          (arg
+            (name ptr))
+          (arg
+            (call
+              (name cons)
+              (arg
+                (name state))
+              (arg
+                (name nil))))
+          (arg
+            (name part)))))))
+(axiom (pub) halve
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (binder 0 base
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (name T)))))
+      (binder 0 cells
+        (type
+          (call
+            (name List)
+            (arg
+              (call
+                (name CellState)
+                (arg
+                  (name T)))))))
+      (binder 0 part
+        (type
+          (name Fraction)))
+      (binder 1 perm
+        (type
+          (call
+            (name ArrayPerm)
+            (arg
+              (name T))
+            (arg
+              (name base))
+            (arg
+              (name cells))
+            (arg
+              (name part)))))
+      (result
+        (tuple_type
+          (binder 1 first
+            (type
+              (call
+                (name ArrayPerm)
+                (arg
+                  (name T))
+                (arg
+                  (name base))
+                (arg
+                  (name cells))
+                (arg
+                  (call
+                    (name half)
+                    (arg
+                      (name part)))))))
+          (binder 1 second
+            (type
+              (call
+                (name ArrayPerm)
+                (arg
+                  (name T))
+                (arg
+                  (name base))
+                (arg
+                  (name cells))
+                (arg
+                  (call
+                    (name half)
+                    (arg
+                      (name part))))))))))))
+(axiom (pub) rejoin
+  (type
+    (function
+      (binder 0 T
+        (type
+          (type)))
+      (binder 0 base
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (name T)))))
+      (binder 0 cells
+        (type
+          (call
+            (name List)
+            (arg
+              (call
+                (name CellState)
+                (arg
+                  (name T)))))))
+      (binder 0 part
+        (type
+          (name Fraction)))
+      (binder 1 first
+        (type
+          (call
+            (name ArrayPerm)
+            (arg
+              (name T))
+            (arg
+              (name base))
+            (arg
+              (name cells))
+            (arg
+              (call
+                (name half)
+                (arg
+                  (name part)))))))
+      (binder 1 second
+        (type
+          (call
+            (name ArrayPerm)
+            (arg
+              (name T))
+            (arg
+              (name base))
+            (arg
+              (name cells))
+            (arg
+              (call
+                (name half)
+                (arg
+                  (name part)))))))
+      (result
+        (call
+          (name ArrayPerm)
+          (arg
+            (name T))
+          (arg
+            (name base))
+          (arg
+            (name cells))
+          (arg
+            (name part)))))))

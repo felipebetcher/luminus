@@ -1,0 +1,7 @@
+error[LUS0001]: syntax error: there is no tuple of one
+ --> compiler/tests/syntax/fail/named_tuple_element_alone.lus:6:8
+  |
+6 | only = (name: e);   //~ ERROR LUS0001
+  |        ^^^^^^^^^
+  = found: `)`
+1 error

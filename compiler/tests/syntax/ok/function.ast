@@ -1,0 +1,82 @@
+(def add
+  (function
+    (self add)
+    (binder * a
+      (type
+        (name Nat)))
+    (binder * b
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (expr
+          (match
+            (name a)
+            (branch
+              (name zero)
+              (name b))
+            (branch
+              (ctor succ
+                (field_pat
+                  (name a1)))
+              (call
+                (name succ)
+                (arg
+                  (call
+                    (name add)
+                    (arg
+                      (name a1))
+                    (arg
+                      (name b))))))))))))
+(def Lt
+  (function
+    (binder 0 m
+      (type
+        (name Nat)))
+    (binder 0 n
+      (type
+        (name Nat)))
+    (result
+      (type))
+    (body
+      (block
+        (expr
+          (call
+            (name Le)
+            (arg
+              (call
+                (name succ)
+                (arg
+                  (name m))))
+            (arg
+              (name n))))))))
+(def walk
+  (function
+    (self walk)
+    (binder * n
+      (type
+        (name Nat)))
+    (binder * rest
+      (type
+        (call
+          (name List)
+          (arg
+            (name u64)))))
+    (result
+      (name Nat))
+    (decreases
+      (call
+        (name length)
+        (arg
+          (name rest))))
+    (body
+      (block
+        (expr
+          (call
+            (name walk)
+            (arg
+              (name n))
+            (arg
+              (name rest))))))))

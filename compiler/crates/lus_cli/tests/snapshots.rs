@@ -12,7 +12,6 @@ use std::collections::BTreeSet;
 use lus_testkit::{repo_root, snapshot};
 
 #[test]
-#[ignore = "needs the parser of M0.4"]
 fn every_file_of_the_repository_parses_to_its_snapshot() {
     let root = repo_root();
     let mut files = support::lus_files(&root.join("examples"));
@@ -47,7 +46,6 @@ fn every_file_of_the_repository_parses_to_its_snapshot() {
 }
 
 #[test]
-#[ignore = "needs the parser of M0.4"]
 fn every_ok_file_parses_to_the_snapshot_beside_it() {
     let dir = repo_root().join("compiler/tests/syntax/ok");
     let files = support::lus_files(&dir);

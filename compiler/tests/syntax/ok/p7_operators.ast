@@ -1,0 +1,22 @@
+(def order
+  (binary <
+    (binary -
+      (binary +
+        (name a)
+        (binary /
+          (name b)
+          (number 2)))
+      (name c))
+    (name d)))
+(def paths
+  (binary +
+    (path
+      (name a)
+      b)
+    (path
+      (name c)
+      d)))
+(def equal
+  (binary ==
+    (name x)
+    (name y)))

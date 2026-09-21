@@ -1,0 +1,83 @@
+(import memory
+  (names Heap))
+(axiom (pub) World
+  (type
+    (type)))
+(extern (pub) Str
+  (type
+    (type)))
+(extern (pub) puts
+  (type
+    (function
+      (binder 1 world
+        (type
+          (name World)))
+      (binder * text
+        (type
+          (name Str)))
+      (result
+        (name World)))))
+(axiom (pub) open_heap
+  (type
+    (function
+      (binder 1 world
+        (type
+          (name World)))
+      (result
+        (tuple_type
+          (binder 1 world
+            (type
+              (name World)))
+          (binder 1 heap
+            (type
+              (name Heap))))))))
+(axiom (pub) close_heap
+  (type
+    (function
+      (binder 1 world
+        (type
+          (name World)))
+      (binder 1 heap
+        (type
+          (name Heap)))
+      (result
+        (name World)))))
+(extern (pub) exit
+  (type
+    (function
+      (binder 1 world
+        (type
+          (name World)))
+      (binder * status
+        (type
+          (name u64)))
+      (result
+        (name World)))))
+(def (pub) abort
+  (function
+    (binder 1 world
+      (type
+        (name World)))
+    (binder * status
+      (type
+        (name u64)))
+    (result
+      (name Empty))
+    (body
+      (block
+        (expr
+          (loop spin
+            (loop_state world)
+            (unbounded)
+            (body
+              (block
+                (expr
+                  (call
+                    (name spin)
+                    (arg
+                      (call
+                        (name exit)
+                        (arg
+                          (name world))
+                        (arg
+                          (name status))))))))))))))

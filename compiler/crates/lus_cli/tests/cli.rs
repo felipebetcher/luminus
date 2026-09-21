@@ -1,10 +1,9 @@
 //! Tests of `lus_cli::run`: the arguments, the files it reads, what it prints
 //! and the status it returns.
 //!
-//! `parse` is still the stub of M0.3 here, so `check` finds no error in a file
-//! that reads. The two output forms are tested on diagnostics made by hand, in
-//! `src/output.rs`, and `dump tokens` is tested on the real lexer, which is
-//! finished.
+//! The last two tests run the whole command on a real file with two errors,
+//! in both output forms. The forms themselves are also tested on diagnostics
+//! made by hand, in `src/output.rs`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -76,8 +75,18 @@ fn snapshot_path(name: &str) -> PathBuf {
 /// A file with one character that starts no token, which the lexer reports.
 const ONE_LEXER_ERROR: &str = "x = @;\n";
 
-/// The text the token snapshot is taken from.
+/// The text the token snapshot is taken from. It parses with no error.
 const SMALL: &str = "pub double = function (* x: u64) -> u64 {\n    x + x;\n};\n";
+
+/// A file with two errors of the parser, one on each of its last two lines:
+/// LUS0006 for the late import, with a note, and LUS0001 for the tuple of one.
+const TWO_ERRORS: &str = "\
+// two errors, one of each kind the command has to print.
+import memory;
+value = 1;
+import vec;
+other = (b,);
+";
 
 #[test]
 fn a_wrong_use_prints_the_usage_and_returns_two() {
@@ -263,8 +272,8 @@ fn check_on_files_that_read_prints_nothing_and_returns_zero() {
     write(&dir.join("deep/b.lus"), SMALL.as_bytes());
     let path = dir.to_string_lossy().into_owned();
 
-    // The parser is the stub of M0.3 in this worktree, so no file has an
-    // error yet. What is tested here is that nothing else is printed.
+    // Both files parse, so a clean run prints nothing at all: no count, no
+    // empty line, no object.
     for format in ["text", "json"] {
         let (status, out, err) = call(&["check", "--format", format, &path]);
         assert_eq!(status, 0, "{format}: {err}");
@@ -305,13 +314,20 @@ fn the_count_of_errors_is_the_last_line_of_a_text_run() {
     write(&dir.join("a.lus"), SMALL.as_bytes());
     let path = dir.to_string_lossy().into_owned();
 
-    // The count is printed when the run found errors. The parser stub finds
-    // none yet, so what is tested here is that a clean run says nothing. The
-    // line itself is tested on diagnostics made by hand, in `src/output.rs`.
+    // A clean run says nothing at all.
     let (status, out, err) = call(&["check", &path]);
     assert_eq!(status, 0);
     assert!(out.is_empty(), "{out}");
     assert!(!err.contains("errors"), "{err}");
+
+    // One error is `1 error`, and the count is the last line of standard
+    // error while the errors themselves go to standard output.
+    write(&dir.join("one.lus"), "x = (a,);\n".as_bytes());
+    let one = dir.join("one.lus").to_string_lossy().into_owned();
+    let (status, out, err) = call(&["check", &one]);
+    assert_eq!(status, 1);
+    assert!(out.contains("there is no tuple of one"), "{out}");
+    assert_eq!(err, "1 error\n", "{err}");
 }
 
 #[test]
@@ -355,15 +371,67 @@ fn dump_ast_prints_the_tree() {
     write(&file, SMALL.as_bytes());
 
     // What `dump ast` prints is what the printer makes of what the parser
-    // gives. The parser is the stub of M0.3 here, and an empty tree prints
-    // nothing; the test holds when the real parser takes its place.
+    // gives, and nothing else.
     let mut interner = Interner::new();
     let (ast, diags) = parse(FileId::new(0), SMALL, &mut interner);
     let tree = print_ast(&ast, SMALL, &interner);
+    assert!(diags.is_empty(), "{diags:?}");
+    assert!(tree.starts_with("(def (pub) double"), "{tree}");
 
     let (status, out, err) = call(&["dump", "ast", &file.to_string_lossy()]);
-    assert_eq!(status, u8::from(!diags.is_empty()), "{err}");
+    assert_eq!(status, 0, "{err}");
+    assert!(err.is_empty(), "{err}");
     assert_eq!(out, tree, "{out}");
+}
+
+/// The output of a run with the path of this machine put back the way the
+/// snapshot writes it, so that the file is the same everywhere.
+fn without_the_machine(path: &Path, text: &str) -> String {
+    let absolute = path.to_string_lossy().into_owned();
+    text.replace(&absolute, "two_errors.lus")
+}
+
+#[test]
+fn check_prints_the_errors_of_a_real_file_in_text_form() {
+    let dir = scratch("end_to_end_text");
+    let file = dir.join("two_errors.lus");
+    write(&file, TWO_ERRORS.as_bytes());
+    let path = file.to_string_lossy().into_owned();
+
+    let (status, out, err) = call(&["check", &path]);
+    assert_eq!(status, 1, "{err}");
+    // The errors go to standard output and the count to standard error.
+    assert_eq!(without_the_machine(&file, &err), "2 errors\n");
+    lus_testkit::snapshot(
+        &snapshot_path("check_two_errors.txt"),
+        &without_the_machine(&file, &out),
+    );
+}
+
+#[test]
+fn check_prints_the_errors_of_a_real_file_in_json_form() {
+    let dir = scratch("end_to_end_json");
+    let file = dir.join("two_errors.lus");
+    write(&file, TWO_ERRORS.as_bytes());
+    let path = file.to_string_lossy().into_owned();
+
+    let (status, out, err) = call(&["check", "--format", "json", &path]);
+    assert_eq!(status, 1, "{err}");
+    // The JSON form prints no count: the objects are all there is.
+    assert!(err.is_empty(), "{err}");
+    let out = without_the_machine(&file, &out);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 2, "{out}");
+    let codes: Vec<String> = lines
+        .iter()
+        .map(|line| {
+            let value: serde_json::Value =
+                serde_json::from_str(line).unwrap_or_else(|error| panic!("{line}: {error}"));
+            value["code"].as_str().unwrap_or_default().to_string()
+        })
+        .collect();
+    assert_eq!(codes, vec!["LUS0006", "LUS0001"], "{out}");
+    lus_testkit::snapshot(&snapshot_path("check_two_errors.json"), &out);
 }
 
 #[test]

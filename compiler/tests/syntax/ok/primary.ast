@@ -1,0 +1,23 @@
+(def kind
+  (type))
+(def hole
+  (hole))
+(def name
+  (name other))
+(def number
+  (number 12))
+(def text
+  (str "hello\n"))
+(def grouped
+  (binary /
+    (binary +
+      (number 1)
+      (number 2))
+    (number 2)))
+(def nested
+  (block
+    (let
+      (name inner)
+      (number 1))
+    (expr
+      (name inner))))

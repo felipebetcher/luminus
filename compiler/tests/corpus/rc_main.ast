@@ -1,0 +1,362 @@
+(import memory
+  (names Heap))
+(import effects
+  (names World open_heap close_heap abort))
+(import vec
+  (names Vec))
+(import pool
+  (names Region Pools))
+(import rc
+  (names Rc))
+(def settle
+  (function
+    (binder 0 numbers
+      (type
+        (call
+          (name Vec)
+          (arg
+            (name u64))
+          (arg
+            (name nil)))))
+    (binder 1 heap
+      (type
+        (name Heap)))
+    (binder 1 returned
+      (type
+        (call
+          (name Option)
+          (arg
+            (tuple_type
+              (self out)
+              (binder 1 got
+                (type
+                  (call
+                    (name Vec)
+                    (arg
+                      (name u64))
+                    (arg
+                      (name nil)))))
+              (binder 0 same
+                (type
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name Vec)
+                        (arg
+                          (name u64))
+                        (arg
+                          (name nil))))
+                    (arg
+                      (path
+                        (name out)
+                        got))
+                    (arg
+                      (name numbers))))))))))
+    (result
+      (name Heap))
+    (body
+      (block
+        (expr
+          (match
+            (name returned)
+            (branch
+              (name none)
+              (name heap))
+            (branch
+              (ctor some
+                (field_pat
+                  (tuple
+                    (field_pat
+                      (name found))
+                    (field_pat
+                      (wildcard)))))
+              (call
+                (path
+                  (name vec)
+                  free)
+                (arg
+                  (name heap))
+                (arg
+                  (name found))
+                (arg
+                  (name refl))))))))))
+(def finish
+  (function
+    (binder 0 region
+      (type
+        (name Region)))
+    (binder 0 numbers
+      (type
+        (call
+          (name Vec)
+          (arg
+            (name u64))
+          (arg
+            (name nil)))))
+    (binder 1 world
+      (type
+        (name World)))
+    (binder 1 heap
+      (type
+        (name Heap)))
+    (binder 1 pools
+      (type
+        (call
+          (name Pools)
+          (arg
+            (name region)))))
+    (binder 1 handle
+      (type
+        (call
+          (name Rc)
+          (arg
+            (name region))
+          (arg
+            (call
+              (name Vec)
+              (arg
+                (name u64))
+              (arg
+                (name nil))))
+          (arg
+            (name numbers)))))
+    (result
+      (name World))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name pools))
+            (field_pat
+              (name heap))
+            (field_pat
+              (name returned)))
+          (call
+            (path
+              (name rc)
+              release)
+            (arg
+              (name pools))
+            (arg
+              (name heap))
+            (arg
+              (name handle))))
+        (let
+          (name heap)
+          (call
+            (name settle)
+            (arg
+              (name heap))
+            (arg
+              (name returned))))
+        (let
+          (name heap)
+          (call
+            (path
+              (name pool)
+              close_pools)
+            (arg
+              (name heap))
+            (arg
+              (name pools))))
+        (expr
+          (call
+            (name close_heap)
+            (arg
+              (name world))
+            (arg
+              (name heap))))))))
+(def main
+  (function
+    (binder 1 world
+      (type
+        (name World)))
+    (result
+      (name World))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name world))
+            (field_pat
+              (name heap)))
+          (call
+            (name open_heap)
+            (arg
+              (name world))))
+        (let
+          (tuple
+            (field_pat
+              (name heap))
+            (field_pat
+              (name pools)))
+          (call
+            (path
+              (name pool)
+              open_pools)
+            (arg
+              (name heap))))
+        (let
+          (tuple
+            (field_pat
+              (name heap))
+            (field_pat
+              (name made)))
+          (call
+            (path
+              (name vec)
+              new)
+            (arg
+              (name heap))
+            (arg
+              (number 16))
+            (arg T
+              (name u64))))
+        (let
+          (ctor some
+            (field_pat
+              (name numbers)))
+          (name made)
+          (else
+            (branch
+              (name none)
+              (match
+                (call
+                  (name abort)
+                  (arg
+                    (name world))
+                  (arg
+                    (number 1)))))))
+        (let
+          (tuple
+            (field_pat
+              (name pools))
+            (field_pat
+              (name heap))
+            (field_pat
+              (name shared)))
+          (call
+            (path
+              (name rc)
+              new)
+            (arg
+              (name pools))
+            (arg
+              (name heap))
+            (arg
+              (name numbers))))
+        (let
+          (ctor ok
+            (field_pat
+              (name first)))
+          (name shared)
+          (else
+            (branch
+              (ctor error
+                (field_pat
+                  (tuple
+                    (field_pat
+                      (name found))
+                    (field_pat
+                      (wildcard)))))
+              (block
+                (let
+                  (name heap)
+                  (call
+                    (path
+                      (name vec)
+                      free)
+                    (arg
+                      (name heap))
+                    (arg
+                      (name found))
+                    (arg
+                      (name refl))))
+                (let
+                  (name heap)
+                  (call
+                    (path
+                      (name pool)
+                      close_pools)
+                    (arg
+                      (name heap))
+                    (arg
+                      (name pools))))
+                (expr
+                  (call
+                    (name close_heap)
+                    (arg
+                      (name world))
+                    (arg
+                      (name heap))))))))
+        (let
+          (tuple
+            (field_pat
+              (name pools))
+            (field_pat
+              (name first))
+            (field_pat
+              (name cloned)))
+          (call
+            (path
+              (name rc)
+              clone)
+            (arg
+              (name pools))
+            (arg
+              (name first))))
+        (let
+          (ctor some
+            (field_pat
+              (name second)))
+          (name cloned)
+          (else
+            (branch
+              (name none)
+              (call
+                (name finish)
+                (arg
+                  (name world))
+                (arg
+                  (name heap))
+                (arg
+                  (name pools))
+                (arg
+                  (name first))))))
+        (let
+          (tuple
+            (field_pat
+              (name pools))
+            (field_pat
+              (name heap))
+            (field_pat
+              (name returned)))
+          (call
+            (path
+              (name rc)
+              release)
+            (arg
+              (name pools))
+            (arg
+              (name heap))
+            (arg
+              (name second))))
+        (expr
+          (call
+            (name finish)
+            (arg
+              (name world))
+            (arg
+              (call
+                (name settle)
+                (arg
+                  (name heap))
+                (arg
+                  (name returned))))
+            (arg
+              (name pools))
+            (arg
+              (name first))))))))

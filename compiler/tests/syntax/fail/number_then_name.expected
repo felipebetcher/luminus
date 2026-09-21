@@ -1,0 +1,8 @@
+error[LUS0001]: syntax error: found a name, expected `;`
+ --> compiler/tests/syntax/fail/number_then_name.lus:7:11
+  |
+7 | value = 12ab;   //~ ERROR LUS0001
+  |           ^^
+  = found: a name
+  = expected: `;`
+1 error

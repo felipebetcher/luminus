@@ -1,0 +1,43 @@
+(def first
+  (function
+    (binder 1 items
+      (type
+        (call
+          (name List)
+          (arg
+            (name u64)))))
+    (result
+      (call
+        (name Option)
+        (arg
+          (name u64))))
+    (body
+      (block
+        (expr
+          (match
+            (name items)
+            (branch
+              (name nil)
+              (name none))
+            (branch
+              (ctor cons
+                (field_pat
+                  (name item))
+                (field_pat
+                  (name rest)))
+              (call
+                (name some)
+                (arg
+                  (name item))))))))))
+(def never
+  (function
+    (binder 1 bad
+      (type
+        (name Empty)))
+    (result
+      (name u64))
+    (body
+      (block
+        (expr
+          (match
+            (name bad)))))))

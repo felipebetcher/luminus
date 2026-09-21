@@ -65,7 +65,9 @@ fn a_missing_brace_at_the_end_of_the_file_is_one_error_there() {
     let diag = only_error(source);
     assert_eq!(diag.code, codes::SYNTAX_ERROR);
     assert_eq!(field(&diag, "found"), "end of file");
-    let end = u32::try_from(source.len()).expect("a short text");
+    // P14: at the end of the last token, which is the `;`, and not at the end
+    // of the text: the line end after it is on no line the file has.
+    let end = u32::try_from(source.trim_end().len()).expect("a short text");
     assert_eq!(diag.loc.span.start, end);
     assert_eq!(diag.loc.span.end, end);
 }
@@ -81,26 +83,43 @@ fn a_comparison_does_not_chain() {
 
 #[test]
 fn there_is_no_tuple_of_one() {
+    // P14: the span of all three is the pair of parentheses.
     let diag = only_error("x = (a,);\n");
     assert_eq!(diag.message, "there is no tuple of one");
+    assert_eq!((diag.loc.span.start, diag.loc.span.end), (4, 8));
     let diag = only_error("x = (name: a);\n");
     assert_eq!(diag.message, "there is no tuple of one");
+    assert_eq!((diag.loc.span.start, diag.loc.span.end), (4, 13));
     let diag = only_error("f = function () -> R { (a,) = b; };\n");
     assert_eq!(diag.message, "there is no tuple of one");
+    assert_eq!((diag.loc.span.start, diag.loc.span.end), (23, 27));
+    let diag = only_error("f = function () -> R { (name: a) = b; };\n");
+    assert_eq!(diag.message, "there is no tuple of one");
+    assert_eq!((diag.loc.span.start, diag.loc.span.end), (23, 32));
 }
 
 #[test]
 fn there_is_no_empty_tuple() {
     let diag = only_error("x = ();\n");
     assert_eq!(diag.message, "there is no empty tuple");
-    assert_eq!(diag.loc.span.start, 5);
+    assert_eq!((diag.loc.span.start, diag.loc.span.end), (4, 6));
+    let diag = only_error("f = function () -> R { () = b; };\n");
+    assert_eq!(diag.message, "there is no empty tuple");
+    assert_eq!((diag.loc.span.start, diag.loc.span.end), (23, 25));
 }
 
 #[test]
 fn a_lambda_has_no_name() {
     let diag = only_error("x = function walk(a) { a; };\n");
     assert_eq!(diag.code, codes::SYNTAX_ERROR);
-    assert_eq!(diag.message, "found a name, expected `(`");
+    assert_eq!(
+        diag.message,
+        "a function with a name declares its result: \
+         write `-> T` after the `)`, or drop the name"
+    );
+    // A message of its own has `found` and no list of what could come there.
+    assert_eq!(field(&diag, "found"), "a name");
+    assert_eq!(diag.data.len(), 1);
     assert_eq!(diag.loc.span.start, 13);
 }
 
@@ -204,8 +223,8 @@ fn an_import_after_a_definition_is_reported_and_parsed() {
     assert_eq!(diags.len(), 1);
     let diag = &diags[0];
     assert_eq!(diag.code, codes::IMPORT_AFTER_DEFINITION);
-    // At the import, with a note at the statement that came before it.
-    assert_eq!(diag.loc.span.start, 17);
+    // P14: on the `import` word only, with a note at the statement before it.
+    assert_eq!((diag.loc.span.start, diag.loc.span.end), (17, 23));
     assert_eq!(diag.notes.len(), 1);
     assert_eq!(diag.notes[0].loc.span.start, 10);
     assert_eq!(tree, "(import a)\n(def x\n  (number 1))\n(import b)\n");
@@ -293,6 +312,38 @@ fn recovery_skips_a_semicolon_that_is_inside_brackets() {
 }
 
 #[test]
+fn recovery_does_not_count_parentheses() {
+    // P13: no `;` is rightly inside parentheses without a brace between, so
+    // the first `;` ends the bad statement and `g(b);` is parsed.
+    let source = "f = function () -> R {\n    f(a; g(b);\n};\n";
+    let (tree, diags) = run(source);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(
+        tree,
+        "(def f\n\
+         \x20 (function\n\
+         \x20   (result\n\
+         \x20     (name R))\n\
+         \x20   (body\n\
+         \x20     (block\n\
+         \x20       (error)\n\
+         \x20       (expr\n\
+         \x20         (call\n\
+         \x20           (name g)\n\
+         \x20           (arg\n\
+         \x20             (name b))))))))\n"
+    );
+}
+
+#[test]
+fn a_type_body_expects_a_constructor() {
+    let diag = only_error("T = type { 1; A; };\n");
+    assert_eq!(diag.code, codes::SYNTAX_ERROR);
+    assert_eq!(diag.message, "found a number, expected a constructor");
+    assert_eq!(diag.loc.span.start, 11);
+}
+
+#[test]
 fn a_bad_constructor_costs_one_constructor() {
     let source = "T = type {\n    good;\n    bad(a b);\n    other;\n};\n";
     let (tree, diags) = run(source);
@@ -336,9 +387,12 @@ fn a_bad_escape_is_the_only_error_of_a_string_that_closes() {
 }
 
 #[test]
-fn a_character_that_starts_no_token_leaves_a_token_the_parser_reports_too() {
-    // The `Error` token stands where a token of the language belongs, so a
-    // file written for LUS0002 or LUS0003 expects the LUS0001 after it too.
-    assert_eq!(codes("x = 1 \u{00a7} 2;\n"), vec![2, 1]);
-    assert_eq!(codes("x = \"not closed\ny = 1;\n"), vec![3, 1]);
+fn a_file_the_lexer_reported_keeps_no_error_of_the_parser() {
+    // P14: the `Error` token and the open string break the statement around
+    // them, and one cause gets one error.
+    assert_eq!(codes("x = 1 \u{00a7} 2;\n"), vec![2]);
+    assert_eq!(codes("x = \"not closed\ny = 1;\n"), vec![3]);
+    // The tree is still built: the statement that follows is there.
+    let (tree, _) = run("x = 1 \u{00a7} 2;\ny = 3;\n");
+    assert_eq!(tree, "(error)\n(def y\n  (number 3))\n");
 }

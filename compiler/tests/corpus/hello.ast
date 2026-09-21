@@ -1,0 +1,92 @@
+(import effects
+  (names World puts open_heap close_heap))
+(import vec)
+(def main
+  (function
+    (binder 1 world
+      (type
+        (name World)))
+    (result
+      (name World))
+    (body
+      (block
+        (let
+          (name world)
+          (call
+            (name puts)
+            (arg
+              (name world))
+            (arg
+              (str "hello"))))
+        (let
+          (name world)
+          (call
+            (name puts)
+            (arg
+              (name world))
+            (arg
+              (str "world"))))
+        (let
+          (tuple
+            (field_pat
+              (name world))
+            (field_pat
+              (name heap)))
+          (call
+            (name open_heap)
+            (arg
+              (name world))))
+        (let
+          (tuple
+            (field_pat
+              (name heap))
+            (field_pat
+              (name made)))
+          (call
+            (path
+              (name vec)
+              new)
+            (arg
+              (name heap))
+            (arg
+              (number 16))
+            (arg T
+              (name u64))))
+        (let
+          (ctor some
+            (field_pat
+              (name numbers)))
+          (name made)
+          (else
+            (branch
+              (name none)
+              (call
+                (name close_heap)
+                (arg
+                  (call
+                    (name puts)
+                    (arg
+                      (name world))
+                    (arg
+                      (str "out of memory"))))
+                (arg
+                  (name heap))))))
+        (let
+          (name heap)
+          (call
+            (path
+              (name vec)
+              free)
+            (arg
+              (name heap))
+            (arg
+              (name numbers))
+            (arg
+              (name refl))))
+        (expr
+          (call
+            (name close_heap)
+            (arg
+              (name world))
+            (arg
+              (name heap))))))))

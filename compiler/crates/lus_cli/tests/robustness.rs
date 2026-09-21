@@ -23,7 +23,6 @@ const SEED: u32 = 0x4c_55_53_00;
 const TEXTS: usize = 2000;
 
 #[test]
-#[ignore = "needs the parser of M0.4"]
 fn no_cut_of_any_file_makes_the_parser_panic() {
     let mut interner = Interner::new();
     let mut cuts = 0usize;
@@ -41,7 +40,6 @@ fn no_cut_of_any_file_makes_the_parser_panic() {
 }
 
 #[test]
-#[ignore = "needs the parser of M0.4"]
 fn no_text_of_random_tokens_makes_the_parser_panic() {
     let table = table();
     let mut random = Random::new(SEED);

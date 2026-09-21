@@ -19,7 +19,6 @@ use lus_testkit::{expectations, repo_root, snapshot};
 type Found = (u32, String);
 
 #[test]
-#[ignore = "needs the parser of M0.4"]
 fn every_failing_file_reports_what_its_markers_say() {
     let mut failures = Vec::new();
     for path in failing_files() {
@@ -52,11 +51,13 @@ fn every_failing_file_reports_what_its_markers_say() {
 }
 
 #[test]
-#[ignore = "needs the parser of M0.4"]
 fn the_text_output_of_every_failing_file_is_the_snapshot_beside_it() {
     for path in failing_files() {
         let (_, out, err) = check(&[], &path);
-        snapshot(&path.with_extension("stderr"), &printed(&path, &out, &err));
+        snapshot(
+            &path.with_extension("expected"),
+            &printed(&path, &out, &err),
+        );
     }
 }
 
@@ -85,7 +86,7 @@ fn check(before: &[&str], path: &Path) -> (u8, String, String) {
     )
 }
 
-/// What goes into a `.stderr` snapshot: the diagnostics, which `check` writes
+/// What goes into a `.expected` snapshot: the diagnostics, which `check` writes
 /// to standard output, and then the count, which it writes to standard error.
 /// The path of the machine the test ran on is put back the way the repository
 /// writes it, so the snapshot is the same everywhere.
@@ -174,7 +175,8 @@ fn compare(expected: &[Found], found: &[Found]) -> Result<(), String> {
 }
 
 // ---- The logic above, on texts made by hand -------------------------------
-// These run today: they touch neither the parser nor the command.
+// These pin the harness itself: they touch neither the parser nor the command,
+// so a failure here is a harness that reads its own markers wrongly.
 
 #[test]
 fn two_sets_that_agree_compare_equal() {

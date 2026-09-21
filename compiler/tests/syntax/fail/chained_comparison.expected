@@ -1,0 +1,7 @@
+error[LUS0001]: syntax error: `<` and `==` do not chain
+ --> compiler/tests/syntax/fail/chained_comparison.lus:5:18
+  |
+5 | compared = a < b < c;   //~ ERROR LUS0001
+  |                  ^
+  = found: `<`
+1 error

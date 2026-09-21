@@ -1,0 +1,77 @@
+(import effects
+  (names World puts))
+(def Pair
+  (type_def
+    (self Pair)
+    (params
+      (binder 0 left
+        (type
+          (name Nat)))
+      (binder 0 right
+        (type
+          (name Nat))))
+    (ctor_decl pair
+      (fields
+        (binder * first
+          (type
+            (name Nat)))
+        (binder * second
+          (type
+            (name Nat)))))))
+(def choose
+  (function
+    (binder * a
+      (type
+        (name Nat)))
+    (binder * b
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (let
+          (name which)
+          (lambda
+            (field_pat x
+              (name A))
+            (body
+              (block
+                (expr
+                  (name x))))))
+        (expr
+          (match
+            (call
+              (name pick)
+              (arg
+                (name a))
+              (arg
+                (name b)))
+            (branch
+              (ctor pair
+                (field_pat
+                  (name first))
+                (field_pat
+                  (name second)))
+              (name first))))))))
+(def turn
+  (function
+    (binder * n
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (expr
+          (loop go
+            (loop_state n)
+            (decreases
+              (name n))
+            (body
+              (block
+                (expr
+                  (call
+                    (name go)
+                    (arg
+                      (name n))))))))))))

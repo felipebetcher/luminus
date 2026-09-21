@@ -90,7 +90,9 @@ impl Parser<'_> {
         let span = start.join(end);
         let id = self.builder.add_stmt(Stmt::Import { module, names }, span);
         if let Some(first_other) = first_other {
-            self.import_after_definition(span, first_other);
+            // P14: the error is on the `import` word, not on the whole
+            // statement, which may name a long list.
+            self.import_after_definition(start, first_other);
         }
         Ok(id)
     }

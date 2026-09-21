@@ -1,0 +1,31 @@
+(def Nat
+  (type_def
+    (self Nat)
+    (ctor_decl zero)
+    (ctor_decl succ
+      (fields
+        (binder * pred
+          (type
+            (name Nat)))))))
+(def IsCons
+  (type_def
+    (params
+      (binder 0 items
+        (type
+          (call
+            (name List)
+            (arg
+              (name u64))))))
+    (ctor_decl is_cons
+      (fields
+        (binder 0 item
+          (type
+            (name u64)))
+        (binder 0 tail
+          (type
+            (call
+              (name List)
+              (arg
+                (name u64)))))))))
+(def Empty
+  (type_def))

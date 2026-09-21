@@ -1,0 +1,16 @@
+error[LUS0001]: syntax error: found a name, expected `;`
+ --> compiler/tests/syntax/fail/two_bad_statements.lus:7:7
+  |
+7 |     a b;   //~ ERROR LUS0001
+  |       ^
+  = found: a name
+  = expected: `;`
+
+error[LUS0001]: syntax error: found a name, expected `;`
+ --> compiler/tests/syntax/fail/two_bad_statements.lus:9:7
+  |
+9 |     d e;   //~ ERROR LUS0001
+  |       ^
+  = found: a name
+  = expected: `;`
+2 errors

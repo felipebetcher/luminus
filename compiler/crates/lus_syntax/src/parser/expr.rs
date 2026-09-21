@@ -7,7 +7,7 @@ use crate::ast::{
     Arg, BinOp, Binder, Branch, CtorDecl, Ends, Expr, ExprId, FunctionData, Ident, LoopData,
     LoopState, Mark, MatchData, Range, TupleTypeData, TypeDefData,
 };
-use crate::parser::{A_BINDER, AN_EXPRESSION, Bail, Parsed, Parser};
+use crate::parser::{A_BINDER, A_CONSTRUCTOR, AN_EXPRESSION, Bail, Parsed, Parser};
 use crate::token::TokenKind;
 
 /// How tightly an operator holds its two sides (P7). The left power decides
@@ -152,7 +152,8 @@ impl Parser<'_> {
     fn parentheses(&mut self) -> Parsed<ExprId> {
         let open = self.bump().span;
         if self.at_kind(TokenKind::RParen) {
-            let span = self.here();
+            // P14: the span of these three is the pair of parentheses.
+            let span = open.join(self.here());
             let found = self.peek().describe();
             return Err(self.syntax_message(span, found, "there is no empty tuple"));
         }
@@ -181,7 +182,8 @@ impl Parser<'_> {
                 return Ok(only.value);
             }
             let found = TokenKind::RParen.describe();
-            return Err(self.syntax_message(close, found, "there is no tuple of one"));
+            let span = open.join(close);
+            return Err(self.syntax_message(span, found, "there is no tuple of one"));
         }
         let elems = self.builder.add_args(&elems);
         Ok(self
@@ -283,7 +285,9 @@ impl Parser<'_> {
         let first = self.mark();
         let start = self.here();
         let is_pub = self.eat(TokenKind::KwPub).is_some();
-        let name = self.name()?;
+        // P13: a constructor is what belongs here, so that is what is expected.
+        let name_span = self.expect(TokenKind::Name, &[A_CONSTRUCTOR])?;
+        let name = self.ident(name_span);
         let fields = if self.eat(TokenKind::LParen).is_some() {
             let binders = self.comma_list(TokenKind::RParen, Self::binder)?;
             Some(self.builder.add_binders(&binders))
@@ -323,8 +327,12 @@ impl Parser<'_> {
         if !arrow {
             if has_name {
                 // A lambda takes its types from the context and has no name to
-                // recurse by.
-                return Err(self.syntax_error(&[TokenKind::LParen.describe()]));
+                // recurse by, so the name says the writer meant a function.
+                let span = self.here();
+                let found = self.peek().describe();
+                let message = "a function with a name declares its result: \
+                    write `-> T` after the `)`, or drop the name";
+                return Err(self.syntax_message(span, found, message));
             }
             return self.lambda(start);
         }

@@ -1,0 +1,8 @@
+error[LUS0005]: a statement that is not allowed here: an expression is not allowed at the top level
+ --> compiler/tests/syntax/fail/statement_not_allowed_at_the_top_level.lus:7:1
+  |
+7 | count(1);   //~ ERROR LUS0005
+  | ^^^^^
+  = statement: an expression
+  = place: the top level
+1 error

@@ -25,7 +25,7 @@ use lus_diag::span::{FileId, Loc, Span};
 use crate::ast::{Ast, AstBuilder};
 use crate::intern::Interner;
 use crate::lexer::lex;
-use crate::token::Token;
+use crate::token::{Token, TokenKind};
 
 /// How deep expressions, patterns and blocks may nest. Past it the parser
 /// reports LUS0007, which is what keeps a hostile file from filling the stack.
@@ -41,13 +41,23 @@ const A_PATTERN: &str = "a pattern";
 const A_STATEMENT: &str = "a statement";
 /// How `expected` names a binder.
 const A_BINDER: &str = "a binder";
+/// How `expected` names a constructor, in the body of a `type`.
+const A_CONSTRUCTOR: &str = "a constructor";
 
 /// Lexes and parses one file. It never fails and never panics: every input
-/// gives a tree. The diagnostics are those of the lexer followed by those of
-/// the parser.
+/// gives a tree. The diagnostics are those of the lexer when it has any, and
+/// those of the parser when it has none (P14).
 pub fn parse(file: FileId, text: &str, interner: &mut Interner) -> (Ast, Vec<Diagnostic>) {
-    let (tokens, mut diags) = lex(file, text);
-    let end = tokens.last().map_or(Span::empty(0), |token| token.span);
+    let (mut tokens, mut diags) = lex(file, text);
+    // P14: an error at the end of the file sits at the end of the last token,
+    // not at the end of the text, so that nothing is ever reported on a line
+    // past the last line the file has.
+    let end = end_of_last_token(&tokens);
+    if let Some(last) = tokens.last_mut()
+        && last.kind == TokenKind::Eof
+    {
+        last.span = end;
+    }
     let mut parser = Parser {
         file,
         text,
@@ -62,8 +72,24 @@ pub fn parse(file: FileId, text: &str, interner: &mut Interner) -> (Ast, Vec<Dia
         diags: Vec::new(),
     };
     let top = parser.file_statements();
-    diags.append(&mut parser.diags);
+    // P14: one cause gets one error. A bad character or an open string nearly
+    // always breaks the statement around it, so when the lexer spoke the
+    // parser keeps quiet. The tree is built either way.
+    if diags.is_empty() {
+        diags.append(&mut parser.diags);
+    }
     (parser.builder.finish(top), diags)
+}
+
+/// The empty span at the end of the last token of a file, which is where an
+/// error found at the end of the file is reported (P14). A file with no token
+/// has it at offset 0.
+fn end_of_last_token(tokens: &[Token]) -> Span {
+    let last = tokens
+        .iter()
+        .rev()
+        .find(|token| token.kind != TokenKind::Eof);
+    Span::empty(last.map_or(0, |token| token.span.end))
 }
 
 /// What a parse gives back when it has reported an error and stopped. The
@@ -106,7 +132,8 @@ struct Parser<'a> {
     file: FileId,
     text: &'a str,
     tokens: Vec<Token>,
-    /// The span of the `Eof` token, which is empty at the end of the text.
+    /// The span of the `Eof` token: empty at the end of the last token of the
+    /// file, and at offset 0 in a file with no token (P14).
     end: Span,
     /// The index of the token the parser is on.
     at: usize,
@@ -227,8 +254,12 @@ impl Parser<'_> {
     /// because the depth that counts is the one it began at: the `}` of a
     /// `match` inside the statement closes a level the statement opened and
     /// does not end it.
+    ///
+    /// Only braces count. No `;` is ever rightly inside a pair of parentheses
+    /// without a brace between, so in `f(a; g(b);` the first `;` ends the bad
+    /// statement and `g(b);` is parsed (P13).
     fn recover(&mut self, first: usize, in_block: bool) {
-        use crate::token::TokenKind::{Eof, LBrace, LParen, RBrace, RParen, Semi};
+        use crate::token::TokenKind::{Eof, LBrace, RBrace, Semi};
         self.at = first;
         let mut depth = 0u32;
         loop {
@@ -238,9 +269,9 @@ impl Parser<'_> {
                     self.bump();
                     return;
                 }
-                LParen | LBrace => depth += 1,
+                LBrace => depth += 1,
                 RBrace if depth == 0 && in_block => return,
-                RParen | RBrace => depth = depth.saturating_sub(1),
+                RBrace => depth = depth.saturating_sub(1),
                 _ => {}
             }
             self.bump();
@@ -292,10 +323,41 @@ mod tests {
     }
 
     #[test]
-    fn the_diagnostics_of_the_lexer_come_first() {
+    fn the_diagnostics_of_the_lexer_are_the_only_ones() {
+        // P14: the `Error` token breaks the statement around it, and one cause
+        // gets one error, so the parser's own is dropped.
         let (_, diags) = parse_text("x = 1 \u{00a7} ;");
         let codes: Vec<u16> = diags.iter().map(|diag| diag.code.0).collect();
-        assert_eq!(codes, vec![2, 1]);
+        assert_eq!(codes, vec![2]);
+    }
+
+    #[test]
+    fn a_file_the_lexer_likes_keeps_the_errors_of_the_parser() {
+        let (_, diags) = parse_text("x = 1\ny = 2;\n");
+        let codes: Vec<u16> = diags.iter().map(|diag| diag.code.0).collect();
+        assert_eq!(codes, vec![1]);
+    }
+
+    #[test]
+    fn the_end_of_the_file_is_the_end_of_its_last_token() {
+        // The empty span sits after the `;`, not after the line end, so no
+        // error is ever reported on a line the file does not have.
+        let source = "f = function () -> R {\n    a;\n";
+        let (_, diags) = parse_text(source);
+        let [diag] = diags.as_slice() else {
+            panic!("one error, not {diags:?}");
+        };
+        assert_eq!(diag.loc.span, Span::empty(29));
+    }
+
+    #[test]
+    fn a_file_with_no_token_ends_at_offset_zero() {
+        // Nothing but white space and comments, so the only token is the end
+        // of the text. Its span would be past the last line of the file.
+        let tokens = lex(FileId::new(0), "// nothing\n").0;
+        assert_eq!(end_of_last_token(&tokens), Span::empty(0));
+        let tokens = lex(FileId::new(0), "x\n").0;
+        assert_eq!(end_of_last_token(&tokens), Span::empty(1));
     }
 
     #[test]

@@ -1,0 +1,58 @@
+(def count
+  (function
+    (binder * upper
+      (type
+        (name u64)))
+    (binder * items
+      (type
+        (call
+          (name List)
+          (arg
+            (name u64)))))
+    (result
+      (name u64))
+    (body
+      (block
+        (expr
+          (loop go
+            (loop_state items)
+            (loop_state lower
+              (type
+                (name u64))
+              (number 0))
+            (loop_state seen
+              (number 0))
+            (loop_state rest
+              (type
+                (call
+                  (name List)
+                  (arg
+                    (name u64)))))
+            (result
+              (name u64))
+            (decreases
+              (call
+                (name sub)
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (name upper))))
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (name lower))))))
+            (body
+              (block
+                (expr
+                  (call
+                    (name go)
+                    (arg
+                      (name items))
+                    (arg
+                      (name lower))
+                    (arg
+                      (name seen))
+                    (arg
+                      (name rest))))))))))))

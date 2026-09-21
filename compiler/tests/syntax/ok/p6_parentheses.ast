@@ -1,0 +1,42 @@
+(def grouped
+  (binary +
+    (number 1)
+    (number 2)))
+(def pair
+  (tuple
+    (arg
+      (name found))
+    (arg
+      (name same))))
+(def trailing
+  (tuple
+    (arg
+      (name found))
+    (arg
+      (name same))))
+(def named
+  (tuple
+    (arg
+      (name opened))
+    (arg
+      (name content))
+    (arg others
+      (name o))))
+(def unpack
+  (function
+    (binder 1 both
+      (type
+        (name Pair)))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name left))
+            (field_pat
+              (name right)))
+          (name both))
+        (expr
+          (name left))))))

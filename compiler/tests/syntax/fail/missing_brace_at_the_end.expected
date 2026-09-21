@@ -1,0 +1,8 @@
+error[LUS0001]: syntax error: found end of file, expected `}`
+ --> compiler/tests/syntax/fail/missing_brace_at_the_end.lus:8:7
+  |
+8 |     1;
+  |       ^
+  = found: end of file
+  = expected: `}`
+1 error

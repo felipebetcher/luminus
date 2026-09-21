@@ -1,0 +1,8 @@
+error[LUS0001]: syntax error: found `;`, expected `,` or `)`
+ --> compiler/tests/syntax/fail/missing_paren.lus:6:12
+  |
+6 | value = f(a;   //~ ERROR LUS0001
+  |            ^
+  = found: `;`
+  = expected: `,`, `)`
+1 error

@@ -1,0 +1,6 @@
+error[LUS0004]: an unknown escape in a string
+ --> compiler/tests/syntax/fail/unknown_escape.lus:7:14
+  |
+7 | greeting = "a\qb";   //~ ERROR LUS0004
+  |              ^^
+1 error
