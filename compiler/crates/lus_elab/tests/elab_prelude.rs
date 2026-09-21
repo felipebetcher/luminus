@@ -8,7 +8,7 @@
 mod elab_lib;
 
 use lus_diag::diagnostic::Diagnostic;
-use lus_elab::files::DiskFiles;
+use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, top};
 
 /// What a self name of a local function needs from the unifier: the meta the
@@ -49,6 +49,60 @@ fn diagnostics_of(inputs: &[&str]) -> Vec<Diagnostic> {
     found
 }
 
+/// The disk with one file that is not on it. A test that needs the real
+/// `examples/` and a source of its own puts that source beside them, so the
+/// silent `import prelude` finds `examples/prelude.lus` and nothing of
+/// `examples/` is written to.
+struct WithSource {
+    /// Where the file of the test stands, under the directory of the roots.
+    path: String,
+    /// What it holds.
+    text: String,
+}
+
+impl Files for WithSource {
+    fn read(&self, path: &str) -> Result<String, ReadError> {
+        if path == self.path {
+            return Ok(self.text.clone());
+        }
+        DiskFiles.read(path)
+    }
+
+    fn identity(&self, path: &str) -> Option<String> {
+        if path == self.path {
+            return Some(self.path.clone());
+        }
+        DiskFiles.identity(path)
+    }
+
+    fn list(&self, dir: &str) -> Option<Vec<String>> {
+        let mut found = DiskFiles.list(dir)?;
+        if let Some(name) = self.path.strip_prefix(&format!("{dir}/")) {
+            found.push(name.to_string());
+            found.sort();
+        }
+        Some(found)
+    }
+}
+
+/// Every diagnostic of a run over the real `examples/` and one source of the
+/// test, which is the only input.
+fn diagnostics_of_source(text: &str) -> Vec<Diagnostic> {
+    let root = lus_testkit::repo_root();
+    let examples = root.join("examples").to_string_lossy().to_string();
+    let path = format!("{examples}/one_source_of_a_test.lus");
+    let files = WithSource {
+        path: path.clone(),
+        text: text.to_string(),
+    };
+    let mut session = load(&files, &[examples], &[path]);
+    collect(&mut session);
+    let mut found: Vec<Diagnostic> = session.diagnostics().to_vec();
+    let run = top::elaborate(&session);
+    found.extend(run.diagnostics().iter().cloned());
+    found
+}
+
 /// The errors as `code message`, which is what a failing test shows.
 fn shown(diagnostics: &[Diagnostic]) -> Vec<String> {
     diagnostics
@@ -61,6 +115,28 @@ fn shown(diagnostics: &[Diagnostic]) -> Vec<String> {
 fn the_prelude_and_the_machine_module_elaborate_with_no_error() {
     lus_testkit::with_big_stack(|| {
         let found = diagnostics_of(&["prelude.lus", "machine.lus"]);
+        assert!(found.is_empty(), "{:#?}", shown(&found));
+    });
+}
+
+/// What `vec.lus` showed and what m2.md A9 settled: the result type is
+/// unified first (B6 step 3), so `append(left, take(?m, left))` meets
+/// `append(left, take(a, left))` with `?m` unsolved. Both sides unfold to the
+/// `match left` of `append`; comparing its branches met the same two calls
+/// under a fresh variable, for ever. Two stuck `match`es of one `MatchId` are
+/// compared by their environments alone, so the answer is `Stuck`, the
+/// equation waits, and the argument `eq` solves `?m`.
+const STUCK_ON_A_VARIABLE: &str = "\
+diverges = function (T: Type, left: List(T), a: Nat, b: Nat, eq: Eq(Nat, a, b))
+    -> Eq(List(T), append(left, take(a, left)), append(left, take(b, left))) {
+    cong(eq, f: function (n) { append(left, take(n, left)); });
+};
+";
+
+#[test]
+fn a_call_stuck_on_a_variable_with_an_unknown_in_it_ends() {
+    lus_testkit::with_big_stack(|| {
+        let found = diagnostics_of_source(STUCK_ON_A_VARIABLE);
         assert!(found.is_empty(), "{:#?}", shown(&found));
     });
 }

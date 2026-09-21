@@ -849,10 +849,19 @@ impl Conversion<'_> {
         Ok(places.done())
     }
 
-    /// Two stuck `match` eliminations. The same `match` under convertible
-    /// environments is equal, and that is the cheap answer; otherwise the
-    /// motive, the branches and the catch-all are compared under fresh
-    /// variables, which also settles two `match`es written twice.
+    /// Two stuck `match` eliminations. The same `match` is compared by its
+    /// environments and by nothing else: what the environments answer is the
+    /// answer. Two `match`es of different ids, which is one term written twice
+    /// or a quoted copy, are compared by their motive and their branches.
+    ///
+    /// The branches are not a second try for one `match`, because that never
+    /// ends (m2.md A9, found on `vec.lus`): the branch of `cons` holds the
+    /// same call on the tail, which unfolds to this very `match` again, under
+    /// a fresh variable and with no progress made. It is the rule of Rocq,
+    /// where a `fix` unfolds only on a constructor, and of Agda, where a call
+    /// no clause matches is neutral and compared by its spine. What it loses
+    /// is what they lose: two calls that differ only in something every branch
+    /// throws away.
     fn match_elim(
         &mut self,
         at: At,
@@ -860,8 +869,8 @@ impl Conversion<'_> {
         left: (MatchId, &Env),
         right: (MatchId, &Env),
     ) -> Result<Conv, CoreError> {
-        if left.0 == right.0 && self.envs(at, here, left.1, right.1)?.is_equal() {
-            return Ok(Conv::Equal);
+        if left.0 == right.0 {
+            return self.envs(at, here, left.1, right.1);
         }
         self.match_bodies(at, here, left, right)
     }

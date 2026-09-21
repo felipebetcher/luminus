@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use lus_core::conv::{Conv, ConvAt, ConvMode, FlexHandler, NoSolving, Step, convert};
 use lus_core::error::CoreError;
-use lus_core::eval::{Cx, eval, force};
+use lus_core::eval::{Cx, apply, eval, force};
 use lus_core::ids::{CtorId, FixId, GlobalId, Lvl, Mark, MetaId, Name, Origin, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::meta::MetaMode;
@@ -821,7 +821,9 @@ fn two_stuck_matches_are_equal_by_their_id_or_by_their_branches() {
     assert_eq!(run.both_ways(2, &first, &other_id), "equal");
     assert_eq!(run.both_ways(2, &first, &other_branches), "different");
 
-    // The same `MatchId` under environments that differ.
+    // The same `MatchId` under environments that differ in one place. What
+    // the environments say is the whole answer, so the difference is there
+    // and the path points at it.
     let in_another_env = ok(eval(
         &run.cx,
         &Env::empty()
@@ -830,6 +832,105 @@ fn two_stuck_matches_are_equal_by_their_id_or_by_their_branches() {
         one,
     ));
     assert_eq!(run.both_ways(2, &first, &in_another_env), "different");
+    let answer = run.convert(2, &first, &in_another_env);
+    match &answer {
+        Conv::Different { path, .. } => assert_eq!(path.as_slice(), [Step::Captured(0)]),
+        other => panic!("{}", kind(other)),
+    }
+}
+
+/// A call of `add` with every argument, where `add` is the one of the
+/// prelude: it is stuck when its first argument is.
+fn sum(run: &mut Run, head: &Value, left: Value, right: Value) -> Value {
+    ok(apply(&run.cx, head.clone(), args(vec![left, right])))
+}
+
+#[test]
+fn two_calls_stuck_on_one_variable_end_on_an_unknown() {
+    // On a big stack, so that a comparison that does not end answers
+    // `TooDeep` instead of filling the stack of a test thread (m2.md A1).
+    lus_testkit::with_big_stack(two_calls_on_one_variable);
+}
+
+fn two_calls_on_one_variable() {
+    let mut p = Prelude::new(true);
+    let head = p.b.global(p.add);
+    let mut run = Run::of(p);
+    let head = run.value(head, 0);
+    let ty = Value::TypeCon(run.p.nat, args(Vec::new()));
+    let meta = run
+        .cx
+        .metas_mut()
+        .fresh(ty, MetaMode::Erased, Origin::CHECKER);
+    // add(n, ?m) against add(n, b). Both unfold to the `match n` of `add`,
+    // whose `zero` branch is the second argument, so comparing the branches
+    // is `Stuck` there and meets the same two calls under a fresh variable in
+    // the `succ` branch, for ever (m2.md A9).
+    let n = Value::var(Lvl(0));
+    let b = Value::var(Lvl(1));
+    let unknown = Value::Flex(meta, Spine::new());
+    let left = sum(&mut run, &head, n.clone(), unknown);
+    let right = sum(&mut run, &head, n, b);
+
+    let answer = run.try_convert(2, &left, &right);
+    assert_ne!(
+        answer.as_ref().err(),
+        Some(&CoreError::TooDeep),
+        "the comparison did not end"
+    );
+    assert_eq!(kind(&ok(answer)), "stuck");
+    assert_eq!(run.both_ways(2, &left, &right), "stuck");
+}
+
+#[test]
+fn two_calls_that_differ_in_what_every_branch_throws_away() {
+    lus_testkit::with_big_stack(two_calls_that_throw_it_away);
+}
+
+fn two_calls_that_throw_it_away() {
+    let mut p = Prelude::new(true);
+    // f = function f(n: Nat, a: Nat) -> Nat {
+    //     match n { zero => zero; succ(k) => f(k, a); };
+    // };
+    // The base case throws `a` away, so comparing the branches never meets a
+    // difference and goes on for ever.
+    let (nat, nat_ty, zero, succ) = (p.nat, p.nat_ty, p.zero, p.succ);
+    let n = p.b.binder(Mark::Many, "n", nat_ty);
+    let a = p.b.binder(Mark::Many, "a", nat_ty);
+    let ty = p.b.pi(&[n, a], nat_ty);
+    // In the body the scope is [n, a, f].
+    let scrutinee = p.b.var(2);
+    let zero_body = p.b.ctor(zero);
+    // Under [n, a, f, k]: f(k, a).
+    let itself = p.b.var(1);
+    let smaller = p.b.var(0);
+    let captured = p.b.var(2);
+    let succ_body = p.b.app(itself, &[smaller, captured]);
+    let body = p.b.match_on(
+        scrutinee,
+        nat,
+        nat_ty,
+        &[(zero, zero_body), (succ, succ_body)],
+    );
+    let value = p.b.fix("f", &[n, a], nat_ty, body, Unfold::Transparent);
+    let ignores = p.b.define("f", ty, value);
+    let head = p.b.global(ignores);
+
+    let mut run = Run::of(p);
+    let head = run.value(head, 0);
+    let scrutinee = Value::var(Lvl(0));
+    let (first, second) = (Value::var(Lvl(1)), Value::var(Lvl(2)));
+    let left = sum(&mut run, &head, scrutinee.clone(), first);
+    let right = sum(&mut run, &head, scrutinee, second);
+
+    let answer = run.try_convert(3, &left, &right);
+    assert_ne!(
+        answer.as_ref().err(),
+        Some(&CoreError::TooDeep),
+        "the comparison did not end"
+    );
+    assert_eq!(kind(&ok(answer)), "different");
+    assert_eq!(run.both_ways(3, &left, &right), "different");
 }
 
 // ---- metavariables ----------------------------------------------------------
