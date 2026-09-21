@@ -20,7 +20,7 @@ use crate::call::{Binders, match_arguments};
 use crate::ctx::{Ctx, Position};
 use crate::error::{Elab, ElabError};
 use crate::expr::check;
-use crate::function::{implicit_binders, mark_of};
+use crate::function::{Mentions, implicit_binders, mark_of};
 
 /// The self name of a tuple type while its fields are elaborated.
 struct TupleSelf {
@@ -39,9 +39,14 @@ pub fn infer_tuple_type(ctx: &mut Ctx, expr: ExprId, id: TupleTypeId) -> Elab<(T
     let origin = ctx.origin_of_expr(expr);
     let written = ctx.binders(data.binders);
     // A tuple type has no result, so only the type of a later field can make a
-    // field implicit (m2.md B6).
+    // field implicit, and it names it through the self name (m2.md B9).
     let flags = match ctx.ast() {
-        Some(ast) => implicit_binders(ast, &written, None),
+        Some(ast) => implicit_binders(
+            ast,
+            &written,
+            None,
+            Mentions::SelfName(data.self_name.map(|it| it.sym)),
+        ),
         None => vec![false; written.len()],
     };
     let it = data.self_name.map(|written| TupleSelf {
@@ -140,9 +145,12 @@ pub fn check_tuple(
     let Value::TupleTy(closure, _) = ctx.force(expected)? else {
         // A tuple takes its marks and its field types from the type its place
         // asks for, so anything else leaves it without one (`lang.md` 2.13).
-        return Err(ElabError::cannot_infer(
-            ctx.expr_loc(expr),
+        let loc = ctx.expr_loc(expr);
+        return Err(ctx.takes_its_type(
+            loc,
             "a tuple takes its type from where it is used",
+            "a tuple",
+            expected,
         ));
     };
     let written = ctx.args(elems);

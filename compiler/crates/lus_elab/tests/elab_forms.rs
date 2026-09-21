@@ -26,9 +26,8 @@ const WAVE_B2_MERGED: bool = false;
 
 /// True when a field of a tuple type that a later field names through the self
 /// name is read as implicit (`lang.md` 2.13). `function::implicit_binders`
-/// looks for the bare name, which a tuple type never writes, so no field is
-/// implicit today.
-const TUPLE_SELF_FIELDS_ARE_IMPLICIT: bool = false;
+/// reads the self name now, so it is.
+const TUPLE_SELF_FIELDS_ARE_IMPLICIT: bool = true;
 
 /// A prelude with the few things the tests of this file call.
 const FORMS: &str = "pub axiom Nat: Type;\n\
@@ -192,8 +191,18 @@ fn a_tuple_value_with_a_name_that_is_no_implicit_field_is_an_error() {
 }
 
 #[test]
-fn a_tuple_value_against_a_type_that_is_no_tuple_type_takes_its_type_from_nowhere() {
+fn a_tuple_value_against_a_type_of_another_kind_is_a_mismatch() {
+    // The type is written and is no tuple type, so it is a mismatch and not
+    // "cannot infer" (m2.md B1).
     let out = with_forms("pub bad: Nat = (one, one);\n");
+    assert_eq!(out.codes(), vec!["LUS2001"]);
+    assert_eq!(out.field("expected"), vec!["Nat"]);
+    assert_eq!(out.field("found"), vec!["a tuple"]);
+}
+
+#[test]
+fn a_tuple_value_against_an_unknown_takes_its_type_from_nowhere() {
+    let out = with_forms("pub bad: _ = (one, one);\n");
     assert_eq!(out.codes(), vec!["LUS2002"]);
     assert_eq!(
         out.field("reason"),
@@ -419,13 +428,26 @@ fn the_name_of_a_parameter_is_read_before_the_count_of_the_plain_ones() {
 #[test]
 fn a_lambda_against_an_unknown_takes_its_type_from_nowhere() {
     // The expected type is a metavariable that nothing has fixed, so there is
-    // no telescope to match the parameters to.
-    let out = with_forms("pub n: Nat = id(function (x) { x; });\n");
+    // no telescope to match the parameters to. Nothing fixes it here: the
+    // declared type is a hole, and the result type of the call is the
+    // implicit parameter itself.
+    let out = with_forms("pub bad: _ = id(function (x) { x; });\n");
     assert_eq!(out.codes(), vec!["LUS2002"]);
     assert_eq!(
         out.field("reason"),
         vec!["a lambda takes its type from where it is used"]
     );
+}
+
+#[test]
+fn a_lambda_against_a_type_that_is_no_function_type_is_a_mismatch() {
+    // Here the expected type of the call fixes the implicit parameter to
+    // `Nat` before the argument is checked, so the type is known and a lambda
+    // is not one of its values (m2.md B1).
+    let out = with_forms("pub n: Nat = id(function (x) { x; });\n");
+    assert_eq!(out.codes(), vec!["LUS2001"]);
+    assert_eq!(out.field("expected"), vec!["Nat"]);
+    assert_eq!(out.field("found"), vec!["a function"]);
 }
 
 #[test]

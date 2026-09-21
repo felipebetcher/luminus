@@ -15,6 +15,7 @@ use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::{ExprId, FieldPat, Ident, Pat, PatId, Range};
 
+use crate::call;
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
 use crate::expr::check;
@@ -42,9 +43,12 @@ pub fn check_lambda(
 ) -> Elab<TermId> {
     let origin = ctx.origin_of_expr(expr);
     let Value::Pi(closure) = ctx.force(expected)? else {
-        return Err(ElabError::cannot_infer(
-            ctx.expr_loc(expr),
+        let loc = ctx.expr_loc(expr);
+        return Err(ctx.takes_its_type(
+            loc,
             "a lambda takes its type from where it is used",
+            "a function",
+            expected,
         ));
     };
     let list = ctx
@@ -71,7 +75,14 @@ pub fn check_lambda(
             .iter()
             .position(|binder| binder.implicit && binder.name == wanted);
         let Some(at) = at else {
-            return Err(no_implicit(ctx, name, &list));
+            let loc = ctx.loc_of_span(name.span);
+            return Err(call::no_implicit(
+                ctx,
+                loc,
+                ctx.text(name.sym),
+                &list,
+                "this type",
+            ));
         };
         if named.get(at).copied().flatten().is_some() {
             return Err(given_twice(ctx, name));
@@ -82,7 +93,16 @@ pub fn check_lambda(
     }
     let explicit = list.iter().filter(|binder| !binder.implicit).count();
     if explicit != plain.len() {
-        return Err(wrong_count(ctx, expr, &list, plain.len()));
+        // It points at the lambda, which is what the reader has to change.
+        let loc = ctx.expr_loc(expr);
+        return Err(call::wrong_count(
+            ctx,
+            loc,
+            &list,
+            plain.len(),
+            "this lambda",
+            "parameters",
+        ));
     }
 
     let outer = ctx.locals_len();
@@ -176,26 +196,6 @@ fn take_apart(
     )
 }
 
-/// LUS2009: a parameter by a name that is no implicit binder of the type.
-fn no_implicit(ctx: &Ctx, name: Ident, list: &[Binder]) -> ElabError {
-    let text = ctx.text(name.sym).to_string();
-    let implicit: Vec<Data> = list
-        .iter()
-        .filter(|binder| binder.implicit)
-        .map(|binder| Data::Str(ctx.text_of(binder.name)))
-        .collect();
-    let loc = ctx.loc_of_span(name.span);
-    ElabError::of(
-        Diagnostic::new(
-            codes::NO_IMPLICIT_PARAMETER,
-            loc,
-            format!("`{text}` is no implicit parameter of this type"),
-        )
-        .with_data("name", Data::str(text))
-        .with_data("implicit", Data::List(implicit)),
-    )
-}
-
 /// LUS2009: one implicit binder bound twice.
 fn given_twice(ctx: &Ctx, name: Ident) -> ElabError {
     let text = ctx.text(name.sym).to_string();
@@ -207,26 +207,5 @@ fn given_twice(ctx: &Ctx, name: Ident) -> ElabError {
             format!("`{text}` is given twice"),
         )
         .with_data("name", Data::str(text)),
-    )
-}
-
-/// LUS2008: too few or too many plain parameters. It points at the lambda,
-/// which is what the reader has to change.
-fn wrong_count(ctx: &Ctx, expr: ExprId, list: &[Binder], found: usize) -> ElabError {
-    let explicit: Vec<Data> = list
-        .iter()
-        .filter(|binder| !binder.implicit)
-        .map(|binder| Data::Str(ctx.text_of(binder.name)))
-        .collect();
-    let wanted = explicit.len();
-    let loc = ctx.expr_loc(expr);
-    ElabError::of(
-        Diagnostic::new(
-            codes::WRONG_NUMBER_OF_ARGUMENTS,
-            loc,
-            format!("this lambda takes {wanted} parameters and got {found}"),
-        )
-        .with_data("parameters", Data::List(explicit))
-        .with_data("found", Data::str(found.to_string())),
     )
 }

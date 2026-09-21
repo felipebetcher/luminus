@@ -184,6 +184,41 @@ impl Ctx<'_> {
         diagnostic
     }
 
+    /// What a form that takes its type from where it is used answers when the
+    /// expected type does not fit (m2.md B1).
+    ///
+    /// The type is a metavariable: it is not known yet, so LUS2002 with the
+    /// reason. It is known and is another kind of type: LUS2001, with it and
+    /// with what was found, which is a word and no type ("a number", "a
+    /// function", "a tuple"). `x: Unit = 3` is a mismatch; "cannot infer"
+    /// there would send the writer to add a type that is already written.
+    pub fn takes_its_type(
+        &mut self,
+        loc: Loc,
+        reason: &str,
+        found: &str,
+        expected: &Value,
+    ) -> ElabError {
+        let forced = match lus_core::eval::force(self.cx(), expected.clone()) {
+            Ok(forced) => forced,
+            Err(error) => return ElabError::Core(error),
+        };
+        if matches!(forced, Value::Flex(..)) {
+            return ElabError::cannot_infer(loc, reason);
+        }
+        let names = self.names();
+        let expected = self.show(&forced, &names);
+        ElabError::of(
+            Diagnostic::new(
+                codes::TYPE_MISMATCH,
+                loc,
+                format!("expected `{expected}`, found {found}"),
+            )
+            .with_data("expected", Data::str(expected))
+            .with_data("found", Data::str(found)),
+        )
+    }
+
     /// A value as an error writes it: forced, written out under the names of
     /// the context it was found in.
     pub fn show(&mut self, value: &Value, names: &[Name]) -> String {

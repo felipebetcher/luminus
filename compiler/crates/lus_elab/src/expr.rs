@@ -140,10 +140,15 @@ fn check_number(ctx: &mut Ctx, expr: ExprId, digits: Symbol, expected: &Value) -
             let value = digits.first().copied().unwrap_or(0);
             Ok(ctx.add(Term::U64(value), origin))
         }
-        _ => Err(ElabError::cannot_infer(
-            ctx.expr_loc(expr),
-            "a literal takes its type from where it is used",
-        )),
+        _ => {
+            let loc = ctx.expr_loc(expr);
+            Err(ctx.takes_its_type(
+                loc,
+                "a literal takes its type from where it is used",
+                "a number",
+                expected,
+            ))
+        }
     }
 }
 

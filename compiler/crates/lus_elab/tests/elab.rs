@@ -15,8 +15,9 @@ use lus_core::print::PrintOptions;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::value::{Elim, Value};
 use lus_elab::ctx::Ctx;
+use lus_elab::function::Mentions;
 use lus_syntax::ast::{Ast, Binder, Expr, ExprId, Mark, Stmt};
-use lus_syntax::intern::Interner;
+use lus_syntax::intern::{Interner, Symbol};
 
 // ---- `Type` and the levels --------------------------------------------------
 
@@ -98,14 +99,50 @@ fn a_u64_literal_that_does_not_fit_is_an_error() {
     assert_eq!(ok.codes(), Vec::<String>::new());
 }
 
+/// The three forms that take their type from where they are used, each with
+/// a type that is written and does not fit, and each with none (m2.md B1).
+const FORMS_WITH_NO_TYPE: [(&str, &str, &str); 3] = [
+    (
+        "3",
+        "a number",
+        "a literal takes its type from where it is used",
+    ),
+    (
+        "function (a) { a; }",
+        "a function",
+        "a lambda takes its type from where it is used",
+    ),
+    (
+        "(one, one)",
+        "a tuple",
+        "a tuple takes its type from where it is used",
+    ),
+];
+
 #[test]
-fn a_number_against_anything_else_takes_its_type_from_nowhere() {
-    let out = main("pub axiom T: Type;\npub n: T = 3;\n");
-    assert_eq!(out.codes(), vec!["LUS2002"]);
-    assert_eq!(
-        out.field("reason"),
-        vec!["a literal takes its type from where it is used"]
-    );
+fn a_form_with_no_type_of_its_own_against_a_type_of_another_kind_is_a_mismatch() {
+    // The type is written, so "cannot infer" would send the writer to add a
+    // type that is there: it is a mismatch, with what was found as a word.
+    for (form, found, _) in FORMS_WITH_NO_TYPE {
+        let out = main(&format!("pub axiom one: Nat;\npub bad: Unit = {form};\n"));
+        assert_eq!(out.codes(), vec!["LUS2001"], "for {form}");
+        assert_eq!(out.field("expected"), vec!["Unit"], "for {form}");
+        assert_eq!(out.field("found"), vec![found], "for {form}");
+    }
+}
+
+#[test]
+fn a_form_with_no_type_of_its_own_and_no_type_to_go_by_cannot_be_inferred() {
+    // The expected type is an unknown, or there is none at all: the type is
+    // not known yet, which is what LUS2002 says.
+    for (form, _, reason) in FORMS_WITH_NO_TYPE {
+        let hole = main(&format!("pub axiom one: Nat;\npub bad: _ = {form};\n"));
+        assert_eq!(hole.codes(), vec!["LUS2002"], "for {form}");
+        assert_eq!(hole.field("reason"), vec![reason], "for {form}");
+        let none = main(&format!("pub axiom one: Nat;\npub bad = {form};\n"));
+        assert_eq!(none.codes(), vec!["LUS2002"], "for {form}");
+        assert_eq!(none.field("reason"), vec![reason], "for {form}");
+    }
 }
 
 #[test]
@@ -149,15 +186,44 @@ fn an_axiom_whose_type_is_no_type_is_a_mismatch() {
 /// One binder list and one result, parsed from the text of a signature.
 fn flags(text: &str) -> Vec<bool> {
     let (ast, binders, result) = signature(text);
-    lus_elab::function::implicit_binders(&ast, &binders, Some(result))
+    lus_elab::function::implicit_binders(&ast, &binders, Some(result), Mentions::Bare)
+}
+
+/// The same for the fields of a tuple type, which are mentioned through its
+/// self name and never bare (`lang.md` 2.13).
+fn tuple_flags(text: &str) -> Vec<bool> {
+    let (ast, binders, self_name) = tuple_signature(text);
+    lus_elab::function::implicit_binders(&ast, &binders, None, Mentions::SelfName(self_name))
+}
+
+/// Parses `tuple ...` and gives its fields and its self name.
+fn tuple_signature(text: &str) -> (Ast, Vec<Binder>, Option<Symbol>) {
+    let (ast, value) = one_definition(&format!("f = tuple {text};\n"));
+    let Expr::TupleType(id) = *ast.expr(value) else {
+        panic!("not a tuple type");
+    };
+    let data = *ast.tuple_type(id).expect("the tuple type");
+    let binders = ast.binders(data.binders).to_vec();
+    let self_name = data.self_name.map(|name| name.sym);
+    (ast, binders, self_name)
 }
 
 /// Builds `function (binders) -> result` by hand: the tree of one signature.
 fn signature(text: &str) -> (Ast, Vec<Binder>, ExprId) {
+    let (ast, value) = one_definition(&format!("f = function {text};\n"));
+    let Expr::Function(id) = *ast.expr(value) else {
+        panic!("not a function");
+    };
+    let data = *ast.function(id).expect("the function");
+    let binders = ast.binders(data.binders).to_vec();
+    (ast, binders, data.result)
+}
+
+/// Parses one file that holds one definition and gives its tree and its value.
+fn one_definition(source: &str) -> (Ast, ExprId) {
     let mut interner = Interner::new();
-    let source = format!("f = function {text};\n");
     let file = lus_diag::span::FileId::new(0);
-    let (ast, diagnostics) = lus_syntax::parser::parse(file, &source, &mut interner);
+    let (ast, diagnostics) = lus_syntax::parser::parse(file, source, &mut interner);
     assert!(diagnostics.is_empty(), "{:?}", diagnostics.first());
     let stmt = ast.stmt_list(ast.top)[0];
     let Stmt::Def {
@@ -166,12 +232,7 @@ fn signature(text: &str) -> (Ast, Vec<Binder>, ExprId) {
     else {
         panic!("not a definition");
     };
-    let Expr::Function(id) = *ast.expr(value) else {
-        panic!("not a function");
-    };
-    let data = *ast.function(id).expect("the function");
-    let binders = ast.binders(data.binders).to_vec();
-    (ast, binders, data.result)
+    (ast, value)
 }
 
 #[test]
@@ -207,6 +268,47 @@ fn a_binder_the_result_mentions_is_implicit() {
 fn an_inner_binder_of_a_lambda_hides_the_name() {
     assert_eq!(
         flags("(T: Type, 1 f: function (T) { T; }) -> Nat"),
+        vec![false, false]
+    );
+}
+
+#[test]
+fn a_field_of_a_tuple_type_is_implicit_through_the_self_name() {
+    // `lang.md` 2.13: a `0` field that a later field mentions through the
+    // self name is implicit.
+    assert_eq!(
+        tuple_flags("out (len: Nat, 1 items: Vec(Nat, out.len))"),
+        vec![true, false]
+    );
+}
+
+#[test]
+fn a_bare_name_in_a_tuple_type_is_no_field_of_it() {
+    // The fields are not in scope bare, so `len` here is some other name and
+    // the field stays explicit.
+    assert_eq!(
+        tuple_flags("out (len: Nat, 1 items: Vec(Nat, len))"),
+        vec![false, false]
+    );
+    // With no self name nothing can mention a field at all.
+    assert_eq!(
+        tuple_flags("(len: Nat, 1 items: Vec(Nat, len))"),
+        vec![false, false]
+    );
+}
+
+#[test]
+fn a_binder_of_the_self_name_hides_it_in_a_tuple_type() {
+    assert_eq!(
+        tuple_flags("out (len: Nat, 1 f: function (out: Nat) -> Vec(Nat, out.len))"),
+        vec![false, false]
+    );
+}
+
+#[test]
+fn a_field_that_is_not_erased_is_never_implicit() {
+    assert_eq!(
+        tuple_flags("out (1 len: Nat, 1 items: Vec(Nat, out.len))"),
         vec![false, false]
     );
 }
@@ -293,6 +395,38 @@ fn a_result_type_that_cannot_be_is_reported_at_the_call() {
     assert_eq!(out.codes(), vec!["LUS2001"]);
     assert_eq!(out.field("expected"), vec!["T"]);
     assert_eq!(out.field("found"), vec!["Nat"]);
+}
+
+#[test]
+fn a_call_and_a_lambda_raise_the_same_two_errors() {
+    // `lambda.rs` uses the two of `call.rs`, so each reads the same and
+    // carries the same data, with the words of the place it comes from.
+    let count = with_calls("pub n: Nat = twice(one);\n");
+    assert_eq!(
+        count.messages(),
+        vec!["this call takes 2 arguments and got 1"]
+    );
+    assert_eq!(count.field("parameters"), vec!["a", "b"]);
+    let lambda = with_calls("pub f: function (1 a: Nat) -> Nat = function (a, b) { a; };\n");
+    assert_eq!(
+        lambda.messages(),
+        vec!["this lambda takes 1 parameters and got 2"]
+    );
+    assert_eq!(lambda.field("parameters"), vec!["a"]);
+    assert_eq!(lambda.field("found"), vec!["2"]);
+
+    let named = with_calls("pub n: Nat = id(one, U: Nat);\n");
+    assert_eq!(
+        named.messages(),
+        vec!["`U` is no implicit parameter of what is called"]
+    );
+    assert_eq!(named.field("implicit"), vec!["T"]);
+    let bound = with_calls("pub f: function (T: Type, 1 a: T) -> T = function (U: a) { a; };\n");
+    assert_eq!(
+        bound.messages(),
+        vec!["`U` is no implicit parameter of this type"]
+    );
+    assert_eq!(bound.field("implicit"), vec!["T"]);
 }
 
 // ---- blocks -----------------------------------------------------------------

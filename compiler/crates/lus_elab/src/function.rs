@@ -67,29 +67,86 @@ pub struct FunctionSignature {
     pub locals: Vec<SignatureLocal>,
 }
 
-/// Which binders of a signature are implicit: the erased ones whose name
-/// occurs in the text of the type of a later binder or of the result, not
-/// hidden by another binder of that name (`lang.md` 2.3).
+/// What a walk over the text of a signature looks for.
+#[derive(Clone, Copy)]
+enum Looking {
+    /// A binder of a function or of a constructor: its bare name
+    /// (`lang.md` 2.3).
+    Bare(Symbol),
+    /// A field of a tuple type, which is only ever written through the self
+    /// name of the tuple: `out.len` (`lang.md` 2.13).
+    Field {
+        /// The self name the tuple type gave itself.
+        self_name: Symbol,
+        /// The field that is looked for after the dot.
+        field: Symbol,
+    },
+}
+
+impl Looking {
+    /// The name a binder hides when it takes it: the name itself, or the self
+    /// name of the tuple a field goes through.
+    fn hidden_by(self) -> Symbol {
+        match self {
+            Looking::Bare(sym) => sym,
+            Looking::Field { self_name, .. } => self_name,
+        }
+    }
+}
+
+/// How a later binder of a signature can mention an earlier one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mentions {
+    /// By its bare name: the binders of a function and the fields of a
+    /// constructor (`lang.md` 2.3).
+    Bare,
+    /// Through the self name of a tuple type, as `out.len`. The fields are
+    /// never in scope bare, so with no self name nothing can mention a field
+    /// at all (`lang.md` 2.13).
+    SelfName(Option<Symbol>),
+}
+
+/// Which binders of a signature are implicit: the erased ones that a later
+/// binder's type or the result mentions, not hidden by another binder of that
+/// name (`lang.md` 2.3 and 2.13).
 ///
 /// A caller that knows its result elaborates to a `Sort` clears every flag: a
 /// type former has no implicit parameters.
-pub fn implicit_binders(ast: &Ast, binders: &[AstBinder], result: Option<ExprId>) -> Vec<bool> {
+pub fn implicit_binders(
+    ast: &Ast,
+    binders: &[AstBinder],
+    result: Option<ExprId>,
+    how: Mentions,
+) -> Vec<bool> {
     let mut flags = vec![false; binders.len()];
+    // A tuple type with no self name has no way to name a field, so no field
+    // of it is implicit.
+    if how == Mentions::SelfName(None) {
+        return flags;
+    }
     for (at, binder) in binders.iter().enumerate() {
         if binder.mark != AstMark::Erased {
             continue;
         }
-        let sym = binder.name.sym;
+        let looking = match how {
+            Mentions::SelfName(Some(self_name)) => Looking::Field {
+                self_name,
+                field: binder.name.sym,
+            },
+            _ => Looking::Bare(binder.name.sym),
+        };
         let mut hidden = false;
         let mut used = false;
         for later in binders.iter().skip(at.saturating_add(1)) {
             // The type of a binder stands before that binder's own name, so a
             // binder of the same name hides the one above it only afterwards.
-            if mentions(ast, later.ty, sym, 0) {
+            if mentions(ast, later.ty, looking, 0) {
                 used = true;
                 break;
             }
-            if later.name.sym == sym {
+            // A field of a tuple type is no name in scope, so a later field
+            // hides nothing; only a bare name can be hidden here.
+            if how == Mentions::Bare && later.name.sym == binder.name.sym {
                 hidden = true;
                 break;
             }
@@ -98,7 +155,7 @@ pub fn implicit_binders(ast: &Ast, binders: &[AstBinder], result: Option<ExprId>
             && !hidden
             && let Some(result) = result
         {
-            used = mentions(ast, result, sym, 0);
+            used = mentions(ast, result, looking, 0);
         }
         if let Some(flag) = flags.get_mut(at) {
             *flag = used;
@@ -172,7 +229,7 @@ pub fn signature(ctx: &mut Ctx, expr: ExprId, id: FunctionId) -> Elab<FunctionSi
     let origin = ctx.origin_of_expr(expr);
     let written = ctx.binders(data.binders);
     let mut flags = match ctx.ast() {
-        Some(ast) => implicit_binders(ast, &written, Some(data.result)),
+        Some(ast) => implicit_binders(ast, &written, Some(data.result), Mentions::Bare),
         None => vec![false; written.len()],
     };
     let outer = ctx.locals_len();
@@ -271,50 +328,64 @@ fn self_global(ctx: &mut Ctx, pi: TermId) -> Elab<GlobalId> {
 
 // ---- the text of a signature ------------------------------------------------
 
-/// Whether the name occurs in the text of an expression, with every binding
-/// form of the language hiding it inside its own scope.
-fn mentions(ast: &Ast, expr: ExprId, sym: Symbol, depth: u32) -> bool {
+/// Whether what is looked for occurs in the text of an expression, with
+/// every binding form of the language hiding it inside its own scope.
+fn mentions(ast: &Ast, expr: ExprId, looking: Looking, depth: u32) -> bool {
     if depth >= MAX_WALK {
         return false;
     }
     let next = depth.saturating_add(1);
+    let sym = looking.hidden_by();
     match *ast.expr(expr) {
-        Expr::Name(name) => name.sym == sym,
-        Expr::Path { base, .. } => mentions(ast, base, sym, next),
+        // A bare name is a field of no tuple type (`lang.md` 2.13).
+        Expr::Name(name) => matches!(looking, Looking::Bare(_)) && name.sym == sym,
+        Expr::Path { base, field } => {
+            if let Looking::Field {
+                self_name,
+                field: wanted,
+            } = looking
+                && field.sym == wanted
+                && let Expr::Name(head) = *ast.expr(base)
+                && head.sym == self_name
+            {
+                return true;
+            }
+            mentions(ast, base, looking, next)
+        }
         Expr::Call { callee, args } => {
-            mentions(ast, callee, sym, next)
+            mentions(ast, callee, looking, next)
                 || ast
                     .args(args)
                     .iter()
-                    .any(|arg| mentions(ast, arg.value, sym, next))
+                    .any(|arg| mentions(ast, arg.value, looking, next))
         }
         Expr::Tuple { elems } => ast
             .args(elems)
             .iter()
-            .any(|arg| mentions(ast, arg.value, sym, next)),
+            .any(|arg| mentions(ast, arg.value, looking, next)),
         Expr::Binary { lhs, rhs, .. } => {
-            mentions(ast, lhs, sym, next) || mentions(ast, rhs, sym, next)
+            mentions(ast, lhs, looking, next) || mentions(ast, rhs, looking, next)
         }
-        Expr::Block { stmts } => statements(ast, ast.stmt_list(stmts), sym, next),
+        Expr::Block { stmts } => statements(ast, ast.stmt_list(stmts), looking, next),
         Expr::Lambda { params, body } => {
-            !binds_field_pats(ast, params, sym) && mentions(ast, body, sym, next)
+            !binds_field_pats(ast, params, sym) && mentions(ast, body, looking, next)
         }
         Expr::Match(id) => {
             let Some(data) = ast.match_data(id) else {
                 return false;
             };
-            if mentions(ast, data.scrutinee, sym, next) {
+            if mentions(ast, data.scrutinee, looking, next) {
                 return true;
             }
             if let Some((name, motive)) = data.motive
                 && name.sym != sym
-                && mentions(ast, motive, sym, next)
+                && mentions(ast, motive, looking, next)
             {
                 return true;
             }
             ast.branches(data.branches)
                 .iter()
-                .any(|branch| branch_mentions(ast, branch, sym, next))
+                .any(|branch| branch_mentions(ast, branch, looking, next))
         }
         Expr::Function(id) => {
             let Some(data) = ast.function(id) else {
@@ -325,18 +396,20 @@ fn mentions(ast: &Ast, expr: ExprId, sym: Symbol, depth: u32) -> bool {
             }
             let binders = ast.binders(data.binders);
             for binder in binders {
-                if mentions(ast, binder.ty, sym, next) {
+                if mentions(ast, binder.ty, looking, next) {
                     return true;
                 }
                 if binder.name.sym == sym {
                     return false;
                 }
             }
-            mentions(ast, data.result, sym, next)
+            mentions(ast, data.result, looking, next)
                 || data
                     .decreases
-                    .is_some_and(|measure| mentions(ast, measure, sym, next))
-                || data.body.is_some_and(|body| mentions(ast, body, sym, next))
+                    .is_some_and(|measure| mentions(ast, measure, looking, next))
+                || data
+                    .body
+                    .is_some_and(|body| mentions(ast, body, looking, next))
         }
         Expr::TupleType(id) => {
             let Some(data) = ast.tuple_type(id) else {
@@ -346,7 +419,7 @@ fn mentions(ast: &Ast, expr: ExprId, sym: Symbol, depth: u32) -> bool {
                 return false;
             }
             for binder in ast.binders(data.binders) {
-                if mentions(ast, binder.ty, sym, next) {
+                if mentions(ast, binder.ty, looking, next) {
                     return true;
                 }
                 if binder.name.sym == sym {
@@ -363,7 +436,7 @@ fn mentions(ast: &Ast, expr: ExprId, sym: Symbol, depth: u32) -> bool {
                 return false;
             }
             for binder in ast.binders(data.params.unwrap_or(Range::EMPTY)) {
-                if mentions(ast, binder.ty, sym, next) {
+                if mentions(ast, binder.ty, looking, next) {
                     return true;
                 }
                 if binder.name.sym == sym {
@@ -372,7 +445,7 @@ fn mentions(ast: &Ast, expr: ExprId, sym: Symbol, depth: u32) -> bool {
             }
             ast.ctors(data.ctors)
                 .iter()
-                .any(|ctor| ctor_mentions(ast, ctor, sym, next))
+                .any(|ctor| ctor_mentions(ast, ctor, looking, next))
         }
         Expr::Loop(id) => {
             let Some(data) = ast.loop_data(id) else {
@@ -381,10 +454,10 @@ fn mentions(ast: &Ast, expr: ExprId, sym: Symbol, depth: u32) -> bool {
             let mut hidden = data.name.sym == sym;
             for state in ast.loop_states(data.state) {
                 if !hidden
-                    && (state.ty.is_some_and(|ty| mentions(ast, ty, sym, next))
+                    && (state.ty.is_some_and(|ty| mentions(ast, ty, looking, next))
                         || state
                             .init
-                            .is_some_and(|init| mentions(ast, init, sym, next)))
+                            .is_some_and(|init| mentions(ast, init, looking, next)))
                 {
                     return true;
                 }
@@ -396,15 +469,16 @@ fn mentions(ast: &Ast, expr: ExprId, sym: Symbol, depth: u32) -> bool {
                 return false;
             }
             data.result
-                .is_some_and(|result| mentions(ast, result, sym, next))
-                || mentions(ast, data.body, sym, next)
+                .is_some_and(|result| mentions(ast, result, looking, next))
+                || mentions(ast, data.body, looking, next)
         }
         Expr::Error | Expr::Type | Expr::Hole | Expr::Number(_) | Expr::Str(_) => false,
     }
 }
 
 /// The statements of a block, where a binding hides the name from there on.
-fn statements(ast: &Ast, stmts: &[StmtId], sym: Symbol, depth: u32) -> bool {
+fn statements(ast: &Ast, stmts: &[StmtId], looking: Looking, depth: u32) -> bool {
+    let sym = looking.hidden_by();
     for stmt in stmts {
         match *ast.stmt(*stmt) {
             Stmt::Let {
@@ -413,8 +487,8 @@ fn statements(ast: &Ast, stmts: &[StmtId], sym: Symbol, depth: u32) -> bool {
                 value,
                 else_branches,
             } => {
-                if ty.is_some_and(|ty| mentions(ast, ty, sym, depth))
-                    || mentions(ast, value, sym, depth)
+                if ty.is_some_and(|ty| mentions(ast, ty, looking, depth))
+                    || mentions(ast, value, looking, depth)
                 {
                     return true;
                 }
@@ -422,7 +496,7 @@ fn statements(ast: &Ast, stmts: &[StmtId], sym: Symbol, depth: u32) -> bool {
                     && ast
                         .branches(branches)
                         .iter()
-                        .any(|branch| branch_mentions(ast, branch, sym, depth))
+                        .any(|branch| branch_mentions(ast, branch, looking, depth))
                 {
                     return true;
                 }
@@ -430,7 +504,7 @@ fn statements(ast: &Ast, stmts: &[StmtId], sym: Symbol, depth: u32) -> bool {
                     return false;
                 }
             }
-            Stmt::Expr(value) if mentions(ast, value, sym, depth) => return true,
+            Stmt::Expr(value) if mentions(ast, value, looking, depth) => return true,
             _ => {}
         }
     }
@@ -438,22 +512,22 @@ fn statements(ast: &Ast, stmts: &[StmtId], sym: Symbol, depth: u32) -> bool {
 }
 
 /// One branch: its pattern hides the names it binds from its body.
-fn branch_mentions(ast: &Ast, branch: &Branch, sym: Symbol, depth: u32) -> bool {
-    !binds(ast, branch.pat, sym) && mentions(ast, branch.body, sym, depth)
+fn branch_mentions(ast: &Ast, branch: &Branch, looking: Looking, depth: u32) -> bool {
+    !binds(ast, branch.pat, looking.hidden_by()) && mentions(ast, branch.body, looking, depth)
 }
 
 /// One constructor of a `type`: its fields and its result.
-fn ctor_mentions(ast: &Ast, ctor: &CtorDecl, sym: Symbol, depth: u32) -> bool {
+fn ctor_mentions(ast: &Ast, ctor: &CtorDecl, looking: Looking, depth: u32) -> bool {
     for binder in ast.binders(ctor.fields.unwrap_or(Range::EMPTY)) {
-        if mentions(ast, binder.ty, sym, depth) {
+        if mentions(ast, binder.ty, looking, depth) {
             return true;
         }
-        if binder.name.sym == sym {
+        if binder.name.sym == looking.hidden_by() {
             return false;
         }
     }
     ctor.result
-        .is_some_and(|result| mentions(ast, result, sym, depth))
+        .is_some_and(|result| mentions(ast, result, looking, depth))
 }
 
 /// Whether a pattern binds the name.

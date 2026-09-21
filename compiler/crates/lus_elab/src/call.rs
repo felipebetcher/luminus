@@ -6,7 +6,7 @@
 
 use lus_core::error::CoreError;
 use lus_core::ids::{Mark, Origin, TelescopeId, TermId};
-use lus_core::term::Term;
+use lus_core::term::{Binder, Term};
 use lus_core::value::{Closure, Env, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -158,7 +158,14 @@ pub fn match_arguments(
             .iter()
             .position(|binder| binder.implicit && binder.name == wanted);
         let Some(at) = at else {
-            return Err(no_implicit(ctx, name.span, &list, ctx.text(name.sym)));
+            let loc = ctx.loc_of_span(name.span);
+            return Err(no_implicit(
+                ctx,
+                loc,
+                ctx.text(name.sym),
+                &list,
+                "what is called",
+            ));
         };
         if named.get(at).copied().flatten().is_some() {
             let text = ctx.text(name.sym).to_string();
@@ -178,7 +185,15 @@ pub fn match_arguments(
     }
     let explicit = list.iter().filter(|binder| !binder.implicit).count();
     if explicit != positional.len() {
-        return Err(wrong_count(ctx, origin, &list, positional.len(), what));
+        let loc = ctx.loc(origin);
+        return Err(wrong_count(
+            ctx,
+            loc,
+            &list,
+            positional.len(),
+            what,
+            "arguments",
+        ));
     }
 
     // Step 2.
@@ -278,37 +293,42 @@ fn not_a_function(ctx: &mut Ctx, callee: ExprId, ty: &Value) -> ElabError {
     )
 }
 
-/// LUS2009: an argument by name that names no implicit binder.
-fn no_implicit(
+/// LUS2009: a name that is no implicit binder of what it is given to. A call
+/// and a lambda both raise it, so it takes the place and the words and no
+/// node of the tree.
+pub(crate) fn no_implicit(
     ctx: &Ctx,
-    span: lus_diag::span::Span,
-    list: &[lus_core::term::Binder],
-    text: &str,
+    at: Loc,
+    name: &str,
+    list: &[Binder],
+    what: &str,
 ) -> ElabError {
     let implicit: Vec<Data> = list
         .iter()
         .filter(|binder| binder.implicit)
         .map(|binder| Data::Str(ctx.text_of(binder.name)))
         .collect();
-    let loc = ctx.loc_of_span(span);
     ElabError::of(
         Diagnostic::new(
             codes::NO_IMPLICIT_PARAMETER,
-            loc,
-            format!("`{text}` is no implicit parameter of what is called"),
+            at,
+            format!("`{name}` is no implicit parameter of {what}"),
         )
-        .with_data("name", Data::str(text))
+        .with_data("name", Data::str(name))
         .with_data("implicit", Data::List(implicit)),
     )
 }
 
-/// LUS2008: too few or too many positional arguments.
-fn wrong_count(
+/// LUS2008: too few or too many of what comes by position. `places` is what
+/// they are called where this is raised: the arguments of a call, the
+/// parameters of a lambda, the fields of a tuple.
+pub(crate) fn wrong_count(
     ctx: &Ctx,
-    origin: Origin,
-    list: &[lus_core::term::Binder],
+    at: Loc,
+    list: &[Binder],
     found: usize,
     what: &str,
+    places: &str,
 ) -> ElabError {
     let explicit: Vec<Data> = list
         .iter()
@@ -316,12 +336,11 @@ fn wrong_count(
         .map(|binder| Data::Str(ctx.text_of(binder.name)))
         .collect();
     let wanted = explicit.len();
-    let loc: Loc = ctx.loc(origin);
     ElabError::of(
         Diagnostic::new(
             codes::WRONG_NUMBER_OF_ARGUMENTS,
-            loc,
-            format!("{what} takes {wanted} arguments and got {found}"),
+            at,
+            format!("{what} takes {wanted} {places} and got {found}"),
         )
         .with_data("parameters", Data::List(explicit))
         .with_data("found", Data::str(found.to_string())),
