@@ -1,0 +1,193 @@
+// variant_bytes.rir
+// What it shows: a variant in memory is the very struct C lays out, both ways.
+// `variant_bytes.c` holds `struct { uint64_t tag; union { .. } payload; }` for
+// an Option of a word and for a variant of two constructors of two types. C
+// writes one and this program reads it with `load`; this program writes one
+// with `store` and C reads it. The sizes are compared as well. A `none` that
+// C writes leaves the payload as it found it, which is what a flat `load`
+// reads and freezes without ever looking at it.
+// What it stands for: a Luminus record with an Option field handed to a C
+// function, and the answer of one read back (lang.md 5: a struct is laid out
+// as the C compiler of the target lays it out).
+// What it prints: `ok` for each size, then what each side read of the other.
+
+variant Dec { yes; no; }
+variant OptionI64 { some(i64); none; }
+variant Mixed { both(i64, ptr); swapped(ptr, i64); }
+symbol malloc(i64) -> ptr
+symbol free(ptr)
+symbol puts(ptr) -> int
+symbol putchar(int) -> int
+symbol c_option_size() -> i64
+symbol c_option_write(ptr, i64, i64)
+symbol c_option_tag(ptr) -> i64
+symbol c_option_word(ptr) -> i64
+symbol c_mixed_size() -> i64
+symbol c_mixed_write_both(ptr, i64, ptr)
+symbol c_mixed_write_swapped(ptr, ptr, i64)
+symbol c_mixed_tag(ptr) -> i64
+symbol c_mixed_both_left(ptr) -> i64
+symbol c_mixed_both_right(ptr) -> ptr
+symbol c_mixed_swapped_left(ptr) -> ptr
+symbol c_mixed_swapped_right(ptr) -> i64
+string s0 = "ok"
+string s1 = "bad"
+string s2 = "none"
+string s3 = "here"
+
+// Prints an i64 in decimal, with no line end. There is no `div` op, so ten is
+// taken away again and again: what is left under ten is the last digit, and
+// the count of the subtractions is the rest of the number, printed by one
+// recursive call.
+function print_u64(v0: i64) -> () {
+b0(v0: i64):
+    v1 = const 0
+    jump b1(v0, v1)
+b1(v2: i64, v3: i64):
+    v4 = const 10
+    v5 = less v2, v4 : Dec
+    switch v5 { yes => b2, no => b3 }
+b2():
+    v6 = const 0
+    v7 = equal v3, v6 : Dec
+    switch v7 { yes => b4, no => b5 }
+b3():
+    v8 = sub nowrap v2, v4
+    v9 = const 1
+    v10 = add nowrap v3, v9
+    jump b1(v8, v10)
+b4():
+    v11 = const 48
+    v12 = add nowrap v2, v11
+    v13 = callsymbol putchar(v12)
+    return
+b5():
+    call print_u64(v3)
+    jump b4()
+}
+
+// The number and a line end.
+function print_line(v0: i64) -> () {
+b0(v0: i64):
+    call print_u64(v0)
+    v1 = const 10
+    v2 = callsymbol putchar(v1)
+    return
+}
+
+// `ok` when two numbers are the same, `bad` when they are not.
+function agree(v0: i64, v1: i64) -> () {
+b0(v0: i64, v1: i64):
+    v2 = equal v0, v1 : Dec
+    switch v2 { yes => b1, no => b2 }
+b1():
+    v3 = string s0
+    v4 = callsymbol puts(v3)
+    return
+b2():
+    v5 = string s1
+    v6 = callsymbol puts(v5)
+    return
+}
+
+// `here` when an address is the one that went in, `bad` when it is not.
+function same(v0: ptr, v1: ptr) -> () {
+b0(v0: ptr, v1: ptr):
+    v2 = equal v0, v1 : Dec
+    switch v2 { yes => b1, no => b2 }
+b1():
+    v3 = string s3
+    v4 = callsymbol puts(v3)
+    return
+b2():
+    v5 = string s1
+    v6 = callsymbol puts(v5)
+    return
+}
+
+function show_option(v0: OptionI64) -> () {
+b0(v0: OptionI64):
+    switch v0 { some => b1, none => b2 }
+b1(v1: i64):
+    call print_line(v1)
+    return
+b2():
+    v2 = string s2
+    v3 = callsymbol puts(v2)
+    return
+}
+
+function show_mixed(v0: Mixed, v1: ptr) -> () {
+b0(v0: Mixed, v1: ptr):
+    switch v0 { both => b1, swapped => b2 }
+b1(v2: i64, v3: ptr):
+    call print_line(v2)
+    call same(v3, v1)
+    return
+b2(v4: ptr, v5: i64):
+    call same(v4, v1)
+    call print_line(v5)
+    return
+}
+
+function start() -> () {
+b0():
+    v0 = sizeof OptionI64
+    v1 = callsymbol c_option_size()
+    call agree(v0, v1)
+    v2 = sizeof Mixed
+    v3 = callsymbol c_mixed_size()
+    call agree(v2, v3)
+    v4 = const 64
+    v5 = callsymbol malloc(v4)
+    v6 = const 0
+    v7 = const 42
+    callsymbol c_option_write(v5, v6, v7)
+    v8 = load v5 : OptionI64
+    call show_option(v8)
+    v9 = const 1
+    callsymbol c_option_write(v5, v9, v6)
+    v10 = load v5 : OptionI64
+    call show_option(v10)
+    v11 = const 7
+    v12 = make OptionI64.some(v11)
+    store v5, v12
+    v13 = callsymbol c_option_tag(v5)
+    call print_line(v13)
+    v14 = callsymbol c_option_word(v5)
+    call print_line(v14)
+    v15 = make OptionI64.none()
+    store v5, v15
+    v16 = callsymbol c_option_tag(v5)
+    call print_line(v16)
+    v17 = const 9
+    callsymbol c_mixed_write_both(v5, v17, v5)
+    v18 = load v5 : Mixed
+    call show_mixed(v18, v5)
+    v19 = const 10
+    callsymbol c_mixed_write_swapped(v5, v5, v19)
+    v20 = load v5 : Mixed
+    call show_mixed(v20, v5)
+    v21 = const 3
+    v22 = make Mixed.both(v21, v5)
+    store v5, v22
+    v23 = callsymbol c_mixed_tag(v5)
+    call print_line(v23)
+    v24 = callsymbol c_mixed_both_left(v5)
+    call print_line(v24)
+    v25 = callsymbol c_mixed_both_right(v5)
+    call same(v25, v5)
+    v26 = const 4
+    v27 = make Mixed.swapped(v5, v26)
+    store v5, v27
+    v28 = callsymbol c_mixed_tag(v5)
+    call print_line(v28)
+    v29 = callsymbol c_mixed_swapped_left(v5)
+    call same(v29, v5)
+    v30 = callsymbol c_mixed_swapped_right(v5)
+    call print_line(v30)
+    callsymbol free(v5)
+    return
+}
+
+main = start

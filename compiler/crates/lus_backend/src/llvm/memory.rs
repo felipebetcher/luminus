@@ -5,29 +5,40 @@
 //! `ptrtoint`.
 //!
 //! A variant in memory is the layout of m5.md A3: one word for the tag, then
-//! the leaves of one constructor. A `load` reads the tag, switches on it, and
-//! reads the fields of that constructor alone; a `store` does the same the
-//! other way. The slots a constructor does not use are the constants a `make`
-//! would put there, never `poison`. LLVM folds all of this at `-O2`.
+//! the leaves of one constructor.
+//!
+//! A variant is *flat* when no constructor holds a variant with fields and no
+//! payload offset holds two LLVM types across the constructors. A flat variant
+//! moves with no branch, which is what the copy of a C struct does: every
+//! payload offset is read and written whatever the tag says. The bytes are the
+//! variant's own, so nothing outside it is touched; a `load` of bytes no
+//! constructor wrote is `undef` and not undefined behaviour, and the `freeze`
+//! after every payload `load` makes the scalar defined, so every `noundef` of
+//! the program stays true. A slot the live constructor does not use then holds
+//! whatever was there, which nobody can read: a `switch` gives an arm the
+//! fields of its own constructor and nothing else.
+//!
+//! A variant that is not flat takes the branch form: a `switch` on the tag, one
+//! block for each constructor that moves its own fields, and a join. LLVM does
+//! not fold that branch away and cannot, since it may not speculate a load or a
+//! store.
+//!
+//! A tag that is read is frozen in both forms: a tag drives control flow, and a
+//! branch on `undef` is undefined with the facts on and off. It costs no
+//! instruction.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use crate::layout::Layouts;
 use crate::llvm::EmitError;
 use crate::llvm::text::Names;
 use crate::llvm::ty::{scalar_types, tag_text, variant_def};
-use crate::llvm::variant::{BIT, Slots, WORD, slots_of, zero_of};
+use crate::llvm::variant::{ADDRESS, BIT, Slots, WORD, slots_of, zero_of};
 use crate::rir::{Program, Ty, VariantId};
 
-/// How deep a variant inside a variant is followed. A variant cannot hold
-/// itself, so this is never reached by a program that has any text at all: the
-/// text of a load doubles with every level, so a program past a handful of
-/// levels has no IR that fits in memory. The stop is here so that the emitter
-/// is total.
-const MOST_NESTING: usize = 64;
-
 /// Where a load or a store stands: the labels it makes up for the blocks it
-/// opens, the block it starts in, and how deep inside a variant it is.
+/// opens and the block it starts in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Step<'a> {
     /// What the labels of the blocks it opens start with. It is one of a kind
@@ -35,18 +46,13 @@ pub struct Step<'a> {
     pub path: &'a str,
     /// The label of the block it starts in.
     pub here: &'a str,
-    /// How many variants deep inside the value it is.
-    pub depth: usize,
 }
 
 impl<'a> Step<'a> {
-    /// The same step, one variant deeper, on a path of its own.
-    fn below(&self, path: &'a str, here: &'a str) -> Step<'a> {
-        Step {
-            path,
-            here,
-            depth: self.depth.saturating_add(1),
-        }
+    /// One variant deeper: a path of its own, and the block that variant's
+    /// field is moved in.
+    fn below(path: &'a str, here: &'a str) -> Step<'a> {
+        Step { path, here }
     }
 }
 
@@ -57,6 +63,16 @@ pub struct At<'a> {
     pub base: &'a str,
     /// How many bytes past it.
     pub offset: u64,
+}
+
+impl<'a> At<'a> {
+    /// The same base, another offset.
+    fn at(&self, offset: u64) -> At<'a> {
+        At {
+            base: self.base,
+            offset,
+        }
+    }
 }
 
 /// The `getelementptr` of one field of a struct in memory. `inbounds` stands
@@ -73,6 +89,27 @@ pub fn field_addr(into: &str, base: &str, offset: u64, inbounds: bool) -> String
 pub fn elem_addr(into: &str, base: &str, size: u64, index: &str, inbounds: bool) -> String {
     let flag = if inbounds { " inbounds" } else { "" };
     format!("  {into} = getelementptr{flag} [{size} x i8], ptr {base}, i64 {index}\n")
+}
+
+/// True when moving a value of this type to or from memory opens blocks of its
+/// own, so that what comes after it stands in another block. Only a variant
+/// with fields that is not flat does.
+pub fn splits(program: &Program, layouts: &Layouts, ty: Ty) -> bool {
+    let Ty::Variant(id) = ty else {
+        return false;
+    };
+    match plan_of(program, layouts, id, 0) {
+        Ok(plan) => plan.flat.is_none() && plan.ctors.iter().any(|ctor| !ctor.fields.is_empty()),
+        // A variant the emitter cannot read opens nothing: the instruction
+        // that moves it says what is wrong with it.
+        Err(_) => false,
+    }
+}
+
+/// The LLVM type one scalar has in memory. A variant with no field is a word
+/// there, and an `i1` in registers when it has two constructors.
+fn memory_of(kind: &str) -> &'static str {
+    if kind == ADDRESS { ADDRESS } else { WORD }
 }
 
 /// What a load and a store of a whole type need: the program, its layout, and
@@ -93,10 +130,9 @@ impl<'a> Mem<'a> {
         }
     }
 
-    /// Reads one value of a runtime type and binds `into`, one name for each
-    /// of its scalars. `here` is the label of the block the reading starts in
-    /// and the answer is the label it ends in, which is another block when the
-    /// type is a variant with fields.
+    /// Reads one value of a runtime type and binds `into`, one name for each of
+    /// its scalars. The answer is the label the reading ends in, which is
+    /// another block when the type is a variant with fields that is not flat.
     pub fn load(
         &mut self,
         out: &mut String,
@@ -148,8 +184,8 @@ impl<'a> Mem<'a> {
         self.store_variant(out, step, at, id, values)
     }
 
-    /// Reads a variant: its tag, then the fields of the one constructor the
-    /// tag names, and a join where the slots meet.
+    /// Reads a variant: its tag, then its payload, with no branch when it is
+    /// flat and one block for each constructor when it is not.
     fn load_variant(
         &mut self,
         out: &mut String,
@@ -159,32 +195,21 @@ impl<'a> Mem<'a> {
         into: &[String],
     ) -> Result<String, EmitError> {
         let path = step.path;
-        let plan = self.plan(id, at, step.depth)?;
-        let Some(tag) = into.first() else {
+        let plan = self.plan(id, at)?;
+        let Some(tag) = into.first().cloned() else {
             return Err(EmitError::Broken(
                 "a variant is read into no name at all".to_string(),
             ));
         };
-        // The tag is a word in memory and an `i1` in registers when the variant
-        // has two constructors.
-        let address = self.address(
-            out,
-            At {
-                offset: plan.tag,
-                ..at
-            },
-        );
-        if plan.kind == BIT {
-            let word = self.names.take();
-            let _ = writeln!(out, "  {word} = load {WORD}, ptr {address}");
-            let _ = writeln!(out, "  {tag} = trunc {WORD} {word} to {BIT}");
-        } else {
-            let _ = writeln!(out, "  {tag} = load {WORD}, ptr {address}");
-        }
+        self.load_tag(out, at, &plan, &tag);
         if plan.ctors.iter().all(|ctor| ctor.fields.is_empty()) {
             return Ok(step.here.to_string());
         }
-        self.switch(out, path, tag, plan.kind, plan.ctors.len());
+        if let Some(flat) = &plan.flat {
+            self.load_flat(out, at, &plan, flat, &tag, into)?;
+            return Ok(step.here.to_string());
+        }
+        self.switch(out, path, &tag, plan.kind, plan.ctors.len());
         let mut arrivals: Vec<(String, Vec<String>)> = Vec::with_capacity(plan.ctors.len());
         for (number, ctor) in plan.ctors.iter().enumerate() {
             let label = format!("{path}.ctor{number}");
@@ -199,11 +224,8 @@ impl<'a> Mem<'a> {
                 let below = format!("{path}.k{number}f{field}");
                 end = self.load(
                     out,
-                    step.below(&below, &end),
-                    At {
-                        offset: place.offset,
-                        ..at
-                    },
+                    Step::below(&below, &end),
+                    at.at(place.offset),
                     place.ty,
                     &names,
                 )?;
@@ -240,8 +262,8 @@ impl<'a> Mem<'a> {
         Ok(join)
     }
 
-    /// Writes a variant: its tag, then the fields of the one constructor the
-    /// tag names.
+    /// Writes a variant: its tag, then its payload, with no branch when it is
+    /// flat and one block for each constructor when it is not.
     fn store_variant(
         &mut self,
         out: &mut String,
@@ -251,30 +273,21 @@ impl<'a> Mem<'a> {
         values: &[String],
     ) -> Result<String, EmitError> {
         let path = step.path;
-        let plan = self.plan(id, at, step.depth)?;
-        let Some(tag) = values.first() else {
+        let plan = self.plan(id, at)?;
+        let Some(tag) = values.first().cloned() else {
             return Err(EmitError::Broken(
                 "a variant is written from no value at all".to_string(),
             ));
         };
-        let address = self.address(
-            out,
-            At {
-                offset: plan.tag,
-                ..at
-            },
-        );
-        if plan.kind == BIT {
-            let word = self.names.take();
-            let _ = writeln!(out, "  {word} = zext {BIT} {tag} to {WORD}");
-            let _ = writeln!(out, "  store {WORD} {word}, ptr {address}");
-        } else {
-            let _ = writeln!(out, "  store {WORD} {tag}, ptr {address}");
-        }
+        self.store_tag(out, at, &plan, &tag);
         if plan.ctors.iter().all(|ctor| ctor.fields.is_empty()) {
             return Ok(step.here.to_string());
         }
-        self.switch(out, path, tag, plan.kind, plan.ctors.len());
+        if let Some(flat) = &plan.flat {
+            self.store_flat(out, at, &plan, flat, &tag, values)?;
+            return Ok(step.here.to_string());
+        }
+        self.switch(out, path, &tag, plan.kind, plan.ctors.len());
         for (number, ctor) in plan.ctors.iter().enumerate() {
             let label = format!("{path}.ctor{number}");
             let _ = writeln!(out, "{label}:");
@@ -301,11 +314,8 @@ impl<'a> Mem<'a> {
                 let below = format!("{path}.k{number}f{field}");
                 end = self.store(
                     out,
-                    step.below(&below, &end),
-                    At {
-                        offset: place.offset,
-                        ..at
-                    },
+                    Step::below(&below, &end),
+                    at.at(place.offset),
                     place.ty,
                     &held,
                 )?;
@@ -315,6 +325,222 @@ impl<'a> Mem<'a> {
         let join = format!("{path}.join");
         let _ = writeln!(out, "{join}:");
         Ok(join)
+    }
+
+    /// Reads the tag of a variant into `tag`: the word it is in memory, frozen,
+    /// and truncated when a variant of two constructors holds it in an `i1`.
+    fn load_tag(&mut self, out: &mut String, at: At<'_>, plan: &Plan, tag: &str) {
+        let address = self.address(out, at.at(plan.tag));
+        let word = self.names.take();
+        let _ = writeln!(out, "  {word} = load {WORD}, ptr {address}");
+        if plan.kind == BIT {
+            let frozen = self.names.take();
+            let _ = writeln!(out, "  {frozen} = freeze {WORD} {word}");
+            let _ = writeln!(out, "  {tag} = trunc {WORD} {frozen} to {BIT}");
+        } else {
+            let _ = writeln!(out, "  {tag} = freeze {WORD} {word}");
+        }
+    }
+
+    /// Writes the tag of a variant as the word it is in memory.
+    fn store_tag(&mut self, out: &mut String, at: At<'_>, plan: &Plan, tag: &str) {
+        let word = if plan.kind == BIT {
+            let wide = self.names.take();
+            let _ = writeln!(out, "  {wide} = zext {BIT} {tag} to {WORD}");
+            wide
+        } else {
+            tag.to_string()
+        };
+        let address = self.address(out, at.at(plan.tag));
+        let _ = writeln!(out, "  store {WORD} {word}, ptr {address}");
+    }
+
+    /// Reads the payload of a flat variant: one `load` for each slot, at the
+    /// offset the constructors keep it at, or a `select` on the tag between the
+    /// offsets when they differ. Nothing branches.
+    fn load_flat(
+        &mut self,
+        out: &mut String,
+        at: At<'_>,
+        plan: &Plan,
+        flat: &Flat,
+        tag: &str,
+        into: &[String],
+    ) -> Result<(), EmitError> {
+        for (index, kind) in plan.slots.slots().iter().enumerate() {
+            let short = || EmitError::Broken("a variant is read into too few names".to_string());
+            let name = into.get(index.saturating_add(1)).ok_or_else(short)?.clone();
+            let uses = flat.slots.get(index).ok_or_else(short)?;
+            let mut places: Vec<u64> = Vec::new();
+            for (_, offset) in uses {
+                if !places.contains(offset) {
+                    places.push(*offset);
+                }
+            }
+            match places.as_slice() {
+                // Every slot was made for a scalar of some constructor.
+                [] => {
+                    return Err(EmitError::Broken(
+                        "a slot of a variant belongs to no constructor".to_string(),
+                    ));
+                }
+                [only] => self.payload_load(out, at.at(*only), kind, &name),
+                many => {
+                    let mut read: Vec<(u64, String)> = Vec::with_capacity(many.len());
+                    for offset in many {
+                        let temporary = self.names.take();
+                        self.payload_load(out, at.at(*offset), kind, &temporary);
+                        read.push((*offset, temporary));
+                    }
+                    let mut candidates: Vec<(u32, String)> = Vec::with_capacity(uses.len());
+                    for (ctor, offset) in uses {
+                        let found = read
+                            .iter()
+                            .find(|(where_, _)| where_ == offset)
+                            .map(|(_, name)| name.clone())
+                            .ok_or_else(|| {
+                                EmitError::Broken("a slot was not read where it sits".to_string())
+                            })?;
+                        candidates.push((*ctor, found));
+                    }
+                    self.pick(out, plan.kind, kind, tag, &candidates, &name)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes the payload of a flat variant: one `store` for each offset any
+    /// constructor uses, of the slot the live one keeps there, or a `select` on
+    /// the tag when the constructors keep another slot there. Nothing branches.
+    fn store_flat(
+        &mut self,
+        out: &mut String,
+        at: At<'_>,
+        plan: &Plan,
+        flat: &Flat,
+        tag: &str,
+        values: &[String],
+    ) -> Result<(), EmitError> {
+        for offset in &flat.offsets {
+            let mut candidates: Vec<(u32, String)> = Vec::with_capacity(offset.uses.len());
+            for (ctor, slot) in &offset.uses {
+                let text = values.get(slot.saturating_add(1)).ok_or_else(|| {
+                    EmitError::Broken("a variant that is written is short of a slot".to_string())
+                })?;
+                candidates.push((*ctor, text.clone()));
+            }
+            let first = match candidates.first() {
+                Some((_, text)) => text.clone(),
+                // An offset is in the list because a constructor uses it.
+                None => {
+                    return Err(EmitError::Broken(
+                        "an offset of a variant belongs to no constructor".to_string(),
+                    ));
+                }
+            };
+            // The constructors that keep a slot at one offset almost always
+            // keep the same slot there, and then there is nothing to pick.
+            let one = candidates.iter().all(|(_, text)| *text == first);
+            let value = if one {
+                first
+            } else {
+                let temporary = self.names.take();
+                self.pick(out, plan.kind, offset.kind, tag, &candidates, &temporary)?;
+                temporary
+            };
+            self.payload_store(out, at.at(offset.at), offset.kind, &value);
+        }
+        Ok(())
+    }
+
+    /// Reads one scalar of a payload and binds `into`. The `freeze` is what
+    /// makes it defined: the bytes may belong to a constructor that never
+    /// wrote them.
+    fn payload_load(&mut self, out: &mut String, at: At<'_>, kind: &str, into: &str) {
+        let memory = memory_of(kind);
+        let address = self.address(out, at);
+        let raw = self.names.take();
+        let _ = writeln!(out, "  {raw} = load {memory}, ptr {address}");
+        if kind == BIT {
+            let frozen = self.names.take();
+            let _ = writeln!(out, "  {frozen} = freeze {memory} {raw}");
+            let _ = writeln!(out, "  {into} = trunc {memory} {frozen} to {BIT}");
+        } else {
+            let _ = writeln!(out, "  {into} = freeze {memory} {raw}");
+        }
+    }
+
+    /// Writes one scalar of a payload.
+    fn payload_store(&mut self, out: &mut String, at: At<'_>, kind: &str, value: &str) {
+        let memory = memory_of(kind);
+        let word = if kind == BIT {
+            let wide = self.names.take();
+            let _ = writeln!(out, "  {wide} = zext {BIT} {value} to {memory}");
+            wide
+        } else {
+            value.to_string()
+        };
+        let address = self.address(out, at);
+        let _ = writeln!(out, "  store {memory} {word}, ptr {address}");
+    }
+
+    /// Picks the operand of the live constructor out of two or more, by the
+    /// tag, and binds `into`. The last constructor of the list is what stands
+    /// where no test holds: a tag that is no candidate's is a constructor that
+    /// does not use what is being picked, so what comes out cannot be read.
+    fn pick(
+        &mut self,
+        out: &mut String,
+        tag_kind: &str,
+        kind: &str,
+        tag: &str,
+        candidates: &[(u32, String)],
+        into: &str,
+    ) -> Result<(), EmitError> {
+        let short = || EmitError::Broken("there is nothing to pick from".to_string());
+        if tag_kind == BIT {
+            // Two constructors: the tag itself is the test.
+            let on_true = candidates
+                .iter()
+                .find(|(ctor, _)| *ctor == 1)
+                .or_else(|| candidates.last())
+                .ok_or_else(short)?
+                .1
+                .clone();
+            let on_false = candidates
+                .iter()
+                .find(|(ctor, _)| *ctor == 0)
+                .or_else(|| candidates.first())
+                .ok_or_else(short)?
+                .1
+                .clone();
+            let _ = writeln!(
+                out,
+                "  {into} = select {BIT} {tag}, {kind} {on_true}, {kind} {on_false}"
+            );
+            return Ok(());
+        }
+        let (last, rest) = candidates.split_last().ok_or_else(short)?;
+        if rest.is_empty() {
+            return Err(short());
+        }
+        let mut held = last.1.clone();
+        for (number, (ctor, text)) in rest.iter().enumerate().rev() {
+            let test = self.names.take();
+            let _ = writeln!(out, "  {test} = icmp eq {WORD} {tag}, {ctor}");
+            let name = if number == 0 {
+                into.to_string()
+            } else {
+                self.names.take()
+            };
+            let _ = writeln!(
+                out,
+                "  {name} = select {BIT} {test}, {kind} {text}, {kind} {held}"
+            );
+            held = name;
+        }
+        Ok(())
     }
 
     /// The branch over the constructors. A tag of two is a `br`; one of more is
@@ -336,62 +562,8 @@ impl<'a> Mem<'a> {
     }
 
     /// Where every part of one variant sits in memory, read once.
-    fn plan(&self, id: VariantId, at: At<'_>, depth: usize) -> Result<Plan, EmitError> {
-        if depth >= MOST_NESTING {
-            return Err(EmitError::Broken(format!(
-                "a variant holds a variant more than {MOST_NESTING} levels deep"
-            )));
-        }
-        let def = variant_def(self.program, id)?;
-        let slots = slots_of(self.program, id)?;
-        let layout = self.layouts.of_variant(id).ok_or_else(|| {
-            EmitError::Broken(format!("the variant `{}` has no layout", def.name))
-        })?;
-        let mut ctors = Vec::with_capacity(def.ctors.len());
-        for (number, ctor) in def.ctors.iter().enumerate() {
-            let payload = layout
-                .ctor(u32::try_from(number).unwrap_or(u32::MAX))
-                .ok_or_else(|| {
-                    EmitError::Broken(format!(
-                        "the constructor {number} of `{}` has no layout",
-                        def.name
-                    ))
-                })?;
-            let mut fields = Vec::with_capacity(ctor.fields.len());
-            for (index, ty) in ctor.fields.iter().enumerate() {
-                let inside = payload
-                    .offset(u32::try_from(index).unwrap_or(u32::MAX))
-                    .ok_or_else(|| {
-                        EmitError::Broken(format!(
-                            "the field {index} of the constructor {number} of `{}` has no offset",
-                            def.name
-                        ))
-                    })?;
-                let offset = at
-                    .offset
-                    .checked_add(layout.payload_offset)
-                    .and_then(|found| found.checked_add(inside))
-                    .ok_or_else(|| {
-                        EmitError::Broken("an offset in memory does not fit".to_string())
-                    })?;
-                fields.push(Place {
-                    ty: *ty,
-                    offset,
-                    count: scalar_types(self.program, *ty)?.len(),
-                });
-            }
-            ctors.push(Ctor { fields });
-        }
-        let tag = at
-            .offset
-            .checked_add(layout.tag_offset)
-            .ok_or_else(|| EmitError::Broken("an offset in memory does not fit".to_string()))?;
-        Ok(Plan {
-            kind: tag_text(def),
-            tag,
-            slots,
-            ctors,
-        })
+    fn plan(&self, id: VariantId, at: At<'_>) -> Result<Plan, EmitError> {
+        plan_of(self.program, self.layouts, id, at.offset)
     }
 
     /// The address of a place: the base itself where the offset is zero, and a
@@ -422,16 +594,19 @@ impl<'a> Mem<'a> {
     }
 }
 
-/// Where the parts of one variant sit in memory.
+/// Where the parts of one variant sit in memory, with the offsets counted from
+/// the address the whole value starts at.
 struct Plan {
     /// The LLVM type of the tag in registers.
     kind: &'static str,
-    /// The offset of the tag from the base.
+    /// The offset of the tag.
     tag: u64,
     /// The slots of the variant.
     slots: Slots,
     /// Its constructors, in order.
     ctors: Vec<Ctor>,
+    /// What the flat form needs, when the variant is flat.
+    flat: Option<Flat>,
 }
 
 /// One constructor of a variant in memory.
@@ -444,4 +619,189 @@ struct Place {
     ty: Ty,
     offset: u64,
     count: usize,
+}
+
+/// What the flat form of one variant needs.
+struct Flat {
+    /// For each slot, the constructors that keep it and the offset each of them
+    /// keeps it at.
+    slots: Vec<Vec<(u32, u64)>>,
+    /// Every payload offset a constructor uses, by offset.
+    offsets: Vec<Offset>,
+}
+
+/// One payload offset of a flat variant.
+struct Offset {
+    /// The offset itself.
+    at: u64,
+    /// What it holds, in registers.
+    kind: &'static str,
+    /// The constructors that use it, each with the slot it keeps there.
+    uses: Vec<(u32, usize)>,
+}
+
+/// Where every part of one variant sits in memory, `base` bytes from the
+/// address the value starts at.
+fn plan_of(
+    program: &Program,
+    layouts: &Layouts,
+    id: VariantId,
+    base: u64,
+) -> Result<Plan, EmitError> {
+    let def = variant_def(program, id)?;
+    let slots = slots_of(program, id)?;
+    let layout = layouts
+        .of_variant(id)
+        .ok_or_else(|| EmitError::Broken(format!("the variant `{}` has no layout", def.name)))?;
+    let past = || EmitError::Broken("an offset in memory does not fit".to_string());
+    let mut ctors = Vec::with_capacity(def.ctors.len());
+    for (number, ctor) in def.ctors.iter().enumerate() {
+        let payload = layout
+            .ctor(u32::try_from(number).unwrap_or(u32::MAX))
+            .ok_or_else(|| {
+                EmitError::Broken(format!(
+                    "the constructor {number} of `{}` has no layout",
+                    def.name
+                ))
+            })?;
+        let mut fields = Vec::with_capacity(ctor.fields.len());
+        for (index, ty) in ctor.fields.iter().enumerate() {
+            let inside = payload
+                .offset(u32::try_from(index).unwrap_or(u32::MAX))
+                .ok_or_else(|| {
+                    EmitError::Broken(format!(
+                        "the field {index} of the constructor {number} of `{}` has no offset",
+                        def.name
+                    ))
+                })?;
+            let offset = base
+                .checked_add(layout.payload_offset)
+                .and_then(|found| found.checked_add(inside))
+                .ok_or_else(past)?;
+            fields.push(Place {
+                ty: *ty,
+                offset,
+                count: scalar_types(program, *ty)?.len(),
+            });
+        }
+        ctors.push(Ctor { fields });
+    }
+    let tag = base.checked_add(layout.tag_offset).ok_or_else(past)?;
+    let flat = flatten(&slots, &ctors);
+    Ok(Plan {
+        kind: tag_text(def),
+        tag,
+        slots,
+        ctors,
+        flat,
+    })
+}
+
+/// What the flat form needs, or `None` when the variant is not flat: when a
+/// constructor holds a variant with fields, whose own tag says what its bytes
+/// hold, or when two constructors hold two LLVM types at one payload offset.
+fn flatten(slots: &Slots, ctors: &[Ctor]) -> Option<Flat> {
+    let mut by_slot: Vec<Vec<(u32, u64)>> = vec![Vec::new(); slots.slots().len()];
+    let mut by_offset: BTreeMap<u64, Offset> = BTreeMap::new();
+    for (number, ctor) in ctors.iter().enumerate() {
+        let which = u32::try_from(number).ok()?;
+        let places = slots.ctor(which)?;
+        for (index, place) in ctor.fields.iter().enumerate() {
+            if place.count != 1 {
+                return None;
+            }
+            let slot = *places.get(index)?.first()?;
+            let kind = *slots.slots().get(slot)?;
+            by_slot.get_mut(slot)?.push((which, place.offset));
+            let found = by_offset.entry(place.offset).or_insert(Offset {
+                at: place.offset,
+                kind,
+                uses: Vec::new(),
+            });
+            if found.kind != kind {
+                return None;
+            }
+            found.uses.push((which, slot));
+        }
+    }
+    Some(Flat {
+        slots: by_slot,
+        offsets: by_offset.into_values().collect(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A reader and writer over an empty program, for the pieces that need no
+    /// program at all.
+    fn names() -> Names {
+        Names::new()
+    }
+
+    /// What `pick` writes for one list of candidates.
+    fn picked(tag_kind: &str, candidates: &[(u32, &str)], into: &str) -> String {
+        let program = Program::new();
+        let layouts = Layouts::new(&program, crate::layout::Target::Arm64Apple).expect("layouts");
+        let mut names = names();
+        let mut mem = Mem::new(&program, &layouts, &mut names);
+        let list: Vec<(u32, String)> = candidates
+            .iter()
+            .map(|(ctor, text)| (*ctor, (*text).to_string()))
+            .collect();
+        let mut out = String::new();
+        mem.pick(&mut out, tag_kind, WORD, "%tag", &list, into)
+            .expect("the pick");
+        out
+    }
+
+    #[test]
+    fn a_tag_of_two_constructors_picks_with_the_tag_itself() {
+        assert_eq!(
+            picked(BIT, &[(0, "%a"), (1, "%b")], "%v0.1"),
+            "  %v0.1 = select i1 %tag, i64 %b, i64 %a\n"
+        );
+    }
+
+    #[test]
+    fn a_tag_of_more_constructors_picks_with_a_chain_that_ends_in_the_name() {
+        // The last candidate stands where no test holds, and the first test
+        // written last is what binds the name.
+        assert_eq!(
+            picked(WORD, &[(0, "%a"), (2, "%b"), (3, "%c")], "%v0.1"),
+            "  %t.0 = icmp eq i64 %tag, 2\n\
+             \x20 %t.1 = select i1 %t.0, i64 %b, i64 %c\n\
+             \x20 %t.2 = icmp eq i64 %tag, 0\n\
+             \x20 %v0.1 = select i1 %t.2, i64 %a, i64 %t.1\n"
+        );
+    }
+
+    #[test]
+    fn nothing_to_pick_from_is_broken() {
+        let program = Program::new();
+        let layouts = Layouts::new(&program, crate::layout::Target::Arm64Apple).expect("layouts");
+        let mut names = names();
+        let mut mem = Mem::new(&program, &layouts, &mut names);
+        let mut out = String::new();
+        assert!(mem.pick(&mut out, WORD, WORD, "%tag", &[], "%v0").is_err());
+        assert!(
+            mem.pick(
+                &mut out,
+                WORD,
+                WORD,
+                "%tag",
+                &[(0, "%a".to_string())],
+                "%v0"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_scalar_of_a_payload_is_a_word_or_an_address_in_memory() {
+        assert_eq!(memory_of(BIT), WORD);
+        assert_eq!(memory_of(WORD), WORD);
+        assert_eq!(memory_of(ADDRESS), ADDRESS);
+    }
 }

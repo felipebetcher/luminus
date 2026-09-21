@@ -20,7 +20,7 @@ use lus_backend::rir::{
 };
 
 /// The programs of `compiler/tests/rir/` that this package builds.
-const BUILT: [&str; 18] = [
+const BUILT: [&str; 20] = [
     "add_checked",
     "array_sum",
     "binary_search",
@@ -37,6 +37,8 @@ const BUILT: [&str; 18] = [
     "tail_cycle",
     "three_results",
     "unreachable_arm",
+    "variant_bytes",
+    "variant_flat",
     "variant_memory",
     "variant_moves",
 ];
@@ -185,6 +187,97 @@ fn variant_moves_has_its_ir() {
 #[test]
 fn variant_memory_has_its_ir() {
     snapshot_test_program("variant_memory");
+}
+
+#[test]
+fn variant_flat_has_its_ir() {
+    snapshot_test_program("variant_flat");
+}
+
+#[test]
+fn variant_bytes_has_its_ir() {
+    snapshot_test_program("variant_bytes");
+}
+
+/// A load and a store of a variant that is flat, and of one that is not.
+const MOVES: &str = r#"
+variant OptionI64 { some(i64); none; }
+variant Mixed { both(i64, ptr); swapped(ptr, i64); }
+
+// An Option of a word is flat: one payload offset, one LLVM type.
+function get(v0: ptr) -> (OptionI64) {
+b0(v0: ptr):
+    v1 = load v0 : OptionI64
+    return v1
+}
+
+function put(v0: ptr, v1: OptionI64) -> () {
+b0(v0: ptr, v1: OptionI64):
+    store v0, v1
+    return
+}
+
+// The first payload offset of Mixed holds a word in one constructor and an
+// address in the other, so the tag says which one is there.
+function get_mixed(v0: ptr) -> (Mixed) {
+b0(v0: ptr):
+    v1 = load v0 : Mixed
+    return v1
+}
+
+function put_mixed(v0: ptr, v1: Mixed) -> () {
+b0(v0: ptr, v1: Mixed):
+    store v0, v1
+    return
+}
+
+function start() -> () {
+b0():
+    return
+}
+
+main = start
+"#;
+
+/// The text of one function of a module, from its comment line to the brace
+/// that closes it.
+fn body(module: &str, name: &str) -> String {
+    let head = format!("; function {name}\n");
+    let Some(at) = module.find(&head) else {
+        panic!("the module has no function `{name}`:\n{module}");
+    };
+    let rest = module.get(at..).unwrap_or_default();
+    let Some(end) = rest.find("\n}\n") else {
+        panic!("the function `{name}` does not end:\n{rest}");
+    };
+    rest.get(..end).unwrap_or_default().to_string()
+}
+
+#[test]
+fn a_flat_variant_moves_with_no_branch_and_another_one_with_one() {
+    snapshot("moves", MOVES, Target::Arm64Apple, true);
+    let found = match ir("moves", MOVES, Target::Arm64Apple, true) {
+        Ok(found) => found,
+        Err(error) => panic!("moves has no LLVM IR: {error}"),
+    };
+    // A flat variant is loads and stores and nothing else. LLVM may not
+    // speculate either, so the branch has to be gone before it gets there.
+    for name in ["get", "put"] {
+        let text = body(&found, name);
+        assert!(!text.contains("  br "), "`{name}` branches:\n{text}");
+        assert!(!text.contains("switch"), "`{name}` branches:\n{text}");
+        assert!(!text.contains("phi"), "`{name}` joins:\n{text}");
+    }
+    // Every payload the flat load reads is frozen, and so is every tag.
+    assert_eq!(body(&found, "get").matches("freeze").count(), 2);
+    // One that is not flat keeps the branch and the join.
+    for name in ["get_mixed", "put_mixed"] {
+        let text = body(&found, name);
+        assert!(text.contains("  br "), "`{name}` does not branch:\n{text}");
+    }
+    assert!(body(&found, "get_mixed").contains("phi"));
+    // The tag of the branch form is frozen too: it decides where control goes.
+    assert!(body(&found, "get_mixed").contains("freeze i64"));
 }
 
 #[test]
@@ -1227,6 +1320,79 @@ fn an_arm_for_a_constructor_the_variant_does_not_have_is_broken() {
         where_.contains("Dec") && where_.contains("constructor 7"),
         "{where_}"
     );
+}
+
+/// A function whose entry makes an `OptionI64` of a word and switches on it,
+/// with the one arm for `some` going to a block that takes `params`.
+fn arm_into(params: Vec<(ValueId, Ty)>) -> Program {
+    let mut program = Program::new();
+    program.variants.push(option());
+    program.functions.push(Function {
+        name: "start".to_string(),
+        results: Vec::new(),
+        blocks: vec![
+            Block {
+                params: Vec::new(),
+                insts: vec![
+                    Inst {
+                        results: vec![ValueId::new(0)],
+                        op: Op::ConstI64(7),
+                    },
+                    Inst {
+                        results: vec![ValueId::new(1)],
+                        op: Op::Make {
+                            variant: VariantId::new(0),
+                            ctor: 0,
+                            fields: vec![ValueId::new(0)],
+                        },
+                    },
+                ],
+                end: End::Switch {
+                    on: ValueId::new(1),
+                    arms: vec![(0, lus_backend::rir::BlockId::new(1))],
+                },
+            },
+            Block {
+                params,
+                insts: Vec::new(),
+                end: End::Return(Vec::new()),
+            },
+        ],
+        cycle: None,
+        facts: FunctionFacts::default(),
+    });
+    program
+}
+
+#[test]
+fn an_arm_that_carries_a_field_into_a_block_that_takes_nothing_is_broken() {
+    // The field would be dropped without a word, and the block of the arm is
+    // written before the `switch` that goes to it, so the count is checked
+    // before anything is written.
+    let program = arm_into(Vec::new());
+    let where_ = broken_place(&program);
+    assert!(
+        where_.contains("OptionI64") && where_.contains("b1"),
+        "{where_}"
+    );
+}
+
+#[test]
+fn an_arm_that_carries_a_field_into_a_parameter_of_another_type_is_broken() {
+    // A `phi` of an `i64` into a `ptr` is IR `clang` refuses.
+    let program = arm_into(vec![(ValueId::new(2), Ty::Ptr)]);
+    let where_ = broken_place(&program);
+    assert!(
+        where_.contains("OptionI64") && where_.contains("Ptr"),
+        "{where_}"
+    );
+}
+
+#[test]
+fn an_arm_that_carries_its_field_into_the_parameter_it_fits_comes_out() {
+    let program = arm_into(vec![(ValueId::new(2), Ty::I64)]);
+    let found = emit(&program, Target::Arm64Apple, EmitOptions { facts: true });
+    assert!(found.is_ok(), "{found:?}");
 }
 
 #[test]

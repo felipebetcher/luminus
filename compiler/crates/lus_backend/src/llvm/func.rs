@@ -19,7 +19,7 @@ use crate::llvm::facts::{
     function_attributes, parameter_attributes, proof_facts_written, result_address,
 };
 use crate::llvm::intrinsic::{Checked, Intrinsic, Used, checked_overflow};
-use crate::llvm::memory::{At, Mem, Step, elem_addr, field_addr};
+use crate::llvm::memory::{At, Mem, Step, elem_addr, field_addr, splits};
 use crate::llvm::text::Names;
 use crate::llvm::ty::{
     RESULT_ADDRESS, STRUCT_ACROSS_C, VariantKind, ctype_is_a_bit, ctype_text, no_code_across_c,
@@ -222,8 +222,9 @@ impl<'a> Func<'a> {
         }
         let types = program.value_types(function);
         let constants = constants(program, layouts, &types, function)?;
+        check_arms(program, &types, function)?;
         let edges = edges(program, &types, function)?;
-        let ends = ends(program, &types, function);
+        let ends = ends(program, layouts, &types, function);
         // The `alloca` of a call has to stand in the entry block, so the names
         // are taken before anything is written.
         let mut names = Names::new();
@@ -683,7 +684,6 @@ impl<'a> Func<'a> {
             Step {
                 path: &path,
                 here: &here,
-                depth: 0,
             },
             At {
                 base: &base,
@@ -723,7 +723,6 @@ impl<'a> Func<'a> {
             Step {
                 path: &path,
                 here: &here,
-                depth: 0,
             },
             At {
                 base: &base,
@@ -1650,6 +1649,62 @@ fn resolve_makes(
     Ok(())
 }
 
+/// Checks every arm of every `switch` of a function before a line is written:
+/// the constructor exists, and the block of the arm takes exactly the leaves
+/// that constructor holds.
+///
+/// The `phi`s of a block are written where the block is, which may be before
+/// the `switch` that goes to it, and an arm that carries a field into a block
+/// that does not take it would write IR that says one thing and means another.
+fn check_arms(
+    program: &Program,
+    types: &BTreeMap<u32, Ty>,
+    function: &Function,
+) -> Result<(), EmitError> {
+    for (index, block) in function.blocks.iter().enumerate() {
+        let End::Switch { on, arms } = &block.end else {
+            continue;
+        };
+        let broken = |what: String| {
+            EmitError::Broken(format!(
+                "in the function `{}`, block b{index}: {what}",
+                function.name
+            ))
+        };
+        // A `switch` on something that is not a variant is reported where the
+        // end is written, with the rest of what that end needs.
+        let Some(Ty::Variant(id)) = types.get(&on.index()).copied() else {
+            continue;
+        };
+        let def = variant_def(program, id)?;
+        for (ctor, target) in arms {
+            let Some(holds) = def.ctor(*ctor) else {
+                return Err(broken(format!(
+                    "the variant `{}` has no constructor {ctor}",
+                    def.name
+                )));
+            };
+            let Some(found) = function.block(*target) else {
+                return Err(broken(format!(
+                    "no block has the number {}",
+                    target.index()
+                )));
+            };
+            let takes: Vec<Ty> = found.params.iter().map(|(_, ty)| *ty).collect();
+            if takes != holds.fields {
+                return Err(broken(format!(
+                    "the arm for the constructor {ctor} of `{}` carries {:?} into the block b{}, which takes {:?}",
+                    def.name,
+                    holds.fields,
+                    target.index(),
+                    takes
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The edges into each block of a function, in the order the emitter writes
 /// them. The block a constructor a proof ruled out goes to takes nothing, so
 /// it is left out here.
@@ -1712,9 +1767,14 @@ fn edges(
 }
 
 /// The label the end of each block stands in. A load or a store of a variant
-/// with fields splits its block, so what comes after it stands in the join of
-/// the last one.
-fn ends(program: &Program, types: &BTreeMap<u32, Ty>, function: &Function) -> Vec<String> {
+/// that moves with a branch splits its block, so what comes after it stands in
+/// the join of the last one.
+fn ends(
+    program: &Program,
+    layouts: &Layouts,
+    types: &BTreeMap<u32, Ty>,
+    function: &Function,
+) -> Vec<String> {
     let mut found = Vec::with_capacity(function.blocks.len());
     for (index, block) in function.blocks.iter().enumerate() {
         let mut label = format!("b{index}");
@@ -1729,24 +1789,11 @@ fn ends(program: &Program, types: &BTreeMap<u32, Ty>, function: &Function) -> Ve
                 },
                 _ => continue,
             };
-            if splits(program, moved) {
+            if splits(program, layouts, moved) {
                 label = format!("b{index}.i{number}.join");
             }
         }
         found.push(label);
     }
     found
-}
-
-/// True when moving a value of this type to or from memory splits the block it
-/// stands in. Only a variant with fields does: its tag says which constructor
-/// is read or written.
-fn splits(program: &Program, ty: Ty) -> bool {
-    let Ty::Variant(id) = ty else {
-        return false;
-    };
-    match variant_def(program, id) {
-        Ok(def) => variant_kind(def) == VariantKind::Fields,
-        Err(_) => false,
-    }
 }

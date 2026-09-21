@@ -96,27 +96,16 @@ b0:
   %v10 = getelementptr inbounds i8, ptr %v7, i64 8
   %t.1 = zext i1 false to i64
   store i64 %t.1, ptr %v10
-  br i1 false, label %b0.i15.ctor1, label %b0.i15.ctor0
-b0.i15.ctor0:
   %t.2 = getelementptr i8, ptr %v10, i64 8
   store i64 7, ptr %t.2
-  br label %b0.i15.join
-b0.i15.ctor1:
-  br label %b0.i15.join
-b0.i15.join:
   %v11 = load i64, ptr %v8
   call fastcc void @f.print_line(i64 noundef %v11)
   %t.3 = load i64, ptr %v10
-  %v12.0 = trunc i64 %t.3 to i1
-  br i1 %v12.0, label %b0.i18.ctor1, label %b0.i18.ctor0
-b0.i18.ctor0:
+  %t.4 = freeze i64 %t.3
+  %v12.0 = trunc i64 %t.4 to i1
   %t.5 = getelementptr i8, ptr %v10, i64 8
-  %t.4 = load i64, ptr %t.5
-  br label %b0.i18.join
-b0.i18.ctor1:
-  br label %b0.i18.join
-b0.i18.join:
-  %v12.1 = phi i64 [ %t.4, %b0.i18.ctor0 ], [ 0, %b0.i18.ctor1 ]
+  %t.6 = load i64, ptr %t.5
+  %v12.1 = freeze i64 %t.6
   call fastcc void @f.show_option(i1 noundef %v12.0, i64 noundef %v12.1)
   call void @free(ptr noundef %v7)
   ret void

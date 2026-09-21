@@ -45,6 +45,8 @@ const RUNS: &[&str] = &[
     "tail_cycle",
     "three_results",
     "unreachable_arm",
+    "variant_bytes",
+    "variant_flat",
     "variant_memory",
     "variant_moves",
 ];

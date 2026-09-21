@@ -97,6 +97,8 @@ fn the_folder_holds_the_programs() {
             "tail_cycle",
             "three_results",
             "unreachable_arm",
+            "variant_bytes",
+            "variant_flat",
             "variant_memory",
             "variant_moves",
         ]
@@ -198,8 +200,8 @@ fn every_program_says_what_it_shows() {
 
 #[test]
 fn every_c_file_belongs_to_a_program() {
-    // A `NAME.c` next to `NAME.rir` is compiled and linked with it. Today
-    // struct_to_c is the only one, and its first comment says so.
+    // A `NAME.c` next to `NAME.rir` is compiled and linked with it, and the
+    // first comment of each such program says what its C file is for.
     for path in files_with("c") {
         let program = path.with_extension("rir");
         assert!(

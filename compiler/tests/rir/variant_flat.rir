@@ -1,0 +1,254 @@
+// variant_flat.rir
+// What it shows: every constructor of a variant of each shape written to
+// memory and read back. A flat variant moves with no branch: an Option of a
+// word, an Option of an address, two constructors that share one slot, and
+// three constructors with a word tag. A variant whose constructors hold two
+// LLVM types at one offset, and one that holds a variant with fields, are not
+// flat and move with a branch; both are here too, and a `Deep` holds a flat
+// variant inside a branch.
+// What it stands for: `Option(u64)`, `Option(Ptr)` and `Option(Option(u64))`
+// of prelude.lus written to a cell of examples/memory.lus and read out of it.
+// What it prints: what each constructor held, in order.
+
+variant Dec { yes; no; }
+variant OptionI64 { some(i64); none; }
+variant OptionPtr { there(ptr); nowhere; }
+variant Sides { left(i64); right(i64); }
+variant Mixed { both(i64, ptr); swapped(ptr, i64); }
+variant Steps { one(i64); two(i64, i64); none; }
+variant Deep { outer(OptionI64); nothing; }
+symbol malloc(i64) -> ptr
+symbol free(ptr)
+symbol puts(ptr) -> int
+symbol putchar(int) -> int
+string s0 = "none"
+string s1 = "here"
+string s2 = "nowhere"
+string s3 = "bad"
+string s4 = "left"
+string s5 = "right"
+string s6 = "both"
+string s7 = "swapped"
+string s8 = "nothing"
+
+// Prints an i64 in decimal, with no line end. There is no `div` op, so ten is
+// taken away again and again: what is left under ten is the last digit, and
+// the count of the subtractions is the rest of the number, printed by one
+// recursive call.
+function print_u64(v0: i64) -> () {
+b0(v0: i64):
+    v1 = const 0
+    jump b1(v0, v1)
+b1(v2: i64, v3: i64):
+    v4 = const 10
+    v5 = less v2, v4 : Dec
+    switch v5 { yes => b2, no => b3 }
+b2():
+    v6 = const 0
+    v7 = equal v3, v6 : Dec
+    switch v7 { yes => b4, no => b5 }
+b3():
+    v8 = sub nowrap v2, v4
+    v9 = const 1
+    v10 = add nowrap v3, v9
+    jump b1(v8, v10)
+b4():
+    v11 = const 48
+    v12 = add nowrap v2, v11
+    v13 = callsymbol putchar(v12)
+    return
+b5():
+    call print_u64(v3)
+    jump b4()
+}
+
+// The number and a line end.
+function print_line(v0: i64) -> () {
+b0(v0: i64):
+    call print_u64(v0)
+    v1 = const 10
+    v2 = callsymbol putchar(v1)
+    return
+}
+
+// Says whether an address came back as it went in.
+function same(v0: ptr, v1: ptr) -> () {
+b0(v0: ptr, v1: ptr):
+    v2 = equal v0, v1 : Dec
+    switch v2 { yes => b1, no => b2 }
+b1():
+    v3 = string s1
+    v4 = callsymbol puts(v3)
+    return
+b2():
+    v5 = string s3
+    v6 = callsymbol puts(v5)
+    return
+}
+
+function show_option(v0: OptionI64) -> () {
+b0(v0: OptionI64):
+    switch v0 { some => b1, none => b2 }
+b1(v1: i64):
+    call print_line(v1)
+    return
+b2():
+    v2 = string s0
+    v3 = callsymbol puts(v2)
+    return
+}
+
+function show_ptr(v0: OptionPtr, v1: ptr) -> () {
+b0(v0: OptionPtr, v1: ptr):
+    switch v0 { there => b1, nowhere => b2 }
+b1(v2: ptr):
+    call same(v2, v1)
+    return
+b2():
+    v3 = string s2
+    v4 = callsymbol puts(v3)
+    return
+}
+
+// Two constructors that hold one word each: they share one slot at one
+// offset, so the load is one `load` and the store one `store`.
+function show_sides(v0: Sides) -> () {
+b0(v0: Sides):
+    switch v0 { left => b1, right => b2 }
+b1(v1: i64):
+    v2 = string s4
+    v3 = callsymbol puts(v2)
+    call print_line(v1)
+    return
+b2(v4: i64):
+    v5 = string s5
+    v6 = callsymbol puts(v5)
+    call print_line(v4)
+    return
+}
+
+// A word and an address, and then an address and a word: the first payload
+// offset holds two LLVM types, so this one moves with a branch.
+function show_mixed(v0: Mixed, v1: ptr) -> () {
+b0(v0: Mixed, v1: ptr):
+    switch v0 { both => b1, swapped => b2 }
+b1(v2: i64, v3: ptr):
+    v4 = string s6
+    v5 = callsymbol puts(v4)
+    call print_line(v2)
+    call same(v3, v1)
+    return
+b2(v6: ptr, v7: i64):
+    v8 = string s7
+    v9 = callsymbol puts(v8)
+    call same(v6, v1)
+    call print_line(v7)
+    return
+}
+
+function show_steps(v0: Steps) -> () {
+b0(v0: Steps):
+    switch v0 { one => b1, two => b2, none => b3 }
+b1(v1: i64):
+    call print_line(v1)
+    return
+b2(v2: i64, v3: i64):
+    call print_line(v2)
+    call print_line(v3)
+    return
+b3():
+    v4 = string s0
+    v5 = callsymbol puts(v4)
+    return
+}
+
+// A variant that holds a variant with fields moves with a branch, and the
+// Option inside it moves flat one level down.
+function show_deep(v0: Deep) -> () {
+b0(v0: Deep):
+    switch v0 { outer => b1, nothing => b2 }
+b1(v1: OptionI64):
+    call show_option(v1)
+    return
+b2():
+    v2 = string s8
+    v3 = callsymbol puts(v2)
+    return
+}
+
+function start() -> () {
+b0():
+    v0 = const 64
+    v1 = callsymbol malloc(v0)
+    v2 = const 42
+    v3 = make OptionI64.some(v2)
+    store v1, v3
+    v4 = load v1 : OptionI64
+    call show_option(v4)
+    v5 = make OptionI64.none()
+    store v1, v5
+    v6 = load v1 : OptionI64
+    call show_option(v6)
+    v7 = make OptionPtr.there(v1)
+    store v1, v7
+    v8 = load v1 : OptionPtr
+    call show_ptr(v8, v1)
+    v9 = make OptionPtr.nowhere()
+    store v1, v9
+    v10 = load v1 : OptionPtr
+    call show_ptr(v10, v1)
+    v11 = const 7
+    v12 = make Sides.left(v11)
+    store v1, v12
+    v13 = load v1 : Sides
+    call show_sides(v13)
+    v14 = const 8
+    v15 = make Sides.right(v14)
+    store v1, v15
+    v16 = load v1 : Sides
+    call show_sides(v16)
+    v17 = const 9
+    v18 = make Mixed.both(v17, v1)
+    store v1, v18
+    v19 = load v1 : Mixed
+    call show_mixed(v19, v1)
+    v20 = const 10
+    v21 = make Mixed.swapped(v1, v20)
+    store v1, v21
+    v22 = load v1 : Mixed
+    call show_mixed(v22, v1)
+    v23 = const 1
+    v24 = make Steps.one(v23)
+    store v1, v24
+    v25 = load v1 : Steps
+    call show_steps(v25)
+    v26 = const 2
+    v27 = const 3
+    v28 = make Steps.two(v26, v27)
+    store v1, v28
+    v29 = load v1 : Steps
+    call show_steps(v29)
+    v30 = make Steps.none()
+    store v1, v30
+    v31 = load v1 : Steps
+    call show_steps(v31)
+    v32 = const 5
+    v33 = make OptionI64.some(v32)
+    v34 = make Deep.outer(v33)
+    store v1, v34
+    v35 = load v1 : Deep
+    call show_deep(v35)
+    v36 = make OptionI64.none()
+    v37 = make Deep.outer(v36)
+    store v1, v37
+    v38 = load v1 : Deep
+    call show_deep(v38)
+    v39 = make Deep.nothing()
+    store v1, v39
+    v40 = load v1 : Deep
+    call show_deep(v40)
+    callsymbol free(v1)
+    return
+}
+
+main = start

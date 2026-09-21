@@ -102,10 +102,25 @@ impl Slots {
     }
 }
 
+/// How deep one variant may hold another. A program that goes deeper is
+/// refused here and by the verifier, so what `verify` accepts, `emit` builds.
+pub const MOST_NESTING: usize = 64;
+
+/// How many LLVM scalars one variant may take, the tag counted. The same two
+/// limits hold in the verifier.
+pub const MOST_SCALARS: usize = 4096;
+
 /// The slots of a variant. Every variant it holds by value is laid out first,
 /// with no recursion on the Rust stack; one that holds itself is a broken
 /// program, never a crash.
+///
+/// This is the one place the limits of a variant are enforced, because every
+/// reader of a variant comes through here.
 pub fn slots_of(program: &Program, id: VariantId) -> Result<Slots, EmitError> {
+    let name_of = |id: VariantId| match program.variant(id) {
+        Some(def) => def.name.clone(),
+        None => format!("{}", id.index()),
+    };
     let mut done: BTreeMap<u32, Slots> = BTreeMap::new();
     let mut on_stack: BTreeSet<u32> = BTreeSet::new();
     let mut stack: Vec<(VariantId, usize)> = vec![(id, 0)];
@@ -124,13 +139,25 @@ pub fn slots_of(program: &Program, id: VariantId) -> Result<Slots, EmitError> {
                 if !on_stack.insert(kid.index()) {
                     return Err(EmitError::Broken(format!(
                         "the variant `{}` holds itself by value",
-                        def.name
+                        name_of(*kid)
+                    )));
+                }
+                if stack.len() >= MOST_NESTING {
+                    return Err(EmitError::Broken(format!(
+                        "the variant `{}` holds a variant more than {MOST_NESTING} levels deep",
+                        name_of(*kid)
                     )));
                 }
                 stack.push((*kid, 0));
             }
             None => {
                 let found = assign(def, &done)?;
+                if found.slots.len().saturating_add(1) > MOST_SCALARS {
+                    return Err(EmitError::Broken(format!(
+                        "the variant `{}` takes more than {MOST_SCALARS} LLVM scalars",
+                        def.name
+                    )));
+                }
                 done.insert(current.index(), found);
                 on_stack.remove(&current.index());
                 stack.pop();
@@ -155,32 +182,56 @@ fn held_by(def: &VariantDef) -> Vec<VariantId> {
     found
 }
 
+/// The three LLVM types a scalar can have, as places in a small table.
+const KINDS: [&str; 3] = [BIT, WORD, ADDRESS];
+
+/// Where one LLVM type sits in that table.
+fn kind_index(kind: &str) -> usize {
+    match kind {
+        BIT => 0,
+        WORD => 1,
+        _ => 2,
+    }
+}
+
 /// The slots of one variant, whose fields are all laid out already.
+///
+/// The slots of one LLVM type are handed out in order, so a constructor only
+/// has to count how many of that type it has taken: the next one is the next
+/// slot of that type, or a new slot when there is none left. This is linear in
+/// the scalars of the variant, with no search.
 fn assign(def: &VariantDef, done: &BTreeMap<u32, Slots>) -> Result<Slots, EmitError> {
     let tag = if def.ctors.len() == 2 { BIT } else { WORD };
     let mut slots: Vec<&'static str> = Vec::new();
+    // The slots of each LLVM type, in the order they were made.
+    let mut of_kind: [Vec<usize>; KINDS.len()] = Default::default();
     let mut ctors = Vec::with_capacity(def.ctors.len());
     for ctor in &def.ctors {
-        // A slot a constructor has taken already is not free for its next
-        // scalar, so the slots this one uses are remembered while it is read.
-        let mut taken: Vec<usize> = Vec::new();
+        // How many slots of each type this constructor has taken so far.
+        let mut taken = [0usize; KINDS.len()];
         let mut fields = Vec::with_capacity(ctor.fields.len());
         for field in &ctor.fields {
             let kinds = scalars_of_field(*field, done)?;
             let mut places = Vec::with_capacity(kinds.len());
             for kind in kinds {
-                let free = slots
-                    .iter()
-                    .enumerate()
-                    .position(|(index, held)| *held == kind && !taken.contains(&index));
-                let place = match free {
-                    Some(index) => index,
+                let which = kind_index(kind);
+                let (Some(made), Some(count)) = (of_kind.get_mut(which), taken.get_mut(which))
+                else {
+                    return Err(EmitError::Broken(format!(
+                        "the variant `{}` holds a scalar of no known type",
+                        def.name
+                    )));
+                };
+                let place = match made.get(*count) {
+                    Some(found) => *found,
                     None => {
                         slots.push(kind);
-                        slots.len().saturating_sub(1)
+                        let index = slots.len().saturating_sub(1);
+                        made.push(index);
+                        index
                     }
                 };
-                taken.push(place);
+                *count = count.saturating_add(1);
                 places.push(place);
             }
             fields.push(places);
@@ -465,6 +516,93 @@ mod tests {
                 "the variant {index} came out"
             );
         }
+    }
+
+    /// A chain of variants where each one holds two of the one below, so the
+    /// scalars double at every level.
+    fn doubling(levels: u32) -> Program {
+        let mut program = Program::new();
+        program.variants.push(VariantDef {
+            name: "L0".to_string(),
+            ctors: vec![ctor("some", vec![Ty::I64]), ctor("none", vec![])],
+        });
+        for level in 1..levels {
+            let below = Ty::Variant(VariantId::new(level - 1));
+            program.variants.push(VariantDef {
+                name: format!("L{level}"),
+                ctors: vec![ctor("both", vec![below, below]), ctor("neither", vec![])],
+            });
+        }
+        program
+    }
+
+    #[test]
+    fn a_variant_of_too_many_scalars_is_broken_and_is_not_waited_for() {
+        // The reviewer's chain: level 12 is 8192 scalars, past the most a
+        // variant may take. The answer comes at once, because a variant is
+        // read once and the count is checked before anything holds it.
+        let program = doubling(16);
+        let found = slots_of(&program, VariantId::new(15));
+        assert!(
+            matches!(&found, Err(EmitError::Broken(where_)) if where_.contains("scalars")),
+            "{found:?}"
+        );
+        // What fits still comes out. A level is twice the one below it and its
+        // own tag, so level 10 is 3071 scalars and level 11 is the first past
+        // the limit.
+        let ten = slots_of(&program, VariantId::new(10)).expect("the slots");
+        assert_eq!(ten.scalar_types().len(), 3071);
+        assert!(slots_of(&program, VariantId::new(11)).is_err());
+    }
+
+    #[test]
+    fn a_variant_nested_deeper_than_the_emitter_goes_is_broken() {
+        // A chain of one field a level: nothing grows but the depth.
+        let mut program = Program::new();
+        program.variants.push(VariantDef {
+            name: "L0".to_string(),
+            ctors: vec![ctor("some", vec![Ty::I64]), ctor("none", vec![])],
+        });
+        for level in 1..200u32 {
+            let below = Ty::Variant(VariantId::new(level - 1));
+            program.variants.push(VariantDef {
+                name: format!("L{level}"),
+                ctors: vec![ctor("one", vec![below]), ctor("none", vec![])],
+            });
+        }
+        let found = slots_of(&program, VariantId::new(199));
+        assert!(
+            matches!(&found, Err(EmitError::Broken(where_)) if where_.contains("levels deep")),
+            "{found:?}"
+        );
+        // A chain that stops before the limit comes out.
+        assert!(slots_of(&program, VariantId::new(60)).is_ok());
+    }
+
+    #[test]
+    fn the_variant_that_holds_itself_is_the_one_the_message_names() {
+        let mut program = Program::new();
+        program.variants = vec![
+            VariantDef {
+                name: "Top".to_string(),
+                ctors: vec![
+                    ctor("down", vec![Ty::Variant(VariantId::new(1))]),
+                    ctor("no", vec![]),
+                ],
+            },
+            VariantDef {
+                name: "Loop".to_string(),
+                ctors: vec![
+                    ctor("on", vec![Ty::Variant(VariantId::new(1))]),
+                    ctor("off", vec![]),
+                ],
+            },
+        ];
+        let found = slots_of(&program, VariantId::new(0));
+        assert!(
+            matches!(&found, Err(EmitError::Broken(where_)) if where_.contains("`Loop`")),
+            "{found:?}"
+        );
     }
 
     #[test]
