@@ -193,8 +193,10 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M2.2 | done |
 | M2.4b | done |
 | M2.4 | done: reviewed, two rounds merged. Part A of M2 is closed |
-| M2.5 | merged; its review is running |
-| M2.6 | running |
+| M2.5 | done: reviewed, its round merged |
+| M2.6 | done, with one round |
+| M2.7, M2.8, M2.9 (wave B-2) | running |
+| G6, track B | written |
 | The failing files of M2 (61 cases) | done; they run when M2.10 wires the command |
 | G3 | written |
 | First part of G5: the runtime IR, track B | written |
