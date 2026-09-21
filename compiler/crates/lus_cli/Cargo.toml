@@ -1,0 +1,21 @@
+[package]
+name = "lus_cli"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "lus"
+path = "src/main.rs"
+
+[dependencies]
+lus_diag = { workspace = true }
+lus_syntax = { workspace = true }
+
+[dev-dependencies]
+lus_testkit = { workspace = true }
+serde_json = { workspace = true }

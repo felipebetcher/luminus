@@ -1,0 +1,275 @@
+//! Helpers for the tests of the compiler: snapshot files, the `//~` markers of
+//! a failing file, and the path of the repository.
+
+#![forbid(unsafe_code)]
+
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// What a failing snapshot says at its end.
+const BLESS_HINT: &str = "run the test again with LUS_BLESS=1 to write the file";
+
+/// Compares `actual` with the file at `path` and panics when they differ.
+/// With `LUS_BLESS=1` in the environment it writes the file instead and passes.
+pub fn snapshot(path: &Path, actual: &str) {
+    if blessing() {
+        if let Err(message) = write_snapshot(path, actual) {
+            panic!("{message}");
+        }
+        return;
+    }
+    let expected = fs::read_to_string(path).ok();
+    if let Err(message) = compare(path, expected.as_deref(), actual) {
+        panic!("{message}");
+    }
+}
+
+/// Reads the `//~ ERROR LUSnnnn` markers of a source file. Each one gives the
+/// 1-based line it points at and the code, sorted by line and then by code.
+pub fn expectations(source: &str) -> Vec<(u32, String)> {
+    let mut found = Vec::new();
+    for (index, line) in source.lines().enumerate() {
+        let Some(at) = line.find("//~") else {
+            continue;
+        };
+        let rest = &line[at + "//~".len()..];
+        // Each `^` moves the expectation one line up.
+        let ups = rest.chars().take_while(|c| *c == '^').count();
+        let rest = rest[ups..].trim_start();
+        let Some(rest) = rest.strip_prefix("ERROR") else {
+            continue;
+        };
+        if !rest.starts_with(char::is_whitespace) {
+            continue;
+        }
+        let Some(code) = rest.split_whitespace().next() else {
+            continue;
+        };
+        let marker_line = as_line(index + 1);
+        let target = marker_line.saturating_sub(as_line(ups)).max(1);
+        found.push((target, code.to_string()));
+    }
+    found.sort();
+    found
+}
+
+/// The root of the repository: the directory two levels above
+/// `compiler/crates`, found from the manifest of this crate.
+pub fn repo_root() -> PathBuf {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // `.../compiler/crates/lus_testkit`, so three steps up.
+    manifest
+        .ancestors()
+        .nth(3)
+        .unwrap_or(manifest)
+        .to_path_buf()
+}
+
+/// True when the run is asked to write the snapshot files.
+fn blessing() -> bool {
+    std::env::var("LUS_BLESS").is_ok_and(|value| value == "1")
+}
+
+/// Writes a snapshot file, and the directories above it if they are missing.
+fn write_snapshot(path: &Path, actual: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("cannot make {}: {error}", parent.display()))?;
+    }
+    fs::write(path, actual).map_err(|error| format!("cannot write {}: {error}", path.display()))
+}
+
+/// Compares a snapshot with what came out. A missing file is a difference.
+fn compare(path: &Path, expected: Option<&str>, actual: &str) -> Result<(), String> {
+    let Some(expected) = expected else {
+        let mut message = format!("snapshot missing: {}\n", path.display());
+        let _ = writeln!(message, "what came out:");
+        message.push_str(&window(actual, 1));
+        message.push_str(BLESS_HINT);
+        return Err(message);
+    };
+    if expected == actual {
+        return Ok(());
+    }
+    let line = first_difference(expected, actual);
+    let mut message = format!("snapshot differs: {}\n", path.display());
+    let _ = writeln!(message, "first difference at line {line}");
+    let _ = writeln!(message, "the file:");
+    message.push_str(&window(expected, line));
+    let _ = writeln!(message, "what came out:");
+    message.push_str(&window(actual, line));
+    message.push_str(BLESS_HINT);
+    Err(message)
+}
+
+/// The 1-based line where two texts first differ. Texts that differ only in the
+/// line end of the last line differ on that line.
+fn first_difference(expected: &str, actual: &str) -> u32 {
+    let left: Vec<&str> = expected.lines().collect();
+    let right: Vec<&str> = actual.lines().collect();
+    let count = left.len().max(right.len());
+    for index in 0..count {
+        if left.get(index) != right.get(index) {
+            return as_line(index + 1);
+        }
+    }
+    as_line(count.max(1))
+}
+
+/// The line and the three lines on each side of it, each with its number.
+fn window(text: &str, line: u32) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let first = line.saturating_sub(3).max(1);
+    let last = line.saturating_add(3);
+    let mut out = String::new();
+    for number in first..=last {
+        let Some(content) = lines.get(number as usize - 1) else {
+            continue;
+        };
+        let mark = if number == line { ">" } else { " " };
+        let _ = writeln!(out, "  {mark} {number:>4} | {content}");
+    }
+    out
+}
+
+/// A line number as a `u32`. A file with more lines than that cannot be read.
+fn as_line(number: usize) -> u32 {
+    u32::try_from(number).unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_path(name: &str) -> PathBuf {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|since| since.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!("lus_testkit_{name}_{}_{stamp}", std::process::id()))
+    }
+
+    #[test]
+    fn snapshot_passes_on_the_same_text() {
+        let path = temp_path("same");
+        assert!(write_snapshot(&path, "a\nb\n").is_ok());
+        snapshot(&path, "a\nb\n");
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn snapshot_writes_the_directories_above_it() {
+        let base = temp_path("deep");
+        let path = base.join("one").join("two.ast");
+        assert!(write_snapshot(&path, "tree\n").is_ok());
+        assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some("tree\n"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_missing_file_is_a_difference() {
+        let path = Path::new("/nowhere/lus_testkit/missing.ast");
+        let message = compare(path, None, "one\n").err().unwrap_or_default();
+        assert!(message.contains("snapshot missing"), "{message}");
+        assert!(message.contains("missing.ast"), "{message}");
+        assert!(message.contains("one"), "{message}");
+        assert!(message.contains(BLESS_HINT), "{message}");
+    }
+
+    #[test]
+    fn the_same_text_is_no_difference() {
+        let path = Path::new("x.ast");
+        assert!(compare(path, Some("a\nb\n"), "a\nb\n").is_ok());
+    }
+
+    #[test]
+    fn a_difference_names_the_line_and_shows_both_sides() {
+        let path = Path::new("x.ast");
+        let expected = "1\n2\n3\n4\n5\n6\n7\n8\n9\n";
+        let actual = "1\n2\n3\n4\nfive\n6\n7\n8\n9\n";
+        let message = compare(path, Some(expected), actual)
+            .err()
+            .unwrap_or_default();
+        assert!(message.contains("first difference at line 5"), "{message}");
+        assert!(message.contains(">    5 | 5"), "{message}");
+        assert!(message.contains(">    5 | five"), "{message}");
+        // Three lines on each side, so line 2 is in and line 1 is out.
+        assert!(message.contains("     2 | 2"), "{message}");
+        assert!(!message.contains(" | 1\n"), "{message}");
+        assert!(message.contains("     8 | 8"), "{message}");
+        assert!(!message.contains(" | 9\n"), "{message}");
+    }
+
+    #[test]
+    fn a_missing_line_end_at_the_end_is_a_difference() {
+        let path = Path::new("x.ast");
+        let message = compare(path, Some("a\nb\n"), "a\nb")
+            .err()
+            .unwrap_or_default();
+        assert!(message.contains("first difference at line 2"), "{message}");
+    }
+
+    #[test]
+    fn a_marker_expects_a_code_on_its_own_line() {
+        let source = "let x = 1;\nfoo(; //~ ERROR LUS0001\n";
+        assert_eq!(expectations(source), vec![(2, "LUS0001".to_string())]);
+    }
+
+    #[test]
+    fn a_caret_moves_the_expectation_up() {
+        let source = "a\nb\n//~^ ERROR LUS0002\n//~^^^ ERROR LUS0003\n";
+        assert_eq!(
+            expectations(source),
+            vec![(1, "LUS0003".to_string()), (2, "LUS0002".to_string())]
+        );
+    }
+
+    #[test]
+    fn markers_come_out_sorted() {
+        let source = "a //~ ERROR LUS0007\nb //~ ERROR LUS0002\nc //~ ERROR LUS0001\n";
+        assert_eq!(
+            expectations(source),
+            vec![
+                (1, "LUS0007".to_string()),
+                (2, "LUS0002".to_string()),
+                (3, "LUS0001".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn two_codes_on_one_line_sort_by_code() {
+        let source = "a\n//~^ ERROR LUS0005\n//~^^ ERROR LUS0001\n";
+        assert_eq!(
+            expectations(source),
+            vec![(1, "LUS0001".to_string()), (1, "LUS0005".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_source_with_no_marker_has_no_expectation() {
+        assert!(expectations("a\n// a plain comment\nb\n").is_empty());
+    }
+
+    #[test]
+    fn a_marker_that_is_not_an_error_is_skipped() {
+        assert!(expectations("a //~ LUS0001\nb //~ ERRORS LUS0002\n").is_empty());
+    }
+
+    #[test]
+    fn more_carets_than_lines_stop_at_the_first_line() {
+        assert_eq!(
+            expectations("//~^^^ ERROR LUS0001\n"),
+            vec![(1, "LUS0001".to_string())]
+        );
+    }
+
+    #[test]
+    fn the_repository_root_holds_the_compiler() {
+        let root = repo_root();
+        assert!(root.join("CLAUDE.md").is_file(), "{}", root.display());
+        assert!(root.join("compiler").is_dir(), "{}", root.display());
+        assert!(root.join("compiler/crates").is_dir(), "{}", root.display());
+    }
+}

@@ -1,0 +1,11 @@
+[package]
+name = "lus_testkit"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

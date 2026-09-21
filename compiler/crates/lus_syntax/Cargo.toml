@@ -1,0 +1,15 @@
+[package]
+name = "lus_syntax"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+lus_diag = { workspace = true }
+
+[dev-dependencies]
+lus_testkit = { workspace = true }
