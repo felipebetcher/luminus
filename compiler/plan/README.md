@@ -184,16 +184,17 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M0.7 | done: M0 is closed |
 | The test cases of M1 | done |
 | M1.1 | done |
-| M1.2 | running |
+| M1.2 | done |
+| M1.3 | running |
 | M1.2, M1.3 | not started |
 | G2 parts A and B | written |
 | M2.1 | done |
 | M2.3 | done |
-| M2.2 | merged; one round of changes and its review are running |
+| M2.2 | merged and reviewed; the round after the review is running |
 | M2.4 | not started |
 | G3 | written |
 | First part of G5: the runtime IR, track B | written |
-| M5.B1 | merged; its review is running |
+| M5.B1 | merged and reviewed; the round after the review is running |
 | M5.B3 | done |
 | M5.B2, M5.B4 (wave B-2) | running |
 | G2 part C (`m2c.md`) | written |
