@@ -1,0 +1,262 @@
+//! The session: every module of a run, in the order of `lang.md` section 10,
+//! with its tree, its imports and its state.
+
+use std::collections::BTreeMap;
+use std::num::NonZeroU32;
+
+use lus_diag::diagnostic::{Diagnostic, sort};
+use lus_diag::source::SourceMap;
+use lus_diag::span::FileId;
+use lus_syntax::ast::{Ast, StmtId};
+use lus_syntax::intern::{Interner, Symbol};
+
+/// One module of a run. The index into the modules of the session is the
+/// number minus one, so an `Option<ModuleId>` is still four bytes.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct ModuleId(NonZeroU32);
+
+impl ModuleId {
+    /// The id of the module that sits at `index` in the session.
+    pub fn new(index: u32) -> Self {
+        // A run never holds `u32::MAX` modules, so the saturation below is not
+        // reachable; it only keeps this total.
+        let number = index.saturating_add(1);
+        ModuleId(NonZeroU32::new(number).unwrap_or(NonZeroU32::MAX))
+    }
+
+    /// The index of the module in the session.
+    pub fn index(self) -> u32 {
+        self.0.get() - 1
+    }
+}
+
+/// What the checker will do with a module.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum ModuleState {
+    /// The module is read and checked.
+    Ok,
+    /// The file has a syntax error, so the module has no item and is not
+    /// checked.
+    SyntaxErrors,
+    /// The module is not checked because of something it imports.
+    NotChecked {
+        /// The first import, in source order, that is the reason.
+        because: Because,
+    },
+}
+
+/// Why a module is not checked: the import that is the reason, which is a
+/// module of the run or a module that no root has.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Because {
+    /// The import names a module of the run: it has a syntax error, it is not
+    /// checked itself, or it is on a cycle.
+    Module(ModuleId),
+    /// The import names a module that no root has, with the name as it was
+    /// written.
+    NotFound(String),
+}
+
+/// One `import` of a module, or one of the two that every module has without
+/// saying so.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Import {
+    /// The statement, or `None` for the silent `prelude` and `machine`.
+    pub stmt: Option<StmtId>,
+    /// The name the module goes by here: the last name of its path.
+    pub alias: Symbol,
+    /// The module as the import writes it, such as `std.vec`.
+    pub module: String,
+    /// The module it names, or `None` when no root has it.
+    pub target: Option<ModuleId>,
+}
+
+/// One module of a run: one file, its tree, and what it imports.
+pub struct Module {
+    /// Its own id, which is its place in the session.
+    pub id: ModuleId,
+    /// The name it is imported by, such as `std.vec`.
+    pub name: String,
+    /// The last name of its path, which is what an import binds.
+    pub alias: Symbol,
+    /// Its file in the source map, whose path is the one the run prints.
+    pub file: FileId,
+    /// Its tree, whatever the file held.
+    pub ast: Ast,
+    /// What the checker will do with it.
+    pub state: ModuleState,
+    /// What it imports, in source order, the two silent ones first.
+    pub imports: Vec<Import>,
+}
+
+/// A path of the command line that could not be read, with the reason. The
+/// command prints one line for each and ends with status 2.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct InputError {
+    /// The path as it was given.
+    pub path: String,
+    /// Why it could not be read.
+    pub reason: String,
+}
+
+/// Everything one run of the checker holds: its files, its names, its modules
+/// in order, and the diagnostics so far.
+#[derive(Default)]
+pub struct Session {
+    /// The files of the run, in the order they were read.
+    pub sources: SourceMap,
+    /// The names of the run.
+    pub interner: Interner,
+    pub(crate) modules: Vec<Module>,
+    pub(crate) diagnostics: Vec<Diagnostic>,
+    pub(crate) by_file: BTreeMap<FileId, ModuleId>,
+    pub(crate) by_name: BTreeMap<String, ModuleId>,
+    pub(crate) input_errors: Vec<InputError>,
+}
+
+impl Session {
+    /// A session with no file and no module.
+    pub fn new() -> Self {
+        Session::default()
+    }
+
+    /// Every module of the run, in the order of `lang.md` section 10: a module
+    /// comes after every module it imports.
+    pub fn modules(&self) -> &[Module] {
+        &self.modules
+    }
+
+    /// The module `id` stands for. An id of another session gives `None`.
+    pub fn module(&self, id: ModuleId) -> Option<&Module> {
+        self.modules.get(id.index() as usize)
+    }
+
+    /// The module that was read from `file`.
+    pub fn module_of_file(&self, file: FileId) -> Option<ModuleId> {
+        self.by_file.get(&file).copied()
+    }
+
+    /// The module of that name. Two files that give one name keep the first.
+    pub fn module_by_name(&self, name: &str) -> Option<ModuleId> {
+        self.by_name.get(name).copied()
+    }
+
+    /// The name of a module, or the empty text for an id of another session.
+    pub fn name_of(&self, id: ModuleId) -> &str {
+        self.module(id).map_or("", |module| module.name.as_str())
+    }
+
+    /// The path the run prints for a module.
+    pub fn path_of(&self, id: ModuleId) -> &str {
+        self.module(id)
+            .map_or("", |module| self.sources.path(module.file))
+    }
+
+    /// The errors of the run so far, in the order of the modules and then of
+    /// the positions.
+    pub fn diagnostics(&self) -> &[Diagnostic] {
+        &self.diagnostics
+    }
+
+    /// The files of the run in the order of the modules, which is the order a
+    /// run reports its errors in.
+    pub fn file_order(&self) -> Vec<FileId> {
+        self.modules.iter().map(|module| module.file).collect()
+    }
+
+    /// The paths of the command line that could not be read.
+    pub fn input_errors(&self) -> &[InputError] {
+        &self.input_errors
+    }
+
+    /// Puts the errors back in the order a run reports them. A pass that adds
+    /// errors calls it when it is done.
+    pub fn sort_diagnostics(&mut self) {
+        let order = self.file_order();
+        sort(&mut self.diagnostics, &order);
+    }
+
+    /// Adds one error to the run.
+    pub(crate) fn report(&mut self, diag: Diagnostic) {
+        self.diagnostics.push(diag);
+    }
+
+    /// Puts the modules in `order` and gives each its new id. Every id that is
+    /// kept anywhere is moved with them, so the session stays sound.
+    pub(crate) fn reorder(&mut self, order: &[ModuleId]) {
+        let count = self.modules.len();
+        let mut moved_to: Vec<Option<ModuleId>> = vec![None; count];
+        for (at, old) in order.iter().enumerate() {
+            let Ok(index) = u32::try_from(at) else {
+                continue;
+            };
+            if let Some(slot) = moved_to.get_mut(old.index() as usize) {
+                *slot = Some(ModuleId::new(index));
+            }
+        }
+
+        let mut taken: Vec<Option<Module>> = self.modules.drain(..).map(Some).collect();
+        let mut modules = Vec::with_capacity(count);
+        for old in order {
+            if let Some(module) = taken.get_mut(old.index() as usize).and_then(Option::take) {
+                modules.push(module);
+            }
+        }
+
+        for (at, module) in modules.iter_mut().enumerate() {
+            if let Ok(index) = u32::try_from(at) {
+                module.id = ModuleId::new(index);
+            }
+            for import in &mut module.imports {
+                import.target = import.target.and_then(|old| moved(&moved_to, old));
+            }
+            if let ModuleState::NotChecked {
+                because: Because::Module(old),
+            } = &mut module.state
+                && let Some(new) = moved(&moved_to, *old)
+            {
+                *old = new;
+            }
+        }
+
+        self.by_file.clear();
+        self.by_name.clear();
+        for module in &modules {
+            self.by_file.insert(module.file, module.id);
+            self.by_name.entry(module.name.clone()).or_insert(module.id);
+        }
+        self.modules = modules;
+    }
+}
+
+/// Where a module went when the session was put in order.
+fn moved(moved_to: &[Option<ModuleId>], old: ModuleId) -> Option<ModuleId> {
+    moved_to.get(old.index() as usize).copied().flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_id_keeps_its_index() {
+        assert_eq!(ModuleId::new(0).index(), 0);
+        assert_eq!(ModuleId::new(41).index(), 41);
+    }
+
+    #[test]
+    fn an_option_of_an_id_is_four_bytes() {
+        assert_eq!(size_of::<Option<ModuleId>>(), 4);
+    }
+
+    #[test]
+    fn a_new_session_holds_nothing() {
+        let session = Session::new();
+        assert!(session.modules().is_empty());
+        assert!(session.diagnostics().is_empty());
+        assert!(session.input_errors().is_empty());
+        assert!(session.module(ModuleId::new(0)).is_none());
+        assert_eq!(session.name_of(ModuleId::new(3)), "");
+        assert_eq!(session.path_of(ModuleId::new(3)), "");
+    }
+}

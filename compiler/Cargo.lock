@@ -42,6 +42,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lus_elab"
+version = "0.0.0"
+dependencies = [
+ "lus_diag",
+ "lus_syntax",
+ "lus_testkit",
+]
+
+[[package]]
 name = "lus_syntax"
 version = "0.0.0"
 dependencies = [
