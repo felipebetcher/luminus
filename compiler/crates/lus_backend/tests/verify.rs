@@ -539,16 +539,101 @@ symbol give() -> Outer
 }
 
 #[test]
+fn a_code_address_may_not_cross_to_c_inside_a_variant() {
+    let text = "variant Callback { some(code); none; }\n";
+    // As a parameter.
+    assert_eq!(
+        one(&format!("{text}symbol take(Callback)\n")),
+        at(
+            None,
+            None,
+            None,
+            RirErrorKind::CodeCrossesToC {
+                symbol: SymbolId::new(0),
+                place: CPlace::Param(0),
+            }
+        )
+    );
+    // As the result.
+    assert_eq!(
+        one(&format!("{text}symbol give(i64) -> Callback\n")),
+        at(
+            None,
+            None,
+            None,
+            RirErrorKind::CodeCrossesToC {
+                symbol: SymbolId::new(0),
+                place: CPlace::Result,
+            }
+        )
+    );
+    // Inside a struct, under a leaf that is no variant.
+    assert_eq!(
+        one(&format!(
+            "{text}layout Holder = struct {{ i64, Callback }}\nsymbol take(ptr, Holder)\n"
+        )),
+        at(
+            None,
+            None,
+            None,
+            RirErrorKind::CodeCrossesToC {
+                symbol: SymbolId::new(0),
+                place: CPlace::Param(1),
+            }
+        )
+    );
+}
+
+#[test]
+fn a_code_address_may_not_cross_to_c_inside_a_variant_of_a_variant() {
+    let text = "variant Callback { some(code); none; }
+variant Held { one(i64, Callback); two; }
+variant Outer { deep(Held); flat(ptr); }
+symbol take(Outer)
+";
+    assert_eq!(
+        one(text),
+        at(
+            None,
+            None,
+            None,
+            RirErrorKind::CodeCrossesToC {
+                symbol: SymbolId::new(0),
+                place: CPlace::Param(0),
+            }
+        )
+    );
+}
+
+#[test]
+fn a_variant_that_holds_itself_does_not_loop_the_walk_for_a_code_address() {
+    // The variant is an error of its own, and the walk into it stops there.
+    assert_eq!(
+        one("variant Loop { a(Loop); b; }\nsymbol take(Loop)\n"),
+        at(
+            None,
+            None,
+            None,
+            RirErrorKind::VariantHoldsItself(VariantId::new(0))
+        )
+    );
+}
+
+#[test]
 fn what_is_no_code_address_still_crosses_to_c() {
     // An address, a machine word, C's `int`, a struct of them, and a variant
-    // of two constructors all cross.
+    // of two constructors all cross, with fields or without.
     clean(
         "variant Dec { yes; no; }
+variant OptionI64 { some(i64); none; }
+variant Tree { node(ptr, OptionI64); leaf(i64); }
 layout Pair = struct { i64, ptr }
 layout Deep = struct { Pair, i64 }
+layout Holder = struct { Tree, Dec }
 symbol puts(ptr) -> int
 symbol take(Pair, Dec, i64, int)
 symbol give(Deep) -> ptr
+symbol hold(Holder) -> OptionI64
 ",
     );
 }

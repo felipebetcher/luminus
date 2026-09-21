@@ -45,8 +45,11 @@
 //! Of the declarations of a program: a variant has two constructors or more,
 //! whether or not anything uses it, because one constructor is a record, which
 //! is flattened before the RIR, and none has no value; and no C type of a
-//! symbol holds a code address, straight or as a leaf of the struct it names,
-//! however deep. A function of the program is called with the plain convention
+//! symbol holds a code address, straight, in the struct it names, or in a
+//! field of a constructor of a variant it holds, however deep. A variant
+//! crosses as its tag and the leaves of its largest constructor, so a `Code` in
+//! any constructor reaches C just as a field of a struct does.
+//! A function of the program is called with the plain convention
 //! of the emitter, C calls what it is given with its own, and LLVM makes a call
 //! under the wrong convention undefined, silently.
 //!
@@ -395,16 +398,74 @@ fn check_ctype(
     }
 }
 
-/// True when a C type holds a code address: as its own leaf, or as a leaf of
-/// the struct it names, however deep. A struct that holds itself gives no
-/// leaves and is an error of its own, so the walk cannot loop.
+/// One thing the walk for a code address still has to look into.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Held {
+    /// One leaf: a scalar, or a variant to be taken apart.
+    Leaf(Ty),
+    /// One struct, to be taken apart field by field.
+    Struct(LayoutId),
+}
+
+/// True when a C type holds a code address: as its own leaf, as a leaf of the
+/// struct it names, or in a field of a constructor of a variant it holds,
+/// however deep. A variant crosses as its tag and the leaves of its largest
+/// constructor (m5.md A3), so a `Code` in any constructor reaches C.
 fn holds_code(program: &Program, ctype: CType) -> bool {
-    match ctype {
-        CType::Int => false,
-        CType::Leaf(ty) => ty == Ty::Code,
-        CType::Struct(id) => program
-            .layout_leaves(id)
-            .is_ok_and(|leaves| leaves.contains(&Ty::Code)),
+    let mut stack = match ctype {
+        CType::Int => return false,
+        CType::Leaf(ty) => vec![Held::Leaf(ty)],
+        CType::Struct(id) => vec![Held::Struct(id)],
+    };
+    // Each variant and each struct is taken apart once, so one that holds
+    // itself cannot make the walk loop, and one that is shared is walked once.
+    // Holding itself is an error of its own, reported elsewhere.
+    let mut variants = vec![false; program.variants.len()];
+    let mut layouts = vec![false; program.layouts.len()];
+    while let Some(held) = stack.pop() {
+        match held {
+            Held::Leaf(Ty::Code) => return true,
+            Held::Leaf(Ty::I64 | Ty::Ptr) => {}
+            Held::Leaf(Ty::Variant(id)) => {
+                // An id the program does not have is out of the vector, and it
+                // is reported where it is named.
+                if seen(&mut variants, id.index()) {
+                    continue;
+                }
+                let Some(def) = program.variant(id) else {
+                    continue;
+                };
+                for ctor in &def.ctors {
+                    for &field in &ctor.fields {
+                        stack.push(Held::Leaf(field));
+                    }
+                }
+            }
+            Held::Struct(id) => {
+                if seen(&mut layouts, id.index()) {
+                    continue;
+                }
+                let Some(def) = program.layout(id) else {
+                    continue;
+                };
+                for field in &def.fields {
+                    stack.push(match *field {
+                        Lay::Leaf(ty) => Held::Leaf(ty),
+                        Lay::Struct(id) => Held::Struct(id),
+                    });
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Marks one index and says whether the walk had it already. An index the
+/// vector does not hold counts as seen, so the walk leaves it alone.
+fn seen(marks: &mut [bool], index: u32) -> bool {
+    match marks.get_mut(index as usize) {
+        None => true,
+        Some(mark) => std::mem::replace(mark, true),
     }
 }
 
