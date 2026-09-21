@@ -6,7 +6,7 @@ who does what, in which order, and what "done" means.
 - `README.md` (this file): the protocol, the roadmap, the gates.
 - `m0.md`: milestone 0, defined to the last detail.
 - `m1.md`: milestone 1, defined to the last detail.
-- `m2.md`, `m2c.md`, `m3.md`, `m5.md` and later: written at their gate (section 4), not
+- `m2.md`, `m2c.md`, `m3.md`, `m4.md`, `m5.md` and later: written at their gate (section 4), not
   before. `m5.md` has the runtime IR and track B; its part C waits for M4.
 
 ## 1. Roles
@@ -102,7 +102,7 @@ starts a milestone whose gate is not closed.
 | G1 | M1 | `m1.md` | done |
 | G2 | M2 | `m2.md`: the core term language as Rust types, the value representation, one elaboration rule for each surface form, the metavariable context, unification with the pinned step of 2.3, pattern compilation, the ladder of `prelude.lus` sections used as targets | while M0 and M1 are built |
 | G3 | M3 | `m3.md`: the usage algorithm per path, positivity, the piece relation as code-level rules, may-not-end, the universe graph, the erased fixpoint. One failing `.lus` file for each error of phases 4 and 5, written first | while M2 is built |
-| G4 | M4 | `m4.md`: the constraint language of 3.1, the certificate format as Rust types, the engine chosen by a measured spike, the closure with its proof forest, 3.3, 3.4, `decreases _`. Before it: the integer layer of `lang.md` section 8 is written | while M3 is built |
+| G4 | M4 | `m4.md`: the constraint language of 3.1, the certificate format as Rust types, the engine, the closure with its proof forest, 3.3, 3.4, `decreases _`, memory paths. The integer layer of `lang.md` section 8 comes after M4, when its proofs can be checked | done |
 | G5 | M5 | `m5.md`: erasure, monomorphization, layout, the runtime IR as Rust types, the LLVM IR shape for each IR node, the instruction table | after M4 passes on the whole library |
 | G6 | M6 | `m6.md`: the attribute table as code-level rules, the two C ABIs, the parity method and its golden files | while M5 is built |
 
@@ -171,8 +171,7 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
   `Origin` number on each term, and the driver maps it to a span, so
   `lus_core` never depends on `lus_diag`.
 - **M4.** The search lives in `lus_decide` and returns data. The certificate
-  checker lives in `lus_core`. A spike at G4 runs both engines of `compiler.md`
-  on the goals of the library and picks one.
+  checker lives in `lus_core`. The engine is the Omega test (`m4.md` section 1).
 - **M5 and M6.** `clang` 21 is what this machine has. The supported range is
   fixed at G5 by testing, not now.
 
@@ -194,4 +193,5 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | First part of G5: the runtime IR, track B | written |
 | M5.B1 (wave B-1 of track B) | running |
 | G2 part C (`m2c.md`) | written |
-| G4, the rest of G5, G6 | not started |
+| G4 (`m4.md`) | written |
+| The rest of G5, G6 | not started |

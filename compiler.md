@@ -74,7 +74,8 @@ Three IRs and no more:
   fragment is conjunctive linear integer arithmetic, which is NP-complete and
   not the doubly exponential case of full Presburger arithmetic.
   The contract is fixed by 3.1: complete, exact on integers, a counterexample
-  on failure. Two engines meet it and M4 picks one by measuring on the corpus.
+  on failure. Two engines were weighed, and the gate of M4 took the first: the
+  atoms of the library have no upper bound, and only the first ends without one.
   The Omega test with dark and grey shadows is complete by itself, and its
   counterexample comes from substituting back through the elimination steps.
   `half` only brings the coefficient 2, so a grey shadow has at most one case
