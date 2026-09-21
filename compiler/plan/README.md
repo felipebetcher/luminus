@@ -193,10 +193,11 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M2.4, M2.4b (wave A-3) | running |
 | G3 | written |
 | First part of G5: the runtime IR, track B | written |
-| M5.B1 | merged and reviewed; the round after the review is running |
+| M5.B1 | done |
 | M5.B3 | done |
-| M5.B4 | done; its symbols take `int` once the round of M5.B1 is in |
-| M5.B2 | done; one small round after the types of M5.B1 settle |
+| M5.B4 | done |
+| M5.B2 | done; one small round is running |
+| M5.B5, M5.B6 (wave B-3) | running |
 | G2 part C (`m2c.md`) | written |
 | G4 (`m4.md`) | written |
 | The rest of G5, G6 | not started |
