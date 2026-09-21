@@ -1,0 +1,16 @@
+//~ NEEDS m2c
+// An argument is never in tail position (lang.md 2.14), and m3.md 4.3 lists
+// the tail positions of a loop body: the body, the body of a `Let` in tail
+// position, and the branches of a `Match` in tail position. A call under an
+// argument is in none of them, so the call to `spin` is an error and what
+// runs after it is the call to `same`. The marker is on the call.
+
+same = function (* x: u64) -> u64 {
+    x;
+};
+
+bad = function (* n: u64) -> u64 {
+    loop spin(n) unbounded {
+        same(spin(n));   //~ ERROR LUS5002
+    };
+};

@@ -1,0 +1,13 @@
+//~ NEEDS m2c
+// `ignore` takes `n` with no mark, so it is erased and the argument is
+// counted at `Erased`. m3.md 6.2 says a term at that scale is not counted
+// and is only scanned for what may not end, and the `unbounded` loop here is
+// exactly that (lang.md 2.8). The marker is on the argument.
+
+ignore = function (n: Nat, * x: u64) -> u64 {
+    x;
+};
+
+bad = function (* x: u64) -> u64 {
+    ignore(loop spin() unbounded { spin(); }, x);   //~ ERROR LUS5003
+};

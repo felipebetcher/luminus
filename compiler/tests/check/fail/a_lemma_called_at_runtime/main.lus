@@ -1,0 +1,15 @@
+// `le_zero` matches on an erased `Nat` and its parameters carry no mark, so
+// every error in it is of an erased kind and the checker infers that it is
+// erased (lang.md 1.2, m3.md section 5 rule 4). `use_lemma` takes its first
+// parameter at `*`, so the mention of `le_zero` stands at a scale that is
+// not `Erased`: kind E2 (m3.md 6.2, 6.6). `bad` marks `x` with `*`, so it is
+// never inferred erased and the error is reported. The marker is on the
+// mention.
+
+use_lemma = function (* proof: function (n: Nat) -> Le(zero, n), * x: u64) -> u64 {
+    x;
+};
+
+bad = function (* x: u64) -> u64 {
+    use_lemma(le_zero, x);   //~ ERROR LUS4002
+};

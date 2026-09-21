@@ -1,0 +1,16 @@
+// Every occurrence of the self name has to be the head of an `App` with
+// every argument (m3.md 4.1). Here `bad` is handed to `apply` as a value, so
+// the checker could not see where it is called back. lang.md 2.8 says the
+// name is not a value inside the function, which is what the note repeats.
+// The marker is on the occurrence.
+
+apply = function (* f: function (* n: Nat) -> Nat, * n: Nat) -> Nat {
+    f(n);
+};
+
+bad = function bad(* n: Nat) -> Nat {
+    match n {
+        zero => zero,
+        succ(n1) => apply(bad, n1),   //~ ERROR LUS5001
+    };
+};

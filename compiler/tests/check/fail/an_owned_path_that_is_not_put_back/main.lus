@@ -1,0 +1,20 @@
+// Usage is counted per path, and `b` by itself is one use of every field of
+// `b` (lang.md 2.10). `b.heap` was moved out first and nothing put it back,
+// so the path reaches `*` and does not fit `1`. lang.md 2.10 says the whole
+// use is the error and that it names the path, so the marker is on the line
+// that uses `b`.
+
+import memory (Heap);
+
+Box = type { box(1 heap: Heap, * tag: u64); };
+
+pair = function (1 taken: Heap, 1 rest: Box) -> tuple (1 taken: Heap, 1 rest: Box) {
+    (taken, rest);
+};
+
+bad = function (1 b: Box) -> tuple (1 taken: Heap, 1 rest: Box) {
+    pair(
+        b.heap,
+        b,   //~ ERROR LUS4001
+    );
+};

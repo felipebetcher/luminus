@@ -1,0 +1,11 @@
+// `n1` is a piece of `n`, but `succ(n1)` is not: m3.md 4.2 lists what a
+// piece expression is, and a constructor application is not one. lang.md 2.8
+// says it in words: a piece that went into a constructor and came back is
+// not a piece. The marker is on the call.
+
+bad = function bad(* n: Nat) -> Nat {
+    match n {
+        zero => zero,
+        succ(n1) => bad(succ(n1)),   //~ ERROR LUS5001
+    };
+};

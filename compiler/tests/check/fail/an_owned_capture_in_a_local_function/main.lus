@@ -1,0 +1,16 @@
+// `make` is a lambda bound to a name, so it is counted like any binding: two
+// uses give it the mark `*`, and its value is counted at `*` (m3.md 6.3).
+// The captures of a lambda are added times the scale around it (6.2), so
+// `heap` reaches `*` and does not fit `1`. The marker is on the lambda,
+// where the capture stands.
+
+import memory (Heap);
+
+pair = function (1 first: Heap, 1 second: Heap) -> tuple (1 first: Heap, 1 second: Heap) {
+    (first, second);
+};
+
+bad = function (1 heap: Heap, * x: u64) -> tuple (1 first: Heap, 1 second: Heap) {
+    make: function (* y: u64) -> Heap = function (y) { heap; };   //~ ERROR LUS4001
+    pair(make(x), make(x));
+};

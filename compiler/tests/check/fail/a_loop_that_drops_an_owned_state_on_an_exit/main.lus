@@ -1,0 +1,18 @@
+//~ NEEDS m2c
+// `heap` is loop state and its only occurrence is the argument of its own
+// position in a call, so it is only passed on (m3.md 6.7 step 4). Its first
+// value is the owned parameter, whose count would be `Zero` without it, so
+// the state variable comes out `1`. Step 2 then asks that a variable at `1`
+// be used on every path, and the branch that leaves does not use it. The
+// error names the exit, so the marker is on that branch.
+
+import memory (Heap);
+
+bad = function (1 heap: Heap, * d: Dec(Eq(Nat, zero, zero)), * n: u64) -> u64 {
+    loop go(heap, n) unbounded {
+        match d {
+            yes(_) => n,   //~ ERROR LUS4001
+            no(_) => go(heap, n),
+        };
+    };
+};

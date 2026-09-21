@@ -1,0 +1,15 @@
+// A catch-all does not take the value apart, and `_` does not even name it,
+// so nothing is counted at `opt` and its count stays `Zero` (m3.md 6.4).
+// `opt` is owned, so `Zero` does not fit, and lang.md 2.6 says `_` as a
+// whole branch needs the scrutinee to be `0` or `*`. The error stands at the
+// binder, since the count is `Zero`, and the marker is on that line.
+
+import memory (Heap);
+
+bad = function (
+    1 opt: Option(Heap),   //~ ERROR LUS4001
+) -> Option(Heap) {
+    match opt {
+        _ => none,
+    };
+};

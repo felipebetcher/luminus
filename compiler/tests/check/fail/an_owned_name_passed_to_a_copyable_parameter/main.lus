@@ -1,0 +1,15 @@
+// An argument is counted at the scale times the mark of the binder it goes
+// to (m3.md 6.2), and `twice` takes its parameter at `*`. So one call
+// already counts `heap` at `*`, which does not fit `1`: a caller cannot
+// promise that a value it owns may be used any number of times. The marker
+// is on the use.
+
+import memory (Heap);
+
+twice = function (* heap: Heap) -> Heap {
+    heap;
+};
+
+bad = function (1 heap: Heap) -> Heap {
+    twice(heap);   //~ ERROR LUS4001
+};

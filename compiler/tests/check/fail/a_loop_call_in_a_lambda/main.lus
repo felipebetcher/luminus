@@ -1,0 +1,15 @@
+//~ NEEDS m2c
+// The body of a lambda is never in tail position, which m3.md 4.3 names and
+// lang.md 2.14 repeats. The loop name is not a value either: it cannot be
+// stored, and a lambda that calls it would carry the back edge away from the
+// loop. The marker is on the call inside the lambda.
+
+applied = function (* f: function (* x: u64) -> u64, * x: u64) -> u64 {
+    f(x);
+};
+
+bad = function (* n: u64) -> u64 {
+    loop spin(n) unbounded {
+        applied(function (y) { spin(y); }, n);   //~ ERROR LUS5002
+    };
+};

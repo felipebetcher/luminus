@@ -1,0 +1,15 @@
+// A record is its fields, so the check of the binder `b` runs leaf by leaf
+// (lang.md 2.10, m3.md 6.5). `b.heap` is used once, but no path ever reaches
+// `b.spare`, whose count is `Zero` and whose mark is `1`. The error names
+// the path and stands at the binder, since the count is `Zero`, so the
+// marker is on the binder of `b`.
+
+import memory (Heap);
+
+Box = type { box(1 heap: Heap, 1 spare: Heap); };
+
+bad = function (
+    1 b: Box,   //~ ERROR LUS4001
+) -> Heap {
+    b.heap;
+};

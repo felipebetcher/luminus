@@ -1,0 +1,14 @@
+// A binding is sugar for a `match`, and taking `b` apart brings its fields
+// into scope at the mark of the value times the mark of the field (lang.md
+// 2.6, 2.4), so the first field arrives owned. `_` binds it and never uses
+// it, so its count is `Zero`, which does not fit `1`. lang.md 2.6 allows `_`
+// on a `0` or `*` field only. The marker is on the binding.
+
+import memory (Heap);
+
+Box = type { box(1 heap: Heap, * tag: u64); };
+
+bad = function (1 b: Box, * x: u64) -> u64 {
+    box(_, _) = b;   //~ ERROR LUS4001
+    x;
+};

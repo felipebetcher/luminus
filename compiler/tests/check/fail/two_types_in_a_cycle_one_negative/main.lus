@@ -1,0 +1,15 @@
+// `Even` and `Odd` are a cycle of forward declarations, so positivity runs
+// on the two together and `selves` holds both (m3.md section 3, lang.md
+// 2.4). `Odd` then stands to the left of an arrow in a field of `Even`,
+// which rule 3 rejects. The marker is on that field; `Odd` itself is
+// correct, since `Even` is the type of its field and nothing more.
+
+Odd: Type;
+
+Even = type Even {
+    even(f: function (x: Odd) -> Nat);   //~ ERROR LUS5004
+};
+
+Odd = type Odd {
+    odd(e: Even);
+};

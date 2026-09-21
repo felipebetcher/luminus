@@ -1,0 +1,15 @@
+// `run` takes its lambda at `*`, so the body of the lambda is counted and
+// its captures are added times that mark (m3.md 6.2). `heap` is captured
+// once inside and comes out at `*`, which does not fit `1`. lang.md 2.5
+// gives the same table: a lambda bound by `*` may capture `*` and `0`
+// variables only. The marker is on the lambda that captures it.
+
+import memory (Heap);
+
+run = function (* f: function (* x: u64) -> Heap, * x: u64) -> Heap {
+    f(x);
+};
+
+bad = function (1 heap: Heap, * x: u64) -> Heap {
+    run(function (y) { heap; }, x);   //~ ERROR LUS4001
+};

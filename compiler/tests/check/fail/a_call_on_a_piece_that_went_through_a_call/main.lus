@@ -1,0 +1,16 @@
+// `same` is a global, not a piece of function type, so `App(e, args)` of the
+// table of m3.md 4.2 does not apply and `same(n1)` is not a piece
+// expression. lang.md 2.8: a piece that went into a call and came back is
+// not a piece; only applying a field of function type, as `below(less)`
+// does, keeps one. The marker is on the recursive call.
+
+same = function (* n: Nat) -> Nat {
+    n;
+};
+
+bad = function bad(* n: Nat) -> Nat {
+    match n {
+        zero => zero,
+        succ(n1) => bad(same(n1)),   //~ ERROR LUS5001
+    };
+};

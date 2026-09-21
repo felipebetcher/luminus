@@ -1,0 +1,11 @@
+// The recursive call passes `n`, the parameter itself. The table of m3.md
+// 4.2 says `p` is in `same` and never a piece expression, so no parameter
+// works and the call is rejected (lang.md 2.8: the argument of the recursive
+// call is a piece of the argument received). The marker is on the call.
+
+bad = function bad(* n: Nat) -> Nat {
+    match n {
+        zero => zero,
+        succ(n1) => bad(n),   //~ ERROR LUS5001
+    };
+};

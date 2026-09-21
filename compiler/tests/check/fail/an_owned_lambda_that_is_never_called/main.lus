@@ -1,0 +1,12 @@
+// On a lambda `1` means exactly once and not at most once (lang.md 2.5):
+// there are no implicit destructors, so a lambda that is never called would
+// strand what it captured. `f` is owned and the body never mentions it, so
+// its count is `Zero` and does not fit `1` (m3.md 6.5). The error stands at
+// the binder, and the marker is on that line.
+
+bad = function (
+    1 f: function (* x: u64) -> u64,   //~ ERROR LUS4001
+    * x: u64,
+) -> u64 {
+    x;
+};

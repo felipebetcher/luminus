@@ -1,0 +1,12 @@
+// A pattern binding is a `match` (lang.md 2.7), so it takes the tuple apart
+// and brings `first` and `second` into scope at the marks of the tuple type.
+// `second` is owned and the rest of the block never mentions it, so its
+// count is `Zero` (m3.md 6.4, 6.5). The error stands at the binder, and the
+// marker is on the binding that binds it.
+
+import memory (Heap);
+
+bad = function (1 held: tuple (1 first: Heap, 1 second: Heap)) -> Heap {
+    (first, second) = held;   //~ ERROR LUS4001
+    first;
+};

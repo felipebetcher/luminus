@@ -1,0 +1,15 @@
+//~ NEEDS m2c
+// The type of a binding is an erased position (m3.md 6.2), and an
+// `unbounded` loop may not end, so it is not allowed there (lang.md 2.8: a
+// definition that may not end is never unfolded and never stands in a type).
+// A term in an erased position is only scanned for this, and the error names
+// the loop it comes from. The marker is on the binding whose type holds it.
+
+Wrap = type Wrap(n: Nat) {
+    wrap;
+};
+
+bad = function (* x: u64) -> u64 {
+    held: Wrap(loop spin() unbounded { spin(); }) = wrap;   //~ ERROR LUS5003
+    x;
+};
