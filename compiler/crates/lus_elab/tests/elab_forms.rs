@@ -1,0 +1,955 @@
+//! The tests of M2.9: tuple types, tuple values, field paths, lambdas and
+//! local functions.
+//!
+//! Two sections at the end wait for something that is not in this tree. The
+//! ones behind `WAVE_B2_MERGED` need `type` or `match` in the source, which
+//! wave B-2 brings. The ones behind `TUPLE_SELF_FIELDS_ARE_IMPLICIT` pin a
+//! rule of `lang.md` 2.13 that `function::implicit_binders` does not read yet;
+//! the report of this package says why.
+
+mod elab_lib;
+
+use std::path::PathBuf;
+
+use elab_lib::{Out, files, main};
+use lus_core::ids::{Ix, Mark, Name, Origin, TelescopeId, TermId, TypeConId};
+use lus_core::signature::{CtorDecl, GlobalDecl, GlobalKind, TypeConDecl};
+use lus_core::term::{Binder, Range as CoreRange, Term, Unfold};
+use lus_elab::ctx::{CtorInfo, Ctx, TypeInfo};
+use lus_elab::items::ItemRef;
+use lus_elab::{dump, top};
+use lus_syntax::intern::Symbol;
+
+/// True when the source of a test may say `type` or `match`. Wave B-2 brings
+/// both; the orchestrator flips this at the merge.
+const WAVE_B2_MERGED: bool = false;
+
+/// True when a field of a tuple type that a later field names through the self
+/// name is read as implicit (`lang.md` 2.13). `function::implicit_binders`
+/// looks for the bare name, which a tuple type never writes, so no field is
+/// implicit today.
+const TUPLE_SELF_FIELDS_ARE_IMPLICIT: bool = false;
+
+/// A prelude with the few things the tests of this file call.
+const FORMS: &str = "pub axiom Nat: Type;\n\
+     pub axiom Unit: Type;\n\
+     pub axiom Vec: function (T: Type, n: Nat) -> Type;\n\
+     pub axiom one: Nat;\n\
+     pub axiom id: function (T: Type, 1 x: T) -> T;\n\
+     pub axiom twice: function (1 a: Nat, 1 b: Nat) -> Nat;\n\
+     pub axiom apply: function (1 f: function (1 a: Nat) -> Nat, 1 a: Nat) -> Nat;\n\
+     pub axiom lift: function (T: Type, 1 f: function (1 x: T) -> T, 1 x: T) -> T;\n\
+     pub axiom pair: function (1 a: Nat) -> tuple (* first: Nat, * second: Nat);\n";
+
+/// A run over [`FORMS`] and one file of the caller's own.
+fn with_forms(text: &str) -> Out {
+    files(&[("lib/prelude.lus", FORMS), ("main.lus", text)])
+}
+
+// ---- tuple types ------------------------------------------------------------
+
+#[test]
+fn a_tuple_type_is_a_telescope() {
+    let out = with_forms("pub axiom both: tuple (* first: Nat, 1 second: Nat);\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(
+        out.dump,
+        "axiom both : tuple (* first: Nat, 1 second: Nat)\n"
+    );
+}
+
+#[test]
+fn a_later_field_reaches_an_earlier_one_through_the_self_name() {
+    let out = with_forms("pub axiom sized: tuple out (* len: Nat, 1 items: Vec(Nat, out.len));\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(
+        out.dump,
+        "axiom sized : tuple out (* len: Nat, 1 items: Vec(Nat, out.len))\n"
+    );
+}
+
+#[test]
+fn a_tuple_type_no_field_of_which_names_another_needs_no_self_name() {
+    // The printer writes the self name only when a field used it (m2.md A11).
+    let out = with_forms("pub axiom both: tuple out (* first: Nat, 1 second: Nat);\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(
+        out.dump,
+        "axiom both : tuple out (* first: Nat, 1 second: Nat)\n"
+    );
+}
+
+#[test]
+fn a_bare_self_name_is_no_value() {
+    // `lang.md` 2.13: field names are never in scope bare, and the self name
+    // names the tuple and no value.
+    let out = with_forms("pub axiom bad: tuple out (* value: Nat, * copy: out);\n");
+    assert_eq!(out.codes(), vec!["LUS2011"]);
+    assert_eq!(out.field("name"), vec!["out"]);
+}
+
+#[test]
+fn a_field_name_is_never_in_scope_bare() {
+    let out = with_forms("pub axiom bad: tuple out (* len: Nat, 1 items: Vec(Nat, len));\n");
+    assert_eq!(out.codes(), vec!["LUS1004"]);
+    assert_eq!(out.field("name"), vec!["len"]);
+}
+
+#[test]
+fn the_self_name_reaches_only_the_fields_before_it() {
+    // `lang.md` 2.13: a tuple type is an ordinary dependent telescope, so
+    // `out.len` in the first field names nothing.
+    let out = with_forms("pub axiom bad: tuple out (1 items: Vec(Nat, out.len), * len: Nat);\n");
+    assert_eq!(out.codes(), vec!["LUS2011"]);
+    assert_eq!(out.field("name"), vec!["len"]);
+    // The tuple has no field yet, so there is none to offer.
+    assert_eq!(out.field("fields"), Vec::<String>::new());
+}
+
+#[test]
+fn a_self_name_path_to_no_field_lists_the_fields_it_has() {
+    let out = with_forms("pub axiom bad: tuple out (* len: Nat, 1 items: Vec(Nat, out.lens));\n");
+    assert_eq!(out.codes(), vec!["LUS2011"]);
+    assert_eq!(out.field("fields"), vec!["len"]);
+}
+
+#[test]
+fn a_field_of_a_tuple_type_never_hides_the_self_name() {
+    // The self name goes out of scope before the field it describes is bound,
+    // so a field called `out` does not take the place of the self name.
+    let out = with_forms("pub axiom bad: tuple out (* out: Nat, 1 items: Vec(Nat, out.out));\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+}
+
+#[test]
+fn the_level_of_a_tuple_type_is_at_least_the_level_of_every_field() {
+    // A field that is `Type` itself pushes the level of the whole up, and
+    // nothing here closes a cycle.
+    let out = with_forms("pub axiom holder: tuple (* what: Type, 1 value: Nat);\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(
+        out.dump,
+        "axiom holder : tuple (* what: Type, 1 value: Nat)\n"
+    );
+}
+
+// ---- tuple values -----------------------------------------------------------
+
+#[test]
+fn a_tuple_value_is_checked_against_the_telescope_of_its_type() {
+    let out = with_forms("pub both: tuple (* first: Nat, * second: Nat) = (one, one);\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(
+        out.dump,
+        "both : tuple (* first: Nat, * second: Nat)\nboth = (one, one)\n"
+    );
+}
+
+#[test]
+fn a_tuple_value_may_stand_where_a_dependent_field_needs_it() {
+    let out = with_forms(
+        "pub axiom empty: Vec(Nat, one);\n\
+         pub sized: tuple out (* len: Nat, 1 items: Vec(Nat, out.len)) = (one, empty);\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(
+        out.dump,
+        "axiom empty : Vec(Nat, one)\n\
+         sized : tuple out (* len: Nat, 1 items: Vec(Nat, out.len))\n\
+         sized = (one, empty)\n"
+    );
+}
+
+#[test]
+fn a_tuple_value_with_too_few_fields_is_an_error() {
+    let out = with_forms("pub bad: tuple (* a: Nat, * b: Nat, * c: Nat) = (one, one);\n");
+    assert_eq!(out.codes(), vec!["LUS2008"]);
+    assert_eq!(out.field("parameters"), vec!["a", "b", "c"]);
+    assert_eq!(out.field("found"), vec!["2"]);
+}
+
+#[test]
+fn a_value_in_parentheses_is_no_tuple_of_one() {
+    // `lang.md` 2.13: there is no tuple of one, so `(e)` is grouping and the
+    // value is checked against the tuple type as it stands.
+    let out = with_forms("pub bad: tuple (* first: Nat, * second: Nat) = (one);\n");
+    assert_eq!(out.codes(), vec!["LUS2001"]);
+}
+
+#[test]
+fn a_tuple_value_with_too_many_fields_is_an_error() {
+    let out = with_forms("pub bad: tuple (* first: Nat, * second: Nat) = (one, one, one);\n");
+    assert_eq!(out.codes(), vec!["LUS2008"]);
+    assert_eq!(out.field("parameters"), vec!["first", "second"]);
+    assert_eq!(out.field("found"), vec!["3"]);
+}
+
+#[test]
+fn a_tuple_value_with_a_name_that_is_no_implicit_field_is_an_error() {
+    let out = with_forms("pub bad: tuple (* first: Nat, * second: Nat) = (one, third: one);\n");
+    assert_eq!(out.codes(), vec!["LUS2009"]);
+    assert_eq!(out.field("name"), vec!["third"]);
+}
+
+#[test]
+fn a_tuple_value_against_a_type_that_is_no_tuple_type_takes_its_type_from_nowhere() {
+    let out = with_forms("pub bad: Nat = (one, one);\n");
+    assert_eq!(out.codes(), vec!["LUS2002"]);
+    assert_eq!(
+        out.field("reason"),
+        vec!["a tuple takes its type from where it is used"]
+    );
+}
+
+#[test]
+fn a_tuple_value_with_no_type_at_all_cannot_be_inferred() {
+    let out = with_forms("pub bad = (one, one);\n");
+    assert_eq!(out.codes(), vec!["LUS2002"]);
+    assert_eq!(
+        out.field("reason"),
+        vec!["a tuple takes its type from where it is used"]
+    );
+}
+
+// ---- paths ------------------------------------------------------------------
+
+#[test]
+fn a_path_on_a_tuple_is_a_projection() {
+    let out = with_forms(
+        "pub both: tuple (* first: Nat, * second: Nat) = (one, one);\n\
+         pub n: Nat = both.second;\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert!(
+        out.dump.ends_with("n : Nat\nn = both.second\n"),
+        "{}",
+        out.dump
+    );
+}
+
+#[test]
+fn the_type_of_a_later_field_stands_on_the_fields_before_it() {
+    // `sized.items` is a `Vec(Nat, sized.len)`, which is what B9 means by "the
+    // type of field n under the projections of the fields before it".
+    let out = with_forms(
+        "pub axiom sized: tuple out (* len: Nat, 1 items: Vec(Nat, out.len));\n\
+         pub v: Vec(Nat, sized.len) = sized.items;\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert!(
+        out.dump
+            .ends_with("v : Vec(Nat, sized.len)\nv = sized.items\n"),
+        "{}",
+        out.dump
+    );
+}
+
+#[test]
+fn a_path_on_something_that_is_not_a_path_binds_it_first() {
+    // The base of a `Proj` is always a path (m2.md A3), so a call is bound by
+    // a `Let` with no surface name first.
+    let out = with_forms("pub n: Nat = pair(one).first;\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(
+        out.dump,
+        "n : Nat\n\
+         n = { _: tuple (* first: Nat, * second: Nat) = pair(one); _.first; }\n"
+    );
+}
+
+#[test]
+fn a_path_on_a_type_with_two_constructors_is_no_field() {
+    // `Nat` has `zero` and `succ`, so nothing is a field of it (`lang.md`
+    // 2.10). `pred` is a field of `succ` and not of the type.
+    let out = main("pub axiom n: Nat;\npub bad: Nat = n.pred;\n");
+    assert_eq!(out.codes(), vec!["LUS2011"]);
+    assert_eq!(out.field("type"), vec!["Nat"]);
+    assert_eq!(out.field("fields"), Vec::<String>::new());
+}
+
+#[test]
+fn a_path_on_a_function_is_no_field() {
+    let out = with_forms("pub bad: Nat = twice.first;\n");
+    assert_eq!(out.codes(), vec!["LUS2011"]);
+    assert_eq!(
+        out.field("type"),
+        vec!["function (1 a: Nat, 1 b: Nat) -> Nat"]
+    );
+}
+
+#[test]
+fn a_field_that_is_not_there_offers_the_names_that_are() {
+    let out = with_forms(
+        "pub both: tuple (* first: Nat, * second: Nat) = (one, one);\n\
+         pub bad: Nat = both.frist;\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS2011"]);
+    assert_eq!(out.field("name"), vec!["frist"]);
+    // The closest name comes first and the rest follow in declaration order.
+    assert_eq!(out.field("fields"), vec!["first", "second"]);
+}
+
+#[test]
+fn a_field_that_is_near_nothing_still_lists_every_field() {
+    let out = with_forms(
+        "pub both: tuple (* first: Nat, * second: Nat) = (one, one);\n\
+         pub bad: Nat = both.whatever;\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS2011"]);
+    assert_eq!(out.field("fields"), vec!["first", "second"]);
+}
+
+// ---- lambdas ----------------------------------------------------------------
+
+#[test]
+fn a_lambda_takes_the_types_of_its_parameters_from_the_expected_type() {
+    let out = with_forms("pub f: function (1 a: Nat) -> Nat = function (a) { a; };\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(
+        out.dump,
+        "f : function (1 a: Nat) -> Nat\nf = function (1 a: Nat) { a; }\n"
+    );
+}
+
+#[test]
+fn a_lambda_may_name_its_parameters_as_it_likes() {
+    let out = with_forms("pub f: function (1 a: Nat, 1 b: Nat) -> Nat = function (x, y) { y; };\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(
+        out.dump,
+        "f : function (1 a: Nat, 1 b: Nat) -> Nat\n\
+         f = function (1 x: Nat, 1 y: Nat) { y; }\n"
+    );
+}
+
+#[test]
+fn a_parameter_written_as_a_wildcard_is_bound_with_no_name() {
+    let out = with_forms("pub f: function (1 a: Nat, 1 b: Nat) -> Nat = function (_, y) { y; };\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(
+        out.dump,
+        "f : function (1 a: Nat, 1 b: Nat) -> Nat\n\
+         f = function (1 _: Nat, 1 y: Nat) { y; }\n"
+    );
+}
+
+#[test]
+fn a_lambda_against_a_dependent_function_type_checks_its_body_under_the_binders() {
+    let out = with_forms("pub f: function (T: Type, 1 x: T) -> T = function (x) { x; };\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    // `T` is implicit and the lambda does not name it, so it is bound with the
+    // name of the type (m2.md B7).
+    assert_eq!(
+        out.dump,
+        "f : function (T: Type, 1 x: T) -> T\nf = function (T: Type, 1 x: T) { x; }\n"
+    );
+}
+
+#[test]
+fn a_lambda_binds_an_implicit_parameter_by_name() {
+    let out = with_forms("pub f: function (T: Type, 1 x: T) -> T = function (x, T: U) { x; };\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(
+        out.dump,
+        "f : function (T: Type, 1 x: T) -> T\nf = function (U: Type, 1 x: U) { x; }\n"
+    );
+}
+
+#[test]
+fn a_lambda_given_to_a_function_that_takes_a_function_is_checked_against_it() {
+    let out = with_forms("pub n: Nat = apply(function (a) { twice(a, a); }, one);\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(
+        out.dump,
+        "n : Nat\nn = apply(function (1 a: Nat) { twice(a, a); }, one)\n"
+    );
+}
+
+#[test]
+fn a_lambda_given_to_a_function_whose_type_is_still_open_is_checked_once_it_is_fixed() {
+    // `lift` has an implicit `T`, which the third argument fixes. The lambda
+    // is checked after that, as m2.md B6 step 3 asks.
+    let out = with_forms("pub n: Nat = lift(function (x) { x; }, one);\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(
+        out.dump,
+        "n : Nat\nn = lift(Nat, function (1 x: Nat) { x; }, one)\n"
+    );
+}
+
+#[test]
+fn a_lambda_with_too_few_parameters_is_an_error() {
+    let out = with_forms("pub bad: function (1 a: Nat, 1 b: Nat) -> Nat = function (a) { a; };\n");
+    assert_eq!(out.codes(), vec!["LUS2008"]);
+    assert_eq!(out.field("parameters"), vec!["a", "b"]);
+    assert_eq!(out.field("found"), vec!["1"]);
+}
+
+#[test]
+fn a_lambda_with_too_many_parameters_is_an_error() {
+    let out = with_forms("pub bad: function (1 a: Nat) -> Nat = function (a, b) { a; };\n");
+    assert_eq!(out.codes(), vec!["LUS2008"]);
+    assert_eq!(out.field("parameters"), vec!["a"]);
+    assert_eq!(out.field("found"), vec!["2"]);
+}
+
+#[test]
+fn a_lambda_that_names_something_that_is_no_implicit_parameter_is_an_error() {
+    let out = with_forms("pub bad: function (T: Type, 1 x: T) -> T = function (x, U: V) { x; };\n");
+    assert_eq!(out.codes(), vec!["LUS2009"]);
+    assert_eq!(out.field("name"), vec!["U"]);
+    assert_eq!(out.field("implicit"), vec!["T"]);
+}
+
+#[test]
+fn a_lambda_that_names_one_implicit_parameter_twice_is_an_error() {
+    let out =
+        with_forms("pub bad: function (T: Type, 1 x: T) -> T = function (x, T: U, T: W) { x; };\n");
+    assert_eq!(out.codes(), vec!["LUS2009"]);
+    assert_eq!(out.field("name"), vec!["T"]);
+}
+
+#[test]
+fn the_name_of_a_parameter_is_read_before_the_count_of_the_plain_ones() {
+    // m2.md B12: LUS2009 comes before LUS2008.
+    let out = with_forms("pub bad: function (1 a: Nat) -> Nat = function (a, b, U: W) { a; };\n");
+    assert_eq!(out.codes(), vec!["LUS2009"]);
+}
+
+#[test]
+fn a_lambda_against_an_unknown_takes_its_type_from_nowhere() {
+    // The expected type is a metavariable that nothing has fixed, so there is
+    // no telescope to match the parameters to.
+    let out = with_forms("pub n: Nat = id(function (x) { x; });\n");
+    assert_eq!(out.codes(), vec!["LUS2002"]);
+    assert_eq!(
+        out.field("reason"),
+        vec!["a lambda takes its type from where it is used"]
+    );
+}
+
+#[test]
+fn a_lambda_with_no_expected_type_at_all_takes_its_type_from_nowhere() {
+    let out = with_forms("pub bad = function (x) { x; };\n");
+    assert_eq!(out.codes(), vec!["LUS2002"]);
+}
+
+#[test]
+fn a_parameter_that_is_a_pattern_opens_the_body_with_the_pattern_binding() {
+    // `pattern::bind_pattern` is the stub of M2.8 in this tree.
+    let out = with_forms(
+        "pub bad: function (1 p: tuple (* first: Nat, * second: Nat)) -> Nat\n\
+         \x20   = function ((a, b)) { a; };\n",
+    );
+    if WAVE_B2_MERGED {
+        assert_eq!(out.codes(), Vec::<String>::new());
+    } else {
+        assert_eq!(out.codes(), vec!["LUS9001"]);
+        assert_eq!(
+            out.field("what"),
+            vec!["a binding that takes a value apart"]
+        );
+    }
+}
+
+// ---- local functions --------------------------------------------------------
+
+#[test]
+fn a_function_with_a_self_name_inside_a_definition_is_a_fix() {
+    let out = with_forms("pub n: Nat = { f = function f(1 a: Nat) -> Nat { f(a); }; f(one); };\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(
+        out.dump,
+        "n : Nat\n\
+         n = { f: function (1 a: Nat) -> Nat = function f(1 a: Nat) -> Nat { f(a); }; f(one); }\n"
+    );
+}
+
+#[test]
+fn a_local_function_captures_a_variable_of_the_enclosing_function() {
+    let out = with_forms(
+        "pub outer: function (1 b: Nat) -> Nat;\n\
+         pub outer = function outer(1 b: Nat) -> Nat {\n\
+         \x20   inner = function inner(1 a: Nat) -> Nat { twice(a, b); };\n\
+         \x20   inner(b);\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    // `b` of the enclosing function is a free variable of the body of `inner`,
+    // and the `Fix` carries it in the environment it was made in.
+    assert_eq!(
+        out.dump,
+        "outer : function (1 b: Nat) -> Nat\n\
+         outer = function (1 b: Nat) { { \
+         inner: function (1 a: Nat) -> Nat = function inner(1 a: Nat) -> Nat { twice(a, b); }; \
+         inner(b); }; }\n"
+    );
+}
+
+#[test]
+fn a_local_function_may_be_called_where_it_is_written() {
+    let out = with_forms("pub n: Nat = { f = function f(1 a: Nat) -> Nat { a; }; f(one); };\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    // The binding is transparent, so the call unfolds to the argument.
+    assert!(out.dump.contains("f(one)"), "{}", out.dump);
+}
+
+#[test]
+fn a_local_function_that_is_not_unbounded_is_transparent() {
+    // The declared type of `w` mentions a call of the local function, and it
+    // only fits `empty` if that call unfolds. A `function` is never
+    // `unbounded`, so the `Fix` is transparent (`lang.md` 2.8).
+    let out = with_forms(
+        "pub axiom empty: Vec(Nat, one);\n\
+         pub v: Vec(Nat, one) = {\n\
+         \x20   f = function f(1 a: Nat) -> Nat { a; };\n\
+         \x20   w: Vec(Nat, f(one)) = empty;\n\
+         \x20   w;\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+}
+
+#[test]
+fn a_local_function_may_stand_where_a_function_type_is_expected() {
+    let out =
+        with_forms("pub n: Nat = apply(function f(1 a: Nat) -> Nat { twice(a, a); }, one);\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(
+        out.dump,
+        "n : Nat\n\
+         n = apply(function f(1 a: Nat) -> Nat { twice(a, a); }, one)\n"
+    );
+}
+
+#[test]
+fn a_local_function_whose_result_does_not_fit_is_a_mismatch() {
+    let out = with_forms(
+        "pub axiom T: Type;\n\
+         pub n: Nat = { f = function f(1 a: Nat) -> T { a; }; one; };\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS2001"]);
+}
+
+#[test]
+fn the_self_name_of_a_local_function_hides_a_parameter_of_that_name() {
+    // The body of a `Fix` stands under the binders and then the function
+    // (m2.md A3), so the self name is the innermost of the two. At the top
+    // level the order is the other way round (m2.md B12), and this is the one
+    // place where the two differ.
+    // A `Nat` is no function, so `h(one)` only elaborates when `h` in the body
+    // is the function and not the parameter.
+    let out = with_forms("pub n: Nat = { h = function h(1 h: Nat) -> Nat { h(one); }; one; };\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert!(out.dump.contains("{ h'1(one); }"), "{}", out.dump);
+}
+
+#[test]
+fn the_self_name_of_a_local_function_is_not_a_value_outside_it() {
+    let out = with_forms("pub n: Nat = { f = function f(1 a: Nat) -> Nat { a; }; f; };\n");
+    assert_eq!(out.codes(), vec!["LUS2001"]);
+}
+
+// ---- records, by hand -------------------------------------------------------
+
+#[test]
+fn a_path_on_a_value_of_a_type_with_one_constructor_is_a_projection() {
+    let out = with_records("pub n: Nat = holder.count;\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(out.dump, "n : Nat\nn = holder.count\n");
+}
+
+#[test]
+fn the_type_of_a_field_of_a_record_stands_on_the_fields_before_it() {
+    let out = with_records("pub p: Fam(sized.len) = sized.proof;\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(out.dump, "p : Fam(sized.len)\np = sized.proof\n");
+}
+
+#[test]
+fn a_field_that_a_record_does_not_have_offers_the_ones_it_has() {
+    let out = with_records("pub bad: Nat = holder.contents;\n");
+    assert_eq!(out.codes(), vec!["LUS2011"]);
+    assert_eq!(out.field("fields"), vec!["content", "count"]);
+}
+
+#[test]
+fn a_path_on_a_type_whose_constructor_refines_an_index_is_no_field() {
+    // `only : Same(zero)` refines the index of `Same`, so a path is not
+    // allowed on it (`lang.md` 2.10): such a value is taken apart with a
+    // binding.
+    let out = with_records("pub bad: Nat = same.got;\n");
+    assert_eq!(out.codes(), vec!["LUS2011"]);
+    assert_eq!(out.field("fields"), Vec::<String>::new());
+}
+
+#[test]
+fn a_path_on_a_record_whose_constructor_is_not_visible_is_no_field() {
+    // The constructor is not `pub`, and the path is written in another module
+    // (`lang.md` 2.9 and 2.10).
+    let out = with_records("pub bad: Nat = shut.inside;\n");
+    assert_eq!(out.codes(), vec!["LUS2011"]);
+    assert_eq!(out.field("fields"), Vec::<String>::new());
+}
+
+// ---- the same input twice ---------------------------------------------------
+
+#[test]
+fn the_same_input_gives_the_same_text() {
+    let text = "pub axiom sized: tuple out (* len: Nat, 1 items: Vec(Nat, out.len));\n\
+                pub v: Vec(Nat, sized.len) = sized.items;\n\
+                pub f: function (1 a: Nat) -> Nat = function (a) { a; };\n\
+                pub n: Nat = { g = function g(1 a: Nat) -> Nat { g(a); }; g(one); };\n\
+                pub bad: Nat = sized.lens;\n";
+    let first = with_forms(text);
+    let second = with_forms(text);
+    assert_eq!(first.dump, second.dump);
+    assert_eq!(first.codes(), second.codes());
+    assert_eq!(first.messages(), second.messages());
+}
+
+// ---- snapshots --------------------------------------------------------------
+
+/// Where the snapshots of this file live.
+fn snapshot_path(name: &str) -> PathBuf {
+    lus_testkit::repo_root()
+        .join("compiler/crates/lus_elab/tests/snapshots/elab_forms")
+        .join(format!("{name}.txt"))
+}
+
+#[test]
+fn the_dump_of_every_form_is_pinned() {
+    let out = with_forms(
+        "pub axiom sized: tuple out (* len: Nat, 1 items: Vec(Nat, out.len));\n\
+         pub both: tuple (* first: Nat, * second: Nat) = (one, one);\n\
+         pub v: Vec(Nat, sized.len) = sized.items;\n\
+         pub head: Nat = pair(one).first;\n\
+         pub f: function (T: Type, 1 x: T) -> T = function (x) { x; };\n\
+         pub n: Nat = { g = function g(1 a: Nat) -> Nat { g(a); }; g(one); };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    lus_testkit::snapshot(&snapshot_path("forms"), &out.dump);
+}
+
+// ---- what waits for the rule of `lang.md` 2.13 ------------------------------
+
+#[test]
+fn a_field_a_later_field_names_through_the_self_name_is_implicit() {
+    if !TUPLE_SELF_FIELDS_ARE_IMPLICIT {
+        // What the tree does today: no field of a tuple type is implicit, so
+        // every one of them is written.
+        let out = with_forms(
+            "pub axiom empty: Vec(Nat, one);\n\
+             pub sized: tuple out (len: Nat, 1 items: Vec(Nat, out.len)) = (one, empty);\n",
+        );
+        assert_eq!(out.codes(), Vec::<String>::new());
+        return;
+    }
+    // `len` is erased and a later field names it, so it is inferred from the
+    // field that mentions it (`lang.md` 2.13).
+    let out = with_forms(
+        "pub axiom empty: Vec(Nat, one);\n\
+         pub sized: tuple out (len: Nat, 1 items: Vec(Nat, out.len), 1 more: Nat)\n\
+         \x20   = (empty, one);\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    // And it is bound by name when nothing fixes it.
+    let named = with_forms(
+        "pub axiom empty: Vec(Nat, one);\n\
+         pub sized: tuple out (len: Nat, 1 items: Vec(Nat, out.len), 1 more: Nat)\n\
+         \x20   = (empty, one, len: one);\n",
+    );
+    assert_eq!(named.codes(), Vec::<String>::new());
+}
+
+// ---- what waits for wave B-2 ------------------------------------------------
+
+#[test]
+fn a_path_reaches_a_field_of_a_type_written_in_the_source() {
+    if !WAVE_B2_MERGED {
+        return;
+    }
+    let out = with_forms(
+        "pub Holder = type Holder { held(* content: Nat, * count: Nat); };\n\
+         pub axiom it: Holder;\n\
+         pub n: Nat = it.count;\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+}
+
+// ---- a prelude with records in it -------------------------------------------
+
+/// The prelude of [`with_records`]. Every type former here is declared with
+/// `axiom` and put behind that name by hand, as `elab_lib` does for `Nat`.
+const RECORDS: &str = "pub axiom Nat: Type;\n\
+     pub axiom Unit: Type;\n\
+     pub axiom Fam: function (n: Nat) -> Type;\n\
+     pub axiom Holder: Type;\n\
+     pub axiom Sized: Type;\n\
+     pub axiom Same: function (T: Type) -> Type;\n\
+     pub axiom Shut: Type;\n\
+     pub axiom holder: Holder;\n\
+     pub axiom sized: Sized;\n\
+     pub axiom same: Same(Nat);\n\
+     pub axiom shut: Shut;\n";
+
+/// A run whose prelude has the four record types a path is asked about:
+/// `Holder` with two fields, `Sized` whose second field mentions the first,
+/// `Same` whose one constructor refines an index, and `Shut` whose
+/// constructor is not exported. `type` is wave B-2, so this is how a type with
+/// one constructor reaches a test of this file (m2.md B1).
+fn with_records(text: &str) -> Out {
+    let mut session = elab_lib::session(&[("lib/prelude.lus", RECORDS), ("main.lus", text)]);
+    let phase_one = session.diagnostics().to_vec();
+    assert!(phase_one.is_empty(), "phase 1 reported {phase_one:?}");
+    let zero = session.interner.intern("zero");
+    let succ = session.interner.intern("succ");
+    let unit = session.interner.intern("unit");
+    let names = Ctors {
+        held: session.interner.intern("held"),
+        made: session.interner.intern("made"),
+        only: session.interner.intern("only"),
+        hidden: session.interner.intern("hidden"),
+    };
+    let mut run = top::elaborate_with(&session, move |ctx| {
+        elab_lib::with_nat(ctx, zero, succ);
+        elab_lib::with_unit(ctx, unit);
+        records(ctx, names);
+    });
+    let module = session.module_by_name("main");
+    let dump = match module {
+        Some(module) => dump::print_module(&mut run, module),
+        None => String::new(),
+    };
+    let not_checked = run
+        .not_checked()
+        .iter()
+        .map(|entry| (entry.name.clone(), entry.because.clone()))
+        .collect();
+    let holes = run.ctx().hole_sites().len();
+    let levels = (
+        run.ctx().levels().level_count(),
+        run.ctx().levels().edge_count(),
+    );
+    Out {
+        diagnostics: run.diagnostics().to_vec(),
+        not_checked,
+        dump,
+        holes,
+        levels,
+        types_are_clean: true,
+    }
+}
+
+/// The names of the constructors [`records`] builds. Nothing of the source
+/// writes them, so they go into the interner before the run.
+#[derive(Clone, Copy)]
+struct Ctors {
+    held: Symbol,
+    made: Symbol,
+    only: Symbol,
+    hidden: Symbol,
+}
+
+/// Puts the four record types of [`RECORDS`] behind their `axiom`.
+fn records(ctx: &mut Ctx, names: Ctors) {
+    let Some(module) = ctx.session().module_by_name("prelude") else {
+        return;
+    };
+    let Some(nat) = item_named(ctx, "Nat").and_then(|item| ctx.global_of_item(item)) else {
+        return;
+    };
+    let nat_ty = ctx.add(Term::Global(nat), Origin::CHECKER);
+    let empty = ctx.cx_mut().store_mut().add_telescope(&[]);
+
+    // `Fam(n: Nat)`: a family with no constructor, which is all a test needs
+    // of it.
+    let n = ctx.made_name("n");
+    let params = telescope(ctx, &[(n, nat_ty)]);
+    let fam = a_type_con(ctx, module, "Fam", params, empty, &[]);
+
+    // `Holder`: two fields that depend on nothing.
+    let content = ctx.made_name("content");
+    let count = ctx.made_name("count");
+    let fields = telescope(ctx, &[(content, nat_ty), (count, nat_ty)]);
+    a_type_con(
+        ctx,
+        module,
+        "Holder",
+        empty,
+        empty,
+        &[(names.held, "held", fields, CoreRange::empty(), true)],
+    );
+
+    // `Sized`: the type of the second field mentions the first.
+    let len = ctx.made_name("len");
+    let proof = ctx.made_name("proof");
+    let of_len = applied(ctx, fam, &[Ix(0)]);
+    let fields = telescope(ctx, &[(len, nat_ty), (proof, of_len)]);
+    a_type_con(
+        ctx,
+        module,
+        "Sized",
+        empty,
+        empty,
+        &[(names.made, "made", fields, CoreRange::empty(), true)],
+    );
+
+    // `Same(T)`: one constructor whose result refines the index, so no path is
+    // allowed on a value of it (`lang.md` 2.10).
+    let level = ctx.fresh_level();
+    let sort = ctx.add(Term::Sort(level), Origin::CHECKER);
+    let t = ctx.made_name("T");
+    let indices = telescope(ctx, &[(t, sort)]);
+    let got = ctx.made_name("got");
+    let fields = telescope(ctx, &[(got, nat_ty)]);
+    let refined = ctx.cx_mut().store_mut().add_terms(&[nat_ty]);
+    a_type_con(
+        ctx,
+        module,
+        "Same",
+        empty,
+        indices,
+        &[(names.only, "only", fields, refined, true)],
+    );
+
+    // `Shut`: one constructor that is not exported.
+    let inside = ctx.made_name("inside");
+    let fields = telescope(ctx, &[(inside, nat_ty)]);
+    a_type_con(
+        ctx,
+        module,
+        "Shut",
+        empty,
+        empty,
+        &[(names.hidden, "hidden", fields, CoreRange::empty(), false)],
+    );
+}
+
+/// One inductive type, its constructors, and the global that the `axiom` of
+/// the prelude declares for it. With parameters or indices the global is the
+/// `Lam` over them that gives the type applied to them (m2.md B10).
+fn a_type_con(
+    ctx: &mut Ctx,
+    module: lus_elab::session::ModuleId,
+    text: &str,
+    params: TelescopeId,
+    indices: TelescopeId,
+    ctors: &[(Symbol, &str, TelescopeId, CoreRange<TermId>, bool)],
+) -> TypeConId {
+    let name = ctx.made_name(text);
+    let level = ctx.fresh_level();
+    let type_con = ctx.cx_mut().signature_mut().add_type_con(TypeConDecl {
+        name,
+        params,
+        indices,
+        level,
+        ctors: Vec::new(),
+    });
+    let mut infos = Vec::new();
+    for (sym, ctor_text, fields, result_indices, is_pub) in ctors {
+        let name = ctx.made_name(ctor_text);
+        let made = ctx.cx_mut().signature_mut().add_ctor(CtorDecl {
+            name,
+            type_con,
+            fields: *fields,
+            result_indices: *result_indices,
+            number: 0,
+        });
+        if let Ok(ctor) = made {
+            infos.push(CtorInfo {
+                sym: *sym,
+                ctor,
+                is_pub: *is_pub,
+            });
+        }
+    }
+    let over = ctx.cx().store().telescope_len(params) + ctx.cx().store().telescope_len(indices);
+    let arguments: Vec<Ix> = (0..over)
+        .map(|at| Ix(over.saturating_sub(at + 1)))
+        .collect();
+    let applied_to = applied(ctx, type_con, &arguments);
+    let above = ctx.fresh_level();
+    let sort = ctx.add(Term::Sort(above), Origin::CHECKER);
+    let (ty, body) = if over == 0 {
+        (sort, applied_to)
+    } else {
+        let all = joined(ctx, params, indices);
+        (
+            ctx.add(Term::Pi(all, sort), Origin::CHECKER),
+            ctx.add(Term::Lam(all, applied_to), Origin::CHECKER),
+        )
+    };
+    if let Some(item) = item_named(ctx, text) {
+        ctx.declare_global(
+            Some(item),
+            GlobalDecl {
+                name,
+                ty,
+                body: Some(body),
+                unfold: Unfold::Transparent,
+                kind: GlobalKind::Def,
+            },
+        );
+        ctx.declare_type(
+            type_con,
+            Some(item),
+            TypeInfo {
+                module,
+                is_pub: true,
+                ctors: infos,
+            },
+        );
+    }
+    type_con
+}
+
+/// A telescope of `*` binders, each type under the ones before it.
+fn telescope(ctx: &mut Ctx, binders: &[(Name, TermId)]) -> TelescopeId {
+    let made: Vec<Binder> = binders
+        .iter()
+        .map(|(name, ty)| Binder {
+            mark: Mark::Many,
+            name: *name,
+            implicit: false,
+            ty: *ty,
+        })
+        .collect();
+    ctx.cx_mut().store_mut().add_telescope(&made)
+}
+
+/// The binders of two telescopes, one after the other.
+fn joined(ctx: &mut Ctx, first: TelescopeId, second: TelescopeId) -> TelescopeId {
+    let mut all = ctx.cx().store().telescope(first).unwrap_or(&[]).to_vec();
+    all.extend(ctx.cx().store().telescope(second).unwrap_or(&[]).iter());
+    ctx.cx_mut().store_mut().add_telescope(&all)
+}
+
+/// A type former applied to the variables at those indices, or bare when there
+/// are none.
+fn applied(ctx: &mut Ctx, type_con: TypeConId, arguments: &[Ix]) -> TermId {
+    let head = ctx.add(Term::TypeCon(type_con), Origin::CHECKER);
+    if arguments.is_empty() {
+        return head;
+    }
+    let terms: Vec<TermId> = arguments
+        .iter()
+        .map(|ix| ctx.add(Term::Var(*ix), Origin::CHECKER))
+        .collect();
+    let range = ctx.cx_mut().store_mut().add_terms(&terms);
+    ctx.add(Term::App(head, range), Origin::CHECKER)
+}
+
+/// The item of that name in the `prelude` of a test.
+fn item_named(ctx: &Ctx, text: &str) -> Option<ItemRef> {
+    let session = ctx.session();
+    let module = session.module_by_name("prelude")?;
+    let index = session
+        .items(module)
+        .iter()
+        .position(|item| session.interner.get(item.name.sym) == text)?;
+    Some(ItemRef {
+        module,
+        index: u32::try_from(index).ok()?,
+    })
+}

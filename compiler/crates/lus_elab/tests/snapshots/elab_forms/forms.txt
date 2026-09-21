@@ -1,0 +1,11 @@
+axiom sized : tuple out (* len: Nat, 1 items: Vec(Nat, out.len))
+both : tuple (* first: Nat, * second: Nat)
+both = (one, one)
+v : Vec(Nat, sized.len)
+v = sized.items
+head : Nat
+head = { _: tuple (* first: Nat, * second: Nat) = pair(one); _.first; }
+f : function (T: Type, 1 x: T) -> T
+f = function (T: Type, 1 x: T) { x; }
+n : Nat
+n = { g: function (1 a: Nat) -> Nat = function g(1 a: Nat) -> Nat { g(a); }; g(one); }

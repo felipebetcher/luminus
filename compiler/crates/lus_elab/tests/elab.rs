@@ -488,7 +488,8 @@ fn a_self_name_with_a_declared_type_is_the_definition() {
 fn every_form_that_is_not_built_yet_says_so() {
     let cases = [
         ("pub T = type { };\n", "a `type` definition"),
-        ("pub T = tuple (a: Nat);\n", "a tuple type"),
+        // The tuple type of this list is built: M2.9 replaced its stub, and
+        // `elab_forms.rs` has the tests of the form.
         ("pub n: Nat = match one { };\n", "a `match`"),
         ("pub n: Nat = one + one;\n", "an operator"),
         ("pub n: Nat = \"text\";\n", "a string literal"),
@@ -516,19 +517,8 @@ fn a_lambda_and_a_tuple_take_their_type_from_where_they_are_used() {
     assert_eq!(out.codes(), vec!["LUS2002"]);
 }
 
-#[test]
-fn a_lambda_against_a_function_type_is_not_built_yet() {
-    let out = with_calls("pub f: function (1 a: Nat) -> Nat = function (a) { a; };\n");
-    assert_eq!(out.codes(), vec!["LUS9001"]);
-    assert_eq!(out.field("what"), vec!["a lambda"]);
-}
-
-#[test]
-fn a_local_function_is_not_built_yet() {
-    let out = with_calls("pub n: Nat = { f = function f(1 a: Nat) -> Nat { a; }; one; };\n");
-    assert_eq!(out.codes(), vec!["LUS9001"]);
-    assert_eq!(out.field("what"), vec!["a local function"]);
-}
+// A lambda against a function type and a local function were stubs here. M2.9
+// built both; `elab_forms.rs` has the tests of the two forms.
 
 #[test]
 fn a_constructor_of_the_expected_type_reaches_the_stub_of_its_wave() {
