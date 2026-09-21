@@ -1,0 +1,514 @@
+//! The printer of the text form (m5.md A4). The grammar it writes is the one
+//! in the doc comment of `parse.rs`, and the two round trip.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use super::{
+    Block, CArg, CType, End, Function, Inst, Layout, LayoutId, Op, Program, Ty, ValueId, VariantId,
+};
+
+/// The program in the text form. The same program always gives the same text.
+/// An id with no definition prints as `?` and its number, which no program the
+/// verifier accepts ever holds.
+pub fn print_program(program: &Program) -> String {
+    let mut out = String::new();
+    for def in &program.variants {
+        out.push_str("variant ");
+        out.push_str(&def.name);
+        out.push_str(" {");
+        for ctor in &def.ctors {
+            out.push(' ');
+            out.push_str(&ctor.name);
+            if !ctor.fields.is_empty() {
+                let fields: Vec<String> =
+                    ctor.fields.iter().map(|ty| ty_text(program, *ty)).collect();
+                let _ = write!(out, "({})", fields.join(", "));
+            }
+            out.push(';');
+        }
+        out.push_str(" }\n");
+    }
+    for layout in &program.layouts {
+        let Layout::Struct { name, fields } = layout else {
+            // A leaf has no line of its own: it is written as its type where it
+            // is named.
+            continue;
+        };
+        out.push_str("layout ");
+        out.push_str(name);
+        out.push_str(" = struct ");
+        let fields: Vec<String> = fields.iter().map(|id| layout_text(program, *id)).collect();
+        out.push_str(&braces(&fields));
+        out.push('\n');
+    }
+    for symbol in &program.symbols {
+        out.push_str("symbol ");
+        out.push_str(&symbol.name);
+        let params: Vec<String> = symbol
+            .params
+            .iter()
+            .map(|ctype| ctype_text(program, *ctype))
+            .collect();
+        let _ = write!(out, "({})", params.join(", "));
+        if let Some(result) = symbol.result {
+            let _ = write!(out, " -> {}", ctype_text(program, result));
+        }
+        out.push('\n');
+    }
+    for (index, bytes) in program.strings.iter().enumerate() {
+        let _ = writeln!(out, "string s{index} = \"{}\"", escape(bytes));
+    }
+    for function in &program.functions {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        print_function(program, function, &mut out);
+    }
+    if let Some(main) = program.main {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        let name = program
+            .function(main)
+            .map(|function| function.name.clone())
+            .unwrap_or_else(|| format!("?{}", main.index()));
+        let _ = writeln!(out, "main = {name}");
+    }
+    out
+}
+
+/// One function, from its head to its closing brace.
+fn print_function(program: &Program, function: &Function, out: &mut String) {
+    out.push_str("function ");
+    out.push_str(&function.name);
+    let params: Vec<String> = function
+        .params()
+        .iter()
+        .enumerate()
+        .map(|(index, (value, ty))| {
+            let mut text = format!("{}: {}", value_text(*value), ty_text(program, *ty));
+            if let Some(facts) = function.facts.params.get(index) {
+                if facts.noalias {
+                    text.push_str(" noalias");
+                }
+                if facts.readonly {
+                    text.push_str(" readonly");
+                }
+                if facts.nonnull {
+                    text.push_str(" nonnull");
+                }
+                if facts.dereferenceable != 0 {
+                    let _ = write!(text, " deref {}", facts.dereferenceable);
+                }
+            }
+            text
+        })
+        .collect();
+    let results: Vec<String> = function
+        .results
+        .iter()
+        .map(|ty| ty_text(program, *ty))
+        .collect();
+    let _ = write!(out, "({}) -> ({})", params.join(", "), results.join(", "));
+    if function.facts.total {
+        out.push_str(" total");
+    }
+    if let Some(cycle) = function.cycle {
+        let _ = write!(out, " cycle {cycle}");
+    }
+    out.push_str(" {\n");
+    let types = program.value_types(function);
+    for (index, block) in function.blocks.iter().enumerate() {
+        print_block(program, &types, index, block, out);
+    }
+    out.push_str("}\n");
+}
+
+/// One block: its label, its instructions, and how it ends.
+fn print_block(
+    program: &Program,
+    types: &BTreeMap<u32, Ty>,
+    index: usize,
+    block: &Block,
+    out: &mut String,
+) {
+    let params: Vec<String> = block
+        .params
+        .iter()
+        .map(|(value, ty)| format!("{}: {}", value_text(*value), ty_text(program, *ty)))
+        .collect();
+    let _ = writeln!(out, "b{index}({}):", params.join(", "));
+    for inst in &block.insts {
+        print_inst(program, inst, out);
+    }
+    out.push_str("    ");
+    print_end(program, types, &block.end, out);
+    out.push('\n');
+}
+
+/// One instruction, with the values it defines in front of it.
+fn print_inst(program: &Program, inst: &Inst, out: &mut String) {
+    out.push_str("    ");
+    if !inst.results.is_empty() {
+        let results: Vec<String> = inst.results.iter().map(|id| value_text(*id)).collect();
+        let _ = write!(out, "{} = ", results.join(", "));
+    }
+    print_op(program, &inst.op, out);
+    out.push('\n');
+}
+
+/// The op of an instruction, without its results.
+fn print_op(program: &Program, op: &Op, out: &mut String) {
+    match op {
+        Op::ConstI64(value) => {
+            let _ = write!(out, "const {value}");
+        }
+        Op::ConstNull => out.push_str("null"),
+        Op::ConstString(id) => {
+            let _ = write!(out, "string s{}", id.index());
+        }
+        Op::ConstCode(id) => {
+            let name = program
+                .function(*id)
+                .map(|function| function.name.clone())
+                .unwrap_or_else(|| format!("?{}", id.index()));
+            let _ = write!(out, "code {name}");
+        }
+        Op::SizeOf(id) => {
+            let _ = write!(out, "sizeof {}", layout_text(program, *id));
+        }
+        Op::Add { a, b, no_wrap } => print_arith("add", *a, *b, *no_wrap, out),
+        Op::Sub { a, b, no_wrap } => print_arith("sub", *a, *b, *no_wrap, out),
+        Op::Mul { a, b, no_wrap } => print_arith("mul", *a, *b, *no_wrap, out),
+        Op::ShiftRight { a, by } => {
+            let _ = write!(out, "shr {}, {by}", value_text(*a));
+        }
+        Op::AddChecked { a, b, option } => {
+            print_named("add checked", *a, *b, *option, program, out)
+        }
+        Op::MulChecked { a, b, option } => {
+            print_named("mul checked", *a, *b, *option, program, out)
+        }
+        Op::Less { a, b, dec } => print_named("less", *a, *b, *dec, program, out),
+        Op::Equal { a, b, dec } => print_named("equal", *a, *b, *dec, program, out),
+        Op::Make {
+            variant,
+            ctor,
+            fields,
+        } => {
+            let def = program.variant(*variant);
+            let variant_name = def
+                .map(|def| def.name.clone())
+                .unwrap_or_else(|| format!("?{}", variant.index()));
+            let ctor_name = def
+                .and_then(|def| def.ctor(*ctor))
+                .map(|ctor| ctor.name.clone())
+                .unwrap_or_else(|| format!("?{ctor}"));
+            let _ = write!(out, "make {variant_name}.{ctor_name}({})", values(fields));
+        }
+        Op::FieldAddr { base, of, field } => {
+            let _ = write!(
+                out,
+                "fieldaddr {}, {}, {field}",
+                value_text(*base),
+                layout_text(program, *of)
+            );
+        }
+        Op::ElemAddr {
+            base,
+            of,
+            index,
+            in_bounds,
+        } => {
+            out.push_str("elemaddr");
+            if *in_bounds {
+                out.push_str(" inbounds");
+            }
+            let _ = write!(
+                out,
+                " {}, {}, {}",
+                value_text(*base),
+                layout_text(program, *of),
+                value_text(*index)
+            );
+        }
+        Op::Load { from, ty } => {
+            let _ = write!(
+                out,
+                "load {} : {}",
+                value_text(*from),
+                ty_text(program, *ty)
+            );
+        }
+        Op::Store { to, value } => {
+            let _ = write!(out, "store {}, {}", value_text(*to), value_text(*value));
+        }
+        Op::Call { func, args } => {
+            let name = program
+                .function(*func)
+                .map(|function| function.name.clone())
+                .unwrap_or_else(|| format!("?{}", func.index()));
+            let _ = write!(out, "call {name}({})", values(args));
+        }
+        Op::CallCode {
+            code,
+            params,
+            results,
+            args,
+        } => {
+            let params: Vec<String> = params.iter().map(|ty| ty_text(program, *ty)).collect();
+            let results: Vec<String> = results.iter().map(|ty| ty_text(program, *ty)).collect();
+            let _ = write!(
+                out,
+                "callcode {}({}) : ({}) -> ({})",
+                value_text(*code),
+                values(args),
+                params.join(", "),
+                results.join(", ")
+            );
+        }
+        Op::CallSymbol { symbol, args } => {
+            let name = program
+                .symbol(*symbol)
+                .map(|symbol| symbol.name.clone())
+                .unwrap_or_else(|| format!("?{}", symbol.index()));
+            let args: Vec<String> = args
+                .iter()
+                .map(|arg| match arg {
+                    CArg::Leaf(value) => value_text(*value),
+                    CArg::Struct(layout, leaves) => {
+                        format!("{}{{{}}}", layout_text(program, *layout), values(leaves))
+                    }
+                })
+                .collect();
+            let _ = write!(out, "callsymbol {name}({})", args.join(", "));
+        }
+    }
+}
+
+/// `add`, `sub` and `mul`, which carry the `nowrap` fact.
+fn print_arith(name: &str, a: ValueId, b: ValueId, no_wrap: bool, out: &mut String) {
+    out.push_str(name);
+    if no_wrap {
+        out.push_str(" nowrap");
+    }
+    let _ = write!(out, " {}, {}", value_text(a), value_text(b));
+}
+
+/// The ops that give back a variant and name it after a colon.
+fn print_named(
+    name: &str,
+    a: ValueId,
+    b: ValueId,
+    variant: VariantId,
+    program: &Program,
+    out: &mut String,
+) {
+    let _ = write!(
+        out,
+        "{name} {}, {} : {}",
+        value_text(a),
+        value_text(b),
+        ty_text(program, Ty::Variant(variant))
+    );
+}
+
+/// How a block ends.
+fn print_end(program: &Program, types: &BTreeMap<u32, Ty>, end: &End, out: &mut String) {
+    match end {
+        End::Jump { to, args } => {
+            let _ = write!(out, "jump b{}({})", to.index(), values(args));
+        }
+        End::Switch { on, arms } => {
+            // The arm of a constructor is written by its name, which needs the
+            // variant of the value being taken apart.
+            let def = match types.get(&on.index()) {
+                Some(Ty::Variant(id)) => program.variant(*id),
+                _ => None,
+            };
+            let arms: Vec<String> = arms
+                .iter()
+                .map(|(number, block)| {
+                    let name = def
+                        .and_then(|def| def.ctor(*number))
+                        .map(|ctor| ctor.name.clone())
+                        .unwrap_or_else(|| number.to_string());
+                    format!("{name} => b{}", block.index())
+                })
+                .collect();
+            let _ = write!(out, "switch {} {}", value_text(*on), braces(&arms));
+        }
+        End::Return(results) => {
+            out.push_str("return");
+            if !results.is_empty() {
+                let _ = write!(out, " {}", values(results));
+            }
+        }
+        End::TailCall { func, args } => {
+            let name = program
+                .function(*func)
+                .map(|function| function.name.clone())
+                .unwrap_or_else(|| format!("?{}", func.index()));
+            let _ = write!(out, "tailcall {name}({})", values(args));
+        }
+        End::Unreachable => out.push_str("unreachable"),
+    }
+}
+
+/// A list between braces. An empty one is `{ }`.
+fn braces(items: &[String]) -> String {
+    if items.is_empty() {
+        return "{ }".to_string();
+    }
+    format!("{{ {} }}", items.join(", "))
+}
+
+/// A list of values, separated by commas.
+fn values(list: &[ValueId]) -> String {
+    let texts: Vec<String> = list.iter().map(|id| value_text(*id)).collect();
+    texts.join(", ")
+}
+
+/// How a value is written: `v` and its number.
+fn value_text(value: ValueId) -> String {
+    format!("v{}", value.index())
+}
+
+/// How a type is written. A variant is written by its name.
+fn ty_text(program: &Program, ty: Ty) -> String {
+    match ty {
+        Ty::I64 => "i64".to_string(),
+        Ty::Ptr => "ptr".to_string(),
+        Ty::Code => "code".to_string(),
+        Ty::Variant(id) => program
+            .variant(id)
+            .map(|def| def.name.clone())
+            .unwrap_or_else(|| format!("?{}", id.index())),
+    }
+}
+
+/// How a layout is named: a struct by its name, a leaf by its type.
+fn layout_text(program: &Program, id: LayoutId) -> String {
+    match program.layout(id) {
+        Some(Layout::Leaf(ty)) => ty_text(program, *ty),
+        Some(Layout::Struct { name, .. }) => name.clone(),
+        None => format!("?{}", id.index()),
+    }
+}
+
+/// How a C type is written. A struct is named by its layout.
+fn ctype_text(program: &Program, ctype: CType) -> String {
+    match ctype {
+        CType::Leaf(ty) => ty_text(program, ty),
+        CType::Struct(id) => layout_text(program, id),
+    }
+}
+
+/// The bytes of a string constant, between the quotes. The six escapes of
+/// `lang.md` 2.1 are the only ones, and every other byte outside printable
+/// ASCII is written `\xHH`.
+fn escape(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    for &byte in bytes {
+        match byte {
+            b'\n' => out.push_str("\\n"),
+            b'\t' => out.push_str("\\t"),
+            b'\\' => out.push_str("\\\\"),
+            b'"' => out.push_str("\\\""),
+            0 => out.push_str("\\0"),
+            0x20..=0x7e => out.push(char::from(byte)),
+            _ => {
+                let _ = write!(out, "\\x{byte:02x}");
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rir::{CtorDef, FuncId, StringId, VariantDef};
+
+    #[test]
+    fn an_empty_program_is_an_empty_text() {
+        assert_eq!(print_program(&Program::new()), "");
+    }
+
+    #[test]
+    fn a_variant_prints_its_constructors() {
+        let mut program = Program::new();
+        program.variants.push(VariantDef {
+            name: "OptionI64".to_string(),
+            ctors: vec![
+                CtorDef {
+                    name: "some".to_string(),
+                    fields: vec![Ty::I64],
+                },
+                CtorDef {
+                    name: "none".to_string(),
+                    fields: Vec::new(),
+                },
+            ],
+        });
+        assert_eq!(
+            print_program(&program),
+            "variant OptionI64 { some(i64); none; }\n"
+        );
+    }
+
+    #[test]
+    fn a_leaf_layout_has_no_line_of_its_own() {
+        let mut program = Program::new();
+        program.layouts.push(Layout::Leaf(Ty::I64));
+        program.layouts.push(Layout::Leaf(Ty::Ptr));
+        program.layouts.push(Layout::Struct {
+            name: "Node".to_string(),
+            fields: vec![LayoutId::new(0), LayoutId::new(1)],
+        });
+        assert_eq!(
+            print_program(&program),
+            "layout Node = struct { i64, ptr }\n"
+        );
+    }
+
+    #[test]
+    fn an_empty_struct_prints_empty_braces() {
+        let mut program = Program::new();
+        program.layouts.push(Layout::Struct {
+            name: "Unit".to_string(),
+            fields: Vec::new(),
+        });
+        assert_eq!(print_program(&program), "layout Unit = struct { }\n");
+    }
+
+    #[test]
+    fn a_symbol_with_no_result_has_no_arrow() {
+        let mut program = Program::new();
+        program.symbols.push(crate::rir::Symbol {
+            name: "exit".to_string(),
+            params: vec![CType::Leaf(Ty::I64)],
+            result: None,
+        });
+        assert_eq!(print_program(&program), "symbol exit(i64)\n");
+    }
+
+    #[test]
+    fn the_escapes_of_a_string_are_the_six_of_the_language() {
+        assert_eq!(escape(b"a\n\t\\\"\0b"), "a\\n\\t\\\\\\\"\\0b");
+        assert_eq!(escape(&[0xff, 0x01, b'z']), "\\xff\\x01z");
+    }
+
+    #[test]
+    fn an_unknown_id_prints_a_question_mark() {
+        let mut program = Program::new();
+        program.main = Some(FuncId::new(4));
+        assert_eq!(print_program(&program), "main = ?4\n");
+        assert_eq!(ty_text(&program, Ty::Variant(VariantId::new(1))), "?1");
+        assert_eq!(layout_text(&program, LayoutId::new(0)), "?0");
+        let mut out = String::new();
+        print_op(&program, &Op::ConstString(StringId::new(2)), &mut out);
+        assert_eq!(out, "string s2");
+    }
+}

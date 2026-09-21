@@ -1,0 +1,38 @@
+variant Dec { yes; no; }
+
+function start() -> () {
+b0():
+    v0 = const 10
+    v1 = call even(v0)
+    return
+}
+
+function even(v0: i64) -> (i64) cycle 0 {
+b0(v0: i64):
+    v1 = const 0
+    v2 = equal v0, v1 : Dec
+    switch v2 { yes => b1, no => b2 }
+b1():
+    v3 = const 1
+    return v3
+b2():
+    v4 = const 1
+    v5 = sub nowrap v0, v4
+    tailcall odd(v5)
+}
+
+function odd(v0: i64) -> (i64) cycle 0 {
+b0(v0: i64):
+    v1 = const 0
+    v2 = equal v0, v1 : Dec
+    switch v2 { yes => b1, no => b2 }
+b1():
+    v3 = const 0
+    return v3
+b2():
+    v4 = const 1
+    v5 = sub nowrap v0, v4
+    tailcall even(v5)
+}
+
+main = start

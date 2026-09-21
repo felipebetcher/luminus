@@ -1,0 +1,56 @@
+variant Dec { yes; no; }
+variant OptionI64 { some(i64); none; }
+layout Node = struct { i64, ptr }
+symbol puts(ptr) -> i64
+symbol pair(i64) -> Node
+symbol take(Node)
+string s0 = "found\n"
+
+function every(v0: ptr, v1: i64) -> (i64) {
+b0(v0: ptr, v1: i64):
+    v2 = const 3
+    v3 = null
+    v4 = string s0
+    v5 = code every
+    v6 = sizeof Node
+    v7 = add v1, v2
+    v8 = add nowrap v1, v2
+    v9 = sub v1, v2
+    v10 = sub nowrap v1, v2
+    v11 = mul v1, v2
+    v12 = mul nowrap v1, v2
+    v13 = shr v1, 3
+    v14 = add checked v1, v2 : OptionI64
+    v15 = mul checked v1, v2 : OptionI64
+    v16 = less v1, v2 : Dec
+    v17 = equal v1, v2 : Dec
+    v18 = make OptionI64.some(v2)
+    v19 = fieldaddr v0, Node, 1
+    v20 = elemaddr v0, i64, v1
+    v21 = elemaddr inbounds v0, i64, v1
+    v22 = load v21 : i64
+    store v21, v22
+    v23 = call every(v0, v1)
+    v24 = callcode v5(v0, v1) : (ptr, i64) -> (i64)
+    v25 = callsymbol puts(v4)
+    v26, v27 = callsymbol pair(v2)
+    callsymbol take(Node{v2, v3})
+    switch v16 { yes => b1, no => b2 }
+b1():
+    jump b3(v22)
+b2():
+    unreachable
+b3(v28: i64):
+    switch v18 { some => b4, none => b5 }
+b4(v29: i64):
+    return v29
+b5():
+    tailcall every(v0, v1)
+}
+
+function start() -> () {
+b0():
+    return
+}
+
+main = start
