@@ -192,7 +192,8 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M2.3 | done |
 | M2.2 | done |
 | M2.4b | done |
-| M2.4 | merged with its round; its review is running |
+| M2.4 | merged and reviewed; the round on the review's findings is running |
+| M2.5, M2.6 (wave B-1) | running |
 | G3 | written |
 | First part of G5: the runtime IR, track B | written |
 | M5.B1 | done |
