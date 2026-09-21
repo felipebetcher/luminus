@@ -3,7 +3,7 @@ error[LUS2002]: cannot infer: the checker cannot work out `?537`
    |
 10 | bad: Eq(Nat, zero, zero) = cong(same);   //~ ERROR LUS2002
    |                            ^^^^^^^^^^
-   = type: function (x: Nat) -> Nat
+   = type: Nat
    = unknown: ?537
    = waiting: `?537(0)` = `0`, `?537(0)` = `0`
 note: waits on `?537(0)` = `0`
