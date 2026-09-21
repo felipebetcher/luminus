@@ -1,10 +1,12 @@
-// An argument by name is checked while the telescope is walked, and the
-// positional ones only after that (lang.md 2.3, m2.md B6 steps 2 and 4).
-// Both arguments of this call are wrong: `Unit` is a type where a `List` is
-// expected, and `T: zero` gives a `Nat` where a `Type` is expected. The named
-// one is checked first, so the marker is on it although it comes second.
+// An argument by name is checked in step 3b of m2.md B6, after the result
+// type and before the positional ones (lang.md 2.3). Both arguments of this
+// call are wrong: `T: n` gives a `Nat` where a `Type` is expected, and `Unit`
+// is a type where a `List` is expected. The named one is checked first, so
+// the marker is on it although it comes second in the source.
 
-bad: Nat = length(
-    Unit,
-    T: zero,   //~ ERROR LUS2001
-);
+bad = function (* n: Nat) -> Nat {
+    length(
+        Unit,
+        T: n,   //~ ERROR LUS2001
+    );
+};
