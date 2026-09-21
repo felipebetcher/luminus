@@ -1,15 +1,18 @@
 // pool.lus
-// Counted sharing as a library. Depends on prelude.lus and memory.lus.
+// Counted sharing as a library.
 //
 // A pool is a ghost container for one resource that several owners share. The
 // type of the resource depends on how many shares exist: the content is R(shares).
 // That index is how a reference count in memory gets tied to the number of
 // handles alive. rc.lus is the client.
 //
-// Everything here is an extern with no runtime representation. Every operation
-// compiles to nothing, which is only right when the content has no size: a
-// permission, or a record of permissions like Cells in rc.lus. Nothing checks
-// that yet (lang.md, Open). The checker only sees the protocol:
+// Everything here is an `axiom`: no type has a size and no operation is an
+// instruction. That is only right when the content has no size either, a
+// permission or a record of permissions like Cells in rc.lus. So every
+// operation that handles the content asks for `flat`, the proof that R(shares)
+// has no size for every `shares`, and a hole fills it (lang.md 3.3). Without it
+// the checker rejects the axiom itself, because an axiom may only handle
+// values of no size. The checker only sees the protocol:
 //   - a Share is owned, so every share that is issued is eventually given back;
 //   - opening a pool absorbs one share and hands out the content;
 //   - closing demands the content for the number of shares then outside, and at
@@ -25,6 +28,8 @@
 // invariants. Here the same job is done by a linear token: open consumes
 // Pools(region) and only close or dissolve returns it.
 
+import memory (Heap);
+
 // ---- The token -------------------------------------------------------------
 // Pools(region) means "no pool of this region is open". If two tokens could
 // open the same pool, its content would exist twice, so a share only opens with
@@ -34,43 +39,45 @@
 // open_pools consumes a Heap for the reason given in lang.md 4.2: a token made
 // from nothing could be bound with `*`.
 
-extern Region: Type;
-extern Pools: function (0 region: Region) -> Type;
+pub axiom Region: Type;
+pub axiom Pools: function (region: Region) -> Type;
 
-extern open_pools: function (1 heap: Heap) -> tuple out (0 region: Region, 1 heap: Heap, 1 pools: Pools(out.region));
-extern close_pools: function (0 region: Region, 1 heap: Heap, 1 pools: Pools(region)) -> Heap;
+pub axiom open_pools: function (1 heap: Heap) -> tuple out (region: Region, 1 heap: Heap, 1 pools: Pools(out.region));
+pub axiom close_pools: function (region: Region, 1 heap: Heap, 1 pools: Pools(region)) -> Heap;
 
 // ---- Shares ----------------------------------------------------------------
 
 // One of the counted shares of a pool whose content family is R.
-extern Share: function (0 region: Region, 0 R: function (0 shares: Nat) -> Type) -> Type;
+pub axiom Share: function (region: Region, R: function (shares: Nat) -> Type) -> Type;
 
 // A pool that is open, with exactly `shares` shares outside.
-extern Opened: function (0 region: Region, 0 R: function (0 shares: Nat) -> Type, 0 shares: Nat) -> Type;
+pub axiom Opened: function (region: Region, R: function (shares: Nat) -> Type, shares: Nat) -> Type;
 
 // A new pool with one share. R cannot be inferred from the content, so calls
-// name it: pool_new(pools, content, R: function (shares) { ... }).
-extern pool_new: function (
-    0 region: Region,
-    0 R: function (0 shares: Nat) -> Type,
+// name it: pool.new(pools, content, _, R: function (shares) { ... }).
+pub axiom new: function (
+    region: Region,
+    R: function (shares: Nat) -> Type,
     1 pools: Pools(region),
     1 content: R(succ(zero)),
+    flat: function (shares: Nat) -> NoSize(R(shares)),
 ) -> tuple (1 pools: Pools(region), 1 share: Share(region, R));
 
 // The share is absorbed. `others` is how many shares stay outside, so the
 // content is the one for others + 1.
-extern open: function (
-    0 region: Region,
-    0 R: function (0 shares: Nat) -> Type,
+pub axiom open: function (
+    region: Region,
+    R: function (shares: Nat) -> Type,
     1 pools: Pools(region),
     1 share: Share(region, R),
-) -> tuple out (0 others: Nat, 1 opened: Opened(region, R, out.others), 1 content: R(succ(out.others)));
+    flat: function (shares: Nat) -> NoSize(R(shares)),
+) -> tuple out (others: Nat, 1 opened: Opened(region, R, out.others), 1 content: R(succ(out.others)));
 
 // One more share outside.
-extern issue: function (
-    0 region: Region,
-    0 R: function (0 shares: Nat) -> Type,
-    0 shares: Nat,
+pub axiom issue: function (
+    region: Region,
+    R: function (shares: Nat) -> Type,
+    shares: Nat,
     1 opened: Opened(region, R, shares),
 ) -> tuple (1 opened: Opened(region, R, succ(shares)), 1 share: Share(region, R));
 
@@ -78,19 +85,20 @@ extern issue: function (
 // be: a pool closed with no share outside could never be opened again, and its
 // content would be lost. With a family R that ignores its index that would be a
 // way to drop any owned value. With no share outside, the way out is dissolve.
-extern close: function (
-    0 region: Region,
-    0 R: function (0 shares: Nat) -> Type,
-    0 shares: Nat,
+pub axiom close: function (
+    region: Region,
+    R: function (shares: Nat) -> Type,
+    shares: Nat,
     1 opened: Opened(region, R, shares),
     1 content: R(shares),
-    0 outside: Lt(zero, shares),
+    flat: function (shares: Nat) -> NoSize(R(shares)),
+    outside: Lt(zero, shares),
 ) -> Pools(region);
 
 // No share is outside, so nobody can open this pool again. The caller keeps the
 // content.
-extern dissolve: function (
-    0 region: Region,
-    0 R: function (0 shares: Nat) -> Type,
+pub axiom dissolve: function (
+    region: Region,
+    R: function (shares: Nat) -> Type,
     1 opened: Opened(region, R, zero),
 ) -> Pools(region);

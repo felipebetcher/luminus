@@ -1,6 +1,5 @@
 // binary_search.lus
 // The Luminus version of binary_search.c and binary_search.rs.
-// Depends on prelude.lus, machine.lus, memory.lus, vec.lus.
 //
 // It follows the Rust file line by line: a half-open range [lower, upper), the
 // same midpoint, the same three-way test. The C file uses a closed range with
@@ -20,19 +19,21 @@
 // What it does not say: that `none` means the key is absent. That needs the
 // array to be sorted, and nothing here asks for a sorted array.
 
+import vec (Vec);
+
 // ---- Specification ---------------------------------------------------------
 
 // items[index] is key.
-Holds = type (0 items: List(u64), 0 key: u64, 0 index: u64) {
+Holds = type (items: List(u64), key: u64, index: u64) {
     holds(
-        0 in_bounds: Lt(nat(index), length(items)),
-        0 same: Eq(u64, nth(items, nat(index), in_bounds), key),
+        in_bounds: Lt(nat(index), length(items)),
+        same: Eq(u64, nth(items, nat(index), in_bounds), key),
     );
 };
 
 // Option<usize> in the Rust file, -1 or an index in the C file.
-Found = function (0 items: List(u64), 0 key: u64) -> Type {
-    Option(tuple out (* index: u64, 0 holds: Holds(items, key, out.index)));
+Found = function (items: List(u64), key: u64) -> Type {
+    Option(tuple out (* index: u64, holds: Holds(items, key, out.index)));
 };
 
 // ---- The loop --------------------------------------------------------------
@@ -55,9 +56,9 @@ Found = function (0 items: List(u64), 0 key: u64) -> Type {
 //   left    mid - lower is half the width, and the width is not zero
 //   right   mid + 1 is above lower and not above upper
 
-pub binary_search = function (0 items: List(u64), 1 vector: Vec(u64, items), * key: u64)
+pub binary_search = function (items: List(u64), 1 vector: Vec(u64, items), * key: u64)
     -> tuple (1 found: Found(items, key), 1 vector: Vec(u64, items)) {
-    (count, count_ok, vector) = size(vector);
+    (count, count_ok, vector) = vec.size(vector);
     loop search(vector, lower: u64 = 0, upper = count, upper_ok: Le(nat(upper), length(items)) = _)
         decreases sub(nat(upper), nat(lower))
     {
@@ -66,7 +67,7 @@ pub binary_search = function (0 items: List(u64), 1 vector: Vec(u64, items), * k
         };
         mid = lower + (upper - lower) / 2;
         mid_ok: Lt(nat(mid), length(items)) = _;
-        (found, found_eq, vector) = get(vector, mid, copy_u64, in_bounds: mid_ok);
+        (found, found_eq, vector) = vec.get(vector, mid, copy_u64, in_bounds: mid_ok);
         match found == key {
             yes(same) => (some((mid, holds(trans(sym(found_eq), same)))), vector),
             no(_) => match key < found {

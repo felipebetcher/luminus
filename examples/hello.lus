@@ -1,22 +1,25 @@
 // hello.lus
-// A whole program. Depends on prelude.lus, machine.lus, memory.lus, effects.lus, vec.lus.
+// A whole program.
 //
 // main receives the World token and gives it back. Rebinding `world` after each
 // call is how effects are ordered: every call consumes the token and returns a
 // new one. The same goes for the Heap: it is opened from the World, threaded
 // through allocation, and closed at the end.
 
+import effects (World, puts, open_heap, close_heap);
+import vec;
+
 main = function (1 world: World) -> World {
     world = puts(world, "hello");
     world = puts(world, "world");
     (world, heap) = open_heap(world);
-    (heap, made) = new(heap, 16, T: u64);
+    (heap, made) = vec.new(heap, 16, T: u64);
     // No memory: there is nothing to free, so the program says so and ends.
     some(numbers) = made else {
         none => close_heap(puts(world, "out of memory"), heap),
     };
     // numbers : Vec(u64, nil). An empty Vec may be freed: length(nil) is
     // zero by computation, so the proof is refl.
-    heap = free(heap, numbers, refl);
+    heap = vec.free(heap, numbers, refl);
     close_heap(world, heap);
 };

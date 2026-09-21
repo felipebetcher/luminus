@@ -1,5 +1,5 @@
 // machine.lus
-// Machine integers. Depends on prelude.lus.
+// Machine integers. Like prelude.lus, this file is always in scope.
 //
 // A u64 is plain data: bind it with `*` everywhere. The checker reasons about it
 // through `nat`, its mathematical value, which only exists in erased positions.
@@ -8,48 +8,48 @@
 // operation. At runtime the operation is one instruction and the result is one
 // register.
 //
-// Everything here but pow2_64 is extern: the types below are what the program
-// assumes about the machine. `nat`, `pow2_64`, `u64_bound`, `nat_inj` and
-// `copy_u64` are only ever used in erased positions, so the backend never needs
-// them. The operations are in the backend's table of instructions (lang.md
-// section 5): each one is lowered in place and none is a call.
+// Everything here but pow2_64 is assumed about the machine. What exists when
+// the program runs is `extern`: the type u64 and the operations, which are in
+// the backend's table of instructions (lang.md section 5), so each one is
+// lowered in place and none is a call. What only the checker sees is `axiom`:
+// `nat`, `u64_bound`, `nat_inj` and `copy_u64`.
 //
 // The operators of lang.md 2.12 are these externs: `+` is add_u64, `-` is
 // sub_u64, `/ 2` is half_u64, `<` is lt_u64, `==` is eq_u64. An operator leaves
 // the proof argument as a hole `_`, which the checker decides (lang.md 3.1).
 // Call the extern by name when the equation it returns has to be named.
 
-extern u64: Type;
-extern nat: function (0 x: u64) -> Nat;          // nat(literal) reduces to the literal
-pow2_64: Nat = 18446744073709551616;
-extern u64_bound: function (0 x: u64) -> Lt(nat(x), pow2_64);
-extern copy_u64: Copy(u64);
+pub extern u64: Type;
+pub axiom nat: function (x: u64) -> Nat;          // nat(literal) reduces to the literal
+pub pow2_64: Nat = 18446744073709551616;
+pub axiom u64_bound: function (x: u64) -> Lt(nat(x), pow2_64);
+pub axiom copy_u64: Copy(u64);
 
 // Two u64 with the same value are the same u64. With it the `no` branch of `==`
 // is a fact about numbers: a hole reads Not(Eq(u64, a, b)) as "nat(a) is not
 // nat(b)" (lang.md 3.1). Without it a loop that runs while index != count has
 // nothing to show that it ends.
-extern nat_inj: function (0 a: u64, 0 b: u64, 0 same: Eq(Nat, nat(a), nat(b))) -> Eq(u64, a, b);
+pub axiom nat_inj: function (a: u64, b: u64, same: Eq(Nat, nat(a), nat(b))) -> Eq(u64, a, b);
 
 // One comparison. The proof or refutation is free: Dec is a tag.
-extern lt_u64: function (* a: u64, * b: u64) -> Dec(Lt(nat(a), nat(b)));
-extern eq_u64: function (* a: u64, * b: u64) -> Dec(Eq(u64, a, b));
+pub extern lt_u64: function (* a: u64, * b: u64) -> Dec(Lt(nat(a), nat(b)));
+pub extern eq_u64: function (* a: u64, * b: u64) -> Dec(Eq(u64, a, b));
 
 // x + 1, given that it fits.
-extern succ_u64: function (* x: u64, 0 no_overflow: Lt(succ(nat(x)), pow2_64))
-    -> tuple out (* y: u64, 0 eq: Eq(Nat, nat(out.y), succ(nat(x))));
+pub extern succ_u64: function (* x: u64, no_overflow: Lt(succ(nat(x)), pow2_64))
+    -> tuple out (* y: u64, eq: Eq(Nat, nat(out.y), succ(nat(x))));
 
 // a - b, given that b is not above a.
-extern sub_u64: function (* a: u64, * b: u64, 0 no_underflow: Le(nat(b), nat(a)))
-    -> tuple out (* diff: u64, 0 eq: Eq(Nat, nat(out.diff), sub(nat(a), nat(b))));
+pub extern sub_u64: function (* a: u64, * b: u64, no_underflow: Le(nat(b), nat(a)))
+    -> tuple out (* diff: u64, eq: Eq(Nat, nat(out.diff), sub(nat(a), nat(b))));
 
 // x / 2. One shift. It has no precondition because it cannot go wrong.
-extern half_u64: function (* x: u64) -> tuple out (* h: u64, 0 eq: Eq(Nat, nat(out.h), half(nat(x))));
+pub extern half_u64: function (* x: u64) -> tuple out (* h: u64, eq: Eq(Nat, nat(out.h), half(nat(x))));
 
 // a + b, given that it fits.
-extern add_u64: function (* a: u64, * b: u64, 0 no_overflow: Lt(add(nat(a), nat(b)), pow2_64))
-    -> tuple out (* sum: u64, 0 eq: Eq(Nat, nat(out.sum), add(nat(a), nat(b))));
+pub extern add_u64: function (* a: u64, * b: u64, no_overflow: Lt(add(nat(a), nat(b)), pow2_64))
+    -> tuple out (* sum: u64, eq: Eq(Nat, nat(out.sum), add(nat(a), nat(b))));
 
 // When no proof is at hand: the checked variant decides at runtime.
-extern add_u64_checked: function (* a: u64, * b: u64)
-    -> Option(tuple out (* sum: u64, 0 eq: Eq(Nat, nat(out.sum), add(nat(a), nat(b)))));
+pub extern add_u64_checked: function (* a: u64, * b: u64)
+    -> Option(tuple out (* sum: u64, eq: Eq(Nat, nat(out.sum), add(nat(a), nat(b)))));
