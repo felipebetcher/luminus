@@ -14,6 +14,12 @@
 //! caller. Conversion itself only reads: every `&mut Cx` it holds is passed on
 //! to the handler and nowhere else.
 //!
+//! **An id is a shortcut, never the meaning.** Two local functions with
+//! different `FixId`s are compared by what they hold, because `quote` and the
+//! renaming of B5 build a copy with `add_fix` and a copy has a new id: a value
+//! has to be convertible with its own quotation. The same id is only the cheap
+//! answer, where what they captured is all that is left to compare.
+//!
 //! **The level equalities are a transaction.** `Sort(a)` against `Sort(b)`
 //! gathers `a = b` instead of writing it, and the graph takes the whole list,
 //! in order, only when the comparison comes out `Equal`: those constraints are
@@ -384,8 +390,8 @@ impl Conversion<'_> {
         self.values(at, &left, &right)
     }
 
-    /// Two glued calls of the same thing, compared without unfolding: the
-    /// environments of a local function, then the spines.
+    /// Two glued calls of the same thing, compared without unfolding: what the
+    /// head holds, then the spines.
     fn glued(
         &mut self,
         at: At,
@@ -394,14 +400,114 @@ impl Conversion<'_> {
         right: (&UnfoldHead, &Spine),
     ) -> Result<Conv, CoreError> {
         let mut places = Places::default();
-        if let (UnfoldHead::Fix(_, left_env), UnfoldHead::Fix(_, right_env)) = (left.0, right.0) {
-            let captured = self.envs(at, here, left_env, right_env)?;
-            if let Some(settled) = places.add(captured) {
+        if let (UnfoldHead::Fix(left_id, left_env), UnfoldHead::Fix(right_id, right_env)) =
+            (left.0, right.0)
+        {
+            let heads =
+                self.local_functions(at, here, (*left_id, left_env), (*right_id, right_env))?;
+            if let Some(settled) = places.add(heads) {
                 return Ok(settled);
             }
         }
         let spines = self.spines(at, here, left.1, right.1)?;
         Ok(places.add(spines).unwrap_or_else(|| places.done()))
+    }
+
+    /// Two local functions. The same id is the cheap answer: the two are the
+    /// same term, so only what they captured is left to compare. Two ids are
+    /// not a difference, because `quote` and the renaming of B5 give a copy a
+    /// new id, and a value has to be convertible with its own quotation.
+    fn local_functions(
+        &mut self,
+        at: At,
+        here: (&Value, &Value),
+        left: (FixId, &Env),
+        right: (FixId, &Env),
+    ) -> Result<Conv, CoreError> {
+        if left.0 == right.0 {
+            return self.envs(at, here, left.1, right.1);
+        }
+        self.fix_parts(at, here, left, right)
+    }
+
+    /// Two local functions with different ids, compared by what they hold:
+    /// the kind, whether they unfold, the telescope binder by binder, the
+    /// result, and the body.
+    ///
+    /// The telescope and the result stand where the `Fix` does; the body
+    /// stands under the binders and then the function itself (m2.md A3). So
+    /// both sides are opened under the same fresh variables, and the body
+    /// under one more that stands for the function on both sides: that is
+    /// what makes two recursive bodies comparable with nothing unfolded.
+    /// Every part is evaluated under its own side's environment, so what the
+    /// two captured is compared as far as the parts read it, and no further.
+    fn fix_parts(
+        &mut self,
+        at: At,
+        here: (&Value, &Value),
+        left: (FixId, &Env),
+        right: (FixId, &Env),
+    ) -> Result<Conv, CoreError> {
+        let left_data = self.cx.store().fix_data(left.0).ok_or(CoreError::BadId)?;
+        let right_data = self.cx.store().fix_data(right.0).ok_or(CoreError::BadId)?;
+        // The name is for printing, and no rule of the core reads one.
+        if left_data.kind != right_data.kind || left_data.unfold != right_data.unfold {
+            return Ok(self.different(here.0, here.1));
+        }
+        let left_closure = Closure {
+            env: left.1.clone(),
+            telescope: left_data.telescope,
+            body: left_data.body,
+        };
+        let right_closure = Closure {
+            env: right.1.clone(),
+            telescope: right_data.telescope,
+            body: right_data.body,
+        };
+
+        let mut places = Places::default();
+        let binders = self.binders(at, here, &left_closure, &right_closure)?;
+        if let Some(settled) = places.add(binders) {
+            return Ok(settled);
+        }
+
+        let count = self.cx.store().telescope_len(left_data.telescope);
+        let fresh = fresh_values(at.depth, count);
+        let left_result = close_body(
+            self.cx,
+            &Closure {
+                body: left_data.result,
+                ..left_closure.clone()
+            },
+            &fresh,
+            at.rec,
+        )?;
+        let right_result = close_body(
+            self.cx,
+            &Closure {
+                body: right_data.result,
+                ..right_closure.clone()
+            },
+            &fresh,
+            at.rec,
+        )?;
+        let result = self.step(Step::Result, |run| {
+            run.values(at.under(count), &left_result, &right_result)
+        })?;
+        if let Some(settled) = places.add(result) {
+            return Ok(settled);
+        }
+
+        // One variable stands for the function on both sides, so a call of
+        // itself on the left and one on the right are the same variable.
+        let mut under = fresh.to_vec();
+        under.push(Value::var(Lvl(at.depth.0.saturating_add(count))));
+        let left_body = close_body(self.cx, &left_closure, &under, at.rec)?;
+        let right_body = close_body(self.cx, &right_closure, &under, at.rec)?;
+        let body = self.step(Step::Result, |run| {
+            run.values(at.under(count.saturating_add(1)), &left_body, &right_body)
+        })?;
+        Ok(places.add(body).unwrap_or_else(|| places.done()))
     }
 
     // ---- metavariables -----------------------------------------------------
@@ -600,11 +706,14 @@ impl Conversion<'_> {
             (Head::Global(left_id), Head::Global(right_id)) if left_id == right_id => {
                 Ok(Conv::Equal)
             }
-            (Head::Fix(left_id, left_env), Head::Fix(right_id, right_env))
-                if left_id == right_id =>
-            {
-                let (left, right) = (bare(left), bare(right));
-                self.envs(at, (&left, &right), left_env, right_env)
+            (Head::Fix(left_id, left_env), Head::Fix(right_id, right_env)) => {
+                let (bare_left, bare_right) = (bare(left), bare(right));
+                self.local_functions(
+                    at,
+                    (&bare_left, &bare_right),
+                    (*left_id, left_env),
+                    (*right_id, right_env),
+                )
             }
             _ => {
                 let (left, right) = (bare(left), bare(right));
@@ -959,12 +1068,15 @@ impl Places {
     }
 }
 
-/// True when two glued calls are calls of the same thing. For a local function
-/// the environment it was made in is compared apart, as part of the attempt.
+/// True when two glued calls may be compared without unfolding. Two calls of
+/// one global are; so are two calls of local functions, whether or not they
+/// are the same one, because a local function is compared by what it holds and
+/// an id is only a shortcut for "the same term". What the head holds is
+/// compared apart, as part of the attempt.
 fn same_head(left: &UnfoldHead, right: &UnfoldHead) -> bool {
     match (left, right) {
         (UnfoldHead::Global(left), UnfoldHead::Global(right)) => left == right,
-        (UnfoldHead::Fix(left, _), UnfoldHead::Fix(right, _)) => left == right,
+        (UnfoldHead::Fix(..), UnfoldHead::Fix(..)) => true,
         _ => false,
     }
 }

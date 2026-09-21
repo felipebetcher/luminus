@@ -9,15 +9,15 @@ use std::path::PathBuf;
 use lus_core::conv::{Conv, ConvAt, ConvMode, FlexHandler, NoSolving, Step, convert};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval, force};
-use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, MetaId, Name, Origin, TermId};
+use lus_core::ids::{CtorId, FixId, GlobalId, Lvl, Mark, MetaId, Name, Origin, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::meta::MetaMode;
 use lus_core::nat::BigUint;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, Term, Unfold};
+use lus_core::term::{Binder, FixKind, Term, Unfold};
 use lus_core::testing::{Arm, Prelude};
-use lus_core::value::{Args, Elim, Env, Head, Spine, Value};
+use lus_core::value::{Args, Elim, Env, Head, Spine, UnfoldHead, Value};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -343,6 +343,204 @@ fn two_opaque_local_functions_compare_what_they_captured() {
         other => panic!("{}", kind(other)),
     }
     assert_eq!(run.both_ways(1, &here, &there), "different");
+}
+
+// ---- local functions --------------------------------------------------------
+
+/// What a test's local function is made of. Its body stands under the binder
+/// and then the function itself (m2.md A3), so in the body `go` is index 0,
+/// `n` is index 1, and a variable of the context around it is index 2.
+struct Local<'a> {
+    name: &'a str,
+    kind: FixKind,
+    mark: Mark,
+    binder: TermId,
+    body: TermId,
+    unfold: Unfold,
+}
+
+impl Local<'_> {
+    /// `function go(* n: Nat) -> Nat { body; }`, transparent.
+    fn new(nat_ty: TermId, body: TermId) -> Local<'static> {
+        Local {
+            name: "go",
+            kind: FixKind::Function,
+            mark: Mark::Many,
+            binder: nat_ty,
+            body,
+            unfold: Unfold::Transparent,
+        }
+    }
+}
+
+/// The term of such a function. Every call makes a new `FixId`, as `quote`
+/// and the renaming of B5 do.
+fn local(p: &mut Prelude, it: Local<'_>) -> TermId {
+    let binder = p.b.binder(it.mark, "n", it.binder);
+    let result = p.nat_ty;
+    p.b.fix_of_kind(it.name, it.kind, &[binder], result, it.body, it.unfold)
+}
+
+/// The id of a local function value, glued or stuck.
+fn fix_id(value: &Value) -> Option<FixId> {
+    match value {
+        Value::Unfold(UnfoldHead::Fix(id, _), _, _) => Some(*id),
+        Value::Rigid(Head::Fix(id, _), _) => Some(*id),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_local_function_is_equal_to_its_own_quotation() {
+    for unfold in [Unfold::Transparent, Unfold::Opaque] {
+        let mut p = Prelude::new(true);
+        // function go(n: Nat) -> Nat { go(k); }: it calls itself, and `k` is
+        // a variable of the context it was written in.
+        let itself = p.b.var(0);
+        let captured = p.b.var(2);
+        let body = p.b.app(itself, &[captured]);
+        let nat_ty = p.nat_ty;
+        let it = Local {
+            unfold,
+            ..Local::new(nat_ty, body)
+        };
+        let term = local(&mut p, it);
+
+        let mut run = Run::of(p);
+        // One variable stands in the context: `k`.
+        let value = run.value(term, 1);
+        let quoted = ok(quote(&mut run.cx, Lvl(1), &value, QuoteMode::Folded));
+        let again = ok(eval(&run.cx, &context(1), quoted));
+        // The copy is another term, so an id is no answer by itself.
+        assert!(fix_id(&value).is_some(), "{value:?}");
+        assert_ne!(fix_id(&value), fix_id(&again), "the copy kept the id");
+
+        let before = run.cx.forces();
+        assert_eq!(run.both_ways(1, &value, &again), "equal");
+        // Comparing the two never runs the recursive body.
+        assert_eq!(run.cx.forces(), before, "it unfolded a recursive function");
+    }
+}
+
+#[test]
+fn two_local_functions_that_differ_in_what_they_hold_are_different() {
+    let mut p = Prelude::new(true);
+    let nat_ty = p.nat_ty;
+    let sort = p.b.sort();
+    let other = p.b.axiom("Other", sort);
+    let other_ty = p.b.global(other);
+    let body = p.b.var(1);
+    let inner = p.b.var(1);
+    let other_body = p.successor(inner);
+    // Every one of these is `unbounded` but the last, so nothing unfolds and
+    // what comes out is the structural answer. The body calls nothing, so the
+    // one that does unfold ends.
+    let opaque = |body| Local {
+        unfold: Unfold::Opaque,
+        ..Local::new(nat_ty, body)
+    };
+    let it = opaque(body);
+    let plain = local(&mut p, it);
+    let it = opaque(body);
+    let same = local(&mut p, it);
+    let it = opaque(other_body);
+    let by_body = local(&mut p, it);
+    let it = Local {
+        binder: other_ty,
+        ..opaque(body)
+    };
+    let by_binder = local(&mut p, it);
+    let it = Local {
+        mark: Mark::One,
+        ..opaque(body)
+    };
+    let by_mark = local(&mut p, it);
+    let it = Local {
+        kind: FixKind::Loop,
+        ..opaque(body)
+    };
+    let by_kind = local(&mut p, it);
+    let it = Local {
+        name: "other",
+        ..opaque(body)
+    };
+    let by_name = local(&mut p, it);
+    let it = Local::new(nat_ty, body);
+    let by_unfold = local(&mut p, it);
+
+    let mut run = Run::of(p);
+    let plain = run.value(plain, 0);
+    for (label, term) in [
+        ("the same parts under another id", same),
+        ("the name, which no rule reads", by_name),
+    ] {
+        let other = run.value(term, 0);
+        assert_ne!(fix_id(&plain), fix_id(&other), "{label}");
+        assert_eq!(run.both_ways(0, &plain, &other), "equal", "{label}");
+    }
+    for (label, term) in [
+        ("the body", by_body),
+        ("the type of a binder", by_binder),
+        ("the mark of a binder", by_mark),
+        ("the kind", by_kind),
+        ("whether it unfolds", by_unfold),
+    ] {
+        let other = run.value(term, 0);
+        assert_eq!(run.both_ways(0, &plain, &other), "different", "{label}");
+    }
+}
+
+#[test]
+fn two_local_functions_that_captured_other_values_are_different() {
+    let mut p = Prelude::new(true);
+    let nat_ty = p.nat_ty;
+    // function go(n: Nat) -> Nat unbounded { succ(k); }: it reads `k` from
+    // the context around it and calls nothing.
+    let captured = p.b.var(2);
+    let body = p.successor(captured);
+    let it = Local {
+        unfold: Unfold::Opaque,
+        ..Local::new(nat_ty, body)
+    };
+    let one = local(&mut p, it);
+    let it = Local {
+        unfold: Unfold::Opaque,
+        ..Local::new(nat_ty, body)
+    };
+    let two = local(&mut p, it);
+
+    let mut run = Run::of(p);
+    let here = ok(eval(&run.cx, &context(1), one));
+    let same = ok(eval(&run.cx, &context(1), two));
+    let there = ok(eval(&run.cx, &Env::empty().push(Value::Nat(big(7))), two));
+    assert_ne!(fix_id(&here), fix_id(&same));
+    assert_eq!(run.both_ways(1, &here, &same), "equal");
+    assert_eq!(run.both_ways(1, &here, &there), "different");
+}
+
+#[test]
+fn two_local_functions_that_are_equal_only_after_unfolding_still_are() {
+    let mut p = Prelude::new(true);
+    let nat_ty = p.nat_ty;
+    // function go(n) { succ(n); } against function go(n) { add(1, n); }.
+    let n = p.b.var(1);
+    let succ_body = p.successor(n);
+    let one = p.b.nat_lit(1);
+    let n = p.b.var(1);
+    let add_body = p.call(p.add, &[one, n]);
+    let it = Local::new(nat_ty, succ_body);
+    let left = local(&mut p, it);
+    let it = Local::new(nat_ty, add_body);
+    let right = local(&mut p, it);
+
+    let mut run = Run::of(p);
+    let (left, right) = (run.value(left, 0), run.value(right, 0));
+    let before = run.cx.forces();
+    assert_eq!(run.both_ways(0, &left, &right), "equal");
+    assert!(
+        run.cx.forces() > before,
+        "the structural attempt should have failed and unfolded"
+    );
 }
 
 // ---- telescopes -------------------------------------------------------------
