@@ -211,7 +211,7 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M6.B1 | running |
 | M3.1 | merged; its review is running |
 | M3.2, M3.3, M3.4 | done |
-| M3.5 | running |
+| M3.5 | done: 51 cases, 9 of them wait for part C of M2 |
 | M6.B2 | done |
 | M3: `check/mod.rs` | written |
 | G2 part C (`m2c.md`) | written |
