@@ -185,7 +185,8 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | The test cases of M1 | done |
 | M1.1 | done |
 | M1.2 | done |
-| M1.3 | merged; a wording round and the review of M1 are running |
+| M1.3 | done |
+| M1 reviewed; two rounds on its findings | running |
 | G2 parts A and B | written |
 | M2.1 | done |
 | M2.3 | done |
@@ -197,8 +198,9 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M5.B1 | done |
 | M5.B3 | done |
 | M5.B4 | done |
-| M5.B2 | done; one small round is running |
-| M5.B5, M5.B6 (wave B-3) | running |
+| M5.B2 | done |
+| M5.B6 | done |
+| M5.B5 | running |
 | G2 part C (`m2c.md`) | written |
 | G4 (`m4.md`) | written |
 | The rest of G5, G6 | not started |
