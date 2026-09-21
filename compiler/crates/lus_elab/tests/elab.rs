@@ -617,21 +617,19 @@ fn a_self_name_with_a_declared_type_is_the_definition() {
 
 // ---- the stubs of wave B-2 --------------------------------------------------
 
-/// Each form that wave B-2 builds gives LUS9001 and no crash.
+/// Each form that wave B-2 has still to build gives LUS9001 and no crash.
+///
+/// A row goes away as its package lands: M2.8 built the `match` and the
+/// pattern binding, whose rules are pinned in `tests/elab_match.rs`.
 #[test]
 fn every_form_that_is_not_built_yet_says_so() {
     let cases = [
-        // A `type` definition is built: M2.7 replaced its stub, and
-        // `elab_inductive.rs` has the tests of the form.
-        // The tuple type of this list is built: M2.9 replaced its stub, and
-        // `elab_forms.rs` has the tests of the form.
-        ("pub n: Nat = match one { };\n", "a `match`"),
+        // A `type` definition, a tuple type, a `match` and a binding that takes
+        // a value apart are built: wave B-2 replaced their stubs, and
+        // `elab_inductive.rs`, `elab_forms.rs` and `elab_match.rs` have the
+        // tests of the forms.
         ("pub n: Nat = one + one;\n", "an operator"),
         ("pub n: Nat = \"text\";\n", "a string literal"),
-        (
-            "pub n: Nat = { (a, b) = one; one; };\n",
-            "a binding that takes a value apart",
-        ),
     ];
     for (text, what) in cases {
         let out = with_calls(text);

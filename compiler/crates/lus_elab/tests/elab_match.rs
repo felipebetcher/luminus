@@ -1,0 +1,1081 @@
+//! The tests of M2.8: `match`, index unification in the elaborator, and the
+//! pattern binding (m2.md B11, `lang.md` 2.6 and 2.7).
+//!
+//! `type` is M2.7, so the types a test matches on are put behind the `axiom`s
+//! of a prelude written here, exactly as `elab_lib` puts `Nat` behind its own.
+//! The section at the end holds what needs another package of wave B-2 and is
+//! gated on [`WAVE_B2_MERGED`].
+
+mod elab_lib;
+
+use lus_core::ids::{CtorId, Ix, Mark, Origin, TermId, TypeConId};
+use lus_core::signature::{CtorDecl, GlobalDecl, GlobalKind, TypeConDecl};
+use lus_core::term::{Binder, Term, Unfold};
+use lus_diag::diagnostic::{Data, Diagnostic};
+use lus_elab::ctx::{CtorInfo, Ctx, TypeInfo};
+use lus_elab::items::ItemRef;
+use lus_elab::session::Session;
+use lus_elab::{dump, top};
+use lus_syntax::intern::Symbol;
+
+/// True once the rest of wave B-2 is merged, so that a test which needs
+/// `type`, a tuple, a lambda or a path from the source can run. The
+/// orchestrator flips it at the merge.
+const WAVE_B2_MERGED: bool = false;
+
+/// The `prelude` every test of this file gets. Each `axiom` has an inductive
+/// type put behind it by [`prepare`].
+const PRELUDE: &str = "\
+pub axiom Nat: Type;
+pub axiom Empty: Type;
+pub axiom Option: function (T: Type) -> Type;
+pub axiom Eq: function (T: Type, left: T, right: T) -> Type;
+pub axiom Vec: function (T: Type, len: Nat) -> Type;
+pub axiom Le: function (m: Nat, n: Nat) -> Type;
+pub axiom add: function (* a: Nat, * b: Nat) -> Nat;
+pub axiom up: function (* n: Nat) -> Nat;
+pub axiom same: function (T: Type, * x: T) -> Eq(T, x, x);
+pub axiom rebuild: function (T: Type, k: Nat, * h: T, * t: Vec(T, k)) -> Vec(T, up(k));
+pub axiom told: function (l: Nat, r: Nat, * e: Eq(Nat, add(l, r), add(l, r))) -> Nat;
+";
+
+/// The `machine` every test gets, which nothing here uses but the run reads.
+const MACHINE: &str = "pub extern u64: Type;\n";
+
+/// What one run left.
+struct Out {
+    diagnostics: Vec<Diagnostic>,
+    dump: String,
+}
+
+impl Out {
+    /// The code of each error, in order.
+    fn codes(&self) -> Vec<String> {
+        self.diagnostics
+            .iter()
+            .map(|diag| diag.code.to_string())
+            .collect()
+    }
+
+    /// The only error of the run.
+    fn only(&self) -> &Diagnostic {
+        assert_eq!(
+            self.diagnostics.len(),
+            1,
+            "expected one error, found {:?}",
+            self.codes()
+        );
+        &self.diagnostics[0]
+    }
+
+    /// One data field of the only error, as text.
+    fn field(&self, key: &str) -> Vec<String> {
+        let Some((_, value)) = self.only().data.iter().find(|(name, _)| *name == key) else {
+            return Vec::new();
+        };
+        match value {
+            Data::Str(text) => vec![text.clone()],
+            Data::List(items) => items
+                .iter()
+                .map(|item| match item {
+                    Data::Str(text) => text.clone(),
+                    other => format!("{other:?}"),
+                })
+                .collect(),
+            Data::Map(entries) => entries.iter().map(|(name, _)| name.clone()).collect(),
+        }
+    }
+
+    /// The 1-based line the only error points at.
+    fn line(&self, source: &str) -> usize {
+        let offset = self.only().loc.span.start as usize;
+        source
+            .get(..offset.min(source.len()))
+            .unwrap_or("")
+            .lines()
+            .count()
+            .max(1)
+    }
+
+    /// The body of one definition of the dump, as it was written out.
+    fn body(&self, name: &str) -> String {
+        let head = format!("{name} = ");
+        self.dump
+            .lines()
+            .find_map(|line| line.strip_prefix(head.as_str()))
+            .unwrap_or_default()
+            .to_string()
+    }
+}
+
+/// One file `main.lus` over the prelude of this file.
+fn main(text: &str) -> Out {
+    run(&[("main.lus", text)])
+}
+
+/// The same, with files of the caller's own.
+fn run(files: &[(&str, &str)]) -> Out {
+    let mut all: Vec<(&str, &str)> =
+        vec![("lib/prelude.lus", PRELUDE), ("lib/machine.lus", MACHINE)];
+    all.extend_from_slice(files);
+    let mut session = elab_lib::session(&all);
+    let phase_one: Vec<String> = session
+        .diagnostics()
+        .iter()
+        .map(|diag| format!("{}: {}", diag.code, diag.message))
+        .collect();
+    assert!(phase_one.is_empty(), "phase 1 reported {phase_one:?}");
+    let names = Names::intern(&mut session);
+    let mut elaboration = top::elaborate_with(&session, move |ctx| prepare(ctx, &names));
+    let module = session.module_by_name("main");
+    let dump = match module {
+        Some(module) => dump::print_module(&mut elaboration, module),
+        None => String::new(),
+    };
+    Out {
+        diagnostics: elaboration.diagnostics().to_vec(),
+        dump,
+    }
+}
+
+// ---- the types behind the axioms --------------------------------------------
+
+/// The names of the constructors, interned before the run: nothing of the
+/// source writes them until M2.7 does.
+struct Names {
+    zero: Symbol,
+    succ: Symbol,
+    none: Symbol,
+    some: Symbol,
+    refl: Symbol,
+    nil: Symbol,
+    cons: Symbol,
+    le_refl: Symbol,
+    le_step: Symbol,
+}
+
+impl Names {
+    fn intern(session: &mut Session) -> Names {
+        Names {
+            zero: session.interner.intern("zero"),
+            succ: session.interner.intern("succ"),
+            none: session.interner.intern("none"),
+            some: session.interner.intern("some"),
+            refl: session.interner.intern("refl"),
+            nil: session.interner.intern("nil"),
+            cons: session.interner.intern("cons"),
+            le_refl: session.interner.intern("le_refl"),
+            le_step: session.interner.intern("le_step"),
+        }
+    }
+}
+
+/// Puts an inductive type behind each `axiom` of the prelude, as M2.7 will
+/// build them from `type`.
+fn prepare(ctx: &mut Ctx, names: &Names) {
+    let nat = with_nat(ctx, names);
+    with_empty(ctx);
+    with_option(ctx, names);
+    with_eq(ctx, names);
+    with_vec(ctx, names, nat);
+    with_le(ctx, names, nat);
+    with_up(ctx, nat);
+}
+
+/// `up = function (* n: Nat) -> Nat { succ(n); };`. A constructor written in
+/// an expression is M2.7, so a test that needs one calls this instead.
+fn with_up(ctx: &mut Ctx, nat: Option<TypeConId>) {
+    let (Some(nat), Some(item)) = (nat, item_named(ctx, "up")) else {
+        return;
+    };
+    let Some(succ) = ctx.cx().signature().builtins().succ else {
+        return;
+    };
+    let nat_ty = ctx.add(Term::TypeCon(nat), Origin::CHECKER);
+    let n = binder(ctx, Mark::Many, "n", nat_ty, false);
+    let result = ctx.add(Term::TypeCon(nat), Origin::CHECKER);
+    let telescope = ctx.cx_mut().store_mut().add_telescope(&[n]);
+    let ty = ctx.add(Term::Pi(telescope, result), Origin::CHECKER);
+    let applied = applied(ctx, Term::Ctor(succ), &[0]);
+    let body = ctx.add(Term::Lam(telescope, applied), Origin::CHECKER);
+    let name = ctx.made_name("up");
+    ctx.declare_global(
+        Some(item),
+        GlobalDecl {
+            name,
+            ty,
+            body: Some(body),
+            unfold: Unfold::Transparent,
+            kind: GlobalKind::Def,
+        },
+    );
+}
+
+/// `Nat = type Nat { zero; succ(* pred: Nat); };`, and the builtins.
+fn with_nat(ctx: &mut Ctx, names: &Names) -> Option<TypeConId> {
+    let nat = former(ctx, "Nat", &[], &[])?;
+    let nat_ty = ctx.add(Term::TypeCon(nat), Origin::CHECKER);
+    let zero = ctor(ctx, nat, "zero", &[], &[]);
+    let pred = binder(ctx, Mark::Many, "pred", nat_ty, false);
+    let succ = ctor(ctx, nat, "succ", &[pred], &[]);
+    visible(ctx, nat, &[(names.zero, zero), (names.succ, succ)]);
+    let builtins = ctx.cx_mut().signature_mut().builtins_mut();
+    builtins.nat = Some(nat);
+    builtins.zero = zero;
+    builtins.succ = succ;
+    Some(nat)
+}
+
+/// `Empty = type Empty { };`: a type with no constructor and so no value.
+fn with_empty(ctx: &mut Ctx) {
+    if let Some(empty) = former(ctx, "Empty", &[], &[]) {
+        visible(ctx, empty, &[]);
+    }
+}
+
+/// `Option = type Option(T: Type) { none; some(value: T); };`
+fn with_option(ctx: &mut Ctx, names: &Names) {
+    let sort = a_sort(ctx);
+    let param = binder(ctx, Mark::Erased, "T", sort, false);
+    let Some(option) = former(ctx, "Option", &[param], &[]) else {
+        return;
+    };
+    let none = ctor(ctx, option, "none", &[], &[]);
+    // Under the parameters, `T` is index 0.
+    let t = ctx.add(Term::Var(Ix(0)), Origin::CHECKER);
+    let value = binder(ctx, Mark::Many, "value", t, false);
+    let some = ctor(ctx, option, "some", &[value], &[]);
+    visible(ctx, option, &[(names.none, none), (names.some, some)]);
+}
+
+/// `Eq = type Eq(T: Type, left: T, right: T) { refl: Eq(T, left, left); };`,
+/// whose parameters are `T` and `left` and whose index is `right`.
+fn with_eq(ctx: &mut Ctx, names: &Names) {
+    let sort = a_sort(ctx);
+    let t_param = binder(ctx, Mark::Erased, "T", sort, false);
+    let t = ctx.add(Term::Var(Ix(0)), Origin::CHECKER);
+    let left = binder(ctx, Mark::Erased, "left", t, false);
+    // The index stands under the parameters, where `T` is index 1.
+    let t_again = ctx.add(Term::Var(Ix(1)), Origin::CHECKER);
+    let right = binder(ctx, Mark::Erased, "right", t_again, false);
+    let Some(eq) = former(ctx, "Eq", &[t_param, left], &[right]) else {
+        return;
+    };
+    // `refl : Eq(T, left, left)`: the one index is `left`, index 0 under the
+    // parameters and no field.
+    let same = ctx.add(Term::Var(Ix(0)), Origin::CHECKER);
+    let refl = ctor(ctx, eq, "refl", &[], &[same]);
+    visible(ctx, eq, &[(names.refl, refl)]);
+}
+
+/// `Vec = type Vec(T: Type, len: Nat) { nil: Vec(T, zero);
+/// cons(0 len: Nat, head: T, tail: Vec(T, len)): Vec(T, succ(len)); };`
+fn with_vec(ctx: &mut Ctx, names: &Names, nat: Option<TypeConId>) {
+    let Some(nat) = nat else {
+        return;
+    };
+    let sort = a_sort(ctx);
+    let t_param = binder(ctx, Mark::Erased, "T", sort, false);
+    let nat_ty = ctx.add(Term::TypeCon(nat), Origin::CHECKER);
+    let len_index = binder(ctx, Mark::Erased, "len", nat_ty, false);
+    let Some(vec) = former(ctx, "Vec", &[t_param], &[len_index]) else {
+        return;
+    };
+    let zero = ctx.cx().signature().builtins().zero;
+    let succ = ctx.cx().signature().builtins().succ;
+    let (Some(zero), Some(succ)) = (zero, succ) else {
+        return;
+    };
+    let nothing = ctx.add(Term::Ctor(zero), Origin::CHECKER);
+    let nil = ctor(ctx, vec, "nil", &[], &[nothing]);
+
+    // `len` is erased and its name occurs in the type of `tail`, so it is an
+    // implicit field (m2.md B6) and a pattern leaves it out.
+    let nat_ty = ctx.add(Term::TypeCon(nat), Origin::CHECKER);
+    let len = binder(ctx, Mark::Erased, "len", nat_ty, true);
+    // Under [T, len], `T` is index 1.
+    let t = ctx.add(Term::Var(Ix(1)), Origin::CHECKER);
+    let head = binder(ctx, Mark::Many, "head", t, false);
+    // Under [T, len, head]: `T` is 2 and `len` is 1.
+    let tail_ty = applied(ctx, Term::TypeCon(vec), &[2, 1]);
+    let tail = binder(ctx, Mark::Many, "tail", tail_ty, false);
+    // Under [T, len, head, tail]: `len` is 2.
+    let result = applied(ctx, Term::Ctor(succ), &[2]);
+    let cons = ctor(ctx, vec, "cons", &[len, head, tail], &[result]);
+    visible(ctx, vec, &[(names.nil, nil), (names.cons, cons)]);
+}
+
+/// `Le = type Le(m: Nat, n: Nat) { le_refl: Le(m, m);
+/// le_step(0 k: Nat, rest: Le(m, k)): Le(m, succ(k)); };`
+fn with_le(ctx: &mut Ctx, names: &Names, nat: Option<TypeConId>) {
+    let Some(nat) = nat else {
+        return;
+    };
+    let nat_ty = ctx.add(Term::TypeCon(nat), Origin::CHECKER);
+    let m = binder(ctx, Mark::Erased, "m", nat_ty, false);
+    let nat_ty = ctx.add(Term::TypeCon(nat), Origin::CHECKER);
+    let n = binder(ctx, Mark::Erased, "n", nat_ty, false);
+    let Some(le) = former(ctx, "Le", &[m], &[n]) else {
+        return;
+    };
+    let Some(succ) = ctx.cx().signature().builtins().succ else {
+        return;
+    };
+    // `le_refl : Le(m, m)`: the index is `m`, index 0 under the parameters.
+    let same = ctx.add(Term::Var(Ix(0)), Origin::CHECKER);
+    let le_refl = ctor(ctx, le, "le_refl", &[], &[same]);
+
+    let nat_ty = ctx.add(Term::TypeCon(nat), Origin::CHECKER);
+    let k = binder(ctx, Mark::Erased, "k", nat_ty, true);
+    // Under [m, k]: `m` is 1 and `k` is 0.
+    let rest_ty = applied(ctx, Term::TypeCon(le), &[1, 0]);
+    let rest = binder(ctx, Mark::Many, "rest", rest_ty, false);
+    // Under [m, k, rest]: `k` is 1.
+    let result = applied(ctx, Term::Ctor(succ), &[1]);
+    let le_step = ctor(ctx, le, "le_step", &[k, rest], &[result]);
+    visible(
+        ctx,
+        le,
+        &[(names.le_refl, le_refl), (names.le_step, le_step)],
+    );
+}
+
+// ---- the small pieces every type is built from ------------------------------
+
+/// Declares a type former and gives the `axiom` of that name in the prelude a
+/// body: the former applied to its own parameters and indices.
+fn former(ctx: &mut Ctx, text: &str, params: &[Binder], indices: &[Binder]) -> Option<TypeConId> {
+    let item = item_named(ctx, text)?;
+    let name = ctx.made_name(text);
+    let level = ctx.fresh_level();
+    let params_id = ctx.cx_mut().store_mut().add_telescope(params);
+    let indices_id = ctx.cx_mut().store_mut().add_telescope(indices);
+    let type_con = ctx.cx_mut().signature_mut().add_type_con(TypeConDecl {
+        name,
+        params: params_id,
+        indices: indices_id,
+        level,
+        ctors: Vec::new(),
+    });
+    let sort = ctx.add(Term::Sort(level), Origin::CHECKER);
+    let head = ctx.add(Term::TypeCon(type_con), Origin::CHECKER);
+    let all: Vec<Binder> = params.iter().chain(indices.iter()).copied().collect();
+    let (ty, body) = if all.is_empty() {
+        (sort, head)
+    } else {
+        let telescope = ctx.cx_mut().store_mut().add_telescope(&all);
+        let ty = ctx.add(Term::Pi(telescope, sort), Origin::CHECKER);
+        let places: Vec<u32> = (0..all.len())
+            .map(|at| u32::try_from(all.len() - 1 - at).unwrap_or(0))
+            .collect();
+        let applied = applied_head(ctx, head, &places);
+        let body = ctx.add(Term::Lam(telescope, applied), Origin::CHECKER);
+        (ty, body)
+    };
+    ctx.declare_global(
+        Some(item),
+        GlobalDecl {
+            name,
+            ty,
+            body: Some(body),
+            unfold: Unfold::Transparent,
+            kind: GlobalKind::Def,
+        },
+    );
+    Some(type_con)
+}
+
+/// Declares the next constructor of a type former.
+fn ctor(
+    ctx: &mut Ctx,
+    type_con: TypeConId,
+    text: &str,
+    fields: &[Binder],
+    result_indices: &[TermId],
+) -> Option<CtorId> {
+    let name = ctx.made_name(text);
+    let fields = ctx.cx_mut().store_mut().add_telescope(fields);
+    let result_indices = ctx.cx_mut().store_mut().add_terms(result_indices);
+    ctx.cx_mut()
+        .signature_mut()
+        .add_ctor(CtorDecl {
+            name,
+            type_con,
+            fields,
+            result_indices,
+            number: 0,
+        })
+        .ok()
+}
+
+/// Says what `lus_elab` knows about a type: who defines it, that it is
+/// exported, and its constructors by name (m2.md B3).
+fn visible(ctx: &mut Ctx, type_con: TypeConId, ctors: &[(Symbol, Option<CtorId>)]) {
+    let Some(module) = ctx.session().module_by_name("prelude") else {
+        return;
+    };
+    let infos: Vec<CtorInfo> = ctors
+        .iter()
+        .filter_map(|(sym, ctor)| {
+            Some(CtorInfo {
+                sym: *sym,
+                ctor: (*ctor)?,
+                is_pub: true,
+            })
+        })
+        .collect();
+    ctx.declare_type(
+        type_con,
+        None,
+        TypeInfo {
+            module,
+            is_pub: true,
+            ctors: infos,
+        },
+    );
+}
+
+/// One binder of a telescope.
+fn binder(ctx: &mut Ctx, mark: Mark, text: &str, ty: TermId, implicit: bool) -> Binder {
+    Binder {
+        mark,
+        name: ctx.made_name(text),
+        implicit,
+        ty,
+    }
+}
+
+/// A head applied to the variables at those de Bruijn indices.
+fn applied(ctx: &mut Ctx, head: Term, places: &[u32]) -> TermId {
+    let head = ctx.add(head, Origin::CHECKER);
+    applied_head(ctx, head, places)
+}
+
+/// The same, with the head already in the store.
+fn applied_head(ctx: &mut Ctx, head: TermId, places: &[u32]) -> TermId {
+    let mut args = Vec::with_capacity(places.len());
+    for place in places {
+        args.push(ctx.add(Term::Var(Ix(*place)), Origin::CHECKER));
+    }
+    let range = ctx.cx_mut().store_mut().add_terms(&args);
+    ctx.add(Term::App(head, range), Origin::CHECKER)
+}
+
+/// `Type` at a fresh level.
+fn a_sort(ctx: &mut Ctx) -> TermId {
+    let level = ctx.fresh_level();
+    ctx.add(Term::Sort(level), Origin::CHECKER)
+}
+
+/// The item of that name in the prelude of a test.
+fn item_named(ctx: &Ctx, text: &str) -> Option<ItemRef> {
+    let session = ctx.session();
+    let module = session.module_by_name("prelude")?;
+    let index = session
+        .items(module)
+        .iter()
+        .position(|item| session.interner.get(item.name.sym) == text)?;
+    Some(ItemRef {
+        module,
+        index: u32::try_from(index).ok()?,
+    })
+}
+
+// ---- a match on a type with no indices --------------------------------------
+//
+// A constructor written in an expression is M2.7, so a body writes a number
+// (`lang.md` 2.11) or calls `up`, which is `succ` behind a name.
+
+#[test]
+fn a_match_on_nat_takes_both_branches() {
+    let out = main(
+        "pub f = function (* n: Nat) -> Nat {\n\
+         \x20   match n { zero => n, succ(p) => p, };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(
+        out.body("f"),
+        "function (* n: Nat) { match n { zero => n, succ(p) => p, }; }"
+    );
+}
+
+#[test]
+fn the_branches_of_the_term_are_in_declaration_order() {
+    // The source writes `succ` first; the core term has `zero` first, because
+    // that is the order the type declares them in (m2.md A3).
+    let out = main(
+        "pub f = function (* n: Nat) -> Nat {\n\
+         \x20   match n { succ(p) => p, zero => n, };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(
+        out.body("f"),
+        "function (* n: Nat) { match n { zero => n, succ(p) => p, }; }"
+    );
+}
+
+#[test]
+fn a_catch_all_by_name_takes_the_constructors_that_are_left() {
+    let out = main(
+        "pub f = function (* n: Nat) -> Nat {\n\
+         \x20   match n { zero => n, rest => rest, };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    // The catch-all names the scrutinee, so its body reads it through a
+    // transparent binding and computes nothing a second time.
+    assert_eq!(
+        out.body("f"),
+        "function (* n: Nat) { match n { zero => n, _ => { rest: Nat = n; rest; }, }; }"
+    );
+}
+
+#[test]
+fn a_catch_all_by_underscore_binds_nothing() {
+    let out = main(
+        "pub f = function (* n: Nat) -> Nat {\n\
+         \x20   match n { succ(p) => p, _ => n, };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(
+        out.body("f"),
+        "function (* n: Nat) { match n { succ(p) => p, _ => n, }; }"
+    );
+}
+
+#[test]
+fn a_catch_all_alone_covers_every_constructor() {
+    let out = main(
+        "pub f = function (* n: Nat) -> Nat {\n\
+         \x20   match n { rest => rest, };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    let body = out.body("f");
+    assert!(body.contains("match n { _ =>"), "{body}");
+}
+
+#[test]
+fn a_scrutinee_that_is_a_call_is_bound_by_a_binding_first() {
+    // The `Match` of the core is always on a path (m2.md B11 step 1).
+    let out = main(
+        "pub f = function (* a: Nat, * b: Nat) -> Nat {\n\
+         \x20   match add(a, b) { zero => a, succ(p) => p, };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    let body = out.body("f");
+    assert!(body.contains("_: Nat = add(a, b);"), "{body}");
+    assert!(body.contains("match _ {"), "{body}");
+}
+
+// ---- what the branches have to be -------------------------------------------
+
+#[test]
+fn a_second_branch_for_one_constructor_is_unreachable() {
+    let source = "pub f = function (* n: Nat) -> Nat {\n\
+                  \x20   match n {\n\
+                  \x20       zero => n,\n\
+                  \x20       succ(p) => p,\n\
+                  \x20       zero => n,\n\
+                  \x20   };\n\
+                  };\n";
+    let out = main(source);
+    assert_eq!(out.codes(), vec!["LUS2003"]);
+    assert_eq!(out.field("covered_by"), vec!["zero"]);
+    assert_eq!(out.line(source), 5, "the marker is on the second branch");
+    assert!(!out.only().notes.is_empty(), "it points back at the first");
+}
+
+#[test]
+fn a_branch_after_a_misspelled_constructor_is_unreachable() {
+    // `zeor` is no constructor of `Nat`, so it is a variable, and a variable
+    // as a whole branch is a catch-all (`lang.md` 2.6).
+    let source = "pub f = function (* n: Nat) -> Nat {\n\
+                  \x20   match n {\n\
+                  \x20       zeor => n,\n\
+                  \x20       succ(p) => p,\n\
+                  \x20   };\n\
+                  };\n";
+    let out = main(source);
+    assert_eq!(out.codes(), vec!["LUS2003"]);
+    assert_eq!(out.field("covered_by"), vec!["zeor"]);
+    assert!(
+        out.only().message.contains("is a variable here"),
+        "{}",
+        out.only().message
+    );
+    assert_eq!(out.line(source), 4);
+}
+
+#[test]
+fn a_catch_all_with_nothing_left_is_unreachable() {
+    let source = "pub f = function (* n: Nat) -> Nat {\n\
+                  \x20   match n {\n\
+                  \x20       zero => n,\n\
+                  \x20       succ(p) => p,\n\
+                  \x20       rest => n,\n\
+                  \x20   };\n\
+                  };\n";
+    let out = main(source);
+    assert_eq!(out.codes(), vec!["LUS2003"]);
+    assert_eq!(out.line(source), 5);
+}
+
+#[test]
+fn a_constructor_that_fits_and_has_no_branch_is_an_error() {
+    let source = "pub f = function (* n: Nat) -> Nat {\n\
+                  \x20   match n {\n\
+                  \x20       zero => n,\n\
+                  \x20   };\n\
+                  };\n";
+    let out = main(source);
+    assert_eq!(out.codes(), vec!["LUS2014"]);
+    assert_eq!(out.field("constructors"), vec!["succ"]);
+    assert_eq!(out.line(source), 2, "the marker is on the `match`");
+}
+
+#[test]
+fn a_pattern_with_fields_whose_name_is_no_constructor_is_unknown() {
+    let out = main(
+        "pub f = function (* n: Nat) -> Nat {\n\
+         \x20   match n { zero => n, soem(p) => n, };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS1004"]);
+    assert_eq!(out.field("name"), vec!["soem"]);
+}
+
+#[test]
+fn too_few_fields_in_a_pattern_is_an_error() {
+    let out = main(
+        "pub f = function (* n: Nat) -> Nat {\n\
+         \x20   match n { zero => n, succ() => n, };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS2008"]);
+    assert_eq!(out.field("parameters"), vec!["pred"]);
+}
+
+// ---- the type of the scrutinee ----------------------------------------------
+
+#[test]
+fn a_match_on_a_function_type_has_nothing_to_look_at() {
+    let source = "pub f = function (* g: function (* x: Nat) -> Nat) -> Nat {\n\
+                  \x20   match g { _ => g(1), };\n\
+                  };\n";
+    let out = main(source);
+    assert_eq!(out.codes(), vec!["LUS2013"]);
+    assert_eq!(out.field("what"), vec!["a function type"]);
+    assert_eq!(out.line(source), 2);
+}
+
+#[test]
+fn a_match_on_an_axiom_type_has_nothing_to_look_at() {
+    let out = run(&[(
+        "main.lus",
+        "pub axiom Copy: function (T: Type) -> Type;\n\
+         pub f = function (* c: Copy(Nat)) -> Nat {\n\
+         \x20   match c { _ => 0, };\n\
+         };\n",
+    )]);
+    assert_eq!(out.codes(), vec!["LUS2013"]);
+    assert_eq!(out.field("declared"), vec!["axiom"]);
+    assert_eq!(out.field("type"), vec!["Copy(Nat)"]);
+}
+
+#[test]
+fn a_match_on_an_extern_type_has_nothing_to_look_at() {
+    let out = main(
+        "pub f = function (* x: u64) -> Nat {\n\
+         \x20   match x { _ => 0, };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS2013"]);
+    assert_eq!(out.field("declared"), vec!["extern"]);
+}
+
+// ---- indices ----------------------------------------------------------------
+
+#[test]
+fn a_branch_the_indices_rule_out_is_unreachable() {
+    // `le_refl : Le(m, m)`, so for `Le(up(n), 0)` its index would make
+    // `succ(n)` equal to `zero`, and two constructors never unify.
+    let source = "pub f = function (n: Nat, * p: Le(up(n), 0)) -> Nat {\n\
+                  \x20   match p {\n\
+                  \x20       le_refl => n,\n\
+                  \x20   };\n\
+                  };\n";
+    let out = main(source);
+    assert_eq!(out.codes(), vec!["LUS2003"]);
+    assert_eq!(out.field("indices"), vec!["succ(n)", "0"]);
+    assert_eq!(out.line(source), 3);
+}
+
+#[test]
+fn a_match_on_an_impossible_proof_needs_no_branch_at_all() {
+    // Neither `le_refl` nor `le_step` can fit `Le(up(n), 0)`, so the `match`
+    // has no branch and control never gets past it.
+    let out = main(
+        "pub f = function (n: Nat, * p: Le(up(n), 0)) -> Nat {\n\
+         \x20   match p { };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    let body = out.body("f");
+    assert!(body.contains("match p { }"), "{body}");
+}
+
+#[test]
+fn a_match_on_a_type_with_no_constructors_needs_no_branch() {
+    let out = main(
+        "pub f = function (* e: Empty) -> Nat {\n\
+         \x20   match e { };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+}
+
+#[test]
+fn an_index_that_is_a_stuck_call_cannot_be_decided() {
+    let source = "pub f = function (a: Nat, b: Nat, * p: Le(0, add(a, b))) -> Nat {\n\
+                  \x20   match p {\n\
+                  \x20       le_refl => a,\n\
+                  \x20       le_step(rest) => a,\n\
+                  \x20   };\n\
+                  };\n";
+    let out = main(source);
+    assert_eq!(out.codes(), vec!["LUS2005"]);
+    assert_eq!(out.field("constructor"), vec!["le_refl"]);
+    assert_eq!(out.line(source), 2, "the marker is at the scrutinee");
+}
+
+#[test]
+fn a_vector_of_succ_needs_no_nil_branch() {
+    let out = main(
+        "pub f = function (T: Type, n: Nat, * v: Vec(T, up(n))) -> Nat {\n\
+         \x20   match v { cons(head, tail) => n, };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+}
+
+#[test]
+fn a_nil_branch_on_a_vector_of_succ_is_unreachable() {
+    let source = "pub f = function (T: Type, n: Nat, * v: Vec(T, up(n))) -> Nat {\n\
+                  \x20   match v {\n\
+                  \x20       nil => n,\n\
+                  \x20       cons(head, tail) => n,\n\
+                  \x20   };\n\
+                  };\n";
+    let out = main(source);
+    assert_eq!(out.codes(), vec!["LUS2003"]);
+    assert_eq!(out.field("indices"), vec!["0", "succ(n)"]);
+    assert_eq!(out.line(source), 3);
+}
+
+#[test]
+fn a_branch_body_uses_what_the_branch_learnt_about_an_index() {
+    // Inside the `cons` branch the length `n` is `succ(len)`, so
+    // `rebuild(head, tail) : Vec(T, succ(len))` fits `Vec(T, n)`.
+    let out = main(
+        "pub f = function (T: Type, n: Nat, * v: Vec(T, n)) -> Vec(T, n) {\n\
+         \x20   match v {\n\
+         \x20       nil => v,\n\
+         \x20       cons(head, tail) => rebuild(head, tail),\n\
+         \x20   };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+}
+
+#[test]
+fn a_branch_body_of_the_length_before_the_refinement_does_not_fit() {
+    // The same branch with `tail : Vec(T, len)`, which is one shorter than
+    // what `n` was refined to.
+    let out = main(
+        "pub f = function (T: Type, n: Nat, * v: Vec(T, n)) -> Vec(T, n) {\n\
+         \x20   match v {\n\
+         \x20       nil => v,\n\
+         \x20       cons(head, tail) => tail,\n\
+         \x20   };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS2001"]);
+}
+
+#[test]
+fn matching_refl_rewrites_the_goal() {
+    // The body has type `Eq(Nat, a, a)`, which only fits `Eq(Nat, a, b)` once
+    // the branch has taught the checker that `b` is `a`.
+    let out = main(
+        "pub f = function (a: Nat, b: Nat, * e: Eq(Nat, a, b)) -> Eq(Nat, a, b) {\n\
+         \x20   match e { refl => same(a), };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+}
+
+#[test]
+fn without_the_refinement_the_same_body_does_not_fit() {
+    // `same(a) : Eq(Nat, a, a)` where `Eq(Nat, a, b)` is asked for and no
+    // branch taught anything.
+    let out = main(
+        "pub f = function (a: Nat, b: Nat) -> Eq(Nat, a, b) {\n\
+         \x20   same(a);\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS2001"]);
+}
+
+// ---- the motive -------------------------------------------------------------
+
+#[test]
+fn a_dependent_match_takes_its_motive_from_as_return() {
+    let out = main(
+        "pub f = function (T: Type, n: Nat, * v: Vec(T, n)) -> Vec(T, n) {\n\
+         \x20   match v as w return Vec(T, n) {\n\
+         \x20       nil => v,\n\
+         \x20       cons(head, tail) => rebuild(head, tail),\n\
+         \x20   };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+}
+
+#[test]
+fn a_motive_that_does_not_give_the_expected_type_is_a_mismatch() {
+    let out = main(
+        "pub f = function (* n: Nat) -> Nat {\n\
+         \x20   match n as x return Empty { zero => n, succ(p) => p, };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS2001"]);
+}
+
+#[test]
+fn a_match_with_no_type_to_go_by_takes_one_from_its_branches() {
+    // The statement infers, so the motive is a fresh unknown that the first
+    // branch settles.
+    let out = main(
+        "pub f = function (* n: Nat) -> Nat {\n\
+         \x20   m = match n { zero => n, succ(p) => p, };\n\
+         \x20   m;\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+}
+
+// ---- implicit and nested fields ---------------------------------------------
+
+#[test]
+fn an_implicit_field_is_left_out_of_a_pattern_and_may_be_bound_by_name() {
+    let out = main(
+        "pub f = function (m: Nat, n: Nat, * p: Le(m, n)) -> Nat {\n\
+         \x20   match p { le_refl => m, le_step(rest, k: k) => k, };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    let body = out.body("f");
+    assert!(body.contains("le_step(rest, k: k)"), "{body}");
+}
+
+#[test]
+fn an_implicit_field_left_out_is_still_bound() {
+    let out = main(
+        "pub f = function (m: Nat, n: Nat, * p: Le(m, n)) -> Nat {\n\
+         \x20   match p { le_refl => m, le_step(rest) => m, };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    let body = out.body("f");
+    assert!(body.contains("le_step(rest, k: k)"), "{body}");
+}
+
+#[test]
+fn a_field_by_a_name_that_is_no_implicit_field_is_an_error() {
+    let out = main(
+        "pub f = function (m: Nat, n: Nat, * p: Le(m, n)) -> Nat {\n\
+         \x20   match p { le_refl => m, le_step(rest, j: j) => m, };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS2009"]);
+    assert_eq!(out.field("implicit"), vec!["k"]);
+}
+
+#[test]
+fn a_nested_pattern_is_a_match_around_the_branch_body() {
+    // `Eq` has one constructor and it fits, so the nested binding is the only
+    // case and needs no `else`.
+    let out = main(
+        "pub f = function (a: Nat, b: Nat, * o: Option(Eq(Nat, a, b))) -> Nat {\n\
+         \x20   match o { none => a, some(refl) => a, };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    let body = out.body("f");
+    assert!(body.contains("some(_) => match _ {"), "{body}");
+}
+
+#[test]
+fn a_nested_pattern_that_leaves_a_case_open_names_it() {
+    // A nested match is a binding with no `else`, so exactly one constructor
+    // of the field's type may fit (m2.md B8).
+    let out = main(
+        "pub f = function (* o: Option(Nat)) -> Nat {\n\
+         \x20   match o { none => 0, some(succ(succ(k))) => k, };\n\
+         };\n",
+    );
+    assert_eq!(
+        out.codes(),
+        vec!["LUS2014"],
+        "the inner `zero` has no branch"
+    );
+}
+
+// ---- pattern bindings -------------------------------------------------------
+
+#[test]
+fn a_binding_that_is_the_only_case_takes_the_value_apart() {
+    let out = main(
+        "pub f = function (a: Nat, b: Nat, * e: Eq(Nat, a, b)) -> Eq(Nat, a, b) {\n\
+         \x20   refl = e;\n\
+         \x20   same(a);\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    let body = out.body("f");
+    assert!(body.contains("match e {"), "{body}");
+}
+
+#[test]
+fn a_binding_that_is_not_the_only_case_names_the_others() {
+    let source = "pub f = function (* n: Nat) -> Nat {\n\
+                  \x20   succ(p) = n;\n\
+                  \x20   p;\n\
+                  };\n";
+    let out = main(source);
+    assert_eq!(out.codes(), vec!["LUS2014"]);
+    assert_eq!(out.field("constructors"), vec!["zero"]);
+    assert_eq!(out.line(source), 2, "the marker is on the binding");
+}
+
+#[test]
+fn a_binding_with_an_else_covers_the_other_constructors() {
+    let out = main(
+        "pub f = function (* n: Nat) -> Nat {\n\
+         \x20   succ(p) = n else { zero => 0 };\n\
+         \x20   p;\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    let body = out.body("f");
+    assert!(body.contains("match n {"), "{body}");
+    assert!(body.contains("zero => 0"), "{body}");
+}
+
+#[test]
+fn a_binding_whose_index_is_a_stuck_call_cannot_be_decided() {
+    let source = "pub f = function (a: Nat, b: Nat, * e: Eq(Nat, 0, add(a, b))) -> Nat {\n\
+                  \x20   refl = e;\n\
+                  \x20   a;\n\
+                  };\n";
+    let out = main(source);
+    assert_eq!(out.codes(), vec!["LUS2005"]);
+    assert_eq!(out.line(source), 2, "the marker is at the scrutinee");
+}
+
+// ---- metavariables and equations --------------------------------------------
+
+#[test]
+fn a_metavariable_made_outside_a_branch_is_solved_inside_it() {
+    // The type of the match is an unknown made before any branch, and the
+    // first branch settles it under the definitions that branch made.
+    let out = main(
+        "pub f = function (T: Type, n: Nat, * v: Vec(T, n)) -> Nat {\n\
+         \x20   m = match v { nil => n, cons(head, tail) => n, };\n\
+         \x20   m;\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+}
+
+#[test]
+fn a_metavariable_made_inside_a_branch_is_solved_there() {
+    // `rebuild` leaves two implicit arguments, both made inside the branch
+    // and both a function of its fields (m2.md B2).
+    let out = main(
+        "pub f = function (T: Type, n: Nat, * v: Vec(T, n)) -> Vec(T, n) {\n\
+         \x20   match v { nil => v, cons(head, tail) => rebuild(head, tail), };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+}
+
+#[test]
+fn an_equation_postponed_inside_a_branch_is_solved_after_it() {
+    // `add(?l, ?r) = add(a, b)` is a call that does not reduce on either
+    // side, so it waits; the pinned step of `lang.md` 2.3 settles it at the
+    // end of the definition, long after the branch was left.
+    let out = main(
+        "pub f = function (a: Nat, b: Nat, * n: Nat, * e: Eq(Nat, add(a, b), add(a, b)))\n\
+         \x20       -> Nat {\n\
+         \x20   match n { zero => a, succ(p) => told(e), };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+}
+
+// ---- what needs the rest of wave B-2 ----------------------------------------
+
+/// A `match` on a tuple is step 6 of B11 and needs a tuple type, which M2.9
+/// builds. The rule is pinned here and runs once that package is merged.
+#[test]
+fn a_match_on_a_tuple_binds_every_field() {
+    if !WAVE_B2_MERGED {
+        return;
+    }
+    let out = main(
+        "pub f = function (* p: tuple (* a: Nat, * b: Nat)) -> Nat {\n\
+         \x20   match p { (a, b) => a, };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    let body = out.body("f");
+    assert!(body.contains("(a, b) =>"), "{body}");
+}
+
+/// The same through a binding, which is what `(world, heap) = open(world);`
+/// is (`lang.md` 2.7).
+#[test]
+fn a_tuple_binding_takes_every_field() {
+    if !WAVE_B2_MERGED {
+        return;
+    }
+    let out = main(
+        "pub f = function (* p: tuple (* a: Nat, * b: Nat)) -> Nat {\n\
+         \x20   (a, b) = p;\n\
+         \x20   a;\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+}
+
+/// A `type` written in the source, which M2.7 builds: the same `match` with
+/// nothing put behind an `axiom`.
+#[test]
+fn a_match_on_a_type_written_in_the_source() {
+    if !WAVE_B2_MERGED {
+        return;
+    }
+    let out = main(
+        "pub Bit = type Bit { off; on; };\n\
+         pub g = function (* b: Bit) -> Nat {\n\
+         \x20   match b { off => 0, on => 1, };\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+}
