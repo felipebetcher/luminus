@@ -1,0 +1,7 @@
+// A module exports a name with `pub` (lang.md 2.9). `hidden` is an item of
+// `aux` and is not `pub`, so m2.md B3 reports LUS1005 at the field name and
+// points at the item. The marker is on the line of the path.
+
+import aux;
+
+bad: Nat = aux.hidden;   //~ ERROR LUS1005

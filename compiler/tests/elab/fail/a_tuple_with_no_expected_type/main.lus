@@ -1,0 +1,5 @@
+// A tuple value takes its marks and its field types from the expected type,
+// so it appears only where one exists (lang.md 2.13). This definition
+// declares no type, so m2.md B9 answers LUS2002. The marker is on the tuple.
+
+bad = (zero, zero);   //~ ERROR LUS2002

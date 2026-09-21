@@ -1,0 +1,8 @@
+// The body of a function is checked against its result type (lang.md 2.5,
+// m2.md B4). The value of a block is its last statement (lang.md 2.7), so
+// `Unit`, whose type is `Type`, is what is compared with `Nat`. The marker is
+// on that statement.
+
+bad = function (* n: Nat) -> Nat {
+    Unit;   //~ ERROR LUS2001
+};

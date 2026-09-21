@@ -1,0 +1,5 @@
+// A `u64` literal of `2^64` or more is an error (lang.md 2.11, m2.md B4).
+// `18446744073709551615` is the largest one that fits; this is the next
+// number. The marker is on the literal.
+
+bad: u64 = 18446744073709551616;   //~ ERROR LUS2015

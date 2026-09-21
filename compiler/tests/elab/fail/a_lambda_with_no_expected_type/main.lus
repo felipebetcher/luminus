@@ -1,0 +1,5 @@
+// A lambda takes the types and the marks of its parameters from the expected
+// type (lang.md 2.5). This definition declares no type, so there is none:
+// m2.md B4 answers LUS2002. The marker is on the lambda.
+
+bad = function (x) { x; };   //~ ERROR LUS2002

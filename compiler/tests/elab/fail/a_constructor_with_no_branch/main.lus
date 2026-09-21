@@ -1,0 +1,9 @@
+// `Nat` has `zero` and `succ`, and both fit the type of `n`, so both need a
+// branch (lang.md 2.6, m2.md B11 step 5). `succ` has none. The marker is on
+// the `match`, which is what the missing branch belongs to.
+
+bad = function (* n: Nat) -> Nat {
+    match n {   //~ ERROR LUS2014
+        zero => zero,
+    };
+};

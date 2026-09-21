@@ -1,0 +1,7 @@
+// An argument by name given twice is LUS2009 (m2.md B6). Both values here are
+// the one the checker would have inferred, so the repeated name is the only
+// mistake. The marker is on the call.
+
+empty: List(Nat) = nil;
+
+bad: Nat = length(empty, T: Nat, T: Nat);   //~ ERROR LUS2009

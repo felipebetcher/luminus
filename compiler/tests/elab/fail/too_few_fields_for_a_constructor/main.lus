@@ -1,0 +1,6 @@
+// `succ(* pred: Nat)` has one explicit field (prelude.lus). A constructor's
+// fields are matched like the arguments of a call (lang.md 2.3, m2.md B10),
+// so `succ()` is a missing field and not a constructor written bare. The
+// marker is on the call.
+
+bad: Nat = succ();   //~ ERROR LUS2008

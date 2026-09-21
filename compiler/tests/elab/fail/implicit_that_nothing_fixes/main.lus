@@ -1,0 +1,10 @@
+// `T` is implicit: it is erased and occurs in the result type (lang.md 2.3).
+// `Const(T)` is `Nat` whatever `T` is, so the call leaves `T` open and no
+// other argument fixes it (m2.md B5, the end of a definition). The marker is
+// on the call, where the unknown was made.
+
+Const = function (T: Type) -> Type { Nat; };
+
+size = function (T: Type, * n: Nat) -> Const(T) { n; };
+
+bad: Nat = size(zero);   //~ ERROR LUS2002

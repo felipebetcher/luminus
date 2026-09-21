@@ -1,0 +1,6 @@
+// `_` is a hole the checker fills (lang.md 2.3). In a runtime position only
+// unification fills it, and nothing here says which `Nat` this is, so the
+// unknown stays open to the end of the definition (m2.md B5). The marker is
+// on the hole.
+
+bad: Nat = _;   //~ ERROR LUS2002

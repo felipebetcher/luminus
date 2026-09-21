@@ -1,0 +1,4 @@
+// Two `pub` names. `value` is one edit from `valu` and `other` is not close.
+
+pub value: Nat = zero;
+pub other: Nat = zero;

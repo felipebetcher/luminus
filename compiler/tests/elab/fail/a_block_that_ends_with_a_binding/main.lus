@@ -1,0 +1,7 @@
+// The value of a block is its last statement (lang.md 2.7), and a binding is
+// not a value. m2.md B8 answers LUS2012 at the binding, so the marker is on
+// it.
+
+bad: Nat = {
+    x: Nat = zero;   //~ ERROR LUS2012
+};

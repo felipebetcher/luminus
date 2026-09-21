@@ -1,0 +1,5 @@
+// `add` has two explicit parameters (prelude.lus) and this call gives three.
+// There is no partial application and no extra argument (lang.md 2.3), so
+// m2.md B6 answers LUS2008. The marker is on the call.
+
+bad: Nat = add(zero, zero, zero);   //~ ERROR LUS2008

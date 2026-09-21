@@ -1,0 +1,6 @@
+// Two function types are equal only when their binders carry the same marks
+// (lang.md 1.2, m2.md A9). The declared type takes `* x` and the value takes
+// `1 x`. The marker is on the value, which is the expression whose type does
+// not fit; it is on one line so that the marker has one place to stand.
+
+bad: function (* x: Nat) -> Nat = function (1 x: Nat) -> Nat { x; };   //~ ERROR LUS2001

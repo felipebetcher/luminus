@@ -1,0 +1,9 @@
+// An irrefutable binding is accepted when exactly one constructor can unify
+// with the type of its value (lang.md 2.7). Both `zero` and `succ` fit here,
+// and there is no `else` to cover `zero`, so m2.md B8 answers LUS2014 and
+// names it. The marker is on the binding.
+
+bad = function (* n: Nat) -> Nat {
+    succ(p) = n;   //~ ERROR LUS2014
+    p;
+};

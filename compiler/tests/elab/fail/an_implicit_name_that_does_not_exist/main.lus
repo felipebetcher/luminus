@@ -1,0 +1,8 @@
+// Only an implicit parameter is passed by name (lang.md 2.3). `length` has
+// one, `T`, and `U` is no parameter of it, so m2.md B6 answers LUS2009 and
+// lists the implicit names. The positional arguments are right, so this is
+// the only mistake. The marker is on the call.
+
+empty: List(Nat) = nil;
+
+bad: Nat = length(empty, U: Nat);   //~ ERROR LUS2009

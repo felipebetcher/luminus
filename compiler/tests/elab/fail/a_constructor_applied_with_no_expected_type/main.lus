@@ -1,0 +1,6 @@
+// The head of a call is read as a constructor only when an expected type has
+// one of that name (lang.md 2.3, m2.md B6 step 1). Here the definition
+// declares no type, so `some` is looked up as an ordinary name and B3 rule 4
+// answers LUS2004. The marker is on the call.
+
+bad = some(zero);   //~ ERROR LUS2004

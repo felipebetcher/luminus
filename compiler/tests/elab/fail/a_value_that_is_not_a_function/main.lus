@@ -1,0 +1,7 @@
+// The head of a call must have a function type (m2.md B6 step 1). `count` is
+// a `Nat`, and there is no overloading and no hidden call (lang.md 2.12). The
+// marker is on the call.
+
+count: Nat = zero;
+
+bad: Nat = count(zero);   //~ ERROR LUS2010

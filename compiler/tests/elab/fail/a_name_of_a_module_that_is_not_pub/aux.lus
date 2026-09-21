@@ -1,0 +1,4 @@
+// `hidden` is an item and is not `pub`. The note of LUS1005 points here.
+
+hidden: Nat = zero;
+pub value: Nat = zero;

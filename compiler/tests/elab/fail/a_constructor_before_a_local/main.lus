@@ -1,0 +1,8 @@
+// A name is looked up among the constructors of the expected type before the
+// locals (lang.md 2.3, m2.md B3 rule 1). `some` is a constructor of `Option`
+// and has one field, so a bare `some` is a missing field, even though the
+// parameter of that name would have fit. The marker is on the use.
+
+bad = function (* some: Option(Nat)) -> Option(Nat) {
+    some;   //~ ERROR LUS2008
+};

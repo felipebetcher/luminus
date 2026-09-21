@@ -1,0 +1,7 @@
+// A module is not a value: it cannot be passed or stored (lang.md 2.9). A
+// bare name that is only a module alias is LUS1008 (m2.md B3), and the error
+// points at the `import` that made it one. The marker is on the use.
+
+import aux;
+
+bad: Nat = aux;   //~ ERROR LUS1008

@@ -1,0 +1,9 @@
+// `add` takes two `Nat` (prelude.lus). `Unit` is a type, so its type is `Type`
+// and not `Nat`. An argument is checked against the type of its parameter
+// (lang.md 2.3, m2.md B6 step 4). The marker is on the argument, which is
+// where the two types are compared.
+
+bad: Nat = add(
+    zero,
+    Unit,   //~ ERROR LUS2001
+);

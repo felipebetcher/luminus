@@ -1,0 +1,10 @@
+// `u64` is declared with `extern` (machine.lus). A declared type is not an
+// inductive type with no constructors: the checker knows nothing of its
+// values, so a `match` on one is an error (lang.md 2.2, m2.md B11 step 1).
+// The marker is on the `match`.
+
+bad = function (* x: u64) -> Nat {
+    match x {   //~ ERROR LUS2013
+        _ => zero,
+    };
+};

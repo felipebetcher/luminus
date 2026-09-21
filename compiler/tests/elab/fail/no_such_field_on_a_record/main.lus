@@ -1,0 +1,8 @@
+// `Many(T)` has one constructor with the field `value` (prelude.lus), so
+// `holder.value` is a path and `holder.content` is not (lang.md 2.10,
+// m2.md B9). The marker is on the path; LUS2011 shows `value` as the closest
+// field name.
+
+holder: Many(Nat) = many(zero);
+
+bad: Nat = holder.content;   //~ ERROR LUS2011

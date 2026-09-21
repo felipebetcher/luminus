@@ -1,0 +1,6 @@
+// A decimal literal is typed by the expected type (lang.md 2.11). This
+// definition declares no type, so the literal is in `infer` position and has
+// nothing to take a type from: m2.md B4 answers LUS2002. The marker is on the
+// literal.
+
+bad = 3;   //~ ERROR LUS2002

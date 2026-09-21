@@ -1,0 +1,9 @@
+// `unit` is a constructor of `Unit` and not of `Nat`, which is the type
+// expected here. In `check` against a type that has constructors, m2.md B3
+// rule 4 answers LUS2001 and lists the types that have the name: this is a
+// mismatch and not an unknown name. The marker is on the argument.
+
+bad: Nat = add(
+    zero,
+    unit,   //~ ERROR LUS2001
+);

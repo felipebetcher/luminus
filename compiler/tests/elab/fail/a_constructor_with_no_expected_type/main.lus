@@ -1,0 +1,10 @@
+// A constructor's type comes from where it is used (lang.md 2.3). This
+// definition declares no type, so there is nothing to look `red` up in, and
+// two types in this file have a constructor of that name. m2.md B3 rule 4
+// answers LUS2004. The marker is on the name.
+
+Color = type { red; green; };
+
+Fruit = type { red; pear; };
+
+bad = red;   //~ ERROR LUS2004

@@ -1,0 +1,8 @@
+// `Eq` has one constructor, but `refl : Eq(T, left, left)` refines an index,
+// so a path is not allowed on it: such a value is taken apart with a binding
+// (lang.md 2.10, m2.md B9). `left` is a parameter of the type and not a field
+// of the value. The marker is on the path.
+
+same: Eq(Nat, zero, zero) = refl;
+
+bad: Nat = same.left;   //~ ERROR LUS2011

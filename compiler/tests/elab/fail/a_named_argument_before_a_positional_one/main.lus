@@ -1,0 +1,10 @@
+// An argument by name is checked while the telescope is walked, and the
+// positional ones only after that (lang.md 2.3, m2.md B6 steps 2 and 4).
+// Both arguments of this call are wrong: `Unit` is a type where a `List` is
+// expected, and `T: zero` gives a `Nat` where a `Type` is expected. The named
+// one is checked first, so the marker is on it although it comes second.
+
+bad: Nat = length(
+    Unit,
+    T: zero,   //~ ERROR LUS2001
+);

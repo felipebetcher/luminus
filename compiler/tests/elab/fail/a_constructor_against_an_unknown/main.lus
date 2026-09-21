@@ -1,0 +1,10 @@
+// `T` of `to_many` is implicit (prelude.lus), and this definition declares no
+// type, so nothing has fixed `T` when the first argument is checked. Against
+// an unknown, and not against a type with constructors, m2.md B3 rule 4
+// answers LUS2004 and lists the types that have `unit`. The marker is on the
+// argument, where the name stands.
+
+bad = to_many(
+    unit,   //~ ERROR LUS2004
+    copy_u64,
+);

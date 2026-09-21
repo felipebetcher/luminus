@@ -1,0 +1,10 @@
+// `cong` takes `f` implicitly and it is never inferable, so calls name it
+// (prelude.lus). Without the name the equation is `f(zero) = zero`, an
+// unknown applied to something that is not a variable, which pattern
+// unification can only leave waiting (lang.md 2.3). An equation that still
+// waits when the definition ends is not a mismatch: it is "cannot infer" for
+// the oldest unknown left, at the call that made it, with that equation.
+
+same: Eq(Nat, zero, zero) = refl;
+
+bad: Eq(Nat, zero, zero) = cong(same);   //~ ERROR LUS2002

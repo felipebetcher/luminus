@@ -1,0 +1,6 @@
+// `refl : Eq(T, left, left)` (prelude.lus), so its result index is the left
+// side. A constructor's result indices are unified with the indices of the
+// expected type (m2.md B10), which here compares `zero` with `succ(zero)`.
+// The marker is on the constructor.
+
+bad: Eq(Nat, zero, succ(zero)) = refl;   //~ ERROR LUS2001

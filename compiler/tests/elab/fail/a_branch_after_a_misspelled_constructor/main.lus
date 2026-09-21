@@ -1,0 +1,11 @@
+// `zeor` is not a constructor of `Nat`, so it is a variable, and a variable
+// as a whole branch is a catch-all that covers both constructors
+// (lang.md 2.6). The `succ` branch after it can never be taken, so the marker
+// is on that branch; LUS2003 says that `zeor` is a variable here.
+
+bad = function (* n: Nat) -> Nat {
+    match n {
+        zeor => zero,
+        succ(p) => zero,   //~ ERROR LUS2003
+    };
+};
