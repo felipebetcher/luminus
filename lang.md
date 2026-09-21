@@ -348,13 +348,16 @@ same defined function that do not reduce are unified argument by argument, so
 `append(left, right)` against `append(contents(taken), rest)` gives both
 lists. That step may choose one solution among several. In an erased position
 that is harmless: the solution is checked like any term and nothing of it
-runs. A runtime unknown never takes that step.
+runs. A runtime unknown never takes that step, and an equation that mentions
+one does not either. A runtime unknown is also solved only by what holds
+where it stands: an equation made inside a `match` branch that the unknown
+was made outside of rests on what the branch taught, and waits.
 
 The step is taken last and in one way, so that two checkers agree. An
 equation that pattern unification cannot solve waits. When nothing else can
 move, the checker takes the first waiting equation, in the order of the
-source, whose two sides are stuck calls of the same defined function and
-that mentions an erased unknown. It replaces it by one equation for each
+source, whose two sides are stuck calls of the same defined function, that
+mentions an unknown, and whose unknowns are all erased. It replaces it by one equation for each
 pair of arguments, left to right, and goes on. It never goes back on a
 step: when the new equations fail, the error is the mismatch of the
 equation it started from. An equation that still waits when the definition
@@ -1574,6 +1577,7 @@ Recorded so the reasoning survives.
 | Three codes for "this only works erased" | A model has to tell "I forgot a mark" (LUS4001 at `0`) from "this lemma cannot run" (LUS4002) and from "this value is not there to look at" (LUS4003). The repairs differ: add a mark, move the call into a type or a proof argument, or pass a runtime test. |
 | Codes that start with 9 are limits of the compiler | A model that reads LUS2001 repairs its program. One that reads "too deep" or "not built yet" must not: nothing in the program is wrong, and a repair would make it worse. A family of its own says so in the first digit. |
 | An equation that waits to the end is "cannot infer", not a mismatch | It waits because an unknown is open, and nothing showed its two sides different. "Type mismatch" between two types with unknowns in them sends the writer to repair a type that may be right. "Cannot infer", at the hole or the call that made the unknown, with the waiting equations, says what to write: the argument by name. |
+| A runtime unknown is solved only by what holds where it stands | In the branch where `b` is `a`, `?m = succ(a)` and `?m = succ(b)` are the same equation, and outside it they are two programs. An erased unknown may take either: it is checked and never runs. A runtime one that takes either makes what runs depend on how an equation was spelled. So it waits, and "cannot infer" asks the writer for the value. |
 
 ## 8. Open
 
