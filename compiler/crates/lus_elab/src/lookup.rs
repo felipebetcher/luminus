@@ -11,7 +11,7 @@ use lus_syntax::intern::Symbol;
 
 use crate::closest::closest;
 use crate::items::ItemRef;
-use crate::session::{ModuleId, Session};
+use crate::session::{ModuleId, ModuleState, Session};
 
 /// What the head `a` of a path `a.b` is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -36,19 +36,28 @@ pub enum MemberError {
         /// The item that is not `pub`.
         item: ItemRef,
     },
+    /// The module has no item at all: its file has a syntax error, or it was
+    /// not checked. M2 reports nothing for it, since the cause was reported
+    /// already, and the definition that asked is listed as not checked.
+    NotChecked,
 }
 
 impl Session {
     /// The item a bare name reaches at the top-level statement `at` of a
     /// module: an item of the module that is in scope, a name an import
     /// brought in bare, or a `pub` item of `prelude` or of `machine`.
+    ///
+    /// It needs no case for a module that was not checked: such a module
+    /// brings no name in bare, and a module that imports one is itself not
+    /// checked, so nothing asks.
     pub fn lookup(&self, module: ModuleId, at: u32, name: Symbol) -> Option<ItemRef> {
         self.top_or_bare(module, at, name)
             .or_else(|| self.silent(module, name))
     }
 
     /// What the head of a path reaches: the same as [`Session::lookup`], with
-    /// the aliases of the module between the bare names and the prelude.
+    /// the aliases of the module between the bare names and the prelude, and
+    /// with no case for a module that was not checked either.
     pub fn lookup_head(&self, module: ModuleId, at: u32, name: Symbol) -> Option<Head> {
         if let Some(item) = self.top_or_bare(module, at, name) {
             return Some(Head::Item(item));
@@ -65,7 +74,12 @@ impl Session {
     }
 
     /// The `pub` item of that name of another module, or why there is none.
+    /// A module that is not `Ok` has no item, so it answers `NotChecked` and
+    /// never that the name is unknown.
     pub fn member(&self, target: ModuleId, name: Symbol) -> Result<ItemRef, MemberError> {
+        if self.module(target).map(|found| &found.state) != Some(&ModuleState::Ok) {
+            return Err(MemberError::NotChecked);
+        }
         let items = self.items(target);
         for (index, item) in items.iter().enumerate() {
             if item.name.sym != name {

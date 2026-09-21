@@ -6,7 +6,7 @@
 //! the order of the session, so that the items an import list asks for are
 //! built before the list is read.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lus_diag::codes::{
     BINDING_TAKES_MODULE_NAME, FORWARD_DECLARATION_HAS_NO_DEFINITION, NAME_DEFINED_TWICE,
@@ -62,7 +62,8 @@ pub struct ItemRef {
 
 /// Builds the items and the bare imports of every module of the session and
 /// reports the errors of the top level: LUS1001, LUS1004 to LUS1007 and
-/// LUS1009. It runs once, on the session that [`crate::load`] gave.
+/// LUS1009, one for each statement at most. It runs once, on the session that
+/// [`crate::load`] gave.
 pub fn collect(session: &mut Session) {
     let count = session.modules().len();
     for index in 0..count {
@@ -80,6 +81,11 @@ pub fn collect(session: &mut Session) {
     }
     session.sort_diagnostics();
 }
+
+/// Where an error of this phase sits: one top-level statement, and, for a
+/// name of the list of an `import`, its place in that list. Each name of a
+/// list is a cause of its own, so each one is told.
+type Site = (StmtId, Option<u32>);
 
 /// What one module gives: its items, the names its imports bring in bare, and
 /// its errors.
@@ -133,6 +139,8 @@ struct Collector<'a> {
     /// `prelude` and `machine` have no statement.
     aliases: BTreeMap<Symbol, Option<StmtId>>,
     slots: BTreeMap<Symbol, Slot>,
+    /// The binding sites that have an error of this phase already.
+    reported: BTreeSet<Site>,
     out: Collected,
 }
 
@@ -155,6 +163,7 @@ impl<'a> Collector<'a> {
             me,
             aliases,
             slots: BTreeMap::new(),
+            reported: BTreeSet::new(),
             out: Collected::nothing(),
         };
         let top: Vec<StmtId> = me.ast.stmt_list(me.ast.top).to_vec();
@@ -217,29 +226,30 @@ impl<'a> Collector<'a> {
         let (Some(names), Some(target)) = (names, import.target) else {
             return;
         };
-        // A target that is not checked has no items, so a name of the list
-        // would be unknown for a reason the reader has been told already.
-        if self.session.module(target).map(|found| &found.state) != Some(&ModuleState::Ok) {
-            return;
-        }
         let list: Vec<Ident> = self.me.ast.idents(names).to_vec();
-        for name in list {
+        for (index, name) in list.into_iter().enumerate() {
+            let site = (stmt, Some(u32::try_from(index).unwrap_or(u32::MAX)));
             match self.session.member(target, name.sym) {
-                Ok(item) => self.bare_name(name, item),
+                Ok(item) => self.bare_name(site, name, item),
                 Err(MemberError::Unknown { closest }) => {
-                    self.unknown_name(name, &import.module, closest);
+                    self.unknown_name(site, name, &import.module, closest);
                 }
-                Err(MemberError::NotPub { item }) => self.not_pub(name, &import.module, item),
+                Err(MemberError::NotPub { item }) => {
+                    self.not_pub(site, name, &import.module, item);
+                }
+                // A target that is not checked has no name to give, and why
+                // it is not checked was reported already.
+                Err(MemberError::NotChecked) => {}
             }
         }
     }
 
     /// One name of an import list that the module has and exports.
-    fn bare_name(&mut self, name: Ident, item: ItemRef) {
-        if self.defined_twice(name) {
+    fn bare_name(&mut self, site: Site, name: Ident, item: ItemRef) {
+        if self.defined_twice(site, name) {
             return;
         }
-        self.takes_an_alias(name);
+        self.takes_an_alias(site, name);
         self.out.bare.push((name, item));
         self.slots.insert(
             name.sym,
@@ -253,10 +263,10 @@ impl<'a> Collector<'a> {
     /// `name: ty;`, a forward declaration, which puts the name in scope from
     /// the statement after it.
     fn forward_declaration(&mut self, stmt: StmtId, name: Ident, is_pub: bool, at: u32) {
-        if self.defined_twice(name) {
+        if self.defined_twice((stmt, None), name) {
             return;
         }
-        self.takes_an_alias(name);
+        self.takes_an_alias((stmt, None), name);
         self.slots.insert(
             name.sym,
             Slot {
@@ -271,7 +281,7 @@ impl<'a> Collector<'a> {
     fn definition(&mut self, stmt: StmtId, name: Ident, is_pub: bool, at: u32) {
         if let Some((first, declaration, declared, scope)) = self.waiting(name.sym) {
             if declared != is_pub {
-                self.pub_disagrees(name, first, is_pub);
+                self.pub_disagrees(stmt, name, first, is_pub);
             }
             self.out.items.push(Item {
                 name,
@@ -286,10 +296,10 @@ impl<'a> Collector<'a> {
             self.set_state(name.sym, State::Taken);
             return;
         }
-        if self.defined_twice(name) {
+        if self.defined_twice((stmt, None), name) {
             return;
         }
-        self.takes_an_alias(name);
+        self.takes_an_alias((stmt, None), name);
         self.add_item(name, is_pub, ItemKind::Def, stmt, at);
     }
 
@@ -298,16 +308,16 @@ impl<'a> Collector<'a> {
     /// takes it a second time.
     fn declared_name(&mut self, stmt: StmtId, name: Ident, is_pub: bool, at: u32, kind: ItemKind) {
         if let Some((first, ..)) = self.waiting(name.sym) {
-            self.name_defined_twice(name, first);
+            self.name_defined_twice((stmt, None), name, first);
             // The declaration was answered, badly, so it is no LUS1006; and
             // the statement that is LUS1007 is no item.
             self.set_state(name.sym, State::Taken);
             return;
         }
-        if self.defined_twice(name) {
+        if self.defined_twice((stmt, None), name) {
             return;
         }
-        self.takes_an_alias(name);
+        self.takes_an_alias((stmt, None), name);
         self.add_item(name, is_pub, kind, stmt, at);
     }
 
@@ -352,17 +362,17 @@ impl<'a> Collector<'a> {
 
     /// Reports LUS1007 when the name is taken already. A statement that is
     /// LUS1007 is ignored from then on: it is no item and no import.
-    fn defined_twice(&mut self, name: Ident) -> bool {
+    fn defined_twice(&mut self, site: Site, name: Ident) -> bool {
         let Some(first) = self.slots.get(&name.sym).map(|slot| slot.first) else {
             return false;
         };
-        self.name_defined_twice(name, first);
+        self.name_defined_twice(site, name, first);
         true
     }
 
     /// Reports LUS1001 when the name is one of the aliases of the module. The
     /// binding stays: it is the only one of that name the file has.
-    fn takes_an_alias(&mut self, name: Ident) {
+    fn takes_an_alias(&mut self, site: Site, name: Ident) {
         let Some(import) = self.aliases.get(&name.sym).copied() else {
             return;
         };
@@ -380,12 +390,12 @@ impl<'a> Collector<'a> {
                 format!("the `import` that makes `{text}` a module"),
             );
         }
-        self.out.diags.push(diag);
+        self.report(site, diag);
     }
 
     /// Reports LUS1007 at a name that is taken already, with a note at the
     /// statement that took it.
-    fn name_defined_twice(&mut self, name: Ident, first: Ident) {
+    fn name_defined_twice(&mut self, site: Site, name: Ident, first: Ident) {
         let text = self.text(name.sym);
         let diag = Diagnostic::new(
             NAME_DEFINED_TWICE,
@@ -394,7 +404,7 @@ impl<'a> Collector<'a> {
         )
         .with_data("name", Data::str(text))
         .with_note(self.at(first), "the first is here");
-        self.out.diags.push(diag);
+        self.report(site, diag);
     }
 
     /// Reports LUS1007 at the second `import` of one alias, with a note at the
@@ -439,11 +449,11 @@ impl<'a> Collector<'a> {
                 "the first is here",
             );
         }
-        self.out.diags.push(diag);
+        self.report((stmt, None), diag);
     }
 
     /// Reports LUS1004 at a name of an import list that the module has not.
-    fn unknown_name(&mut self, name: Ident, module: &str, closest: Vec<String>) {
+    fn unknown_name(&mut self, site: Site, name: Ident, module: &str, closest: Vec<String>) {
         let text = self.text(name.sym);
         let mut diag = Diagnostic::new(
             UNKNOWN_NAME,
@@ -458,12 +468,12 @@ impl<'a> Collector<'a> {
                 Data::List(closest.into_iter().map(Data::Str).collect()),
             );
         }
-        self.out.diags.push(diag);
+        self.report(site, diag);
     }
 
     /// Reports LUS1005 at a name of an import list that the module has and
     /// does not export, with a note at the item.
-    fn not_pub(&mut self, name: Ident, module: &str, item: ItemRef) {
+    fn not_pub(&mut self, site: Site, name: Ident, module: &str, item: ItemRef) {
         let text = self.text(name.sym);
         let mut diag = Diagnostic::new(
             NAME_NOT_PUB,
@@ -475,13 +485,13 @@ impl<'a> Collector<'a> {
         if let Some(loc) = self.item_loc(item) {
             diag = diag.with_note(loc, format!("`{text}` is defined here without `pub`"));
         }
-        self.out.diags.push(diag);
+        self.report(site, diag);
     }
 
     /// Reports LUS1009 at the definition, with a note at its forward
     /// declaration. `is_pub` is what the definition says, so the message says
     /// which of the two has the `pub`.
-    fn pub_disagrees(&mut self, name: Ident, declaration: Ident, is_pub: bool) {
+    fn pub_disagrees(&mut self, stmt: StmtId, name: Ident, declaration: Ident, is_pub: bool) {
         let text = self.text(name.sym);
         let message = if is_pub {
             format!("`{text}` is defined `pub` and declared without it")
@@ -491,19 +501,21 @@ impl<'a> Collector<'a> {
         let diag = Diagnostic::new(PUB_DISAGREES, self.at(name), message)
             .with_data("name", Data::str(text))
             .with_note(self.at(declaration), "the forward declaration is here");
-        self.out.diags.push(diag);
+        self.report((stmt, None), diag);
     }
 
     /// Reports LUS1006 for each forward declaration that stayed and that no
     /// definition answered.
     fn declarations_with_no_definition(&mut self) {
-        let waiting: Vec<Ident> = self
+        let waiting: Vec<(StmtId, Ident)> = self
             .slots
             .values()
-            .filter(|slot| matches!(slot.state, State::Declared { .. }))
-            .map(|slot| slot.first)
+            .filter_map(|slot| match slot.state {
+                State::Declared { stmt, .. } => Some((stmt, slot.first)),
+                State::Taken => None,
+            })
             .collect();
-        for name in waiting {
+        for (stmt, name) in waiting {
             let text = self.text(name.sym);
             let diag = Diagnostic::new(
                 FORWARD_DECLARATION_HAS_NO_DEFINITION,
@@ -511,6 +523,15 @@ impl<'a> Collector<'a> {
                 format!("`{text}` is declared and never defined"),
             )
             .with_data("name", Data::str(text));
+            self.report((stmt, None), diag);
+        }
+    }
+
+    /// Keeps one error of this phase for each binding site, the first the walk
+    /// finds. An error of a whole `import` returns before its list is read, so
+    /// a statement that has one tells nothing about its names.
+    fn report(&mut self, site: Site, diag: Diagnostic) {
+        if self.reported.insert(site) {
             self.out.diags.push(diag);
         }
     }

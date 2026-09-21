@@ -557,6 +557,82 @@ fn a_forward_declaration_with_no_definition_is_reported_at_the_declaration() {
 }
 
 #[test]
+fn a_statement_gets_one_error_of_this_phase_at_most() {
+    // The declaration takes the name of an alias and no definition answers
+    // it. LUS1001 comes first, so LUS1006 is left out.
+    let session = run(
+        &[
+            ("src/vec.lus", "pub new = Type;\n"),
+            ("src/main.lus", "import vec;\nvec: Type;\n"),
+        ],
+        &["src"],
+        &["src/main.lus"],
+    );
+    assert_eq!(codes(&session), vec!["LUS1001"]);
+    assert_eq!(
+        at(&session, only(&session)),
+        ("src/main.lus".to_string(), 2)
+    );
+}
+
+#[test]
+fn each_name_of_an_import_list_is_a_site_of_its_own() {
+    // Two names of one list are two causes, so both are told, even though
+    // they are written in one statement and on one line.
+    let session = run(
+        &[
+            ("src/vec.lus", "pub new = Type;\nhidden = Type;\n"),
+            ("src/main.lus", "import vec (nw, shrink, hidden);\n"),
+        ],
+        &["src"],
+        &["src/main.lus"],
+    );
+    assert_eq!(codes(&session), vec!["LUS1004", "LUS1004", "LUS1005"]);
+    let names: Vec<String> = session
+        .diagnostics()
+        .iter()
+        .flat_map(|diag| field(diag, "name"))
+        .collect();
+    assert_eq!(names, vec!["nw", "shrink", "hidden"]);
+    // None of the three brought a name in bare.
+    assert!(session.bare_imports(module(&session, "main")).is_empty());
+}
+
+#[test]
+fn an_import_that_is_reported_itself_says_nothing_of_its_list() {
+    // The alias is taken twice, so the statement is ignored and the names of
+    // its list are never looked up.
+    let session = run(
+        &[
+            ("src/vec.lus", "pub new = Type;\n"),
+            ("src/main.lus", "import vec;\nimport vec (nw, shrink);\n"),
+        ],
+        &["src"],
+        &["src/main.lus"],
+    );
+    assert_eq!(codes(&session), vec!["LUS1007"]);
+}
+
+#[test]
+fn a_good_name_of_an_import_list_comes_in_after_a_bad_one() {
+    // The rule of one error is about errors, not about the names that are
+    // right: `new` is still brought in.
+    let mut session = run(
+        &[
+            ("src/vec.lus", "pub new = Type;\n"),
+            ("src/main.lus", "import vec (nw, new);\n"),
+        ],
+        &["src"],
+        &["src/main.lus"],
+    );
+    assert_eq!(codes(&session), vec!["LUS1004"]);
+    assert_eq!(
+        find(&mut session, "main", 1, "new"),
+        Some("vec.new".to_string())
+    );
+}
+
+#[test]
 fn a_name_defined_twice_is_reported_at_the_second() {
     let session = main_file("size = Type;\nsize = Type;\n");
     assert_eq!(codes(&session), vec!["LUS1007"]);
@@ -770,6 +846,49 @@ fn an_import_of_a_module_that_is_not_checked_brings_nothing_in() {
 }
 
 #[test]
+fn a_member_of_a_module_that_was_not_checked_says_so() {
+    let mut session = run(
+        &[
+            ("src/broken.lus", "x = ;\n"),
+            ("src/middle.lus", "import broken;\npub size = Type;\n"),
+            ("src/main.lus", "import middle;\n"),
+        ],
+        &["src"],
+        &["src/main.lus"],
+    );
+    assert_eq!(codes(&session), vec!["LUS0001"]);
+    // The file with the syntax error, and the one that is not checked because
+    // of it, both answer `NotChecked` and never that the name is unknown.
+    assert_eq!(
+        member(&mut session, "broken", "x"),
+        Err(MemberError::NotChecked)
+    );
+    assert_eq!(
+        member(&mut session, "middle", "size"),
+        Err(MemberError::NotChecked)
+    );
+    assert_eq!(
+        member(&mut session, "middle", "nothing"),
+        Err(MemberError::NotChecked)
+    );
+    // The lookups need no such case: a module that is not `Ok` has no item
+    // and no bare name, and the module that imports it is not checked either.
+    for name in ["broken", "middle", "main"] {
+        assert_eq!(find(&mut session, name, 9, "size"), None, "{name}");
+        assert_eq!(find_head(&mut session, name, 9, "size"), None, "{name}");
+        let id = module(&session, name);
+        assert!(session.items(id).is_empty(), "{name}");
+        assert!(session.bare_imports(id).is_empty(), "{name}");
+    }
+    // An alias of a module that is not checked is still a module at the head
+    // of a path: what it has no item of is what `member` answers for.
+    assert_eq!(
+        find_head(&mut session, "main", 9, "middle"),
+        Some("module middle".to_string())
+    );
+}
+
+#[test]
 fn an_item_of_another_session_reaches_nothing() {
     let session = main_file("size = Type;\n");
     let far = ModuleId::new(99);
@@ -779,12 +898,8 @@ fn an_item_of_another_session_reaches_nothing() {
     let sym = session.interner.intern("size");
     assert_eq!(session.lookup(far, 3, sym), None);
     assert_eq!(session.lookup_head(far, 3, sym), None);
-    assert_eq!(
-        session.member(far, sym),
-        Err(MemberError::Unknown {
-            closest: Vec::new(),
-        })
-    );
+    // A module the session has not got is no module that was checked.
+    assert_eq!(session.member(far, sym), Err(MemberError::NotChecked));
 }
 
 #[test]
