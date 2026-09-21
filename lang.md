@@ -197,7 +197,7 @@ expr    ::= Type
           | function [self] ( binder, ... ) -> expr [decreases expr] { stmt* }   function
           | function ( field, ... ) { stmt* }             lambda, types from context
           | tuple [self] ( binder, ... )                  tuple type (section 2.13)
-          | ( expr , expr, ... )                          tuple value
+          | ( arg , arg, ... )                            tuple value; an implicit field may go by name
           | expr ( arg, ... )                             application
           | expr . name                                   field path, or a name of a module
           | match expr [as name return expr] { branch, ... }
