@@ -209,7 +209,9 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M5.B5 | done: reviewed, its round merged |
 | M5.B7 | done: reviewed, its round merged |
 | M6.B1 | running |
-| M3.1 to M3.5 (wave 1 of M3) | running |
+| M3.1 | merged; its review is running |
+| M3.2, M3.3, M3.4 | done |
+| M3.5 | running |
 | M6.B2 | done |
 | M3: `check/mod.rs` | written |
 | G2 part C (`m2c.md`) | written |
