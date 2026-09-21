@@ -11,12 +11,13 @@
 //! the caller stands.
 //!
 //! `Folded` forces nothing: a glued value is written as the call that was
-//! written, an unsolved meta as `?n`. `Unfolded` forces at every node, so it
-//! is a full normal form and a recursive function has none: it answers
-//! `CoreError::TooDeep`. Error messages use `Folded` for that reason.
+//! written, an unsolved meta as `?n`. A solved meta is written as its solution
+//! in both modes. `Unfolded` forces at every node, so it is a full normal form
+//! and an open recursive function has none: it answers `CoreError::TooDeep`.
+//! Error messages use `Folded` for that reason.
 
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, eval_at, force_at};
+use crate::eval::{Cx, apply_spine, eval_at, force_at};
 use crate::ids::{FixId, Lvl, MatchId, Origin, TelescopeId, TermId};
 use crate::term::{Binder, BranchData, FixData, MatchData, Term};
 use crate::value::{Elim, Env, Head, Spine, UnfoldHead, Value};
@@ -66,10 +67,19 @@ pub fn quote_at(
             };
             quote_spine(cx, depth, base, spine, mode, next)
         }
-        Value::Flex(meta, spine) => {
-            let base = add(cx, Term::Meta(*meta));
-            quote_spine(cx, depth, base, spine, mode, next)
-        }
+        // A solved meta is written as its solution in either mode: `?n` is not
+        // a term anything downstream can read, and the elaborator replaces
+        // every solved meta before a body is set.
+        Value::Flex(meta, spine) => match cx.metas().lookup(*meta).cloned() {
+            Some(solution) => {
+                let value = apply_spine(cx, solution, spine.clone(), rec)?;
+                quote_at(cx, depth, &value, mode, next)
+            }
+            None => {
+                let base = add(cx, Term::Meta(*meta));
+                quote_spine(cx, depth, base, spine, mode, next)
+            }
+        },
         // Only `Folded` reaches this: `Unfolded` forced it away above.
         Value::Unfold(head, spine, _) => {
             let base = match head {

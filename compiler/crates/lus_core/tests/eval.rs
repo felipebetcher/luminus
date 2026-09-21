@@ -435,7 +435,22 @@ fn a_match_with_no_branch_for_the_constructor_and_no_catch_all_is_an_error() {
         None,
     );
     let cx = p.b.take_cx();
-    assert_eq!(eval(&cx, &Env::empty(), term).err(), Some(CoreError::BadId));
+    assert_eq!(
+        eval(&cx, &Env::empty(), term).err(),
+        Some(CoreError::Malformed)
+    );
+}
+
+#[test]
+fn a_projection_of_a_number_is_a_term_that_cannot_be() {
+    let mut p = Prelude::new(true);
+    let three = p.b.nat_lit(3);
+    let term = p.b.proj(three, 0, "first");
+    let cx = p.b.take_cx();
+    assert_eq!(
+        eval(&cx, &Env::empty(), term).err(),
+        Some(CoreError::Malformed)
+    );
 }
 
 // ---- projection ------------------------------------------------------------
@@ -681,8 +696,19 @@ fn force_sees_through_a_solved_meta() {
 
     // Once it is solved, forcing applies the solution to the spine.
     assert!(cx.metas_mut().solve(meta, solution).is_ok());
-    let forced = ok(force(&cx, value));
+    let forced = ok(force(&cx, value.clone()));
     assert_eq!(p.show(&mut cx, &forced, QuoteMode::Folded), "3");
+
+    // Quoting writes the solution too, in either mode: `?0` never reaches a
+    // term that something else will read.
+    assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "3");
+    assert_eq!(p.show(&mut cx, &value, QuoteMode::Unfolded), "3");
+
+    // A meta is solved once only.
+    assert_eq!(
+        cx.metas_mut().solve(meta, Value::Nat(big(4))).err(),
+        Some(CoreError::AlreadySolved)
+    );
 }
 
 // ---- the binary rules for closed numbers -----------------------------------
@@ -940,6 +966,61 @@ fn numbers_past_the_machine_word_compute_in_binary() {
     assert_eq!(show(&mut cx, halved), "9223372036854775808");
     assert_eq!(show(&mut cx, next), "18446744073709551617");
     assert_eq!(show(&mut cx, taken), "18446744073709551615");
+}
+
+#[test]
+fn a_glued_argument_is_forced_before_the_binary_rule() {
+    let mut p = Prelude::new(true);
+    let two_to_64 = big(1) << 64u32;
+    let literal = p.b.big_nat_lit(two_to_64.clone());
+    // `pow2_64` of the prelude: a global, so its uses arrive glued.
+    let pow2_64 = p.b.define("pow2_64", p.nat_ty, literal);
+
+    let base = p.b.global(pow2_64);
+    let one = p.b.nat_lit(1);
+    let difference = p.call(p.sub, &[base, one]);
+
+    let base = p.b.global(pow2_64);
+    let head = p.b.ctor(p.succ);
+    let next = p.b.app(head, &[base]);
+
+    let base = p.b.global(pow2_64);
+    let halved = p.call(p.half, &[base]);
+
+    let mut cx = p.b.take_cx();
+    // Each of these unfolds `pow2_64` once and then does one step of
+    // arithmetic. Counting down in unary would be 2^64 steps, so the count is
+    // what the test is about: the answer alone would not tell them apart.
+    let cases = [
+        (difference, "18446744073709551615"),
+        (next, "18446744073709551617"),
+        (halved, "9223372036854775808"),
+    ];
+    for (term, expected) in cases {
+        let before = cx.forces();
+        let value = ok(eval(&cx, &Env::empty(), term));
+        let forces = cx.forces().saturating_sub(before);
+        assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), expected);
+        assert_eq!(forces, 1, "{expected}");
+    }
+}
+
+#[test]
+fn a_call_on_a_variable_unfolds_as_any_global_does() {
+    // The rule looks at the forced arguments, and what the spine keeps is the
+    // arguments as they were written.
+    let mut p = Prelude::new(true);
+    let x = p.b.binder(Mark::Many, "x", p.nat_ty);
+    let argument = p.b.var(0);
+    let one = p.b.nat_lit(1);
+    let call = p.call(p.add, &[argument, one]);
+    let term = p.b.lam(&[x], call);
+    let mut cx = p.b.take_cx();
+    let value = ok(eval(&cx, &Env::empty(), term));
+    assert_eq!(
+        p.show(&mut cx, &value, QuoteMode::Folded),
+        "function (* x: Nat) { add(x, 1); }"
+    );
 }
 
 #[test]

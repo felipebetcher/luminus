@@ -228,8 +228,9 @@ impl<T: Clone + 'static> Lazy<T> {
         if let Some(value) = self.cell.get() {
             return Ok(value.clone());
         }
-        // A `Lazy` with no work and an empty cell cannot be made here.
-        let work = self.work.as_ref().ok_or(CoreError::BadId)?;
+        // A `Lazy` with no work and an empty cell cannot be made here: `ready`
+        // fills the cell and `new` gives the work.
+        let work = self.work.as_ref().ok_or(CoreError::Malformed)?;
         let value = work(cx, depth)?;
         // The work may have asked for this very value again. Then the cell is
         // already filled with an equal value and this one is dropped.

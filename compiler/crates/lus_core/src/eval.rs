@@ -11,6 +11,8 @@
 //! borrow checker then says, with no interior mutability and no way to panic,
 //! that evaluation reads and quoting alone writes.
 
+use std::cell::Cell;
+
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::ids::{CtorId, FixId, GlobalId, Lvl, MatchId, MetaId, Name, TermId};
 use crate::meta::MetaStore;
@@ -34,6 +36,9 @@ pub struct Cx {
     signature: Signature,
     metas: MetaStore,
     defs: Vec<Def>,
+    /// How many glued values were unfolded. It is a count and not a borrow, so
+    /// a `Cell` keeps `eval` on a shared reference.
+    forces: Cell<u64>,
 }
 
 impl Cx {
@@ -44,6 +49,7 @@ impl Cx {
             signature,
             metas,
             defs: Vec::new(),
+            forces: Cell::new(0),
         }
     }
 
@@ -110,6 +116,19 @@ impl Cx {
             .map(|def| &def.value)
     }
 
+    /// How many glued values `force` has unfolded: the number of `Unfold`
+    /// values whose lazy part it ran for the first time. A value that was
+    /// already unfolded is not counted again. Conversion is tested with it,
+    /// and `--timings` will report it.
+    pub fn forces(&self) -> u64 {
+        self.forces.get()
+    }
+
+    /// Counts one unfolding.
+    fn count_force(&self) {
+        self.forces.set(self.forces.get().saturating_add(1));
+    }
+
     /// The store, the signature and the metavariables back.
     pub fn into_parts(self) -> (TermStore, Signature, MetaStore) {
         (self.store, self.signature, self.metas)
@@ -134,7 +153,7 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
         Term::Var(ix) => env.lookup(ix).cloned().ok_or(CoreError::BadId),
         Term::Global(id) => global_value(cx, id),
         Term::TypeCon(id) => Ok(Value::TypeCon(id, Vec::new())),
-        Term::Ctor(id) => Ok(ctor_value(cx, id, Vec::new())),
+        Term::Ctor(id) => ctor_value(cx, id, Vec::new(), next),
         // A solved meta is seen through by `force`, not here: the folded form
         // is what printing and the first attempt of conversion want.
         Term::Meta(id) => Ok(Value::Flex(id, Spine::new())),
@@ -250,17 +269,22 @@ fn fix_value(cx: &Cx, id: FixId, env: &Env, depth: u32) -> Result<Value, CoreErr
 /// A constructor applied to what it holds. `zero` and `succ` of the builtins
 /// make a closed number instead (`lang.md` 2.11); when they are not set, no
 /// rule of theirs fires.
-fn ctor_value(cx: &Cx, id: CtorId, args: Vec<Value>) -> Value {
+///
+/// `succ` forces what it holds, so that `succ(pow2_64)` is one step. When that
+/// is no number the value inside the constructor stays the one that was
+/// written, not the forced one, so nothing is unfolded in what a reader sees.
+fn ctor_value(cx: &Cx, id: CtorId, args: Vec<Value>, depth: u32) -> Result<Value, CoreError> {
     let builtins = cx.signature.builtins();
     if builtins.zero == Some(id) && args.is_empty() {
-        return Value::Nat(BigUint::ZERO);
+        return Ok(Value::Nat(BigUint::ZERO));
     }
     if builtins.succ == Some(id)
-        && let [Value::Nat(value)] = args.as_slice()
+        && let [only] = args.as_slice()
+        && let Value::Nat(value) = force_at(cx, only.clone(), depth)?
     {
-        return Value::Nat(nat::add(value, &BigUint::from(1u32)));
+        return Ok(Value::Nat(nat::add(&value, &BigUint::from(1u32))));
     }
-    Value::Ctor(id, args)
+    Ok(Value::Ctor(id, args))
 }
 
 // ---- eliminations ----------------------------------------------------------
@@ -297,7 +321,7 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Vec<Value>, depth: u32) -> Result<Val
             }
             if spine.is_empty()
                 && let Head::Global(id) = &head
-                && let Some(value) = builtin_call(cx, *id, &args)
+                && let Some(value) = builtin_call(cx, *id, &args, next)?
             {
                 return Ok(value);
             }
@@ -317,7 +341,7 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Vec<Value>, depth: u32) -> Result<Val
             }
             if spine.is_empty()
                 && let UnfoldHead::Global(id) = &head
-                && let Some(value) = builtin_call(cx, *id, &args)
+                && let Some(value) = builtin_call(cx, *id, &args, next)?
             {
                 return Ok(value);
             }
@@ -331,7 +355,7 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Vec<Value>, depth: u32) -> Result<Val
         }
         Value::Ctor(id, mut held) => {
             held.extend(args);
-            Ok(ctor_value(cx, id, held))
+            ctor_value(cx, id, held, next)
         }
         Value::TypeCon(id, mut held) => {
             held.extend(args);
@@ -348,31 +372,58 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Vec<Value>, depth: u32) -> Result<Val
 }
 
 /// The rules of `lang.md` 2.11 for the globals the checker knows: on closed
-/// numbers they compute in binary. On anything else, and when the builtin is
-/// not set, no rule fires and the call unfolds as any other.
-fn builtin_call(cx: &Cx, id: GlobalId, args: &[Value]) -> Option<Value> {
+/// numbers they compute in binary.
+///
+/// The arguments are forced first, because `sub(pow2_64, 1)` has a glued
+/// global as its first argument and counting it down in unary would be `2^64`
+/// steps. When a forced argument is no number, no rule fires and the caller
+/// unfolds the call as it would any other, with the arguments as they were
+/// written. When a builtin is not set, none of its rules fire.
+fn builtin_call(
+    cx: &Cx,
+    id: GlobalId,
+    args: &[Value],
+    depth: u32,
+) -> Result<Option<Value>, CoreError> {
     let builtins = cx.signature.builtins();
-    if builtins.add == Some(id)
-        && let [Value::Nat(left), Value::Nat(right)] = args
-    {
-        return Some(Value::Nat(nat::add(left, right)));
+    let two = |cx: &Cx| -> Result<Option<(BigUint, BigUint)>, CoreError> {
+        let [left, right] = args else {
+            return Ok(None);
+        };
+        let (left, right) = (
+            force_at(cx, left.clone(), depth)?,
+            force_at(cx, right.clone(), depth)?,
+        );
+        match (left, right) {
+            (Value::Nat(left), Value::Nat(right)) => Ok(Some((left, right))),
+            _ => Ok(None),
+        }
+    };
+    let one = |cx: &Cx| -> Result<Option<Value>, CoreError> {
+        let [only] = args else {
+            return Ok(None);
+        };
+        Ok(Some(force_at(cx, only.clone(), depth)?))
+    };
+    if builtins.add == Some(id) {
+        return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::add(&left, &right))));
     }
-    if builtins.sub == Some(id)
-        && let [Value::Nat(left), Value::Nat(right)] = args
-    {
-        return Some(Value::Nat(nat::sub(left, right)));
+    if builtins.sub == Some(id) {
+        return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::sub(&left, &right))));
     }
-    if builtins.half == Some(id)
-        && let [Value::Nat(value)] = args
-    {
-        return Some(Value::Nat(nat::half(value)));
+    if builtins.half == Some(id) {
+        return Ok(match one(cx)? {
+            Some(Value::Nat(value)) => Some(Value::Nat(nat::half(&value))),
+            _ => None,
+        });
     }
-    if builtins.nat_of_u64 == Some(id)
-        && let [Value::U64(value)] = args
-    {
-        return Some(Value::Nat(BigUint::from(*value)));
+    if builtins.nat_of_u64 == Some(id) {
+        return Ok(match one(cx)? {
+            Some(Value::U64(value)) => Some(Value::Nat(BigUint::from(value))),
+            _ => None,
+        });
     }
-    None
+    Ok(None)
 }
 
 /// One field of a tuple or of a one-constructor value, by its number. The name
@@ -415,9 +466,9 @@ pub fn project_at(
             spine.push(Elim::Proj(field, name));
             Ok(Value::Unfold(head, spine, glued))
         }
-        // A projection of anything else is a term that was never well typed:
-        // `Proj` is for a tuple and for a type with one constructor (2.10).
-        _ => Err(CoreError::BadId),
+        // A projection of anything else is a term that cannot be: `Proj` is
+        // for a tuple and for a type with one constructor (2.10).
+        _ => Err(CoreError::Malformed),
     }
 }
 
@@ -431,9 +482,10 @@ fn ctor_params(cx: &Cx, id: CtorId) -> Result<usize, CoreError> {
     Ok(params as usize)
 }
 
-/// The value at a place of a list, which a well typed term always holds.
+/// The value at a place of a list, which a well typed term always holds. A
+/// field number past the end is a term that cannot be.
 fn at(values: Vec<Value>, place: usize) -> Result<Value, CoreError> {
-    values.into_iter().nth(place).ok_or(CoreError::BadId)
+    values.into_iter().nth(place).ok_or(CoreError::Malformed)
 }
 
 /// What a `match` does when its scrutinee arrives. A scrutinee that is stuck
@@ -453,8 +505,10 @@ pub fn match_value(
     match scrutinee {
         Value::Ctor(ctor, args) => {
             let params = ctor_params(cx, ctor)?;
+            // A constructor that does not hold its parameters yet is a term
+            // that cannot be taken apart.
             if args.len() < params {
-                return Err(CoreError::BadId);
+                return Err(CoreError::Malformed);
             }
             let mut args = args;
             let fields = args.split_off(params);
@@ -465,11 +519,14 @@ pub fn match_value(
             let builtins = cx.signature.builtins();
             match nat::pred(&value) {
                 None => {
-                    let zero = builtins.zero.ok_or(CoreError::BadId)?;
+                    // With no `zero` and `succ` nothing says which branch a
+                    // number takes. A closed number only comes from a literal,
+                    // which the elaborator writes when the builtin is set.
+                    let zero = builtins.zero.ok_or(CoreError::Malformed)?;
                     take_branch(cx, &data, Some(zero), Vec::new(), &env, next)
                 }
                 Some(before) => {
-                    let succ = builtins.succ.ok_or(CoreError::BadId)?;
+                    let succ = builtins.succ.ok_or(CoreError::Malformed)?;
                     take_branch(cx, &data, Some(succ), vec![Value::Nat(before)], &env, next)
                 }
             }
@@ -493,9 +550,8 @@ pub fn match_value(
             spine.push(Elim::Match(id, env));
             Ok(Value::Unfold(head, spine, glued))
         }
-        // A `match` on a function or on a sort is a term that was never well
-        // typed.
-        _ => Err(CoreError::BadId),
+        // A `match` on a function or on a sort is a term that cannot be.
+        _ => Err(CoreError::Malformed),
     }
 }
 
@@ -516,7 +572,9 @@ fn take_branch(
         // A catch-all stands under no binder: its name is the scrutinee.
         None => match data.default {
             Some(body) => eval_at(cx, env, body, depth),
-            None => Err(CoreError::BadId),
+            // A constructor with no branch and no catch-all: index
+            // unification said it cannot fit, and here it is.
+            None => Err(CoreError::Malformed),
         },
     }
 }
@@ -541,7 +599,14 @@ pub fn force_at(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreError> {
         }
         step = step.saturating_add(1);
         match current {
-            Value::Unfold(_, _, work) => current = work.get(cx, step)?,
+            Value::Unfold(_, _, work) => {
+                // A value that was unfolded once keeps its answer, so only the
+                // first time is work and only that is counted.
+                if work.peek().is_none() {
+                    cx.count_force();
+                }
+                current = work.get(cx, step)?;
+            }
             Value::Flex(meta, spine) => match solution(cx, meta) {
                 Some(value) => current = apply_spine(cx, value, spine, step)?,
                 None => return Ok(Value::Flex(meta, spine)),
@@ -651,6 +716,34 @@ mod tests {
             force_at(&cx, Value::U64(1), MAX_DEPTH).err(),
             Some(CoreError::TooDeep)
         );
+    }
+
+    #[test]
+    fn the_force_counter_counts_each_glued_value_once() {
+        use crate::signature::{GlobalDecl, GlobalKind};
+
+        let mut store = TermStore::new();
+        let body = store.add(Term::U64(7), crate::ids::Origin::CHECKER);
+        let mut signature = Signature::new();
+        let id = signature.add_global(GlobalDecl {
+            name: Name(0),
+            ty: body,
+            body: Some(body),
+            unfold: Unfold::Transparent,
+            kind: GlobalKind::Def,
+        });
+        let term = store.add(Term::Global(id), crate::ids::Origin::CHECKER);
+        let cx = Cx::new(store, signature, MetaStore::new());
+
+        assert_eq!(cx.forces(), 0);
+        let value = eval(&cx, &Env::empty(), term).unwrap_or(Value::U64(0));
+        // Evaluating a global glues it; nothing is unfolded yet.
+        assert_eq!(cx.forces(), 0);
+        assert!(matches!(force(&cx, value.clone()), Ok(Value::U64(7))));
+        assert_eq!(cx.forces(), 1);
+        // The same value keeps its answer, so forcing it again is no work.
+        assert!(matches!(force(&cx, value), Ok(Value::U64(7))));
+        assert_eq!(cx.forces(), 1);
     }
 
     #[test]

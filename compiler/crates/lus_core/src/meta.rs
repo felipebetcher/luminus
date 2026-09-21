@@ -3,8 +3,7 @@
 //! it to them. Unification is in `lus_elab`; the store is here because `force`
 //! needs to see through a solved meta.
 
-use std::fmt;
-
+use crate::error::CoreError;
 use crate::ids::{MetaId, Origin};
 use crate::value::Value;
 
@@ -16,29 +15,6 @@ pub enum MetaMode {
     /// It exists at runtime, so its solution may not use an erased variable.
     Runtime,
 }
-
-/// Why a solution was refused. `CoreError` has no variant for a second
-/// solution yet, so this is the answer `solve` gives.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub enum SolveError {
-    /// The store holds no such meta. A caller that returns `CoreError` turns
-    /// this into `CoreError::BadId`.
-    NoSuchMeta,
-    /// It has a solution already, and a meta is solved once only.
-    AlreadySolved,
-}
-
-impl fmt::Display for SolveError {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let text = match self {
-            SolveError::NoSuchMeta => "an id that this store of metavariables does not hold",
-            SolveError::AlreadySolved => "this metavariable was solved already",
-        };
-        out.write_str(text)
-    }
-}
-
-impl std::error::Error for SolveError {}
 
 /// What is known about one meta.
 struct Entry {
@@ -78,13 +54,13 @@ impl MetaStore {
 
     /// Gives a meta its solution. A meta is solved once only, and a second
     /// solution is refused and never a panic.
-    pub fn solve(&mut self, meta: MetaId, solution: Value) -> Result<(), SolveError> {
+    pub fn solve(&mut self, meta: MetaId, solution: Value) -> Result<(), CoreError> {
         let entry = self
             .metas
             .get_mut(meta.index() as usize)
-            .ok_or(SolveError::NoSuchMeta)?;
+            .ok_or(CoreError::BadId)?;
         if entry.solution.is_some() {
-            return Err(SolveError::AlreadySolved);
+            return Err(CoreError::AlreadySolved);
         }
         entry.solution = Some(solution);
         Ok(())
@@ -171,7 +147,7 @@ mod tests {
         assert_eq!(store.solve(meta, Value::var(Lvl(3))), Ok(()));
         assert_eq!(
             store.solve(meta, Value::var(Lvl(4))),
-            Err(SolveError::AlreadySolved)
+            Err(CoreError::AlreadySolved)
         );
         // The first solution stays.
         assert_eq!(level_of(store.lookup(meta)), Some(Lvl(3)));
@@ -186,7 +162,7 @@ mod tests {
         assert!(store.mode(unknown).is_none());
         assert!(store.origin(unknown).is_none());
         assert!(!store.is_solved(unknown));
-        assert_eq!(store.solve(unknown, a_type()), Err(SolveError::NoSuchMeta));
+        assert_eq!(store.solve(unknown, a_type()), Err(CoreError::BadId));
     }
 
     #[test]
@@ -199,12 +175,5 @@ mod tests {
         assert!(store.is_solved(first));
         assert!(!store.is_solved(second));
         assert_eq!(store.count(), 2);
-    }
-
-    #[test]
-    fn every_refusal_says_something() {
-        for error in [SolveError::NoSuchMeta, SolveError::AlreadySolved] {
-            assert!(!error.to_string().is_empty());
-        }
     }
 }
