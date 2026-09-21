@@ -113,7 +113,11 @@ works:
   and a runtime use of a name bound at `0`. When every error found is of
   these kinds, the definition is erased and the errors are dropped. Any
   other error is reported, and so are these three in a definition that may
-  not end, which is never erased (section 2.8). An erased definition can
+  not end, which is never erased (section 2.8), and in a function whose
+  signature marks a parameter `1` or `*`: a mark counts uses at runtime, so
+  that function was written to run. This is what makes the error stand where
+  the mistake is. Without it a function that calls a lemma at runtime would
+  turn erased without a word, then its caller, and so on up to `main`. An erased definition can
   only be referenced from erased positions; a runtime use is reported at the
   use. Everything that passes in runtime mode also passes in erased mode, so
   the result is deterministic. In a cycle of forward declarations every
@@ -896,7 +900,7 @@ extern succ_u64: function (* x: u64, no_overflow: Lt(succ(nat(x)), pow2_64))
   binding with a declared type). There is no tuple of one; `(e)` is grouping.
 - **Equality is structural**: same marks and types in the same order, up to
   renaming of fields and of the self name. Field names still serve for
-  reading a `*` or `0` field, `result.ptr`, as in 2.10.
+  paths, `result.ptr`, with the rules of 2.10 for each mark.
 - **Not a resource.** Anyone can build a tuple. A resource stays a `type`
   with a private constructor (section 4.1); a tuple only carries resources.
 - **Layout.** The runtime fields in order. `0` fields are gone, so
@@ -1592,6 +1596,7 @@ Recorded so the reasoning survives.
 | A runtime unknown is solved only by what holds where it stands | In the branch where `b` is `a`, `?m = succ(a)` and `?m = succ(b)` are the same equation, and outside it they are two programs. An erased unknown may take either: it is checked and never runs. A runtime one that takes either makes what runs depend on how an equation was spelled. So it waits, and "cannot infer" asks the writer for the value. |
 | Inside a constructor only the parameters of the type are names | A field of a constructor is kept under the parameters, which every value of the type shares. An index differs from value to value, so its name in the header could only mean a hidden field of each constructor that uses it. Hidden fields are what this language does not have: the constructor writes `k: Nat` and the reader sees it. |
 | A constructor has one branch, and a nested pattern covers its type alone | Branches that overlap on a constructor (`succ(zero)`, `succ(succ(k))`) need a pattern matrix, whose output no longer looks like what was written. One branch for each constructor keeps the core `match` the source `match`, and the writer of the inner case analysis sees it as a `match`. |
+| A function with a `1` or `*` parameter is never inferred erased | Inference exists so that a lemma, whose parameters carry no mark, needs no keyword. A marked parameter says the opposite: uses are counted, so the function runs. Reporting the three erased kinds there puts the error at the mistake. Left to inference, the mistake would erase the function, then each caller in turn, and surface far away or never, since `main` itself takes `1 world`. |
 
 ## 8. Open
 
