@@ -1,0 +1,407 @@
+//! The top level (m2.md B12): every module in the order of M1, every item in
+//! source order, and the errors of one run.
+//!
+//! Each item gives at most one error, the first one in it (`lang.md`
+//! section 10). A definition that failed keeps its declared type, so the ones
+//! that mention it are still checked; with no declared type it is absent, and
+//! the ones that mention it are listed as not checked.
+
+use lus_core::ids::{CtorId, GlobalId, Name, TermId, TypeConId};
+use lus_core::signature::GlobalKind;
+use lus_core::value::Value;
+use lus_core::zonk::zonk;
+use lus_diag::codes;
+use lus_diag::diagnostic::{Data, Diagnostic, sort};
+use lus_syntax::ast::{Expr, ExprId, Stmt, StmtId};
+
+use crate::ctx::{Ctx, Definition, Position};
+use crate::error::{Elab, ElabError, NotCheckedBecause};
+use crate::expr::{check, infer};
+use crate::function::{self, SelfAs};
+use crate::items::ItemRef;
+use crate::session::{ModuleId, ModuleState, Session};
+
+/// One definition that was not checked, and why (`lang.md` section 10).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct NotChecked {
+    /// The module the definition is in.
+    pub module: ModuleId,
+    /// Its name.
+    pub name: String,
+    /// What it mentions that was not checked.
+    pub because: String,
+}
+
+/// One definition of the run, in the order the modules and the statements put
+/// it. It is what `lus dump core` writes.
+pub struct Defined {
+    /// The item it comes from.
+    pub item: ItemRef,
+    /// The module it belongs to.
+    pub module: ModuleId,
+    /// Its name.
+    pub name: Name,
+    /// The global it declares.
+    pub global: GlobalId,
+}
+
+/// What one run of the elaborator leaves: the errors, what was not checked,
+/// and everything the dump needs.
+pub struct Elaboration<'s> {
+    ctx: Ctx<'s>,
+    diagnostics: Vec<Diagnostic>,
+    not_checked: Vec<NotChecked>,
+    pub(crate) definitions: Vec<Defined>,
+}
+
+impl<'s> Elaboration<'s> {
+    /// The errors of the run, in the order a run reports them.
+    pub fn diagnostics(&self) -> &[Diagnostic] {
+        &self.diagnostics
+    }
+
+    /// The definitions that were not checked, in the order of the modules.
+    pub fn not_checked(&self) -> &[NotChecked] {
+        &self.not_checked
+    }
+
+    /// The context, with the terms and the top level the run built.
+    pub fn ctx(&self) -> &Ctx<'s> {
+        &self.ctx
+    }
+
+    /// The same, to write a dump: printing replaces the solved unknowns first.
+    pub fn ctx_mut(&mut self) -> &mut Ctx<'s> {
+        &mut self.ctx
+    }
+}
+
+/// Elaborates every module of a session that is checked.
+pub fn elaborate(session: &Session) -> Elaboration<'_> {
+    elaborate_with(session, |_| {})
+}
+
+/// The same, with a chance to fill the context first.
+///
+/// An item whose global the caller declares before the run keeps it, so this
+/// is how something the source has no words for yet reaches a name: the run
+/// still checks what the source says about the item and keeps the global that
+/// is there.
+pub fn elaborate_with(session: &Session, prepare: impl FnOnce(&mut Ctx)) -> Elaboration<'_> {
+    let mut run = Elaboration {
+        ctx: Ctx::new(session),
+        diagnostics: Vec::new(),
+        not_checked: Vec::new(),
+        definitions: Vec::new(),
+    };
+    prepare(&mut run.ctx);
+    for module in session.modules() {
+        if module.state != ModuleState::Ok {
+            continue;
+        }
+        module_items(&mut run, module.id);
+    }
+    universe_cycle(&mut run);
+    let order = session.file_order();
+    sort(&mut run.diagnostics, &order);
+    run
+}
+
+/// Every item of one module, in source order.
+fn module_items(run: &mut Elaboration, module: ModuleId) {
+    run.ctx.set_module(module);
+    let top = match run.ctx.session().module(module) {
+        Some(found) => found.ast.top,
+        None => return,
+    };
+    let stmts = run.ctx.stmt_list(top);
+    for (at, stmt) in stmts.into_iter().enumerate() {
+        let at = u32::try_from(at).unwrap_or(u32::MAX);
+        run.ctx.set_statement(at);
+        let Some(item) = item_of(run.ctx.session(), module, stmt) else {
+            // A statement that phase 1 refused is no item, and it was
+            // reported already.
+            continue;
+        };
+        item_statement(run, item, stmt);
+    }
+}
+
+/// One top-level statement that declares an item.
+fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
+    let (name, made) = match run.ctx.stmt(stmt) {
+        Stmt::Extern { name, ty, .. } => (name, Made::Declared(ty, GlobalKind::Extern)),
+        Stmt::Axiom { name, ty, .. } => (name, Made::Declared(ty, GlobalKind::Axiom)),
+        Stmt::Def {
+            name,
+            ty: Some(ty),
+            value: None,
+            ..
+        } => (name, Made::Declared(ty, GlobalKind::Def)),
+        Stmt::Def {
+            name,
+            ty,
+            value: Some(value),
+            ..
+        } => (name, Made::Defined(ty, value)),
+        _ => return,
+    };
+    let text = run.ctx.name(name.sym);
+    let loc = run.ctx.loc_of_span(name.span);
+    let global = run.ctx.global_of_item(item);
+    run.ctx.begin_definition(Definition {
+        item,
+        sym: name.sym,
+        name: text,
+        loc,
+        global,
+    });
+    let outcome = match made {
+        Made::Declared(ty, kind) => declare(&mut run.ctx, item, text, ty, kind),
+        Made::Defined(ty, value) => define(&mut run.ctx, item, text, ty, value),
+    };
+    if let Err(error) = outcome {
+        failed(run, item, &error, loc);
+    }
+    // A definition that failed keeps its declared type, so it is in the dump
+    // with no body. A forward declaration and its definition are one item and
+    // one entry.
+    if let Some(global) = run.ctx.global_of_item(item)
+        && !run.definitions.iter().any(|defined| defined.item == item)
+    {
+        let module = run.ctx.module();
+        run.definitions.push(Defined {
+            item,
+            module,
+            name: text,
+            global,
+        });
+    }
+    run.ctx.end_definition();
+}
+
+/// Which of the two forms a statement is.
+enum Made {
+    /// `extern`, `axiom`, or a forward declaration: a type and no body.
+    Declared(ExprId, GlobalKind),
+    /// `name [: T] = value;`.
+    Defined(Option<ExprId>, ExprId),
+}
+
+/// An item that failed: its error is reported, or it is listed as not
+/// checked, and it is absent when it left no type behind.
+fn failed(run: &mut Elaboration, item: ItemRef, error: &ElabError, loc: lus_diag::span::Loc) {
+    if run.ctx.global_of_item(item).is_none() {
+        run.ctx.set_absent(item);
+    }
+    if let ElabError::NotChecked(because) = error {
+        let name = item_name(run, item);
+        let because = match because {
+            NotCheckedBecause::Item(other) => item_name(run, *other),
+            NotCheckedBecause::Module(module) => run.ctx.session().name_of(*module).to_string(),
+        };
+        let module = run.ctx.module();
+        run.not_checked.push(NotChecked {
+            module,
+            name,
+            because,
+        });
+        return;
+    }
+    if let Some(diagnostic) = run.ctx.diagnostic(error, loc) {
+        run.diagnostics.push(diagnostic);
+    }
+}
+
+/// The name of an item as the source writes it.
+fn item_name(run: &Elaboration, item: ItemRef) -> String {
+    let session = run.ctx.session();
+    session
+        .items(item.module)
+        .get(item.index as usize)
+        .map(|found| session.interner.get(found.name.sym).to_string())
+        .unwrap_or_default()
+}
+
+/// `extern name: T;`, `axiom name: T;` and a forward declaration: the type is
+/// checked to be a type, and the global has no body.
+fn declare(ctx: &mut Ctx, item: ItemRef, name: Name, ty: ExprId, kind: GlobalKind) -> Elab<()> {
+    let ty = a_type(ctx, ty)?;
+    ctx.end_of_definition()?;
+    let ty = zonked(ctx, ty)?;
+    let global = match ctx.global_of_item(item) {
+        // A global the caller declared before the run keeps the type it was
+        // given; the type the source writes is checked all the same.
+        Some(global) => global,
+        None => ctx.declare_item(item, name, ty, kind),
+    };
+    note_builtin(ctx, Builtin::Global(global));
+    Ok(())
+}
+
+/// `name [: T] = value;` (m2.md B12).
+fn define(
+    ctx: &mut Ctx,
+    item: ItemRef,
+    name: Name,
+    declared: Option<ExprId>,
+    value: ExprId,
+) -> Elab<()> {
+    // A forward declaration gave the global its type already.
+    let mut expected = match ctx.global_of_item(item) {
+        Some(global) => Some(crate::expr::global_type(ctx, global)?),
+        None => None,
+    };
+    if expected.is_none()
+        && let Some(written) = declared
+    {
+        let ty = a_type(ctx, written)?;
+        let global = ctx.declare_item(item, name, ty, GlobalKind::Def);
+        ctx.set_definition_global(global);
+        expected = Some(crate::expr::global_type(ctx, global)?);
+    }
+    let (term, ty) = elaborate_value(ctx, value, expected.as_ref())?;
+    ctx.end_of_definition()?;
+    let term = zonked(ctx, term)?;
+    let global = match ctx.global_of_item(item) {
+        Some(global) => global,
+        None => {
+            // A definition with no declared type takes the type of its value.
+            let ty = ctx.quote(&ty)?;
+            let ty = zonked(ctx, ty)?;
+            let global = ctx.declare_item(item, name, ty, GlobalKind::Def);
+            ctx.set_definition_global(global);
+            global
+        }
+    };
+    ctx.cx_mut().signature_mut().set_global_body(global, term)?;
+    note_builtin(ctx, Builtin::Global(global));
+    Ok(())
+}
+
+/// The value of a definition. A `function` that is the whole value takes the
+/// definition itself as its self name (m2.md B4).
+fn elaborate_value(
+    ctx: &mut Ctx,
+    value: ExprId,
+    expected: Option<&Value>,
+) -> Elab<(TermId, Value)> {
+    if let Expr::Function(id) = ctx.expr(value) {
+        let (term, ty) = function::infer_function(ctx, value, id, SelfAs::Definition)?;
+        if let Some(expected) = expected {
+            let origin = ctx.origin_of_expr(value);
+            ctx.unify(origin, &ty, expected)?;
+        }
+        return Ok((term, ty));
+    }
+    match expected {
+        Some(expected) => {
+            let term = check(ctx, value, expected)?;
+            Ok((term, expected.clone()))
+        }
+        None => infer(ctx, value),
+    }
+}
+
+/// An expression that has to be a type: its own type is `Type` at a level of
+/// its own (m2.md B12).
+fn a_type(ctx: &mut Ctx, ty: ExprId) -> Elab<TermId> {
+    let level = ctx.fresh_level();
+    let was = ctx.set_position(Position::Erased);
+    let made = check(ctx, ty, &Value::Sort(level));
+    ctx.set_position(was);
+    made
+}
+
+/// A term with every solved unknown replaced by its solution (m2.md A6).
+fn zonked(ctx: &mut Ctx, term: TermId) -> Elab<TermId> {
+    let depth = ctx.depth();
+    Ok(zonk(ctx.cx_mut(), depth, term)?)
+}
+
+/// What the checker knows by name (`lang.md` 2.11).
+pub enum Builtin {
+    /// A definition, an `extern` or an `axiom`.
+    Global(GlobalId),
+    /// An inductive type (M2.7).
+    Type(TypeConId),
+    /// A constructor (M2.7).
+    Ctor(CtorId),
+}
+
+/// Fills `Builtins` when the definition being elaborated is one of the names
+/// the checker knows, in `prelude` or in `machine` and in no other module
+/// (m2.md B12).
+pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
+    let Some(definition) = ctx.definition().copied() else {
+        return;
+    };
+    let module = ctx.session().name_of(ctx.module()).to_string();
+    let name = ctx.text(definition.sym).to_string();
+    let builtins = ctx.cx_mut().signature_mut().builtins_mut();
+    match (module.as_str(), name.as_str(), what) {
+        ("prelude", "Nat", Builtin::Type(id)) => builtins.nat = Some(id),
+        ("prelude", "zero", Builtin::Ctor(id)) => builtins.zero = Some(id),
+        ("prelude", "succ", Builtin::Ctor(id)) => builtins.succ = Some(id),
+        ("prelude", "add", Builtin::Global(id)) => builtins.add = Some(id),
+        ("prelude", "sub", Builtin::Global(id)) => builtins.sub = Some(id),
+        ("prelude", "half", Builtin::Global(id)) => builtins.half = Some(id),
+        ("machine", "u64", Builtin::Global(id)) => builtins.u64_type = Some(id),
+        ("machine", "nat", Builtin::Global(id)) => builtins.nat_of_u64 = Some(id),
+        _ => {}
+    }
+}
+
+/// The item a top-level statement declares, when phase 1 kept it.
+fn item_of(session: &Session, module: ModuleId, stmt: StmtId) -> Option<ItemRef> {
+    let index = session
+        .items(module)
+        .iter()
+        .position(|item| item.definition == stmt || item.declaration == Some(stmt))?;
+    Some(ItemRef {
+        module,
+        index: u32::try_from(index).unwrap_or(u32::MAX),
+    })
+}
+
+/// LUS2006: the universe levels of the run go around a cycle (`lang.md` 1.4).
+fn universe_cycle(run: &mut Elaboration) {
+    let Err(cycle) = run.ctx.levels().check() else {
+        return;
+    };
+    let Some(first) = cycle.edges().first().copied() else {
+        return;
+    };
+    let mut names: Vec<String> = Vec::new();
+    let mut notes: Vec<(lus_diag::span::Loc, String)> = Vec::new();
+    for edge in cycle.edges() {
+        let name = match run.ctx.definition_of_origin(edge.origin) {
+            Some(definition) => run.ctx.text(definition.sym).to_string(),
+            None => String::new(),
+        };
+        let loc = run.ctx.loc(edge.origin);
+        let step = if edge.strict {
+            format!("`{name}` needs a level above this one")
+        } else {
+            format!("`{name}` needs a level at least this high")
+        };
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+        notes.push((loc, step));
+    }
+    let loc = run.ctx.loc(first.origin);
+    let mut diagnostic = Diagnostic::new(
+        codes::UNIVERSE_CYCLE,
+        loc,
+        "the universe levels of these definitions need each other around a cycle",
+    )
+    .with_data(
+        "definitions",
+        Data::List(names.into_iter().map(Data::Str).collect()),
+    );
+    for (at, message) in notes {
+        diagnostic = diagnostic.with_note(at, message);
+    }
+    run.diagnostics.push(diagnostic);
+}

@@ -1,0 +1,653 @@
+//! The tests of M2.6: the context, the names, the expressions with no
+//! inductive type, plain blocks, and the top level.
+//!
+//! The section "what waits for M2.5" at the end holds the tests that need a
+//! metavariable to be solved. They are gated on `elab_lib::SOLVES`, which the
+//! stub of the unifier makes false.
+
+mod elab_lib;
+
+use std::path::PathBuf;
+
+use elab_lib::{Out, SOLVES, files, main};
+use lus_syntax::ast::{Ast, Binder, Expr, ExprId, Mark, Stmt};
+use lus_syntax::intern::Interner;
+
+// ---- `Type` and the levels --------------------------------------------------
+
+#[test]
+fn a_type_is_a_sort_and_takes_a_level_above_it() {
+    let out = main("pub axiom T: Type;\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(out.dump, "T : Type\n");
+}
+
+#[test]
+fn a_type_in_a_type_makes_a_cycle_of_levels_impossible() {
+    // `Type` at one level is a value of `Type` at a higher one, and the two
+    // are apart, so nothing here is a cycle.
+    let out = main("pub axiom T: Type;\npub axiom U: T;\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+}
+
+#[test]
+fn the_levels_of_a_type_and_of_its_own_type_are_apart() {
+    // `Type` makes two levels and one `<` edge between them, and nothing
+    // closes a cycle.
+    let out = files(&[("lib/prelude.lus", ""), ("main.lus", "pub x = Type;\n")]);
+    assert_eq!(out.codes(), Vec::<String>::new());
+    // `Type` makes the level it stands for and the one above it, and the `<`
+    // between them is an edge.
+    assert!(out.levels.0 >= 2, "levels: {:?}", out.levels);
+    assert!(out.levels.1 >= 1, "edges: {:?}", out.levels);
+}
+
+#[test]
+fn levels_that_need_each_other_around_a_cycle_are_an_error() {
+    // `Y` asks for the type of `X`, which is `Type` one level above the one
+    // `X` stands for, and the value is `X` itself.
+    let out = files(&[
+        ("lib/prelude.lus", ""),
+        ("main.lus", "pub X = Type;\npub Y: X = X;\n"),
+    ]);
+    assert_eq!(out.codes(), vec!["LUS2006"]);
+    assert_eq!(out.field("definitions"), vec!["X", "Y"]);
+    assert!(!out.only().notes.is_empty());
+}
+
+// ---- holes ------------------------------------------------------------------
+
+#[test]
+fn a_hole_that_nothing_fills_is_cannot_infer() {
+    let out = main("pub axiom T: Type;\npub f: T = _;\n");
+    assert_eq!(out.codes(), vec!["LUS2002"]);
+    // The error points at the hole, not at the name of the definition.
+    let span = out.only().loc.span;
+    assert_eq!(span.len(), 1, "the error covers `_`");
+    assert_eq!(out.holes, 1, "the place of the hole is kept");
+}
+
+// ---- numbers ----------------------------------------------------------------
+
+#[test]
+fn a_number_against_nat_is_a_nat() {
+    let out = main("pub n: Nat = 3;\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(out.dump, "n : Nat\nn = 3\n");
+}
+
+#[test]
+fn a_number_against_u64_is_a_machine_integer() {
+    let out = main("pub n: u64 = 3;\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(out.dump, "n : u64\nn = 3\n");
+}
+
+#[test]
+fn a_u64_literal_that_does_not_fit_is_an_error() {
+    let out = main("pub n: u64 = 18446744073709551616;\n");
+    assert_eq!(out.codes(), vec!["LUS2015"]);
+    assert_eq!(out.field("literal"), vec!["18446744073709551616"]);
+    // One less fits.
+    let ok = main("pub n: u64 = 18446744073709551615;\n");
+    assert_eq!(ok.codes(), Vec::<String>::new());
+}
+
+#[test]
+fn a_number_against_anything_else_takes_its_type_from_nowhere() {
+    let out = main("pub axiom T: Type;\npub n: T = 3;\n");
+    assert_eq!(out.codes(), vec!["LUS2002"]);
+    assert_eq!(
+        out.field("reason"),
+        vec!["a literal takes its type from where it is used"]
+    );
+}
+
+#[test]
+fn a_number_with_no_type_at_all_cannot_be_inferred() {
+    let out = main("pub n = 3;\n");
+    assert_eq!(out.codes(), vec!["LUS2002"]);
+}
+
+// ---- function types ---------------------------------------------------------
+
+#[test]
+fn a_function_type_with_dependent_binders_elaborates() {
+    let out = main(
+        "pub axiom Vec: function (T: Type, n: Nat) -> Type;\n\
+         pub axiom head: function (T: Type, n: Nat, 1 v: Vec(T, n)) -> T;\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(
+        out.dump,
+        "Vec : function (T: Type, n: Nat) -> Type\n\
+         head : function (T: Type, n: Nat, 1 v: Vec(T, n)) -> T\n"
+    );
+}
+
+#[test]
+fn a_type_that_is_no_type_is_a_mismatch() {
+    let out = main("pub n: Nat = 3;\npub axiom bad: n;\n");
+    assert_eq!(out.codes(), vec!["LUS2001"]);
+    assert_eq!(out.field("expected"), vec!["Type"]);
+    assert_eq!(out.field("found"), vec!["Nat"]);
+}
+
+#[test]
+fn an_axiom_whose_type_is_no_type_is_a_mismatch() {
+    let out = main("pub n: Nat = 3;\npub extern bad: n;\n");
+    assert_eq!(out.codes(), vec!["LUS2001"]);
+}
+
+// ---- which binders are implicit ---------------------------------------------
+
+/// One binder list and one result, parsed from the text of a signature.
+fn flags(text: &str) -> Vec<bool> {
+    let (ast, binders, result) = signature(text);
+    lus_elab::function::implicit_binders(&ast, &binders, Some(result))
+}
+
+/// Builds `function (binders) -> result` by hand: the tree of one signature.
+fn signature(text: &str) -> (Ast, Vec<Binder>, ExprId) {
+    let mut interner = Interner::new();
+    let source = format!("f = function {text};\n");
+    let file = lus_diag::span::FileId::new(0);
+    let (ast, diagnostics) = lus_syntax::parser::parse(file, &source, &mut interner);
+    assert!(diagnostics.is_empty(), "{:?}", diagnostics.first());
+    let stmt = ast.stmt_list(ast.top)[0];
+    let Stmt::Def {
+        value: Some(value), ..
+    } = *ast.stmt(stmt)
+    else {
+        panic!("not a definition");
+    };
+    let Expr::Function(id) = *ast.expr(value) else {
+        panic!("not a function");
+    };
+    let data = *ast.function(id).expect("the function");
+    let binders = ast.binders(data.binders).to_vec();
+    (ast, binders, data.result)
+}
+
+#[test]
+fn an_erased_binder_a_later_type_mentions_is_implicit() {
+    assert_eq!(flags("(T: Type, 1 x: T) -> T"), vec![true, false]);
+}
+
+#[test]
+fn an_erased_binder_that_nothing_mentions_stays_explicit() {
+    assert_eq!(flags("(T: Type, p: T) -> Nat"), vec![true, false]);
+    assert_eq!(flags("(p: Nat) -> Nat"), vec![false]);
+}
+
+#[test]
+fn a_binder_that_is_not_erased_is_never_implicit() {
+    assert_eq!(flags("(1 T: Type, x: T) -> Nat"), vec![false, false]);
+}
+
+#[test]
+fn a_binder_of_the_same_name_hides_the_one_above_it() {
+    assert_eq!(
+        flags("(T: Type, T: Type, x: T) -> Nat"),
+        vec![false, true, false]
+    );
+}
+
+#[test]
+fn a_binder_the_result_mentions_is_implicit() {
+    assert_eq!(flags("(T: Type, 1 x: Nat) -> T"), vec![true, false]);
+}
+
+#[test]
+fn an_inner_binder_of_a_lambda_hides_the_name() {
+    assert_eq!(
+        flags("(T: Type, 1 f: function (T) { T; }) -> Nat"),
+        vec![false, false]
+    );
+}
+
+#[test]
+fn a_type_former_has_no_implicit_parameter() {
+    // The flags are read off the text; the rule that clears them is in
+    // `signature`, so this is the dump of a real run.
+    let out = main("pub axiom Fam: function (T: Type, n: Nat) -> Type;\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(out.dump, "Fam : function (T: Type, n: Nat) -> Type\n");
+}
+
+// ---- calls ------------------------------------------------------------------
+
+/// A prelude with a few things to call.
+const CALLS: &str = "pub axiom Nat: Type;\n\
+     pub axiom Vec: function (T: Type, n: Nat) -> Type;\n\
+     pub axiom one: Nat;\n\
+     pub axiom id: function (T: Type, 1 x: T) -> T;\n\
+     pub axiom twice: function (1 a: Nat, 1 b: Nat) -> Nat;\n";
+
+fn with_calls(text: &str) -> Out {
+    files(&[("lib/prelude.lus", CALLS), ("main.lus", text)])
+}
+
+#[test]
+fn a_call_with_every_argument_given_elaborates() {
+    let out = with_calls("pub n: Nat = twice(one, one);\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(out.dump, "n : Nat\nn = twice(one, one)\n");
+}
+
+#[test]
+fn an_implicit_argument_given_by_name_is_checked_first() {
+    // `T` is named, so the positional argument is checked against `Nat` and
+    // not against an unknown. It is the shape of `cast` in `lang.md` 2.3,
+    // with a name where the lambda would be.
+    let out = with_calls("pub n: Nat = id(one, T: Nat);\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(out.dump, "n : Nat\nn = id(Nat, one)\n");
+}
+
+#[test]
+fn an_implicit_argument_given_twice_is_an_error() {
+    let out = with_calls("pub n: Nat = id(one, T: Nat, T: Nat);\n");
+    assert_eq!(out.codes(), vec!["LUS2009"]);
+    assert_eq!(out.field("name"), vec!["T"]);
+}
+
+#[test]
+fn an_argument_by_a_name_that_is_no_implicit_binder_is_an_error() {
+    let out = with_calls("pub n: Nat = id(one, U: Nat);\n");
+    assert_eq!(out.codes(), vec!["LUS2009"]);
+    assert_eq!(out.field("implicit"), vec!["T"]);
+}
+
+#[test]
+fn too_few_arguments_is_an_error() {
+    let out = with_calls("pub n: Nat = twice(one);\n");
+    assert_eq!(out.codes(), vec!["LUS2008"]);
+    assert_eq!(out.field("parameters"), vec!["a", "b"]);
+    assert_eq!(out.field("found"), vec!["1"]);
+}
+
+#[test]
+fn too_many_arguments_is_an_error() {
+    let out = with_calls("pub n: Nat = twice(one, one, one);\n");
+    assert_eq!(out.codes(), vec!["LUS2008"]);
+    assert_eq!(out.field("found"), vec!["3"]);
+}
+
+#[test]
+fn a_call_of_something_that_is_no_function_is_an_error() {
+    let out = with_calls("pub n: Nat = one(one);\n");
+    assert_eq!(out.codes(), vec!["LUS2010"]);
+    assert_eq!(out.field("type"), vec!["Nat"]);
+}
+
+#[test]
+fn a_result_type_that_cannot_be_is_reported_at_the_call() {
+    // Neither side has an unknown, so no argument could repair it.
+    let out = with_calls("pub axiom T: Type;\npub n: T = twice(one, one);\n");
+    assert_eq!(out.codes(), vec!["LUS2001"]);
+    assert_eq!(out.field("expected"), vec!["T"]);
+    assert_eq!(out.field("found"), vec!["Nat"]);
+}
+
+// ---- blocks -----------------------------------------------------------------
+
+#[test]
+fn a_block_binds_a_name_and_gives_its_last_statement() {
+    let out = with_calls("pub n: Nat = { x = one; twice(x, x); };\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(out.dump, "n : Nat\nn = { x: Nat = one; twice(x, x); }\n");
+}
+
+#[test]
+fn a_binding_with_a_declared_type_checks_its_value_against_it() {
+    let out = with_calls("pub n: Nat = { x: Nat = one; x; };\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(out.dump, "n : Nat\nn = { x: Nat = one; x; }\n");
+}
+
+#[test]
+fn a_binding_whose_value_is_no_such_type_is_a_mismatch() {
+    let out = with_calls("pub axiom T: Type;\npub n: Nat = { x: T = one; one; };\n");
+    assert_eq!(out.codes(), vec!["LUS2001"]);
+}
+
+#[test]
+fn an_expression_statement_that_is_not_the_last_is_a_binding_with_no_name() {
+    let out = with_calls("pub n: Nat = { one; one; };\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(out.dump, "n : Nat\nn = { _: Nat = one; one; }\n");
+}
+
+#[test]
+fn a_block_that_ends_with_a_binding_has_no_value() {
+    let out = with_calls("pub n: Nat = { x = one; };\n");
+    assert_eq!(out.codes(), vec!["LUS2012"]);
+}
+
+#[test]
+fn a_block_with_no_statement_has_no_value() {
+    let out = with_calls("pub n: Nat = { };\n");
+    assert_eq!(out.codes(), vec!["LUS2012"]);
+}
+
+#[test]
+fn a_name_bound_again_hides_the_one_before_it() {
+    let out = with_calls(
+        "pub axiom T: Type;\n\
+         pub axiom other: T;\n\
+         pub n: T = { x = one; x = other; x; };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    // Each binding is a `Let`, and the printer writes one pair of braces for
+    // each; the inner `x` hides the outer one, which the printer tells apart.
+    assert_eq!(
+        out.dump,
+        "T : Type\nother : T\nn : T\nn = { x: Nat = one; { x'1: T = other; x'1; }; }\n"
+    );
+}
+
+// ---- names ------------------------------------------------------------------
+
+#[test]
+fn a_local_is_found_before_a_global() {
+    let out = with_calls("pub n: Nat = { one: Nat = twice(one, one); one; };\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(
+        out.dump,
+        "n : Nat\nn = { one: Nat = twice(one, one); one; }\n"
+    );
+}
+
+#[test]
+fn a_name_that_is_not_in_scope_offers_the_closest_ones() {
+    let out = with_calls("pub n: Nat = ones;\n");
+    assert_eq!(out.codes(), vec!["LUS1004"]);
+    assert_eq!(out.field("name"), vec!["ones"]);
+    assert_eq!(out.field("closest"), vec!["one"]);
+}
+
+#[test]
+fn a_name_of_another_module_is_reached_through_its_path() {
+    let out = files(&[
+        ("other.lus", "pub axiom there: Nat;\n"),
+        ("main.lus", "import other;\npub n: Nat = other.there;\n"),
+    ]);
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(out.dump, "n : Nat\nn = there\n");
+}
+
+#[test]
+fn a_name_of_another_module_that_is_not_pub_is_an_error() {
+    let out = files(&[
+        ("other.lus", "axiom hidden: Nat;\n"),
+        ("main.lus", "import other;\npub n: Nat = other.hidden;\n"),
+    ]);
+    assert_eq!(out.codes(), vec!["LUS1005"]);
+    assert_eq!(out.field("module"), vec!["other"]);
+    assert_eq!(out.only().notes.len(), 1);
+}
+
+#[test]
+fn a_name_that_another_module_has_not_offers_its_closest_names() {
+    let out = files(&[
+        ("other.lus", "pub axiom there: Nat;\n"),
+        ("main.lus", "import other;\npub n: Nat = other.here;\n"),
+    ]);
+    assert_eq!(out.codes(), vec!["LUS1004"]);
+    assert_eq!(out.field("closest"), vec!["there"]);
+}
+
+#[test]
+fn a_bare_module_name_is_no_value() {
+    let out = files(&[
+        ("other.lus", "pub axiom there: Nat;\n"),
+        ("main.lus", "import other;\npub n: Nat = other;\n"),
+    ]);
+    assert_eq!(out.codes(), vec!["LUS1008"]);
+    assert_eq!(out.only().notes.len(), 1);
+}
+
+// ---- the top level ----------------------------------------------------------
+
+#[test]
+fn a_forward_declaration_gives_the_definition_its_type() {
+    let out = with_calls("pub n: Nat;\npub n = one;\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(out.dump, "n : Nat\nn = one\n");
+}
+
+#[test]
+fn a_definition_that_failed_keeps_its_declared_type() {
+    let out = with_calls(
+        "pub axiom T: Type;\n\
+         pub bad: Nat = missing;\n\
+         pub good: Nat = twice(bad, one);\n",
+    );
+    // Only the first definition fails; the one that mentions it is checked.
+    assert_eq!(out.codes(), vec!["LUS1004"]);
+    assert!(out.not_checked.is_empty());
+    assert_eq!(
+        out.dump,
+        "T : Type\nbad : Nat\ngood : Nat\ngood = twice(bad, one)\n"
+    );
+}
+
+#[test]
+fn a_definition_with_no_type_that_failed_is_absent() {
+    let out = with_calls(
+        "pub bad = missing;\n\
+         pub good: Nat = twice(bad, one);\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS1004"]);
+    assert_eq!(
+        out.not_checked,
+        vec![("good".to_string(), "bad".to_string())]
+    );
+    // `bad` left no type, so it is absent; `good` keeps the type it declared.
+    assert_eq!(out.dump, "good : Nat\n");
+}
+
+#[test]
+fn a_definition_may_call_itself_through_its_self_name() {
+    let out = with_calls(
+        "pub twice_more = function again(1 a: Nat, 1 b: Nat) -> Nat {\n\
+         \x20   again(a, b);\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(
+        out.dump,
+        "twice_more : function (1 a: Nat, 1 b: Nat) -> Nat\n\
+         twice_more = function (1 a: Nat, 1 b: Nat) { twice_more(a, b); }\n"
+    );
+}
+
+#[test]
+fn a_self_name_with_a_declared_type_is_the_definition() {
+    let out = with_calls(
+        "pub f: function (1 a: Nat) -> Nat;\n\
+         pub f = function f(1 a: Nat) -> Nat { f(a); };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(
+        out.dump,
+        "f : function (1 a: Nat) -> Nat\nf = function (1 a: Nat) { f(a); }\n"
+    );
+}
+
+// ---- the stubs of wave B-2 --------------------------------------------------
+
+/// Each form that wave B-2 builds gives LUS9001 and no crash.
+#[test]
+fn every_form_that_is_not_built_yet_says_so() {
+    let cases = [
+        ("pub T = type { };\n", "a `type` definition"),
+        ("pub T = tuple (a: Nat);\n", "a tuple type"),
+        ("pub n: Nat = match one { };\n", "a `match`"),
+        ("pub n: Nat = one + one;\n", "an operator"),
+        ("pub n: Nat = \"text\";\n", "a string literal"),
+        (
+            "pub n: Nat = { (a, b) = one; one; };\n",
+            "a binding that takes a value apart",
+        ),
+    ];
+    for (text, what) in cases {
+        let out = with_calls(text);
+        assert_eq!(out.codes(), vec!["LUS9001"], "for {text}");
+        assert_eq!(out.field("what"), vec![what], "for {text}");
+    }
+}
+
+#[test]
+fn a_lambda_and_a_tuple_take_their_type_from_where_they_are_used() {
+    let out = with_calls("pub n = function (x) { x; };\n");
+    assert_eq!(out.codes(), vec!["LUS2002"]);
+    assert_eq!(
+        out.field("reason"),
+        vec!["a lambda takes its type from where it is used"]
+    );
+    let out = with_calls("pub n = (one, one);\n");
+    assert_eq!(out.codes(), vec!["LUS2002"]);
+}
+
+#[test]
+fn a_lambda_against_a_function_type_is_not_built_yet() {
+    let out = with_calls("pub f: function (1 a: Nat) -> Nat = function (a) { a; };\n");
+    assert_eq!(out.codes(), vec!["LUS9001"]);
+    assert_eq!(out.field("what"), vec!["a lambda"]);
+}
+
+#[test]
+fn a_local_function_is_not_built_yet() {
+    let out = with_calls("pub n: Nat = { f = function f(1 a: Nat) -> Nat { a; }; one; };\n");
+    assert_eq!(out.codes(), vec!["LUS9001"]);
+    assert_eq!(out.field("what"), vec!["a local function"]);
+}
+
+#[test]
+fn a_constructor_of_the_expected_type_reaches_the_stub_of_its_wave() {
+    // Rule 1 of B3 on the table that the test filled by hand.
+    let out = main("pub n: Nat = zero;\n");
+    assert_eq!(out.codes(), vec!["LUS9001"]);
+    assert_eq!(out.field("what"), vec!["a constructor"]);
+    let out = main("pub n: Nat = succ(n);\n");
+    assert_eq!(out.codes(), vec!["LUS9001"]);
+}
+
+#[test]
+fn a_constructor_with_no_expected_type_is_ambiguous() {
+    // Rule 4 of B3: in `infer` there is no type to tell the types apart.
+    let out = main("pub n = zero;\n");
+    assert_eq!(out.codes(), vec!["LUS2004"]);
+    assert_eq!(out.field("types"), vec!["Nat"]);
+}
+
+#[test]
+fn a_constructor_of_another_type_is_a_mismatch_and_no_unknown_name() {
+    // Rule 4 of B3 in `check` against a type that has no such constructor.
+    let out = main("pub x: Nat = unit;\n");
+    assert_eq!(out.codes(), vec!["LUS2001"]);
+    assert_eq!(out.field("expected"), vec!["Nat"]);
+    assert_eq!(out.field("types"), vec!["Unit"]);
+}
+
+// ---- the same input twice ---------------------------------------------------
+
+#[test]
+fn the_same_input_gives_the_same_text() {
+    let text = "pub axiom Vec: function (T: Type, n: Nat) -> Type;\n\
+                pub n: Nat = 3;\n\
+                pub bad: Nat = missing;\n";
+    let first = main(text);
+    let second = main(text);
+    assert_eq!(first.dump, second.dump);
+    assert_eq!(first.codes(), second.codes());
+    assert_eq!(first.messages(), second.messages());
+}
+
+// ---- snapshots --------------------------------------------------------------
+
+/// Where the snapshots of this file live.
+fn snapshot_path(name: &str) -> PathBuf {
+    lus_testkit::repo_root()
+        .join("compiler/crates/lus_elab/tests/snapshots/elab")
+        .join(format!("{name}.txt"))
+}
+
+#[test]
+fn the_dump_of_a_small_file_is_pinned() {
+    let out = with_calls(
+        "pub axiom Vec: function (T: Type, n: Nat) -> Type;\n\
+         pub axiom empty: function (T: Type) -> Vec(T, one);\n\
+         pub first: function (T: Type, 1 v: Vec(T, one)) -> T;\n\
+         pub first = function first(T: Type, 1 v: Vec(T, one)) -> T {\n\
+         \x20   first(v, T: T);\n\
+         };\n\
+         pub n: Nat = { x: Nat = twice(one, one); twice(x, one); };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    lus_testkit::snapshot(&snapshot_path("small"), &out.dump);
+}
+
+// ---- what waits for M2.5 ----------------------------------------------------
+
+#[test]
+fn a_hole_that_the_expected_type_fills_is_solved() {
+    if !SOLVES {
+        return;
+    }
+    // The hole stands for the implicit argument, and the expected type of the
+    // call fixes it.
+    let out = with_calls("pub n: Nat = id(one, T: _);\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(out.dump, "n : Nat\nn = id(Nat, one)\n");
+    assert_eq!(out.holes, 1);
+}
+
+#[test]
+fn an_implicit_argument_is_inferred_from_a_positional_one() {
+    if !SOLVES {
+        return;
+    }
+    let out = with_calls("pub n: Nat = id(one);\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(out.dump, "n : Nat\nn = id(Nat, one)\n");
+}
+
+#[test]
+fn what_the_expected_type_fixes_is_known_when_the_arguments_are_checked() {
+    if !SOLVES {
+        return;
+    }
+    // Step 3 makes the result type of `id` equal to `Nat`, which decides its
+    // implicit parameter. So the hole in the argument is a hole of type `Nat`
+    // and not of an unknown one.
+    let out = with_calls("pub n: Nat = id(_);\n");
+    assert_eq!(out.codes(), vec!["LUS2002"]);
+    assert_eq!(out.field("type"), vec!["Nat"]);
+}
+
+#[test]
+fn an_implicit_argument_that_nothing_fixes_is_cannot_infer() {
+    if !SOLVES {
+        return;
+    }
+    // `T` is implicit because `p` mentions it, and neither the hole nor the
+    // result type says what it is.
+    let out = with_calls(
+        "pub axiom Fam: function (T: Type) -> Type;\n\
+         pub axiom weird: function (T: Type, p: Fam(T), 1 n: Nat) -> Nat;\n\
+         pub n: Nat = weird(_, one);\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS2002"]);
+    assert_eq!(out.field("type"), vec!["Type"]);
+}
+
+#[test]
+fn the_signature_of_a_test_is_read_from_the_parser() {
+    let (ast, binders, result) = signature("(T: Type, 1 x: T) -> T");
+    assert_eq!(binders.len(), 2);
+    assert_eq!(binders[0].mark, Mark::Erased);
+    assert!(matches!(ast.expr(result), Expr::Name(_)));
+}

@@ -1,0 +1,6 @@
+Vec : function (T: Type, n: Nat) -> Type
+empty : function (T: Type) -> Vec(T, one)
+first : function (T: Type, 1 v: Vec(T, one)) -> T
+first = function (T: Type, 1 v: Vec(T, one)) { first(T, v); }
+n : Nat
+n = { x: Nat = twice(one, one); twice(x, one); }

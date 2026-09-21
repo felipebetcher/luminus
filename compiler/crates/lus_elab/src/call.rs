@@ -1,0 +1,326 @@
+//! Calls and implicit arguments (m2.md B6).
+//!
+//! [`match_arguments`] is steps 2 and 4 on their own: a lambda, a tuple value
+//! and a constructor match their fields to a telescope in the same way, so
+//! wave B-2 calls it with a telescope of its own.
+
+use lus_core::error::CoreError;
+use lus_core::ids::{Mark, Origin, TelescopeId, TermId};
+use lus_core::term::Term;
+use lus_core::value::{Closure, Env, Value};
+use lus_diag::codes;
+use lus_diag::diagnostic::{Data, Diagnostic};
+use lus_diag::span::Loc;
+use lus_syntax::ast::{Arg, Expr, ExprId, Range};
+
+use crate::ctx::{Ctx, Position};
+use crate::error::{Elab, ElabError};
+use crate::expr::{check, infer};
+use crate::inductive;
+use crate::names::constructor_of;
+
+/// What runs between step 2 and step 4 of a call: it is where the expected
+/// type of a call meets the result type, before the arguments are checked.
+pub type Between<'a> = &'a mut dyn FnMut(&mut Ctx, &[Value]) -> Elab<()>;
+
+/// A list of binders and the environment their types are read in: what a
+/// call, a lambda, a tuple value or a constructor matches its arguments to.
+pub struct Binders {
+    /// What the types of the binders stand on.
+    pub env: Env,
+    /// The binders.
+    pub telescope: TelescopeId,
+}
+
+impl Binders {
+    /// The binders of a function type or of a tuple type.
+    pub fn of(closure: &Closure) -> Binders {
+        Binders {
+            env: closure.env.clone(),
+            telescope: closure.telescope,
+        }
+    }
+}
+
+/// What matching the arguments to a telescope gave: one term and one value for
+/// each binder, in declaration order.
+pub struct Matched {
+    /// The argument terms, the implicit ones too.
+    pub terms: Vec<TermId>,
+    /// The argument values, in the same order.
+    pub values: Vec<Value>,
+}
+
+/// `callee(args)` in `infer` (m2.md B6).
+pub fn infer_call(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    callee: ExprId,
+    args: Range<Arg>,
+) -> Elab<(TermId, Value)> {
+    call(ctx, expr, callee, args, None)
+}
+
+/// `callee(args)` in `check`: the expected type meets the result type before
+/// the arguments are checked, so that what it fixes is known (m2.md B6 step 3).
+pub fn check_call(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    callee: ExprId,
+    args: Range<Arg>,
+    expected: &Value,
+) -> Elab<TermId> {
+    let (term, _) = call(ctx, expr, callee, args, Some(expected))?;
+    Ok(term)
+}
+
+fn call(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    callee: ExprId,
+    args: Range<Arg>,
+    expected: Option<&Value>,
+) -> Elab<(TermId, Value)> {
+    // 1. A bare name that the expected type makes a constructor is B10.
+    if let Expr::Name(name) = ctx.expr(callee)
+        && let Some(expected) = expected
+        && let Some(ctor) = constructor_of(ctx, expected, name.sym)?
+    {
+        let term = inductive::check_constructor(ctx, expr, ctor, args, expected)?;
+        return Ok((term, expected.clone()));
+    }
+    let origin = ctx.origin_of_expr(expr);
+    let (fun, fun_ty) = infer(ctx, callee)?;
+    let Value::Pi(closure) = ctx.force(&fun_ty)? else {
+        return Err(not_a_function(ctx, callee, &fun_ty));
+    };
+    let written = ctx.args(args);
+    let binders = Binders::of(&closure);
+    let matched = match expected {
+        // 3. The result type under the arguments, against the expected type.
+        Some(expected) => {
+            let expected = expected.clone();
+            let closure = closure.clone();
+            let mut between = |ctx: &mut Ctx, values: &[Value]| {
+                let result = ctx.close(&closure, values)?;
+                ctx.unify(origin, &result, &expected)
+            };
+            match_arguments(
+                ctx,
+                &binders,
+                &written,
+                origin,
+                "this call",
+                Some(&mut between),
+            )?
+        }
+        None => match_arguments(ctx, &binders, &written, origin, "this call", None)?,
+    };
+    let result = match expected {
+        Some(expected) => expected.clone(),
+        None => ctx.close(&closure, &matched.values)?,
+    };
+    let range = ctx.cx_mut().store_mut().add_terms(&matched.terms);
+    let term = ctx.add(Term::App(fun, range), origin);
+    Ok((term, result))
+}
+
+/// Matches arguments to a telescope: m2.md B6 steps 2 and 4.
+///
+/// Step 2 walks the binders left to right: an implicit binder with an argument
+/// by name takes it now, and every other binder takes a fresh metavariable.
+/// `between` then runs, which is where a call puts its expected type. Step 4
+/// checks the positional arguments and solves the metavariables that stood for
+/// them.
+pub fn match_arguments(
+    ctx: &mut Ctx,
+    binders: &Binders,
+    args: &[Arg],
+    origin: Origin,
+    what: &str,
+    between: Option<Between<'_>>,
+) -> Elab<Matched> {
+    let list = ctx
+        .cx()
+        .store()
+        .telescope(binders.telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let mut named: Vec<Option<ExprId>> = vec![None; list.len()];
+    let mut positional: Vec<ExprId> = Vec::new();
+    for arg in args {
+        let Some(name) = arg.name else {
+            positional.push(arg.value);
+            continue;
+        };
+        let wanted = ctx.name(name.sym);
+        let at = list
+            .iter()
+            .position(|binder| binder.implicit && binder.name == wanted);
+        let Some(at) = at else {
+            return Err(no_implicit(ctx, name.span, &list, ctx.text(name.sym)));
+        };
+        if named.get(at).copied().flatten().is_some() {
+            let text = ctx.text(name.sym).to_string();
+            let loc = ctx.loc_of_span(name.span);
+            return Err(ElabError::of(
+                Diagnostic::new(
+                    codes::NO_IMPLICIT_PARAMETER,
+                    loc,
+                    format!("`{text}` is given twice"),
+                )
+                .with_data("name", Data::str(text)),
+            ));
+        }
+        if let Some(slot) = named.get_mut(at) {
+            *slot = Some(arg.value);
+        }
+    }
+    let explicit = list.iter().filter(|binder| !binder.implicit).count();
+    if explicit != positional.len() {
+        return Err(wrong_count(ctx, origin, &list, positional.len(), what));
+    }
+
+    // Step 2.
+    let mut values: Vec<Value> = Vec::with_capacity(list.len());
+    let mut terms: Vec<Option<TermId>> = vec![None; list.len()];
+    let mut metas: Vec<Option<Value>> = vec![None; list.len()];
+    for (at, binder) in list.iter().enumerate() {
+        let env = binders.env.extend(values.iter().cloned());
+        let ty = ctx.eval_in(&env, binder.ty)?;
+        let was = position_of(ctx, binder.mark);
+        let made = match named.get(at).copied().flatten() {
+            Some(arg) => {
+                let term = check(ctx, arg, &ty)?;
+                let value = ctx.eval(term)?;
+                if let Some(slot) = terms.get_mut(at) {
+                    *slot = Some(term);
+                }
+                value
+            }
+            None => {
+                let (term, value) = ctx.fresh_meta(&ty, origin)?;
+                if let Some(slot) = terms.get_mut(at) {
+                    *slot = Some(term);
+                }
+                if binder.implicit {
+                    // Nothing stands for it: unification alone decides it.
+                } else if let Some(slot) = metas.get_mut(at) {
+                    *slot = Some(value.clone());
+                }
+                value
+            }
+        };
+        ctx.set_position(was);
+        values.push(made);
+    }
+
+    // Step 3 of a call.
+    if let Some(between) = between {
+        between(ctx, &values)?;
+    }
+
+    // Step 4.
+    let mut next = 0;
+    for (at, binder) in list.iter().enumerate() {
+        if binder.implicit {
+            continue;
+        }
+        let Some(arg) = positional.get(next).copied() else {
+            break;
+        };
+        next += 1;
+        let env = binders.env.extend(values.iter().take(at).cloned());
+        let ty = ctx.eval_in(&env, binder.ty)?;
+        let was = position_of(ctx, binder.mark);
+        let term = check(ctx, arg, &ty)?;
+        let value = ctx.eval(term)?;
+        ctx.set_position(was);
+        if let Some(meta) = metas.get(at).cloned().flatten() {
+            let here = ctx.origin_of_expr(arg);
+            ctx.solve_or_unify(here, &meta, &value)?;
+        }
+        if let Some(slot) = terms.get_mut(at) {
+            *slot = Some(term);
+        }
+    }
+    let terms = terms.into_iter().flatten().collect::<Vec<TermId>>();
+    if terms.len() != list.len() {
+        return Err(ElabError::Core(CoreError::Arity));
+    }
+    Ok(Matched { terms, values })
+}
+
+/// An erased binder takes its argument in an erased position (m2.md B2). The
+/// caller puts back what this gives.
+fn position_of(ctx: &mut Ctx, mark: Mark) -> Position {
+    match mark {
+        Mark::Erased => ctx.set_position(Position::Erased),
+        _ => ctx.position(),
+    }
+}
+
+/// LUS2010: what is called is no function.
+fn not_a_function(ctx: &mut Ctx, callee: ExprId, ty: &Value) -> ElabError {
+    let names = ctx.names();
+    let text = ctx.show(ty, &names);
+    let loc = ctx.expr_loc(callee);
+    ElabError::of(
+        Diagnostic::new(
+            codes::NOT_A_FUNCTION,
+            loc,
+            format!("this is not a function: its type is `{text}`"),
+        )
+        .with_data("type", Data::str(text)),
+    )
+}
+
+/// LUS2009: an argument by name that names no implicit binder.
+fn no_implicit(
+    ctx: &Ctx,
+    span: lus_diag::span::Span,
+    list: &[lus_core::term::Binder],
+    text: &str,
+) -> ElabError {
+    let implicit: Vec<Data> = list
+        .iter()
+        .filter(|binder| binder.implicit)
+        .map(|binder| Data::Str(ctx.text_of(binder.name)))
+        .collect();
+    let loc = ctx.loc_of_span(span);
+    ElabError::of(
+        Diagnostic::new(
+            codes::NO_IMPLICIT_PARAMETER,
+            loc,
+            format!("`{text}` is no implicit parameter of what is called"),
+        )
+        .with_data("name", Data::str(text))
+        .with_data("implicit", Data::List(implicit)),
+    )
+}
+
+/// LUS2008: too few or too many positional arguments.
+fn wrong_count(
+    ctx: &Ctx,
+    origin: Origin,
+    list: &[lus_core::term::Binder],
+    found: usize,
+    what: &str,
+) -> ElabError {
+    let explicit: Vec<Data> = list
+        .iter()
+        .filter(|binder| !binder.implicit)
+        .map(|binder| Data::Str(ctx.text_of(binder.name)))
+        .collect();
+    let wanted = explicit.len();
+    let loc: Loc = ctx.loc(origin);
+    ElabError::of(
+        Diagnostic::new(
+            codes::WRONG_NUMBER_OF_ARGUMENTS,
+            loc,
+            format!("{what} takes {wanted} arguments and got {found}"),
+        )
+        .with_data("parameters", Data::List(explicit))
+        .with_data("found", Data::str(found.to_string())),
+    )
+}

@@ -1,0 +1,248 @@
+//! What the elaborator fails with, and the way from there to a `Diagnostic`.
+//!
+//! An [`ElabError`] holds everything the error needs but the text of values: a
+//! value is written out only when the diagnostic is made, because writing it
+//! quotes into the term store (m2.md B1).
+
+use lus_core::conv::Step;
+use lus_core::error::CoreError;
+use lus_core::ids::{Lvl, MetaId, Name, TermId};
+use lus_core::print::{PrintOptions, print_open_term};
+use lus_core::quote::{QuoteMode, quote};
+use lus_core::value::Value;
+use lus_diag::codes::{self, Code};
+use lus_diag::diagnostic::{Data, Diagnostic};
+use lus_diag::span::Loc;
+
+use crate::ctx::Ctx;
+use crate::items::ItemRef;
+use crate::session::ModuleId;
+use crate::unify::Mismatch;
+
+/// What every rule of part B gives back.
+pub type Elab<T> = Result<T, ElabError>;
+
+/// Why a definition failed. Only the first one of a definition is reported
+/// (`lang.md` section 10).
+pub enum ElabError {
+    /// An error whose text is ready.
+    Plain(Box<Diagnostic>),
+    /// LUS2001: two types that cannot be made equal.
+    Mismatch(Box<Mismatch>),
+    /// LUS2002: a metavariable that nothing solved.
+    Unsolved(MetaId),
+    /// LUS9002 or LUS9003: the core gave up.
+    Core(CoreError),
+    /// The definition mentions something that was not checked, so this one is
+    /// not checked either and gives no error (`lang.md` section 10).
+    NotChecked(NotCheckedBecause),
+}
+
+/// Why a definition is not checked.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum NotCheckedBecause {
+    /// A definition that failed and declared no type.
+    Item(ItemRef),
+    /// A module that was not checked, which was reported already.
+    Module(ModuleId),
+}
+
+impl From<CoreError> for ElabError {
+    fn from(error: CoreError) -> Self {
+        ElabError::Core(error)
+    }
+}
+
+impl ElabError {
+    /// An error with a code, a place and a message, and no data.
+    pub fn at(code: Code, loc: Loc, message: impl Into<String>) -> ElabError {
+        ElabError::Plain(Box::new(Diagnostic::new(code, loc, message)))
+    }
+
+    /// An error built with its data and its notes.
+    pub fn of(diagnostic: Diagnostic) -> ElabError {
+        ElabError::Plain(Box::new(diagnostic))
+    }
+
+    /// LUS9001: something of the language this compiler does not build yet.
+    pub fn not_built_yet(loc: Loc, what: &str) -> ElabError {
+        ElabError::of(
+            Diagnostic::new(
+                codes::NOT_BUILT_YET,
+                loc,
+                format!("this compiler cannot check {what} yet"),
+            )
+            .with_data("what", Data::str(what)),
+        )
+    }
+
+    /// LUS2002 with the reason a form takes its type from where it is used.
+    pub fn cannot_infer(loc: Loc, reason: &str) -> ElabError {
+        ElabError::of(
+            Diagnostic::new(codes::CANNOT_INFER, loc, reason.to_string())
+                .with_data("reason", Data::str(reason)),
+        )
+    }
+}
+
+impl Ctx<'_> {
+    /// The diagnostic an error gives, or `None` when it is not one: a
+    /// definition that is not checked is listed and not reported.
+    ///
+    /// `at` is where an error with no place of its own points, which is the
+    /// name of the definition (m2.md B1).
+    pub fn diagnostic(&mut self, error: &ElabError, at: Loc) -> Option<Diagnostic> {
+        match error {
+            ElabError::Plain(diagnostic) => Some((**diagnostic).clone()),
+            ElabError::Mismatch(mismatch) => Some(self.mismatch(mismatch)),
+            ElabError::Unsolved(meta) => Some(self.unsolved(*meta, at)),
+            ElabError::Core(error) => Some(core_error(error, at)),
+            ElabError::NotChecked(_) => None,
+        }
+    }
+
+    /// LUS2001: what was expected, what was found, and the first place where
+    /// they differ.
+    fn mismatch(&mut self, mismatch: &Mismatch) -> Diagnostic {
+        let loc = self.loc(mismatch.at.origin);
+        let names = mismatch.at.names.clone();
+        let defs = mismatch.defs.clone();
+        let was = self.cx_mut().swap_defs(defs);
+        let found = self.show(&mismatch.left, &names);
+        let expected = self.show(&mismatch.right, &names);
+        let difference = mismatch.found.as_ref().map(|(left, right, path)| {
+            let left = self.show(left, &names);
+            let right = self.show(right, &names);
+            (left, right, steps(path))
+        });
+        self.cx_mut().swap_defs(was);
+        let mut diagnostic = Diagnostic::new(
+            codes::TYPE_MISMATCH,
+            loc,
+            format!("expected `{expected}`, found `{found}`"),
+        )
+        .with_data("expected", Data::str(expected))
+        .with_data("found", Data::str(found));
+        if let Some((left, right, path)) = difference {
+            diagnostic = diagnostic.with_data(
+                "difference",
+                Data::Map(vec![
+                    ("at".to_string(), Data::str(path)),
+                    ("expected".to_string(), Data::str(right)),
+                    ("found".to_string(), Data::str(left)),
+                ]),
+            );
+        }
+        diagnostic
+    }
+
+    /// LUS2002: the type of the hole, the unknown that stayed open, and every
+    /// equation that waits on it (m2.md B5).
+    fn unsolved(&mut self, meta: MetaId, at: Loc) -> Diagnostic {
+        let loc = match self.cx().metas().origin(meta) {
+            Some(origin) if !origin.is_checker() => self.loc(origin),
+            _ => at,
+        };
+        let ty = self.cx().metas().ty(meta).cloned();
+        let text = match ty {
+            Some(ty) => self.show(&ty, &[]),
+            None => "?".to_string(),
+        };
+        let mut diagnostic = Diagnostic::new(
+            codes::CANNOT_INFER,
+            loc,
+            format!("the checker cannot work out `?{}`", meta.index()),
+        )
+        .with_data("type", Data::str(text))
+        .with_data("unknown", Data::str(format!("?{}", meta.index())));
+        let waiting = self.unifier().waiting_on(meta);
+        if waiting.is_empty() {
+            return diagnostic;
+        }
+        let mut equations = Vec::new();
+        let mut notes = Vec::new();
+        for equation in waiting {
+            let names = equation.at.names.clone();
+            let was = self.cx_mut().swap_defs(equation.defs.clone());
+            let found = self.show(&equation.left, &names);
+            let expected = self.show(&equation.right, &names);
+            self.cx_mut().swap_defs(was);
+            let text = format!("`{found}` = `{expected}`");
+            notes.push((self.loc(equation.at.origin), format!("waits on {text}")));
+            equations.push(Data::Str(text));
+        }
+        diagnostic = diagnostic.with_data("waiting", Data::List(equations));
+        for (loc, message) in notes {
+            diagnostic = diagnostic.with_note(loc, message);
+        }
+        diagnostic
+    }
+
+    /// A value as an error writes it: forced, written out under the names of
+    /// the context it was found in.
+    pub fn show(&mut self, value: &Value, names: &[Name]) -> String {
+        let depth = Lvl(u32::try_from(names.len()).unwrap_or(u32::MAX));
+        let forced = match lus_core::eval::force(self.cx(), value.clone()) {
+            Ok(forced) => forced,
+            Err(_) => value.clone(),
+        };
+        let Ok(term) = quote(self.cx_mut(), depth, &forced, QuoteMode::Folded) else {
+            return "?".to_string();
+        };
+        self.print(term, names)
+    }
+
+    /// A term as an error or a dump writes it, under the names of a context.
+    pub fn print(&self, term: TermId, names: &[Name]) -> String {
+        self.print_with(term, names, PrintOptions::default())
+    }
+
+    /// The same, showing as much as the options ask for.
+    pub fn print_with(&self, term: TermId, names: &[Name], options: PrintOptions) -> String {
+        let texts = self.name_texts();
+        let text = |name: Name| {
+            texts
+                .get(name.0 as usize)
+                .cloned()
+                .unwrap_or_else(|| "_".to_string())
+        };
+        print_open_term(
+            self.cx().store(),
+            self.cx().signature(),
+            &text,
+            names,
+            term,
+            options,
+        )
+    }
+}
+
+/// LUS9002 for a term that is too deep, LUS9003 for anything else the core
+/// found wrong in its own data (m2.md B1).
+fn core_error(error: &CoreError, at: Loc) -> Diagnostic {
+    if matches!(error, CoreError::TooDeep) {
+        return Diagnostic::new(
+            codes::TERM_TOO_DEEP,
+            at,
+            "this definition is deeper than the checker goes",
+        );
+    }
+    let what = error.to_string();
+    Diagnostic::new(
+        codes::INTERNAL_ERROR,
+        at,
+        format!("the compiler found its own data wrong: {what}"),
+    )
+    .with_data("what", Data::str(what))
+}
+
+/// The path of a difference as one line, the outermost step first.
+fn steps(path: &[Step]) -> String {
+    if path.is_empty() {
+        return "the whole type".to_string();
+    }
+    path.iter()
+        .map(Step::to_string)
+        .collect::<Vec<String>>()
+        .join(", ")
+}

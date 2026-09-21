@@ -5,21 +5,45 @@
 //! module in the order of `lang.md` section 10, with its tree, what it imports
 //! and whether it will be checked. The bodies of definitions are not looked at
 //! here.
+//!
+//! [`top::elaborate`] is phase 2 (m2.md part B): it walks those modules and
+//! turns every item into a core term, with every implicit argument and every
+//! conversion decided.
 
 #![forbid(unsafe_code)]
 
+pub mod block;
+pub mod call;
 pub mod closest;
+pub mod ctx;
+pub mod dump;
+pub mod error;
+pub mod expr;
 pub mod files;
+pub mod fix;
+pub mod function;
 pub mod graph;
+pub mod inductive;
 pub mod items;
+pub mod lambda;
 pub mod lookup;
+pub mod matching;
+pub mod names;
+pub mod path;
+pub mod pattern;
 pub mod session;
+pub mod top;
+pub mod tuple;
 pub mod unify;
 
+pub use ctx::{Ctx, Local, LocalKind, Position, SelfFunction};
+pub use error::{Elab, ElabError, NotCheckedBecause};
+pub use expr::{check, infer};
 pub use files::{DiskFiles, Files, ReadError};
 pub use graph::load;
 pub use items::collect;
 pub use session::{Because, Import, Module, ModuleId, ModuleState, Session};
+pub use top::{Elaboration, NotChecked, elaborate};
 
 #[cfg(test)]
 mod tests;

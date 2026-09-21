@@ -1,0 +1,373 @@
+//! What every test file of part B shares: text in, a run of phase 1 and
+//! phase 2 over files in memory, and the text of `dump.rs` or the diagnostics
+//! out.
+//!
+//! The prelude of a test is small and written by hand. `type` is wave B-2, so
+//! a test that needs `Nat` and its constructors declares `Nat` with an
+//! `axiom` and [`with_nat`] puts the inductive type behind that name.
+
+#![allow(dead_code)]
+
+use lus_core::ids::{Mark, Origin, TelescopeId, TypeConId};
+use lus_core::signature::{CtorDecl, GlobalDecl, GlobalKind, TypeConDecl};
+use lus_core::term::{Binder, Range as CoreRange, Term, Unfold};
+use lus_diag::diagnostic::{Data, Diagnostic};
+use lus_elab::ctx::{CtorInfo, Ctx, TypeInfo};
+use lus_elab::files::{Files, ReadError};
+use lus_elab::items::ItemRef;
+use lus_elab::{collect, dump, load, top};
+use lus_syntax::intern::Symbol;
+use lus_testkit::memory_files::{self, MemoryFiles as Map};
+
+/// True when the unifier solves metavariables. M2.5 is merged, so it does;
+/// the constant stays because the tests below it are the ones that need a
+/// solution and are worth finding as a group.
+pub const SOLVES: bool = true;
+
+/// The `prelude` a test gets when it asks for none.
+pub const PRELUDE: &str = "pub axiom Nat: Type;\npub axiom Unit: Type;\n";
+
+/// The `machine` a test gets when it asks for none. `u64` is an `extern`, so
+/// the builtin is set by the run itself.
+pub const MACHINE: &str = "pub extern u64: Type;\n";
+
+/// What one run left: the errors, what was not checked, and the dump of the
+/// file that was given.
+pub struct Out {
+    /// The errors, in the order the run reports them.
+    pub diagnostics: Vec<Diagnostic>,
+    /// The definitions that were not checked, each with the reason.
+    pub not_checked: Vec<(String, String)>,
+    /// What `lus dump core` writes for `main.lus`.
+    pub dump: String,
+    /// How many `_` of the source the run met.
+    pub holes: usize,
+    /// How many universe levels and how many edges between them the run made.
+    pub levels: (u32, u32),
+}
+
+impl Out {
+    /// The code of each error, in order.
+    pub fn codes(&self) -> Vec<String> {
+        self.diagnostics
+            .iter()
+            .map(|diag| diag.code.to_string())
+            .collect()
+    }
+
+    /// The message of each error, in order.
+    pub fn messages(&self) -> Vec<String> {
+        self.diagnostics
+            .iter()
+            .map(|diag| diag.message.clone())
+            .collect()
+    }
+
+    /// The only error of the run. It panics when there is not exactly one.
+    pub fn only(&self) -> &Diagnostic {
+        assert_eq!(
+            self.diagnostics.len(),
+            1,
+            "expected one error, found {:?}",
+            self.codes()
+        );
+        &self.diagnostics[0]
+    }
+
+    /// One data field of the only error, as text.
+    pub fn field(&self, key: &str) -> Vec<String> {
+        field(self.only(), key)
+    }
+}
+
+/// One data field of an error, as text, with its entries when it is a list.
+pub fn field(diag: &Diagnostic, key: &str) -> Vec<String> {
+    let Some((_, value)) = diag.data.iter().find(|(name, _)| *name == key) else {
+        return Vec::new();
+    };
+    match value {
+        Data::Str(text) => vec![text.clone()],
+        Data::List(items) => items.iter().map(one_data).collect(),
+        Data::Map(entries) => entries
+            .iter()
+            .map(|(name, value)| format!("{name}={}", one_data(value)))
+            .collect(),
+    }
+}
+
+fn one_data(value: &Data) -> String {
+    match value {
+        Data::Str(text) => text.clone(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// One file `main.lus`, with the prelude and the machine of [`PRELUDE`] and
+/// [`MACHINE`], and `Nat` behind its `axiom`.
+pub fn main(text: &str) -> Out {
+    files(&[("main.lus", text)])
+}
+
+/// The same, with files of the caller's own. `main.lus` is the input and the
+/// file the dump is taken from; `lib/prelude.lus` and `lib/machine.lus` are
+/// the two silent modules, which the caller may give again.
+pub fn files(files: &[(&str, &str)]) -> Out {
+    let mut map = Map::with(&[("lib/prelude.lus", PRELUDE), ("lib/machine.lus", MACHINE)]);
+    for (path, text) in files {
+        map.insert(path, text);
+    }
+    let memory = Memory { map };
+    let roots = vec![".".to_string(), "lib".to_string()];
+    let inputs = vec!["main.lus".to_string()];
+    let mut session = load(&memory, &roots, &inputs);
+    collect(&mut session);
+    let phase_one: Vec<Diagnostic> = session.diagnostics().to_vec();
+    assert!(
+        phase_one.is_empty(),
+        "phase 1 reported {:?}",
+        phase_one
+            .iter()
+            .map(|diag| (diag.code.to_string(), diag.message.clone()))
+            .collect::<Vec<(String, String)>>()
+    );
+    // The names of the constructors have to be in the interner before the
+    // run: nothing of the source writes them until M2.7 does.
+    let zero = session.interner.intern("zero");
+    let succ = session.interner.intern("succ");
+    let unit = session.interner.intern("unit");
+    let mut run = top::elaborate_with(&session, move |ctx| {
+        with_nat(ctx, zero, succ);
+        with_unit(ctx, unit);
+    });
+    let module = session.module_by_name("main");
+    let dump = match module {
+        Some(module) => dump::print_module(&mut run, module),
+        None => String::new(),
+    };
+    let not_checked = run
+        .not_checked()
+        .iter()
+        .map(|entry| (entry.name.clone(), entry.because.clone()))
+        .collect();
+    let holes = run.ctx().hole_sites().len();
+    let levels = (
+        run.ctx().levels().level_count(),
+        run.ctx().levels().edge_count(),
+    );
+    Out {
+        diagnostics: run.diagnostics().to_vec(),
+        not_checked,
+        dump,
+        holes,
+        levels,
+    }
+}
+
+/// Puts an inductive `Nat` with `zero` and `succ` behind the `axiom Nat` of
+/// the prelude, and makes it the builtin. It is what M2.7 will build from
+/// `type Nat { zero; succ(* pred: Nat); }`.
+pub fn with_nat(ctx: &mut Ctx, zero: Symbol, succ: Symbol) {
+    let Some(module) = ctx.session().module_by_name("prelude") else {
+        return;
+    };
+    let Some(item) = item_named(ctx, "Nat") else {
+        return;
+    };
+    let name = ctx.made_name("Nat");
+    let level = ctx.fresh_level();
+    let empty = ctx.cx_mut().store_mut().add_telescope(&[]);
+    let type_con = ctx.cx_mut().signature_mut().add_type_con(TypeConDecl {
+        name,
+        params: empty,
+        indices: empty,
+        level,
+        ctors: Vec::new(),
+    });
+    let ctors = ["zero", "succ"].map(|text| {
+        let name = ctx.made_name(text);
+        let fields = nat_fields(ctx, text, type_con);
+        ctx.cx_mut()
+            .signature_mut()
+            .add_ctor(CtorDecl {
+                name,
+                type_con,
+                fields,
+                result_indices: CoreRange::empty(),
+                number: 0,
+            })
+            .ok()
+    });
+    let sort = ctx.add(Term::Sort(level), Origin::CHECKER);
+    let body = ctx.add(Term::TypeCon(type_con), Origin::CHECKER);
+    ctx.declare_global(
+        Some(item),
+        GlobalDecl {
+            name,
+            ty: sort,
+            body: Some(body),
+            unfold: Unfold::Transparent,
+            kind: GlobalKind::Def,
+        },
+    );
+    let mut infos = Vec::new();
+    for (sym, ctor) in [zero, succ].iter().zip(ctors.iter()) {
+        if let Some(ctor) = ctor {
+            infos.push(CtorInfo {
+                sym: *sym,
+                ctor: *ctor,
+                is_pub: true,
+            });
+        }
+    }
+    ctx.declare_type(
+        type_con,
+        Some(item),
+        TypeInfo {
+            module,
+            is_pub: true,
+            ctors: infos,
+        },
+    );
+    let builtins = ctx.cx_mut().signature_mut().builtins_mut();
+    builtins.nat = Some(type_con);
+    builtins.zero = ctors[0];
+    builtins.succ = ctors[1];
+}
+
+/// Puts an inductive `Unit` with one constructor behind the `axiom Unit` of
+/// the prelude, so that a test has two types with constructors.
+pub fn with_unit(ctx: &mut Ctx, unit: Symbol) {
+    let Some(module) = ctx.session().module_by_name("prelude") else {
+        return;
+    };
+    let Some(item) = item_named(ctx, "Unit") else {
+        return;
+    };
+    let name = ctx.made_name("Unit");
+    let level = ctx.fresh_level();
+    let empty = ctx.cx_mut().store_mut().add_telescope(&[]);
+    let type_con = ctx.cx_mut().signature_mut().add_type_con(TypeConDecl {
+        name,
+        params: empty,
+        indices: empty,
+        level,
+        ctors: Vec::new(),
+    });
+    let ctor_name = ctx.made_name("unit");
+    let ctor = ctx
+        .cx_mut()
+        .signature_mut()
+        .add_ctor(CtorDecl {
+            name: ctor_name,
+            type_con,
+            fields: empty,
+            result_indices: CoreRange::empty(),
+            number: 0,
+        })
+        .ok();
+    let sort = ctx.add(Term::Sort(level), Origin::CHECKER);
+    let body = ctx.add(Term::TypeCon(type_con), Origin::CHECKER);
+    ctx.declare_global(
+        Some(item),
+        GlobalDecl {
+            name,
+            ty: sort,
+            body: Some(body),
+            unfold: Unfold::Transparent,
+            kind: GlobalKind::Def,
+        },
+    );
+    let ctors = match ctor {
+        Some(ctor) => vec![CtorInfo {
+            sym: unit,
+            ctor,
+            is_pub: true,
+        }],
+        None => Vec::new(),
+    };
+    ctx.declare_type(
+        type_con,
+        Some(item),
+        TypeInfo {
+            module,
+            is_pub: true,
+            ctors,
+        },
+    );
+}
+
+/// The fields of one constructor of `Nat`: none for `zero`, and one `Nat` for
+/// `succ`.
+fn nat_fields(ctx: &mut Ctx, text: &str, type_con: TypeConId) -> TelescopeId {
+    if text == "zero" {
+        return ctx.cx_mut().store_mut().add_telescope(&[]);
+    }
+    let name = ctx.made_name("pred");
+    let ty = ctx.add(Term::TypeCon(type_con), Origin::CHECKER);
+    ctx.cx_mut().store_mut().add_telescope(&[Binder {
+        mark: Mark::Many,
+        name,
+        implicit: false,
+        ty,
+    }])
+}
+
+/// The item of that name in the `prelude` of a test.
+fn item_named(ctx: &Ctx, text: &str) -> Option<ItemRef> {
+    let session = ctx.session();
+    let module = session.module_by_name("prelude")?;
+    let index = session
+        .items(module)
+        .iter()
+        .position(|item| session.interner.get(item.name.sym) == text)?;
+    Some(ItemRef {
+        module,
+        index: u32::try_from(index).ok()?,
+    })
+}
+
+/// The files of a test, in memory.
+struct Memory {
+    map: Map,
+}
+
+impl Files for Memory {
+    fn read(&self, path: &str) -> Result<String, ReadError> {
+        match self.map.get(path) {
+            Some(text) => Ok(text.to_string()),
+            None => Err(ReadError::NotFound),
+        }
+    }
+
+    fn identity(&self, path: &str) -> Option<String> {
+        self.map.get(path)?;
+        Some(memory_files::plain(path))
+    }
+
+    fn list(&self, dir: &str) -> Option<Vec<String>> {
+        let dir = memory_files::plain(dir);
+        let prefix = if dir.is_empty() {
+            String::new()
+        } else {
+            format!("{dir}/")
+        };
+        // A map holds files only, so a directory is a path that files sit
+        // below; a path that nothing sits below is no directory.
+        let mut below_it = false;
+        let mut found = Vec::new();
+        for path in self.map.paths() {
+            let Some(rest) = path.strip_prefix(prefix.as_str()) else {
+                continue;
+            };
+            below_it = true;
+            if rest.ends_with(".lus") {
+                found.push(rest.to_string());
+            }
+        }
+        if !below_it {
+            return None;
+        }
+        found.sort();
+        Some(found)
+    }
+}

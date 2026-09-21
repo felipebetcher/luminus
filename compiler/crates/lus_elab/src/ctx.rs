@@ -1,0 +1,1128 @@
+//! The context of the elaborator (m2.md B2): the session, the core, the
+//! locals, the metavariables and the side tables the core does not have.
+//!
+//! Everything a rule of part B needs goes through [`Ctx`]. It owns the `Cx` of
+//! `lus_core`, so evaluation, quoting and conversion all read one store, and
+//! it keeps the map from an `Origin` back to the place in the source that an
+//! error points at.
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use lus_core::error::CoreError;
+use lus_core::eval::{Cx, SavedDefs, close_body, eval, force};
+use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TypeConId};
+use lus_core::ids::{LevelId, MetaId, Name, TermId};
+use lus_core::level::LevelGraph;
+use lus_core::meta::MetaMode;
+use lus_core::quote::{QuoteMode, quote};
+use lus_core::signature::{GlobalDecl, GlobalKind};
+use lus_core::term::{Binder, Term, Unfold};
+use lus_core::value::{Args, Closure, Elim, Env, Value};
+use lus_diag::span::{Loc, Span};
+use lus_syntax::ast::{Arg, Ast, Binder as AstBinder, Expr, ExprId, FunctionData, FunctionId};
+use lus_syntax::ast::{Pat, PatId, Range, Stmt, StmtId};
+use lus_syntax::intern::Symbol;
+
+use crate::error::{Elab, ElabError};
+use crate::items::ItemRef;
+use crate::session::{ModuleId, Session};
+use crate::unify::{EndError, NoHoles, Unifier, UnifyAt, UnifyError};
+
+/// A level no context holds. A value that is renamed into the binders of a
+/// metavariable and mentions a variable the metavariable is not a function of
+/// lands here, and quoting it says `BadId`. Only a variable that a `match`
+/// defined can do that, and wave B-2 is where that case is settled.
+const OUT_OF_SCOPE: Lvl = Lvl(u32::MAX);
+
+/// Where a term stands: inside a type, or where the program runs (m2.md B2).
+/// M2 uses it for the mode of a metavariable only; M3 checks what may appear
+/// where.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Position {
+    /// The value is there when the program runs.
+    Runtime,
+    /// Inside a type, inside the argument of an erased binder, or inside the
+    /// measure of a `decreases`.
+    Erased,
+}
+
+impl Position {
+    /// The mode a metavariable made in this position takes.
+    pub fn mode(self) -> MetaMode {
+        match self {
+            Position::Runtime => MetaMode::Runtime,
+            Position::Erased => MetaMode::Erased,
+        }
+    }
+}
+
+/// What the self name of a function stands for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SelfFunction {
+    /// The top-level definition being defined: the name is that global
+    /// (m2.md B4).
+    Definition(GlobalId),
+    /// A local function: the name is the variable at the local's own level,
+    /// which is what a `Fix` binds (`fix.rs`, M2.9).
+    Local,
+}
+
+/// What a name in scope is bound to (m2.md B2).
+#[derive(Clone, Debug)]
+pub enum LocalKind {
+    /// A parameter or a pattern variable: a rigid variable.
+    Bound,
+    /// `x = e;`: a transparent binding, whose value the environment holds.
+    Defined(Value),
+    /// The self name of the enclosing function.
+    SelfFunction(SelfFunction),
+    /// The self name of a tuple type: `out.got` is the variable of that field
+    /// (m2.md B9).
+    TupleSelf(Vec<Lvl>),
+}
+
+impl LocalKind {
+    /// True when the local is a binder of the term being built, so that it
+    /// takes a de Bruijn level and a place in the environment.
+    pub fn binds(&self) -> bool {
+        match self {
+            LocalKind::Bound | LocalKind::Defined(_) => true,
+            LocalKind::SelfFunction(what) => *what == SelfFunction::Local,
+            LocalKind::TupleSelf(_) => false,
+        }
+    }
+}
+
+/// One name in scope.
+#[derive(Clone, Debug)]
+pub struct Local {
+    /// The name as the source wrote it, or `None` for a binding the checker
+    /// made, which no name reaches.
+    pub sym: Option<Symbol>,
+    /// The name, for printing.
+    pub name: Name,
+    /// Its de Bruijn level. A local that binds nothing carries the depth it
+    /// was pushed at, which nothing reads.
+    pub level: Lvl,
+    /// Its type.
+    pub ty: Value,
+    /// Its mark as the source wrote it, or `None` when M3 infers it.
+    pub mark: Option<Mark>,
+    /// What it is bound to.
+    pub kind: LocalKind,
+    /// The environment as it was before this local. Leaving a scope puts it
+    /// back, which costs one pointer copy.
+    env_before: Env,
+}
+
+/// Where a `_` of the source was written and what was in scope there. M2 only
+/// fills it; part C and M4 read it (m2.md B2).
+pub struct HoleSite {
+    /// The metavariable the hole made.
+    pub meta: MetaId,
+    /// The place the hole is written at.
+    pub origin: Origin,
+    /// Every local in scope there, the outermost first.
+    pub locals: Vec<Local>,
+    /// The local definitions that were in force.
+    pub defs: SavedDefs,
+}
+
+/// What `lus_elab` knows about one constructor that the core does not
+/// (m2.md B3).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct CtorInfo {
+    /// Its name, as a name of the source.
+    pub sym: Symbol,
+    /// The constructor.
+    pub ctor: CtorId,
+    /// True when the constructor is exported.
+    pub is_pub: bool,
+}
+
+/// What `lus_elab` knows about one inductive type that the core does not: who
+/// defines it, whether it is exported, and its constructors by name.
+#[derive(Clone, Debug)]
+pub struct TypeInfo {
+    /// The module that defines the type.
+    pub module: ModuleId,
+    /// True when the item of the type is `pub`.
+    pub is_pub: bool,
+    /// Its constructors, in declaration order.
+    pub ctors: Vec<CtorInfo>,
+}
+
+/// The top-level definition being elaborated (m2.md B12).
+#[derive(Clone, Copy, Debug)]
+pub struct Definition {
+    /// The item it defines.
+    pub item: ItemRef,
+    /// Its name as the source wrote it.
+    pub sym: Symbol,
+    /// Its name, for printing.
+    pub name: Name,
+    /// Where the name is written, which is where an error of the definition
+    /// that has no place of its own points.
+    pub loc: Loc,
+    /// The global it defines, once there is one. A definition with no declared
+    /// type has none until its value gives it one.
+    pub global: Option<GlobalId>,
+}
+
+/// Where one `Origin` points: the place in the source, and the definition that
+/// was being elaborated, which is what a universe cycle names (LUS2006).
+#[derive(Clone, Copy, Debug)]
+struct OriginSite {
+    loc: Loc,
+    definition: Option<u32>,
+}
+
+/// The levels a metavariable is a function of, and the context it was made in.
+#[derive(Clone, Debug)]
+struct MetaArgs {
+    levels: Vec<Lvl>,
+    depth: Lvl,
+}
+
+/// A renaming from the context into the binders of a metavariable: which
+/// levels it keeps, and an environment that moves a value onto them.
+struct Abstraction {
+    /// The levels the metavariable is a function of, in order.
+    levels: Vec<Lvl>,
+    /// One value for each binder of the context: the new variable for a level
+    /// that is kept, and [`OUT_OF_SCOPE`] for one that is not.
+    env: Env,
+}
+
+/// Everything the elaborator carries while it works on one definition.
+pub struct Ctx<'s> {
+    session: &'s Session,
+    module: ModuleId,
+    statement: u32,
+    cx: Cx,
+    levels: LevelGraph,
+    unifier: Unifier,
+    locals: Vec<Local>,
+    env: Env,
+    depth: Lvl,
+    names: Option<Rc<[Name]>>,
+    position: Position,
+    origins: Vec<OriginSite>,
+    origin_of: BTreeMap<(u32, u8, u32), Origin>,
+    definitions: Vec<Definition>,
+    definition: Option<u32>,
+    hole_sites: Vec<HoleSite>,
+    meta_args: BTreeMap<MetaId, MetaArgs>,
+    types: BTreeMap<TypeConId, TypeInfo>,
+    ctors_by_name: BTreeMap<Symbol, Vec<(TypeConId, CtorId)>>,
+    globals: BTreeMap<ItemRef, GlobalId>,
+    items: BTreeMap<GlobalId, ItemRef>,
+    type_items: BTreeMap<ItemRef, TypeConId>,
+    absent: BTreeMap<ItemRef, ()>,
+    texts: Vec<String>,
+    by_text: BTreeMap<String, Name>,
+}
+
+impl<'s> Ctx<'s> {
+    /// A context over a session whose modules and items are built.
+    pub fn new(session: &'s Session) -> Ctx<'s> {
+        Ctx {
+            session,
+            module: ModuleId::new(0),
+            statement: 0,
+            cx: Cx::default(),
+            levels: LevelGraph::new(),
+            unifier: Unifier::new(),
+            locals: Vec::new(),
+            env: Env::empty(),
+            depth: Lvl(0),
+            names: None,
+            position: Position::Runtime,
+            origins: Vec::new(),
+            origin_of: BTreeMap::new(),
+            definitions: Vec::new(),
+            definition: None,
+            hole_sites: Vec::new(),
+            meta_args: BTreeMap::new(),
+            types: BTreeMap::new(),
+            ctors_by_name: BTreeMap::new(),
+            globals: BTreeMap::new(),
+            items: BTreeMap::new(),
+            type_items: BTreeMap::new(),
+            absent: BTreeMap::new(),
+            // The name zero is what a binding the checker made is written as.
+            texts: vec!["_".to_string()],
+            by_text: BTreeMap::new(),
+        }
+    }
+
+    // ---- the session -------------------------------------------------------
+
+    /// The session of the run.
+    pub fn session(&self) -> &'s Session {
+        self.session
+    }
+
+    /// The module being elaborated.
+    pub fn module(&self) -> ModuleId {
+        self.module
+    }
+
+    /// The tree of the module being elaborated. A module the session has not
+    /// got gives the tree of no file, whose every node is an error node.
+    pub fn ast(&self) -> Option<&'s Ast> {
+        self.session.module(self.module).map(|module| &module.ast)
+    }
+
+    /// Goes on with another module, with no local in scope.
+    pub fn set_module(&mut self, module: ModuleId) {
+        self.module = module;
+        self.statement = 0;
+        self.clear_locals();
+    }
+
+    /// The expression a node stands for. A node of another tree, which only a
+    /// file the run did not read has, is an error node.
+    pub fn expr(&self, id: ExprId) -> Expr {
+        self.ast().map_or(Expr::Error, |ast| *ast.expr(id))
+    }
+
+    /// The pattern a node stands for.
+    pub fn pat(&self, id: PatId) -> Pat {
+        self.ast().map_or(Pat::Error, |ast| *ast.pat(id))
+    }
+
+    /// The statement a node stands for.
+    pub fn stmt(&self, id: StmtId) -> Stmt {
+        self.ast().map_or(Stmt::Error, |ast| *ast.stmt(id))
+    }
+
+    /// The arguments of a call, or the elements of a tuple.
+    pub fn args(&self, range: Range<Arg>) -> Vec<Arg> {
+        self.ast()
+            .map_or(Vec::new(), |ast| ast.args(range).to_vec())
+    }
+
+    /// The binders of a function, a tuple type, a `type` or a constructor.
+    pub fn binders(&self, range: Range<AstBinder>) -> Vec<AstBinder> {
+        self.ast()
+            .map_or(Vec::new(), |ast| ast.binders(range).to_vec())
+    }
+
+    /// The statements of a block, or of the file.
+    pub fn stmt_list(&self, range: Range<StmtId>) -> Vec<StmtId> {
+        self.ast()
+            .map_or(Vec::new(), |ast| ast.stmt_list(range).to_vec())
+    }
+
+    /// The parts of a function or of a function type.
+    pub fn function(&self, id: FunctionId) -> Option<FunctionData> {
+        self.ast()?.function(id).copied()
+    }
+
+    /// The index of the top-level statement being elaborated, which is what a
+    /// lookup of a name needs (m1.md 3.4).
+    pub fn statement(&self) -> u32 {
+        self.statement
+    }
+
+    /// Goes on with another top-level statement.
+    pub fn set_statement(&mut self, at: u32) {
+        self.statement = at;
+    }
+
+    // ---- the core ----------------------------------------------------------
+
+    /// The terms, the top level and the metavariables.
+    pub fn cx(&self) -> &Cx {
+        &self.cx
+    }
+
+    /// The same, to add to them.
+    pub fn cx_mut(&mut self) -> &mut Cx {
+        &mut self.cx
+    }
+
+    /// The universe levels of the run.
+    pub fn levels(&self) -> &LevelGraph {
+        &self.levels
+    }
+
+    /// The same, to add an edge.
+    pub fn levels_mut(&mut self) -> &mut LevelGraph {
+        &mut self.levels
+    }
+
+    /// The equations that wait.
+    pub fn unifier(&self) -> &Unifier {
+        &self.unifier
+    }
+
+    /// The same, to make an equation.
+    pub fn unifier_mut(&mut self) -> &mut Unifier {
+        &mut self.unifier
+    }
+
+    /// Adds a term to the store.
+    pub fn add(&mut self, term: Term, origin: Origin) -> TermId {
+        self.cx.store_mut().add(term, origin)
+    }
+
+    /// The value of a term in the environment of the locals in scope.
+    pub fn eval(&mut self, term: TermId) -> Elab<Value> {
+        let value = eval(&self.cx, &self.env, term)?;
+        Ok(value)
+    }
+
+    /// The value of a term in an environment of the caller's own.
+    pub fn eval_in(&self, env: &Env, term: TermId) -> Elab<Value> {
+        Ok(eval(&self.cx, env, term)?)
+    }
+
+    /// The term of a value, under the locals in scope, with every call kept as
+    /// it was written.
+    pub fn quote(&mut self, value: &Value) -> Elab<TermId> {
+        let depth = self.depth;
+        Ok(quote(&mut self.cx, depth, value, QuoteMode::Folded)?)
+    }
+
+    /// The value in weak head normal form.
+    pub fn force(&self, value: &Value) -> Elab<Value> {
+        Ok(force(&self.cx, value.clone())?)
+    }
+
+    /// A fresh universe level.
+    pub fn fresh_level(&mut self) -> LevelId {
+        self.levels.fresh()
+    }
+
+    /// `a <= b`, which a type at level `a` used where one at level `b` is
+    /// expected records (`lang.md` 1.4).
+    pub fn level_le(&mut self, a: LevelId, b: LevelId, origin: Origin) -> Elab<()> {
+        self.levels.add_le(a, b, origin)?;
+        Ok(())
+    }
+
+    /// `a < b`, which `Type` at level `a` as a value of `Type` at level `b`
+    /// records.
+    pub fn level_lt(&mut self, a: LevelId, b: LevelId, origin: Origin) -> Elab<()> {
+        self.levels.add_lt(a, b, origin)?;
+        Ok(())
+    }
+
+    // ---- names -------------------------------------------------------------
+
+    /// The name of the core that stands for a name of the source.
+    pub fn name(&mut self, sym: Symbol) -> Name {
+        let text = self.session.interner.get(sym).to_string();
+        self.made_name(&text)
+    }
+
+    /// The name of the core that stands for a text the checker made up.
+    pub fn made_name(&mut self, text: &str) -> Name {
+        if let Some(found) = self.by_text.get(text) {
+            return *found;
+        }
+        let number = u32::try_from(self.texts.len()).unwrap_or(u32::MAX);
+        let name = Name(number);
+        self.texts.push(text.to_string());
+        self.by_text.insert(text.to_string(), name);
+        name
+    }
+
+    /// The name a binding the checker made carries. It prints as `_`.
+    pub fn no_name(&self) -> Name {
+        Name(0)
+    }
+
+    /// The text of a name, or `_` for a name of another run.
+    pub fn text_of(&self, name: Name) -> String {
+        self.texts
+            .get(name.0 as usize)
+            .cloned()
+            .unwrap_or_else(|| "_".to_string())
+    }
+
+    /// The text of a name of the source.
+    pub fn text(&self, sym: Symbol) -> &'s str {
+        self.session.interner.get(sym)
+    }
+
+    /// Every name the run has made, by number. It is what the printer reads.
+    pub fn name_texts(&self) -> &[String] {
+        &self.texts
+    }
+
+    // ---- origins -----------------------------------------------------------
+
+    /// The origin of an expression, made once for each node.
+    pub fn origin_of_expr(&mut self, expr: ExprId) -> Origin {
+        let span = self.ast().map_or(Span::empty(0), |ast| ast.expr_span(expr));
+        let key = (self.module.index(), 0, index_of(expr.index()));
+        self.origin(key, span)
+    }
+
+    /// The origin of a pattern, made once for each node.
+    pub fn origin_of_pat(&mut self, pat: PatId) -> Origin {
+        let span = self.ast().map_or(Span::empty(0), |ast| ast.pat_span(pat));
+        let key = (self.module.index(), 1, index_of(pat.index()));
+        self.origin(key, span)
+    }
+
+    /// The origin of a statement, made once for each node.
+    pub fn origin_of_stmt(&mut self, stmt: StmtId) -> Origin {
+        let span = self.ast().map_or(Span::empty(0), |ast| ast.stmt_span(stmt));
+        let key = (self.module.index(), 2, index_of(stmt.index()));
+        self.origin(key, span)
+    }
+
+    /// An origin for a place of the source that is no node of its own, such as
+    /// the name of a definition.
+    pub fn origin_of_span(&mut self, span: Span) -> Origin {
+        self.new_origin(span)
+    }
+
+    /// Where an origin points. The origin of the checker, and one of another
+    /// run, point at the definition being elaborated.
+    pub fn loc(&self, origin: Origin) -> Loc {
+        match self.origins.get(origin_index(origin)) {
+            Some(site) => site.loc,
+            None => self.definition_loc(),
+        }
+    }
+
+    /// The definition an origin was made in, when it was made in one.
+    pub fn definition_of_origin(&self, origin: Origin) -> Option<&Definition> {
+        let site = self.origins.get(origin_index(origin))?;
+        let at = site.definition?;
+        self.definitions.get(at as usize)
+    }
+
+    /// Where the definition being elaborated writes its name, which is where
+    /// an error with no place of its own points.
+    pub fn definition_loc(&self) -> Loc {
+        match self.definition() {
+            Some(definition) => definition.loc,
+            None => self.loc_of_span(Span::empty(0)),
+        }
+    }
+
+    /// A place of the module being elaborated.
+    pub fn loc_of_span(&self, span: Span) -> Loc {
+        let file = self
+            .session
+            .module(self.module)
+            .map_or(lus_diag::span::FileId::new(0), |module| module.file);
+        Loc::new(file, span)
+    }
+
+    /// Where an expression is written.
+    pub fn expr_loc(&self, expr: ExprId) -> Loc {
+        let span = self.ast().map_or(Span::empty(0), |ast| ast.expr_span(expr));
+        self.loc_of_span(span)
+    }
+
+    fn origin(&mut self, key: (u32, u8, u32), span: Span) -> Origin {
+        if let Some(found) = self.origin_of.get(&key) {
+            return *found;
+        }
+        let made = self.new_origin(span);
+        self.origin_of.insert(key, made);
+        made
+    }
+
+    fn new_origin(&mut self, span: Span) -> Origin {
+        let loc = self.loc_of_span(span);
+        self.origins.push(OriginSite {
+            loc,
+            definition: self.definition,
+        });
+        // Zero is the origin of the checker, so the first site is number one.
+        Origin(u32::try_from(self.origins.len()).unwrap_or(u32::MAX))
+    }
+
+    // ---- the locals --------------------------------------------------------
+
+    /// How many binders are in scope.
+    pub fn depth(&self) -> Lvl {
+        self.depth
+    }
+
+    /// Every name in scope, the outermost first.
+    pub fn locals(&self) -> &[Local] {
+        &self.locals
+    }
+
+    /// The local at a place of the scope.
+    pub fn local(&self, at: usize) -> Option<&Local> {
+        self.locals.get(at)
+    }
+
+    /// How many names are in scope, which is what the caller gives back to
+    /// [`Ctx::truncate_locals`].
+    pub fn locals_len(&self) -> usize {
+        self.locals.len()
+    }
+
+    /// The environment the locals in scope stand for.
+    pub fn env(&self) -> &Env {
+        &self.env
+    }
+
+    /// The names of the binders in scope, by level. It is made again only when
+    /// the locals changed, because every equation keeps one (m2.md B2).
+    pub fn names(&mut self) -> Rc<[Name]> {
+        if let Some(found) = &self.names {
+            return Rc::clone(found);
+        }
+        let made: Rc<[Name]> = self
+            .locals
+            .iter()
+            .filter(|local| local.kind.binds())
+            .map(|local| local.name)
+            .collect();
+        self.names = Some(Rc::clone(&made));
+        made
+    }
+
+    /// Brings a parameter or a pattern variable into scope and gives its
+    /// level.
+    pub fn push_bound(
+        &mut self,
+        sym: Option<Symbol>,
+        name: Name,
+        ty: Value,
+        mark: Option<Mark>,
+    ) -> Lvl {
+        let level = self.depth;
+        self.push(Local {
+            sym,
+            name,
+            level,
+            ty,
+            mark,
+            kind: LocalKind::Bound,
+            env_before: self.env.clone(),
+        });
+        level
+    }
+
+    /// Brings a transparent binding into scope and gives its level. The
+    /// environment holds its value, so every use of the name unfolds to it.
+    pub fn push_defined(
+        &mut self,
+        sym: Option<Symbol>,
+        name: Name,
+        ty: Value,
+        value: Value,
+    ) -> Lvl {
+        let level = self.depth;
+        self.push(Local {
+            sym,
+            name,
+            level,
+            ty,
+            mark: None,
+            kind: LocalKind::Defined(value),
+            env_before: self.env.clone(),
+        });
+        level
+    }
+
+    /// Brings the self name of a function into scope.
+    pub fn push_self_function(
+        &mut self,
+        sym: Option<Symbol>,
+        name: Name,
+        ty: Value,
+        what: SelfFunction,
+    ) -> Lvl {
+        let level = self.depth;
+        self.push(Local {
+            sym,
+            name,
+            level,
+            ty,
+            mark: None,
+            kind: LocalKind::SelfFunction(what),
+            env_before: self.env.clone(),
+        });
+        level
+    }
+
+    /// Brings the self name of a tuple type into scope, with the level of each
+    /// of its fields (m2.md B9).
+    pub fn push_tuple_self(
+        &mut self,
+        sym: Option<Symbol>,
+        name: Name,
+        fields: Vec<Lvl>,
+        ty: Value,
+    ) {
+        let level = self.depth;
+        self.push(Local {
+            sym,
+            name,
+            level,
+            ty,
+            mark: None,
+            kind: LocalKind::TupleSelf(fields),
+            env_before: self.env.clone(),
+        });
+    }
+
+    /// Leaves a scope: every local past `len` goes away.
+    pub fn truncate_locals(&mut self, len: usize) {
+        if self.locals.len() <= len {
+            return;
+        }
+        if let Some(local) = self.locals.get(len) {
+            self.env = local.env_before.clone();
+            self.depth = Lvl(self.env.len());
+        }
+        self.locals.truncate(len);
+        self.names = None;
+    }
+
+    /// Drops every local. A definition starts with none.
+    pub fn clear_locals(&mut self) {
+        self.locals.clear();
+        self.env = Env::empty();
+        self.depth = Lvl(0);
+        self.names = None;
+    }
+
+    /// The innermost local of that name, so that a rebind hides the one before
+    /// it (m2.md B2).
+    pub fn lookup_local(&self, sym: Symbol) -> Option<usize> {
+        self.locals.iter().rposition(|local| local.sym == Some(sym))
+    }
+
+    /// The term and the value of a use of a local. A binder is a variable, and
+    /// the self name of a top-level definition is that global.
+    pub fn local_use(&mut self, at: usize, origin: Origin) -> Elab<(TermId, Value)> {
+        let Some(local) = self.locals.get(at).cloned() else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        if let LocalKind::SelfFunction(SelfFunction::Definition(global)) = local.kind {
+            let term = self.add(Term::Global(global), origin);
+            let value = self.eval(term)?;
+            return Ok((term, value));
+        }
+        let Some(ix) = local.level.to_index(self.depth) else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        let term = self.add(Term::Var(ix), origin);
+        let value = self.eval(term)?;
+        Ok((term, value))
+    }
+
+    fn push(&mut self, local: Local) {
+        if local.kind.binds() {
+            let value = match &local.kind {
+                LocalKind::Defined(value) => value.clone(),
+                _ => Value::var(local.level),
+            };
+            self.env = self.env.push(value);
+            self.depth = Lvl(self.depth.0.saturating_add(1));
+        }
+        self.locals.push(local);
+        self.names = None;
+    }
+
+    // ---- the position ------------------------------------------------------
+
+    /// Where the term being elaborated stands.
+    pub fn position(&self) -> Position {
+        self.position
+    }
+
+    /// Goes into another position and gives back the one that was, which the
+    /// caller puts back.
+    pub fn set_position(&mut self, position: Position) -> Position {
+        std::mem::replace(&mut self.position, position)
+    }
+
+    // ---- metavariables -----------------------------------------------------
+
+    /// A fresh metavariable of that type, as a function of the `Bound` locals
+    /// that have no local definition, applied to them (m2.md B2).
+    pub fn fresh_meta(&mut self, ty: &Value, origin: Origin) -> Elab<(TermId, Value)> {
+        let abstraction = self.abstraction();
+        let arity = u32::try_from(abstraction.levels.len()).unwrap_or(u32::MAX);
+        let mut binders = Vec::with_capacity(abstraction.levels.len());
+        for (at, level) in abstraction.levels.iter().enumerate() {
+            let Some(local) = self.binder_at(*level).cloned() else {
+                return Err(ElabError::Core(CoreError::BadId));
+            };
+            let place = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
+            let ty = self.rename(&local.ty, &abstraction, place)?;
+            binders.push(Binder {
+                // The marks of the context ride along for printing. M3 reads
+                // the term a meta was solved with, never this type.
+                mark: local.mark.unwrap_or(Mark::Many),
+                name: local.name,
+                implicit: false,
+                ty,
+            });
+        }
+        let result = self.rename(ty, &abstraction, Lvl(arity))?;
+        let closed = if binders.is_empty() {
+            result
+        } else {
+            let telescope = self.cx.store_mut().add_telescope(&binders);
+            self.add(Term::Pi(telescope, result), origin)
+        };
+        let ty = self.eval_in(&Env::empty(), closed)?;
+        let mode = self.position.mode();
+        let meta = self.cx.metas_mut().fresh(ty, mode, origin);
+        self.meta_args.insert(
+            meta,
+            MetaArgs {
+                levels: abstraction.levels.clone(),
+                depth: self.depth,
+            },
+        );
+        self.applied(meta, &abstraction.levels, origin)
+    }
+
+    /// A fresh metavariable that stands for a type: its own type is `Type` at
+    /// a fresh level.
+    pub fn fresh_type_meta(&mut self, origin: Origin) -> Elab<(TermId, Value)> {
+        let level = self.fresh_level();
+        let was = self.set_position(Position::Erased);
+        let made = self.fresh_meta(&Value::Sort(level), origin);
+        self.set_position(was);
+        made
+    }
+
+    /// A fresh metavariable for a `_` of the source, whose place and context
+    /// are kept for part C and M4 (m2.md B2).
+    pub fn hole(&mut self, ty: &Value, origin: Origin) -> Elab<(TermId, Value)> {
+        let (term, value) = self.fresh_meta(ty, origin)?;
+        if let Value::Flex(meta, _) = &value {
+            self.hole_sites.push(HoleSite {
+                meta: *meta,
+                origin,
+                locals: self.locals.clone(),
+                defs: self.cx.save_defs(),
+            });
+        }
+        Ok((term, value))
+    }
+
+    /// Every `_` of the source, in the order they were written.
+    pub fn hole_sites(&self) -> &[HoleSite] {
+        &self.hole_sites
+    }
+
+    /// Makes a value that stands for a metavariable equal to another one. A
+    /// metavariable that is still open and was made right here is solved with
+    /// it (m2.md B6 step 4); anything else goes to unification.
+    pub fn solve_or_unify(&mut self, origin: Origin, meta: &Value, value: &Value) -> Elab<()> {
+        if let Value::Flex(id, spine) = meta
+            && spine.len() <= 1
+            && !self.cx.metas().is_solved(*id)
+            && let Some(args) = self.meta_args.get(id).cloned()
+            && args.depth == self.depth
+            && let Some(solution) = self.solution(*id, &args, value)?
+        {
+            self.cx.metas_mut().solve(*id, solution)?;
+            return Ok(());
+        }
+        self.unify(origin, value, meta)
+    }
+
+    /// The solution of a metavariable that stands for `value`, or `None` when
+    /// the value mentions a variable the metavariable is not a function of.
+    fn solution(&mut self, meta: MetaId, args: &MetaArgs, value: &Value) -> Elab<Option<Value>> {
+        let abstraction = self.abstraction();
+        if abstraction.levels != args.levels {
+            return Ok(None);
+        }
+        let arity = u32::try_from(abstraction.levels.len()).unwrap_or(u32::MAX);
+        let Ok(body) = self.rename(value, &abstraction, Lvl(arity)) else {
+            return Ok(None);
+        };
+        if arity == 0 {
+            return Ok(Some(self.eval_in(&Env::empty(), body)?));
+        }
+        let Some(Value::Pi(closure)) = self.cx.metas().ty(meta).cloned() else {
+            return Ok(None);
+        };
+        let lam = self.add(Term::Lam(closure.telescope, body), Origin::CHECKER);
+        Ok(Some(self.eval_in(&Env::empty(), lam)?))
+    }
+
+    /// The term and the value of `?m` applied to the variables it is a
+    /// function of.
+    fn applied(&mut self, meta: MetaId, levels: &[Lvl], origin: Origin) -> Elab<(TermId, Value)> {
+        let head = self.add(Term::Meta(meta), origin);
+        if levels.is_empty() {
+            return Ok((head, Value::Flex(meta, Vec::new())));
+        }
+        let mut terms = Vec::with_capacity(levels.len());
+        let mut values = Vec::with_capacity(levels.len());
+        for level in levels {
+            let Some(ix) = level.to_index(self.depth) else {
+                return Err(ElabError::Core(CoreError::BadId));
+            };
+            terms.push(self.add(Term::Var(ix), origin));
+            values.push(Value::var(*level));
+        }
+        let range = self.cx.store_mut().add_terms(&terms);
+        let term = self.add(Term::App(head, range), origin);
+        let args: Args = values.into();
+        Ok((term, Value::Flex(meta, vec![Elim::App(args)])))
+    }
+
+    /// The levels a metavariable made here is a function of, and the
+    /// environment that moves a value onto its binders.
+    fn abstraction(&self) -> Abstraction {
+        let mut levels = Vec::new();
+        let mut env = Env::empty();
+        for local in &self.locals {
+            if !local.kind.binds() {
+                continue;
+            }
+            // A `Defined` local is already in the environment, and a `Bound`
+            // one that a `match` defined would make the spine no pattern
+            // (m2.md B2).
+            let kept = matches!(local.kind, LocalKind::Bound) && self.cx.def(local.level).is_none();
+            if kept {
+                let place = Lvl(u32::try_from(levels.len()).unwrap_or(u32::MAX));
+                env = env.push(Value::var(place));
+                levels.push(local.level);
+            } else {
+                env = env.push(Value::var(OUT_OF_SCOPE));
+            }
+        }
+        Abstraction { levels, env }
+    }
+
+    /// The local that binds a level.
+    fn binder_at(&self, level: Lvl) -> Option<&Local> {
+        self.locals
+            .iter()
+            .find(|local| local.kind.binds() && local.level == level)
+    }
+
+    /// The term of a value under the binders of a metavariable: it is written
+    /// out under the locals, moved onto the new variables, and written again
+    /// under them.
+    fn rename(&mut self, value: &Value, abstraction: &Abstraction, depth: Lvl) -> Elab<TermId> {
+        let here = self.depth;
+        let term = quote(&mut self.cx, here, value, QuoteMode::Folded)?;
+        let moved = eval(&self.cx, &abstraction.env, term)?;
+        Ok(quote(&mut self.cx, depth, &moved, QuoteMode::Folded)?)
+    }
+
+    // ---- unification -------------------------------------------------------
+
+    /// Where an equation made here stands.
+    pub fn unify_at(&mut self, origin: Origin) -> UnifyAt {
+        let names = self.names();
+        UnifyAt { origin, names }
+    }
+
+    /// The body of a closure under the values its binders stand for: the
+    /// result of a function type under the arguments of a call.
+    pub fn close(&self, closure: &Closure, values: &[Value]) -> Elab<Value> {
+        Ok(close_body(&self.cx, closure, values, 0)?)
+    }
+
+    /// Ends a definition: the equations that waited are tried again, and what
+    /// is left is the first error (m2.md B5).
+    pub fn end_of_definition(&mut self) -> Elab<()> {
+        let Ctx {
+            cx,
+            levels,
+            unifier,
+            ..
+        } = self;
+        match unifier.end_of_definition(cx, levels, &mut NoHoles) {
+            Ok(()) => Ok(()),
+            Err(EndError::Mismatch(mismatch)) => Err(ElabError::Mismatch(mismatch)),
+            Err(EndError::Unsolved(meta)) => Err(ElabError::Unsolved(meta)),
+            Err(EndError::Core(error)) => Err(ElabError::Core(error)),
+        }
+    }
+
+    /// Makes `found` equal to `expected`. An equation that waits is not an
+    /// error yet (m2.md B5).
+    pub fn unify(&mut self, origin: Origin, found: &Value, expected: &Value) -> Elab<()> {
+        let at = self.unify_at(origin);
+        let Ctx {
+            cx,
+            levels,
+            unifier,
+            ..
+        } = self;
+        match unifier.unify(cx, levels, at, found, expected) {
+            Ok(()) => Ok(()),
+            Err(UnifyError::Mismatch(mismatch)) => Err(ElabError::Mismatch(mismatch)),
+            Err(UnifyError::Core(error)) => Err(ElabError::Core(error)),
+        }
+    }
+
+    // ---- the top level -----------------------------------------------------
+
+    /// The definition being elaborated.
+    pub fn definition(&self) -> Option<&Definition> {
+        let at = self.definition?;
+        self.definitions.get(at as usize)
+    }
+
+    /// Starts a definition: it owns the metavariables and the origins from
+    /// here on.
+    pub fn begin_definition(&mut self, definition: Definition) {
+        self.clear_locals();
+        self.position = Position::Runtime;
+        self.definitions.push(definition);
+        let at = u32::try_from(self.definitions.len().saturating_sub(1)).unwrap_or(u32::MAX);
+        self.definition = Some(at);
+        let Ctx { cx, unifier, .. } = self;
+        unifier.begin_definition(cx);
+    }
+
+    /// Ends a definition, whether it passed or failed.
+    pub fn end_definition(&mut self) {
+        self.definition = None;
+        self.clear_locals();
+        self.position = Position::Runtime;
+    }
+
+    /// Gives the definition being elaborated its global, which its self name
+    /// stands for (m2.md B4).
+    pub fn set_definition_global(&mut self, global: GlobalId) {
+        if let Some(at) = self.definition
+            && let Some(definition) = self.definitions.get_mut(at as usize)
+        {
+            definition.global = Some(global);
+        }
+    }
+
+    /// Declares a global and links it to the item that writes it.
+    pub fn declare_global(&mut self, item: Option<ItemRef>, decl: GlobalDecl) -> GlobalId {
+        let global = self.cx.signature_mut().add_global(decl);
+        if let Some(item) = item {
+            self.globals.insert(item, global);
+            self.items.insert(global, item);
+        }
+        global
+    }
+
+    /// A global with a type and no body: an `extern`, an `axiom` or a forward
+    /// declaration.
+    pub fn declare_item(
+        &mut self,
+        item: ItemRef,
+        name: Name,
+        ty: TermId,
+        kind: GlobalKind,
+    ) -> GlobalId {
+        self.declare_global(
+            Some(item),
+            GlobalDecl {
+                name,
+                ty,
+                body: None,
+                unfold: Unfold::Transparent,
+                kind,
+            },
+        )
+    }
+
+    /// The global an item declares, when it has one.
+    pub fn global_of_item(&self, item: ItemRef) -> Option<GlobalId> {
+        self.globals.get(&item).copied()
+    }
+
+    /// The item a global comes from.
+    pub fn item_of_global(&self, global: GlobalId) -> Option<ItemRef> {
+        self.items.get(&global).copied()
+    }
+
+    /// The type an item declares, when the item is a `type` (M2.7).
+    pub fn type_of_item(&self, item: ItemRef) -> Option<TypeConId> {
+        self.type_items.get(&item).copied()
+    }
+
+    /// Says that an item has no type at all: its definition failed and it
+    /// declared none, so every definition that mentions it is not checked
+    /// (`lang.md` section 10).
+    pub fn set_absent(&mut self, item: ItemRef) {
+        self.absent.insert(item, ());
+    }
+
+    /// True when an item failed and left no type behind.
+    pub fn is_absent(&self, item: ItemRef) -> bool {
+        self.absent.contains_key(&item)
+    }
+
+    // ---- the side tables of B3 ---------------------------------------------
+
+    /// Declares what `lus_elab` knows about an inductive type (M2.7).
+    pub fn declare_type(&mut self, type_con: TypeConId, item: Option<ItemRef>, info: TypeInfo) {
+        for ctor in &info.ctors {
+            self.ctors_by_name
+                .entry(ctor.sym)
+                .or_default()
+                .push((type_con, ctor.ctor));
+        }
+        if let Some(item) = item {
+            self.type_items.insert(item, type_con);
+        }
+        self.types.insert(type_con, info);
+    }
+
+    /// What is known about an inductive type.
+    pub fn type_info(&self, type_con: TypeConId) -> Option<&TypeInfo> {
+        self.types.get(&type_con)
+    }
+
+    /// The constructor of that name of that type, when it has one.
+    pub fn ctor_of(&self, type_con: TypeConId, sym: Symbol) -> Option<CtorId> {
+        let info = self.types.get(&type_con)?;
+        info.ctors
+            .iter()
+            .find(|ctor| ctor.sym == sym)
+            .map(|ctor| ctor.ctor)
+    }
+
+    /// Every type in the run that has a constructor of that name, in the order
+    /// the types were declared.
+    pub fn types_with_ctor(&self, sym: Symbol) -> &[(TypeConId, CtorId)] {
+        self.ctors_by_name.get(&sym).map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether a constructor of that type is visible in the module being
+    /// elaborated: in the module that defines the type always, and elsewhere
+    /// when the constructor and the item of the type are both `pub`
+    /// (m2.md B3).
+    pub fn ctor_is_visible(&self, type_con: TypeConId, ctor: CtorId) -> bool {
+        let Some(info) = self.types.get(&type_con) else {
+            return false;
+        };
+        if info.module == self.module {
+            return true;
+        }
+        info.is_pub
+            && info
+                .ctors
+                .iter()
+                .any(|found| found.ctor == ctor && found.is_pub)
+    }
+}
+
+/// The index of an origin in the table of sites. Zero is the checker, so the
+/// first site is number one.
+fn origin_index(origin: Origin) -> usize {
+    (origin.0 as usize).saturating_sub(1)
+}
+
+/// The index of a node of the tree as a number, for the table of origins.
+fn index_of(index: usize) -> u32 {
+    u32::try_from(index).unwrap_or(u32::MAX)
+}

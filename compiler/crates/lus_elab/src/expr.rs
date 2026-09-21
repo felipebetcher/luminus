@@ -1,0 +1,239 @@
+//! The two ways an expression is elaborated (m2.md B4): `check` against a
+//! type that the place asks for, and `infer`, which works the type out.
+//!
+//! A form with no `check` rule of its own is inferred and its type is made
+//! equal to the expected one, and a failure there is LUS2001.
+
+use lus_core::error::CoreError;
+use lus_core::ids::GlobalId;
+use lus_core::ids::TermId;
+use lus_core::nat::BigUint;
+use lus_core::term::Term;
+use lus_core::value::{Env, Head, Value};
+use lus_diag::codes;
+use lus_diag::diagnostic::{Data, Diagnostic};
+use lus_syntax::ast::{Expr, ExprId, Ident};
+use lus_syntax::intern::Symbol;
+
+use crate::block;
+use crate::call;
+use crate::ctx::{Ctx, LocalKind};
+use crate::error::{Elab, ElabError};
+use crate::function::{self, SelfAs};
+use crate::inductive;
+use crate::lambda;
+use crate::matching;
+use crate::names::{self, PathHead, Resolved};
+use crate::path;
+use crate::tuple;
+
+/// Elaborates an expression against the type its place asks for.
+pub fn check(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
+    match ctx.expr(expr) {
+        Expr::Hole => {
+            let origin = ctx.origin_of_expr(expr);
+            let (term, _) = ctx.hole(expected, origin)?;
+            Ok(term)
+        }
+        Expr::Number(digits) => check_number(ctx, expr, digits, expected),
+        Expr::Name(name) => check_name(ctx, expr, name, expected),
+        Expr::Call { callee, args } => call::check_call(ctx, expr, callee, args, expected),
+        Expr::Block { stmts } => block::check_block(ctx, expr, stmts, expected),
+        Expr::Lambda { params, body } => lambda::check_lambda(ctx, expr, params, body, expected),
+        Expr::Tuple { elems } => tuple::check_tuple(ctx, expr, elems, expected),
+        Expr::Match(id) => matching::check_match(ctx, expr, id, expected),
+        _ => {
+            let (term, found) = infer(ctx, expr)?;
+            let origin = ctx.origin_of_expr(expr);
+            ctx.unify(origin, &found, expected)?;
+            Ok(term)
+        }
+    }
+}
+
+/// Elaborates an expression and works out its type.
+pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
+    match ctx.expr(expr) {
+        Expr::Type => {
+            let origin = ctx.origin_of_expr(expr);
+            let level = ctx.fresh_level();
+            let above = ctx.fresh_level();
+            // `Type` at one level is a value of `Type` at a higher one
+            // (`lang.md` 1.4).
+            ctx.level_lt(level, above, origin)?;
+            let term = ctx.add(Term::Sort(level), origin);
+            Ok((term, Value::Sort(above)))
+        }
+        Expr::Hole => {
+            let origin = ctx.origin_of_expr(expr);
+            let (_, ty) = ctx.fresh_type_meta(origin)?;
+            let (term, _) = ctx.hole(&ty, origin)?;
+            Ok((term, ty))
+        }
+        Expr::Name(name) => infer_name(ctx, expr, name),
+        Expr::Path { base, field } => infer_path(ctx, expr, base, field),
+        Expr::Call { callee, args } => call::infer_call(ctx, expr, callee, args),
+        Expr::Block { stmts } => block::infer_block(ctx, expr, stmts),
+        Expr::Function(id) => function::infer_function(ctx, expr, id, SelfAs::Local),
+        Expr::TupleType(id) => tuple::infer_tuple_type(ctx, expr, id),
+        Expr::TypeDef(id) => inductive::infer_type_def(ctx, expr, id),
+        Expr::Match(id) => matching::infer_match(ctx, expr, id),
+        // A literal, a lambda and a tuple take their type from where they are
+        // used (m2.md B4 and B9).
+        Expr::Number(_) => Err(ElabError::cannot_infer(
+            ctx.expr_loc(expr),
+            "a literal takes its type from where it is used",
+        )),
+        Expr::Lambda { .. } => Err(ElabError::cannot_infer(
+            ctx.expr_loc(expr),
+            "a lambda takes its type from where it is used",
+        )),
+        Expr::Tuple { .. } => Err(ElabError::cannot_infer(
+            ctx.expr_loc(expr),
+            "a tuple takes its type from where it is used",
+        )),
+        Expr::Binary { .. } => Err(ElabError::not_built_yet(ctx.expr_loc(expr), "an operator")),
+        Expr::Str(_) => Err(ElabError::not_built_yet(
+            ctx.expr_loc(expr),
+            "a string literal",
+        )),
+        Expr::Loop(_) => Err(ElabError::not_built_yet(ctx.expr_loc(expr), "a `loop`")),
+        // A file the parser could not read is not checked, so nothing reaches
+        // this; it is here so that no input can make the checker panic.
+        Expr::Error => Err(ElabError::not_built_yet(
+            ctx.expr_loc(expr),
+            "an expression the parser could not read",
+        )),
+    }
+}
+
+/// A number, which has no type of its own: `Nat`, or the `u64` of
+/// `machine.lus` (`lang.md` 2.11).
+fn check_number(ctx: &mut Ctx, expr: ExprId, digits: Symbol, expected: &Value) -> Elab<TermId> {
+    let text = ctx.text(digits);
+    let Ok(number) = text.parse::<BigUint>() else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let origin = ctx.origin_of_expr(expr);
+    let forced = ctx.force(expected)?;
+    let builtins = *ctx.cx().signature().builtins();
+    match forced {
+        Value::TypeCon(id, _) if builtins.nat == Some(id) => {
+            let nat = ctx.cx_mut().store_mut().add_nat(number);
+            Ok(ctx.add(Term::Nat(nat), origin))
+        }
+        Value::Rigid(Head::Global(id), ref spine)
+            if spine.is_empty() && builtins.u64_type == Some(id) =>
+        {
+            let digits = number.to_u64_digits();
+            if digits.len() > 1 {
+                let loc = ctx.expr_loc(expr);
+                return Err(ElabError::of(
+                    Diagnostic::new(
+                        codes::U64_LITERAL_DOES_NOT_FIT,
+                        loc,
+                        format!("`{text}` is more than a `u64` holds"),
+                    )
+                    .with_data("literal", Data::str(text)),
+                ));
+            }
+            let value = digits.first().copied().unwrap_or(0);
+            Ok(ctx.add(Term::U64(value), origin))
+        }
+        _ => Err(ElabError::cannot_infer(
+            ctx.expr_loc(expr),
+            "a literal takes its type from where it is used",
+        )),
+    }
+}
+
+/// A name in `check`: the expected type may make it a constructor
+/// (`lang.md` 2.3).
+fn check_name(ctx: &mut Ctx, expr: ExprId, name: Ident, expected: &Value) -> Elab<TermId> {
+    let resolved = names::resolve(ctx, name, Some(expected))?;
+    if let Resolved::Ctor(ctor) = resolved {
+        return inductive::check_constructor(
+            ctx,
+            expr,
+            ctor,
+            lus_syntax::ast::Range::EMPTY,
+            expected,
+        );
+    }
+    let (term, found) = value_of(ctx, expr, name, resolved)?;
+    let origin = ctx.origin_of_expr(expr);
+    ctx.unify(origin, &found, expected)?;
+    Ok(term)
+}
+
+/// A name in `infer`.
+fn infer_name(ctx: &mut Ctx, expr: ExprId, name: Ident) -> Elab<(TermId, Value)> {
+    let resolved = names::resolve(ctx, name, None)?;
+    value_of(ctx, expr, name, resolved)
+}
+
+/// The term and the type of a name that is not a constructor.
+fn value_of(ctx: &mut Ctx, expr: ExprId, name: Ident, resolved: Resolved) -> Elab<(TermId, Value)> {
+    let origin = ctx.origin_of_expr(expr);
+    match resolved {
+        Resolved::Local(at) => {
+            let Some(local) = ctx.local(at) else {
+                return Err(ElabError::Core(CoreError::BadId));
+            };
+            // A field of a tuple type is never written bare (`lang.md` 2.13).
+            if let LocalKind::TupleSelf(_) = local.kind {
+                let text = ctx.text(name.sym).to_string();
+                let loc = ctx.loc_of_span(name.span);
+                return Err(ElabError::of(
+                    Diagnostic::new(
+                        codes::NO_SUCH_FIELD,
+                        loc,
+                        format!("`{text}` is the name of a tuple type: write a field of it"),
+                    )
+                    .with_data("name", Data::str(text)),
+                ));
+            }
+            let ty = local.ty.clone();
+            let (term, _) = ctx.local_use(at, origin)?;
+            Ok((term, ty))
+        }
+        Resolved::Global(global) => {
+            let term = ctx.add(Term::Global(global), origin);
+            let ty = global_type(ctx, global)?;
+            Ok((term, ty))
+        }
+        // A constructor with no expected type never gets here: `names` reports
+        // it as LUS2004.
+        Resolved::Ctor(ctor) => {
+            let loc = ctx.loc_of_span(name.span);
+            let _ = ctor;
+            Err(ElabError::cannot_infer(
+                loc,
+                "a constructor takes its type from where it is used",
+            ))
+        }
+    }
+}
+
+/// `base.field` where the base is a module (m2.md B3); anything else is B9.
+fn infer_path(ctx: &mut Ctx, expr: ExprId, base: ExprId, field: Ident) -> Elab<(TermId, Value)> {
+    if let Expr::Name(name) = ctx.expr(base)
+        && let PathHead::Module(target) = names::resolve_head(ctx, name)?
+    {
+        let resolved = names::member(ctx, target, field)?;
+        return value_of(ctx, expr, field, resolved);
+    }
+    path::infer_path(ctx, expr, base, field)
+}
+
+/// The type of a global, as a value. It is closed, so it is read in no
+/// environment.
+pub fn global_type(ctx: &mut Ctx, global: GlobalId) -> Elab<Value> {
+    let ty = ctx
+        .cx()
+        .signature()
+        .global(global)
+        .ok_or(CoreError::BadId)?
+        .ty;
+    ctx.eval_in(&Env::empty(), ty)
+}
