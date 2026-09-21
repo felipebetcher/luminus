@@ -101,12 +101,19 @@ codes! {
     CANNOT_INFER_MEASURE = 3004, "cannot infer the measure";
     /// A binding used more or fewer times than its mark allows.
     USAGE_DOES_NOT_MATCH = 4001, "usage of `name` does not match its binder";
+    /// A runtime mention of a definition that only works erased, or of an
+    /// axiom that is not free at runtime.
+    ERASED_DEFINITION_USED_AT_RUNTIME = 4002, "an erased definition or an axiom is used at runtime";
+    /// A `match` that runs on a value that is not there to look at.
+    RUNTIME_MATCH_ON_ERASED_VALUE = 4003, "a runtime match on an erased value";
     /// A recursive call that no argument makes smaller.
     RECURSION_NOT_STRUCTURAL = 5001, "recursion is not structural";
     /// A use of the loop name that something runs after.
     LOOP_NAME_NOT_IN_TAIL_POSITION = 5002, "the loop name is not in tail position";
     /// A value from an `unbounded` loop in a place that is erased.
     MAY_NOT_END_IN_ERASED_POSITION = 5003, "something that may not end is in an erased position";
+    /// A `type` with a field that holds the type itself to the left of an arrow.
+    TYPE_NOT_STRICTLY_POSITIVE = 5004, "a type mentions itself where it is not strictly positive";
     /// An `axiom` whose type carries a value that has a size.
     AXIOM_HANDLES_A_VALUE_WITH_A_SIZE = 6001, "an axiom handles a value with a size";
     /// A binder that stays at runtime and whose type has no layout.
