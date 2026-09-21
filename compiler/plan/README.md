@@ -190,7 +190,8 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M2.1 | done |
 | M2.3 | done |
 | M2.2 | done |
-| M2.4, M2.4b (wave A-3) | running |
+| M2.4b | done |
+| M2.4 | running |
 | G3 | written |
 | First part of G5: the runtime IR, track B | written |
 | M5.B1 | done |
