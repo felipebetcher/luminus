@@ -197,7 +197,7 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M5.B1 | merged and reviewed; the round after the review is running |
 | M5.B3 | done |
 | M5.B4 | done; its symbols take `int` once the round of M5.B1 is in |
-| M5.B2 | running |
+| M5.B2 | done; one small round after the types of M5.B1 settle |
 | G2 part C (`m2c.md`) | written |
 | G4 (`m4.md`) | written |
 | The rest of G5, G6 | not started |
