@@ -91,6 +91,8 @@ codes! {
     CONSTRUCTOR_HAS_NO_BRANCH = 2014, "a constructor has no branch";
     /// A `u64` literal of `2^64` or more.
     U64_LITERAL_DOES_NOT_FIT = 2015, "a u64 literal does not fit";
+    /// An operator in a type, or a `/` by something other than `2`.
+    OPERATOR_CANNOT_BE_USED_HERE = 2016, "an operator cannot be used here";
     /// An arithmetic goal that section 3.1 could not close.
     ARITHMETIC_HOLE_FAILS = 3001, "an arithmetic hole fails";
     /// An equality goal that section 3.2 could not close.
