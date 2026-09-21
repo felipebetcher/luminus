@@ -23,9 +23,37 @@ against part B as built, before the first package opens.
 | C-2 | M2.15 failing files for the codes of this part, from this file and `lang.md` only | `compiler/tests/elab/fail/` |
 | C-3 | M2.16 the library: every file elaborates; snapshots of `dump core` (review) | everything in `lus_elab` |
 
-The entry points of wave C-2 exist since M2.6 as stubs that say "not built
-yet" (`m2.md` B1). M2.11 changes their signatures where this file needs it, so
-that wave C-2 shares no file.
+## C0. The plug points (M2.11 makes them)
+
+Set against part B as built. Today the forms of this part are refused in
+line: `expr.rs` (`Expr::Binary`, `Expr::Str`, `Expr::Loop`), `function.rs`
+(`decreases`), `block.rs` and `matching.rs` (`Pat::Path`). A rebind `v.f = e;`
+is a `Stmt::Let` whose pattern is `Pat::Path`. M2.11 moves each refusal into
+the file of the package that will build it, and puts the calls where they
+belong, so that each package of wave C-2 edits only its own files. M2.11
+fits the parameter lists to the code and reports them; the orchestrator
+writes them here before wave C-2 opens.
+
+| File (owner) | Entry point | Called from | The stub of M2.11 |
+|---|---|---|---|
+| `operator.rs` (M2.12) | `binary(ctx, expr)`, `string(ctx, expr, expected)` | `expr.rs`, in `infer` and `check` | LUS9001 as today |
+| `hoist.rs` (M2.12) | `point(ctx, roots, expected, body)`: runs `body` with every operator under `roots` bound in front of it, and wraps the term `body` made | `block.rs`: around each statement and the rest of the block after it, in the way `pattern::bind_pattern` takes the rest as a closure; `matching.rs`: around a branch body and an `else` body that is no block | calls `body` and nothing else |
+| `loops.rs` (M2.13) | `infer_loop`, `check_loop`, `function_with_decreases`, `call_of_self` | `expr.rs`; `function.rs` where `decreases` is refused today; `call.rs` when the callee is a local of kind `SelfLoop` or the self name of a function with `decreases` | LUS9001 as today |
+| `measure.rs` (M2.13) | none from outside `loops.rs` | | an empty file |
+| `opened.rs` (M2.14) | `rebind(ctx, stmt, ..)` for the statement; `bind_path(ctx, pat, ..)` for a path inside a pattern; `read_field(ctx, local, field)` and `read_whole(ctx, local)`, which answer `None` when nothing of that local was rebound | `block.rs`, `matching.rs` and `pattern.rs` at `Pat::Path`; `path.rs` before it makes a `Proj`; `expr.rs` where a name resolves to a local | LUS9001 for the first two, `None` for the two reads |
+| `holes.rs` (M2.11) | `OpenHoles` | `ctx.rs::end_of_definition`, in place of `NoHoles` | built |
+
+What the context gains, in `ctx.rs`, all made by M2.11 with nothing behind
+them yet: the table from the `ExprId` of an operator to the local that holds
+its value; `LocalKind::SelfLoop`; the opened records, scoped like the
+locals (`truncate_locals` drops them). `Session::open_holes`.
+
+`Term::Decided` is a new case of every `match` on a term. M2.11 adds it
+everywhere in `lus_core`, the passes of `check/` included: its type is the
+goal, evaluated; it may not end: no; positivity and recursion find nothing
+in it. `check/usage.rs` is being written by M3.6 at the same time and is
+not touched: the orchestrator adds that case at the merge (nothing is
+counted: a decided hole stands in an erased position by construction).
 
 ## C1. Holes that stay open (M2.11)
 
