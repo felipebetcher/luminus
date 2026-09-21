@@ -10,15 +10,20 @@
 //! lookup walks the list, and a context is short: the cost is on the operation
 //! that is rare, not on the one that happens at every node.
 //!
-//! The crate is single-threaded, so the glued part of an `Unfold` is an
-//! `Rc<OnceCell<Value>>` with the work to run: `Lazy`.
+//! **Lists of values are `Rc<[Value]>`**, so a clone of a value is one step.
+//! With a `Vec` the clone of a constructor copied every field and the field's
+//! fields, and a unary `add` was quadratic.
+//!
+//! The crate is single-threaded, so the glued part of an `Unfold` is a shared
+//! cell with the work to run: `Lazy`. **A cache is an inference rule**, so the
+//! cell knows what its value rests on: see `Lazy::get`.
 
-use std::cell::OnceCell;
+use std::cell::Cell;
 use std::fmt;
 use std::rc::Rc;
 
 use crate::error::CoreError;
-use crate::eval::Cx;
+use crate::eval::{Cx, DefStamp};
 use crate::ids::{CtorId, FixId, GlobalId, Ix, LevelId, Lvl, MatchId};
 use crate::ids::{MetaId, Name, StrId, TelescopeId, TermId, TypeConId};
 use crate::nat::BigUint;
@@ -48,13 +53,13 @@ pub enum Value {
     /// A tuple: the type it was written with, and every field. The type is
     /// evaluated only if someone quotes the tuple; conversion ignores it
     /// (m2.md A3).
-    Tuple(Lazy<Value>, Vec<Value>),
+    Tuple(Lazy<Value>, Rc<[Value]>),
     /// An inductive type former applied to its parameters and then its
     /// indices. It may hold fewer than it takes.
-    TypeCon(TypeConId, Vec<Value>),
+    TypeCon(TypeConId, Rc<[Value]>),
     /// A constructor applied to the parameters of its type and then its
-    /// fields. It may hold fewer than it takes.
-    Ctor(CtorId, Vec<Value>),
+    /// fields. It may hold fewer than it takes, and never more.
+    Ctor(CtorId, Rc<[Value]>),
     /// A closed natural number, in binary (`lang.md` 2.11).
     Nat(BigUint),
     /// A machine integer.
@@ -83,22 +88,27 @@ pub enum Head {
     Fix(FixId, Env),
 }
 
-/// What a glued value would unfold to if someone asked.
+/// What a glued value would unfold to if someone asked. A variable with a
+/// local definition is not one of these: it stays `Rigid` and `force` looks it
+/// up, because when the variable is evaluated the definition may not be in
+/// force yet (m2.md A5).
 #[derive(Clone, Debug)]
 pub enum UnfoldHead {
     /// A transparent global with a body.
     Global(GlobalId),
     /// A transparent `Fix`, with the environment it was made in.
     Fix(FixId, Env),
-    /// A variable that a `match` gave a local definition (m2.md A7).
-    LocalDef(Lvl),
 }
+
+/// The arguments of one call. They are shared, so putting them on a spine and
+/// keeping them for a glued call costs a pointer copy.
+pub type Args = Rc<[Value]>;
 
 /// One thing that waits on a stuck value.
 #[derive(Clone, Debug)]
 pub enum Elim {
     /// A call with every argument.
-    App(Vec<Value>),
+    App(Args),
     /// A field by its number; the name rides along for printing.
     Proj(u32, Name),
     /// A `match` whose scrutinee is this value, with the environment its
@@ -196,9 +206,26 @@ impl Env {
 /// any other recursion.
 type Work<T> = Rc<dyn Fn(&Cx, u32) -> Result<T, CoreError>>;
 
+/// A value that was computed, and what it rests on.
+struct Cache<T> {
+    value: T,
+    /// `None`: the work read no local definition, so the value holds wherever
+    /// it is used. `Some(stamp)`: it holds only while that definition is in
+    /// force.
+    rests_on: Option<DefStamp>,
+}
+
 /// A value that is computed the first time someone asks for it, and then kept.
+///
+/// A cache is an inference rule, so the cell knows what its value rests on
+/// (m2.md A5). The work of a glued call reads the local definitions of `Cx`
+/// (A7): `add(a, b)` is `7` while `a` is `3` and `b` is `4`, and stuck once
+/// the branch that said so is left. So `get` watches the count of reads: a
+/// work that read none is kept for good, and one that read some is kept with
+/// the stamp of the innermost definition in force and used again only while
+/// that very definition is still there.
 pub struct Lazy<T: 'static> {
-    cell: Rc<OnceCell<T>>,
+    cell: Rc<Cell<Option<Cache<T>>>>,
     /// `None` when the cell was filled at the start.
     work: Option<Work<T>>,
 }
@@ -207,41 +234,84 @@ impl<T: Clone + 'static> Lazy<T> {
     /// A value that `work` computes when someone first asks.
     pub fn new(work: impl Fn(&Cx, u32) -> Result<T, CoreError> + 'static) -> Lazy<T> {
         Lazy {
-            cell: Rc::new(OnceCell::new()),
+            cell: Rc::new(Cell::new(None)),
             work: Some(Rc::new(work)),
         }
     }
 
-    /// A value that is already there.
+    /// A value that is already there and rests on nothing.
     pub fn ready(value: T) -> Lazy<T> {
-        let cell = OnceCell::new();
-        let _ = cell.set(value);
         Lazy {
-            cell: Rc::new(cell),
+            cell: Rc::new(Cell::new(Some(Cache {
+                value,
+                rests_on: None,
+            }))),
             work: None,
         }
     }
 
-    /// The value, computed now if this is the first call. Every copy of this
-    /// `Lazy` shares the answer.
+    /// The value, computed now if the cell holds none that still stands. Every
+    /// copy of this `Lazy` shares the answer.
     pub fn get(&self, cx: &Cx, depth: u32) -> Result<T, CoreError> {
-        if let Some(value) = self.cell.get() {
-            return Ok(value.clone());
+        if let Some(value) = self.peek(cx) {
+            return Ok(value);
         }
         // A `Lazy` with no work and an empty cell cannot be made here: `ready`
         // fills the cell and `new` gives the work.
         let work = self.work.as_ref().ok_or(CoreError::Malformed)?;
+        let before = cx.def_reads();
         let value = work(cx, depth)?;
-        // The work may have asked for this very value again. Then the cell is
-        // already filled with an equal value and this one is dropped.
-        let _ = self.cell.set(value.clone());
+        let rests_on = if cx.def_reads() == before {
+            None
+        } else {
+            match cx.innermost_def() {
+                Some(stamp) => Some(stamp),
+                // A read means a definition was in force, so this cannot
+                // happen. Keeping nothing is the safe answer if it ever does.
+                None => return Ok(value),
+            }
+        };
+        self.cell.set(Some(Cache {
+            value: value.clone(),
+            rests_on,
+        }));
         Ok(value)
     }
 
-    /// The value when it has been computed, and `None` before that. It is what
-    /// lets a printer show a glued value without forcing it.
-    pub fn peek(&self) -> Option<&T> {
-        self.cell.get()
+    /// The value when it has been computed and still stands, and `None`
+    /// otherwise. It is what lets a printer show a glued value without forcing
+    /// it, and what says whether `get` has work to do.
+    pub fn peek(&self, cx: &Cx) -> Option<T> {
+        // The cell is taken and put back: a `Cell` cannot lend what it holds,
+        // and a `RefCell` would fail if the work asked for this very value
+        // again. Here that call finds an empty cell and computes it again.
+        let cache = self.cell.take()?;
+        let value = match cache.rests_on {
+            None => Some(cache.value.clone()),
+            // Reading a value that rests on a definition is a read of that
+            // definition, so the cell around this one is stamped too.
+            Some(stamp) if cx.def_is_live(stamp) => {
+                cx.count_def_read();
+                Some(cache.value.clone())
+            }
+            // The definition it rested on is gone: the work runs again.
+            Some(_) => None,
+        };
+        if value.is_some() {
+            self.cell.set(Some(cache));
+        }
+        value
+    }
+}
+
+impl<T: 'static> Lazy<T> {
+    /// True when the cell holds a value, whatever it rests on. Only the
+    /// `Debug` form asks.
+    fn is_computed(&self) -> bool {
+        let cache = self.cell.take();
+        let held = cache.is_some();
+        self.cell.set(cache);
+        held
     }
 }
 
@@ -257,7 +327,7 @@ impl<T: 'static> Clone for Lazy<T> {
 
 impl<T: 'static> fmt::Debug for Lazy<T> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.write_str(if self.cell.get().is_some() {
+        out.write_str(if self.is_computed() {
             "<forced>"
         } else {
             "<lazy>"
@@ -327,7 +397,7 @@ mod tests {
     fn a_lazy_that_is_ready_needs_no_work() {
         let cx = Cx::default();
         let lazy = Lazy::ready(nat(7));
-        assert!(lazy.peek().is_some());
+        assert!(lazy.peek(&cx).is_some());
         assert_eq!(as_u64(lazy.get(&cx, 0).ok().as_ref()), Some(7));
     }
 
@@ -340,7 +410,7 @@ mod tests {
             counter.set(counter.get() + 1);
             Ok(nat(4))
         });
-        assert!(lazy.peek().is_none());
+        assert!(lazy.peek(&cx).is_none());
         assert_eq!(as_u64(lazy.get(&cx, 0).ok().as_ref()), Some(4));
         assert_eq!(as_u64(lazy.get(&cx, 0).ok().as_ref()), Some(4));
         // A copy shares the answer with the one it was copied from.
@@ -348,11 +418,113 @@ mod tests {
         assert_eq!(runs.get(), 1);
     }
 
+    /// A work that says how many times it ran and reads what the variable at
+    /// level 0 is defined as, as `force` does.
+    fn reading_work(
+        runs: &Rc<Cell<u32>>,
+    ) -> impl Fn(&Cx, u32) -> Result<Value, CoreError> + 'static {
+        let runs = Rc::clone(runs);
+        move |cx: &Cx, depth: u32| {
+            runs.set(runs.get().saturating_add(1));
+            crate::eval::force_at(cx, Value::var(Lvl(0)), depth)
+        }
+    }
+
+    #[test]
+    fn a_value_that_rests_on_no_definition_is_computed_once() {
+        let mut cx = Cx::default();
+        let runs = Rc::new(Cell::new(0u32));
+        let counted = Rc::clone(&runs);
+        let lazy = Lazy::new(move |_: &Cx, _| {
+            counted.set(counted.get() + 1);
+            Ok(nat(4))
+        });
+        assert_eq!(as_u64(lazy.get(&cx, 0).ok().as_ref()), Some(4));
+        // A definition comes and goes and the value stands through both.
+        cx.push_def(Lvl(0), nat(9));
+        assert_eq!(as_u64(lazy.get(&cx, 0).ok().as_ref()), Some(4));
+        assert!(cx.pop_def());
+        assert_eq!(as_u64(lazy.get(&cx, 0).ok().as_ref()), Some(4));
+        assert_eq!(runs.get(), 1);
+    }
+
+    #[test]
+    fn a_value_that_read_a_definition_is_computed_again_once_it_is_gone() {
+        let mut cx = Cx::default();
+        let runs = Rc::new(Cell::new(0u32));
+        let lazy = Lazy::new(reading_work(&runs));
+
+        cx.push_def(Lvl(0), nat(3));
+        assert_eq!(as_u64(lazy.get(&cx, 0).ok().as_ref()), Some(3));
+        // While that definition is in force the answer is kept.
+        assert_eq!(as_u64(lazy.get(&cx, 0).ok().as_ref()), Some(3));
+        assert_eq!(runs.get(), 1);
+
+        // Once it is gone the work runs again, and the answer is the variable
+        // itself. A value that rests on nothing holds everywhere, so a
+        // definition pushed after it does not make the work run a third time:
+        // whoever forces the variable reads the definition then.
+        assert!(cx.pop_def());
+        assert!(matches!(
+            lazy.get(&cx, 0),
+            Ok(Value::Rigid(Head::Var(_), _))
+        ));
+        assert_eq!(runs.get(), 2);
+        cx.push_def(Lvl(0), nat(5));
+        assert!(matches!(
+            lazy.get(&cx, 0),
+            Ok(Value::Rigid(Head::Var(_), _))
+        ));
+        assert_eq!(runs.get(), 2);
+    }
+
+    #[test]
+    fn a_definition_at_the_same_place_is_another_definition() {
+        let mut cx = Cx::default();
+        let runs = Rc::new(Cell::new(0u32));
+        let lazy = Lazy::new(reading_work(&runs));
+        cx.push_def(Lvl(0), nat(3));
+        assert_eq!(as_u64(lazy.get(&cx, 0).ok().as_ref()), Some(3));
+        // Another branch pushes at the same place with another value: the
+        // number it was pushed with differs, so the cache does not stand.
+        assert!(cx.pop_def());
+        cx.push_def(Lvl(0), nat(5));
+        assert_eq!(as_u64(lazy.get(&cx, 0).ok().as_ref()), Some(5));
+        assert_eq!(runs.get(), 2);
+    }
+
+    #[test]
+    fn a_cell_that_reads_a_stamped_cell_is_stamped_too() {
+        let mut cx = Cx::default();
+        let inner_runs = Rc::new(Cell::new(0u32));
+        let outer_runs = Rc::new(Cell::new(0u32));
+        let inner = Lazy::new(reading_work(&inner_runs));
+        let counted = Rc::clone(&outer_runs);
+        let nested = inner.clone();
+        let outer = Lazy::new(move |cx: &Cx, depth: u32| {
+            counted.set(counted.get() + 1);
+            nested.get(cx, depth)
+        });
+
+        cx.push_def(Lvl(0), nat(3));
+        assert_eq!(as_u64(outer.get(&cx, 0).ok().as_ref()), Some(3));
+        assert_eq!((inner_runs.get(), outer_runs.get()), (1, 1));
+        // The outer cell read no definition itself, only the inner one, and
+        // that read counts: both are kept while the definition is in force.
+        assert_eq!(as_u64(outer.get(&cx, 0).ok().as_ref()), Some(3));
+        assert_eq!((inner_runs.get(), outer_runs.get()), (1, 1));
+
+        assert!(cx.pop_def());
+        cx.push_def(Lvl(0), nat(5));
+        assert_eq!(as_u64(outer.get(&cx, 0).ok().as_ref()), Some(5));
+        assert_eq!((inner_runs.get(), outer_runs.get()), (2, 2));
+    }
+
     #[test]
     fn a_lazy_that_fails_reports_and_does_not_keep_an_answer() {
         let cx = Cx::default();
         let lazy: Lazy<Value> = Lazy::new(|_, _| Err(CoreError::BadId));
         assert_eq!(lazy.get(&cx, 0).err(), Some(CoreError::BadId));
-        assert!(lazy.peek().is_none());
+        assert!(lazy.peek(&cx).is_none());
     }
 }

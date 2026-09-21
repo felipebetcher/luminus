@@ -277,8 +277,10 @@ impl Builder {
         self.add(Term::Match(id))
     }
 
-    /// A local function that may call itself. The body is under the function
-    /// itself and then the binders.
+    /// A local function that may call itself. The telescope and the result
+    /// stand where the `Fix` does; the body stands under the binders and then
+    /// under the function itself, so in the body the function is index 0, the
+    /// last binder is index 1, and the first binder is index `n` (m2.md A3).
     pub fn fix(
         &mut self,
         name: &str,

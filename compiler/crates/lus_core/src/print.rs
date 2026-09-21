@@ -525,17 +525,17 @@ impl Printer<'_> {
             let _ = write!(self.out, "<fix #{}>", id.index());
             return;
         };
-        // The body is under the function itself and then the binders, so the
-        // self name goes in first.
-        let name = self.fresh(data.name);
         // A `loop` and a local function are one node, and only `kind` tells
         // them apart.
         let word = match data.kind {
             FixKind::Function => "function",
             FixKind::Loop => "loop",
         };
-        let _ = write!(self.out, "{word} {name}");
-        self.scope.push(Entry::plain(name, Some(data.telescope)));
+        // The binders and the result are not under the function; only the body
+        // is, and there the function comes last (m2.md A3). So they are
+        // written aside first: the self name is only known once they are in
+        // scope, because a binder of that name hides it.
+        let around = std::mem::take(&mut self.out);
         let bound = self.telescope(data.telescope, "", depth);
         self.out.push_str(" -> ");
         self.term(data.result, Place::Top, depth);
@@ -544,7 +544,10 @@ impl Printer<'_> {
             // an opaque one is a loop that says `unbounded` (`lang.md` 2.14).
             self.out.push_str(" unbounded");
         }
-        self.out.push_str(" { ");
+        let signature = std::mem::replace(&mut self.out, around);
+        let name = self.fresh(data.name);
+        let _ = write!(self.out, "{word} {name}{signature} {{ ");
+        self.scope.push(Entry::plain(name, Some(data.telescope)));
         self.term(data.body, Place::Top, depth);
         self.out.push_str("; }");
         self.unbind(bound + 1);

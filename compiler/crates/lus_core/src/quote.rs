@@ -10,17 +10,20 @@
 //! binder, over fresh variables. That is what makes a quoted term valid where
 //! the caller stands.
 //!
-//! `Folded` forces nothing: a glued value is written as the call that was
-//! written, an unsolved meta as `?n`. A solved meta is written as its solution
-//! in both modes. `Unfolded` forces at every node, so it is a full normal form
-//! and an open recursive function has none: it answers `CoreError::TooDeep`.
-//! Error messages use `Folded` for that reason.
+//! `Folded` means that no glued call is unfolded, not that nothing runs:
+//! quoting a `Lam` or a `Fix` evaluates its body under fresh variables in
+//! either mode, because that is what quoting a closure is, and it can fail on
+//! a body that cannot be evaluated. What `Folded` keeps is the call as it was
+//! written; an unsolved meta stays `?n`, and a solved one is written as its
+//! solution in both modes. `Unfolded` forces at every node, so it is a full
+//! normal form and an open recursive function has none: it answers
+//! `CoreError::TooDeep`. Error messages use `Folded` for that reason.
 
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, apply_spine, eval_at, force_at};
+use crate::eval::{Cx, apply_spine, close_body, eval_at, force_at, open_telescope};
 use crate::ids::{FixId, Lvl, MatchId, Origin, TelescopeId, TermId};
 use crate::term::{Binder, BranchData, FixData, MatchData, Term};
-use crate::value::{Elim, Env, Head, Spine, UnfoldHead, Value};
+use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
 
 /// How much of a glued value a quoted term shows.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -80,36 +83,31 @@ pub fn quote_at(
                 quote_spine(cx, depth, base, spine, mode, next)
             }
         },
-        // Only `Folded` reaches this: `Unfolded` forced it away above.
+        // `Unfolded` reaches this only for a local function that is waiting
+        // for its arguments, which `force` leaves as it is.
         Value::Unfold(head, spine, _) => {
             let base = match head {
                 UnfoldHead::Global(id) => add(cx, Term::Global(*id)),
                 UnfoldHead::Fix(id, env) => quote_fix(cx, depth, *id, &env.clone(), mode, next)?,
-                UnfoldHead::LocalDef(level) => {
-                    let ix = level.to_index(depth).ok_or(CoreError::BadId)?;
-                    add(cx, Term::Var(ix))
-                }
             };
             quote_spine(cx, depth, base, spine, mode, next)
         }
         Value::Sort(level) => Ok(add(cx, Term::Sort(*level))),
         Value::Pi(closure) => {
-            let (telescope, env, level) =
-                quote_telescope(cx, depth, &closure.env, closure.telescope, mode, next)?;
-            let body = eval_at(cx, &env, closure.body, rec)?;
+            let (telescope, fresh, level) = quote_telescope(cx, depth, closure, mode, next)?;
+            let body = close_body(cx, closure, &fresh, rec)?;
             let body = quote_at(cx, level, &body, mode, next)?;
             Ok(add(cx, Term::Pi(telescope, body)))
         }
         Value::Lam(closure) => {
-            let (telescope, env, level) =
-                quote_telescope(cx, depth, &closure.env, closure.telescope, mode, next)?;
-            let body = eval_at(cx, &env, closure.body, rec)?;
+            let (telescope, fresh, level) = quote_telescope(cx, depth, closure, mode, next)?;
+            let body = close_body(cx, closure, &fresh, rec)?;
             let body = quote_at(cx, level, &body, mode, next)?;
             Ok(add(cx, Term::Lam(telescope, body)))
         }
+        // A tuple type is its telescope: its closure has no body of its own.
         Value::TupleTy(closure, name) => {
-            let (telescope, _, _) =
-                quote_telescope(cx, depth, &closure.env, closure.telescope, mode, next)?;
+            let (telescope, _, _) = quote_telescope(cx, depth, closure, mode, next)?;
             Ok(add(cx, Term::TupleTy(telescope, *name)))
         }
         Value::Tuple(ty, fields) => {
@@ -199,39 +197,41 @@ fn quote_spine(
     Ok(current)
 }
 
-/// The binders of a telescope, each type under the ones before it. It gives
-/// the new telescope, the environment with one fresh variable for each binder,
-/// and the depth under all of them.
+/// The binders of a closure's telescope over fresh variables, each type under
+/// the ones before it. It gives the new telescope, the fresh variable of each
+/// binder, and the depth under all of them.
 fn quote_telescope(
     cx: &mut Cx,
     depth: Lvl,
-    outer: &Env,
-    telescope: TelescopeId,
+    closure: &Closure,
     mode: QuoteMode,
     rec: u32,
-) -> Result<(TelescopeId, Env, Lvl), CoreError> {
-    let binders: Vec<Binder> = cx
-        .store()
-        .telescope(telescope)
-        .ok_or(CoreError::BadId)?
-        .to_vec();
-    let mut env = outer.clone();
+) -> Result<(TelescopeId, Vec<Value>, Lvl), CoreError> {
+    let count = cx.store().telescope_len(closure.telescope);
+    let fresh: Vec<Value> = (0..count)
+        .map(|step| Value::var(Lvl(depth.0.saturating_add(step))))
+        .collect();
+    let open = open_telescope(cx, closure, &fresh, rec)?;
+    let mut out = Vec::with_capacity(open.len());
     let mut level = depth;
-    let mut out = Vec::with_capacity(binders.len());
-    for binder in binders {
-        let ty = eval_at(cx, &env, binder.ty, rec)?;
-        let ty = quote_at(cx, level, &ty, mode, rec)?;
-        out.push(Binder { ty, ..binder });
-        env = env.push(Value::var(level));
+    for binder in open {
+        let ty = quote_at(cx, level, &binder.ty, mode, rec)?;
+        out.push(Binder {
+            mark: binder.mark,
+            name: binder.name,
+            implicit: binder.implicit,
+            ty,
+        });
         level = Lvl(level.0.saturating_add(1));
     }
     let id = cx.store_mut().add_telescope(&out);
-    Ok((id, env, level))
+    Ok((id, fresh, level))
 }
 
-/// A local function, built again over a fresh variable for itself and one for
-/// each of its binders. Its body stands under the function first and then the
-/// binders, as `FixData` says.
+/// A local function, built again over a fresh variable for each of its binders
+/// and one for itself. Its telescope and its result are not under the
+/// function; its body is, after the binders, and there the function is index
+/// zero (m2.md A3).
 fn quote_fix(
     cx: &mut Cx,
     depth: Lvl,
@@ -245,13 +245,27 @@ fn quote_fix(
     }
     let next = rec.saturating_add(1);
     let data = cx.store().fix_data(id).ok_or(CoreError::BadId)?;
-    let inner = made_in.push(Value::var(depth));
-    let start = Lvl(depth.0.saturating_add(1));
-    let (telescope, env, level) = quote_telescope(cx, start, &inner, data.telescope, mode, next)?;
-    let result = eval_at(cx, &env, data.result, rec)?;
+    let closure = Closure {
+        env: made_in.clone(),
+        telescope: data.telescope,
+        body: data.body,
+    };
+    let (telescope, fresh, level) = quote_telescope(cx, depth, &closure, mode, next)?;
+    let result = close_body(
+        cx,
+        &Closure {
+            body: data.result,
+            ..closure.clone()
+        },
+        &fresh,
+        rec,
+    )?;
     let result = quote_at(cx, level, &result, mode, next)?;
-    let body = eval_at(cx, &env, data.body, rec)?;
-    let body = quote_at(cx, level, &body, mode, next)?;
+    // The body sees the function itself, innermost.
+    let mut under = fresh;
+    under.push(Value::var(level));
+    let body = close_body(cx, &closure, &under, rec)?;
+    let body = quote_at(cx, Lvl(level.0.saturating_add(1)), &body, mode, next)?;
     let made = cx.store_mut().add_fix(FixData {
         name: data.name,
         kind: data.kind,

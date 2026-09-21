@@ -14,18 +14,31 @@
 use std::cell::Cell;
 
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::ids::{CtorId, FixId, GlobalId, Lvl, MatchId, MetaId, Name, TermId};
+use crate::ids::{CtorId, FixId, GlobalId, Lvl, Mark, MatchId, MetaId, Name, TermId};
 use crate::meta::MetaStore;
 use crate::nat::{self, BigUint};
 use crate::signature::Signature;
 use crate::store::TermStore;
 use crate::term::{BranchData, MatchData, Term, Unfold};
-use crate::value::{Closure, Elim, Env, Head, Lazy, Spine, UnfoldHead, Value};
+use crate::value::{Args, Closure, Elim, Env, Head, Lazy, Spine, UnfoldHead, Value};
 
 /// A variable that a `match` gave a definition (m2.md A7).
 struct Def {
     level: Lvl,
     value: Value,
+    /// The number this definition was pushed with. No two pushes of a run
+    /// share one, so it tells this definition from another at the same place.
+    number: u64,
+}
+
+/// What a cached value rests on: one local definition, by its place on the
+/// stack and the number it was pushed with (m2.md A5). The stack cannot change
+/// below a place without changing what is at that place, so this pair stands
+/// for every definition that was in force.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct DefStamp {
+    position: u32,
+    number: u64,
 }
 
 /// What evaluation reads: the terms, the top level, the metavariables, and the
@@ -39,6 +52,11 @@ pub struct Cx {
     /// How many glued values were unfolded. It is a count and not a borrow, so
     /// a `Cell` keeps `eval` on a shared reference.
     forces: Cell<u64>,
+    /// How many local definitions were read. A `Lazy` watches it to learn
+    /// whether its value rests on one (m2.md A5).
+    def_reads: Cell<u64>,
+    /// The number the next `push_def` takes. It only ever goes up.
+    next_number: Cell<u64>,
 }
 
 impl Cx {
@@ -50,6 +68,8 @@ impl Cx {
             metas,
             defs: Vec::new(),
             forces: Cell::new(0),
+            def_reads: Cell::new(0),
+            next_number: Cell::new(0),
         }
     }
 
@@ -88,7 +108,13 @@ impl Cx {
     /// A value made before this is still right afterwards, because its head is
     /// forced again whenever it matters.
     pub fn push_def(&mut self, level: Lvl, value: Value) {
-        self.defs.push(Def { level, value });
+        let number = self.next_number.get();
+        self.next_number.set(number.saturating_add(1));
+        self.defs.push(Def {
+            level,
+            value,
+            number,
+        });
     }
 
     /// Takes the innermost local definition back off.
@@ -98,7 +124,7 @@ impl Cx {
 
     /// How many local definitions are in force.
     pub fn def_count(&self) -> u32 {
-        u32::try_from(self.defs.len()).unwrap_or(u32::MAX)
+        count(self.defs.len())
     }
 
     /// Drops local definitions until only `count` are left. Leaving a branch
@@ -107,13 +133,43 @@ impl Cx {
         self.defs.truncate(count as usize);
     }
 
-    /// What this variable is defined as, the innermost definition first.
+    /// What this variable is defined as, the innermost definition first. It is
+    /// the one way to read a definition, so every read is counted here and a
+    /// cache made over one knows it rests on it.
     pub fn def(&self, level: Lvl) -> Option<&Value> {
+        let found = self.defs.iter().rev().find(|def| def.level == level)?;
+        self.count_def_read();
+        Some(&found.value)
+    }
+
+    /// How many local definitions have been read. A `Lazy` notes it before and
+    /// after its work.
+    pub fn def_reads(&self) -> u64 {
+        self.def_reads.get()
+    }
+
+    /// Counts one read of a local definition. Reading a cached value that
+    /// rests on a definition is one too.
+    pub(crate) fn count_def_read(&self) {
+        self.def_reads.set(self.def_reads.get().saturating_add(1));
+    }
+
+    /// The stamp of the innermost local definition in force, or `None` when
+    /// there is none. A value computed under it is kept with this stamp.
+    pub fn innermost_def(&self) -> Option<DefStamp> {
+        let last = self.defs.last()?;
+        Some(DefStamp {
+            position: count(self.defs.len()).saturating_sub(1),
+            number: last.number,
+        })
+    }
+
+    /// True while that very definition is still on the stack: the same number
+    /// at the same place.
+    pub fn def_is_live(&self, stamp: DefStamp) -> bool {
         self.defs
-            .iter()
-            .rev()
-            .find(|def| def.level == level)
-            .map(|def| &def.value)
+            .get(stamp.position as usize)
+            .is_some_and(|def| def.number == stamp.number)
     }
 
     /// How many glued values `force` has unfolded: the number of `Unfold`
@@ -152,8 +208,8 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
     match node {
         Term::Var(ix) => env.lookup(ix).cloned().ok_or(CoreError::BadId),
         Term::Global(id) => global_value(cx, id),
-        Term::TypeCon(id) => Ok(Value::TypeCon(id, Vec::new())),
-        Term::Ctor(id) => ctor_value(cx, id, Vec::new(), next),
+        Term::TypeCon(id) => Ok(Value::TypeCon(id, no_values())),
+        Term::Ctor(id) => ctor_value(cx, id, no_values(), next),
         // A solved meta is seen through by `force`, not here: the folded form
         // is what printing and the first attempt of conversion want.
         Term::Meta(id) => Ok(Value::Flex(id, Spine::new())),
@@ -173,6 +229,7 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
             let values = eval_list(cx, env, cx.store.terms(args).to_vec(), next)?;
             apply_at(cx, head, values, next)
         }
+        Term::Fix(id) => fix_value(cx, id, env, next),
         // A `Let` extends the environment and leaves no trace.
         Term::Let(id) => {
             let data = cx.store.let_data(id).ok_or(CoreError::BadId)?;
@@ -204,7 +261,6 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
             let scrutinee = eval_at(cx, env, data.scrutinee, next)?;
             match_value(cx, scrutinee, id, env.clone(), next)
         }
-        Term::Fix(id) => fix_value(cx, id, env, next),
         Term::Nat(id) => cx
             .store
             .nat(id)
@@ -216,13 +272,18 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
     }
 }
 
-/// Every term of a list, in order.
-fn eval_list(cx: &Cx, env: &Env, terms: Vec<TermId>, depth: u32) -> Result<Vec<Value>, CoreError> {
+/// Every term of a list, in order, as one shared run of values.
+fn eval_list(cx: &Cx, env: &Env, terms: Vec<TermId>, depth: u32) -> Result<Args, CoreError> {
     let mut values = Vec::with_capacity(terms.len());
     for term in terms {
         values.push(eval_at(cx, env, term, depth)?);
     }
-    Ok(values)
+    Ok(Args::from(values))
+}
+
+/// A shared run of no values.
+fn no_values() -> Args {
+    Args::from(Vec::new())
 }
 
 /// A global: glued when it has a body and may be unfolded, stuck otherwise.
@@ -237,8 +298,14 @@ fn global_value(cx: &Cx, id: GlobalId) -> Result<Value, CoreError> {
     }
 }
 
-/// A local function. A transparent one is glued to its body under itself; an
-/// `unbounded` one is rigid and never unfolds (`lang.md` 2.14).
+/// A local function. A transparent one is glued to its body; an `unbounded`
+/// one is rigid and never unfolds (`lang.md` 2.14).
+///
+/// An unapplied local function is a value: there is nothing to compute until
+/// it is called, so `force` stops at one and `apply` is what runs its body.
+/// This is what the order of its binders asks for: the body stands under the
+/// binders and then the function itself (m2.md A3), and no closure can extend
+/// an environment with the arguments and then one value more.
 fn fix_value(cx: &Cx, id: FixId, env: &Env, depth: u32) -> Result<Value, CoreError> {
     if depth >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
@@ -248,22 +315,47 @@ fn fix_value(cx: &Cx, id: FixId, env: &Env, depth: u32) -> Result<Value, CoreErr
         return Ok(Value::Rigid(Head::Fix(id, env.clone()), Spine::new()));
     }
     let made_in = env.clone();
-    let work = Lazy::new(move |cx: &Cx, depth: u32| {
-        // The body stands under the function itself, so the environment gets
-        // the same value again. It is built lazily, so this ends here.
-        let itself = fix_value(cx, id, &made_in, depth.saturating_add(1))?;
-        let data = cx.store().fix_data(id).ok_or(CoreError::BadId)?;
-        Ok(Value::Lam(Closure {
-            env: made_in.push(itself),
-            telescope: data.telescope,
-            body: data.body,
-        }))
-    });
+    // A function of no binders is called as soon as it is written, so its work
+    // is its body. One with binders waits for `apply`, and `force` leaves it.
+    let work =
+        Lazy::new(move |cx: &Cx, depth: u32| apply_fix(cx, id, &made_in, no_values(), depth));
     Ok(Value::Unfold(
         UnfoldHead::Fix(id, env.clone()),
         Spine::new(),
         work,
     ))
+}
+
+/// The body of a transparent local function with its arguments. The
+/// environment gets the binders and then the function itself, which is index
+/// zero in the body (m2.md A3).
+fn apply_fix(
+    cx: &Cx,
+    id: FixId,
+    made_in: &Env,
+    args: Args,
+    depth: u32,
+) -> Result<Value, CoreError> {
+    if depth >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = depth.saturating_add(1);
+    let data = cx.store.fix_data(id).ok_or(CoreError::BadId)?;
+    if cx.store.telescope_len(data.telescope) as usize != args.len() {
+        return Err(CoreError::Arity);
+    }
+    let itself = fix_value(cx, id, made_in, next)?;
+    let env = made_in.extend(args.iter().cloned()).push(itself);
+    eval_at(cx, &env, data.body, next)
+}
+
+/// True while a glued local function is waiting for its arguments. Forcing it
+/// would be calling a function that has none.
+fn fix_is_waiting(cx: &Cx, id: FixId, spine: &Spine) -> bool {
+    let Some(data) = cx.store.fix_data(id) else {
+        return false;
+    };
+    spine.is_empty() && cx.store.telescope_len(data.telescope) > 0
 }
 
 /// A constructor applied to what it holds. `zero` and `succ` of the builtins
@@ -273,13 +365,19 @@ fn fix_value(cx: &Cx, id: FixId, env: &Env, depth: u32) -> Result<Value, CoreErr
 /// `succ` forces what it holds, so that `succ(pow2_64)` is one step. When that
 /// is no number the value inside the constructor stays the one that was
 /// written, not the forced one, so nothing is unfolded in what a reader sees.
-fn ctor_value(cx: &Cx, id: CtorId, args: Vec<Value>, depth: u32) -> Result<Value, CoreError> {
+fn ctor_value(cx: &Cx, id: CtorId, args: Args, depth: u32) -> Result<Value, CoreError> {
+    let (params, fields) = ctor_arity(cx, id)?;
+    // A constructor that was given more than it takes is a term that cannot
+    // be: the value of the field after the last one would be anybody's guess.
+    if args.len() > params.saturating_add(fields) {
+        return Err(CoreError::Malformed);
+    }
     let builtins = cx.signature.builtins();
     if builtins.zero == Some(id) && args.is_empty() {
         return Ok(Value::Nat(BigUint::ZERO));
     }
     if builtins.succ == Some(id)
-        && let [only] = args.as_slice()
+        && let [only] = args.as_ref()
         && let Value::Nat(value) = force_at(cx, only.clone(), depth)?
     {
         return Ok(Value::Nat(nat::add(&value, &BigUint::from(1u32))));
@@ -289,13 +387,14 @@ fn ctor_value(cx: &Cx, id: CtorId, args: Vec<Value>, depth: u32) -> Result<Value
 
 // ---- eliminations ----------------------------------------------------------
 
-/// A function applied to every argument.
-pub fn apply(cx: &Cx, fun: Value, args: Vec<Value>) -> Result<Value, CoreError> {
+/// A function applied to every argument. The arguments are shared, so a
+/// caller with a `Vec` writes `Args::from(values)`.
+pub fn apply(cx: &Cx, fun: Value, args: Args) -> Result<Value, CoreError> {
     apply_at(cx, fun, args, 0)
 }
 
 /// The same, counting from a depth a caller already reached.
-pub fn apply_at(cx: &Cx, fun: Value, args: Vec<Value>, depth: u32) -> Result<Value, CoreError> {
+pub fn apply_at(cx: &Cx, fun: Value, args: Args, depth: u32) -> Result<Value, CoreError> {
     if depth >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
@@ -312,7 +411,7 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Vec<Value>, depth: u32) -> Result<Val
             if binders != args.len() {
                 return Err(CoreError::Arity);
             }
-            let env = closure.env.extend(args);
+            let env = closure.env.extend(args.iter().cloned());
             eval_at(cx, &env, closure.body, next)
         }
         Value::Rigid(head, mut spine) => {
@@ -345,6 +444,18 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Vec<Value>, depth: u32) -> Result<Val
             {
                 return Ok(value);
             }
+            // A local function runs its body here and not through the value it
+            // was: only a call knows what to put under its binders.
+            if spine.is_empty()
+                && let UnfoldHead::Fix(id, made_in) = &head
+            {
+                let (id, made_in, waiting) = (*id, made_in.clone(), args.clone());
+                let glued = Lazy::new(move |cx: &Cx, depth: u32| {
+                    apply_fix(cx, id, &made_in, waiting.clone(), depth)
+                });
+                spine.push(Elim::App(args));
+                return Ok(Value::Unfold(head, spine, glued));
+            }
             let waiting = args.clone();
             let glued = Lazy::new(move |cx: &Cx, depth: u32| {
                 let value = work.get(cx, depth)?;
@@ -353,14 +464,8 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Vec<Value>, depth: u32) -> Result<Val
             spine.push(Elim::App(args));
             Ok(Value::Unfold(head, spine, glued))
         }
-        Value::Ctor(id, mut held) => {
-            held.extend(args);
-            ctor_value(cx, id, held, next)
-        }
-        Value::TypeCon(id, mut held) => {
-            held.extend(args);
-            Ok(Value::TypeCon(id, held))
-        }
+        Value::Ctor(id, held) => ctor_value(cx, id, joined(&held, &args), next),
+        Value::TypeCon(id, held) => Ok(Value::TypeCon(id, joined(&held, &args))),
         other => {
             if args.is_empty() {
                 Ok(other)
@@ -444,11 +549,11 @@ pub fn project_at(
         return Err(CoreError::TooDeep);
     }
     match value {
-        Value::Tuple(_, fields) => at(fields, field as usize),
+        Value::Tuple(_, fields) => at(&fields, field as usize),
         Value::Ctor(id, args) => {
             // The parameters of the type come before the fields.
-            let params = ctor_params(cx, id)?;
-            at(args, params.saturating_add(field as usize))
+            let (params, _) = ctor_arity(cx, id)?;
+            at(&args, params.saturating_add(field as usize))
         }
         Value::Rigid(head, mut spine) => {
             spine.push(Elim::Proj(field, name));
@@ -472,20 +577,32 @@ pub fn project_at(
     }
 }
 
-/// How many parameters the type of this constructor takes.
-fn ctor_params(cx: &Cx, id: CtorId) -> Result<usize, CoreError> {
+/// How many parameters the type of this constructor takes, and how many
+/// fields the constructor itself takes. A constructor whose type the signature
+/// does not hold is a bad id and not a constructor of no parameters.
+fn ctor_arity(cx: &Cx, id: CtorId) -> Result<(usize, usize), CoreError> {
     let decl = cx.signature.ctor(id).ok_or(CoreError::BadId)?;
-    let params = cx
+    let owner = cx
         .signature
         .type_con(decl.type_con)
-        .map_or(0, |owner| cx.store.telescope_len(owner.params));
-    Ok(params as usize)
+        .ok_or(CoreError::BadId)?;
+    let params = cx.store.telescope_len(owner.params) as usize;
+    let fields = cx.store.telescope_len(decl.fields) as usize;
+    Ok((params, fields))
 }
 
 /// The value at a place of a list, which a well typed term always holds. A
 /// field number past the end is a term that cannot be.
-fn at(values: Vec<Value>, place: usize) -> Result<Value, CoreError> {
-    values.into_iter().nth(place).ok_or(CoreError::Malformed)
+fn at(values: &[Value], place: usize) -> Result<Value, CoreError> {
+    values.get(place).cloned().ok_or(CoreError::Malformed)
+}
+
+/// Two runs of values, one after the other.
+fn joined(first: &[Value], second: &[Value]) -> Args {
+    let mut all = Vec::with_capacity(first.len().saturating_add(second.len()));
+    all.extend(first.iter().cloned());
+    all.extend(second.iter().cloned());
+    Args::from(all)
 }
 
 /// What a `match` does when its scrutinee arrives. A scrutinee that is stuck
@@ -504,35 +621,34 @@ pub fn match_value(
     let data = cx.store.match_data(id).ok_or(CoreError::BadId)?;
     match scrutinee {
         Value::Ctor(ctor, args) => {
-            let params = ctor_params(cx, ctor)?;
-            // A constructor that does not hold its parameters yet is a term
-            // that cannot be taken apart.
-            if args.len() < params {
+            let (params, fields) = ctor_arity(cx, ctor)?;
+            // A constructor that does not hold every field yet cannot be taken
+            // apart: the branch binds the fields its declaration names.
+            if args.len() != params.saturating_add(fields) {
                 return Err(CoreError::Malformed);
             }
-            let mut args = args;
-            let fields = args.split_off(params);
-            take_branch(cx, &data, Some(ctor), fields, &env, next)
+            let bound: Vec<Value> = args.iter().skip(params).cloned().collect();
+            take_branch(cx, &data, Some(ctor), bound, &env, next)
         }
         // A closed number is `zero` or `succ` of the number before it.
         Value::Nat(value) => {
             let builtins = cx.signature.builtins();
-            match nat::pred(&value) {
-                None => {
-                    // With no `zero` and `succ` nothing says which branch a
-                    // number takes. A closed number only comes from a literal,
-                    // which the elaborator writes when the builtin is set.
-                    let zero = builtins.zero.ok_or(CoreError::Malformed)?;
-                    take_branch(cx, &data, Some(zero), Vec::new(), &env, next)
-                }
-                Some(before) => {
-                    let succ = builtins.succ.ok_or(CoreError::Malformed)?;
-                    take_branch(cx, &data, Some(succ), vec![Value::Nat(before)], &env, next)
-                }
+            let (ctor, fields) = match nat::pred(&value) {
+                None => (builtins.zero, Vec::new()),
+                Some(before) => (builtins.succ, vec![Value::Nat(before)]),
+            };
+            match ctor {
+                Some(ctor) => take_branch(cx, &data, Some(ctor), fields, &env, next),
+                // With no `zero` and `succ` nothing says which branch of a
+                // number is which, but a catch-all takes them all.
+                None => match data.default {
+                    Some(body) => eval_at(cx, &env, body, next),
+                    None => Err(CoreError::Malformed),
+                },
             }
         }
         // A tuple has one branch, which binds every field.
-        Value::Tuple(_, fields) => take_branch(cx, &data, None, fields, &env, next),
+        Value::Tuple(_, fields) => take_branch(cx, &data, None, fields.to_vec(), &env, next),
         Value::Rigid(head, mut spine) => {
             spine.push(Elim::Match(id, env));
             Ok(Value::Rigid(head, spine))
@@ -581,6 +697,17 @@ fn take_branch(
 
 // ---- forcing ---------------------------------------------------------------
 
+/// Whether a glued call may be unfolded. Conversion tries its first attempt
+/// without unfolding anything (m2.md A9).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Unfolding {
+    /// Stop at a glued call: see through solved metas and defined variables
+    /// only.
+    No,
+    /// Unfold whatever stands in the way of the head normal form.
+    Yes,
+}
+
 /// The value in weak head normal form: glued values are unfolded, a solved
 /// meta is seen through, and a variable with a local definition is replaced by
 /// it (m2.md A6 and A7).
@@ -591,6 +718,16 @@ pub fn force(cx: &Cx, value: Value) -> Result<Value, CoreError> {
 /// The same, counting from a depth a caller already reached. A chain of
 /// unfoldings that never ends stops at `MAX_DEPTH`.
 pub fn force_at(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreError> {
+    force_at_with(cx, value, depth, Unfolding::Yes)
+}
+
+/// The same, saying whether glued calls may be unfolded.
+pub fn force_at_with(
+    cx: &Cx,
+    value: Value,
+    depth: u32,
+    unfolding: Unfolding,
+) -> Result<Value, CoreError> {
     let mut current = value;
     let mut step = depth;
     loop {
@@ -599,10 +736,19 @@ pub fn force_at(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreError> {
         }
         step = step.saturating_add(1);
         match current {
-            Value::Unfold(_, _, work) => {
+            Value::Unfold(head, spine, work) => {
+                // A local function that has no arguments yet is a value: there
+                // is nothing to compute until it is called.
+                let waiting = match &head {
+                    UnfoldHead::Fix(id, _) => fix_is_waiting(cx, *id, &spine),
+                    UnfoldHead::Global(_) => false,
+                };
+                if waiting || unfolding == Unfolding::No {
+                    return Ok(Value::Unfold(head, spine, work));
+                }
                 // A value that was unfolded once keeps its answer, so only the
                 // first time is work and only that is counted.
-                if work.peek().is_none() {
+                if work.peek(cx).is_none() {
                     cx.count_force();
                 }
                 current = work.get(cx, step)?;
@@ -623,6 +769,77 @@ pub fn force_at(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreError> {
 /// The solution of a meta, when it has one.
 fn solution(cx: &Cx, meta: MetaId) -> Option<Value> {
     cx.metas.lookup(meta).cloned()
+}
+
+/// One binder of a telescope, opened: its type is a value, under the values
+/// the binders before it were given.
+#[derive(Clone, Debug)]
+pub struct OpenBinder {
+    /// How many times the name may be used at runtime.
+    pub mark: Mark,
+    /// The name, for printing only.
+    pub name: Name,
+    /// True when a caller leaves this argument out.
+    pub implicit: bool,
+    /// Its type, under the values before it.
+    pub ty: Value,
+}
+
+/// Every binder of a closure's telescope, with its type evaluated under the
+/// closure's environment extended by the values before it. Conversion and the
+/// elaborator walk a `Pi` or a `TupleTy` with this and never build an
+/// environment by hand. The values are what the binders stand for: fresh
+/// variables when two types are compared, real arguments in a call.
+pub fn open_telescope(
+    cx: &Cx,
+    closure: &Closure,
+    values: &[Value],
+    depth: u32,
+) -> Result<Vec<OpenBinder>, CoreError> {
+    let binders = cx
+        .store
+        .telescope(closure.telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    if binders.len() != values.len() {
+        return Err(CoreError::Arity);
+    }
+    let mut env = closure.env.clone();
+    let mut open = Vec::with_capacity(binders.len());
+    for (binder, value) in binders.into_iter().zip(values.iter()) {
+        let ty = eval_at(cx, &env, binder.ty, depth)?;
+        open.push(OpenBinder {
+            mark: binder.mark,
+            name: binder.name,
+            implicit: binder.implicit,
+            ty,
+        });
+        env = env.push(value.clone());
+    }
+    Ok(open)
+}
+
+/// The body of a closure under the values its binders stand for: the result of
+/// a `Pi`, the body of a `Lam`. It extends the environment with the values it
+/// is given, in order, and counts them itself: a local function is opened with
+/// one value more, because its body stands under the function too (m2.md A3).
+///
+/// The closure of a `TupleTy` has no body of its own: its `body` is the tuple
+/// type it came from, so this gives that type again. A caller that walks a
+/// tuple type wants `open_telescope` alone.
+pub fn close_body(
+    cx: &Cx,
+    closure: &Closure,
+    values: &[Value],
+    depth: u32,
+) -> Result<Value, CoreError> {
+    let env = closure.env.extend(values.iter().cloned());
+    eval_at(cx, &env, closure.body, depth)
+}
+
+/// A length as a `u32`. A run never makes more of anything than that.
+fn count(length: usize) -> u32 {
+    u32::try_from(length).unwrap_or(u32::MAX)
 }
 
 /// Runs every elimination of a spine on a value, the first one first.
@@ -705,7 +922,7 @@ mod tests {
             Some(CoreError::TooDeep)
         );
         assert_eq!(
-            apply_at(&cx, Value::U64(1), Vec::new(), MAX_DEPTH).err(),
+            apply_at(&cx, Value::U64(1), no_values(), MAX_DEPTH).err(),
             Some(CoreError::TooDeep)
         );
         assert_eq!(
@@ -750,12 +967,12 @@ mod tests {
     fn a_value_that_is_not_a_function_takes_no_argument() {
         let cx = Cx::default();
         assert_eq!(
-            apply(&cx, Value::U64(1), vec![Value::U64(2)]).err(),
+            apply(&cx, Value::U64(1), Args::from(vec![Value::U64(2)])).err(),
             Some(CoreError::Arity)
         );
         // With no argument it stays what it was.
         assert!(matches!(
-            apply(&cx, Value::U64(1), Vec::new()),
+            apply(&cx, Value::U64(1), no_values()),
             Ok(Value::U64(1))
         ));
     }

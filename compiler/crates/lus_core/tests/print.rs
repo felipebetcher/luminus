@@ -151,16 +151,17 @@ fn add_of_the_prelude(
     succ: CtorId,
     nat_ty: TermId,
 ) -> TermId {
-    // Inside the body the scope is [add, a, b], so `b` is 0 and `a` is 1.
+    // Inside the body the scope is [a, b, add], so `add` is 0, `b` is 1 and
+    // `a` is 2: the function comes last (m2.md A3).
     let a = b.binder(Mark::Many, "a", nat_ty);
     let bb = b.binder(Mark::Many, "b", nat_ty);
-    let scrutinee = b.var(1);
+    let scrutinee = b.var(2);
     // zero => b
-    let zero_body = b.var(0);
-    // succ(pred) => succ(add(pred, b)); the scope is [add, a, b, pred].
-    let self_call = b.var(3);
+    let zero_body = b.var(1);
+    // succ(pred) => succ(add(pred, b)); the scope is [a, b, add, pred].
+    let self_call = b.var(1);
     let pred = b.var(0);
-    let b_in_branch = b.var(1);
+    let b_in_branch = b.var(2);
     let recursive = b.app(self_call, &[pred, b_in_branch]);
     let succ_head = b.ctor(succ);
     let succ_body = b.app(succ_head, &[recursive]);
@@ -306,9 +307,11 @@ fn functions_print() {
     cases.add("add, a local function that calls itself", &b.print(term));
 
     // A loop, which is the same node with another kind.
+    // The body stands under the binder and then the loop itself, so the loop
+    // is index 0 and its binder is index 1.
     let state = b.binder(Mark::Many, "lower", nat_ty);
-    let lower = b.var(0);
-    let go = b.var(1);
+    let lower = b.var(1);
+    let go = b.var(0);
     let again = b.app(go, &[lower]);
     let term = b.fix_of_kind(
         "search",
@@ -322,8 +325,8 @@ fn functions_print() {
 
     // A loop with no end, which is what `unbounded` says.
     let state = b.binder(Mark::Many, "world", nat_ty);
-    let world = b.var(0);
-    let go = b.var(1);
+    let world = b.var(1);
+    let go = b.var(0);
     let again = b.app(go, &[world]);
     let term = b.fix_of_kind(
         "spin",
@@ -806,12 +809,12 @@ fn terms_of_the_prelude_print() {
     let items = b.binder(Mark::Many, "items", list_t);
     let length_ty = b.pi(&[t, items], nat_ty);
     // match items { nil => zero, cons(head, tail) => succ(length(tail)), }
-    // Inside the body the scope is [length, T, items].
-    let scrutinee = b.var(0);
+    // Inside the body the scope is [T, items, length].
+    let scrutinee = b.var(1);
     let zero_head = b.ctor(prelude.zero);
-    // In the cons branch the scope is [length, T, items, head, tail].
-    let self_call = b.var(4);
-    let t_in_branch = b.var(3);
+    // In the cons branch the scope is [T, items, length, head, tail].
+    let self_call = b.var(2);
+    let t_in_branch = b.var(4);
     let tail = b.var(0);
     let recursive = b.app(self_call, &[t_in_branch, tail]);
     let succ_head = b.ctor(prelude.succ);
@@ -831,4 +834,48 @@ fn terms_of_the_prelude_print() {
     let _ = length_ty;
 
     cases.check("prelude");
+}
+
+#[test]
+fn the_binders_of_a_local_function_are_not_under_it() {
+    // m2.md A3: the telescope and the result of a `Fix` stand where the `Fix`
+    // does, and only its body is under the function. So under a binder `T`,
+    // the type of a parameter that is index 0 is `T` and not the function's
+    // own name.
+    let mut prelude = Prelude::new();
+    let b = &mut prelude.builder;
+    let sort = b.sort();
+    let t = b.erased("T", sort);
+    // Inside the telescope the scope is [T].
+    let t_var = b.var(0);
+    let x = b.binder(Mark::Many, "x", t_var);
+    // The result stands under [T, x].
+    let result = b.var(1);
+    // The body stands under [T, x, again], so `x` is index 1.
+    let body = b.var(1);
+    let fix = b.fix("again", &[x], result, body, Unfold::Transparent);
+    let term = b.lam(&[t], fix);
+    assert_eq!(
+        b.print(term),
+        "function (T: Type) { function again(* x: T) -> T { x; }; }"
+    );
+}
+
+#[test]
+fn a_local_function_whose_name_one_of_its_binders_hides() {
+    // The self name is read once the binders are in scope, because the body is
+    // under them both and the binder is the nearer one.
+    let mut prelude = Prelude::new();
+    let b = &mut prelude.builder;
+    let nat_ty = b.type_con(prelude.nat);
+    let same = b.binder(Mark::Many, "again", nat_ty);
+    // In the body the scope is [again (the binder), again (the function)].
+    let itself = b.var(0);
+    let argument = b.var(1);
+    let body = b.app(itself, &[argument]);
+    let term = b.fix("again", &[same], nat_ty, body, Unfold::Transparent);
+    assert_eq!(
+        b.print(term),
+        "function again'1(* again: Nat) -> Nat { again'1(again); }"
+    );
 }
