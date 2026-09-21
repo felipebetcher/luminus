@@ -1,30 +1,35 @@
-//! One function of the RIR as an LLVM function (M5.B5): its signature, its
-//! blocks, the `phi` of each block parameter, its instructions and its end.
+//! One function of the RIR as an LLVM function (M5.B5, M5.B7): its signature,
+//! its blocks, the `phi` of each block parameter, its instructions and its end.
+//!
+//! A value of the RIR is a list of LLVM operands: one for a scalar or a variant
+//! with no field, the tag and then the slots for a variant with fields. A value
+//! of one scalar is `%vN` and a value of several is `%vN.0`, `%vN.1` and so on.
+//! Everything that carries a value carries every one of its scalars, in order.
 //!
 //! A constant of the RIR is not an instruction here. LLVM has no instruction
 //! that moves one, so a `const`, a `null`, a string, a code address, a `sizeof`
-//! and a `make` of a variant with no field are operands: [`constants`] gives
-//! each of them its text once, and every use writes that text.
+//! and a `make` are operands: [`constants`] gives each of them its text once,
+//! and every use writes that text.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use crate::layout::Layouts;
-use crate::llvm::intrinsic::{Intrinsic, Used};
+use crate::llvm::intrinsic::{Checked, Intrinsic, Used, checked_overflow};
+use crate::llvm::memory::{At, Mem, Step, elem_addr, field_addr};
 use crate::llvm::text::Names;
 use crate::llvm::ty::{
-    RESULT_ADDRESS, STRUCT_ACROSS_C, VARIANT_WITH_A_FIELD, VariantKind, ctype_text,
-    no_code_across_c, results_text, returns_through_memory, ty_text, variant_def, variant_kind,
+    RESULT_ADDRESS, STRUCT_ACROSS_C, VariantKind, ctype_is_a_bit, ctype_text, no_code_across_c,
+    result_types, results_text, returns_through_memory, scalar_types, scalars_of, ty_text,
+    variant_def, variant_kind,
 };
+use crate::llvm::variant::{fields_of, make_operands, slots_of};
 use crate::llvm::{EmitError, EmitOptions};
 use crate::rir::build::is_name;
 use crate::rir::{
     Block, BlockId, CArg, CType, End, FuncId, Function, Inst, Op, Program, SymbolId, Ty, ValueId,
     VariantId,
 };
-
-/// The text `emit` gives back for the four memory ops M5.B7 owns.
-pub const MEMORY_OPS: &str = "the memory ops `fieldaddr`, `elemaddr`, `load` and `store`";
 
 /// What the module gathers while its functions are written: everything that is
 /// declared once at its top.
@@ -61,9 +66,31 @@ pub fn convention(function: &Function) -> &'static str {
 
 /// One edge into a block: where it comes from and what it carries. A `switch`
 /// with two arms to one block makes two edges, which is what LLVM counts.
-struct Edge {
-    from: u32,
-    args: Vec<ValueId>,
+enum Edge {
+    /// A jump, or an arm of a `switch` whose constructor holds nothing: it
+    /// comes straight from the block it leaves.
+    Jump {
+        /// The block it leaves.
+        from: usize,
+        /// What it carries.
+        args: Vec<ValueId>,
+    },
+    /// An arm of a `switch` whose constructor holds fields. One predecessor
+    /// cannot give one `phi` two values, so the arm goes through an edge block
+    /// of its own, which carries the fields of that constructor.
+    Arm {
+        /// The block the `switch` is in.
+        from: usize,
+        /// The variant it takes apart.
+        on: ValueId,
+        /// The constructor of the arm.
+        ctor: u32,
+    },
+}
+
+/// The label of the edge block of one arm of a `switch`.
+fn arm_label(from: usize, ctor: u32) -> String {
+    format!("b{from}.arm{ctor}")
 }
 
 /// Where one call puts the results of a callee that gives them back through
@@ -110,8 +137,8 @@ struct CallText {
     head: String,
     /// What it gives back: `void`, one type, or a literal struct.
     ret: String,
-    /// Whether the result is `noundef`. C's `int` is not, because the sign
-    /// extension that follows is what makes the `i64`.
+    /// Whether the result is `noundef`. What C gives back never is, because
+    /// that would be a claim about foreign code.
     noundef: bool,
     /// What is called: `@f.NAME`, `@NAME`, or the value of a code address.
     target: String,
@@ -137,14 +164,19 @@ impl CallText {
 /// Everything the emission of one function reads and keeps.
 struct Func<'a> {
     program: &'a Program,
+    layouts: &'a Layouts,
     options: EmitOptions,
     function: &'a Function,
     /// The type of every value the function defines.
     types: BTreeMap<u32, Ty>,
-    /// The text of every value that is a constant, by the number of the value.
-    constants: BTreeMap<u32, String>,
+    /// The operands of every value that writes no instruction, by the number of
+    /// the value.
+    constants: BTreeMap<u32, Vec<String>>,
     /// The edges into each block, by the number of the block.
     edges: Vec<Vec<Edge>>,
+    /// The label the end of each block stands in. It is the block itself unless
+    /// a load or a store of a variant split the block in two.
+    ends: Vec<String>,
     /// True when this function writes its results to the address it is given.
     through_memory: bool,
     /// The `alloca` lines the entry block makes, in the order they were made.
@@ -156,6 +188,9 @@ struct Func<'a> {
     collected: &'a mut Collected,
     /// The block being written, for the messages.
     at: usize,
+    /// The label being written: the block, or the last one a load or a store of
+    /// a variant opened.
+    here: String,
 }
 
 impl<'a> Func<'a> {
@@ -182,8 +217,10 @@ impl<'a> Func<'a> {
                 function.name
             )));
         }
-        let constants = constants(program, layouts, function)?;
-        let edges = edges(function)?;
+        let types = program.value_types(function);
+        let constants = constants(program, layouts, &types, function)?;
+        let edges = edges(program, &types, function)?;
+        let ends = ends(program, &types, function);
         // The `alloca` of a call has to stand in the entry block, so the names
         // are taken before anything is written.
         let mut names = Names::new();
@@ -191,17 +228,20 @@ impl<'a> Func<'a> {
         let landings = landings(program, function, &mut names, &mut allocas)?;
         Ok(Func {
             program,
+            layouts,
             options,
             function,
-            types: program.value_types(function),
+            types,
             constants,
             edges,
+            ends,
             through_memory: returns_through_memory(program, function)?,
             allocas,
             landings,
             names,
             collected,
             at: 0,
+            here: "b0".to_string(),
         })
     }
 
@@ -243,18 +283,17 @@ impl<'a> Func<'a> {
             let _ = write!(out, "ptr noundef {RESULT_ADDRESS}");
             written += 1;
         }
-        for (value, ty) in function.params() {
-            if written > 0 {
-                out.push_str(", ");
+        for (value, _) in function.params() {
+            // A parameter of the RIR is one LLVM parameter for each of its
+            // scalars. M6.B2 writes the facts of `FunctionFacts::params` on
+            // every scalar of the parameter they belong to.
+            for (kind, name) in self.typed(*value)? {
+                if written > 0 {
+                    out.push_str(", ");
+                }
+                written += 1;
+                let _ = write!(out, "{kind} noundef {name}");
             }
-            written += 1;
-            // M6.B2 writes the facts of `FunctionFacts::params` right here.
-            let _ = write!(
-                out,
-                "{} noundef %v{}",
-                ty_text(program, *ty)?,
-                value.index()
-            );
         }
         // M6.B2 adds `willreturn mustprogress` for a total function here.
         out.push_str(") nounwind");
@@ -266,20 +305,33 @@ impl<'a> Func<'a> {
     /// that none of them stands after a call.
     fn block(&mut self, out: &mut String, index: usize, block: &Block) -> Result<(), EmitError> {
         let _ = writeln!(out, "b{index}:");
+        self.here = format!("b{index}");
         if index == 0 {
             for line in &self.allocas {
                 let _ = writeln!(out, "{line}");
             }
         }
         self.phis(out, index, block)?;
-        for inst in &block.insts {
-            self.inst(out, inst)?;
+        for (number, inst) in block.insts.iter().enumerate() {
+            self.inst(out, number, inst)?;
+        }
+        // Every other block that jumps here writes the label this end stands
+        // in, so the two have to be the same.
+        match self.ends.get(index) {
+            Some(label) if *label == self.here => {}
+            _ => {
+                return Err(self.broken(format!(
+                    "this block ends in {} and the blocks that come here were told something else",
+                    self.here
+                )));
+            }
         }
         self.end(out, index, block)
     }
 
-    /// The parameters of a block, as one `phi` each. The entry takes the
-    /// parameters of the function instead, and LLVM forbids a jump to it.
+    /// The parameters of a block, as one `phi` for each of their scalars. The
+    /// entry takes the parameters of the function instead, and LLVM forbids a
+    /// jump to it.
     fn phis(&self, out: &mut String, index: usize, block: &Block) -> Result<(), EmitError> {
         let edges: &[Edge] = match self.edges.get(index) {
             Some(found) => found,
@@ -291,41 +343,90 @@ impl<'a> Func<'a> {
             }
             return Ok(());
         }
+        if block.params.is_empty() {
+            return Ok(());
+        }
+        if edges.is_empty() {
+            return Err(self.broken(format!(
+                "the block b{index} takes parameters and nothing goes to it"
+            )));
+        }
+        // What each edge carries, one list of operands for each parameter of
+        // the block, with the label LLVM sees it come from.
+        let mut arrivals: Vec<(String, Vec<Vec<String>>)> = Vec::with_capacity(edges.len());
+        for edge in edges {
+            arrivals.push(self.arrival(index, edge, block.params.len())?);
+        }
         for (slot, (value, ty)) in block.params.iter().enumerate() {
-            if edges.is_empty() {
-                return Err(self.broken(format!(
-                    "the block b{index} takes parameters and nothing goes to it"
-                )));
+            let kinds = scalar_types(self.program, *ty)?;
+            let names = names_for(*value, kinds.len());
+            for (scalar, (name, kind)) in names.iter().zip(&kinds).enumerate() {
+                let mut line = format!("  {name} = phi {kind}");
+                // One entry for each edge: two arms of one `switch` to one
+                // block are two edges, and LLVM counts them both.
+                for (number, (label, args)) in arrivals.iter().enumerate() {
+                    let operand = args
+                        .get(slot)
+                        .and_then(|list| list.get(scalar))
+                        .ok_or_else(|| {
+                            self.broken(format!(
+                                "what goes to the block b{index} from {label} is short of an argument"
+                            ))
+                        })?;
+                    let separator = if number > 0 { "," } else { "" };
+                    let _ = write!(line, "{separator} [ {operand}, %{label} ]");
+                }
+                let _ = writeln!(out, "{line}");
             }
-            let mut line = format!(
-                "  %v{} = phi {}",
-                value.index(),
-                ty_text(self.program, *ty)?
-            );
-            // One entry for each edge: two arms of one `switch` to one block
-            // are two edges, and LLVM counts them both.
-            for (number, edge) in edges.iter().enumerate() {
-                let Some(arg) = edge.args.get(slot) else {
-                    return Err(self.broken(format!(
-                        "what goes to the block b{index} from b{} is short of an argument",
-                        edge.from
-                    )));
-                };
-                let separator = if number > 0 { "," } else { "" };
-                let _ = write!(
-                    line,
-                    "{separator} [ {}, %b{} ]",
-                    self.operand(*arg)?,
-                    edge.from
-                );
-            }
-            let _ = writeln!(out, "{line}");
         }
         Ok(())
     }
 
+    /// What one edge carries into a block: the label it comes from and the
+    /// operands of each parameter.
+    fn arrival(
+        &self,
+        index: usize,
+        edge: &Edge,
+        params: usize,
+    ) -> Result<(String, Vec<Vec<String>>), EmitError> {
+        match edge {
+            Edge::Jump { from, args } => {
+                if args.len() != params {
+                    return Err(self.broken(format!(
+                        "what goes to the block b{index} from b{from} takes {params} values and has {}",
+                        args.len()
+                    )));
+                }
+                let mut found = Vec::with_capacity(args.len());
+                for value in args {
+                    found.push(self.operands(*value)?);
+                }
+                let label = self.end_label(*from)?;
+                Ok((label, found))
+            }
+            Edge::Arm { from, on, ctor } => {
+                let Ty::Variant(id) = self.ty_of(*on)? else {
+                    return Err(self.broken(format!(
+                        "the switch is on v{}, which is not a variant",
+                        on.index()
+                    )));
+                };
+                let operands = self.operands(*on)?;
+                let found = fields_of(self.program, id, *ctor, &operands)?;
+                if found.len() != params {
+                    return Err(self.broken(format!(
+                        "the constructor {ctor} carries {} fields into the block b{index}, which takes {params}",
+                        found.len()
+                    )));
+                }
+                Ok((arm_label(*from, *ctor), found))
+            }
+        }
+    }
+
     /// One instruction.
-    fn inst(&mut self, out: &mut String, inst: &Inst) -> Result<(), EmitError> {
+    fn inst(&mut self, out: &mut String, number: usize, inst: &Inst) -> Result<(), EmitError> {
         match &inst.op {
             // These are operands, not instructions: `constants` gave each one
             // its text, so there is nothing to write.
@@ -352,17 +453,61 @@ impl<'a> Func<'a> {
                 let _ = writeln!(out, "  %v{result} = lshr i64 {left}, {by}");
                 Ok(())
             }
-            // M5.B7 builds these: the intrinsic is in `llvm::intrinsic`, and
-            // what is missing is the variant with a field it comes out as.
-            Op::AddChecked { .. } => Err(EmitError::NotBuiltYet("`add checked`")),
-            Op::MulChecked { .. } => Err(EmitError::NotBuiltYet("`mul checked`")),
+            Op::AddChecked { a, b, option } => {
+                self.checked(out, inst, Checked::Add, *a, *b, *option)
+            }
+            Op::MulChecked { a, b, option } => {
+                self.checked(out, inst, Checked::Mul, *a, *b, *option)
+            }
             Op::Less { a, b, dec } => self.compare(out, inst, Compare::Less, *a, *b, *dec),
             Op::Equal { a, b, dec } => self.compare(out, inst, Compare::Equal, *a, *b, *dec),
-            // This is the seam of M5.B7: `llvm/memory.rs` writes the
-            // `getelementptr`, the `load` and the `store`.
-            Op::FieldAddr { .. } | Op::ElemAddr { .. } | Op::Load { .. } | Op::Store { .. } => {
-                Err(EmitError::NotBuiltYet(MEMORY_OPS))
+            Op::FieldAddr { base, of, field } => {
+                let result = self.one_result(inst)?;
+                self.wants(*base, Ty::Ptr, "fieldaddr")?;
+                let layout = self.layouts.of_struct(*of).ok_or_else(|| {
+                    self.broken(format!("no struct layout has the id {}", of.index()))
+                })?;
+                let offset = layout.offset(*field).ok_or_else(|| {
+                    self.broken(format!("the layout {} has no field {field}", of.index()))
+                })?;
+                let base = self.operand(*base)?;
+                // `inbounds` stands whenever the facts are on: the path the
+                // permission lowering wrote is the proof.
+                out.push_str(&field_addr(
+                    &format!("%v{result}"),
+                    &base,
+                    offset,
+                    self.options.facts,
+                ));
+                Ok(())
             }
+            Op::ElemAddr {
+                base,
+                of,
+                index,
+                in_bounds,
+            } => {
+                let result = self.one_result(inst)?;
+                self.wants(*base, Ty::Ptr, "elemaddr")?;
+                self.wants(*index, Ty::I64, "elemaddr")?;
+                let size = self
+                    .layouts
+                    .of_lay(*of)
+                    .ok_or_else(|| self.broken("this elemaddr is of nothing the program has"))?
+                    .size;
+                let base = self.operand(*base)?;
+                let index = self.operand(*index)?;
+                out.push_str(&elem_addr(
+                    &format!("%v{result}"),
+                    &base,
+                    size,
+                    &index,
+                    *in_bounds && self.options.facts,
+                ));
+                Ok(())
+            }
+            Op::Load { from, ty } => self.load(out, number, inst, *from, *ty),
+            Op::Store { to, value } => self.store(out, number, inst, *to, *value),
             Op::Call { func, args } => self.call(out, inst, *func, args),
             Op::CallCode {
                 code,
@@ -396,6 +541,56 @@ impl<'a> Func<'a> {
             ""
         };
         let _ = writeln!(out, "  %v{result} = {kind}{flag} i64 {left}, {right}");
+        Ok(())
+    }
+
+    /// A checked add or multiply. The overflow bit is the tag of the option it
+    /// gives back and the sum is its one slot, so there is no branch: the two
+    /// halves of the intrinsic are the two scalars of the value.
+    fn checked(
+        &mut self,
+        out: &mut String,
+        inst: &Inst,
+        which: Checked,
+        a: ValueId,
+        b: ValueId,
+        option: VariantId,
+    ) -> Result<(), EmitError> {
+        let result = self.one_result_value(inst)?;
+        let name = match which {
+            Checked::Add => "add checked",
+            Checked::Mul => "mul checked",
+        };
+        self.wants(a, Ty::I64, name)?;
+        self.wants(b, Ty::I64, name)?;
+        let def = variant_def(self.program, option)?;
+        // Constructor 0 holds the sum and constructor 1 holds nothing. The
+        // verifier says so too; the emitter says where instead of writing IR
+        // that means something else.
+        let shaped = def.ctors.len() == 2
+            && def.ctor(0).is_some_and(|ctor| ctor.fields == [Ty::I64])
+            && def.ctor(1).is_some_and(|ctor| ctor.fields.is_empty());
+        if !shaped {
+            return Err(self.broken(format!(
+                "the variant `{}` is not one constructor of an i64 and one of nothing",
+                def.name
+            )));
+        }
+        let left = self.operand(a)?;
+        let right = self.operand(b)?;
+        let names = self.names_of(result)?;
+        let [tag, sum] = names.as_slice() else {
+            return Err(self.broken(format!("a value of `{}` is not a tag and a slot", def.name)));
+        };
+        let (tag, sum) = (tag.clone(), sum.clone());
+        checked_overflow(
+            out,
+            &mut self.names,
+            &mut self.collected.intrinsics,
+            which,
+            (&left, &right),
+            (&sum, &tag),
+        );
         Ok(())
     }
 
@@ -446,6 +641,87 @@ impl<'a> Func<'a> {
         Ok(())
     }
 
+    /// Reads one value from memory. A variant with fields splits the block: the
+    /// tag decides which constructor is read, and the slots meet in a join.
+    fn load(
+        &mut self,
+        out: &mut String,
+        number: usize,
+        inst: &Inst,
+        from: ValueId,
+        ty: Ty,
+    ) -> Result<(), EmitError> {
+        let result = self.one_result_value(inst)?;
+        self.wants(from, Ty::Ptr, "load")?;
+        if self.ty_of(result)? != ty {
+            return Err(self.broken(format!(
+                "this load gives v{} another type than it reads",
+                result.index()
+            )));
+        }
+        let base = self.operand(from)?;
+        let into = self.names_of(result)?;
+        let path = format!("b{}.i{number}", self.at);
+        let here = self.here.clone();
+        let mut mem = Mem::new(self.program, self.layouts, &mut self.names);
+        let end = mem.load(
+            out,
+            Step {
+                path: &path,
+                here: &here,
+                depth: 0,
+            },
+            At {
+                base: &base,
+                offset: 0,
+            },
+            ty,
+            &into,
+        )?;
+        self.here = end;
+        Ok(())
+    }
+
+    /// Writes one value to memory.
+    fn store(
+        &mut self,
+        out: &mut String,
+        number: usize,
+        inst: &Inst,
+        to: ValueId,
+        value: ValueId,
+    ) -> Result<(), EmitError> {
+        if !inst.results.is_empty() {
+            return Err(self.broken(format!(
+                "this store defines {} values and a store defines none",
+                inst.results.len()
+            )));
+        }
+        self.wants(to, Ty::Ptr, "store")?;
+        let ty = self.ty_of(value)?;
+        let base = self.operand(to)?;
+        let values = self.operands(value)?;
+        let path = format!("b{}.i{number}", self.at);
+        let here = self.here.clone();
+        let mut mem = Mem::new(self.program, self.layouts, &mut self.names);
+        let end = mem.store(
+            out,
+            Step {
+                path: &path,
+                here: &here,
+                depth: 0,
+            },
+            At {
+                base: &base,
+                offset: 0,
+            },
+            ty,
+            &values,
+        )?;
+        self.here = end;
+        Ok(())
+    }
+
     /// A call of a function of the program, with that function's convention:
     /// the convention follows the callee, from inside its cycle or from
     /// outside.
@@ -483,7 +759,7 @@ impl<'a> Func<'a> {
 
     /// A call of a function that writes its results to an address. The address
     /// is an `alloca` of this function's entry block, one for each call site,
-    /// and each result is read back out of it. The `alloca` of a caller is
+    /// and each scalar is read back out of it. The `alloca` of a caller is
     /// never handed to a `musttail`, which would leave it behind.
     fn call_through_memory(
         &mut self,
@@ -518,15 +794,15 @@ impl<'a> Func<'a> {
             out,
             "  {head} void {target}(ptr noundef {address}{separator}{rest})"
         );
-        let values: Vec<ValueId> = inst.results.clone();
-        for (slot, (value, ty)) in values.iter().zip(results).enumerate() {
-            let ty = ty_text(self.program, *ty)?;
+        let kinds = result_types(self.program, results)?;
+        let names = self.result_names(&inst.results)?;
+        for (slot, (name, kind)) in names.iter().zip(&kinds).enumerate() {
             let field = self.names.take();
             let _ = writeln!(
                 out,
                 "  {field} = getelementptr inbounds {whole}, ptr {address}, i32 0, i32 {slot}"
             );
-            let _ = writeln!(out, "  %v{} = load {ty}, ptr {field}", value.index());
+            let _ = writeln!(out, "  {name} = load {kind}, ptr {field}");
         }
         Ok(())
     }
@@ -560,7 +836,9 @@ impl<'a> Func<'a> {
     }
 
     /// A call of a C function. An `int` argument is truncated and an `int`
-    /// result sign extended, which is what makes the `i64` of the RIR.
+    /// result sign extended, which is what makes the `i64` of the RIR; a
+    /// variant with no field crosses as a word, so an `i1` is extended on the
+    /// way out and truncated on the way in.
     ///
     /// Every result is frozen. C is outside what the checker proved, so a
     /// `noundef` on it would be a claim and not a fact; `freeze` costs no
@@ -589,11 +867,12 @@ impl<'a> Func<'a> {
                 args.len()
             )));
         }
+        let result = found.result;
         let list = self.c_argument_list(out, found.params.clone(), args)?;
         self.collected.symbols.insert(symbol.index());
         let head = "call".to_string();
         let target = format!("@{}", found.name);
-        match found.result {
+        match result {
             None => {
                 let call = CallText {
                     head,
@@ -620,8 +899,8 @@ impl<'a> Func<'a> {
                 let _ = writeln!(out, "  %v{result} = sext i32 {frozen} to i64");
                 Ok(())
             }
-            Some(CType::Leaf(ty)) => {
-                let text = ty_text(self.program, ty)?;
+            Some(ctype) => {
+                let text = ctype_text(self.program, ctype)?;
                 let call = CallText {
                     head,
                     ret: text.to_string(),
@@ -632,15 +911,19 @@ impl<'a> Func<'a> {
                 let result = self.one_result(inst)?;
                 let given = self.names.take();
                 let _ = writeln!(out, "  {given} = {}", call.text());
-                let _ = writeln!(out, "  %v{result} = freeze {text} {given}");
+                if ctype_is_a_bit(self.program, ctype)? {
+                    let frozen = self.names.take();
+                    let _ = writeln!(out, "  {frozen} = freeze {text} {given}");
+                    let _ = writeln!(out, "  %v{result} = trunc {text} {frozen} to i1");
+                } else {
+                    let _ = writeln!(out, "  %v{result} = freeze {text} {given}");
+                }
                 Ok(())
             }
-            // This is the seam of M6.B1.
-            Some(CType::Struct(_)) => Err(EmitError::NotBuiltYet(STRUCT_ACROSS_C)),
         }
     }
 
-    /// Writes a call and binds what it gives back: nothing, one value, or a
+    /// Writes a call and binds what it gives back: nothing, one scalar, or a
     /// literal struct that `extractvalue` takes apart.
     fn bind(
         &mut self,
@@ -656,21 +939,21 @@ impl<'a> Func<'a> {
                 inst.results.len()
             )));
         }
-        match inst.results.as_slice() {
+        let names = self.result_names(&inst.results)?;
+        match names.as_slice() {
             [] => {
                 let _ = writeln!(out, "  {}", call.text());
             }
             [only] => {
-                let _ = writeln!(out, "  %v{} = {}", only.index(), call.text());
+                let _ = writeln!(out, "  {only} = {}", call.text());
             }
             many => {
                 let temporary = self.names.take();
                 let _ = writeln!(out, "  {temporary} = {}", call.text());
-                for (slot, value) in many.iter().enumerate() {
+                for (slot, name) in many.iter().enumerate() {
                     let _ = writeln!(
                         out,
-                        "  %v{} = extractvalue {} {temporary}, {slot}",
-                        value.index(),
+                        "  {name} = extractvalue {} {temporary}, {slot}",
                         call.ret
                     );
                 }
@@ -705,8 +988,10 @@ impl<'a> Func<'a> {
     }
 
     /// A `switch` on a variant. A variant of two constructors is an `i1` and a
-    /// `br`; one of more is an `i64` and a `switch`. A constructor a proof
-    /// ruled out has no arm and goes to a block that cannot be reached.
+    /// `br`; one of more is an `i64` and a `switch`. An arm whose constructor
+    /// holds fields goes through an edge block of its own, which carries them.
+    /// A constructor a proof ruled out has no arm and goes to a block that
+    /// cannot be reached.
     fn switch(
         &mut self,
         out: &mut String,
@@ -721,7 +1006,7 @@ impl<'a> Func<'a> {
             )));
         };
         let def = variant_def(self.program, id)?;
-        let kind = variant_kind(def);
+        let slots = slots_of(self.program, id)?;
         let mut targets: Vec<Option<u32>> = vec![None; def.ctors.len()];
         for (ctor, block) in arms {
             let number = self.block_number(*block)?;
@@ -736,31 +1021,48 @@ impl<'a> Func<'a> {
             }
             *slot = Some(number);
         }
+        // Where each constructor goes: its block, its edge block when it holds
+        // fields, or the block that cannot be reached.
         let missing = format!("b{index}.missing");
         let mut needed = false;
-        let value = self.operand(on)?;
-        match kind {
-            // This is the seam of M5.B7: the arm of a constructor with a field
-            // takes that field, and the tag has to be read first.
-            VariantKind::Fields => {
-                return Err(EmitError::NotBuiltYet(VARIANT_WITH_A_FIELD));
-            }
-            VariantKind::Bit => {
-                let on_true = label(targets.get(1), &missing, &mut needed);
-                let on_false = label(targets.first(), &missing, &mut needed);
-                let _ = writeln!(out, "  br i1 {value}, label %{on_true}, label %{on_false}");
-            }
-            VariantKind::Word => {
-                // LLVM wants a default even when every constructor has an arm.
-                needed = true;
-                let _ = writeln!(out, "  switch i64 {value}, label %{missing} [");
-                for (ctor, target) in targets.iter().enumerate() {
-                    if let Some(number) = target {
-                        let _ = writeln!(out, "    i64 {ctor}, label %b{number}");
-                    }
+        let mut labels: Vec<String> = Vec::with_capacity(targets.len());
+        // The edge blocks to write after the end: the constructor and the block
+        // its arm goes on to.
+        let mut arm_blocks: Vec<(u32, u32)> = Vec::new();
+        for (number, target) in targets.iter().enumerate() {
+            let ctor = u32::try_from(number).unwrap_or(u32::MAX);
+            let holds = def.ctor(ctor).is_some_and(|ctor| !ctor.fields.is_empty());
+            match target {
+                None => {
+                    needed = true;
+                    labels.push(missing.clone());
                 }
-                out.push_str("  ]\n");
+                Some(block) if holds => {
+                    arm_blocks.push((ctor, *block));
+                    labels.push(arm_label(index, ctor));
+                }
+                Some(block) => labels.push(format!("b{block}")),
             }
+        }
+        let value = self.operand_at(on, 0)?;
+        if slots.tag() == "i1" {
+            let on_true = labels.get(1).cloned().unwrap_or_else(|| missing.clone());
+            let on_false = labels.first().cloned().unwrap_or_else(|| missing.clone());
+            let _ = writeln!(out, "  br i1 {value}, label %{on_true}, label %{on_false}");
+        } else {
+            // LLVM wants a default even when every constructor has an arm.
+            needed = true;
+            let _ = writeln!(out, "  switch i64 {value}, label %{missing} [");
+            for (number, label) in labels.iter().enumerate() {
+                if *label != missing {
+                    let _ = writeln!(out, "    i64 {number}, label %{label}");
+                }
+            }
+            out.push_str("  ]\n");
+        }
+        for (ctor, block) in arm_blocks {
+            let _ = writeln!(out, "{}:", arm_label(index, ctor));
+            let _ = writeln!(out, "  br label %b{block}");
         }
         if needed {
             let _ = writeln!(out, "{missing}:");
@@ -769,50 +1071,44 @@ impl<'a> Func<'a> {
         Ok(())
     }
 
-    /// Leaves the function. One result is bare, several are built into a
-    /// literal struct, and none is `void`. A function that writes its results
-    /// to an address stores each one there and gives back nothing.
+    /// Leaves the function. One scalar is returned bare, several are built into
+    /// a literal struct, and none is `void`. A function that writes its results
+    /// to an address stores each scalar there and gives back nothing.
     fn ret(&mut self, out: &mut String, values: &[ValueId]) -> Result<(), EmitError> {
         let program = self.program;
         let results = self.function.results.as_slice();
         self.check_args("this return", values, results)?;
+        let whole = results_text(program, results)?;
+        let mut scalars: Vec<(&'static str, String)> = Vec::new();
+        for value in values {
+            scalars.extend(self.typed(*value)?);
+        }
         if self.through_memory {
-            let whole = results_text(program, results)?;
-            for (slot, (value, ty)) in values.iter().zip(results).enumerate() {
-                let operand = self.operand(*value)?;
-                let ty = ty_text(program, *ty)?;
+            for (slot, (kind, operand)) in scalars.iter().enumerate() {
                 let field = self.names.take();
                 let _ = writeln!(
                     out,
                     "  {field} = getelementptr inbounds {whole}, ptr {RESULT_ADDRESS}, i32 0, i32 {slot}"
                 );
-                let _ = writeln!(out, "  store {ty} {operand}, ptr {field}");
+                let _ = writeln!(out, "  store {kind} {operand}, ptr {field}");
             }
             out.push_str("  ret void\n");
             return Ok(());
         }
-        match (results, values) {
-            ([], _) => {
+        match scalars.as_slice() {
+            [] => {
                 out.push_str("  ret void\n");
             }
-            ([only], [value]) => {
-                let _ = writeln!(
-                    out,
-                    "  ret {} {}",
-                    ty_text(program, *only)?,
-                    self.operand(*value)?
-                );
+            [(kind, operand)] => {
+                let _ = writeln!(out, "  ret {kind} {operand}");
             }
-            (many, values) => {
-                let whole = results_text(program, many)?;
+            many => {
                 let mut held = "poison".to_string();
-                for (slot, (value, ty)) in values.iter().zip(many).enumerate() {
-                    let operand = self.operand(*value)?;
-                    let ty = ty_text(program, *ty)?;
+                for (slot, (kind, operand)) in many.iter().enumerate() {
                     let temporary = self.names.take();
                     let _ = writeln!(
                         out,
-                        "  {temporary} = insertvalue {whole} {held}, {ty} {operand}, {slot}"
+                        "  {temporary} = insertvalue {whole} {held}, {kind} {operand}, {slot}"
                     );
                     held = temporary;
                 }
@@ -893,21 +1189,26 @@ impl<'a> Func<'a> {
         out.push_str("  unreachable\n");
     }
 
-    /// The arguments of a call of a function of the program.
+    /// The arguments of a call of a function of the program: every scalar of
+    /// every value, in order.
     fn argument_list(&self, args: &[ValueId]) -> Result<String, EmitError> {
         let mut out = String::new();
-        for (index, value) in args.iter().enumerate() {
-            if index > 0 {
-                out.push_str(", ");
+        let mut written = 0;
+        for value in args {
+            for (kind, operand) in self.typed(*value)? {
+                if written > 0 {
+                    out.push_str(", ");
+                }
+                written += 1;
+                let _ = write!(out, "{kind} noundef {operand}");
             }
-            let ty = ty_text(self.program, self.ty_of(*value)?)?;
-            let _ = write!(out, "{ty} noundef {}", self.operand(*value)?);
         }
         Ok(out)
     }
 
     /// The arguments of a call of a C function. An `i64` that crosses as C's
-    /// `int` is truncated first, which is a line of its own.
+    /// `int` is truncated first, and a variant of two constructors is extended
+    /// to a word; both are a line of their own.
     fn c_argument_list(
         &mut self,
         out: &mut String,
@@ -925,13 +1226,17 @@ impl<'a> Func<'a> {
                 return Err(EmitError::NotBuiltYet(STRUCT_ACROSS_C));
             };
             let ty = ctype_text(self.program, ctype)?;
+            let operand = self.operand(*value)?;
             if ctype == CType::Int {
-                let operand = self.operand(*value)?;
                 let temporary = self.names.take();
                 let _ = writeln!(out, "  {temporary} = trunc i64 {operand} to i32");
                 let _ = write!(list, "i32 noundef {temporary}");
+            } else if ctype_is_a_bit(self.program, ctype)? {
+                let temporary = self.names.take();
+                let _ = writeln!(out, "  {temporary} = zext i1 {operand} to {ty}");
+                let _ = write!(list, "{ty} noundef {temporary}");
             } else {
-                let _ = write!(list, "{ty} noundef {}", self.operand(*value)?);
+                let _ = write!(list, "{ty} noundef {operand}");
             }
         }
         Ok(list)
@@ -971,10 +1276,15 @@ impl<'a> Func<'a> {
         Ok(())
     }
 
-    /// The one value an instruction defines.
+    /// The number of the one value an instruction defines.
     fn one_result(&self, inst: &Inst) -> Result<u32, EmitError> {
+        Ok(self.one_result_value(inst)?.index())
+    }
+
+    /// The one value an instruction defines.
+    fn one_result_value(&self, inst: &Inst) -> Result<ValueId, EmitError> {
         match inst.results.as_slice() {
-            [only] => Ok(only.index()),
+            [only] => Ok(*only),
             other => Err(self.broken(format!(
                 "this instruction defines one value and {} are named",
                 other.len()
@@ -990,17 +1300,80 @@ impl<'a> Func<'a> {
         }
     }
 
-    /// What LLVM calls a value: its SSA name, or the text of the constant it
-    /// is.
+    /// The names a value of this function is bound to, one for each of its
+    /// scalars. A value an instruction does not define has none.
+    fn names_of(&self, value: ValueId) -> Result<Vec<String>, EmitError> {
+        let ty = self.ty_of(value)?;
+        Ok(names_for(value, scalars_of(self.program, ty)?))
+    }
+
+    /// The names a whole list of results is bound to, in order.
+    fn result_names(&self, values: &[ValueId]) -> Result<Vec<String>, EmitError> {
+        let mut found = Vec::with_capacity(values.len());
+        for value in values {
+            found.extend(self.names_of(*value)?);
+        }
+        Ok(found)
+    }
+
+    /// What LLVM calls a value: the names it is bound to, or the text of the
+    /// constant it is.
+    fn operands(&self, value: ValueId) -> Result<Vec<String>, EmitError> {
+        match self.constants.get(&value.index()) {
+            Some(found) => {
+                // A constant is checked against its type here, so that a wrong
+                // one cannot reach the text.
+                let want = scalars_of(self.program, self.ty_of(value)?)?;
+                if found.len() != want {
+                    return Err(self.broken(format!(
+                        "the value v{} is {want} scalars and {} are ready",
+                        value.index(),
+                        found.len()
+                    )));
+                }
+                Ok(found.clone())
+            }
+            None => self.names_of(value),
+        }
+    }
+
+    /// The one operand of a value of one scalar.
     fn operand(&self, value: ValueId) -> Result<String, EmitError> {
-        let number = value.index();
-        if !self.types.contains_key(&number) {
-            return Err(self.broken(format!("the value v{number} has no definition")));
+        match self.operands(value)?.as_slice() {
+            [only] => Ok(only.clone()),
+            many => Err(self.broken(format!(
+                "the value v{} is {} scalars and one is wanted here",
+                value.index(),
+                many.len()
+            ))),
         }
-        match self.constants.get(&number) {
-            Some(text) => Ok(text.clone()),
-            None => Ok(format!("%v{number}")),
+    }
+
+    /// One scalar of a value.
+    fn operand_at(&self, value: ValueId, index: usize) -> Result<String, EmitError> {
+        let found = self.operands(value)?;
+        match found.get(index) {
+            Some(only) => Ok(only.clone()),
+            None => Err(self.broken(format!(
+                "the value v{} has no scalar {index}",
+                value.index()
+            ))),
         }
+    }
+
+    /// The LLVM type and the operand of each scalar of a value.
+    fn typed(&self, value: ValueId) -> Result<Vec<(&'static str, String)>, EmitError> {
+        let kinds = scalar_types(self.program, self.ty_of(value)?)?;
+        let operands = self.operands(value)?;
+        if kinds.len() != operands.len() {
+            return Err(self.broken(format!(
+                "the value v{} is {} scalars and {} operands",
+                value.index(),
+                kinds.len(),
+                operands.len()
+            )));
+        }
+        Ok(kinds.into_iter().zip(operands).collect())
     }
 
     /// The number of a block of this function.
@@ -1020,6 +1393,14 @@ impl<'a> Func<'a> {
         Ok(found.params.iter().map(|(_, ty)| *ty).collect())
     }
 
+    /// The label the end of one block stands in.
+    fn end_label(&self, block: usize) -> Result<String, EmitError> {
+        match self.ends.get(block) {
+            Some(found) => Ok(found.clone()),
+            None => Err(self.broken(format!("no block has the number {block}"))),
+        }
+    }
+
     /// Says where something the emitter cannot make sense of is.
     fn broken(&self, what: impl Into<String>) -> EmitError {
         EmitError::Broken(format!(
@@ -1031,16 +1412,16 @@ impl<'a> Func<'a> {
     }
 }
 
-/// The label of one side of a `switch`: the block of the constructor, or the
-/// block that cannot be reached when a proof ruled the constructor out.
-fn label(target: Option<&Option<u32>>, missing: &str, needed: &mut bool) -> String {
-    match target {
-        Some(Some(number)) => format!("b{number}"),
-        _ => {
-            *needed = true;
-            missing.to_string()
-        }
+/// The names a value is bound to: `%vN` when it is one scalar, `%vN.0` and the
+/// rest when it is several.
+fn names_for(value: ValueId, count: usize) -> Vec<String> {
+    let number = value.index();
+    if count == 1 {
+        return vec![format!("%v{number}")];
     }
+    (0..count)
+        .map(|slot| format!("%v{number}.{slot}"))
+        .collect()
 }
 
 /// Where each call of this function that gives its results back through
@@ -1082,25 +1463,40 @@ fn landings(
     Ok(found)
 }
 
-/// The text of every value of a function that is a constant. LLVM has no
-/// instruction that moves a constant, so each one is an operand instead.
+/// What a value that writes no instruction comes out as.
+enum Constant {
+    /// Its operands are known.
+    Fixed(Vec<String>),
+    /// A `make`: its operands follow from the operands of its fields.
+    Make {
+        variant: VariantId,
+        ctor: u32,
+        fields: Vec<ValueId>,
+    },
+}
+
+/// The operands of every value of a function that writes no instruction. LLVM
+/// has no instruction that moves a constant, and a `make` is only its fields in
+/// their slots, so each one is an operand instead.
 fn constants(
     program: &Program,
     layouts: &Layouts,
+    types: &BTreeMap<u32, Ty>,
     function: &Function,
-) -> Result<BTreeMap<u32, String>, EmitError> {
+) -> Result<BTreeMap<u32, Vec<String>>, EmitError> {
     let broken = |what: String| EmitError::Broken(format!("in `{}`: {what}", function.name));
-    let mut found = BTreeMap::new();
+    let mut found: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+    let mut makes: BTreeMap<u32, (VariantId, u32, Vec<ValueId>)> = BTreeMap::new();
     for block in &function.blocks {
         for inst in &block.insts {
             let text = match &inst.op {
-                Op::ConstI64(word) => word.to_string(),
-                Op::ConstNull => "null".to_string(),
+                Op::ConstI64(word) => Constant::Fixed(vec![word.to_string()]),
+                Op::ConstNull => Constant::Fixed(vec!["null".to_string()]),
                 Op::ConstString(id) => {
                     if program.string(*id).is_none() {
                         return Err(broken(format!("no string has the id {}", id.index())));
                     }
-                    format!("@s.{}", id.index())
+                    Constant::Fixed(vec![format!("@s.{}", id.index())])
                 }
                 Op::ConstCode(id) => {
                     let callee = program
@@ -1121,42 +1517,23 @@ fn constants(
                             callee.name
                         )));
                     }
-                    format!("@f.{}", callee.name)
+                    Constant::Fixed(vec![format!("@f.{}", callee.name)])
                 }
                 Op::SizeOf(lay) => {
                     let size = layouts.of_lay(*lay).ok_or_else(|| {
                         broken("this sizeof is of nothing the program has".into())
                     })?;
-                    size.size.to_string()
+                    Constant::Fixed(vec![size.size.to_string()])
                 }
                 Op::Make {
                     variant,
                     ctor,
                     fields,
-                } => {
-                    let def = variant_def(program, *variant)?;
-                    let kind = variant_kind(def);
-                    if kind == VariantKind::Fields {
-                        return Err(EmitError::NotBuiltYet(VARIANT_WITH_A_FIELD));
-                    }
-                    if def.ctor(*ctor).is_none() {
-                        return Err(broken(format!(
-                            "the variant `{}` has no constructor {ctor}",
-                            def.name
-                        )));
-                    }
-                    if !fields.is_empty() {
-                        return Err(broken(format!(
-                            "the constructor {ctor} of `{}` holds no field",
-                            def.name
-                        )));
-                    }
-                    match kind {
-                        VariantKind::Bit if *ctor == 0 => "false".to_string(),
-                        VariantKind::Bit => "true".to_string(),
-                        _ => ctor.to_string(),
-                    }
-                }
+                } => Constant::Make {
+                    variant: *variant,
+                    ctor: *ctor,
+                    fields: fields.clone(),
+                },
                 _ => continue,
             };
             let [value] = inst.results.as_slice() else {
@@ -1165,42 +1542,197 @@ fn constants(
                     inst.results.len()
                 )));
             };
-            found.insert(value.index(), text);
+            match text {
+                Constant::Fixed(operands) => {
+                    found.insert(value.index(), operands);
+                }
+                Constant::Make {
+                    variant,
+                    ctor,
+                    fields,
+                } => {
+                    makes.insert(value.index(), (variant, ctor, fields));
+                }
+            }
         }
     }
+    resolve_makes(program, types, &makes, &mut found, function)?;
     Ok(found)
+}
+
+/// Works out the operands of every `make`. A field of one may be another, so
+/// the deepest is worked out first, on a stack of its own and not on the Rust
+/// stack.
+fn resolve_makes(
+    program: &Program,
+    types: &BTreeMap<u32, Ty>,
+    makes: &BTreeMap<u32, (VariantId, u32, Vec<ValueId>)>,
+    found: &mut BTreeMap<u32, Vec<String>>,
+    function: &Function,
+) -> Result<(), EmitError> {
+    let broken = |what: String| EmitError::Broken(format!("in `{}`: {what}", function.name));
+    let order: Vec<u32> = makes.keys().copied().collect();
+    for start in order {
+        let mut stack = vec![start];
+        while let Some(top) = stack.last().copied() {
+            if found.contains_key(&top) {
+                stack.pop();
+                continue;
+            }
+            let Some((variant, ctor, fields)) = makes.get(&top) else {
+                return Err(broken(format!("the value v{top} is no make")));
+            };
+            // A field that is a `make` of its own is worked out first.
+            let pending = fields.iter().find(|field| {
+                let number = field.index();
+                !found.contains_key(&number) && makes.contains_key(&number)
+            });
+            if let Some(field) = pending {
+                let number = field.index();
+                if stack.contains(&number) {
+                    return Err(broken(format!("the make of v{number} holds itself")));
+                }
+                stack.push(number);
+                continue;
+            }
+            let def = variant_def(program, *variant)?;
+            let Some(holds) = def.ctor(*ctor) else {
+                return Err(broken(format!(
+                    "the variant `{}` has no constructor {ctor}",
+                    def.name
+                )));
+            };
+            if holds.fields.len() != fields.len() {
+                return Err(broken(format!(
+                    "the constructor {ctor} of `{}` holds {} fields and this make has {}",
+                    def.name,
+                    holds.fields.len(),
+                    fields.len()
+                )));
+            }
+            let mut lists = Vec::with_capacity(fields.len());
+            for (field, want) in fields.iter().zip(&holds.fields) {
+                let number = field.index();
+                let Some(ty) = types.get(&number) else {
+                    return Err(broken(format!("the value v{number} has no definition")));
+                };
+                if ty != want {
+                    return Err(broken(format!(
+                        "the value v{number} is not the type the constructor {ctor} of `{}` holds",
+                        def.name
+                    )));
+                }
+                let operands = match found.get(&number) {
+                    Some(operands) => operands.clone(),
+                    None => names_for(*field, scalars_of(program, *ty)?),
+                };
+                lists.push(operands);
+            }
+            let operands = make_operands(program, *variant, *ctor, &lists)?;
+            found.insert(top, operands);
+            stack.pop();
+        }
+    }
+    Ok(())
 }
 
 /// The edges into each block of a function, in the order the emitter writes
 /// them. The block a constructor a proof ruled out goes to takes nothing, so
 /// it is left out here.
-fn edges(function: &Function) -> Result<Vec<Vec<Edge>>, EmitError> {
+fn edges(
+    program: &Program,
+    types: &BTreeMap<u32, Ty>,
+    function: &Function,
+) -> Result<Vec<Vec<Edge>>, EmitError> {
     let broken = |what: String| EmitError::Broken(format!("in `{}`: {what}", function.name));
     let mut edges: Vec<Vec<Edge>> = (0..function.blocks.len()).map(|_| Vec::new()).collect();
     for (index, block) in function.blocks.iter().enumerate() {
-        let from = u32::try_from(index)
-            .map_err(|_| broken("the function has more blocks than can be named".to_string()))?;
-        let going: Vec<(BlockId, Vec<ValueId>)> = match &block.end {
-            End::Jump { to, args } => vec![(*to, args.clone())],
-            // An arm of a `switch` takes the fields of its constructor, and a
-            // constructor with a field is M5.B7, so nothing is carried today.
-            //
-            // M5.B7: once arms carry fields, two arms into one block that
-            // takes parameters cannot stay two edges from one block. One
-            // predecessor cannot give two `phi` entries with different values,
-            // so each such arm needs a block of its own that jumps on.
-            End::Switch { arms, .. } => arms
-                .iter()
-                .map(|(_, target)| (*target, Vec::new()))
-                .collect(),
+        let going: Vec<(BlockId, Edge)> = match &block.end {
+            End::Jump { to, args } => vec![(
+                *to,
+                Edge::Jump {
+                    from: index,
+                    args: args.clone(),
+                },
+            )],
+            // An arm carries the fields of its constructor, and a constructor
+            // that holds fields needs an edge block of its own: one predecessor
+            // cannot give one `phi` two values.
+            End::Switch { on, arms } => {
+                let variant = match types.get(&on.index()) {
+                    Some(Ty::Variant(id)) => Some(*id),
+                    _ => None,
+                };
+                arms.iter()
+                    .map(|(ctor, target)| {
+                        let holds = variant
+                            .and_then(|id| program.variant(id))
+                            .and_then(|def| def.ctor(*ctor))
+                            .is_some_and(|found| !found.fields.is_empty());
+                        let edge = if holds {
+                            Edge::Arm {
+                                from: index,
+                                on: *on,
+                                ctor: *ctor,
+                            }
+                        } else {
+                            Edge::Jump {
+                                from: index,
+                                args: Vec::new(),
+                            }
+                        };
+                        (*target, edge)
+                    })
+                    .collect()
+            }
             _ => Vec::new(),
         };
-        for (to, args) in going {
+        for (to, edge) in going {
             let slot = edges
                 .get_mut(to.index() as usize)
                 .ok_or_else(|| broken(format!("no block has the number {}", to.index())))?;
-            slot.push(Edge { from, args });
+            slot.push(edge);
         }
     }
     Ok(edges)
+}
+
+/// The label the end of each block stands in. A load or a store of a variant
+/// with fields splits its block, so what comes after it stands in the join of
+/// the last one.
+fn ends(program: &Program, types: &BTreeMap<u32, Ty>, function: &Function) -> Vec<String> {
+    let mut found = Vec::with_capacity(function.blocks.len());
+    for (index, block) in function.blocks.iter().enumerate() {
+        let mut label = format!("b{index}");
+        for (number, inst) in block.insts.iter().enumerate() {
+            let moved = match &inst.op {
+                Op::Load { ty, .. } => *ty,
+                Op::Store { value, .. } => match types.get(&value.index()) {
+                    Some(ty) => *ty,
+                    // A value with no definition is a broken program, which the
+                    // writing of the instruction says; nothing splits here.
+                    None => continue,
+                },
+                _ => continue,
+            };
+            if splits(program, moved) {
+                label = format!("b{index}.i{number}.join");
+            }
+        }
+        found.push(label);
+    }
+    found
+}
+
+/// True when moving a value of this type to or from memory splits the block it
+/// stands in. Only a variant with fields does: its tag says which constructor
+/// is read or written.
+fn splits(program: &Program, ty: Ty) -> bool {
+    let Ty::Variant(id) = ty else {
+        return false;
+    };
+    match variant_def(program, id) {
+        Ok(def) => variant_kind(def) == VariantKind::Fields,
+        Err(_) => false,
+    }
 }

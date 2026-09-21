@@ -29,29 +29,28 @@ use lus_backend::rir::verify::verify;
 /// The programs the emitter builds today. A package moves a name here from
 /// [`NOT_BUILT_YET`] when it can build it.
 const RUNS: &[&str] = &[
+    "add_checked",
+    "array_sum",
+    "binary_search",
     "closure",
     "cycle_many_results",
     "exit_status",
     "hello",
+    "nested_variant",
+    "option",
+    "struct_memory",
     "sum_loop",
     "switch_less",
     "tail_cycle",
     "three_results",
+    "unreachable_arm",
+    "variant_memory",
+    "variant_moves",
 ];
 
-/// The programs that wait for a later package: the ones with a variant that
-/// holds a field, a memory op, a checked op (M5.B7) or a struct across C
-/// (M6.B1).
-const NOT_BUILT_YET: &[&str] = &[
-    "add_checked",
-    "array_sum",
-    "binary_search",
-    "nested_variant",
-    "option",
-    "struct_memory",
-    "struct_to_c",
-    "unreachable_arm",
-];
+/// The programs that wait for a later package: the ones that hand a struct to
+/// a C function or take one back (M6.B1).
+const NOT_BUILT_YET: &[&str] = &["struct_to_c"];
 
 /// The time a test program gets before it is killed. Every program of the
 /// folder is a fraction of a second; this is only there so that a program that

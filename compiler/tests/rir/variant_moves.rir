@@ -1,0 +1,181 @@
+// variant_moves.rir
+// What it shows: a variant with fields wherever a value can go. It is a
+// parameter and a result, one of several results, a block parameter that two
+// edges meet at, the value two arms of one `switch` carry into one block, and
+// the state a recursion cycle carries through `tailcall`, once with two
+// scalars, which still fit the registers, and once with four, which do not.
+// What it stands for: `Option(u64)` of prelude.lus passed around by the
+// programs of examples/: a loop whose state is an Option, a function that
+// gives back a pair of them, and a `match` whose two branches bind the same
+// field and go on together.
+// What it prints: 5, 9, none, 8, 7, 1, 2, none and 6.
+
+variant Dec { yes; no; }
+variant OptionI64 { some(i64); none; }
+variant TwoWays { left(i64); right(i64); }
+symbol puts(ptr) -> int
+symbol putchar(int) -> int
+string s0 = "none"
+
+// Prints an i64 in decimal, with no line end. There is no `div` op, so ten is
+// taken away again and again: what is left under ten is the last digit, and
+// the count of the subtractions is the rest of the number, printed by one
+// recursive call.
+function print_u64(v0: i64) -> () {
+b0(v0: i64):
+    v1 = const 0
+    jump b1(v0, v1)
+b1(v2: i64, v3: i64):
+    v4 = const 10
+    v5 = less v2, v4 : Dec
+    switch v5 { yes => b2, no => b3 }
+b2():
+    v6 = const 0
+    v7 = equal v3, v6 : Dec
+    switch v7 { yes => b4, no => b5 }
+b3():
+    v8 = sub nowrap v2, v4
+    v9 = const 1
+    v10 = add nowrap v3, v9
+    jump b1(v8, v10)
+b4():
+    v11 = const 48
+    v12 = add nowrap v2, v11
+    v13 = callsymbol putchar(v12)
+    return
+b5():
+    call print_u64(v3)
+    jump b4()
+}
+
+// The number and a line end.
+function print_line(v0: i64) -> () {
+b0(v0: i64):
+    call print_u64(v0)
+    v1 = const 10
+    v2 = callsymbol putchar(v1)
+    return
+}
+
+// A variant as a parameter.
+function show(v0: OptionI64) -> () {
+b0(v0: OptionI64):
+    switch v0 { some => b1, none => b2 }
+b1(v1: i64):
+    call print_line(v1)
+    return
+b2():
+    v2 = string s0
+    v3 = callsymbol puts(v2)
+    return
+}
+
+// A cycle whose state is a variant: two scalars for the Option and one for
+// the count, so the results still come back in registers.
+function down(v0: OptionI64, v1: i64) -> (OptionI64) cycle 0 {
+b0(v0: OptionI64, v1: i64):
+    v2 = const 0
+    v3 = equal v1, v2 : Dec
+    switch v3 { yes => b1, no => b2 }
+b1():
+    return v0
+b2():
+    v4 = const 1
+    v5 = sub nowrap v1, v4
+    tailcall up(v0, v5)
+}
+
+function up(v0: OptionI64, v1: i64) -> (OptionI64) cycle 0 {
+b0(v0: OptionI64, v1: i64):
+    tailcall down(v0, v1)
+}
+
+// A cycle whose results are two Options, which is four scalars: past what the
+// registers hold, so the cycle writes them to the address it is given.
+function wide_down(v0: i64) -> (OptionI64, OptionI64) cycle 1 {
+b0(v0: i64):
+    v1 = const 0
+    v2 = equal v0, v1 : Dec
+    switch v2 { yes => b1, no => b2 }
+b1():
+    v3 = const 9
+    v4 = make OptionI64.some(v3)
+    v5 = make OptionI64.none()
+    return v4, v5
+b2():
+    v6 = const 1
+    v7 = sub nowrap v0, v6
+    tailcall wide_up(v7)
+}
+
+function wide_up(v0: i64) -> (OptionI64, OptionI64) cycle 1 {
+b0(v0: i64):
+    tailcall wide_down(v0)
+}
+
+// A variant among several results.
+function spread(v0: i64) -> (i64, OptionI64) {
+b0(v0: i64):
+    v1 = make OptionI64.some(v0)
+    v2 = const 1
+    v3 = add nowrap v0, v2
+    return v3, v1
+}
+
+// Two arms of one `switch` into one block that takes a parameter. Each arm
+// carries the field of its own constructor, so each needs an edge of its own.
+function pick(v0: TwoWays) -> (i64) {
+b0(v0: TwoWays):
+    switch v0 { left => b1, right => b1 }
+b1(v1: i64):
+    return v1
+}
+
+// A block parameter that is a variant, from two edges.
+function choose(v0: i64) -> () {
+b0(v0: i64):
+    v1 = const 0
+    v2 = equal v0, v1 : Dec
+    switch v2 { yes => b1, no => b2 }
+b1():
+    v3 = make OptionI64.none()
+    jump b3(v3)
+b2():
+    v4 = make OptionI64.some(v0)
+    jump b3(v4)
+b3(v5: OptionI64):
+    call show(v5)
+    return
+}
+
+function start() -> () {
+b0():
+    v0 = const 5
+    v1 = make OptionI64.some(v0)
+    v2 = const 4
+    v3 = call down(v1, v2)
+    call show(v3)
+    v4 = const 3
+    v5, v6 = call wide_down(v4)
+    call show(v5)
+    call show(v6)
+    v7 = const 7
+    v8, v9 = call spread(v7)
+    call print_line(v8)
+    call show(v9)
+    v10 = const 1
+    v11 = make TwoWays.right(v10)
+    v12 = call pick(v11)
+    call print_line(v12)
+    v13 = const 2
+    v14 = make TwoWays.left(v13)
+    v15 = call pick(v14)
+    call print_line(v15)
+    v16 = const 0
+    call choose(v16)
+    v17 = const 6
+    call choose(v17)
+    return
+}
+
+main = start

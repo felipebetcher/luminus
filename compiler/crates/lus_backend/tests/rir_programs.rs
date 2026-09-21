@@ -96,6 +96,8 @@ fn the_folder_holds_the_programs() {
             "tail_cycle",
             "three_results",
             "unreachable_arm",
+            "variant_memory",
+            "variant_moves",
         ]
     );
 }

@@ -1,13 +1,15 @@
-//! LLVM IR for functions, blocks, scalars, calls and tail calls (M5.B5).
+//! LLVM IR for a whole program (M5.B5, M5.B7): functions, blocks, scalars,
+//! calls, tail calls, variants and memory.
 //!
 //! One program is one module, as text, for one target. [`emit`] expects a
 //! program the verifier of m5.md A5 accepted; on one it did not it gives back
 //! [`EmitError::Broken`] with the place, and it never panics.
 //!
-//! Three things wait for a later package and give back
-//! [`EmitError::NotBuiltYet`]: a variant that holds a field and the four
-//! memory ops (M5.B7), and a `callsymbol` that takes or gives back a struct
-//! (M6.B1).
+//! One thing waits for a later package and gives back
+//! [`EmitError::NotBuiltYet`]: a `callsymbol` that takes or gives back a
+//! struct, which needs the C ABI of the target (M6.B1). A variant with fields
+//! that crosses to C is such a struct; one with no field is a word and crosses
+//! today.
 
 pub mod facts;
 pub mod func;

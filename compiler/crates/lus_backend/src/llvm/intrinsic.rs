@@ -80,30 +80,21 @@ impl Checked {
     }
 }
 
-/// What a checked op gives: the answer, wrapped, and the bit that says it
-/// wrapped.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Overflow {
-    /// The name of the `i64` the op comes out as when it does not wrap.
-    pub sum: String,
-    /// The name of the `i1` that is 1 when it wrapped.
-    pub wrapped: String,
-}
-
-/// Writes the overflow intrinsic of a checked add or multiply and gives the
-/// names of its two halves. `a` and `b` are `i64` operands. The variant these
-/// two make is M5.B7, which calls this and builds it.
+/// Writes the overflow intrinsic of a checked add or multiply and binds its two
+/// halves. `operands` are the two `i64` the op is on, and `into` the names the
+/// sum and the bit that says it wrapped are bound to: they are the slot and the
+/// tag of the option the op gives back, so there is no branch.
 pub fn checked_overflow(
     out: &mut String,
     names: &mut Names,
     used: &mut Used,
     which: Checked,
-    a: &str,
-    b: &str,
-) -> Overflow {
+    operands: (&str, &str),
+    into: (&str, &str),
+) {
+    let (a, b) = operands;
+    let (sum, wrapped) = into;
     let pair = names.take();
-    let sum = names.take();
-    let wrapped = names.take();
     used.add(which.intrinsic());
     let _ = writeln!(
         out,
@@ -112,7 +103,6 @@ pub fn checked_overflow(
     );
     let _ = writeln!(out, "  {sum} = extractvalue {{ i64, i1 }} {pair}, 0");
     let _ = writeln!(out, "  {wrapped} = extractvalue {{ i64, i1 }} {pair}, 1");
-    Overflow { sum, wrapped }
 }
 
 #[cfg(test)]
@@ -138,14 +128,19 @@ mod tests {
         let mut out = String::new();
         let mut names = Names::new();
         let mut used = Used::default();
-        let found = checked_overflow(&mut out, &mut names, &mut used, Checked::Add, "%v0", "%v1");
-        assert_eq!(found.sum, "%t.1");
-        assert_eq!(found.wrapped, "%t.2");
+        checked_overflow(
+            &mut out,
+            &mut names,
+            &mut used,
+            Checked::Add,
+            ("%v0", "%v1"),
+            ("%v2.1", "%v2.0"),
+        );
         assert_eq!(
             out,
             "  %t.0 = call { i64, i1 } @llvm.uadd.with.overflow.i64(i64 %v0, i64 %v1)\n\
-             \x20 %t.1 = extractvalue { i64, i1 } %t.0, 0\n\
-             \x20 %t.2 = extractvalue { i64, i1 } %t.0, 1\n"
+             \x20 %v2.1 = extractvalue { i64, i1 } %t.0, 0\n\
+             \x20 %v2.0 = extractvalue { i64, i1 } %t.0, 1\n"
         );
         assert_eq!(
             used.declarations(),
@@ -158,7 +153,14 @@ mod tests {
         let mut out = String::new();
         let mut names = Names::new();
         let mut used = Used::default();
-        checked_overflow(&mut out, &mut names, &mut used, Checked::Mul, "7", "%v1");
+        checked_overflow(
+            &mut out,
+            &mut names,
+            &mut used,
+            Checked::Mul,
+            ("7", "%v1"),
+            ("%v2.1", "%v2.0"),
+        );
         assert!(out.contains("@llvm.umul.with.overflow.i64(i64 7, i64 %v1)"));
         assert_eq!(Checked::Mul.intrinsic(), Intrinsic::MulOverflow);
     }

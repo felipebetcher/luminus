@@ -20,38 +20,32 @@ use lus_backend::rir::{
 };
 
 /// The programs of `compiler/tests/rir/` that this package builds.
-const BUILT: [&str; 8] = [
+const BUILT: [&str; 17] = [
+    "add_checked",
+    "array_sum",
+    "binary_search",
     "closure",
     "cycle_many_results",
     "exit_status",
     "hello",
+    "nested_variant",
+    "option",
+    "struct_memory",
     "sum_loop",
     "switch_less",
     "tail_cycle",
     "three_results",
+    "unreachable_arm",
+    "variant_memory",
+    "variant_moves",
 ];
 
 /// The programs of `compiler/tests/rir/` that wait for a later package, each
 /// with what the emitter says about it.
-const WAITING: [(&str, &str); 8] = [
-    ("add_checked", "`add checked`"),
-    (
-        "array_sum",
-        "the memory ops `fieldaddr`, `elemaddr`, `load` and `store`",
-    ),
-    ("binary_search", "a variant that holds a field"),
-    ("nested_variant", "a variant that holds a field"),
-    ("option", "a variant that holds a field"),
-    (
-        "struct_memory",
-        "the memory ops `fieldaddr`, `elemaddr`, `load` and `store`",
-    ),
-    (
-        "struct_to_c",
-        "a `callsymbol` that takes or gives back a struct",
-    ),
-    ("unreachable_arm", "`add checked`"),
-];
+const WAITING: [(&str, &str); 1] = [(
+    "struct_to_c",
+    "a `callsymbol` that takes or gives back a struct",
+)];
 
 /// Where the snapshots live.
 fn snapshots() -> PathBuf {
@@ -145,6 +139,98 @@ fn closure_has_its_ir() {
 #[test]
 fn cycle_many_results_has_its_ir() {
     snapshot_test_program("cycle_many_results");
+}
+
+#[test]
+fn option_has_its_ir() {
+    snapshot_test_program("option");
+}
+
+#[test]
+fn nested_variant_has_its_ir() {
+    snapshot_test_program("nested_variant");
+}
+
+#[test]
+fn add_checked_has_its_ir() {
+    snapshot_test_program("add_checked");
+}
+
+#[test]
+fn unreachable_arm_has_its_ir() {
+    snapshot_test_program("unreachable_arm");
+}
+
+#[test]
+fn array_sum_has_its_ir() {
+    snapshot_test_program("array_sum");
+}
+
+#[test]
+fn binary_search_has_its_ir() {
+    snapshot_test_program("binary_search");
+}
+
+#[test]
+fn struct_memory_has_its_ir() {
+    snapshot_test_program("struct_memory");
+}
+
+#[test]
+fn variant_moves_has_its_ir() {
+    snapshot_test_program("variant_moves");
+}
+
+#[test]
+fn variant_memory_has_its_ir() {
+    snapshot_test_program("variant_memory");
+}
+
+#[test]
+fn without_the_facts_no_address_is_inbounds() {
+    // `inbounds` on a field address and on an element address is a fact a
+    // proof gave, so `--no-attributes` drops both.
+    for (name, address) in [
+        ("struct_memory", "getelementptr i8, ptr"),
+        ("array_sum", "getelementptr [8 x i8], ptr"),
+    ] {
+        let found = match ir(name, &test_program(name), Target::Arm64Apple, false) {
+            Ok(found) => found,
+            Err(error) => panic!("{name} has no LLVM IR: {error}"),
+        };
+        lus_testkit::snapshot(&snapshots().join(format!("{name}_no_facts.ll")), &found);
+        assert!(found.contains(address), "{name} came out as:\n{found}");
+        // Neither program has a result through memory, which is the one
+        // `inbounds` that is no fact of a proof.
+        assert!(
+            !found.contains("getelementptr inbounds"),
+            "{name} came out as:\n{found}"
+        );
+    }
+    // With the facts on, both kinds of address are `inbounds`.
+    let found = match ir(
+        "struct_memory",
+        &test_program("struct_memory"),
+        Target::Arm64Apple,
+        true,
+    ) {
+        Ok(found) => found,
+        Err(error) => panic!("struct_memory has no LLVM IR: {error}"),
+    };
+    assert!(found.contains("getelementptr inbounds i8, ptr"), "{found}");
+    let found = match ir(
+        "array_sum",
+        &test_program("array_sum"),
+        Target::Arm64Apple,
+        true,
+    ) {
+        Ok(found) => found,
+        Err(error) => panic!("array_sum has no LLVM IR: {error}"),
+    };
+    assert!(
+        found.contains("getelementptr inbounds [8 x i8], ptr"),
+        "{found}"
+    );
 }
 
 #[test]
@@ -496,6 +582,46 @@ fn a_cycle_of_up_to_three_results_stays_in_registers_and_a_larger_one_does_not()
     }
 }
 
+#[test]
+fn a_cycle_that_carries_a_variant_builds_without_the_optimiser() {
+    // A `musttail` whose result is a literal struct is the one shape M5.B5
+    // found a threshold in, and `-O2` hides it. `variant_moves` has both sides
+    // of that line: a cycle that gives back one Option, which is two scalars
+    // and comes back in registers, and one that gives back two, which is four
+    // and goes through the address the cycle is handed. The suite runs the
+    // program; this builds it at `-O0` for both targets, where LLVM refuses a
+    // `musttail` it would have to return through memory of its own.
+    let folder = temporary("llvm_variant_cycle");
+    let text = test_program("variant_moves");
+    for target in [Target::Arm64Apple, Target::X8664Linux] {
+        let found = match ir("variant_moves", &text, target, true) {
+            Ok(found) => found,
+            Err(error) => panic!("variant_moves has no LLVM IR for {target:?}: {error}"),
+        };
+        assert!(
+            found.contains("musttail call tailcc noundef { i1, i64 }"),
+            "the small cycle does not keep its results in registers:\n{found}"
+        );
+        assert!(
+            found.contains("musttail call tailcc void @f.wide_up(ptr noundef %ret"),
+            "the wide cycle does not pass the address on:\n{found}"
+        );
+        let path = folder.join(format!("variant_moves.{}.ll", target.triple()));
+        if let Err(error) = fs::write(&path, &found) {
+            panic!("cannot write {}: {error}", path.display());
+        }
+        let mut extra = vec!["-O0"];
+        if target == Target::X8664Linux {
+            extra.extend(["-target", "x86_64-unknown-linux-gnu"]);
+        }
+        compiles(
+            &path,
+            &extra,
+            &folder.join(format!("variant_moves.{}.o", target.triple())),
+        );
+    }
+}
+
 /// A cycle whose functions give nothing back, called from outside it.
 const VOID_CYCLE: &str = r#"
 variant Dec { yes; no; }
@@ -534,6 +660,107 @@ main = start
 #[test]
 fn a_call_from_outside_a_cycle_uses_the_cycle_s_convention() {
     snapshot("void_cycle", VOID_CYCLE, Target::Arm64Apple, true);
+}
+
+/// A cycle whose one result is a variant of four scalars.
+const WIDE_VARIANT: &str = r#"
+variant Dec { yes; no; }
+variant Wide { full(i64, ptr, i64); empty; }
+
+// One result, and four scalars: more than the registers of a `musttail` hold,
+// so the cycle writes to the address it is given and the literal struct of
+// that one result is a struct all the same.
+function walk(v0: i64, v1: ptr) -> (Wide) cycle 0 {
+b0(v0: i64, v1: ptr):
+    v2 = const 0
+    v3 = equal v0, v2 : Dec
+    switch v3 { yes => b1, no => b2 }
+b1():
+    v4 = make Wide.full(v0, v1, v0)
+    return v4
+b2():
+    v5 = const 1
+    v6 = sub nowrap v0, v5
+    tailcall back(v6, v1)
+}
+
+function back(v0: i64, v1: ptr) -> (Wide) cycle 0 {
+b0(v0: i64, v1: ptr):
+    tailcall walk(v0, v1)
+}
+
+function start() -> () {
+b0():
+    v0 = const 2
+    v1 = null
+    v2 = call walk(v0, v1)
+    switch v2 { full => b1, empty => b2 }
+b1(v3: i64, v4: ptr, v5: i64):
+    return
+b2():
+    return
+}
+
+main = start
+"#;
+
+#[test]
+fn one_result_of_many_scalars_in_a_cycle_goes_through_memory() {
+    snapshot("wide_variant", WIDE_VARIANT, Target::Arm64Apple, true);
+    let found = match ir("wide_variant", WIDE_VARIANT, Target::Arm64Apple, true) {
+        Ok(found) => found,
+        Err(error) => panic!("wide_variant has no LLVM IR: {error}"),
+    };
+    // The struct of one result is a struct, and the cycle hands its address on.
+    assert!(found.contains("alloca { i1, i64, ptr, i64 }"), "{found}");
+    assert!(
+        found.contains("define internal tailcc void @f.walk(ptr noundef %ret"),
+        "{found}"
+    );
+    assert!(
+        found.contains("musttail call tailcc void @f.back(ptr noundef %ret"),
+        "{found}"
+    );
+}
+
+/// A variant with no field on both sides of the C boundary.
+const VARIANT_TO_C: &str = r#"
+variant Dec { yes; no; }
+variant Colour { red; green; blue; }
+symbol ask(Dec) -> Dec
+symbol paint(Colour) -> Colour
+
+// A variant with no field is a word where it crosses to C: the `i1` of two
+// constructors is extended on the way out and truncated on the way in, and
+// the `i64` of three is a word already.
+function start() -> () {
+b0():
+    v0 = make Dec.yes()
+    v1 = callsymbol ask(v0)
+    switch v1 { yes => b1, no => b2 }
+b1():
+    v2 = make Colour.green()
+    v3 = callsymbol paint(v2)
+    return
+b2():
+    return
+}
+
+main = start
+"#;
+
+#[test]
+fn a_variant_with_no_field_crosses_to_c_as_a_word() {
+    snapshot("variant_to_c", VARIANT_TO_C, Target::Arm64Apple, true);
+    let found = match ir("variant_to_c", VARIANT_TO_C, Target::Arm64Apple, true) {
+        Ok(found) => found,
+        Err(error) => panic!("variant_to_c has no LLVM IR: {error}"),
+    };
+    assert!(found.contains("declare i64 @ask(i64 noundef)"), "{found}");
+    assert!(found.contains("zext i1 false to i64"), "{found}");
+    assert!(found.contains("trunc i64"), "{found}");
+    // The variant of three constructors is a word on both sides.
+    assert!(found.contains("call i64 @paint(i64 noundef 1)"), "{found}");
 }
 
 // What waits for a later package, and what is broken.
@@ -813,6 +1040,190 @@ fn a_variant_of_fewer_than_two_constructors_is_broken() {
     });
     let where_ = broken_place(&program);
     assert!(where_.contains("One"), "{where_}");
+}
+
+/// `OptionI64`, whose first constructor holds one machine word.
+fn option() -> VariantDef {
+    VariantDef {
+        name: "OptionI64".to_string(),
+        ctors: vec![
+            CtorDef {
+                name: "some".to_string(),
+                fields: vec![Ty::I64],
+            },
+            CtorDef {
+                name: "none".to_string(),
+                fields: Vec::new(),
+            },
+        ],
+    }
+}
+
+#[test]
+fn a_make_of_the_wrong_number_of_fields_is_broken() {
+    let mut program = one_block(vec![Inst {
+        results: vec![ValueId::new(0)],
+        op: Op::Make {
+            variant: VariantId::new(0),
+            ctor: 0,
+            fields: Vec::new(),
+        },
+    }]);
+    program.variants.push(option());
+    let where_ = broken_place(&program);
+    assert!(
+        where_.contains("OptionI64") && where_.contains("1 fields"),
+        "{where_}"
+    );
+}
+
+#[test]
+fn a_make_of_a_field_of_the_wrong_type_is_broken() {
+    let mut program = one_block(vec![
+        Inst {
+            results: vec![ValueId::new(0)],
+            op: Op::ConstNull,
+        },
+        Inst {
+            results: vec![ValueId::new(1)],
+            op: Op::Make {
+                variant: VariantId::new(0),
+                ctor: 0,
+                fields: vec![ValueId::new(0)],
+            },
+        },
+    ]);
+    program.variants.push(option());
+    let where_ = broken_place(&program);
+    assert!(
+        where_.contains("v0") && where_.contains("OptionI64"),
+        "{where_}"
+    );
+}
+
+#[test]
+fn a_load_from_something_that_is_not_an_address_is_broken() {
+    let program = one_block(vec![
+        Inst {
+            results: vec![ValueId::new(0)],
+            op: Op::ConstI64(8),
+        },
+        Inst {
+            results: vec![ValueId::new(1)],
+            op: Op::Load {
+                from: ValueId::new(0),
+                ty: Ty::I64,
+            },
+        },
+    ]);
+    let where_ = broken_place(&program);
+    assert!(where_.contains("v0") && where_.contains("load"), "{where_}");
+}
+
+#[test]
+fn a_store_of_a_value_that_is_defined_nowhere_is_broken() {
+    let program = one_block(vec![
+        Inst {
+            results: vec![ValueId::new(0)],
+            op: Op::ConstNull,
+        },
+        Inst {
+            results: Vec::new(),
+            op: Op::Store {
+                to: ValueId::new(0),
+                value: ValueId::new(4),
+            },
+        },
+    ]);
+    let where_ = broken_place(&program);
+    assert!(where_.contains("v4"), "{where_}");
+}
+
+#[test]
+fn a_store_that_names_a_result_is_broken() {
+    // A store gives nothing back, so a value bound to one is a program the
+    // emitter cannot write.
+    let program = one_block(vec![
+        Inst {
+            results: vec![ValueId::new(0)],
+            op: Op::ConstNull,
+        },
+        Inst {
+            results: vec![ValueId::new(1)],
+            op: Op::Store {
+                to: ValueId::new(0),
+                value: ValueId::new(0),
+            },
+        },
+    ]);
+    let where_ = broken_place(&program);
+    assert!(where_.contains("store"), "{where_}");
+}
+
+#[test]
+fn a_field_a_struct_does_not_have_is_broken() {
+    let mut program = one_block(vec![
+        Inst {
+            results: vec![ValueId::new(0)],
+            op: Op::ConstNull,
+        },
+        Inst {
+            results: vec![ValueId::new(1)],
+            op: Op::FieldAddr {
+                base: ValueId::new(0),
+                of: lus_backend::rir::LayoutId::new(0),
+                field: 5,
+            },
+        },
+    ]);
+    program.layouts.push(lus_backend::rir::StructDef {
+        name: "Pair".to_string(),
+        fields: vec![
+            lus_backend::rir::Lay::Leaf(Ty::I64),
+            lus_backend::rir::Lay::Leaf(Ty::I64),
+        ],
+    });
+    let where_ = broken_place(&program);
+    assert!(where_.contains("field 5"), "{where_}");
+}
+
+#[test]
+fn an_arm_for_a_constructor_the_variant_does_not_have_is_broken() {
+    let mut program = Program::new();
+    program.variants.push(decision());
+    program.functions.push(Function {
+        name: "start".to_string(),
+        results: Vec::new(),
+        blocks: vec![
+            Block {
+                params: Vec::new(),
+                insts: vec![Inst {
+                    results: vec![ValueId::new(0)],
+                    op: Op::Make {
+                        variant: VariantId::new(0),
+                        ctor: 0,
+                        fields: Vec::new(),
+                    },
+                }],
+                end: End::Switch {
+                    on: ValueId::new(0),
+                    arms: vec![(7, lus_backend::rir::BlockId::new(1))],
+                },
+            },
+            Block {
+                params: Vec::new(),
+                insts: Vec::new(),
+                end: End::Return(Vec::new()),
+            },
+        ],
+        cycle: None,
+        facts: FunctionFacts::default(),
+    });
+    let where_ = broken_place(&program);
+    assert!(
+        where_.contains("Dec") && where_.contains("constructor 7"),
+        "{where_}"
+    );
 }
 
 #[test]

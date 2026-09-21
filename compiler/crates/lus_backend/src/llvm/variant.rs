@@ -1,2 +1,542 @@
-//! Variants in LLVM IR: in registers when they fit, in memory otherwise
-//! (M5.B7).
+//! A variant in registers (M5.B7): the scalars it is held in and the slots its
+//! constructors share.
+//!
+//! A variant with fields is always a list of SSA scalars: its tag, then its
+//! slots. It never lives in an `alloca`, because the address of one's own
+//! `alloca` must not reach a `musttail` callee, and a variant is exactly what
+//! the state of a loop in a cycle carries.
+//!
+//! The slots follow one rule: go through the constructors in order and through
+//! the scalars of each in order; a scalar takes the first slot of its LLVM type
+//! that this constructor has not taken yet, and a new slot at the end when
+//! there is none. So `Option` of `i64` is `i1, i64`, and `A(i64) | B(ptr)` is
+//! `i1, i64, ptr`.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::llvm::EmitError;
+use crate::llvm::ty::variant_def;
+use crate::rir::{Program, Ty, VariantDef, VariantId};
+
+/// The LLVM type of a machine word.
+pub const WORD: &str = "i64";
+
+/// The LLVM type of an address.
+pub const ADDRESS: &str = "ptr";
+
+/// The LLVM type of a tag of two constructors.
+pub const BIT: &str = "i1";
+
+/// What a slot holds where a constructor does not use it. It is never
+/// `poison`: every parameter and every result of the program is `noundef`.
+pub fn zero_of(kind: &str) -> &'static str {
+    match kind {
+        BIT => "false",
+        ADDRESS => "null",
+        _ => "0",
+    }
+}
+
+/// Where every scalar of a variant sits: the type of the tag, the type of each
+/// slot, and the slots each field of each constructor takes.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Slots {
+    tag: &'static str,
+    slots: Vec<&'static str>,
+    /// For each constructor, for each of its fields, the slot of each scalar of
+    /// that field.
+    ctors: Vec<Vec<Vec<usize>>>,
+}
+
+impl Slots {
+    /// The LLVM type of the tag: an `i1` for two constructors, an `i64` for
+    /// more.
+    pub fn tag(&self) -> &'static str {
+        self.tag
+    }
+
+    /// The LLVM type of each slot, in order.
+    pub fn slots(&self) -> &[&'static str] {
+        &self.slots
+    }
+
+    /// The LLVM type of every scalar a value of the variant takes: the tag,
+    /// then the slots.
+    pub fn scalar_types(&self) -> Vec<&'static str> {
+        let mut out = Vec::with_capacity(self.slots.len() + 1);
+        out.push(self.tag);
+        out.extend_from_slice(&self.slots);
+        out
+    }
+
+    /// The slots each field of one constructor takes, or `None` when the
+    /// variant has no such constructor.
+    pub fn ctor(&self, ctor: u32) -> Option<&[Vec<usize>]> {
+        self.ctors.get(ctor as usize).map(Vec::as_slice)
+    }
+
+    /// The tag of one constructor, as LLVM reads it.
+    pub fn tag_value(&self, ctor: u32) -> String {
+        if self.tag == BIT {
+            if ctor == 0 { "false" } else { "true" }.to_string()
+        } else {
+            ctor.to_string()
+        }
+    }
+
+    /// Which scalar of a constructor takes one slot, as the index of that
+    /// scalar among all the scalars of the constructor, or `None` when the
+    /// constructor leaves the slot alone.
+    pub fn scalar_in(&self, ctor: u32, slot: usize) -> Option<usize> {
+        let fields = self.ctor(ctor)?;
+        let mut number = 0usize;
+        for field in fields {
+            for taken in field {
+                if *taken == slot {
+                    return Some(number);
+                }
+                number += 1;
+            }
+        }
+        None
+    }
+}
+
+/// The slots of a variant. Every variant it holds by value is laid out first,
+/// with no recursion on the Rust stack; one that holds itself is a broken
+/// program, never a crash.
+pub fn slots_of(program: &Program, id: VariantId) -> Result<Slots, EmitError> {
+    let mut done: BTreeMap<u32, Slots> = BTreeMap::new();
+    let mut on_stack: BTreeSet<u32> = BTreeSet::new();
+    let mut stack: Vec<(VariantId, usize)> = vec![(id, 0)];
+    on_stack.insert(id.index());
+    while let Some(&(current, next)) = stack.last() {
+        let def = variant_def(program, current)?;
+        let held = held_by(def);
+        match held.get(next) {
+            Some(kid) => {
+                if let Some(top) = stack.last_mut() {
+                    top.1 = next + 1;
+                }
+                if done.contains_key(&kid.index()) {
+                    continue;
+                }
+                if !on_stack.insert(kid.index()) {
+                    return Err(EmitError::Broken(format!(
+                        "the variant `{}` holds itself by value",
+                        def.name
+                    )));
+                }
+                stack.push((*kid, 0));
+            }
+            None => {
+                let found = assign(def, &done)?;
+                done.insert(current.index(), found);
+                on_stack.remove(&current.index());
+                stack.pop();
+            }
+        }
+    }
+    done.remove(&id.index())
+        .ok_or_else(|| EmitError::Broken(format!("the variant {} has no slots", id.index())))
+}
+
+/// The variants one variant holds by value, in the order its constructors
+/// name them.
+fn held_by(def: &VariantDef) -> Vec<VariantId> {
+    let mut found = Vec::new();
+    for ctor in &def.ctors {
+        for field in &ctor.fields {
+            if let Ty::Variant(id) = field {
+                found.push(*id);
+            }
+        }
+    }
+    found
+}
+
+/// The slots of one variant, whose fields are all laid out already.
+fn assign(def: &VariantDef, done: &BTreeMap<u32, Slots>) -> Result<Slots, EmitError> {
+    let tag = if def.ctors.len() == 2 { BIT } else { WORD };
+    let mut slots: Vec<&'static str> = Vec::new();
+    let mut ctors = Vec::with_capacity(def.ctors.len());
+    for ctor in &def.ctors {
+        // A slot a constructor has taken already is not free for its next
+        // scalar, so the slots this one uses are remembered while it is read.
+        let mut taken: Vec<usize> = Vec::new();
+        let mut fields = Vec::with_capacity(ctor.fields.len());
+        for field in &ctor.fields {
+            let kinds = scalars_of_field(*field, done)?;
+            let mut places = Vec::with_capacity(kinds.len());
+            for kind in kinds {
+                let free = slots
+                    .iter()
+                    .enumerate()
+                    .position(|(index, held)| *held == kind && !taken.contains(&index));
+                let place = match free {
+                    Some(index) => index,
+                    None => {
+                        slots.push(kind);
+                        slots.len().saturating_sub(1)
+                    }
+                };
+                taken.push(place);
+                places.push(place);
+            }
+            fields.push(places);
+        }
+        ctors.push(fields);
+    }
+    Ok(Slots { tag, slots, ctors })
+}
+
+/// The LLVM scalars one field of a constructor takes.
+fn scalars_of_field(ty: Ty, done: &BTreeMap<u32, Slots>) -> Result<Vec<&'static str>, EmitError> {
+    match ty {
+        Ty::I64 => Ok(vec![WORD]),
+        Ty::Ptr | Ty::Code => Ok(vec![ADDRESS]),
+        Ty::Variant(id) => match done.get(&id.index()) {
+            Some(found) => Ok(found.scalar_types()),
+            None => Err(EmitError::Broken(format!(
+                "the variant {} is held before it is laid out",
+                id.index()
+            ))),
+        },
+    }
+}
+
+/// The operands a `make` comes out as: the tag, then the fields in their slots
+/// and a zero in every slot the constructor leaves alone. `fields` holds the
+/// operands of each field, in order.
+pub fn make_operands(
+    program: &Program,
+    variant: VariantId,
+    ctor: u32,
+    fields: &[Vec<String>],
+) -> Result<Vec<String>, EmitError> {
+    let def = variant_def(program, variant)?;
+    let slots = slots_of(program, variant)?;
+    let Some(places) = slots.ctor(ctor) else {
+        return Err(EmitError::Broken(format!(
+            "the variant `{}` has no constructor {ctor}",
+            def.name
+        )));
+    };
+    if places.len() != fields.len() {
+        return Err(EmitError::Broken(format!(
+            "the constructor {ctor} of `{}` holds {} fields and {} are given",
+            def.name,
+            places.len(),
+            fields.len()
+        )));
+    }
+    // The scalars of every field of this constructor, in the order the slots
+    // were handed out.
+    let mut scalars: Vec<String> = Vec::new();
+    for (place, operands) in places.iter().zip(fields) {
+        if place.len() != operands.len() {
+            return Err(EmitError::Broken(format!(
+                "a field of the constructor {ctor} of `{}` takes {} scalars and {} are given",
+                def.name,
+                place.len(),
+                operands.len()
+            )));
+        }
+        scalars.extend(operands.iter().cloned());
+    }
+    let mut out = Vec::with_capacity(slots.slots().len() + 1);
+    out.push(slots.tag_value(ctor));
+    for (index, kind) in slots.slots().iter().enumerate() {
+        let text = match slots.scalar_in(ctor, index).and_then(|at| scalars.get(at)) {
+            Some(found) => found.clone(),
+            None => zero_of(kind).to_string(),
+        };
+        out.push(text);
+    }
+    Ok(out)
+}
+
+/// The operands of each field of one constructor, taken out of the operands of
+/// a whole variant value: the tag, then the slots.
+pub fn fields_of(
+    program: &Program,
+    variant: VariantId,
+    ctor: u32,
+    operands: &[String],
+) -> Result<Vec<Vec<String>>, EmitError> {
+    let def = variant_def(program, variant)?;
+    let slots = slots_of(program, variant)?;
+    let Some(places) = slots.ctor(ctor) else {
+        return Err(EmitError::Broken(format!(
+            "the variant `{}` has no constructor {ctor}",
+            def.name
+        )));
+    };
+    let mut found = Vec::with_capacity(places.len());
+    for field in places {
+        let mut list = Vec::with_capacity(field.len());
+        for slot in field {
+            let text = operands.get(slot.saturating_add(1)).ok_or_else(|| {
+                EmitError::Broken(format!(
+                    "a value of the variant `{}` is short of a slot",
+                    def.name
+                ))
+            })?;
+            list.push(text.clone());
+        }
+        found.push(list);
+    }
+    Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rir::CtorDef;
+
+    /// A constructor and the leaves it holds.
+    fn ctor(name: &str, fields: Vec<Ty>) -> CtorDef {
+        CtorDef {
+            name: name.to_string(),
+            fields,
+        }
+    }
+
+    /// A program with one variant of each shape the rules name.
+    fn program() -> Program {
+        let mut program = Program::new();
+        program.variants = vec![
+            // 0: a decision.
+            VariantDef {
+                name: "Dec".to_string(),
+                ctors: vec![ctor("yes", vec![]), ctor("no", vec![])],
+            },
+            // 1: an option of a word.
+            VariantDef {
+                name: "OptionI64".to_string(),
+                ctors: vec![ctor("some", vec![Ty::I64]), ctor("none", vec![])],
+            },
+            // 2: two constructors of two types.
+            VariantDef {
+                name: "Either".to_string(),
+                ctors: vec![ctor("a", vec![Ty::I64]), ctor("b", vec![Ty::Ptr])],
+            },
+            // 3: three constructors.
+            VariantDef {
+                name: "Three".to_string(),
+                ctors: vec![
+                    ctor("one", vec![Ty::I64]),
+                    ctor("two", vec![Ty::Ptr, Ty::I64]),
+                    ctor("none", vec![]),
+                ],
+            },
+            // 4: a constructor with two fields of one type.
+            VariantDef {
+                name: "Pair".to_string(),
+                ctors: vec![
+                    ctor("both", vec![Ty::I64, Ty::I64]),
+                    ctor("neither", vec![]),
+                ],
+            },
+            // 5: a field that is itself a variant.
+            VariantDef {
+                name: "OptionOption".to_string(),
+                ctors: vec![
+                    ctor("outer", vec![Ty::Variant(VariantId::new(1))]),
+                    ctor("nothing", vec![]),
+                ],
+            },
+            // 6: a variant of code addresses.
+            VariantDef {
+                name: "Fun".to_string(),
+                ctors: vec![ctor("here", vec![Ty::Code]), ctor("away", vec![Ty::Ptr])],
+            },
+        ];
+        program
+    }
+
+    /// The scalars of a variant of this program.
+    fn scalars(index: u32) -> Vec<&'static str> {
+        match slots_of(&program(), VariantId::new(index)) {
+            Ok(found) => found.scalar_types(),
+            Err(error) => panic!("the variant {index} has no slots: {error}"),
+        }
+    }
+
+    #[test]
+    fn a_variant_with_no_field_is_its_tag_alone() {
+        assert_eq!(scalars(0), vec!["i1"]);
+    }
+
+    #[test]
+    fn an_option_of_a_word_is_a_bit_and_a_word() {
+        assert_eq!(scalars(1), vec!["i1", "i64"]);
+    }
+
+    #[test]
+    fn two_constructors_of_two_types_take_a_slot_each() {
+        assert_eq!(scalars(2), vec!["i1", "i64", "ptr"]);
+    }
+
+    #[test]
+    fn three_constructors_share_what_they_can_and_the_tag_is_a_word() {
+        // `one` takes the first `i64`; `two` takes the `ptr` and then the same
+        // `i64`, which it has not used yet.
+        assert_eq!(scalars(3), vec!["i64", "i64", "ptr"]);
+        let slots = slots_of(&program(), VariantId::new(3)).expect("the slots");
+        assert_eq!(
+            slots.ctor(0).map(<[Vec<usize>]>::to_vec),
+            Some(vec![vec![0]])
+        );
+        assert_eq!(
+            slots.ctor(1).map(<[Vec<usize>]>::to_vec),
+            Some(vec![vec![1], vec![0]])
+        );
+        assert_eq!(slots.ctor(2).map(<[Vec<usize>]>::to_vec), Some(Vec::new()));
+    }
+
+    #[test]
+    fn two_fields_of_one_type_take_two_slots() {
+        assert_eq!(scalars(4), vec!["i1", "i64", "i64"]);
+        let slots = slots_of(&program(), VariantId::new(4)).expect("the slots");
+        assert_eq!(
+            slots.ctor(0).map(<[Vec<usize>]>::to_vec),
+            Some(vec![vec![0], vec![1]])
+        );
+    }
+
+    #[test]
+    fn a_field_that_is_a_variant_is_the_scalars_of_that_variant() {
+        assert_eq!(scalars(5), vec!["i1", "i1", "i64"]);
+        let slots = slots_of(&program(), VariantId::new(5)).expect("the slots");
+        // The one field of `outer` takes both scalars of the OptionI64.
+        assert_eq!(
+            slots.ctor(0).map(<[Vec<usize>]>::to_vec),
+            Some(vec![vec![0, 1]])
+        );
+    }
+
+    #[test]
+    fn a_code_address_is_a_slot_like_any_other_address() {
+        assert_eq!(scalars(6), vec!["i1", "ptr"]);
+    }
+
+    #[test]
+    fn the_same_variant_always_gives_the_same_slots() {
+        for index in 0..7 {
+            let once = slots_of(&program(), VariantId::new(index));
+            let again = slots_of(&program(), VariantId::new(index));
+            assert_eq!(once, again, "the variant {index} moved");
+        }
+    }
+
+    #[test]
+    fn a_variant_that_holds_itself_is_broken() {
+        let mut program = Program::new();
+        program.variants = vec![
+            VariantDef {
+                name: "Loop".to_string(),
+                ctors: vec![
+                    ctor("on", vec![Ty::Variant(VariantId::new(0))]),
+                    ctor("off", vec![]),
+                ],
+            },
+            VariantDef {
+                name: "There".to_string(),
+                ctors: vec![
+                    ctor("on", vec![Ty::Variant(VariantId::new(2))]),
+                    ctor("off", vec![]),
+                ],
+            },
+            VariantDef {
+                name: "Back".to_string(),
+                ctors: vec![
+                    ctor("on", vec![Ty::Variant(VariantId::new(1))]),
+                    ctor("off", vec![]),
+                ],
+            },
+        ];
+        for index in [0, 1, 2] {
+            assert!(
+                matches!(
+                    slots_of(&program, VariantId::new(index)),
+                    Err(EmitError::Broken(_))
+                ),
+                "the variant {index} came out"
+            );
+        }
+    }
+
+    #[test]
+    fn a_make_puts_its_fields_in_its_slots_and_a_zero_everywhere_else() {
+        let program = program();
+        let some = make_operands(&program, VariantId::new(1), 0, &[vec!["%v0".to_string()]]);
+        assert_eq!(some, Ok(vec!["false".to_string(), "%v0".to_string()]));
+        let none = make_operands(&program, VariantId::new(1), 1, &[]);
+        assert_eq!(none, Ok(vec!["true".to_string(), "0".to_string()]));
+        // The `ptr` slot of `Either` is null where `a` stands.
+        let left = make_operands(&program, VariantId::new(2), 0, &[vec!["7".to_string()]]);
+        assert_eq!(
+            left,
+            Ok(vec![
+                "false".to_string(),
+                "7".to_string(),
+                "null".to_string()
+            ])
+        );
+        // Three constructors: the tag is the number.
+        let two = make_operands(
+            &program,
+            VariantId::new(3),
+            1,
+            &[vec!["%v1".to_string()], vec!["%v2".to_string()]],
+        );
+        assert_eq!(
+            two,
+            Ok(vec!["1".to_string(), "%v2".to_string(), "%v1".to_string()])
+        );
+    }
+
+    #[test]
+    fn a_make_of_the_wrong_number_of_fields_is_broken() {
+        let program = program();
+        let found = make_operands(&program, VariantId::new(1), 0, &[]);
+        assert!(matches!(found, Err(EmitError::Broken(_))), "{found:?}");
+        let found = make_operands(&program, VariantId::new(1), 4, &[]);
+        assert!(matches!(found, Err(EmitError::Broken(_))), "{found:?}");
+    }
+
+    #[test]
+    fn the_fields_of_a_constructor_come_back_out_of_the_slots() {
+        let program = program();
+        let value = vec![
+            "%v0.0".to_string(),
+            "%v0.1".to_string(),
+            "%v0.2".to_string(),
+        ];
+        // `two` of `Three` holds a `ptr` and then an `i64`.
+        let found = fields_of(&program, VariantId::new(3), 1, &value);
+        assert_eq!(
+            found,
+            Ok(vec![vec!["%v0.2".to_string()], vec!["%v0.1".to_string()]])
+        );
+        // The one field of `outer` is a whole OptionI64.
+        let found = fields_of(&program, VariantId::new(5), 0, &value);
+        assert_eq!(
+            found,
+            Ok(vec![vec!["%v0.1".to_string(), "%v0.2".to_string()]])
+        );
+        // A constructor that holds nothing takes nothing out.
+        assert_eq!(
+            fields_of(&program, VariantId::new(5), 1, &value),
+            Ok(Vec::new())
+        );
+    }
+
+    #[test]
+    fn a_zero_is_the_one_of_its_type() {
+        assert_eq!(zero_of("i1"), "false");
+        assert_eq!(zero_of("i64"), "0");
+        assert_eq!(zero_of("ptr"), "null");
+    }
+}

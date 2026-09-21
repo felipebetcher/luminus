@@ -1,13 +1,11 @@
-//! The LLVM type of each runtime type, and how a variant is held in registers
-//! (M5.B5).
+//! The LLVM scalars of each runtime type, and how a variant is held in
+//! registers (M5.B5, M5.B7).
 
 use std::fmt::Write as _;
 
 use crate::llvm::EmitError;
+use crate::llvm::variant::{ADDRESS, BIT, WORD, slots_of};
 use crate::rir::{CType, Function, Program, Symbol, Ty, VariantDef, VariantId};
-
-/// The text `emit` gives back for a variant M5.B7 owns.
-pub const VARIANT_WITH_A_FIELD: &str = "a variant that holds a field";
 
 /// The name of the address a function of a cycle writes its results to. No
 /// value of the RIR is called this: a value is `%vN` and a temporary `%t.N`.
@@ -29,13 +27,12 @@ pub enum VariantKind {
     /// Three constructors or more and no field: an `i64` that holds the
     /// constructor's number.
     Word,
-    /// A constructor holds a field. M5.B7 builds these; until then the emitter
-    /// stops here.
+    /// A constructor holds a field: the tag and then the slots of
+    /// [`crate::llvm::variant`].
     Fields,
 }
 
-/// How a variant is held in registers. This is the seam of M5.B7: everything
-/// that answers `Fields` today is what that package fills in.
+/// How a variant is held in registers.
 pub fn variant_kind(def: &VariantDef) -> VariantKind {
     if def.ctors.iter().any(|ctor| !ctor.fields.is_empty()) {
         return VariantKind::Fields;
@@ -64,42 +61,47 @@ pub fn variant_def(program: &Program, id: VariantId) -> Result<&VariantDef, Emit
     Ok(def)
 }
 
-/// The LLVM type of a runtime type. A code address is a pointer like any
-/// other, and a variant that holds a field has no type yet.
-pub fn ty_text(program: &Program, ty: Ty) -> Result<&'static str, EmitError> {
+/// The LLVM scalars a value of one runtime type takes, in order. A machine
+/// word, an address and a code address are one each; a variant is its tag and
+/// then its slots.
+pub fn scalar_types(program: &Program, ty: Ty) -> Result<Vec<&'static str>, EmitError> {
     match ty {
-        Ty::I64 => Ok("i64"),
-        Ty::Ptr | Ty::Code => Ok("ptr"),
-        Ty::Variant(id) => match variant_kind(variant_def(program, id)?) {
-            VariantKind::Bit => Ok("i1"),
-            VariantKind::Word => Ok("i64"),
-            VariantKind::Fields => Err(EmitError::NotBuiltYet(VARIANT_WITH_A_FIELD)),
-        },
+        Ty::I64 => Ok(vec![WORD]),
+        Ty::Ptr | Ty::Code => Ok(vec![ADDRESS]),
+        Ty::Variant(id) => Ok(slots_of(program, id)?.scalar_types()),
     }
 }
 
-/// How many LLVM scalars one result takes. A scalar and a variant with no
-/// field are one each. M5.B7 makes a variant with a field count its tag and
-/// its slots here, and answers "it lives in memory" from the same place.
-pub fn scalars_of(program: &Program, ty: Ty) -> Result<usize, EmitError> {
-    match ty {
-        Ty::I64 | Ty::Ptr | Ty::Code => Ok(1),
-        Ty::Variant(id) => match variant_kind(variant_def(program, id)?) {
-            VariantKind::Bit | VariantKind::Word => Ok(1),
-            VariantKind::Fields => Err(EmitError::NotBuiltYet(VARIANT_WITH_A_FIELD)),
-        },
+/// The one LLVM type of a runtime type. A variant that holds a field is a list
+/// of scalars and has none, so asking for it is a mistake of the emitter and
+/// not of the program; it says so and does not panic.
+pub fn ty_text(program: &Program, ty: Ty) -> Result<&'static str, EmitError> {
+    match scalar_types(program, ty)?.as_slice() {
+        [only] => Ok(only),
+        many => Err(EmitError::Broken(format!(
+            "the type {ty:?} takes {} LLVM scalars and not one",
+            many.len()
+        ))),
     }
+}
+
+/// How many LLVM scalars one value of a type takes.
+pub fn scalars_of(program: &Program, ty: Ty) -> Result<usize, EmitError> {
+    Ok(scalar_types(program, ty)?.len())
+}
+
+/// The LLVM scalars a whole list of results takes, in order.
+pub fn result_types(program: &Program, results: &[Ty]) -> Result<Vec<&'static str>, EmitError> {
+    let mut found = Vec::with_capacity(results.len());
+    for ty in results {
+        found.extend(scalar_types(program, *ty)?);
+    }
+    Ok(found)
 }
 
 /// How many LLVM scalars a whole list of results takes.
 pub fn result_scalars(program: &Program, results: &[Ty]) -> Result<usize, EmitError> {
-    let mut count = 0usize;
-    for ty in results {
-        // A program never has four billion results, so the stop is only there
-        // to keep this total.
-        count = count.saturating_add(scalars_of(program, *ty)?);
-    }
-    Ok(count)
+    Ok(result_types(program, results)?.len())
 }
 
 /// True when a function writes its results to an address it is given instead
@@ -118,19 +120,20 @@ pub fn returns_through_memory(program: &Program, function: &Function) -> Result<
     Ok(result_scalars(program, &function.results)? > SCALARS_IN_REGISTERS)
 }
 
-/// The LLVM type a list of results comes back as: `void` for none, the type
-/// itself for one, a literal struct for more.
+/// The LLVM type a list of results comes back as: `void` for no scalar, the
+/// scalar itself for one, a literal struct for more. One result that is a
+/// variant of several scalars is a struct like any other.
 pub fn results_text(program: &Program, results: &[Ty]) -> Result<String, EmitError> {
-    match results {
+    match result_types(program, results)?.as_slice() {
         [] => Ok("void".to_string()),
-        [only] => Ok(ty_text(program, *only)?.to_string()),
+        [only] => Ok((*only).to_string()),
         many => {
             let mut out = String::from("{ ");
-            for (index, ty) in many.iter().enumerate() {
+            for (index, kind) in many.iter().enumerate() {
                 if index > 0 {
                     out.push_str(", ");
                 }
-                out.push_str(ty_text(program, *ty)?);
+                out.push_str(kind);
             }
             out.push_str(" }");
             Ok(out)
@@ -139,14 +142,33 @@ pub fn results_text(program: &Program, results: &[Ty]) -> Result<String, EmitErr
 }
 
 /// The LLVM type of what a C type takes or gives back. C's `int` is an `i32`
-/// on both first targets; a struct by value is M6.B1.
+/// on both first targets; a variant with no field is a word, which the call
+/// site extends on the way out and truncates on the way in; a struct by value
+/// is M6.B1.
 pub fn ctype_text(program: &Program, ctype: CType) -> Result<&'static str, EmitError> {
     match ctype {
+        CType::Leaf(Ty::Variant(id)) => match variant_kind(variant_def(program, id)?) {
+            VariantKind::Bit | VariantKind::Word => Ok(WORD),
+            // This is the seam of M6.B1: a variant with fields crosses as the
+            // struct of A3, which needs the C ABI of the target.
+            VariantKind::Fields => Err(EmitError::NotBuiltYet(STRUCT_ACROSS_C)),
+        },
         CType::Leaf(ty) => ty_text(program, ty),
         CType::Int => Ok("i32"),
         // This is the seam of M6.B1: a struct by value needs the C ABI of the
         // target, which that package builds.
         CType::Struct(_) => Err(EmitError::NotBuiltYet(STRUCT_ACROSS_C)),
+    }
+}
+
+/// True when a C type is a variant of two constructors that hold nothing,
+/// which crosses as a word and is an `i1` on this side.
+pub fn ctype_is_a_bit(program: &Program, ctype: CType) -> Result<bool, EmitError> {
+    match ctype {
+        CType::Leaf(Ty::Variant(id)) => {
+            Ok(variant_kind(variant_def(program, id)?) == VariantKind::Bit)
+        }
+        _ => Ok(false),
     }
 }
 
@@ -214,6 +236,12 @@ pub fn symbol_declaration(program: &Program, symbol: &Symbol) -> Result<String, 
     Ok(out)
 }
 
+/// The tag of a variant, as LLVM holds it. It is the one scalar of a variant
+/// with no field, and the first of one with fields.
+pub fn tag_text(def: &VariantDef) -> &'static str {
+    if def.ctors.len() == 2 { BIT } else { WORD }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,12 +286,17 @@ mod tests {
     }
 
     #[test]
-    fn a_variant_with_a_field_waits_for_the_next_package() {
+    fn a_variant_with_a_field_is_a_list_of_scalars_and_not_one_type() {
         let program = program();
         assert_eq!(
-            ty_text(&program, Ty::Variant(VariantId::new(2))),
-            Err(EmitError::NotBuiltYet(VARIANT_WITH_A_FIELD))
+            scalar_types(&program, Ty::Variant(VariantId::new(2))),
+            Ok(vec!["i1", "i64"])
         );
+        assert_eq!(scalars_of(&program, Ty::Variant(VariantId::new(2))), Ok(2));
+        assert!(matches!(
+            ty_text(&program, Ty::Variant(VariantId::new(2))),
+            Err(EmitError::Broken(_))
+        ));
     }
 
     #[test]
@@ -326,6 +359,52 @@ mod tests {
     }
 
     #[test]
+    fn a_variant_counts_every_scalar_it_takes() {
+        // One result of two scalars stays in registers; two of them do not, and
+        // the one result is a struct either way.
+        let program = program();
+        let option = Ty::Variant(VariantId::new(2));
+        let cycle = |results: Vec<Ty>| Function {
+            name: "walk".to_string(),
+            results,
+            blocks: Vec::new(),
+            cycle: Some(0),
+            facts: crate::rir::FunctionFacts::default(),
+        };
+        let one = cycle(vec![option]);
+        assert_eq!(returns_through_memory(&program, &one), Ok(false));
+        assert_eq!(
+            results_text(&program, &one.results).as_deref(),
+            Ok("{ i1, i64 }")
+        );
+        let two = cycle(vec![option, option]);
+        assert_eq!(returns_through_memory(&program, &two), Ok(true));
+        assert_eq!(
+            results_text(&program, &two.results).as_deref(),
+            Ok("{ i1, i64, i1, i64 }")
+        );
+    }
+
+    #[test]
+    fn an_address_and_a_code_address_are_one_llvm_type() {
+        let program = Program::new();
+        assert_eq!(ty_text(&program, Ty::Ptr), Ok("ptr"));
+        assert_eq!(ty_text(&program, Ty::Code), Ok("ptr"));
+        assert_eq!(ty_text(&program, Ty::I64), Ok("i64"));
+    }
+
+    #[test]
+    fn no_result_is_void_one_is_bare_and_more_are_a_literal_struct() {
+        let program = Program::new();
+        assert_eq!(results_text(&program, &[]).as_deref(), Ok("void"));
+        assert_eq!(results_text(&program, &[Ty::I64]).as_deref(), Ok("i64"));
+        assert_eq!(
+            results_text(&program, &[Ty::I64, Ty::Ptr, Ty::Code]).as_deref(),
+            Ok("{ i64, ptr, ptr }")
+        );
+    }
+
+    #[test]
     fn a_code_address_may_not_cross_into_c() {
         let mut program = Program::new();
         program.layouts = vec![crate::rir::StructDef {
@@ -369,25 +448,6 @@ mod tests {
     }
 
     #[test]
-    fn an_address_and_a_code_address_are_one_llvm_type() {
-        let program = Program::new();
-        assert_eq!(ty_text(&program, Ty::Ptr), Ok("ptr"));
-        assert_eq!(ty_text(&program, Ty::Code), Ok("ptr"));
-        assert_eq!(ty_text(&program, Ty::I64), Ok("i64"));
-    }
-
-    #[test]
-    fn no_result_is_void_one_is_bare_and_more_are_a_literal_struct() {
-        let program = Program::new();
-        assert_eq!(results_text(&program, &[]).as_deref(), Ok("void"));
-        assert_eq!(results_text(&program, &[Ty::I64]).as_deref(), Ok("i64"));
-        assert_eq!(
-            results_text(&program, &[Ty::I64, Ty::Ptr, Ty::Code]).as_deref(),
-            Ok("{ i64, ptr, ptr }")
-        );
-    }
-
-    #[test]
     fn a_declaration_says_what_a_c_function_takes_and_gives_back() {
         let program = program();
         let putchar = Symbol {
@@ -417,6 +477,42 @@ mod tests {
         assert_eq!(
             symbol_declaration(&program, &exit).as_deref(),
             Ok("declare void @exit(i32 noundef)")
+        );
+    }
+
+    #[test]
+    fn a_variant_with_no_field_crosses_to_c_as_a_word() {
+        let program = program();
+        let ask = Symbol {
+            name: "ask".to_string(),
+            params: vec![CType::Leaf(Ty::Variant(VariantId::new(0)))],
+            result: Some(CType::Leaf(Ty::Variant(VariantId::new(1)))),
+        };
+        assert_eq!(
+            symbol_declaration(&program, &ask).as_deref(),
+            Ok("declare i64 @ask(i64 noundef)")
+        );
+        assert_eq!(
+            ctype_is_a_bit(&program, CType::Leaf(Ty::Variant(VariantId::new(0)))),
+            Ok(true)
+        );
+        assert_eq!(
+            ctype_is_a_bit(&program, CType::Leaf(Ty::Variant(VariantId::new(1)))),
+            Ok(false)
+        );
+    }
+
+    #[test]
+    fn a_variant_with_a_field_waits_for_the_structs_at_the_c_boundary() {
+        let program = program();
+        let give = Symbol {
+            name: "give".to_string(),
+            params: Vec::new(),
+            result: Some(CType::Leaf(Ty::Variant(VariantId::new(2)))),
+        };
+        assert_eq!(
+            symbol_declaration(&program, &give),
+            Err(EmitError::NotBuiltYet(STRUCT_ACROSS_C))
         );
     }
 }
