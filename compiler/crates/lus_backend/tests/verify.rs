@@ -1,0 +1,1668 @@
+//! The verifier of the runtime IR (m5.md A5, M5.B2).
+//!
+//! Most programs below are written in the text form of A4 and each breaks one
+//! rule. What the reader of the text form already refuses cannot be written
+//! there, so the programs that name an id nothing defines, that define a value
+//! twice, or that give an instruction the wrong number of results, are built
+//! here as `Program` values.
+
+use std::path::PathBuf;
+
+use lus_backend::rir::build::Builder;
+use lus_backend::rir::parse::parse_program;
+use lus_backend::rir::verify::{Count, RirError, RirErrorKind, Want, verify};
+use lus_backend::rir::{
+    Block, BlockId, End, FuncId, Function, FunctionFacts, Inst, LayoutId, Op, ParamFacts, Program,
+    StringId, SymbolId, Ty, ValueId, VariantId,
+};
+
+// ---- helpers --------------------------------------------------------------
+
+/// Reads a program in the text form. A text that does not read is a mistake in
+/// the test itself.
+fn program(text: &str) -> Program {
+    match parse_program(text) {
+        Ok(program) => program,
+        Err(found) => {
+            let lines: Vec<String> = found.iter().map(|error| error.to_string()).collect();
+            panic!("this text does not read:\n{text}\n{}", lines.join("\n"));
+        }
+    }
+}
+
+/// Every error of a text program.
+fn errors(text: &str) -> Vec<RirError> {
+    match verify(&program(text)) {
+        Ok(()) => Vec::new(),
+        Err(found) => found,
+    }
+}
+
+/// The one error of a text program, with everything else asserted away.
+fn one(text: &str) -> RirError {
+    let found = errors(text);
+    assert_eq!(found.len(), 1, "{}", shown(&found));
+    match found.first() {
+        Some(error) => *error,
+        None => panic!("there is no error"),
+    }
+}
+
+/// The one error of a program built here.
+fn one_of(built: &Program) -> RirError {
+    let found = match verify(built) {
+        Ok(()) => Vec::new(),
+        Err(found) => found,
+    };
+    assert_eq!(found.len(), 1, "{}", shown(&found));
+    match found.first() {
+        Some(error) => *error,
+        None => panic!("there is no error"),
+    }
+}
+
+/// An error at a place, to compare with what came out.
+fn at(
+    function: Option<u32>,
+    block: Option<u32>,
+    inst: Option<u32>,
+    kind: RirErrorKind,
+) -> RirError {
+    RirError {
+        function: function.map(FuncId::new),
+        block: block.map(BlockId::new),
+        inst,
+        kind,
+    }
+}
+
+/// The errors of a program, one to a line, for a failing assertion.
+fn shown(found: &[RirError]) -> String {
+    let lines: Vec<String> = found.iter().map(|error| error.to_string()).collect();
+    lines.join("\n")
+}
+
+/// Says a text program has nothing wrong with it.
+fn clean(text: &str) {
+    let found = errors(text);
+    assert!(found.is_empty(), "{}", shown(&found));
+}
+
+/// A function with one block, built here rather than written.
+fn with_insts(results: Vec<Ty>, insts: Vec<Inst>, end: End) -> Program {
+    let mut built = Program::new();
+    built.functions.push(Function {
+        name: "f".to_string(),
+        results,
+        blocks: vec![Block {
+            params: Vec::new(),
+            insts,
+            end,
+        }],
+        cycle: None,
+        facts: FunctionFacts::default(),
+    });
+    built
+}
+
+// ---- the programs that already exist --------------------------------------
+
+/// Where the snapshots of the text form are.
+fn snapshots() -> PathBuf {
+    lus_testkit::repo_root().join("compiler/crates/lus_backend/tests/snapshots/rir")
+}
+
+#[test]
+fn every_snapshot_of_the_text_form_verifies() {
+    let directory = snapshots();
+    let mut names: Vec<String> = Vec::new();
+    let listing = std::fs::read_dir(&directory).expect("the snapshots are there");
+    for entry in listing {
+        let entry = entry.expect("the entry reads");
+        if let Some(name) = entry.file_name().to_str() {
+            names.push(name.to_string());
+        }
+    }
+    names.sort();
+    assert!(names.len() >= 5, "{names:?}");
+    for name in names {
+        let text = std::fs::read_to_string(directory.join(&name)).expect("the snapshot reads");
+        let found = errors(&text);
+        // `every_op.rir` writes a `tailcall` in a function with no cycle, to
+        // have every end of a block in one program. A5 says a `tailcall` and
+        // the function it goes to are in one cycle, so that one error stands
+        // until the program that holds it gets a cycle.
+        if name == "every_op.rir" {
+            assert_eq!(
+                found,
+                vec![at(
+                    Some(0),
+                    Some(5),
+                    None,
+                    RirErrorKind::TailCallCycle {
+                        here: None,
+                        there: None,
+                    },
+                )],
+                "{}",
+                shown(&found)
+            );
+            continue;
+        }
+        assert!(found.is_empty(), "{name}:\n{}", shown(&found));
+    }
+}
+
+// ---- what a value sees ----------------------------------------------------
+
+#[test]
+fn a_value_used_above_its_definition_is_out_of_scope() {
+    let text =
+        "function f() -> (i64) {\nb0():\n    v0 = add v1, v1\n    v1 = const 1\n    return v1\n}\n";
+    let found = errors(text);
+    let want = at(
+        Some(0),
+        Some(0),
+        Some(0),
+        RirErrorKind::ValueOutOfScope {
+            value: ValueId::new(1),
+            defined: BlockId::new(0),
+        },
+    );
+    assert_eq!(found, vec![want, want], "{}", shown(&found));
+}
+
+#[test]
+fn an_instruction_does_not_see_the_value_it_defines() {
+    let text = "function f() -> (i64) {\nb0():\n    v0 = add v0, v0\n    return v0\n}\n";
+    let found = errors(text);
+    let want = at(
+        Some(0),
+        Some(0),
+        Some(0),
+        RirErrorKind::ValueOutOfScope {
+            value: ValueId::new(0),
+            defined: BlockId::new(0),
+        },
+    );
+    assert_eq!(found, vec![want, want], "{}", shown(&found));
+}
+
+#[test]
+fn a_value_made_in_a_block_the_entry_does_not_reach_is_out_of_scope() {
+    let text = "function f() -> (i64) {\nb0():\n    return v0\nb1():\n    v0 = const 1\n    return v0\n}\n";
+    let found = errors(text);
+    assert_eq!(
+        found,
+        vec![
+            at(
+                Some(0),
+                Some(0),
+                None,
+                RirErrorKind::ValueOutOfScope {
+                    value: ValueId::new(0),
+                    defined: BlockId::new(1),
+                },
+            ),
+            at(Some(0), Some(1), None, RirErrorKind::BlockNotReachable),
+        ],
+        "{}",
+        shown(&found)
+    );
+}
+
+/// A `switch` that goes two ways, with a block for each side and a join.
+const BRANCHES: &str = "variant Dec { yes; no; }
+
+function f(v0: i64) -> (i64) {
+b0(v0: i64):
+    v1 = less v0, v0 : Dec
+    switch v1 { yes => b1, no => b2 }
+b1():
+    v2 = const 1
+    jump b3()
+b2():
+    jump b3()
+b3():
+    return v2
+}
+";
+
+#[test]
+fn a_value_of_one_branch_is_not_in_the_other() {
+    let text = BRANCHES.replace("b2():\n    jump b3()", "b2():\n    return v2");
+    let found = errors(&text);
+    assert_eq!(
+        found,
+        vec![at(
+            Some(0),
+            Some(2),
+            None,
+            RirErrorKind::ValueOutOfScope {
+                value: ValueId::new(2),
+                defined: BlockId::new(1),
+            },
+        )],
+        "{}",
+        shown(&found)
+    );
+}
+
+#[test]
+fn a_value_of_one_branch_is_not_below_the_join() {
+    let found = errors(BRANCHES);
+    assert_eq!(
+        found,
+        vec![at(
+            Some(0),
+            Some(3),
+            None,
+            RirErrorKind::ValueOutOfScope {
+                value: ValueId::new(2),
+                defined: BlockId::new(1),
+            },
+        )],
+        "{}",
+        shown(&found)
+    );
+}
+
+#[test]
+fn a_value_that_the_branches_pass_on_is_in_scope_below_the_join() {
+    clean(
+        "variant Dec { yes; no; }
+
+function f(v0: i64) -> (i64) {
+b0(v0: i64):
+    v1 = less v0, v0 : Dec
+    switch v1 { yes => b1, no => b2 }
+b1():
+    v2 = const 1
+    jump b3(v2)
+b2():
+    v3 = const 2
+    jump b3(v3)
+b3(v4: i64):
+    return v4
+}
+",
+    );
+}
+
+/// A loop whose body uses a value made before the loop.
+const LOOP: &str = "variant Dec { yes; no; }
+
+function f(v0: i64) -> (i64) {
+b0(v0: i64):
+    v1 = const 0
+    jump b1(v1)
+b1(v2: i64):
+    v3 = less v2, v0 : Dec
+    switch v3 { yes => b2, no => b3 }
+b2():
+    v4 = const 1
+    v5 = add v2, v4
+    jump b1(v5)
+b3():
+    return v2
+}
+";
+
+#[test]
+fn the_body_of_a_loop_sees_what_was_made_before_it() {
+    clean(LOOP);
+}
+
+#[test]
+fn the_header_of_a_loop_does_not_see_what_its_body_makes() {
+    let text = LOOP.replace("v3 = less v2, v0 : Dec", "v3 = less v5, v0 : Dec");
+    let found = errors(&text);
+    assert_eq!(
+        found,
+        vec![at(
+            Some(0),
+            Some(1),
+            Some(0),
+            RirErrorKind::ValueOutOfScope {
+                value: ValueId::new(5),
+                defined: BlockId::new(2),
+            },
+        )],
+        "{}",
+        shown(&found)
+    );
+}
+
+#[test]
+fn a_block_the_entry_does_not_reach_is_an_error_and_is_not_read_further() {
+    // The block below holds a shift of 99 and a use of a value above its own
+    // definition, and neither is reported.
+    let text =
+        "function f() -> () {\nb0():\n    return\nb1():\n    v0 = shr v0, 99\n    return\n}\n";
+    assert_eq!(
+        one(text),
+        at(Some(0), Some(1), None, RirErrorKind::BlockNotReachable)
+    );
+}
+
+#[test]
+fn a_chain_of_fifty_thousand_blocks_verifies_without_the_rust_stack() {
+    let count = 50_000u32;
+    let mut builder = Builder::new();
+    let func = builder.declare_function("chain", Vec::new());
+    let mut body = builder.function(func).expect("the function is declared");
+    for _ in 0..count {
+        body.block(&[]);
+    }
+    for index in 0..count {
+        assert!(body.at(BlockId::new(index)));
+        let end = match index + 1 < count {
+            true => End::Jump {
+                to: BlockId::new(index + 1),
+                args: Vec::new(),
+            },
+            false => End::Return(Vec::new()),
+        };
+        assert!(body.end(end));
+    }
+    assert_eq!(body.finish(), Some(()));
+    let built = builder.finish();
+    assert_eq!(
+        built.functions.first().map(|f| f.blocks.len()),
+        Some(50_000)
+    );
+    let started = std::time::Instant::now();
+    let found = verify(&built);
+    let took = started.elapsed();
+    assert!(found.is_ok(), "the chain does not verify");
+    // The walk is linear in the blocks. The bound is loose, so that a loaded
+    // machine does not fail the test, and a walk that is not linear still does.
+    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+}
+
+// ---- the declarations of a program ----------------------------------------
+
+#[test]
+fn a_variant_has_two_constructors_or_more() {
+    assert_eq!(
+        one("variant One { only; }\n"),
+        at(
+            None,
+            None,
+            None,
+            RirErrorKind::TooFewCtors(VariantId::new(0))
+        )
+    );
+}
+
+#[test]
+fn a_variant_may_not_hold_itself() {
+    assert_eq!(
+        one("variant Loop { a(Loop); b; }\n"),
+        at(
+            None,
+            None,
+            None,
+            RirErrorKind::VariantHoldsItself(VariantId::new(0))
+        )
+    );
+}
+
+#[test]
+fn a_variant_may_not_hold_itself_through_another() {
+    let found = errors("variant A { one(B); two; }\nvariant B { one(A); two; }\n");
+    assert_eq!(
+        found,
+        vec![
+            at(
+                None,
+                None,
+                None,
+                RirErrorKind::VariantHoldsItself(VariantId::new(0))
+            ),
+            at(
+                None,
+                None,
+                None,
+                RirErrorKind::VariantHoldsItself(VariantId::new(1))
+            ),
+        ],
+        "{}",
+        shown(&found)
+    );
+}
+
+#[test]
+fn a_variant_that_holds_one_that_holds_itself_is_not_itself_at_fault() {
+    let found = errors("variant Loop { a(Loop); b; }\nvariant Holder { a(Loop); b; }\n");
+    assert_eq!(
+        found,
+        vec![at(
+            None,
+            None,
+            None,
+            RirErrorKind::VariantHoldsItself(VariantId::new(0))
+        )],
+        "{}",
+        shown(&found)
+    );
+}
+
+#[test]
+fn a_layout_may_not_hold_itself() {
+    assert_eq!(
+        one("layout A = struct { A }\n"),
+        at(
+            None,
+            None,
+            None,
+            RirErrorKind::LayoutHoldsItself(LayoutId::new(0))
+        )
+    );
+}
+
+#[test]
+fn a_layout_may_not_hold_itself_through_another() {
+    let found = errors("layout A = struct { B }\nlayout B = struct { A }\n");
+    assert_eq!(found.len(), 2, "{}", shown(&found));
+    assert_eq!(
+        found.first(),
+        Some(&at(
+            None,
+            None,
+            None,
+            RirErrorKind::LayoutHoldsItself(LayoutId::new(0))
+        ))
+    );
+}
+
+#[test]
+fn main_takes_nothing_and_returns_nothing() {
+    let text = "function f(v0: i64) -> () {\nb0(v0: i64):\n    return\n}\n\nmain = f\n";
+    assert_eq!(
+        one(text),
+        at(
+            Some(0),
+            None,
+            None,
+            RirErrorKind::MainIsNotEmpty {
+                params: 1,
+                results: 0,
+            }
+        )
+    );
+}
+
+#[test]
+fn main_that_no_function_has_is_reported() {
+    let mut built = Program::new();
+    built.main = Some(FuncId::new(0));
+    assert_eq!(
+        one_of(&built),
+        at(
+            None,
+            None,
+            None,
+            RirErrorKind::UnknownFunction(FuncId::new(0))
+        )
+    );
+}
+
+#[test]
+fn a_function_has_an_entry_block() {
+    assert_eq!(
+        one("function f() -> () {\n}\n"),
+        at(Some(0), None, None, RirErrorKind::NoEntryBlock)
+    );
+}
+
+#[test]
+fn a_fact_sits_only_on_an_address() {
+    let text = "function f(v0: i64 nonnull) -> () {\nb0(v0: i64):\n    return\n}\n";
+    assert_eq!(
+        one(text),
+        at(
+            Some(0),
+            None,
+            None,
+            RirErrorKind::FactOnALeaf {
+                param: 0,
+                ty: Ty::I64,
+            }
+        )
+    );
+}
+
+#[test]
+fn the_facts_of_the_parameters_are_none_or_one_for_each() {
+    let mut built = Program::new();
+    built.functions.push(Function {
+        name: "f".to_string(),
+        results: Vec::new(),
+        blocks: vec![Block {
+            params: vec![(ValueId::new(0), Ty::Ptr)],
+            insts: Vec::new(),
+            end: End::Return(Vec::new()),
+        }],
+        cycle: None,
+        facts: FunctionFacts {
+            total: false,
+            params: vec![ParamFacts::default(), ParamFacts::default()],
+        },
+    });
+    assert_eq!(
+        one_of(&built),
+        at(
+            Some(0),
+            None,
+            None,
+            RirErrorKind::WrongCount {
+                of: Count::ParamFacts,
+                want: 1,
+                got: 2,
+            }
+        )
+    );
+}
+
+// ---- the operands of an instruction ---------------------------------------
+
+/// A program with one block, around the instructions of a test.
+fn around(insts: &str) -> String {
+    format!(
+        "variant Dec {{ yes; no; }}
+variant OptionI64 {{ some(i64); none; }}
+layout Node = struct {{ i64, ptr }}
+symbol puts(ptr) -> i64
+symbol take(Node)
+string s0 = \"hi\\n\"
+
+function f(v0: i64, v1: ptr) -> () {{
+b0(v0: i64, v1: ptr):
+{insts}    return
+}}
+"
+    )
+}
+
+/// The one error of the instructions of a block, with the lines before them.
+fn one_around(insts: &str) -> RirError {
+    one(&around(insts))
+}
+
+#[test]
+fn arithmetic_is_on_machine_words() {
+    assert_eq!(
+        one_around("    v2 = add v1, v0\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongType {
+                value: ValueId::new(1),
+                want: Want::Is(Ty::I64),
+                got: Ty::Ptr,
+            }
+        )
+    );
+    assert_eq!(
+        one_around("    v2 = sub v0, v1\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongType {
+                value: ValueId::new(1),
+                want: Want::Is(Ty::I64),
+                got: Ty::Ptr,
+            }
+        )
+    );
+    assert_eq!(
+        one_around("    v2 = mul v0, v1\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongType {
+                value: ValueId::new(1),
+                want: Want::Is(Ty::I64),
+                got: Ty::Ptr,
+            }
+        )
+    );
+}
+
+#[test]
+fn a_shift_stays_inside_a_word() {
+    assert_eq!(
+        one_around("    v2 = shr v0, 64\n"),
+        at(Some(0), Some(0), Some(0), RirErrorKind::ShiftTooFar(64))
+    );
+    clean(&around("    v2 = shr v0, 63\n"));
+}
+
+#[test]
+fn a_checked_operation_names_an_option() {
+    assert_eq!(
+        one_around("    v2 = add checked v0, v0 : Dec\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::NotAnOption(VariantId::new(0))
+        )
+    );
+    assert_eq!(
+        one_around("    v2 = mul checked v0, v0 : Dec\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::NotAnOption(VariantId::new(0))
+        )
+    );
+    clean(&around("    v2 = add checked v0, v0 : OptionI64\n"));
+}
+
+#[test]
+fn a_comparison_names_a_decision() {
+    assert_eq!(
+        one_around("    v2 = less v0, v0 : OptionI64\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::NotADecision(VariantId::new(1))
+        )
+    );
+    assert_eq!(
+        one_around("    v2 = equal v0, v0 : OptionI64\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::NotADecision(VariantId::new(1))
+        )
+    );
+}
+
+#[test]
+fn less_is_on_two_machine_words() {
+    // Both operands are wrong, and both are reported.
+    let found = errors(&around("    v2 = less v1, v1 : Dec\n"));
+    let want = at(
+        Some(0),
+        Some(0),
+        Some(0),
+        RirErrorKind::WrongType {
+            value: ValueId::new(1),
+            want: Want::Is(Ty::I64),
+            got: Ty::Ptr,
+        },
+    );
+    assert_eq!(found, vec![want, want], "{}", shown(&found));
+}
+
+#[test]
+fn equal_is_on_two_of_one_type() {
+    assert_eq!(
+        one_around("    v2 = equal v1, v0 : Dec\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongType {
+                value: ValueId::new(0),
+                want: Want::Is(Ty::Ptr),
+                got: Ty::I64,
+            }
+        )
+    );
+    clean(&around("    v2 = equal v1, v1 : Dec\n"));
+    clean(&around("    v2 = equal v0, v0 : Dec\n"));
+}
+
+#[test]
+fn equal_is_on_no_variant() {
+    let found = errors(&around(
+        "    v2 = less v0, v0 : Dec\n    v3 = equal v2, v2 : Dec\n",
+    ));
+    // The second operand takes the type of the first, and the first is no
+    // machine word here, so both want an `i64` or a `ptr`.
+    let want = at(
+        Some(0),
+        Some(0),
+        Some(1),
+        RirErrorKind::WrongType {
+            value: ValueId::new(2),
+            want: Want::IntOrAddress,
+            got: Ty::Variant(VariantId::new(0)),
+        },
+    );
+    assert_eq!(found, vec![want, want], "{}", shown(&found));
+}
+
+#[test]
+fn make_takes_the_fields_of_its_constructor() {
+    assert_eq!(
+        one_around("    v2 = make OptionI64.some()\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongCount {
+                of: Count::CtorFields,
+                want: 1,
+                got: 0,
+            }
+        )
+    );
+    assert_eq!(
+        one_around("    v2 = make OptionI64.some(v1)\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongType {
+                value: ValueId::new(1),
+                want: Want::Is(Ty::I64),
+                got: Ty::Ptr,
+            }
+        )
+    );
+}
+
+#[test]
+fn fieldaddr_names_a_field_of_a_struct() {
+    assert_eq!(
+        one_around("    v2 = fieldaddr v1, Node, 2\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::UnknownField {
+                layout: LayoutId::new(0),
+                field: 2,
+            }
+        )
+    );
+    assert_eq!(
+        one_around("    v2 = fieldaddr v1, i64, 0\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::NotAStruct(LayoutId::new(1))
+        )
+    );
+    assert_eq!(
+        one_around("    v2 = fieldaddr v0, Node, 0\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongType {
+                value: ValueId::new(0),
+                want: Want::Is(Ty::Ptr),
+                got: Ty::I64,
+            }
+        )
+    );
+}
+
+#[test]
+fn elemaddr_takes_an_address_and_a_machine_word() {
+    assert_eq!(
+        one_around("    v2 = elemaddr v1, i64, v1\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongType {
+                value: ValueId::new(1),
+                want: Want::Is(Ty::I64),
+                got: Ty::Ptr,
+            }
+        )
+    );
+    clean(&around("    v2 = elemaddr inbounds v1, Node, v0\n"));
+}
+
+#[test]
+fn a_load_and_a_store_go_through_an_address() {
+    assert_eq!(
+        one_around("    v2 = load v0 : i64\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongType {
+                value: ValueId::new(0),
+                want: Want::Is(Ty::Ptr),
+                got: Ty::I64,
+            }
+        )
+    );
+    assert_eq!(
+        one_around("    store v0, v0\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongType {
+                value: ValueId::new(0),
+                want: Want::Is(Ty::Ptr),
+                got: Ty::I64,
+            }
+        )
+    );
+    // What is stored is any leaf.
+    clean(&around("    store v1, v1\n"));
+}
+
+#[test]
+fn a_call_takes_what_its_callee_takes() {
+    let text = "function f() -> () {
+b0():
+    call g()
+    return
+}
+
+function g(v0: i64) -> () {
+b0(v0: i64):
+    return
+}
+";
+    assert_eq!(
+        one(text),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongCount {
+                of: Count::Arguments,
+                want: 1,
+                got: 0,
+            }
+        )
+    );
+}
+
+#[test]
+fn a_call_takes_the_types_its_callee_takes() {
+    let text = "function f(v0: ptr) -> () {
+b0(v0: ptr):
+    call g(v0)
+    return
+}
+
+function g(v0: i64) -> () {
+b0(v0: i64):
+    return
+}
+";
+    assert_eq!(
+        one(text),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongType {
+                value: ValueId::new(0),
+                want: Want::Is(Ty::I64),
+                got: Ty::Ptr,
+            }
+        )
+    );
+}
+
+#[test]
+fn a_call_through_an_address_goes_through_a_code_value() {
+    assert_eq!(
+        one_around("    v2 = callcode v1() : () -> (i64)\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongType {
+                value: ValueId::new(1),
+                want: Want::Is(Ty::Code),
+                got: Ty::Ptr,
+            }
+        )
+    );
+}
+
+#[test]
+fn a_call_through_an_address_takes_what_it_says_it_takes() {
+    let insts = "    v2 = code f\n    v3 = callcode v2(v1) : (i64) -> (i64)\n";
+    assert_eq!(
+        one_around(insts),
+        at(
+            Some(0),
+            Some(0),
+            Some(1),
+            RirErrorKind::WrongType {
+                value: ValueId::new(1),
+                want: Want::Is(Ty::I64),
+                got: Ty::Ptr,
+            }
+        )
+    );
+    clean(&around(
+        "    v2 = code f\n    v3 = callcode v2(v0) : (i64) -> (i64)\n",
+    ));
+}
+
+#[test]
+fn a_symbol_takes_what_its_c_types_say() {
+    assert_eq!(
+        one_around("    v2 = callsymbol puts()\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongCount {
+                of: Count::Arguments,
+                want: 1,
+                got: 0,
+            }
+        )
+    );
+    assert_eq!(
+        one_around("    v2 = callsymbol puts(v0)\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongType {
+                value: ValueId::new(0),
+                want: Want::Is(Ty::Ptr),
+                got: Ty::I64,
+            }
+        )
+    );
+}
+
+#[test]
+fn a_struct_that_crosses_to_c_is_built_from_the_leaves_of_its_layout() {
+    assert_eq!(
+        one_around("    callsymbol take(Node{v0})\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongCount {
+                of: Count::StructLeaves,
+                want: 2,
+                got: 1,
+            }
+        )
+    );
+    // The leaves of `Node` are an `i64` and a `ptr`, in that order, so a pair
+    // the other way round is wrong twice.
+    let found = errors(&around("    callsymbol take(Node{v1, v0})\n"));
+    assert_eq!(
+        found,
+        vec![
+            at(
+                Some(0),
+                Some(0),
+                Some(0),
+                RirErrorKind::WrongType {
+                    value: ValueId::new(1),
+                    want: Want::Is(Ty::I64),
+                    got: Ty::Ptr,
+                }
+            ),
+            at(
+                Some(0),
+                Some(0),
+                Some(0),
+                RirErrorKind::WrongType {
+                    value: ValueId::new(0),
+                    want: Want::Is(Ty::Ptr),
+                    got: Ty::I64,
+                }
+            ),
+        ],
+        "{}",
+        shown(&found)
+    );
+    clean(&around("    callsymbol take(Node{v0, v1})\n"));
+}
+
+#[test]
+fn a_leaf_where_a_struct_crosses_to_c_is_refused() {
+    assert_eq!(
+        one_around("    callsymbol take(v1)\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongCArg { param: 0 }
+        )
+    );
+    assert_eq!(
+        one_around("    v2 = callsymbol puts(Node{v0, v1})\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongCArg { param: 0 }
+        )
+    );
+}
+
+// ---- how a block ends -----------------------------------------------------
+
+#[test]
+fn a_jump_gives_a_block_what_it_takes() {
+    let text =
+        "function f(v0: i64) -> () {\nb0(v0: i64):\n    jump b1()\nb1(v1: i64):\n    return\n}\n";
+    assert_eq!(
+        one(text),
+        at(
+            Some(0),
+            Some(0),
+            None,
+            RirErrorKind::WrongCount {
+                of: Count::BlockArguments,
+                want: 1,
+                got: 0,
+            }
+        )
+    );
+}
+
+#[test]
+fn a_jump_gives_a_block_the_types_it_takes() {
+    let text =
+        "function f(v0: ptr) -> () {\nb0(v0: ptr):\n    jump b1(v0)\nb1(v1: i64):\n    return\n}\n";
+    assert_eq!(
+        one(text),
+        at(
+            Some(0),
+            Some(0),
+            None,
+            RirErrorKind::WrongType {
+                value: ValueId::new(0),
+                want: Want::Is(Ty::I64),
+                got: Ty::Ptr,
+            }
+        )
+    );
+}
+
+#[test]
+fn a_switch_is_on_a_variant() {
+    let text = "function f(v0: i64) -> () {\nb0(v0: i64):\n    switch v0 { 0 => b1 }\nb1():\n    return\n}\n";
+    assert_eq!(
+        one(text),
+        at(
+            Some(0),
+            Some(0),
+            None,
+            RirErrorKind::WrongType {
+                value: ValueId::new(0),
+                want: Want::SomeVariant,
+                got: Ty::I64,
+            }
+        )
+    );
+}
+
+#[test]
+fn a_switch_names_a_constructor_its_variant_has() {
+    let text = "variant Dec { yes; no; }\n\nfunction f(v0: i64) -> () {\nb0(v0: i64):\n    v1 = less v0, v0 : Dec\n    switch v1 { 0 => b1, 4 => b1 }\nb1():\n    return\n}\n";
+    assert_eq!(
+        one(text),
+        at(
+            Some(0),
+            Some(0),
+            None,
+            RirErrorKind::UnknownCtor {
+                variant: VariantId::new(0),
+                ctor: 4,
+            }
+        )
+    );
+}
+
+#[test]
+fn a_switch_names_a_constructor_at_most_once() {
+    let text = "variant Dec { yes; no; }\n\nfunction f(v0: i64) -> () {\nb0(v0: i64):\n    v1 = less v0, v0 : Dec\n    switch v1 { yes => b1, yes => b1 }\nb1():\n    return\n}\n";
+    assert_eq!(
+        one(text),
+        at(
+            Some(0),
+            Some(0),
+            None,
+            RirErrorKind::CtorTwice {
+                variant: VariantId::new(0),
+                ctor: 0,
+            }
+        )
+    );
+}
+
+#[test]
+fn the_block_of_an_arm_takes_the_fields_of_its_constructor() {
+    let text = "variant OptionI64 { some(i64); none; }
+
+function f(v0: i64) -> () {
+b0(v0: i64):
+    v1 = make OptionI64.some(v0)
+    switch v1 { some => b1, none => b2 }
+b1():
+    return
+b2():
+    return
+}
+";
+    assert_eq!(
+        one(text),
+        at(
+            Some(0),
+            Some(0),
+            None,
+            RirErrorKind::WrongCount {
+                of: Count::BlockArguments,
+                want: 1,
+                got: 0,
+            }
+        )
+    );
+}
+
+#[test]
+fn the_block_of_an_arm_takes_the_types_of_its_constructor() {
+    let text = "variant OptionI64 { some(i64); none; }
+
+function f(v0: i64) -> () {
+b0(v0: i64):
+    v1 = make OptionI64.some(v0)
+    switch v1 { some => b1, none => b2 }
+b1(v2: ptr):
+    return
+b2():
+    return
+}
+";
+    assert_eq!(
+        one(text),
+        at(
+            Some(0),
+            Some(0),
+            None,
+            RirErrorKind::WrongType {
+                value: ValueId::new(2),
+                want: Want::Is(Ty::I64),
+                got: Ty::Ptr,
+            }
+        )
+    );
+}
+
+#[test]
+fn a_return_gives_back_what_the_function_says() {
+    let text = "function f(v0: i64) -> (i64) {\nb0(v0: i64):\n    return\n}\n";
+    assert_eq!(
+        one(text),
+        at(
+            Some(0),
+            Some(0),
+            None,
+            RirErrorKind::WrongCount {
+                of: Count::ReturnValues,
+                want: 1,
+                got: 0,
+            }
+        )
+    );
+    let text = "function f(v0: ptr) -> (i64) {\nb0(v0: ptr):\n    return v0\n}\n";
+    assert_eq!(
+        one(text),
+        at(
+            Some(0),
+            Some(0),
+            None,
+            RirErrorKind::WrongType {
+                value: ValueId::new(0),
+                want: Want::Is(Ty::I64),
+                got: Ty::Ptr,
+            }
+        )
+    );
+}
+
+#[test]
+fn a_tailcall_goes_to_a_function_with_the_same_results() {
+    let text = "function f(v0: i64) -> (i64) cycle 0 {
+b0(v0: i64):
+    tailcall g(v0)
+}
+
+function g(v0: i64) -> (ptr) cycle 0 {
+b0(v0: i64):
+    v1 = null
+    return v1
+}
+";
+    assert_eq!(
+        one(text),
+        at(Some(0), Some(0), None, RirErrorKind::TailCallResults)
+    );
+}
+
+#[test]
+fn a_tailcall_and_its_function_are_in_one_cycle() {
+    let text = "function f(v0: i64) -> (i64) {
+b0(v0: i64):
+    tailcall g(v0)
+}
+
+function g(v0: i64) -> (i64) cycle 0 {
+b0(v0: i64):
+    return v0
+}
+";
+    assert_eq!(
+        one(text),
+        at(
+            Some(0),
+            Some(0),
+            None,
+            RirErrorKind::TailCallCycle {
+                here: None,
+                there: Some(0),
+            }
+        )
+    );
+}
+
+#[test]
+fn a_tailcall_between_two_cycles_is_refused() {
+    let text = "function f(v0: i64) -> (i64) cycle 1 {
+b0(v0: i64):
+    tailcall g(v0)
+}
+
+function g(v0: i64) -> (i64) cycle 0 {
+b0(v0: i64):
+    return v0
+}
+";
+    assert_eq!(
+        one(text),
+        at(
+            Some(0),
+            Some(0),
+            None,
+            RirErrorKind::TailCallCycle {
+                here: Some(1),
+                there: Some(0),
+            }
+        )
+    );
+}
+
+#[test]
+fn a_tailcall_inside_one_cycle_is_clean() {
+    clean(
+        "function f(v0: i64) -> (i64) cycle 0 {
+b0(v0: i64):
+    tailcall g(v0)
+}
+
+function g(v0: i64) -> (i64) cycle 0 {
+b0(v0: i64):
+    tailcall f(v0)
+}
+",
+    );
+}
+
+// ---- ids that nothing defines ---------------------------------------------
+
+#[test]
+fn a_value_the_function_does_not_define_is_reported() {
+    let built = with_insts(
+        Vec::new(),
+        vec![Inst {
+            results: vec![ValueId::new(1)],
+            op: Op::Load {
+                from: ValueId::new(0),
+                ty: Ty::I64,
+            },
+        }],
+        End::Return(Vec::new()),
+    );
+    assert_eq!(
+        one_of(&built),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::UnknownValue(ValueId::new(0))
+        )
+    );
+}
+
+#[test]
+fn a_function_the_program_does_not_have_is_reported() {
+    let built = with_insts(
+        Vec::new(),
+        vec![Inst {
+            results: Vec::new(),
+            op: Op::Call {
+                func: FuncId::new(3),
+                args: Vec::new(),
+            },
+        }],
+        End::Return(Vec::new()),
+    );
+    assert_eq!(
+        one_of(&built),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::UnknownFunction(FuncId::new(3))
+        )
+    );
+}
+
+#[test]
+fn a_block_the_function_does_not_have_is_reported() {
+    let built = with_insts(
+        Vec::new(),
+        Vec::new(),
+        End::Jump {
+            to: BlockId::new(5),
+            args: Vec::new(),
+        },
+    );
+    assert_eq!(
+        one_of(&built),
+        at(
+            Some(0),
+            Some(0),
+            None,
+            RirErrorKind::UnknownBlock(BlockId::new(5))
+        )
+    );
+}
+
+#[test]
+fn a_variant_the_program_does_not_have_is_reported() {
+    let built = with_insts(
+        Vec::new(),
+        vec![Inst {
+            results: vec![ValueId::new(0)],
+            op: Op::Make {
+                variant: VariantId::new(0),
+                ctor: 0,
+                fields: Vec::new(),
+            },
+        }],
+        End::Return(Vec::new()),
+    );
+    assert_eq!(
+        one_of(&built),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::UnknownVariant(VariantId::new(0))
+        )
+    );
+}
+
+#[test]
+fn a_constructor_the_variant_does_not_have_is_reported() {
+    let text = "variant Dec { yes; no; }\n";
+    let mut built = program(text);
+    built.functions.push(Function {
+        name: "f".to_string(),
+        results: Vec::new(),
+        blocks: vec![Block {
+            params: Vec::new(),
+            insts: vec![Inst {
+                results: vec![ValueId::new(0)],
+                op: Op::Make {
+                    variant: VariantId::new(0),
+                    ctor: 7,
+                    fields: Vec::new(),
+                },
+            }],
+            end: End::Return(Vec::new()),
+        }],
+        cycle: None,
+        facts: FunctionFacts::default(),
+    });
+    assert_eq!(
+        one_of(&built),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::UnknownCtor {
+                variant: VariantId::new(0),
+                ctor: 7,
+            }
+        )
+    );
+}
+
+#[test]
+fn a_layout_the_program_does_not_have_is_reported() {
+    let built = with_insts(
+        Vec::new(),
+        vec![Inst {
+            results: vec![ValueId::new(0)],
+            op: Op::SizeOf(LayoutId::new(2)),
+        }],
+        End::Return(Vec::new()),
+    );
+    assert_eq!(
+        one_of(&built),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::UnknownLayout(LayoutId::new(2))
+        )
+    );
+}
+
+#[test]
+fn a_symbol_the_program_does_not_have_is_reported() {
+    let built = with_insts(
+        Vec::new(),
+        vec![Inst {
+            results: Vec::new(),
+            op: Op::CallSymbol {
+                symbol: SymbolId::new(0),
+                args: Vec::new(),
+            },
+        }],
+        End::Return(Vec::new()),
+    );
+    assert_eq!(
+        one_of(&built),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::UnknownSymbol(SymbolId::new(0))
+        )
+    );
+}
+
+#[test]
+fn a_string_the_program_does_not_have_is_reported() {
+    let built = with_insts(
+        Vec::new(),
+        vec![Inst {
+            results: vec![ValueId::new(0)],
+            op: Op::ConstString(StringId::new(1)),
+        }],
+        End::Return(Vec::new()),
+    );
+    assert_eq!(
+        one_of(&built),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::UnknownString(StringId::new(1))
+        )
+    );
+}
+
+#[test]
+fn a_value_is_defined_once() {
+    let built = with_insts(
+        Vec::new(),
+        vec![
+            Inst {
+                results: vec![ValueId::new(0)],
+                op: Op::ConstI64(1),
+            },
+            Inst {
+                results: vec![ValueId::new(0)],
+                op: Op::ConstI64(2),
+            },
+        ],
+        End::Return(Vec::new()),
+    );
+    assert_eq!(
+        one_of(&built),
+        at(
+            Some(0),
+            Some(0),
+            Some(1),
+            RirErrorKind::ValueDefinedTwice(ValueId::new(0))
+        )
+    );
+}
+
+#[test]
+fn an_instruction_defines_as_many_values_as_it_gives() {
+    let built = with_insts(
+        Vec::new(),
+        vec![Inst {
+            results: vec![ValueId::new(0), ValueId::new(1)],
+            op: Op::ConstI64(1),
+        }],
+        End::Return(Vec::new()),
+    );
+    assert_eq!(
+        one_of(&built),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongCount {
+                of: Count::Results,
+                want: 1,
+                got: 2,
+            }
+        )
+    );
+}
+
+// ---- everything at once ---------------------------------------------------
+
+#[test]
+fn every_error_comes_out_in_the_order_of_the_program() {
+    let text = "variant One { only; }
+
+function f(v0: i64) -> (i64) {
+b0(v0: i64):
+    v1 = shr v0, 70
+    v2 = load v0 : i64
+    return v0, v0
+b1():
+    return v0
+}
+
+function g() -> () {
+b0():
+    v0 = null
+    store v0, v0
+    return v0
+}
+";
+    let found = errors(text);
+    assert_eq!(
+        found,
+        vec![
+            at(
+                None,
+                None,
+                None,
+                RirErrorKind::TooFewCtors(VariantId::new(0))
+            ),
+            at(Some(0), Some(0), Some(0), RirErrorKind::ShiftTooFar(70)),
+            at(
+                Some(0),
+                Some(0),
+                Some(1),
+                RirErrorKind::WrongType {
+                    value: ValueId::new(0),
+                    want: Want::Is(Ty::Ptr),
+                    got: Ty::I64,
+                }
+            ),
+            at(
+                Some(0),
+                Some(0),
+                None,
+                RirErrorKind::WrongCount {
+                    of: Count::ReturnValues,
+                    want: 1,
+                    got: 2,
+                }
+            ),
+            at(Some(0), Some(1), None, RirErrorKind::BlockNotReachable),
+            at(
+                Some(1),
+                Some(0),
+                None,
+                RirErrorKind::WrongCount {
+                    of: Count::ReturnValues,
+                    want: 0,
+                    got: 1,
+                }
+            ),
+        ],
+        "{}",
+        shown(&found)
+    );
+}
+
+#[test]
+fn an_error_says_where_it_is_and_what_is_wrong() {
+    let error = at(Some(2), Some(3), Some(4), RirErrorKind::ShiftTooFar(70));
+    let text = error.to_string();
+    assert!(text.contains("function 2"), "{text}");
+    assert!(text.contains("b3"), "{text}");
+    assert!(text.contains("instruction 4"), "{text}");
+    assert!(text.contains("70"), "{text}");
+    let value = at(
+        None,
+        Some(1),
+        None,
+        RirErrorKind::ValueOutOfScope {
+            value: ValueId::new(12),
+            defined: BlockId::new(5),
+        },
+    );
+    let text = value.to_string();
+    assert!(text.starts_with("in b1: "), "{text}");
+    assert!(text.contains("v12"), "{text}");
+    assert!(text.contains("b5"), "{text}");
+}
