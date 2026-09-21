@@ -23,6 +23,7 @@ use crate::term::{BranchData, MatchData, Term, Unfold};
 use crate::value::{Args, Closure, Elim, Env, Head, Lazy, Spine, UnfoldHead, Value};
 
 /// A variable that a `match` gave a definition (m2.md A7).
+#[derive(Clone)]
 struct Def {
     level: Lvl,
     value: Value,
@@ -39,6 +40,26 @@ struct Def {
 pub struct DefStamp {
     position: u32,
     number: u64,
+}
+
+/// The local definitions that were in force at one moment (m2.md B5). An
+/// equation that waits keeps one, because its two values mean what they mean
+/// under these definitions and under no others.
+#[derive(Clone, Default)]
+pub struct SavedDefs {
+    defs: Vec<Def>,
+}
+
+impl SavedDefs {
+    /// How many definitions it holds.
+    pub fn len(&self) -> u32 {
+        count(self.defs.len())
+    }
+
+    /// True when it holds none.
+    pub fn is_empty(&self) -> bool {
+        self.defs.is_empty()
+    }
 }
 
 /// What evaluation reads: the terms, the top level, the metavariables, and the
@@ -131,6 +152,24 @@ impl Cx {
     /// does this.
     pub fn truncate_defs(&mut self, count: u32) {
         self.defs.truncate(count as usize);
+    }
+
+    /// A copy of the local definitions in force.
+    pub fn save_defs(&self) -> SavedDefs {
+        SavedDefs {
+            defs: self.defs.clone(),
+        }
+    }
+
+    /// Puts saved definitions in force and gives back the ones that were. The
+    /// caller swaps back when it is done. A definition keeps the number it was
+    /// pushed with, and a saved stack is one that really stood, so a
+    /// [`DefStamp`] still names one stack only: a cached value is never read
+    /// under definitions it was not made under.
+    pub fn swap_defs(&mut self, saved: SavedDefs) -> SavedDefs {
+        SavedDefs {
+            defs: std::mem::replace(&mut self.defs, saved.defs),
+        }
     }
 
     /// What this variable is defined as, the innermost definition first. It is

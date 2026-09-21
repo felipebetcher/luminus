@@ -1137,6 +1137,50 @@ fn a_glued_value_does_not_keep_what_a_local_definition_made_it() {
 }
 
 #[test]
+fn a_cache_is_right_under_saved_definitions_that_come_back() {
+    // An equation that waits keeps the definitions it was made under
+    // (m2.md B5) and is tried again under them, from some other branch. The
+    // same glued value is forced under each stack in turn.
+    let mut p = Prelude::new(true);
+    let a = p.b.binder(Mark::Many, "a", p.nat_ty);
+    let second = p.b.binder(Mark::Many, "b", p.nat_ty);
+    let ty = p.b.pi(&[a, second], p.nat_ty);
+    let left = p.b.var(1);
+    let right = p.b.var(0);
+    let sum = p.call(p.add, &[left, right]);
+    let body = p.b.lam(&[a, second], sum);
+    let g = p.b.define("g", ty, body);
+    let n = p.b.var(1);
+    let m = p.b.var(0);
+    let term = p.call(g, &[n, m]);
+    let mut cx = p.b.take_cx();
+    let value = ok(eval(&cx, &context(2), term));
+
+    // The first branch: `n` is 3 and `m` is 4. An equation is put aside here.
+    cx.push_def(Lvl(0), Value::Nat(big(3)));
+    cx.push_def(Lvl(1), Value::Nat(big(4)));
+    assert_eq!(p.number(&cx, value.clone()), Some(big(7)));
+    let first = cx.save_defs();
+    assert_eq!(first.len(), 2);
+    cx.truncate_defs(0);
+
+    // Another branch, with as many definitions at the same places.
+    cx.push_def(Lvl(0), Value::Nat(big(10)));
+    cx.push_def(Lvl(1), Value::Nat(big(20)));
+    assert_eq!(p.number(&cx, value.clone()), Some(big(30)));
+
+    // The equation is tried again under its own definitions, and the branch
+    // goes on under its own afterwards.
+    let second_branch = cx.swap_defs(first);
+    assert_eq!(p.number(&cx, value.clone()), Some(big(7)));
+    let first = cx.swap_defs(second_branch);
+    assert_eq!(first.len(), 2);
+    assert_eq!(p.number(&cx, value.clone()), Some(big(30)));
+    cx.truncate_defs(0);
+    assert_eq!(p.number(&cx, value), None);
+}
+
+#[test]
 fn a_unary_sum_of_four_thousand_is_quick() {
     // A clone of a value is one step (m2.md A5). While a constructor held a
     // `Vec` of fields this took seconds and grew fourfold at every doubling.
