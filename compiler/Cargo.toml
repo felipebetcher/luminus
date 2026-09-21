@@ -16,6 +16,9 @@ lus_testkit = { path = "crates/lus_testkit" }
 lus_diag = { path = "crates/lus_diag" }
 lus_syntax = { path = "crates/lus_syntax" }
 lus_cli = { path = "crates/lus_cli" }
+lus_core = { path = "crates/lus_core" }
+lus_elab = { path = "crates/lus_elab" }
+lus_backend = { path = "crates/lus_backend" }
 num-bigint = "0.5.1"
 serde_json = "1"
 

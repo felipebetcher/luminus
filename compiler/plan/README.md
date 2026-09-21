@@ -6,7 +6,8 @@ who does what, in which order, and what "done" means.
 - `README.md` (this file): the protocol, the roadmap, the gates.
 - `m0.md`: milestone 0, defined to the last detail.
 - `m1.md`: milestone 1, defined to the last detail.
-- `m2.md` and later: written at their gate (section 4), not before.
+- `m2.md`, `m3.md`, `m5.md` and later: written at their gate (section 4), not
+  before. `m5.md` has the runtime IR and track B; its part C waits for M4.
 
 ## 1. Roles
 
@@ -189,4 +190,6 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M2.2, M2.3 (wave A-2) | running |
 | M2.4 | not started |
 | G3 | written |
-| G2 part C, first part of G5 | not started |
+| First part of G5: the runtime IR, track B | written |
+| M5.B1 (wave B-1 of track B) | running |
+| G2 part C | not started |
