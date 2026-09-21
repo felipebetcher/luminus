@@ -26,12 +26,13 @@ b0:
   %v2 = call fastcc noundef i64 @f.pick(i64 noundef 51, i64 noundef 52)
   %t.0 = trunc i64 %v2 to i32
   %t.1 = call i32 @putchar(i32 noundef %t.0)
-  %v3 = sext i32 %t.1 to i64
+  %t.2 = freeze i32 %t.1
+  %v3 = sext i32 %t.2 to i64
   ret void
 }
 
 ; the entry point of C
-define i32 @main() nounwind {
+define noundef i32 @main() nounwind {
 b0:
   call fastcc void @f.start()
   ret i32 0

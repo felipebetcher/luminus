@@ -17,11 +17,13 @@ b0.missing:
   unreachable
 b1:
   %t.0 = call i32 @puts(ptr noundef @s.0)
-  %v2 = sext i32 %t.0 to i64
+  %t.1 = freeze i32 %t.0
+  %v2 = sext i32 %t.1 to i64
   ret void
 b2:
-  %t.1 = call i32 @puts(ptr noundef @s.1)
-  %v4 = sext i32 %t.1 to i64
+  %t.2 = call i32 @puts(ptr noundef @s.1)
+  %t.3 = freeze i32 %t.2
+  %v4 = sext i32 %t.3 to i64
   ret void
 }
 
@@ -52,7 +54,7 @@ b0:
 }
 
 ; the entry point of C
-define i32 @main() nounwind {
+define noundef i32 @main() nounwind {
 b0:
   call fastcc void @f.start()
   ret i32 0

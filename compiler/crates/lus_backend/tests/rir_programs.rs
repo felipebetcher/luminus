@@ -84,6 +84,7 @@ fn the_folder_holds_the_programs() {
             "array_sum",
             "binary_search",
             "closure",
+            "cycle_many_results",
             "exit_status",
             "hello",
             "nested_variant",

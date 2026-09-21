@@ -13,8 +13,8 @@ use crate::layout::Layouts;
 use crate::llvm::intrinsic::{Intrinsic, Used};
 use crate::llvm::text::Names;
 use crate::llvm::ty::{
-    STRUCT_ACROSS_C, VARIANT_WITH_A_FIELD, VariantKind, ctype_text, results_text, ty_text,
-    variant_kind,
+    RESULT_ADDRESS, STRUCT_ACROSS_C, VARIANT_WITH_A_FIELD, VariantKind, ctype_text,
+    no_code_across_c, results_text, returns_through_memory, ty_text, variant_def, variant_kind,
 };
 use crate::llvm::{EmitError, EmitOptions};
 use crate::rir::build::is_name;
@@ -66,6 +66,43 @@ struct Edge {
     args: Vec<ValueId>,
 }
 
+/// Where one call puts the results of a callee that gives them back through
+/// memory: an `alloca` of the caller, one for each such call site.
+struct Landing {
+    /// The name of the `alloca`, which the entry block makes.
+    address: String,
+    /// The literal struct the results make.
+    whole: String,
+}
+
+/// Which comparison an `icmp` is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Compare {
+    /// `less`: two machine words, unsigned.
+    Less,
+    /// `equal`: two words or two addresses, both the same type.
+    Equal,
+}
+
+impl Compare {
+    /// The condition of the `icmp`. Constructor 0 is the one the comparison
+    /// holds for and its value is 0, so the condition is turned around.
+    fn condition(self) -> &'static str {
+        match self {
+            Compare::Less => "uge",
+            Compare::Equal => "ne",
+        }
+    }
+
+    /// What it is called in a message.
+    fn name(self) -> &'static str {
+        match self {
+            Compare::Less => "less",
+            Compare::Equal => "equal",
+        }
+    }
+}
+
 /// One call, ready to be written.
 struct CallText {
     /// `call fastcc`, `call tailcc`, `musttail call tailcc`, or `call` for a C
@@ -108,6 +145,13 @@ struct Func<'a> {
     constants: BTreeMap<u32, String>,
     /// The edges into each block, by the number of the block.
     edges: Vec<Vec<Edge>>,
+    /// True when this function writes its results to the address it is given.
+    through_memory: bool,
+    /// The `alloca` lines the entry block makes, in the order they were made.
+    allocas: Vec<String>,
+    /// Where each call that gives its results back through memory puts them,
+    /// by the number of the call's first result.
+    landings: BTreeMap<u32, Landing>,
     names: Names,
     collected: &'a mut Collected,
     /// The block being written, for the messages.
@@ -140,6 +184,11 @@ impl<'a> Func<'a> {
         }
         let constants = constants(program, layouts, function)?;
         let edges = edges(function)?;
+        // The `alloca` of a call has to stand in the entry block, so the names
+        // are taken before anything is written.
+        let mut names = Names::new();
+        let mut allocas = Vec::new();
+        let landings = landings(program, function, &mut names, &mut allocas)?;
         Ok(Func {
             program,
             options,
@@ -147,7 +196,10 @@ impl<'a> Func<'a> {
             types: program.value_types(function),
             constants,
             edges,
-            names: Names::new(),
+            through_memory: returns_through_memory(program, function)?,
+            allocas,
+            landings,
+            names,
             collected,
             at: 0,
         })
@@ -172,17 +224,30 @@ impl<'a> Func<'a> {
     fn signature(&self) -> Result<String, EmitError> {
         let program = self.program;
         let function = self.function;
-        let ret = results_text(program, &function.results)?;
+        // A function that writes its results to an address gives nothing back
+        // and takes that address first. There is no `sret` on it: that
+        // attribute carries a C ABI meaning this does not want.
+        let ret = if self.through_memory {
+            "void".to_string()
+        } else {
+            results_text(program, &function.results)?
+        };
         let mut out = String::from("define internal ");
         let _ = write!(out, "{} ", convention(function));
         if ret != "void" {
             out.push_str("noundef ");
         }
         let _ = write!(out, "{ret} @f.{}(", function.name);
-        for (index, (value, ty)) in function.params().iter().enumerate() {
-            if index > 0 {
+        let mut written = 0;
+        if self.through_memory {
+            let _ = write!(out, "ptr noundef {RESULT_ADDRESS}");
+            written += 1;
+        }
+        for (value, ty) in function.params() {
+            if written > 0 {
                 out.push_str(", ");
             }
+            written += 1;
             // M6.B2 writes the facts of `FunctionFacts::params` right here.
             let _ = write!(
                 out,
@@ -197,9 +262,15 @@ impl<'a> Func<'a> {
     }
 
     /// One block: its label, the `phi` of each parameter, its instructions and
-    /// its end.
+    /// its end. The entry block makes every `alloca` of the function first, so
+    /// that none of them stands after a call.
     fn block(&mut self, out: &mut String, index: usize, block: &Block) -> Result<(), EmitError> {
         let _ = writeln!(out, "b{index}:");
+        if index == 0 {
+            for line in &self.allocas {
+                let _ = writeln!(out, "{line}");
+            }
+        }
         self.phis(out, index, block)?;
         for inst in &block.insts {
             self.inst(out, inst)?;
@@ -269,17 +340,24 @@ impl<'a> Func<'a> {
             Op::Mul { a, b, no_wrap } => self.arith(out, inst, "mul", *a, *b, *no_wrap),
             Op::ShiftRight { a, by } => {
                 let result = self.one_result(inst)?;
-                let ty = ty_text(self.program, self.ty_of(*a)?)?;
+                self.wants(*a, Ty::I64, "shr")?;
+                // A shift of 64 or more is poison in LLVM, and the verifier
+                // refuses it, so it never reaches the text.
+                if *by >= 64 {
+                    return Err(
+                        self.broken(format!("this shr goes {by} places, and 64 is the most"))
+                    );
+                }
                 let left = self.operand(*a)?;
-                let _ = writeln!(out, "  %v{result} = lshr {ty} {left}, {by}");
+                let _ = writeln!(out, "  %v{result} = lshr i64 {left}, {by}");
                 Ok(())
             }
             // M5.B7 builds these: the intrinsic is in `llvm::intrinsic`, and
             // what is missing is the variant with a field it comes out as.
             Op::AddChecked { .. } => Err(EmitError::NotBuiltYet("`add checked`")),
             Op::MulChecked { .. } => Err(EmitError::NotBuiltYet("`mul checked`")),
-            Op::Less { a, b, dec } => self.compare(out, inst, "uge", *a, *b, *dec),
-            Op::Equal { a, b, dec } => self.compare(out, inst, "ne", *a, *b, *dec),
+            Op::Less { a, b, dec } => self.compare(out, inst, Compare::Less, *a, *b, *dec),
+            Op::Equal { a, b, dec } => self.compare(out, inst, Compare::Equal, *a, *b, *dec),
             // This is the seam of M5.B7: `llvm/memory.rs` writes the
             // `getelementptr`, the `load` and the `store`.
             Op::FieldAddr { .. } | Op::ElemAddr { .. } | Op::Load { .. } | Op::Store { .. } => {
@@ -307,7 +385,8 @@ impl<'a> Func<'a> {
         no_wrap: bool,
     ) -> Result<(), EmitError> {
         let result = self.one_result(inst)?;
-        let ty = ty_text(self.program, self.ty_of(a)?)?;
+        self.wants(a, Ty::I64, kind)?;
+        self.wants(b, Ty::I64, kind)?;
         let left = self.operand(a)?;
         let right = self.operand(b)?;
         // `nuw` is a fact a proof gave, so `--no-attributes` drops it.
@@ -316,37 +395,54 @@ impl<'a> Func<'a> {
         } else {
             ""
         };
-        let _ = writeln!(out, "  %v{result} = {kind}{flag} {ty} {left}, {right}");
+        let _ = writeln!(out, "  %v{result} = {kind}{flag} i64 {left}, {right}");
         Ok(())
     }
 
-    /// A `less` or an `equal`. Constructor 0 is the one the comparison holds
-    /// for and its value is 0, so the condition is the one that is turned
-    /// around: `uge` for `less` and `ne` for `equal`.
+    /// A `less` or an `equal`.
     fn compare(
         &mut self,
         out: &mut String,
         inst: &Inst,
-        condition: &str,
+        which: Compare,
         a: ValueId,
         b: ValueId,
         dec: VariantId,
     ) -> Result<(), EmitError> {
         let result = self.one_result(inst)?;
-        let def = self
-            .program
-            .variant(dec)
-            .ok_or_else(|| self.broken(format!("no variant has the id {}", dec.index())))?;
+        let def = variant_def(self.program, dec)?;
         if variant_kind(def) != VariantKind::Bit {
             return Err(self.broken(format!(
                 "the variant `{}` is not two constructors without a field",
                 def.name
             )));
         }
-        let ty = ty_text(self.program, self.ty_of(a)?)?;
+        let left_ty = self.ty_of(a)?;
+        match which {
+            Compare::Less => {
+                self.wants(a, Ty::I64, which.name())?;
+                self.wants(b, Ty::I64, which.name())?;
+            }
+            // An `equal` is on two words or on two addresses, and both have to
+            // be the same: LLVM has one `icmp` for one type.
+            Compare::Equal => {
+                if left_ty != Ty::I64 && left_ty != Ty::Ptr {
+                    return Err(self.broken(format!(
+                        "the value v{} is {left_ty:?}, and `equal` is on two words or two addresses",
+                        a.index()
+                    )));
+                }
+                self.wants(b, left_ty, which.name())?;
+            }
+        }
+        let ty = ty_text(self.program, left_ty)?;
         let left = self.operand(a)?;
         let right = self.operand(b)?;
-        let _ = writeln!(out, "  %v{result} = icmp {condition} {ty} {left}, {right}");
+        let _ = writeln!(
+            out,
+            "  %v{result} = icmp {} {ty} {left}, {right}",
+            which.condition()
+        );
         Ok(())
     }
 
@@ -369,15 +465,70 @@ impl<'a> Func<'a> {
         }
         let params: Vec<Ty> = callee.params().iter().map(|(_, ty)| *ty).collect();
         self.check_args("this call", args, &params)?;
+        let results = callee.results.clone();
+        let head = format!("call {}", convention(callee));
+        let target = format!("@f.{}", callee.name);
+        if returns_through_memory(self.program, callee)? {
+            return self.call_through_memory(out, inst, &head, &target, args, &results);
+        }
         let call = CallText {
-            head: format!("call {}", convention(callee)),
-            ret: results_text(self.program, &callee.results)?,
+            head,
+            ret: results_text(self.program, &results)?,
             noundef: true,
-            target: format!("@f.{}", callee.name),
+            target,
             args: self.argument_list(args)?,
         };
-        let results = callee.results.clone();
         self.bind(out, inst, &call, &results)
+    }
+
+    /// A call of a function that writes its results to an address. The address
+    /// is an `alloca` of this function's entry block, one for each call site,
+    /// and each result is read back out of it. The `alloca` of a caller is
+    /// never handed to a `musttail`, which would leave it behind.
+    fn call_through_memory(
+        &mut self,
+        out: &mut String,
+        inst: &Inst,
+        head: &str,
+        target: &str,
+        args: &[ValueId],
+        results: &[Ty],
+    ) -> Result<(), EmitError> {
+        if inst.results.len() != results.len() {
+            return Err(self.broken(format!(
+                "this call gives back {} values and {} are named",
+                results.len(),
+                inst.results.len()
+            )));
+        }
+        let Some(first) = inst.results.first() else {
+            return Err(self.broken("this call gives back nothing through memory"));
+        };
+        let Some(landing) = self.landings.get(&first.index()) else {
+            return Err(self.broken(format!(
+                "the call that gives v{} has no place to put its results",
+                first.index()
+            )));
+        };
+        let address = landing.address.clone();
+        let whole = landing.whole.clone();
+        let rest = self.argument_list(args)?;
+        let separator = if rest.is_empty() { "" } else { ", " };
+        let _ = writeln!(
+            out,
+            "  {head} void {target}(ptr noundef {address}{separator}{rest})"
+        );
+        let values: Vec<ValueId> = inst.results.clone();
+        for (slot, (value, ty)) in values.iter().zip(results).enumerate() {
+            let ty = ty_text(self.program, *ty)?;
+            let field = self.names.take();
+            let _ = writeln!(
+                out,
+                "  {field} = getelementptr inbounds {whole}, ptr {address}, i32 0, i32 {slot}"
+            );
+            let _ = writeln!(out, "  %v{} = load {ty}, ptr {field}", value.index());
+        }
+        Ok(())
     }
 
     /// A call through a code address. The verifier refuses the address of a
@@ -410,6 +561,11 @@ impl<'a> Func<'a> {
 
     /// A call of a C function. An `int` argument is truncated and an `int`
     /// result sign extended, which is what makes the `i64` of the RIR.
+    ///
+    /// Every result is frozen. C is outside what the checker proved, so a
+    /// `noundef` on it would be a claim and not a fact; `freeze` costs no
+    /// instruction and makes the value defined whatever C gave, which is what
+    /// keeps the `noundef` on the program's own parameters true.
     fn call_symbol(
         &mut self,
         out: &mut String,
@@ -424,6 +580,7 @@ impl<'a> Func<'a> {
         if !is_name(&found.name) {
             return Err(self.broken("a C symbol has a name the text form cannot write"));
         }
+        no_code_across_c(self.program, found)?;
         if args.len() != found.params.len() {
             return Err(self.broken(format!(
                 "the symbol `{}` takes {} arguments and this call has {}",
@@ -456,20 +613,27 @@ impl<'a> Func<'a> {
                     args: list,
                 };
                 let result = self.one_result(inst)?;
-                let temporary = self.names.take();
-                let _ = writeln!(out, "  {temporary} = {}", call.text());
-                let _ = writeln!(out, "  %v{result} = sext i32 {temporary} to i64");
+                let given = self.names.take();
+                let frozen = self.names.take();
+                let _ = writeln!(out, "  {given} = {}", call.text());
+                let _ = writeln!(out, "  {frozen} = freeze i32 {given}");
+                let _ = writeln!(out, "  %v{result} = sext i32 {frozen} to i64");
                 Ok(())
             }
             Some(CType::Leaf(ty)) => {
+                let text = ty_text(self.program, ty)?;
                 let call = CallText {
                     head,
-                    ret: ty_text(self.program, ty)?.to_string(),
-                    noundef: true,
+                    ret: text.to_string(),
+                    noundef: false,
                     target,
                     args: list,
                 };
-                self.bind(out, inst, &call, &[ty])
+                let result = self.one_result(inst)?;
+                let given = self.names.take();
+                let _ = writeln!(out, "  {given} = {}", call.text());
+                let _ = writeln!(out, "  %v{result} = freeze {text} {given}");
+                Ok(())
             }
             // This is the seam of M6.B1.
             Some(CType::Struct(_)) => Err(EmitError::NotBuiltYet(STRUCT_ACROSS_C)),
@@ -556,10 +720,7 @@ impl<'a> Func<'a> {
                 on.index()
             )));
         };
-        let def = self
-            .program
-            .variant(id)
-            .ok_or_else(|| self.broken(format!("no variant has the id {}", id.index())))?;
+        let def = variant_def(self.program, id)?;
         let kind = variant_kind(def);
         let mut targets: Vec<Option<u32>> = vec![None; def.ctors.len()];
         for (ctor, block) in arms {
@@ -609,11 +770,27 @@ impl<'a> Func<'a> {
     }
 
     /// Leaves the function. One result is bare, several are built into a
-    /// literal struct, and none is `void`.
+    /// literal struct, and none is `void`. A function that writes its results
+    /// to an address stores each one there and gives back nothing.
     fn ret(&mut self, out: &mut String, values: &[ValueId]) -> Result<(), EmitError> {
         let program = self.program;
         let results = self.function.results.as_slice();
         self.check_args("this return", values, results)?;
+        if self.through_memory {
+            let whole = results_text(program, results)?;
+            for (slot, (value, ty)) in values.iter().zip(results).enumerate() {
+                let operand = self.operand(*value)?;
+                let ty = ty_text(program, *ty)?;
+                let field = self.names.take();
+                let _ = writeln!(
+                    out,
+                    "  {field} = getelementptr inbounds {whole}, ptr {RESULT_ADDRESS}, i32 0, i32 {slot}"
+                );
+                let _ = writeln!(out, "  store {ty} {operand}, ptr {field}");
+            }
+            out.push_str("  ret void\n");
+            return Ok(());
+        }
         match (results, values) {
             ([], _) => {
                 out.push_str("  ret void\n");
@@ -675,6 +852,19 @@ impl<'a> Func<'a> {
         }
         let params: Vec<Ty> = callee.params().iter().map(|(_, ty)| *ty).collect();
         self.check_args("this tailcall", args, &params)?;
+        // The callee has this function's results, so it made the same choice:
+        // it takes the address this one was given and writes there.
+        if self.through_memory {
+            let rest = self.argument_list(args)?;
+            let separator = if rest.is_empty() { "" } else { ", " };
+            let _ = writeln!(
+                out,
+                "  musttail call tailcc void @f.{}(ptr noundef {RESULT_ADDRESS}{separator}{rest})",
+                callee.name
+            );
+            out.push_str("  ret void\n");
+            return Ok(());
+        }
         let call = CallText {
             head: "musttail call tailcc".to_string(),
             ret: results_text(self.program, &callee.results)?,
@@ -767,6 +957,20 @@ impl<'a> Func<'a> {
         Ok(())
     }
 
+    /// Checks that a value has the type an op needs. LLVM writes the type of
+    /// an operand, so an op on the wrong one would write IR that says one
+    /// thing and means another.
+    fn wants(&self, value: ValueId, ty: Ty, what: &str) -> Result<(), EmitError> {
+        let found = self.ty_of(value)?;
+        if found != ty {
+            return Err(self.broken(format!(
+                "the value v{} is {found:?}, and `{what}` takes {ty:?}",
+                value.index()
+            )));
+        }
+        Ok(())
+    }
+
     /// The one value an instruction defines.
     fn one_result(&self, inst: &Inst) -> Result<u32, EmitError> {
         match inst.results.as_slice() {
@@ -839,6 +1043,45 @@ fn label(target: Option<&Option<u32>>, missing: &str, needed: &mut bool) -> Stri
     }
 }
 
+/// Where each call of this function that gives its results back through
+/// memory puts them, with the `alloca` line the entry block makes for it. The
+/// names are taken before anything is written, because an `alloca` stands in
+/// the entry block and the call it belongs to stands anywhere.
+fn landings(
+    program: &Program,
+    function: &Function,
+    names: &mut Names,
+    allocas: &mut Vec<String>,
+) -> Result<BTreeMap<u32, Landing>, EmitError> {
+    let broken = |what: String| EmitError::Broken(format!("in `{}`: {what}", function.name));
+    let mut found = BTreeMap::new();
+    for block in &function.blocks {
+        for inst in &block.insts {
+            let Op::Call { func, .. } = &inst.op else {
+                continue;
+            };
+            let callee = program
+                .function(*func)
+                .ok_or_else(|| broken(format!("no function has the id {}", func.index())))?;
+            if !returns_through_memory(program, callee)? {
+                continue;
+            }
+            let Some(first) = inst.results.first() else {
+                return Err(broken(format!(
+                    "the call of `{}` gives back {} values and none is named",
+                    callee.name,
+                    callee.results.len()
+                )));
+            };
+            let whole = results_text(program, &callee.results)?;
+            let address = names.take();
+            allocas.push(format!("  {address} = alloca {whole}"));
+            found.insert(first.index(), Landing { address, whole });
+        }
+    }
+    Ok(found)
+}
+
 /// The text of every value of a function that is a constant. LLVM has no
 /// instruction that moves a constant, so each one is an operand instead.
 fn constants(
@@ -868,8 +1111,10 @@ fn constants(
                             "a function has a name the text form cannot write".to_string(),
                         ));
                     }
-                    // The verifier refuses the address of a function of a
-                    // cycle, so every code address is `fastcc`.
+                    // A code address is `fastcc` and nothing else: the
+                    // verifier refuses the address of a function of a cycle,
+                    // which is what this checks, and `no_code_across_c` keeps
+                    // a `code` leaf from coming out of C with C's convention.
                     if callee.cycle.is_some() {
                         return Err(broken(format!(
                             "`{}` is in a cycle, so its address cannot be taken",
@@ -889,9 +1134,7 @@ fn constants(
                     ctor,
                     fields,
                 } => {
-                    let def = program.variant(*variant).ok_or_else(|| {
-                        broken(format!("no variant has the id {}", variant.index()))
-                    })?;
+                    let def = variant_def(program, *variant)?;
                     let kind = variant_kind(def);
                     if kind == VariantKind::Fields {
                         return Err(EmitError::NotBuiltYet(VARIANT_WITH_A_FIELD));
@@ -941,6 +1184,11 @@ fn edges(function: &Function) -> Result<Vec<Vec<Edge>>, EmitError> {
             End::Jump { to, args } => vec![(*to, args.clone())],
             // An arm of a `switch` takes the fields of its constructor, and a
             // constructor with a field is M5.B7, so nothing is carried today.
+            //
+            // M5.B7: once arms carry fields, two arms into one block that
+            // takes parameters cannot stay two edges from one block. One
+            // predecessor cannot give two `phi` entries with different values,
+            // so each such arm needs a block of its own that jumps on.
             End::Switch { arms, .. } => arms
                 .iter()
                 .map(|(_, target)| (*target, Vec::new()))

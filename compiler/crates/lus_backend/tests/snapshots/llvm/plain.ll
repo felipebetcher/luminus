@@ -29,7 +29,7 @@ b0:
 }
 
 ; the entry point of C
-define i32 @main() nounwind {
+define noundef i32 @main() nounwind {
 b0:
   call fastcc void @f.start()
   ret i32 0

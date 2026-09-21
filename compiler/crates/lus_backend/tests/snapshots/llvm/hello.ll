@@ -10,14 +10,16 @@ declare i32 @puts(ptr noundef)
 define internal fastcc void @f.start() nounwind {
 b0:
   %t.0 = call i32 @puts(ptr noundef @s.0)
-  %v1 = sext i32 %t.0 to i64
-  %t.1 = call i32 @puts(ptr noundef @s.1)
-  %v3 = sext i32 %t.1 to i64
+  %t.1 = freeze i32 %t.0
+  %v1 = sext i32 %t.1 to i64
+  %t.2 = call i32 @puts(ptr noundef @s.1)
+  %t.3 = freeze i32 %t.2
+  %v3 = sext i32 %t.3 to i64
   ret void
 }
 
 ; the entry point of C
-define i32 @main() nounwind {
+define noundef i32 @main() nounwind {
 b0:
   call fastcc void @f.start()
   ret i32 0

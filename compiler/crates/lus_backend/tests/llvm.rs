@@ -15,12 +15,14 @@ use lus_backend::llvm::{EmitError, EmitOptions, emit};
 use lus_backend::rir::parse::parse_program;
 use lus_backend::rir::verify::verify;
 use lus_backend::rir::{
-    Block, End, FuncId, Function, FunctionFacts, Inst, Op, Program, Ty, ValueId,
+    Block, CArg, CType, CtorDef, End, FuncId, Function, FunctionFacts, Inst, Op, Program, Symbol,
+    SymbolId, Ty, ValueId, VariantDef, VariantId,
 };
 
 /// The programs of `compiler/tests/rir/` that this package builds.
-const BUILT: [&str; 7] = [
+const BUILT: [&str; 8] = [
     "closure",
+    "cycle_many_results",
     "exit_status",
     "hello",
     "sum_loop",
@@ -138,6 +140,11 @@ fn hello_has_its_ir() {
 #[test]
 fn closure_has_its_ir() {
     snapshot_test_program("closure");
+}
+
+#[test]
+fn cycle_many_results_has_its_ir() {
+    snapshot_test_program("cycle_many_results");
 }
 
 #[test]
@@ -410,6 +417,85 @@ fn a_function_may_take_nothing_and_give_back_nothing_or_several_things() {
     snapshot("plain", PLAIN, Target::Arm64Apple, true);
 }
 
+/// A cycle of two functions that `musttail` each other and give back `count`
+/// leaves, with a call into it from outside. This is the shape that tells the
+/// emitter's choice apart: up to three scalars the results come back in
+/// registers, above that through an address the cycle is handed.
+fn cycle_with_results(count: usize) -> String {
+    let types = vec!["i64"; count].join(", ");
+    let same = vec!["v0"; count].join(", ");
+    let taken: Vec<String> = (1..=count).map(|slot| format!("v{slot}")).collect();
+    let half = |name: &str, other: &str| {
+        format!(
+            "function {name}(v0: i64) -> ({types}) cycle 0 {{\n\
+             b0(v0: i64):\n\
+             \x20   v1 = const 0\n\
+             \x20   v2 = equal v0, v1 : Dec\n\
+             \x20   switch v2 {{ yes => b1, no => b2 }}\n\
+             b1():\n\
+             \x20   return {same}\n\
+             b2():\n\
+             \x20   v3 = const 1\n\
+             \x20   v4 = sub nowrap v0, v3\n\
+             \x20   tailcall {other}(v4)\n\
+             }}\n"
+        )
+    };
+    format!(
+        "variant Dec {{ yes; no; }}\n\n\
+         {}\n\
+         {}\n\
+         function start() -> () {{\n\
+         b0():\n\
+         \x20   v0 = const 3\n\
+         \x20   {} = call down(v0)\n\
+         \x20   return\n\
+         }}\n\n\
+         main = start\n",
+        half("down", "up"),
+        half("up", "down"),
+        taken.join(", ")
+    )
+}
+
+#[test]
+fn a_cycle_of_up_to_three_results_stays_in_registers_and_a_larger_one_does_not() {
+    // Two `tailcc` functions that `musttail` each other and give back a
+    // literal struct stop building at four scalars on Linux and at nine on
+    // Apple, so the emitter hands such a cycle the address of the place its
+    // results go. Both sides of that line are compiled here, for both targets.
+    let folder = temporary("llvm_cycle_results");
+    for count in [1usize, 2, 3, 4, 9] {
+        let name = format!("cycle_{count}");
+        let text = cycle_with_results(count);
+        let found = match ir(&name, &text, Target::Arm64Apple, true) {
+            Ok(found) => found,
+            Err(error) => panic!("{name} has no LLVM IR: {error}"),
+        };
+        let through_memory = count > 3;
+        assert_eq!(
+            found.contains("ptr noundef %ret"),
+            through_memory,
+            "{name} came out as:\n{found}"
+        );
+        assert_eq!(
+            found.contains("musttail call tailcc void"),
+            through_memory,
+            "{name} came out as:\n{found}"
+        );
+        let path = folder.join(format!("{name}.ll"));
+        if let Err(error) = fs::write(&path, &found) {
+            panic!("cannot write {}: {error}", path.display());
+        }
+        compiles(&path, &["-O0"], &folder.join(format!("{name}.host.o")));
+        compiles(
+            &path,
+            &["-O0", "-target", "x86_64-unknown-linux-gnu"],
+            &folder.join(format!("{name}.linux.o")),
+        );
+    }
+}
+
 /// A cycle whose functions give nothing back, called from outside it.
 const VOID_CYCLE: &str = r#"
 variant Dec { yes; no; }
@@ -582,6 +668,177 @@ fn a_function_with_no_block_is_broken() {
         matches!(&found, Err(EmitError::Broken(where_)) if where_.contains("no block")),
         "{found:?}"
     );
+}
+
+/// A function of one block whose instructions are `insts` and that ends by
+/// returning nothing. It is built by hand, because the reader and the verifier
+/// both refuse the programs these tests are about.
+fn one_block(insts: Vec<Inst>) -> Program {
+    let mut program = Program::new();
+    program.functions.push(Function {
+        name: "start".to_string(),
+        results: Vec::new(),
+        blocks: vec![Block {
+            params: Vec::new(),
+            insts,
+            end: End::Return(Vec::new()),
+        }],
+        cycle: None,
+        facts: FunctionFacts::default(),
+    });
+    program
+}
+
+/// What the emitter says about a program, or the test fails because it came
+/// out as text.
+fn broken_place(program: &Program) -> String {
+    let found = emit(program, Target::Arm64Apple, EmitOptions { facts: true });
+    match found {
+        Err(EmitError::Broken(where_)) => where_,
+        other => panic!("this program is not broken: {other:?}"),
+    }
+}
+
+#[test]
+fn an_op_on_the_wrong_type_is_broken() {
+    // `add` is on two machine words. An address as an operand would write
+    // `add ptr`, which says one thing and means another.
+    let program = one_block(vec![
+        Inst {
+            results: vec![ValueId::new(0)],
+            op: Op::ConstNull,
+        },
+        Inst {
+            results: vec![ValueId::new(1)],
+            op: Op::ConstI64(1),
+        },
+        Inst {
+            results: vec![ValueId::new(2)],
+            op: Op::Add {
+                a: ValueId::new(0),
+                b: ValueId::new(1),
+                no_wrap: false,
+            },
+        },
+    ]);
+    let where_ = broken_place(&program);
+    assert!(where_.contains("v0") && where_.contains("add"), "{where_}");
+}
+
+#[test]
+fn an_equal_of_two_types_is_broken() {
+    // An `equal` is on two words or on two addresses, and both the same.
+    let mut program = one_block(vec![
+        Inst {
+            results: vec![ValueId::new(0)],
+            op: Op::ConstNull,
+        },
+        Inst {
+            results: vec![ValueId::new(1)],
+            op: Op::ConstI64(1),
+        },
+        Inst {
+            results: vec![ValueId::new(2)],
+            op: Op::Equal {
+                a: ValueId::new(0),
+                b: ValueId::new(1),
+                dec: VariantId::new(0),
+            },
+        },
+    ]);
+    program.variants.push(decision());
+    let where_ = broken_place(&program);
+    assert!(
+        where_.contains("v1") && where_.contains("equal"),
+        "{where_}"
+    );
+}
+
+#[test]
+fn a_shift_of_sixty_four_places_or_more_is_broken() {
+    for by in [64u8, 65, 255] {
+        let program = one_block(vec![
+            Inst {
+                results: vec![ValueId::new(0)],
+                op: Op::ConstI64(1),
+            },
+            Inst {
+                results: vec![ValueId::new(1)],
+                op: Op::ShiftRight {
+                    a: ValueId::new(0),
+                    by,
+                },
+            },
+        ]);
+        let where_ = broken_place(&program);
+        assert!(where_.contains("shr"), "{where_}");
+    }
+}
+
+/// `Dec`, a variant of two constructors that hold nothing.
+fn decision() -> VariantDef {
+    VariantDef {
+        name: "Dec".to_string(),
+        ctors: vec![
+            CtorDef {
+                name: "yes".to_string(),
+                fields: Vec::new(),
+            },
+            CtorDef {
+                name: "no".to_string(),
+                fields: Vec::new(),
+            },
+        ],
+    }
+}
+
+#[test]
+fn a_variant_of_fewer_than_two_constructors_is_broken() {
+    // A variant has two constructors or more: one is a record, which is
+    // flattened away before the RIR, and none at all has no value.
+    let mut program = one_block(vec![Inst {
+        results: vec![ValueId::new(0)],
+        op: Op::Make {
+            variant: VariantId::new(0),
+            ctor: 0,
+            fields: Vec::new(),
+        },
+    }]);
+    program.variants.push(VariantDef {
+        name: "One".to_string(),
+        ctors: vec![CtorDef {
+            name: "only".to_string(),
+            fields: Vec::new(),
+        }],
+    });
+    let where_ = broken_place(&program);
+    assert!(where_.contains("One"), "{where_}");
+}
+
+#[test]
+fn a_code_address_that_crosses_into_c_is_broken() {
+    // Every function of the program is `fastcc` or `tailcc`, and C would call
+    // one with its own convention.
+    let mut program = one_block(vec![
+        Inst {
+            results: vec![ValueId::new(0)],
+            op: Op::ConstCode(FuncId::new(0)),
+        },
+        Inst {
+            results: Vec::new(),
+            op: Op::CallSymbol {
+                symbol: SymbolId::new(0),
+                args: vec![CArg::Leaf(ValueId::new(0))],
+            },
+        },
+    ]);
+    program.symbols.push(Symbol {
+        name: "take_code".to_string(),
+        params: vec![CType::Leaf(Ty::Code)],
+        result: None,
+    });
+    let where_ = broken_place(&program);
+    assert!(where_.contains("take_code"), "{where_}");
 }
 
 #[test]

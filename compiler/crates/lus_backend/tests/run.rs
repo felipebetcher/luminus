@@ -30,6 +30,7 @@ use lus_backend::rir::verify::verify;
 /// [`NOT_BUILT_YET`] when it can build it.
 const RUNS: &[&str] = &[
     "closure",
+    "cycle_many_results",
     "exit_status",
     "hello",
     "sum_loop",

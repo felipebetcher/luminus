@@ -4,10 +4,21 @@
 use std::fmt::Write as _;
 
 use crate::llvm::EmitError;
-use crate::rir::{CType, Program, Symbol, Ty, VariantDef};
+use crate::rir::{CType, Function, Program, Symbol, Ty, VariantDef, VariantId};
 
 /// The text `emit` gives back for a variant M5.B7 owns.
 pub const VARIANT_WITH_A_FIELD: &str = "a variant that holds a field";
+
+/// The name of the address a function of a cycle writes its results to. No
+/// value of the RIR is called this: a value is `%vN` and a temporary `%t.N`.
+pub const RESULT_ADDRESS: &str = "%ret";
+
+/// How many LLVM scalars still fit the registers a result comes back in. Two
+/// `tailcc` functions that `musttail` each other and give back a literal
+/// struct stop building at four scalars on `x86_64-unknown-linux-gnu` and at
+/// nine on `arm64-apple-macosx`, because LLVM then returns the struct through
+/// memory of its own and `musttail` refuses that. Three holds on both.
+pub const SCALARS_IN_REGISTERS: usize = 3;
 
 /// How a variant is held in registers.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -36,23 +47,75 @@ pub fn variant_kind(def: &VariantDef) -> VariantKind {
     }
 }
 
+/// The definition of a variant, read once and checked. A variant has two
+/// constructors or more: one constructor is a record, which is flattened away
+/// before the RIR, and none at all has no value.
+pub fn variant_def(program: &Program, id: VariantId) -> Result<&VariantDef, EmitError> {
+    let def = program
+        .variant(id)
+        .ok_or_else(|| EmitError::Broken(format!("no variant has the id {}", id.index())))?;
+    if def.ctors.len() < 2 {
+        return Err(EmitError::Broken(format!(
+            "the variant `{}` has {} constructors, and a variant has two or more",
+            def.name,
+            def.ctors.len()
+        )));
+    }
+    Ok(def)
+}
+
 /// The LLVM type of a runtime type. A code address is a pointer like any
 /// other, and a variant that holds a field has no type yet.
 pub fn ty_text(program: &Program, ty: Ty) -> Result<&'static str, EmitError> {
     match ty {
         Ty::I64 => Ok("i64"),
         Ty::Ptr | Ty::Code => Ok("ptr"),
-        Ty::Variant(id) => {
-            let def = program.variant(id).ok_or_else(|| {
-                EmitError::Broken(format!("no variant has the id {}", id.index()))
-            })?;
-            match variant_kind(def) {
-                VariantKind::Bit => Ok("i1"),
-                VariantKind::Word => Ok("i64"),
-                VariantKind::Fields => Err(EmitError::NotBuiltYet(VARIANT_WITH_A_FIELD)),
-            }
-        }
+        Ty::Variant(id) => match variant_kind(variant_def(program, id)?) {
+            VariantKind::Bit => Ok("i1"),
+            VariantKind::Word => Ok("i64"),
+            VariantKind::Fields => Err(EmitError::NotBuiltYet(VARIANT_WITH_A_FIELD)),
+        },
     }
+}
+
+/// How many LLVM scalars one result takes. A scalar and a variant with no
+/// field are one each. M5.B7 makes a variant with a field count its tag and
+/// its slots here, and answers "it lives in memory" from the same place.
+pub fn scalars_of(program: &Program, ty: Ty) -> Result<usize, EmitError> {
+    match ty {
+        Ty::I64 | Ty::Ptr | Ty::Code => Ok(1),
+        Ty::Variant(id) => match variant_kind(variant_def(program, id)?) {
+            VariantKind::Bit | VariantKind::Word => Ok(1),
+            VariantKind::Fields => Err(EmitError::NotBuiltYet(VARIANT_WITH_A_FIELD)),
+        },
+    }
+}
+
+/// How many LLVM scalars a whole list of results takes.
+pub fn result_scalars(program: &Program, results: &[Ty]) -> Result<usize, EmitError> {
+    let mut count = 0usize;
+    for ty in results {
+        // A program never has four billion results, so the stop is only there
+        // to keep this total.
+        count = count.saturating_add(scalars_of(program, *ty)?);
+    }
+    Ok(count)
+}
+
+/// True when a function writes its results to an address it is given instead
+/// of giving them back in registers.
+///
+/// Only a function of a `cycle` does. Its `TailCall` is a `musttail`, and
+/// `musttail` refuses a call whose result LLVM returns through memory of its
+/// own, which is what LLVM does once the literal struct outgrows the return
+/// registers ([`SCALARS_IN_REGISTERS`]). So such a cycle takes the address of
+/// the place its results go as its first parameter and passes it along. A
+/// function outside a cycle gives back its struct however large it is.
+pub fn returns_through_memory(program: &Program, function: &Function) -> Result<bool, EmitError> {
+    if function.cycle.is_none() {
+        return Ok(false);
+    }
+    Ok(result_scalars(program, &function.results)? > SCALARS_IN_REGISTERS)
 }
 
 /// The LLVM type a list of results comes back as: `void` for none, the type
@@ -90,17 +153,55 @@ pub fn ctype_text(program: &Program, ctype: CType) -> Result<&'static str, EmitE
 /// The text `emit` gives back for a `callsymbol` M6.B1 owns.
 pub const STRUCT_ACROSS_C: &str = "a `callsymbol` that takes or gives back a struct";
 
+/// A code address may not cross into C. Every function of the program is
+/// `fastcc` or `tailcc`, and C would call one with its own convention, so a
+/// `code` leaf in a parameter or a result, on its own or inside a struct, is a
+/// broken program. The verifier refuses it; the emitter says so too.
+pub fn no_code_across_c(program: &Program, symbol: &Symbol) -> Result<(), EmitError> {
+    let broken = |where_: &str| {
+        EmitError::Broken(format!(
+            "the {where_} of the C symbol `{}` holds a code address, which cannot cross into C",
+            symbol.name
+        ))
+    };
+    let holds_code = |ctype: CType| -> Result<bool, EmitError> {
+        match ctype {
+            CType::Leaf(ty) => Ok(ty == Ty::Code),
+            CType::Int => Ok(false),
+            CType::Struct(id) => {
+                let leaves = program.layout_leaves(id).map_err(|error| {
+                    EmitError::Broken(format!(
+                        "the C symbol `{}` takes a struct that cannot be read: {error}",
+                        symbol.name
+                    ))
+                })?;
+                Ok(leaves.contains(&Ty::Code))
+            }
+        }
+    };
+    if let Some(ctype) = symbol.result
+        && holds_code(ctype)?
+    {
+        return Err(broken("result"));
+    }
+    for ctype in &symbol.params {
+        if holds_code(*ctype)? {
+            return Err(broken("parameters"));
+        }
+    }
+    Ok(())
+}
+
 /// One `declare` line for a C function: what it gives back, its name and what
-/// it takes. C's `int` result is not `noundef`, because the sign extension
-/// that follows is what makes the `i64`.
+/// it takes. No result of a C function is `noundef`: that would be a claim
+/// about foreign code and not a fact of the construction, so the emitter
+/// freezes the value at the call site instead.
 pub fn symbol_declaration(program: &Program, symbol: &Symbol) -> Result<String, EmitError> {
+    no_code_across_c(program, symbol)?;
     let mut out = String::from("declare ");
     match symbol.result {
         None => out.push_str("void"),
-        Some(CType::Int) => out.push_str("i32"),
-        Some(ctype) => {
-            let _ = write!(out, "noundef {}", ctype_text(program, ctype)?);
-        }
+        Some(ctype) => out.push_str(ctype_text(program, ctype)?),
     }
     let _ = write!(out, " @{}(", symbol.name);
     for (index, ctype) in symbol.params.iter().enumerate() {
@@ -175,6 +276,99 @@ mod tests {
     }
 
     #[test]
+    fn a_variant_of_fewer_than_two_constructors_is_broken() {
+        let mut program = Program::new();
+        program.variants = vec![
+            VariantDef {
+                name: "One".to_string(),
+                ctors: vec![CtorDef {
+                    name: "only".to_string(),
+                    fields: Vec::new(),
+                }],
+            },
+            VariantDef {
+                name: "None".to_string(),
+                ctors: Vec::new(),
+            },
+        ];
+        for index in [0, 1] {
+            assert!(
+                matches!(
+                    ty_text(&program, Ty::Variant(VariantId::new(index))),
+                    Err(EmitError::Broken(_))
+                ),
+                "the variant {index} came out"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cycle_gives_back_more_than_three_scalars_through_memory() {
+        let program = program();
+        let cycle = |results: Vec<Ty>, cycle: Option<u32>| Function {
+            name: "walk".to_string(),
+            results,
+            blocks: Vec::new(),
+            cycle,
+            facts: crate::rir::FunctionFacts::default(),
+        };
+        for count in 0..=3 {
+            let function = cycle(vec![Ty::I64; count], Some(0));
+            assert_eq!(returns_through_memory(&program, &function), Ok(false));
+        }
+        for count in 4..=9 {
+            let function = cycle(vec![Ty::I64; count], Some(0));
+            assert_eq!(returns_through_memory(&program, &function), Ok(true));
+        }
+        // A function outside a cycle has no `musttail`, so it keeps its struct.
+        let plain = cycle(vec![Ty::I64; 9], None);
+        assert_eq!(returns_through_memory(&program, &plain), Ok(false));
+    }
+
+    #[test]
+    fn a_code_address_may_not_cross_into_c() {
+        let mut program = Program::new();
+        program.layouts = vec![crate::rir::StructDef {
+            name: "Pair".to_string(),
+            fields: vec![
+                crate::rir::Lay::Leaf(Ty::I64),
+                crate::rir::Lay::Leaf(Ty::Code),
+            ],
+        }];
+        let takes = Symbol {
+            name: "qsort".to_string(),
+            params: vec![CType::Leaf(Ty::Ptr), CType::Leaf(Ty::Code)],
+            result: None,
+        };
+        let gives = Symbol {
+            name: "lookup".to_string(),
+            params: Vec::new(),
+            result: Some(CType::Leaf(Ty::Code)),
+        };
+        let hidden = Symbol {
+            name: "pass".to_string(),
+            params: vec![CType::Struct(crate::rir::LayoutId::new(0))],
+            result: None,
+        };
+        for symbol in [&takes, &gives, &hidden] {
+            assert!(
+                matches!(
+                    no_code_across_c(&program, symbol),
+                    Err(EmitError::Broken(_))
+                ),
+                "`{}` came out",
+                symbol.name
+            );
+        }
+        let plain = Symbol {
+            name: "puts".to_string(),
+            params: vec![CType::Leaf(Ty::Ptr)],
+            result: Some(CType::Int),
+        };
+        assert_eq!(no_code_across_c(&program, &plain), Ok(()));
+    }
+
+    #[test]
     fn an_address_and_a_code_address_are_one_llvm_type() {
         let program = Program::new();
         assert_eq!(ty_text(&program, Ty::Ptr), Ok("ptr"));
@@ -205,6 +399,7 @@ mod tests {
             symbol_declaration(&program, &putchar).as_deref(),
             Ok("declare i32 @putchar(i32 noundef)")
         );
+        // No result of a C function is `noundef`, whatever its type.
         let malloc = Symbol {
             name: "malloc".to_string(),
             params: vec![CType::Leaf(Ty::I64)],
@@ -212,7 +407,7 @@ mod tests {
         };
         assert_eq!(
             symbol_declaration(&program, &malloc).as_deref(),
-            Ok("declare noundef ptr @malloc(i64 noundef)")
+            Ok("declare ptr @malloc(i64 noundef)")
         );
         let exit = Symbol {
             name: "exit".to_string(),

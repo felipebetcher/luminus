@@ -45,11 +45,6 @@ pub struct Used {
 }
 
 impl Used {
-    /// Nothing yet.
-    pub fn new() -> Used {
-        Used::default()
-    }
-
     /// Says that the module calls this intrinsic.
     pub fn add(&mut self, which: Intrinsic) {
         self.used.insert(which);
@@ -126,7 +121,7 @@ mod tests {
 
     #[test]
     fn a_module_declares_each_intrinsic_once_and_in_one_order() {
-        let mut used = Used::new();
+        let mut used = Used::default();
         assert_eq!(used.declarations(), "");
         used.add(Intrinsic::MulOverflow);
         used.add(Intrinsic::Trap);
@@ -142,7 +137,7 @@ mod tests {
     fn a_checked_add_calls_the_intrinsic_and_takes_the_pair_apart() {
         let mut out = String::new();
         let mut names = Names::new();
-        let mut used = Used::new();
+        let mut used = Used::default();
         let found = checked_overflow(&mut out, &mut names, &mut used, Checked::Add, "%v0", "%v1");
         assert_eq!(found.sum, "%t.1");
         assert_eq!(found.wrapped, "%t.2");
@@ -162,7 +157,7 @@ mod tests {
     fn a_checked_multiply_calls_the_other_intrinsic() {
         let mut out = String::new();
         let mut names = Names::new();
-        let mut used = Used::new();
+        let mut used = Used::default();
         checked_overflow(&mut out, &mut names, &mut used, Checked::Mul, "7", "%v1");
         assert!(out.contains("@llvm.umul.with.overflow.i64(i64 7, i64 %v1)"));
         assert_eq!(Checked::Mul.intrinsic(), Intrinsic::MulOverflow);

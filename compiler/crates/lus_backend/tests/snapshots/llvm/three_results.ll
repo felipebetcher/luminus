@@ -23,7 +23,8 @@ b4:
   %v12 = add nuw i64 %v2, 48
   %t.0 = trunc i64 %v12 to i32
   %t.1 = call i32 @putchar(i32 noundef %t.0)
-  %v13 = sext i32 %t.1 to i64
+  %t.2 = freeze i32 %t.1
+  %v13 = sext i32 %t.2 to i64
   ret void
 b5:
   call fastcc void @f.print_u64(i64 noundef %v3)
@@ -36,7 +37,8 @@ b0:
   call fastcc void @f.print_u64(i64 noundef %v0)
   %t.0 = trunc i64 10 to i32
   %t.1 = call i32 @putchar(i32 noundef %t.0)
-  %v2 = sext i32 %t.1 to i64
+  %t.2 = freeze i32 %t.1
+  %v2 = sext i32 %t.2 to i64
   ret void
 }
 
@@ -65,7 +67,7 @@ b0:
 }
 
 ; the entry point of C
-define i32 @main() nounwind {
+define noundef i32 @main() nounwind {
 b0:
   call fastcc void @f.start()
   ret i32 0

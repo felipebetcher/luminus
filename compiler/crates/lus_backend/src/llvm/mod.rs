@@ -155,7 +155,8 @@ fn c_main(program: &Program, main: FuncId) -> Result<String, EmitError> {
     }
     let mut out = String::new();
     let _ = writeln!(out, "; the entry point of C");
-    out.push_str("define i32 @main() nounwind {\n");
+    // Every result but `void` is `noundef`, and this one is always 0.
+    out.push_str("define noundef i32 @main() nounwind {\n");
     out.push_str("b0:\n");
     let _ = writeln!(
         out,
