@@ -1,0 +1,35 @@
+Unit : Type
+Unit = Unit
+Empty : Type
+Empty = Empty
+Not : function (P: Type) -> Type
+Not = function (P: Type) { function (proof: P) -> Empty; }
+Eq : function (T: Type, left: T, right: T) -> Type
+Eq = function (T: Type, left: T, right: T) { Eq(T, left, right); }
+sym : function (T: Type, a: T, b: T, eq: Eq(T, a, b)) -> Eq(T, b, a)
+sym = function (T: Type, a: T, b: T, eq: Eq(T, a, b)) { match eq { refl => refl(T, b), }; }
+trans : function (T: Type, a: T, b: T, c: T, ab: Eq(T, a, b), bc: Eq(T, b, c)) -> Eq(T, a, c)
+trans = function (T: Type, a: T, b: T, c: T, ab: Eq(T, a, b), bc: Eq(T, b, c)) { match bc { refl => ab, }; }
+cong : function (A: Type, B: Type, f: function (x: A) -> B, a: A, b: A, eq: Eq(A, a, b)) -> Eq(B, f(a), f(b))
+cong = function (A: Type, B: Type, f: function (x: A) -> B, a: A, b: A, eq: Eq(A, a, b)) { match eq { refl => refl(B, f(a)), }; }
+cast : function (T: Type, from: T, to: T, Family: function (x: T) -> Type, 1 value: Family(from), eq: Eq(T, from, to)) -> Family(to)
+cast = function (T: Type, from: T, to: T, Family: function (x: T) -> Type, 1 value: Family(from), eq: Eq(T, from, to)) { match eq { refl => value, }; }
+Option : function (T: Type) -> Type
+Option = function (T: Type) { Option(T); }
+Result : function (T: Type, E: Type) -> Type
+Result = function (T: Type, E: Type) { Result(T, E); }
+Dec : function (P: Type) -> Type
+Dec = function (P: Type) { Dec(P); }
+axiom Copy : function (T: Type) -> Type
+Many : function (T: Type) -> Type
+Many = function (T: Type) { Many(T); }
+extern to_many : function (T: Type, 1 value: T, copy: Copy(T)) -> Many(T)
+axiom NoSize : function (T: Type) -> Type
+Nat : Type
+Nat = Nat
+add : function (* a: Nat, * b: Nat) -> Nat
+add = function (* a: Nat, * b: Nat) { match a { zero => b, succ(a1) => succ(add(a1, b)), }; }
+sub : function (* a: Nat, * b: Nat) -> Nat
+sub = function (* a: Nat, * b: Nat) { match b { zero => a, succ(b1) => match a { zero => zero, succ(a1) => sub(a1, b1), }, }; }
+half : function (* n: Nat) -> Nat
+half = function (* n: Nat) { match n { zero => zero, succ(n1) => match n1 { zero => zero, succ(n2) => succ(half(n2)), }, }; }

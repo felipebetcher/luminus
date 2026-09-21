@@ -83,8 +83,22 @@ fn snapshot_path(name: &str) -> PathBuf {
 /// A file with one character that starts no token, which the lexer reports.
 const ONE_LEXER_ERROR: &str = "x = @;\n";
 
-/// The text the token snapshot is taken from. It parses with no error.
+/// The text the token snapshot is taken from. It parses with no error. It
+/// does not check: `+` is an operator, which is part C, and the empty
+/// `machine` that `write_lib` writes has no `u64`. Only the dumps read it.
 const SMALL: &str = "pub double = function (* x: u64) -> u64 {\n    x + x;\n};\n";
+
+/// A file that parses and checks with the empty `prelude` and `machine` that
+/// `write_lib` writes: it brings its own type and uses nothing else.
+const CHECKS: &str = "\
+pub Bit = type { pub off; pub on; };
+pub flip = function (b: Bit) -> Bit {
+    match b {
+        off => on,
+        on => off,
+    };
+};
+";
 
 /// A file with two errors of the parser, one on each of its last two lines:
 /// LUS0006 for the late import, with a note, and LUS0001 for the tuple of one.
@@ -117,7 +131,7 @@ fn a_wrong_use_prints_the_usage_and_returns_two() {
         let (status, out, err) = call(wrong);
         assert_eq!(status, 2, "{wrong:?}");
         assert!(out.is_empty(), "{wrong:?}: {out}");
-        assert_eq!(err.lines().count(), 5, "{wrong:?}: {err}");
+        assert_eq!(err.lines().count(), 6, "{wrong:?}: {err}");
         assert!(err.starts_with("lus check "), "{wrong:?}: {err}");
         assert!(err.ends_with("lus --version\n"), "{wrong:?}: {err}");
     }
@@ -156,7 +170,7 @@ fn a_file_that_is_not_utf8_gives_one_line_and_status_two() {
     write_lib(&dir);
     // A lone 0xff byte is no UTF-8 text.
     write(&dir.join("bad.lus"), &[b'x', b' ', 0xff, b'\n']);
-    write(&dir.join("good.lus"), SMALL.as_bytes());
+    write(&dir.join("good.lus"), CHECKS.as_bytes());
     let path = dir.to_string_lossy().into_owned();
 
     let (status, out, err) = call(&["check", &path]);
@@ -278,8 +292,8 @@ fn a_path_is_printed_the_way_it_was_reached() {
 fn check_on_files_that_read_prints_nothing_and_returns_zero() {
     let dir = scratch("clean");
     write_lib(&dir);
-    write(&dir.join("a.lus"), SMALL.as_bytes());
-    write(&dir.join("deep/b.lus"), SMALL.as_bytes());
+    write(&dir.join("a.lus"), CHECKS.as_bytes());
+    write(&dir.join("deep/b.lus"), CHECKS.as_bytes());
     let path = dir.to_string_lossy().into_owned();
 
     // Both files parse, so a clean run prints nothing at all: no count, no
@@ -296,7 +310,7 @@ fn check_on_files_that_read_prints_nothing_and_returns_zero() {
 fn the_json_form_is_one_object_on_each_line_and_the_text_form_is_not() {
     let dir = scratch("formats");
     write_lib(&dir);
-    write(&dir.join("a.lus"), SMALL.as_bytes());
+    write(&dir.join("a.lus"), CHECKS.as_bytes());
     let path = dir.to_string_lossy().into_owned();
 
     let (status, json, _) = call(&["check", "--format", "json", &path]);
@@ -324,7 +338,7 @@ fn the_json_form_is_one_object_on_each_line_and_the_text_form_is_not() {
 fn the_count_of_errors_is_the_last_line_of_a_text_run() {
     let dir = scratch("count");
     write_lib(&dir);
-    write(&dir.join("a.lus"), SMALL.as_bytes());
+    write(&dir.join("a.lus"), CHECKS.as_bytes());
     let path = dir.to_string_lossy().into_owned();
 
     // A clean run says nothing at all.
@@ -463,7 +477,7 @@ fn the_run_has_three_exit_statuses() {
     let dir = scratch("statuses");
     write_lib(&dir);
     let clean = dir.join("clean.lus");
-    write(&clean, SMALL.as_bytes());
+    write(&clean, CHECKS.as_bytes());
     let bad = dir.join("bad.lus");
     write(&bad, ONE_LEXER_ERROR.as_bytes());
 

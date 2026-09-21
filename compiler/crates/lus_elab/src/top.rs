@@ -9,7 +9,7 @@
 use lus_core::ids::{CtorId, GlobalId, Name, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
 use lus_core::value::Value;
-use lus_core::zonk::zonk;
+use lus_core::zonk::{zonk, zonk_type_con};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic, sort};
 use lus_syntax::ast::{Expr, ExprId, Stmt, StmtId};
@@ -162,10 +162,12 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
         loc,
         global,
     });
+    let first_new_type = run.ctx.cx().signature().type_con_count();
     let outcome = match made {
         Made::Declared(ty, kind) => declare(&mut run.ctx, item, text, ty, kind),
         Made::Defined(ty, value) => define(&mut run.ctx, item, text, ty, value),
-    };
+    }
+    .and_then(|()| zonk_new_types(&mut run.ctx, first_new_type));
     if let Err(error) = outcome {
         failed(run, item, &error, loc);
     }
@@ -302,6 +304,21 @@ fn zonk_global_ty(ctx: &mut Ctx, global: GlobalId) -> Elab<()> {
     let zonked = zonked(ctx, ty)?;
     if zonked != ty {
         ctx.cx_mut().signature_mut().set_global_ty(global, zonked)?;
+    }
+    Ok(())
+}
+
+/// Replaces every solved unknown in what the type formers of this definition
+/// store: their parameters and indices, and the fields and result indices of
+/// each constructor (m2.md B10). A field type that calls a function with an
+/// implicit argument leaves a solved meta behind, and M3 reads stored terms.
+///
+/// Every type former the signature gained since the definition started is one
+/// the definition declared, so a `type` inside a body is zonked as well.
+fn zonk_new_types(ctx: &mut Ctx, first: u32) -> Elab<()> {
+    let last = ctx.cx().signature().type_con_count();
+    for index in first..last {
+        zonk_type_con(ctx.cx_mut(), TypeConId::new(index))?;
     }
     Ok(())
 }

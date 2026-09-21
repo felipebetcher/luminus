@@ -1,5 +1,10 @@
 //! The `lus` command: it reads the arguments, runs the phases and prints the
 //! diagnostics.
+//!
+//! Everything but the usage and `--version` runs on a thread of its own with a
+//! stack of 1 GiB (m2.md B12), because evaluation and conversion go down to a
+//! depth of 10,000. What that thread writes comes back as bytes and is written
+//! out when it is done, so a run prints nothing until it has finished.
 
 #![forbid(unsafe_code)]
 
@@ -10,8 +15,9 @@ mod output;
 
 use std::io::Write;
 
-use lus_diag::diagnostic::sort;
+use lus_diag::diagnostic::{Diagnostic, sort};
 use lus_diag::source::SourceMap;
+use lus_elab::top::{Elaboration, elaborate};
 use lus_elab::{DiskFiles, ModuleState, Session, collect, load};
 use lus_syntax::intern::Interner;
 use lus_syntax::lexer::lex;
@@ -19,32 +25,104 @@ use lus_syntax::parser::parse;
 use lus_syntax::print::print_ast;
 
 use crate::args::{Check, Command, Dump, Format};
+use crate::output::NotChecked;
 
-/// The five lines of the usage, printed on a wrong use.
+/// The six lines of the usage, printed on a wrong use.
 const USAGE: &str = "\
 lus check [--root DIR]... [--format text|json] PATH...
 lus dump tokens FILE
 lus dump ast FILE
 lus dump modules [--root DIR]... PATH...
+lus dump core [--root DIR]... FILE
 lus --version";
+
+/// The stack the work of a run gets: evaluation and conversion go down to a
+/// depth of 10,000, which no thread's own stack holds (m2.md A1). The pages
+/// cost nothing until they are touched.
+const BIG_STACK: usize = 1 << 30;
 
 /// Runs the command. It writes what the user asked for to `out`, the
 /// diagnostics of `dump` and the errors of the run to `err`, and returns the
-/// exit status: 0 with no error, 1 with errors, 2 on a wrong use or when a
-/// file cannot be read.
+/// exit status: 0 with no error, 1 with errors, 2 on a wrong use, when a
+/// file cannot be read, or when the checker itself went wrong.
 pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     match args::parse(args) {
-        Some(Command::Check(check)) => check_files(&check, out, err),
-        Some(Command::Dump(what)) => match what {
-            Dump::Tokens(file) => dump_file(OneFile::Tokens, &file, out, err),
-            Dump::Ast(file) => dump_file(OneFile::Tree, &file, out, err),
-            Dump::Modules { roots, paths } => dump_modules(&roots, &paths, out, err),
-        },
         Some(Command::Version) => {
             let _ = writeln!(out, "lus {}", env!("CARGO_PKG_VERSION"));
             0
         }
+        Some(command) => {
+            let made = on_a_big_stack(command);
+            let _ = out.write_all(&made.out);
+            let _ = err.write_all(&made.err);
+            made.status
+        }
         None => usage(err),
+    }
+}
+
+/// What one command wrote and the status it ended with. The work runs on a
+/// thread of its own, so what it writes is carried back and not streamed.
+struct Made {
+    /// The exit status of the run.
+    status: u8,
+    /// What went to standard output.
+    out: Vec<u8>,
+    /// What went to standard error.
+    err: Vec<u8>,
+}
+
+/// Does the work of a command on one thread with a stack of 1 GiB and waits
+/// for it (m2.md B12). A panic there is an error inside the compiler: it is
+/// reported and the run ends with the status of an error of the command, and
+/// it is never swallowed.
+fn on_a_big_stack(command: Command) -> Made {
+    on_a_big_stack_with(move || {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let status = work(command, &mut out, &mut err);
+        Made { status, out, err }
+    })
+}
+
+/// The thread itself, apart from what it runs, so that a test can put a panic
+/// or a deep walk on it.
+fn on_a_big_stack_with(work: impl FnOnce() -> Made + Send + 'static) -> Made {
+    let started = std::thread::Builder::new()
+        .stack_size(BIG_STACK)
+        .spawn(work);
+    let joined = match started {
+        Ok(handle) => handle.join().map_err(|panic| panic_reason(&*panic)),
+        Err(error) => Err(format!("cannot start the thread of the run: {error}")),
+    };
+    joined.unwrap_or_else(|reason| Made {
+        status: 2,
+        out: Vec::new(),
+        err: format!("lus: internal error: {reason}\n").into_bytes(),
+    })
+}
+
+/// What a panic said, when it said anything a string can hold.
+fn panic_reason(panic: &(dyn std::any::Any + Send)) -> String {
+    if let Some(message) = panic.downcast_ref::<&str>() {
+        return (*message).to_string();
+    }
+    if let Some(message) = panic.downcast_ref::<String>() {
+        return message.clone();
+    }
+    "the checker stopped and said nothing".to_string()
+}
+
+/// One command, on the thread that has the stack for it.
+fn work(command: Command, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    match command {
+        Command::Check(check) => check_files(&check, out, err),
+        Command::Dump(Dump::Tokens(file)) => dump_file(OneFile::Tokens, &file, out, err),
+        Command::Dump(Dump::Ast(file)) => dump_file(OneFile::Tree, &file, out, err),
+        Command::Dump(Dump::Modules { roots, paths }) => dump_modules(&roots, &paths, out, err),
+        Command::Dump(Dump::Core { roots, file }) => dump_core(&roots, &file, out, err),
+        // The version needs no thread and `run` has printed it already.
+        Command::Version => 0,
     }
 }
 
@@ -64,26 +142,36 @@ enum OneFile {
     Tree,
 }
 
-/// `lus check`: finds the modules of the run, names their top level, and
-/// prints the diagnostics to standard output in the order of the modules.
+/// `lus check`: finds the modules of the run, names their top level, checks
+/// the types of every definition, and prints the diagnostics to standard
+/// output in the order of the modules.
 fn check_files(check: &Check, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let session = session_of(&check.roots, &check.paths);
     for input in session.input_errors() {
         output::io_error(err, &input.path, &input.reason);
     }
-    output::write_diagnostics(out, session.diagnostics(), &session.sources, check.format);
-    let not_checked = not_checked(&session);
+    let run = elaborate(&session);
+    let diags = all_diagnostics(&session, &run);
+    output::write_diagnostics(out, &diags, &session.sources, check.format);
+    let not_checked = not_checked(&session, &run);
     match check.format {
         Format::Text => {
             output::write_not_checked(err, &not_checked);
-            output::write_count(err, session.diagnostics().len());
+            output::write_count(err, diags.len());
         }
         Format::Json => output::write_not_checked_json(out, &not_checked),
     }
-    status(
-        !session.input_errors().is_empty(),
-        session.diagnostics().len(),
-    )
+    status(!session.input_errors().is_empty(), diags.len())
+}
+
+/// The errors of both phases in the one order a run reports them: the modules
+/// in order, and inside a module by position (`lang.md` section 10). Each
+/// phase already gives its own in that order, so the sort only merges them.
+fn all_diagnostics(session: &Session, run: &Elaboration) -> Vec<Diagnostic> {
+    let mut diags: Vec<Diagnostic> = session.diagnostics().to_vec();
+    diags.extend(run.diagnostics().iter().cloned());
+    sort(&mut diags, &session.file_order());
+    diags
 }
 
 /// `lus dump modules`: the module graph of the run on standard output, and the
@@ -114,19 +202,54 @@ fn session_of(roots: &[String], paths: &[String]) -> Session {
     session
 }
 
-/// The modules that were not checked, each with the module that is the reason,
-/// in the order of the modules.
-fn not_checked(session: &Session) -> Vec<(&str, &str)> {
-    session
+/// `lus dump core`: the definitions of one file as core terms on standard
+/// output, and the diagnostics of the run on standard error, as the other
+/// dumps print them.
+fn dump_core(roots: &[String], file: &str, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    let asked = files::printed_path(file);
+    let session = session_of(roots, std::slice::from_ref(&asked));
+    for input in session.input_errors() {
+        output::io_error(err, &input.path, &input.reason);
+    }
+    let mut run = elaborate(&session);
+    if let Some(module) = session
         .modules()
         .iter()
-        .filter_map(|module| match &module.state {
-            ModuleState::NotChecked { because } => {
-                Some((module.name.as_str(), dump::reason(session, because)))
+        .find(|module| session.path_of(module.id) == asked)
+    {
+        let _ = write!(out, "{}", lus_elab::dump::print_module(&mut run, module.id));
+    }
+    let diags = all_diagnostics(&session, &run);
+    output::write_diagnostics(err, &diags, &session.sources, Format::Text);
+    status(!session.input_errors().is_empty(), diags.len())
+}
+
+/// What was not checked, in the order of the modules: a module that was not
+/// checked at all, and then every definition of a module that was checked
+/// whose type could not be found (`lang.md` section 10).
+fn not_checked(session: &Session, run: &Elaboration) -> Vec<NotChecked> {
+    let mut found = Vec::new();
+    for module in session.modules() {
+        if let ModuleState::NotChecked { because } = &module.state {
+            found.push(NotChecked {
+                what: module.name.clone(),
+                because: dump::reason(session, because).to_string(),
+                mentions: false,
+            });
+            // A module that was not checked has no definition of its own.
+            continue;
+        }
+        for definition in run.not_checked() {
+            if definition.module == module.id {
+                found.push(NotChecked {
+                    what: format!("{}.{}", module.name, definition.name),
+                    because: definition.because.clone(),
+                    mentions: true,
+                });
             }
-            _ => None,
-        })
-        .collect()
+        }
+    }
+    found
 }
 
 /// `lus dump tokens FILE` and `lus dump ast FILE`: what the file becomes on
@@ -204,15 +327,50 @@ mod tests {
     }
 
     #[test]
-    fn the_usage_has_the_five_lines() {
+    fn the_usage_has_the_six_lines() {
         let (_, _, err) = call(&["check"]);
         let lines: Vec<&str> = err.lines().collect();
-        assert_eq!(lines.len(), 5, "{err}");
+        assert_eq!(lines.len(), 6, "{err}");
         assert!(lines[0].starts_with("lus check "), "{err}");
         assert_eq!(lines[1], "lus dump tokens FILE");
         assert_eq!(lines[2], "lus dump ast FILE");
         assert_eq!(lines[3], "lus dump modules [--root DIR]... PATH...");
-        assert_eq!(lines[4], "lus --version");
+        assert_eq!(lines[4], "lus dump core [--root DIR]... FILE");
+        assert_eq!(lines[5], "lus --version");
+    }
+
+    #[test]
+    fn a_panic_of_the_work_is_an_internal_error_and_not_a_crash() {
+        // The thread of a run carries a panic back as text, so a defect of
+        // the checker is reported and the process still ends on its own.
+        let made = on_a_big_stack_with(|| panic!("a defect of the checker"));
+        assert_eq!(made.status, 2);
+        assert!(made.out.is_empty());
+        assert_eq!(
+            String::from_utf8(made.err).unwrap_or_default(),
+            "lus: internal error: a defect of the checker\n"
+        );
+    }
+
+    #[test]
+    fn the_work_of_a_run_has_a_stack_of_one_gibibyte() {
+        // A term of the prelude goes 10,000 frames deep, which no thread's
+        // own stack holds. The test walks down far enough that the 2 MiB of a
+        // test thread would be gone.
+        fn down(left: u32) -> u32 {
+            let mut room = [0u8; 1024];
+            room[0] = 1;
+            if left == 0 {
+                return u32::from(room[0]);
+            }
+            down(left - 1) + u32::from(room[0])
+        }
+        let made = on_a_big_stack_with(|| Made {
+            status: u8::try_from(down(20_000) % 251).unwrap_or(0),
+            out: Vec::new(),
+            err: Vec::new(),
+        });
+        assert_eq!(u32::from(made.status), 20_001 % 251);
     }
 
     #[test]

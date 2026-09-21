@@ -1,0 +1,27 @@
+// prelude.lus
+// Base types and lemmas that every other example assumes.
+//
+// This file and machine.lus are always in scope. Every other file is imported.
+//
+// Marks on binders:
+//   name      erased: exists only for the checker, never at runtime
+//   1 name    owned: used exactly once at runtime
+//   * name    copyable: used any number of times
+// So what a signature marks is what exists when the program runs.
+// An erased parameter whose name appears in a later parameter's type or in the
+// result type is implicit: omitted at calls and in patterns, inferred by the
+// checker, passed by name when inference fails. Type formers (`type` and
+// functions returning `Type`) have no implicit parameters.
+// Bindings (`x = ...;`) carry no mark; the checker counts uses. Whether a
+// definition is erased is inferred the same way.
+// Every lemma here has a body. The only assumptions in the library are the
+// `extern` and `axiom` declarations in this file, machine.lus, memory.lus,
+// pool.lus and effects.lus.
+
+pub Unit = type { pub unit; };
+pub Empty = type { };
+
+// Not(P) is the type of functions from a proof of P to the empty type.
+pub Not = function (P: Type) -> Type {
+    function (proof: P) -> Empty;
+};

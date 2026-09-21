@@ -203,11 +203,22 @@ fn the_modules_of_the_library_are_the_corpus_snapshot() {
 }
 
 #[test]
-fn check_on_the_library_prints_nothing_and_exits_with_zero() {
+fn check_on_the_two_modules_of_m2_prints_nothing_and_exits_with_zero() {
+    // From M2 on `check` also checks the types, and the rest of the library
+    // needs part C (m2.md part C), so the gate of this milestone is the
+    // prelude and `machine.lus`: `lus check --root examples
+    // examples/prelude.lus examples/machine.lus` reports nothing.
+    let root = repo_root();
     for format in [&[][..], &["--format", "json"][..]] {
-        let mut args = vec!["check"];
-        args.extend(format);
-        let (status, out, err) = library(&args);
+        let mut args: Vec<String> = vec!["check".to_string()];
+        args.extend(format.iter().map(|arg| (*arg).to_string()));
+        args.push("--root".to_string());
+        args.push(root.join("examples").to_string_lossy().into_owned());
+        for file in ["examples/prelude.lus", "examples/machine.lus"] {
+            args.push(root.join(file).to_string_lossy().into_owned());
+        }
+        let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
+        let (status, out, err) = call(&borrowed);
         assert_eq!(status, 0, "{err}");
         assert!(out.is_empty(), "{out}");
         assert!(err.is_empty(), "{err}");

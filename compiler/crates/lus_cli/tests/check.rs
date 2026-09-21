@@ -1,0 +1,353 @@
+//! What `lus check` reports now that it checks the types (M2.10), and what
+//! `lus dump core` writes.
+//!
+//! The run goes through `lus_cli::run`, so these are the bytes a user sees:
+//! the errors of phase 1 and phase 2 in the one order of `lang.md` section 10,
+//! the `not checked` lines, the count and the exit status.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use lus_testkit::snapshot;
+
+/// Runs the command and gives the status, standard output and standard error.
+fn call(args: &[&str]) -> (u8, String, String) {
+    let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let status = lus_cli::run(&args, &mut out, &mut err);
+    (
+        status,
+        String::from_utf8_lossy(&out).into_owned(),
+        String::from_utf8_lossy(&err).into_owned(),
+    )
+}
+
+/// Runs `check` over the files of a directory, with that directory as the one
+/// root, and writes the paths of this machine back the way the test names
+/// them, so that a snapshot holds no absolute path.
+fn check(dir: &Path, before: &[&str]) -> (u8, String, String) {
+    let path = dir.to_string_lossy().into_owned();
+    let mut args = vec!["check".to_string()];
+    args.extend(before.iter().map(|arg| (*arg).to_string()));
+    args.push("--root".to_string());
+    args.push(path.clone());
+    args.push(path.clone());
+    let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (status, out, err) = call(&borrowed);
+    let short = |text: String| text.replace(&format!("{path}/"), "");
+    (status, short(out), short(err))
+}
+
+/// An empty directory of this test, under the directory Cargo gives the test
+/// binary. Each test uses its own name, so they do not meet.
+fn scratch(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir)
+        .unwrap_or_else(|error| panic!("cannot make {}: {error}", dir.display()));
+    dir
+}
+
+/// Writes a file and the directories above it.
+fn write(path: &Path, text: &str) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .unwrap_or_else(|error| panic!("cannot make {}: {error}", parent.display()));
+    }
+    fs::write(path, text)
+        .unwrap_or_else(|error| panic!("cannot write {}: {error}", path.display()));
+}
+
+/// A prelude of its own for these tests: two types and nothing else, so that
+/// what a case reports comes from the case.
+const PRELUDE: &str = "\
+pub Unit = type { pub unit; };
+pub Bit = type { pub off; pub on; };
+";
+
+/// Where the snapshots of the command live.
+fn snapshot_path(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/snapshots/cli")
+        .join(name)
+}
+
+/// Writes the prelude and an empty `machine`, which every module imports
+/// without saying so.
+fn write_lib(dir: &Path) {
+    write(&dir.join("prelude.lus"), PRELUDE);
+    write(&dir.join("machine.lus"), "");
+}
+
+#[test]
+fn a_type_error_is_reported_in_text_form() {
+    let dir = scratch("check_text");
+    write_lib(&dir);
+    write(&dir.join("main.lus"), "wrong: Unit = on;\n");
+
+    let (status, out, err) = check(&dir, &[]);
+    assert_eq!(status, 1, "{err}");
+    assert!(out.starts_with("error[LUS2001]"), "{out}");
+    assert_eq!(err, "1 error\n", "{err}");
+    snapshot(&snapshot_path("check_type_error.txt"), &out);
+}
+
+#[test]
+fn a_type_error_is_reported_in_json_form() {
+    let dir = scratch("check_json");
+    write_lib(&dir);
+    write(&dir.join("main.lus"), "wrong: Unit = on;\n");
+
+    let (status, out, err) = check(&dir, &["--format", "json"]);
+    assert_eq!(status, 1, "{err}");
+    // The JSON form prints no count: the objects are all there is.
+    assert!(err.is_empty(), "{err}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 1, "{out}");
+    let value: serde_json::Value =
+        serde_json::from_str(lines[0]).unwrap_or_else(|error| panic!("{out}: {error}"));
+    assert_eq!(value["code"].as_str(), Some("LUS2001"), "{out}");
+    assert_eq!(value["file"].as_str(), Some("main.lus"), "{out}");
+    snapshot(&snapshot_path("check_type_error.json"), &out);
+}
+
+#[test]
+fn the_errors_of_the_two_phases_come_in_one_order() {
+    let dir = scratch("check_order");
+    write_lib(&dir);
+    // `first` is a name of phase 1 (LUS1004, an unknown name) and `second` is
+    // one of phase 2 (LUS2001). They stand in this order in the file, and the
+    // run reports them in the order of their positions and not by phase.
+    write(
+        &dir.join("main.lus"),
+        "first: Unit = nowhere;\nsecond: Unit = on;\nthird: Unit = missing;\n",
+    );
+
+    let (status, out, err) = check(&dir, &["--format", "json"]);
+    assert_eq!(status, 1, "{err}");
+    let codes: Vec<String> = out
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .map(|value| {
+            format!(
+                "{}:{}",
+                value["start"]["line"].as_u64().unwrap_or_default(),
+                value["code"].as_str().unwrap_or_default()
+            )
+        })
+        .collect();
+    assert_eq!(codes, vec!["1:LUS1004", "2:LUS2001", "3:LUS1004"], "{out}");
+}
+
+#[test]
+fn a_definition_that_mentions_one_with_no_type_is_not_checked() {
+    let dir = scratch("check_not_checked");
+    write_lib(&dir);
+    // `broken` has no declared type and fails, so it leaves none behind and
+    // `user` cannot be checked (`lang.md` section 10).
+    write(
+        &dir.join("main.lus"),
+        "broken = nowhere;\nuser: Unit = broken;\n",
+    );
+
+    let (status, out, err) = check(&dir, &[]);
+    assert_eq!(status, 1, "{err}");
+    assert!(out.contains("LUS1004"), "{out}");
+    assert_eq!(err, "not checked: main.user (mentions broken)\n1 error\n");
+
+    // The JSON form puts the same on standard output, after the errors.
+    let (status, out, err) = check(&dir, &["--format", "json"]);
+    assert_eq!(status, 1, "{err}");
+    assert!(err.is_empty(), "{err}");
+    let last = out.lines().next_back().unwrap_or_default();
+    let value: serde_json::Value =
+        serde_json::from_str(last).unwrap_or_else(|error| panic!("{last}: {error}"));
+    assert_eq!(value["not_checked"].as_str(), Some("main.user"), "{out}");
+    assert_eq!(value["because"].as_str(), Some("broken"), "{out}");
+}
+
+#[test]
+fn a_module_and_a_definition_that_are_not_checked_come_in_module_order() {
+    let dir = scratch("check_both_kinds");
+    write_lib(&dir);
+    // `broken` has a syntax error, `middle` imports it, and `main` has a
+    // definition of its own that leaves no type behind. The order of the
+    // modules is `broken`, `main`, `middle`: a module comes after the ones it
+    // imports, and the rest is the order of the paths.
+    write(&dir.join("broken.lus"), "x = (a,);\n");
+    write(&dir.join("middle.lus"), "import broken;\n");
+    write(
+        &dir.join("main.lus"),
+        "gone = nowhere;\nuser: Unit = gone;\n",
+    );
+
+    let (_, _, err) = check(&dir, &[]);
+    let lines: Vec<&str> = err.lines().collect();
+    assert_eq!(
+        lines,
+        vec![
+            "not checked: main.user (mentions gone)",
+            "not checked: middle (imports broken)",
+            "2 errors",
+        ],
+        "{err}"
+    );
+}
+
+#[test]
+fn a_run_that_checks_prints_nothing_and_exits_with_zero() {
+    let dir = scratch("check_clean");
+    write_lib(&dir);
+    write(
+        &dir.join("main.lus"),
+        "pub flip = function (b: Bit) -> Bit {\n    match b {\n        off => on,\n        on => off,\n    };\n};\n",
+    );
+
+    for format in [&[][..], &["--format", "json"][..]] {
+        let (status, out, err) = check(&dir, format);
+        assert_eq!(status, 0, "{err}");
+        assert!(out.is_empty(), "{out}");
+        assert!(err.is_empty(), "{err}");
+    }
+}
+
+#[test]
+fn the_same_run_twice_gives_the_same_bytes() {
+    let dir = scratch("check_twice");
+    write_lib(&dir);
+    write(
+        &dir.join("main.lus"),
+        "a: Unit = on;\nb = nowhere;\nc: Unit = b;\npub d = function (x: Bit) -> Bit { x; };\n",
+    );
+
+    for format in [&[][..], &["--format", "json"][..]] {
+        assert_eq!(check(&dir, format), check(&dir, format));
+    }
+    let file = dir.join("main.lus").to_string_lossy().into_owned();
+    let root = dir.to_string_lossy().into_owned();
+    let dump = ["dump", "core", "--root", &root, &file];
+    assert_eq!(call(&dump), call(&dump));
+}
+
+#[test]
+fn dump_core_writes_every_definition_of_the_file() {
+    let dir = scratch("dump_core");
+    write_lib(&dir);
+    write(
+        &dir.join("main.lus"),
+        "pub flip = function (b: Bit) -> Bit {\n    match b {\n        off => on,\n        on => off,\n    };\n};\npub axiom always: Bit;\npub extern outside: function (b: Bit) -> Bit;\n",
+    );
+    let file = dir.join("main.lus").to_string_lossy().into_owned();
+    let root = dir.to_string_lossy().into_owned();
+
+    let (status, out, err) = call(&["dump", "core", "--root", &root, &file]);
+    assert_eq!(status, 0, "{err}");
+    assert!(err.is_empty(), "{err}");
+    snapshot(&snapshot_path("dump_core.txt"), &out);
+    // The two that have no body write their type alone, with the word that
+    // declares them (m2.md B12).
+    assert!(out.contains("axiom always : Bit\n"), "{out}");
+    assert!(!out.contains("always ="), "{out}");
+    assert!(out.contains("extern outside : "), "{out}");
+}
+
+#[test]
+fn dump_core_reports_the_errors_on_standard_error() {
+    let dir = scratch("dump_core_error");
+    write_lib(&dir);
+    write(&dir.join("main.lus"), "wrong: Unit = on;\n");
+    let file = dir.join("main.lus").to_string_lossy().into_owned();
+    let root = dir.to_string_lossy().into_owned();
+
+    let (status, out, err) = call(&["dump", "core", "--root", &root, &file]);
+    assert_eq!(status, 1);
+    // A definition that failed keeps its declared type and has no body.
+    assert!(out.contains("wrong : Unit\n"), "{out}");
+    assert!(!out.contains("wrong ="), "{out}");
+    assert!(err.contains("error[LUS2001]"), "{err}");
+    // The count is for `check` only; a dump does not print it.
+    assert!(!err.contains("1 error\n"), "{err}");
+}
+
+#[test]
+fn dump_core_on_a_file_that_is_not_there_gives_one_line_and_status_two() {
+    let dir = scratch("dump_core_missing");
+    let missing = dir.join("no_such_file.lus").to_string_lossy().into_owned();
+
+    let (status, out, err) = call(&["dump", "core", &missing]);
+    assert_eq!(status, 2);
+    assert!(out.is_empty(), "{out}");
+    assert!(err.starts_with(&format!("lus: {missing}: ")), "{err}");
+}
+
+#[test]
+fn a_definition_nested_twenty_thousand_deep_gives_an_error_and_no_crash() {
+    let dir = scratch("check_deep");
+    write_lib(&dir);
+    // The stack of the run is 1 GiB, so the depth counters of the core and
+    // the parser are what stops this, not the machine. Whether the parser's
+    // limit of 256 (LUS0007) or the core's of 10,000 (LUS9002) speaks first
+    // is the parser's to decide; what matters is that one of them does.
+    let mut text = String::from("deep: Unit = ");
+    let depth = 20_000;
+    for _ in 0..depth {
+        text.push('(');
+    }
+    text.push_str("unit");
+    for _ in 0..depth {
+        text.push(')');
+    }
+    text.push_str(";\n");
+    write(&dir.join("main.lus"), &text);
+
+    let (status, out, err) = check(&dir, &[]);
+    assert_eq!(status, 1, "{err}");
+    assert!(
+        out.contains("LUS0007") || out.contains("LUS9002"),
+        "expected the depth of the parser or of the core, found:\n{out}"
+    );
+    assert!(
+        err.ends_with("error\n") || err.ends_with("errors\n"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_run_of_the_prelude_is_the_one_the_milestone_names() {
+    // `lus check --root examples examples/prelude.lus examples/machine.lus`
+    // reports nothing: the gate of M2 (m2.md B12).
+    let root = lus_testkit::repo_root();
+    let examples = root.join("examples").to_string_lossy().into_owned();
+    let prelude = root
+        .join("examples/prelude.lus")
+        .to_string_lossy()
+        .into_owned();
+    let machine = root
+        .join("examples/machine.lus")
+        .to_string_lossy()
+        .into_owned();
+    let (status, out, err) = call(&["check", "--root", &examples, &prelude, &machine]);
+    assert_eq!(status, 0, "{err}");
+    assert!(out.is_empty(), "{out}");
+    assert!(err.is_empty(), "{err}");
+}
+
+#[test]
+fn dump_core_of_the_prelude_is_the_last_step_of_the_ladder() {
+    // The last step of the ladder is the whole prelude, so the command and
+    // the suite of `lus_elab` print the same bytes for it.
+    let root = lus_testkit::repo_root();
+    let examples = root.join("examples").to_string_lossy().into_owned();
+    let prelude = root
+        .join("examples/prelude.lus")
+        .to_string_lossy()
+        .into_owned();
+    let (status, out, err) = call(&["dump", "core", "--root", &examples, &prelude]);
+    assert_eq!(status, 0, "{err}");
+    assert!(err.is_empty(), "{err}");
+    let ladder = root.join("compiler/tests/elab/ladder/step8_list.core");
+    let kept = fs::read_to_string(&ladder)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", ladder.display()));
+    assert_eq!(out, kept);
+}

@@ -1,0 +1,6 @@
+Unit : Type
+Unit = Unit
+Empty : Type
+Empty = Empty
+Not : function (P: Type) -> Type
+Not = function (P: Type) { function (proof: P) -> Empty; }

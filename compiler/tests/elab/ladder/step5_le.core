@@ -1,0 +1,57 @@
+Unit : Type
+Unit = Unit
+Empty : Type
+Empty = Empty
+Not : function (P: Type) -> Type
+Not = function (P: Type) { function (proof: P) -> Empty; }
+Eq : function (T: Type, left: T, right: T) -> Type
+Eq = function (T: Type, left: T, right: T) { Eq(T, left, right); }
+sym : function (T: Type, a: T, b: T, eq: Eq(T, a, b)) -> Eq(T, b, a)
+sym = function (T: Type, a: T, b: T, eq: Eq(T, a, b)) { match eq { refl => refl(T, b), }; }
+trans : function (T: Type, a: T, b: T, c: T, ab: Eq(T, a, b), bc: Eq(T, b, c)) -> Eq(T, a, c)
+trans = function (T: Type, a: T, b: T, c: T, ab: Eq(T, a, b), bc: Eq(T, b, c)) { match bc { refl => ab, }; }
+cong : function (A: Type, B: Type, f: function (x: A) -> B, a: A, b: A, eq: Eq(A, a, b)) -> Eq(B, f(a), f(b))
+cong = function (A: Type, B: Type, f: function (x: A) -> B, a: A, b: A, eq: Eq(A, a, b)) { match eq { refl => refl(B, f(a)), }; }
+cast : function (T: Type, from: T, to: T, Family: function (x: T) -> Type, 1 value: Family(from), eq: Eq(T, from, to)) -> Family(to)
+cast = function (T: Type, from: T, to: T, Family: function (x: T) -> Type, 1 value: Family(from), eq: Eq(T, from, to)) { match eq { refl => value, }; }
+Option : function (T: Type) -> Type
+Option = function (T: Type) { Option(T); }
+Result : function (T: Type, E: Type) -> Type
+Result = function (T: Type, E: Type) { Result(T, E); }
+Dec : function (P: Type) -> Type
+Dec = function (P: Type) { Dec(P); }
+axiom Copy : function (T: Type) -> Type
+Many : function (T: Type) -> Type
+Many = function (T: Type) { Many(T); }
+extern to_many : function (T: Type, 1 value: T, copy: Copy(T)) -> Many(T)
+axiom NoSize : function (T: Type) -> Type
+Nat : Type
+Nat = Nat
+add : function (* a: Nat, * b: Nat) -> Nat
+add = function (* a: Nat, * b: Nat) { match a { zero => b, succ(a1) => succ(add(a1, b)), }; }
+sub : function (* a: Nat, * b: Nat) -> Nat
+sub = function (* a: Nat, * b: Nat) { match b { zero => a, succ(b1) => match a { zero => zero, succ(a1) => sub(a1, b1), }, }; }
+half : function (* n: Nat) -> Nat
+half = function (* n: Nat) { match n { zero => zero, succ(n1) => match n1 { zero => zero, succ(n2) => succ(half(n2)), }, }; }
+Le : function (m: Nat, n: Nat) -> Type
+Le = function (m: Nat, n: Nat) { Le(m, n); }
+Lt : function (m: Nat, n: Nat) -> Type
+Lt = function (m: Nat, n: Nat) { Le(succ(m), n); }
+le_zero : function (n: Nat) -> Le(zero, n)
+le_zero = function (n: Nat) { match n { zero => le_refl(0), succ(pred) => le_step(0, pred, le_zero(pred)), }; }
+le_succ_both : function (m: Nat, n: Nat, le: Le(m, n)) -> Le(succ(m), succ(n))
+le_succ_both = function (m: Nat, n: Nat, le: Le(m, n)) { match le { le_refl => le_refl(succ(m)), le_step(rest, k: k) => le_step(succ(m), succ(k), le_succ_both(m, k, rest)), }; }
+le_trans : function (a: Nat, b: Nat, c: Nat, ab: Le(a, b), bc: Le(b, c)) -> Le(a, c)
+le_trans = function (a: Nat, b: Nat, c: Nat, ab: Le(a, b), bc: Le(b, c)) { match bc { le_refl => ab, le_step(rest, k: k) => le_step(a, k, le_trans(a, b, k, ab, rest)), }; }
+le_of_succ_le : function (m: Nat, n: Nat, le: Le(succ(m), n)) -> Le(m, n)
+le_of_succ_le = function (m: Nat, n: Nat, le: Le(succ(m), n)) { match le { le_refl => le_step(m, m, le_refl(m)), le_step(rest, k: k) => le_step(m, k, le_of_succ_le(m, k, rest)), }; }
+le_pred_both : function (m: Nat, n: Nat, le: Le(succ(m), succ(n))) -> Le(m, n)
+le_pred_both = function (m: Nat, n: Nat, le: Le(succ(m), succ(n))) { match le { le_refl => le_refl(m), le_step(rest, k: k) => le_of_succ_le(m, n, rest), }; }
+lt_pred : function (a: Nat, b: Nat, lt: Lt(succ(a), succ(b))) -> Lt(a, b)
+lt_pred = function (a: Nat, b: Nat, lt: Lt(succ(a), succ(b))) { le_pred_both(succ(a), b, lt); }
+succ_lt_of_lt_lt : function (a: Nat, b: Nat, c: Nat, ab: Lt(a, b), bc: Lt(b, c)) -> Lt(succ(a), c)
+succ_lt_of_lt_lt = function (a: Nat, b: Nat, c: Nat, ab: Lt(a, b), bc: Lt(b, c)) { le_trans(succ(succ(a)), succ(b), c, le_succ_both(succ(a), b, ab), bc); }
+le_of_lt : function (a: Nat, b: Nat, s: Nat, lt: Lt(a, b), eq: Eq(Nat, s, succ(a))) -> Le(s, b)
+le_of_lt = function (a: Nat, b: Nat, s: Nat, lt: Lt(a, b), eq: Eq(Nat, s, succ(a))) { match eq { refl => lt, }; }
+sub_succ : function (len: Nat, cap: Nat, has_room: Lt(len, cap)) -> Eq(Nat, sub(cap, len), succ(sub(cap, succ(len))))
+sub_succ = function (len: Nat, cap: Nat, has_room: Lt(len, cap)) { match len { zero => match cap { zero => match has_room { }, succ(cap1) => refl(Nat, sub(cap, len)), }, succ(len1) => match cap { zero => match has_room { }, succ(cap1) => sub_succ(len1, cap1, le_pred_both(succ(len1), cap1, has_room)), }, }; }

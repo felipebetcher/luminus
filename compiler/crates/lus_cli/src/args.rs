@@ -48,6 +48,13 @@ pub(crate) enum Dump {
         /// The files and directories of the run, as they were given.
         paths: Vec<String>,
     },
+    /// The definitions of one file as core terms.
+    Core {
+        /// The directories a module is looked for in.
+        roots: Vec<String>,
+        /// The one file whose definitions are printed.
+        file: String,
+    },
 }
 
 /// The form the diagnostics are printed in.
@@ -124,6 +131,16 @@ fn dump(args: &[String]) -> Option<Command> {
         "tokens" => Dump::Tokens(one_file(rest)?),
         "ast" => Dump::Ast(one_file(rest)?),
         "modules" => modules(rest)?,
+        "core" => {
+            let (roots, paths) = with_roots(rest)?;
+            let [file] = paths.as_slice() else {
+                return None;
+            };
+            Dump::Core {
+                roots,
+                file: file.clone(),
+            }
+        }
         _ => return None,
     };
     Some(Command::Dump(what))
@@ -140,6 +157,13 @@ fn one_file(args: &[String]) -> Option<String> {
 /// The arguments after `dump modules`: the roots and the paths, as `check`
 /// takes them, without `--format`.
 fn modules(args: &[String]) -> Option<Dump> {
+    let (roots, paths) = with_roots(args)?;
+    Some(Dump::Modules { roots, paths })
+}
+
+/// The roots and the paths of a dump that reads a whole run. It takes
+/// `--root` and nothing else, and it needs at least one path.
+fn with_roots(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
     let mut roots = Vec::new();
     let mut paths = Vec::new();
     let mut at = 0;
@@ -159,7 +183,7 @@ fn modules(args: &[String]) -> Option<Dump> {
     if paths.is_empty() {
         return None;
     }
-    Some(Dump::Modules { roots, paths })
+    Some((roots, paths))
 }
 
 #[cfg(test)]
@@ -298,6 +322,23 @@ mod tests {
                 paths: vec!["a.lus".to_string()],
             }))
         );
+    }
+
+    #[test]
+    fn dump_core_takes_the_roots_and_one_file() {
+        assert_eq!(
+            read(&["dump", "core", "--root", "examples", "examples/prelude.lus"]),
+            Some(Command::Dump(Dump::Core {
+                roots: vec!["examples".to_string()],
+                file: "examples/prelude.lus".to_string(),
+            }))
+        );
+        // One file and no more: the dump prints the definitions of one module.
+        assert_eq!(read(&["dump", "core", "a.lus", "b.lus"]), None);
+        assert_eq!(read(&["dump", "core"]), None);
+        assert_eq!(read(&["dump", "core", "--root", "lib"]), None);
+        assert_eq!(read(&["dump", "core", "a.lus", "--root"]), None);
+        assert_eq!(read(&["dump", "core", "--format", "json", "a.lus"]), None);
     }
 
     #[test]

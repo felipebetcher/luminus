@@ -1,0 +1,1 @@
+{"code": "LUS2001", "error": "type mismatch", "file": "main.lus", "start": {"line": 1, "column": 15, "offset": 14}, "end": {"line": 1, "column": 17, "offset": 16}, "message": "`on` is no constructor of `Unit`", "data": {"expected": "Unit", "name": "on", "types": ["Bit"]}, "notes": []}

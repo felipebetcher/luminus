@@ -37,30 +37,51 @@ pub(crate) fn write_diagnostics(
     }
 }
 
-/// Writes one line for each module that was not checked, in module order,
-/// before the count of errors. A module that was not checked is no error of
-/// its own: the error that stopped it was reported already.
-pub(crate) fn write_not_checked(err: &mut dyn Write, modules: &[(&str, &str)]) {
-    for (module, because) in modules {
-        // A file that imports itself names itself as the reason, and `imports
-        // main` for `main` reads as if there were two of them.
-        if module == because {
-            let _ = writeln!(err, "not checked: {module} (imports itself)");
+/// One thing a run did not check: a module, or one definition of a module
+/// that was checked (`lang.md` section 10).
+pub(crate) struct NotChecked {
+    /// The module, or `MODULE.NAME` for a definition.
+    pub(crate) what: String,
+    /// The module it imports, or the name it mentions, that is the reason.
+    pub(crate) because: String,
+    /// True for a definition, which mentions a name; a module imports one.
+    pub(crate) mentions: bool,
+}
+
+/// Writes one line for each thing that was not checked, in module order,
+/// before the count of errors. What was not checked is no error of its own:
+/// the error that stopped it was reported already.
+pub(crate) fn write_not_checked(err: &mut dyn Write, what: &[NotChecked]) {
+    for entry in what {
+        if entry.mentions {
+            let _ = writeln!(
+                err,
+                "not checked: {} (mentions {})",
+                entry.what, entry.because
+            );
+        } else if entry.what == entry.because {
+            // A file that imports itself names itself as the reason, and
+            // `imports main` for `main` reads as if there were two of them.
+            let _ = writeln!(err, "not checked: {} (imports itself)", entry.what);
         } else {
-            let _ = writeln!(err, "not checked: {module} (imports {because})");
+            let _ = writeln!(
+                err,
+                "not checked: {} (imports {})",
+                entry.what, entry.because
+            );
         }
     }
 }
 
-/// Writes one JSON object for each module that was not checked, after the
+/// Writes one JSON object for each thing that was not checked, after the
 /// errors and on a line of its own.
-pub(crate) fn write_not_checked_json(out: &mut dyn Write, modules: &[(&str, &str)]) {
-    for (module, because) in modules {
+pub(crate) fn write_not_checked_json(out: &mut dyn Write, what: &[NotChecked]) {
+    for entry in what {
         let _ = writeln!(
             out,
             "{{\"not_checked\": {}, \"because\": {}}}",
-            quoted(module),
-            quoted(because)
+            quoted(&entry.what),
+            quoted(&entry.because)
         );
     }
 }
