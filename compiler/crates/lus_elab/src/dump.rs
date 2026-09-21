@@ -47,7 +47,8 @@ pub fn print_module(run: &mut Elaboration, module: ModuleId) -> String {
 }
 
 /// One closed term as the dump writes it: every solved unknown replaced, and
-/// every implicit argument shown.
+/// every implicit argument and every motive shown (m2.md A11). The motive is
+/// the one thing a `match` cannot be read back from, so the dump carries it.
 fn written(run: &mut Elaboration, term: TermId) -> String {
     let term = match zonk(run.ctx_mut().cx_mut(), Lvl(0), term) {
         Ok(term) => term,
@@ -58,7 +59,7 @@ fn written(run: &mut Elaboration, term: TermId) -> String {
         &[],
         PrintOptions {
             implicits: true,
-            motives: false,
+            motives: true,
         },
     )
 }

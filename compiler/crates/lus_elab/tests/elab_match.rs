@@ -540,7 +540,7 @@ fn a_match_on_nat_takes_both_branches() {
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body("f"),
-        "function (* n: Nat) { match n { zero => n, succ(p) => p, }; }"
+        "function (* n: Nat) { match n as _ return Nat { zero => n, succ(p) => p, }; }"
     );
 }
 
@@ -556,7 +556,7 @@ fn the_branches_of_the_term_are_in_declaration_order() {
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body("f"),
-        "function (* n: Nat) { match n { zero => n, succ(p) => p, }; }"
+        "function (* n: Nat) { match n as _ return Nat { zero => n, succ(p) => p, }; }"
     );
 }
 
@@ -572,7 +572,7 @@ fn a_catch_all_by_name_takes_the_constructors_that_are_left() {
     // transparent binding and computes nothing a second time.
     assert_eq!(
         out.body("f"),
-        "function (* n: Nat) { match n { zero => n, _ => { rest: Nat = n; rest; }, }; }"
+        "function (* n: Nat) { match n as _ return Nat { zero => n, _ => { rest: Nat = n; rest; }, }; }"
     );
 }
 
@@ -586,7 +586,7 @@ fn a_catch_all_by_underscore_binds_nothing() {
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body("f"),
-        "function (* n: Nat) { match n { succ(p) => p, _ => n, }; }"
+        "function (* n: Nat) { match n as _ return Nat { succ(p) => p, _ => n, }; }"
     );
 }
 
@@ -599,7 +599,7 @@ fn a_catch_all_alone_covers_every_constructor() {
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
-    assert!(body.contains("match n { _ =>"), "{body}");
+    assert!(body.contains("match n as _ return Nat { _ =>"), "{body}");
 }
 
 #[test]
@@ -613,7 +613,7 @@ fn a_scrutinee_that_is_a_call_is_bound_by_a_binding_first() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
     assert!(body.contains("_: Nat = add(a, b);"), "{body}");
-    assert!(body.contains("match _ {"), "{body}");
+    assert!(body.contains("match _ as _'1 return Nat {"), "{body}");
 }
 
 // ---- what the branches have to be -------------------------------------------
@@ -771,7 +771,7 @@ fn a_match_on_an_impossible_proof_needs_no_branch_at_all() {
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
-    assert!(body.contains("match p { }"), "{body}");
+    assert!(body.contains("match p as _ return Nat { }"), "{body}");
 }
 
 #[test]
@@ -965,7 +965,10 @@ fn a_nested_pattern_is_a_match_around_the_branch_body() {
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
-    assert!(body.contains("some(_) => match _ {"), "{body}");
+    assert!(
+        body.contains("some(_) => match _ as _'1 return Nat {"),
+        "{body}"
+    );
 }
 
 #[test]
@@ -996,7 +999,10 @@ fn a_binding_that_is_the_only_case_takes_the_value_apart() {
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
-    assert!(body.contains("match e {"), "{body}");
+    assert!(
+        body.contains("match e as _ return Eq(Nat, a, b) {"),
+        "{body}"
+    );
 }
 
 #[test]
@@ -1021,7 +1027,7 @@ fn a_binding_with_an_else_covers_the_other_constructors() {
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
-    assert!(body.contains("match n {"), "{body}");
+    assert!(body.contains("match n as _ return Nat {"), "{body}");
     assert!(body.contains("zero => 0"), "{body}");
 }
 
@@ -1263,7 +1269,7 @@ fn a_global_scrutinee_is_a_path_and_gets_no_binding() {
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
-    assert!(body.contains("match three {"), "{body}");
+    assert!(body.contains("match three as _ return Nat {"), "{body}");
     assert!(!body.contains("_: Nat = three;"), "{body}");
 }
 

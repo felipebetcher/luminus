@@ -1,0 +1,11 @@
+// A `type` written inside a body may not mention a name bound outside it: the
+// core keeps a type former closed over its own parameters, so a captured
+// variable has nowhere to stand (lang.md section 8). Until that is decided it
+// is LUS9001 with `what` telling what is not built. The error is at the name
+// of the definition, because the capture is found when the type is done.
+// This case goes away when the rule is settled.
+
+wrapper = function (T: Type) -> Type {   //~ ERROR LUS9001
+    Box = type { box(* value: T); };
+    Box;
+};

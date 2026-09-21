@@ -1,0 +1,9 @@
+error[LUS2001]: type mismatch: expected `Le(0, 0)`, found `Le(0, 1)`
+ --> compiler/tests/elab/fail/mismatch_in_an_index/main.lus:8:23
+  |
+8 | bad: Le(zero, zero) = step;   //~ ERROR LUS2001
+  |                       ^^^^
+  = expected: Le(0, 0)
+  = found: Le(0, 1)
+  = difference: at = argument 1, expected = 0, found = 1
+1 error

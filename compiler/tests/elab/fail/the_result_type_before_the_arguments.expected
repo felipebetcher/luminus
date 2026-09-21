@@ -1,0 +1,9 @@
+error[LUS2001]: type mismatch: expected `List(Nat)`, found `Nat`
+ --> compiler/tests/elab/fail/the_result_type_before_the_arguments/main.lus:7:18
+  |
+7 | bad: List(Nat) = add(   //~ ERROR LUS2001
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^
+  = expected: List(Nat)
+  = found: Nat
+  = difference: at = the whole type, expected = List(Nat), found = Nat
+1 error

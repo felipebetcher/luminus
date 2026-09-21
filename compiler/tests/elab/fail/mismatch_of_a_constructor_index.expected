@@ -1,0 +1,9 @@
+error[LUS2001]: type mismatch: expected `1`, found `0`
+ --> compiler/tests/elab/fail/mismatch_of_a_constructor_index/main.lus:6:34
+  |
+6 | bad: Eq(Nat, zero, succ(zero)) = refl;   //~ ERROR LUS2001
+  |                                  ^^^^
+  = expected: 1
+  = found: 0
+  = difference: at = the whole type, expected = 1, found = 0
+1 error

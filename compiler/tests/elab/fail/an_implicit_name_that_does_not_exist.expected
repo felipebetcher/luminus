@@ -1,0 +1,8 @@
+error[LUS2009]: no implicit parameter of that name: `U` is no implicit parameter of what is called
+ --> compiler/tests/elab/fail/an_implicit_name_that_does_not_exist/main.lus:8:26
+  |
+8 | bad: Nat = length(empty, U: Nat);   //~ ERROR LUS2009
+  |                          ^
+  = name: U
+  = implicit: T
+1 error

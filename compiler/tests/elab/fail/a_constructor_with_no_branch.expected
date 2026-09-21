@@ -1,0 +1,7 @@
+error[LUS2014]: a constructor has no branch: `succ` fits here and has no branch
+ --> compiler/tests/elab/fail/a_constructor_with_no_branch/main.lus:6:5
+  |
+6 |     match n {   //~ ERROR LUS2014
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = constructors: succ
+1 error

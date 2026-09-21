@@ -1,0 +1,8 @@
+error[LUS2013]: a match on a value whose type has no constructors to look at: this is a function type, so there is nothing to look at
+ --> compiler/tests/elab/fail/a_match_on_a_function/main.lus:8:11
+  |
+8 |     match f {   //~ ERROR LUS2013
+  |           ^
+  = what: a function type
+  = type: function (* x: Nat) -> Nat
+1 error

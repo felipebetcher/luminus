@@ -1,0 +1,9 @@
+error[LUS2003]: unreachable branch: this branch can never be taken: `zeor` is a variable here, because the type has no constructor of that name, so the branch before it covers every case
+ --> compiler/tests/elab/fail/a_branch_after_a_misspelled_constructor/main.lus:9:9
+  |
+9 |         succ(p) => zero,   //~ ERROR LUS2003
+  |         ^^^^^^^
+  = covered_by: zeor
+note: `zeor` covers it here
+ --> compiler/tests/elab/fail/a_branch_after_a_misspelled_constructor/main.lus:8:9
+1 error

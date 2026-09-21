@@ -1,0 +1,8 @@
+error[LUS2002]: cannot infer: the checker cannot work out `?530`
+  --> compiler/tests/elab/fail/implicit_that_nothing_fixes/main.lus:10:12
+   |
+10 | bad: Nat = size(zero);   //~ ERROR LUS2002
+   |            ^^^^^^^^^^
+   = type: Type
+   = unknown: ?530
+1 error

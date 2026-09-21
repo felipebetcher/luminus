@@ -155,10 +155,13 @@ fn check_files(check: &Check, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let run = elaborate(&session);
     let diags = all_diagnostics(&session, &run);
     output::write_diagnostics(out, &diags, &session.sources, check.format);
+    // What the command makes goes to standard output, and that is what was
+    // not checked as much as the errors (m2.md B6). Only the count is left on
+    // standard error.
     let not_checked = not_checked(&session, &run);
     match check.format {
         Format::Text => {
-            output::write_not_checked(err, &not_checked);
+            output::write_not_checked(out, &not_checked);
             output::write_count(err, diags.len());
         }
         Format::Json => output::write_not_checked_json(out, &not_checked),

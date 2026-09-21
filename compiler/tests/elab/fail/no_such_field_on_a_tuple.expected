@@ -1,0 +1,9 @@
+error[LUS2011]: a value has no such field: this value has no field `third`: its type is `tuple (* first: Nat, * second: Nat)`
+ --> compiler/tests/elab/fail/no_such_field_on_a_tuple/main.lus:7:17
+  |
+7 | bad: Nat = pair.third;   //~ ERROR LUS2011
+  |                 ^^^^^
+  = name: third
+  = type: tuple (* first: Nat, * second: Nat)
+  = fields: first, second
+1 error

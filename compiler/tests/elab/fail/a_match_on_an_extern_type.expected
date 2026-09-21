@@ -1,0 +1,8 @@
+error[LUS2013]: a match on a value whose type has no constructors to look at: `u64` is declared with `extern`, so there is nothing to look at
+ --> compiler/tests/elab/fail/a_match_on_an_extern_type/main.lus:7:11
+  |
+7 |     match x {   //~ ERROR LUS2013
+  |           ^
+  = declared: extern
+  = type: u64
+1 error

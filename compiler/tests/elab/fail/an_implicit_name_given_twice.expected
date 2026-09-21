@@ -1,0 +1,8 @@
+error[LUS2009]: no implicit parameter of that name: `T` is given twice
+ --> compiler/tests/elab/fail/an_implicit_name_given_twice/main.lus:7:34
+  |
+7 | bad: Nat = length(empty, T: Nat, T: Nat);   //~ ERROR LUS2009
+  |                                  ^
+  = name: T
+  = implicit: T
+1 error

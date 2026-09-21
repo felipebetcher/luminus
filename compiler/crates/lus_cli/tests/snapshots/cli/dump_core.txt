@@ -1,4 +1,4 @@
 flip : function (b: Bit) -> Bit
-flip = function (b: Bit) { match b { off => on, on => off, }; }
+flip = function (b: Bit) { match b as _ return Bit { off => on, on => off, }; }
 axiom always : Bit
 extern outside : function (b: Bit) -> Bit

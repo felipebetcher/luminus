@@ -1,0 +1,9 @@
+error[LUS2001]: type mismatch: expected `Nat`, found `Type`
+ --> compiler/tests/elab/fail/the_first_error_of_a_definition/main.lus:8:14
+  |
+8 |     x: Nat = Unit;   //~ ERROR LUS2001
+  |              ^^^^
+  = expected: Nat
+  = found: Type
+  = difference: at = the whole type, expected = Nat, found = Type
+1 error

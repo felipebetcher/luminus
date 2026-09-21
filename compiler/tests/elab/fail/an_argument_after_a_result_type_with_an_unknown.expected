@@ -1,0 +1,9 @@
+error[LUS2001]: type mismatch: expected `List(?531)`, found `Type`
+  --> compiler/tests/elab/fail/an_argument_after_a_result_type_with_an_unknown/main.lus:12:5
+   |
+12 |     Unit,   //~ ERROR LUS2001
+   |     ^^^^
+   = expected: List(?531)
+   = found: Type
+   = difference: at = the whole type, expected = List(?531), found = Type
+1 error

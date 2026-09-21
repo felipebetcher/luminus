@@ -1,0 +1,7 @@
+error[LUS2010]: a value that is not a function is called: this is not a function: its type is `Type`
+ --> compiler/tests/elab/fail/a_type_with_no_parameters_called/main.lus:5:13
+  |
+5 | bad: Type = Unit(Nat);   //~ ERROR LUS2010
+  |             ^^^^
+  = type: Type
+1 error

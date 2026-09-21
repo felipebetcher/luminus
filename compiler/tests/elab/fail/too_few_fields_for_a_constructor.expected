@@ -1,0 +1,8 @@
+error[LUS2008]: wrong number of arguments: this constructor takes 1 arguments and got 0
+ --> compiler/tests/elab/fail/too_few_fields_for_a_constructor/main.lus:6:12
+  |
+6 | bad: Nat = succ();   //~ ERROR LUS2008
+  |            ^^^^^^
+  = parameters: pred
+  = found: 0
+1 error

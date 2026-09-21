@@ -1,0 +1,8 @@
+error[LUS2004]: ambiguous constructor: `unit` is a constructor of more than one type here
+ --> compiler/tests/elab/fail/a_constructor_against_an_unknown/main.lus:8:5
+  |
+8 |     unit,   //~ ERROR LUS2004
+  |     ^^^^
+  = name: unit
+  = types: Unit
+1 error

@@ -1,0 +1,8 @@
+error[LUS2008]: wrong number of arguments: this constructor takes 1 arguments and got 0
+ --> compiler/tests/elab/fail/a_constructor_before_a_local/main.lus:7:5
+  |
+7 |     some;   //~ ERROR LUS2008
+  |     ^^^^
+  = parameters: value
+  = found: 0
+1 error

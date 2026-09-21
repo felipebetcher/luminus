@@ -1,0 +1,6 @@
+error[LUS9002]: a term is too deep for the checker: this definition is deeper than the checker goes
+  --> compiler/tests/elab/fail/a_definition_that_loops_when_it_is_forced/main.lus:15:1
+   |
+15 | forced: Eq(Nat, spin(zero), zero) = refl;   //~ ERROR LUS9002
+   | ^^^^^^
+1 error

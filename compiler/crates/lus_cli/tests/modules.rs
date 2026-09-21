@@ -115,18 +115,23 @@ fn every_code_of_the_milestone_has_a_failing_case() {
 fn a_module_that_was_not_checked_is_reported_in_both_forms() {
     let case = repo_root().join("compiler/tests/modules/fail/syntax_error_two_imports_away");
 
-    let (status, _, err) = check(&case, &[]);
+    let (status, out, err) = check(&case, &[]);
     assert_eq!(status, 1, "{err}");
-    let lines: Vec<&str> = err.lines().collect();
+    // The lines go to standard output, after the errors, and only the count
+    // is left on standard error (m2.md B6).
+    let lines: Vec<&str> = out
+        .lines()
+        .filter(|line| line.starts_with("not checked:"))
+        .collect();
     assert_eq!(
         lines,
         vec![
             "not checked: middle (imports broken)",
             "not checked: main (imports middle)",
-            "1 error",
         ],
-        "{err}"
+        "{out}"
     );
+    assert_eq!(err, "1 error\n", "{err}");
 
     // The JSON form puts the same two on standard output, after the errors.
     let (status, out, _) = check(&case, &["--format", "json"]);
@@ -153,10 +158,10 @@ fn a_module_that_was_not_checked_is_reported_in_both_forms() {
 fn a_file_that_imports_itself_says_so_in_the_text_form_only() {
     let case = repo_root().join("compiler/tests/modules/fail/cycle_of_one");
 
-    let (_, _, err) = check(&case, &[]);
+    let (_, out, _) = check(&case, &[]);
     assert!(
-        err.starts_with("not checked: main (imports itself)\n"),
-        "{err}"
+        out.contains("not checked: main (imports itself)\n"),
+        "{out}"
     );
 
     // The object keeps the name, so a program reads one field the same way

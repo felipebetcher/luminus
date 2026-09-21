@@ -1,0 +1,9 @@
+error[LUS2001]: type mismatch: expected `Type`, found `Nat`
+  --> compiler/tests/elab/fail/a_named_argument_before_a_positional_one/main.lus:10:12
+   |
+10 |         T: n,   //~ ERROR LUS2001
+   |            ^
+   = expected: Type
+   = found: Nat
+   = difference: at = the whole type, expected = Type, found = Nat
+1 error

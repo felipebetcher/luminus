@@ -1,0 +1,9 @@
+error[LUS2003]: unreachable branch: this branch can never be taken: `zero` already covers it
+  --> compiler/tests/elab/fail/a_second_branch_for_one_constructor/main.lus:10:9
+   |
+10 |         zero => zero,   //~ ERROR LUS2003
+   |         ^^^^
+   = covered_by: zero
+note: `zero` covers it here
+  --> compiler/tests/elab/fail/a_second_branch_for_one_constructor/main.lus:8:9
+1 error

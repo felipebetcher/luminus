@@ -1,0 +1,8 @@
+error[LUS2004]: ambiguous constructor: `some` is a constructor of more than one type here
+ --> compiler/tests/elab/fail/a_constructor_applied_with_no_expected_type/main.lus:6:7
+  |
+6 | bad = some(zero);   //~ ERROR LUS2004
+  |       ^^^^
+  = name: some
+  = types: Option
+1 error

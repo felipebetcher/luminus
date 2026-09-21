@@ -1,0 +1,8 @@
+error[LUS2001]: type mismatch: expected `Unit`, found a number
+ --> compiler/tests/elab/fail/a_number_where_another_type_is_expected/main.lus:7:13
+  |
+7 | bad: Unit = 3;   //~ ERROR LUS2001
+  |             ^
+  = expected: Unit
+  = found: a number
+1 error

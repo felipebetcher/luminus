@@ -1,0 +1,8 @@
+error[LUS2011]: a value has no such field: this value has no field `value`: its type is `Option(Nat)`
+ --> compiler/tests/elab/fail/a_field_on_a_type_with_two_constructors/main.lus:8:18
+  |
+8 | bad: Nat = maybe.value;   //~ ERROR LUS2011
+  |                  ^^^^^
+  = name: value
+  = type: Option(Nat)
+1 error

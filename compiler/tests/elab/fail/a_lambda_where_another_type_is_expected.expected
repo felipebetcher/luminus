@@ -1,0 +1,8 @@
+error[LUS2001]: type mismatch: expected `Nat`, found a function
+ --> compiler/tests/elab/fail/a_lambda_where_another_type_is_expected/main.lus:6:12
+  |
+6 | bad: Nat = function (x) { x; };   //~ ERROR LUS2001
+  |            ^^^^^^^^^^^^^^^^^^^
+  = expected: Nat
+  = found: a function
+1 error

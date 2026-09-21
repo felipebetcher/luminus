@@ -1,0 +1,7 @@
+error[LUS2010]: a value that is not a function is called: this is not a function: its type is `Nat`
+ --> compiler/tests/elab/fail/a_local_before_a_definition/main.lus:8:5
+  |
+8 |     add(zero, zero);   //~ ERROR LUS2010
+  |     ^^^
+  = type: Nat
+1 error

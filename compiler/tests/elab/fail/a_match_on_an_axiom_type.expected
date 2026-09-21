@@ -1,0 +1,8 @@
+error[LUS2013]: a match on a value whose type has no constructors to look at: `Copy(Nat)` is declared with `axiom`, so there is nothing to look at
+ --> compiler/tests/elab/fail/a_match_on_an_axiom_type/main.lus:7:11
+  |
+7 |     match copy {   //~ ERROR LUS2013
+  |           ^^^^
+  = declared: axiom
+  = type: Copy(Nat)
+1 error

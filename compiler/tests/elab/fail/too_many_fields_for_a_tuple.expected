@@ -1,0 +1,8 @@
+error[LUS2008]: wrong number of arguments: this tuple takes 2 arguments and got 3
+ --> compiler/tests/elab/fail/too_many_fields_for_a_tuple/main.lus:5:44
+  |
+5 | bad: tuple (* first: Nat, * second: Nat) = (zero, zero, zero);   //~ ERROR LUS2008
+  |                                            ^^^^^^^^^^^^^^^^^^
+  = parameters: first, second
+  = found: 3
+1 error

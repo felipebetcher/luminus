@@ -154,7 +154,13 @@ fn a_definition_that_mentions_one_with_no_type_is_not_checked() {
     let (status, out, err) = check(&dir, &[]);
     assert_eq!(status, 1, "{err}");
     assert!(out.contains("LUS1004"), "{out}");
-    assert_eq!(err, "not checked: main.user (mentions broken)\n1 error\n");
+    // The line goes to standard output, after the errors, and only the count
+    // is left on standard error (m2.md B6).
+    assert!(
+        out.ends_with("not checked: main.user (mentions broken)\n"),
+        "{out}"
+    );
+    assert_eq!(err, "1 error\n", "{err}");
 
     // The JSON form puts the same on standard output, after the errors.
     let (status, out, err) = check(&dir, &["--format", "json"]);
@@ -182,17 +188,20 @@ fn a_module_and_a_definition_that_are_not_checked_come_in_module_order() {
         "gone = nowhere;\nuser: Unit = gone;\n",
     );
 
-    let (_, _, err) = check(&dir, &[]);
-    let lines: Vec<&str> = err.lines().collect();
+    let (_, out, err) = check(&dir, &[]);
+    let lines: Vec<&str> = out
+        .lines()
+        .filter(|line| line.starts_with("not checked:"))
+        .collect();
     assert_eq!(
         lines,
         vec![
             "not checked: main.user (mentions gone)",
             "not checked: middle (imports broken)",
-            "2 errors",
         ],
-        "{err}"
+        "{out}"
     );
+    assert_eq!(err, "2 errors\n", "{err}");
 }
 
 #[test]

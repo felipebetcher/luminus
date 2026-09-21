@@ -1,0 +1,18 @@
+error[LUS2001]: type mismatch: expected `Nat`, found `Type`
+ --> compiler/tests/elab/fail/one_error_for_each_definition/main.lus:6:14
+  |
+6 | first: Nat = Unit;    //~ ERROR LUS2001
+  |              ^^^^
+  = expected: Nat
+  = found: Type
+  = difference: at = the whole type, expected = Nat, found = Type
+
+error[LUS2001]: type mismatch: expected `Nat`, found `Type`
+ --> compiler/tests/elab/fail/one_error_for_each_definition/main.lus:7:15
+  |
+7 | second: Nat = Unit;   //~ ERROR LUS2001
+  |               ^^^^
+  = expected: Nat
+  = found: Type
+  = difference: at = the whole type, expected = Nat, found = Type
+2 errors

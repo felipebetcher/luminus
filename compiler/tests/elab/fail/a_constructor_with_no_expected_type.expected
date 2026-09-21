@@ -1,0 +1,8 @@
+error[LUS2004]: ambiguous constructor: `red` is a constructor of more than one type here
+  --> compiler/tests/elab/fail/a_constructor_with_no_expected_type/main.lus:10:7
+   |
+10 | bad = red;   //~ ERROR LUS2004
+   |       ^^^
+   = name: red
+   = types: Color, Fruit
+1 error

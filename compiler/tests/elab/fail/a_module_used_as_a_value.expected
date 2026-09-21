@@ -1,0 +1,10 @@
+error[LUS1008]: a module is used as a value: `aux` is a module, not a value
+ --> compiler/tests/elab/fail/a_module_used_as_a_value/main.lus:7:12
+  |
+7 | bad: Nat = aux;   //~ ERROR LUS1008
+  |            ^^^
+  = name: aux
+  = module: aux
+note: the `import` that makes `aux` a module
+ --> compiler/tests/elab/fail/a_module_used_as_a_value/main.lus:5:1
+1 error

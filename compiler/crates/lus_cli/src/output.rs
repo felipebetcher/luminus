@@ -1,5 +1,5 @@
 //! What the command prints: the diagnostics in one of the two forms, the
-//! modules that were not checked, the count at the end of a text run, and the
+//! what was not checked, the count at the end of a text run, and the
 //! one line a file that cannot be read gives.
 
 use std::io::Write;
@@ -49,23 +49,24 @@ pub(crate) struct NotChecked {
 }
 
 /// Writes one line for each thing that was not checked, in module order,
-/// before the count of errors. What was not checked is no error of its own:
-/// the error that stopped it was reported already.
-pub(crate) fn write_not_checked(err: &mut dyn Write, what: &[NotChecked]) {
+/// after the errors and on standard output, where what a command makes goes
+/// (m2.md B6). What was not checked is no error of its own: the error that
+/// stopped it was reported already.
+pub(crate) fn write_not_checked(out: &mut dyn Write, what: &[NotChecked]) {
     for entry in what {
         if entry.mentions {
             let _ = writeln!(
-                err,
+                out,
                 "not checked: {} (mentions {})",
                 entry.what, entry.because
             );
         } else if entry.what == entry.because {
             // A file that imports itself names itself as the reason, and
             // `imports main` for `main` reads as if there were two of them.
-            let _ = writeln!(err, "not checked: {} (imports itself)", entry.what);
+            let _ = writeln!(out, "not checked: {} (imports itself)", entry.what);
         } else {
             let _ = writeln!(
-                err,
+                out,
                 "not checked: {} (imports {})",
                 entry.what, entry.because
             );

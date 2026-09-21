@@ -1,0 +1,8 @@
+error[LUS2009]: no implicit parameter of that name: `a` is no implicit parameter of what is called
+ --> compiler/tests/elab/fail/the_name_of_an_explicit_parameter/main.lus:6:28
+  |
+6 | bad: Nat = add(zero, zero, a: zero);   //~ ERROR LUS2009
+  |                            ^
+  = name: a
+  = implicit: 
+1 error

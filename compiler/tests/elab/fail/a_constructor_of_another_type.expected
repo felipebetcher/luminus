@@ -1,0 +1,9 @@
+error[LUS2001]: type mismatch: `unit` is no constructor of `Nat`
+ --> compiler/tests/elab/fail/a_constructor_of_another_type/main.lus:8:5
+  |
+8 |     unit,   //~ ERROR LUS2001
+  |     ^^^^
+  = expected: Nat
+  = name: unit
+  = types: Unit
+1 error

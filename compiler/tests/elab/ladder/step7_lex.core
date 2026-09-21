@@ -7,13 +7,13 @@ Not = function (P: Type) { function (proof: P) -> Empty; }
 Eq : function (T: Type, left: T, right: T) -> Type
 Eq = function (T: Type, left: T, right: T) { Eq(T, left, right); }
 sym : function (T: Type, a: T, b: T, eq: Eq(T, a, b)) -> Eq(T, b, a)
-sym = function (T: Type, a: T, b: T, eq: Eq(T, a, b)) { match eq { refl => refl(T, b), }; }
+sym = function (T: Type, a: T, b: T, eq: Eq(T, a, b)) { match eq as _ return Eq(T, b, a) { refl => refl(T, b), }; }
 trans : function (T: Type, a: T, b: T, c: T, ab: Eq(T, a, b), bc: Eq(T, b, c)) -> Eq(T, a, c)
-trans = function (T: Type, a: T, b: T, c: T, ab: Eq(T, a, b), bc: Eq(T, b, c)) { match bc { refl => ab, }; }
+trans = function (T: Type, a: T, b: T, c: T, ab: Eq(T, a, b), bc: Eq(T, b, c)) { match bc as _ return Eq(T, a, c) { refl => ab, }; }
 cong : function (A: Type, B: Type, f: function (x: A) -> B, a: A, b: A, eq: Eq(A, a, b)) -> Eq(B, f(a), f(b))
-cong = function (A: Type, B: Type, f: function (x: A) -> B, a: A, b: A, eq: Eq(A, a, b)) { match eq { refl => refl(B, f(a)), }; }
+cong = function (A: Type, B: Type, f: function (x: A) -> B, a: A, b: A, eq: Eq(A, a, b)) { match eq as _ return Eq(B, f(a), f(b)) { refl => refl(B, f(a)), }; }
 cast : function (T: Type, from: T, to: T, Family: function (x: T) -> Type, 1 value: Family(from), eq: Eq(T, from, to)) -> Family(to)
-cast = function (T: Type, from: T, to: T, Family: function (x: T) -> Type, 1 value: Family(from), eq: Eq(T, from, to)) { match eq { refl => value, }; }
+cast = function (T: Type, from: T, to: T, Family: function (x: T) -> Type, 1 value: Family(from), eq: Eq(T, from, to)) { match eq as _ return Family(to) { refl => value, }; }
 Option : function (T: Type) -> Type
 Option = function (T: Type) { Option(T); }
 Result : function (T: Type, E: Type) -> Type
@@ -28,42 +28,42 @@ axiom NoSize : function (T: Type) -> Type
 Nat : Type
 Nat = Nat
 add : function (* a: Nat, * b: Nat) -> Nat
-add = function (* a: Nat, * b: Nat) { match a { zero => b, succ(a1) => succ(add(a1, b)), }; }
+add = function (* a: Nat, * b: Nat) { match a as _ return Nat { zero => b, succ(a1) => succ(add(a1, b)), }; }
 sub : function (* a: Nat, * b: Nat) -> Nat
-sub = function (* a: Nat, * b: Nat) { match b { zero => a, succ(b1) => match a { zero => zero, succ(a1) => sub(a1, b1), }, }; }
+sub = function (* a: Nat, * b: Nat) { match b as _ return Nat { zero => a, succ(b1) => match a as _ return Nat { zero => zero, succ(a1) => sub(a1, b1), }, }; }
 half : function (* n: Nat) -> Nat
-half = function (* n: Nat) { match n { zero => zero, succ(n1) => match n1 { zero => zero, succ(n2) => succ(half(n2)), }, }; }
+half = function (* n: Nat) { match n as _ return Nat { zero => zero, succ(n1) => match n1 as _ return Nat { zero => zero, succ(n2) => succ(half(n2)), }, }; }
 Le : function (m: Nat, n: Nat) -> Type
 Le = function (m: Nat, n: Nat) { Le(m, n); }
 Lt : function (m: Nat, n: Nat) -> Type
 Lt = function (m: Nat, n: Nat) { Le(succ(m), n); }
 le_zero : function (n: Nat) -> Le(zero, n)
-le_zero = function (n: Nat) { match n { zero => le_refl(0), succ(pred) => le_step(0, pred, le_zero(pred)), }; }
+le_zero = function (n: Nat) { match n as _ return Le(0, n) { zero => le_refl(0), succ(pred) => le_step(0, pred, le_zero(pred)), }; }
 le_succ_both : function (m: Nat, n: Nat, le: Le(m, n)) -> Le(succ(m), succ(n))
-le_succ_both = function (m: Nat, n: Nat, le: Le(m, n)) { match le { le_refl => le_refl(succ(m)), le_step(rest, k: k) => le_step(succ(m), succ(k), le_succ_both(m, k, rest)), }; }
+le_succ_both = function (m: Nat, n: Nat, le: Le(m, n)) { match le as _ return Le(succ(m), succ(n)) { le_refl => le_refl(succ(m)), le_step(rest, k: k) => le_step(succ(m), succ(k), le_succ_both(m, k, rest)), }; }
 le_trans : function (a: Nat, b: Nat, c: Nat, ab: Le(a, b), bc: Le(b, c)) -> Le(a, c)
-le_trans = function (a: Nat, b: Nat, c: Nat, ab: Le(a, b), bc: Le(b, c)) { match bc { le_refl => ab, le_step(rest, k: k) => le_step(a, k, le_trans(a, b, k, ab, rest)), }; }
+le_trans = function (a: Nat, b: Nat, c: Nat, ab: Le(a, b), bc: Le(b, c)) { match bc as _ return Le(a, c) { le_refl => ab, le_step(rest, k: k) => le_step(a, k, le_trans(a, b, k, ab, rest)), }; }
 le_of_succ_le : function (m: Nat, n: Nat, le: Le(succ(m), n)) -> Le(m, n)
-le_of_succ_le = function (m: Nat, n: Nat, le: Le(succ(m), n)) { match le { le_refl => le_step(m, m, le_refl(m)), le_step(rest, k: k) => le_step(m, k, le_of_succ_le(m, k, rest)), }; }
+le_of_succ_le = function (m: Nat, n: Nat, le: Le(succ(m), n)) { match le as _ return Le(m, n) { le_refl => le_step(m, m, le_refl(m)), le_step(rest, k: k) => le_step(m, k, le_of_succ_le(m, k, rest)), }; }
 le_pred_both : function (m: Nat, n: Nat, le: Le(succ(m), succ(n))) -> Le(m, n)
-le_pred_both = function (m: Nat, n: Nat, le: Le(succ(m), succ(n))) { match le { le_refl => le_refl(m), le_step(rest, k: k) => le_of_succ_le(m, n, rest), }; }
+le_pred_both = function (m: Nat, n: Nat, le: Le(succ(m), succ(n))) { match le as _ return Le(m, n) { le_refl => le_refl(m), le_step(rest, k: k) => le_of_succ_le(m, n, rest), }; }
 lt_pred : function (a: Nat, b: Nat, lt: Lt(succ(a), succ(b))) -> Lt(a, b)
 lt_pred = function (a: Nat, b: Nat, lt: Lt(succ(a), succ(b))) { le_pred_both(succ(a), b, lt); }
 succ_lt_of_lt_lt : function (a: Nat, b: Nat, c: Nat, ab: Lt(a, b), bc: Lt(b, c)) -> Lt(succ(a), c)
 succ_lt_of_lt_lt = function (a: Nat, b: Nat, c: Nat, ab: Lt(a, b), bc: Lt(b, c)) { le_trans(succ(succ(a)), succ(b), c, le_succ_both(succ(a), b, ab), bc); }
 le_of_lt : function (a: Nat, b: Nat, s: Nat, lt: Lt(a, b), eq: Eq(Nat, s, succ(a))) -> Le(s, b)
-le_of_lt = function (a: Nat, b: Nat, s: Nat, lt: Lt(a, b), eq: Eq(Nat, s, succ(a))) { match eq { refl => lt, }; }
+le_of_lt = function (a: Nat, b: Nat, s: Nat, lt: Lt(a, b), eq: Eq(Nat, s, succ(a))) { match eq as _ return Le(s, b) { refl => lt, }; }
 sub_succ : function (len: Nat, cap: Nat, has_room: Lt(len, cap)) -> Eq(Nat, sub(cap, len), succ(sub(cap, succ(len))))
-sub_succ = function (len: Nat, cap: Nat, has_room: Lt(len, cap)) { match len { zero => match cap { zero => match has_room { }, succ(cap1) => refl(Nat, sub(cap, len)), }, succ(len1) => match cap { zero => match has_room { }, succ(cap1) => sub_succ(len1, cap1, le_pred_both(succ(len1), cap1, has_room)), }, }; }
+sub_succ = function (len: Nat, cap: Nat, has_room: Lt(len, cap)) { match len as _ return Eq(Nat, sub(cap, len), succ(sub(cap, succ(len)))) { zero => match cap as _ return Eq(Nat, sub(cap, len), succ(sub(cap, succ(len)))) { zero => match has_room as _ return Eq(Nat, sub(cap, len), 1) { }, succ(cap1) => refl(Nat, sub(cap, len)), }, succ(len1) => match cap as _ return Eq(Nat, sub(cap, len), succ(sub(cap, succ(len)))) { zero => match has_room as _ return Eq(Nat, sub(cap, len), 1) { }, succ(cap1) => sub_succ(len1, cap1, le_pred_both(succ(len1), cap1, has_room)), }, }; }
 Acc : function (T: Type, less: function (small: T, big: T) -> Type, x: T) -> Type
 Acc = function (T: Type, less: function (small: T, big: T) -> Type, x: T) { Acc(T, less, x); }
 acc_below : function (n: Nat, m: Nat, smaller: Lt(m, n)) -> Acc(Nat, Lt, m)
-acc_below = function (n: Nat, m: Nat, smaller: Lt(m, n)) { match n { zero => match smaller { }, succ(n1) => match smaller { le_refl => acc(Nat, Lt, m, function (y: Nat, lower: Lt(y, m)) { acc_below(m, y, lower); }), le_step(rest, k: k) => acc_below(n1, m, rest), }, }; }
+acc_below = function (n: Nat, m: Nat, smaller: Lt(m, n)) { match n as _ return Acc(Nat, Lt, m) { zero => match smaller as _ return Acc(Nat, Lt, m) { }, succ(n1) => match smaller as _ return Acc(Nat, Lt, m) { le_refl => acc(Nat, Lt, m, function (y: Nat, lower: Lt(y, m)) { acc_below(m, y, lower); }), le_step(rest, k: k) => acc_below(n1, m, rest), }, }; }
 wf_nat : function (n: Nat) -> Acc(Nat, Lt, n)
 wf_nat = function (n: Nat) { acc(Nat, Lt, n, function (y: Nat, smaller: Lt(y, n)) { acc_below(n, y, smaller); }); }
 Lex : function (A: Type, B: Type, less_a: function (small: A, big: A) -> Type, less_b: function (small: B, big: B) -> Type, small: tuple (* first: A, * second: B), big: tuple (* first: A, * second: B)) -> Type
 Lex = function (A: Type, B: Type, less_a: function (small: A, big: A) -> Type, less_b: function (small: B, big: B) -> Type, small: tuple (* first: A, * second: B), big: tuple (* first: A, * second: B)) { Lex(A, B, less_a, less_b, small, big); }
 lex_acc : function (A: Type, B: Type, less_a: function (small: A, big: A) -> Type, less_b: function (small: B, big: B) -> Type, all_b: function (b: B) -> Acc(B, less_b, b), a: A, fuel_a: Acc(A, less_a, a), b: B, fuel_b: Acc(B, less_b, b)) -> Acc(tuple (* first: A, * second: B), function (small: tuple (* first: A, * second: B), big: tuple (* first: A, * second: B)) { Lex(A, B, less_a, less_b, small, big); }, (a, b))
-lex_acc = function (A: Type, B: Type, less_a: function (small: A, big: A) -> Type, less_b: function (small: B, big: B) -> Type, all_b: function (b: B) -> Acc(B, less_b, b), a: A, fuel_a: Acc(A, less_a, a), b: B, fuel_b: Acc(B, less_b, b)) { match fuel_a { acc(below_a) => { inner: function (b'1: B, fuel_b'1: Acc(B, less_b, b'1)) -> Acc(tuple (* first: A, * second: B), function (small: tuple (* first: A, * second: B), big: tuple (* first: A, * second: B)) { Lex(A, B, less_a, less_b, small, big); }, (a, b'1)) = function inner(b'1: B, fuel_b'1: Acc(B, less_b, b'1)) -> Acc(tuple (* first: A, * second: B), function (small: tuple (* first: A, * second: B), big: tuple (* first: A, * second: B)) { Lex(A, B, less_a, less_b, small, big); }, (a, b'1)) { match fuel_b'1 { acc(below_b) => acc(tuple (* first: A, * second: B), function (small: tuple (* first: A, * second: B), big: tuple (* first: A, * second: B)) { Lex(A, B, less_a, less_b, small, big); }, (a, b'1), function (pair: tuple (* first: A, * second: B), smaller: Lex(A, B, less_a, less_b, pair, (a, b'1))) { match pair { (first, second) => match smaller { lex_first(down) => lex_acc(A, B, less_a, less_b, all_b, first, below_a(first, down), second, all_b(second)), lex_second(same, down) => match same { refl => inner(second, below_b(second, down)), }, }, }; }), }; }; inner(b, fuel_b); }, }; }
+lex_acc = function (A: Type, B: Type, less_a: function (small: A, big: A) -> Type, less_b: function (small: B, big: B) -> Type, all_b: function (b: B) -> Acc(B, less_b, b), a: A, fuel_a: Acc(A, less_a, a), b: B, fuel_b: Acc(B, less_b, b)) { match fuel_a as _ return Acc(tuple (* first: A, * second: B), function (small: tuple (* first: A, * second: B), big: tuple (* first: A, * second: B)) { Lex(A, B, less_a, less_b, small, big); }, (a, b)) { acc(below_a) => { inner: function (b'1: B, fuel_b'1: Acc(B, less_b, b'1)) -> Acc(tuple (* first: A, * second: B), function (small: tuple (* first: A, * second: B), big: tuple (* first: A, * second: B)) { Lex(A, B, less_a, less_b, small, big); }, (a, b'1)) = function inner(b'1: B, fuel_b'1: Acc(B, less_b, b'1)) -> Acc(tuple (* first: A, * second: B), function (small: tuple (* first: A, * second: B), big: tuple (* first: A, * second: B)) { Lex(A, B, less_a, less_b, small, big); }, (a, b'1)) { match fuel_b'1 as _ return Acc(tuple (* first: A, * second: B), function (small: tuple (* first: A, * second: B), big: tuple (* first: A, * second: B)) { Lex(A, B, less_a, less_b, small, big); }, (a, b'1)) { acc(below_b) => acc(tuple (* first: A, * second: B), function (small: tuple (* first: A, * second: B), big: tuple (* first: A, * second: B)) { Lex(A, B, less_a, less_b, small, big); }, (a, b'1), function (pair: tuple (* first: A, * second: B), smaller: Lex(A, B, less_a, less_b, pair, (a, b'1))) { match pair as _ return Acc(tuple (* first: A, * second: B), function (small: tuple (* first: A, * second: B), big: tuple (* first: A, * second: B)) { Lex(A, B, less_a, less_b, small, big); }, pair) { (first, second) => match smaller as _ return Acc(tuple (* first: A, * second: B), function (small: tuple (* first: A, * second: B), big: tuple (* first: A, * second: B)) { Lex(A, B, less_a, less_b, small, big); }, pair) { lex_first(down) => lex_acc(A, B, less_a, less_b, all_b, first, below_a(first, down), second, all_b(second)), lex_second(same, down) => match same as _ return Acc(tuple (* first: A, * second: B), function (small: tuple (* first: A, * second: B), big: tuple (* first: A, * second: B)) { Lex(A, B, less_a, less_b, small, big); }, pair) { refl => inner(second, below_b(second, down)), }, }, }; }), }; }; inner(b, fuel_b); }, }; }
 wf_lex : function (A: Type, B: Type, less_a: function (small: A, big: A) -> Type, less_b: function (small: B, big: B) -> Type, all_a: function (a: A) -> Acc(A, less_a, a), all_b: function (b: B) -> Acc(B, less_b, b), pair: tuple (* first: A, * second: B)) -> Acc(tuple (* first: A, * second: B), function (small: tuple (* first: A, * second: B), big: tuple (* first: A, * second: B)) { Lex(A, B, less_a, less_b, small, big); }, pair)
-wf_lex = function (A: Type, B: Type, less_a: function (small: A, big: A) -> Type, less_b: function (small: B, big: B) -> Type, all_a: function (a: A) -> Acc(A, less_a, a), all_b: function (b: B) -> Acc(B, less_b, b), pair: tuple (* first: A, * second: B)) { match pair { (first, second) => lex_acc(A, B, less_a, less_b, all_b, first, all_a(first), second, all_b(second)), }; }
+wf_lex = function (A: Type, B: Type, less_a: function (small: A, big: A) -> Type, less_b: function (small: B, big: B) -> Type, all_a: function (a: A) -> Acc(A, less_a, a), all_b: function (b: B) -> Acc(B, less_b, b), pair: tuple (* first: A, * second: B)) { match pair as _ return Acc(tuple (* first: A, * second: B), function (small: tuple (* first: A, * second: B), big: tuple (* first: A, * second: B)) { Lex(A, B, less_a, less_b, small, big); }, pair) { (first, second) => lex_acc(A, B, less_a, less_b, all_b, first, all_a(first), second, all_b(second)), }; }

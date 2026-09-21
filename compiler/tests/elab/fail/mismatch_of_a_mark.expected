@@ -1,0 +1,9 @@
+error[LUS2001]: type mismatch: expected `function (* x: Nat) -> Nat`, found `function (1 x: Nat) -> Nat`
+ --> compiler/tests/elab/fail/mismatch_of_a_mark/main.lus:6:35
+  |
+6 | bad: function (* x: Nat) -> Nat = function (1 x: Nat) -> Nat { x; };   //~ ERROR LUS2001
+  |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = expected: function (* x: Nat) -> Nat
+  = found: function (1 x: Nat) -> Nat
+  = difference: at = binder 0, expected = function (* x: Nat) -> Nat, found = function (1 x: Nat) -> Nat
+1 error

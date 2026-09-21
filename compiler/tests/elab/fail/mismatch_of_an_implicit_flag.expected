@@ -1,0 +1,9 @@
+error[LUS2001]: type mismatch: expected `function (n: Nat, m: Nat) -> Nat`, found `function (n: Nat, m: Same(n)) -> Nat`
+  --> compiler/tests/elab/fail/mismatch_of_an_implicit_flag/main.lus:11:41
+   |
+11 | bad: function (n: Nat, m: Nat) -> Nat = implicit_arg;   //~ ERROR LUS2001
+   |                                         ^^^^^^^^^^^^
+   = expected: function (n: Nat, m: Nat) -> Nat
+   = found: function (n: Nat, m: Same(n)) -> Nat
+   = difference: at = binder 0, expected = function (n: Nat, m: Nat) -> Nat, found = function (n: Nat, m: Same(n)) -> Nat
+1 error
