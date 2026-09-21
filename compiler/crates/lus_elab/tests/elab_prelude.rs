@@ -1,16 +1,9 @@
 //! The real library elaborates with no error: the first gate of M2.10,
 //! `lus check --root examples examples/prelude.lus`, run as a test.
 //!
-//! Both tests below are `#[ignore]`d on one defect, which is not in the files
-//! of M2.5. `Ctx::abstraction` (`ctx.rs`, m2.md B2) makes a metavariable a
-//! function of the `Bound` locals only, and the self name of a local function
-//! is a `SelfFunction` local. It is a rigid variable of the core term all the
-//! same, with a de Bruijn level and a place in the environment
-//! (`LocalKind::binds` is true for it), so a solution that mentions it is
-//! ill-scoped for the meta and unification rightly declines it. Letting
-//! `abstraction` take a `SelfFunction(Local)` as an argument, as it takes a
-//! `Bound` one, makes both tests below pass and leaves the whole workspace
-//! green. Drop the two `#[ignore]`s with that change.
+//! The second test is the defect the prelude showed first: a metavariable
+//! has to be a function of the self name of a local function too, since a
+//! solution may mention it (m2.md B2).
 
 mod elab_lib;
 
@@ -65,7 +58,6 @@ fn shown(diagnostics: &[Diagnostic]) -> Vec<String> {
 }
 
 #[test]
-#[ignore = "a self name of a local function is no argument of a metavariable (ctx.rs, m2.md B2)"]
 fn the_prelude_and_the_machine_module_elaborate_with_no_error() {
     lus_testkit::with_big_stack(|| {
         let found = diagnostics_of(&["prelude.lus", "machine.lus"]);
@@ -74,7 +66,6 @@ fn the_prelude_and_the_machine_module_elaborate_with_no_error() {
 }
 
 #[test]
-#[ignore = "a self name of a local function is no argument of a metavariable (ctx.rs, m2.md B2)"]
 fn a_local_function_that_passes_itself_as_an_argument_is_elaborated() {
     // The whole of what `lex_acc` of the prelude adds, in four lines: inside
     // the body of `inner`, the name `inner` is a variable of the context that

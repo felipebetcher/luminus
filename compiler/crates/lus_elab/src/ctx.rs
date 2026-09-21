@@ -847,8 +847,14 @@ impl<'s> Ctx<'s> {
             // A `Defined` local is already in the environment, so it is no
             // argument. A `Bound` one that a `match` defined is one: the
             // unifier reads a spine argument as it stands, and the type of a
-            // later local may mention it (m2.md B2).
-            if matches!(local.kind, LocalKind::Bound) {
+            // later local may mention it (m2.md B2). The self name of a local
+            // function is a rigid variable of the term too: a solution may
+            // mention it (`apply(inner, k)` inside `inner`), so it is an
+            // argument like any `Bound` local.
+            if matches!(
+                local.kind,
+                LocalKind::Bound | LocalKind::SelfFunction(SelfFunction::Local)
+            ) {
                 let place = Lvl(u32::try_from(levels.len()).unwrap_or(u32::MAX));
                 env = env.push(Value::var(place));
                 levels.push(local.level);
