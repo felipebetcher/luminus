@@ -12,8 +12,9 @@ use lus_backend::rir::build::Builder;
 use lus_backend::rir::parse::parse_program;
 use lus_backend::rir::verify::{Count, RirError, RirErrorKind, Want, verify};
 use lus_backend::rir::{
-    Block, BlockId, CtorDef, End, FuncId, Function, FunctionFacts, Inst, Lay, LayoutId, Op,
-    ParamFacts, Program, StringId, SymbolId, Ty, ValueId, VariantDef, VariantId,
+    Block, BlockId, CArg, CType, CtorDef, End, FuncId, Function, FunctionFacts, Inst, Lay,
+    LayoutId, Op, ParamFacts, Program, StringId, Symbol, SymbolId, Ty, ValueId, VariantDef,
+    VariantId,
 };
 
 // ---- helpers --------------------------------------------------------------
@@ -127,6 +128,28 @@ fn every_snapshot_of_the_text_form_verifies() {
     assert!(names.len() >= 5, "{names:?}");
     for name in names {
         let text = std::fs::read_to_string(directory.join(&name)).expect("the snapshot reads");
+        let found = errors(&text);
+        assert!(found.is_empty(), "{name}:\n{}", shown(&found));
+    }
+}
+
+#[test]
+fn every_program_of_the_suite_verifies() {
+    let directory = lus_testkit::repo_root().join("compiler/tests/rir");
+    let listing = std::fs::read_dir(&directory).expect("the programs are there");
+    let mut names: Vec<String> = Vec::new();
+    for entry in listing {
+        let entry = entry.expect("the entry reads");
+        if let Some(name) = entry.file_name().to_str()
+            && name.ends_with(".rir")
+        {
+            names.push(name.to_string());
+        }
+    }
+    names.sort();
+    assert!(names.len() >= 10, "{names:?}");
+    for name in names {
+        let text = std::fs::read_to_string(directory.join(&name)).expect("the program reads");
         let found = errors(&text);
         assert!(found.is_empty(), "{name}:\n{}", shown(&found));
     }
@@ -576,9 +599,12 @@ fn around(insts: &str) -> String {
     format!(
         "variant Dec {{ yes; no; }}
 variant OptionI64 {{ some(i64); none; }}
+variant Option3 {{ some(i64); none; extra; }}
 layout Node = struct {{ i64, ptr }}
+layout Pair = struct {{ i64, i64 }}
 symbol puts(ptr) -> i64
 symbol take(Node)
+symbol putchar(int) -> int
 string s0 = \"hi\\n\"
 
 function f(v0: i64, v1: ptr) -> () {{
@@ -664,6 +690,16 @@ fn a_checked_operation_names_an_option() {
             Some(0),
             Some(0),
             RirErrorKind::NotAnOption(VariantId::new(0))
+        )
+    );
+    // Exactly two constructors, as `less` and `equal` want exactly two.
+    assert_eq!(
+        one_around("    v2 = add checked v0, v0 : Option3\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::NotAnOption(VariantId::new(2))
         )
     );
     clean(&around("    v2 = add checked v0, v0 : OptionI64\n"));
@@ -1050,6 +1086,109 @@ fn a_leaf_where_a_struct_crosses_to_c_is_refused() {
     );
 }
 
+#[test]
+fn every_kind_of_argument_meets_every_kind_of_c_type() {
+    let wrong_kind = at(
+        Some(0),
+        Some(0),
+        Some(0),
+        RirErrorKind::WrongCArg { param: 0 },
+    );
+    // A leaf against a leaf is a value of that very type.
+    clean(&around("    v2 = callsymbol puts(v1)\n"));
+    assert_eq!(
+        one_around("    v2 = callsymbol puts(v0)\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongType {
+                value: ValueId::new(0),
+                want: Want::Is(Ty::Ptr),
+                got: Ty::I64,
+            }
+        )
+    );
+    // A leaf against C's `int` is an `i64`, which the emitter truncates.
+    clean(&around("    v2 = callsymbol putchar(v0)\n"));
+    assert_eq!(
+        one_around("    v2 = callsymbol putchar(v1)\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongType {
+                value: ValueId::new(1),
+                want: Want::Is(Ty::I64),
+                got: Ty::Ptr,
+            }
+        )
+    );
+    // A leaf against a struct is the wrong kind.
+    assert_eq!(one_around("    callsymbol take(v0)\n"), wrong_kind);
+    // A struct against its own layout holds the leaves of that layout.
+    clean(&around("    callsymbol take(Node{v0, v1})\n"));
+    // A struct against another layout, against a leaf, and against an `int`
+    // are all the wrong kind.
+    assert_eq!(
+        one_around("    callsymbol take(Pair{v0, v0})\n"),
+        wrong_kind
+    );
+    assert_eq!(
+        one_around("    v2 = callsymbol puts(Node{v0, v1})\n"),
+        wrong_kind
+    );
+    assert_eq!(
+        one_around("    v2 = callsymbol putchar(Node{v0, v1})\n"),
+        wrong_kind
+    );
+}
+
+#[test]
+fn a_struct_argument_of_a_layout_the_program_does_not_have_is_reported() {
+    // The symbol's own C type is reported once for the program and once for
+    // the argument that crosses as it.
+    let mut built = with_insts(
+        Vec::new(),
+        vec![Inst {
+            results: Vec::new(),
+            op: Op::CallSymbol {
+                symbol: SymbolId::new(0),
+                args: vec![CArg::Struct(LayoutId::new(0), Vec::new())],
+            },
+        }],
+        End::Return(Vec::new()),
+    );
+    built.symbols.push(Symbol {
+        name: "take".to_string(),
+        params: vec![CType::Struct(LayoutId::new(0))],
+        result: None,
+    });
+    let found = match verify(&built) {
+        Ok(()) => Vec::new(),
+        Err(found) => found,
+    };
+    assert_eq!(
+        found,
+        vec![
+            at(
+                None,
+                None,
+                None,
+                RirErrorKind::UnknownLayout(LayoutId::new(0))
+            ),
+            at(
+                Some(0),
+                Some(0),
+                Some(0),
+                RirErrorKind::UnknownLayout(LayoutId::new(0))
+            ),
+        ],
+        "{}",
+        shown(&found)
+    );
+}
+
 // ---- how a block ends -----------------------------------------------------
 
 #[test]
@@ -1088,6 +1227,69 @@ fn a_jump_gives_a_block_the_types_it_takes() {
             }
         )
     );
+}
+
+#[test]
+fn nothing_goes_back_to_the_entry_block() {
+    // A loop is a block below the entry, so that the entry keeps no
+    // predecessor: LLVM's entry block may have none.
+    let text = "function f(v0: i64) -> () {\nb0(v0: i64):\n    jump b0(v0)\n}\n";
+    assert_eq!(
+        one(text),
+        at(Some(0), Some(0), None, RirErrorKind::JumpToTheEntry)
+    );
+    let text =
+        "function f(v0: i64) -> () {\nb0(v0: i64):\n    jump b1()\nb1():\n    jump b0(v0)\n}\n";
+    assert_eq!(
+        one(text),
+        at(Some(0), Some(1), None, RirErrorKind::JumpToTheEntry)
+    );
+}
+
+#[test]
+fn no_arm_of_a_switch_goes_to_the_entry_block() {
+    // The entry takes nothing, so that the arm that goes to it is wrong in
+    // this one way alone.
+    let text = "variant Dec { yes; no; }
+
+function f() -> () {
+b0():
+    v0 = const 1
+    v1 = less v0, v0 : Dec
+    switch v1 { yes => b0, no => b1 }
+b1():
+    return
+}
+";
+    assert_eq!(
+        one(text),
+        at(Some(0), Some(0), None, RirErrorKind::JumpToTheEntry)
+    );
+}
+
+#[test]
+fn the_address_of_a_function_of_a_cycle_is_not_taken() {
+    let text = "function f() -> () {
+b0():
+    v0 = code g
+    return
+}
+
+function g(v0: i64) -> (i64) cycle 0 {
+b0(v0: i64):
+    return v0
+}
+";
+    assert_eq!(
+        one(text),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::CodeInACycle(FuncId::new(1))
+        )
+    );
+    clean(&text.replace(" cycle 0 {", " {"));
 }
 
 #[test]
@@ -1665,4 +1867,86 @@ fn an_error_says_where_it_is_and_what_is_wrong() {
     assert!(text.starts_with("in b1: "), "{text}");
     assert!(text.contains("v12"), "{text}");
     assert!(text.contains("b5"), "{text}");
+}
+
+/// A program with a name for everything an error can hold.
+const NAMED: &str = "variant OptionI64 { some(i64); none; }
+layout Node = struct { i64, ptr }
+symbol puts(ptr) -> int
+
+function search(v0: i64) -> () {
+b0(v0: i64):
+    return
+}
+";
+
+#[test]
+fn describe_writes_the_same_sentence_with_the_names_of_the_program() {
+    let named = program(NAMED);
+    let cases: Vec<(RirErrorKind, &str, &str)> = vec![
+        (
+            RirErrorKind::CodeInACycle(FuncId::new(0)),
+            "function 0",
+            "function search",
+        ),
+        (
+            RirErrorKind::TooFewCtors(VariantId::new(0)),
+            "the variant 0",
+            "the variant OptionI64",
+        ),
+        (
+            RirErrorKind::UnknownCtor {
+                variant: VariantId::new(0),
+                ctor: 1,
+            },
+            "no constructor 1",
+            "no constructor none",
+        ),
+        (
+            RirErrorKind::UnknownField {
+                layout: LayoutId::new(0),
+                field: 9,
+            },
+            "the layout 0",
+            "the layout Node",
+        ),
+        (
+            RirErrorKind::UnknownSymbol(SymbolId::new(0)),
+            "no symbol 0",
+            "no symbol puts",
+        ),
+        (
+            RirErrorKind::WrongType {
+                value: ValueId::new(3),
+                want: Want::Is(Ty::Variant(VariantId::new(0))),
+                got: Ty::I64,
+            },
+            "the variant 0",
+            "the variant OptionI64",
+        ),
+    ];
+    for (kind, plain, named_text) in cases {
+        let error = at(Some(0), Some(1), Some(2), kind);
+        let bare = error.to_string();
+        let told = error.describe(&named);
+        assert!(bare.contains(plain), "{bare}");
+        assert!(told.contains(named_text), "{told}");
+        assert!(
+            told.starts_with("in function search, b1, instruction 2: "),
+            "{told}"
+        );
+    }
+}
+
+#[test]
+fn describe_writes_an_id_the_program_does_not_have_with_a_question_mark() {
+    let named = program(NAMED);
+    let error = at(
+        None,
+        None,
+        None,
+        RirErrorKind::UnknownFunction(FuncId::new(7)),
+    );
+    assert_eq!(error.to_string(), "the program has no function 7");
+    assert_eq!(error.describe(&named), "the program has no function ?7");
 }

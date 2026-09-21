@@ -12,10 +12,11 @@
 //!
 //! | op | its operands |
 //! |---|---|
-//! | `const`, `null`, `string`, `code`, `sizeof` | nothing; the id it names exists |
+//! | `const`, `null`, `string`, `sizeof` | nothing; the id it names exists |
+//! | `code` | a function the program has, and one with no `cycle`: a code address is always called with the plain convention |
 //! | `add`, `sub`, `mul` | two `i64` |
 //! | `shr` | one `i64`, by less than 64 |
-//! | `add checked`, `mul checked` | two `i64`; a variant whose constructor 0 has one `i64` field and whose constructor 1 has none |
+//! | `add checked`, `mul checked` | two `i64`; a variant of exactly two constructors, the first with one `i64` field and the second with none |
 //! | `less` | two `i64`; a variant with exactly two constructors, neither with fields |
 //! | `equal` | two `i64` or two `ptr`; the same variant as `less` |
 //! | `make` | one value for each field of the constructor, of its type |
@@ -25,14 +26,21 @@
 //! | `store` | a `ptr`, and any value |
 //! | `call` | one argument for each parameter of the callee, of its type |
 //! | `callcode` | a `code` callee, one argument for each of its `params`, of its type |
-//! | `callsymbol` | one argument for each parameter of the symbol, a `CArg::Struct` of its layout holding exactly the leaves of that layout, in order |
+//! | `callsymbol` | one argument for each parameter of the symbol, of the kind its `CType` says |
+//!
+//! Every `CArg` against every `CType`: a `Leaf` against a `Leaf` is a value of
+//! that type, against an `Int` a value of `i64`, which the emitter truncates,
+//! and against a `Struct` it is wrong; a `Struct` against a `Struct` names the
+//! very layout of the parameter and holds exactly the leaves of that layout, in
+//! order, and against a `Leaf` or an `Int` it is wrong.
 //!
 //! And of how a block ends: a `jump` gives the block it goes to one argument
 //! for each of its parameters; a `switch` is on a variant, names each
 //! constructor at most once and only constructors that exist, and the block of
 //! an arm takes the fields of that constructor; a `return` gives the results of
-//! the function; a `tailcall` goes to a function with the same results, in the
-//! same cycle, which is not `None`.
+//! the function; a `tailcall` goes to a function with the same parameters and
+//! results, in the same cycle, which is not `None`. Neither a `jump` nor an arm
+//! of a `switch` goes to `b0`: the entry block of LLVM may have no predecessor.
 //!
 //! A value is visible in the block that defines it, after its definition, and
 //! in every block that block dominates. The dominators come from the iterative
@@ -44,8 +52,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use super::{
-    BlockId, CArg, CType, End, FuncId, Function, Lay, LayoutId, Op, Program, StringId, SymbolId,
-    Ty, ValueId, VariantDef, VariantId,
+    BlockId, CArg, CType, End, FuncId, Function, Lay, LayoutId, LeavesError, Op, Program, StringId,
+    SymbolId, Ty, ValueId, VariantDef, VariantId,
 };
 
 /// One error of a program in the runtime IR, and where it is.
@@ -93,6 +101,10 @@ pub enum RirErrorKind {
         /// The number that names no field of it.
         field: u32,
     },
+    /// A `jump` or an arm of a `switch` goes to the entry block.
+    JumpToTheEntry,
+    /// `code` names a function that has a cycle.
+    CodeInACycle(FuncId),
     /// The variant has fewer than two constructors.
     TooFewCtors(VariantId),
     /// The variant holds itself by value, straight or through another.
@@ -851,11 +863,16 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
                 report(errors, at, RirErrorKind::UnknownString(*id));
             }
         }
-        Op::ConstCode(id) => {
-            if body.program.function(*id).is_none() {
-                report(errors, at, RirErrorKind::UnknownFunction(*id));
+        Op::ConstCode(id) => match body.program.function(*id) {
+            None => report(errors, at, RirErrorKind::UnknownFunction(*id)),
+            // A code address is called through `callcode`, with the plain
+            // convention, and a function of a cycle has another one.
+            Some(func) => {
+                if func.cycle.is_some() {
+                    report(errors, at, RirErrorKind::CodeInACycle(*id));
+                }
             }
-        }
+        },
         Op::SizeOf(lay) => check_lay(body.program, *lay, at, errors),
         Op::Add { a, b, .. } | Op::Sub { a, b, .. } | Op::Mul { a, b, .. } => {
             body.read(*a, int, site, errors);
@@ -990,7 +1007,7 @@ fn is_decision(def: &VariantDef) -> bool {
 fn is_option(def: &VariantDef) -> bool {
     let some = def.ctor(0).is_some_and(|ctor| ctor.fields == [Ty::I64]);
     let none = def.ctor(1).is_some_and(|ctor| ctor.fields.is_empty());
-    some && none
+    def.ctors.len() == 2 && some && none
 }
 
 /// The arguments of a `callsymbol`: one for each parameter, in its C type, and
@@ -1030,12 +1047,19 @@ fn check_call_symbol(
             }
             (CArg::Struct(layout, leaves), CType::Struct(wanted)) if layout == wanted => {
                 match body.program.layout_leaves(*layout) {
-                    Err(_) => report(errors, at, RirErrorKind::LayoutHoldsItself(*layout)),
+                    Err(LeavesError::Cycle(id)) => {
+                        report(errors, at, RirErrorKind::LayoutHoldsItself(id));
+                    }
+                    Err(LeavesError::Unknown(id)) => {
+                        report(errors, at, RirErrorKind::UnknownLayout(id));
+                    }
                     Ok(types) => {
                         body.read_all(leaves, &types, Count::StructLeaves, site, errors);
                     }
                 }
             }
+            // A leaf where a struct crosses, a struct where a leaf or an `int`
+            // crosses, and a struct of another layout are all the wrong kind.
             _ => report(errors, at, RirErrorKind::WrongCArg { param: number }),
         }
     }
@@ -1051,6 +1075,9 @@ fn check_end(body: &Body<'_>, end: &End, site: Site, errors: &mut Vec<RirError>)
                 report(errors, at, RirErrorKind::UnknownBlock(*to));
                 return;
             };
+            if to.index() == 0 {
+                report(errors, at, RirErrorKind::JumpToTheEntry);
+            }
             let params: Vec<Ty> = block.params.iter().map(|(_, ty)| *ty).collect();
             body.read_all(args, &params, Count::BlockArguments, site, errors);
         }
@@ -1129,6 +1156,9 @@ fn check_switch(
             report(errors, at, RirErrorKind::UnknownBlock(*label));
             continue;
         };
+        if label.index() == 0 {
+            report(errors, at, RirErrorKind::JumpToTheEntry);
+        }
         let Some(fields) = fields else {
             continue;
         };
@@ -1357,144 +1387,192 @@ fn as_index(index: usize) -> u32 {
 
 // ---- how an error reads ---------------------------------------------------
 
+impl RirError {
+    /// The sentence `Display` writes, with the function, the variant, the
+    /// constructor, the layout and the symbol named as the program names them.
+    /// An id the program does not have reads `?N`, as the printer writes it.
+    pub fn describe(&self, program: &Program) -> String {
+        let mut out = String::new();
+        // Writing into a `String` never fails.
+        let _ = write_error(&mut out, self, Some(program));
+        out
+    }
+}
+
 impl fmt::Display for RirError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut first = true;
-        if let Some(function) = self.function {
-            write!(out, "in function {}", function.index())?;
-            first = false;
-        }
-        if let Some(block) = self.block {
-            let lead = if first { "in " } else { ", " };
-            write!(out, "{lead}b{}", block.index())?;
-            first = false;
-        }
-        if let Some(inst) = self.inst {
-            let lead = if first { "in " } else { ", " };
-            write!(out, "{lead}instruction {inst}")?;
-            first = false;
-        }
-        if !first {
-            out.write_str(": ")?;
-        }
-        write!(out, "{}", self.kind)
+        write_error(out, self, None)
     }
+}
+
+/// One error, from where it is to what is wrong. With a program, everything
+/// that has a name is written by its name.
+fn write_error(
+    out: &mut impl fmt::Write,
+    error: &RirError,
+    names: Option<&Program>,
+) -> fmt::Result {
+    let mut first = true;
+    if let Some(function) = error.function {
+        write!(out, "in function {}", func_text(names, function))?;
+        first = false;
+    }
+    if let Some(block) = error.block {
+        let lead = if first { "in " } else { ", " };
+        write!(out, "{lead}b{}", block.index())?;
+        first = false;
+    }
+    if let Some(inst) = error.inst {
+        let lead = if first { "in " } else { ", " };
+        write!(out, "{lead}instruction {inst}")?;
+        first = false;
+    }
+    if !first {
+        out.write_str(": ")?;
+    }
+    write_kind(out, &error.kind, names)
 }
 
 impl fmt::Display for RirErrorKind {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            RirErrorKind::UnknownFunction(id) => {
-                write!(out, "the program has no function {}", id.index())
-            }
-            RirErrorKind::UnknownBlock(id) => {
-                write!(out, "this function has no block b{}", id.index())
-            }
-            RirErrorKind::UnknownValue(id) => {
-                write!(out, "this function defines no value v{}", id.index())
-            }
-            RirErrorKind::UnknownVariant(id) => {
-                write!(out, "the program has no variant {}", id.index())
-            }
-            RirErrorKind::UnknownCtor { variant, ctor } => write!(
-                out,
-                "the variant {} has no constructor {ctor}",
-                variant.index()
-            ),
-            RirErrorKind::UnknownLayout(id) => {
-                write!(out, "the program has no layout {}", id.index())
-            }
-            RirErrorKind::UnknownSymbol(id) => {
-                write!(out, "the program has no symbol {}", id.index())
-            }
-            RirErrorKind::UnknownString(id) => {
-                write!(out, "the program has no string s{}", id.index())
-            }
-            RirErrorKind::UnknownField { layout, field } => {
-                write!(out, "the layout {} has no field {field}", layout.index())
-            }
-            RirErrorKind::TooFewCtors(id) => write!(
-                out,
-                "the variant {} has fewer than two constructors",
-                id.index()
-            ),
-            RirErrorKind::VariantHoldsItself(id) => {
-                write!(out, "the variant {} holds itself by value", id.index())
-            }
-            RirErrorKind::LayoutHoldsItself(id) => {
-                write!(out, "the layout {} holds itself by value", id.index())
-            }
-            RirErrorKind::NoEntryBlock => out.write_str("this function has no block"),
-            RirErrorKind::FactOnALeaf { param, ty } => write!(
-                out,
-                "parameter {param} is {} and carries a fact only an address may carry",
-                ty_name(*ty)
-            ),
-            RirErrorKind::ValueDefinedTwice(id) => {
-                write!(out, "v{} is defined more than once", id.index())
-            }
-            RirErrorKind::ValueOutOfScope { value, defined } => write!(
-                out,
-                "v{} is defined in b{}, which does not reach this use",
-                value.index(),
-                defined.index()
-            ),
-            RirErrorKind::BlockNotReachable => out.write_str("the entry does not reach this block"),
-            RirErrorKind::WrongType { value, want, got } => write!(
-                out,
-                "v{} is {} and {want} is needed here",
-                value.index(),
-                ty_name(*got)
-            ),
-            RirErrorKind::WrongCount { of, want, got } => {
-                write!(out, "there are {got} {of} and {want} are needed")
-            }
-            RirErrorKind::WrongCArg { param } => write!(
-                out,
-                "argument {param} does not have the C type the symbol takes"
-            ),
-            RirErrorKind::NotADecision(id) => write!(
-                out,
-                "the variant {} is no decision: two constructors, neither with fields",
-                id.index()
-            ),
-            RirErrorKind::NotAnOption(id) => write!(
-                out,
-                "the variant {} is no option: constructor 0 holds one i64, constructor 1 holds nothing",
-                id.index()
-            ),
-            RirErrorKind::ShiftTooFar(by) => {
-                write!(out, "a shift by {by} leaves nothing of a 64 bit word")
-            }
-            RirErrorKind::CtorTwice { variant, ctor } => write!(
-                out,
-                "this switch names the constructor {ctor} of the variant {} twice",
-                variant.index()
-            ),
-            RirErrorKind::TailCallResults => {
-                out.write_str("this tailcall goes to a function that gives back something else")
-            }
-            RirErrorKind::TailCallCycle { here, there } => write!(
-                out,
-                "this tailcall goes from {} to {}, and both have to be in one cycle",
-                cycle_name(*here),
-                cycle_name(*there)
-            ),
-            RirErrorKind::MainIsNotEmpty { params, results } => write!(
-                out,
-                "main takes {params} and gives back {results}, and it takes and gives back nothing"
-            ),
+        write_kind(out, self, None)
+    }
+}
+
+/// What is wrong, in one sentence.
+fn write_kind(
+    out: &mut impl fmt::Write,
+    kind: &RirErrorKind,
+    names: Option<&Program>,
+) -> fmt::Result {
+    match kind {
+        RirErrorKind::UnknownFunction(id) => {
+            write!(out, "the program has no function {}", func_text(names, *id))
         }
+        RirErrorKind::UnknownBlock(id) => {
+            write!(out, "this function has no block b{}", id.index())
+        }
+        RirErrorKind::UnknownValue(id) => {
+            write!(out, "this function defines no value v{}", id.index())
+        }
+        RirErrorKind::UnknownVariant(id) => {
+            write!(
+                out,
+                "the program has no variant {}",
+                variant_text(names, *id)
+            )
+        }
+        RirErrorKind::UnknownCtor { variant, ctor } => write!(
+            out,
+            "the variant {} has no constructor {}",
+            variant_text(names, *variant),
+            ctor_text(names, *variant, *ctor)
+        ),
+        RirErrorKind::UnknownLayout(id) => {
+            write!(out, "the program has no layout {}", layout_text(names, *id))
+        }
+        RirErrorKind::UnknownSymbol(id) => {
+            write!(out, "the program has no symbol {}", symbol_text(names, *id))
+        }
+        RirErrorKind::UnknownString(id) => {
+            write!(out, "the program has no string s{}", id.index())
+        }
+        RirErrorKind::UnknownField { layout, field } => write!(
+            out,
+            "the layout {} has no field {field}",
+            layout_text(names, *layout)
+        ),
+        RirErrorKind::JumpToTheEntry => {
+            out.write_str("this goes to b0, and nothing goes to the entry block")
+        }
+        RirErrorKind::CodeInACycle(id) => write!(
+            out,
+            "the function {} is in a cycle, and the address of a function is called with the plain convention",
+            func_text(names, *id)
+        ),
+        RirErrorKind::TooFewCtors(id) => write!(
+            out,
+            "the variant {} has fewer than two constructors",
+            variant_text(names, *id)
+        ),
+        RirErrorKind::VariantHoldsItself(id) => write!(
+            out,
+            "the variant {} holds itself by value",
+            variant_text(names, *id)
+        ),
+        RirErrorKind::LayoutHoldsItself(id) => write!(
+            out,
+            "the layout {} holds itself by value",
+            layout_text(names, *id)
+        ),
+        RirErrorKind::NoEntryBlock => out.write_str("this function has no block"),
+        RirErrorKind::FactOnALeaf { param, ty } => write!(
+            out,
+            "parameter {param} is {} and carries a fact only an address may carry",
+            ty_text(names, *ty)
+        ),
+        RirErrorKind::ValueDefinedTwice(id) => {
+            write!(out, "v{} is defined more than once", id.index())
+        }
+        RirErrorKind::ValueOutOfScope { value, defined } => write!(
+            out,
+            "v{} is defined in b{}, which does not reach this use",
+            value.index(),
+            defined.index()
+        ),
+        RirErrorKind::BlockNotReachable => out.write_str("the entry does not reach this block"),
+        RirErrorKind::WrongType { value, want, got } => write!(
+            out,
+            "v{} is {} and {} is needed here",
+            value.index(),
+            ty_text(names, *got),
+            want_text(names, *want)
+        ),
+        RirErrorKind::WrongCount { of, want, got } => {
+            write!(out, "there are {got} {of} and {want} are needed")
+        }
+        RirErrorKind::WrongCArg { param } => write!(
+            out,
+            "argument {param} does not have the C type the symbol takes"
+        ),
+        RirErrorKind::NotADecision(id) => write!(
+            out,
+            "the variant {} is no decision: two constructors, neither with fields",
+            variant_text(names, *id)
+        ),
+        RirErrorKind::NotAnOption(id) => write!(
+            out,
+            "the variant {} is no option: two constructors, the first with one i64, the second with nothing",
+            variant_text(names, *id)
+        ),
+        RirErrorKind::ShiftTooFar(by) => {
+            write!(out, "a shift by {by} leaves nothing of a 64 bit word")
+        }
+        RirErrorKind::CtorTwice { variant, ctor } => write!(
+            out,
+            "this switch names the constructor {} of the variant {} twice",
+            ctor_text(names, *variant, *ctor),
+            variant_text(names, *variant)
+        ),
+        RirErrorKind::TailCallResults => {
+            out.write_str("this tailcall goes to a function that gives back something else")
+        }
+        RirErrorKind::TailCallCycle { here, there } => write!(
+            out,
+            "this tailcall goes from {} to {}, and both have to be in one cycle",
+            cycle_name(*here),
+            cycle_name(*there)
+        ),
+        RirErrorKind::MainIsNotEmpty { params, results } => write!(
+            out,
+            "main takes {params} and gives back {results}, and it takes and gives back nothing"
+        ),
     }
 }
 
 impl fmt::Display for Want {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Want::Is(ty) => write!(out, "{}", ty_name(*ty)),
-            Want::IntOrAddress => out.write_str("an i64 or a ptr"),
-            Want::SomeVariant => out.write_str("a variant"),
-        }
+        out.write_str(&want_text(None, *self))
     }
 }
 
@@ -1514,13 +1592,64 @@ impl fmt::Display for Count {
 }
 
 /// How a type reads in a message.
-fn ty_name(ty: Ty) -> String {
+fn ty_text(names: Option<&Program>, ty: Ty) -> String {
     match ty {
         Ty::I64 => "an i64".to_string(),
         Ty::Ptr => "a ptr".to_string(),
         Ty::Code => "a code address".to_string(),
-        Ty::Variant(id) => format!("the variant {}", id.index()),
+        Ty::Variant(id) => format!("the variant {}", variant_text(names, id)),
     }
+}
+
+/// How what a place wants reads in a message.
+fn want_text(names: Option<&Program>, want: Want) -> String {
+    match want {
+        Want::Is(ty) => ty_text(names, ty),
+        Want::IntOrAddress => "an i64 or a ptr".to_string(),
+        Want::SomeVariant => "a variant".to_string(),
+    }
+}
+
+/// How an id reads: its number on its own, the name the program gives it, and
+/// `?N` when the program has no such thing.
+fn id_text(names: Option<&Program>, index: u32, found: Option<&str>) -> String {
+    match (names, found) {
+        (None, _) => index.to_string(),
+        (Some(_), Some(name)) => name.to_string(),
+        (Some(_), None) => format!("?{index}"),
+    }
+}
+
+/// How a function reads in a message.
+fn func_text(names: Option<&Program>, id: FuncId) -> String {
+    let found = names.and_then(|program| program.function(id));
+    id_text(names, id.index(), found.map(|func| func.name.as_str()))
+}
+
+/// How a variant reads in a message.
+fn variant_text(names: Option<&Program>, id: VariantId) -> String {
+    let found = names.and_then(|program| program.variant(id));
+    id_text(names, id.index(), found.map(|def| def.name.as_str()))
+}
+
+/// How a constructor of a variant reads in a message.
+fn ctor_text(names: Option<&Program>, variant: VariantId, ctor: u32) -> String {
+    let found = names
+        .and_then(|program| program.variant(variant))
+        .and_then(|def| def.ctor(ctor));
+    id_text(names, ctor, found.map(|def| def.name.as_str()))
+}
+
+/// How a layout reads in a message.
+fn layout_text(names: Option<&Program>, id: LayoutId) -> String {
+    let found = names.and_then(|program| program.layout(id));
+    id_text(names, id.index(), found.map(|def| def.name.as_str()))
+}
+
+/// How a symbol reads in a message.
+fn symbol_text(names: Option<&Program>, id: SymbolId) -> String {
+    let found = names.and_then(|program| program.symbol(id));
+    id_text(names, id.index(), found.map(|symbol| symbol.name.as_str()))
 }
 
 /// How the cycle of a function reads in a message.

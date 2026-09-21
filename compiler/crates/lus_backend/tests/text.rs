@@ -27,7 +27,7 @@ b0(v0: ptr, v1: i64):
     v2 = const 3
     v3 = null
     v4 = string s0
-    v5 = code every
+    v5 = code start
     v6 = sizeof Node
     v7 = add v1, v2
     v8 = add nowrap v1, v2
