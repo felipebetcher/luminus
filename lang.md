@@ -1674,6 +1674,7 @@ and the compiler has a test that reads it.
 | LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `extern` or `axiom`. |
 | LUS2014 | a constructor has no branch | The constructors that fit and have none. |
 | LUS2015 | a u64 literal does not fit | The literal. |
+| LUS2016 | an operator cannot be used here | The reason: a type or an erased argument has no statement to put the operator in front of, or `/` has something other than the literal `2` on its right. |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, and the counterexample: a number for each atom. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read. When the place is an argument that something depends on (section 3.2), the message says so. |
 | LUS3003 | `NoSize` fails | The field that has a size, or the two constructors whose results unify or may unify. |
