@@ -179,10 +179,11 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 
 | WP | State |
 |---|---|
-| M0.0 | done |
-| M0.1, M0.2, M0.3 (wave 1) | running |
-| M0.4 to M0.7 | not started |
-| M1.1 to M1.3 | not started |
-| G2 part A | written |
-| M2.1 | running, next to wave 1 |
-| G2 part B, first part of G5 | not started |
+| M0.0 to M0.3 (waves 0 and 1) | done |
+| M0.4, M0.5, M0.6 (wave 2) | running |
+| M0.7, M1.1 (wave 3) | not started |
+| M1.2, M1.3 | not started |
+| G2 parts A and B | written |
+| M2.1 | accepted, one round of changes running |
+| M2.2 to M2.4 | not started |
+| G2 part C, G3, first part of G5 | not started |
