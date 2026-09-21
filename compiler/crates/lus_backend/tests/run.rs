@@ -8,10 +8,9 @@
 //! checks, so a package that teaches the emitter something new has to move a
 //! name from the second list to the first and cannot forget one.
 //!
-//! The emitter is a stub today, so every name is on [`NOT_BUILT_YET`] and no
-//! program is built from the RIR. What proves the harness meanwhile is the
-//! LLVM IR written by hand under `tests/run/`: it goes through
-//! [`build_and_run`], the very same function the programs will.
+//! The LLVM IR written by hand under `tests/run/` proves the harness apart
+//! from the emitter: it goes through [`build_and_run`], the very same function
+//! the programs do.
 //!
 //! `clang` is never skipped. A machine with no `clang` fails these tests with
 //! the driver's message, which says where to put one.
@@ -29,25 +28,27 @@ use lus_backend::rir::verify::verify;
 
 /// The programs the emitter builds today. A package moves a name here from
 /// [`NOT_BUILT_YET`] when it can build it.
-const RUNS: &[&str] = &[];
-
-/// The programs that wait for a later package: today all of them, since
-/// `emit` is the stub M5.B5 is filling in.
-const NOT_BUILT_YET: &[&str] = &[
-    "add_checked",
-    "array_sum",
-    "binary_search",
+const RUNS: &[&str] = &[
     "closure",
     "exit_status",
     "hello",
-    "nested_variant",
-    "option",
-    "struct_memory",
-    "struct_to_c",
     "sum_loop",
     "switch_less",
     "tail_cycle",
     "three_results",
+];
+
+/// The programs that wait for a later package: the ones with a variant that
+/// holds a field, a memory op, a checked op (M5.B7) or a struct across C
+/// (M6.B1).
+const NOT_BUILT_YET: &[&str] = &[
+    "add_checked",
+    "array_sum",
+    "binary_search",
+    "nested_variant",
+    "option",
+    "struct_memory",
+    "struct_to_c",
     "unreachable_arm",
 ];
 

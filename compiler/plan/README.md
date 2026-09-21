@@ -192,7 +192,7 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M2.3 | done |
 | M2.2 | done |
 | M2.4b | done |
-| M2.4 | merged; its review and one round are running |
+| M2.4 | merged with its round; its review is running |
 | G3 | written |
 | First part of G5: the runtime IR, track B | written |
 | M5.B1 | done |
@@ -200,7 +200,7 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M5.B4 | done |
 | M5.B2 | done |
 | M5.B6 | done |
-| M5.B5 | running |
+| M5.B5 | done: seven programs run from the RIR; its review is running |
 | G2 part C (`m2c.md`) | written |
 | G4 (`m4.md`) | written |
 | The rest of G5, G6 | not started |
