@@ -21,6 +21,12 @@ pub enum CoreError {
     BadId,
     /// The body of a global was set a second time.
     BodyAlreadySet,
+    /// A metavariable was solved a second time.
+    AlreadySolved,
+    /// A core term that cannot be: a `Proj` on a number, a `match` on a value
+    /// with no branch for it. The elaborator never makes one, so it is a fault
+    /// of the compiler.
+    Malformed,
 }
 
 impl fmt::Display for CoreError {
@@ -30,6 +36,8 @@ impl fmt::Display for CoreError {
             CoreError::Arity => "a function got the wrong number of arguments",
             CoreError::BadId => "an id that this store does not hold",
             CoreError::BodyAlreadySet => "the body of this global was already set",
+            CoreError::AlreadySolved => "this metavariable was solved already",
+            CoreError::Malformed => "a core term that cannot be",
         };
         out.write_str(text)
     }
@@ -48,6 +56,8 @@ mod tests {
             CoreError::Arity,
             CoreError::BadId,
             CoreError::BodyAlreadySet,
+            CoreError::AlreadySolved,
+            CoreError::Malformed,
         ] {
             assert!(!error.to_string().is_empty());
         }
