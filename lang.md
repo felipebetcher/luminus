@@ -88,7 +88,10 @@ works:
   runtime uses of `x` gives `0`, exactly one in every branch gives `1`,
   anything else gives `*`. This is safe because every resource is created by
   consuming a token (section 4.2): an unused resource binding leaves that
-  token unconsumed, and that is reported.
+  token unconsumed, and that is reported. A name that holds a record gets
+  the smallest mark that fits every path of it (section 2.10). When the mark
+  comes out `*`, the value is needed any number of times, so an owned name
+  inside it fails, and that error names the binding that asked for it.
 - **Loop state** (section 2.14) carries no mark either. It is counted like a
   binding, and an argument of a call to the loop counts at the mark of the
   state variable that receives it. The checker starts with every state
@@ -508,7 +511,11 @@ constructor fits", with the equation. A wrong yes would ask for a branch
 that cannot be written, and a wrong no would drop a case that can happen.
 The same procedure answers rule 5 of 1.3 and the question of 3.3.
 
-Taking a value apart consumes it. Field multiplicities follow 2.4. Usage
+Taking a value apart consumes it. Field multiplicities follow 2.4. A name
+or a path is taken apart at its own mark. Any other scrutinee is first a
+binding with no name, and its mark is inferred as in 1.2. A catch-all branch
+does not take the value apart: its name is the scrutinee itself, and a use of
+it is a use of the scrutinee. Usage
 counts are computed per branch and every branch must agree. A `match` with no
 branches agrees with any usage. Control never gets past it, so an owned
 value still in scope is not lost there: either the scrutinee never returns
@@ -644,7 +651,8 @@ definition that may not end, is an error in an erased position. A binding of
 one is never inferred `0`, even with no runtime use of its name: it runs
 where it is written. So `absurd: Empty = loop spin() unbounded { spin(); };`
 does not give a proof to the lines after it. It runs, and they are never
-reached.
+reached. Since the value runs, its name is at least `1`, and an owned result
+has to be used like any other: `match absurd { };`.
 
 There was a keyword for this on definitions. The guarantee is only ever
 dropped at a loop, and the word on the loop is visible where it happens.
@@ -1559,6 +1567,9 @@ Recorded so the reasoning survives.
 | A body belongs to the nearest `function` | `function (x: A) -> function (y: B) -> C { ... }` has two readings and a parser has to pick one without looking at types. The inner one is what a reader expects of a closing brace, and parentheses say the other. |
 | Tokens: `//` comments, decimal numbers, six string escapes, fifteen reserved words | The grammar used all of them and defined none. One spelling for each thing: no block comment, no digit separator, no second base. Other bases come with the integer layer if bytes need them. |
 | One error for each definition, stable codes, JSON by line | A model repairs a root cause better than its echoes, and most errors after the first in a dependently typed definition are echoes. Retries help little after the first few (DafnyBench), so the first message has to be complete. A code that never changes lets a model, and a test, name an error without matching prose. |
+| A name or a path is taken apart at its own mark; any other scrutinee is bound first | One rule for `match e`, `pattern = e;` and a path: the mark of a temporary is inferred like the mark of any binding, so nothing new is learned for it. It also makes a catch-all name the value and not compute it twice. |
+| A binding whose value may not end is at least `1` | The value runs, so what it returns exists. Dropping it without a word would be the one silent leak in the language. `match absurd { };` is one line. |
+| Three codes for "this only works erased" | A model has to tell "I forgot a mark" (LUS4001 at `0`) from "this lemma cannot run" (LUS4002) and from "this value is not there to look at" (LUS4003). The repairs differ: add a mark, move the call into a type or a proof argument, or pass a runtime test. |
 
 ## 8. Open
 
@@ -1668,9 +1679,12 @@ and the compiler has a test that reads it.
 | LUS3003 | `NoSize` fails | The field that has a size, or the two constructors whose results unify or may unify. |
 | LUS3004 | cannot infer the measure | Each candidate that was tried and the counterexample that ruled it out. |
 | LUS4001 | usage of `name` does not match its binder | The path (`vector.perm`), the mark, the count that was found, and the branch or exit where it differs, with its line. |
+| LUS4002 | an erased definition or an axiom is used at runtime | The definition, and the first thing in it that only works erased. For an axiom, the parameter or result that has a size. |
+| LUS4003 | a runtime match on an erased value | The value, its type, and what the type gives to look at: its constructors, or the field that is not `0`. |
 | LUS5001 | recursion is not structural | The call. The message says to add `decreases` or to write a `loop`. |
 | LUS5002 | the loop name is not in tail position | The call, and what runs after it. |
 | LUS5003 | something that may not end is in an erased position | The `unbounded` loop it comes from. |
+| LUS5004 | a type mentions itself where it is not strictly positive | The field, the occurrence, and the function type or the former that puts it there. |
 | LUS6001 | an axiom handles a value with a size | The parameter or result, and why its type has a size. |
 | LUS6002 | a runtime binder has no layout | The erased value the type is stuck on. |
 | LUS6003 | a recursive call needs a new lambda type at every turn | The call and the function value that the lambda captures. |
