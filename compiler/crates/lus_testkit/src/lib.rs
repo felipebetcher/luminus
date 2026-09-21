@@ -138,6 +138,22 @@ fn as_line(number: usize) -> u32 {
     u32::try_from(number).unwrap_or(u32::MAX)
 }
 
+/// Runs `work` on a thread with a stack of 1 GiB and gives back its result.
+/// A test that goes near the depth limit of the core needs it: the default
+/// stack of a test thread is 2 MiB. The pages cost nothing until touched.
+pub fn with_big_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| {
+        let handle = std::thread::Builder::new()
+            .stack_size(1 << 30)
+            .spawn_scoped(scope, work);
+        match handle.map(|handle| handle.join()) {
+            Ok(Ok(value)) => value,
+            Ok(Err(panic)) => std::panic::resume_unwind(panic),
+            Err(error) => panic!("cannot start a thread with a big stack: {error}"),
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,5 +287,17 @@ mod tests {
         assert!(root.join("CLAUDE.md").is_file(), "{}", root.display());
         assert!(root.join("compiler").is_dir(), "{}", root.display());
         assert!(root.join("compiler/crates").is_dir(), "{}", root.display());
+    }
+
+    #[test]
+    fn a_big_stack_holds_a_deep_recursion() {
+        fn down(n: u64) -> u64 {
+            if n == 0 {
+                0
+            } else {
+                1 + std::hint::black_box(down(n - 1))
+            }
+        }
+        assert_eq!(with_big_stack(|| down(1_000_000)), 1_000_000);
     }
 }
