@@ -58,9 +58,11 @@ error may name a path: "usage of `vector.perm` does not match its binder".
 
 ### 1.2 Where marks are written and where they are inferred
 
-Marks are written exactly where there is no body to count uses in: function
-types, tuple types, constructor fields, `extern` declarations. Everywhere a body exists the
-checker infers the smallest mark that works:
+Marks are written on signatures: the binders of a `function`, of a function
+type, of a tuple type, of a constructor and of an `extern`. A signature is
+what a caller reads, and most of them have no body to count uses in.
+Everywhere else a body exists and the checker infers the smallest mark that
+works:
 
 - **Bindings** (`x = e;`, at top level or in a block) carry no mark. Zero
   runtime uses of `x` gives `0`, exactly one in every branch gives `1`,
@@ -164,11 +166,12 @@ binder  ::= ( 0 | 1 | * ) name : expr
 state   ::= name [ : expr ] [ = expr ]
 ends    ::= decreases expr | unbounded
 path    ::= name . name { . name }
-ctor    ::= Ctor [ ( binder, ... ) ] [ : expr ]
+ctor    ::= [pub] Ctor [ ( binder, ... ) ] [ : expr ]
 arg     ::= expr | name : expr
 branch  ::= pattern => expr
-pattern ::= Ctor [ ( pattern, ... ) ] | ( pattern , pattern, ... ) | name | _
+pattern ::= Ctor [ ( field, ... ) ] | ( field , field, ... ) | name | _
           | path                                          rebinds a field; in a binding only (section 2.10)
+field   ::= pattern | name : pattern                      the second form binds an implicit field by name
 ```
 
 Punctuation: `;` ends a statement, including a definition whose body ends in
@@ -185,13 +188,23 @@ copies, unwinding, type classes with instance search.
 `name = expr;` binds a name. It is not recursive: recursion goes through the
 self name of a `type` or `function` expression (section 2.4, 2.5). For mutual
 recursion, write a forward declaration `g: T;` and define `g` later in the same
-file.
+file. A forward declaration with no definition in the file is an error:
+otherwise it would be an `extern` without the word.
 
 `extern name: T;` declares a name implemented outside the language. If it is
 used at runtime, the backend must provide it. If it is used only in erased
 positions, nothing is needed: it is an assumption. Postulated types (`u64`,
 `Loc`, `Heap`) are `extern` and get their layout from the backend, possibly
-zero.
+zero. An `extern` type is not an inductive type with no constructors: the
+checker knows nothing of its values, and a `match` on one is an error.
+
+The types of the externs have to be true together, because the checker
+believes them. One shape is always false: an extern whose result is `Empty`.
+Taking a `World` does not save it. In an erased position every count is 0, so
+a proof may call it on the erased shadow of a token and hold an `Empty`.
+A function that never returns is written as a definition with an `unbounded`
+loop (`abort` in `effects.lus`), which the checker never erases
+(section 2.8).
 
 Top-level names are unrestricted: any definition may mention them any number
 of times.
@@ -221,6 +234,17 @@ written; they come from the expected type: `nil`, never `nil(u64)`. A
 constructor with no explicit fields is written bare (`refl`, `zero`); a
 function with no explicit parameters is called with empty parentheses
 (`le_zero()`).
+
+Unification is higher-order pattern unification: an unknown applied to
+distinct bound variables is solved, and any other equation waits until the
+rest fixes it. Named arguments are checked before positional ones, so in the
+`cast` above `Family` is known when the type of `perm` is compared with
+`Family(from)`. Erased unknowns get one more step: two applications of the
+same defined function that do not reduce are unified argument by argument, so
+`append(left, right)` against `append(contents(taken), rest)` gives both
+lists. That step may choose one solution among several. In an erased position
+that is harmless: the solution is checked like any term and nothing of it
+runs. A runtime unknown never takes that step.
 
 `_` in place of an expression is a hole: the checker finds the value. It
 tries unification first. In a runtime position that is all it tries, because
@@ -263,7 +287,10 @@ type with none (`Empty`) has no values. There is no other construct.
 `Self` may appear in a field only in a strictly positive position: as the
 type of the field, or as the result of a function type, never as a parameter
 of one. `Acc` in the prelude is the one library type with a field of the
-second kind.
+second kind. The check is made after type formers are unfolded, so
+`Not(Self)` is caught. `Self` inside an argument of another type former
+(`List(Self)`, `PointsTo(Self, ...)`) is rejected for now: an `extern` former
+has no body to read a polarity from (section 8).
 
 A field's multiplicity is its mark. Taking a value apart with multiplicity `m`
 brings each field into scope with `m x mult(field)`. So a `*` field of an owned
@@ -341,7 +368,11 @@ the K rule). A branch whose constructor cannot unify is omitted, and a `match`
 with no branches is allowed when no constructor fits (`match absurd { }`).
 
 Taking a value apart consumes it. Field multiplicities follow 2.4. Usage
-counts are computed per branch and every branch must agree.
+counts are computed per branch and every branch must agree. A `match` with no
+branches agrees with any usage. Control never gets past it, so an owned
+value still in scope is not lost there: either the scrutinee never returns
+(`match abort(world, 1) { }`) or the hypotheses are contradictory and this
+code does not run.
 
 Patterns list the explicit fields of a constructor in order; implicit fields
 are omitted and may be bound by name (`le_step(rest, k: k)`). Patterns may
@@ -366,7 +397,7 @@ A statement may bind a pattern instead of a name. Both forms are sugar for
 
 - **Irrefutable binding.** `pattern = e; rest` is `match e { pattern => { rest } }`.
   It is accepted when exactly one constructor can unify with the type of `e`:
-  `(heap, numbers) = new(heap, 16, T: u64);`, `refl = proof;`. A bare
+  `(world, heap) = open_heap(world);`, `refl = proof;`. A bare
   name on the left is a constructor when one is in scope, as in any pattern.
 - **Binding with exits.** `pattern = e else { branch, ... }; rest` is
   `match e { pattern => { rest }, branch, ... }`. The branches after `else`
@@ -406,19 +437,30 @@ unfold it past the point where it takes an unknown `fuel` apart. Its type is
 its specification.
 
 A `function` that calls itself, directly or through a forward declaration,
-must do so structurally. Anything else is an error, and the message says to
-write a `loop`. A `loop` says how it ends: `decreases` with a measure, or
-`unbounded` (section 2.14). With neither it is an error, so a missing proof
-of termination is never silent.
+must do so structurally. Every occurrence of the self name, or of a forward
+declared name inside its own cycle, has to be such a call: the name is not a
+value there, so it cannot be passed to another function that would call it
+back. Anything else is an error, and the message says to write a `loop`. A
+`loop` says how it ends: `decreases` with a measure, or `unbounded`
+(section 2.14). With neither it is an error, so a missing proof of
+termination is never silent.
 
-A definition **may not end** when it has an `unbounded` loop in it or calls
-a definition that may not end. The checker works this out; nothing is
-written on the definition. Such a definition runs, and runtime code calls it
-freely. It is opaque to the checker: never unfolded, not allowed in types,
-never erased, so it cannot stand for a proof. Without that rule
-`function bad() -> Empty` with a loop that never leaves would prove
+A definition **may not end** when it has an `unbounded` loop in it or
+mentions a definition that may not end. A mention is enough, a call is not
+needed: `apply(spin)` hands `spin` to someone who calls it. The checker works
+this out; nothing is written on the definition. Such a definition runs, and
+runtime code calls it freely. It is opaque to the checker: never unfolded,
+not allowed in types, never erased, so it cannot stand for a proof. Without
+that rule `function bad() -> Empty` with a loop that never leaves would prove
 anything, since proofs are erased and never run. The error for such a use
 names the `unbounded` loop it comes from.
+
+The same holds for an expression. An `unbounded` loop, or a mention of a
+definition that may not end, is an error in an erased position. A binding of
+one is never inferred `0`, even with no runtime use of its name: it runs
+where it is written. So `absurd: Empty = loop spin() unbounded { spin(); };`
+does not give a proof to the lines after it. It runs, and they are never
+reached.
 
 There was a keyword for this on definitions. The guarantee is only ever
 dropped at a loop, and the word on the loop is visible where it happens.
@@ -479,14 +521,21 @@ checked at once.
 
 ### 2.11 Literals
 
-Decimal literals are typed by the expected type: `Nat` or `u64`. String
-literals have type `Str`. A literal has no free variables, so it is usable at
-`*`.
+Decimal literals are typed by the expected type: `Nat` or `u64`. A `u64`
+literal of `2^64` or more is an error. String literals have type `Str`. A
+literal has no free variables, so it is usable at `*`.
 
 `Nat` is declared in the prelude with `zero` and `succ`, and the checker keeps
 closed `Nat` values in binary. `3` and `succ(succ(succ(zero)))` are the same
 value, `match` sees `zero` and `succ`, and `pow2_64` is the literal
-`18446744073709551616` instead of an extern.
+`18446744073709551616` instead of an extern. On closed values `add`, `sub`
+and `half` compute in binary as well, so `sub(pow2_64, 1)` is one step and
+not `2^64` of them.
+
+The names the checker treats specially (`Nat`, `add`, `sub`, `half`, `nat`,
+`Eq`, `Le`, `Lt`, `Not`, `List`, `length`, `Acc`, `wf_nat`) are the
+definitions of `prelude.lus` and `machine.lus` themselves. A local
+definition with one of those names is just another function, and an atom.
 
 The checker knows two facts about `nat` from `machine.lus`. On a `u64` literal
 it reduces to the same literal as a `Nat`, so `nat(1)` and `succ(zero)` are
@@ -497,8 +546,8 @@ definitionally equal. And decided arithmetic (section 3.1) assumes
 
 Operators exist for machine integers only. The table is fixed: no user type
 can use them and there is no overloading, so an operator is never a hidden
-call. Each one is sugar for the extern of `machine.lus` that is one
-instruction.
+call. Each one is sugar for an extern of `machine.lus`, and each of those is
+one instruction (section 5).
 
 | Operator | Extern | Obligation, decided as in 3.1 |
 |---|---|---|
@@ -533,32 +582,36 @@ program, but they are in scope as hypotheses for every later hole. Code
 that needs an equation by name, for a `cast` for instance, calls the extern
 directly.
 
+An operator in a type is an error: there is no statement to hoist it in
+front of. Types speak of machine numbers through `nat` and the `Nat`
+functions.
+
 ### 2.13 Tuples
 
 A tuple type is a list of binders. It is how a function returns several
 values, and each field carries its own mark:
 
 ```
-extern alloc_cell: function (0 T: Type, 1 heap: Heap)
-    -> tuple out (1 heap: Heap, * loc: Loc, 1 perm: PointsTo(T, out.loc, uninit));
+extern take_cell: function (0 T: Type, * loc: Loc, 0 stored: T, 1 perm: PointsTo(T, loc, init(stored)))
+    -> tuple out (1 got: T, 0 same: Eq(T, out.got, stored), 1 perm: PointsTo(T, loc, uninit));
 
 extern succ_u64: function (* x: u64, 0 no_overflow: Lt(succ(nat(x)), pow2_64))
     -> tuple out (* y: u64, 0 eq: Eq(Nat, nat(out.y), succ(nat(x))));
 
-(heap, loc, perm) = alloc_cell(heap, T: u64);
+(found, same, perm) = take_cell(loc, perm);
 ```
 
 - **Self name.** `tuple self (...)` names the tuple being described, in the
   style of `function self` and `type Self`. A field is mentioned only through
-  it: `out.loc`. Field names are never in scope bare. This matters because
+  it: `out.got`. Field names are never in scope bare. This matters because
   rebinding makes results reuse the names of parameters: in a function that
-  takes `1 heap` and returns a field `heap`, a bare `heap` inside the result
+  takes `1 perm` and returns a field `perm`, a bare `perm` inside the result
   type means the parameter and nothing else. The name is omitted when no
   field mentions another: `tuple (1 world: World, 1 heap: Heap)`.
 - **Order.** `self.field` reaches only fields declared earlier, so a tuple
   type is an ordinary dependent telescope. Inside a type everything counts 0,
   so an owned field may be mentioned without being consumed (rule 1 of 1.3).
-- **Values and patterns** are positional: `(heap, loc, perm)`. A `0` field
+- **Values and patterns** are positional: `(found, same, perm)`. A `0` field
   that a later field mentions through the self name is implicit, as for
   constructors: omitted, inferred, and bound by name when needed,
   `(opened, content, others: others)`. A tuple value takes its marks from the
@@ -616,7 +669,8 @@ parameters are the state, and calling the name is the back edge.
   Several values leave as a tuple. The example after this list has both
   ways out.
 - **Tail position.** The name may be called in tail position only, and
-  anywhere else it is an error. The tail positions of a block are its last
+  anywhere else it is an error. It is not a value: it cannot be passed or
+  stored. The tail positions of a block are its last
   statement, the branches after `else` of any binding with exits in it, and,
   when the last statement is a `match` or a block, the tail positions of each
   branch body or of that block. An argument is never in tail position, and
@@ -729,7 +783,10 @@ by the checker instead of being read as a proof:
   (section 2.10) and the equations that operators leave behind
   (section 2.12). A variable bound with `_` in a pattern is not in scope. An
   `Eq` between terms that are not `Nat` identifies atoms: with
-  `Eq(u64, a, b)` in scope, `nat(a)` and `nat(b)` are one atom.
+  `Eq(u64, a, b)` in scope, `nat(a)` and `nat(b)` are one atom. A
+  `Not(Eq(u64, a, b))`, which is what the `no` branch of `==` gives, says
+  that `nat(a)` and `nat(b)` differ. `nat_inj` in `machine.lus` is the
+  assumption behind that reading.
 - **Built in.** `Lt(nat(x), pow2_64)` for every atom `nat(x)`.
 - **When.** The goal is decided last, after unification has fixed the
   expected type, so a hole can stand for a field or an argument whose type
@@ -743,6 +800,11 @@ timeout and no heuristic, and a goal outside the fragment (a product of two
 variables, a fact about `List`) is rejected for that reason and proved by a
 lemma as before.
 
+Atoms are opaque, so a counterexample may give `length(items)` and
+`length(cons(item, items))` numbers that no list has. The goal is then true
+and outside the fragment: the missing fact is a lemma, and once it is in
+scope as a hypothesis the hole closes.
+
 The procedure does not build a term for the core to check: closed `Nat`
 values are binary and a unary derivation about `2^64` cannot be written down.
 It is part of the trusted checker. It produces no code, like every other
@@ -754,7 +816,7 @@ There is still no SMT solver. Equalities about `List` are proved by lemmas.
 
 ### 4.1 Private constructors
 
-`PointsTo`, `Arr`, `Heap`, `World` and `Vec` are resources. Nothing in their
+`PointsTo`, `Arr`, `Block`, `Heap`, `World` and `Vec` are resources. Nothing in their
 types says "linear". They are resources because no constructor is reachable:
 either the type is `extern` with no constructors, or its constructor is not
 exported. Every value of such a type therefore comes out of a function, and
@@ -782,6 +844,12 @@ which is legal when `cap` is copyable, and `v` could then be freed twice. So
 Binding `new(heap, cap)` at `*` now needs `*` uses of `heap`, which nothing
 provides.
 
+Nothing drops an owned value, so nothing leaks. An allocation returns a
+`Block`, the right to free it, and only `free_cell` and `free_arr` consume
+one. A `main` that returns has freed every block it allocated, and
+`close_heap` has nothing to count. The two ways around that are visible in
+the source: an `unbounded` loop that never leaves, and `abort`.
+
 ### 4.3 Copyable data
 
 Machine integers and addresses are plain data. Their binders are marked `*`
@@ -806,8 +874,8 @@ with it:
 
 | Returned | Tuple type |
 |---|---|
-| a token and an owned result | `tuple (1 heap: Heap, 1 vector: Vec(T, nil))` |
-| an address and its permission | `tuple out (1 heap: Heap, * loc: Loc, 1 perm: PointsTo(T, out.loc, uninit))` |
+| a token and an owned result that may fail | `tuple (1 heap: Heap, 1 vector: Option(Vec(T, nil)))` |
+| an address, the right to free it and its permission | `tuple out (* loc: Loc, 1 block: Block(T, out.loc, 1), 1 perm: PointsTo(T, out.loc, uninit))` |
 | a copyable result and a fact about it | `tuple out (* y: u64, 0 eq: Eq(Nat, nat(out.y), succ(nat(x))))` |
 | an owned result and a fact about it | `tuple out (1 got: T, 0 same: Eq(T, out.got, stored))` |
 | an erased witness and what depends on it | `tuple out (0 region: Region, 1 heap: Heap, 1 pools: Pools(out.region))` |
@@ -838,11 +906,11 @@ unwrap_or_else = function (
     };
 };
 
-(heap, numbers) = unwrap_or_else(cached, heap, function (heap) { new(heap, 16, T: u64); });
+(heap, numbers) = unwrap_or_else(cached, heap, function (heap) { load(heap, path); });
 ```
 
-The lambda owns nothing; the `Heap` passes through it and comes back on both
-paths. When the fallback needs no resource, `state` is `unit` and costs
+The lambda owns nothing: `path` is captured at `*`, and the `Heap` passes
+through it and comes back on both paths. When the fallback needs no resource, `state` is `unit` and costs
 nothing.
 
 The third row is where this language parts from Rust. A fallback that consumes
@@ -876,6 +944,13 @@ After erasing every `0` binder and every erased definition:
 - every `Type` binder is monomorphized. Polymorphic recursion is rejected (a
   definition may not call itself at a structurally larger type), which is what
   makes monomorphization terminate;
+- the type of every `1` or `*` binder has a layout once the `Type` arguments
+  are known, and it is an error when it does not. Two shapes have none: a
+  type that is stuck on an erased value, like `Slot(n)` where `Slot` matches
+  on a `0 n: Nat` to choose between two types, and a `Type` that a constructor
+  or tuple field binds, like `any(0 T: Type, 1 value: T)`. This is also what
+  lets `cast` compile to its argument: `Family(from)` and `Family(to)` have
+  the same layout, because a layout cannot depend on an erased value;
 - `match` is a jump on the tag;
 - a call to the enclosing definition in tail position (section 2.14) is a
   jump. It is the only loop. In a `function` a self call anywhere else is an
@@ -891,18 +966,44 @@ After erasing every `0` binder and every erased definition:
   address of its function;
 - a parameter of function type makes the receiving function generic in the
   type of that struct, and it is monomorphized like any `Type` binder. In a
-  field or a result, a function type is a code address (section 8);
+  runtime field or a result, a function type is a code address, so only a
+  named function or a lambda with no runtime captures may go there. Anything
+  else, a parameter of function type included, is an error and not a lost
+  capture (section 8);
 - a call through a function value is an indirect call. The optimizer makes it
   direct when it sees the target, as in C. The language does not promise it;
 - `*` values are copied bit by bit; owned values are moved. No reference
   counting, no garbage collector: if a function does not return an owned
   value, it passed it to someone who destroyed it;
-- an `extern` referenced at runtime becomes an external symbol; one referenced
-  only in erased positions produces nothing.
+- an `extern` referenced only in erased positions produces nothing. One
+  referenced at runtime is one of three things, and the backend has a fixed
+  table that says which:
+  - an **instruction**: lowered in place, after monomorphization, so it may
+    use the size of `T`. The operators' externs in `machine.lus`, and `at`,
+    `read`, `write`, `take_cell`;
+  - **nothing**: every runtime argument and result is a permission or a
+    token, and the extern only changes what the checker knows. `split`,
+    `join`, `cell`, `uncell`, `clear_cell`, and the pool operations. The
+    result type cannot tell these from the first kind, since `write` returns
+    only a permission and is a store, so the table has to;
+  - a **call**: `alloc_arr` is `malloc` with the size in bytes filled in,
+    `free_arr` is `free`, `move_arr` is `memmove`, `puts` and `exit` are
+    themselves.
+
+  An extern that is not in the table is an external symbol with the C calling
+  convention. It receives its runtime arguments and nothing about the erased
+  ones, so it cannot depend on the size of a `T`.
 
 Erasure is sound because a function over an erased argument is constant in it
-(the non-interference theorem of Theocharis and Brady). That is what makes
-proofs free.
+(the non-interference theorem of Theocharis and Brady). That theorem covers
+rules 1 to 4 of section 1.3. Rule 5 goes further, and it is the singleton
+elimination of Coq's extraction: a value of a type with one constructor and
+only erased fields can only be that constructor, so the `match` has nothing
+to look at and compiles to its branch. With no constructor at all, as in
+`match absurd { }`, the code is unreachable. Both arguments need the erased
+context to be consistent, and that rests on the externs: their types have to
+be true of the machine, all together (section 2.2). That is what makes proofs
+free.
 
 ## 6. System library
 
@@ -911,10 +1012,10 @@ All of it is `extern` declarations plus definitions. Details are in
 
 | File | Contents |
 |---|---|
-| `prelude.lus` | `Unit`, `Empty`, `Not`, `Eq`, `cast`, `cong`, `Option`, `Dec`, `Copy`, `Nat`, `Le`, `Lt`, `Acc`, `wf_nat`, `List`, lemmas with proofs |
-| `machine.lus` | `u64` with its `Nat` shadow, `lt_u64`, `eq_u64`, `succ_u64`, `sub_u64`, `half_u64`, `add_u64` |
-| `memory.lus` | `Loc`, `Heap`, `Mem`, `PointsTo`, cells, arrays |
-| `effects.lus` | `World`, `Str`, `puts`, `open_heap`, `close_heap` |
+| `prelude.lus` | `Unit`, `Empty`, `Not`, `Eq`, `cast`, `cong`, `Option`, `Result`, `Dec`, `Copy`, `Nat`, `Le`, `Lt`, `Acc`, `wf_nat`, `List`, lemmas with proofs |
+| `machine.lus` | `u64` with its `Nat` shadow, `nat_inj`, `lt_u64`, `eq_u64`, `succ_u64`, `sub_u64`, `half_u64`, `add_u64` |
+| `memory.lus` | `Loc`, `Heap`, `Mem`, `Block`, `PointsTo`, cells, arrays |
+| `effects.lus` | `World`, `Str`, `puts`, `open_heap`, `close_heap`, `exit`, `abort` |
 | `vec.lus` | `Vec` with `new`, `size`, `get`, `push`, `free`, and its lemmas |
 | `pool.lus` | counted sharing: the `Pools` token, `Share`, `open`, `issue`, `close`, `dissolve` |
 | `rc.lus` | `Rc` with `rc_new`, `rc_get`, `rc_clone`, `rc_release`, and its lemmas |
@@ -930,9 +1031,12 @@ with the mathematical operation. Where the proof is not available, a checked
 variant returns `Option`.
 
 The pattern for memory is the one of Verus: the address is a copyable runtime
-value, the permission is an owned erased-size value, and the permission's
+value, the permission is an owned value of no size, and the permission's
 type says what the memory holds. Slicing and joining arrays compile to
 nothing; only `alloc_arr`, `free_arr`, `move_arr` and `at` produce code.
+Allocation returns an `Option`, because `malloc` can fail, and a `Block`
+next to the permission, because freeing takes the whole block and a
+permission can be cut into parts.
 
 ## 7. Decisions
 
@@ -941,9 +1045,9 @@ Recorded so the reasoning survives.
 | Decision | Reason |
 |---|---|
 | QTT with multiplicity only on binders | The older design classified types by multiplicity too; that duplicated what binders already say. |
-| No `Prop` universe; proofs are `0` values | One concept fewer. Definitional irrelevance was only needed for proofs used as indices, which the library avoids. |
+| No `Prop` universe; proofs are `0` values | One concept fewer. What is lost is definitional irrelevance, and it shows where a proof is an argument inside an index: `nth(items, index, in_bounds)` in the result of `get`. Two reads of one index then speak of two proofs. A lemma per such function closes it, `nth_same` in the prelude, and it is proved once. |
 | `Type` always erased; monomorphization | No runtime type descriptors. |
-| Marks written only where there is no body | Bindings and erased definitions are inferred by counting; the token rule makes that safe. |
+| Marks written on signatures only | A signature is what a caller reads, and most have no body. Bindings and erased definitions are inferred by counting; the token rule makes that safe. |
 | `extern` is the only postulate | An axiom and an extern with a wrong type are the same risk; one word for the trust boundary. |
 | Lemmas are proved, not assumed | An unproved lemma is an axiom in disguise. |
 | Copyable scalars via `*` binders | The QTT-native way. `Copy(T)` stays a marker for `read`. |
@@ -978,14 +1082,25 @@ Recorded so the reasoning survives.
 | Every loop says how it ends, and `decreases _` tries a fixed list of measures | A loop with no clause is an error, so termination is never dropped by forgetting. Writing the width of a range on every loop is noise, so the checker may be asked. The list is finite and each check is decided: a hole like any other, filled or "cannot infer". |
 | `decreases` is sugar over `Acc` in the prelude, and the proof is a hole | The core keeps one kind of recursion, and the trusted base does not grow: termination is a library, like memory. The word is the one Dafny, Verus and F\* use, which is what the target writer has seen. A symbol was considered: the grammar grows by the same production, and `<-` already means bind or assign elsewhere. |
 | No `for` and no iterator protocol in the language | `for x in v` calls a user's `next` that nobody wrote down, and finding that `next` is instance search. An iterator over a `Vec` is a resource, so every exit has to say where it goes, and then it is loop state. The bounds check that iterators remove in Rust is already gone here. A protocol can be a library convention used inside a `loop`. |
+| Freeing takes a `Block` token next to the permission | `split` cuts a permission into parts, and each part has the type of a small block. With the permission alone, `free_arr` accepted one half and the other half still wrote into the freed memory. The token comes from the allocation, says how many cells it has, has no size, and cannot be cut. ATS does the same with `mfree_gc_v`. |
+| Allocation returns an `Option` | `malloc` can fail, so an extern that always returns a permission has a false type, and every guarantee rests on the externs being true. A primitive that reports failure also costs nothing over one that stops: stopping is `abort` in the `none` branch, and the reverse cannot be written. |
+| No extern returns `Empty`; `abort` is a definition with an `unbounded` loop | In an erased position every count is 0, so a proof could call such an extern on the shadow of a `World`. A definition that may not end is never erased, so its `Empty` only exists where it runs. A `match` with no branches agrees with any usage, which is what lets the owned values in scope stay where they are. |
+| What may not end is never erased, as an expression too, and a mention counts like a call | Both gaps gave a closed proof of `Empty`: an `unbounded` loop in a binding with no runtime use was inferred `0` and never ran, and `apply(spin)` mentions `spin` without calling it. |
+| `close` in `pool.lus` needs a share outside | A pool closed with none can never be opened again. With a content family that ignores its index that was a function that drops any owned value, and with it went "no leak", "the body ran" for `1 f`, and "a handle cannot be forgotten". |
+| The backend's table says which externs are instructions, which are nothing, and which are calls | "One instruction" for `+` and "an extern becomes an external symbol" could not both hold. The kind cannot be read off the type: `write` and `clear_cell` both return one permission, and one is a store. An extern outside the table is a C symbol. |
+| Every runtime binder has a layout that erased values cannot change | Without it "inductives get a fixed layout" and "`cast` compiles to its argument" do not follow: a type computed by `match` on an erased `Nat` has two sizes. |
+| Pattern unification, plus argument by argument on stuck calls for erased unknowns only | `vec.lus` needs `append(left, right)` solved against a known `append`, and two checkers would disagree on it. The extra step can pick one solution among several, which is harmless where nothing runs and is never done where something does. |
+| `nat_inj` is assumed, and `Not(Eq(u64, a, b))` is read as numbers | It is true of the machine and cannot be proved, since `u64` and `nat` are extern. Without it the `no` branch of `==` tells the arithmetic nothing. |
+| `Self` is rejected inside an argument of another type former | An `extern` former has no body to read a polarity from. With `Share(region, ...)` it would also let a pool hold its own last share, which strands its content. The cost is that rose trees wait (section 8). |
 | Field paths, with usage counted per path | Taking a record apart and building it again to touch one field was most of the text in `vec.lus`. A record is its fields, so ownership splits by field. It is defined by the irrefutable binding and the constructor, and it closes a gap: record update did not say where a replaced owned field went. |
 
 ## 8. Open
 
 - `push` as typed cannot be total: when `nat(len)` is `2^64 - 1` there is no
-  room for one more element. It needs either a precondition
-  `Lt(succ(length(items)), pow2_64)` or a result that can fail. `grow_push` is
-  declared and not written for this reason; `pop` and a `free_all` for
+  room for one more element, and growing allocates, which can fail. It needs
+  a result that can fail and hands `item` back, a `Result` like the one of
+  `rc_new`. `grow_push` is declared and not written for this reason, so
+  `vec.lus` does not check yet (section 2.2); `pop` and a `free_all` for
   copyable elements are not written either.
 - Import syntax between modules.
 - Qualified constructor names (`Option.none`) when two types share one.
@@ -997,13 +1112,34 @@ Recorded so the reasoning survives.
 - A guaranteed jump for a tail call to another function. Lexers and
   interpreters are state machines, and today only the enclosing definition
   is promised.
-- Owned types of zero size. Only `extern` types are permissions with no
-  representation today. A `type` whose fields are all `0` or of zero size
-  should have zero size too, be matched only where one constructor unifies
+- Owned types of zero size. A record whose fields are all `0` or of zero size
+  already has an empty layout (section 5), like `Cells` in `rc.lus`. What is
+  missing is the judgment that says so. With it such a `type` could have
+  several constructors, be matched only where one constructor unifies
   (rule 5 of 1.3 extended from `0` values to owned ones), and a total
-  function whose result has zero size should produce no code. Without it
-  there is no user-defined permission, so no linked list and no tree. ATS
-  has `dataview` and `prfun` for this, Verus has `tracked` and `proof fn`.
+  function whose result has zero size, and which reaches no extern that is an
+  instruction or a call, would produce no code. Without it there is no
+  user-defined permission with a choice in it, so no linked list and no
+  tree. ATS has `dataview` and `prfun` for this, Verus has `tracked` and
+  `proof fn`.
+  The same judgment is what `pool_new` should ask of its content: the pool
+  operations compile to nothing, which is wrong for a content with a size,
+  and nothing rejects `pool_new(pools, 42, ...)` today.
+- `Self` inside an argument of another type former. A nested type such as a
+  rose tree needs the polarity of `List`, which can be read from its body. A
+  linked structure needs `PointsTo(Self, ...)`, and an `extern` former has no
+  body, so its polarity would have to be declared.
+- A way for a program to say that its own extern is an instruction or
+  nothing. Today that is the backend's table (section 5) and covers the
+  library only.
+- A misspelled constructor in a pattern is a variable, because constructors
+  and variables are told apart by scope (section 2.7). For an owned field the
+  usage count catches it. For a `*` or `0` field it is a silent catch-all.
+  A lexical class for constructors would fix it and rename every one of them.
+- Copying inside generic code. `some(1 value: T)` at `T = u64` gives a `u64`
+  that may be used once. `read` is the only operation that turns an owned `T`
+  into a copyable one, and it needs a cell. A `Copy(T)`-gated extern that
+  does it in place would cost nothing at runtime.
 - Field paths through a permission: `perm.next` as the permission over one
   field of a record in memory, and `loc.next` as its address. Today reading
   one field means `read` or `take_cell` of the whole record, which is the one
@@ -1012,8 +1148,6 @@ Recorded so the reasoning survives.
   checker does not have today: a record occupies the cells of its fields.
 - Whether record update stays. `v.field = e;` followed by `v` says the same.
 - Full motive syntax for `match` when indices must be bound explicitly.
-- Whether `close_heap` should demand that everything was freed (today a leak
-  is allowed; it is not unsafe).
 - A lint for `*` on a field whose type is a resource.
 - A decision procedure for `List` equalities.
 - `/` by something other than the literal `2`, and `*`. Both need `div` and
@@ -1026,7 +1160,8 @@ Recorded so the reasoning survives.
 - Storing a capturing lambda in a field, or returning one from a runtime
   function. Both need a way to name the type of its captures. Today a
   function type outside a parameter position is a code address, which fits
-  named functions and lambdas without runtime captures. When the captures are
+  named functions and lambdas without runtime captures, and anything else
+  there is an error (section 5). When the captures are
   only known at runtime the program allocates them by hand.
 - Borrowing: expressible as rank-2 polymorphism over an erased region. It is
   a library; until then reading is consume-and-return.
@@ -1042,6 +1177,10 @@ Theory the core follows:
   QTT as the core of a real language; resources without linear types.
 - Theocharis and Brady, *Type Theory With Erasure*, 2026. Erased universe,
   match on erased data only in erased positions, non-interference theorem.
+  Rule 5 of section 1.3 is not covered by it.
+- Letouzey, *Extraction in Coq: An Overview*, CiE 2008. Singleton
+  elimination: a match on a proof whose type has one constructor with only
+  proof fields extracts to its branch. This is rule 5.
 
 Systems the externs come from:
 
