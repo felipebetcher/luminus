@@ -16,12 +16,18 @@
 //!
 //! A subterm with no solved meta in it is given back as the id it was. Most of
 //! a definition has no meta at all, and copying it would double the store.
+//!
+//! A `type` definition stores telescopes and not one term, so `zonk_telescope`,
+//! `zonk_terms` and `zonk_type_con` do the same for what a `TypeConDecl` and a
+//! `CtorDecl` hold: a field type like `ArrayPerm(T, base, length(items), whole)`
+//! keeps the implicit argument of `length` as a meta that unification solves
+//! later in the same definition, and the checks of M3 read the stored terms.
 
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at};
-use crate::ids::{FixId, Lvl, MatchId, MetaId, TelescopeId, TermId};
+use crate::ids::{CtorId, FixId, Lvl, MatchId, MetaId, TelescopeId, TermId, TypeConId};
 use crate::quote::{QuoteMode, quote_at};
-use crate::term::{Binder, BranchData, FixData, LetData, MatchData, Term};
+use crate::term::{Binder, BranchData, FixData, LetData, MatchData, Range, Term};
 use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
 
 /// A copy of `term`, which stands under `depth` variables, with every solved
@@ -63,17 +69,16 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
             {
                 return solution_of(cx, depth, term, rec);
             }
-            let written = cx.store().terms(args).to_vec();
             let zonked_fun = zonk_at(cx, depth, fun, next)?;
-            let zonked_args = zonk_list(cx, depth, &written, next)?;
-            if zonked_fun == fun && zonked_args == written {
+            let zonked_args = zonk_terms_at(cx, depth, args, next)?;
+            if zonked_fun == fun && zonked_args == args {
                 return Ok(term);
             }
-            let range = cx.store_mut().add_terms(&zonked_args);
-            add_like(cx, term, Term::App(zonked_fun, range))
+            add_like(cx, term, Term::App(zonked_fun, zonked_args))
         }
         Term::Pi(telescope, result) => {
-            let (zonked, under) = zonk_telescope(cx, depth, telescope, next)?;
+            let zonked = zonk_telescope_at(cx, depth, telescope, next)?;
+            let under = under_telescope(cx, depth, telescope);
             let zonked_result = zonk_at(cx, under, result, next)?;
             if zonked == telescope && zonked_result == result {
                 return Ok(term);
@@ -81,7 +86,8 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
             add_like(cx, term, Term::Pi(zonked, zonked_result))
         }
         Term::Lam(telescope, body) => {
-            let (zonked, under) = zonk_telescope(cx, depth, telescope, next)?;
+            let zonked = zonk_telescope_at(cx, depth, telescope, next)?;
+            let under = under_telescope(cx, depth, telescope);
             let zonked_body = zonk_at(cx, under, body, next)?;
             if zonked == telescope && zonked_body == body {
                 return Ok(term);
@@ -107,21 +113,19 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
         }
         // A tuple type is its telescope: nothing stands under all of it.
         Term::TupleTy(telescope, name) => {
-            let (zonked, _) = zonk_telescope(cx, depth, telescope, next)?;
+            let zonked = zonk_telescope_at(cx, depth, telescope, next)?;
             if zonked == telescope {
                 return Ok(term);
             }
             add_like(cx, term, Term::TupleTy(zonked, name))
         }
         Term::Tuple(ty, fields) => {
-            let written = cx.store().terms(fields).to_vec();
             let zonked_ty = zonk_at(cx, depth, ty, next)?;
-            let zonked_fields = zonk_list(cx, depth, &written, next)?;
-            if zonked_ty == ty && zonked_fields == written {
+            let zonked_fields = zonk_terms_at(cx, depth, fields, next)?;
+            if zonked_ty == ty && zonked_fields == fields {
                 return Ok(term);
             }
-            let range = cx.store_mut().add_terms(&zonked_fields);
-            add_like(cx, term, Term::Tuple(zonked_ty, range))
+            add_like(cx, term, Term::Tuple(zonked_ty, zonked_fields))
         }
         Term::Proj(base, field, name) => {
             let zonked = zonk_at(cx, depth, base, next)?;
@@ -133,6 +137,124 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
         Term::Match(id) => zonk_match(cx, depth, term, id, next),
         Term::Fix(id) => zonk_fix(cx, depth, term, id, next),
     }
+}
+
+/// The same for a telescope that stands under `depth` variables: the type of
+/// binder `i` is read under `depth + i` binders. Marks, names and implicit
+/// flags are kept, and the same id comes back when no binder changed.
+pub fn zonk_telescope(
+    cx: &mut Cx,
+    depth: Lvl,
+    telescope: TelescopeId,
+) -> Result<TelescopeId, CoreError> {
+    zonk_telescope_at(cx, depth, telescope, 0)
+}
+
+/// The same, counting from a depth a caller already reached.
+pub fn zonk_telescope_at(
+    cx: &mut Cx,
+    depth: Lvl,
+    telescope: TelescopeId,
+    rec: u32,
+) -> Result<TelescopeId, CoreError> {
+    let written = cx
+        .store()
+        .telescope(telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let mut binders = Vec::with_capacity(written.len());
+    let mut changed = false;
+    let mut level = depth;
+    for binder in &written {
+        let ty = zonk_at(cx, level, binder.ty, rec)?;
+        changed |= ty != binder.ty;
+        binders.push(Binder { ty, ..*binder });
+        level = one_more(level);
+    }
+    if !changed {
+        return Ok(telescope);
+    }
+    Ok(cx.store_mut().add_telescope(&binders))
+}
+
+/// The same for a list of terms that all stand under `depth` variables: the
+/// result indices of a constructor are one. The same range comes back when no
+/// term changed.
+pub fn zonk_terms(
+    cx: &mut Cx,
+    depth: Lvl,
+    terms: Range<TermId>,
+) -> Result<Range<TermId>, CoreError> {
+    zonk_terms_at(cx, depth, terms, 0)
+}
+
+/// The same, counting from a depth a caller already reached.
+pub fn zonk_terms_at(
+    cx: &mut Cx,
+    depth: Lvl,
+    terms: Range<TermId>,
+    rec: u32,
+) -> Result<Range<TermId>, CoreError> {
+    let written = cx.store().terms(terms).to_vec();
+    // A range the store does not hold gives an empty slice, which would drop
+    // every term of it in silence.
+    if count(written.len()) != terms.len() {
+        return Err(CoreError::BadId);
+    }
+    let mut out = Vec::with_capacity(written.len());
+    let mut changed = false;
+    for &term in &written {
+        let zonked = zonk_at(cx, depth, term, rec)?;
+        changed |= zonked != term;
+        out.push(zonked);
+    }
+    if !changed {
+        return Ok(terms);
+    }
+    Ok(cx.store_mut().add_terms(&out))
+}
+
+/// Replaces every solved metavariable in what a type former stores: its
+/// parameters, its indices, and the fields and the result indices of each of
+/// its constructors. The elaborator runs it at the end of a `type` definition,
+/// as it writes back the zonked type of a global (m2.md B10).
+///
+/// The parameters stand under nothing, the indices under the parameters, the
+/// fields of a constructor under the parameters, and its result indices under
+/// the parameters and the fields. Only what changed is written back.
+pub fn zonk_type_con(cx: &mut Cx, id: TypeConId) -> Result<(), CoreError> {
+    let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+    let (params, indices) = (decl.params, decl.indices);
+    let ctors = decl.ctors.clone();
+    let zonked_params = zonk_telescope(cx, Lvl(0), params)?;
+    let under_params = under_telescope(cx, Lvl(0), params);
+    let zonked_indices = zonk_telescope(cx, under_params, indices)?;
+    if zonked_params != params || zonked_indices != indices {
+        same_count(cx, params, zonked_params)?;
+        same_count(cx, indices, zonked_indices)?;
+        cx.signature_mut()
+            .set_type_con_telescopes(id, zonked_params, zonked_indices)?;
+    }
+    for ctor in ctors {
+        zonk_ctor(cx, ctor, under_params)?;
+    }
+    Ok(())
+}
+
+/// The fields and the result indices of one constructor, under the parameters
+/// of its type.
+fn zonk_ctor(cx: &mut Cx, id: CtorId, under_params: Lvl) -> Result<(), CoreError> {
+    let decl = cx.signature().ctor(id).ok_or(CoreError::BadId)?;
+    let (fields, result_indices) = (decl.fields, decl.result_indices);
+    let zonked_fields = zonk_telescope(cx, under_params, fields)?;
+    let under_fields = under_telescope(cx, under_params, fields);
+    let zonked_indices = zonk_terms(cx, under_fields, result_indices)?;
+    if zonked_fields == fields && zonked_indices == result_indices {
+        return Ok(());
+    }
+    same_count(cx, fields, zonked_fields)?;
+    cx.signature_mut()
+        .set_ctor_telescopes(id, zonked_fields, zonked_indices)
 }
 
 /// The first unsolved metavariable of a term, looking through the solved ones
@@ -201,7 +323,8 @@ fn zonk_fix(
     rec: u32,
 ) -> Result<TermId, CoreError> {
     let data = cx.store().fix_data(id).ok_or(CoreError::BadId)?;
-    let (telescope, under) = zonk_telescope(cx, depth, data.telescope, rec)?;
+    let telescope = zonk_telescope_at(cx, depth, data.telescope, rec)?;
+    let under = under_telescope(cx, depth, data.telescope);
     let result = zonk_at(cx, under, data.result, rec)?;
     let body = zonk_at(cx, one_more(under), data.body, rec)?;
     if telescope == data.telescope && result == data.result && body == data.body {
@@ -216,44 +339,20 @@ fn zonk_fix(
     add_like(cx, term, Term::Fix(made))
 }
 
-/// Every binder of a telescope, the type of binder `i` under binders `0..i`. It
-/// gives the telescope and the depth under all of them.
-fn zonk_telescope(
-    cx: &mut Cx,
-    depth: Lvl,
-    id: TelescopeId,
-    rec: u32,
-) -> Result<(TelescopeId, Lvl), CoreError> {
-    let written = cx.store().telescope(id).ok_or(CoreError::BadId)?.to_vec();
-    let mut binders = Vec::with_capacity(written.len());
-    let mut changed = false;
-    let mut level = depth;
-    for binder in &written {
-        let ty = zonk_at(cx, level, binder.ty, rec)?;
-        changed |= ty != binder.ty;
-        binders.push(Binder { ty, ..*binder });
-        level = one_more(level);
-    }
-    let id = if changed {
-        cx.store_mut().add_telescope(&binders)
-    } else {
-        id
-    };
-    Ok((id, level))
+/// The depth under every binder of a telescope. A telescope the store does not
+/// hold has no binder; the walk that reads it answers `BadId` first.
+fn under_telescope(cx: &Cx, depth: Lvl, telescope: TelescopeId) -> Lvl {
+    Lvl(depth.0.saturating_add(cx.store().telescope_len(telescope)))
 }
 
-/// Every term of a list, in order.
-fn zonk_list(
-    cx: &mut Cx,
-    depth: Lvl,
-    terms: &[TermId],
-    rec: u32,
-) -> Result<Vec<TermId>, CoreError> {
-    let mut out = Vec::with_capacity(terms.len());
-    for &term in terms {
-        out.push(zonk_at(cx, depth, term, rec)?);
+/// Says that a zonked telescope binds as many names as the one it came from.
+/// `Signature` cannot read the store, so the count is checked here, where both
+/// are at hand, before a declaration is written back.
+fn same_count(cx: &Cx, old: TelescopeId, new: TelescopeId) -> Result<(), CoreError> {
+    if cx.store().telescope_len(old) == cx.store().telescope_len(new) {
+        return Ok(());
     }
-    Ok(out)
+    Err(CoreError::Malformed)
 }
 
 /// The solution of a meta node, applied to the arguments the node gives it:
@@ -501,6 +600,29 @@ mod tests {
         assert_eq!(
             zonk_at(&mut cx, Lvl(0), term, MAX_DEPTH).err(),
             Some(CoreError::TooDeep)
+        );
+    }
+
+    #[test]
+    fn a_declaration_or_a_list_that_is_not_there_is_an_error() {
+        let mut cx = Cx::default();
+        assert_eq!(
+            zonk_type_con(&mut cx, TypeConId::new(0)).err(),
+            Some(CoreError::BadId)
+        );
+        assert_eq!(
+            zonk_telescope(&mut cx, Lvl(0), TelescopeId::new(0)).err(),
+            Some(CoreError::BadId)
+        );
+        // A range that points past the store would drop every term of it.
+        assert_eq!(
+            zonk_terms(&mut cx, Lvl(0), Range::new(3, 2)).err(),
+            Some(CoreError::BadId)
+        );
+        // The empty range is a list of nothing and not a bad one.
+        assert_eq!(
+            zonk_terms(&mut cx, Lvl(0), Range::empty()),
+            Ok(Range::empty())
         );
     }
 

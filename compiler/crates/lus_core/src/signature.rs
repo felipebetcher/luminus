@@ -164,6 +164,30 @@ impl Signature {
         self.type_cons.get(id.index() as usize)
     }
 
+    /// Replaces the parameters and the indices of a type former. The
+    /// elaborator does this once, at the end of a `type` definition, with every
+    /// metavariable that the definition solved written out: a stored telescope
+    /// never holds a solved meta. Nothing else of the declaration changes.
+    ///
+    /// The signature holds no store, so it cannot count the binders of a
+    /// telescope: giving telescopes of the same lengths as the ones that are
+    /// there is the caller's duty. `zonk_telescope` gives one binder for one
+    /// binder, and `zonk_type_con` checks the lengths before it calls this.
+    pub fn set_type_con_telescopes(
+        &mut self,
+        id: TypeConId,
+        params: TelescopeId,
+        indices: TelescopeId,
+    ) -> Result<(), CoreError> {
+        let decl = self
+            .type_cons
+            .get_mut(id.index() as usize)
+            .ok_or(CoreError::BadId)?;
+        decl.params = params;
+        decl.indices = indices;
+        Ok(())
+    }
+
     /// How many type formers the signature holds.
     pub fn type_con_count(&self) -> u32 {
         count(self.type_cons.len())
@@ -188,6 +212,25 @@ impl Signature {
     /// What is known about a constructor.
     pub fn ctor(&self, id: CtorId) -> Option<&CtorDecl> {
         self.ctors.get(id.index() as usize)
+    }
+
+    /// Replaces the fields and the result indices of a constructor, for the
+    /// same reason and under the same duty as `set_type_con_telescopes`: the
+    /// caller gives a telescope of the same length, and the type this
+    /// constructor belongs to, its name and its number stay as they were.
+    pub fn set_ctor_telescopes(
+        &mut self,
+        id: CtorId,
+        fields: TelescopeId,
+        result_indices: Range<TermId>,
+    ) -> Result<(), CoreError> {
+        let decl = self
+            .ctors
+            .get_mut(id.index() as usize)
+            .ok_or(CoreError::BadId)?;
+        decl.fields = fields;
+        decl.result_indices = result_indices;
+        Ok(())
     }
 
     /// How many constructors the signature holds, over every type.
@@ -369,6 +412,77 @@ mod tests {
         assert!(signature.global(GlobalId::new(0)).is_none());
         assert!(signature.type_con(TypeConId::new(0)).is_none());
         assert!(signature.ctor(CtorId::new(0)).is_none());
+    }
+
+    #[test]
+    fn a_type_former_takes_its_telescopes_again_and_keeps_the_rest() {
+        let mut store = TermStore::new();
+        let mut signature = Signature::new();
+        let nat = a_type(&mut signature, &mut store, 1);
+        let ctor = signature.add_ctor(a_ctor(nat, &mut store, 2));
+        // What zonking would give back: two other ids for the same binders.
+        let params = store.add_telescope(&[]);
+        let indices = store.add_telescope(&[]);
+        assert_eq!(
+            signature.set_type_con_telescopes(nat, params, indices),
+            Ok(())
+        );
+        let decl = signature.type_con(nat);
+        assert_eq!(decl.map(|d| d.params), Some(params));
+        assert_eq!(decl.map(|d| d.indices), Some(indices));
+        // The name, the level and the constructors are what they were.
+        assert_eq!(decl.map(|d| d.name), Some(Name(1)));
+        assert_eq!(decl.map(|d| d.level), Some(LevelId::new(0)));
+        assert_eq!(
+            decl.map(|d| d.ctors.clone()),
+            Some(ctor.into_iter().collect())
+        );
+    }
+
+    #[test]
+    fn a_constructor_takes_its_fields_again_and_keeps_the_rest() {
+        let mut store = TermStore::new();
+        let mut signature = Signature::new();
+        let nat = a_type(&mut signature, &mut store, 1);
+        let first = signature.add_ctor(a_ctor(nat, &mut store, 2)).ok();
+        let id = signature.add_ctor(a_ctor(nat, &mut store, 3)).ok();
+        let Some(id) = id else {
+            panic!("the constructor was not declared");
+        };
+        let fields = store.add_telescope(&[]);
+        let index = a_term(&mut store);
+        let result_indices = store.add_terms(&[index]);
+        assert_eq!(
+            signature.set_ctor_telescopes(id, fields, result_indices),
+            Ok(())
+        );
+        let decl = signature.ctor(id);
+        assert_eq!(decl.map(|d| d.fields), Some(fields));
+        assert_eq!(decl.map(|d| d.result_indices), Some(result_indices));
+        // Its name, its type and its number stay as they were.
+        assert_eq!(decl.map(|d| d.name), Some(Name(3)));
+        assert_eq!(decl.map(|d| d.type_con), Some(nat));
+        assert_eq!(decl.map(|d| d.number), Some(1));
+        // The constructor before it is untouched.
+        assert_eq!(
+            first.and_then(|id| signature.ctor(id)).map(|d| d.number),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn telescopes_for_a_declaration_that_is_not_there_are_an_error() {
+        let mut store = TermStore::new();
+        let mut signature = Signature::new();
+        let empty = store.add_telescope(&[]);
+        assert_eq!(
+            signature.set_type_con_telescopes(TypeConId::new(0), empty, empty),
+            Err(CoreError::BadId)
+        );
+        assert_eq!(
+            signature.set_ctor_telescopes(CtorId::new(0), empty, Range::empty()),
+            Err(CoreError::BadId)
+        );
     }
 
     #[test]

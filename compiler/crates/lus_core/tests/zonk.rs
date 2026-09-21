@@ -9,13 +9,14 @@ use std::path::PathBuf;
 
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{CtorId, LevelId, Lvl, Mark, MetaId, Origin, TermId, TypeConId};
+use lus_core::ids::{CtorId, Ix, LevelId, Lvl, Mark, MetaId, Origin};
+use lus_core::ids::{TelescopeId, TermId, TypeConId};
 use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::{Term, Unfold};
 use lus_core::testing::{Arm, Builder};
 use lus_core::value::{Args, Elim, Env, Head, Value};
-use lus_core::zonk::{has_unsolved_meta, zonk};
+use lus_core::zonk::{has_unsolved_meta, zonk, zonk_telescope, zonk_terms, zonk_type_con};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -646,4 +647,348 @@ fn what_zonking_writes_where_binders_stand() {
     cases.add("the type that tuple now carries", &f.b.print_in(&cx, ty));
 
     cases.check("terms");
+}
+
+// ---- the telescopes and the terms a declaration stores ---------------------
+
+#[test]
+fn the_type_of_a_binder_is_read_under_the_binders_before_it() {
+    let mut f = Fixture::new();
+    // (T: Type, * x: ?0) with ?0 solved by the first binder of the telescope.
+    let sort = f.b.sort();
+    let t = f.b.erased("T", sort);
+    let meta = f.b.meta(0);
+    let x = f.b.binder(Mark::Many, "x", meta);
+    let telescope = f.b.telescope(&[t, x]);
+    let mut cx = f.b.take_cx();
+    solve_next(&mut cx, 0, Value::var(Lvl(0)));
+
+    let zonked = ok(zonk_telescope(&mut cx, Lvl(0), telescope));
+    assert_ne!(zonked, telescope);
+    let binders = cx.store().telescope(zonked).unwrap_or(&[]).to_vec();
+    assert_eq!(binders.len(), 2);
+    // The second binder stands under the first, so `T` is the index 0 there.
+    let second = binders.get(1).copied();
+    assert_eq!(
+        second.and_then(|binder| cx.store().term(binder.ty)),
+        Some(Term::Var(Ix(0)))
+    );
+    // The mark, the name and the implicit flag are what they were.
+    assert_eq!(second.map(|binder| binder.mark), Some(Mark::Many));
+    assert_eq!(second.map(|binder| binder.implicit), Some(false));
+    let first = binders.first().copied();
+    assert_eq!(first.map(|binder| binder.mark), Some(Mark::Erased));
+    assert_eq!(
+        first.map(|binder| f.b.text(binder.name)),
+        Some("T".to_string())
+    );
+}
+
+#[test]
+fn a_telescope_that_stands_deeper_reads_its_own_binders_the_same_way() {
+    let mut f = Fixture::new();
+    // The same telescope under two binders of a caller: its first binder is
+    // level 2, so a solution that is that binder is still the index 0 in the
+    // type of its second.
+    let sort = f.b.sort();
+    let t = f.b.erased("T", sort);
+    let meta = f.b.meta(0);
+    let x = f.b.binder(Mark::Many, "x", meta);
+    let telescope = f.b.telescope(&[t, x]);
+    let mut cx = f.b.take_cx();
+    solve_next(&mut cx, 0, Value::var(Lvl(2)));
+
+    let zonked = ok(zonk_telescope(&mut cx, Lvl(2), telescope));
+    let binders = cx.store().telescope(zonked).unwrap_or(&[]).to_vec();
+    assert_eq!(
+        binders.get(1).and_then(|binder| cx.store().term(binder.ty)),
+        Some(Term::Var(Ix(0)))
+    );
+}
+
+#[test]
+fn a_telescope_with_nothing_solved_is_the_id_it_was() {
+    let mut f = Fixture::new();
+    let n = f.b.binder(Mark::Many, "n", f.nat_ty);
+    let m = f.b.binder(Mark::Many, "m", f.nat_ty);
+    let telescope = f.b.telescope(&[n, m]);
+    let mut cx = f.b.take_cx();
+    let before = cx.store().term_count();
+    assert_eq!(zonk_telescope(&mut cx, Lvl(0), telescope), Ok(telescope));
+    assert_eq!(cx.store().term_count(), before);
+}
+
+#[test]
+fn an_unsolved_meta_in_a_telescope_stays_and_is_found() {
+    let mut f = Fixture::new();
+    let meta = f.b.meta(0);
+    let x = f.b.binder(Mark::Many, "x", meta);
+    let telescope = f.b.telescope(&[x]);
+    let mut cx = f.b.take_cx();
+    let open = fresh_next(&mut cx, 0);
+    assert_eq!(zonk_telescope(&mut cx, Lvl(0), telescope), Ok(telescope));
+    assert_eq!(cx.store().term(meta), Some(Term::Meta(open)));
+    let ty = cx
+        .store()
+        .telescope(telescope)
+        .and_then(|binders| binders.first())
+        .map(|binder| binder.ty);
+    assert_eq!(ty.and_then(|ty| has_unsolved_meta(&cx, ty)), Some(open));
+}
+
+#[test]
+fn a_list_of_terms_is_read_at_one_depth() {
+    let mut f = Fixture::new();
+    // The result indices of a constructor: `zero` and `succ(?0)`, both under
+    // the same binders.
+    let zero = f.b.ctor(f.zero);
+    let head = f.b.ctor(f.succ);
+    let meta = f.b.meta(0);
+    let one = f.b.app(head, &[meta]);
+    let terms = f.b.store.add_terms(&[zero, one]);
+    let untouched = f.b.store.add_terms(&[zero, zero]);
+    let mut cx = f.b.take_cx();
+    solve_next(&mut cx, 0, Value::var(Lvl(1)));
+
+    // Nothing to replace: the range that was given comes back.
+    assert_eq!(zonk_terms(&mut cx, Lvl(2), untouched), Ok(untouched));
+
+    let zonked = ok(zonk_terms(&mut cx, Lvl(2), terms));
+    assert_ne!(zonked, terms);
+    let written = cx.store().terms(zonked).to_vec();
+    assert_eq!(written.len(), 2);
+    // The first term held no meta, so it is the node it was.
+    assert_eq!(written.first().copied(), Some(zero));
+    // Under two binders, the variable at level 1 is the index 0.
+    let arguments = call_args(&cx, written.get(1).copied().unwrap_or(zero));
+    assert_eq!(
+        arguments.first().and_then(|&id| cx.store().term(id)),
+        Some(Term::Var(Ix(0)))
+    );
+}
+
+#[test]
+fn a_type_former_holds_no_solved_meta_once_it_is_zonked() {
+    let mut f = Fixture::new();
+    // type Vec(T: Type)(n: Nat) {
+    //     nil: Vec(T, zero);
+    //     cons(* k: Nat, * head: T, * rest: Vec(T, ?0)): Vec(T, succ(?1));
+    // }
+    // `?0` and `?1` stand for the implicit length that unification solves
+    // later in the same definition: both of them are the field `k`.
+    let sort = f.b.sort();
+    let t_param = f.b.erased("T", sort);
+    let n_index = f.b.binder(Mark::Many, "n", f.nat_ty);
+    let vec = f.b.declare_type("Vec", &[t_param], &[n_index]);
+
+    let zero = f.b.ctor(f.zero);
+    let nil = f.b.declare_ctor(vec, "nil", &[], &[zero]);
+
+    // The fields stand under the parameters: `T` is level 0, `k` is level 1,
+    // `head` is level 2 and `rest` is level 3.
+    let k = f.b.binder(Mark::Many, "k", f.nat_ty);
+    let t_in_head = f.b.var(1);
+    let head_field = f.b.binder(Mark::Many, "head", t_in_head);
+    let vec_head = f.b.type_con(vec);
+    let t_in_rest = f.b.var(2);
+    let length = f.b.meta(0);
+    let rest_ty = f.b.app(vec_head, &[t_in_rest, length]);
+    let rest = f.b.binder(Mark::Many, "rest", rest_ty);
+    let succ_head = f.b.ctor(f.succ);
+    let result_length = f.b.meta(1);
+    let result = f.b.app(succ_head, &[result_length]);
+    let cons =
+        f.b.declare_ctor(vec, "cons", &[k, head_field, rest], &[result]);
+
+    // A value of the type, which evaluation takes apart by the counts the
+    // declaration gives: cons(Nat, zero, zero, nil(Nat)).
+    let nil_head = f.b.ctor(nil);
+    let nat_of_nil = f.b.type_con(f.nat);
+    let empty = f.b.app(nil_head, &[nat_of_nil]);
+    let cons_head = f.b.ctor(cons);
+    let nat_arg = f.b.type_con(f.nat);
+    let k_arg = f.b.ctor(f.zero);
+    let head_arg = f.b.ctor(f.zero);
+    let call = f.b.app(cons_head, &[nat_arg, k_arg, head_arg, empty]);
+
+    let mut cx = f.b.take_cx();
+    solve_next(&mut cx, 0, Value::var(Lvl(1)));
+    solve_next(&mut cx, 1, Value::var(Lvl(1)));
+
+    // Before: the declaration holds two metas, and both are solved.
+    let before = metas_of_type_con(&cx, vec);
+    assert_eq!(before.len(), 2);
+    assert!(before.iter().all(|&meta| cx.metas().is_solved(meta)));
+    let value_before = normal_form(&f, &mut cx, 0, call);
+
+    ok(zonk_type_con(&mut cx, vec));
+
+    // After: no meta is left anywhere in what the declaration stores.
+    let after = metas_of_type_con(&cx, vec);
+    assert!(
+        after.is_empty(),
+        "the declaration still holds the metas {after:?}"
+    );
+
+    // The field `rest` stands under `T`, `k` and `head`, so the length is the
+    // index 1 there; the result index stands under one binder more, so it is
+    // the index 2. A wrong depth gives the other one.
+    let fields = cx
+        .signature()
+        .ctor(cons)
+        .map(|decl| decl.fields)
+        .and_then(|id| cx.store().telescope(id))
+        .unwrap_or(&[])
+        .to_vec();
+    assert_eq!(fields.len(), 3);
+    let rest_ty = fields.get(2).map(|binder| binder.ty).unwrap_or(call);
+    let arguments = call_args(&cx, rest_ty);
+    assert_eq!(
+        arguments.get(1).and_then(|&id| cx.store().term(id)),
+        Some(Term::Var(Ix(1)))
+    );
+    let indices = cx
+        .signature()
+        .ctor(cons)
+        .map(|decl| decl.result_indices)
+        .unwrap_or_default();
+    let written = cx.store().terms(indices).to_vec();
+    assert_eq!(written.len(), 1);
+    let arguments = call_args(&cx, written.first().copied().unwrap_or(call));
+    assert_eq!(
+        arguments.first().and_then(|&id| cx.store().term(id)),
+        Some(Term::Var(Ix(2)))
+    );
+
+    // The names, the marks and the counts are what they were, so a value of
+    // the type is taken apart exactly as it was before.
+    assert_eq!(
+        fields.get(2).map(|binder| f.b.text(binder.name)),
+        Some("rest".to_string())
+    );
+    assert_eq!(fields.get(2).map(|binder| binder.mark), Some(Mark::Many));
+    assert_eq!(normal_form(&f, &mut cx, 0, call), value_before);
+
+    // The constructor that held no meta was left as it stood.
+    assert!(metas_of_ctor(&cx, nil).is_empty());
+}
+
+#[test]
+fn a_type_former_with_nothing_solved_is_left_as_it_stands() {
+    let mut f = Fixture::new();
+    let nat = f.nat;
+    let mut cx = f.b.take_cx();
+    let before = cx.signature().type_con(nat).map(|decl| decl.params);
+    let count = cx.store().term_count();
+    ok(zonk_type_con(&mut cx, nat));
+    assert_eq!(cx.signature().type_con(nat).map(|decl| decl.params), before);
+    assert_eq!(cx.store().term_count(), count);
+}
+
+/// The arguments of a call, or nothing when the term is no call.
+fn call_args(cx: &Cx, term: TermId) -> Vec<TermId> {
+    match cx.store().term(term) {
+        Some(Term::App(_, args)) => cx.store().terms(args).to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+/// Every meta that the stored parts of a type former mention: its parameters,
+/// its indices, and the fields and the result indices of each constructor.
+fn metas_of_type_con(cx: &Cx, id: TypeConId) -> Vec<MetaId> {
+    let Some(decl) = cx.signature().type_con(id) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    metas_of_telescope(cx, decl.params, &mut found);
+    metas_of_telescope(cx, decl.indices, &mut found);
+    for &ctor in &decl.ctors.clone() {
+        found.extend(metas_of_ctor(cx, ctor));
+    }
+    found
+}
+
+/// The same for one constructor.
+fn metas_of_ctor(cx: &Cx, id: CtorId) -> Vec<MetaId> {
+    let Some(decl) = cx.signature().ctor(id) else {
+        return Vec::new();
+    };
+    let (fields, indices) = (decl.fields, decl.result_indices);
+    let mut found = Vec::new();
+    metas_of_telescope(cx, fields, &mut found);
+    for &term in &cx.store().terms(indices).to_vec() {
+        metas_of_term(cx, term, &mut found);
+    }
+    found
+}
+
+/// The same for the types of a telescope's binders.
+fn metas_of_telescope(cx: &Cx, id: TelescopeId, found: &mut Vec<MetaId>) {
+    for binder in cx.store().telescope(id).unwrap_or(&[]).to_vec() {
+        metas_of_term(cx, binder.ty, found);
+    }
+}
+
+/// Every meta a term mentions, in the order the term is written. The test
+/// walks a declaration with this instead of asking `zonk` again, so that a
+/// node `zonk` forgot would still be seen.
+fn metas_of_term(cx: &Cx, term: TermId, found: &mut Vec<MetaId>) {
+    let Some(node) = cx.store().term(term) else {
+        return;
+    };
+    match node {
+        Term::Var(_)
+        | Term::Global(_)
+        | Term::TypeCon(_)
+        | Term::Ctor(_)
+        | Term::Sort(_)
+        | Term::Nat(_)
+        | Term::U64(_)
+        | Term::Str(_) => {}
+        Term::Meta(meta) => found.push(meta),
+        Term::App(fun, args) => {
+            metas_of_term(cx, fun, found);
+            for &argument in &cx.store().terms(args).to_vec() {
+                metas_of_term(cx, argument, found);
+            }
+        }
+        Term::Pi(telescope, body) | Term::Lam(telescope, body) => {
+            metas_of_telescope(cx, telescope, found);
+            metas_of_term(cx, body, found);
+        }
+        Term::Let(id) => {
+            if let Some(data) = cx.store().let_data(id) {
+                metas_of_term(cx, data.ty, found);
+                metas_of_term(cx, data.value, found);
+                metas_of_term(cx, data.body, found);
+            }
+        }
+        Term::TupleTy(telescope, _) => metas_of_telescope(cx, telescope, found),
+        Term::Tuple(ty, fields) => {
+            metas_of_term(cx, ty, found);
+            for &field in &cx.store().terms(fields).to_vec() {
+                metas_of_term(cx, field, found);
+            }
+        }
+        Term::Proj(base, _, _) => metas_of_term(cx, base, found),
+        Term::Match(id) => {
+            if let Some(data) = cx.store().match_data(id) {
+                metas_of_term(cx, data.scrutinee, found);
+                metas_of_term(cx, data.motive, found);
+                for branch in cx.store().branches(data.branches).to_vec() {
+                    metas_of_term(cx, branch.body, found);
+                }
+                if let Some(body) = data.default {
+                    metas_of_term(cx, body, found);
+                }
+            }
+        }
+        Term::Fix(id) => {
+            if let Some(data) = cx.store().fix_data(id) {
+                metas_of_telescope(cx, data.telescope, found);
+                metas_of_term(cx, data.result, found);
+                metas_of_term(cx, data.body, found);
+            }
+        }
+    }
 }
