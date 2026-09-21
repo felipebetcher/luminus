@@ -65,6 +65,12 @@ impl<'s> Elaboration<'s> {
         &self.not_checked
     }
 
+    /// Every definition the run made, in the order of the modules and then of
+    /// the statements. It is what the dump walks.
+    pub fn definitions(&self) -> &[Defined] {
+        &self.definitions
+    }
+
     /// The context, with the terms and the top level the run built.
     pub fn ctx(&self) -> &Ctx<'s> {
         &self.ctx
@@ -196,9 +202,15 @@ fn failed(run: &mut Elaboration, item: ItemRef, error: &ElabError, loc: lus_diag
     }
     if let ElabError::NotChecked(because) = error {
         let name = item_name(run, item);
+        // What is listed is the first name the definition mentions that has
+        // no type (`lang.md` section 10).
         let because = match because {
             NotCheckedBecause::Item(other) => item_name(run, *other),
-            NotCheckedBecause::Module(module) => run.ctx.session().name_of(*module).to_string(),
+            NotCheckedBecause::Member { module, name } => format!(
+                "{}.{}",
+                run.ctx.session().name_of(*module),
+                run.ctx.text(*name)
+            ),
         };
         let module = run.ctx.module();
         run.not_checked.push(NotChecked {
@@ -275,7 +287,22 @@ fn define(
         }
     };
     ctx.cx_mut().signature_mut().set_global_body(global, term)?;
+    zonk_global_ty(ctx, global)?;
     note_builtin(ctx, Builtin::Global(global));
+    Ok(())
+}
+
+/// Replaces every solved unknown in the declared type of a global. A hole in
+/// a declared type (`x: Vec(_, n)`) is solved by the body, so a stored type
+/// only holds what the definition settled (m2.md B12).
+fn zonk_global_ty(ctx: &mut Ctx, global: GlobalId) -> Elab<()> {
+    let Some(ty) = ctx.cx().signature().global(global).map(|decl| decl.ty) else {
+        return Ok(());
+    };
+    let zonked = zonked(ctx, ty)?;
+    if zonked != ty {
+        ctx.cx_mut().signature_mut().set_global_ty(global, zonked)?;
+    }
     Ok(())
 }
 

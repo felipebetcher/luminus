@@ -130,8 +130,8 @@ fn call(
 /// Step 2 walks the binders left to right: an implicit binder with an argument
 /// by name takes it now, and every other binder takes a fresh metavariable.
 /// `between` then runs, which is where a call puts its expected type. Step 4
-/// checks the positional arguments and solves the metavariables that stood for
-/// them.
+/// checks the positional arguments and makes each one equal to the
+/// metavariable that stood for it.
 pub fn match_arguments(
     ctx: &mut Ctx,
     binders: &Binders,
@@ -237,8 +237,11 @@ pub fn match_arguments(
         let value = ctx.eval(term)?;
         ctx.set_position(was);
         if let Some(meta) = metas.get(at).cloned().flatten() {
+            // The elaborator never solves a meta itself (m2.md B2): the
+            // argument and what stood for it are one equation like any other,
+            // and the ones that wait are tried again after it.
             let here = ctx.origin_of_expr(arg);
-            ctx.solve_or_unify(here, &meta, &value)?;
+            ctx.unify(here, &value, &meta)?;
         }
         if let Some(slot) = terms.get_mut(at) {
             *slot = Some(term);

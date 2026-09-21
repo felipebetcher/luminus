@@ -8,13 +8,16 @@
 
 #![allow(dead_code)]
 
-use lus_core::ids::{Mark, Origin, TelescopeId, TypeConId};
+use lus_core::ids::{Lvl, Mark, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::signature::{CtorDecl, GlobalDecl, GlobalKind, TypeConDecl};
 use lus_core::term::{Binder, Range as CoreRange, Term, Unfold};
+use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_elab::ctx::{CtorInfo, Ctx, TypeInfo};
 use lus_elab::files::{Files, ReadError};
 use lus_elab::items::ItemRef;
+use lus_elab::session::Session;
+use lus_elab::top::Elaboration;
 use lus_elab::{collect, dump, load, top};
 use lus_syntax::intern::Symbol;
 use lus_testkit::memory_files::{self, MemoryFiles as Map};
@@ -44,6 +47,8 @@ pub struct Out {
     pub holes: usize,
     /// How many universe levels and how many edges between them the run made.
     pub levels: (u32, u32),
+    /// True when no type the run stored holds a metavariable, solved or not.
+    pub types_are_clean: bool,
 }
 
 impl Out {
@@ -149,6 +154,7 @@ pub fn files(files: &[(&str, &str)]) -> Out {
         .iter()
         .map(|entry| (entry.name.clone(), entry.because.clone()))
         .collect();
+    let types_are_clean = types_are_clean(&mut run);
     let holes = run.ctx().hole_sites().len();
     let levels = (
         run.ctx().levels().level_count(),
@@ -160,7 +166,48 @@ pub fn files(files: &[(&str, &str)]) -> Out {
         dump,
         holes,
         levels,
+        types_are_clean,
     }
+}
+
+/// True when the type of every global the run stored holds no metavariable.
+///
+/// A solved one comes back as its solution, so zonking again gives the same
+/// id; an open one is what `has_unsolved_meta` finds. A definition that failed
+/// may leave an open one behind, and such a run is not asked this.
+fn types_are_clean(run: &mut Elaboration) -> bool {
+    let types: Vec<TermId> = run
+        .definitions()
+        .iter()
+        .filter_map(|defined| {
+            run.ctx()
+                .cx()
+                .signature()
+                .global(defined.global)
+                .map(|decl| decl.ty)
+        })
+        .collect();
+    types.into_iter().all(|ty| {
+        if has_unsolved_meta(run.ctx().cx(), ty).is_some() {
+            return false;
+        }
+        zonk(run.ctx_mut().cx_mut(), Lvl(0), ty) == Ok(ty)
+    })
+}
+
+/// A session over files in memory, for a test that drives the elaborator
+/// itself. It is what [`files`] builds before it elaborates.
+pub fn session(files: &[(&str, &str)]) -> Session {
+    let mut map = Map::with(&[("lib/prelude.lus", PRELUDE), ("lib/machine.lus", MACHINE)]);
+    for (path, text) in files {
+        map.insert(path, text);
+    }
+    let memory = Memory { map };
+    let roots = vec![".".to_string(), "lib".to_string()];
+    let inputs = vec!["main.lus".to_string()];
+    let mut session = load(&memory, &roots, &inputs);
+    collect(&mut session);
+    session
 }
 
 /// Puts an inductive `Nat` with `zero` and `succ` behind the `axiom Nat` of

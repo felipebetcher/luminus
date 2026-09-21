@@ -29,10 +29,10 @@ use crate::items::ItemRef;
 use crate::session::{ModuleId, Session};
 use crate::unify::{EndError, NoHoles, Unifier, UnifyAt, UnifyError};
 
-/// A level no context holds. A value that is renamed into the binders of a
-/// metavariable and mentions a variable the metavariable is not a function of
-/// lands here, and quoting it says `BadId`. Only a variable that a `match`
-/// defined can do that, and wave B-2 is where that case is settled.
+/// A level no context holds. A value that is moved onto the binders of a
+/// metavariable and mentions a local that is no argument of it lands here, and
+/// quoting it says `BadId`. Only a `Defined` local is no argument, and the
+/// environment already holds its value, so nothing reaches this.
 const OUT_OF_SCOPE: Lvl = Lvl(u32::MAX);
 
 /// Where a term stands: inside a type, or where the program runs (m2.md B2).
@@ -178,13 +178,6 @@ struct OriginSite {
     definition: Option<u32>,
 }
 
-/// The levels a metavariable is a function of, and the context it was made in.
-#[derive(Clone, Debug)]
-struct MetaArgs {
-    levels: Vec<Lvl>,
-    depth: Lvl,
-}
-
 /// A renaming from the context into the binders of a metavariable: which
 /// levels it keeps, and an environment that moves a value onto them.
 struct Abstraction {
@@ -213,7 +206,6 @@ pub struct Ctx<'s> {
     definitions: Vec<Definition>,
     definition: Option<u32>,
     hole_sites: Vec<HoleSite>,
-    meta_args: BTreeMap<MetaId, MetaArgs>,
     types: BTreeMap<TypeConId, TypeInfo>,
     ctors_by_name: BTreeMap<Symbol, Vec<(TypeConId, CtorId)>>,
     globals: BTreeMap<ItemRef, GlobalId>,
@@ -244,7 +236,6 @@ impl<'s> Ctx<'s> {
             definitions: Vec::new(),
             definition: None,
             hole_sites: Vec::new(),
-            meta_args: BTreeMap::new(),
             types: BTreeMap::new(),
             ctors_by_name: BTreeMap::new(),
             globals: BTreeMap::new(),
@@ -747,7 +738,9 @@ impl<'s> Ctx<'s> {
     // ---- metavariables -----------------------------------------------------
 
     /// A fresh metavariable of that type, as a function of the `Bound` locals
-    /// that have no local definition, applied to them (m2.md B2).
+    /// in scope, applied to them at once (m2.md B2). A `Runtime` one is
+    /// announced to the unifier, which solves it only under the local
+    /// definitions that are in force here.
     pub fn fresh_meta(&mut self, ty: &Value, origin: Origin) -> Elab<(TermId, Value)> {
         let abstraction = self.abstraction();
         let arity = u32::try_from(abstraction.levels.len()).unwrap_or(u32::MAX);
@@ -777,13 +770,10 @@ impl<'s> Ctx<'s> {
         let ty = self.eval_in(&Env::empty(), closed)?;
         let mode = self.position.mode();
         let meta = self.cx.metas_mut().fresh(ty, mode, origin);
-        self.meta_args.insert(
-            meta,
-            MetaArgs {
-                levels: abstraction.levels.clone(),
-                depth: self.depth,
-            },
-        );
+        if mode == MetaMode::Runtime {
+            let Ctx { cx, unifier, .. } = self;
+            unifier.made_runtime(cx, meta);
+        }
         self.applied(meta, &abstraction.levels, origin)
     }
 
@@ -817,44 +807,6 @@ impl<'s> Ctx<'s> {
         &self.hole_sites
     }
 
-    /// Makes a value that stands for a metavariable equal to another one. A
-    /// metavariable that is still open and was made right here is solved with
-    /// it (m2.md B6 step 4); anything else goes to unification.
-    pub fn solve_or_unify(&mut self, origin: Origin, meta: &Value, value: &Value) -> Elab<()> {
-        if let Value::Flex(id, spine) = meta
-            && spine.len() <= 1
-            && !self.cx.metas().is_solved(*id)
-            && let Some(args) = self.meta_args.get(id).cloned()
-            && args.depth == self.depth
-            && let Some(solution) = self.solution(*id, &args, value)?
-        {
-            self.cx.metas_mut().solve(*id, solution)?;
-            return Ok(());
-        }
-        self.unify(origin, value, meta)
-    }
-
-    /// The solution of a metavariable that stands for `value`, or `None` when
-    /// the value mentions a variable the metavariable is not a function of.
-    fn solution(&mut self, meta: MetaId, args: &MetaArgs, value: &Value) -> Elab<Option<Value>> {
-        let abstraction = self.abstraction();
-        if abstraction.levels != args.levels {
-            return Ok(None);
-        }
-        let arity = u32::try_from(abstraction.levels.len()).unwrap_or(u32::MAX);
-        let Ok(body) = self.rename(value, &abstraction, Lvl(arity)) else {
-            return Ok(None);
-        };
-        if arity == 0 {
-            return Ok(Some(self.eval_in(&Env::empty(), body)?));
-        }
-        let Some(Value::Pi(closure)) = self.cx.metas().ty(meta).cloned() else {
-            return Ok(None);
-        };
-        let lam = self.add(Term::Lam(closure.telescope, body), Origin::CHECKER);
-        Ok(Some(self.eval_in(&Env::empty(), lam)?))
-    }
-
     /// The term and the value of `?m` applied to the variables it is a
     /// function of.
     fn applied(&mut self, meta: MetaId, levels: &[Lvl], origin: Origin) -> Elab<(TermId, Value)> {
@@ -886,11 +838,11 @@ impl<'s> Ctx<'s> {
             if !local.kind.binds() {
                 continue;
             }
-            // A `Defined` local is already in the environment, and a `Bound`
-            // one that a `match` defined would make the spine no pattern
-            // (m2.md B2).
-            let kept = matches!(local.kind, LocalKind::Bound) && self.cx.def(local.level).is_none();
-            if kept {
+            // A `Defined` local is already in the environment, so it is no
+            // argument. A `Bound` one that a `match` defined is one: the
+            // unifier reads a spine argument as it stands, and the type of a
+            // later local may mention it (m2.md B2).
+            if matches!(local.kind, LocalKind::Bound) {
                 let place = Lvl(u32::try_from(levels.len()).unwrap_or(u32::MAX));
                 env = env.push(Value::var(place));
                 levels.push(local.level);
@@ -908,9 +860,10 @@ impl<'s> Ctx<'s> {
             .find(|local| local.kind.binds() && local.level == level)
     }
 
-    /// The term of a value under the binders of a metavariable: it is written
+    /// The type of a local under the binders of a metavariable: it is written
     /// out under the locals, moved onto the new variables, and written again
-    /// under them.
+    /// under them. It is the one renaming the elaborator does, and it is over
+    /// types of the context; a solution is renamed in `unify/rename.rs`.
     fn rename(&mut self, value: &Value, abstraction: &Abstraction, depth: Lvl) -> Elab<TermId> {
         let here = self.depth;
         let term = quote(&mut self.cx, here, value, QuoteMode::Folded)?;

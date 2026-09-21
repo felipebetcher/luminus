@@ -18,6 +18,7 @@ use crate::ctx::Ctx;
 use crate::items::ItemRef;
 use crate::session::ModuleId;
 use crate::unify::Mismatch;
+use lus_syntax::intern::Symbol;
 
 /// What every rule of part B gives back.
 pub type Elab<T> = Result<T, ElabError>;
@@ -43,8 +44,13 @@ pub enum ElabError {
 pub enum NotCheckedBecause {
     /// A definition that failed and declared no type.
     Item(ItemRef),
-    /// A module that was not checked, which was reported already.
-    Module(ModuleId),
+    /// A name of a module that was not checked, which was reported already.
+    Member {
+        /// The module the name comes from.
+        module: ModuleId,
+        /// The name as the source wrote it.
+        name: Symbol,
+    },
 }
 
 impl From<CoreError> for ElabError {

@@ -139,9 +139,10 @@ pub fn member(ctx: &mut Ctx, target: ModuleId, field: Ident) -> Elab<Resolved> {
             Err(ElabError::of(diagnostic))
         }
         // The module was not checked, and why was reported already.
-        Err(MemberError::NotChecked) => {
-            Err(ElabError::NotChecked(NotCheckedBecause::Module(target)))
-        }
+        Err(MemberError::NotChecked) => Err(ElabError::NotChecked(NotCheckedBecause::Member {
+            module: target,
+            name: field.sym,
+        })),
     }
 }
 

@@ -10,6 +10,11 @@ mod elab_lib;
 use std::path::PathBuf;
 
 use elab_lib::{Out, SOLVES, files, main};
+use lus_core::ids::{Lvl, Mark as CoreMark, Origin};
+use lus_core::print::PrintOptions;
+use lus_core::quote::{QuoteMode, quote};
+use lus_core::value::{Elim, Value};
+use lus_elab::ctx::Ctx;
 use lus_syntax::ast::{Ast, Binder, Expr, ExprId, Mark, Stmt};
 use lus_syntax::intern::Interner;
 
@@ -19,7 +24,7 @@ use lus_syntax::intern::Interner;
 fn a_type_is_a_sort_and_takes_a_level_above_it() {
     let out = main("pub axiom T: Type;\n");
     assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(out.dump, "T : Type\n");
+    assert_eq!(out.dump, "axiom T : Type\n");
 }
 
 #[test]
@@ -120,8 +125,8 @@ fn a_function_type_with_dependent_binders_elaborates() {
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
-        "Vec : function (T: Type, n: Nat) -> Type\n\
-         head : function (T: Type, n: Nat, 1 v: Vec(T, n)) -> T\n"
+        "axiom Vec : function (T: Type, n: Nat) -> Type\n\
+         axiom head : function (T: Type, n: Nat, 1 v: Vec(T, n)) -> T\n"
     );
 }
 
@@ -212,7 +217,7 @@ fn a_type_former_has_no_implicit_parameter() {
     // `signature`, so this is the dump of a real run.
     let out = main("pub axiom Fam: function (T: Type, n: Nat) -> Type;\n");
     assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(out.dump, "Fam : function (T: Type, n: Nat) -> Type\n");
+    assert_eq!(out.dump, "axiom Fam : function (T: Type, n: Nat) -> Type\n");
 }
 
 // ---- calls ------------------------------------------------------------------
@@ -343,7 +348,7 @@ fn a_name_bound_again_hides_the_one_before_it() {
     // each; the inner `x` hides the outer one, which the printer tells apart.
     assert_eq!(
         out.dump,
-        "T : Type\nother : T\nn : T\nn = { x: Nat = one; { x'1: T = other; x'1; }; }\n"
+        "axiom T : Type\naxiom other : T\nn : T\nn = { x: Nat = one; { x'1: T = other; x'1; }; }\n"
     );
 }
 
@@ -429,7 +434,7 @@ fn a_definition_that_failed_keeps_its_declared_type() {
     assert!(out.not_checked.is_empty());
     assert_eq!(
         out.dump,
-        "T : Type\nbad : Nat\ngood : Nat\ngood = twice(bad, one)\n"
+        "axiom T : Type\nbad : Nat\ngood : Nat\ngood = twice(bad, one)\n"
     );
 }
 
@@ -588,6 +593,138 @@ fn the_dump_of_a_small_file_is_pinned() {
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     lus_testkit::snapshot(&snapshot_path("small"), &out.dump);
+}
+
+// ---- metavariables ----------------------------------------------------------
+
+#[test]
+fn a_meta_is_a_function_of_every_bound_local_a_match_defined_ones_too() {
+    // The shape of m2.md B2: `n` is a parameter, `p` mentions it, and `k` is
+    // bound after `p`. A `match` makes `n` equal to `succ(k)`. A meta made
+    // here is a function of all three, so the type of `p` is written under a
+    // binder that is there, and nothing is out of scope.
+    let session = elab_lib::session(&[("main.lus", "")]);
+    let mut ctx = Ctx::new(&session);
+    let level = ctx.fresh_level();
+    let sort = Value::Sort(level);
+    let name_n = ctx.made_name("n");
+    let n = ctx.push_bound(None, name_n, sort.clone(), Some(CoreMark::Many));
+    // `p: n`, a type that mentions the local before it.
+    let name_p = ctx.made_name("p");
+    ctx.push_bound(None, name_p, Value::var(n), Some(CoreMark::Many));
+    let name_k = ctx.made_name("k");
+    let k = ctx.push_bound(None, name_k, sort.clone(), Some(CoreMark::Many));
+    // What the branch for `succ(k)` learns: `n` is a value that mentions `k`,
+    // which is bound after `p`.
+    ctx.cx_mut().push_def(n, Value::var(k));
+
+    let Ok((term, value)) = ctx.fresh_meta(&sort, Origin::CHECKER) else {
+        panic!("the meta is made");
+    };
+    let Value::Flex(meta, spine) = &value else {
+        panic!("a meta stands for itself");
+    };
+    let Some(Elim::App(args)) = spine.first() else {
+        panic!("it is applied to the locals");
+    };
+    assert_eq!(args.len(), 3, "every `Bound` local is an argument");
+    // Its type is one `Pi` over the three, and it is closed: quoting it under
+    // no binder is what says so.
+    let ty = ctx.cx().metas().ty(*meta).cloned().expect("the type");
+    let Value::Pi(closure) = &ty else {
+        panic!("the type of a meta with arguments is a `Pi`");
+    };
+    assert_eq!(ctx.cx().store().telescope_len(closure.telescope), 3);
+    let written = quote(ctx.cx_mut(), Lvl(0), &ty, QuoteMode::Folded).expect("a closed type");
+    assert_eq!(
+        ctx.print_with(written, &[], PrintOptions::verbose()),
+        "function (* n: Type, * p: n, * k: Type) -> Type"
+    );
+    // The term is the meta applied to the three variables.
+    let names = ctx.names();
+    assert_eq!(
+        ctx.print_with(term, &names, PrintOptions::verbose()),
+        "?0(n, p, k)"
+    );
+}
+
+#[test]
+fn an_implicit_is_fixed_by_a_later_positional_argument() {
+    // `T` is implicit and only the second positional argument says what it
+    // is. Step 4 checks the arguments left to right and makes each one equal
+    // to the metavariable that stood for it, so the first argument is settled
+    // before `T` is known and the call still comes out whole.
+    let out = with_calls(
+        "pub axiom later: function (T: Type, 1 n: Nat, 1 x: T) -> Nat;\n\
+         pub n: Nat = later(one, one);\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(
+        out.dump,
+        "axiom later : function (T: Type, 1 n: Nat, 1 x: T) -> Nat\n\
+         n : Nat\nn = later(Nat, one, one)\n"
+    );
+}
+
+#[test]
+fn an_equation_that_only_waits_is_cannot_infer_with_that_equation() {
+    // `cong` takes `f` implicitly, and `?f(x)(x)` is no pattern: the context
+    // of the metavariable already holds `x`, so applying it to `x` repeats a
+    // variable. The equation waits to the end, which is not a mismatch: it is
+    // LUS2002 for the unknown, with the equations that wait on it
+    // (`lang.md` 2.3). A call of `cong` names `f`.
+    let out = with_calls(
+        "pub axiom Eq: function (T: Type, a: T, b: T) -> Type;\n\
+         pub axiom h: function (1 x: Nat) -> Nat;\n\
+         pub axiom same: function (1 y: Nat) -> Eq(Nat, y, y);\n\
+         pub axiom cong: function (T: Type, U: Type, f: function (1 z: T) -> U,\n\
+         \x20   1 a: T, 1 b: T, 1 e: Eq(T, a, b)) -> Eq(U, f(a), f(b));\n\
+         pub g = function g(1 x: Nat) -> Eq(Nat, h(x), h(x)) {\n\
+         \x20   cong(x, x, same(x));\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS2002"]);
+    assert_eq!(
+        out.field("type"),
+        vec!["function (1 x: Nat) -> function (1 z: Nat) -> Nat"]
+    );
+    let waiting = out.field("waiting");
+    assert_eq!(waiting.len(), 2, "one for each side of the equality");
+    for equation in &waiting {
+        // The unknown is applied to the context and then to the
+        // argument, so `x` comes twice and no rule can solve it.
+        assert!(equation.ends_with("(x)(x)` = `h(x)`"), "{equation}");
+    }
+    assert!(!out.only().notes.is_empty(), "each equation has its place");
+}
+
+#[test]
+fn a_runtime_hole_under_no_definition_is_still_solved() {
+    // `Ctx::fresh_meta` announces every `Runtime` meta to the unifier, which
+    // then solves it under the definitions that were in force here. There is
+    // none, so the hole is solved as any other.
+    let out = with_calls(
+        "pub axiom Eq: function (T: Type, a: T, b: T) -> Type;\n\
+         pub axiom same: function (1 y: Nat) -> Eq(Nat, y, y);\n\
+         pub axiom uses: function (1 a: Nat, 1 e: Eq(Nat, a, one)) -> Nat;\n\
+         pub n: Nat = uses(_, same(one));\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(out.holes, 1);
+    assert!(out.dump.contains("uses(one, same(one))"), "{}", out.dump);
+}
+
+#[test]
+fn a_hole_in_a_declared_type_is_solved_by_the_body_and_written_back() {
+    // m2.md B12: the declared type is zonked when the definition ends, so no
+    // stored type holds a metavariable.
+    let out = with_calls(
+        "pub axiom mk: function (T: Type, 1 x: T) -> Vec(T, one);\n\
+         pub v: Vec(_, one) = mk(one);\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert!(out.dump.contains("v : Vec(Nat, one)"), "{}", out.dump);
+    assert!(out.types_are_clean, "a stored type holds a metavariable");
 }
 
 // ---- what waits for M2.5 ----------------------------------------------------
