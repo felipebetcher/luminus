@@ -9,8 +9,10 @@ use std::collections::HashMap;
 
 use num_bigint::BigUint;
 
+use crate::eval::Cx;
 use crate::ids::{CtorId, FixId, GlobalId, Ix, LetId, LevelId, Mark};
 use crate::ids::{MatchId, MetaId, Name, Origin, TelescopeId, TermId, TypeConId};
+use crate::meta::MetaStore;
 use crate::print::{PrintOptions, print_term_with};
 use crate::signature::{CtorDecl, GlobalDecl, GlobalKind, Signature, TypeConDecl};
 use crate::store::TermStore;
@@ -400,6 +402,34 @@ impl Builder {
                 number: 0,
             })
             .unwrap_or(CtorId::new(0))
+    }
+
+    // ---- evaluation --------------------------------------------------------
+
+    /// Moves the store and the signature into a context for evaluation, with
+    /// no metavariable yet. The builder keeps its names, so a term of that
+    /// context is printed with `print_in`. It makes no more terms afterwards:
+    /// a test adds them through `Cx::store_mut`.
+    pub fn take_cx(&mut self) -> Cx {
+        let store = std::mem::take(&mut self.store);
+        let signature = std::mem::take(&mut self.signature);
+        Cx::new(store, signature, MetaStore::new())
+    }
+
+    /// A term of a context the builder handed out, in the surface syntax.
+    pub fn print_in(&self, cx: &Cx, term: TermId) -> String {
+        self.print_in_with(cx, term, PrintOptions::default())
+    }
+
+    /// The same, showing as much as `options` asks for.
+    pub fn print_in_with(&self, cx: &Cx, term: TermId, options: PrintOptions) -> String {
+        print_term_with(
+            cx.store(),
+            cx.signature(),
+            &|name| self.text(name),
+            term,
+            options,
+        )
     }
 
     // ---- ids that no declaration made --------------------------------------

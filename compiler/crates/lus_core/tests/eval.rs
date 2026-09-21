@@ -1,0 +1,1144 @@
+//! Evaluation, quoting and the metavariables (m2.md A5 to A8, and the M2.2
+//! lines of A12), on terms built by hand with `lus_core::testing`.
+//!
+//! The snapshots are under `tests/snapshots/eval/`. Run the tests with
+//! `LUS_BLESS=1` to write them.
+
+use std::path::PathBuf;
+
+use lus_core::error::CoreError;
+use lus_core::eval::{Cx, apply, eval, force};
+use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
+use lus_core::meta::MetaMode;
+use lus_core::nat::BigUint;
+use lus_core::quote::{QuoteMode, quote};
+use lus_core::signature::GlobalKind;
+use lus_core::term::Unfold;
+use lus_core::testing::{Arm, Builder};
+use lus_core::value::{Elim, Env, Head, Value};
+
+/// The value, or a test that fails saying why.
+fn ok<T>(result: Result<T, CoreError>) -> T {
+    match result {
+        Ok(value) => value,
+        Err(error) => panic!("the core said: {error}"),
+    }
+}
+
+/// A small number as the big integer a closed `Nat` is kept in.
+fn big(value: u64) -> BigUint {
+    BigUint::from(value)
+}
+
+// ---- the fixture -----------------------------------------------------------
+
+/// The pieces of `prelude.lus` and `machine.lus` the tests are written
+/// against. With `binary` the checker knows them by name, so the rules of
+/// `lang.md` 2.11 fire; without it they are ordinary definitions and the same
+/// programs compute on `zero` and `succ`.
+struct Prelude {
+    b: Builder,
+    nat: TypeConId,
+    nat_ty: TermId,
+    zero: CtorId,
+    succ: CtorId,
+    add: GlobalId,
+    sub: GlobalId,
+    half: GlobalId,
+    nat_of_u64: GlobalId,
+    pair: TypeConId,
+    pair_of: CtorId,
+}
+
+impl Prelude {
+    fn new(binary: bool) -> Prelude {
+        let mut b = Builder::new();
+
+        // Nat = type Nat { zero; succ(* pred: Nat); };
+        let nat = b.declare_type("Nat", &[], &[]);
+        let nat_ty = b.type_con(nat);
+        let zero = b.declare_ctor(nat, "zero", &[], &[]);
+        let pred = b.binder(Mark::Many, "pred", nat_ty);
+        let succ = b.declare_ctor(nat, "succ", &[pred], &[]);
+
+        let add = define_add(&mut b, nat, zero, succ, nat_ty);
+        let sub = define_sub(&mut b, nat, zero, succ, nat_ty);
+        let half = define_half(&mut b, nat, zero, succ, nat_ty);
+
+        // machine.lus: `extern u64: Type;` and `axiom nat: function (x: u64) -> Nat;`
+        let sort = b.sort();
+        let u64_global =
+            b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
+        let u64_ty = b.global(u64_global);
+        let x = b.binder(Mark::Many, "x", u64_ty);
+        let nat_of_u64_ty = b.pi(&[x], nat_ty);
+        let nat_of_u64 = b.axiom("nat", nat_of_u64_ty);
+
+        // Pair = type Pair(A: Type, B: Type) { pair(first: A, second: B); };
+        // One constructor whose result is the type applied to its parameters,
+        // so `v.first` is allowed on it (`lang.md` 2.10).
+        let sort = b.sort();
+        let a_param = b.erased("A", sort);
+        let sort = b.sort();
+        let b_param = b.erased("B", sort);
+        let pair = b.declare_type("Pair", &[a_param, b_param], &[]);
+        // The fields stand under the parameters: `A` is index 1 under [A, B],
+        // and `B` is index 1 again under [A, B, first].
+        let a_var = b.var(1);
+        let first = b.binder(Mark::Many, "first", a_var);
+        let b_var = b.var(1);
+        let second = b.binder(Mark::Many, "second", b_var);
+        let pair_of = b.declare_ctor(pair, "pair", &[first, second], &[]);
+
+        if binary {
+            let builtins = b.signature.builtins_mut();
+            builtins.nat = Some(nat);
+            builtins.zero = Some(zero);
+            builtins.succ = Some(succ);
+            builtins.add = Some(add);
+            builtins.sub = Some(sub);
+            builtins.half = Some(half);
+            builtins.u64_type = Some(u64_global);
+            builtins.nat_of_u64 = Some(nat_of_u64);
+        }
+
+        Prelude {
+            b,
+            nat,
+            nat_ty,
+            zero,
+            succ,
+            add,
+            sub,
+            half,
+            nat_of_u64,
+            pair,
+            pair_of,
+        }
+    }
+
+    /// `succ(succ(...zero))`, the number written out.
+    fn unary(&mut self, value: u64) -> TermId {
+        let mut term = self.b.ctor(self.zero);
+        for _ in 0..value {
+            let head = self.b.ctor(self.succ);
+            term = self.b.app(head, &[term]);
+        }
+        term
+    }
+
+    /// A call of a global with every argument.
+    fn call(&mut self, global: GlobalId, args: &[TermId]) -> TermId {
+        let head = self.b.global(global);
+        self.b.app(head, args)
+    }
+
+    /// The term of a value, written in the surface syntax.
+    fn show(&self, cx: &mut Cx, value: &Value, mode: QuoteMode) -> String {
+        let term = ok(quote(cx, Lvl(0), value, mode));
+        self.b.print_in(cx, term)
+    }
+
+    /// What a number value stands for, on the binary form and on the unary one
+    /// alike. It forces as it goes, so a glued call is computed here.
+    fn number(&self, cx: &Cx, value: Value) -> Option<BigUint> {
+        let mut total = BigUint::ZERO;
+        let mut current = force(cx, value).ok()?;
+        loop {
+            match current {
+                Value::Nat(number) => return Some(total + number),
+                Value::Ctor(ctor, ref args) if ctor == self.zero && args.is_empty() => {
+                    return Some(total);
+                }
+                Value::Ctor(ctor, args) if ctor == self.succ && args.len() == 1 => {
+                    total += 1u32;
+                    current = force(cx, args.into_iter().next()?).ok()?;
+                }
+                _ => return None,
+            }
+        }
+    }
+}
+
+/// `add` as `prelude.lus` writes it: a global whose value is a local function
+/// that calls itself. The de Bruijn indices only make sense read together.
+fn define_add(
+    b: &mut Builder,
+    nat: TypeConId,
+    zero: CtorId,
+    succ: CtorId,
+    nat_ty: TermId,
+) -> GlobalId {
+    let a = b.binder(Mark::Many, "a", nat_ty);
+    let second = b.binder(Mark::Many, "b", nat_ty);
+    let ty = b.pi(&[a, second], nat_ty);
+    // Inside the body the scope is [add, a, b].
+    let scrutinee = b.var(1);
+    let zero_body = b.var(0);
+    // succ(a1) => succ(add(a1, b)); the scope is [add, a, b, a1].
+    let itself = b.var(3);
+    let a1 = b.var(0);
+    let b_in_branch = b.var(1);
+    let recursive = b.app(itself, &[a1, b_in_branch]);
+    let head = b.ctor(succ);
+    let succ_body = b.app(head, &[recursive]);
+    let body = b.match_on(
+        scrutinee,
+        nat,
+        nat_ty,
+        &[(zero, zero_body), (succ, succ_body)],
+    );
+    let value = b.fix("add", &[a, second], nat_ty, body, Unfold::Transparent);
+    b.define("add", ty, value)
+}
+
+/// `sub` as `prelude.lus` writes it: the recursion is on the second argument.
+fn define_sub(
+    b: &mut Builder,
+    nat: TypeConId,
+    zero: CtorId,
+    succ: CtorId,
+    nat_ty: TermId,
+) -> GlobalId {
+    let a = b.binder(Mark::Many, "a", nat_ty);
+    let second = b.binder(Mark::Many, "b", nat_ty);
+    let ty = b.pi(&[a, second], nat_ty);
+    // The scope is [sub, a, b]: `match b { zero => a, succ(b1) => ... }`.
+    let outer_scrutinee = b.var(0);
+    let outer_zero = b.var(1);
+    // Under [sub, a, b, b1]: `match a { zero => zero, succ(a1) => sub(a1, b1) }`.
+    let inner_scrutinee = b.var(2);
+    let inner_zero = b.ctor(zero);
+    // Under [sub, a, b, b1, a1].
+    let itself = b.var(4);
+    let a1 = b.var(0);
+    let b1 = b.var(1);
+    let recursive = b.app(itself, &[a1, b1]);
+    let inner = b.match_on(
+        inner_scrutinee,
+        nat,
+        nat_ty,
+        &[(zero, inner_zero), (succ, recursive)],
+    );
+    let body = b.match_on(
+        outer_scrutinee,
+        nat,
+        nat_ty,
+        &[(zero, outer_zero), (succ, inner)],
+    );
+    let value = b.fix("sub", &[a, second], nat_ty, body, Unfold::Transparent);
+    b.define("sub", ty, value)
+}
+
+/// `half` as `prelude.lus` writes it: two steps at a time.
+fn define_half(
+    b: &mut Builder,
+    nat: TypeConId,
+    zero: CtorId,
+    succ: CtorId,
+    nat_ty: TermId,
+) -> GlobalId {
+    let n = b.binder(Mark::Many, "n", nat_ty);
+    let ty = b.pi(&[n], nat_ty);
+    // The scope is [half, n].
+    let outer_scrutinee = b.var(0);
+    let outer_zero = b.ctor(zero);
+    // Under [half, n, n1].
+    let inner_scrutinee = b.var(0);
+    let inner_zero = b.ctor(zero);
+    // Under [half, n, n1, n2].
+    let itself = b.var(3);
+    let n2 = b.var(0);
+    let recursive = b.app(itself, &[n2]);
+    let head = b.ctor(succ);
+    let succ_body = b.app(head, &[recursive]);
+    let inner = b.match_on(
+        inner_scrutinee,
+        nat,
+        nat_ty,
+        &[(zero, inner_zero), (succ, succ_body)],
+    );
+    let body = b.match_on(
+        outer_scrutinee,
+        nat,
+        nat_ty,
+        &[(zero, outer_zero), (succ, inner)],
+    );
+    let value = b.fix("half", &[n], nat_ty, body, Unfold::Transparent);
+    b.define("half", ty, value)
+}
+
+// ---- functions, bindings and literals ---------------------------------------
+
+#[test]
+fn the_identity_function_gives_its_argument_back() {
+    let mut p = Prelude::new(true);
+    let x = p.b.binder(Mark::Many, "x", p.nat_ty);
+    let body = p.b.var(0);
+    let identity = p.b.lam(&[x], body);
+    let three = p.b.nat_lit(3);
+    let term = p.b.app(identity, &[three]);
+    let mut cx = p.b.take_cx();
+    let value = ok(eval(&cx, &Env::empty(), term));
+    assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "3");
+}
+
+#[test]
+fn a_constant_function_drops_its_argument() {
+    let mut p = Prelude::new(true);
+    let x = p.b.binder(Mark::Many, "x", p.nat_ty);
+    let y = p.b.binder(Mark::Many, "y", p.nat_ty);
+    let body = p.b.var(1);
+    let constant = p.b.lam(&[x, y], body);
+    let one = p.b.nat_lit(1);
+    let two = p.b.nat_lit(2);
+    let term = p.b.app(constant, &[one, two]);
+    let mut cx = p.b.take_cx();
+    let value = ok(eval(&cx, &Env::empty(), term));
+    assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "1");
+}
+
+#[test]
+fn a_function_with_the_wrong_number_of_arguments_is_an_arity_error() {
+    let mut p = Prelude::new(true);
+    let x = p.b.binder(Mark::Many, "x", p.nat_ty);
+    let body = p.b.var(0);
+    let identity = p.b.lam(&[x], body);
+    let one = p.b.nat_lit(1);
+    let two = p.b.nat_lit(2);
+    let term = p.b.app(identity, &[one, two]);
+    let cx = p.b.take_cx();
+    assert_eq!(eval(&cx, &Env::empty(), term).err(), Some(CoreError::Arity));
+}
+
+#[test]
+fn a_let_binds_its_value_and_leaves_no_trace() {
+    let mut p = Prelude::new(true);
+    // { x: Nat = 3; succ(x); }
+    let three = p.b.nat_lit(3);
+    let x = p.b.var(0);
+    let head = p.b.ctor(p.succ);
+    let body = p.b.app(head, &[x]);
+    let term = p.b.let_in("x", p.nat_ty, three, body);
+    let mut cx = p.b.take_cx();
+    let value = ok(eval(&cx, &Env::empty(), term));
+    assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "4");
+}
+
+// ---- match -----------------------------------------------------------------
+
+#[test]
+fn a_match_takes_the_branch_of_its_constructor() {
+    // The builtins are not set, so the scrutinee stays `succ(zero)` and the
+    // branch is picked by the constructor itself.
+    let mut p = Prelude::new(false);
+    let one = p.unary(1);
+    let zero_body = p.b.nat_lit(100);
+    let pred = p.b.var(0);
+    let term =
+        p.b.match_on(one, p.nat, p.nat_ty, &[(p.zero, zero_body), (p.succ, pred)]);
+    let mut cx = p.b.take_cx();
+    let value = ok(eval(&cx, &Env::empty(), term));
+    assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "zero");
+}
+
+#[test]
+fn a_match_on_a_variable_is_stuck_and_keeps_its_branches() {
+    let mut p = Prelude::new(false);
+    let n = p.b.binder(Mark::Many, "n", p.nat_ty);
+    let scrutinee = p.b.var(0);
+    let zero_body = p.b.ctor(p.zero);
+    let pred = p.b.var(0);
+    let body = p.b.match_on(
+        scrutinee,
+        p.nat,
+        p.nat_ty,
+        &[(p.zero, zero_body), (p.succ, pred)],
+    );
+    let term = p.b.lam(&[n], body);
+    let mut cx = p.b.take_cx();
+    let value = ok(eval(&cx, &Env::empty(), term));
+    // The branches are not evaluated until a constructor arrives, and quoting
+    // writes them all back out.
+    assert_eq!(
+        p.show(&mut cx, &value, QuoteMode::Folded),
+        "function (* n: Nat) { match n { zero => zero, succ(pred) => pred, }; }"
+    );
+}
+
+#[test]
+fn a_constructor_with_no_branch_takes_the_catch_all() {
+    let mut p = Prelude::new(false);
+    let one = p.unary(1);
+    let zero_body = p.b.nat_lit(100);
+    let default = p.b.nat_lit(7);
+    let term = p.b.match_full(
+        one,
+        Some(p.nat),
+        "n",
+        p.nat_ty,
+        &[Arm {
+            ctor: Some(p.zero),
+            names: &[],
+            body: zero_body,
+        }],
+        Some(default),
+    );
+    let mut cx = p.b.take_cx();
+    let value = ok(eval(&cx, &Env::empty(), term));
+    assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "7");
+}
+
+#[test]
+fn a_match_on_a_tuple_binds_every_field() {
+    let mut p = Prelude::new(true);
+    let first = p.b.binder(Mark::Many, "first", p.nat_ty);
+    let second = p.b.binder(Mark::Many, "second", p.nat_ty);
+    let ty = p.b.tuple_ty(&[first, second]);
+    let one = p.b.nat_lit(1);
+    let two = p.b.nat_lit(2);
+    let value = p.b.tuple(ty, &[one, two]);
+    // match (1, 2) { (first, second) => second, }
+    let body = p.b.var(0);
+    let term = p.b.match_full(
+        value,
+        None,
+        "pair",
+        p.nat_ty,
+        &[Arm {
+            ctor: None,
+            names: &["first", "second"],
+            body,
+        }],
+        None,
+    );
+    let mut cx = p.b.take_cx();
+    let value = ok(eval(&cx, &Env::empty(), term));
+    assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "2");
+}
+
+#[test]
+fn a_match_with_no_branch_for_the_constructor_and_no_catch_all_is_an_error() {
+    let mut p = Prelude::new(false);
+    let one = p.unary(1);
+    let zero_body = p.b.nat_lit(100);
+    let term = p.b.match_full(
+        one,
+        Some(p.nat),
+        "n",
+        p.nat_ty,
+        &[Arm {
+            ctor: Some(p.zero),
+            names: &[],
+            body: zero_body,
+        }],
+        None,
+    );
+    let cx = p.b.take_cx();
+    assert_eq!(eval(&cx, &Env::empty(), term).err(), Some(CoreError::BadId));
+}
+
+// ---- projection ------------------------------------------------------------
+
+#[test]
+fn a_projection_of_a_tuple_is_that_field() {
+    let mut p = Prelude::new(true);
+    let first = p.b.binder(Mark::Many, "first", p.nat_ty);
+    let second = p.b.binder(Mark::Many, "second", p.nat_ty);
+    let ty = p.b.tuple_ty(&[first, second]);
+    let one = p.b.nat_lit(1);
+    let two = p.b.nat_lit(2);
+    let tuple = p.b.tuple(ty, &[one, two]);
+    let term = p.b.proj(tuple, 1, "second");
+    let mut cx = p.b.take_cx();
+    let value = ok(eval(&cx, &Env::empty(), term));
+    assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "2");
+}
+
+#[test]
+fn a_projection_of_a_one_constructor_value_skips_the_parameters() {
+    let mut p = Prelude::new(true);
+    let one = p.b.nat_lit(1);
+    let two = p.b.nat_lit(2);
+    let head = p.b.ctor(p.pair_of);
+    let a_ty = p.b.type_con(p.nat);
+    let b_ty = p.b.type_con(p.nat);
+    // pair(Nat, Nat, 1, 2).first is 1: the parameters come first and are no
+    // field.
+    let value = p.b.app(head, &[a_ty, b_ty, one, two]);
+    let term = p.b.proj(value, 0, "first");
+    let mut cx = p.b.take_cx();
+    let value = ok(eval(&cx, &Env::empty(), term));
+    assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "1");
+}
+
+#[test]
+fn a_projection_of_a_variable_is_stuck() {
+    let mut p = Prelude::new(true);
+    let pair_ty = p.b.type_con(p.pair);
+    let nat = p.b.type_con(p.nat);
+    let applied = p.b.app(pair_ty, &[nat, nat]);
+    let v = p.b.binder(Mark::Many, "v", applied);
+    let base = p.b.var(0);
+    let body = p.b.proj(base, 0, "first");
+    let term = p.b.lam(&[v], body);
+    let mut cx = p.b.take_cx();
+    let value = ok(eval(&cx, &Env::empty(), term));
+    assert_eq!(
+        p.show(&mut cx, &value, QuoteMode::Folded),
+        "function (* v: Pair(Nat, Nat)) { v.first; }"
+    );
+}
+
+// ---- globals and local functions -------------------------------------------
+
+#[test]
+fn a_recursive_global_computes_on_unary_numbers() {
+    let mut p = Prelude::new(false);
+    let two = p.unary(2);
+    let three = p.unary(3);
+    let term = p.call(p.add, &[two, three]);
+    let mut cx = p.b.take_cx();
+    let value = ok(eval(&cx, &Env::empty(), term));
+    // Folded, the call is still the call that was written.
+    assert_eq!(
+        p.show(&mut cx, &value, QuoteMode::Folded),
+        "add(succ(succ(zero)), succ(succ(succ(zero))))"
+    );
+    assert_eq!(p.number(&cx, value), Some(big(5)));
+}
+
+#[test]
+fn a_folded_quote_does_not_force_what_it_writes() {
+    let mut p = Prelude::new(true);
+    // A global whose body mentions a variable that its own environment does
+    // not hold: evaluating it is an error, and a folded quote never does.
+    let body = p.b.var(0);
+    let broken = p.b.define("broken", p.nat_ty, body);
+    let term = p.b.global(broken);
+    let mut cx = p.b.take_cx();
+    let value = ok(eval(&cx, &Env::empty(), term));
+    assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "broken");
+    // Forcing it, or quoting it unfolded, does reach the body.
+    assert_eq!(force(&cx, value.clone()).err(), Some(CoreError::BadId));
+    assert_eq!(
+        quote(&mut cx, Lvl(0), &value, QuoteMode::Unfolded).err(),
+        Some(CoreError::BadId)
+    );
+}
+
+#[test]
+fn an_opaque_global_stays_rigid() {
+    let mut p = Prelude::new(true);
+    let three = p.b.nat_lit(3);
+    let slow = p.b.declare_global(
+        "slow",
+        p.nat_ty,
+        Some(three),
+        Unfold::Opaque,
+        GlobalKind::Def,
+    );
+    let term = p.b.global(slow);
+    let mut cx = p.b.take_cx();
+    let value = ok(eval(&cx, &Env::empty(), term));
+    let forced = ok(force(&cx, value));
+    assert!(
+        matches!(forced, Value::Rigid(Head::Global(_), _)),
+        "{forced:?}"
+    );
+    // Its body is never reached, however hard a caller looks.
+    assert_eq!(p.show(&mut cx, &forced, QuoteMode::Unfolded), "slow");
+}
+
+#[test]
+fn a_global_with_no_body_stays_rigid() {
+    let mut p = Prelude::new(true);
+    let seven = p.b.u64_lit(7);
+    let term = p.call(p.nat_of_u64, &[seven]);
+    let mut cx = p.b.take_cx();
+    let value = ok(eval(&cx, &Env::empty(), term));
+    // The builtin rule fires here, because `nat` of `machine.lus` is one.
+    assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "7");
+}
+
+#[test]
+fn a_transparent_fix_computes() {
+    let mut p = Prelude::new(false);
+    // double = function double(* n: Nat) -> Nat {
+    //     match n { zero => zero, succ(n1) => succ(succ(double(n1))) };
+    // };
+    let n = p.b.binder(Mark::Many, "n", p.nat_ty);
+    let scrutinee = p.b.var(0);
+    let zero_body = p.b.ctor(p.zero);
+    let itself = p.b.var(2);
+    let n1 = p.b.var(0);
+    let recursive = p.b.app(itself, &[n1]);
+    let head = p.b.ctor(p.succ);
+    let once = p.b.app(head, &[recursive]);
+    let head = p.b.ctor(p.succ);
+    let twice = p.b.app(head, &[once]);
+    let body = p.b.match_on(
+        scrutinee,
+        p.nat,
+        p.nat_ty,
+        &[(p.zero, zero_body), (p.succ, twice)],
+    );
+    let double = p.b.fix("double", &[n], p.nat_ty, body, Unfold::Transparent);
+    let three = p.unary(3);
+    let term = p.b.app(double, &[three]);
+    let cx = p.b.take_cx();
+    let value = ok(eval(&cx, &Env::empty(), term));
+    assert_eq!(p.number(&cx, value), Some(big(6)));
+}
+
+#[test]
+fn an_opaque_fix_stays_rigid() {
+    let mut p = Prelude::new(false);
+    // An `unbounded` loop: its body would run for ever, and nothing unfolds it.
+    let n = p.b.binder(Mark::Many, "n", p.nat_ty);
+    let itself = p.b.var(1);
+    let argument = p.b.var(0);
+    let body = p.b.app(itself, &[argument]);
+    let spin = p.b.fix("spin", &[n], p.nat_ty, body, Unfold::Opaque);
+    let zero = p.b.ctor(p.zero);
+    let term = p.b.app(spin, &[zero]);
+    let mut cx = p.b.take_cx();
+    let value = ok(eval(&cx, &Env::empty(), term));
+    let forced = ok(force(&cx, value));
+    assert!(
+        matches!(forced, Value::Rigid(Head::Fix(..), _)),
+        "{forced:?}"
+    );
+    assert_eq!(
+        p.show(&mut cx, &forced, QuoteMode::Unfolded),
+        "(function spin(* n: Nat) -> Nat unbounded { spin(n); })(zero)"
+    );
+}
+
+#[test]
+fn a_term_that_loops_stops_at_the_depth_limit() {
+    // The chain of unfoldings is what goes deep here, so the test runs on a
+    // big stack (m2.md A1).
+    let error = lus_testkit::with_big_stack(|| {
+        let mut p = Prelude::new(false);
+        let n = p.b.binder(Mark::Many, "n", p.nat_ty);
+        let itself = p.b.var(1);
+        let argument = p.b.var(0);
+        let body = p.b.app(itself, &[argument]);
+        let spin = p.b.fix("spin", &[n], p.nat_ty, body, Unfold::Transparent);
+        let zero = p.b.ctor(p.zero);
+        let term = p.b.app(spin, &[zero]);
+        let cx = p.b.take_cx();
+        let value = eval(&cx, &Env::empty(), term);
+        force(&cx, value.unwrap_or(Value::U64(0))).err()
+    });
+    assert_eq!(error, Some(CoreError::TooDeep));
+}
+
+// ---- local definitions and metavariables -----------------------------------
+
+#[test]
+fn force_sees_a_local_definition_until_it_is_popped() {
+    let mut p = Prelude::new(false);
+    let one = p.unary(1);
+    let mut cx = p.b.take_cx();
+    let definition = ok(eval(&cx, &Env::empty(), one));
+    // `n` is a variable of the context: nothing is known about it yet.
+    let n = Value::var(Lvl(0));
+    let before = ok(force(&cx, n.clone()));
+    assert!(
+        matches!(before, Value::Rigid(Head::Var(_), _)),
+        "{before:?}"
+    );
+
+    // Entering the branch for `succ(k)` teaches that `n` is `succ(k)`.
+    cx.push_def(Lvl(0), definition);
+    let inside = ok(force(&cx, n.clone()));
+    assert_eq!(p.show(&mut cx, &inside, QuoteMode::Folded), "succ(zero)");
+
+    // Leaving it forgets that again, and the value made before still forces.
+    assert!(cx.pop_def());
+    let after = ok(force(&cx, n));
+    assert!(matches!(after, Value::Rigid(Head::Var(_), _)), "{after:?}");
+}
+
+#[test]
+fn force_sees_through_a_solved_meta() {
+    let mut p = Prelude::new(true);
+    let x = p.b.binder(Mark::Many, "x", p.nat_ty);
+    let body = p.b.var(0);
+    let identity = p.b.lam(&[x], body);
+    let mut cx = p.b.take_cx();
+    let solution = ok(eval(&cx, &Env::empty(), identity));
+    let ty = Value::Sort(lus_core::ids::LevelId::new(0));
+    let meta = cx.metas_mut().fresh(ty, MetaMode::Runtime, Origin::CHECKER);
+
+    // `?m(3)` is stuck while nothing has solved `?m`.
+    let value = Value::Flex(meta, vec![Elim::App(vec![Value::Nat(big(3))])]);
+    let stuck = ok(force(&cx, value.clone()));
+    assert!(matches!(stuck, Value::Flex(..)), "{stuck:?}");
+    assert_eq!(p.show(&mut cx, &stuck, QuoteMode::Folded), "?0(3)");
+
+    // Once it is solved, forcing applies the solution to the spine.
+    assert!(cx.metas_mut().solve(meta, solution).is_ok());
+    let forced = ok(force(&cx, value));
+    assert_eq!(p.show(&mut cx, &forced, QuoteMode::Folded), "3");
+}
+
+// ---- the binary rules for closed numbers -----------------------------------
+
+/// How far the rules are checked against the unary computation.
+const UP_TO: u64 = 20;
+
+#[test]
+fn the_zero_rule_gives_the_number_zero() {
+    let mut binary = Prelude::new(true);
+    let term = binary.b.ctor(binary.zero);
+    let cx = binary.b.take_cx();
+    let value = ok(eval(&cx, &Env::empty(), term));
+    assert!(matches!(value, Value::Nat(_)), "{value:?}");
+    assert_eq!(binary.number(&cx, value), Some(big(0)));
+
+    // Without the builtin the same term is the constructor itself.
+    let mut unary = Prelude::new(false);
+    let term = unary.b.ctor(unary.zero);
+    let cx = unary.b.take_cx();
+    let value = ok(eval(&cx, &Env::empty(), term));
+    assert!(matches!(value, Value::Ctor(..)), "{value:?}");
+    assert_eq!(unary.number(&cx, value), Some(big(0)));
+}
+
+#[test]
+fn the_succ_rule_agrees_with_the_unary_one() {
+    let mut binary = Prelude::new(true);
+    let mut terms = Vec::new();
+    for number in 0..=UP_TO {
+        let literal = binary.b.nat_lit(number);
+        let head = binary.b.ctor(binary.succ);
+        terms.push(binary.b.app(head, &[literal]));
+    }
+    let cx = binary.b.take_cx();
+    for (number, term) in terms.into_iter().enumerate() {
+        let value = ok(eval(&cx, &Env::empty(), term));
+        assert!(matches!(value, Value::Nat(_)), "{value:?}");
+        assert_eq!(binary.number(&cx, value), Some(big(number as u64 + 1)));
+    }
+
+    let mut unary = Prelude::new(false);
+    let mut terms = Vec::new();
+    for number in 0..=UP_TO {
+        let written = unary.unary(number);
+        let head = unary.b.ctor(unary.succ);
+        terms.push(unary.b.app(head, &[written]));
+    }
+    let cx = unary.b.take_cx();
+    for (number, term) in terms.into_iter().enumerate() {
+        let value = ok(eval(&cx, &Env::empty(), term));
+        assert_eq!(unary.number(&cx, value), Some(big(number as u64 + 1)));
+    }
+}
+
+#[test]
+fn the_match_rule_agrees_with_the_unary_one() {
+    // `match n { zero => zero, succ(k) => k }` on every number up to the limit.
+    let mut binary = Prelude::new(true);
+    let mut terms = Vec::new();
+    for number in 0..=UP_TO {
+        let literal = binary.b.nat_lit(number);
+        let zero_body = binary.b.ctor(binary.zero);
+        let k = binary.b.var(0);
+        terms.push(binary.b.match_on(
+            literal,
+            binary.nat,
+            binary.nat_ty,
+            &[(binary.zero, zero_body), (binary.succ, k)],
+        ));
+    }
+    let cx = binary.b.take_cx();
+    for (number, term) in terms.into_iter().enumerate() {
+        let value = ok(eval(&cx, &Env::empty(), term));
+        let expected = big(number.saturating_sub(1) as u64);
+        assert_eq!(binary.number(&cx, value), Some(expected), "at {number}");
+    }
+
+    let mut unary = Prelude::new(false);
+    let mut terms = Vec::new();
+    for number in 0..=UP_TO {
+        let written = unary.unary(number);
+        let zero_body = unary.b.ctor(unary.zero);
+        let k = unary.b.var(0);
+        terms.push(unary.b.match_on(
+            written,
+            unary.nat,
+            unary.nat_ty,
+            &[(unary.zero, zero_body), (unary.succ, k)],
+        ));
+    }
+    let cx = unary.b.take_cx();
+    for (number, term) in terms.into_iter().enumerate() {
+        let value = ok(eval(&cx, &Env::empty(), term));
+        let expected = big(number.saturating_sub(1) as u64);
+        assert_eq!(unary.number(&cx, value), Some(expected), "at {number}");
+    }
+}
+
+/// Runs a global of two arguments on every pair up to the limit, once on
+/// closed numbers and once on `zero` and `succ`, and says the two agree with
+/// `expected`.
+fn two_arguments(pick: impl Fn(&Prelude) -> GlobalId, expected: impl Fn(u64, u64) -> u64) {
+    let mut binary = Prelude::new(true);
+    let global = pick(&binary);
+    let mut terms = Vec::new();
+    for left in 0..=UP_TO {
+        for right in 0..=UP_TO {
+            let a = binary.b.nat_lit(left);
+            let b = binary.b.nat_lit(right);
+            terms.push((left, right, binary.call(global, &[a, b])));
+        }
+    }
+    let cx = binary.b.take_cx();
+    for (left, right, term) in terms {
+        let value = ok(eval(&cx, &Env::empty(), term));
+        // The rule answers at once: the call never unfolds.
+        assert!(matches!(value, Value::Nat(_)), "{left} {right}: {value:?}");
+        assert_eq!(
+            binary.number(&cx, value),
+            Some(big(expected(left, right))),
+            "{left} {right}"
+        );
+    }
+
+    let mut unary = Prelude::new(false);
+    let global = pick(&unary);
+    let mut terms = Vec::new();
+    for left in 0..=UP_TO {
+        for right in 0..=UP_TO {
+            let a = unary.unary(left);
+            let b = unary.unary(right);
+            terms.push((left, right, unary.call(global, &[a, b])));
+        }
+    }
+    let cx = unary.b.take_cx();
+    for (left, right, term) in terms {
+        let value = ok(eval(&cx, &Env::empty(), term));
+        assert_eq!(
+            unary.number(&cx, value),
+            Some(big(expected(left, right))),
+            "{left} {right}"
+        );
+    }
+}
+
+#[test]
+fn the_add_rule_agrees_with_the_unary_one() {
+    two_arguments(|p| p.add, |left, right| left + right);
+}
+
+#[test]
+fn the_sub_rule_agrees_with_the_unary_one() {
+    two_arguments(|p| p.sub, |left, right| left.saturating_sub(right));
+}
+
+#[test]
+fn the_half_rule_agrees_with_the_unary_one() {
+    let mut binary = Prelude::new(true);
+    let mut terms = Vec::new();
+    for number in 0..=UP_TO {
+        let literal = binary.b.nat_lit(number);
+        terms.push(binary.call(binary.half, &[literal]));
+    }
+    let cx = binary.b.take_cx();
+    for (number, term) in terms.into_iter().enumerate() {
+        let value = ok(eval(&cx, &Env::empty(), term));
+        assert!(matches!(value, Value::Nat(_)), "{value:?}");
+        assert_eq!(binary.number(&cx, value), Some(big(number as u64 / 2)));
+    }
+
+    let mut unary = Prelude::new(false);
+    let mut terms = Vec::new();
+    for number in 0..=UP_TO {
+        let written = unary.unary(number);
+        terms.push(unary.call(unary.half, &[written]));
+    }
+    let cx = unary.b.take_cx();
+    for (number, term) in terms.into_iter().enumerate() {
+        let value = ok(eval(&cx, &Env::empty(), term));
+        assert_eq!(unary.number(&cx, value), Some(big(number as u64 / 2)));
+    }
+}
+
+#[test]
+fn the_nat_of_u64_rule_reads_a_machine_integer_as_a_number() {
+    let mut binary = Prelude::new(true);
+    let mut terms = Vec::new();
+    for number in 0..=UP_TO {
+        let literal = binary.b.u64_lit(number);
+        terms.push(binary.call(binary.nat_of_u64, &[literal]));
+    }
+    let biggest = binary.b.u64_lit(u64::MAX);
+    let last = binary.call(binary.nat_of_u64, &[biggest]);
+    let cx = binary.b.take_cx();
+    for (number, term) in terms.into_iter().enumerate() {
+        let value = ok(eval(&cx, &Env::empty(), term));
+        assert_eq!(binary.number(&cx, value), Some(big(number as u64)));
+    }
+    let value = ok(eval(&cx, &Env::empty(), last));
+    assert_eq!(binary.number(&cx, value), Some(big(u64::MAX)));
+
+    // Without the builtin, `nat` is the axiom it was declared as and the call
+    // is stuck.
+    let mut unary = Prelude::new(false);
+    let seven = unary.b.u64_lit(7);
+    let term = unary.call(unary.nat_of_u64, &[seven]);
+    let mut cx = unary.b.take_cx();
+    let value = ok(eval(&cx, &Env::empty(), term));
+    assert!(
+        matches!(value, Value::Rigid(Head::Global(_), _)),
+        "{value:?}"
+    );
+    assert_eq!(unary.show(&mut cx, &value, QuoteMode::Folded), "nat(7)");
+}
+
+#[test]
+fn numbers_past_the_machine_word_compute_in_binary() {
+    let mut p = Prelude::new(true);
+    let two_to_64 = big(1) << 64u32;
+    let big_term = p.b.big_nat_lit(two_to_64.clone());
+    let other = p.b.big_nat_lit(two_to_64.clone());
+    let sum = p.call(p.add, &[big_term, other]);
+
+    let big_term = p.b.big_nat_lit(two_to_64.clone());
+    let one = p.b.nat_lit(1);
+    let difference = p.call(p.sub, &[big_term, one]);
+
+    let big_term = p.b.big_nat_lit(two_to_64.clone());
+    let halved = p.call(p.half, &[big_term]);
+
+    let big_term = p.b.big_nat_lit(two_to_64.clone());
+    let head = p.b.ctor(p.succ);
+    let next = p.b.app(head, &[big_term]);
+
+    // `match 2^64 { zero => 0, succ(k) => k }` is one step, not 2^64 of them.
+    let big_term = p.b.big_nat_lit(two_to_64.clone());
+    let zero_body = p.b.nat_lit(0);
+    let k = p.b.var(0);
+    let taken = p.b.match_on(
+        big_term,
+        p.nat,
+        p.nat_ty,
+        &[(p.zero, zero_body), (p.succ, k)],
+    );
+
+    let mut cx = p.b.take_cx();
+    let show = |cx: &mut Cx, term: TermId| {
+        let value = ok(eval(cx, &Env::empty(), term));
+        let term = ok(quote(cx, Lvl(0), &value, QuoteMode::Folded));
+        lus_core::print::print_term(cx.store(), cx.signature(), &|_| "?".to_string(), term)
+    };
+    assert_eq!(show(&mut cx, sum), "36893488147419103232");
+    assert_eq!(show(&mut cx, difference), "18446744073709551615");
+    assert_eq!(show(&mut cx, halved), "9223372036854775808");
+    assert_eq!(show(&mut cx, next), "18446744073709551617");
+    assert_eq!(show(&mut cx, taken), "18446744073709551615");
+}
+
+#[test]
+fn a_builtin_that_is_not_set_fires_no_rule() {
+    let mut p = Prelude::new(false);
+    let three = p.b.nat_lit(3);
+    let four = p.b.nat_lit(4);
+    let term = p.call(p.add, &[three, four]);
+    let mut cx = p.b.take_cx();
+    let value = ok(eval(&cx, &Env::empty(), term));
+    // The call is glued, and nothing computed it: `add` is an ordinary
+    // definition here.
+    assert!(matches!(value, Value::Unfold(..)), "{value:?}");
+    assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "add(3, 4)");
+
+    // With the same term and the builtin set, the rule answers at once.
+    let mut p = Prelude::new(true);
+    let three = p.b.nat_lit(3);
+    let four = p.b.nat_lit(4);
+    let term = p.call(p.add, &[three, four]);
+    let mut cx = p.b.take_cx();
+    let value = ok(eval(&cx, &Env::empty(), term));
+    assert!(matches!(value, Value::Nat(_)), "{value:?}");
+    assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "7");
+}
+
+// ---- quoting ---------------------------------------------------------------
+
+/// What one snapshot file holds: a label and the text for each case.
+#[derive(Default)]
+struct Cases {
+    out: String,
+}
+
+impl Cases {
+    fn new() -> Self {
+        Cases::default()
+    }
+
+    fn add(&mut self, label: &str, text: &str) {
+        self.out.push_str("-- ");
+        self.out.push_str(label);
+        self.out.push('\n');
+        self.out.push_str(text);
+        self.out.push_str("\n\n");
+    }
+
+    fn check(&self, name: &str) {
+        let path: PathBuf = lus_testkit::repo_root()
+            .join("compiler/crates/lus_core/tests/snapshots/eval")
+            .join(format!("{name}.txt"));
+        lus_testkit::snapshot(&path, &self.out);
+    }
+}
+
+#[test]
+fn what_quoting_writes_back_out() {
+    let mut p = Prelude::new(false);
+    let mut cases = Cases::new();
+
+    // A function with a stuck `match` in it.
+    let n = p.b.binder(Mark::Many, "n", p.nat_ty);
+    let one = p.unary(1);
+    let head = p.b.global(p.add);
+    let body = p.b.var(0);
+    let call = p.b.app(head, &[one, body]);
+    let folded = p.b.lam(&[n], call);
+
+    // A local function, which quoting builds again binder by binder.
+    let m = p.b.binder(Mark::Many, "m", p.nat_ty);
+    let itself = p.b.var(1);
+    let argument = p.b.var(0);
+    let recursive = p.b.app(itself, &[argument]);
+    let local =
+        p.b.fix("again", &[m], p.nat_ty, recursive, Unfold::Transparent);
+
+    // A tuple keeps the type it was written with.
+    let first = p.b.binder(Mark::Many, "first", p.nat_ty);
+    let second = p.b.binder(Mark::Many, "second", p.nat_ty);
+    let tuple_ty = p.b.tuple_ty(&[first, second]);
+    let a = p.unary(1);
+    let b = p.unary(2);
+    let tuple = p.b.tuple(tuple_ty, &[a, b]);
+
+    // A stuck `match` with a catch-all: its body stands under no binder, and
+    // its name is the scrutinee itself (`lang.md` 2.6).
+    let k = p.b.binder(Mark::Many, "k", p.nat_ty);
+    let scrutinee = p.b.var(0);
+    let zero_body = p.b.ctor(p.zero);
+    let default_body = p.b.var(0);
+    let caught = p.b.match_full(
+        scrutinee,
+        Some(p.nat),
+        "k",
+        p.nat_ty,
+        &[Arm {
+            ctor: Some(p.zero),
+            names: &[],
+            body: zero_body,
+        }],
+        Some(default_body),
+    );
+    let catch_all = p.b.lam(&[k], caught);
+
+    // A stuck `match` whose branches compute: unfolded, each branch is
+    // evaluated under a fresh variable for every field it binds.
+    let j = p.b.binder(Mark::Many, "j", p.nat_ty);
+    let scrutinee = p.b.var(0);
+    let left = p.unary(1);
+    let right = p.unary(1);
+    let head = p.b.global(p.add);
+    let zero_body = p.b.app(head, &[left, right]);
+    let pred = p.b.var(0);
+    let inside = p.b.match_on(
+        scrutinee,
+        p.nat,
+        p.nat_ty,
+        &[(p.zero, zero_body), (p.succ, pred)],
+    );
+    let branches = p.b.lam(&[j], inside);
+
+    // A function type whose second binder mentions the first: quoting walks
+    // the telescope binder by binder, each type under the ones before it.
+    let sort = p.b.sort();
+    let t = p.b.erased("T", sort);
+    let t_var = p.b.var(0);
+    let x = p.b.binder(Mark::One, "x", t_var);
+    let result = p.b.var(1);
+    let dependent = p.b.pi(&[t, x], result);
+
+    // The global `add` itself, which folded is the name and nothing else.
+    let global = p.b.global(p.add);
+
+    let mut cx = p.b.take_cx();
+
+    let value = ok(eval(&cx, &Env::empty(), folded));
+    cases.add(
+        "a call under a binder, folded",
+        &p.show(&mut cx, &value, QuoteMode::Folded),
+    );
+    cases.add(
+        "the same, unfolded",
+        &p.show(&mut cx, &value, QuoteMode::Unfolded),
+    );
+
+    let value = ok(eval(&cx, &Env::empty(), local));
+    cases.add(
+        "a local function, folded",
+        &p.show(&mut cx, &value, QuoteMode::Folded),
+    );
+
+    let value = ok(eval(&cx, &Env::empty(), catch_all));
+    cases.add(
+        "a stuck match with a catch-all",
+        &p.show(&mut cx, &value, QuoteMode::Folded),
+    );
+
+    // A tuple keeps its type, which the surface never writes, so the case
+    // shows the type term the quoted tuple carries as well.
+    let value = ok(eval(&cx, &Env::empty(), tuple));
+    let term = ok(quote(&mut cx, Lvl(0), &value, QuoteMode::Folded));
+    cases.add("a tuple", &p.b.print_in(&cx, term));
+    let ty = match cx.store().term(term) {
+        Some(lus_core::term::Term::Tuple(ty, _)) => ty,
+        other => panic!("a tuple quoted as {other:?}"),
+    };
+    cases.add("the type that tuple carries", &p.b.print_in(&cx, ty));
+
+    let value = ok(eval(&cx, &Env::empty(), branches));
+    cases.add(
+        "a stuck match whose branches compute, unfolded",
+        &p.show(&mut cx, &value, QuoteMode::Unfolded),
+    );
+
+    let value = ok(eval(&cx, &Env::empty(), dependent));
+    cases.add(
+        "a function type whose result is its own binder",
+        &p.show(&mut cx, &value, QuoteMode::Folded),
+    );
+
+    let value = ok(eval(&cx, &Env::empty(), global));
+    cases.add(
+        "a transparent global, folded",
+        &p.show(&mut cx, &value, QuoteMode::Folded),
+    );
+
+    cases.check("values");
+}
+
+#[test]
+fn a_value_applied_by_hand_quotes_as_the_call_it_is() {
+    let mut p = Prelude::new(true);
+    let term = p.b.global(p.add);
+    let mut cx = p.b.take_cx();
+    let head = ok(eval(&cx, &Env::empty(), term));
+    let value = ok(apply(
+        &cx,
+        head,
+        vec![Value::Nat(big(3)), Value::Nat(big(4))],
+    ));
+    assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "7");
+}
