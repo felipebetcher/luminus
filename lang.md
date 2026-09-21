@@ -69,8 +69,15 @@ checker infers the smallest mark that works:
   token unconsumed, and that is reported.
 - **Loop state** (section 2.14) carries no mark either. It is counted like a
   binding, and an argument of a call to the loop counts at the mark of the
-  state variable that receives it. The checker takes the smallest marks that
-  check.
+  state variable that receives it. The checker starts with every state
+  variable erased and only raises marks, until each one covers the uses on
+  every path. Then it checks that a variable at `1` is used exactly once on
+  every path; when an owned value is not, the error names the path, not the
+  mark. One case has no use to count: a variable that is only ever passed on.
+  It is `1` when leaving it erased would leave its first value unconsumed
+  outside the loop, and erased when not. This only comes up in a loop with
+  no exit, because when a loop leaves, an owned value has to go somewhere,
+  and that is a use.
 - **Erased definitions** are inferred. The checker tries a definition's body in
   runtime mode. If it fails only because of erased-mode operations (matching an
   erased value, calling an erased definition), it checks the body in erased
@@ -81,7 +88,8 @@ checker infers the smallest mark that works:
 - **Lambdas** and **pattern variables** inherit marks from the expected type
   and from the constructor.
 
-`partial` is not inferred (section 2.8).
+Whether a definition may not end is inferred too (section 2.8). What is
+written is the word `unbounded` on the loop that causes it.
 
 ### 1.3 Rules
 
@@ -123,8 +131,8 @@ never shows in source.
 ```
 program ::= stmt*
 
-stmt    ::= [pub] [partial] name = expr ;                 definition
-          | [pub] [partial] name : expr = expr ;          definition with declared type
+stmt    ::= [pub] name = expr ;                           definition
+          | [pub] name : expr = expr ;                    definition with declared type
           | [pub] name : expr ;                           forward declaration
           | [pub] extern name : expr ;                    extern
           | pattern = expr ;                              irrefutable binding (inside blocks only)
@@ -144,8 +152,7 @@ expr    ::= Type
           | Ctor { name : expr, ... , .. expr }           record update
           | match expr [as name return expr] { branch, ... }
           | { stmt* }                                     block
-          | [partial] loop name ( state, ... ) [-> expr] [decreases expr] { stmt* }
-                                                          loop (section 2.14)
+          | loop name ( state, ... ) [-> expr] ends { stmt* }   loop (section 2.14)
           | expr op expr                                  machine operator (section 2.12)
           | ( expr )                                      grouping
           | name | Ctor | literal
@@ -155,6 +162,7 @@ op      ::= + | - | / | < | ==
 
 binder  ::= ( 0 | 1 | * ) name : expr
 state   ::= name [ : expr ] [ = expr ]
+ends    ::= decreases expr | unbounded
 path    ::= name . name { . name }
 ctor    ::= Ctor [ ( binder, ... ) ] [ : expr ]
 arg     ::= expr | name : expr
@@ -375,13 +383,14 @@ between constructors that both continue is a `match`, and a decision where
 one side leaves early is a binding with exits. A one-branch
 `match` stays legal, because the binding is defined by it.
 
-### 2.8 Termination and `partial`
+### 2.8 Termination
 
-Every definition is total unless it says `partial`. The core accepts one kind
-of recursion: structural recursion on an inductive argument, translated to
-the recursor. The argument of the recursive call is a piece of the argument
-received. Applying a field of function type gives a piece too: with
-`acc(below) = fuel;`, the value `below(less)` is a piece of `fuel`.
+Code ends unless it says otherwise, and only a `loop` can say otherwise. The
+core accepts one kind of recursion: structural recursion on an inductive
+argument, translated to the recursor. The argument of the recursive call is
+a piece of the argument received. Applying a field of function type gives a
+piece too: with `acc(below) = fuel;`, the value `below(less)` is a piece of
+`fuel`.
 
 Recursion on a measure is built from that, in the prelude and not in the
 core. `Acc(n)` says that every chain `n > m1 > m2 > ...` is finite. It has one
@@ -396,11 +405,24 @@ Such a function is total, so total code may call it, but the checker cannot
 unfold it past the point where it takes an unknown `fuel` apart. Its type is
 its specification.
 
-`partial` is written explicitly. A `partial` definition runs but is opaque:
-never unfolded, not allowed in types, not callable from a total definition,
-never erased. It is not inferred, unlike erasure, because totality is a
-guarantee every runtime function has by default; inferring `partial` when the
-termination check fails would drop that guarantee silently.
+A `function` that calls itself, directly or through a forward declaration,
+must do so structurally. Anything else is an error, and the message says to
+write a `loop`. A `loop` says how it ends: `decreases` with a measure, or
+`unbounded` (section 2.14). With neither it is an error, so a missing proof
+of termination is never silent.
+
+A definition **may not end** when it has an `unbounded` loop in it or calls
+a definition that may not end. The checker works this out; nothing is
+written on the definition. Such a definition runs, and runtime code calls it
+freely. It is opaque to the checker: never unfolded, not allowed in types,
+never erased, so it cannot stand for a proof. Without that rule
+`function bad() -> Empty` with a loop that never leaves would prove
+anything, since proofs are erased and never run. The error for such a use
+names the `unbounded` loop it comes from.
+
+There was a keyword for this on definitions. The guarantee is only ever
+dropped at a loop, and the word on the loop is visible where it happens.
+Repeating it on every caller up to `main` said nothing more.
 
 ### 2.9 Modules and visibility
 
@@ -591,6 +613,8 @@ parameters are the state, and calling the name is the back edge.
   from the expected type, as for `match`, or from `-> T`. There is no `break`
   and no `continue`: a binding with exits (section 2.7) leaves early, and
   `a && b` of C, where `b` needs the proof of `a`, is two of them in a row.
+  Several values leave as a tuple. The example after this list has both
+  ways out.
 - **Tail position.** The name may be called in tail position only, and
   anywhere else it is an error. The tail positions of a block are its last
   statement, the branches after `else` of any binding with exits in it, and,
@@ -605,18 +629,48 @@ parameters are the state, and calling the name is the back edge.
 - **Scope.** A rebind inside the body does not reach the enclosing block, as
   in a `match` branch. What the loop changed comes out in its value:
   `(found, vector) = loop search(...) { ... };`.
-- **Termination.** `decreases m` gives the measure, an erased `Nat` written
-  with the state variables. Every call to the name owes
-  `Lt(m after, m now)`. The checker fills it as a hole (section 3.1), and
-  when the measure does not go down the error is the counterexample: with
-  `search(vector, mid, upper, upper_ok)` above it is `lower = 0, upper = 1`.
-  A proof outside that fragment is passed by name:
-  `walk(next, tail, decreases: shorter(tail))`. The measure does not have to
-  be a machine number: a walk over a linked structure decreases
-  `length(rest)`, the erased list of what is left.
-- **`partial loop`** has no `decreases` and owes nothing. It is for a loop
-  that is not meant to end, and it is allowed only in a `partial` definition
-  (section 2.8). A `loop` without `partial` must have `decreases`.
+- **How it ends.** Every loop says it, in one of three ways. A loop that says
+  nothing is an error.
+- **`decreases m`** gives the measure, an erased `Nat` written with the state
+  variables. Every call to the name owes `Lt(m after, m now)`. The checker
+  fills it as a hole (section 3.1), and when the measure does not go down the
+  error is the counterexample: with `search(vector, mid, upper, upper_ok)`
+  above it is `lower = 0, upper = 1`. A proof outside that fragment is passed
+  by name: `walk(next, tail, decreases: shorter(tail))`. The measure does not
+  have to be a machine number: a walk over a linked structure decreases
+  `length(rest)`, the erased list of what is left. The measure on entry is
+  also a bound on the number of turns.
+- **`decreases _`** asks the checker for the measure. It tries a fixed list,
+  in this order, and takes the first one that goes down at every call:
+  `sub(nat(b), nat(a))` for each test `a < b` in the body with a side that
+  leaves; `nat(x)` for each `u64` state variable; `x` for each `Nat` one;
+  `length(x)` for each `List` one. The list is finite and each check is
+  decided, so this is a hole like any other: filled, or the error "cannot
+  infer the measure", and then the program writes it. The measure is erased,
+  so which one was found changes nothing that runs. Write it when the bound
+  on the turns should be read in the source.
+- **`unbounded`** has no measure and owes nothing. It is for a loop with no
+  proof that it ends: a server, or a loop that waits for a command to stop.
+  It may still leave. It makes the definition around it one that may not end
+  (section 2.8).
+
+```
+(found, vector) = loop find(vector, index: u64 = 0) decreases _ {
+    yes(in_range) = index < count else {
+        no(_) => (none, vector),                  // leaves: not found
+    };
+    (item, _, vector) = get(vector, index, copy_u64, in_bounds: _);
+    match item == key {
+        yes(_) => (some(index), vector),          // leaves: found
+        no(_) => find(vector, index + 1),         // goes around
+    };
+};
+
+loop serve(world, heap) unbounded {
+    world = puts(world, "tick");
+    serve(world, heap);                           // heap is only passed on: it is `1`
+};
+```
 
 `loop` adds nothing to the core. With `m1 ... mn` the inferred marks,
 
@@ -635,7 +689,8 @@ function name(m1 x1: T1, ..., mn xn: Tn, 0 fuel: Acc(m)) -> R {
 
 applied to `(e1, ..., en, wf_nat())`, where every call `name(a1, ..., an)` in
 `body` is `name(a1, ..., an, below(_))`. `Acc` and `wf_nat` are in the prelude
-(section 2.8). A `partial loop` is the same without `fuel`.
+(section 2.8). An `unbounded` loop is the same without `fuel`, and it is the
+one recursion the core takes on trust not to be structural.
 
 ## 3. Proofs
 
@@ -893,7 +948,7 @@ Recorded so the reasoning survives.
 | Lemmas are proved, not assumed | An unproved lemma is an axiom in disguise. |
 | Copyable scalars via `*` binders | The QTT-native way. `Copy(T)` stays a marker for `read`. |
 | Allocation consumes a `Heap` token, separate from `World` | Closes the "resource from nothing" hole; keeps memory libraries independent of effects. |
-| `partial` explicit | Totality is a default guarantee; dropping it must be visible. |
+| No keyword for non-termination on definitions; the loop says `unbounded` | Totality is still the default and dropping it is still visible, at the loop that drops it. Whether a definition may not end follows from that and is inferred. Writing it on every caller up to `main` added nothing. A `function` recurses structurally or not at all. |
 | `pub` per name and per constructor, private by default | Resources only leave through exported consumers. |
 | One `type` construct, constructor result type optional | Record, variant and empty are the same thing with one, many or no constructors. |
 | Implicit iff `0` and mentioned later; type formers explicit | What the checker can find, you do not write; what identifies a type, you always write. |
@@ -919,7 +974,8 @@ Recorded so the reasoning survives.
 | `loop` is a function called where it is written; the back edge is a call | A loop must give, at the back edge, the new value of every state variable and the new proof of every fact about them. There is no SMT solver to find those proofs again, so they are passed by hand, and an argument list is where they go. It is also what the backend builds: a block with parameters. ATS has both forms and recommends this one. |
 | No mutable variables | The type of a resource is its state and changes at almost every operation: `perm` has four types in `push`. An assignment that may change the type is a rebind. Mutation that is real is in memory, through `write`. |
 | The name of a `loop` is callable in tail position only, and that is checked | Constant stack is what makes it a loop, so the reader must not have to check it. There are no implicit destructors, so nothing runs after the call and every syntactic tail call is a real one. A `function` may still recurse on the stack. |
-| Loop state carries no marks, and types only where they are the invariant | Section 1.2 already says marks are written where there is no body. The type of the first value is right whenever it mentions no other state variable. A wrong guess is a type error at the first call, never unsound. |
+| Loop state carries no marks, and types only where they are the invariant | Section 1.2 already says marks are written where there is no body. The type of the first value is right whenever it mentions no other state variable. A wrong guess is a type error at the first call, never unsound. A variable that is only passed on has no use to count, since that use counts at its own mark. It is `1` exactly when erasing it would strand its first value, which only a loop with no exit can do. |
+| Every loop says how it ends, and `decreases _` tries a fixed list of measures | A loop with no clause is an error, so termination is never dropped by forgetting. Writing the width of a range on every loop is noise, so the checker may be asked. The list is finite and each check is decided: a hole like any other, filled or "cannot infer". |
 | `decreases` is sugar over `Acc` in the prelude, and the proof is a hole | The core keeps one kind of recursion, and the trusted base does not grow: termination is a library, like memory. The word is the one Dafny, Verus and F\* use, which is what the target writer has seen. A symbol was considered: the grammar grows by the same production, and `<-` already means bind or assign elsewhere. |
 | No `for` and no iterator protocol in the language | `for x in v` calls a user's `next` that nobody wrote down, and finding that `next` is instance search. An iterator over a `Vec` is a resource, so every exit has to say where it goes, and then it is loop state. The bounds check that iterators remove in Rust is already gone here. A protocol can be a library convention used inside a `loop`. |
 | Field paths, with usage counted per path | Taking a record apart and building it again to touch one field was most of the text in `vec.lus`. A record is its fields, so ownership splits by field. It is defined by the irrefutable binding and the constructor, and it closes a gap: record update did not say where a replaced owned field went. |
