@@ -84,7 +84,7 @@ codes! {
     /// A path on a value whose type has no field of that name.
     NO_SUCH_FIELD = 2011, "a value has no such field";
     /// A block whose last statement is a binding and so has no value.
-    BLOCK_ENDS_WITH_BINDING = 2012, "a block ends with a binding";
+    BLOCK_ENDS_WITH_BINDING = 2012, "a block does not end with an expression";
     /// A `match` on a value of a declared type, or of no inductive type.
     MATCH_WITHOUT_CONSTRUCTORS = 2013, "a match on a value whose type has no constructors to look at";
     /// A constructor that fits the scrutinee and that no branch takes.

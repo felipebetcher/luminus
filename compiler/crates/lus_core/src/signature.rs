@@ -130,6 +130,19 @@ impl Signature {
         Ok(())
     }
 
+    /// Replaces the type of a global. The elaborator does this once, at the
+    /// end of a definition, with the type it declared and every metavariable
+    /// that the body solved written out: a stored type never holds a solved
+    /// meta.
+    pub fn set_global_ty(&mut self, id: GlobalId, ty: TermId) -> Result<(), CoreError> {
+        let decl = self
+            .globals
+            .get_mut(id.index() as usize)
+            .ok_or(CoreError::BadId)?;
+        decl.ty = ty;
+        Ok(())
+    }
+
     /// How many globals the signature holds.
     pub fn global_count(&self) -> u32 {
         count(self.globals.len())
