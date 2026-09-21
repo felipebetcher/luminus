@@ -209,7 +209,7 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M5.B6 | done |
 | M5.B5 | done: reviewed, its round merged |
 | M5.B7 | done: reviewed, its round merged |
-| M6.B1 | done; reviewed (1218 prototypes against `clang`: one case wrong on x86-64; one walk with no bound); the round is running |
+| M6.B1 | done: reviewed (1218 prototypes against `clang`), its round merged. Track B of M6 is closed |
 | M3.1 | done (reviewed, round merged) |
 | M3.2, M3.3, M3.4 | done |
 | M3.5 | done: 51 cases, 9 of them wait for part C of M2 |
