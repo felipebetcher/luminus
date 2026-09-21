@@ -478,8 +478,8 @@ fn a_literal_and_the_constructors_of_nat_are_one_value() {
 
 #[test]
 fn a_literal_against_a_nat_of_another_module_is_no_builtin() {
-    // Only the `Nat` of `prelude` counts (m2.md B12), so a literal has no
-    // type to take here.
+    // Only the `Nat` of `prelude` counts (m2.md B12). This `Nat` is a known
+    // type of another kind, so the literal is a mismatch (m2.md B1).
     let out = run(&[
         ("lib/prelude.lus", ""),
         (
@@ -487,7 +487,7 @@ fn a_literal_against_a_nat_of_another_module_is_no_builtin() {
             "pub Nat = type Nat { zero; succ(* pred: Nat); };\npub bad: Nat = 1;\n",
         ),
     ]);
-    assert_eq!(out.codes(), vec!["LUS2002"]);
+    assert_eq!(out.codes(), vec!["LUS2001"]);
 }
 
 #[test]

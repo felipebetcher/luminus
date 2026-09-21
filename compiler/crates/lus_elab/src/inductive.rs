@@ -34,7 +34,7 @@ use crate::call::{Binders, match_arguments};
 use crate::ctx::{CtorInfo, Ctx, Position, SelfFunction, TypeInfo};
 use crate::error::{Elab, ElabError};
 use crate::expr::{check, infer};
-use crate::function::{implicit_binders, mark_of};
+use crate::function::{Mentions, implicit_binders, mark_of};
 use crate::items::ItemRef;
 use crate::top::{self, Builtin};
 
@@ -228,7 +228,7 @@ fn constructor(
 ) -> Elab<Made> {
     let written = ctx.binders(ctor.fields.unwrap_or(Range::EMPTY));
     let flags = match ctx.ast() {
-        Some(ast) => implicit_binders(ast, &written, ctor.result),
+        Some(ast) => implicit_binders(ast, &written, ctor.result, Mentions::Bare),
         None => vec![false; written.len()],
     };
     let outer = ctx.locals_len();
