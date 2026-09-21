@@ -357,7 +357,9 @@ source, whose two sides are stuck calls of the same defined function and
 that mentions an erased unknown. It replaces it by one equation for each
 pair of arguments, left to right, and goes on. It never goes back on a
 step: when the new equations fail, the error is the mismatch of the
-equation it started from.
+equation it started from. An equation that still waits when the definition
+ends is not a mismatch, since nothing showed it false: the error is "cannot
+infer" for the oldest unknown left, with the equations that wait on it.
 
 `_` in place of an expression is a hole: the checker finds the value. It
 tries unification first. In a runtime position that is all it tries, because
@@ -1571,6 +1573,7 @@ Recorded so the reasoning survives.
 | A binding whose value may not end is at least `1` | The value runs, so what it returns exists. Dropping it without a word would be the one silent leak in the language. `match absurd { };` is one line. |
 | Three codes for "this only works erased" | A model has to tell "I forgot a mark" (LUS4001 at `0`) from "this lemma cannot run" (LUS4002) and from "this value is not there to look at" (LUS4003). The repairs differ: add a mark, move the call into a type or a proof argument, or pass a runtime test. |
 | Codes that start with 9 are limits of the compiler | A model that reads LUS2001 repairs its program. One that reads "too deep" or "not built yet" must not: nothing in the program is wrong, and a repair would make it worse. A family of its own says so in the first digit. |
+| An equation that waits to the end is "cannot infer", not a mismatch | It waits because an unknown is open, and nothing showed its two sides different. "Type mismatch" between two types with unknowns in them sends the writer to repair a type that may be right. "Cannot infer", at the hole or the call that made the unknown, with the waiting equations, says what to write: the argument by name. |
 
 ## 8. Open
 
@@ -1662,18 +1665,18 @@ and the compiler has a test that reads it.
 | LUS1008 | a module is used as a value | The `import` that makes the name a module. |
 | LUS1009 | a definition and its forward declaration disagree on pub | The declaration. |
 | LUS2001 | type mismatch | Both types in normal form and the first argument where they differ. When section 3.4 was tried, the equation it could not prove, with what LUS3001 and LUS3002 show. |
-| LUS2002 | cannot infer | The expected type of the hole, and the unknown that stayed open. |
-| LUS2003 | unreachable branch | The earlier branch that covers it. When that branch is a bare name, the message says that the name is a variable here because the type has no such constructor. |
+| LUS2002 | cannot infer | The expected type of the hole, the unknown that stayed open, and each equation that still waits on it. |
+| LUS2003 | unreachable branch | The earlier branch that covers it. When that branch is a bare name, the message says that the name is a variable here because the type has no such constructor. When no branch covers it and the indices rule the constructor out, the two indices that cannot be equal. |
 | LUS2004 | ambiguous constructor | The types in scope that have it. |
 | LUS2005 | cannot decide whether a constructor fits | The constructor and the equation between indices that no rule of 2.6 fits. The message says to move the `match` into a helper function that takes the index as a parameter. |
 | LUS2006 | universe levels form a cycle | The definitions along the cycle, each with the use that put it there. |
 | LUS2007 | a path on a permission whose stored value is not taken apart | The state as it is, and the binding to write. |
-| LUS2008 | wrong number of arguments | The explicit parameters, by name, and how many arguments came. |
+| LUS2008 | wrong number of arguments | The explicit parameters, by name, and how many arguments came. The same for the parameters of a lambda and the fields of a tuple value. |
 | LUS2009 | no implicit parameter of that name | The name, and the implicit parameters of what is called. |
 | LUS2010 | a value that is not a function is called | Its type. |
 | LUS2011 | a value has no such field | The type, and its fields when it has any, the closest first. |
 | LUS2012 | a block ends with a binding | The binding. A block's value is its last statement. |
-| LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `extern` or `axiom`. |
+| LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `extern` or `axiom`, or what it is when it is not a declared type: a function type, `Type`. |
 | LUS2014 | a constructor has no branch | The constructors that fit and have none. |
 | LUS2015 | a u64 literal does not fit | The literal. |
 | LUS2016 | an operator cannot be used here | The reason: a type or an erased argument has no statement to put the operator in front of, or `/` has something other than the literal `2` on its right. |
