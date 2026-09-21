@@ -1,0 +1,182 @@
+# Execution plan
+
+`compiler.md` says what the compiler is. This folder says how it gets built:
+who does what, in which order, and what "done" means.
+
+- `README.md` (this file): the protocol, the roadmap, the gates.
+- `m0.md`: milestone 0, defined to the last detail.
+- `m1.md`: milestone 1, defined to the last detail.
+- `m2.md` and later: written at their gate (section 4), not before.
+
+## 1. Roles
+
+**The orchestrator** is the main session. It takes every decision. It writes
+the milestone files, briefs the agents, runs the acceptance commands, reads
+every diff, and is the only one that edits `lang.md`, `compiler.md`, the `.lus`
+files and this folder.
+
+**An implementer** is an Opus agent. It gets one work package (WP), builds it,
+and reports. It decides nothing about the language or the architecture.
+
+**A reviewer** is a second Opus agent with no context from the implementer. It
+reads the diff of a WP against the milestone file and reports defects. It is
+used for the WPs marked *review* in the milestone files.
+
+## 2. The rules every implementer gets
+
+These go into every brief, word for word.
+
+1. Read `CLAUDE.md`, the milestone file, and the sections of `lang.md` that your
+   WP names. Read the code that exists in `compiler/` before you add to it.
+2. You own the paths your WP lists. Do not edit any other file. Never edit
+   `lang.md`, `compiler.md`, `compiler/plan/`, `examples/` or `comparison/`.
+3. When the milestone file and `lang.md` disagree, or something you need is not
+   decided, stop and report the question. Do not guess and do not pick.
+   A wrong guess costs more than a pause.
+4. No new dependency. The milestone file lists every crate that may be used.
+5. No `unsafe`. No `unwrap`, `expect`, indexing that can panic, or `panic!` on
+   a path that user input can reach. A malformed source file gives
+   diagnostics, never a crash.
+6. No hash map iteration may reach any output. Use a `Vec`, a `BTreeMap`, or
+   sort before you print.
+7. Every public item has a doc comment of one or two plain sentences. Code
+   comments say why, not what. English, short sentences.
+8. Tests come with the code, in the same WP. The WP lists the least that must
+   be tested; add what you need to be sure.
+9. Before you report, run `compiler/check.sh` and paste its last lines. It must
+   pass: format, clippy with warnings as errors, all tests.
+10. Do not commit. Report: what you built, what you tested, anything the
+    milestone file got wrong or left out, and every place you were unsure.
+
+## 3. The cycle of one work package
+
+1. The orchestrator starts the implementer with the brief: section 2, the WP
+   text, and the list of files to read.
+2. The implementer reports.
+3. The orchestrator runs `compiler/check.sh` and the WP's acceptance commands
+   itself, and reads the whole diff.
+4. For a *review* WP, a reviewer reads the diff. Its findings go back to the
+   same implementer, which keeps its context.
+5. A question from rule 3 is answered by the orchestrator. When the answer is
+   a rule of the language, it goes into `lang.md` with a row in section 7
+   first, then into the milestone file, then back to the implementer.
+6. When everything passes, the orchestrator commits the WP as one commit on the
+   branch `compiler`, in the form `feat(compiler): M0.3 parser`. A change to
+   `lang.md` is a commit of its own, `docs(lang): ...`.
+
+One agent builds one WP, never a whole milestone. A WP is sized so that one
+agent finishes it in one session with its context to spare: one crate or one
+part of a crate, a few hundred to about fifteen hundred lines with tests.
+
+WPs run in waves. The WPs of a wave run at the same time, each agent in its
+own git worktree cut from the commit that closed the wave before, so a file
+that one agent has half written never breaks the build of another. Three
+things make a wave safe, and a milestone file has to provide them:
+
+- each WP of the wave owns files that no other WP of the wave touches;
+- every file that two of them would need, such as a `lib.rs`, a manifest or a
+  small shared type, was made by an earlier wave;
+- a WP that depends on code of the same wave is built on a stub with the final
+  signature, made by an earlier wave.
+
+A wave ends with the orchestrator merging its worktrees and running
+`compiler/check.sh` on the result. The last wave of a milestone is one
+integration WP that makes the parts agree.
+
+Tests and code are written apart where the milestone file is exact enough:
+one agent writes the failing files from the specification while another
+writes the code. When they disagree, one of them misread the specification or
+the specification has a gap, and both are worth finding.
+
+## 4. Gates
+
+A gate is work the orchestrator does before a milestone opens. No implementer
+starts a milestone whose gate is not closed.
+
+| Gate | Opens | The orchestrator writes | When |
+|---|---|---|---|
+| G0 | M0 | `m0.md` | done |
+| G1 | M1 | `m1.md` | done |
+| G2 | M2 | `m2.md`: the core term language as Rust types, the value representation, one elaboration rule for each surface form, the metavariable context, unification with the pinned step of 2.3, pattern compilation, the ladder of `prelude.lus` sections used as targets | while M0 and M1 are built |
+| G3 | M3 | `m3.md`: the usage algorithm per path, positivity, the piece relation as code-level rules, may-not-end, the universe graph, the erased fixpoint. One failing `.lus` file for each error of phases 4 and 5, written first | while M2 is built |
+| G4 | M4 | `m4.md`: the constraint language of 3.1, the certificate format as Rust types, the engine chosen by a measured spike, the closure with its proof forest, 3.3, 3.4, `decreases _`. Before it: the integer layer of `lang.md` section 8 is written | while M3 is built |
+| G5 | M5 | `m5.md`: erasure, monomorphization, layout, the runtime IR as Rust types, the LLVM IR shape for each IR node, the instruction table | after M4 passes on the whole library |
+| G6 | M6 | `m6.md`: the attribute table as code-level rules, the two C ABIs, the parity method and its golden files | while M5 is built |
+
+Each gate also writes the worked examples that `compiler.md` section 6 lists as
+missing, for the features its milestone implements, so that no feature is
+built without a program that uses it.
+
+A milestone file is complete when an implementer can build every WP in it
+without asking a question about intent. The test of a gate is the number of
+rule 3 questions its milestone produces. The target is zero.
+
+## 5. Roadmap
+
+| | Scope | Crates | Done when |
+|---|---|---|---|
+| M0 | Workspace, diagnostics, lexer, parser, `lus` command, syntax tests | `lus_testkit`, `lus_diag`, `lus_syntax`, `lus_cli` | Every `.lus` file in the repository parses to a snapshot. Every syntax error code has a failing file. No prefix of any corpus file makes the parser panic |
+| M1 | Module graph, top-level names, imports and visibility | `lus_elab` begins | `lus check --root examples` on all eleven files reports nothing. Every phase 1 code has a failing file |
+| M2 | Core, evaluation, conversion, elaboration, unification, dependent `match` | `lus_core`, `lus_elab` | `prelude.lus` checks, section by section, up the ladder that G2 fixes |
+| M3 | Usage, positivity, termination, may-not-end, universes, erased inference | `lus_core` | Phase 4 and 5 failing files fail with the right code. `prelude.lus` and `machine.lus` pass every pass |
+| M4 | 3.1 with certificates, 3.2, 3.3, 3.4, `decreases _` | `lus_decide`, `lus_core` | The whole library and `comparison/` check. `lus check` on the tree runs in under a second |
+| M5 | Erasure, monomorphization, layout, runtime IR, LLVM IR, `clang` | `lus_backend` | `hello.lus` and `rc_main.lus` run and print what they should |
+| M6 | Attributes from proofs, C ABI, `--no-attributes`, parity | `lus_backend` | The hot loop of `binary_search.lus` matches or beats the C file. The suite passes with and without attributes |
+
+### Two tracks after M1
+
+The front of the compiler is a chain: M2 needs M1, M3 needs the core of M2, M4
+needs both. The back is not on that chain. The runtime IR of M5 is a data
+type, and everything after it (layout, the LLVM IR text, the instruction
+table, `clang`, the C ABI, the attributes of M6) can be built and tested on
+runtime IR programs written by hand, long before the checker can produce one.
+So there are two tracks:
+
+- **Track A:** M2, M3, M4, as above.
+- **Track B:** the back half of M5 and all of M6 but the parity gate. It opens
+  when the orchestrator has written the runtime IR as Rust types (the first
+  part of G5), which comes after G2 because G2 is on the longer chain.
+
+The tracks meet at erasure and monomorphization, which turn a checked core
+program into runtime IR. That is the front half of M5 and it waits for M4.
+
+Inside the front track the width of a wave is two or three. In M2 the core
+(terms, evaluation, conversion) and the inductive declarations can be built
+next to the failing files of the phase. In M4 the three procedures (3.1, 3.2,
+3.3) share nothing and are one wave of three, with the certificate checker as
+a fourth. The gates fix the exact waves.
+
+What limits the speed is not the number of agents. It is the orchestrator:
+every wave needs its milestone file written before and its diffs read after.
+That is why the gates are written while the wave before them is being built.
+
+### What is known about the far milestones
+
+Enough is fixed to keep M0 and M1 from painting them into a corner.
+
+- **M2.** Local names are resolved by the elaborator, in its context, not by
+  a pass before it: whether a bare name in a pattern is a constructor or a
+  variable depends on the type being matched (`lang.md` 2.6). The same holds
+  for every rewrite of 2.7, 2.10, 2.12 and 2.14: a path needs the record's
+  type, an irrefutable binding needs the constructors. So there is no
+  separate desugaring phase. The elaborator takes the AST of M0 as it is.
+  M2 is about eight WPs: core terms and printing; values, evaluation,
+  conversion, binary `Nat`; inductive declarations; expressions with
+  implicit and named arguments; metavariables and unification; `match`;
+  blocks, paths, tuples, lambdas and loops; the ladder up `prelude.lus`.
+- **M3.** Every pass reads the core and nothing else. The core keeps an
+  `Origin` number on each term, and the driver maps it to a span, so
+  `lus_core` never depends on `lus_diag`.
+- **M4.** The search lives in `lus_decide` and returns data. The certificate
+  checker lives in `lus_core`. A spike at G4 runs both engines of `compiler.md`
+  on the goals of the library and picks one.
+- **M5 and M6.** `clang` 21 is what this machine has. The supported range is
+  fixed at G5 by testing, not now.
+
+## 6. Status
+
+| WP | State |
+|---|---|
+| M0.0 to M0.7 | not started |
+| M1.1 to M1.3 | not started |
+| G2, first part of G5 | not started |
