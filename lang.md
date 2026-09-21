@@ -402,6 +402,15 @@ The checker classifies each parameter as a *parameter* (the same variable in
 every constructor's result) or an *index* (varies). Constructor fields may
 introduce erased variables for indices, like `k` above.
 
+The parameters are a prefix: once one is an index, the ones after it are
+too. The classification is read off the text of the results, like the
+implicit parameters of 2.3, so it never depends on what the checker
+inferred. Inside the constructors only the parameters are names. The name of
+an index stands for nothing there: a constructor binds its own field for
+it, as `le_step` binds `k`. So a constructor of a type that has an index
+writes its result type. With it omitted there would be nothing to put at
+the index.
+
 A type with one constructor is a record; a type with several is a variant; a
 type with none (`Empty`) has no values. There is no other construct.
 
@@ -1578,6 +1587,7 @@ Recorded so the reasoning survives.
 | Codes that start with 9 are limits of the compiler | A model that reads LUS2001 repairs its program. One that reads "too deep" or "not built yet" must not: nothing in the program is wrong, and a repair would make it worse. A family of its own says so in the first digit. |
 | An equation that waits to the end is "cannot infer", not a mismatch | It waits because an unknown is open, and nothing showed its two sides different. "Type mismatch" between two types with unknowns in them sends the writer to repair a type that may be right. "Cannot infer", at the hole or the call that made the unknown, with the waiting equations, says what to write: the argument by name. |
 | A runtime unknown is solved only by what holds where it stands | In the branch where `b` is `a`, `?m = succ(a)` and `?m = succ(b)` are the same equation, and outside it they are two programs. An erased unknown may take either: it is checked and never runs. A runtime one that takes either makes what runs depend on how an equation was spelled. So it waits, and "cannot infer" asks the writer for the value. |
+| Inside a constructor only the parameters of the type are names | A field of a constructor is kept under the parameters, which every value of the type shares. An index differs from value to value, so its name in the header could only mean a hidden field of each constructor that uses it. Hidden fields are what this language does not have: the constructor writes `k: Nat` and the reader sees it. |
 
 ## 8. Open
 
@@ -1593,6 +1603,10 @@ No rule is open. What follows is decided (section 7) and not written yet.
   the item above. Only static data is born frozen: a heap block that was
   frozen could never be freed, since `free_array` wants `whole`, and its
   `Block` would have nowhere to go.
+- A `type` inside a function that mentions a variable of the function. The
+  type would have to take that variable as one more parameter. Until then
+  the compiler says LUS9001, and a local `type` that mentions nothing
+  outside itself works.
 - Views of the containers over half a permission, so that two parts of a
   program read one `Vec`.
 - A lint for `*` on a field whose type is a resource. The checker cannot
