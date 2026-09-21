@@ -125,13 +125,18 @@ fn call(
     Ok((term, result))
 }
 
-/// Matches arguments to a telescope: m2.md B6 steps 2 and 4.
+/// Matches arguments to a telescope: m2.md B6 steps 2, 3b and 4.
 ///
-/// Step 2 walks the binders left to right: an implicit binder with an argument
-/// by name takes it now, and every other binder takes a fresh metavariable.
-/// `between` then runs, which is where a call puts its expected type. Step 4
-/// checks the positional arguments and makes each one equal to the
-/// metavariable that stood for it.
+/// Step 2 walks the binders left to right and gives every one of them a fresh
+/// metavariable, named or not, implicit or explicit. `between` then runs,
+/// which is where a call unifies its result type with the expected one and a
+/// constructor its result indices. Step 3b checks the arguments by name, in
+/// the order they were written, and step 4 the positional ones; each one is
+/// made equal to the metavariable that stood for it.
+///
+/// The arguments are checked only after `between`, so that an argument that
+/// takes its type from where it is used knows everything the expected type
+/// can tell (m2.md B6 step 3b).
 pub fn match_arguments(
     ctx: &mut Ctx,
     binders: &Binders,
@@ -146,7 +151,9 @@ pub fn match_arguments(
         .telescope(binders.telescope)
         .ok_or(CoreError::BadId)?
         .to_vec();
-    let mut named: Vec<Option<ExprId>> = vec![None; list.len()];
+    // The arguments by name, in the order they were written, and the binder
+    // each one goes to.
+    let mut by_name: Vec<(usize, ExprId)> = Vec::new();
     let mut positional: Vec<ExprId> = Vec::new();
     for arg in args {
         let Some(name) = arg.name else {
@@ -167,21 +174,11 @@ pub fn match_arguments(
                 "what is called",
             ));
         };
-        if named.get(at).copied().flatten().is_some() {
-            let text = ctx.text(name.sym).to_string();
+        if by_name.iter().any(|(taken, _)| *taken == at) {
             let loc = ctx.loc_of_span(name.span);
-            return Err(ElabError::of(
-                Diagnostic::new(
-                    codes::NO_IMPLICIT_PARAMETER,
-                    loc,
-                    format!("`{text}` is given twice"),
-                )
-                .with_data("name", Data::str(text)),
-            ));
+            return Err(given_twice(ctx, loc, ctx.text(name.sym), &list));
         }
-        if let Some(slot) = named.get_mut(at) {
-            *slot = Some(arg.value);
-        }
+        by_name.push((at, arg.value));
     }
     let explicit = list.iter().filter(|binder| !binder.implicit).count();
     if explicit != positional.len() {
@@ -196,38 +193,21 @@ pub fn match_arguments(
         ));
     }
 
-    // Step 2.
+    // Step 2: every binder takes a fresh metavariable, named or not. An
+    // erased binder makes an `Erased` one, which is every implicit binder and
+    // so every one an argument by name goes to.
     let mut values: Vec<Value> = Vec::with_capacity(list.len());
-    let mut terms: Vec<Option<TermId>> = vec![None; list.len()];
-    let mut metas: Vec<Option<Value>> = vec![None; list.len()];
-    for (at, binder) in list.iter().enumerate() {
+    let mut terms: Vec<Option<TermId>> = Vec::with_capacity(list.len());
+    let mut metas: Vec<Value> = Vec::with_capacity(list.len());
+    for binder in &list {
         let env = binders.env.extend(values.iter().cloned());
         let ty = ctx.eval_in(&env, binder.ty)?;
         let was = position_of(ctx, binder.mark);
-        let made = match named.get(at).copied().flatten() {
-            Some(arg) => {
-                let term = check(ctx, arg, &ty)?;
-                let value = ctx.eval(term)?;
-                if let Some(slot) = terms.get_mut(at) {
-                    *slot = Some(term);
-                }
-                value
-            }
-            None => {
-                let (term, value) = ctx.fresh_meta(&ty, origin)?;
-                if let Some(slot) = terms.get_mut(at) {
-                    *slot = Some(term);
-                }
-                if binder.implicit {
-                    // Nothing stands for it: unification alone decides it.
-                } else if let Some(slot) = metas.get_mut(at) {
-                    *slot = Some(value.clone());
-                }
-                value
-            }
-        };
+        let (term, value) = ctx.fresh_meta(&ty, origin)?;
         ctx.set_position(was);
-        values.push(made);
+        terms.push(Some(term));
+        metas.push(value.clone());
+        values.push(value);
     }
 
     // Step 3 of a call.
@@ -235,7 +215,15 @@ pub fn match_arguments(
         between(ctx, &values)?;
     }
 
-    // Step 4.
+    // Step 3b: the arguments by name, in the order they were written.
+    for (at, arg) in by_name {
+        let Some(binder) = list.get(at) else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        given(ctx, binders, &metas, at, arg, &mut terms, *binder)?;
+    }
+
+    // Step 4: the positional arguments, left to right.
     let mut next = 0;
     for (at, binder) in list.iter().enumerate() {
         if binder.implicit {
@@ -245,28 +233,45 @@ pub fn match_arguments(
             break;
         };
         next += 1;
-        let env = binders.env.extend(values.iter().take(at).cloned());
-        let ty = ctx.eval_in(&env, binder.ty)?;
-        let was = position_of(ctx, binder.mark);
-        let term = check(ctx, arg, &ty)?;
-        let value = ctx.eval(term)?;
-        ctx.set_position(was);
-        if let Some(meta) = metas.get(at).cloned().flatten() {
-            // The elaborator never solves a meta itself (m2.md B2): the
-            // argument and what stood for it are one equation like any other,
-            // and the ones that wait are tried again after it.
-            let here = ctx.origin_of_expr(arg);
-            ctx.unify(here, &value, &meta)?;
-        }
-        if let Some(slot) = terms.get_mut(at) {
-            *slot = Some(term);
-        }
+        given(ctx, binders, &metas, at, arg, &mut terms, *binder)?;
     }
     let terms = terms.into_iter().flatten().collect::<Vec<TermId>>();
     if terms.len() != list.len() {
         return Err(ElabError::Core(CoreError::Arity));
     }
     Ok(Matched { terms, values })
+}
+
+/// One argument, by name or by position: it is checked against the type of
+/// its binder, under the values of the binders before it, and made equal to
+/// the metavariable that stood for it.
+fn given(
+    ctx: &mut Ctx,
+    binders: &Binders,
+    metas: &[Value],
+    at: usize,
+    arg: ExprId,
+    terms: &mut [Option<TermId>],
+    binder: Binder,
+) -> Elab<()> {
+    let before = metas.get(..at).unwrap_or_default().iter().cloned();
+    let env = binders.env.extend(before);
+    let ty = ctx.eval_in(&env, binder.ty)?;
+    let was = position_of(ctx, binder.mark);
+    let term = check(ctx, arg, &ty)?;
+    let value = ctx.eval(term)?;
+    ctx.set_position(was);
+    if let Some(meta) = metas.get(at) {
+        // The elaborator never solves a meta itself (m2.md B2): the argument
+        // and what stood for it are one equation like any other, and the ones
+        // that wait are tried again after it.
+        let here = ctx.origin_of_expr(arg);
+        ctx.unify(here, &value, meta)?;
+    }
+    if let Some(slot) = terms.get_mut(at) {
+        *slot = Some(term);
+    }
+    Ok(())
 }
 
 /// An erased binder takes its argument in an erased position (m2.md B2). The
@@ -293,6 +298,28 @@ fn not_a_function(ctx: &mut Ctx, callee: ExprId, ty: &Value) -> ElabError {
     )
 }
 
+/// LUS2009: one implicit binder given twice. It shows the implicit names as
+/// the other LUS2009 does (`lang.md` section 10).
+fn given_twice(ctx: &Ctx, at: Loc, name: &str, list: &[Binder]) -> ElabError {
+    ElabError::of(
+        Diagnostic::new(
+            codes::NO_IMPLICIT_PARAMETER,
+            at,
+            format!("`{name}` is given twice"),
+        )
+        .with_data("name", Data::str(name))
+        .with_data("implicit", Data::List(implicit_names(ctx, list))),
+    )
+}
+
+/// The names of the implicit binders of a telescope, in order.
+fn implicit_names(ctx: &Ctx, list: &[Binder]) -> Vec<Data> {
+    list.iter()
+        .filter(|binder| binder.implicit)
+        .map(|binder| Data::Str(ctx.text_of(binder.name)))
+        .collect()
+}
+
 /// LUS2009: a name that is no implicit binder of what it is given to. A call
 /// and a lambda both raise it, so it takes the place and the words and no
 /// node of the tree.
@@ -303,11 +330,6 @@ pub(crate) fn no_implicit(
     list: &[Binder],
     what: &str,
 ) -> ElabError {
-    let implicit: Vec<Data> = list
-        .iter()
-        .filter(|binder| binder.implicit)
-        .map(|binder| Data::Str(ctx.text_of(binder.name)))
-        .collect();
     ElabError::of(
         Diagnostic::new(
             codes::NO_IMPLICIT_PARAMETER,
@@ -315,7 +337,7 @@ pub(crate) fn no_implicit(
             format!("`{name}` is no implicit parameter of {what}"),
         )
         .with_data("name", Data::str(name))
-        .with_data("implicit", Data::List(implicit)),
+        .with_data("implicit", Data::List(implicit_names(ctx, list))),
     )
 }
 

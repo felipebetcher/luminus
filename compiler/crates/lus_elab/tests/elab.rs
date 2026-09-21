@@ -357,6 +357,9 @@ fn an_implicit_argument_given_twice_is_an_error() {
     let out = with_calls("pub n: Nat = id(one, T: Nat, T: Nat);\n");
     assert_eq!(out.codes(), vec!["LUS2009"]);
     assert_eq!(out.field("name"), vec!["T"]);
+    // LUS2009 shows the implicit parameters, whichever of the two ways it
+    // was raised (`lang.md` section 10).
+    assert_eq!(out.field("implicit"), vec!["T"]);
 }
 
 #[test]
@@ -427,6 +430,89 @@ fn a_call_and_a_lambda_raise_the_same_two_errors() {
         vec!["`U` is no implicit parameter of this type"]
     );
     assert_eq!(bound.field("implicit"), vec!["T"]);
+}
+
+// ---- the order of a call (m2.md B6) ----------------------------------------
+
+/// A prelude the order of B6 is read on. It writes its types itself, so a run
+/// over it puts nothing in the context first.
+const ORDER: &str = "\
+pub Nat = type Nat { pub zero; pub succ(* pred: Nat); };
+pub Eq = type Eq(T: Type, left: T, right: T) { pub refl: Eq(T, left, left); };
+pub List = type List(T: Type) { pub nil; pub cons(* head: T, * tail: List(T)); };
+pub Boxed = type Boxed(n: Nat) { pub boxed; };
+pub axiom cong: function (T: Type, U: Type, f: function (1 x: T) -> U,
+    a: T, b: T, 1 e: Eq(T, a, b)) -> Eq(U, f(a), f(b));
+pub axiom cast: function (Family: function (1 n: Nat) -> Type, from: Nat, to: Nat,
+    1 e: Eq(Nat, from, to), 1 x: Family(from)) -> Family(to);
+pub axiom id: function (T: Type, 1 x: T) -> T;
+";
+
+/// A run over [`ORDER`] with nothing put in the context before it, as
+/// `elab_inductive.rs` does, so that the prelude may write `type`.
+fn with_order(text: &str) -> (Vec<String>, Vec<String>, String) {
+    let session = elab_lib::session(&[("lib/prelude.lus", ORDER), ("main.lus", text)]);
+    let phase_one: Vec<String> = session
+        .diagnostics()
+        .iter()
+        .map(|diag| diag.code.to_string())
+        .collect();
+    assert!(phase_one.is_empty(), "phase 1 reported {phase_one:?}");
+    let mut run = lus_elab::top::elaborate(&session);
+    let dump = match session.module_by_name("main") {
+        Some(module) => lus_elab::dump::print_module(&mut run, module),
+        None => String::new(),
+    };
+    let codes = run
+        .diagnostics()
+        .iter()
+        .map(|diag| diag.code.to_string())
+        .collect();
+    let messages = run
+        .diagnostics()
+        .iter()
+        .map(|diag| diag.message.clone())
+        .collect();
+    (codes, messages, dump)
+}
+
+#[test]
+fn a_lambda_by_name_knows_what_the_expected_type_fixed() {
+    // m2.md B6 step 3b: the result type of `f` is `U`, and only the expected
+    // type of the whole call fixes it. The body of the lambda is a bare
+    // constructor, which needs that type to be known (B3 rule 1), so this
+    // passes only when the named argument is checked after step 3.
+    let (codes, messages, dump) = with_order(
+        "pub axiom head: Nat;\n\
+         pub axiom xs: List(Nat);\n\
+         pub axiom ys: List(Nat);\n\
+         pub axiom same: Eq(List(Nat), xs, ys);\n\
+         pub both: Eq(List(Nat), cons(head, xs), cons(head, ys))\n\
+         \x20   = cong(same, f: function (x) { cons(head, x); });\n",
+    );
+    assert_eq!(codes, Vec::<String>::new(), "{messages:?}");
+    assert!(dump.contains("both : Eq("), "{dump}");
+}
+
+#[test]
+fn an_argument_by_name_is_known_when_a_positional_one_is_compared() {
+    // The `cast` of `lang.md` 2.3: `Family` is given by name, and the type of
+    // the positional argument `x` is `Family(from)`, so the named one has to
+    // be known before step 4.
+    let (codes, messages, _) = with_order(
+        "pub axiom same_zero: Eq(Nat, zero, zero);\n\
+         pub axiom a_box: Boxed(zero);\n\
+         pub moved: Boxed(zero)\n\
+         \x20   = cast(same_zero, a_box, Family: function (n) { Boxed(n); });\n",
+    );
+    assert_eq!(codes, Vec::<String>::new(), "{messages:?}");
+}
+
+#[test]
+fn an_argument_by_name_that_is_wrong_for_its_binder_is_a_mismatch() {
+    let (codes, messages, _) = with_order("pub axiom n: Nat;\npub bad: Nat = id(n, T: n);\n");
+    assert_eq!(codes, vec!["LUS2001"]);
+    assert_eq!(messages, vec!["expected `Type`, found `Nat`"]);
 }
 
 // ---- blocks -----------------------------------------------------------------
