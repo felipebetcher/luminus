@@ -4,13 +4,13 @@
 //! of the line, and a blank line is nothing. A line that is wrong is reported
 //! and skipped, so a file gives at most one error per line, each with its line
 //! and its column in bytes, both counted from one. A line end may be `\n` or
-//! `\r\n`.
+//! `\r\n`, and a line of more than 65,536 bytes is an error of its own.
 //!
 //! ```text
 //! program  ::= item*
 //! item     ::= variant | layout | symbol | string | function | main
 //!
-//! variant  ::= "variant" NAME "{" (ctor ";")* "}"
+//! variant  ::= "variant" NAME "{" (ctor ";")* "}"     two constructors or more
 //! ctor     ::= NAME [ "(" [ ty {"," ty} ] ")" ]
 //! layout   ::= "layout" NAME "=" "struct" "{" [ lay {"," lay} ] "}"
 //! symbol   ::= "symbol" NAME "(" [ cty {"," cty} ] ")" [ "->" cty ]
@@ -19,9 +19,10 @@
 //!
 //! ty       ::= "i64" | "ptr" | "code" | NAME          a variant
 //! lay      ::= ty | NAME                              a leaf, or a struct layout
-//! cty      ::= ty | NAME                              a leaf, or a struct by value
+//! cty      ::= ty | "int" | NAME                      a leaf, C's `int`, or a
+//!                                                     struct by value
 //!
-//! function ::= head block* "}"
+//! function ::= head block+ "}"
 //! head     ::= "function" NAME "(" [ param {"," param} ] ")"
 //!              "->" "(" [ ty {"," ty} ] ")" [ "total" ] [ "cycle" NUM ] "{"
 //! param    ::= VALUE ":" ty fact*
@@ -40,7 +41,7 @@
 //!            | ("add" | "mul") "checked" VALUE "," VALUE ":" NAME
 //!            | ("less" | "equal") VALUE "," VALUE ":" NAME
 //!            | "make" NAME "." NAME "(" [ VALUE {"," VALUE} ] ")"
-//!            | "fieldaddr" VALUE "," lay "," NUM
+//!            | "fieldaddr" VALUE "," NAME "," NUM      a struct layout
 //!            | "elemaddr" [ "inbounds" ] VALUE "," lay "," VALUE
 //!            | "load" VALUE ":" ty
 //!            | "store" VALUE "," VALUE
@@ -48,7 +49,7 @@
 //!            | "callcode" VALUE "(" [ VALUE {"," VALUE} ] ")"
 //!                         ":" "(" [ ty {"," ty} ] ")" "->" "(" [ ty {"," ty} ] ")"
 //!            | "callsymbol" NAME "(" [ carg {"," carg} ] ")"
-//! carg     ::= VALUE | NAME "{" [ VALUE {"," VALUE} ] "}"
+//! carg     ::= VALUE | NAME "{" [ VALUE {"," VALUE} ] "}"   a struct layout
 //!
 //! end      ::= "jump" BLOCK "(" [ VALUE {"," VALUE} ] ")"
 //!            | "switch" VALUE "{" [ arm {"," arm} ] "}"
@@ -76,16 +77,20 @@
 //! - `deref 0` says nothing, and the printer leaves it out.
 //!
 //! A name may be used before it is defined, so a function may call one written
-//! later. A `lay` that is a type gets a `Layout::Leaf` entry of its own, one
-//! for each type, made the first time a layout names it: the fields of a
-//! `layout` line come right after that line's own struct, and the layouts that
-//! only instructions name come last, in the order they are written. A struct
-//! layout may therefore not carry the name of a variant, and that is an error.
+//! later. A `LayoutId` names a struct and nothing else: a `lay` that is a type
+//! is a leaf and has no entry of its own, and the two places that need a
+//! struct, `fieldaddr` and a struct argument of a `callsymbol`, take the name
+//! of one. A variant and a struct layout share one namespace, because a name
+//! in a `lay` is one or the other, and neither may be called `i64`, `ptr`,
+//! `code` or `int`, which name types wherever they stand.
 //!
 //! The reader checks what it needs to build the program: that a name is
-//! defined, that a value is defined once, that a block exists, and that the
-//! number of values on the left of `=` is the number the op gives. Types,
-//! dominance and the rest are the verifier's (A5).
+//! defined, that a value is defined once, that a block exists, that the number
+//! of values on the left of `=` is the number the op gives, that a function
+//! has a block, that a variant has two constructors or more, and that no list
+//! ends with a comma. Types, dominance and the rest are the verifier's (A5).
+//! Nothing the reader reads is dropped without a word: it keeps an instruction
+//! even when the number of its results is wrong.
 //!
 //! In a string, the escapes are the six of `lang.md` 2.1: `\n`, `\t`, `\\`,
 //! `\"`, `\0` and `\xHH`. The printer writes every byte outside printable
@@ -95,8 +100,9 @@
 use std::collections::BTreeMap;
 
 use super::{
-    Block, CArg, CType, CtorDef, End, FuncId, Function, FunctionFacts, Inst, Layout, LayoutId, Op,
-    ParamFacts, Program, StringId, Symbol, SymbolId, Ty, ValueId, VariantDef, VariantId,
+    Block, CArg, CType, CtorDef, End, FuncId, Function, FunctionFacts, Inst, Lay, LayoutId,
+    LeavesError, Op, ParamFacts, Program, StringId, StructDef, Symbol, SymbolId, Ty, ValueId,
+    VariantDef, VariantId,
 };
 
 /// What is wrong with one line of a text program, and where.
@@ -190,6 +196,10 @@ struct Token {
     tok: Tok,
     column: u32,
 }
+
+/// How long a line may be. A file that goes past it is not one a person or a
+/// compiler wrote, and reading it would cost more than it is worth.
+const LINE_LIMIT: usize = 65_536;
 
 /// The punctuation of the grammar. The two letter ones come first, so that
 /// `->` is not read as `-`.
@@ -567,6 +577,8 @@ struct Tagged {
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum RawTy {
     Scalar(Ty),
+    /// C's `int`, which only a `symbol` line may name.
+    Int,
     Named(String),
 }
 
@@ -769,6 +781,10 @@ fn read(text: &str, errors: &mut Errors) -> RawProgram {
             line: number,
             column: 1,
         };
+        if source.len() > LINE_LIMIT {
+            errors.at(last, format!("this line is longer than {LINE_LIMIT} bytes"));
+            continue;
+        }
         let tokens = match lex_line(source, number) {
             Ok(tokens) => tokens,
             Err(found) => {
@@ -916,6 +932,7 @@ fn read_ty(line: &mut Line) -> Result<RawTyAt, TextError> {
         "i64" => RawTy::Scalar(Ty::I64),
         "ptr" => RawTy::Scalar(Ty::Ptr),
         "code" => RawTy::Scalar(Ty::Code),
+        "int" => RawTy::Int,
         _ => RawTy::Named(word),
     };
     Ok(RawTyAt { ty, pos })
@@ -981,6 +998,12 @@ fn read_in_function(
             && block.end.is_none()
         {
             errors.at(block.pos, "this block has no end");
+        }
+        if function.blocks.is_empty() {
+            errors.at(
+                line.pos(),
+                format!("the function `{}` has no block", function.name.name),
+            );
         }
         raw.functions.push(*function);
         return State::Top;
@@ -1282,10 +1305,12 @@ fn read_end(line: &mut Line) -> Result<RawEnd, TextError> {
         }
         "return" => {
             let mut results = Vec::new();
-            while !line.done() {
-                results.push(line.tagged('v', "a value")?);
-                if !line.eat_punct(",") {
-                    break;
+            if !line.done() {
+                loop {
+                    results.push(line.tagged('v', "a value")?);
+                    if !line.eat_punct(",") {
+                        break;
+                    }
                 }
             }
             Ok(RawEnd::Return(results))
@@ -1306,12 +1331,12 @@ fn read_end(line: &mut Line) -> Result<RawEnd, TextError> {
 #[derive(Default)]
 struct Names {
     variants: BTreeMap<String, VariantId>,
-    /// The name of every struct layout, known before any id is given out.
-    structs: std::collections::BTreeSet<String>,
     layouts: BTreeMap<String, LayoutId>,
+    /// Where each struct layout is written, by the index of its id. A struct
+    /// that holds itself is reported there.
+    layout_pos: Vec<Pos>,
     symbols: BTreeMap<String, SymbolId>,
     functions: BTreeMap<String, FuncId>,
-    leaves: BTreeMap<Ty, LayoutId>,
 }
 
 /// Turns a raw program into a program, and says what it cannot resolve.
@@ -1320,12 +1345,12 @@ fn resolve(raw: &RawProgram, errors: &mut Errors) -> Program {
     let mut names = Names::default();
     declare(raw, &mut names, errors);
     resolve_variants(raw, &names, &mut program, errors);
-    resolve_layouts(raw, &mut names, &mut program, errors);
+    resolve_layouts(raw, &names, &mut program, errors);
     resolve_symbols(raw, &names, &mut program, errors);
     resolve_strings(raw, &mut program, errors);
     resolve_signatures(raw, &names, &mut program, errors);
     for (index, function) in raw.functions.iter().enumerate() {
-        resolve_body(index, function, &mut names, &mut program, errors);
+        resolve_body(index, function, &names, &mut program, errors);
     }
     if let Some(main) = &raw.main {
         program.main = find(&names.functions, main, "function", errors);
@@ -1336,6 +1361,7 @@ fn resolve(raw: &RawProgram, errors: &mut Errors) -> Program {
 /// Gives every name its id, and reports a name that is defined twice.
 fn declare(raw: &RawProgram, names: &mut Names, errors: &mut Errors) {
     for (index, item) in raw.variants.iter().enumerate() {
+        not_a_type_word(&item.name, errors);
         claim(
             &mut names.variants,
             &item.name,
@@ -1344,15 +1370,16 @@ fn declare(raw: &RawProgram, names: &mut Names, errors: &mut Errors) {
             errors,
         );
     }
-    for item in &raw.layouts {
-        // The ids of the layouts are given out with the leaves, in
-        // `resolve_layouts`; here only the names are collected.
-        if !names.structs.insert(item.name.name.clone()) {
-            errors.at(
-                item.name.pos,
-                format!("a layout is already named `{}`", item.name.name),
-            );
-        }
+    for (index, item) in raw.layouts.iter().enumerate() {
+        not_a_type_word(&item.name, errors);
+        claim(
+            &mut names.layouts,
+            &item.name,
+            LayoutId::new(as_id(index)),
+            "layout",
+            errors,
+        );
+        names.layout_pos.push(item.name.pos);
         // A name in layout position is a struct or a variant, so one name
         // cannot be both.
         if names.variants.contains_key(&item.name.name) {
@@ -1378,6 +1405,20 @@ fn declare(raw: &RawProgram, names: &mut Names, errors: &mut Errors) {
             FuncId::new(as_id(index)),
             "function",
             errors,
+        );
+    }
+}
+
+/// Says that a variant or a layout is not named after a type of the grammar.
+/// Such a name would never be read back, since the type wins everywhere.
+fn not_a_type_word(name: &Named, errors: &mut Errors) {
+    if matches!(name.name.as_str(), "i64" | "ptr" | "code" | "int") {
+        errors.at(
+            name.pos,
+            format!(
+                "`{}` is a type of the text form, and names nothing else",
+                name.name
+            ),
         );
     }
 }
@@ -1414,6 +1455,10 @@ fn find<T: Copy>(
 fn resolve_ty(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<Ty> {
     match &at.ty {
         RawTy::Scalar(ty) => Some(*ty),
+        RawTy::Int => {
+            errors.at(at.pos, "`int` is a C type, and only a symbol may name it");
+            None
+        }
         RawTy::Named(name) => match names.variants.get(name) {
             Some(id) => Some(Ty::Variant(*id)),
             None => {
@@ -1424,44 +1469,49 @@ fn resolve_ty(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<Ty> {
     }
 }
 
-/// A layout: a struct by name, or a leaf that gets its entry on demand.
-fn resolve_layout(
-    at: &RawTyAt,
-    names: &mut Names,
-    program: &mut Program,
-    errors: &mut Errors,
-) -> Option<LayoutId> {
-    let leaf = match &at.ty {
-        RawTy::Scalar(ty) => *ty,
-        RawTy::Named(name) => match names.layouts.get(name) {
-            Some(id) => return Some(*id),
-            None => match names.variants.get(name) {
-                Some(id) => Ty::Variant(*id),
-                None => {
-                    errors.at(at.pos, format!("no layout is named `{name}`"));
-                    return None;
-                }
-            },
-        },
-    };
-    Some(leaf_layout(leaf, names, program))
-}
-
-/// The layout of a leaf type, made the first time the type is named.
-fn leaf_layout(ty: Ty, names: &mut Names, program: &mut Program) -> LayoutId {
-    if let Some(id) = names.leaves.get(&ty) {
-        return *id;
+/// What a place in memory holds: a struct by its name, or a leaf.
+fn resolve_lay(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<Lay> {
+    match &at.ty {
+        RawTy::Scalar(ty) => Some(Lay::Leaf(*ty)),
+        RawTy::Int => {
+            errors.at(at.pos, "`int` is a C type, and only a symbol may name it");
+            None
+        }
+        RawTy::Named(name) => {
+            if let Some(id) = names.layouts.get(name) {
+                return Some(Lay::Struct(*id));
+            }
+            if let Some(id) = names.variants.get(name) {
+                return Some(Lay::Leaf(Ty::Variant(*id)));
+            }
+            errors.at(at.pos, format!("no layout is named `{name}`"));
+            None
+        }
     }
-    let id = LayoutId::new(as_id(program.layouts.len()));
-    program.layouts.push(Layout::Leaf(ty));
-    names.leaves.insert(ty, id);
-    id
 }
 
-/// A C type: a struct by value, or a leaf.
+/// A struct layout by name. A leaf has no id, so a type here is an error.
+fn resolve_layout_id(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<LayoutId> {
+    match &at.ty {
+        RawTy::Named(name) => match names.layouts.get(name) {
+            Some(id) => Some(*id),
+            None => {
+                errors.at(at.pos, format!("no struct layout is named `{name}`"));
+                None
+            }
+        },
+        _ => {
+            errors.at(at.pos, "a struct layout was expected here");
+            None
+        }
+    }
+}
+
+/// A C type: a struct by value, C's `int`, or a leaf.
 fn resolve_ctype(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<CType> {
     match &at.ty {
         RawTy::Scalar(ty) => Some(CType::Leaf(*ty)),
+        RawTy::Int => Some(CType::Int),
         RawTy::Named(name) => {
             if let Some(id) = names.layouts.get(name) {
                 return Some(CType::Struct(*id));
@@ -1478,6 +1528,15 @@ fn resolve_ctype(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<CTy
 /// The variants, in the order they are written.
 fn resolve_variants(raw: &RawProgram, names: &Names, program: &mut Program, errors: &mut Errors) {
     for item in &raw.variants {
+        if item.ctors.len() < 2 {
+            errors.at(
+                item.name.pos,
+                format!(
+                    "the variant `{}` has fewer than two constructors",
+                    item.name.name
+                ),
+            );
+        }
         let mut ctors = Vec::new();
         let mut seen: BTreeMap<&str, ()> = BTreeMap::new();
         for ctor in &item.ctors {
@@ -1504,53 +1563,19 @@ fn resolve_variants(raw: &RawProgram, names: &Names, program: &mut Program, erro
     }
 }
 
-/// The layouts. A struct takes the next id when its line is read, and the
-/// leaves of its fields the ids right after it.
-fn resolve_layouts(
-    raw: &RawProgram,
-    names: &mut Names,
-    program: &mut Program,
-    errors: &mut Errors,
-) {
-    let mut ids = Vec::with_capacity(raw.layouts.len());
+/// The layouts, in the order they are written. A `LayoutId` names a struct,
+/// and a leaf field is the type itself.
+fn resolve_layouts(raw: &RawProgram, names: &Names, program: &mut Program, errors: &mut Errors) {
     for item in &raw.layouts {
-        let id = LayoutId::new(as_id(program.layouts.len()));
-        ids.push(id);
-        program.layouts.push(Layout::Struct {
-            name: item.name.name.clone(),
-            fields: Vec::new(),
-        });
-        names.layouts.entry(item.name.name.clone()).or_insert(id);
-        for field in &item.fields {
-            let leaf = match &field.ty {
-                RawTy::Scalar(ty) => *ty,
-                RawTy::Named(name) => {
-                    if names.structs.contains(name) {
-                        // Its id comes from its own line, which may be below.
-                        continue;
-                    }
-                    match names.variants.get(name) {
-                        Some(id) => Ty::Variant(*id),
-                        // A name that is neither is reported below, when the
-                        // fields are read again.
-                        None => continue,
-                    }
-                }
-            };
-            leaf_layout(leaf, names, program);
-        }
-    }
-    for (item, id) in raw.layouts.iter().zip(ids) {
-        let fields: Vec<LayoutId> = item
+        let fields = item
             .fields
             .iter()
-            .filter_map(|field| resolve_layout(field, names, program, errors))
+            .filter_map(|field| resolve_lay(field, names, errors))
             .collect();
-        if let Some(Layout::Struct { fields: into, .. }) =
-            program.layouts.get_mut(id.index() as usize)
-        {
-            *into = fields;
-        }
+        program.layouts.push(StructDef {
+            name: item.name.name.clone(),
+            fields,
+        });
     }
 }
 
@@ -1593,7 +1618,12 @@ fn resolve_signatures(raw: &RawProgram, names: &Names, program: &mut Program, er
             .iter()
             .filter_map(|ty| resolve_ty(ty, names, errors))
             .collect();
-        let params = item.params.iter().map(|param| param.facts).collect();
+        // A2: the facts are empty when no parameter has one, and one entry for
+        // each parameter when any has, so that a program has one form.
+        let mut params: Vec<ParamFacts> = item.params.iter().map(|param| param.facts).collect();
+        if params.iter().all(|param| *param == ParamFacts::default()) {
+            params.clear();
+        }
         for param in &item.params {
             // The type of a parameter is read again on the label of the entry
             // block; here it is read only to report a name that is unknown.
@@ -1614,7 +1644,7 @@ fn resolve_signatures(raw: &RawProgram, names: &Names, program: &mut Program, er
 
 /// What one function's body knows while it is resolved.
 struct Body<'a> {
-    names: &'a mut Names,
+    names: &'a Names,
     defined: BTreeMap<u32, Pos>,
     blocks: u32,
 }
@@ -1653,7 +1683,7 @@ impl Body<'_> {
 fn resolve_body(
     index: usize,
     raw: &RawFunction,
-    names: &mut Names,
+    names: &Names,
     program: &mut Program,
     errors: &mut Errors,
 ) {
@@ -1677,7 +1707,7 @@ fn resolve_body(
         let insts = block
             .insts
             .iter()
-            .filter_map(|inst| resolve_inst(inst, &mut body, program, errors))
+            .filter_map(|inst| resolve_inst(inst, &body, program, errors))
             .collect();
         blocks.push(Block {
             params,
@@ -1736,9 +1766,7 @@ fn collect_values(raw: &RawFunction, body: &mut Body<'_>, errors: &mut Errors) {
 /// The entry block repeats the parameters of the head.
 fn check_entry(raw: &RawFunction, errors: &mut Errors) {
     let Some(entry) = raw.blocks.first() else {
-        if !raw.params.is_empty() {
-            errors.at(raw.name.pos, "this function has no entry block");
-        }
+        // A function with no block at all is reported at its closing brace.
         return;
     };
     if entry.params.len() != raw.params.len() {
@@ -1759,29 +1787,31 @@ fn check_entry(raw: &RawFunction, errors: &mut Errors) {
     }
 }
 
-/// One instruction, with the number of values it defines checked.
+/// One instruction, with the number of values it defines checked. An
+/// instruction whose op was read is kept whatever else is wrong with it, so
+/// that nothing is dropped without a word.
 fn resolve_inst(
     raw: &RawInst,
-    body: &mut Body<'_>,
-    program: &mut Program,
+    body: &Body<'_>,
+    program: &Program,
     errors: &mut Errors,
 ) -> Option<Inst> {
     let op = resolve_op(&raw.op, body, program, errors)?;
-    let count = program.op_result_count(&op)?;
-    if count != raw.results.len() {
-        let pos = raw
-            .results
-            .first()
-            .map(|value| value.pos)
-            .unwrap_or(raw.pos);
-        errors.at(
+    let pos = raw
+        .results
+        .first()
+        .map(|value| value.pos)
+        .unwrap_or(raw.pos);
+    match program.op_result_count(&op) {
+        Some(count) if count == raw.results.len() => {}
+        Some(count) => errors.at(
             pos,
             format!(
                 "this instruction gives {count} values, and {} are written",
                 raw.results.len()
             ),
-        );
-        return None;
+        ),
+        None => report_no_count(&op, body, program, pos, errors),
     }
     let results = raw
         .results
@@ -1791,13 +1821,39 @@ fn resolve_inst(
     Some(Inst { results, op })
 }
 
+/// Says why the values an instruction gives cannot be counted. Only a struct
+/// that holds itself can do it, and then the error is at the line of that
+/// struct, where the reader can point at something.
+fn report_no_count(op: &Op, body: &Body<'_>, program: &Program, pos: Pos, errors: &mut Errors) {
+    let Op::CallSymbol { symbol, .. } = op else {
+        errors.at(pos, "the values this instruction gives cannot be counted");
+        return;
+    };
+    let result = program.symbol(*symbol).and_then(|symbol| symbol.result);
+    let Some(CType::Struct(id)) = result else {
+        errors.at(pos, "the values this instruction gives cannot be counted");
+        return;
+    };
+    match program.layout_leaves(id) {
+        Err(LeavesError::Cycle(cycle)) => {
+            let name = program
+                .layout(cycle)
+                .map(|def| def.name.clone())
+                .unwrap_or_else(|| format!("?{}", cycle.index()));
+            let at = body
+                .names
+                .layout_pos
+                .get(cycle.index() as usize)
+                .copied()
+                .unwrap_or(pos);
+            errors.at(at, format!("the layout `{name}` holds itself by value"));
+        }
+        _ => errors.at(pos, "the values this instruction gives cannot be counted"),
+    }
+}
+
 /// One instruction, with every name it holds resolved.
-fn resolve_op(
-    raw: &RawOp,
-    body: &mut Body<'_>,
-    program: &mut Program,
-    errors: &mut Errors,
-) -> Option<Op> {
+fn resolve_op(raw: &RawOp, body: &Body<'_>, program: &Program, errors: &mut Errors) -> Option<Op> {
     let op = match raw {
         RawOp::ConstI64(value) => Op::ConstI64(*value),
         RawOp::ConstNull => Op::ConstNull,
@@ -1811,7 +1867,7 @@ fn resolve_op(
         RawOp::ConstCode(name) => {
             Op::ConstCode(find(&body.names.functions, name, "function", errors)?)
         }
-        RawOp::SizeOf(at) => Op::SizeOf(resolve_layout(at, body.names, program, errors)?),
+        RawOp::SizeOf(at) => Op::SizeOf(resolve_lay(at, body.names, errors)?),
         RawOp::Arith {
             kind,
             a,
@@ -1887,7 +1943,7 @@ fn resolve_op(
         }
         RawOp::FieldAddr { base, of, field } => Op::FieldAddr {
             base: body.value(*base, errors)?,
-            of: resolve_layout(of, body.names, program, errors)?,
+            of: resolve_layout_id(of, body.names, errors)?,
             field: *field,
         },
         RawOp::ElemAddr {
@@ -1897,7 +1953,7 @@ fn resolve_op(
             in_bounds,
         } => Op::ElemAddr {
             base: body.value(*base, errors)?,
-            of: resolve_layout(of, body.names, program, errors)?,
+            of: resolve_lay(of, body.names, errors)?,
             index: body.value(*index, errors)?,
             in_bounds: *in_bounds,
         },
@@ -1937,7 +1993,7 @@ fn resolve_op(
                 match arg {
                     RawCArg::Leaf(value) => resolved.push(CArg::Leaf(body.value(*value, errors)?)),
                     RawCArg::Struct(at, leaves) => {
-                        let layout = resolve_layout(at, body.names, program, errors)?;
+                        let layout = resolve_layout_id(at, body.names, errors)?;
                         resolved.push(CArg::Struct(layout, body.values(leaves, errors)));
                     }
                 }
@@ -2199,6 +2255,14 @@ mod tests {
     }
 
     #[test]
+    fn a_variant_or_a_layout_may_not_be_named_after_a_type() {
+        let (line, column, message) = one_error("variant int { a; b; }\n");
+        assert_eq!((line, column), (1, 9));
+        assert!(message.contains("type of the text form"), "{message}");
+        assert!(parse_program("layout i64 = struct { ptr }\n").is_err());
+    }
+
+    #[test]
     fn a_layout_may_not_carry_the_name_of_a_variant() {
         let text = "variant Node { a; b; }\nlayout Node = struct { i64 }\n";
         let (line, column, message) = one_error(text);
@@ -2214,27 +2278,192 @@ mod tests {
     }
 
     #[test]
-    fn a_leaf_layout_is_made_once_for_each_type() {
+    fn a_layout_id_names_a_struct_and_a_leaf_is_its_type() {
         let text = "layout Node = struct { i64, ptr }\nlayout Pair = struct { i64, Node }\n";
         let program = parse_program(text).expect("both layouts read");
-        assert_eq!(program.layouts.len(), 4);
-        // `Node` takes the first id, the leaves of its fields the two after,
-        // and `Pair` the one after those.
+        assert_eq!(program.layouts.len(), 2);
         assert_eq!(
             program.layouts.first(),
-            Some(&Layout::Struct {
+            Some(&StructDef {
                 name: "Node".to_string(),
-                fields: vec![LayoutId::new(1), LayoutId::new(2)],
+                fields: vec![Lay::Leaf(Ty::I64), Lay::Leaf(Ty::Ptr)],
             })
         );
-        assert_eq!(program.layouts.get(1), Some(&Layout::Leaf(Ty::I64)));
-        assert_eq!(program.layouts.get(2), Some(&Layout::Leaf(Ty::Ptr)));
         assert_eq!(
-            program.layouts.get(3),
-            Some(&Layout::Struct {
+            program.layouts.get(1),
+            Some(&StructDef {
                 name: "Pair".to_string(),
-                fields: vec![LayoutId::new(1), LayoutId::new(0)],
+                fields: vec![Lay::Leaf(Ty::I64), Lay::Struct(LayoutId::new(0))],
             })
+        );
+    }
+
+    #[test]
+    fn a_struct_argument_names_a_struct_layout() {
+        let text = "symbol take(i64)\nfunction f(v0: i64) -> () {\nb0(v0: i64):\n    callsymbol take(i64{v0})\n    return\n}\n";
+        let (line, column, message) = one_error(text);
+        assert_eq!((line, column), (4, 21));
+        assert!(message.contains("struct layout"), "{message}");
+    }
+
+    #[test]
+    fn a_field_address_names_a_struct_layout() {
+        let text = "function f(v0: ptr) -> () {\nb0(v0: ptr):\n    v1 = fieldaddr v0, i64, 0\n    return\n}\n";
+        let (line, column, message) = one_error(text);
+        assert_eq!((line, column), (3, 24));
+        assert!(message.contains("struct layout"), "{message}");
+    }
+
+    #[test]
+    fn c_int_is_a_type_of_a_symbol_alone() {
+        let program = parse_program("symbol puts(ptr) -> int\nsymbol exit(int)\n")
+            .expect("both symbols read");
+        assert_eq!(
+            program.symbol(SymbolId::new(0)).map(|s| s.result),
+            Some(Some(CType::Int))
+        );
+        assert_eq!(
+            program.symbol(SymbolId::new(1)).map(|s| s.params.clone()),
+            Some(vec![CType::Int])
+        );
+        let text = "function f(v0: int) -> () {\nb0(v0: int):\n    return\n}\n";
+        let found = errors_of(text);
+        assert!(
+            found
+                .first()
+                .is_some_and(|error| error.message.contains("C type")),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn a_variant_of_fewer_than_two_constructors_is_refused() {
+        let (line, column, message) = one_error("variant One { only; }\n");
+        assert_eq!((line, column), (1, 9));
+        assert!(message.contains("two constructors"), "{message}");
+        let (_, _, message) = one_error("variant None { }\n");
+        assert!(message.contains("two constructors"), "{message}");
+    }
+
+    #[test]
+    fn a_function_with_no_block_is_refused() {
+        let (line, column, message) = one_error("function f() -> () {\n}\n");
+        assert_eq!((line, column), (2, 2));
+        assert!(message.contains("no block"), "{message}");
+    }
+
+    #[test]
+    fn a_list_may_not_end_with_a_comma() {
+        let text = "function f(v0: i64) -> (i64) {\nb0(v0: i64):\n    return v0,\n}\n";
+        let found = errors_of(text);
+        // The line is refused, so the block has no end either.
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert_eq!(
+            found.get(1).map(|error| (error.line, error.column)),
+            Some((3, 15))
+        );
+        assert!(parse_program("symbol f(i64,)\n").is_err());
+        assert!(parse_program("layout N = struct { i64, }\n").is_err());
+        let call =
+            "function f() -> () {\nb0():\n    v0 = const 1\n    call f(v0,)\n    return\n}\n";
+        assert!(parse_program(call).is_err());
+    }
+
+    #[test]
+    fn a_line_that_is_too_long_is_refused_once() {
+        let mut text = String::from("// ");
+        text.push_str(&"x".repeat(70_000));
+        text.push('\n');
+        let found = errors_of(&text);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found
+                .first()
+                .is_some_and(|error| error.message.contains("65536")),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn a_struct_that_holds_itself_is_reported_at_its_layout() {
+        // The reader needs the leaves of `A` to count the results of the call,
+        // and the error is where the layout is written.
+        let text = "layout A = struct { A }\nsymbol make() -> A\nfunction f() -> () {\nb0():\n    v0 = callsymbol make()\n    return\n}\n";
+        let found = errors_of(text);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(
+            found.first().map(|error| (error.line, error.column)),
+            Some((1, 8))
+        );
+        assert!(
+            found
+                .first()
+                .is_some_and(|error| error.message.contains("holds itself")),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn a_struct_of_many_leaves_keeps_its_call() {
+        // Thirteen doubling layouts hold 8192 leaves. The call that gives them
+        // back stays whole, and the text round trips.
+        let mut text = String::from("layout L0 = struct { i64 }\n");
+        for level in 1..=13 {
+            let below = level - 1;
+            text.push_str(&format!(
+                "layout L{level} = struct {{ L{below}, L{below} }}\n"
+            ));
+        }
+        text.push_str("symbol wide() -> L13\n\nfunction f() -> () {\nb0():\n");
+        let results: Vec<String> = (0..8192).map(|number| format!("v{number}")).collect();
+        text.push_str(&format!("    {} = callsymbol wide()\n", results.join(", ")));
+        text.push_str("    return\n}\n");
+        let program = parse_program(&text).expect("the program reads");
+        let entry = program
+            .function(FuncId::new(0))
+            .and_then(Function::entry)
+            .expect("the entry is there");
+        assert_eq!(entry.insts.len(), 1);
+        assert_eq!(
+            entry.insts.first().map(|inst| inst.results.len()),
+            Some(8192)
+        );
+        let printed = crate::rir::print::print_program(&program);
+        assert_eq!(printed, text);
+        assert_eq!(parse_program(&printed).as_ref(), Ok(&program));
+    }
+
+    #[test]
+    fn a_function_whose_parameters_have_no_fact_has_no_facts_at_all() {
+        let text = "function f(v0: ptr, v1: i64) -> () {\nb0(v0: ptr, v1: i64):\n    return\n}\n";
+        let program = parse_program(text).expect("the program reads");
+        let function = program
+            .function(FuncId::new(0))
+            .expect("the function is there");
+        assert!(function.facts.params.is_empty());
+        let text =
+            "function f(v0: ptr nonnull, v1: i64) -> () {\nb0(v0: ptr, v1: i64):\n    return\n}\n";
+        let program = parse_program(text).expect("the program reads");
+        let function = program
+            .function(FuncId::new(0))
+            .expect("the function is there");
+        assert_eq!(function.facts.params.len(), 2);
+    }
+
+    #[test]
+    fn an_instruction_whose_results_are_wrong_in_number_is_kept() {
+        let text = "function f() -> () {\nb0():\n    v0, v1 = const 3\n    return\n}\n";
+        let found = errors_of(text);
+        assert_eq!(found.len(), 1, "{found:?}");
+        // The reader drops nothing it has read; the program is refused, not cut
+        // down.
+        let raw = read(text, &mut Errors::default());
+        assert_eq!(
+            raw.functions
+                .first()
+                .and_then(|function| function.blocks.first())
+                .map(|block| block.insts.len()),
+            Some(1)
         );
     }
 

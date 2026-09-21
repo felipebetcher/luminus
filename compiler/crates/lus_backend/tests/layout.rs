@@ -14,7 +14,7 @@ use lus_backend::layout::{
     LayoutError, Layouts, SizeAlign, StructLayout, Target, VariantLayout, struct_layout,
 };
 use lus_backend::rir::parse::parse_program;
-use lus_backend::rir::{Layout, LayoutId, Program, Ty, VariantId};
+use lus_backend::rir::{Lay, LayoutId, Program, StructDef, Ty, VariantId};
 
 /// A one byte scalar, as `uint8_t`.
 const U8: SizeAlign = SizeAlign { size: 1, align: 1 };
@@ -55,7 +55,7 @@ fn layouts(program: &Program, target: Target) -> Layouts {
 /// The id of the struct layout of a name.
 fn layout_named(program: &Program, name: &str) -> LayoutId {
     for (index, layout) in program.layouts.iter().enumerate() {
-        if layout.name() == Some(name) {
+        if layout.name == name {
             return LayoutId::new(index as u32);
         }
     }
@@ -343,17 +343,19 @@ fn a_reader_of_an_unknown_id_gives_none() {
     let past = VariantId::new(program.variants.len() as u32);
     assert_eq!(found.of_variant(past), None);
     assert_eq!(found.of_ty(Ty::Variant(past)), None);
-    // A leaf is a layout with a size, but it has no fields.
+    // A leaf has a size of its own and no fields.
     let node = layout_named(&program, "Node");
     let leaf = match program.layout(node) {
-        Some(Layout::Struct { fields, .. }) => fields.first().copied(),
-        _ => None,
+        Some(def) => def.fields.first().copied(),
+        None => None,
     };
     let Some(leaf) = leaf else {
         panic!("`Node` has no field");
     };
-    assert_eq!(found.of_layout(leaf), Some(SizeAlign::new(8, 8)));
-    assert_eq!(found.of_struct(leaf), None);
+    assert_eq!(found.of_lay(leaf), Some(SizeAlign::new(8, 8)));
+    assert_eq!(found.of_lay(Lay::Leaf(Ty::Ptr)), Some(SizeAlign::new(8, 8)));
+    let no_layout = LayoutId::new(program.layouts.len() as u32);
+    assert_eq!(found.of_lay(Lay::Struct(no_layout)), None);
 }
 
 #[test]
@@ -417,10 +419,13 @@ fn a_size_past_the_machine_word_is_an_error() {
 /// the one below.
 fn doubling(levels: u32) -> Program {
     let mut program = Program::new();
-    program.layouts.push(Layout::Leaf(Ty::I64));
+    program.layouts.push(StructDef {
+        name: "L0".to_string(),
+        fields: vec![Lay::Leaf(Ty::I64)],
+    });
     for level in 1..=levels {
-        let below = LayoutId::new(level - 1);
-        program.layouts.push(Layout::Struct {
+        let below = Lay::Struct(LayoutId::new(level - 1));
+        program.layouts.push(StructDef {
             name: format!("L{level}"),
             fields: vec![below, below],
         });
@@ -431,18 +436,19 @@ fn doubling(levels: u32) -> Program {
 #[test]
 fn an_unknown_id_in_a_program_is_an_error() {
     let mut program = Program::new();
-    program.layouts.push(Layout::Struct {
+    program.layouts.push(StructDef {
         name: "A".to_string(),
-        fields: vec![LayoutId::new(7)],
+        fields: vec![Lay::Struct(LayoutId::new(7))],
     });
     assert_eq!(
         Layouts::new(&program, Target::Arm64Apple),
         Err(LayoutError::UnknownLayout(LayoutId::new(7)))
     );
     let mut program = Program::new();
-    program
-        .layouts
-        .push(Layout::Leaf(Ty::Variant(VariantId::new(3))));
+    program.layouts.push(StructDef {
+        name: "A".to_string(),
+        fields: vec![Lay::Leaf(Ty::Variant(VariantId::new(3)))],
+    });
     assert_eq!(
         Layouts::new(&program, Target::Arm64Apple),
         Err(LayoutError::UnknownVariant(VariantId::new(3)))

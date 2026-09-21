@@ -10,8 +10,8 @@
 
 variant Dec { yes; no; }
 variant OptionI64 { some(i64); none; }
-symbol putchar(i64) -> i64
-symbol exit(i64)
+symbol putchar(int) -> int
+symbol exit(int)
 
 // Prints an i64 in decimal, with no line end. There is no `div` op, so ten is
 // taken away again and again: what is left under ten is the last digit, and

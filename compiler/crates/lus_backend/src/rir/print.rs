@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use super::{
-    Block, CArg, CType, End, Function, Inst, Layout, LayoutId, Op, Program, Ty, ValueId, VariantId,
+    Block, CArg, CType, End, Function, Inst, Lay, LayoutId, Op, Program, Ty, ValueId, VariantId,
 };
 
 /// The program in the text form. The same program always gives the same text.
@@ -30,15 +30,14 @@ pub fn print_program(program: &Program) -> String {
         out.push_str(" }\n");
     }
     for layout in &program.layouts {
-        let Layout::Struct { name, fields } = layout else {
-            // A leaf has no line of its own: it is written as its type where it
-            // is named.
-            continue;
-        };
         out.push_str("layout ");
-        out.push_str(name);
+        out.push_str(&layout.name);
         out.push_str(" = struct ");
-        let fields: Vec<String> = fields.iter().map(|id| layout_text(program, *id)).collect();
+        let fields: Vec<String> = layout
+            .fields
+            .iter()
+            .map(|field| lay_text(program, *field))
+            .collect();
         out.push_str(&braces(&fields));
         out.push('\n');
     }
@@ -175,8 +174,8 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
                 .unwrap_or_else(|| format!("?{}", id.index()));
             let _ = write!(out, "code {name}");
         }
-        Op::SizeOf(id) => {
-            let _ = write!(out, "sizeof {}", layout_text(program, *id));
+        Op::SizeOf(lay) => {
+            let _ = write!(out, "sizeof {}", lay_text(program, *lay));
         }
         Op::Add { a, b, no_wrap } => print_arith("add", *a, *b, *no_wrap, out),
         Op::Sub { a, b, no_wrap } => print_arith("sub", *a, *b, *no_wrap, out),
@@ -229,7 +228,7 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
                 out,
                 " {}, {}, {}",
                 value_text(*base),
-                layout_text(program, *of),
+                lay_text(program, *of),
                 value_text(*index)
             );
         }
@@ -330,10 +329,13 @@ fn print_end(program: &Program, types: &BTreeMap<u32, Ty>, end: &End, out: &mut 
             let arms: Vec<String> = arms
                 .iter()
                 .map(|(number, block)| {
+                    // An arm that names no constructor prints as `?` and its
+                    // number, like every other id that names nothing, so that a
+                    // program that is broken never prints as one that is not.
                     let name = def
                         .and_then(|def| def.ctor(*number))
                         .map(|ctor| ctor.name.clone())
-                        .unwrap_or_else(|| number.to_string());
+                        .unwrap_or_else(|| format!("?{number}"));
                     format!("{name} => b{}", block.index())
                 })
                 .collect();
@@ -388,12 +390,19 @@ fn ty_text(program: &Program, ty: Ty) -> String {
     }
 }
 
-/// How a layout is named: a struct by its name, a leaf by its type.
+/// How a struct layout is named.
 fn layout_text(program: &Program, id: LayoutId) -> String {
     match program.layout(id) {
-        Some(Layout::Leaf(ty)) => ty_text(program, *ty),
-        Some(Layout::Struct { name, .. }) => name.clone(),
+        Some(def) => def.name.clone(),
         None => format!("?{}", id.index()),
+    }
+}
+
+/// How a place in memory is written: a struct by its name, a leaf by its type.
+fn lay_text(program: &Program, lay: Lay) -> String {
+    match lay {
+        Lay::Leaf(ty) => ty_text(program, ty),
+        Lay::Struct(id) => layout_text(program, id),
     }
 }
 
@@ -401,6 +410,7 @@ fn layout_text(program: &Program, id: LayoutId) -> String {
 fn ctype_text(program: &Program, ctype: CType) -> String {
     match ctype {
         CType::Leaf(ty) => ty_text(program, ty),
+        CType::Int => "int".to_string(),
         CType::Struct(id) => layout_text(program, id),
     }
 }
@@ -429,7 +439,7 @@ fn escape(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rir::{CtorDef, FuncId, StringId, VariantDef};
+    use crate::rir::{BlockId, CtorDef, FuncId, StringId, StructDef, VariantDef};
 
     #[test]
     fn an_empty_program_is_an_empty_text() {
@@ -459,24 +469,26 @@ mod tests {
     }
 
     #[test]
-    fn a_leaf_layout_has_no_line_of_its_own() {
+    fn a_leaf_field_is_written_as_its_type() {
         let mut program = Program::new();
-        program.layouts.push(Layout::Leaf(Ty::I64));
-        program.layouts.push(Layout::Leaf(Ty::Ptr));
-        program.layouts.push(Layout::Struct {
+        program.layouts.push(StructDef {
             name: "Node".to_string(),
-            fields: vec![LayoutId::new(0), LayoutId::new(1)],
+            fields: vec![Lay::Leaf(Ty::I64), Lay::Leaf(Ty::Ptr)],
+        });
+        program.layouts.push(StructDef {
+            name: "Pair".to_string(),
+            fields: vec![Lay::Struct(LayoutId::new(0)), Lay::Leaf(Ty::Code)],
         });
         assert_eq!(
             print_program(&program),
-            "layout Node = struct { i64, ptr }\n"
+            "layout Node = struct { i64, ptr }\nlayout Pair = struct { Node, code }\n"
         );
     }
 
     #[test]
     fn an_empty_struct_prints_empty_braces() {
         let mut program = Program::new();
-        program.layouts.push(Layout::Struct {
+        program.layouts.push(StructDef {
             name: "Unit".to_string(),
             fields: Vec::new(),
         });
@@ -488,10 +500,21 @@ mod tests {
         let mut program = Program::new();
         program.symbols.push(crate::rir::Symbol {
             name: "exit".to_string(),
-            params: vec![CType::Leaf(Ty::I64)],
+            params: vec![CType::Int],
             result: None,
         });
-        assert_eq!(print_program(&program), "symbol exit(i64)\n");
+        assert_eq!(print_program(&program), "symbol exit(int)\n");
+    }
+
+    #[test]
+    fn c_int_is_written_int() {
+        let mut program = Program::new();
+        program.symbols.push(crate::rir::Symbol {
+            name: "puts".to_string(),
+            params: vec![CType::Leaf(Ty::Ptr)],
+            result: Some(CType::Int),
+        });
+        assert_eq!(print_program(&program), "symbol puts(ptr) -> int\n");
     }
 
     #[test]
@@ -510,5 +533,18 @@ mod tests {
         let mut out = String::new();
         print_op(&program, &Op::ConstString(StringId::new(2)), &mut out);
         assert_eq!(out, "string s2");
+    }
+
+    #[test]
+    fn an_arm_that_names_no_constructor_prints_a_question_mark() {
+        let program = Program::new();
+        let end = End::Switch {
+            on: ValueId::new(0),
+            arms: vec![(0, BlockId::new(1)), (3, BlockId::new(2))],
+        };
+        let mut out = String::new();
+        // Nothing says what the value is, so no arm has a name.
+        print_end(&program, &BTreeMap::new(), &end, &mut out);
+        assert_eq!(out, "switch v0 { ?0 => b1, ?3 => b2 }");
     }
 }

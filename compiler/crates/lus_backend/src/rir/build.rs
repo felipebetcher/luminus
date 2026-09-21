@@ -1,30 +1,159 @@
 //! A builder for the runtime IR: it makes a `Program` from Rust code without
 //! anyone counting values by hand.
 //!
-//! It gives ids in the order the text form gives them, so that a program built
-//! here prints and reads back as itself: a struct layout takes an id before
-//! the leaves of its fields. Make the struct layouts first, then the leaf
-//! layouts that only instructions name.
+//! It refuses what the text form cannot say, so everything it builds prints
+//! and reads back as itself: a name is a name of the grammar and is free in
+//! its namespace, a variant has two constructors or more, and every id an
+//! instruction holds is one the program has.
 
 use super::{
-    Block, CtorDef, End, FuncId, Function, FunctionFacts, Inst, Layout, LayoutId, Op, Program,
-    Symbol, SymbolId, Ty, ValueId, VariantDef, VariantId,
+    Block, BlockId, CArg, CType, CtorDef, End, FuncId, Function, FunctionFacts, Inst, Lay,
+    LayoutId, Op, ParamFacts, Program, StringId, StructDef, Symbol, SymbolId, Ty, ValueId,
+    VariantDef, VariantId,
 };
-use crate::rir::{BlockId, CType, StringId};
 
-/// One field of a struct layout: a leaf type, or a layout already made.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Field {
-    /// A scalar or a variant, which gets a `Layout::Leaf` of its own.
-    Leaf(Ty),
-    /// A layout that is already there.
-    Layout(LayoutId),
+/// What the builder refuses, and why.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum BuildError {
+    /// A name that the text form cannot write.
+    BadName {
+        /// What was being named.
+        what: &'static str,
+        /// The name.
+        name: String,
+    },
+    /// A name that something else has already.
+    NameTaken {
+        /// What was being named.
+        what: &'static str,
+        /// The name.
+        name: String,
+    },
+    /// A variant with fewer than two constructors.
+    TooFewCtors {
+        /// What the variant is called.
+        name: String,
+    },
+    /// An id no definition has.
+    Unknown {
+        /// What the id names.
+        what: &'static str,
+        /// Its number.
+        number: u32,
+    },
+    /// An instruction added after the end of its block.
+    AfterEnd {
+        /// The block.
+        block: u32,
+    },
+    /// A second end for one block.
+    SecondEnd {
+        /// The block.
+        block: u32,
+    },
+    /// A block that was left without an end.
+    NoEnd {
+        /// The block.
+        block: u32,
+    },
+    /// A function with no block at all.
+    NoBlocks {
+        /// What the function is called.
+        name: String,
+    },
+    /// An instruction or an end with no block open.
+    NoBlockOpen,
+    /// An instruction whose results cannot be counted, because a struct it
+    /// names holds itself by value.
+    NoResults,
+    /// A function whose body was built a second time.
+    Twice {
+        /// What the function is called.
+        name: String,
+    },
+    /// Facts that do not have one entry for each parameter.
+    WrongFacts {
+        /// How many parameters the function has.
+        want: usize,
+        /// How many entries the facts have.
+        got: usize,
+    },
+}
+
+impl std::fmt::Display for BuildError {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BuildError::BadName { what, name } => {
+                write!(
+                    out,
+                    "`{name}` is not a name the text form can write, so it cannot name a {what}"
+                )
+            }
+            BuildError::NameTaken { what, name } => {
+                write!(
+                    out,
+                    "the name `{name}` is taken already, so it cannot name a {what}"
+                )
+            }
+            BuildError::TooFewCtors { name } => {
+                write!(out, "the variant `{name}` has fewer than two constructors")
+            }
+            BuildError::Unknown { what, number } => {
+                write!(out, "no {what} has the id {number}")
+            }
+            BuildError::AfterEnd { block } => {
+                write!(out, "the block b{block} has ended already")
+            }
+            BuildError::SecondEnd { block } => write!(out, "the block b{block} ends twice"),
+            BuildError::NoEnd { block } => write!(out, "the block b{block} has no end"),
+            BuildError::NoBlocks { name } => {
+                write!(out, "the function `{name}` has no block")
+            }
+            BuildError::NoBlockOpen => write!(out, "no block is open"),
+            BuildError::NoResults => write!(
+                out,
+                "the values this instruction gives cannot be counted: a struct holds itself"
+            ),
+            BuildError::Twice { name } => {
+                write!(out, "the body of the function `{name}` is built twice")
+            }
+            BuildError::WrongFacts { want, got } => {
+                write!(
+                    out,
+                    "the function takes {want} parameters and the facts have {got} entries"
+                )
+            }
+        }
+    }
+}
+
+/// True when the text form can write this name: a letter or `_`, then letters,
+/// digits and `_`, and not one of the words that name a type.
+pub fn is_name(name: &str) -> bool {
+    if matches!(name, "i64" | "ptr" | "code" | "int") {
+        return false;
+    }
+    let mut bytes = name.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    if !first.is_ascii_alphabetic() && first != b'_' {
+        return false;
+    }
+    bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
 /// Makes a program. Declarations come first, then the body of each function.
 #[derive(Default)]
 pub struct Builder {
     program: Program,
+    /// The names of the variants and of the struct layouts, which share one
+    /// namespace: a name in a layout means one or the other.
+    types: Vec<String>,
+    symbols: Vec<String>,
+    functions: Vec<String>,
+    /// Which functions have a body already.
+    built: Vec<bool>,
 }
 
 impl Builder {
@@ -34,64 +163,86 @@ impl Builder {
     }
 
     /// Declares a variant type and gives back its id.
-    pub fn variant(&mut self, name: &str, ctors: Vec<CtorDef>) -> VariantId {
+    pub fn variant(&mut self, name: &str, ctors: Vec<CtorDef>) -> Result<VariantId, BuildError> {
+        self.claim_type(name, "variant")?;
+        if ctors.len() < 2 {
+            return Err(BuildError::TooFewCtors {
+                name: name.to_string(),
+            });
+        }
+        let mut seen: Vec<&str> = Vec::with_capacity(ctors.len());
+        for ctor in &ctors {
+            if !is_name(&ctor.name) {
+                return Err(BuildError::BadName {
+                    what: "constructor",
+                    name: ctor.name.clone(),
+                });
+            }
+            if seen.contains(&ctor.name.as_str()) {
+                return Err(BuildError::NameTaken {
+                    what: "constructor",
+                    name: ctor.name.clone(),
+                });
+            }
+            seen.push(&ctor.name);
+            for field in &ctor.fields {
+                self.check_ty(*field)?;
+            }
+        }
         let id = VariantId::new(as_index(self.program.variants.len()));
+        self.types.push(name.to_string());
         self.program.variants.push(VariantDef {
             name: name.to_string(),
             ctors,
         });
-        id
+        Ok(id)
     }
 
-    /// The layout of one leaf type. The same type always gives the same id.
-    pub fn leaf_layout(&mut self, ty: Ty) -> LayoutId {
-        let found = self
-            .program
-            .layouts
-            .iter()
-            .position(|layout| *layout == Layout::Leaf(ty));
-        match found {
-            Some(index) => LayoutId::new(as_index(index)),
-            None => {
-                let id = LayoutId::new(as_index(self.program.layouts.len()));
-                self.program.layouts.push(Layout::Leaf(ty));
-                id
-            }
-        }
-    }
-
-    /// Declares a struct layout and gives back its id. The struct takes an id
-    /// before the leaves of its fields, as the text form does.
-    pub fn struct_layout(&mut self, name: &str, fields: &[Field]) -> LayoutId {
-        let id = LayoutId::new(as_index(self.program.layouts.len()));
-        self.program.layouts.push(Layout::Struct {
-            name: name.to_string(),
-            fields: Vec::new(),
-        });
-        let mut resolved = Vec::with_capacity(fields.len());
+    /// Declares a struct layout and gives back its id.
+    pub fn struct_layout(&mut self, name: &str, fields: &[Lay]) -> Result<LayoutId, BuildError> {
+        self.claim_type(name, "layout")?;
         for field in fields {
-            resolved.push(match field {
-                Field::Leaf(ty) => self.leaf_layout(*ty),
-                Field::Layout(id) => *id,
-            });
+            self.check_lay(*field)?;
         }
-        if let Some(Layout::Struct { fields, .. }) =
-            self.program.layouts.get_mut(id.index() as usize)
-        {
-            *fields = resolved;
-        }
-        id
+        let id = LayoutId::new(as_index(self.program.layouts.len()));
+        self.types.push(name.to_string());
+        self.program.layouts.push(StructDef {
+            name: name.to_string(),
+            fields: fields.to_vec(),
+        });
+        Ok(id)
     }
 
     /// Declares a C function and gives back its id.
-    pub fn symbol(&mut self, name: &str, params: Vec<CType>, result: Option<CType>) -> SymbolId {
+    pub fn symbol(
+        &mut self,
+        name: &str,
+        params: Vec<CType>,
+        result: Option<CType>,
+    ) -> Result<SymbolId, BuildError> {
+        if !is_name(name) {
+            return Err(BuildError::BadName {
+                what: "symbol",
+                name: name.to_string(),
+            });
+        }
+        if self.symbols.iter().any(|taken| taken == name) {
+            return Err(BuildError::NameTaken {
+                what: "symbol",
+                name: name.to_string(),
+            });
+        }
+        for ctype in params.iter().chain(result.iter()) {
+            self.check_ctype(*ctype)?;
+        }
         let id = SymbolId::new(as_index(self.program.symbols.len()));
+        self.symbols.push(name.to_string());
         self.program.symbols.push(Symbol {
             name: name.to_string(),
             params,
             result,
         });
-        id
+        Ok(id)
     }
 
     /// Adds a string constant and gives back its id.
@@ -103,8 +254,25 @@ impl Builder {
 
     /// Declares a function with no body. Every function is declared before any
     /// body is built, so that a call may go to a function built later.
-    pub fn declare_function(&mut self, name: &str, results: Vec<Ty>) -> FuncId {
+    pub fn declare_function(&mut self, name: &str, results: Vec<Ty>) -> Result<FuncId, BuildError> {
+        if !is_name(name) {
+            return Err(BuildError::BadName {
+                what: "function",
+                name: name.to_string(),
+            });
+        }
+        if self.functions.iter().any(|taken| taken == name) {
+            return Err(BuildError::NameTaken {
+                what: "function",
+                name: name.to_string(),
+            });
+        }
+        for ty in &results {
+            self.check_ty(*ty)?;
+        }
         let id = FuncId::new(as_index(self.program.functions.len()));
+        self.functions.push(name.to_string());
+        self.built.push(false);
         self.program.functions.push(Function {
             name: name.to_string(),
             results,
@@ -112,26 +280,41 @@ impl Builder {
             cycle: None,
             facts: FunctionFacts::default(),
         });
-        id
+        Ok(id)
     }
 
-    /// Opens the body of a function that was declared. An id no function has
-    /// gives `None`.
-    pub fn function(&mut self, func: FuncId) -> Option<FunctionBuilder<'_>> {
-        self.program.function(func)?;
-        Some(FunctionBuilder {
+    /// Opens the body of a function that was declared.
+    pub fn function(&mut self, func: FuncId) -> Result<FunctionBuilder<'_>, BuildError> {
+        let index = func.index() as usize;
+        let Some(function) = self.program.function(func) else {
+            return Err(BuildError::Unknown {
+                what: "function",
+                number: func.index(),
+            });
+        };
+        if self.built.get(index).copied().unwrap_or(false) {
+            return Err(BuildError::Twice {
+                name: function.name.clone(),
+            });
+        }
+        Ok(FunctionBuilder {
             program: &mut self.program,
+            built: &mut self.built,
             func,
             blocks: Vec::new(),
             ends: Vec::new(),
             open: None,
             next_value: 0,
+            facts: None,
+            cycle: None,
         })
     }
 
     /// Says where the program starts.
-    pub fn set_main(&mut self, func: FuncId) {
+    pub fn set_main(&mut self, func: FuncId) -> Result<(), BuildError> {
+        self.check_func(func)?;
         self.program.main = Some(func);
+        Ok(())
     }
 
     /// What has been built so far.
@@ -139,27 +322,108 @@ impl Builder {
         &self.program
     }
 
-    /// The program.
-    pub fn finish(self) -> Program {
-        self.program
+    /// The program. A function that was declared and never given a block is an
+    /// error, because the text form has no way to write one.
+    pub fn finish(self) -> Result<Program, BuildError> {
+        for function in &self.program.functions {
+            if function.blocks.is_empty() {
+                return Err(BuildError::NoBlocks {
+                    name: function.name.clone(),
+                });
+            }
+        }
+        Ok(self.program)
+    }
+
+    /// Takes a name in the namespace that the variants and the layouts share.
+    fn claim_type(&self, name: &str, what: &'static str) -> Result<(), BuildError> {
+        if !is_name(name) {
+            return Err(BuildError::BadName {
+                what,
+                name: name.to_string(),
+            });
+        }
+        if self.types.iter().any(|taken| taken == name) {
+            return Err(BuildError::NameTaken {
+                what,
+                name: name.to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Says that a type names only what the program has.
+    fn check_ty(&self, ty: Ty) -> Result<(), BuildError> {
+        match ty {
+            Ty::Variant(id) if self.program.variant(id).is_none() => Err(BuildError::Unknown {
+                what: "variant",
+                number: id.index(),
+            }),
+            _ => Ok(()),
+        }
+    }
+
+    /// Says that a place in memory names only what the program has.
+    fn check_lay(&self, lay: Lay) -> Result<(), BuildError> {
+        match lay {
+            Lay::Leaf(ty) => self.check_ty(ty),
+            Lay::Struct(id) => self.check_layout(id),
+        }
+    }
+
+    /// Says that a struct layout is one the program has.
+    fn check_layout(&self, id: LayoutId) -> Result<(), BuildError> {
+        match self.program.layout(id) {
+            Some(_) => Ok(()),
+            None => Err(BuildError::Unknown {
+                what: "layout",
+                number: id.index(),
+            }),
+        }
+    }
+
+    /// Says that a C type names only what the program has.
+    fn check_ctype(&self, ctype: CType) -> Result<(), BuildError> {
+        match ctype {
+            CType::Int => Ok(()),
+            CType::Leaf(ty) => self.check_ty(ty),
+            CType::Struct(id) => self.check_layout(id),
+        }
+    }
+
+    /// Says that a function is one the program has.
+    fn check_func(&self, func: FuncId) -> Result<(), BuildError> {
+        match self.program.function(func) {
+            Some(_) => Ok(()),
+            None => Err(BuildError::Unknown {
+                what: "function",
+                number: func.index(),
+            }),
+        }
     }
 }
 
 /// Builds the blocks of one function. Values are numbered as they are made.
 pub struct FunctionBuilder<'a> {
     program: &'a mut Program,
+    built: &'a mut Vec<bool>,
     func: FuncId,
     blocks: Vec<Block>,
     ends: Vec<Option<End>>,
     open: Option<usize>,
     next_value: u32,
+    facts: Option<FunctionFacts>,
+    cycle: Option<u32>,
 }
 
 impl FunctionBuilder<'_> {
     /// Makes a block with one value for each parameter type, opens it, and
     /// gives back its id and its parameters. The first block is the entry, and
     /// its parameters are the function's.
-    pub fn block(&mut self, params: &[Ty]) -> (BlockId, Vec<ValueId>) {
+    pub fn block(&mut self, params: &[Ty]) -> Result<(BlockId, Vec<ValueId>), BuildError> {
+        for ty in params {
+            self.check_ty(*ty)?;
+        }
         let id = BlockId::new(as_index(self.blocks.len()));
         let mut values = Vec::with_capacity(params.len());
         let mut pairs = Vec::with_capacity(params.len());
@@ -175,75 +439,142 @@ impl FunctionBuilder<'_> {
             end: End::Unreachable,
         });
         self.ends.push(None);
-        (id, values)
+        Ok((id, values))
     }
 
-    /// Opens a block that was made before, to add to it. An id no block has
-    /// gives `false`.
-    pub fn at(&mut self, block: BlockId) -> bool {
+    /// Opens a block that was made before, to add to it.
+    pub fn at(&mut self, block: BlockId) -> Result<(), BuildError> {
         let index = block.index() as usize;
         if index >= self.blocks.len() {
-            return false;
+            return Err(BuildError::Unknown {
+                what: "block",
+                number: block.index(),
+            });
         }
         self.open = Some(index);
-        true
+        Ok(())
     }
 
     /// Adds an instruction to the open block and gives back the values it
-    /// defines. With no open block, or with an id the program does not have,
-    /// it gives `None` and adds nothing.
-    pub fn op(&mut self, op: Op) -> Option<Vec<ValueId>> {
-        let count = self.program.op_result_count(&op)?;
-        let open = self.open?;
+    /// defines.
+    pub fn op(&mut self, op: Op) -> Result<Vec<ValueId>, BuildError> {
+        self.check_op(&op)?;
+        let Some(open) = self.open else {
+            return Err(BuildError::NoBlockOpen);
+        };
+        if self.ends.get(open).is_some_and(Option::is_some) {
+            return Err(BuildError::AfterEnd {
+                block: as_index(open),
+            });
+        }
+        let Some(count) = self.program.op_result_count(&op) else {
+            // Every id of the op is there, so only a struct that holds itself
+            // gets here, and this builder cannot make one.
+            return Err(BuildError::NoResults);
+        };
         let mut results = Vec::with_capacity(count);
         for _ in 0..count {
             results.push(self.value());
         }
-        let block = self.blocks.get_mut(open)?;
+        let Some(block) = self.blocks.get_mut(open) else {
+            return Err(BuildError::NoBlockOpen);
+        };
         block.insts.push(Inst {
             results: results.clone(),
             op,
         });
-        Some(results)
+        Ok(results)
     }
 
-    /// Ends the open block and closes it. With no open block it gives `false`.
-    pub fn end(&mut self, end: End) -> bool {
+    /// Ends the open block and closes it.
+    pub fn end(&mut self, end: End) -> Result<(), BuildError> {
+        self.check_end(&end)?;
         let Some(open) = self.open else {
-            return false;
+            return Err(BuildError::NoBlockOpen);
         };
         let Some(slot) = self.ends.get_mut(open) else {
-            return false;
+            return Err(BuildError::NoBlockOpen);
         };
+        if slot.is_some() {
+            return Err(BuildError::SecondEnd {
+                block: as_index(open),
+            });
+        }
         *slot = Some(end);
         self.open = None;
-        true
+        Ok(())
     }
 
-    /// Says the function returns on every input.
-    pub fn set_facts(&mut self, facts: FunctionFacts) {
-        if let Some(function) = self.program.functions.get_mut(self.func.index() as usize) {
-            function.facts = facts;
+    /// Gives the function its facts. They are one entry for each parameter, or
+    /// none at all when no parameter has one.
+    pub fn set_facts(&mut self, facts: FunctionFacts) -> Result<(), BuildError> {
+        let want = self
+            .blocks
+            .first()
+            .map(|block| block.params.len())
+            .unwrap_or(0);
+        let mut facts = facts;
+        if facts
+            .params
+            .iter()
+            .all(|param| *param == ParamFacts::default())
+        {
+            facts.params.clear();
         }
+        if !facts.params.is_empty() && facts.params.len() != want {
+            return Err(BuildError::WrongFacts {
+                want,
+                got: facts.params.len(),
+            });
+        }
+        self.facts = Some(facts);
+        Ok(())
     }
 
     /// Puts the function in a recursion cycle.
     pub fn set_cycle(&mut self, cycle: u32) {
-        if let Some(function) = self.program.functions.get_mut(self.func.index() as usize) {
-            function.cycle = Some(cycle);
-        }
+        self.cycle = Some(cycle);
     }
 
-    /// Writes the blocks into the function. A block that was left without an
-    /// end gives `None`, and then the function keeps no blocks.
-    pub fn finish(mut self) -> Option<()> {
+    /// Writes the blocks into the function. Nothing of the function changes
+    /// until everything is in order.
+    pub fn finish(mut self) -> Result<(), BuildError> {
         for (index, end) in self.ends.iter().enumerate() {
-            let end = end.clone()?;
-            self.blocks.get_mut(index)?.end = end;
+            let Some(end) = end.clone() else {
+                return Err(BuildError::NoEnd {
+                    block: as_index(index),
+                });
+            };
+            let Some(block) = self.blocks.get_mut(index) else {
+                return Err(BuildError::NoEnd {
+                    block: as_index(index),
+                });
+            };
+            block.end = end;
         }
-        let function = self.program.functions.get_mut(self.func.index() as usize)?;
+        let index = self.func.index() as usize;
+        let Some(function) = self.program.functions.get_mut(index) else {
+            return Err(BuildError::Unknown {
+                what: "function",
+                number: self.func.index(),
+            });
+        };
+        if self.blocks.is_empty() {
+            return Err(BuildError::NoBlocks {
+                name: function.name.clone(),
+            });
+        }
         function.blocks = std::mem::take(&mut self.blocks);
-        Some(())
+        if let Some(facts) = self.facts.take() {
+            function.facts = facts;
+        }
+        if let Some(cycle) = self.cycle {
+            function.cycle = Some(cycle);
+        }
+        if let Some(slot) = self.built.get_mut(index) {
+            *slot = true;
+        }
+        Ok(())
     }
 
     /// The next value of the function.
@@ -252,6 +583,130 @@ impl FunctionBuilder<'_> {
         self.next_value = self.next_value.saturating_add(1);
         value
     }
+
+    /// Says that every id of an instruction is one the program has.
+    fn check_op(&self, op: &Op) -> Result<(), BuildError> {
+        match op {
+            Op::ConstI64(_) | Op::ConstNull => Ok(()),
+            Op::ConstString(id) => match self.program.string(*id) {
+                Some(_) => Ok(()),
+                None => Err(unknown("string", id.index())),
+            },
+            Op::ConstCode(id) => self.check_func(*id),
+            Op::SizeOf(lay) => self.check_lay(*lay),
+            Op::Add { .. } | Op::Sub { .. } | Op::Mul { .. } | Op::ShiftRight { .. } => Ok(()),
+            Op::AddChecked { option, .. } | Op::MulChecked { option, .. } => {
+                self.check_variant(*option)
+            }
+            Op::Less { dec, .. } | Op::Equal { dec, .. } => self.check_variant(*dec),
+            Op::Make { variant, ctor, .. } => {
+                self.check_variant(*variant)?;
+                match self
+                    .program
+                    .variant(*variant)
+                    .and_then(|def| def.ctor(*ctor))
+                {
+                    Some(_) => Ok(()),
+                    None => Err(unknown("constructor", *ctor)),
+                }
+            }
+            Op::FieldAddr { of, field, .. } => {
+                let Some(def) = self.program.layout(*of) else {
+                    return Err(unknown("layout", of.index()));
+                };
+                match def.fields.get(*field as usize) {
+                    Some(_) => Ok(()),
+                    None => Err(unknown("field", *field)),
+                }
+            }
+            Op::ElemAddr { of, .. } => self.check_lay(*of),
+            Op::Load { ty, .. } => self.check_ty(*ty),
+            Op::Store { .. } => Ok(()),
+            Op::Call { func, .. } => self.check_func(*func),
+            Op::CallCode {
+                params, results, ..
+            } => {
+                for ty in params.iter().chain(results) {
+                    self.check_ty(*ty)?;
+                }
+                Ok(())
+            }
+            Op::CallSymbol { symbol, args } => {
+                if self.program.symbol(*symbol).is_none() {
+                    return Err(unknown("symbol", symbol.index()));
+                }
+                for arg in args {
+                    if let CArg::Struct(id, _) = arg {
+                        self.check_layout(*id)?;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Says that every id of an end is one the function or the program has.
+    fn check_end(&self, end: &End) -> Result<(), BuildError> {
+        match end {
+            End::Unreachable | End::Return(_) => Ok(()),
+            End::Jump { to, .. } => self.check_block(*to),
+            End::Switch { arms, .. } => {
+                for (_, block) in arms {
+                    self.check_block(*block)?;
+                }
+                Ok(())
+            }
+            End::TailCall { func, .. } => self.check_func(*func),
+        }
+    }
+
+    /// Says that a block is one this function has already made.
+    fn check_block(&self, block: BlockId) -> Result<(), BuildError> {
+        if (block.index() as usize) < self.blocks.len() {
+            return Ok(());
+        }
+        Err(unknown("block", block.index()))
+    }
+
+    fn check_ty(&self, ty: Ty) -> Result<(), BuildError> {
+        match ty {
+            Ty::Variant(id) => self.check_variant(id),
+            _ => Ok(()),
+        }
+    }
+
+    fn check_variant(&self, id: VariantId) -> Result<(), BuildError> {
+        match self.program.variant(id) {
+            Some(_) => Ok(()),
+            None => Err(unknown("variant", id.index())),
+        }
+    }
+
+    fn check_lay(&self, lay: Lay) -> Result<(), BuildError> {
+        match lay {
+            Lay::Leaf(ty) => self.check_ty(ty),
+            Lay::Struct(id) => self.check_layout(id),
+        }
+    }
+
+    fn check_layout(&self, id: LayoutId) -> Result<(), BuildError> {
+        match self.program.layout(id) {
+            Some(_) => Ok(()),
+            None => Err(unknown("layout", id.index())),
+        }
+    }
+
+    fn check_func(&self, func: FuncId) -> Result<(), BuildError> {
+        match self.program.function(func) {
+            Some(_) => Ok(()),
+            None => Err(unknown("function", func.index())),
+        }
+    }
+}
+
+/// The error for an id no definition has.
+fn unknown(what: &'static str, number: u32) -> BuildError {
+    BuildError::Unknown { what, number }
 }
 
 /// An index as a `u32`. A program never has that many of anything, so the
@@ -263,19 +718,36 @@ fn as_index(index: usize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rir::{CArg, ParamFacts};
+
+    /// Two constructors with no fields, the least a variant may have.
+    fn two_ctors() -> Vec<CtorDef> {
+        vec![
+            CtorDef {
+                name: "yes".to_string(),
+                fields: Vec::new(),
+            },
+            CtorDef {
+                name: "no".to_string(),
+                fields: Vec::new(),
+            },
+        ]
+    }
 
     #[test]
     fn a_block_gives_one_value_for_each_parameter() {
         let mut builder = Builder::new();
-        let func = builder.declare_function("f", vec![Ty::I64]);
+        let func = builder
+            .declare_function("f", vec![Ty::I64])
+            .expect("the name is free");
         let mut body = builder.function(func).expect("the function was declared");
-        let (entry, params) = body.block(&[Ty::I64, Ty::Ptr]);
+        let (entry, params) = body
+            .block(&[Ty::I64, Ty::Ptr])
+            .expect("the types are there");
         assert_eq!(entry, BlockId::new(0));
         assert_eq!(params, vec![ValueId::new(0), ValueId::new(1)]);
-        assert!(body.end(End::Return(vec![params[0]])));
-        assert_eq!(body.finish(), Some(()));
-        let program = builder.finish();
+        assert_eq!(body.end(End::Return(vec![params[0]])), Ok(()));
+        assert_eq!(body.finish(), Ok(()));
+        let program = builder.finish().expect("every function has a block");
         let function = program.function(func).expect("the function is there");
         assert_eq!(function.params().len(), 2);
         assert_eq!(function.blocks.len(), 1);
@@ -284,9 +756,11 @@ mod tests {
     #[test]
     fn an_op_gives_back_the_values_it_defines() {
         let mut builder = Builder::new();
-        let func = builder.declare_function("f", vec![Ty::I64]);
+        let func = builder
+            .declare_function("f", vec![Ty::I64])
+            .expect("the name is free");
         let mut body = builder.function(func).expect("the function was declared");
-        let (_, params) = body.block(&[Ty::I64]);
+        let (_, params) = body.block(&[Ty::I64]).expect("the types are there");
         let sum = body
             .op(Op::Add {
                 a: params[0],
@@ -302,17 +776,21 @@ mod tests {
             })
             .expect("store has no result");
         assert!(nothing.is_empty());
-        assert!(body.end(End::Return(sum)));
-        assert!(body.finish().is_some());
+        assert_eq!(body.end(End::Return(sum)), Ok(()));
+        assert_eq!(body.finish(), Ok(()));
     }
 
     #[test]
     fn the_results_of_a_call_come_from_the_callee() {
         let mut builder = Builder::new();
-        let two = builder.declare_function("two", vec![Ty::I64, Ty::Ptr]);
-        let main = builder.declare_function("main", Vec::new());
+        let two = builder
+            .declare_function("two", vec![Ty::I64, Ty::Ptr])
+            .expect("the name is free");
+        let main = builder
+            .declare_function("main", Vec::new())
+            .expect("the name is free");
         let mut body = builder.function(main).expect("the function was declared");
-        body.block(&[]);
+        body.block(&[]).expect("an entry with no parameter");
         let results = body
             .op(Op::Call {
                 func: two,
@@ -320,18 +798,24 @@ mod tests {
             })
             .expect("the callee is declared");
         assert_eq!(results.len(), 2);
-        assert!(body.end(End::Return(Vec::new())));
-        assert!(body.finish().is_some());
+        assert_eq!(body.end(End::Return(Vec::new())), Ok(()));
+        assert_eq!(body.finish(), Ok(()));
     }
 
     #[test]
     fn the_results_of_a_symbol_with_a_struct_are_its_leaves() {
         let mut builder = Builder::new();
-        let node = builder.struct_layout("Node", &[Field::Leaf(Ty::I64), Field::Leaf(Ty::Ptr)]);
-        let make = builder.symbol("make_node", Vec::new(), Some(CType::Struct(node)));
-        let func = builder.declare_function("f", Vec::new());
+        let node = builder
+            .struct_layout("Node", &[Lay::Leaf(Ty::I64), Lay::Leaf(Ty::Ptr)])
+            .expect("the name is free");
+        let make = builder
+            .symbol("make_node", Vec::new(), Some(CType::Struct(node)))
+            .expect("the name is free");
+        let func = builder
+            .declare_function("f", Vec::new())
+            .expect("the name is free");
         let mut body = builder.function(func).expect("the function was declared");
-        body.block(&[]);
+        body.block(&[]).expect("an entry with no parameter");
         let results = body
             .op(Op::CallSymbol {
                 symbol: make,
@@ -339,50 +823,151 @@ mod tests {
             })
             .expect("the symbol is declared");
         assert_eq!(results.len(), 2);
-        assert!(body.end(End::Return(Vec::new())));
-        assert!(body.finish().is_some());
+        assert_eq!(body.end(End::Return(Vec::new())), Ok(()));
+        assert_eq!(body.finish(), Ok(()));
     }
 
     #[test]
-    fn a_leaf_layout_is_made_once() {
+    fn a_name_the_text_form_cannot_write_is_refused() {
         let mut builder = Builder::new();
-        let first = builder.leaf_layout(Ty::I64);
-        let second = builder.leaf_layout(Ty::I64);
-        let other = builder.leaf_layout(Ty::Ptr);
-        assert_eq!(first, second);
-        assert_ne!(first, other);
-        assert_eq!(builder.program().layouts.len(), 2);
+        assert!(!is_name("has space"));
+        assert!(!is_name(""));
+        assert!(!is_name("2nd"));
+        assert!(!is_name("i64"));
+        assert!(is_name("_Node2"));
+        assert_eq!(
+            builder.variant("has space", two_ctors()),
+            Err(BuildError::BadName {
+                what: "variant",
+                name: "has space".to_string(),
+            })
+        );
+        assert!(builder.struct_layout("", &[]).is_err());
+        assert!(builder.symbol("a-b", Vec::new(), None).is_err());
+        assert!(builder.declare_function("i64", Vec::new()).is_err());
     }
 
     #[test]
-    fn an_op_with_an_unknown_id_is_not_added() {
+    fn a_name_that_is_taken_is_refused() {
         let mut builder = Builder::new();
-        let func = builder.declare_function("f", Vec::new());
+        builder
+            .variant("Same", two_ctors())
+            .expect("the name is free");
+        assert_eq!(
+            builder.variant("Same", two_ctors()),
+            Err(BuildError::NameTaken {
+                what: "variant",
+                name: "Same".to_string(),
+            })
+        );
+        // A variant and a struct layout share one namespace.
+        assert_eq!(
+            builder.struct_layout("Same", &[]),
+            Err(BuildError::NameTaken {
+                what: "layout",
+                name: "Same".to_string(),
+            })
+        );
+        builder
+            .symbol("puts", vec![CType::Leaf(Ty::Ptr)], Some(CType::Int))
+            .expect("the name is free");
+        assert!(builder.symbol("puts", Vec::new(), None).is_err());
+        builder
+            .declare_function("f", Vec::new())
+            .expect("the name is free");
+        assert!(builder.declare_function("f", Vec::new()).is_err());
+    }
+
+    #[test]
+    fn a_variant_of_fewer_than_two_constructors_is_refused() {
+        let mut builder = Builder::new();
+        assert_eq!(
+            builder.variant("One", vec![]),
+            Err(BuildError::TooFewCtors {
+                name: "One".to_string(),
+            })
+        );
+        assert!(
+            builder
+                .variant(
+                    "One",
+                    vec![CtorDef {
+                        name: "only".to_string(),
+                        fields: Vec::new(),
+                    }]
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_field_or_a_ctype_that_names_no_struct_is_refused() {
+        let mut builder = Builder::new();
+        assert_eq!(
+            builder.struct_layout("Node", &[Lay::Struct(LayoutId::new(7))]),
+            Err(BuildError::Unknown {
+                what: "layout",
+                number: 7,
+            })
+        );
+        assert!(
+            builder
+                .symbol("f", vec![CType::Struct(LayoutId::new(0))], None)
+                .is_err()
+        );
+        assert!(
+            builder
+                .variant(
+                    "V",
+                    vec![
+                        CtorDef {
+                            name: "a".to_string(),
+                            fields: vec![Ty::Variant(VariantId::new(3))],
+                        },
+                        CtorDef {
+                            name: "b".to_string(),
+                            fields: Vec::new(),
+                        },
+                    ]
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn an_op_after_the_end_of_a_block_is_refused() {
+        let mut builder = Builder::new();
+        let func = builder
+            .declare_function("f", Vec::new())
+            .expect("the name is free");
         let mut body = builder.function(func).expect("the function was declared");
-        body.block(&[]);
-        let missing = body.op(Op::Call {
-            func: FuncId::new(7),
-            args: Vec::new(),
-        });
-        assert_eq!(missing, None);
-        assert!(body.end(End::Unreachable));
-        assert!(body.finish().is_some());
-        let program = builder.finish();
-        let entry = program
-            .function(func)
-            .and_then(Function::entry)
-            .expect("the entry is there");
-        assert!(entry.insts.is_empty());
+        body.block(&[]).expect("an entry with no parameter");
+        body.end(End::Return(Vec::new())).expect("the first end");
+        assert_eq!(body.op(Op::ConstI64(1)), Err(BuildError::NoBlockOpen));
+        body.at(BlockId::new(0)).expect("the block is there");
+        assert_eq!(
+            body.op(Op::ConstI64(1)),
+            Err(BuildError::AfterEnd { block: 0 })
+        );
+        assert_eq!(
+            body.end(End::Unreachable),
+            Err(BuildError::SecondEnd { block: 0 })
+        );
     }
 
     #[test]
-    fn a_block_without_an_end_stops_the_function() {
+    fn a_block_without_an_end_names_the_block() {
         let mut builder = Builder::new();
-        let func = builder.declare_function("f", Vec::new());
+        let func = builder
+            .declare_function("f", Vec::new())
+            .expect("the name is free");
         let mut body = builder.function(func).expect("the function was declared");
-        body.block(&[]);
-        assert_eq!(body.finish(), None);
-        let program = builder.finish();
+        body.block(&[]).expect("an entry with no parameter");
+        body.end(End::Unreachable).expect("the entry ends");
+        body.block(&[]).expect("a second block");
+        assert_eq!(body.finish(), Err(BuildError::NoEnd { block: 1 }));
+        // The function is as it was: `finish` wrote nothing.
+        let program = builder.program();
         assert!(
             program
                 .function(func)
@@ -391,29 +976,78 @@ mod tests {
     }
 
     #[test]
-    fn a_later_block_is_opened_again_by_its_id() {
+    fn a_function_whose_body_is_built_twice_is_refused() {
         let mut builder = Builder::new();
-        let func = builder.declare_function("f", Vec::new());
+        let func = builder
+            .declare_function("f", Vec::new())
+            .expect("the name is free");
         let mut body = builder.function(func).expect("the function was declared");
-        let (entry, _) = body.block(&[]);
-        let (next, _) = body.block(&[Ty::I64]);
-        assert!(body.end(End::Return(Vec::new())));
-        assert!(body.at(entry));
-        let value = body.op(Op::ConstI64(3)).expect("const has one result");
-        assert!(body.end(End::Jump {
-            to: next,
-            args: value
-        }));
-        assert!(!body.at(BlockId::new(9)));
-        assert!(body.finish().is_some());
+        body.block(&[]).expect("an entry with no parameter");
+        body.end(End::Unreachable).expect("the entry ends");
+        body.finish().expect("the body is whole");
+        assert_eq!(
+            builder.function(func).err(),
+            Some(BuildError::Twice {
+                name: "f".to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn a_function_with_no_block_is_refused_at_the_end() {
+        let mut builder = Builder::new();
+        builder
+            .declare_function("f", Vec::new())
+            .expect("the name is free");
+        assert_eq!(
+            builder.finish(),
+            Err(BuildError::NoBlocks {
+                name: "f".to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn facts_of_the_wrong_length_are_refused() {
+        let mut builder = Builder::new();
+        let func = builder
+            .declare_function("f", Vec::new())
+            .expect("the name is free");
+        let mut body = builder.function(func).expect("the function was declared");
+        body.block(&[Ty::Ptr, Ty::I64]).expect("two parameters");
+        let one = ParamFacts {
+            noalias: true,
+            ..ParamFacts::default()
+        };
+        assert_eq!(
+            body.set_facts(FunctionFacts {
+                total: true,
+                params: vec![one],
+            }),
+            Err(BuildError::WrongFacts { want: 2, got: 1 })
+        );
+        // Facts that say nothing come out empty, so a program has one form.
+        body.set_facts(FunctionFacts {
+            total: true,
+            params: vec![ParamFacts::default(), ParamFacts::default()],
+        })
+        .expect("the length is right");
+        body.end(End::Unreachable).expect("the entry ends");
+        body.finish().expect("the body is whole");
+        let program = builder.finish().expect("every function has a block");
+        let function = program.function(func).expect("the function is there");
+        assert!(function.facts.total);
+        assert!(function.facts.params.is_empty());
     }
 
     #[test]
     fn facts_and_a_cycle_reach_the_function() {
         let mut builder = Builder::new();
-        let func = builder.declare_function("f", Vec::new());
+        let func = builder
+            .declare_function("f", Vec::new())
+            .expect("the name is free");
         let mut body = builder.function(func).expect("the function was declared");
-        body.block(&[Ty::Ptr]);
+        body.block(&[Ty::Ptr]).expect("one parameter");
         body.set_cycle(2);
         body.set_facts(FunctionFacts {
             total: true,
@@ -423,10 +1057,11 @@ mod tests {
                 nonnull: true,
                 dereferenceable: 64,
             }],
-        });
-        assert!(body.end(End::Unreachable));
-        assert!(body.finish().is_some());
-        let program = builder.finish();
+        })
+        .expect("one entry for one parameter");
+        body.end(End::Unreachable).expect("the entry ends");
+        body.finish().expect("the body is whole");
+        let program = builder.finish().expect("every function has a block");
         let function = program.function(func).expect("the function is there");
         assert_eq!(function.cycle, Some(2));
         assert!(function.facts.total);
@@ -434,8 +1069,98 @@ mod tests {
     }
 
     #[test]
+    fn an_op_with_an_unknown_id_is_refused() {
+        let mut builder = Builder::new();
+        let func = builder
+            .declare_function("f", Vec::new())
+            .expect("the name is free");
+        let mut body = builder.function(func).expect("the function was declared");
+        body.block(&[]).expect("an entry with no parameter");
+        assert_eq!(
+            body.op(Op::Call {
+                func: FuncId::new(7),
+                args: Vec::new(),
+            }),
+            Err(BuildError::Unknown {
+                what: "function",
+                number: 7,
+            })
+        );
+        assert!(body.op(Op::ConstString(StringId::new(0))).is_err());
+        assert!(
+            body.op(Op::FieldAddr {
+                base: ValueId::new(0),
+                of: LayoutId::new(0),
+                field: 0,
+            })
+            .is_err()
+        );
+        assert!(
+            body.end(End::Jump {
+                to: BlockId::new(4),
+                args: Vec::new()
+            })
+            .is_err()
+        );
+        assert_eq!(body.end(End::Unreachable), Ok(()));
+        assert_eq!(body.finish(), Ok(()));
+        let entry = builder
+            .program()
+            .function(func)
+            .and_then(Function::entry)
+            .expect("the entry is there");
+        assert!(entry.insts.is_empty());
+    }
+
+    #[test]
+    fn a_field_that_the_struct_does_not_have_is_refused() {
+        let mut builder = Builder::new();
+        let node = builder
+            .struct_layout("Node", &[Lay::Leaf(Ty::I64)])
+            .expect("the name is free");
+        let func = builder
+            .declare_function("f", Vec::new())
+            .expect("the name is free");
+        let mut body = builder.function(func).expect("the function was declared");
+        let (_, params) = body.block(&[Ty::Ptr]).expect("one parameter");
+        assert_eq!(
+            body.op(Op::FieldAddr {
+                base: params[0],
+                of: node,
+                field: 1,
+            }),
+            Err(BuildError::Unknown {
+                what: "field",
+                number: 1,
+            })
+        );
+    }
+
+    #[test]
+    fn a_later_block_is_opened_again_by_its_id() {
+        let mut builder = Builder::new();
+        let func = builder
+            .declare_function("f", Vec::new())
+            .expect("the name is free");
+        let mut body = builder.function(func).expect("the function was declared");
+        let (entry, _) = body.block(&[]).expect("an entry with no parameter");
+        let (next, _) = body.block(&[Ty::I64]).expect("a block with one parameter");
+        body.end(End::Return(Vec::new())).expect("the block ends");
+        body.at(entry).expect("the entry is there");
+        let value = body.op(Op::ConstI64(3)).expect("const has one result");
+        body.end(End::Jump {
+            to: next,
+            args: value,
+        })
+        .expect("the entry ends");
+        assert!(body.at(BlockId::new(9)).is_err());
+        assert_eq!(body.finish(), Ok(()));
+    }
+
+    #[test]
     fn an_unknown_function_has_no_builder() {
         let mut builder = Builder::new();
-        assert!(builder.function(FuncId::new(0)).is_none());
+        assert!(builder.function(FuncId::new(0)).is_err());
+        assert!(builder.set_main(FuncId::new(0)).is_err());
     }
 }

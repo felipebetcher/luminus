@@ -1,7 +1,7 @@
 variant Dec { yes; no; }
 variant OptionI64 { some(i64); none; }
 layout Node = struct { i64, ptr }
-symbol puts(ptr) -> i64
+symbol puts(ptr) -> int
 string s0 = "found\n"
 
 function search(v0: ptr, v1: i64, v2: i64) -> (OptionI64) total cycle 0 {

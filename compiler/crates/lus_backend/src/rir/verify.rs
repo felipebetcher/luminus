@@ -44,7 +44,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use super::{
-    BlockId, CArg, CType, End, FuncId, Function, Layout, LayoutId, Op, Program, StringId, SymbolId,
+    BlockId, CArg, CType, End, FuncId, Function, Lay, LayoutId, Op, Program, StringId, SymbolId,
     Ty, ValueId, VariantDef, VariantId,
 };
 
@@ -93,8 +93,6 @@ pub enum RirErrorKind {
         /// The number that names no field of it.
         field: u32,
     },
-    /// The layout is a leaf where a struct is needed.
-    NotAStruct(LayoutId),
     /// The variant has fewer than two constructors.
     TooFewCtors(VariantId),
     /// The variant holds itself by value, straight or through another.
@@ -272,6 +270,19 @@ fn check_ty(program: &Program, ty: Ty, at: Place, errors: &mut Vec<RirError>) {
     }
 }
 
+/// Says that what a place in memory holds is a type or a struct the program
+/// has.
+fn check_lay(program: &Program, lay: Lay, at: Place, errors: &mut Vec<RirError>) {
+    match lay {
+        Lay::Leaf(ty) => check_ty(program, ty, at, errors),
+        Lay::Struct(id) => {
+            if program.layout(id).is_none() {
+                report(errors, at, RirErrorKind::UnknownLayout(id));
+            }
+        }
+    }
+}
+
 // ---- the declarations of a program ----------------------------------------
 
 /// The variants: two constructors or more, known field types, and none that
@@ -301,15 +312,8 @@ fn check_layouts(program: &Program, errors: &mut Vec<RirError>) {
     let at = Place::program();
     for (index, layout) in program.layouts.iter().enumerate() {
         let id = LayoutId::new(as_index(index));
-        match layout {
-            Layout::Leaf(ty) => check_ty(program, *ty, at, errors),
-            Layout::Struct { fields, .. } => {
-                for &field in fields {
-                    if program.layout(field).is_none() {
-                        report(errors, at, RirErrorKind::UnknownLayout(field));
-                    }
-                }
-            }
+        for field in &layout.fields {
+            check_lay(program, *field, at, errors);
         }
         if cycles.get(index).copied().unwrap_or(false) {
             report(errors, at, RirErrorKind::LayoutHoldsItself(id));
@@ -323,6 +327,7 @@ fn check_symbols(program: &Program, errors: &mut Vec<RirError>) {
     for symbol in &program.symbols {
         for ctype in symbol.params.iter().chain(symbol.result.iter()) {
             match ctype {
+                CType::Int => {}
                 CType::Leaf(ty) => check_ty(program, *ty, at, errors),
                 CType::Struct(id) => {
                     if program.layout(*id).is_none() {
@@ -386,13 +391,16 @@ fn layout_edges(program: &Program) -> Vec<Vec<usize>> {
     program
         .layouts
         .iter()
-        .map(|layout| match layout {
-            Layout::Leaf(_) => Vec::new(),
-            Layout::Struct { fields, .. } => fields
+        .map(|layout| {
+            layout
+                .fields
                 .iter()
-                .map(|id| id.index() as usize)
+                .filter_map(|field| match field {
+                    Lay::Leaf(_) => None,
+                    Lay::Struct(id) => Some(id.index() as usize),
+                })
                 .filter(|index| *index < program.layouts.len())
-                .collect(),
+                .collect()
         })
         .collect()
 }
@@ -848,11 +856,7 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
                 report(errors, at, RirErrorKind::UnknownFunction(*id));
             }
         }
-        Op::SizeOf(id) => {
-            if body.program.layout(*id).is_none() {
-                report(errors, at, RirErrorKind::UnknownLayout(*id));
-            }
-        }
+        Op::SizeOf(lay) => check_lay(body.program, *lay, at, errors),
         Op::Add { a, b, .. } | Op::Sub { a, b, .. } | Op::Mul { a, b, .. } => {
             body.read(*a, int, site, errors);
             body.read(*b, int, site, errors);
@@ -913,9 +917,8 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
             body.read(*base, address, site, errors);
             match body.program.layout(*of) {
                 None => report(errors, at, RirErrorKind::UnknownLayout(*of)),
-                Some(Layout::Leaf(_)) => report(errors, at, RirErrorKind::NotAStruct(*of)),
-                Some(Layout::Struct { fields, .. }) => {
-                    if *field as usize >= fields.len() {
+                Some(def) => {
+                    if *field as usize >= def.fields.len() {
                         report(
                             errors,
                             at,
@@ -932,9 +935,7 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
             base, of, index, ..
         } => {
             body.read(*base, address, site, errors);
-            if body.program.layout(*of).is_none() {
-                report(errors, at, RirErrorKind::UnknownLayout(*of));
-            }
+            check_lay(body.program, *of, at, errors);
             body.read(*index, int, site, errors);
         }
         Op::Load { from, ty } => {
@@ -1023,10 +1024,14 @@ fn check_call_symbol(
             (CArg::Leaf(value), CType::Leaf(ty)) => {
                 body.read(*value, Some(Want::Is(*ty)), site, errors);
             }
+            (CArg::Leaf(value), CType::Int) => {
+                // C's `int` takes one `i64`, which the emitter truncates.
+                body.read(*value, Some(Want::Is(Ty::I64)), site, errors);
+            }
             (CArg::Struct(layout, leaves), CType::Struct(wanted)) if layout == wanted => {
                 match body.program.layout_leaves(*layout) {
-                    None => report(errors, at, RirErrorKind::UnknownLayout(*layout)),
-                    Some(types) => {
+                    Err(_) => report(errors, at, RirErrorKind::LayoutHoldsItself(*layout)),
+                    Ok(types) => {
                         body.read_all(leaves, &types, Count::StructLeaves, site, errors);
                     }
                 }
@@ -1408,11 +1413,6 @@ impl fmt::Display for RirErrorKind {
             RirErrorKind::UnknownField { layout, field } => {
                 write!(out, "the layout {} has no field {field}", layout.index())
             }
-            RirErrorKind::NotAStruct(id) => write!(
-                out,
-                "the layout {} is a leaf, and a struct is needed here",
-                id.index()
-            ),
             RirErrorKind::TooFewCtors(id) => write!(
                 out,
                 "the variant {} has fewer than two constructors",

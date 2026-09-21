@@ -13,7 +13,7 @@ variant Dec { yes; no; }
 layout Pair = struct { i64, i64 }
 symbol malloc(i64) -> ptr
 symbol free(ptr)
-symbol putchar(i64) -> i64
+symbol putchar(int) -> int
 
 // Prints an i64 in decimal, with no line end. There is no `div` op, so ten is
 // taken away again and again: what is left under ten is the last digit, and

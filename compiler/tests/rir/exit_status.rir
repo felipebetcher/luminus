@@ -5,7 +5,7 @@
 // token has no size, so nothing of it is left and only the status crosses.
 // What it prints: nothing. The status is 7.
 
-symbol exit(i64)
+symbol exit(int)
 
 function start() -> () {
 b0():

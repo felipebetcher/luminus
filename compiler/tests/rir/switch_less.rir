@@ -7,7 +7,7 @@
 // What it prints: `less`, then `not less`. `puts` adds the line end.
 
 variant Dec { yes; no; }
-symbol puts(ptr) -> i64
+symbol puts(ptr) -> int
 string s0 = "less"
 string s1 = "not less"
 

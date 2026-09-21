@@ -5,7 +5,7 @@
 //! and one struct rule ([`struct_layout`]), so a scalar of another size is one
 //! new row in that table and nothing else.
 
-use crate::rir::{CtorDef, Layout, LayoutId, Program, Ty, VariantId};
+use crate::rir::{CtorDef, Lay, LayoutId, Program, Ty, VariantId};
 
 /// The machine the layout is for. A target names nothing today but its C ABI.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -220,7 +220,7 @@ pub struct Layouts {
     target: Target,
     /// By the index of a `LayoutId`.
     layouts: Vec<SizeAlign>,
-    /// By the index of a `LayoutId`, `None` for a leaf.
+    /// By the index of a `LayoutId`. Every id names a struct.
     structs: Vec<Option<StructLayout>>,
     /// By the index of a `VariantId`.
     variants: Vec<VariantLayout>,
@@ -248,14 +248,21 @@ impl Layouts {
         }
     }
 
-    /// The size and alignment of a layout, or `None` when no layout has that
-    /// id.
+    /// The size and alignment of a struct layout, or `None` when no layout has
+    /// that id.
     pub fn of_layout(&self, id: LayoutId) -> Option<SizeAlign> {
         self.layouts.get(id.index() as usize).copied()
     }
 
-    /// The fields of a struct layout, or `None` when that id is a leaf or has
-    /// no layout.
+    /// The size and alignment of what a place in memory holds.
+    pub fn of_lay(&self, lay: Lay) -> Option<SizeAlign> {
+        match lay {
+            Lay::Leaf(ty) => self.of_ty(ty),
+            Lay::Struct(id) => self.of_layout(id),
+        }
+    }
+
+    /// The fields of a struct layout, or `None` when no layout has that id.
     pub fn of_struct(&self, id: LayoutId) -> Option<&StructLayout> {
         self.structs.get(id.index() as usize)?.as_ref()
     }
@@ -303,17 +310,16 @@ impl<'a> Walk<'a> {
         let mut children = Vec::with_capacity(layout_count + variant_count);
         for layout in &program.layouts {
             let mut kids = Vec::new();
-            match layout {
-                Layout::Leaf(ty) => {
-                    if let Ty::Variant(id) = ty {
-                        kids.push(variant_node(*id, layout_count));
-                    }
-                }
-                Layout::Struct { fields, .. } => {
-                    for field in fields {
-                        let index = field.index() as usize;
+            for field in &layout.fields {
+                match field {
+                    // A variant is a value of its own, laid out before the
+                    // struct that holds it.
+                    Lay::Leaf(Ty::Variant(id)) => kids.push(variant_node(*id, layout_count)),
+                    Lay::Leaf(_) => {}
+                    Lay::Struct(id) => {
+                        let index = id.index() as usize;
                         if index >= layout_count {
-                            return Err(LayoutError::UnknownLayout(*field));
+                            return Err(LayoutError::UnknownLayout(*id));
                         }
                         kids.push(index);
                     }
@@ -420,7 +426,7 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// Lays out one layout: a leaf is its type, a struct its fields.
+    /// Lays out one struct: its fields, in order.
     fn lay_out_layout(&mut self, index: usize) -> Result<(), LayoutError> {
         let id = layout_id(index);
         let layout = self
@@ -428,20 +434,15 @@ impl<'a> Walk<'a> {
             .layouts
             .get(index)
             .ok_or(LayoutError::UnknownLayout(id))?;
-        match layout {
-            Layout::Leaf(ty) => {
-                let found = self.of_ty(*ty)?;
-                self.put_layout(index, found, None)
-            }
-            Layout::Struct { fields, .. } => {
-                let mut sizes = Vec::with_capacity(fields.len());
-                for field in fields {
-                    sizes.push(self.laid_out_layout(*field)?);
-                }
-                let found = struct_layout(&sizes)?;
-                self.put_layout(index, found.size_align(), Some(found))
-            }
+        let mut sizes = Vec::with_capacity(layout.fields.len());
+        for field in &layout.fields {
+            sizes.push(match field {
+                Lay::Leaf(ty) => self.of_ty(*ty)?,
+                Lay::Struct(id) => self.laid_out_layout(*id)?,
+            });
         }
+        let found = struct_layout(&sizes)?;
+        self.put_layout(index, found.size_align(), Some(found))
     }
 
     /// Lays out one variant: the tag, then the payload of the largest
@@ -550,8 +551,8 @@ impl<'a> Walk<'a> {
         match self.split(node) {
             Ok(index) => LayoutError::LayoutCycle {
                 id: layout_id(index),
-                name: match self.program.layouts.get(index).and_then(Layout::name) {
-                    Some(name) => name.to_string(),
+                name: match self.program.layouts.get(index) {
+                    Some(def) => def.name.clone(),
                     None => format!("layout {index}"),
                 },
             },

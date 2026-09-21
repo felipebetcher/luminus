@@ -21,7 +21,7 @@ layout Pair = struct { i64, i64 }
 symbol lldiv(i64, i64) -> LlDiv
 symbol lus_pair_sum(Pair) -> i64
 symbol lus_pair_swap(Pair) -> Pair
-symbol putchar(i64) -> i64
+symbol putchar(int) -> int
 
 // Prints an i64 in decimal, with no line end. There is no `div` op, so ten is
 // taken away again and again: what is left under ten is the last digit, and

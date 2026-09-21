@@ -12,9 +12,9 @@
 variant Dec { yes; no; }
 symbol malloc(i64) -> ptr
 symbol free(ptr)
-symbol puts(ptr) -> i64
-symbol exit(i64)
-symbol putchar(i64) -> i64
+symbol puts(ptr) -> int
+symbol exit(int)
+symbol putchar(int) -> int
 string s0 = "out of memory"
 
 // Prints an i64 in decimal, with no line end. There is no `div` op, so ten is

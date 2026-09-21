@@ -58,18 +58,6 @@ define_id! {
     StringId,
 }
 
-/// How many leaves one layout may hold. A deeper or wider layout is refused,
-/// so that a file written by hand cannot make the reader run out of time.
-const LEAF_LIMIT: usize = 4096;
-
-/// How deep the walk over a layout goes. A layout that holds itself hits this
-/// limit instead of running forever.
-const DEPTH_LIMIT: usize = 64;
-
-/// How many steps the walk over a layout takes. A layout that shares its parts
-/// has more paths than nodes, so the path count is bounded too.
-const STEP_LIMIT: usize = LEAF_LIMIT * DEPTH_LIMIT;
-
 /// A runtime type: a machine word, an address, a code address, or a variant.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Ty {
@@ -102,19 +90,23 @@ pub struct CtorDef {
     pub fields: Vec<Ty>,
 }
 
-/// What a place in memory holds. A nested record stays nested, so a struct is
-/// laid out as the C compiler of the target lays it out.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum Layout {
+/// What a place in memory holds: one leaf, or a struct that has a name.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Lay {
     /// One scalar or one variant.
     Leaf(Ty),
-    /// A C struct: its fields in the order they are declared.
-    Struct {
-        /// What the struct is called in the text form.
-        name: String,
-        /// Its fields, in order.
-        fields: Vec<LayoutId>,
-    },
+    /// A struct of the program.
+    Struct(LayoutId),
+}
+
+/// A C struct: its fields in the order they are declared. A nested record
+/// stays nested, so it is laid out as the C compiler of the target lays it out.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct StructDef {
+    /// What the struct is called in the text form.
+    pub name: String,
+    /// Its fields, in order.
+    pub fields: Vec<Lay>,
 }
 
 /// A C function the program calls, with the C types it takes and gives back.
@@ -128,13 +120,17 @@ pub struct Symbol {
     pub result: Option<CType>,
 }
 
-/// A type that crosses the C boundary: one leaf, or a struct by value.
+/// A type that crosses the C boundary: one leaf, a struct by value, or C's
+/// `int`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum CType {
     /// One scalar or variant.
     Leaf(Ty),
     /// A struct by value, built from its leaves in order.
     Struct(LayoutId),
+    /// C's `int`: an `i64` argument is truncated to it, and a result of it is
+    /// sign extended to `i64`.
+    Int,
 }
 
 /// What a proof gave about a function and its parameters. Everything is off
@@ -209,8 +205,8 @@ pub enum Op {
     ConstString(StringId),
     /// The address of a function.
     ConstCode(FuncId),
-    /// The size in bytes of a layout, on the target.
-    SizeOf(LayoutId),
+    /// The size in bytes of what a place in memory holds, on the target.
+    SizeOf(Lay),
     /// `a + b`, with `no_wrap` when a proof says it does not wrap.
     Add {
         /// The left operand.
@@ -295,7 +291,7 @@ pub enum Op {
     FieldAddr {
         /// The address of the struct.
         base: ValueId,
-        /// The struct layout. It has to be a `Struct`.
+        /// The struct it is a field of.
         of: LayoutId,
         /// The number of the field.
         field: u32,
@@ -304,8 +300,8 @@ pub enum Op {
     ElemAddr {
         /// The address of the first element.
         base: ValueId,
-        /// The layout of one element.
-        of: LayoutId,
+        /// What one element holds.
+        of: Lay,
         /// Which element.
         index: ValueId,
         /// A proof says the element is inside the array.
@@ -393,13 +389,43 @@ pub enum End {
     Unreachable,
 }
 
+/// Why the leaves of a struct cannot be listed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LeavesError {
+    /// The struct holds itself by value, straight or through another.
+    Cycle(LayoutId),
+    /// An id no struct has.
+    Unknown(LayoutId),
+}
+
+impl std::fmt::Display for LeavesError {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LeavesError::Cycle(id) => {
+                write!(out, "the layout {} holds itself by value", id.index())
+            }
+            LeavesError::Unknown(id) => write!(out, "no layout has the id {}", id.index()),
+        }
+    }
+}
+
+/// One struct on the stack of the walk over the leaves.
+struct Frame {
+    id: LayoutId,
+    /// The field to read next.
+    next: usize,
+    /// The leaves found so far.
+    leaves: Vec<Ty>,
+}
+
 /// A whole program: everything the emitter reads.
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct Program {
     /// The variant types, by id.
     pub variants: Vec<VariantDef>,
-    /// The layouts, by id.
-    pub layouts: Vec<Layout>,
+    /// The struct layouts, by id. A `LayoutId` always names a struct; a leaf
+    /// has no entry.
+    pub layouts: Vec<StructDef>,
     /// The C functions, by id.
     pub symbols: Vec<Symbol>,
     /// The string constants as written, by id. The emitter adds the final 0.
@@ -421,8 +447,8 @@ impl Program {
         self.variants.get(id.index() as usize)
     }
 
-    /// The layout of an id, or `None` when no layout has it.
-    pub fn layout(&self, id: LayoutId) -> Option<&Layout> {
+    /// The struct of an id, or `None` when no struct has it.
+    pub fn layout(&self, id: LayoutId) -> Option<&StructDef> {
         self.layouts.get(id.index() as usize)
     }
 
@@ -441,51 +467,105 @@ impl Program {
         self.functions.get(id.index() as usize)
     }
 
-    /// The leaves a layout holds, in order. A layout that holds itself, or one
-    /// past the limits of `LEAF_LIMIT` and `DEPTH_LIMIT`, gives `None`.
-    pub fn layout_leaves(&self, id: LayoutId) -> Option<Vec<Ty>> {
-        let mut leaves = Vec::new();
-        // The walk keeps its own stack: a layout that holds itself must hit a
-        // limit, never the bottom of the Rust stack.
-        let mut stack: Vec<(LayoutId, usize)> = vec![(id, 0)];
-        let mut steps = 0usize;
-        while let Some(&(current, index)) = stack.last() {
-            steps += 1;
-            if steps > STEP_LIMIT {
-                return None;
-            }
-            match self.layout(current)? {
-                Layout::Leaf(ty) => {
-                    if leaves.len() >= LEAF_LIMIT {
-                        return None;
+    /// The leaves a struct holds, in order, however deep and however wide it
+    /// is. A struct that holds itself by value gives `LeavesError::Cycle`.
+    pub fn layout_leaves(&self, id: LayoutId) -> Result<Vec<Ty>, LeavesError> {
+        // The walk keeps its own stack and remembers what each struct came out
+        // as, so a struct that shares its parts is read once for each part and
+        // one that holds itself is an error, never a crash.
+        let count = self.layouts.len();
+        let mut memo: Vec<Option<Vec<Ty>>> = vec![None; count];
+        let mut on_stack = vec![false; count];
+        let mut stack: Vec<Frame> = Vec::new();
+        self.push_frame(id, &mut stack, &mut on_stack)?;
+        while let Some(top) = stack.last() {
+            let current = top.id;
+            let index = top.next;
+            let def = self.layout(current).ok_or(LeavesError::Unknown(current))?;
+            match def.fields.get(index).copied() {
+                Some(Lay::Leaf(ty)) => {
+                    if let Some(top) = stack.last_mut() {
+                        top.next = index + 1;
+                        top.leaves.push(ty);
                     }
-                    leaves.push(*ty);
-                    stack.pop();
                 }
-                Layout::Struct { fields, .. } => match fields.get(index) {
-                    None => {
-                        stack.pop();
+                Some(Lay::Struct(child)) => {
+                    if let Some(top) = stack.last_mut() {
+                        top.next = index + 1;
                     }
-                    Some(&field) => {
-                        if let Some(top) = stack.last_mut() {
-                            top.1 = index + 1;
+                    let known = memo.get(child.index() as usize).cloned().flatten();
+                    match known {
+                        Some(leaves) => {
+                            if let Some(top) = stack.last_mut() {
+                                top.leaves.extend_from_slice(&leaves);
+                            }
                         }
-                        if stack.len() >= DEPTH_LIMIT {
-                            return None;
-                        }
-                        stack.push((field, 0));
+                        None => self.push_frame(child, &mut stack, &mut on_stack)?,
                     }
-                },
+                }
+                None => {
+                    let Some(done) = stack.pop() else {
+                        break;
+                    };
+                    if let Some(slot) = on_stack.get_mut(done.id.index() as usize) {
+                        *slot = false;
+                    }
+                    if let Some(top) = stack.last_mut() {
+                        top.leaves.extend_from_slice(&done.leaves);
+                    }
+                    match memo.get_mut(done.id.index() as usize) {
+                        Some(slot) => *slot = Some(done.leaves),
+                        None => return Err(LeavesError::Unknown(done.id)),
+                    }
+                }
             }
         }
-        Some(leaves)
+        match memo.get(id.index() as usize).cloned().flatten() {
+            Some(leaves) => Ok(leaves),
+            None => Err(LeavesError::Unknown(id)),
+        }
     }
 
-    /// The leaves a C type holds, in order.
+    /// Puts one struct on the walk's stack. A struct that is on the stack
+    /// already holds itself.
+    fn push_frame(
+        &self,
+        id: LayoutId,
+        stack: &mut Vec<Frame>,
+        on_stack: &mut [bool],
+    ) -> Result<(), LeavesError> {
+        let index = id.index() as usize;
+        if self.layout(id).is_none() {
+            return Err(LeavesError::Unknown(id));
+        }
+        match on_stack.get_mut(index) {
+            Some(slot) if *slot => return Err(LeavesError::Cycle(id)),
+            Some(slot) => *slot = true,
+            None => return Err(LeavesError::Unknown(id)),
+        }
+        stack.push(Frame {
+            id,
+            next: 0,
+            leaves: Vec::new(),
+        });
+        Ok(())
+    }
+
+    /// The leaves a place in memory holds, in order.
+    pub fn lay_leaves(&self, lay: Lay) -> Result<Vec<Ty>, LeavesError> {
+        match lay {
+            Lay::Leaf(ty) => Ok(vec![ty]),
+            Lay::Struct(id) => self.layout_leaves(id),
+        }
+    }
+
+    /// The leaves a C type holds, in order. C's `int` is one `i64`: the
+    /// emitter sign extends it.
     pub fn ctype_leaves(&self, ctype: CType) -> Option<Vec<Ty>> {
         match ctype {
             CType::Leaf(ty) => Some(vec![ty]),
-            CType::Struct(id) => self.layout_leaves(id),
+            CType::Int => Some(vec![Ty::I64]),
+            CType::Struct(id) => self.layout_leaves(id).ok(),
         }
     }
 
@@ -579,16 +659,6 @@ impl Function {
     }
 }
 
-impl Layout {
-    /// The name of a struct layout, or `None` for a leaf.
-    pub fn name(&self) -> Option<&str> {
-        match self {
-            Layout::Leaf(_) => None,
-            Layout::Struct { name, .. } => Some(name),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -616,20 +686,18 @@ mod tests {
         assert!(program.function(FuncId::new(9)).is_none());
     }
 
-    /// A program with `Pair = struct { i64, Node }` and `Node = struct { i64,
-    /// ptr }`, so that the leaves of `Pair` come from two levels.
+    /// A program with `Node = struct { i64, ptr }` and `Pair = struct { i64,
+    /// Node }`, so that the leaves of `Pair` come from two levels.
     fn nested() -> Program {
         let mut program = Program::new();
         program.layouts = vec![
-            Layout::Leaf(Ty::I64),
-            Layout::Leaf(Ty::Ptr),
-            Layout::Struct {
+            StructDef {
                 name: "Node".to_string(),
-                fields: vec![LayoutId::new(0), LayoutId::new(1)],
+                fields: vec![Lay::Leaf(Ty::I64), Lay::Leaf(Ty::Ptr)],
             },
-            Layout::Struct {
+            StructDef {
                 name: "Pair".to_string(),
-                fields: vec![LayoutId::new(0), LayoutId::new(2)],
+                fields: vec![Lay::Leaf(Ty::I64), Lay::Struct(LayoutId::new(0))],
             },
         ];
         program
@@ -639,46 +707,88 @@ mod tests {
     fn the_leaves_of_a_layout_come_out_in_order() {
         let program = nested();
         assert_eq!(
-            program.layout_leaves(LayoutId::new(3)),
-            Some(vec![Ty::I64, Ty::I64, Ty::Ptr])
+            program.layout_leaves(LayoutId::new(1)),
+            Ok(vec![Ty::I64, Ty::I64, Ty::Ptr])
         );
-        assert_eq!(program.layout_leaves(LayoutId::new(0)), Some(vec![Ty::I64]));
+        assert_eq!(
+            program.layout_leaves(LayoutId::new(0)),
+            Ok(vec![Ty::I64, Ty::Ptr])
+        );
+        assert_eq!(program.lay_leaves(Lay::Leaf(Ty::Code)), Ok(vec![Ty::Code]));
     }
 
     #[test]
-    fn a_layout_that_holds_itself_gives_none() {
+    fn a_layout_that_holds_itself_is_an_error() {
         let mut program = Program::new();
-        program.layouts = vec![Layout::Struct {
+        program.layouts = vec![StructDef {
             name: "Loop".to_string(),
-            fields: vec![LayoutId::new(0)],
+            fields: vec![Lay::Struct(LayoutId::new(0))],
         }];
-        assert_eq!(program.layout_leaves(LayoutId::new(0)), None);
+        assert_eq!(
+            program.layout_leaves(LayoutId::new(0)),
+            Err(LeavesError::Cycle(LayoutId::new(0)))
+        );
     }
 
     #[test]
-    fn a_layout_that_doubles_at_every_level_gives_none() {
-        // Sixty levels of `struct { A, A }` have more paths than the walk may
-        // take, and the step limit stops it.
+    fn a_layout_that_holds_itself_through_another_is_an_error() {
         let mut program = Program::new();
-        program.layouts.push(Layout::Leaf(Ty::I64));
-        for level in 1..60u32 {
-            let below = LayoutId::new(level - 1);
-            program.layouts.push(Layout::Struct {
+        program.layouts = vec![
+            StructDef {
+                name: "A".to_string(),
+                fields: vec![Lay::Struct(LayoutId::new(1))],
+            },
+            StructDef {
+                name: "B".to_string(),
+                fields: vec![Lay::Struct(LayoutId::new(0))],
+            },
+        ];
+        assert_eq!(
+            program.layout_leaves(LayoutId::new(0)),
+            Err(LeavesError::Cycle(LayoutId::new(0)))
+        );
+    }
+
+    #[test]
+    fn an_unknown_layout_is_an_error() {
+        let program = Program::new();
+        assert_eq!(
+            program.layout_leaves(LayoutId::new(2)),
+            Err(LeavesError::Unknown(LayoutId::new(2)))
+        );
+    }
+
+    #[test]
+    fn a_layout_that_doubles_at_every_level_has_all_its_leaves() {
+        // Thirteen levels of `struct { A, A }` are 8192 leaves. The walk reads
+        // each level once because it remembers what it came out as.
+        let mut program = Program::new();
+        program.layouts.push(StructDef {
+            name: "L0".to_string(),
+            fields: vec![Lay::Leaf(Ty::I64)],
+        });
+        for level in 1..13u32 {
+            let below = Lay::Struct(LayoutId::new(level - 1));
+            program.layouts.push(StructDef {
                 name: format!("L{level}"),
                 fields: vec![below, below],
             });
         }
-        assert_eq!(program.layout_leaves(LayoutId::new(59)), None);
+        let leaves = program
+            .layout_leaves(LayoutId::new(12))
+            .expect("nothing holds itself");
+        assert_eq!(leaves.len(), 1 << 12);
+        assert!(leaves.iter().all(|ty| *ty == Ty::I64));
     }
 
     #[test]
     fn an_empty_struct_has_no_leaf() {
         let mut program = Program::new();
-        program.layouts.push(Layout::Struct {
+        program.layouts.push(StructDef {
             name: "Unit".to_string(),
             fields: Vec::new(),
         });
-        assert_eq!(program.layout_leaves(LayoutId::new(0)), Some(Vec::new()));
+        assert_eq!(program.layout_leaves(LayoutId::new(0)), Ok(Vec::new()));
     }
 
     #[test]
@@ -733,13 +843,47 @@ mod tests {
         program.symbols.push(Symbol {
             name: "make_node".to_string(),
             params: Vec::new(),
-            result: Some(CType::Struct(LayoutId::new(2))),
+            result: Some(CType::Struct(LayoutId::new(0))),
         });
         let call = Op::CallSymbol {
             symbol: SymbolId::new(0),
             args: Vec::new(),
         };
         assert_eq!(program.op_result_types(&call), Some(vec![Ty::I64, Ty::Ptr]));
+    }
+
+    #[test]
+    fn a_symbol_that_gives_back_a_c_int_gives_one_word() {
+        let mut program = Program::new();
+        program.symbols.push(Symbol {
+            name: "puts".to_string(),
+            params: vec![CType::Leaf(Ty::Ptr)],
+            result: Some(CType::Int),
+        });
+        let call = Op::CallSymbol {
+            symbol: SymbolId::new(0),
+            args: Vec::new(),
+        };
+        assert_eq!(program.op_result_types(&call), Some(vec![Ty::I64]));
+    }
+
+    #[test]
+    fn a_symbol_whose_struct_holds_itself_gives_no_results() {
+        let mut program = Program::new();
+        program.layouts.push(StructDef {
+            name: "Loop".to_string(),
+            fields: vec![Lay::Struct(LayoutId::new(0))],
+        });
+        program.symbols.push(Symbol {
+            name: "bad".to_string(),
+            params: Vec::new(),
+            result: Some(CType::Struct(LayoutId::new(0))),
+        });
+        let call = Op::CallSymbol {
+            symbol: SymbolId::new(0),
+            args: Vec::new(),
+        };
+        assert_eq!(program.op_result_types(&call), None);
     }
 
     #[test]

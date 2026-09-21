@@ -7,15 +7,15 @@
 //! every program reads, prints back to a text that reads as the same program,
 //! and has an expected file of the right shape.
 //!
-//! The verifier (m5.md A5) is deliberately not called: it is written in
-//! another package of the same wave, and the orchestrator runs it over these
-//! files once both are in.
+//! Each program is also given to the verifier of m5.md A5, together with the
+//! snapshots of the text form, and every one of them has to come out clean.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use lus_backend::rir::parse::parse_program;
 use lus_backend::rir::print::print_program;
+use lus_backend::rir::verify::verify;
 
 /// The folder that holds the programs.
 fn folder() -> PathBuf {
@@ -203,5 +203,33 @@ fn every_c_file_belongs_to_a_program() {
             "{} belongs to no program",
             relative(&path)
         );
+    }
+}
+
+#[test]
+fn every_program_and_every_snapshot_verifies() {
+    let snapshots =
+        lus_testkit::repo_root().join("compiler/crates/lus_backend/tests/snapshots/rir");
+    let listing = match fs::read_dir(&snapshots) {
+        Ok(listing) => listing,
+        Err(error) => panic!("cannot read {}: {error}", snapshots.display()),
+    };
+    let mut paths = files_with("rir");
+    for entry in listing {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => panic!("cannot read an entry of the snapshots: {error}"),
+        };
+        paths.push(entry.path());
+    }
+    paths.sort();
+    assert!(paths.len() >= 20, "{paths:?}");
+    for path in paths {
+        let text = read(&path);
+        let program = read_program(&path, &text);
+        if let Err(found) = verify(&program) {
+            let lines: Vec<String> = found.iter().map(ToString::to_string).collect();
+            panic!("{} does not verify:\n{}", relative(&path), lines.join("\n"));
+        }
     }
 }

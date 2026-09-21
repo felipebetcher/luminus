@@ -8,8 +8,8 @@
 
 variant Dec { yes; no; }
 variant OptionI64 { some(i64); none; }
-symbol puts(ptr) -> i64
-symbol putchar(i64) -> i64
+symbol puts(ptr) -> int
+symbol putchar(int) -> int
 string s0 = "overflow"
 
 // Prints an i64 in decimal, with no line end. There is no `div` op, so ten is

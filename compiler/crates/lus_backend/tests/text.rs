@@ -7,21 +7,22 @@
 
 use std::path::PathBuf;
 
-use lus_backend::rir::build::{Builder, Field};
+use lus_backend::rir::build::Builder;
 use lus_backend::rir::parse::parse_program;
 use lus_backend::rir::print::print_program;
-use lus_backend::rir::{CArg, CType, CtorDef, End, FunctionFacts, Op, ParamFacts, Ty};
+use lus_backend::rir::verify::verify;
+use lus_backend::rir::{CArg, CType, CtorDef, End, FunctionFacts, Lay, Op, ParamFacts, Ty};
 
 /// Every instruction and every end of a block, in one program.
 const EVERY_OP: &str = r#"variant Dec { yes; no; }
 variant OptionI64 { some(i64); none; }
 layout Node = struct { i64, ptr }
-symbol puts(ptr) -> i64
+symbol puts(ptr) -> int
 symbol pair(i64) -> Node
 symbol take(Node)
 string s0 = "found\n"
 
-function every(v0: ptr, v1: i64) -> (i64) {
+function every(v0: ptr, v1: i64) -> (i64) cycle 0 {
 b0(v0: ptr, v1: i64):
     v2 = const 3
     v3 = null
@@ -75,7 +76,7 @@ main = start
 const BINARY_SEARCH: &str = r#"variant Dec { yes; no; }
 variant OptionI64 { some(i64); none; }
 layout Node = struct { i64, ptr }
-symbol puts(ptr) -> i64
+symbol puts(ptr) -> int
 string s0 = "found\n"
 
 function search(v0: ptr, v1: i64, v2: i64) -> (OptionI64) total cycle 0 {
@@ -163,6 +164,51 @@ b0(v0: ptr, v1: i64):
 }
 "#;
 
+/// The growth path of `push` in `vec.lus`: a bigger array from `malloc`, the
+/// old one moved into it and freed, the element written at the end. It is the
+/// largest program the text form holds.
+const GROW_PUSH: &str = r#"variant Dec { yes; no; }
+variant OptionU64 { some(i64); none; }
+variant Pushed { ok(ptr, i64, i64); error(ptr, i64, i64, i64); }
+symbol malloc(i64) -> ptr
+symbol free(ptr)
+symbol memmove(ptr, ptr, i64) -> ptr
+
+function grow_push(v0: ptr, v1: i64, v2: i64, v3: i64) -> (Pushed) {
+b0(v0: ptr, v1: i64, v2: i64, v3: i64):
+    v4 = add checked v2, v2 : OptionU64
+    switch v4 { some => b1, none => b6 }
+b1(v5: i64):
+    v6 = const 1
+    v7 = add checked v5, v6 : OptionU64
+    switch v7 { some => b2, none => b6 }
+b2(v8: i64):
+    v9 = sizeof i64
+    v10 = mul checked v8, v9 : OptionU64
+    switch v10 { some => b3, none => b6 }
+b3(v11: i64):
+    v12 = callsymbol malloc(v11)
+    v13 = null
+    v14 = equal v12, v13 : Dec
+    switch v14 { yes => b6, no => b4 }
+b4():
+    v15 = mul nowrap v1, v9
+    v16 = callsymbol memmove(v12, v0, v15)
+    callsymbol free(v0)
+    jump b5(v12, v1, v8)
+b5(v17: ptr, v18: i64, v19: i64):
+    v20 = elemaddr inbounds v17, i64, v18
+    store v20, v3
+    v21 = const 1
+    v22 = add nowrap v18, v21
+    v23 = make Pushed.ok(v17, v22, v19)
+    return v23
+b6():
+    v24 = make Pushed.error(v0, v1, v2, v3)
+    return v24
+}
+"#;
+
 /// Every program of this file, with the name of its snapshot.
 fn programs() -> Vec<(&'static str, &'static str)> {
     vec![
@@ -170,6 +216,7 @@ fn programs() -> Vec<(&'static str, &'static str)> {
         ("binary_search", BINARY_SEARCH),
         ("mutual", MUTUAL),
         ("facts", FACTS),
+        ("grow_push", GROW_PUSH),
     ]
 }
 
@@ -200,6 +247,10 @@ fn round_trip(name: &str, text: &str) {
         }
     };
     assert_eq!(again, program, "{name} does not read back as itself");
+    if let Err(found) = verify(&program) {
+        let lines: Vec<String> = found.iter().map(ToString::to_string).collect();
+        panic!("{name} does not verify:\n{}", lines.join("\n"));
+    }
     lus_testkit::snapshot(&snapshot_path(name), &printed);
 }
 
@@ -250,42 +301,48 @@ fn the_facts_of_a_function_and_of_a_parameter_come_back() {
 #[test]
 fn a_program_the_builder_makes_reads_back_as_itself() {
     let mut builder = Builder::new();
-    let dec = builder.variant(
-        "Dec",
-        vec![
-            CtorDef {
-                name: "yes".to_string(),
-                fields: Vec::new(),
-            },
-            CtorDef {
-                name: "no".to_string(),
-                fields: Vec::new(),
-            },
-        ],
-    );
-    let node = builder.struct_layout("Node", &[Field::Leaf(Ty::I64), Field::Leaf(Ty::Ptr)]);
-    let word = builder.leaf_layout(Ty::I64);
-    let puts = builder.symbol(
-        "puts",
-        vec![CType::Leaf(Ty::Ptr)],
-        Some(CType::Leaf(Ty::I64)),
-    );
+    let dec = builder
+        .variant(
+            "Dec",
+            vec![
+                CtorDef {
+                    name: "yes".to_string(),
+                    fields: Vec::new(),
+                },
+                CtorDef {
+                    name: "no".to_string(),
+                    fields: Vec::new(),
+                },
+            ],
+        )
+        .expect("the name is free");
+    let node = builder
+        .struct_layout("Node", &[Lay::Leaf(Ty::I64), Lay::Leaf(Ty::Ptr)])
+        .expect("the name is free");
+    let puts = builder
+        .symbol("puts", vec![CType::Leaf(Ty::Ptr)], Some(CType::Int))
+        .expect("the name is free");
     let hello = builder.string(b"hello\n");
-    let sum = builder.declare_function("sum", vec![Ty::I64]);
-    let start = builder.declare_function("start", Vec::new());
+    let sum = builder
+        .declare_function("sum", vec![Ty::I64])
+        .expect("the name is free");
+    let start = builder
+        .declare_function("start", Vec::new())
+        .expect("the name is free");
 
     let mut body = builder.function(sum).expect("sum is declared");
-    let (entry, params) = body.block(&[Ty::Ptr, Ty::I64]);
-    let (loop_head, state) = body.block(&[Ty::I64, Ty::I64]);
-    let (more, _) = body.block(&[]);
-    let (done, _) = body.block(&[]);
-    body.at(entry);
+    let (entry, params) = body.block(&[Ty::Ptr, Ty::I64]).expect("two parameters");
+    let (loop_head, state) = body.block(&[Ty::I64, Ty::I64]).expect("two parameters");
+    let (more, _) = body.block(&[]).expect("no parameter");
+    let (done, _) = body.block(&[]).expect("no parameter");
+    body.at(entry).expect("the entry is there");
     let zero = body.op(Op::ConstI64(0)).expect("const gives one value");
     body.end(End::Jump {
         to: loop_head,
         args: vec![zero[0], zero[0]],
-    });
-    body.at(loop_head);
+    })
+    .expect("the entry ends once");
+    body.at(loop_head).expect("the block is there");
     let test = body
         .op(Op::Less {
             a: state[0],
@@ -296,12 +353,13 @@ fn a_program_the_builder_makes_reads_back_as_itself() {
     body.end(End::Switch {
         on: test[0],
         arms: vec![(0, more), (1, done)],
-    });
-    body.at(more);
+    })
+    .expect("the block ends once");
+    body.at(more).expect("the block is there");
     let slot = body
         .op(Op::ElemAddr {
             base: params[0],
-            of: word,
+            of: Lay::Leaf(Ty::I64),
             index: state[0],
             in_bounds: true,
         })
@@ -330,9 +388,11 @@ fn a_program_the_builder_makes_reads_back_as_itself() {
     body.end(End::Jump {
         to: loop_head,
         args: vec![next[0], total[0]],
-    });
-    body.at(done);
-    body.end(End::Return(vec![state[1]]));
+    })
+    .expect("the block ends once");
+    body.at(done).expect("the block is there");
+    body.end(End::Return(vec![state[1]]))
+        .expect("the block ends once");
     body.set_facts(FunctionFacts {
         total: true,
         params: vec![
@@ -344,12 +404,13 @@ fn a_program_the_builder_makes_reads_back_as_itself() {
             },
             ParamFacts::default(),
         ],
-    });
+    })
+    .expect("one entry for each parameter");
     body.set_cycle(0);
-    assert_eq!(body.finish(), Some(()));
+    body.finish().expect("every block ends");
 
     let mut body = builder.function(start).expect("start is declared");
-    body.block(&[]);
+    body.block(&[]).expect("no parameter");
     let text = body
         .op(Op::ConstString(hello))
         .expect("a string gives one value");
@@ -358,17 +419,20 @@ fn a_program_the_builder_makes_reads_back_as_itself() {
         args: vec![CArg::Leaf(text[0])],
     })
     .expect("puts gives one value");
-    let size = body.op(Op::SizeOf(node)).expect("sizeof gives one value");
+    let size = body
+        .op(Op::SizeOf(Lay::Struct(node)))
+        .expect("sizeof gives one value");
     body.op(Op::Store {
         to: text[0],
         value: size[0],
     })
     .expect("store gives no value");
-    body.end(End::Return(Vec::new()));
-    assert!(body.finish().is_some());
+    body.end(End::Return(Vec::new()))
+        .expect("the block ends once");
+    body.finish().expect("every block ends");
 
-    builder.set_main(start);
-    let program = builder.finish();
+    builder.set_main(start).expect("start is declared");
+    let program = builder.finish().expect("every function has a block");
     let printed = print_program(&program);
     let read = match parse_program(&printed) {
         Ok(read) => read,
@@ -388,13 +452,19 @@ fn a_program_the_builder_makes_reads_back_as_itself() {
 }
 
 /// Texts that are wrong in one way each, to be cut up like the good ones.
-const BROKEN: [&str; 8] = [
+const BROKEN: [&str; 14] = [
     "variant Dec { yes; no }\n",
+    "variant One { only; }\n",
     "layout Node = struct { i64, Missing }\n",
+    "layout Node = struct { i64, }\n",
     "string s3 = \"\\q\"\n",
     "function f(v0: i64) -> (i64) total cycle {\nb0(v0: i64):\n    return v0\n}\n",
     "function f() -> () {\nb0():\n    v0, v1 = callsymbol nobody()\n    return\n}\n",
     "function f() -> () {\nb9():\n    jump b9()\n}\n",
+    "function f() -> () {\n}\n",
+    "function f(v0: int) -> () {\nb0(v0: int):\n    return\n}\n",
+    "symbol take(i64)\nfunction f(v0: i64) -> () {\nb0(v0: i64):\n    callsymbol take(i64{v0})\n    return\n}\n",
+    "function f(v0: i64) -> (i64) {\nb0(v0: i64):\n    return v0,\n}\n",
     "main = nobody\n",
     "\u{e9} = 1\n",
 ];

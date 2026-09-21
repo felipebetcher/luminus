@@ -12,8 +12,8 @@ use lus_backend::rir::build::Builder;
 use lus_backend::rir::parse::parse_program;
 use lus_backend::rir::verify::{Count, RirError, RirErrorKind, Want, verify};
 use lus_backend::rir::{
-    Block, BlockId, End, FuncId, Function, FunctionFacts, Inst, LayoutId, Op, ParamFacts, Program,
-    StringId, SymbolId, Ty, ValueId, VariantId,
+    Block, BlockId, CtorDef, End, FuncId, Function, FunctionFacts, Inst, Lay, LayoutId, Op,
+    ParamFacts, Program, StringId, SymbolId, Ty, ValueId, VariantDef, VariantId,
 };
 
 // ---- helpers --------------------------------------------------------------
@@ -128,27 +128,6 @@ fn every_snapshot_of_the_text_form_verifies() {
     for name in names {
         let text = std::fs::read_to_string(directory.join(&name)).expect("the snapshot reads");
         let found = errors(&text);
-        // `every_op.rir` writes a `tailcall` in a function with no cycle, to
-        // have every end of a block in one program. A5 says a `tailcall` and
-        // the function it goes to are in one cycle, so that one error stands
-        // until the program that holds it gets a cycle.
-        if name == "every_op.rir" {
-            assert_eq!(
-                found,
-                vec![at(
-                    Some(0),
-                    Some(5),
-                    None,
-                    RirErrorKind::TailCallCycle {
-                        here: None,
-                        there: None,
-                    },
-                )],
-                "{}",
-                shown(&found)
-            );
-            continue;
-        }
         assert!(found.is_empty(), "{name}:\n{}", shown(&found));
     }
 }
@@ -349,13 +328,15 @@ fn a_block_the_entry_does_not_reach_is_an_error_and_is_not_read_further() {
 fn a_chain_of_fifty_thousand_blocks_verifies_without_the_rust_stack() {
     let count = 50_000u32;
     let mut builder = Builder::new();
-    let func = builder.declare_function("chain", Vec::new());
+    let func = builder
+        .declare_function("chain", Vec::new())
+        .expect("the name is free");
     let mut body = builder.function(func).expect("the function is declared");
     for _ in 0..count {
-        body.block(&[]);
+        body.block(&[]).expect("a block with no parameter");
     }
     for index in 0..count {
-        assert!(body.at(BlockId::new(index)));
+        body.at(BlockId::new(index)).expect("the block is there");
         let end = match index + 1 < count {
             true => End::Jump {
                 to: BlockId::new(index + 1),
@@ -363,10 +344,10 @@ fn a_chain_of_fifty_thousand_blocks_verifies_without_the_rust_stack() {
             },
             false => End::Return(Vec::new()),
         };
-        assert!(body.end(end));
+        body.end(end).expect("the block ends once");
     }
-    assert_eq!(body.finish(), Some(()));
-    let built = builder.finish();
+    body.finish().expect("every block ends");
+    let built = builder.finish().expect("every function has a block");
     assert_eq!(
         built.functions.first().map(|f| f.blocks.len()),
         Some(50_000)
@@ -384,8 +365,9 @@ fn a_chain_of_fifty_thousand_blocks_verifies_without_the_rust_stack() {
 
 #[test]
 fn a_variant_has_two_constructors_or_more() {
+    // The reader refuses it too, so the program is built here.
     assert_eq!(
-        one("variant One { only; }\n"),
+        one_of(&one_ctor()),
         at(
             None,
             None,
@@ -393,6 +375,19 @@ fn a_variant_has_two_constructors_or_more() {
             RirErrorKind::TooFewCtors(VariantId::new(0))
         )
     );
+}
+
+/// A program whose only variant has one constructor.
+fn one_ctor() -> Program {
+    let mut built = Program::new();
+    built.variants.push(VariantDef {
+        name: "One".to_string(),
+        ctors: vec![CtorDef {
+            name: "only".to_string(),
+            fields: Vec::new(),
+        }],
+    });
+    built
 }
 
 #[test]
@@ -510,8 +505,17 @@ fn main_that_no_function_has_is_reported() {
 
 #[test]
 fn a_function_has_an_entry_block() {
+    // The reader refuses a function with no block, so this one is built here.
+    let mut built = Program::new();
+    built.functions.push(Function {
+        name: "f".to_string(),
+        results: Vec::new(),
+        blocks: Vec::new(),
+        cycle: None,
+        facts: FunctionFacts::default(),
+    });
     assert_eq!(
-        one("function f() -> () {\n}\n"),
+        one_of(&built),
         at(Some(0), None, None, RirErrorKind::NoEntryBlock)
     );
 }
@@ -785,15 +789,6 @@ fn fieldaddr_names_a_field_of_a_struct() {
                 layout: LayoutId::new(0),
                 field: 2,
             }
-        )
-    );
-    assert_eq!(
-        one_around("    v2 = fieldaddr v1, i64, 0\n"),
-        at(
-            Some(0),
-            Some(0),
-            Some(0),
-            RirErrorKind::NotAStruct(LayoutId::new(1))
         )
     );
     assert_eq!(
@@ -1462,7 +1457,7 @@ fn a_layout_the_program_does_not_have_is_reported() {
         Vec::new(),
         vec![Inst {
             results: vec![ValueId::new(0)],
-            op: Op::SizeOf(LayoutId::new(2)),
+            op: Op::SizeOf(Lay::Struct(LayoutId::new(2))),
         }],
         End::Return(Vec::new()),
     );
@@ -1578,9 +1573,7 @@ fn an_instruction_defines_as_many_values_as_it_gives() {
 
 #[test]
 fn every_error_comes_out_in_the_order_of_the_program() {
-    let text = "variant One { only; }
-
-function f(v0: i64) -> (i64) {
+    let text = "function f(v0: i64) -> (i64) {
 b0(v0: i64):
     v1 = shr v0, 70
     v2 = load v0 : i64
@@ -1596,7 +1589,14 @@ b0():
     return v0
 }
 ";
-    let found = errors(text);
+    // A variant of one constructor cannot be written in the text form, so the
+    // program's own error is put in by hand, ahead of the functions.
+    let mut built = program(text);
+    built.variants = one_ctor().variants;
+    let found = match verify(&built) {
+        Ok(()) => Vec::new(),
+        Err(found) => found,
+    };
     assert_eq!(
         found,
         vec![

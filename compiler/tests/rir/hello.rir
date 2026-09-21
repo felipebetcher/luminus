@@ -8,7 +8,7 @@
 // array_sum.rir shows, and they are left out here.
 // What it prints: hello, then world. `puts` adds the line end.
 
-symbol puts(ptr) -> i64
+symbol puts(ptr) -> int
 string s0 = "hello"
 string s1 = "world"
 

@@ -1,6 +1,6 @@
 variant Dec { yes; no; }
 layout Node = struct { i64, ptr }
-symbol puts(ptr) -> i64
+symbol puts(ptr) -> int
 string s0 = "hello\n"
 
 function sum(v0: ptr noalias readonly, v1: i64) -> (i64) total cycle 0 {

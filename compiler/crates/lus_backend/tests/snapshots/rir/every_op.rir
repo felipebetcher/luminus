@@ -1,12 +1,12 @@
 variant Dec { yes; no; }
 variant OptionI64 { some(i64); none; }
 layout Node = struct { i64, ptr }
-symbol puts(ptr) -> i64
+symbol puts(ptr) -> int
 symbol pair(i64) -> Node
 symbol take(Node)
 string s0 = "found\n"
 
-function every(v0: ptr, v1: i64) -> (i64) {
+function every(v0: ptr, v1: i64) -> (i64) cycle 0 {
 b0(v0: ptr, v1: i64):
     v2 = const 3
     v3 = null

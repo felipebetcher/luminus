@@ -14,8 +14,8 @@ variant OptionOption { outer(OptionI64); nothing; }
 layout Cell = struct { i64, OptionI64 }
 symbol malloc(i64) -> ptr
 symbol free(ptr)
-symbol puts(ptr) -> i64
-symbol putchar(i64) -> i64
+symbol puts(ptr) -> int
+symbol putchar(int) -> int
 string s0 = "none"
 string s1 = "outer none"
 
