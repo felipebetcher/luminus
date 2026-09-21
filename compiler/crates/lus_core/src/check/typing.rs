@@ -13,14 +13,14 @@
 //!
 //! Every function counts how deep it has gone, so a term nested past
 //! `MAX_DEPTH` answers `CoreError::TooDeep`. A term that cannot be — a call
-//! whose callee is no function, a field past the end of a tuple, a `match` on
-//! a value with no constructors — is `CoreError::Malformed` or `BadId`, and
-//! never a panic.
+//! whose callee is no function, a function of no parameter, a field past the
+//! end of a tuple, a `match` on a value with no constructors — is
+//! `CoreError::Malformed` or `BadId`, and never a panic.
 
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, close_body, eval, eval_at, force, force_at, project_at};
-use crate::ids::{CtorId, Ix, Lvl, Mark, Origin, TelescopeId, TermId, TypeConId};
-use crate::index_unify::{Indices, unify_indices};
+use crate::eval::{Cx, close_body, eval_at, force_at, project_at};
+use crate::ids::{CtorId, GlobalId, Ix, Lvl, Mark, Origin, TelescopeId, TermId, TypeConId};
+use crate::index_unify::{Indices, unify_indices_at};
 use crate::level::LevelGraph;
 use crate::quote::{QuoteMode, quote_at};
 use crate::term::{Binder, BranchData, MatchData, Term};
@@ -33,6 +33,9 @@ use crate::value::{Args, Env, Head, Lazy, Value};
 struct Entry {
     /// Its type.
     ty: Value,
+    /// How many times it may be used at runtime. A `Let` has none: M3.6 is
+    /// what infers the mark of a transparent binding (m3.md 6.3).
+    mark: Option<Mark>,
     /// What it is bound to, when a `Let` bound it.
     value: Option<Value>,
     /// The environment as it was before this binder. Leaving a scope puts it
@@ -40,8 +43,8 @@ struct Entry {
     env_before: Env,
 }
 
-/// The binders a term stands under: for each level, its type as a value, and
-/// its definition when a `Let` gave it one.
+/// The binders a term stands under: for each level, its type as a value, its
+/// mark, and its definition when a `Let` gave it one.
 ///
 /// A binder of a `Lam`, of a `Fix` or of a branch is a variable; a `Let` is
 /// transparent, so the environment holds its value and a use of it computes
@@ -93,12 +96,20 @@ impl Locals {
         self.entries.get(level.0 as usize)?.value.as_ref()
     }
 
-    /// Brings a variable into scope and gives its level: a parameter, a field
-    /// of a branch, the self name of a local function.
-    pub fn push_bound(&mut self, ty: Value) -> Lvl {
+    /// How many times the binder at a level may be used at runtime, which is
+    /// what the usage pass reads of a parameter or of a field. A level that a
+    /// `Let` bound, and one that no binder holds, give `None`.
+    pub fn mark(&self, level: Lvl) -> Option<Mark> {
+        self.entries.get(level.0 as usize)?.mark
+    }
+
+    /// Brings a variable into scope at its mark and gives its level: a
+    /// parameter, a field of a branch, the self name of a local function.
+    pub fn push_bound(&mut self, ty: Value, mark: Mark) -> Lvl {
         let level = self.depth();
         self.entries.push(Entry {
             ty,
+            mark: Some(mark),
             value: None,
             env_before: self.env.clone(),
         });
@@ -112,6 +123,7 @@ impl Locals {
         let level = self.depth();
         self.entries.push(Entry {
             ty,
+            mark: None,
             value: Some(value.clone()),
             env_before: self.env.clone(),
         });
@@ -251,16 +263,28 @@ pub fn type_of_at(
         }
         Term::U64(_) => {
             let id = cx.signature().builtins().u64_type.ok_or(CoreError::BadId)?;
-            let global = cx.store_mut().add(Term::Global(id), Origin::CHECKER);
-            eval_at(cx, &Env::empty(), global, next)
+            global_type(cx, id, next)
         }
-        // `Str` has no entry in `Builtins`, so the checker cannot name the type
-        // of a string literal yet. Part C of M2 is what makes one.
-        Term::Str(_) => Err(CoreError::BadId),
+        Term::Str(_) => {
+            let id = cx.signature().builtins().str_type.ok_or(CoreError::BadId)?;
+            global_type(cx, id, next)
+        }
     }
 }
 
+/// The value of a global that a builtin names: the type of a `u64` or of a
+/// string literal. It is what evaluating that name would give, so a declared
+/// type former is stuck and a definition is glued to its body.
+fn global_type(cx: &mut Cx, id: GlobalId, rec: u32) -> Result<Value, CoreError> {
+    let global = cx.store_mut().add(Term::Global(id), Origin::CHECKER);
+    eval_at(cx, &Env::empty(), global, rec)
+}
+
 /// The type of a function: the `Pi` of its telescope and the type of its body.
+///
+/// A `Lam` of no binder is a term that cannot be: nothing makes one, and
+/// nothing would ever run its body, since `apply` needs an argument to reach
+/// it.
 fn lam_type(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -269,6 +293,14 @@ fn lam_type(
     body: TermId,
     rec: u32,
 ) -> Result<Value, CoreError> {
+    if cx
+        .store()
+        .telescope(telescope)
+        .ok_or(CoreError::BadId)?
+        .is_empty()
+    {
+        return Err(CoreError::Malformed);
+    }
     let outer = locals.env().clone();
     let here = locals.len();
     let made = lam_result(cx, levels, locals, telescope, body, rec);
@@ -298,7 +330,7 @@ fn lam_result(
     for binder in &binders {
         let env = locals.env().clone();
         let ty = eval_at(cx, &env, binder.ty, rec)?;
-        locals.push_bound(ty);
+        locals.push_bound(ty, binder.mark);
     }
     let result = type_of_at(cx, levels, locals, body, rec)?;
     let depth = locals.depth();
@@ -388,11 +420,14 @@ fn ctor_type(cx: &mut Cx, id: CtorId, rec: u32) -> Result<Value, CoreError> {
 }
 
 /// What a `match` takes apart is a value of the inductive type it names, or of
-/// a tuple type when it names none (m2.md B11).
-fn check_scrutinee(cx: &Cx, data: &MatchData, ty: &Value, rec: u32) -> Result<(), CoreError> {
-    match force_at(cx, ty.clone(), rec)? {
-        Value::TypeCon(found, _) if data.type_con == Some(found) => Ok(()),
-        Value::TupleTy(_, _) if data.type_con.is_none() => Ok(()),
+/// a tuple type when it names none (m2.md B11). It gives that type forced,
+/// which is what a branch then reads, so that typing the `match` and going
+/// into one of its branches ask the one question.
+fn check_scrutinee(cx: &Cx, data: &MatchData, ty: &Value, rec: u32) -> Result<Value, CoreError> {
+    let forced = force_at(cx, ty.clone(), rec)?;
+    match &forced {
+        Value::TypeCon(found, _) if data.type_con == Some(*found) => Ok(forced),
+        Value::TupleTy(_, _) if data.type_con.is_none() => Ok(forced),
         _ => Err(CoreError::Malformed),
     }
 }
@@ -405,6 +440,12 @@ fn check_scrutinee(cx: &Cx, data: &MatchData, ty: &Value, rec: u32) -> Result<()
 /// The type of field `n` stands under the parameters of the type and the
 /// projections `base.0 ... base.(n - 1)`, so the base is needed and not only
 /// its type.
+///
+/// A path on an inductive type asks for the whole condition of m2.md A3:
+/// exactly one constructor, and that constructor's result is the type applied
+/// to its own parameters, so no index is refined. A constructor that refines
+/// one says more about the value than a projection gives back, and the
+/// elaborator declines the same path (`lus_elab/src/path.rs`).
 pub fn field_type(
     cx: &Cx,
     base: &Value,
@@ -415,7 +456,7 @@ pub fn field_type(
 }
 
 /// The same, counting from a depth a caller already reached.
-fn field_type_at(
+pub fn field_type_at(
     cx: &Cx,
     base: &Value,
     base_type: &Value,
@@ -445,10 +486,14 @@ fn field_type_at(
                 (*only, decl.params)
             };
             let params = cx.store().telescope_len(params_id) as usize;
-            let fields = cx.signature().ctor(only).ok_or(CoreError::BadId)?.fields;
+            let decl = *cx.signature().ctor(only).ok_or(CoreError::BadId)?;
+            // ...and that constructor refines no index.
+            if !decl.result_indices.is_empty() {
+                return Err(CoreError::Malformed);
+            }
             let binders = cx
                 .store()
-                .telescope(fields)
+                .telescope(decl.fields)
                 .ok_or(CoreError::BadId)?
                 .to_vec();
             // The fields of the constructor stand under the parameters of the
@@ -541,14 +586,37 @@ pub fn enter_branch(
     data: MatchData,
     branch: BranchData,
 ) -> Result<Entered, CoreError> {
-    let defs = cx.def_count();
-    let len = locals.len();
-    let made = open_branch(cx, levels, locals, &data, &branch, defs, len);
-    if made.is_err() {
-        cx.truncate_defs(defs);
-        locals.truncate(len);
+    enter_branch_at(cx, levels, locals, data, branch, 0)
+}
+
+/// The same, counting from a depth a caller already reached. A pass that types
+/// the branches of a `match` it met deep inside a term uses this, so that one
+/// count bounds the whole stack.
+pub fn enter_branch_at(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    data: MatchData,
+    branch: BranchData,
+    rec: u32,
+) -> Result<Entered, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
     }
-    made
+    let mut entered = Entered {
+        defs: cx.def_count(),
+        locals: locals.len(),
+        fields: Vec::new(),
+        scrutinee: None,
+    };
+    match open_branch(cx, levels, locals, &data, &branch, &mut entered, rec) {
+        Ok(()) => Ok(entered),
+        Err(error) => {
+            cx.truncate_defs(entered.defs);
+            locals.truncate(entered.locals);
+            Err(error)
+        }
+    }
 }
 
 /// Leaves a branch: every local definition and every binder it pushed goes
@@ -572,20 +640,23 @@ struct Subject {
     origin: Origin,
 }
 
-/// The walk of [`enter_branch`], with nothing put back on an error: its caller
-/// does that.
+/// The walk of [`enter_branch_at`], with nothing put back on an error: its
+/// caller does that.
 fn open_branch(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     locals: &mut Locals,
     data: &MatchData,
     branch: &BranchData,
-    defs: u32,
-    len: usize,
-) -> Result<Entered, CoreError> {
-    let written = type_of(cx, levels, locals, data.scrutinee)?;
+    entered: &mut Entered,
+    rec: u32,
+) -> Result<(), CoreError> {
+    let written = type_of_at(cx, levels, locals, data.scrutinee, rec)?;
+    // The same question typing the `match` asks, so that neither entry point
+    // takes a scrutinee the other refuses.
+    let forced = check_scrutinee(cx, data, &written, rec)?;
     let env = locals.env().clone();
-    let scrutinee = eval(cx, &env, data.scrutinee)?;
+    let scrutinee = eval_at(cx, &env, data.scrutinee, rec)?;
     // The scrutinee is a path (m2.md B11), and only a bare variable that
     // nothing has defined learns what the branch says it is.
     let variable = match &scrutinee {
@@ -593,20 +664,14 @@ fn open_branch(
         _ => None,
     };
     let subject = Subject {
-        forced: force(cx, written.clone())?,
         written,
+        forced,
         type_con: data.type_con,
         origin: cx.store().origin(data.scrutinee).unwrap_or(Origin::CHECKER),
     };
-    let mut entered = Entered {
-        defs,
-        locals: len,
-        fields: Vec::new(),
-        scrutinee: None,
-    };
     let applied = match branch.ctor {
-        Some(ctor) => ctor_branch(cx, levels, locals, &subject, ctor, &mut entered)?,
-        None => tuple_branch(cx, locals, &subject, &mut entered)?,
+        Some(_) => ctor_branch(cx, levels, locals, &subject, branch, entered, rec)?,
+        None => tuple_branch(cx, locals, &subject, branch, entered, rec)?,
     };
     if let Some(level) = variable
         && cx.def(level).is_none()
@@ -614,7 +679,7 @@ fn open_branch(
         cx.push_def(level, applied);
         entered.scrutinee = Some(level);
     }
-    Ok(entered)
+    Ok(())
 }
 
 /// The branch of a constructor: its fields, and then the equations between its
@@ -624,10 +689,11 @@ fn ctor_branch(
     levels: &mut LevelGraph,
     locals: &mut Locals,
     subject: &Subject,
-    ctor: CtorId,
+    branch: &BranchData,
     entered: &mut Entered,
+    rec: u32,
 ) -> Result<Value, CoreError> {
-    let Value::TypeCon(type_con, applied) = &subject.forced else {
+    let (Value::TypeCon(type_con, applied), Some(ctor)) = (&subject.forced, branch.ctor) else {
         return Err(CoreError::Malformed);
     };
     let decl = *cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
@@ -657,11 +723,19 @@ fn ctor_branch(
         .telescope(decl.fields)
         .ok_or(CoreError::BadId)?
         .to_vec();
+    // The body of a constructor's branch stands under the fields the
+    // constructor declares, which is what evaluation and quoting count too, so
+    // the names are for printing only: a term the checker made may give fewer,
+    // and the declared name stands in (m2.md A3). More names than the
+    // constructor has fields is a term that cannot be.
+    if cx.store().names(branch.names).len() > binders.len() {
+        return Err(CoreError::Malformed);
+    }
     let mut env = Env::empty().extend(params.iter().cloned());
     let mut fields = Vec::with_capacity(binders.len());
     for binder in &binders {
-        let ty = eval(cx, &env, binder.ty)?;
-        let level = locals.push_bound(ty);
+        let ty = eval_at(cx, &env, binder.ty, rec)?;
+        let level = locals.push_bound(ty, binder.mark);
         entered.fields.push((level, binder.mark));
         let value = Value::var(level);
         env = env.push(value.clone());
@@ -670,10 +744,10 @@ fn ctor_branch(
 
     let mut equations = Vec::with_capacity(written.len());
     for (term, index) in written.iter().zip(indices.iter()) {
-        equations.push((eval(cx, &env, *term)?, index.clone()));
+        equations.push((eval_at(cx, &env, *term, rec)?, index.clone()));
     }
     let depth = locals.depth();
-    match unify_indices(cx, levels, depth, subject.origin, &equations)? {
+    match unify_indices_at(cx, levels, depth, subject.origin, &equations, rec)? {
         Indices::Yes(_) => {}
         // M2 said this constructor fits, and the same question is asked again
         // here, so the two answers cannot differ.
@@ -692,7 +766,9 @@ fn tuple_branch(
     cx: &mut Cx,
     locals: &mut Locals,
     subject: &Subject,
+    branch: &BranchData,
     entered: &mut Entered,
+    rec: u32,
 ) -> Result<Value, CoreError> {
     let Value::TupleTy(closure, _) = &subject.forced else {
         return Err(CoreError::Malformed);
@@ -702,11 +778,17 @@ fn tuple_branch(
         .telescope(closure.telescope)
         .ok_or(CoreError::BadId)?
         .to_vec();
+    // For the branch of a tuple the names are the count (m2.md A3): quoting
+    // reads the body under that many binders. So they have to agree with the
+    // telescope, or the body would stand in a shifted context.
+    if cx.store().names(branch.names).len() != binders.len() {
+        return Err(CoreError::Malformed);
+    }
     let mut env = closure.env.clone();
     let mut fields = Vec::with_capacity(binders.len());
     for binder in &binders {
-        let ty = eval(cx, &env, binder.ty)?;
-        let level = locals.push_bound(ty);
+        let ty = eval_at(cx, &env, binder.ty, rec)?;
+        let level = locals.push_bound(ty, binder.mark);
         entered.fields.push((level, binder.mark));
         let value = Value::var(level);
         env = env.push(value.clone());
@@ -742,39 +824,45 @@ mod tests {
     #[test]
     fn a_binder_takes_the_next_level_and_its_type_comes_back() {
         let mut locals = Locals::new();
-        let first = locals.push_bound(Value::U64(1));
-        let second = locals.push_bound(Value::U64(2));
+        let first = locals.push_bound(Value::U64(1), Mark::Many);
+        let second = locals.push_bound(Value::U64(2), Mark::One);
         assert_eq!((first, second), (Lvl(0), Lvl(1)));
         assert!(matches!(locals.ty(Lvl(0)), Some(Value::U64(1))));
         assert!(matches!(locals.ty(Lvl(1)), Some(Value::U64(2))));
         assert_eq!(locals.depth(), Lvl(2));
         assert_eq!(locals.env().len(), 2);
-        // A variable has no definition.
+        // A variable has no definition, and it does have a mark.
         assert!(locals.definition(Lvl(0)).is_none());
+        assert_eq!(locals.mark(Lvl(0)), Some(Mark::Many));
+        assert_eq!(locals.mark(Lvl(1)), Some(Mark::One));
+        assert_eq!(locals.mark(Lvl(2)), None);
     }
 
     #[test]
-    fn a_transparent_binding_keeps_its_value() {
+    fn a_transparent_binding_keeps_its_value_and_has_no_mark_yet() {
         let mut locals = Locals::new();
         let level = locals.push_defined(Value::U64(1), Value::U64(7));
         assert_eq!(level, Lvl(0));
         assert!(matches!(locals.definition(Lvl(0)), Some(Value::U64(7))));
         // The environment holds the value and not a variable.
         assert!(matches!(locals.env().lookup(Ix(0)), Some(Value::U64(7))));
+        // M3.6 infers the mark of a `Let`, so the scope has none to give.
+        assert_eq!(locals.mark(Lvl(0)), None);
     }
 
     #[test]
     fn leaving_a_scope_puts_the_environment_back() {
         let mut locals = Locals::new();
-        locals.push_bound(Value::U64(1));
+        locals.push_bound(Value::U64(1), Mark::Many);
         let here = locals.len();
-        locals.push_bound(Value::U64(2));
+        locals.push_bound(Value::U64(2), Mark::Erased);
         locals.push_defined(Value::U64(3), Value::U64(9));
         assert_eq!(locals.depth(), Lvl(3));
         locals.truncate(here);
         assert_eq!(locals.depth(), Lvl(1));
         assert_eq!(locals.env().len(), 1);
         assert!(locals.ty(Lvl(1)).is_none());
+        assert_eq!(locals.mark(Lvl(1)), None);
         // Truncating past the end changes nothing.
         locals.truncate(9);
         assert_eq!(locals.len(), 1);
