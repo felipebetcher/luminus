@@ -125,7 +125,7 @@ fn call(
     Ok((term, result))
 }
 
-/// Matches arguments to a telescope: m2.md B6 steps 2, 3b and 4.
+/// Matches arguments to a telescope: m2.md B6 steps 2, 3b, 4 and 4b.
 ///
 /// Step 2 walks the binders left to right and gives every one of them a fresh
 /// metavariable, named or not, implicit or explicit. `between` then runs,
@@ -136,7 +136,8 @@ fn call(
 ///
 /// The arguments are checked only after `between`, so that an argument that
 /// takes its type from where it is used knows everything the expected type
-/// can tell (m2.md B6 step 3b).
+/// can tell (m2.md B6 step 3b). One that would still have to guess there
+/// waits for the others (step 4b, [`waits`]).
 pub fn match_arguments(
     ctx: &mut Ctx,
     binders: &Binders,
@@ -151,13 +152,18 @@ pub fn match_arguments(
         .telescope(binders.telescope)
         .ok_or(CoreError::BadId)?
         .to_vec();
-    // The arguments by name, in the order they were written, and the binder
-    // each one goes to.
-    let mut by_name: Vec<(usize, ExprId)> = Vec::new();
-    let mut positional: Vec<ExprId> = Vec::new();
-    for arg in args {
+    // The arguments by name, in the order they were written, the binder each
+    // one goes to, and where each argument stands in the source, which is the
+    // order the ones that wait are checked in (m2.md B6 step 4b).
+    let mut by_name: Vec<(usize, Written)> = Vec::new();
+    let mut positional: Vec<Written> = Vec::new();
+    for (place, arg) in args.iter().enumerate() {
+        let written = Written {
+            expr: arg.value,
+            place,
+        };
         let Some(name) = arg.name else {
-            positional.push(arg.value);
+            positional.push(written);
             continue;
         };
         let wanted = ctx.name(name.sym);
@@ -178,7 +184,7 @@ pub fn match_arguments(
             let loc = ctx.loc_of_span(name.span);
             return Err(given_twice(ctx, loc, ctx.text(name.sym), &list));
         }
-        by_name.push((at, arg.value));
+        by_name.push((at, written));
     }
     let explicit = list.iter().filter(|binder| !binder.implicit).count();
     if explicit != positional.len() {
@@ -215,12 +221,20 @@ pub fn match_arguments(
         between(ctx, &values)?;
     }
 
+    // What step 4b holds back: an argument that would have to guess its type,
+    // with the binder it goes to.
+    let mut later: Vec<(usize, Written)> = Vec::new();
+
     // Step 3b: the arguments by name, in the order they were written.
-    for (at, arg) in by_name {
-        let Some(binder) = list.get(at) else {
+    for (at, written) in by_name {
+        let Some(binder) = list.get(at).copied() else {
             return Err(ElabError::Core(CoreError::BadId));
         };
-        given(ctx, binders, &metas, at, arg, &mut terms, *binder)?;
+        if waits(ctx, binders, &metas, at, written.expr, binder)? {
+            later.push((at, written));
+            continue;
+        }
+        given(ctx, binders, &metas, at, written.expr, &mut terms, binder)?;
     }
 
     // Step 4: the positional arguments, left to right.
@@ -229,17 +243,97 @@ pub fn match_arguments(
         if binder.implicit {
             continue;
         }
-        let Some(arg) = positional.get(next).copied() else {
+        let Some(written) = positional.get(next).copied() else {
             break;
         };
         next += 1;
-        given(ctx, binders, &metas, at, arg, &mut terms, *binder)?;
+        if waits(ctx, binders, &metas, at, written.expr, *binder)? {
+            later.push((at, written));
+            continue;
+        }
+        given(ctx, binders, &metas, at, written.expr, &mut terms, *binder)?;
+    }
+
+    // Step 4b: the ones that waited, in the order they were written, against
+    // the binder types as the other arguments left them. One whose type is
+    // still unknown takes the ordinary path and gives what B3 and B4 give.
+    later.sort_by_key(|(_, written)| written.place);
+    for (at, written) in later {
+        let Some(binder) = list.get(at).copied() else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        given(ctx, binders, &metas, at, written.expr, &mut terms, binder)?;
     }
     let terms = terms.into_iter().flatten().collect::<Vec<TermId>>();
     if terms.len() != list.len() {
         return Err(ElabError::Core(CoreError::Arity));
     }
     Ok(Matched { terms, values })
+}
+
+/// One argument as the source wrote it: what it is, and where it stands among
+/// the arguments of the call.
+#[derive(Clone, Copy)]
+struct Written {
+    /// The expression.
+    expr: ExprId,
+    /// Its place in the arguments, counting from the first one.
+    place: usize,
+}
+
+/// Whether an argument waits for the others (m2.md B6 step 4b): it takes its
+/// type from where it stands, and the type of its binder is not known yet.
+///
+/// The order in which a writer gives the arguments by name must not decide
+/// whether a call checks (`lang.md` 2.3), so `f(item: uninit, T: CellState(T))`
+/// and `f(T: CellState(T), item: uninit)` are one program.
+fn waits(
+    ctx: &mut Ctx,
+    binders: &Binders,
+    metas: &[Value],
+    at: usize,
+    arg: ExprId,
+    binder: Binder,
+) -> Elab<bool> {
+    if !takes_its_type(ctx, arg) {
+        return Ok(false);
+    }
+    let ty = binder_type(ctx, binders, metas, at, binder)?;
+    Ok(matches!(ctx.force(&ty)?, Value::Flex(..)))
+}
+
+/// Whether an expression has no type of its own, so that it can only be
+/// checked once the type of its place is known (m2.md B1 and B6 step 4b).
+///
+/// A bare name is one of these when some type in scope has a constructor of
+/// that name, whether or not the name also reaches a local or an item: rule 1
+/// of B3 gives the constructor when the type is known and the local or the
+/// global when it is not, so a call that read the name before it knew the
+/// type would let the order of the arguments decide which of the two the
+/// writer gets, and say nothing (`lang.md` 2.3, and `half` of 2.3 is the
+/// name that has both readings).
+fn takes_its_type(ctx: &Ctx, expr: ExprId) -> bool {
+    match ctx.expr(expr) {
+        Expr::Number(_) | Expr::Lambda { .. } | Expr::Tuple { .. } => true,
+        Expr::Name(name) => ctx
+            .types_with_ctor(name.sym)
+            .iter()
+            .any(|(type_con, ctor)| ctx.ctor_is_visible(*type_con, *ctor)),
+        _ => false,
+    }
+}
+
+/// The type of one binder, under the values of the binders before it.
+fn binder_type(
+    ctx: &Ctx,
+    binders: &Binders,
+    metas: &[Value],
+    at: usize,
+    binder: Binder,
+) -> Elab<Value> {
+    let before = metas.get(..at).unwrap_or_default().iter().cloned();
+    let env = binders.env.extend(before);
+    ctx.eval_in(&env, binder.ty)
 }
 
 /// One argument, by name or by position: it is checked against the type of
@@ -254,9 +348,7 @@ fn given(
     terms: &mut [Option<TermId>],
     binder: Binder,
 ) -> Elab<()> {
-    let before = metas.get(..at).unwrap_or_default().iter().cloned();
-    let env = binders.env.extend(before);
-    let ty = ctx.eval_in(&env, binder.ty)?;
+    let ty = binder_type(ctx, binders, metas, at, binder)?;
     let was = position_of(ctx, binder.mark);
     let term = check(ctx, arg, &ty)?;
     let value = ctx.eval(term)?;

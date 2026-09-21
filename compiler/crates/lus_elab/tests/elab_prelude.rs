@@ -150,3 +150,27 @@ fn a_local_function_that_passes_itself_as_an_argument_is_elaborated() {
     let out = elab_lib::files(&[("lib/prelude.lus", PRELUDE), ("main.lus", SELF_NAME)]);
     assert!(out.diagnostics.is_empty(), "{:?}", out.messages());
 }
+
+/// The shape of `vec.lus:294`: three arguments by name, and the one that
+/// types `item` comes after it. `none` is a constructor, so it can only be
+/// read once `T` is known, and the order the writer chose must not decide
+/// whether the call checks (`lang.md` 2.3, m2.md B6 step 4b).
+const NAMED_OUT_OF_ORDER: &str = "\
+out_of_order = function (n: Nat) -> Nat {
+    empty_len = length_replicate(count: n, item: none, T: Option(Nat));
+    n;
+};
+
+in_order = function (n: Nat) -> Nat {
+    empty_len = length_replicate(T: Option(Nat), count: n, item: none);
+    n;
+};
+";
+
+#[test]
+fn an_argument_by_name_waits_for_the_one_that_types_it() {
+    lus_testkit::with_big_stack(|| {
+        let found = diagnostics_of_source(NAMED_OUT_OF_ORDER);
+        assert!(found.is_empty(), "{:#?}", shown(&found));
+    });
+}

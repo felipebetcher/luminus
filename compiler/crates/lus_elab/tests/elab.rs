@@ -451,7 +451,12 @@ pub axiom id: function (T: Type, 1 x: T) -> T;
 /// A run over [`ORDER`] with nothing put in the context before it, as
 /// `elab_inductive.rs` does, so that the prelude may write `type`.
 fn with_order(text: &str) -> (Vec<String>, Vec<String>, String) {
-    let session = elab_lib::session(&[("lib/prelude.lus", ORDER), ("main.lus", text)]);
+    with_prelude(ORDER, text)
+}
+
+/// The same over a prelude of the caller's own.
+fn with_prelude(prelude: &str, text: &str) -> (Vec<String>, Vec<String>, String) {
+    let session = elab_lib::session(&[("lib/prelude.lus", prelude), ("main.lus", text)]);
     let phase_one: Vec<String> = session
         .diagnostics()
         .iter()
@@ -513,6 +518,105 @@ fn an_argument_by_name_that_is_wrong_for_its_binder_is_a_mismatch() {
     let (codes, messages, _) = with_order("pub axiom n: Nat;\npub bad: Nat = id(n, T: n);\n");
     assert_eq!(codes, vec!["LUS2001"]);
     assert_eq!(messages, vec!["expected `Type`, found `Nat`"]);
+}
+
+// ---- an argument that would have to guess waits (m2.md B6 step 4b) ---------
+
+/// A prelude with a constructor name that two types share, and a function
+/// whose implicit `item` is typed by its implicit `T`, as `length_replicate`
+/// of the library is.
+const GUESS: &str = "\
+pub Nat = type Nat { pub zero; pub succ(* pred: Nat); };
+pub Colour = type Colour { pub red; pub blue; };
+pub Flag = type Flag { pub red; pub green; };
+pub Held = type Held(T: Type, it: T) { pub holding; };
+pub Copyable = type Copyable(T: Type) { pub copyable; };
+pub Fraction = type Fraction { pub half; pub whole; };
+pub half = function (1 n: Nat) -> Nat { n; };
+pub axiom keep: function (T: Type, item: T, 1 count: Nat) -> Held(T, item);
+pub axiom of_two: function (T: Type, 1 value: T, 1 how: Copyable(T)) -> Nat;
+pub axiom nat_copy: Copyable(Nat);
+";
+
+fn with_guess(text: &str) -> (Vec<String>, Vec<String>, String) {
+    with_prelude(GUESS, text)
+}
+
+#[test]
+fn the_order_of_the_arguments_by_name_does_not_decide_whether_a_call_checks() {
+    // `red` is a constructor of two types, so it needs `T` to be known; `T` is
+    // given by name after it. This is `vec.lus:294`.
+    let (codes, messages, dump) = with_guess("pub a = keep(zero, item: red, T: Colour);\n");
+    assert_eq!(codes, Vec::<String>::new(), "{messages:?}");
+    // The other order is the same program, and the term keeps the order of
+    // the binders either way.
+    let (swapped, messages, other) = with_guess("pub a = keep(zero, T: Colour, item: red);\n");
+    assert_eq!(swapped, Vec::<String>::new(), "{messages:?}");
+    assert_eq!(dump, other);
+    assert!(dump.contains("keep(Colour, red, zero)"), "{dump}");
+}
+
+#[test]
+fn a_number_and_a_lambda_by_name_wait_for_the_argument_that_types_them() {
+    let (codes, messages, dump) = with_guess("pub a = keep(zero, item: 3, T: Nat);\n");
+    assert_eq!(codes, Vec::<String>::new(), "{messages:?}");
+    assert!(dump.contains("keep(Nat, 3, zero)"), "{dump}");
+    let (codes, messages, dump) = with_guess(
+        "pub a = keep(zero, item: function (x) { x; },\n\
+         \x20   T: function (1 x: Nat) -> Nat);\n",
+    );
+    assert_eq!(codes, Vec::<String>::new(), "{messages:?}");
+    assert!(dump.contains("function (1 x: Nat) { x; }"), "{dump}");
+}
+
+#[test]
+fn a_positional_argument_waits_for_a_later_positional_one() {
+    // `3` has no type of its own and its binder is the implicit `T`, which
+    // only the second positional argument fixes.
+    let (codes, messages, dump) = with_guess("pub a: Nat = of_two(3, nat_copy);\n");
+    assert_eq!(codes, Vec::<String>::new(), "{messages:?}");
+    assert!(dump.contains("of_two(Nat, 3, nat_copy)"), "{dump}");
+}
+
+#[test]
+fn an_argument_whose_type_stays_unknown_gives_what_it_gave_before() {
+    // Nothing fixes `T`, so the wait changes nothing: the answers are the
+    // ones B3 and B4 give, at the argument.
+    let (codes, messages, _) = with_guess("pub a = keep(zero, item: 3);\n");
+    assert_eq!(codes, vec!["LUS2002"], "{messages:?}");
+    let (codes, messages, _) = with_guess("pub a = keep(zero, item: red);\n");
+    assert_eq!(codes, vec!["LUS2004"], "{messages:?}");
+}
+
+#[test]
+fn a_name_that_is_a_constructor_and_a_definition_waits_for_the_type() {
+    // `half` of `lang.md` 2.3: a constructor of `Fraction` and a function of
+    // the prelude. Rule 1 of B3 gives the constructor where the type is known
+    // and the definition where it is not, so the call has to know the type
+    // before it reads the name, whichever order the arguments came in.
+    let (codes, messages, dump) = with_guess("pub a = keep(zero, item: half, T: Fraction);\n");
+    assert_eq!(codes, Vec::<String>::new(), "{messages:?}");
+    assert!(dump.contains("keep(Fraction, half, zero)"), "{dump}");
+    let (swapped, messages, other) = with_guess("pub a = keep(zero, T: Fraction, item: half);\n");
+    assert_eq!(swapped, Vec::<String>::new(), "{messages:?}");
+    assert_eq!(dump, other);
+    // With nothing to fix `T`, the ordinary path reads the definition, as it
+    // does today.
+    let (codes, messages, dump) = with_guess("pub c = keep(zero, item: half);\n");
+    assert_eq!(codes, Vec::<String>::new(), "{messages:?}");
+    assert!(
+        dump.contains("keep(function (1 n: Nat) -> Nat, half, zero)"),
+        "{dump}"
+    );
+}
+
+#[test]
+fn a_name_that_is_no_constructor_never_waits() {
+    // `nat_copy` is an item, so it is read as that whatever its place asks
+    // for, and it is checked in the order it was written.
+    let (codes, messages, dump) = with_guess("pub a = keep(zero, item: nat_copy);\n");
+    assert_eq!(codes, Vec::<String>::new(), "{messages:?}");
+    assert!(dump.contains("nat_copy"), "{dump}");
 }
 
 // ---- blocks -----------------------------------------------------------------
