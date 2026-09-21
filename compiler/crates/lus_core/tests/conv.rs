@@ -42,6 +42,11 @@ fn args(values: Vec<Value>) -> Args {
     Args::from(values)
 }
 
+/// A length as a `u32`. A test never makes more of anything than that.
+fn index(length: usize) -> u32 {
+    u32::try_from(length).unwrap_or(u32::MAX)
+}
+
 /// A comparison under `depth` binders, in `Full` mode, made by the checker.
 fn at(depth: u32) -> ConvAt {
     ConvAt {
@@ -114,9 +119,17 @@ impl Run {
     /// A difference written out: where it is, and the two values there.
     fn difference(&mut self, answer: &Conv, depth: u32) -> String {
         match answer {
-            Conv::Different { left, right, path } => {
+            Conv::Different {
+                left,
+                right,
+                path,
+                under,
+            } => {
                 let steps: Vec<String> = path.iter().map(Step::to_string).collect();
                 let (left, right) = (left.clone(), right.clone());
+                // The two sub-values stand under the binders the comparison
+                // went under, so they are quoted there and nowhere else.
+                let deeper = depth + index(under.len());
                 format!(
                     "at {}\n  left:  {}\n  right: {}",
                     if steps.is_empty() {
@@ -124,8 +137,8 @@ impl Run {
                     } else {
                         steps.join(", then ")
                     },
-                    self.show(&left, depth),
-                    self.show(&right, depth),
+                    self.show(&left, deeper),
+                    self.show(&right, deeper),
                 )
             }
             other => kind(other).to_string(),
@@ -1362,6 +1375,112 @@ fn a_difference_says_where_it_is() {
     cases.add("two numbers", &text);
 
     cases.check("difference");
+}
+
+/// The binders a difference stands under, by their text.
+fn under_of(run: &Run, answer: &Conv) -> Vec<String> {
+    match answer {
+        Conv::Different { under, .. } => under.iter().map(|name| run.p.b.text(*name)).collect(),
+        other => panic!("{}", kind(other)),
+    }
+}
+
+/// The two sub-values of a difference.
+fn parts_of(answer: &Conv) -> (Value, Value) {
+    match answer {
+        Conv::Different { left, right, .. } => (left.clone(), right.clone()),
+        other => panic!("{}", kind(other)),
+    }
+}
+
+#[test]
+fn a_difference_under_a_binder_says_which_binders_it_stands_under() {
+    let mut p = Prelude::new(true);
+    // function (* n: Nat) { n; } against function (* n: Nat) { succ(n); }.
+    let n = p.b.binder(Mark::Many, "n", p.nat_ty);
+    let body = p.b.var(0);
+    let left = p.b.lam(&[n], body);
+    let n = p.b.binder(Mark::Many, "n", p.nat_ty);
+    let body = p.b.var(0);
+    let body = p.successor(body);
+    let right = p.b.lam(&[n], body);
+
+    let mut run = Run::of(p);
+    let (left, right) = (run.value(left, 0), run.value(right, 0));
+    let answer = run.convert(0, &left, &right);
+    match &answer {
+        Conv::Different { path, .. } => assert_eq!(path.as_slice(), [Step::Result]),
+        other => panic!("{}", kind(other)),
+    }
+    assert_eq!(under_of(&run, &answer), vec!["n".to_string()]);
+
+    // The two sub-values stand one binder deeper than the top of the
+    // comparison. At the depth of the top they have no index at all, which is
+    // what printed as `?` before.
+    let (first, second) = parts_of(&answer);
+    assert_eq!(run.show(&first, 1), "#0");
+    assert_eq!(run.show(&second, 1), "succ(#0)");
+    assert_eq!(
+        quote(&mut run.cx, Lvl(0), &first, QuoteMode::Folded).err(),
+        Some(CoreError::BadId)
+    );
+}
+
+#[test]
+fn a_difference_in_a_branch_stands_under_the_fields_it_binds() {
+    let mut p = Prelude::new(true);
+    // match pair { pair(first, second) => first; } against the same `match`
+    // written again with `second` as its body. The scrutinee is a variable,
+    // so both are stuck, and two ids are compared by their branches.
+    let (pair, pair_of, nat_ty) = (p.pair, p.pair_of, p.nat_ty);
+    let written = |p: &mut Prelude, body: u32| {
+        let scrutinee = p.b.var(0);
+        let body = p.b.var(body);
+        p.b.match_full(
+            scrutinee,
+            Some(pair),
+            "whole",
+            nat_ty,
+            &[Arm {
+                ctor: Some(pair_of),
+                names: &["first", "second"],
+                body,
+            }],
+            None,
+        )
+    };
+    // Under the two fields the scope is [pair, first, second], so `first` is
+    // index 1 and `second` is index 0.
+    let one = written(&mut p, 1);
+    let two = written(&mut p, 0);
+
+    let mut run = Run::of(p);
+    let (one, two) = (run.value(one, 1), run.value(two, 1));
+    let answer = run.convert(1, &one, &two);
+    match &answer {
+        Conv::Different { path, .. } => assert_eq!(path.as_slice(), [Step::Branch(0)]),
+        other => panic!("{}", kind(other)),
+    }
+    // The body of a branch stands under the fields it binds, and not under
+    // the binder of the motive: that one is the scrutinee it took apart.
+    assert_eq!(
+        under_of(&run, &answer),
+        vec!["first".to_string(), "second".to_string()]
+    );
+    // At the depth of the top plus the two fields, the one body is the first
+    // field and the other is the second. At the depth of the top neither has
+    // an index at all.
+    let (first, second) = parts_of(&answer);
+    assert_eq!(run.show(&first, 3), "#1");
+    assert_eq!(run.show(&second, 3), "#0");
+    assert_eq!(
+        quote(&mut run.cx, Lvl(1), &second, QuoteMode::Folded).err(),
+        Some(CoreError::BadId)
+    );
+
+    // The motive of the same two `match`es stands under one binder, its own.
+    let motive = run.convert(1, &one, &one);
+    assert_eq!(kind(&motive), "equal");
 }
 
 // ---- depth ------------------------------------------------------------------

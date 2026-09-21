@@ -49,7 +49,7 @@ use std::fmt;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, apply_at, close_body, eval_at, force_at, force_at_with};
 use crate::eval::{OpenBinder, open_telescope};
-use crate::ids::{CtorId, FixId, Ix, LevelId, Lvl, MatchId, MetaId, Origin};
+use crate::ids::{CtorId, FixId, Ix, LevelId, Lvl, MatchId, MetaId, Name, Origin, TelescopeId};
 use crate::level::LevelGraph;
 use crate::nat::{self, BigUint};
 use crate::term::BranchData;
@@ -70,6 +70,12 @@ pub enum Conv {
         right: Value,
         /// How to get to them, outermost step first.
         path: Vec<Step>,
+        /// The binders the comparison went under to reach them, outermost
+        /// first. The two sub-values stand at the depth of the top of the
+        /// comparison plus this many binders, so whoever quotes them has to
+        /// quote them there and with these names in scope; at the outer depth
+        /// a variable of one of these binders has no index and prints as `?`.
+        under: Vec<Name>,
     },
     /// The comparison met an unsolved metavariable and the handler did not
     /// solve it, so the answer waits on that meta.
@@ -221,6 +227,7 @@ pub fn convert_at(
         levels,
         flex,
         path: Vec::new(),
+        under: Vec::new(),
         pending: Vec::new(),
     };
     let answer = run.values(At::of(at, rec), left, right)?;
@@ -299,6 +306,11 @@ struct Conversion<'a> {
     /// The steps from the two values that were given to the two that are being
     /// compared now. A `Different` copies it.
     path: Vec<Step>,
+    /// The binders the comparison has gone under to get here, outermost
+    /// first. Its length is the depth of the place less the depth of the top,
+    /// so a `Different` copies it and its reader knows where the two
+    /// sub-values stand.
+    under: Vec<Name>,
     /// The `a = b` that `Sort` against `Sort` met, in order, and the use that
     /// made each. They reach the graph only through `flush`.
     pending: Vec<(LevelId, LevelId, Origin)>,
@@ -491,8 +503,11 @@ impl Conversion<'_> {
             &fresh,
             at.rec,
         )?;
-        let result = self.step(Step::Result, |run| {
-            run.values(at.under(count), &left_result, &right_result)
+        let names = self.telescope_names(left_data.telescope);
+        let result = self.beneath(&names, |run| {
+            run.step(Step::Result, |run| {
+                run.values(at.under(count), &left_result, &right_result)
+            })
         })?;
         if let Some(settled) = places.add(result) {
             return Ok(settled);
@@ -504,8 +519,14 @@ impl Conversion<'_> {
         under.push(Value::var(Lvl(at.depth.0.saturating_add(count))));
         let left_body = close_body(self.cx, &left_closure, &under, at.rec)?;
         let right_body = close_body(self.cx, &right_closure, &under, at.rec)?;
-        let body = self.step(Step::Result, |run| {
-            run.values(at.under(count.saturating_add(1)), &left_body, &right_body)
+        // The body stands under the binders and then the function itself
+        // (m2.md A3), so its name comes last.
+        let mut names = names;
+        names.push(left_data.name);
+        let body = self.beneath(&names, |run| {
+            run.step(Step::Result, |run| {
+                run.values(at.under(count.saturating_add(1)), &left_body, &right_body)
+            })
         })?;
         Ok(places.add(body).unwrap_or_else(|| places.done()))
     }
@@ -602,12 +623,38 @@ impl Conversion<'_> {
         if !takes_arguments(left) || !takes_arguments(right) {
             return Ok(self.different(left, right));
         }
+        // The names of the side that is a function; the other one may be a
+        // stuck value, which has none to give.
+        let names = if left_arity.is_some() {
+            self.names_of(left, count)
+        } else {
+            self.names_of(right, count)
+        };
         let fresh = fresh_values(at.depth, count);
         let left = apply_at(self.cx, left.clone(), fresh.clone(), at.rec)?;
         let right = apply_at(self.cx, right.clone(), fresh, at.rec)?;
-        self.step(Step::Result, |run| {
-            run.values(at.under(count), &left, &right)
+        self.beneath(&names, |run| {
+            run.step(Step::Result, |run| {
+                run.values(at.under(count), &left, &right)
+            })
         })
+    }
+
+    /// The names of the binders of a function value. A value that has none to
+    /// give answers `count` nameless ones, so that the list is always as long
+    /// as the binders the comparison goes under.
+    fn names_of(&self, value: &Value, count: u32) -> Vec<Name> {
+        let telescope = match value {
+            Value::Lam(closure) => Some(closure.telescope),
+            Value::Unfold(UnfoldHead::Fix(id, _), _, _) | Value::Rigid(Head::Fix(id, _), _) => {
+                self.cx.store().fix_data(*id).map(|data| data.telescope)
+            }
+            _ => None,
+        };
+        match telescope {
+            Some(telescope) => self.telescope_names(telescope),
+            None => nameless(count),
+        }
     }
 
     // ---- the shapes that are left ------------------------------------------
@@ -646,11 +693,14 @@ impl Conversion<'_> {
                     return Ok(settled);
                 }
                 let count = self.cx.store().telescope_len(left_closure.telescope);
+                let names = self.telescope_names(left_closure.telescope);
                 let fresh = fresh_values(at.depth, count);
                 let left_result = close_body(self.cx, left_closure, &fresh, at.rec)?;
                 let right_result = close_body(self.cx, right_closure, &fresh, at.rec)?;
-                let result = self.step(Step::Result, |run| {
-                    run.values(at.under(count), &left_result, &right_result)
+                let result = self.beneath(&names, |run| {
+                    run.step(Step::Result, |run| {
+                        run.values(at.under(count), &left_result, &right_result)
+                    })
                 })?;
                 Ok(places.add(result).unwrap_or_else(|| places.done()))
             }
@@ -739,16 +789,24 @@ impl Conversion<'_> {
         let left = open_telescope(self.cx, left, &fresh, at.rec)?;
         let right = open_telescope(self.cx, right, &fresh, at.rec)?;
         let mut places = Places::default();
+        // The type of binder `i` stands under the binders before it, and
+        // under those only, so they go on as the walk goes along and come off
+        // again when the telescope is done.
+        let mark = self.under.len();
+        let mut settled = None;
         for (place, (left, right)) in left.iter().zip(right.iter()).enumerate() {
             let place = index(place);
             let answer = self.step(Step::Binder(place), |run| {
                 run.binder(at.under(place), here, left, right)
             })?;
-            if let Some(settled) = places.add(answer) {
-                return Ok(settled);
+            if let Some(found) = places.add(answer) {
+                settled = Some(found);
+                break;
             }
+            self.under.push(left.name);
         }
-        Ok(places.done())
+        self.under.truncate(mark);
+        Ok(settled.unwrap_or_else(|| places.done()))
     }
 
     /// One binder against another.
@@ -905,8 +963,10 @@ impl Conversion<'_> {
             right_data.motive,
             at.rec,
         )?;
-        let motive = self.step(Step::Motive, |run| {
-            run.values(at.under(1), &left_motive, &right_motive)
+        let motive = self.beneath(&[left_data.motive_name], |run| {
+            run.step(Step::Motive, |run| {
+                run.values(at.under(1), &left_motive, &right_motive)
+            })
         })?;
         let mut places = Places::default();
         if let Some(settled) = places.add(motive) {
@@ -940,8 +1000,14 @@ impl Conversion<'_> {
                 right_branch.body,
                 at.rec,
             )?;
-            let answer = self.step(Step::Branch(index(place)), |run| {
-                run.values(at.under(fields), &left_body, &right_body)
+            // A branch body stands under the fields it binds, and under the
+            // motive's binder it does not: that one is the scrutinee, which
+            // this branch took apart.
+            let names = self.field_names(left_branch, fields);
+            let answer = self.beneath(&names, |run| {
+                run.step(Step::Branch(index(place)), |run| {
+                    run.values(at.under(fields), &left_body, &right_body)
+                })
             })?;
             if let Some(settled) = places.add(answer) {
                 return Ok(settled);
@@ -976,6 +1042,27 @@ impl Conversion<'_> {
             }
             None => Ok(index(self.cx.store().names(branch.names).len())),
         }
+    }
+
+    /// The name a branch gives each of the `fields` it binds: the pattern's
+    /// names, and the ones the constructor declares where the pattern wrote
+    /// fewer.
+    fn field_names(&self, branch: &BranchData, fields: u32) -> Vec<Name> {
+        let mut names: Vec<Name> = self.cx.store().names(branch.names).to_vec();
+        if names.len() < fields as usize {
+            let declared = match branch.ctor {
+                Some(ctor) => match self.cx.signature().ctor(ctor) {
+                    Some(decl) => self.telescope_names(decl.fields),
+                    None => Vec::new(),
+                },
+                None => Vec::new(),
+            };
+            for place in names.len()..fields as usize {
+                names.push(declared.get(place).copied().unwrap_or(NO_NAME));
+            }
+        }
+        names.truncate(fields as usize);
+        names
     }
 
     // ---- closed numbers ----------------------------------------------------
@@ -1023,6 +1110,25 @@ impl Conversion<'_> {
         answer
     }
 
+    /// Runs `work` under `names`, the binders it goes beneath. They are taken
+    /// back afterwards, as a step is; a `Different` made inside has copied
+    /// them already.
+    fn beneath<T>(&mut self, names: &[Name], work: impl FnOnce(&mut Self) -> T) -> T {
+        let mark = self.under.len();
+        self.under.extend_from_slice(names);
+        let answer = work(self);
+        self.under.truncate(mark);
+        answer
+    }
+
+    /// The names of the binders of a telescope, for what goes under them.
+    fn telescope_names(&self, telescope: TelescopeId) -> Vec<Name> {
+        match self.cx.store().telescope(telescope) {
+            Some(binders) => binders.iter().map(|binder| binder.name).collect(),
+            None => Vec::new(),
+        }
+    }
+
     /// `Equal`, or a difference at the place the path points at.
     fn answer(&self, equal: bool, left: &Value, right: &Value) -> Conv {
         if equal {
@@ -1032,12 +1138,14 @@ impl Conversion<'_> {
         }
     }
 
-    /// A difference at the place the path points at.
+    /// A difference at the place the path points at, with the binders that
+    /// stand over it.
     fn different(&self, left: &Value, right: &Value) -> Conv {
         Conv::Different {
             left: left.clone(),
             right: right.clone(),
             path: self.path.clone(),
+            under: self.under.clone(),
         }
     }
 }
@@ -1097,6 +1205,15 @@ fn takes_arguments(value: &Value) -> bool {
         value,
         Value::Lam(_) | Value::Rigid(..) | Value::Unfold(..) | Value::Flex(..)
     )
+}
+
+/// The name a binder carries when the comparison has none to give. It is the
+/// one a binding the checker made carries, which prints as `_`.
+const NO_NAME: Name = Name(0);
+
+/// `count` binders with no name.
+fn nameless(count: u32) -> Vec<Name> {
+    vec![NO_NAME; count as usize]
 }
 
 /// The head of a stuck value on its own, which is what a difference between
@@ -1236,6 +1353,7 @@ mod tests {
             left: Value::U64(1),
             right: Value::U64(2),
             path: Vec::new(),
+            under: Vec::new(),
         });
         assert!(matches!(settled, Some(Conv::Different { .. })));
     }

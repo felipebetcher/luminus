@@ -255,7 +255,9 @@ impl Unifier {
         match answer {
             Conv::Equal => {}
             Conv::Stuck(_) => self.postponed.push(equation),
-            Conv::Different { left, right, path } => {
+            Conv::Different {
+                left, right, path, ..
+            } => {
                 return Err(UnifyError::Mismatch(
                     equation.mismatch(Some((left, right, path))),
                 ));
@@ -395,7 +397,9 @@ impl Unifier {
                     Err(error) => failure = Some(Failed::Core(error)),
                     Ok(Conv::Equal) => {}
                     Ok(Conv::Stuck(_)) => kept.push(equation),
-                    Ok(Conv::Different { left, right, path }) => {
+                    Ok(Conv::Different {
+                        left, right, path, ..
+                    }) => {
                         // The error is this equation's own, with the values and
                         // the definitions it was made with.
                         failure = Some(Failed::Mismatch(
