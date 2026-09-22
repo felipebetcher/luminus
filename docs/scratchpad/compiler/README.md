@@ -119,7 +119,7 @@ starts a milestone whose gate is not closed.
 | G3 | M3 | `m3.md`: the usage algorithm per path, positivity, the piece relation as code-level rules, may-not-end, the universe graph, the erased fixpoint. One failing `.lus` file for each error of phases 4 and 5, written first | while M2 is built |
 | G4 | M4 | `m4.md`: the constraint language of 3.1, the certificate format as Rust types, the engine, the closure with its proof forest, 3.3, 3.4, `decreases _`, memory paths. The integer layer of `lang.md` section 8 comes after M4, when its proofs can be checked | done |
 | G5 | M5 | `m5.md`: erasure, monomorphization, layout, the runtime IR as Rust types, the LLVM IR shape for each IR node, the instruction table | after M4 passes on the whole library |
-| G6 | M6 | `m6.md`: the attribute table as code-level rules, the two C ABIs (written, track B); the parity method and its golden files (after M5 part C) | while M5 is built |
+| G6 | M6 | `m6.md`: the attribute table as code-level rules, the two C ABIs (track B); the parity method and its golden files, the facts from the types (part C) | done |
 
 Each gate also writes the worked examples its milestone needs, so that no
 feature is built without a program that uses it. None exists yet for
@@ -200,7 +200,12 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 Decided in `lang.md` and `rationale.md`, not written yet. No rule is open.
 
 - `pop` for `Vec`, and a way to empty a `Vec` of copyable elements. Until
-  then only an empty `Vec` can be freed.
+  then only an empty `Vec` can be freed, and a program that filled one ends
+  in `abort`.
+- An `at` that carries the bound: `at(T, base, i)` computes any address,
+  so its `ElemAddr` is never `inbounds` (`m6.md` C4). An `at_in(T, base,
+  i, cells, perm, lt)` over the array permission would carry it; nothing
+  measured asks for it yet.
 - Found by the differential test (M5.C8), owed by the checker: `f()`
   evaluates to `f` in the core (`apply_at` on a value with no argument
   gives the value back), so `Eq(Nat, three(), 3)` is refused; `first + 1`
@@ -334,4 +339,4 @@ Decided in `lang.md` and `rationale.md`, not written yet. No rule is open.
 | Found by the driver of the parity gate: a branch that never returns was no path of the usage count (`lang.md` 2.6 says it is one now); a value read only on the way to `abort` was inferred `0` and the read refused, so correct programs failed, and a `1` value consumed before the branch and inside it passed | rule written; M5.C11 is its package, after M5.C9 |
 | M5.C6 | done: the table of externs, planned before a function opens and written into it; 16 tests through the interpreter. Found: `Option` has `none` first, so `AddChecked` gets a variant of the table's own; a C symbol has one type (LUS6006) |
 | M5.C2 | done: reviewed, its round merged (with M5.C1's, by a new agent: `names.rs`, keys with a placeholder, `call_presences`, LUS6003, LUS6004 pointwise and by the chain, `Builtins.world`). The review found a field's presence in a branch asked at the wrong depth, a capture of function type keyed by its type alone, captures found from the syntax, LUS6004 on a swap, names not injective, `World` by name. Found: a family binder must be part of an instance, a type's variables must not (`lang.md` 5 and `m5.md` C4 decide both); the core's names are bare, so the caller hands a qualified `global_name` in; the presences are three; polymorphic recursion by the chain of "asked by" |
-| The rest of G6 | not started |
+| The rest of G6 (`m6.md` part C): the parity method, measured by hand on 8464eab (arm64: 10 instructions in the hot loop of `search` against 11 in `bsearch`, one load each, no call and no check), the facts the lowering reads from the types, `at` without `inbounds`, the program with data | written |
