@@ -314,7 +314,7 @@ impl<'l, 'a> Case<'l, 'a> {
                 .unwrap_or_else(|| "_".to_string())
         };
         self.table
-            .leaves_of(self.lib.cx, self.lib.levels, &names, ty)
+            .leaves_of(self.lib.cx, self.lib.levels, &names, Lvl(0), ty)
             .expect("the type has leaves")
     }
 

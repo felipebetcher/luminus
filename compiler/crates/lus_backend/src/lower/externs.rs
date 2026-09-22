@@ -647,16 +647,25 @@ impl Ask<'_, '_> {
             LeafError::Core(_) => self.internal("the core refused a type an extern names"),
             LeafError::Build(_) => self.internal("the runtime IR refused the layout of a type"),
             LeafError::Internal(what) => self.internal(what),
+            // A type deeper than the walk goes is a limit of the compiler
+            // (`lang.md` section 8, LUS9002), not a defect of it.
+            LeafError::TooDeep => LowerError::TooDeep {
+                origin: self.call.origin,
+            },
         }
     }
 
     fn leaves_of(&mut self, ty: &Value) -> Result<Vec<Ty>, LowerError> {
-        let found = self.leaves.leaves_of(self.cx, self.levels, self.names, ty);
+        let found = self
+            .leaves
+            .leaves_of(self.cx, self.levels, self.names, self.call.depth, ty);
         found.map_err(|error| self.leaf_error(error, ty))
     }
 
     fn lay_of(&mut self, ty: &Value) -> Result<Lay, LowerError> {
-        let found = self.leaves.lay_of(self.cx, self.levels, self.names, ty);
+        let found = self
+            .leaves
+            .lay_of(self.cx, self.levels, self.names, self.call.depth, ty);
         found.map_err(|error| self.leaf_error(error, ty))
     }
 
