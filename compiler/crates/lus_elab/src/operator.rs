@@ -90,11 +90,7 @@ pub fn string(ctx: &mut Ctx, expr: ExprId, expected: Option<&Value>) -> Elab<(Te
 
 /// LUS2016: an operator in a place that no binding stands in front of.
 pub(crate) fn no_statement(at: Loc) -> ElabError {
-    cannot_be_used(
-        at,
-        format!("an operator cannot be used {NO_STATEMENT}"),
-        NO_STATEMENT,
-    )
+    cannot_be_used(at, NO_STATEMENT.to_string(), NO_STATEMENT)
 }
 
 /// LUS2016: `a / b` where `b` is not the literal `2`.

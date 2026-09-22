@@ -1,0 +1,7 @@
+error[LUS2016]: an operator cannot be used here: in a type or an erased argument, where there is no statement to put it in front of
+ --> compiler/tests/elab/fail/an_operator_in_a_type/main.lus:7:51
+  |
+7 | axiom half_eq: function (* a: u64) -> Eq(Nat, nat(a / 2), half(nat(a)));   //~ ERROR LUS2016
+  |                                                   ^^^^^
+  = reason: in a type or an erased argument, where there is no statement to put it in front of
+1 error

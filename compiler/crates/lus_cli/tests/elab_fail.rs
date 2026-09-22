@@ -31,10 +31,7 @@ type Found = (String, u32, String);
 /// their markers, so a case that starts passing, or one that breaks, is seen
 /// here.
 const NEEDS_PART_C: &[(&str, &str)] = &[
-    ("a_comparison_where_a_number_is_expected", "an operator"),
     ("a_decrease_given_to_an_unbounded_loop", "a loop"),
-    ("a_division_by_a_number_that_is_not_two", "an operator"),
-    ("a_division_by_a_variable", "an operator"),
     ("a_loop_call_with_a_name_it_does_not_know", "a loop"),
     ("a_loop_call_with_a_state_of_another_type", "a loop"),
     ("a_loop_whose_type_nothing_says", "a loop"),
@@ -61,8 +58,6 @@ const NEEDS_PART_C: &[(&str, &str)] = &[
     ("a_state_type_that_mentions_a_later_state", "a loop"),
     ("a_state_variable_that_is_a_bare_literal", "a loop"),
     ("a_string_where_a_number_is_expected", "a string literal"),
-    ("a_string_with_no_effects_module", "a string literal"),
-    ("a_sum_where_a_nat_is_expected", "an operator"),
     (
         "a_whole_record_after_a_rebind_that_others_depend_on",
         "a rebind of a path",
@@ -71,11 +66,7 @@ const NEEDS_PART_C: &[(&str, &str)] = &[
         "a_whole_tuple_after_a_rebind_with_no_expected_type",
         "a rebind of a path",
     ),
-    ("an_operand_that_is_a_nat", "an operator"),
     ("an_operator_in_a_measure", "an operator"),
-    ("an_operator_in_a_type", "an operator"),
-    ("an_operator_in_an_erased_argument", "an operator"),
-    ("an_operator_in_the_type_of_a_binding", "an operator"),
     ("too_few_state_arguments_for_a_loop", "a loop"),
 ];
 

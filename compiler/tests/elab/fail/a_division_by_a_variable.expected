@@ -1,0 +1,7 @@
+error[LUS2016]: an operator cannot be used here: `/` takes only the literal `2`
+ --> compiler/tests/elab/fail/a_division_by_a_variable/main.lus:6:5
+  |
+6 |     a / b;   //~ ERROR LUS2016
+  |     ^^^^^
+  = reason: `/` takes only the literal `2`
+1 error
