@@ -155,7 +155,10 @@ written is the word `unbounded` on the loop that causes it.
    when its type has at most one constructor and all of that constructor's
    fields are `0` (a subsingleton). Such a match has one branch, binds nothing
    at runtime, and compiles to the branch body. `Eq` is the main example; it
-   is how `cast` works. The same goes for an owned value of a type with no
+   is how `cast` works. A `match` with no branch on an erased value is
+   allowed in a runtime position as well when no constructor fits its type
+   by the rules of section 2.6: it looks at nothing and compiles to nothing,
+   as `nth` refutes `Lt(n, zero)`. The same goes for an owned value of a type with no
    size (section 3.3). Such a type may have several constructors and still no
    tag, so runtime code may take its value apart only where exactly one
    constructor unifies with its type. The program first learns which one,
@@ -285,9 +288,9 @@ the thing is there when the program runs, which the types cannot tell:
   `CellPerm`, `ArrayPerm`, `Block`) has no size. A function whose runtime
   parameters and result all have no size (section 3.3) may be called in
   runtime code and produces no code: `split`, `join`, `clear_cell`,
-  `open_heap`. The checker verifies that, so "this is not an instruction" is
-  checked and not a comment. Any other axiom is erased and may only be
-  mentioned in erased positions: `nat`, `u64_bound`, `nat_inj`.
+  `open_heap`, `nat_inj`. The checker verifies that, so "this is not an
+  instruction" is checked and not a comment. Any other axiom is erased and
+  may only be mentioned in erased positions: `nat`, `u64_bound`.
 
 A declared type is not an inductive type with no constructors: the checker
 knows nothing of its values, and a `match` on one is an error.
@@ -1616,6 +1619,7 @@ Recorded so the reasoning survives.
 | The index of `split` and `join` is erased and implicit | An axiom that produces no code takes no runtime value (section 2.2), and `split_at` is only read by the types. It is mentioned in a later parameter, so it is implicit (2.3): the proof `split_ok` names it when it is a lemma, and a call whose proof is a hole writes `split_at: vector.len`. |
 | A hole of a function type to a proposition is decided under its parameters | `pool.new` asks for `flat: function (shares: Nat) -> NoSize(R(shares))`, a fact about every `shares`. Writing a lambda around `_` says nothing the type does not say already, and the parameters are hypotheses like the variables in scope, which the decision already reads. |
 | A function with a `1` or `*` parameter is never inferred erased | Inference exists so that a lemma, whose parameters carry no mark, needs no keyword. A marked parameter says the opposite: uses are counted, so the function runs. Reporting the three erased kinds there puts the error at the mistake. Left to inference, the mistake would erase the function, then each caller in turn, and surface far away or never, since `main` itself takes `1 world`. |
+| A runtime `match` with no branch on an erased value is allowed when no constructor fits | The value cannot be, so there is nothing to look at and nothing to run: the match is the refutation, as `nth` refutes `Lt(n, zero)`. Which constructors fit is what section 2.6 already decides for every branch, so the rule reads that table and adds no new one. |
 
 ## 8. Open
 
