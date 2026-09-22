@@ -1725,7 +1725,6 @@ choose = function (* a: u64, decided: Dec(Lt(nat(a), 10))) -> u64 {{
 // ---- what the generated programs found -----------------------------------------
 
 #[test]
-#[ignore = "the core's `apply` gives back a glued global unapplied when the call has no argument"]
 fn a_call_with_no_argument_is_a_call_in_the_core() {
     // `three()` is 3, but the core evaluates it to `three` itself, so the
     // equation is refused and printed as `Eq(Nat, three, 3)`.
@@ -1743,7 +1742,6 @@ same: Eq(Nat, three(), 3) = refl;
 }
 
 #[test]
-#[ignore = "the checker goes too deep on a sum over a binding of 2000"]
 fn a_sum_over_a_binding_of_two_thousand_checks() {
     // With 1500 in place of 2000 it checks; with 2000 it is LUS9002.
     let text = format!(
@@ -1760,7 +1758,6 @@ sum = function (* start: u64) -> u64 {{
 }
 
 #[test]
-#[ignore = "a loop state mentioned only by a binding that is never used is inferred `1`"]
 fn a_loop_state_mentioned_by_an_unused_binding_checks() {
     // `unused` is `0`, so what it mentions is not a use at runtime, and
     // `total` is used once on the way out and never on the way back to the top: it is

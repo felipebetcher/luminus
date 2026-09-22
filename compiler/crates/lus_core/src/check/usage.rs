@@ -99,23 +99,63 @@ pub fn check_body(
     body: TermId,
 ) -> Result<Vec<UsageError>, CoreError> {
     let states = loop_states(cx.store(), body, 0)?;
-    let mut forced: Vec<(FixId, u32)> = Vec::new();
+    let mut tried = Tried::default();
     let mut errors = Vec::new();
     // Each iteration past the first forces one more state variable to `One`,
-    // and no state variable is forced twice, so `states` iterations past the
-    // first is
-    // the whole of it.
-    for _ in 0..=states {
-        let mut walk = Walk::new(cx, levels, info, &forced);
+    // or settles whether one more is `Many`. No state variable is forced
+    // twice or settled twice, so `2 * states` iterations past the first is
+    // the whole of it, and the last one is a count with nothing to try.
+    for _ in 0..=states.saturating_mul(2) {
+        let mut walk = Walk::new(cx, levels, info, &tried);
         walk.count(body, Mark::Many, 0)?;
-        let again = walk.recount.filter(|which| !forced.contains(which));
+        let again = walk.recount.filter(|which| !tried.forced.contains(which));
+        let misfit = walk.misfit.take();
         errors = walk.errors;
-        match again {
-            Some(which) => forced.push(which),
-            None => return Ok(errors),
+        if let Some(which) = again {
+            tried.forced.push(which);
+            continue;
+        }
+        let Some((which, own)) = misfit else {
+            return Ok(errors);
+        };
+        // A state variable used once on some paths and not on others is
+        // `Many` by `lang.md` 1.2, when `Many` works: when counting it so
+        // adds no error, and its own error is the only one that goes. An
+        // owned value does not work at `Many`, since what it was made from is
+        // then needed many times, so it stays `One` and its error names the
+        // path (`lang.md` 1.2). The count that settles it is thrown away, and
+        // the next iteration counts again with the answer.
+        let mut relaxed = tried.clone();
+        relaxed.relaxed.push(which);
+        let mut trial = Walk::new(cx, levels, info, &relaxed);
+        trial.count(body, Mark::Many, 0)?;
+        let without: Vec<UsageError> = errors
+            .iter()
+            .filter(|error| !own.contains(error))
+            .cloned()
+            .collect();
+        if trial.recount.is_none() && trial.errors == without {
+            tried.relaxed.push(which);
+        } else {
+            tried.kept.push(which);
         }
     }
     Ok(errors)
+}
+
+/// The state variables whose mark one count of a definition takes from the
+/// counts before it (`lang.md` 1.2).
+#[derive(Clone, Default)]
+struct Tried {
+    /// Those that start at `One`: only passed on, and their first value
+    /// would be left unconsumed otherwise.
+    forced: Vec<(FixId, u32)>,
+    /// Those that start at `Many`: used once on some paths and not on
+    /// others, and nothing is needed twice when they are `Many`.
+    relaxed: Vec<(FixId, u32)>,
+    /// Those that stay at `One` although they do not fit it, since `Many`
+    /// does not work either.
+    kept: Vec<(FixId, u32)>,
 }
 
 // ---- what the walk carries ---------------------------------------------------
@@ -262,6 +302,14 @@ struct Walk<'a> {
     forced: Vec<(FixId, u32)>,
     /// The state variable that asks for the definition to be counted again.
     recount: Option<(FixId, u32)>,
+    /// The state variables that start at `Many` (`lang.md` 1.2).
+    relaxed: Vec<(FixId, u32)>,
+    /// The state variables that stay at `One` whatever their count says.
+    kept: Vec<(FixId, u32)>,
+    /// The first state variable at `One` that is not used exactly once on
+    /// every path, with the errors that says, when `Many` has not been tried
+    /// for it yet.
+    misfit: Option<((FixId, u32), Vec<UsageError>)>,
 }
 
 impl<'a> Walk<'a> {
@@ -270,7 +318,7 @@ impl<'a> Walk<'a> {
         cx: &'a mut Cx,
         levels: &'a mut LevelGraph,
         info: &'a mut CheckInfo,
-        forced: &[(FixId, u32)],
+        tried: &Tried,
     ) -> Walk<'a> {
         Walk {
             cx,
@@ -285,8 +333,11 @@ impl<'a> Walk<'a> {
             joining: Joining::Join,
             binding_origin: None,
             alias_blame: None,
-            forced: forced.to_vec(),
+            forced: tried.forced.clone(),
             recount: None,
+            relaxed: tried.relaxed.clone(),
+            kept: tried.kept.clone(),
+            misfit: None,
         }
     }
 
@@ -1297,18 +1348,26 @@ impl<'a> Walk<'a> {
                 *mark = Mark::One;
             }
         }
+        // A state variable an earlier count found to be `Many`.
+        for (fix, index) in self.relaxed.clone() {
+            if fix == id
+                && let Some(mark) = marks.get_mut(index as usize)
+            {
+                *mark = Mark::Many;
+            }
+        }
         // Each iteration raises at least one mark, and a mark rises at most
         // twice, so two iterations for each state variable and one that raises
         // nothing is
         // the whole of the fixed point.
         let rounds = arity.saturating_mul(2).saturating_add(1);
         for _ in 0..rounds {
-            let round = self.round(data, &mut marks, origin, Joining::Greater, rec)?;
+            let round = self.round(id, data, &mut marks, origin, Joining::Greater, rec)?;
             if !round.raised {
                 break;
             }
         }
-        let round = self.round(data, &mut marks.clone(), origin, Joining::Join, rec)?;
+        let round = self.round(id, data, &mut marks.clone(), origin, Joining::Join, rec)?;
         // The body runs many times, so its captures do too.
         self.merge(round.delta, mark_times(Mark::Many, scale), rec)?;
 
@@ -1346,6 +1405,7 @@ impl<'a> Walk<'a> {
     /// `Join` every state variable is checked against its inferred mark.
     fn round(
         &mut self,
+        id: FixId,
         data: &FixData,
         marks: &mut [Mark],
         origin: Origin,
@@ -1384,7 +1444,17 @@ impl<'a> Walk<'a> {
             let slot_at = here.saturating_add(at);
             let mark = marks.get(at).copied().unwrap_or(Mark::Erased);
             if joining == Joining::Join {
+                let before = self.errors.len();
                 self.check_binder(slot_at, mark, flow, rec)?;
+                let which = (id, u32::try_from(at).unwrap_or(u32::MAX));
+                if mark == Mark::One
+                    && self.misfit.is_none()
+                    && !self.kept.contains(&which)
+                    && let Some(own) = self.errors.get(before..)
+                    && !own.is_empty()
+                {
+                    self.misfit = Some((which, own.to_vec()));
+                }
                 continue;
             }
             let slot = self.slots.get(slot_at).cloned().ok_or(CoreError::BadId)?;

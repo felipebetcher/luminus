@@ -1,0 +1,14 @@
+hole compiler/tests/holes/ok/a_sum_over_a_binding_of_a_million/main.lus:8:14
+  goal Lt(1000001, pow2_64)
+  decided
+hole compiler/tests/holes/ok/a_sum_over_a_binding_of_a_million/main.lus:9:5
+  goal Lt(add(1000000, nat(second)), pow2_64)
+  hypothesis eq: Eq(Nat, nat(second), 1000001)
+  decided
+hole compiler/tests/holes/ok/a_sum_over_a_binding_of_a_million/main.lus:15:14
+  goal Lt(1000001, pow2_64)
+  decided
+hole compiler/tests/holes/ok/a_sum_over_a_binding_of_a_million/main.lus:16:5
+  goal Lt(add(nat(second), 1000000), pow2_64)
+  hypothesis eq: Eq(Nat, nat(second), 1000001)
+  decided

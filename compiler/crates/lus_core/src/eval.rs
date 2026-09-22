@@ -440,9 +440,12 @@ fn fix_is_waiting(cx: &Cx, id: FixId, spine: &Spine) -> bool {
 /// make a closed number instead (`lang.md` 2.11); when they are not set, no
 /// rule of theirs fires.
 ///
-/// `succ` forces what it holds, so that `succ(pow2_64)` is one step. When that
-/// is no number the value inside the constructor stays the one that was
-/// written, not the forced one, so nothing is unfolded in what a reader sees.
+/// `succ` reads what it holds as a closed number when it is one, so that
+/// `succ(pow2_64)` is one step. It runs no call to find out: `succ(add(a1, b))`
+/// is the body of `add`, and running the inner call there would unfold
+/// `add(2000, b)` into two thousand nested `succ` at once. When what it holds
+/// is no number now, the value inside the constructor stays the one that was
+/// written, so nothing is unfolded in what a reader sees.
 fn ctor_value(cx: &Cx, id: CtorId, args: Args, depth: u32) -> Result<Value, CoreError> {
     let (params, fields) = ctor_arity(cx, id)?;
     // A constructor that was given more than it takes is a term that cannot
@@ -456,11 +459,72 @@ fn ctor_value(cx: &Cx, id: CtorId, args: Args, depth: u32) -> Result<Value, Core
     }
     if builtins.succ == Some(id)
         && let [only] = args.as_ref()
-        && let Value::Nat(value) = force_at(cx, only.clone(), depth)?
+        && let Some(value) = closed_number(cx, only.clone(), depth)?
     {
         return Ok(Value::Nat(nat::add(&value, &BigUint::from(1u32))));
     }
     Ok(Value::Ctor(id, args))
+}
+
+/// A value of type `Nat` as the closed number it is now, in binary
+/// (`lang.md` 2.11), or `None`.
+///
+/// It sees through what costs nothing to see through: a solved meta, a local
+/// definition, a constant such as `pow2_64`, a `succ` layer, and a call of
+/// `add`, `sub`, `half` or `nat` whose arguments are numbers. Any other call
+/// is not run. Running it would be counting in unary: the body of `add`
+/// gives `succ` of a call of `add`, one layer for each unit of the first
+/// argument.
+fn closed_number(cx: &Cx, value: Value, depth: u32) -> Result<Option<BigUint>, CoreError> {
+    let mut layers = BigUint::ZERO;
+    let mut current = value;
+    let mut step = depth;
+    loop {
+        if step >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        step = step.saturating_add(1);
+        let builtins = cx.signature.builtins();
+        match force_at_with(cx, current, step, Unfolding::No)? {
+            Value::Nat(number) => return Ok(Some(nat::add(&number, &layers))),
+            Value::Ctor(id, args) if builtins.zero == Some(id) && args.is_empty() => {
+                return Ok(Some(layers));
+            }
+            Value::Ctor(id, args) if builtins.succ == Some(id) => match args.as_ref() {
+                [only] => {
+                    layers = nat::add(&layers, &BigUint::from(1u32));
+                    current = only.clone();
+                }
+                _ => return Ok(None),
+            },
+            // A constant takes no argument, so unfolding it runs no call.
+            glued @ Value::Unfold(UnfoldHead::Global(_), _, _) if glued_constant(&glued) => {
+                current = force_at(cx, glued, step)?;
+            }
+            Value::Unfold(UnfoldHead::Global(id), spine, _) => {
+                let [Elim::App(args)] = spine.as_slice() else {
+                    return Ok(None);
+                };
+                return Ok(match builtin_call(cx, id, args, step)? {
+                    Some(Value::Nat(number)) => Some(nat::add(&number, &layers)),
+                    _ => None,
+                });
+            }
+            _ => return Ok(None),
+        }
+    }
+}
+
+/// True for a glued global with nothing applied to it.
+fn glued_constant(value: &Value) -> bool {
+    matches!(value, Value::Unfold(UnfoldHead::Global(_), spine, _) if spine.is_empty())
+}
+
+/// An argument of a builtin as a closed number, when it is one: forced, and
+/// then read by [`closed_number`], since a forced value may be `succ` of one.
+fn number_of(cx: &Cx, value: Value, depth: u32) -> Result<Option<BigUint>, CoreError> {
+    let forced = force_at(cx, value, depth)?;
+    closed_number(cx, forced, depth)
 }
 
 // ---- eliminations ----------------------------------------------------------
@@ -493,7 +557,7 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Args, depth: u32) -> Result<Value, Co
             eval_at(cx, &env, closure.body, next)
         }
         Value::Rigid(head, mut spine) => {
-            if args.is_empty() {
+            if args.is_empty() && is_call_already(cx, &head_fix(&head), &spine) {
                 return Ok(Value::Rigid(head, spine));
             }
             if spine.is_empty()
@@ -506,14 +570,15 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Args, depth: u32) -> Result<Value, Co
             Ok(Value::Rigid(head, spine))
         }
         Value::Flex(meta, mut spine) => {
-            if args.is_empty() {
-                return Ok(Value::Flex(meta, spine));
-            }
             spine.push(Elim::App(args));
             Ok(Value::Flex(meta, spine))
         }
         Value::Unfold(head, mut spine, work) => {
-            if args.is_empty() {
+            let fix = match &head {
+                UnfoldHead::Fix(id, _) => Some(*id),
+                UnfoldHead::Global(_) => None,
+            };
+            if args.is_empty() && is_call_already(cx, &fix, &spine) {
                 return Ok(Value::Unfold(head, spine, work));
             }
             if spine.is_empty()
@@ -552,6 +617,30 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Args, depth: u32) -> Result<Value, Co
             }
         }
     }
+}
+
+/// The local function a stuck head stands for, when it is one.
+fn head_fix(head: &Head) -> Option<FixId> {
+    match head {
+        Head::Fix(id, _) => Some(*id),
+        _ => None,
+    }
+}
+
+/// True when a local function of no binder stands with nothing applied: it
+/// is called where it is written (`lang.md` 2.14), so the value is already
+/// the call and one more `()` adds nothing. Every other head applied to no
+/// argument is a call of a function of no parameter (`lang.md` 2.3), and its
+/// body runs.
+fn is_call_already(cx: &Cx, fix: &Option<FixId>, spine: &Spine) -> bool {
+    let Some(id) = fix else {
+        return false;
+    };
+    spine.is_empty()
+        && cx
+            .store
+            .fix_data(*id)
+            .is_some_and(|data| cx.store.telescope_len(data.telescope) == 0)
 }
 
 /// The value of a stuck call of one of those globals, when its arguments are
@@ -594,14 +683,10 @@ fn builtin_call(
         let [left, right] = args else {
             return Ok(None);
         };
-        let (left, right) = (
-            force_at(cx, left.clone(), depth)?,
-            force_at(cx, right.clone(), depth)?,
-        );
-        match (left, right) {
-            (Value::Nat(left), Value::Nat(right)) => Ok(Some((left, right))),
-            _ => Ok(None),
-        }
+        let Some(left) = number_of(cx, left.clone(), depth)? else {
+            return Ok(None);
+        };
+        Ok(number_of(cx, right.clone(), depth)?.map(|right| (left, right)))
     };
     let one = |cx: &Cx| -> Result<Option<Value>, CoreError> {
         let [only] = args else {
@@ -616,10 +701,10 @@ fn builtin_call(
         return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::sub(&left, &right))));
     }
     if builtins.half == Some(id) {
-        return Ok(match one(cx)? {
-            Some(Value::Nat(value)) => Some(Value::Nat(nat::half(&value))),
-            _ => None,
-        });
+        let [only] = args else {
+            return Ok(None);
+        };
+        return Ok(number_of(cx, only.clone(), depth)?.map(|value| Value::Nat(nat::half(&value))));
     }
     if builtins.nat_of_u64 == Some(id) {
         return Ok(match one(cx)? {
@@ -1089,5 +1174,37 @@ mod tests {
             apply(&cx, Value::U64(1), no_values()),
             Ok(Value::U64(1))
         ));
+    }
+
+    #[test]
+    fn a_call_with_no_argument_runs_the_body() {
+        use crate::testing::Builder;
+        let mut b = Builder::new();
+        let u64_ty = b.sort();
+        let seven = b.u64_lit(7);
+        let fun_ty = b.pi(&[], u64_ty);
+        let fun = b.lam(&[], seven);
+        let answer = b.define("answer", fun_ty, fun);
+        let head = b.global(answer);
+        let call = b.app(head, &[]);
+        let loose = b.axiom("loose", fun_ty);
+        let loose_head = b.global(loose);
+        let loose_call = b.app(loose_head, &[]);
+        let cx = b.take_cx();
+        let env = Env::empty();
+
+        // `answer()` is 7, and `answer` alone is the function.
+        let called = eval(&cx, &env, call).and_then(|value| force(&cx, value));
+        assert!(matches!(called, Ok(Value::U64(7))));
+        let alone = eval(&cx, &env, head).and_then(|value| force(&cx, value));
+        assert!(matches!(alone, Ok(Value::Lam(_))));
+        // A call of a function with no body is stuck with its `()` kept, so
+        // it is never the same value as the function.
+        let stuck = eval(&cx, &env, loose_call).and_then(|value| force(&cx, value));
+        let Ok(Value::Rigid(Head::Global(id), spine)) = stuck else {
+            panic!("a call of an axiom is stuck");
+        };
+        assert_eq!(id, loose);
+        assert!(matches!(spine.as_slice(), [Elim::App(args)] if args.is_empty()));
     }
 }

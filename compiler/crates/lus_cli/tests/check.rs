@@ -245,6 +245,54 @@ fn a_loop_state_that_a_match_reads_is_raised() {
 }
 
 #[test]
+fn a_loop_state_read_only_on_the_way_out_is_many() {
+    let dir = scratch("check_loop_state_read_on_exit");
+    write_lib(&dir);
+    // `kept` is read once when the loop leaves and not at all when it goes
+    // around: exactly one use on every path is `1`, anything else is `*`
+    // (`lang.md` 1.2). `unused` is never used, so it is `0` and its value is
+    // not run, and the `match` in it is no use of `kept`.
+    write(
+        &dir.join("main.lus"),
+        "pub last = function (* b: Bit, * c: Bit) -> Bit {\n    loop step(b, kept: Bit = c) unbounded {\n        match b {\n            off => kept,\n            on => {\n                unused = match kept {\n                    off => b,\n                    on => b,\n                };\n                step(off, on);\n            },\n        };\n    };\n};\n",
+    );
+
+    let (status, out, err) = check(&dir, &[]);
+    assert_eq!(status, 0, "{err}");
+    assert!(out.is_empty(), "{out}");
+    assert!(err.is_empty(), "{err}");
+
+    let file = dir.join("main.lus").to_string_lossy().into_owned();
+    let root = dir.to_string_lossy().into_owned();
+    let (status, out, err) = call(&["dump", "core", "--root", &root, &file]);
+    assert_eq!(status, 0, "{err}");
+    assert!(out.contains("* kept: Bit"), "{out}");
+    assert!(out.contains("unused: 0 "), "{out}");
+}
+
+#[test]
+fn an_owned_loop_state_dropped_on_a_path_stays_one_and_names_the_path() {
+    let dir = scratch("check_loop_state_owned_dropped");
+    write_lib(&dir);
+    // `b` is `1` outside, so at `*` its first value would be needed many
+    // times: `*` does not work, the state stays `1`, and the error names the
+    // path that drops it (`lang.md` 1.2).
+    write(
+        &dir.join("main.lus"),
+        "pub lost = function (1 b: Bit, * c: Bit) -> Bit {\n    loop step(b, n: Bit = c) unbounded {\n        match n {\n            off => b,\n            on => step(c, off),\n        };\n    };\n};\n",
+    );
+
+    let (status, out, err) = check(&dir, &[]);
+    assert_eq!(status, 1, "{out}{err}");
+    let all = format!("{out}{err}");
+    assert!(all.contains("error[LUS4001]"), "{all}");
+    assert!(all.contains("= path: b\n"), "{all}");
+    assert!(all.contains("= mark: 1\n"), "{all}");
+    assert!(all.contains("main.lus:5:19"), "{all}");
+    assert!(all.contains("1 error"), "{all}");
+}
+
+#[test]
 fn the_same_run_twice_gives_the_same_bytes() {
     let dir = scratch("check_twice");
     write_lib(&dir);

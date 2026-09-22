@@ -1456,3 +1456,48 @@ fn a_value_applied_by_hand_quotes_as_the_call_it_is() {
     ));
     assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "7");
 }
+
+#[test]
+fn succ_of_a_sum_with_an_unknown_is_one_step_and_not_a_million() {
+    // `add` recurses on its first argument, so the body of `add(1000000, x)`
+    // is `succ(add(999999, x))`. `succ` does not run that call to see whether
+    // it is a number, or it would run a million of them (`lang.md` 2.11).
+    let mut binary = Prelude::new(true);
+    let million = binary.b.nat_lit(1_000_000);
+    let x = binary.b.var(0);
+    let sum = binary.call(binary.add, &[million, x]);
+    let head = binary.b.ctor(binary.succ);
+    let term = binary.b.app(head, &[sum]);
+    let cx = binary.b.take_cx();
+    let value = ok(eval(&cx, &context(1), term));
+    let Value::Ctor(id, args) = value else {
+        panic!("succ of a stuck sum is the constructor: {value:?}");
+    };
+    assert_eq!(id, binary.succ);
+    // Forcing the call is one unfolding too.
+    let inner = ok(force(&cx, args.first().cloned().unwrap_or(Value::U64(0))));
+    assert!(
+        matches!(&inner, Value::Ctor(id, _) if *id == binary.succ),
+        "{inner:?}"
+    );
+}
+
+#[test]
+fn succ_of_a_sum_of_numbers_is_a_number() {
+    // The builtin rule gives `add(1000000, 1)` in binary, and `succ` of it is
+    // a number, as is `succ` of `succ` of one.
+    let mut binary = Prelude::new(true);
+    let million = binary.b.nat_lit(1_000_000);
+    let one = binary.b.nat_lit(1);
+    let sum = binary.call(binary.add, &[million, one]);
+    let head = binary.b.ctor(binary.succ);
+    let once = binary.b.app(head, &[sum]);
+    let head = binary.b.ctor(binary.succ);
+    let twice = binary.b.app(head, &[once]);
+    let cx = binary.b.take_cx();
+    let value = ok(eval(&cx, &Env::empty(), twice));
+    assert!(
+        matches!(&value, Value::Nat(n) if *n == big(1_000_003)),
+        "{value:?}"
+    );
+}
