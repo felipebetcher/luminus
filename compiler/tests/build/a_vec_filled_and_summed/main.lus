@@ -1,0 +1,60 @@
+// A block of three u64 filled, summed through `at` and `read`, and freed.
+//
+// vec.lus cannot do this whole: `free` takes only an empty Vec, and nothing
+// in vec.lus empties one, so a Vec that `push` filled can never be freed.
+// This program works on the block under a Vec instead, with memory.lus.
+//
+// `alloc_array` gives the address, the right to free the block and the
+// permission over three empty cells. `split` cuts the permission into one per
+// cell, and `as_cell` views each as the permission of one cell. `write` fills
+// a cell, `read` copies its value out with the fact of what it is, and
+// `clear_cell` empties it again: a u64 needs no destructor. The cells are
+// joined back into one permission over three empty cells, which is what
+// `free_array` wants. The permissions have no size, so `split`, `join`,
+// `as_cell`, `as_array` and `clear_cell` produce nothing (lang.md 5), and what
+// runs is `malloc`, two address computations, three stores, three loads,
+// two adds and `free`. The adds need no check: `read` says which u64 each
+// value is, `cong` with `nat` turns that into a fact about numbers, and the
+// holes of `+` read it (lang.md 3.1).
+//
+// 10 + 20 + 30 is 60. It prints `sixty` and exits with 0, or `out of memory`
+// when the allocation fails.
+
+import memory (alloc_array, free_array, at, read, write, clear_cell, split, join, as_cell, as_array);
+import effects (World, puts, open_heap, close_heap);
+
+main = function (1 world: World) -> World {
+    (world, heap) = open_heap(world);
+    (heap, array) = alloc_array(heap, 3, T: u64);
+    some((base, block, perm)) = array else {
+        none => close_heap(puts(world, "out of memory"), heap),
+    };
+    // One permission for each cell: at base, at base + 1, at base + 2.
+    (first, rest) = split(perm, refl, left: cons(uninit, nil), split_at: 1);
+    second_ptr = at(base, 1);
+    (second, third) = split(rest, refl, left: cons(uninit, nil), split_at: 1);
+    third_ptr = at(second_ptr, 1);
+    first = write(base, as_cell(first), 10);
+    second = write(second_ptr, as_cell(second), 20);
+    third = write(third_ptr, as_cell(third), 30);
+    (a, a_is, first) = read(base, first, copy_u64);
+    (b, b_is, second) = read(second_ptr, second, copy_u64);
+    (c, c_is, third) = read(third_ptr, third, copy_u64);
+    // The holes of `+` read equations between Nat, not between u64.
+    a_ok = cong(a_is, f: nat);
+    b_ok = cong(b_is, f: nat);
+    c_ok = cong(c_is, f: nat);
+    total = a + b + c;
+    // Empty the cells and put the permission back together.
+    first = as_array(clear_cell(first, copy_u64));
+    second = as_array(clear_cell(second, copy_u64));
+    third = as_array(clear_cell(third, copy_u64));
+    rest = join(second, third, refl, split_at: 1);
+    perm = join(first, rest, refl, split_at: 1);
+    heap = free_array(heap, base, block, perm);
+    world = match total == 60 {
+        yes(_) => puts(world, "sixty"),
+        no(_) => puts(world, "not sixty"),
+    };
+    close_heap(world, heap);
+};

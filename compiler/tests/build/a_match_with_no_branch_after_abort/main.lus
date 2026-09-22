@@ -1,0 +1,15 @@
+// `abort`, and a `match` with no branch on what it returns.
+//
+// `abort` in effects.lus returns `Empty`, a type with no constructor, so the
+// `match` on its value has no branch and agrees with any usage and any type
+// (lang.md 2.6): it stands where `main` owes a `World`. What runs is one call
+// to `exit` with the status, and the loop of `abort` is never taken.
+//
+// It prints `before` and exits with 1.
+
+import effects (World, puts, abort);
+
+main = function (1 world: World) -> World {
+    world = puts(world, "before");
+    match abort(world, 1) { };
+};

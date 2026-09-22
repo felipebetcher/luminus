@@ -1,0 +1,32 @@
+// A lambda that captures a u64, passed to a named function that calls it.
+//
+// `apply` receives the lambda at `*`, so the lambda may capture `*` and `0`
+// variables (lang.md 2.5): here `offset`. The lambda becomes a function of its
+// own and a struct of its one runtime capture, passed by value, and `apply`
+// is compiled for that struct (lang.md 5). Nothing is allocated. The call
+// inside `apply` is a call through a function value.
+//
+// The lambda adds `offset` with the checked add, since nothing tells the
+// checker that the sum fits, and gives 0 when it does not. 5 + 7 fits.
+//
+// It prints `twelve` and exits with 0.
+
+import effects (World, puts);
+
+apply = function (* value: u64, * f: function (* x: u64) -> u64) -> u64 {
+    f(value);
+};
+
+main = function (1 world: World) -> World {
+    offset: u64 = 7;
+    result = apply(5, function (x) {
+        match add_u64_checked(x, offset) {
+            some((sum, _)) => sum,
+            none => 0,
+        };
+    });
+    match result == 12 {
+        yes(_) => puts(world, "twelve"),
+        no(_) => puts(world, "not twelve"),
+    };
+};

@@ -1,0 +1,33 @@
+// A value whose index the checker proves equal, and the cast it inserts.
+//
+// `Sized(n)` holds a u64 and the erased fact that its value is `n`. `five`
+// wants a `Sized(5)`. `main` makes a `Sized(nat(sum))`, where `sum` is 2 + 3:
+// the two types differ in their index, and `nat(sum)` against 5 is
+// arithmetic from the equation that `+` leaves behind (lang.md 2.12). So the
+// checker proves the two indices equal and inserts the `cast` (lang.md 3.4),
+// as it does for the list of the permission in `fill` of vec.lus.
+//
+// A `cast` compiles to its argument, since a layout cannot depend on an erased
+// value (lang.md 5): `Sized(nat(sum))` and `Sized(5)` are the same one word,
+// and the value that reaches `five` is the one that was made.
+//
+// It prints `five` and exits with 0.
+
+import effects (World, puts);
+
+Sized = type (n: Nat) {
+    sized(* value: u64, value_ok: Eq(Nat, nat(value), n));
+};
+
+five = function (* box: Sized(5)) -> u64 {
+    box.value;
+};
+
+main = function (1 world: World) -> World {
+    sum = 2 + 3;
+    box: Sized(nat(sum)) = sized(sum, refl);
+    match five(box) == 5 {
+        yes(_) => puts(world, "five"),
+        no(_) => puts(world, "not five"),
+    };
+};

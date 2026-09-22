@@ -1,0 +1,22 @@
+// A `match` on the `Dec` that `<` gives, once each way.
+//
+// `a < b` is `lt_u64` (lang.md 2.12), and its value is a `Dec`: the proof in
+// `yes` and the refutation in `no` are erased, so at runtime a `Dec` is one
+// tag (lang.md 5) and the `match` is a jump on it. The literals are `u64`
+// because that is what `lt_u64` expects (lang.md 2.11).
+//
+// 3 < 5 holds and 5 < 3 does not, so it prints `less` then `not less`, and
+// exits with 0.
+
+import effects (World, puts);
+
+main = function (1 world: World) -> World {
+    world = match 3 < 5 {
+        yes(_) => puts(world, "less"),
+        no(_) => puts(world, "not less"),
+    };
+    match 5 < 3 {
+        yes(_) => puts(world, "less"),
+        no(_) => puts(world, "not less"),
+    };
+};

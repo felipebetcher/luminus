@@ -1,0 +1,29 @@
+// One generic function used at two types.
+//
+// `identity` has a binder `T: Type`. Types are erased (lang.md 1.3, rule 3),
+// so there is no descriptor to pass: the function is monomorphized, and each
+// type it is used at is a copy of its own (lang.md 5). Here that is `u64` and
+// `Ptr(u64)`, one word each. Nothing tells the checker what `T` is from a
+// literal or from `null`, so both calls name it (lang.md 2.3).
+//
+// It prints `forty two` then `null`, and exits with 0.
+
+import memory (Ptr, null, eq_ptr);
+import effects (World, puts);
+
+identity = function (T: Type, 1 value: T) -> T {
+    value;
+};
+
+main = function (1 world: World) -> World {
+    number = identity(42, T: u64);
+    world = match number == 42 {
+        yes(_) => puts(world, "forty two"),
+        no(_) => puts(world, "not forty two"),
+    };
+    address = identity(null(T: u64), T: Ptr(u64));
+    match eq_ptr(address, null(T: u64)) {
+        yes(_) => puts(world, "null"),
+        no(_) => puts(world, "not null"),
+    };
+};

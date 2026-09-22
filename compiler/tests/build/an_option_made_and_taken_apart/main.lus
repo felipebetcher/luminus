@@ -1,0 +1,24 @@
+// An `Option` made by `add_u64_checked` and taken apart by a `match`.
+//
+// The checked add decides at runtime whether the sum fits (lang.md 6) and
+// makes `some` of the sum, or `none`. The payload is a tuple whose equation is
+// erased (lang.md 2.13), so `some` holds one word and the `Option` is a
+// variant of two constructors (lang.md 5). The `match` jumps on its tag, and
+// the sum that comes out is compared with `==`, which is another jump.
+//
+// 2 + 3 fits, so it prints `some` then `five`, and exits with 0.
+
+import effects (World, puts);
+
+main = function (1 world: World) -> World {
+    match add_u64_checked(2, 3) {
+        some((sum, _)) => {
+            world = puts(world, "some");
+            match sum == 5 {
+                yes(_) => puts(world, "five"),
+                no(_) => puts(world, "not five"),
+            };
+        },
+        none => puts(world, "none"),
+    };
+};

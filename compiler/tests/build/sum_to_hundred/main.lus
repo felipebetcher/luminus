@@ -1,0 +1,34 @@
+// A u64 loop that sums 1 to 100 and says whether it got 5050.
+//
+// The loop is a `loop` with a written `decreases` (lang.md 2.14): the measure
+// is the count of turns left, 101 - i, and every call to `sum` owes that it
+// goes down, which the test i < 101 gives. Both `+` compile with no check
+// (lang.md 2.12), so the state carries a bound on `total` that the holes can
+// read: total / 128 is at most i. The exact sum i * (i - 1) / 2 is a product
+// of two unknowns, which decided arithmetic does not read (lang.md 3.1), and
+// seven halvings say the same as a factor of 128 in its fragment.
+//
+// Compiled (lang.md 5): the state is two registers, the bound and the measure
+// are gone, the loop is a label and a jump, and `==` is one compare on which
+// the `match` jumps. There is no print of a number, so a word says it.
+//
+// It prints `5050` on a line and exits with 0.
+
+import effects (World, puts);
+
+main = function (1 world: World) -> World {
+    total = loop sum(
+        i: u64 = 1,
+        total: u64 = 0,
+        bound: Le(half(half(half(half(half(half(half(nat(total)))))))), nat(i)) = _,
+    ) decreases sub(101, nat(i)) {
+        yes(more) = i < 101 else {
+            no(_) => total,
+        };
+        sum(i + 1, total + i, _);
+    };
+    match total == 5050 {
+        yes(_) => puts(world, "5050"),
+        no(_) => puts(world, "not 5050"),
+    };
+};
