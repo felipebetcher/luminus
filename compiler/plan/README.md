@@ -249,4 +249,5 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M4.1 | done: reviewed (no soundness hole in 160,000 random certificates), its round merged |
 | M4.2 | done: reviewed, its round merged. Wave 1 of M4 is closed |
 | Before wave 2 of M4: `DecidedData` names its hypotheses, the store holds certificates | done |
+| M3.8 | done (the harness of `check/fail/`, `lus check` with the passes, `dump core` with marks, `erased.txt`); the list of what it found is `m3.md` section 7 |
 | The rest of G5, G6 | not started |
