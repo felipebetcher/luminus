@@ -1,0 +1,15 @@
+// A rebind by path asks the same question as a read: the type needs one
+// constructor for the value to have fields at all (lang.md 2.10). `Bound` has
+// two, so `value` is a field of one of them and no path of the value. The
+// marker is on the name after the dot.
+
+Bound = type {
+    exact(* value: u64);
+    range(* low: u64, * high: u64);
+};
+
+bad = function (* n: u64) -> u64 {
+    limit: Bound = exact(n);
+    limit.value = n;   //~ ERROR LUS2011
+    n;
+};

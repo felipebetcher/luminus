@@ -1,0 +1,9 @@
+// A path is for a type with one constructor (lang.md 2.10), and `Nat` has
+// `zero` and `succ`, so no field of a `Nat` can be rebound: such a value is
+// taken apart with a `match`. `pred` is a field of `succ` and is still no path
+// of `n`. The marker is on the name after the dot.
+
+bad = function (* n: Nat, * k: Nat) -> Nat {
+    n.pred = k;   //~ ERROR LUS2011
+    n;
+};

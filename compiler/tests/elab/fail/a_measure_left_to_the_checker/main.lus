@@ -1,0 +1,10 @@
+// `decreases _` asks the checker for the measure, from the fixed list of
+// lang.md 2.14. This build tries none of them, so LUS3004 says the measure was
+// not found and the program has to write it. This case stays until that search
+// exists. The marker is on the loop, where the clause stands.
+
+bad = function (* n: u64) -> u64 {
+    loop down(n) decreases _ {   //~ ERROR LUS3004
+        down(n);
+    };
+};

@@ -1,0 +1,8 @@
+// `a < b` is `lt_u64`, whose value is a `Dec` of the proposition and not a
+// number (lang.md 2.12). This function says it answers a `u64`, so the
+// comparison does not fit: a `Dec` is taken apart with a binding with exits or
+// a `match`. The marker is on the operator, whose value is compared.
+
+bad = function (* a: u64, * b: u64) -> u64 {
+    a < b;   //~ ERROR LUS2001
+};

@@ -1,0 +1,13 @@
+// An operator is bound in front of the statement it stands in, and the
+// declared type of that statement is not under that point: the binding is what
+// the type is written for (lang.md 2.12). So `a / 2` has nowhere to go here,
+// and the type says `half(nat(a))` instead. The marker is on the operator.
+
+Holds = type Holds(n: u64) {
+    holds;
+};
+
+bad = function (* a: u64) -> u64 {
+    tag: Holds(a / 2) = holds;   //~ ERROR LUS2016
+    a;
+};

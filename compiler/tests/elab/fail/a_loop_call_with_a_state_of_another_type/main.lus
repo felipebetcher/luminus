@@ -1,0 +1,10 @@
+// The state of a loop is its parameters, and a call of the name gives each one
+// a new value (lang.md 2.14), checked against the type that state variable was
+// declared with. `total` is a `Nat` where the state `n` is a `u64`. The marker
+// is on the argument.
+
+bad = function (* n: u64, * total: Nat) -> u64 {
+    loop spin(n) unbounded {
+        spin(total);   //~ ERROR LUS2001
+    };
+};

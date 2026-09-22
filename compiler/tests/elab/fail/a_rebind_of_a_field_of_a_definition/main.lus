@@ -1,0 +1,15 @@
+// A rebind opens a record that a variable of the block holds, and binds the new
+// field to a local beside it (lang.md 2.10), so the name before the dot has to
+// be such a variable. `origin` is a definition, which no statement rebinds, and
+// no local carries that name. The marker is on the name the rebind looks for.
+
+Counter = type {
+    counter(* value: u64, * step: u64);
+};
+
+origin: Counter = counter(0, 1);
+
+bad = function (* start: u64) -> u64 {
+    origin.value = start;   //~ ERROR LUS1004
+    start;
+};

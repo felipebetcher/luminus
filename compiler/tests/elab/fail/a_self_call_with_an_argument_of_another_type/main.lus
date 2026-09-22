@@ -1,0 +1,11 @@
+// A `function` with `decreases` is the translation of lang.md 2.8: inside, the
+// name is the function that also takes the fuel, and a self call passes the
+// declared parameters. This one passes the `u64` where the `Nat` it recurses on
+// belongs. The marker is on the argument.
+
+countdown = function countdown(* n: Nat, * width: u64) -> Nat decreases n {
+    match n {
+        zero => zero,
+        succ(n1) => countdown(width, width),   //~ ERROR LUS2001
+    };
+};

@@ -1,0 +1,10 @@
+// `decreases: p` is the one argument a call of a loop name takes by name
+// (lang.md 2.14): the state goes positionally and the fuel is the checker's,
+// never the program's. `fuel:` is no parameter of this call, so LUS2009 says
+// so. The marker is on the argument by name.
+
+bad = function (* n: u64) -> u64 {
+    loop spin(n) unbounded {
+        spin(n, fuel: n);   //~ ERROR LUS2009
+    };
+};

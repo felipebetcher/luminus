@@ -1,0 +1,11 @@
+// The argument of an erased parameter stands in an erased position, where
+// nothing runs (lang.md 1.1), so there is no statement to hoist an operator in
+// front of (lang.md 2.12). `width` takes `n` erased, and a program that needs
+// the half there calls `half_u64` and names what it answers. The marker is on
+// the operator.
+
+axiom width: function (n: u64, * x: u64) -> u64;
+
+bad = function (* a: u64) -> u64 {
+    width(a / 2, a);   //~ ERROR LUS2016
+};

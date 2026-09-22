@@ -1,0 +1,10 @@
+// A call of the loop name gives a new value to every state variable, in order
+// (lang.md 2.14), so its arguments are counted as those of any call. This loop
+// carries two state variables and the call gives one. The marker is on the
+// call.
+
+bad = function (* a: u64, * b: u64) -> u64 {
+    loop pair(a, b) unbounded {
+        pair(a);   //~ ERROR LUS2008
+    };
+};

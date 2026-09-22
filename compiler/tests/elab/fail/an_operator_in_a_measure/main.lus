@@ -1,0 +1,10 @@
+// The measure of a `decreases` is erased and is read before the body (lang.md
+// 2.14), so it is one more place with no statement to hoist an operator in
+// front of (lang.md 2.12). This loop halves its state and writes the measure
+// with the operator instead of `half`. The marker is on the operator.
+
+bad = function (* n: u64) -> u64 {
+    loop halve(n) decreases nat(n / 2) {   //~ ERROR LUS2016
+        halve(n);
+    };
+};

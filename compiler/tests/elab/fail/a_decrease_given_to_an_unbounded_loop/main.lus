@@ -1,0 +1,10 @@
+// A call of a loop name takes the state positionally and knows one argument by
+// name, `decreases: p`, which is the proof that the measure goes down (lang.md
+// 2.14). An `unbounded` loop has no measure and owes nothing, so it has no such
+// parameter. The marker is on the argument by name.
+
+bad = function (* n: u64, less: Lt(nat(n), nat(n))) -> u64 {
+    loop spin(n) unbounded {
+        spin(n, decreases: less);   //~ ERROR LUS2009
+    };
+};

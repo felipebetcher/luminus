@@ -1,0 +1,11 @@
+// A tuple whose field was rebound is read whole as a tuple value, and a tuple
+// value takes its type from where it is used (lang.md 2.13), so such a read
+// needs a type written somewhere (lang.md 2.10). This binding declares none.
+// The marker is on the whole use.
+
+bad = function (* n: u64) -> u64 {
+    pair: tuple (* first: u64, * second: u64) = (n, n);
+    pair.first = n;
+    whole = pair;   //~ ERROR LUS2002
+    n;
+};

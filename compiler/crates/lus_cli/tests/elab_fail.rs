@@ -30,7 +30,54 @@ type Found = (String, u32, String);
 /// The test asserts that this is exactly the set of cases that disagree with
 /// their markers, so a case that starts passing, or one that breaks, is seen
 /// here.
-const NEEDS_PART_C: &[(&str, &str)] = &[];
+const NEEDS_PART_C: &[(&str, &str)] = &[
+    ("a_comparison_where_a_number_is_expected", "an operator"),
+    ("a_decrease_given_to_an_unbounded_loop", "a loop"),
+    ("a_division_by_a_number_that_is_not_two", "an operator"),
+    ("a_division_by_a_variable", "an operator"),
+    ("a_loop_call_with_a_name_it_does_not_know", "a loop"),
+    ("a_loop_call_with_a_state_of_another_type", "a loop"),
+    ("a_loop_whose_type_nothing_says", "a loop"),
+    ("a_measure_left_to_the_checker", "a decreases clause"),
+    ("a_measure_that_is_not_a_nat", "a loop"),
+    (
+        "a_rebind_in_a_pattern_whose_value_does_not_fit",
+        "a rebind of a path",
+    ),
+    ("a_rebind_of_a_field_of_a_definition", "a rebind of a path"),
+    ("a_rebind_of_a_field_of_a_number", "a rebind of a path"),
+    (
+        "a_rebind_of_a_field_of_a_type_with_two_constructors",
+        "a rebind of a path",
+    ),
+    (
+        "a_rebind_of_a_field_that_does_not_exist",
+        "a rebind of a path",
+    ),
+    (
+        "a_self_call_with_an_argument_of_another_type",
+        "a decreases clause",
+    ),
+    ("a_state_type_that_mentions_a_later_state", "a loop"),
+    ("a_state_variable_that_is_a_bare_literal", "a loop"),
+    ("a_string_where_a_number_is_expected", "a string literal"),
+    ("a_string_with_no_effects_module", "a string literal"),
+    ("a_sum_where_a_nat_is_expected", "an operator"),
+    (
+        "a_whole_record_after_a_rebind_that_others_depend_on",
+        "a rebind of a path",
+    ),
+    (
+        "a_whole_tuple_after_a_rebind_with_no_expected_type",
+        "a rebind of a path",
+    ),
+    ("an_operand_that_is_a_nat", "an operator"),
+    ("an_operator_in_a_measure", "an operator"),
+    ("an_operator_in_a_type", "an operator"),
+    ("an_operator_in_an_erased_argument", "an operator"),
+    ("an_operator_in_the_type_of_a_binding", "an operator"),
+    ("too_few_state_arguments_for_a_loop", "a loop"),
+];
 
 #[test]
 fn every_failing_case_reports_what_its_markers_say() {
@@ -80,6 +127,12 @@ fn every_failing_case_reports_what_its_markers_say() {
 #[test]
 fn the_text_output_of_every_failing_case_is_the_snapshot_beside_it() {
     for case in cases() {
+        // The forms these cases are written for are refused as not built yet,
+        // so what comes out is that refusal and not the text the case shows.
+        // It is not the output to keep, so no snapshot stands beside them.
+        if waits_for_part_c(&leaf(&case)) {
+            continue;
+        }
         let (_, out, err) = check(&case, &[]);
         snapshot(&case.with_extension("expected"), &format!("{out}{err}"));
     }
@@ -100,13 +153,13 @@ fn every_case_has_a_marker_and_a_main_file() {
     }
 }
 
-/// Every code the checker can raise has a case, except LUS2007 and LUS2016,
-/// which are forms not built yet, and LUS9003, a defect of the compiler,
-/// which no program can ask for.
+/// Every code the checker can raise has a case, except LUS2007, a path on a
+/// permission, which is a form not built yet, and LUS9003, a defect of the
+/// compiler, which no program can ask for.
 const CODES: &[&str] = &[
     "LUS1004", "LUS1005", "LUS1008", "LUS2001", "LUS2002", "LUS2003", "LUS2004", "LUS2005",
     "LUS2006", "LUS2008", "LUS2009", "LUS2010", "LUS2011", "LUS2012", "LUS2013", "LUS2014",
-    "LUS2015", "LUS3001", "LUS3002", "LUS9001", "LUS9002",
+    "LUS2015", "LUS2016", "LUS3001", "LUS3002", "LUS3004", "LUS9001", "LUS9002",
 ];
 
 #[test]

@@ -1,0 +1,14 @@
+// `v.field = e;` rebinds one field, and that field has to be one of the type
+// (lang.md 2.10). `Counter` has `value` and `step`, so there is no `total` to
+// rebind, and LUS2011 lists the fields, the closest first. The marker is on the
+// name after the dot.
+
+Counter = type {
+    counter(* value: u64, * step: u64);
+};
+
+bad = function (* start: u64) -> u64 {
+    c: Counter = counter(start, start);
+    c.total = start;   //~ ERROR LUS2011
+    c.value;
+};

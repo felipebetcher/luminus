@@ -1,0 +1,18 @@
+// A use of a record as a whole is its constructor applied to the fields as they
+// are now, checked in one go, so the error stands at that use (lang.md 2.10).
+// `tag` speaks of `width`, and the rebind gave `width` another value, so the
+// field that was kept no longer fits. The marker is on the whole use.
+
+Sized = type Sized(n: u64) {
+    sized;
+};
+
+Slot = type {
+    slot(* width: u64, tag: Sized(width));
+};
+
+bad = function (* n: u64, * m: u64) -> Slot {
+    s: Slot = slot(n, sized);
+    s.width = m;
+    s;   //~ ERROR LUS2001
+};

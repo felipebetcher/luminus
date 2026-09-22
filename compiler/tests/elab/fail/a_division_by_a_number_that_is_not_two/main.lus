@@ -1,0 +1,8 @@
+// `/` takes only the literal `2`, because the extern behind it is `half_u64`,
+// one shift (lang.md 2.12). A third of a number is no instruction, so there is
+// no extern for `a / 3` to stand for, and LUS2016 carries that reason.
+// The marker is on the operator.
+
+bad = function (* a: u64) -> u64 {
+    a / 3;   //~ ERROR LUS2016
+};
