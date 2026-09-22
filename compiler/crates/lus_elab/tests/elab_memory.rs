@@ -205,3 +205,93 @@ fn a_state_that_is_not_taken_apart_says_which_binding_to_write() {
         vec!["node(item, next) = stored;".to_string()]
     );
 }
+
+// ---- a field that occupies no cell ------------------------------------------
+
+/// Two more records: one with a field whose type has no size, and one whose
+/// fields are the ones a growable array holds — a number, an erased equation
+/// about it, and an owned witness whose type has no size and mentions it.
+const NO_CELL: &str = "\
+Held = type Held {
+    held(* item: u64, * nothing: Unit);
+};
+
+Block = type Block(n: u64) {
+    block;
+};
+
+Vect = type Vect {
+    vect(* len: u64, len_ok: Eq(u64, len, len), 1 block: Block(len));
+};
+";
+
+/// `main.lus` with those records in front of the text.
+fn with_no_cell(text: &str) -> Out {
+    with_memory(&format!("{NO_CELL}\n{text}"))
+}
+
+#[test]
+fn a_field_that_occupies_no_cell_is_no_part_of_the_usage_of_a_permission() {
+    // `nothing` has no size, so it is part of the stored value and has no path
+    // in memory (`lang.md` 2.10): nothing of it is there to be used, and the
+    // permission is used by the one field of it that has a cell.
+    let out = with_no_cell(
+        "pub go = function (\n\
+        \x20   * ptr: Ptr(Held),\n\
+        \x20   * first: u64,\n\
+        \x20   gap: Unit,\n\
+        \x20   1 perm: CellPerm(Held, ptr, init(held(first, gap)), whole),\n\
+         ) -> CellPerm(Held, ptr, init(held(7, gap)), whole) {\n\
+        \x20   perm.item = write(ptr.item, clear_cell(perm.item), 7);\n\
+        \x20   perm;\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
+    assert_eq!(out.pass_codes(), Vec::<String>::new());
+}
+
+#[test]
+fn a_record_whose_other_fields_have_no_cell_is_read_through_its_one_path() {
+    // `len_ok` is erased and `block` has no size, so `len` is the whole of the
+    // record in memory: emptying it empties the cell (`lang.md` 2.10).
+    let out = with_no_cell(
+        "pub go = function (\n\
+        \x20   * ptr: Ptr(Vect),\n\
+        \x20   * first: u64,\n\
+        \x20   proof: Eq(u64, first, first),\n\
+        \x20   held: Block(first),\n\
+        \x20   1 perm: CellPerm(Vect, ptr, init(vect(first, proof, held)), whole),\n\
+         ) -> CellPerm(Vect, ptr, uninit, whole) {\n\
+        \x20   perm.len = clear_cell(perm.len);\n\
+        \x20   perm;\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
+    assert_eq!(out.pass_codes(), Vec::<String>::new());
+    let declared = declared(&out);
+    assert!(
+        declared.ends_with("-> CellPerm(Vect, ptr, uninit(Vect), whole)"),
+        "{declared}"
+    );
+}
+
+#[test]
+fn a_field_with_a_cell_beside_one_with_none_is_still_used_once() {
+    // The field that has a cell is emptied twice, which is one path of a
+    // linear permission used twice (`lang.md` 1.1).
+    let out = with_no_cell(
+        "pub go = function (\n\
+        \x20   * ptr: Ptr(Held),\n\
+        \x20   * first: u64,\n\
+        \x20   gap: Unit,\n\
+        \x20   1 perm: CellPerm(Held, ptr, init(held(first, gap)), whole),\n\
+         ) -> tuple (\n\
+        \x20   1 one: CellPerm(u64, ptr.item, uninit, whole),\n\
+        \x20   1 other: CellPerm(u64, ptr.item, uninit, whole),\n\
+         ) {\n\
+        \x20   (clear_cell(perm.item), clear_cell(perm.item));\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
+    assert_eq!(out.pass_codes(), vec!["LUS4001".to_string()]);
+}

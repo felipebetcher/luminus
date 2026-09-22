@@ -752,8 +752,11 @@ fn with_records(text: &str) -> Out {
         run.ctx().levels().level_count(),
         run.ctx().levels().edge_count(),
     );
+    let diagnostics = run.diagnostics().to_vec();
+    let passes = lus_elab::passes::run(&mut run);
     Out {
-        diagnostics: run.diagnostics().to_vec(),
+        diagnostics,
+        passes,
         not_checked,
         dump,
         holes,

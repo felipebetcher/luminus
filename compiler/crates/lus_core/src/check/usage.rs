@@ -860,7 +860,7 @@ impl<'a> Walk<'a> {
     /// leaf too when another field of the same record was reached
     /// (`lang.md` 2.10).
     fn leaves_of(
-        &self,
+        &mut self,
         tree: &Tree,
         level: Lvl,
         ty: &Value,
@@ -888,7 +888,7 @@ impl<'a> Walk<'a> {
     /// itself is a use of it (`lang.md` 1.2).
     #[allow(clippy::too_many_arguments)]
     fn walk_leaves(
-        &self,
+        &mut self,
         tree: &Tree,
         base: &Value,
         ty: &Value,
@@ -946,22 +946,27 @@ impl<'a> Walk<'a> {
 
     /// The name and the mark of each field of a record type: a tuple, or a
     /// type with one constructor that refines no index (`lang.md` 2.10).
-    fn record_binders(&self, ty: &Value, rec: u32) -> Result<Vec<(Name, Mark)>, CoreError> {
+    fn record_binders(&mut self, ty: &Value, rec: u32) -> Result<Vec<(Name, Mark)>, CoreError> {
         let forced = force_at(self.cx, ty.clone(), rec)?;
         // A record in memory is its fields in memory (`lang.md` 2.10): the
         // fields of an address and of a permission are the fields of the
         // record in the cell, each at what a path on it stands at.
         if let Some(found) = memory::memory_of(self.cx, &forced) {
             let record = memory::record_of(&found).clone();
-            let fields =
-                memory::declared_fields(self.cx, &record, rec)?.ok_or(CoreError::Malformed)?;
             let mark = memory::mark_of(&found);
+            let depth = self.locals.depth();
+            let fields = memory::fields_of(self.cx, self.levels, depth, &record, rec)?
+                .ok_or(CoreError::Malformed)?;
             return Ok(fields
                 .into_iter()
-                .map(|(name, declared)| match declared {
-                    // An erased field is no part of the record in the cell.
-                    Mark::Erased => (name, Mark::Erased),
-                    _ => (name, mark),
+                .map(|field| {
+                    // A field that is erased or whose type has no size
+                    // occupies no cell: it is part of the stored value and has
+                    // no path in memory (`lang.md` 2.10). Nothing of it is
+                    // there to be used, so it weighs nothing in the usage of
+                    // an address or of a permission.
+                    let here = if field.cell { mark } else { Mark::Erased };
+                    (field.name, here)
                 })
                 .collect());
         }

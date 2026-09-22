@@ -777,6 +777,17 @@ fn in_scope(
             under(scope, &parts, &[])
         }
         Term::Proj(base, _, _) => under(scope, &[base], &[]),
+        // A permission over a record is the permissions over its fields
+        // (`lang.md` 2.10), and all of them stand in the scope the `Join`
+        // stands in: it binds nothing.
+        Term::Join(id) => match store.join_data(id) {
+            Some(data) => {
+                let mut parts = vec![data.record, data.ptr, data.state];
+                parts.extend_from_slice(store.terms(data.perms));
+                under(scope, &parts, &[])
+            }
+            None => false,
+        },
         Term::Let(id) => match store.let_data(id) {
             Some(data) => {
                 under(scope, &[data.ty, data.value], &[])

@@ -18,7 +18,7 @@ use lus_elab::files::{Files, ReadError};
 use lus_elab::items::ItemRef;
 use lus_elab::session::Session;
 use lus_elab::top::Elaboration;
-use lus_elab::{ReportedHole, collect, dump, holes, load, top};
+use lus_elab::{ReportedHole, collect, dump, holes, load, passes, top};
 use lus_syntax::intern::Symbol;
 use lus_testkit::memory_files::{self, MemoryFiles as Map};
 
@@ -39,6 +39,9 @@ pub const MACHINE: &str = "pub extern u64: Type;\n";
 pub struct Out {
     /// The errors, in the order the run reports them.
     pub diagnostics: Vec<Diagnostic>,
+    /// What the passes over the core report once the run has elaborated:
+    /// usage, recursion and the rest (`lang.md` 1.1 and 2.8).
+    pub passes: Vec<Diagnostic>,
     /// The definitions that were not checked, each with the reason.
     pub not_checked: Vec<(String, String)>,
     /// What `lus dump core` writes for `main.lus`.
@@ -58,6 +61,14 @@ impl Out {
     /// The code of each error, in order.
     pub fn codes(&self) -> Vec<String> {
         self.diagnostics
+            .iter()
+            .map(|diag| diag.code.to_string())
+            .collect()
+    }
+
+    /// The code of each error of the passes over the core, in order.
+    pub fn pass_codes(&self) -> Vec<String> {
+        self.passes
             .iter()
             .map(|diag| diag.code.to_string())
             .collect()
@@ -180,8 +191,13 @@ pub fn files(files: &[(&str, &str)]) -> Out {
         run.ctx().levels().level_count(),
         run.ctx().levels().edge_count(),
     );
+    let diagnostics = run.diagnostics().to_vec();
+    // The passes run last, as the command runs them: they read the core the
+    // elaboration left and change nothing a dump above has already printed.
+    let passes = passes::run(&mut run);
     Out {
-        diagnostics: run.diagnostics().to_vec(),
+        diagnostics,
+        passes,
         not_checked,
         dump,
         holes,

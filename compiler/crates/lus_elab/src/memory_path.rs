@@ -14,7 +14,7 @@ use lus_core::check::memory::{self, Cell, DoesNotFit, Memory, NoPath, Whole};
 use lus_core::eval::project;
 use lus_core::ids::{Name, Origin, TermId};
 use lus_core::term::{JoinData, Term};
-use lus_core::value::Value;
+use lus_core::value::{Head, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::Ident;
@@ -52,6 +52,9 @@ pub(crate) fn width_of(ctx: &mut Ctx, forced: &Value) -> Elab<Option<usize>> {
 /// as it reads any other.
 pub(crate) fn field_by_name(ctx: &mut Ctx, forced: &Value, field: Ident) -> Elab<Option<Field>> {
     let Some(memory) = memory_of(ctx, forced) else {
+        if is_an_array_permission(ctx, forced) {
+            return Err(no_path_on_an_array(ctx, field));
+        }
         return Ok(None);
     };
     let record = record_of(&memory);
@@ -81,6 +84,15 @@ pub(crate) fn field_by_name(ctx: &mut Ctx, forced: &Value, field: Ident) -> Elab
         name: found.name,
         ty,
     }))
+}
+
+/// Whether a type is a permission over an array of cells, which is the one
+/// permission that has no fields in memory (`lang.md` 2.10).
+fn is_an_array_permission(ctx: &Ctx, forced: &Value) -> bool {
+    let Value::Rigid(Head::Global(id), _) = forced else {
+        return false;
+    };
+    ctx.cx().signature().builtins().array_perm == Some(*id)
 }
 
 /// Whether a rebind names a field of an address. It never does: an address is
@@ -238,6 +250,22 @@ fn no_path(ctx: &mut Ctx, field: Ident, fields: &[memory::MemoryField], why: NoP
     ElabError::of(diagnostic)
 }
 
+/// LUS2011: a path on a permission over an array of cells (`lang.md` 2.10).
+fn no_path_on_an_array(ctx: &mut Ctx, field: Ident) -> ElabError {
+    let text = ctx.text(field.sym).to_string();
+    let loc = ctx.loc_of_span(field.span);
+    let reason = "an `ArrayPerm` has no fields, and its cells are reached with `at`";
+    ElabError::of(
+        Diagnostic::new(
+            codes::NO_SUCH_FIELD,
+            loc,
+            format!("the field `{text}` has no path in memory: {reason}"),
+        )
+        .with_data("name", Data::str(text))
+        .with_data("reason", Data::str(reason)),
+    )
+}
+
 /// LUS2007: a path on a permission whose stored value is not taken apart
 /// (`lang.md` 2.10 and section 10).
 fn not_taken_apart(
@@ -275,11 +303,16 @@ fn binding_to_write(ctx: &mut Ctx, cell: &Cell, fields: &[memory::MemoryField]) 
     format!("{ctor}({}) = {value};", names.join(", "))
 }
 
-/// The value a cell holds, when its state says it holds one.
+/// The value a cell holds, when its state says it holds one. `init` is known
+/// by name (`lang.md` 2.10), so no other constructor of one field is read as
+/// a state.
 fn stored_of(ctx: &mut Ctx, cell: &Cell) -> Option<Value> {
-    let Value::Ctor(_, args) = ctx.force(&cell.state).ok()? else {
+    let Value::Ctor(id, args) = ctx.force(&cell.state).ok()? else {
         return None;
     };
+    if ctx.cx().signature().builtins().init != Some(id) {
+        return None;
+    }
     args.get(1).cloned()
 }
 

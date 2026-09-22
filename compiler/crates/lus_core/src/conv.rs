@@ -725,9 +725,11 @@ impl Conversion<'_> {
                 self.list(at, (left, right), (left_args, right_args), Step::Argument)
             }
             // Two permissions over one cell are the same permission when the
-            // permissions over the fields are (`lang.md` 2.10). The record and
-            // the state say what the cell held when it was opened, which two
-            // equal permissions may have reached by different roads.
+            // permissions over the fields are (`lang.md` 2.10), and when they
+            // stand over the same cell: the record and the state the cell was
+            // opened in are part of the type, since a field with no cell keeps
+            // what the state holds for it, so two `Join`s that differ there
+            // are permissions over different records.
             (Value::Join(left_join), Value::Join(right_join)) => {
                 if left_join.perms.len() != right_join.perms.len()
                     || left_join
@@ -738,12 +740,32 @@ impl Conversion<'_> {
                 {
                     return Ok(self.different(left, right));
                 }
-                let address = self.step(Step::Scrutinee, |run| {
-                    run.values(at, &left_join.ptr, &right_join.ptr)
-                })?;
                 let mut places = Places::default();
-                if let Some(settled) = places.add(address) {
-                    return Ok(settled);
+                // The record and the state stand where `CellPerm(T, ptr,
+                // state, part)` writes them; the address is what the
+                // permission stands on.
+                let over = [
+                    (
+                        Step::Argument(0),
+                        left_join.record.clone(),
+                        right_join.record.clone(),
+                    ),
+                    (
+                        Step::Scrutinee,
+                        left_join.ptr.clone(),
+                        right_join.ptr.clone(),
+                    ),
+                    (
+                        Step::Argument(2),
+                        left_join.state.clone(),
+                        right_join.state.clone(),
+                    ),
+                ];
+                for (step, mine, theirs) in over {
+                    let answer = self.step(step, |run| run.values(at, &mine, &theirs))?;
+                    if let Some(settled) = places.add(answer) {
+                        return Ok(settled);
+                    }
                 }
                 let held: Vec<Value> = left_join.perms.iter().map(|(_, it)| it.clone()).collect();
                 let theirs: Vec<Value> =

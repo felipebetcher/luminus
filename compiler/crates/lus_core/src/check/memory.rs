@@ -220,28 +220,6 @@ pub fn fields_of(
     Ok(Some(fields))
 }
 
-/// The name and the declared mark of every field of the record a memory type
-/// speaks of, in field order. `None` when the type holds no fields in memory.
-///
-/// It reads the declaration alone, so a pass that walks the fields of a path
-/// does not ask the size judgment again. What each field of a memory type
-/// stands at is [`field_at`].
-pub fn declared_fields(
-    cx: &Cx,
-    record: &Value,
-    rec: u32,
-) -> Result<Option<Vec<(Name, Mark)>>, CoreError> {
-    let Some(fields) = written_fields(cx, record, NOWHERE, rec)? else {
-        return Ok(None);
-    };
-    Ok(Some(
-        fields
-            .into_iter()
-            .map(|field| (field.name, field.mark))
-            .collect(),
-    ))
-}
-
 /// What one field of a memory type stands at: an address is plain data and a
 /// permission is linear (`lang.md` 2.10).
 pub fn mark_of(memory: &Memory) -> Mark {
@@ -403,10 +381,18 @@ pub fn whole_of(
         if field.number != *number {
             return Err(CoreError::Malformed);
         }
+        // A field that occupies a cell and has no path is named by no
+        // permission (`lang.md` 2.10), so there is nothing to join it from.
+        let declared = field.path().ok_or(CoreError::Malformed)?.clone();
         let forced = force_at(cx, ty.clone(), next)?;
         let Some(Memory::Permission(over)) = memory_of(cx, &forced) else {
             return Err(CoreError::Malformed);
         };
+        // `perm.field` is a permission over a cell of the field's declared
+        // type (`lang.md` 2.10), whatever state that cell is in.
+        if !same(cx, levels, depth, &over.record, &declared, next)? {
+            return Err(CoreError::Malformed);
+        }
         // The permission has to be over this field of this cell.
         let address = project_at(cx, cell.ptr.clone(), field.number, field.name, next)?;
         if !same(cx, levels, depth, &over.ptr, &address, next)? {
@@ -439,7 +425,7 @@ pub fn whole_of(
     // A permission over an initialised record whose every field was cleared is
     // empty as a whole, whatever it held before (`lang.md` 2.10).
     if empty == held.len() {
-        let ctor = empty_state(cx, &state)?;
+        let ctor = empty_state(cx)?;
         return Ok(Whole::Type(permission_type(
             cx,
             &Cell {
@@ -552,46 +538,31 @@ enum State {
 /// variable, a call, anything the program has not taken apart.
 ///
 /// The state stands at `CellState(T)`, whose one parameter is the type of the
-/// value: `uninit` takes no field and `init` takes the value.
+/// value: `uninit` takes that parameter alone and `init` takes the value after
+/// it. Both are known by name, as `CellState` itself is (`lang.md` 2.10): a
+/// type of one parameter with one empty constructor and one of a single field
+/// is a shape many declarations have, and only these are the state of a cell.
 fn state_of(cx: &Cx, state: &Value, rec: u32) -> Result<Option<State>, CoreError> {
     let Value::Ctor(id, args) = force_at(cx, state.clone(), rec)? else {
         return Ok(None);
     };
-    let decl = cx.signature().ctor(id).ok_or(CoreError::BadId)?;
-    let owner = cx
-        .signature()
-        .type_con(decl.type_con)
-        .ok_or(CoreError::BadId)?;
-    if cx.store().telescope_len(owner.params) != 1 {
-        return Ok(None);
+    let builtins = cx.signature().builtins();
+    if builtins.uninit == Some(id) && args.len() == 1 {
+        return Ok(Some(State::Uninit(id)));
     }
-    let fields = cx.store().telescope_len(decl.fields);
-    match (fields, args.len()) {
-        (0, 1) => Ok(Some(State::Uninit(id))),
-        (1, 2) => Ok(Some(State::Init(
-            id,
-            args.get(1).cloned().unwrap_or(state.clone()),
-        ))),
-        _ => Ok(None),
+    if builtins.init == Some(id)
+        && args.len() == 2
+        && let Some(stored) = args.get(1)
+    {
+        return Ok(Some(State::Init(id, stored.clone())));
     }
+    Ok(None)
 }
 
-/// The constructor that says a cell is empty, found from the state it is in:
-/// the one constructor of the state's type that takes no field.
-fn empty_state(cx: &Cx, state: &State) -> Result<CtorId, CoreError> {
-    let id = match state {
-        State::Uninit(id) | State::Init(id, _) => *id,
-    };
-    let owner = cx.signature().ctor(id).ok_or(CoreError::BadId)?.type_con;
-    let decl = cx.signature().type_con(owner).ok_or(CoreError::BadId)?;
-    let ctors = decl.ctors.clone();
-    for ctor in ctors {
-        let fields = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?.fields;
-        if cx.store().telescope_len(fields) == 0 {
-            return Ok(ctor);
-        }
-    }
-    Err(CoreError::Malformed)
+/// The constructor that says a cell is empty, which is the `uninit` of
+/// `memory.lus` (`lang.md` 2.10).
+fn empty_state(cx: &Cx) -> Result<CtorId, CoreError> {
+    cx.signature().builtins().uninit.ok_or(CoreError::BadId)
 }
 
 /// A state at the type of one value: the constructor applied to that type and

@@ -41,6 +41,12 @@ struct Setup {
     node_ctor: CtorId,
     /// `Tagged`: a field with no mark, which is erased.
     tagged: TypeConId,
+    tagged_ctor: CtorId,
+    /// `Padded`: two fields with a cell and one between them with none.
+    padded: TypeConId,
+    padded_ctor: CtorId,
+    /// `Unit`, the type of that field, which has no size.
+    unit: TermId,
     /// `Held`: a field whose type has no size.
     held: TypeConId,
     /// `Sized`: a field whose type mentions the field before it.
@@ -116,7 +122,14 @@ impl Setup {
         let tagged = b.declare_type("Tagged", &[], &[]);
         let value = b.binder(Mark::Many, "value", number);
         let tag = b.erased("tag", number);
-        let _ = b.declare_ctor(tagged, "tagged", &[value, tag], &[]);
+        let tagged_ctor = b.declare_ctor(tagged, "tagged", &[value, tag], &[]);
+
+        // Padded = type Padded { padded(* first: u64, * gap: Unit, * second: u64); }
+        let padded = b.declare_type("Padded", &[], &[]);
+        let first_field = b.binder(Mark::Many, "first", number);
+        let gap = b.binder(Mark::Many, "gap", unit_term);
+        let second_field = b.binder(Mark::Many, "second", number);
+        let padded_ctor = b.declare_ctor(padded, "padded", &[first_field, gap, second_field], &[]);
 
         // Held = type Held { held(* value: u64, * nothing: Unit); }
         let held = b.declare_type("Held", &[], &[]);
@@ -153,9 +166,15 @@ impl Setup {
         let ok = b.binder(Mark::Many, "ok", proof_of);
         let counted_ctor = b.declare_ctor(counted, "counted", &[len, ok], &[]);
 
+        // The checker knows a record in memory by these names (`lang.md`
+        // 2.10), and the state of a cell by the two constructors of
+        // `CellState`.
         let builtins = b.signature.builtins_mut();
         builtins.ptr = Some(ptr);
         builtins.cell_perm = Some(cell_perm);
+        builtins.cell_state = Some(cell_state);
+        builtins.uninit = Some(uninit);
+        builtins.init = Some(init);
 
         Setup {
             b,
@@ -169,6 +188,10 @@ impl Setup {
             node,
             node_ctor,
             tagged,
+            tagged_ctor,
+            padded,
+            padded_ctor,
+            unit: unit_term,
             held,
             sized,
             counted,
@@ -229,6 +252,18 @@ impl Setup {
     fn node_value(&mut self, item: TermId, next: TermId) -> TermId {
         let head = self.b.ctor(self.node_ctor);
         self.b.app(head, &[item, next])
+    }
+
+    /// `tagged(value, tag)`.
+    fn tagged_value(&mut self, value: TermId, tag: TermId) -> TermId {
+        let head = self.b.ctor(self.tagged_ctor);
+        self.b.app(head, &[value, tag])
+    }
+
+    /// `padded(first, gap, second)`.
+    fn padded_value(&mut self, first: TermId, gap: TermId, second: TermId) -> TermId {
+        let head = self.b.ctor(self.padded_ctor);
+        self.b.app(head, &[first, gap, second])
     }
 
     /// The type former applied to nothing, which is the record a cell holds.
@@ -498,6 +533,9 @@ struct Field {
     /// The address the permission is over, by the number of the field.
     over: u32,
     half: bool,
+    /// True when the cell the permission speaks of holds another type than
+    /// the field of the record does.
+    wrong: bool,
 }
 
 fn field(value: u32) -> Field {
@@ -506,6 +544,7 @@ fn field(value: u32) -> Field {
         value,
         over: value,
         half: false,
+        wrong: false,
     }
 }
 
@@ -515,6 +554,16 @@ fn empty(over: u32) -> Field {
         value: over,
         over,
         half: false,
+        wrong: false,
+    }
+}
+
+/// An empty permission over a cell of the record type, where the field it
+/// stands for holds a number.
+fn empty_of_another_type(over: u32) -> Field {
+    Field {
+        wrong: true,
+        ..empty(over)
     }
 }
 
@@ -540,15 +589,19 @@ fn opened(s: &mut Setup, fields: &[Field]) -> Cell {
         let pointer = s.b.var(back(under, 0));
         let over = s.b.proj(pointer, held.over, field_name(held.over));
         let value = s.b.var(back(under, 1 + held.value as usize));
+        let cell_holds = match held.wrong {
+            true => node,
+            false => number,
+        };
         let state = match held.empty {
-            true => s.uninit_of(number),
-            false => s.init_of(number, value),
+            true => s.uninit_of(cell_holds),
+            false => s.init_of(cell_holds, value),
         };
         let part = match held.half {
             true => s.half(),
             false => s.whole(),
         };
-        let perm = s.permission(number, over, state, part);
+        let perm = s.permission(cell_holds, over, state, part);
         locals.push(bound(names[at.min(1)], perm, Mark::One));
     }
     // The `Join` itself stands under every binder of the scope.
@@ -636,6 +689,23 @@ fn two_fields_at_two_parts_are_no_permission_at_all() {
 }
 
 #[test]
+fn two_empty_fields_over_cells_of_the_wrong_type_are_no_permission_at_all() {
+    // `perm.field` is a permission over a cell of that field's declared type
+    // (`lang.md` 2.10). These two stand over cells of the whole record, which
+    // is no field of it, and an empty cell says no more about what it holds
+    // than a written one does.
+    let mut s = Setup::new();
+    let cell = opened(
+        &mut s,
+        &[empty_of_another_type(0), empty_of_another_type(1)],
+    );
+    assert_eq!(
+        joined(s, cell, &[(0, 1), (1, 0)]),
+        Err(CoreError::Malformed)
+    );
+}
+
+#[test]
 fn a_permission_over_another_field_is_no_permission_over_this_one() {
     let mut s = Setup::new();
     // The second permission is over the first field of the record, so it is
@@ -696,6 +766,52 @@ fn a_joined_permission_is_written_back_as_it_stands() {
     assert_eq!(run.print(written), "join(perm_item, perm_next)");
 }
 
+// ---- when two joined permissions are the same one ---------------------------
+
+#[test]
+fn two_permissions_that_differ_in_a_field_with_no_cell_are_not_the_same() {
+    // `tag` is erased, so no permission stands over it and the state the cell
+    // was opened in is what says what it holds (`lang.md` 2.10). Two joins
+    // that hold another `tag` are permissions over another record, which is
+    // where a proof about the stored value lives.
+    let mut s = Setup::new();
+    let record = s.record(s.tagged);
+    let address = s.address(record);
+    let number = s.number;
+    // The permission over `value`, the one field with a cell, stands under
+    // the three binders before it.
+    let pointer = s.b.var(back(3, 0));
+    let over = s.b.proj(pointer, 0, "value");
+    let held = s.b.var(back(3, 1));
+    let state = s.init_of(number, held);
+    let whole = s.whole();
+    let perm = s.permission(number, over, state, whole);
+    let locals = vec![
+        bound("p", address, Mark::Many),
+        bound("a", number, Mark::Many),
+        bound("b", number, Mark::Many),
+        bound("perm_value", perm, Mark::One),
+    ];
+    // The `Join` stands under every binder of the scope.
+    let pointer = s.b.var(back(4, 0));
+    let held = s.b.var(back(4, 1));
+    let other_tag = s.b.var(back(4, 2));
+    let one = s.tagged_value(held, held);
+    let other = s.tagged_value(held, other_tag);
+    let one_state = s.init_of(record, one);
+    let other_state = s.init_of(record, other);
+    let over_value = s.b.var(back(4, 3));
+    let left = join(&mut s.b, record, pointer, one_state, &[(0, over_value)]);
+    let again = join(&mut s.b, record, pointer, one_state, &[(0, over_value)]);
+    let right = join(&mut s.b, record, pointer, other_state, &[(0, over_value)]);
+    let mut run = Run::of(s, &locals);
+    let left = run.eval(left);
+    let again = run.eval(again);
+    let right = run.eval(right);
+    assert!(run.same(&left, &again), "{}", run.show(&left));
+    assert!(!run.same(&left, &right), "{}", run.show(&right));
+}
+
 // ---- what the usage pass counts ---------------------------------------------
 
 /// The body of one definition: a function of the scope of the cell whose body
@@ -752,6 +868,92 @@ fn a_join_that_names_one_permission_twice_uses_it_twice() {
     );
     // Two errors: the permission the `Join` names twice is used twice, and
     // the one it names not at all is used no times.
+    let found = errors_of(s, cell, term);
+    assert_eq!(found.len(), 2, "{found:#?}");
+}
+
+/// The scope of a whole `Padded` in a cell: the address, the two numbers the
+/// cell holds, the `gap` between them and the permission over the record.
+///
+/// `gap` occupies no cell, so the permission is its two fields `first` and
+/// `second` and nothing else (`lang.md` 2.10).
+fn over_a_padded(s: &mut Setup) -> Cell {
+    let record = s.record(s.padded);
+    let address = s.address(record);
+    let number = s.number;
+    let unit = s.unit;
+    // The type of the permission stands under the four binders before it.
+    let pointer = s.b.var(back(4, 0));
+    let first = s.b.var(back(4, 1));
+    let gap = s.b.var(back(4, 2));
+    let second = s.b.var(back(4, 3));
+    let stored = s.padded_value(first, gap, second);
+    let state = s.init_of(record, stored);
+    let whole = s.whole();
+    let perm = s.permission(record, pointer, state, whole);
+    // The `Join` stands under every binder of the scope.
+    let pointer = s.b.var(back(5, 0));
+    let first = s.b.var(back(5, 1));
+    let gap = s.b.var(back(5, 2));
+    let second = s.b.var(back(5, 3));
+    let stored = s.padded_value(first, gap, second);
+    let state = s.init_of(record, stored);
+    let locals = vec![
+        bound("p", address, Mark::Many),
+        bound("a", number, Mark::Many),
+        bound("gap", unit, Mark::Many),
+        bound("b", number, Mark::Many),
+        bound("perm", perm, Mark::One),
+    ];
+    Cell {
+        record,
+        ptr: pointer,
+        state,
+        locals,
+    }
+}
+
+/// `perm.field`, where `perm` is the last binder of [`over_a_padded`].
+fn padded_field(s: &mut Setup, number: u32, name: &'static str) -> TermId {
+    let base = s.b.var(back(5, 4));
+    s.b.proj(base, number, name)
+}
+
+#[test]
+fn a_field_with_no_cell_is_asked_for_no_use_of_a_permission() {
+    // `gap` occupies no cell: it is part of the stored value and has no path
+    // in memory (`lang.md` 2.10), so nothing of it is there to be used and
+    // the two fields that do have a cell are the whole of the permission.
+    let mut s = Setup::new();
+    let cell = over_a_padded(&mut s);
+    let first = padded_field(&mut s, 0, "first");
+    let second = padded_field(&mut s, 2, "second");
+    let term = join(
+        &mut s.b,
+        cell.record,
+        cell.ptr,
+        cell.state,
+        &[(0, first), (2, second)],
+    );
+    let found = errors_of(s, cell, term);
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+#[test]
+fn a_field_with_a_cell_beside_one_with_none_is_still_counted() {
+    // The same permission with `first` named twice and `second` not at all:
+    // two errors, and neither of them is about `gap`.
+    let mut s = Setup::new();
+    let cell = over_a_padded(&mut s);
+    let first = padded_field(&mut s, 0, "first");
+    let again = padded_field(&mut s, 0, "first");
+    let term = join(
+        &mut s.b,
+        cell.record,
+        cell.ptr,
+        cell.state,
+        &[(0, first), (2, again)],
+    );
     let found = errors_of(s, cell, term);
     assert_eq!(found.len(), 2, "{found:#?}");
 }
