@@ -1427,6 +1427,58 @@
               (number 1))))
         (let
           (name perm)
+          (type
+            (call
+              (name ArrayPerm)
+              (arg
+                (name T))
+              (arg
+                (path
+                  (name vector)
+                  base))
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (call
+                      (name contents)
+                      (arg
+                        (name items))))
+                  (arg
+                    (call
+                      (name cons)
+                      (arg
+                        (call
+                          (name init)
+                          (arg
+                            (name item))))
+                      (arg
+                        (call
+                          (name replicate)
+                          (arg
+                            (call
+                              (name sub)
+                              (arg
+                                (call
+                                  (name nat)
+                                  (arg
+                                    (path
+                                      (name vector)
+                                      cap))))
+                              (arg
+                                (call
+                                  (name succ)
+                                  (arg
+                                    (call
+                                      (name nat)
+                                      (arg
+                                        (path
+                                          (name vector)
+                                          len))))))))
+                          (arg
+                            (name uninit))))))))
+              (arg
+                (name whole))))
           (call
             (name join)
             (arg
@@ -1842,11 +1894,12 @@
             (name length_replicate)
             (arg count
               (call
-                (name nat)
+                (name length)
                 (arg
-                  (path
-                    (name vector)
-                    len))))
+                  (call
+                    (name contents)
+                    (arg
+                      (name items))))))
             (arg item
               (name uninit))
             (arg T

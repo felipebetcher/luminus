@@ -235,8 +235,11 @@ fill = function (
     (hole, rest) = split(spare, refl, left: cons(uninit, nil), split_at: 1);
     hole = write(at(vector.base, vector.len), as_cell(hole), item);
     spare = join(as_array(hole), rest, refl, split_at: 1);
-    perm = join(filled, spare, _, split_at: vector.len);
-    // perm : ArrayPerm(T, base, contents(items) ++ [init(item)] ++ replicate(cap - (len + 1), uninit), whole)
+    // The type says what the join gives: the cells of `items`, the new one,
+    // and cap - (len + 1) empty ones. Written out, it is checked by
+    // conversion, and the closure below reads it as it stands.
+    perm: ArrayPerm(T, vector.base, append(contents(items), cons(init(item), replicate(sub(nat(vector.cap), succ(nat(vector.len))), uninit))), whole)
+        = join(filled, spare, _, split_at: vector.len);
     len1 = vector.len + 1;
     // The constructor wants shape(items ++ [item], cap - nat(len1)). No cast: with
     // `snoc` in scope the two lists are equal by congruence, and cap - (len + 1)
@@ -291,7 +294,7 @@ grow_push = function (
         replicate_split(fits, item: uninit, count: nat(bigger), first: nat(vector.len)),
         Family: function (cells) { ArrayPerm(T, base, cells, whole); },
     );
-    empty_len = length_replicate(count: nat(vector.len), item: uninit, T: CellState(T));
+    empty_len = length_replicate(count: length(contents(items)), item: uninit, T: CellState(T));
     (target, rest) = split(fresh, _, split_at: vector.len);
     // move_array wants length(contents(items)) empty cells and free_array wants
     // nat(cap) of them. Both are nat(len) here, and that is arithmetic.
