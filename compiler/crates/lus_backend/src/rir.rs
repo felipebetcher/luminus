@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 pub mod build;
+pub mod interp;
 pub mod parse;
 pub mod print;
 pub mod verify;

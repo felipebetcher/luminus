@@ -122,6 +122,11 @@ codes! {
     RUNTIME_BINDER_HAS_NO_LAYOUT = 6002, "a runtime binder has no layout";
     /// A recursive call whose lambda type grows at every turn.
     RECURSIVE_CALL_NEEDS_A_NEW_LAMBDA_TYPE = 6003, "a recursive call needs a new lambda type at every turn";
+    /// A definition whose call to itself asks for an instance that holds the
+    /// one being built, so monomorphization would not end.
+    DEFINITION_CALLS_ITSELF_AT_A_LARGER_TYPE = 6004, "a definition calls itself at a larger type";
+    /// A `main` whose type is not `function (1 world: World) -> World`.
+    MAIN_HAS_THE_WRONG_TYPE = 6005, "`main` has the wrong type";
     /// Something of the language that this compiler does not check yet.
     NOT_BUILT_YET = 9001, "this compiler cannot check this yet";
     /// A term deeper than the checker goes.
@@ -185,12 +190,18 @@ mod tests {
         assert_eq!(NESTING_TOO_DEEP.to_string(), "LUS0007");
         assert_eq!(MODULE_NOT_FOUND.to_string(), "LUS1002");
         assert_eq!(Code(6003).to_string(), "LUS6003");
+        assert_eq!(MAIN_HAS_THE_WRONG_TYPE.to_string(), "LUS6005");
     }
 
     #[test]
     fn a_title_comes_from_the_table() {
         assert_eq!(title(SYNTAX_ERROR), "syntax error");
         assert_eq!(title(NO_SIZE_FAILS), "`NoSize` fails");
+        assert_eq!(
+            title(DEFINITION_CALLS_ITSELF_AT_A_LARGER_TYPE),
+            "a definition calls itself at a larger type"
+        );
+        assert_eq!(title(MAIN_HAS_THE_WRONG_TYPE), "`main` has the wrong type");
     }
 
     #[test]
