@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod arith;
 pub mod check;
 pub mod conv;
 pub mod error;

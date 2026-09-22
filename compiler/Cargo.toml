@@ -19,6 +19,7 @@ lus_cli = { path = "crates/lus_cli" }
 lus_core = { path = "crates/lus_core" }
 lus_elab = { path = "crates/lus_elab" }
 lus_backend = { path = "crates/lus_backend" }
+lus_decide = { path = "crates/lus_decide" }
 num-bigint = "0.5.1"
 serde_json = "1"
 
