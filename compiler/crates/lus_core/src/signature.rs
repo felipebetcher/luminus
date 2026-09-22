@@ -105,6 +105,9 @@ pub struct Builtins {
     pub wf_lex: Option<GlobalId>,
     /// `Str` of `effects.lus`, the type of a string literal.
     pub str_type: Option<GlobalId>,
+    /// `World` of `effects.lus`, the token `main` takes and gives back
+    /// (`lang.md` 5).
+    pub world: Option<GlobalId>,
     /// `Le` of the prelude, a `type`.
     pub le: Option<TypeConId>,
     /// `Lt` of the prelude, a function that gives `Le(succ(m), n)`.

@@ -10,8 +10,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use lus_backend::lower::erase::{
-    MatchKind, Presence, Scope, binder_exists, binder_presence, ctor_fields, global_exists,
-    let_presence, match_kind, presence, runtime_position_check, state_exists, state_presence,
+    Callee, MatchKind, Presence, Scope, binder_exists, binder_presence, call_presences,
+    ctor_fields, global_exists, let_presence, match_kind, presence, runtime_position_check,
+    state_exists, state_presence,
 };
 use lus_backend::lower::types::TypeKeys;
 use lus_backend::lower::{Instance, InstanceArg, LowerError};
@@ -264,6 +265,11 @@ struct Found {
     /// Each state of each loop: the loop, its place, its forced type and
     /// what it is at runtime.
     states: Vec<(FixId, usize, Value, Presence)>,
+    /// Each branch entered: its constructor and what each of its fields is
+    /// at runtime.
+    branches: Vec<(Option<CtorId>, Vec<Option<Presence>>)>,
+    /// Every error a judgment gave on the way.
+    errors: Vec<LowerError>,
 }
 
 /// Walks a body in its scope as the lowering walks one, asking each judgment
@@ -282,6 +288,9 @@ fn walk(lib: &mut Lib, scope: &mut Scope, term: TermId, found: &mut Found) {
             let value = value_in(lib, scope, data.value);
             let mark = lib.info.let_marks.get(id.index() as usize).copied();
             let presence = let_presence(lib.cx, lib.levels, &lib.info, scope.depth(), id, &ty);
+            if let Err(error) = &presence {
+                found.errors.push(error.clone());
+            }
             let presence = presence.unwrap_or(Presence::Erased);
             if let Some(mark) = mark {
                 found.lets.push((id, mark, presence));
@@ -296,12 +305,25 @@ fn walk(lib: &mut Lib, scope: &mut Scope, term: TermId, found: &mut Found) {
                 panic!("a match the store does not hold");
             };
             let kind = match_kind(lib.cx, lib.levels, scope, &data);
+            if let Err(error) = &kind {
+                found.errors.push(error.clone());
+            }
             found.matches.push((data.type_con, kind));
             let branches = lib.cx.store().branches(data.branches).to_vec();
             for branch in branches {
-                let Ok(entered) = scope.enter_branch(lib.cx, lib.levels, &data, &branch) else {
-                    continue;
+                let entered = match scope.enter_branch(lib.cx, lib.levels, &data, &branch) {
+                    Ok(entered) => entered,
+                    Err(error) => {
+                        found.errors.push(error);
+                        continue;
+                    }
                 };
+                let fields = entered
+                    .fields
+                    .iter()
+                    .map(|(level, _)| scope.presence(*level))
+                    .collect();
+                found.branches.push((branch.ctor, fields));
                 walk(lib, scope, branch.body, found);
                 scope.leave_branch(lib.cx, entered);
             }
@@ -498,13 +520,16 @@ fn a_type_binder_does_not_exist() {
             let answer = binder_presence(lib.cx, lib.levels, &scope, &binder);
             assert_eq!(answer, Ok(Presence::Erased));
         }
-        // The `T` of `vec.new` is a `Type` binder; the `heap` a token; the
-        // `cap` a number.
+        // Level 0 is the placeholder of the instance. The `T` of `vec.new`
+        // is a `Type` binder; the `heap` a token; the `cap` a number.
         let new = lib.def("vec", "new");
         let (scope, _) = open_body(lib, new);
         assert_eq!(scope.presence(Lvl(0)), Some(Presence::Erased));
-        assert_eq!(scope.presence(Lvl(1)), Some(Presence::Empty));
-        assert_eq!(scope.presence(Lvl(2)), Some(Presence::Leaves));
+        assert_eq!(scope.presence(Lvl(1)), Some(Presence::Erased));
+        assert_eq!(scope.presence(Lvl(2)), Some(Presence::Empty));
+        assert_eq!(scope.presence(Lvl(3)), Some(Presence::Leaves));
+        use Presence::{Empty, Erased, Leaves};
+        assert_eq!(scope.binder_presences(), vec![Erased, Empty, Leaves]);
     });
 }
 
@@ -513,8 +538,10 @@ fn the_signatures_of_the_library_say_what_runs() {
     with_run(EVERYTHING, None, |lib| {
         let presences = |lib: &mut Lib, global: GlobalId| {
             let (scope, _) = open_body_or_signature(lib, global);
-            (0..scope.len())
-                .map(|at| scope.presence(Lvl(at as u32)))
+            scope
+                .binder_presences()
+                .into_iter()
+                .map(Some)
                 .collect::<Vec<_>>()
         };
         use Presence::{Empty, Erased, Leaves};
@@ -721,4 +748,193 @@ fn the_fields_of_a_record_follow_their_marks_and_sizes() {
             Ok(vec![Leaves, Leaves, Leaves, Erased, Erased, Empty, Empty])
         );
     });
+}
+
+#[test]
+fn every_runtime_body_of_the_library_and_the_examples_is_judged() {
+    with_run(EVERYTHING, None, |lib| {
+        let defs: Vec<((String, String), GlobalId)> = lib
+            .defs
+            .iter()
+            .map(|(key, id)| (key.clone(), *id))
+            .collect();
+        let mut walked = 0usize;
+        let mut matches = 0usize;
+        for ((module, name), global) in defs {
+            let has_body = lib
+                .cx
+                .signature()
+                .global(global)
+                .is_some_and(|decl| decl.body.is_some());
+            if !has_body || !global_exists(&lib.info, lib.cx.signature(), global) {
+                continue;
+            }
+            let found = found_in(lib, &module, &name);
+            walked += 1;
+            matches += found.matches.len();
+            assert!(
+                found.errors.is_empty(),
+                "{module}.{name}: {:?}",
+                found.errors
+            );
+        }
+        assert!(walked > 20, "only {walked} bodies");
+        assert!(matches > 20, "only {matches} matches");
+    });
+}
+
+const BRANCH_FIELD: &str = "
+T = type T(n: Nat) {
+    a(p: Nat): T(p);
+    b: T(zero);
+};
+
+W = type W(x: T(zero)) {
+    w(* t: T(zero)): W(t);
+};
+
+get = function (* v: W(b)) -> T(zero) {
+    match v {
+        w(t) => t,
+    };
+};
+";
+
+#[test]
+fn a_field_of_a_branch_is_asked_above_every_field() {
+    with_run(
+        &["std/prelude.lus", "std/machine.lus"],
+        Some(BRANCH_FIELD),
+        |lib| {
+            let found = found_in(lib, "main", "get");
+            assert!(found.errors.is_empty(), "{:?}", found.errors);
+            let w = lib.ctor("w");
+            let fields: Vec<_> = found
+                .branches
+                .iter()
+                .filter(|(ctor, _)| *ctor == Some(w))
+                .map(|(_, fields)| fields.clone())
+                .collect();
+            // `T` has a tag: `a` and `b` both fit `T(zero)`.
+            assert_eq!(fields, vec![vec![Some(Presence::Leaves)]]);
+        },
+    );
+}
+
+const FAMILY: &str = "
+fam = function (* F: function (* x: u64) -> Type, * n: u64) -> u64 {
+    n;
+};
+";
+
+#[test]
+fn a_binder_of_a_family_type_does_not_exist() {
+    with_run(
+        &["std/prelude.lus", "std/machine.lus"],
+        Some(FAMILY),
+        |lib| {
+            let fam = lib.def("main", "fam");
+            let (scope, _) = open_body_or_signature(lib, fam);
+            use Presence::{Erased, Leaves};
+            assert_eq!(scope.binder_presences(), vec![Erased, Leaves]);
+            // `cast`'s `Family` is marked `0`, and is erased either way.
+            let cast = lib.def("prelude", "cast");
+            let (scope, _) = open_body_or_signature(lib, cast);
+            assert_eq!(
+                scope.binder_presences(),
+                vec![Erased, Erased, Erased, Erased, Leaves, Erased]
+            );
+        },
+    );
+}
+
+#[test]
+fn the_binders_of_a_callee_say_which_arguments_are_lowered() {
+    with_run(EVERYTHING, None, |lib| {
+        use Presence::{Empty, Erased, Leaves};
+        let keys = TypeKeys::new();
+        // puts(1 world: World, * text: Str), as an instance of a global.
+        let puts = lib.global("puts");
+        let instance = plain(lib.cx, puts);
+        let callee = Callee::Instance {
+            keys: &keys,
+            instance: &instance,
+        };
+        assert_eq!(
+            call_presences(lib.cx, lib.levels, &callee),
+            Ok(vec![Empty, Leaves])
+        );
+        // The same, through a value of its function type.
+        let ty = lib.cx.signature().global(puts).map(|decl| decl.ty);
+        let Some(ty) = ty else {
+            panic!("puts has no type");
+        };
+        let value = force(lib.cx, value_in(lib, &Scope::new(), ty)).unwrap_or(Value::U64(0));
+        let Value::Pi(pi) = value else {
+            panic!("puts is no function");
+        };
+        let callee = Callee::Function {
+            pi: &pi,
+            depth: Lvl(3),
+        };
+        assert_eq!(
+            call_presences(lib.cx, lib.levels, &callee),
+            Ok(vec![Empty, Leaves])
+        );
+        // size(T: Type, items: List(T), 1 vector: Vec(T, items)).
+        let size = lib.def("vec", "size");
+        let instance = plain(lib.cx, size);
+        let callee = Callee::Instance {
+            keys: &keys,
+            instance: &instance,
+        };
+        assert_eq!(
+            call_presences(lib.cx, lib.levels, &callee),
+            Ok(vec![Erased, Erased, Leaves])
+        );
+    });
+}
+
+#[test]
+fn a_match_that_reads_an_erased_binding_with_a_size_is_an_error_of_the_compiler() {
+    with_run(EVERYTHING, None, |lib| {
+        // `match o { none => 0, some(x) => x }` on an erased `o: Option(u64)`.
+        let option = lib.type_con("Option");
+        let u64_global = lib.global("u64");
+        let u64_value = Value::Rigid(lus_core::value::Head::Global(u64_global), Vec::new());
+        let ty = Value::TypeCon(option, std::rc::Rc::from(vec![u64_value]));
+        let mut scope = Scope::new();
+        scope.bind(ty.clone(), Mark::Erased, Presence::Erased);
+        let found = match_on_var(lib, &mut scope, option);
+        assert!(
+            matches!(found, Err(LowerError::Internal { .. })),
+            "{found:?}"
+        );
+        // The same value at runtime is a switch.
+        let mut scope = Scope::new();
+        scope.bind(ty, Mark::Many, Presence::Leaves);
+        assert_eq!(match_on_var(lib, &mut scope, option), Ok(MatchKind::Switch));
+    });
+}
+
+/// The kind of a `match` with one catch-all branch on the variable at index
+/// 0 of the scope, whose type is of the former `type_con`.
+fn match_on_var(
+    lib: &mut Lib,
+    scope: &mut Scope,
+    type_con: TypeConId,
+) -> Result<MatchKind, LowerError> {
+    let scrutinee = lib.add(Term::Var(Ix(0)));
+    let zero = lib.add(Term::U64(0));
+    let level = lib.levels.fresh();
+    let motive = lib.add(Term::Sort(level));
+    let data = lus_core::term::MatchData {
+        scrutinee,
+        type_con: Some(type_con),
+        motive_name: Name(0),
+        motive,
+        branches: lib.cx.store_mut().add_branches(&[]),
+        default: Some(zero),
+    };
+    match_kind(lib.cx, lib.levels, scope, &data)
 }

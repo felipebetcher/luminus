@@ -36,8 +36,13 @@ const LIBRARY: [&str; 8] = [
 
 /// The types the tests ask about, named. `Slot` is a type stuck on the `Nat`
 /// it matches on, and `Holder` holds a field of that type; `Any` binds a
-/// `Type` in a field; `Segment` holds two records; the type of the second
-/// field of `Checked` mentions the first.
+/// `Type` in a field that a runtime field mentions, and so do `AnyPtr` and
+/// `AnyFn`, while `Tagged` binds one that nothing mentions; `Segment` holds
+/// two records; the type of the second field of `Checked` mentions the
+/// first, and so does the option inside `Rec`; `Nest` holds itself at a
+/// larger type, and `Down(k)` holds `k` boxes that end, `Deep(k)` `k`
+/// tuples; `Handle` is an
+/// `extern` type the backend does not know.
 const TYPES: &str = "\
 import memory (Ptr);
 import effects (World, Str);
@@ -78,6 +83,67 @@ pub Any = type Any {
 pub Checked = type Checked {
     checked(* n: u64, * zero: Dec(Eq(u64, n, 0)));
 };
+
+pub Box = type Box(T: Type) {
+    box(* value: T);
+};
+
+pub BoxBox = Box(Box(u64));
+
+pub WithFamily = type WithFamily {
+    with_family(* F: function (* x: u64) -> Type, * n: u64);
+};
+
+pub Rec = type Rec {
+    rec(* n: u64, * inner: Option(Dec(Eq(u64, n, 0))));
+};
+
+pub OptionRec = Option(Rec);
+
+pub DecOne = Dec(Eq(u64, 1, 2));
+pub DecTwo = Dec(Eq(u64, 3, 4));
+
+pub Tagged = type Tagged {
+    tagged(T: Type, * n: u64);
+};
+
+pub AnyPtr = type AnyPtr {
+    anyptr(T: Type, * p: Ptr(T));
+};
+
+pub AnyFn = type AnyFn {
+    anyfn(T: Type, * f: function (* x: T) -> T);
+};
+
+pub Twice = type Twice(T: Type) {
+    twice(* first: T, * second: T);
+};
+
+pub Nest = type Nest(T: Type) {
+    nest(* value: T, * next: Option(Nest(Twice(T))));
+};
+
+pub NestU64 = Nest(u64);
+
+pub Down = function Down(k: Nat) -> Type {
+    match k {
+        zero => u64,
+        succ(j) => Box(Down(j)),
+    };
+};
+
+pub Down70 = Down(70);
+
+pub Deep = function Deep(k: Nat) -> Type {
+    match k {
+        zero => u64,
+        succ(j) => tuple (* inner: Deep(j)),
+    };
+};
+
+pub Deep300 = Deep(300);
+
+pub extern Handle: Type;
 ";
 
 /// The disk with one file that is not on it, beside the library, so the
@@ -186,6 +252,22 @@ impl Lib<'_> {
         Value::Rigid(Head::Global(self.global(text)), Vec::new())
     }
 
+    fn leaves_at(
+        &mut self,
+        table: &mut Leaves,
+        depth: Lvl,
+        ty: &Value,
+    ) -> Result<Vec<Ty>, LeafError> {
+        let texts = self.texts.clone();
+        let names = move |name: Name| {
+            texts
+                .get(name.0 as usize)
+                .cloned()
+                .unwrap_or_else(|| "_".to_string())
+        };
+        table.leaves_of(self.cx, self.levels, &names, depth, ty)
+    }
+
     fn leaves(&mut self, table: &mut Leaves, ty: &Value) -> Result<Vec<Ty>, LeafError> {
         let texts = self.texts.clone();
         let names = move |name: Name| {
@@ -194,7 +276,7 @@ impl Lib<'_> {
                 .cloned()
                 .unwrap_or_else(|| "_".to_string())
         };
-        table.leaves_of(self.cx, self.levels, &names, ty)
+        table.leaves_of(self.cx, self.levels, &names, Lvl(0), ty)
     }
 
     fn lay(&mut self, table: &mut Leaves, ty: &Value) -> Result<Lay, LeafError> {
@@ -205,7 +287,7 @@ impl Lib<'_> {
                 .cloned()
                 .unwrap_or_else(|| "_".to_string())
         };
-        table.lay_of(self.cx, self.levels, &names, ty)
+        table.lay_of(self.cx, self.levels, &names, Lvl(0), ty)
     }
 
     fn index(&mut self, table: &mut Leaves, ty: &Value, field: u32) -> Option<u32> {
@@ -217,7 +299,7 @@ impl Lib<'_> {
                 .unwrap_or_else(|| "_".to_string())
         };
         table
-            .field_index(self.cx, self.levels, &names, ty, field)
+            .field_index(self.cx, self.levels, &names, Lvl(0), ty, field)
             .expect("the record has a layout")
     }
 
@@ -356,7 +438,7 @@ fn dec_is_a_variant_of_two_constructors_with_no_fields() {
         let dec = lib.alias("DecU64");
         let leaf = one(lib.leaves(&mut table, &dec));
         let def = variant(&table, leaf);
-        assert_eq!(def.name, "Dec_u64");
+        assert_eq!(def.name, "Dec");
         assert_eq!(
             ctors(&def),
             vec![("yes".to_string(), vec![]), ("no".to_string(), vec![])]
@@ -372,7 +454,7 @@ fn an_option_of_a_word_holds_the_word_in_some() {
         let option = lib.alias("OptionU64");
         let leaf = one(lib.leaves(&mut table, &option));
         let def = variant(&table, leaf);
-        assert_eq!(def.name, "Option_u64");
+        assert_eq!(def.name, "Option_i64");
         assert_eq!(
             ctors(&def),
             vec![
@@ -406,7 +488,7 @@ fn an_option_of_an_option_holds_the_inner_variant() {
         let outer_leaf = one(lib.leaves(&mut table, &outer));
         let inner_leaf = one(lib.leaves(&mut table, &inner));
         let def = variant(&table, outer_leaf);
-        assert_eq!(def.name, "Option_Option_u64");
+        assert_eq!(def.name, "Option_Option_i64");
         assert_eq!(
             ctors(&def),
             vec![
@@ -462,7 +544,7 @@ fn a_vec_is_its_address_its_length_and_its_capacity() {
             .layout(id)
             .cloned()
             .expect("the struct");
-        assert_eq!(layout.name, "Vec_u64_nil");
+        assert_eq!(layout.name, "Vec");
         assert_eq!(
             layout.fields,
             vec![Lay::Leaf(Ty::Ptr), Lay::Leaf(Ty::I64), Lay::Leaf(Ty::I64)]
@@ -718,5 +800,154 @@ fn every_type_and_every_extern_of_the_library_is_laid_out() {
         let expected: BTreeSet<String> = ["Nat", "List"].iter().map(|s| s.to_string()).collect();
         assert_eq!(names, expected, "{refused:#?}");
         assert_eq!(verify(table.builder().program()), Ok(()));
+    });
+}
+
+#[test]
+fn a_box_of_a_box_of_a_word_is_one_word() {
+    with_library(TYPES, |lib| {
+        let mut table = Leaves::new();
+        let boxed = lib.alias("BoxBox");
+        assert_eq!(lib.leaves(&mut table, &boxed), Ok(vec![Ty::I64]));
+        assert_eq!(lib.lay(&mut table, &boxed), Ok(Lay::Leaf(Ty::I64)));
+    });
+}
+
+#[test]
+fn a_field_of_a_family_type_is_erased() {
+    with_library(TYPES, |lib| {
+        let mut table = Leaves::new();
+        let with_family = lib.plain("WithFamily");
+        // `F` is a family, nothing at runtime, and no field mentions it.
+        assert_eq!(lib.leaves(&mut table, &with_family), Ok(vec![Ty::I64]));
+        assert_eq!(lib.index(&mut table, &with_family, 1), Some(0));
+        assert_eq!(lib.index(&mut table, &with_family, 0), None);
+    });
+}
+
+#[test]
+fn a_type_field_no_runtime_field_mentions_changes_nothing() {
+    with_library(TYPES, |lib| {
+        let mut table = Leaves::new();
+        let tagged = lib.plain("Tagged");
+        assert_eq!(lib.leaves(&mut table, &tagged), Ok(vec![Ty::I64]));
+        for refused in ["AnyPtr", "AnyFn", "Any"] {
+            let ty = lib.plain(refused);
+            assert_eq!(
+                lib.leaves(&mut table, &ty),
+                Err(LeafError::NoLayout(NoLayout::TypeInAField)),
+                "{refused}"
+            );
+        }
+    });
+}
+
+#[test]
+fn an_option_of_a_record_that_holds_an_open_option_is_laid_out() {
+    with_library(TYPES, |lib| {
+        let mut table = Leaves::new();
+        let outer = lib.alias("OptionRec");
+        let leaf = one(lib.leaves(&mut table, &outer));
+        let def = variant(&table, leaf);
+        assert_eq!(def.name, "Option_i64_Option_Dec");
+        let [(none, no_leaves), (some, held)] = &ctors(&def)[..] else {
+            panic!("not two constructors: {def:?}");
+        };
+        assert_eq!((none.as_str(), some.as_str()), ("none", "some"));
+        assert!(no_leaves.is_empty());
+        let [Ty::I64, inner] = held[..] else {
+            panic!("not a word and a variant: {held:?}");
+        };
+        let inner = variant(&table, inner);
+        assert_eq!(inner.name, "Option_Dec");
+        // The record alone is the same two leaves, and its open field was
+        // kept once: the same question gives the same variants.
+        let rec = lib.plain("Rec");
+        assert_eq!(lib.leaves(&mut table, &rec), Ok(held.clone()));
+        assert_eq!(table.builder().program().variants.len(), 3);
+        assert_eq!(verify(table.builder().program()), Ok(()));
+    });
+}
+
+#[test]
+fn two_decisions_of_different_propositions_are_one_variant() {
+    with_library(TYPES, |lib| {
+        let mut table = Leaves::new();
+        let first = lib.alias("DecOne");
+        let second = lib.alias("DecTwo");
+        let a = one(lib.leaves(&mut table, &first));
+        let b = one(lib.leaves(&mut table, &second));
+        assert_eq!(a, b);
+        assert_eq!(variant(&table, a).name, "Dec");
+        assert_eq!(table.builder().program().variants.len(), 1);
+    });
+}
+
+#[test]
+fn the_result_of_half_u64_is_keyed_and_laid_out() {
+    with_library(TYPES, |lib| {
+        let mut table = Leaves::new();
+        let half = lib.type_of("half_u64");
+        let Value::Pi(closure) = force(lib.cx, half).expect("forced") else {
+            panic!("half_u64 is no function");
+        };
+        // The result under its one parameter, a variable at level 0: its
+        // equation names `half(nat(x))`, a call that is stuck on `x`.
+        let result = close_body(lib.cx, &closure, &[Value::var(Lvl(0))], 0).expect("the result");
+        assert_eq!(
+            lib.leaves_at(&mut table, Lvl(1), &result),
+            Ok(vec![Ty::I64])
+        );
+        let first = table
+            .keys_mut()
+            .key(lib.cx, lib.levels, Lvl(1), &result)
+            .expect("a key");
+        let second = table
+            .keys_mut()
+            .key(lib.cx, lib.levels, Lvl(1), &result)
+            .expect("a key");
+        assert_eq!(first, second);
+    });
+}
+
+#[test]
+fn a_type_that_holds_itself_at_a_larger_type_has_no_layout() {
+    with_library(TYPES, |lib| {
+        let mut table = Leaves::new();
+        let nest = lib.alias("NestU64");
+        assert_eq!(
+            lib.leaves(&mut table, &nest),
+            Err(LeafError::NoLayout(NoLayout::HoldsItself(
+                lib.former("Nest")
+            )))
+        );
+    });
+}
+
+#[test]
+fn a_type_that_shrinks_to_an_end_is_laid_out() {
+    with_library(TYPES, |lib| {
+        let mut table = Leaves::new();
+        // Seventy boxes, one inside the other, around one word.
+        let down = lib.alias("Down70");
+        assert_eq!(lib.leaves(&mut table, &down), Ok(vec![Ty::I64]));
+        // Three hundred tuples, one inside the other, are deeper than the
+        // walk goes.
+        let deep = lib.alias("Deep300");
+        assert_eq!(lib.leaves(&mut table, &deep), Err(LeafError::TooDeep));
+    });
+}
+
+#[test]
+fn an_extern_type_the_backend_does_not_know_has_no_layout() {
+    with_library(TYPES, |lib| {
+        let mut table = Leaves::new();
+        let handle = lib.rigid("Handle");
+        assert_eq!(
+            lib.leaves(&mut table, &handle),
+            Err(LeafError::NoLayout(NoLayout::UnknownExtern(
+                lib.global("Handle")
+            )))
+        );
     });
 }

@@ -1,44 +1,64 @@
-//! The instances of the program: the table of every closed instance of a
-//! definition that a runtime position reaches from `main`, each lowered once,
-//! and the stack of instances being lowered, which is where a definition that
-//! calls itself at a larger type is found (`lang.md` 5, LUS6004).
+//! The instances of the program: the table of every instance of a definition
+//! that a runtime position reaches from `main`, each lowered once, and the
+//! stack of instances being lowered, which is where a definition that calls
+//! itself at a larger type is found (`lang.md` 5, LUS6004).
 //!
 //! **The worklist** is the table in the order instances were first seen: an
 //! instance is lowered once, after every instance seen before it.
+//!
+//! **What an instance fixes.** A `Type` binder and a binder of a family type
+//! get the key of their argument, with every variable of the caller folded
+//! into one placeholder (`types.rs`): the layout cannot depend on an erased
+//! value, so `Vec(u64, items)` and `Vec(u64, other)` are one instance. A
+//! parameter of function type at a runtime mark gets the closure of its
+//! argument (`lang.md` 5).
 //!
 //! **Polymorphic recursion.** The lowering of one instance only asks for the
 //! instances it calls; it lowers none of them in place. So a recursion that
 //! runs through several instances is found by remembering, for each instance,
 //! the one that first asked for it when both are of one cycle of forward
 //! declarations (`lang.md` 2.8), and reading that chain back from the
-//! instance being lowered. A call to an instance of a definition on the chain
-//! whose `Type` argument strictly contains the one on the chain at the same
-//! place is the error: going on would make a larger instance at every turn.
+//! instance being lowered. Two tests read it (`lang.md` 5). A call to an
+//! instance of a definition on the chain whose `Type` arguments are larger
+//! at every place and strictly larger at one is refused: going on would
+//! make a larger instance at every turn. A swap, `f(A, B)` calling
+//! `f(B, A)`, is not larger and ends. A growth that no place shows alone is
+//! caught by the length of the chain: more than [`MAX_CHAIN`] instances of
+//! one cycle is refused the same way.
+//!
+//! **A lambda over a function value** (LUS6003). Inside a recursion cycle a
+//! function-typed argument of a recursive call may be a parameter passed on,
+//! a named function, or a lambda that captures no function value
+//! (`lang.md` 5). A lambda that captures one would need a new struct type at
+//! every turn, so a call inside a cycle that passes one is refused.
 //!
 //! **Names.** An instance is named `NAME` when it fixes nothing and `NAME.N`
-//! otherwise, `N` its number in the order instances were first seen. The core
-//! keeps no module, so two definitions may have one name; the second one seen
-//! is then named `NAME.N` too. A name of the runtime IR is a letter or `_`
-//! and then letters, digits and `_` (the text form), so [`rir_name`] writes
-//! every other character as `_`, and puts a `_` in front of a name that would
-//! start with a digit.
+//! otherwise, `N` its number in the order instances were first seen, and
+//! `NAME` the qualified name of the global (`vec.new`). The text is then
+//! rewritten by `names.rs`, whose rewriting is injective, so no two
+//! functions share a name.
 
 use std::collections::BTreeMap;
 
 use lus_core::check::CheckInfo;
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
-use lus_core::error::{CoreError, MAX_DEPTH};
+use lus_core::error::CoreError;
 use lus_core::eval::{Cx, Unfolding, close_body, eval, force, force_at_with, open_telescope};
-use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId};
+use lus_core::ids::{GlobalId, Lvl, Mark, Origin, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::signature::GlobalKind;
 use lus_core::store::TermStore;
-use lus_core::term::{Range, Term};
+use lus_core::term::Term;
 use lus_core::value::{Env, Head, UnfoldHead, Value};
 
-use super::erase::{Scope, captures, core_error, global_exists, internal, origin_of};
-use super::types::TypeKeys;
-use super::{ClosureKey, Instance, InstanceArg, LowerError, TypeKey};
+use super::erase::{Scope, core_error, global_exists, internal, is_type_or_family, origin_of};
+use super::names::rewrite;
+use super::types::{TypeKeys, children};
+use super::{CaptureKey, ClosureKey, Instance, InstanceArg, LowerError, TypeKey};
+
+/// How many instances of one cycle of forward declarations a chain may hold
+/// before monomorphization is taken not to end (`lang.md` 5, LUS6004).
+pub const MAX_CHAIN: usize = 256;
 
 /// One instance of the table.
 struct Entry {
@@ -49,7 +69,7 @@ struct Entry {
 }
 
 /// The table of instances, the worklist, the stack of instances being
-/// lowered, and the table of closed types their keys are made of.
+/// lowered, and the table of keys their arguments are made of.
 pub struct Instances {
     table: BTreeMap<Instance, u32>,
     entries: Vec<Entry>,
@@ -74,7 +94,7 @@ impl Instances {
         })
     }
 
-    /// The closed types the keys of the instances are made of.
+    /// The keys the arguments of the instances are made of.
     pub fn keys(&self) -> &TypeKeys {
         &self.keys
     }
@@ -114,20 +134,22 @@ impl Instances {
 
     /// The instance of `global` that a call with these arguments asks for.
     /// `args` are the call's arguments evaluated in the caller's scope, one
-    /// for each binder of the global's signature.
+    /// for each binder of the global's signature, and `closures` the closure
+    /// of each argument the caller knows one for: the body walk finds the
+    /// captures of a lambda (see [`Instances::lambda_key`]).
     ///
-    /// A `Type` binder gives the key of its argument, which is closed at a
-    /// closed instance. A parameter of function type at a runtime mark gives
-    /// the closure of its argument (`lang.md` 5). Every other binder is
-    /// `Plain`.
+    /// A `Type` binder or a family binder gives the key of its argument,
+    /// with the caller's variables folded. A parameter of function type at a
+    /// runtime mark gives the closure the caller gave, or else the closure of
+    /// its argument (`lang.md` 5). Every other binder is `Plain`.
     pub fn instance_of(
         &mut self,
         cx: &mut Cx,
         levels: &mut LevelGraph,
-        info: &CheckInfo,
         scope: &Scope,
         global: GlobalId,
         args: &[Value],
+        closures: &[Option<ClosureKey>],
     ) -> Result<Instance, LowerError> {
         let decl = *cx.signature().global(global).ok_or(internal(
             Origin::CHECKER,
@@ -146,75 +168,72 @@ impl Instances {
             return Err(internal(origin, "a call of a global that takes nothing"));
         };
         let binders = open_telescope(cx, &closure, args, 0).map_err(fail)?;
+        let depth = scope.depth();
         let mut out = Vec::with_capacity(binders.len());
-        for (binder, arg) in binders.iter().zip(args.iter()) {
-            let made = match force(cx, binder.ty.clone()).map_err(fail)? {
-                Value::Sort(_) => InstanceArg::Type(self.type_key(cx, levels, arg, origin)?),
-                Value::Pi(_) if binder.mark != Mark::Erased => {
-                    InstanceArg::Closure(self.closure_key(cx, levels, info, scope, arg)?)
+        for (place, (binder, arg)) in binders.iter().zip(args.iter()).enumerate() {
+            let binder_ty = force(cx, binder.ty.clone()).map_err(fail)?;
+            let made = if is_type_or_family(cx, depth, &binder_ty).map_err(fail)? {
+                InstanceArg::Type(self.type_key(cx, levels, depth, arg, origin)?)
+            } else if matches!(binder_ty, Value::Pi(_)) && binder.mark != Mark::Erased {
+                match closures.get(place).cloned().flatten() {
+                    Some(key) => InstanceArg::Closure(key),
+                    None => InstanceArg::Closure(closure_key(cx, scope, arg)?),
                 }
-                _ => InstanceArg::Plain,
+            } else {
+                InstanceArg::Plain
             };
             out.push(made);
         }
         Ok(Instance { global, args: out })
     }
 
-    /// The closure a function value is at runtime (`lang.md` 5): a lambda or
-    /// a local function with runtime captures is its function and the type of
-    /// each capture; a parameter passed on is the closure the instance gave
-    /// it; anything else is one code address. The value is not unfolded, so a
-    /// named function stays a name.
-    pub fn closure_key(
+    /// The closure of a lambda whose body is `term`, written at `origin`,
+    /// that captures the variables `captured` of the scope, each with where
+    /// it is bound: `Named` when it captures nothing, since it is then one
+    /// code address. A capture of function type is the closure the scope
+    /// gives it; any other is the key of its type.
+    pub fn lambda_key(
         &mut self,
         cx: &mut Cx,
         levels: &mut LevelGraph,
-        info: &CheckInfo,
         scope: &Scope,
-        value: &Value,
+        term: TermId,
+        origin: Origin,
+        captured: &[(Lvl, Origin)],
     ) -> Result<ClosureKey, LowerError> {
-        let fail = |error| core_error(Origin::CHECKER, error);
-        let seen = force_at_with(cx, value.clone(), 0, Unfolding::No).map_err(fail)?;
-        let (env, body, inner) = match &seen {
-            Value::Lam(closure) => (
-                closure.env.clone(),
-                closure.body,
-                cx.store().telescope_len(closure.telescope),
-            ),
-            Value::Unfold(UnfoldHead::Fix(id, env), spine, _)
-            | Value::Rigid(Head::Fix(id, env), spine)
-                if spine.is_empty() =>
-            {
-                let data = cx.store().fix_data(*id).ok_or(internal(
-                    Origin::CHECKER,
-                    "a local function the store does not hold",
-                ))?;
-                // The body stands under the parameters and the function itself.
-                let inner = cx.store().telescope_len(data.telescope).saturating_add(1);
-                (env.clone(), data.body, inner)
-            }
-            Value::Rigid(Head::Var(level), spine) if spine.is_empty() => {
-                return Ok(scope.closure(*level).cloned().unwrap_or(ClosureKey::Named));
-            }
-            _ => return Ok(ClosureKey::Named),
-        };
-        let origin = origin_of(cx, body);
-        let found = captures(cx, info, scope, &env, body, inner)?;
-        if found.is_empty() {
+        if captured.is_empty() {
             return Ok(ClosureKey::Named);
         }
-        let mut types = Vec::with_capacity(found.len());
-        for level in found {
+        let depth = scope.depth();
+        let mut captures = Vec::with_capacity(captured.len());
+        for &(level, bound) in captured {
+            if let Some(key) = scope.closure(level) {
+                captures.push(CaptureKey::Closure {
+                    key: key.clone(),
+                    origin: bound,
+                });
+                continue;
+            }
             let ty = scope
                 .locals()
                 .ty(level)
                 .cloned()
                 .ok_or(internal(origin, "a capture past its scope"))?;
-            types.push(self.type_key(cx, levels, &ty, origin)?);
+            let forced = force(cx, ty).map_err(|error| core_error(origin, error))?;
+            if let Value::Pi(_) = forced {
+                return Err(internal(
+                    origin,
+                    "a captured function value whose closure is not known",
+                ));
+            }
+            captures.push(CaptureKey::Type(
+                self.type_key(cx, levels, depth, &forced, origin)?,
+            ));
         }
         Ok(ClosureKey::Lambda {
+            term,
             origin,
-            captures: types,
+            captures,
         })
     }
 
@@ -222,22 +241,29 @@ impl Instances {
     /// the worklist when it is new.
     ///
     /// Before that it is held against the instances being lowered and the
-    /// chain of instances of their cycle that asked for them: one of the same
-    /// definition whose `Type` argument is strictly inside the new one's at
-    /// the same place is LUS6004, with `call` and the two instances.
+    /// chain of instances of their cycle that asked for them (`lang.md` 5):
+    /// a call inside a cycle that passes a lambda over a function value is
+    /// LUS6003; an instance of a definition on the chain that the new one is
+    /// larger than, or a chain that would grow past [`MAX_CHAIN`], is LUS6004.
     pub fn enter(&mut self, cx: &Cx, instance: Instance, call: Origin) -> Result<u32, LowerError> {
+        self.check_lambdas(&instance, call)?;
         self.check_recursion(cx, &instance, call)?;
         if let Some(number) = self.table.get(&instance) {
             return Ok(*number);
         }
+        let parent = self.caller_in_cycle(&instance);
+        if let Some(parent) = parent {
+            let (length, first) = self.chain(parent);
+            if length >= MAX_CHAIN {
+                return Err(LowerError::GrowingChain {
+                    call,
+                    first: first.unwrap_or_else(|| instance.clone()),
+                    asked: instance,
+                });
+            }
+        }
         let number = u32::try_from(self.entries.len())
             .map_err(|_| internal(call, "more instances than a table holds"))?;
-        let group = self.group_of(instance.global);
-        let parent = self.stack.last().copied().filter(|top| {
-            self.entries
-                .get(*top as usize)
-                .is_some_and(|entry| self.group_of(entry.instance.global) == group)
-        });
         self.table.insert(instance.clone(), number);
         self.entries.push(Entry { instance, parent });
         Ok(number)
@@ -269,16 +295,20 @@ impl Instances {
         self.instance(number).cloned()
     }
 
-    /// The name of an instance's function in the runtime IR, written by
-    /// [`rir_name`]. An instance the table does not hold gets `NAME.?`.
-    pub fn name(&self, cx: &Cx, names: &dyn Fn(Name) -> String, instance: &Instance) -> String {
-        let base = global_text(cx, names, instance.global);
+    /// The name of an instance's function in the runtime IR: the qualified
+    /// name of its global that `global_name` gives, with `.N` after it when
+    /// the instance fixes something, rewritten by `names.rs`. An instance the
+    /// table does not hold gets `.?`.
+    pub fn name(&self, global_name: &dyn Fn(GlobalId) -> String, instance: &Instance) -> String {
+        let base = global_name(instance.global);
         let number = self.number(instance);
         let plain = instance.args.iter().all(|arg| *arg == InstanceArg::Plain);
+        // Two globals of one qualified name cannot come out of a checked
+        // program, but a name is never given twice whatever the core holds.
         let shared = number.is_some_and(|number| {
             self.entries.iter().take(number as usize).any(|entry| {
                 entry.instance.global != instance.global
-                    && global_text(cx, names, entry.instance.global) == base
+                    && global_name(entry.instance.global) == base
             })
         });
         let text = match number {
@@ -286,31 +316,93 @@ impl Instances {
             Some(number) => format!("{base}.{number}"),
             None => format!("{base}.?"),
         };
-        rir_name(&text)
+        rewrite(&text)
     }
 
-    /// The key of a closed type, or an error of the compiler: at a closed
-    /// instance every type argument and every capture's type is closed.
+    /// The key of a type argument or of a capture's type, standing under
+    /// `depth` variables of the caller.
     fn type_key(
         &mut self,
         cx: &mut Cx,
         levels: &mut LevelGraph,
+        depth: Lvl,
         ty: &Value,
         origin: Origin,
     ) -> Result<TypeKey, LowerError> {
-        match self.keys.key(cx, levels, ty) {
+        match self.keys.key(cx, levels, depth, ty) {
             Ok(key) => Ok(key),
-            Err(CoreError::Malformed) => {
-                Err(internal(origin, "a type of an instance is not closed"))
-            }
+            Err(CoreError::Malformed) => Err(internal(
+                origin,
+                "a type argument is not a type of the caller's scope",
+            )),
             Err(error) => Err(core_error(origin, error)),
         }
+    }
+
+    /// The instance being lowered, when it is of the same cycle of forward
+    /// declarations as `asked`: the call is then a recursive one.
+    fn caller_in_cycle(&self, asked: &Instance) -> Option<u32> {
+        let group = self.group_of(asked.global);
+        self.stack.last().copied().filter(|top| {
+            self.entries
+                .get(*top as usize)
+                .is_some_and(|entry| self.group_of(entry.instance.global) == group)
+        })
+    }
+
+    /// The length of the chain that ends at `last`, and the instance it
+    /// started at.
+    fn chain(&self, last: u32) -> (usize, Option<Instance>) {
+        let mut length = 0usize;
+        let mut at = Some(last);
+        let mut first = last;
+        while let Some(number) = at {
+            let Some(entry) = self.entries.get(number as usize) else {
+                break;
+            };
+            length = length.saturating_add(1);
+            first = number;
+            // A chain is at most as long as the table, since each link
+            // points at an instance seen before.
+            if length > self.entries.len() {
+                break;
+            }
+            at = entry.parent;
+        }
+        (length, self.instance(first).cloned())
+    }
+
+    /// LUS6003: a call inside a recursion cycle whose closure argument is a
+    /// lambda that captures a function value.
+    fn check_lambdas(&self, asked: &Instance, call: Origin) -> Result<(), LowerError> {
+        if self.caller_in_cycle(asked).is_none() {
+            return Ok(());
+        }
+        for arg in &asked.args {
+            let InstanceArg::Closure(ClosureKey::Lambda {
+                origin, captures, ..
+            }) = arg
+            else {
+                continue;
+            };
+            for capture in captures {
+                if let CaptureKey::Closure { origin: bound, .. } = capture {
+                    return Err(LowerError::LambdaOverAFunctionValue {
+                        call,
+                        lambda: *origin,
+                        captured: *bound,
+                    });
+                }
+            }
+        }
+        Ok(())
     }
 
     /// LUS6004: the new instance against every instance of its definition on
     /// the chains of the instances being lowered.
     fn check_recursion(&self, cx: &Cx, asked: &Instance, call: Origin) -> Result<(), LowerError> {
         let group = self.group_of(asked.global);
+        let new = type_args(asked);
         for &top in self.stack.iter().rev() {
             let mut at = Some(top);
             let mut steps = 0usize;
@@ -321,17 +413,20 @@ impl Instances {
                 if self.group_of(entry.instance.global) != group {
                     break;
                 }
-                if entry.instance.global == asked.global
-                    && self.larger(cx, asked, &entry.instance, call)?
-                {
-                    return Err(LowerError::PolymorphicRecursion {
-                        call,
-                        building: entry.instance.clone(),
-                        asked: asked.clone(),
-                    });
+                if entry.instance.global == asked.global {
+                    let old = type_args(&entry.instance);
+                    let larger = self
+                        .keys
+                        .larger(cx, &new, &old)
+                        .map_err(|error| core_error(call, error))?;
+                    if larger {
+                        return Err(LowerError::PolymorphicRecursion {
+                            call,
+                            building: entry.instance.clone(),
+                            asked: asked.clone(),
+                        });
+                    }
                 }
-                // A chain is at most as long as the table, since each link
-                // points at an instance seen before.
                 steps = steps.saturating_add(1);
                 if steps > self.entries.len() {
                     break;
@@ -341,45 +436,59 @@ impl Instances {
         }
         Ok(())
     }
+}
 
-    /// Whether some `Type` argument of `asked` strictly contains the argument
-    /// of `stacked` at the same place.
-    fn larger(
-        &self,
-        cx: &Cx,
-        asked: &Instance,
-        stacked: &Instance,
-        call: Origin,
-    ) -> Result<bool, LowerError> {
-        for (new, old) in asked.args.iter().zip(stacked.args.iter()) {
-            let (InstanceArg::Type(new), InstanceArg::Type(old)) = (new, old) else {
-                continue;
-            };
-            if new == old {
-                continue;
-            }
-            let (Some(big), Some(small)) = (self.keys.term(*new), self.keys.term(*old)) else {
-                return Err(internal(call, "a type key of another table"));
-            };
-            if strictly_contains(cx.store(), big, small).map_err(|error| core_error(call, error))? {
-                return Ok(true);
-            }
+/// The key of each place of an instance that a `Type` or a family fixes, and
+/// `None` at every other place.
+fn type_args(instance: &Instance) -> Vec<Option<TypeKey>> {
+    instance
+        .args
+        .iter()
+        .map(|arg| match arg {
+            InstanceArg::Type(key) => Some(*key),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The closure a function value is at runtime when the caller gave none: a
+/// parameter passed on is the closure the instance gave it, and a named
+/// function is one code address. The value is not unfolded, so a named
+/// function stays a name. A lambda's captures are the body walk's to find,
+/// so a lambda here is an error of the compiler.
+pub fn closure_key(cx: &Cx, scope: &Scope, value: &Value) -> Result<ClosureKey, LowerError> {
+    let fail = |error| core_error(Origin::CHECKER, error);
+    let seen = force_at_with(cx, value.clone(), 0, Unfolding::No).map_err(fail)?;
+    match &seen {
+        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => {
+            Ok(scope.closure(*level).cloned().unwrap_or(ClosureKey::Named))
         }
-        Ok(false)
+        Value::Lam(_) => Err(internal(
+            Origin::CHECKER,
+            "a lambda is passed with no closure given for it",
+        )),
+        Value::Unfold(UnfoldHead::Fix(..), spine, _) | Value::Rigid(Head::Fix(..), spine)
+            if spine.is_empty() =>
+        {
+            Err(internal(
+                Origin::CHECKER,
+                "a local function is passed with no closure given for it",
+            ))
+        }
+        _ => Ok(ClosureKey::Named),
     }
 }
 
 /// Checks that `main` is a definition of type `function (1 world: World) ->
 /// World` (`lang.md` 5), or gives LUS6005.
 ///
-/// `World` is found by its name, through `names`: a global called `World`
-/// that is an `axiom` of type `Type`, as `effects.lus` declares it. The type
-/// is compared by conversion, so an alias of it is the same type.
+/// `World` is the `axiom` of `effects.lus`, which the elaborator records in
+/// the builtins; a `World` a program declares itself is another type. The
+/// type is compared by conversion, so an alias of it is the same type.
 pub fn main_of(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     info: &CheckInfo,
-    names: &dyn Fn(Name) -> String,
     main: GlobalId,
 ) -> Result<(), LowerError> {
     let decl = *cx.signature().global(main).ok_or(internal(
@@ -394,60 +503,24 @@ pub fn main_of(
     if decl.kind != GlobalKind::Def || !global_exists(info, cx.signature(), main) {
         return Err(wrong);
     }
-    let worlds = worlds(cx, names).map_err(|error| core_error(origin, error))?;
-    if has_world_type(cx, levels, decl.ty, &worlds).map_err(|error| core_error(origin, error))? {
+    let Some(world) = cx.signature().builtins().world else {
+        return Err(wrong);
+    };
+    if has_world_type(cx, levels, decl.ty, world).map_err(|error| core_error(origin, error))? {
         Ok(())
     } else {
         Err(wrong)
     }
 }
 
-/// A name of the runtime IR for a text: every character that is not an ASCII
-/// letter, a digit or `_` becomes `_`, and a `_` goes in front when the text
-/// is empty or starts with a digit.
-pub fn rir_name(text: &str) -> String {
-    let mut out: String = text
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if out.chars().next().is_none_or(|c| c.is_ascii_digit()) {
-        out.insert(0, '_');
-    }
-    out
-}
-
 // ---- main ----------------------------------------------------------------------
 
-/// Every global called `World` that is an `axiom` of type `Type`.
-fn worlds(cx: &Cx, names: &dyn Fn(Name) -> String) -> Result<Vec<GlobalId>, CoreError> {
-    let mut out = Vec::new();
-    for index in 0..cx.signature().global_count() {
-        let id = GlobalId::new(index);
-        let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
-        if decl.kind != GlobalKind::Axiom || names(decl.name) != "World" {
-            continue;
-        }
-        let ty = force(cx, eval(cx, &Env::empty(), decl.ty)?)?;
-        if matches!(ty, Value::Sort(_)) {
-            out.push(id);
-        }
-    }
-    Ok(out)
-}
-
-/// Whether a closed type is `function (1 world: W) -> W` for one `W` of
-/// `worlds`.
+/// Whether a closed type is `function (1 world: World) -> World`.
 fn has_world_type(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     ty: TermId,
-    worlds: &[GlobalId],
+    world: GlobalId,
 ) -> Result<bool, CoreError> {
     let Value::Pi(closure) = force(cx, eval(cx, &Env::empty(), ty)?)? else {
         return Ok(false);
@@ -468,15 +541,8 @@ fn has_world_type(
         return Ok(false);
     };
     let result = close_body(cx, &closure, &[param], 0)?;
-    for &world in worlds {
-        let world = Value::Rigid(Head::Global(world), Vec::new());
-        if same(cx, levels, Lvl(0), &param_ty, &world)?
-            && same(cx, levels, Lvl(1), &result, &world)?
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    let world = Value::Rigid(Head::Global(world), Vec::new());
+    Ok(same(cx, levels, Lvl(0), &param_ty, &world)? && same(cx, levels, Lvl(1), &result, &world)?)
 }
 
 /// Whether two values are one by conversion, with nothing solved.
@@ -493,14 +559,6 @@ fn same(
         origin: Origin::CHECKER,
     };
     Ok(convert(cx, levels, at, one, other, &mut NoSolving)?.is_equal())
-}
-
-/// The text of a global's name.
-fn global_text(cx: &Cx, names: &dyn Fn(Name) -> String, global: GlobalId) -> String {
-    match cx.signature().global(global) {
-        Some(decl) => names(decl.name),
-        None => "?".to_string(),
-    }
 }
 
 // ---- the cycles ------------------------------------------------------------------
@@ -553,68 +611,6 @@ fn mentions(store: &TermStore, root: TermId) -> Result<Vec<usize>, CoreError> {
     out.sort_unstable();
     out.dedup();
     Ok(out)
-}
-
-/// The terms one node holds, in the order they are written.
-fn children(store: &TermStore, term: &Term, todo: &mut Vec<TermId>) -> Result<(), CoreError> {
-    let telescope = |id, todo: &mut Vec<TermId>| -> Result<(), CoreError> {
-        let binders = store.telescope(id).ok_or(CoreError::BadId)?;
-        todo.extend(binders.iter().map(|binder| binder.ty));
-        Ok(())
-    };
-    let terms = |range: Range<TermId>, todo: &mut Vec<TermId>| {
-        todo.extend_from_slice(store.terms(range));
-    };
-    match *term {
-        Term::Var(_)
-        | Term::Global(_)
-        | Term::TypeCon(_)
-        | Term::Ctor(_)
-        | Term::Meta(_)
-        | Term::Sort(_)
-        | Term::Nat(_)
-        | Term::U64(_)
-        | Term::Str(_) => {}
-        Term::Pi(id, body) | Term::Lam(id, body) => {
-            telescope(id, todo)?;
-            todo.push(body);
-        }
-        Term::App(fun, args) => {
-            todo.push(fun);
-            terms(args, todo);
-        }
-        Term::Let(id) => {
-            let data = store.let_data(id).ok_or(CoreError::BadId)?;
-            todo.extend([data.ty, data.value, data.body]);
-        }
-        Term::TupleTy(id, _) => telescope(id, todo)?,
-        Term::Tuple(ty, fields) => {
-            todo.push(ty);
-            terms(fields, todo);
-        }
-        Term::Proj(base, _, _) => todo.push(base),
-        Term::Match(id) => {
-            let data = store.match_data(id).ok_or(CoreError::BadId)?;
-            todo.extend([data.scrutinee, data.motive]);
-            todo.extend(store.branches(data.branches).iter().map(|one| one.body));
-            todo.extend(data.default);
-        }
-        Term::Fix(id) => {
-            let data = store.fix_data(id).ok_or(CoreError::BadId)?;
-            telescope(data.telescope, todo)?;
-            todo.extend([data.result, data.body]);
-        }
-        Term::Decided(id) => {
-            let data = store.decided(id).ok_or(CoreError::BadId)?;
-            todo.push(data.goal);
-        }
-        Term::Join(id) => {
-            let data = store.join_data(id).ok_or(CoreError::BadId)?;
-            todo.extend([data.record, data.ptr, data.state]);
-            terms(data.perms, todo);
-        }
-    }
-    Ok(())
 }
 
 /// The strongly connected components of a graph over `0..count`, callees
@@ -716,119 +712,9 @@ fn lower(low: &mut [usize], node: usize, value: usize) {
     }
 }
 
-// ---- subterms --------------------------------------------------------------------
-
-/// Whether `small` is a strict subterm of `big`, both closed terms in normal
-/// form: equal in structure to a term strictly inside `big`.
-fn strictly_contains(store: &TermStore, big: TermId, small: TermId) -> Result<bool, CoreError> {
-    let mut seen = vec![false; store.term_count() as usize];
-    let first = store.term(big).ok_or(CoreError::BadId)?;
-    let mut todo = Vec::new();
-    children(store, &first, &mut todo)?;
-    while let Some(id) = todo.pop() {
-        let Some(slot) = seen.get_mut(id.index() as usize) else {
-            return Err(CoreError::BadId);
-        };
-        if *slot {
-            continue;
-        }
-        *slot = true;
-        if same_term(store, id, small, 0)? {
-            return Ok(true);
-        }
-        let term = store.term(id).ok_or(CoreError::BadId)?;
-        children(store, &term, &mut todo)?;
-    }
-    Ok(false)
-}
-
-/// Whether two terms are the same in structure. The shapes a closed type in
-/// normal form is made of are compared part by part; the rest only when they
-/// are one node.
-fn same_term(store: &TermStore, one: TermId, other: TermId, rec: u32) -> Result<bool, CoreError> {
-    if rec >= MAX_DEPTH {
-        return Err(CoreError::TooDeep);
-    }
-    if one == other {
-        return Ok(true);
-    }
-    let next = rec.saturating_add(1);
-    let left = store.term(one).ok_or(CoreError::BadId)?;
-    let right = store.term(other).ok_or(CoreError::BadId)?;
-    Ok(match (left, right) {
-        (Term::Var(a), Term::Var(b)) => a == b,
-        (Term::Global(a), Term::Global(b)) => a == b,
-        (Term::TypeCon(a), Term::TypeCon(b)) => a == b,
-        (Term::Ctor(a), Term::Ctor(b)) => a == b,
-        (Term::Sort(a), Term::Sort(b)) => a == b,
-        (Term::U64(a), Term::U64(b)) => a == b,
-        (Term::Nat(a), Term::Nat(b)) => store.nat(a) == store.nat(b),
-        (Term::Str(a), Term::Str(b)) => store.str_bytes(a) == store.str_bytes(b),
-        (Term::Pi(a, x), Term::Pi(b, y)) | (Term::Lam(a, x), Term::Lam(b, y)) => {
-            same_binders(store, a, b, next)? && same_term(store, x, y, next)?
-        }
-        (Term::TupleTy(a, _), Term::TupleTy(b, _)) => same_binders(store, a, b, next)?,
-        (Term::App(f, xs), Term::App(g, ys)) => {
-            same_term(store, f, g, next)? && same_terms(store, xs, ys, next)?
-        }
-        (Term::Tuple(_, xs), Term::Tuple(_, ys)) => same_terms(store, xs, ys, next)?,
-        (Term::Proj(x, i, _), Term::Proj(y, j, _)) => i == j && same_term(store, x, y, next)?,
-        _ => false,
-    })
-}
-
-/// Whether two telescopes have the same binders, mark and type.
-fn same_binders(
-    store: &TermStore,
-    one: lus_core::ids::TelescopeId,
-    other: lus_core::ids::TelescopeId,
-    rec: u32,
-) -> Result<bool, CoreError> {
-    let left = store.telescope(one).ok_or(CoreError::BadId)?;
-    let right = store.telescope(other).ok_or(CoreError::BadId)?;
-    if left.len() != right.len() {
-        return Ok(false);
-    }
-    for (a, b) in left.iter().zip(right.iter()) {
-        if a.mark != b.mark || a.implicit != b.implicit || !same_term(store, a.ty, b.ty, rec)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-/// Whether two runs of terms are the same, term by term.
-fn same_terms(
-    store: &TermStore,
-    one: Range<TermId>,
-    other: Range<TermId>,
-    rec: u32,
-) -> Result<bool, CoreError> {
-    let left = store.terms(one);
-    let right = store.terms(other);
-    if left.len() != right.len() {
-        return Ok(false);
-    }
-    for (a, b) in left.iter().zip(right.iter()) {
-        if !same_term(store, *a, *b, rec)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_name_keeps_letters_digits_and_underscores() {
-        assert_eq!(rir_name("new"), "new");
-        assert_eq!(rir_name("new.3"), "new_3");
-        assert_eq!(rir_name("Option(u64)"), "Option_u64_");
-        assert_eq!(rir_name("3d"), "_3d");
-        assert_eq!(rir_name(""), "_");
-    }
 
     #[test]
     fn the_components_come_callees_first() {

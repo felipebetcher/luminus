@@ -18,6 +18,7 @@ pub mod erase;
 pub mod externs;
 pub mod instance;
 pub mod leaves;
+pub mod names;
 pub mod types;
 
 /// Lowers the program that `main` stands at the root of, for `target`.
@@ -54,7 +55,18 @@ pub enum LowerError {
         /// Which of the shapes of `lang.md` 5 with no layout it is.
         why: NoLayout,
     },
-    /// LUS6004: a definition that calls itself at a larger type.
+    /// LUS6003: a recursive call passes a lambda that captures a function
+    /// value, so each turn would need a new struct type (`lang.md` 5).
+    LambdaOverAFunctionValue {
+        /// The call.
+        call: Origin,
+        /// Where the lambda is written.
+        lambda: Origin,
+        /// Where the function value it captures is bound.
+        captured: Origin,
+    },
+    /// LUS6004: a definition that calls itself at a larger type: larger at
+    /// every position and strictly larger at one.
     PolymorphicRecursion {
         /// The call.
         call: Origin,
@@ -63,12 +75,28 @@ pub enum LowerError {
         /// The larger instance the call asks for.
         asked: Instance,
     },
+    /// LUS6004 too: a chain of instances of one cycle grew past the depth
+    /// `lang.md` 5 fixes, so monomorphization would not end.
+    GrowingChain {
+        /// The call that would make the chain longer.
+        call: Origin,
+        /// The instance the chain started at.
+        first: Instance,
+        /// The instance the call asks for.
+        asked: Instance,
+    },
     /// LUS6005: `main` is not `function (1 world: World) -> World`.
     WrongMain {
         /// Where `main` is defined.
         origin: Origin,
         /// The type it has.
         found: TermId,
+    },
+    /// LUS9002: a term or a type is nested deeper than the lowering walks.
+    /// It is a limit of the compiler, not a fault of the program.
+    TooDeep {
+        /// The term or definition where the limit was reached.
+        origin: Origin,
     },
     /// LUS9003: the lowering found the checked core in a shape a checked
     /// program cannot have. It is a defect of the compiler.
@@ -85,23 +113,30 @@ impl LowerError {
     pub fn code(&self) -> u16 {
         match self {
             LowerError::NoLayout { .. } => 6002,
-            LowerError::PolymorphicRecursion { .. } => 6004,
+            LowerError::LambdaOverAFunctionValue { .. } => 6003,
+            LowerError::PolymorphicRecursion { .. } | LowerError::GrowingChain { .. } => 6004,
             LowerError::WrongMain { .. } => 6005,
+            LowerError::TooDeep { .. } => 9002,
             LowerError::Internal { .. } => 9003,
         }
     }
 }
 
-/// Which of the three shapes with no layout of `lang.md` 5 a type is.
+/// Which of the shapes with no layout of `lang.md` 5 a type is.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum NoLayout {
     /// The type is stuck on an erased value, the term given here.
     StuckOnErased(TermId),
-    /// A constructor or tuple field binds a `Type`.
+    /// A runtime field's type mentions a `Type` or a family that the same
+    /// constructor or tuple binds.
     TypeInAField,
     /// The type holds a value of this type by value, in a runtime field not
-    /// behind a `Ptr`: a value of it would hold itself.
+    /// behind a `Ptr`, or holds this former again at a larger type: a value
+    /// of it would hold itself, or its layout would never end.
     HoldsItself(TypeConId),
+    /// An `extern` type the backend has no layout for: it knows `u64`, `Ptr`
+    /// and `Str`.
+    UnknownExtern(GlobalId),
     /// The type has no size (`lang.md` 3.3), so a value of it occupies no
     /// place in memory and there is nothing to lay out.
     NoSize,
@@ -120,7 +155,9 @@ pub struct Instance {
 /// What an instance fixes for one binder of the signature.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum InstanceArg {
-    /// A binder of type `Type`, bound to a closed type.
+    /// A binder of type `Type`, or of a family type such as the `Family` of
+    /// `cast`, bound to its argument with the variables of the caller folded
+    /// (`lang.md` 5).
     Type(TypeKey),
     /// A parameter of function type, bound to the closure passed for it
     /// (`lang.md` 5: the receiving function is generic in its captures).
@@ -129,9 +166,10 @@ pub enum InstanceArg {
     Plain,
 }
 
-/// A closed type in normal form, interned to a number. Two keys are equal
-/// only when the types are convertible, which [`types::TypeKeys`] decides by
-/// conversion and never by the printed text.
+/// A type, or a family of types, with every variable of the scope it was
+/// written in folded into one placeholder, interned to a number. Two keys are
+/// equal only when those are convertible, which [`types::TypeKeys`] decides
+/// by conversion and never by the printed text.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct TypeKey(u32);
 
@@ -149,13 +187,29 @@ pub enum ClosureKey {
     /// A named function, or a lambda with no runtime capture: one code
     /// address and nothing else.
     Named,
-    /// A lambda with runtime captures: the function its `Origin` names, then
-    /// the type of each capture in order.
+    /// A lambda with runtime captures: its body, then what each capture is
+    /// in order.
     Lambda {
-        /// Where the lambda is written.
+        /// The body of the lambda: the function it becomes.
+        term: TermId,
+        /// Where the lambda is written, which names the function.
         origin: Origin,
-        /// The closed type of each runtime capture.
-        captures: Vec<TypeKey>,
+        /// Each runtime capture, in order.
+        captures: Vec<CaptureKey>,
+    },
+}
+
+/// One runtime capture of a lambda, as the key of the closure holds it.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum CaptureKey {
+    /// A value that is not a function: the key of its type.
+    Type(TypeKey),
+    /// A function value: its own closure, since its leaves are the closure's.
+    Closure {
+        /// The closure the captured value is.
+        key: ClosureKey,
+        /// Where the captured value is bound.
+        origin: Origin,
     },
 }
 
@@ -188,11 +242,22 @@ mod tests {
             ty: term,
             why: NoLayout::TypeInAField,
         };
+        let lambda = LowerError::LambdaOverAFunctionValue {
+            call: Origin(1),
+            lambda: Origin(2),
+            captured: Origin(3),
+        };
         let recursion = LowerError::PolymorphicRecursion {
             call: Origin(1),
             building: instance.clone(),
+            asked: instance.clone(),
+        };
+        let chain = LowerError::GrowingChain {
+            call: Origin(1),
+            first: instance.clone(),
             asked: instance,
         };
+        let deep = LowerError::TooDeep { origin: Origin(1) };
         let main = LowerError::WrongMain {
             origin: Origin(1),
             found: term,
@@ -202,7 +267,10 @@ mod tests {
             what: "test",
         };
         assert_eq!(no_layout.code(), 6002);
+        assert_eq!(lambda.code(), 6003);
         assert_eq!(recursion.code(), 6004);
+        assert_eq!(chain.code(), 6004);
+        assert_eq!(deep.code(), 9002);
         assert_eq!(main.code(), 6005);
         assert_eq!(internal.code(), 9003);
     }
@@ -216,8 +284,15 @@ mod tests {
         let lambda = Instance {
             global: GlobalId::new(1),
             args: vec![InstanceArg::Closure(ClosureKey::Lambda {
+                term: TermId::new(5),
                 origin: Origin(3),
-                captures: vec![TypeKey(0)],
+                captures: vec![
+                    CaptureKey::Type(TypeKey(0)),
+                    CaptureKey::Closure {
+                        key: ClosureKey::Named,
+                        origin: Origin(4),
+                    },
+                ],
             })],
         };
         let mut table = std::collections::BTreeMap::new();

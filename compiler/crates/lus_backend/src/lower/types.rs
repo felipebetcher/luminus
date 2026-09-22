@@ -1,31 +1,56 @@
-//! The closed types of a program, each interned to a [`TypeKey`].
+//! The types of a program, each interned to a [`TypeKey`].
 //!
-//! Two types are one key when they are convertible, which conversion decides
-//! on their values. The printed text is kept only to name a function or a
-//! variant: two types can print alike and differ, or print apart and be
+//! **A key folds the variables of its scope.** A type written in a body may
+//! name variables of that body: `Vec(u64, items)`, or the family of a `cast`
+//! built over the fields of a branch. Each such variable stands for an erased
+//! value, and a layout cannot depend on an erased value (`lang.md` 5), so
+//! the key replaces every one of them by one placeholder: the key is the type
+//! under a single binder, the placeholder, at level [`PLACEHOLDER`].
+//! `Vec(u64, items)` and `Vec(u64, other)` are then one key. A variable bound
+//! inside the type, a binder of a function type or a field of a tuple type,
+//! is not of the scope and stays.
+//!
+//! **Two types are one key when they are convertible**, which conversion
+//! decides on their values. The type is quoted without unfolding any call,
+//! so a stuck call of a recursive definition (`half(nat(x))`) stays as it
+//! was written and the key always ends. The printed text is kept only for
+//! messages: two types can print alike and differ, or print apart and be
 //! convertible, so it is never what decides.
+//!
+//! **Larger** is read on the quoted terms, as `lang.md` 5 reads it for a
+//! definition that calls itself at a larger type and for a type that holds
+//! itself at a larger type: one list of keys is larger than another when at
+//! every place it is the same key or strictly contains the other's term, and
+//! at one place strictly contains it.
 
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
-use lus_core::error::CoreError;
-use lus_core::eval::{Cx, force};
+use lus_core::error::{CoreError, MAX_DEPTH};
+use lus_core::eval::{Cx, eval, force};
 use lus_core::ids::{Lvl, Name, Origin, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::print::print_term;
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::value::Value;
+use lus_core::store::TermStore;
+use lus_core::term::{Range, Term};
+use lus_core::value::{Env, Value};
 use lus_core::zonk::has_unsolved_meta;
 
 use super::TypeKey;
 
-/// One interned type: its value in weak head normal form and its full normal
-/// form as a term.
+/// The level of the placeholder in the value of a key: the one variable a
+/// key's value may mention. A scope that uses the value of a key holds the
+/// placeholder at this level.
+pub const PLACEHOLDER: Lvl = Lvl(0);
+
+/// One interned type: its value and its term, both under the one binder of
+/// the placeholder.
 struct Entry {
     value: Value,
     term: TermId,
 }
 
-/// The table of closed types, numbered in the order they were first seen, so
-/// that the numbering does not depend on anything but the walk that asks.
+/// The table of keys, numbered in the order they were first seen, so that the
+/// numbering does not depend on anything but the walk that asks.
 #[derive(Default)]
 pub struct TypeKeys {
     entries: Vec<Entry>,
@@ -39,28 +64,52 @@ impl TypeKeys {
         }
     }
 
-    /// The key of a closed type, the one it already has when a convertible
-    /// type was interned before. A type with a free variable or an unsolved
-    /// unknown is not closed and is `CoreError::Malformed`.
+    /// The key of a type that stands under `depth` variables of its scope,
+    /// every one of them folded into the placeholder: the one it already has
+    /// when a convertible type was interned before. A type with an unsolved
+    /// unknown, or with a variable past `depth`, is `CoreError::Malformed`.
     pub fn key(
         &mut self,
         cx: &mut Cx,
         levels: &mut LevelGraph,
+        depth: Lvl,
         ty: &Value,
     ) -> Result<TypeKey, CoreError> {
-        let value = force(cx, ty.clone())?;
-        // At depth 0 a variable has no index, so quoting refuses it with
-        // `BadId`; that is the one way a free variable shows here.
-        let term = match quote(cx, Lvl(0), &value, QuoteMode::Unfolded) {
+        let forced = force(cx, ty.clone())?;
+        // A variable at or past `depth` has no index at this depth, so
+        // quoting refuses it with `BadId`: the type is not of this scope.
+        let written = match quote(cx, depth, &forced, QuoteMode::Folded) {
             Ok(term) => term,
             Err(CoreError::BadId) => return Err(CoreError::Malformed),
             Err(other) => return Err(other),
         };
-        if has_unsolved_meta(cx, term).is_some() {
+        if has_unsolved_meta(cx, written).is_some() {
             return Err(CoreError::Malformed);
         }
+        // The placeholder is a variable nothing defines. A local definition
+        // of the caller's branch could name its level, so none is in force
+        // while the key is made and compared.
+        let saved = cx.save_defs();
+        cx.truncate_defs(0);
+        let found = self.intern(cx, levels, depth, written);
+        cx.swap_defs(saved);
+        found
+    }
+
+    /// The key of a quoted type, every variable of the scope read as the
+    /// placeholder.
+    fn intern(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        depth: Lvl,
+        written: TermId,
+    ) -> Result<TypeKey, CoreError> {
+        let folded = Env::empty().extend((0..depth.0).map(|_| Value::var(PLACEHOLDER)));
+        let value = eval(cx, &folded, written)?;
+        let term = quote(cx, Lvl(1), &value, QuoteMode::Folded)?;
         let at = ConvAt {
-            depth: Lvl(0),
+            depth: Lvl(1),
             mode: ConvMode::Full,
             origin: Origin::CHECKER,
         };
@@ -75,20 +124,20 @@ impl TypeKeys {
         Ok(key)
     }
 
-    /// The value of the type a key was given for, or `None` for a key of
-    /// another table.
+    /// The value of the type a key was given for, the placeholder at level
+    /// [`PLACEHOLDER`], or `None` for a key of another table.
     pub fn value(&self, key: TypeKey) -> Option<&Value> {
         self.entry(key).map(|entry| &entry.value)
     }
 
-    /// The type of a key in normal form, as a closed term of `cx`.
+    /// The type of a key as a term under the one binder of the placeholder.
     pub fn term(&self, key: TypeKey) -> Option<TermId> {
         self.entry(key).map(|entry| entry.term)
     }
 
-    /// The type of a key in the surface syntax, in normal form. `names` gives
-    /// the text of a name, which the core does not hold. A key of another
-    /// table gives `?`.
+    /// The type of a key in the surface syntax, the placeholder written `#0`.
+    /// `names` gives the text of a name, which the core does not hold. A key
+    /// of another table gives `?`.
     pub fn text(&self, cx: &Cx, names: &dyn Fn(Name) -> String, key: TypeKey) -> String {
         match self.entry(key) {
             Some(entry) => print_term(cx.store(), cx.signature(), names, entry.term),
@@ -108,6 +157,35 @@ impl TypeKeys {
         self.entries.is_empty()
     }
 
+    /// Whether `new` is larger than `old`, place by place: at every place
+    /// where both hold a key, the same key or a term that strictly contains
+    /// the other's, and at one place strictly. A place where either holds no
+    /// key is not compared.
+    pub fn larger(
+        &self,
+        cx: &Cx,
+        new: &[Option<TypeKey>],
+        old: &[Option<TypeKey>],
+    ) -> Result<bool, CoreError> {
+        let mut strictly = false;
+        for (new, old) in new.iter().zip(old.iter()) {
+            let (Some(new), Some(old)) = (new, old) else {
+                continue;
+            };
+            if new == old {
+                continue;
+            }
+            let (Some(big), Some(small)) = (self.term(*new), self.term(*old)) else {
+                return Err(CoreError::BadId);
+            };
+            if !strictly_contains(cx.store(), big, small)? {
+                return Ok(false);
+            }
+            strictly = true;
+        }
+        Ok(strictly)
+    }
+
     fn entry(&self, key: TypeKey) -> Option<&Entry> {
         self.entries.get(key.0 as usize)
     }
@@ -116,6 +194,297 @@ impl TypeKeys {
 /// The number of the entry at `index`.
 fn number(index: usize) -> Result<u32, CoreError> {
     u32::try_from(index).map_err(|_| CoreError::TooDeep)
+}
+
+// ---- the variables of a term -------------------------------------------------
+
+/// The variables of the scope a term names, as levels, each once and in
+/// order. The term stands under `depth` variables; a variable bound inside
+/// the term is not one of them.
+pub fn free_levels(cx: &Cx, term: TermId, depth: Lvl) -> Result<Vec<Lvl>, CoreError> {
+    let mut found = Vec::new();
+    free_in(cx, term, 0, &mut found, 0)?;
+    let mut levels: Vec<Lvl> = found
+        .into_iter()
+        .filter_map(|outer| depth.0.checked_sub(outer)?.checked_sub(1).map(Lvl))
+        .collect();
+    levels.sort_unstable();
+    levels.dedup();
+    Ok(levels)
+}
+
+/// Gathers into `found` the index, past the `bound` binders inside the term,
+/// of each variable the term names.
+fn free_in(
+    cx: &Cx,
+    term: TermId,
+    bound: u32,
+    found: &mut Vec<u32>,
+    rec: u32,
+) -> Result<(), CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    let store = cx.store();
+    let telescope = |id, bound: u32, found: &mut Vec<u32>| -> Result<u32, CoreError> {
+        let binders = store.telescope(id).ok_or(CoreError::BadId)?;
+        let mut inner = bound;
+        for binder in binders {
+            free_in(cx, binder.ty, inner, found, next)?;
+            inner = inner.saturating_add(1);
+        }
+        Ok(inner)
+    };
+    let terms = |range: Range<TermId>, found: &mut Vec<u32>| -> Result<(), CoreError> {
+        for one in store.terms(range) {
+            free_in(cx, *one, bound, found, next)?;
+        }
+        Ok(())
+    };
+    match store.term(term).ok_or(CoreError::BadId)? {
+        Term::Var(ix) => {
+            if let Some(outer) = ix.0.checked_sub(bound) {
+                found.push(outer);
+            }
+            Ok(())
+        }
+        Term::Global(_)
+        | Term::TypeCon(_)
+        | Term::Ctor(_)
+        | Term::Meta(_)
+        | Term::Sort(_)
+        | Term::Nat(_)
+        | Term::U64(_)
+        | Term::Str(_)
+        // A decided hole's goal is closed (`lus_core::term::DecidedData`).
+        | Term::Decided(_) => Ok(()),
+        Term::Pi(id, body) | Term::Lam(id, body) => {
+            let inner = telescope(id, bound, found)?;
+            free_in(cx, body, inner, found, next)
+        }
+        Term::TupleTy(id, _) => telescope(id, bound, found).map(|_| ()),
+        Term::App(fun, args) => {
+            free_in(cx, fun, bound, found, next)?;
+            terms(args, found)
+        }
+        Term::Tuple(ty, fields) => {
+            free_in(cx, ty, bound, found, next)?;
+            terms(fields, found)
+        }
+        Term::Proj(base, _, _) => free_in(cx, base, bound, found, next),
+        Term::Let(id) => {
+            let data = store.let_data(id).ok_or(CoreError::BadId)?;
+            free_in(cx, data.ty, bound, found, next)?;
+            free_in(cx, data.value, bound, found, next)?;
+            free_in(cx, data.body, bound.saturating_add(1), found, next)
+        }
+        Term::Match(id) => {
+            let data = store.match_data(id).ok_or(CoreError::BadId)?;
+            free_in(cx, data.scrutinee, bound, found, next)?;
+            free_in(cx, data.motive, bound.saturating_add(1), found, next)?;
+            for branch in store.branches(data.branches) {
+                // A constructor's branch binds every field it declares; a
+                // tuple's binds every field too, one name for each.
+                let fields = match branch.ctor {
+                    Some(ctor) => {
+                        let decl = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
+                        store.telescope_len(decl.fields)
+                    }
+                    None => count(store.names(branch.names).len()),
+                };
+                free_in(cx, branch.body, bound.saturating_add(fields), found, next)?;
+            }
+            match data.default {
+                Some(body) => free_in(cx, body, bound, found, next),
+                None => Ok(()),
+            }
+        }
+        Term::Fix(id) => {
+            let data = store.fix_data(id).ok_or(CoreError::BadId)?;
+            let inner = telescope(data.telescope, bound, found)?;
+            free_in(cx, data.result, inner, found, next)?;
+            free_in(cx, data.body, inner.saturating_add(1), found, next)
+        }
+        Term::Join(id) => {
+            let data = store.join_data(id).ok_or(CoreError::BadId)?;
+            for one in [data.record, data.ptr, data.state] {
+                free_in(cx, one, bound, found, next)?;
+            }
+            terms(data.perms, found)
+        }
+    }
+}
+
+/// A length as a `u32`. A term never has more binders than that.
+fn count(length: usize) -> u32 {
+    u32::try_from(length).unwrap_or(u32::MAX)
+}
+
+// ---- subterms --------------------------------------------------------------------
+
+/// Whether `small` is a strict subterm of `big`: equal in structure to a term
+/// strictly inside `big`. Both are terms in the same scope.
+pub fn strictly_contains(store: &TermStore, big: TermId, small: TermId) -> Result<bool, CoreError> {
+    let mut seen = vec![false; store.term_count() as usize];
+    let first = store.term(big).ok_or(CoreError::BadId)?;
+    let mut todo = Vec::new();
+    children(store, &first, &mut todo)?;
+    while let Some(id) = todo.pop() {
+        let Some(slot) = seen.get_mut(id.index() as usize) else {
+            return Err(CoreError::BadId);
+        };
+        if *slot {
+            continue;
+        }
+        *slot = true;
+        if same_term(store, id, small, 0)? {
+            return Ok(true);
+        }
+        let term = store.term(id).ok_or(CoreError::BadId)?;
+        children(store, &term, &mut todo)?;
+    }
+    Ok(false)
+}
+
+/// The terms one node holds, in the order they are written.
+pub(crate) fn children(
+    store: &TermStore,
+    term: &Term,
+    todo: &mut Vec<TermId>,
+) -> Result<(), CoreError> {
+    let telescope = |id, todo: &mut Vec<TermId>| -> Result<(), CoreError> {
+        let binders = store.telescope(id).ok_or(CoreError::BadId)?;
+        todo.extend(binders.iter().map(|binder| binder.ty));
+        Ok(())
+    };
+    let terms = |range: Range<TermId>, todo: &mut Vec<TermId>| {
+        todo.extend_from_slice(store.terms(range));
+    };
+    match *term {
+        Term::Var(_)
+        | Term::Global(_)
+        | Term::TypeCon(_)
+        | Term::Ctor(_)
+        | Term::Meta(_)
+        | Term::Sort(_)
+        | Term::Nat(_)
+        | Term::U64(_)
+        | Term::Str(_) => {}
+        Term::Pi(id, body) | Term::Lam(id, body) => {
+            telescope(id, todo)?;
+            todo.push(body);
+        }
+        Term::App(fun, args) => {
+            todo.push(fun);
+            terms(args, todo);
+        }
+        Term::Let(id) => {
+            let data = store.let_data(id).ok_or(CoreError::BadId)?;
+            todo.extend([data.ty, data.value, data.body]);
+        }
+        Term::TupleTy(id, _) => telescope(id, todo)?,
+        Term::Tuple(ty, fields) => {
+            todo.push(ty);
+            terms(fields, todo);
+        }
+        Term::Proj(base, _, _) => todo.push(base),
+        Term::Match(id) => {
+            let data = store.match_data(id).ok_or(CoreError::BadId)?;
+            todo.extend([data.scrutinee, data.motive]);
+            todo.extend(store.branches(data.branches).iter().map(|one| one.body));
+            todo.extend(data.default);
+        }
+        Term::Fix(id) => {
+            let data = store.fix_data(id).ok_or(CoreError::BadId)?;
+            telescope(data.telescope, todo)?;
+            todo.extend([data.result, data.body]);
+        }
+        Term::Decided(id) => {
+            let data = store.decided(id).ok_or(CoreError::BadId)?;
+            todo.push(data.goal);
+        }
+        Term::Join(id) => {
+            let data = store.join_data(id).ok_or(CoreError::BadId)?;
+            todo.extend([data.record, data.ptr, data.state]);
+            terms(data.perms, todo);
+        }
+    }
+    Ok(())
+}
+
+/// Whether two terms are the same in structure. The shapes a type is made of
+/// are compared part by part; the rest only when they are one node.
+fn same_term(store: &TermStore, one: TermId, other: TermId, rec: u32) -> Result<bool, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    if one == other {
+        return Ok(true);
+    }
+    let next = rec.saturating_add(1);
+    let left = store.term(one).ok_or(CoreError::BadId)?;
+    let right = store.term(other).ok_or(CoreError::BadId)?;
+    Ok(match (left, right) {
+        (Term::Var(a), Term::Var(b)) => a == b,
+        (Term::Global(a), Term::Global(b)) => a == b,
+        (Term::TypeCon(a), Term::TypeCon(b)) => a == b,
+        (Term::Ctor(a), Term::Ctor(b)) => a == b,
+        (Term::Sort(a), Term::Sort(b)) => a == b,
+        (Term::U64(a), Term::U64(b)) => a == b,
+        (Term::Nat(a), Term::Nat(b)) => store.nat(a) == store.nat(b),
+        (Term::Str(a), Term::Str(b)) => store.str_bytes(a) == store.str_bytes(b),
+        (Term::Pi(a, x), Term::Pi(b, y)) | (Term::Lam(a, x), Term::Lam(b, y)) => {
+            same_binders(store, a, b, next)? && same_term(store, x, y, next)?
+        }
+        (Term::TupleTy(a, _), Term::TupleTy(b, _)) => same_binders(store, a, b, next)?,
+        (Term::App(f, xs), Term::App(g, ys)) => {
+            same_term(store, f, g, next)? && same_terms(store, xs, ys, next)?
+        }
+        (Term::Tuple(_, xs), Term::Tuple(_, ys)) => same_terms(store, xs, ys, next)?,
+        (Term::Proj(x, i, _), Term::Proj(y, j, _)) => i == j && same_term(store, x, y, next)?,
+        _ => false,
+    })
+}
+
+/// Whether two telescopes have the same binders, mark and type.
+fn same_binders(
+    store: &TermStore,
+    one: lus_core::ids::TelescopeId,
+    other: lus_core::ids::TelescopeId,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    let left = store.telescope(one).ok_or(CoreError::BadId)?;
+    let right = store.telescope(other).ok_or(CoreError::BadId)?;
+    if left.len() != right.len() {
+        return Ok(false);
+    }
+    for (a, b) in left.iter().zip(right.iter()) {
+        if a.mark != b.mark || a.implicit != b.implicit || !same_term(store, a.ty, b.ty, rec)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether two runs of terms are the same, term by term.
+fn same_terms(
+    store: &TermStore,
+    one: Range<TermId>,
+    other: Range<TermId>,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    let left = store.terms(one);
+    let right = store.terms(other);
+    if left.len() != right.len() {
+        return Ok(false);
+    }
+    for (a, b) in left.iter().zip(right.iter()) {
+        if !same_term(store, *a, *b, rec)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -142,6 +511,8 @@ mod tests {
     /// `Vec(u64, nil)`.
     struct Fixture {
         p: Prelude,
+        list: lus_core::ids::TypeConId,
+        vec: lus_core::ids::TypeConId,
         u64_ty: TermId,
         vec_nil: TermId,
         alias: TermId,
@@ -183,6 +554,8 @@ mod tests {
         let alias = p.b.global(words);
         Fixture {
             p,
+            list,
+            vec,
             u64_ty,
             vec_nil,
             alias,
@@ -215,8 +588,8 @@ mod tests {
         let mut keys = TypeKeys::new();
         let first = value_of(&cx, f.u64_ty);
         let second = value_of(&cx, f.u64_ty);
-        let a = ok(keys.key(&mut cx, &mut levels, &first));
-        let b = ok(keys.key(&mut cx, &mut levels, &second));
+        let a = ok(keys.key(&mut cx, &mut levels, Lvl(0), &first));
+        let b = ok(keys.key(&mut cx, &mut levels, Lvl(0), &second));
         assert_eq!(a, b);
         assert_eq!(a.index(), 0);
         assert_eq!(keys.len(), 1);
@@ -231,8 +604,8 @@ mod tests {
         let mut keys = TypeKeys::new();
         let written = value_of(&cx, f.vec_nil);
         let aliased = value_of(&cx, f.alias);
-        let a = ok(keys.key(&mut cx, &mut levels, &written));
-        let b = ok(keys.key(&mut cx, &mut levels, &aliased));
+        let a = ok(keys.key(&mut cx, &mut levels, Lvl(0), &written));
+        let b = ok(keys.key(&mut cx, &mut levels, Lvl(0), &aliased));
         assert_eq!(a, b);
         assert_eq!(keys.len(), 1);
         assert_eq!(keys.text(&cx, &|name| f.p.b.text(name), a), "Vec(u64, nil)");
@@ -247,8 +620,8 @@ mod tests {
         let mut keys = TypeKeys::new();
         let nat_value = value_of(&cx, nat);
         let u64_value = value_of(&cx, f.u64_ty);
-        let a = ok(keys.key(&mut cx, &mut levels, &u64_value));
-        let b = ok(keys.key(&mut cx, &mut levels, &nat_value));
+        let a = ok(keys.key(&mut cx, &mut levels, Lvl(0), &u64_value));
+        let b = ok(keys.key(&mut cx, &mut levels, Lvl(0), &nat_value));
         assert_ne!(a, b);
         assert_eq!((a.index(), b.index()), (0, 1));
         assert!(keys.value(b).is_some());
@@ -257,14 +630,14 @@ mod tests {
     }
 
     #[test]
-    fn a_type_with_a_free_variable_is_refused() {
+    fn a_type_with_a_variable_past_its_scope_is_refused() {
         let mut f = fixture();
         let mut levels = f.p.b.level_graph();
         let mut cx = f.p.b.take_cx();
         let mut keys = TypeKeys::new();
         let free = Value::var(Lvl(0));
         assert_eq!(
-            keys.key(&mut cx, &mut levels, &free).err(),
+            keys.key(&mut cx, &mut levels, Lvl(0), &free).err(),
             Some(CoreError::Malformed)
         );
         assert!(keys.is_empty());
@@ -282,10 +655,115 @@ mod tests {
             .fresh(sort, MetaMode::Erased, Origin::CHECKER);
         let open = Value::Flex(meta, Vec::new());
         assert_eq!(
-            keys.key(&mut cx, &mut levels, &open).err(),
+            keys.key(&mut cx, &mut levels, Lvl(0), &open).err(),
             Some(CoreError::Malformed)
         );
         assert!(keys.is_empty());
+    }
+
+    #[test]
+    fn the_variables_of_the_scope_are_one_placeholder() {
+        let mut f = fixture();
+        let vec = f.vec;
+        let mut levels = f.p.b.level_graph();
+        let mut cx = f.p.b.take_cx();
+        let mut keys = TypeKeys::new();
+        let u64_value = value_of(&cx, f.u64_ty);
+        // `Vec(u64, items)` and `Vec(u64, other)`, two variables of a scope of
+        // three, and `Vec(u64, items)` again in a scope of five.
+        let at = |level: u32| {
+            Value::TypeCon(
+                vec,
+                std::rc::Rc::from(vec![u64_value.clone(), Value::var(Lvl(level))]),
+            )
+        };
+        let items = ok(keys.key(&mut cx, &mut levels, Lvl(3), &at(1)));
+        let other = ok(keys.key(&mut cx, &mut levels, Lvl(3), &at(2)));
+        let deeper = ok(keys.key(&mut cx, &mut levels, Lvl(5), &at(4)));
+        assert_eq!(items, other);
+        assert_eq!(items, deeper);
+        let closed = value_of(&cx, f.vec_nil);
+        let nil = ok(keys.key(&mut cx, &mut levels, Lvl(3), &closed));
+        assert_ne!(items, nil);
+        assert_eq!(keys.len(), 2);
+        assert_eq!(
+            keys.text(&cx, &|name| f.p.b.text(name), items),
+            "Vec(u64, #0)"
+        );
+    }
+
+    #[test]
+    fn a_variable_bound_inside_the_type_stays() {
+        let mut f = fixture();
+        // `function (x: u64) -> Vec(u64, x)` is not `function (x: u64) ->
+        // Vec(u64, y)` for a `y` of the scope.
+        let u64_ty = f.u64_ty;
+        let x = f.p.b.binder(Mark::Many, "x", u64_ty);
+        let vec_head = f.p.b.type_con(f.vec);
+        let bound = f.p.b.var(0);
+        let own = f.p.b.app(vec_head, &[u64_ty, bound]);
+        let own = f.p.b.pi(&[x], own);
+        let x = f.p.b.binder(Mark::Many, "x", u64_ty);
+        let vec_head = f.p.b.type_con(f.vec);
+        let outer = f.p.b.var(1);
+        let scoped = f.p.b.app(vec_head, &[u64_ty, outer]);
+        let scoped = f.p.b.pi(&[x], scoped);
+        let mut levels = f.p.b.level_graph();
+        let mut cx = f.p.b.take_cx();
+        let mut keys = TypeKeys::new();
+        let scope = Env::empty().push(Value::var(Lvl(0)));
+        let own = ok(eval(&cx, &scope, own));
+        let scoped = ok(eval(&cx, &scope, scoped));
+        let a = ok(keys.key(&mut cx, &mut levels, Lvl(1), &own));
+        let b = ok(keys.key(&mut cx, &mut levels, Lvl(1), &scoped));
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn a_list_of_keys_is_larger_place_by_place() {
+        let mut f = fixture();
+        let list_head = f.p.b.type_con(f.list);
+        let u64_ty = f.u64_ty;
+        let list_u64 = f.p.b.app(list_head, &[u64_ty]);
+        let nat = f.p.nat_ty;
+        let mut levels = f.p.b.level_graph();
+        let mut cx = f.p.b.take_cx();
+        let mut keys = TypeKeys::new();
+        let mut key = |cx: &mut Cx, keys: &mut TypeKeys, term| {
+            let value = value_of(cx, term);
+            ok(keys.key(cx, &mut levels, Lvl(0), &value))
+        };
+        let word = Some(key(&mut cx, &mut keys, u64_ty));
+        let list = Some(key(&mut cx, &mut keys, list_u64));
+        let number = Some(key(&mut cx, &mut keys, nat));
+        let larger =
+            |new: &[Option<TypeKey>], old: &[Option<TypeKey>]| ok(keys.larger(&cx, new, old));
+        assert!(larger(&[list], &[word]));
+        assert!(!larger(&[word], &[list]));
+        assert!(!larger(&[word], &[word]));
+        assert!(larger(&[list, number], &[word, number]));
+        // A swap is not larger, and neither is growth at one place with a
+        // change at another.
+        assert!(!larger(&[number, word], &[word, number]));
+        assert!(!larger(&[list, number], &[word, word]));
+        assert!(larger(&[list, None], &[word, number]));
+    }
+
+    #[test]
+    fn the_variables_of_a_term_are_found_past_its_binders() {
+        let mut f = fixture();
+        // Under three variables: `function (x: u64) -> Vec(#1, x)`, where
+        // `#1` is the variable at level 1 of the scope.
+        let u64_ty = f.u64_ty;
+        let x = f.p.b.binder(Mark::Many, "x", u64_ty);
+        let vec_head = f.p.b.type_con(f.vec);
+        let outer = f.p.b.var(2);
+        let bound = f.p.b.var(0);
+        let body = f.p.b.app(vec_head, &[outer, bound]);
+        let term = f.p.b.pi(&[x], body);
+        let cx = f.p.b.take_cx();
+        assert_eq!(free_levels(&cx, term, Lvl(3)), Ok(vec![Lvl(1)]));
+        assert_eq!(free_levels(&cx, u64_ty, Lvl(3)), Ok(vec![]));
     }
 
     #[test]

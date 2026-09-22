@@ -522,6 +522,8 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("machine", "eq_u64", Builtin::Global(id)) => builtins.eq_u64 = Some(id),
         // The type of a string literal (`lang.md` 2.11).
         ("effects", "Str", Builtin::Global(id)) => builtins.str_type = Some(id),
+        // The token `main` takes and gives back (`lang.md` 5).
+        ("effects", "World", Builtin::Global(id)) => builtins.world = Some(id),
         // A record in memory is its fields in memory, and these are the two
         // names the checker knows that by (`lang.md` 2.10).
         ("memory", "Ptr", Builtin::Global(id)) => builtins.ptr = Some(id),
