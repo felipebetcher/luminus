@@ -130,6 +130,9 @@ codes! {
     /// An `extern` symbol that two declarations, or two instances of one
     /// generic declaration, give different C types.
     EXTERN_SYMBOL_HAS_TWO_C_TYPES = 6006, "an `extern` symbol has two C types";
+    /// A lambda with runtime captures, or a parameter of function type, put
+    /// in a field, a result or a loop state, where only a code address fits.
+    FUNCTION_VALUE_WITH_CAPTURES_STORED = 6007, "a function value with captures is stored or returned";
     /// Something of the language that this compiler does not check yet.
     NOT_BUILT_YET = 9001, "this compiler cannot check this yet";
     /// A term deeper than the checker goes.
@@ -195,6 +198,7 @@ mod tests {
         assert_eq!(Code(6003).to_string(), "LUS6003");
         assert_eq!(MAIN_HAS_THE_WRONG_TYPE.to_string(), "LUS6005");
         assert_eq!(EXTERN_SYMBOL_HAS_TWO_C_TYPES.to_string(), "LUS6006");
+        assert_eq!(FUNCTION_VALUE_WITH_CAPTURES_STORED.to_string(), "LUS6007");
     }
 
     #[test]
