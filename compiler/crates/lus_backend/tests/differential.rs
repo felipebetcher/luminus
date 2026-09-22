@@ -33,9 +33,9 @@
 //! does under rule 5 of `lang.md` 1.3, since the proofs that `below` is
 //! applied to are decided holes and nothing computes on them.
 //!
-//! `answer` takes `start` rather than nothing, since the core evaluates a
-//! call with no argument of a global to the global itself: the test marked
-//! ignored below shows it.
+//! `answer` takes `start` rather than nothing, so that its body has a value
+//! to work on; a call with no argument computes like any other (`lang.md`
+//! 2.3), and one test below runs one.
 //!
 //! The file also runs every program of `compiler/tests/build/` with its facts
 //! checked, and holds the programs the checker must refuse so that erasure
@@ -1783,7 +1783,6 @@ count = function (* start: u64) -> u64 {{
 }
 
 #[test]
-#[ignore = "the lowering refuses a loop with no state as a loop that is not called"]
 fn a_loop_with_no_state_lowers() {
     // A local function of no binders is called where it is written; the
     // lowering reports `Internal` for it.
