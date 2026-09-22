@@ -695,7 +695,7 @@ fn a_type_under_a_binder_that_it_does_not_mention_is_built() {
 #[test]
 fn a_type_that_failed_keeps_its_name_and_has_no_constructor() {
     // The definition keeps a type and no body, so what mentions it is still
-    // checked (`lang.md` section 10), and its constructors are in no side
+    // checked (`lang.md` section 8), and its constructors are in no side
     // table: the name of one is an unknown name and never a crash.
     let out = main("pub Bad = type Bad { c: Nat; ok; };\npub x: Bad = ok;\n");
     assert_eq!(out.codes(), vec!["LUS2001", "LUS1004"]);
@@ -711,7 +711,7 @@ fn a_type_that_failed_and_has_no_self_name_leaves_nothing_behind() {
     // With no self name there is no global to declare before the
     // constructors, so a `type` that fails leaves the item with no type at
     // all, and what mentions it is listed as not checked (`lang.md`
-    // section 10).
+    // section 8).
     let out = main("pub Bad = type { c: Nat; };\npub x: Bad = zero;\n");
     assert_eq!(out.codes(), vec!["LUS2001"]);
     assert_eq!(out.dump, "");

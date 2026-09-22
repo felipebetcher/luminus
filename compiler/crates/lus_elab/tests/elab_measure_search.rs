@@ -11,7 +11,7 @@ use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{ReportedHole, collect, dump, holes, load, top};
 
 /// The disk with one file that is not on it, so that the silent
-/// `import prelude` finds `examples/prelude.lus` and nothing of `examples/`
+/// `import prelude` finds `std/prelude.lus` and nothing of `std/`
 /// is written to.
 struct WithSource {
     path: String,
@@ -97,13 +97,13 @@ impl Out {
 fn run(text: &str) -> Out {
     lus_testkit::with_big_stack(|| {
         let root = lus_testkit::repo_root();
-        let examples = root.join("examples").to_string_lossy().to_string();
-        let path = format!("{examples}/one_measure_of_a_test.lus");
+        let library = root.join("std").to_string_lossy().to_string();
+        let path = format!("{library}/one_measure_of_a_test.lus");
         let files = WithSource {
             path: path.clone(),
             text: text.to_string(),
         };
-        let mut session = load(&files, &[examples], &[path]);
+        let mut session = load(&files, &[library], &[path]);
         collect(&mut session);
         let mut diagnostics: Vec<Diagnostic> = session.diagnostics().to_vec();
         let mut elaboration = top::elaborate(&session);

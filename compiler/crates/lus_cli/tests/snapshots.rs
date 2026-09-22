@@ -14,12 +14,9 @@ use lus_testkit::{repo_root, snapshot};
 #[test]
 fn every_file_of_the_repository_parses_to_its_snapshot() {
     let root = repo_root();
-    let mut files = support::lus_files(&root.join("examples"));
-    files.extend(support::lus_files(&root.join("comparison")));
-    assert!(
-        !files.is_empty(),
-        "no .lus file under examples/ or comparison/"
-    );
+    let mut files = support::lus_files(&root.join("std"));
+    files.extend(support::lus_files(&root.join("examples")));
+    assert!(!files.is_empty(), "no .lus file under std/ or examples/");
 
     // One snapshot is filed under the name of its file, so two files of that
     // name anywhere in the corpus would share one and hide each other.
@@ -67,8 +64,8 @@ fn every_ok_file_parses_to_the_snapshot_beside_it() {
 fn the_folders_the_suites_walk_are_all_there() {
     let root = repo_root();
     for folder in [
+        "std",
         "examples",
-        "comparison",
         "compiler/tests/syntax/ok",
         "compiler/tests/syntax/fail",
     ] {

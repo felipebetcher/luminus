@@ -260,7 +260,7 @@ pub struct HoleSite {
     /// the decision runs at the end of the definition, when it is gone.
     pub hypotheses: Vec<Hypothesis>,
     /// What asked for the hole, when the program did not write the `_`
-    /// itself (`lang.md` section 10).
+    /// itself (`lang.md` section 8).
     pub asked_by: Option<AskedBy>,
     /// One sentence for each limit that kept the scope from being read
     /// whole, which the error of an undecided hole carries.
@@ -1105,7 +1105,7 @@ impl<'s> Ctx<'s> {
     }
 
     /// The same for a hole the program did not write: the checker owes it,
-    /// and the error of such a hole says who asked (`lang.md` section 10).
+    /// and the error of such a hole says who asked (`lang.md` section 8).
     pub fn hole_asked_by(
         &mut self,
         ty: &Value,
@@ -1540,7 +1540,7 @@ impl<'s> Ctx<'s> {
     /// The error of the first cast of `lang.md` 3.4 that stands before a place
     /// and whose equation the checker refutes, when there is one.
     ///
-    /// A definition gives the first error in it (`lang.md` section 10). The
+    /// A definition gives the first error in it (`lang.md` section 8). The
     /// verdict on a cast comes at the end of the definition, so an error the
     /// body raised on the way out would otherwise win over a cast that stands
     /// before it. The equations of those casts are decided here instead, in
@@ -1734,7 +1734,7 @@ impl<'s> Ctx<'s> {
 
     /// Says that an item has no type at all: its definition failed and it
     /// declared none, so every definition that mentions it is not checked
-    /// (`lang.md` section 10).
+    /// (`lang.md` section 8).
     pub fn set_absent(&mut self, item: ItemRef) {
         self.absent.insert(item, ());
     }

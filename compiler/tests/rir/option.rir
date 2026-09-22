@@ -3,7 +3,7 @@
 // function as one value, and taken apart by the `switch` of that function.
 // The arm of `some` takes the field of its constructor.
 // What it stands for: `Option(u64)` of prelude.lus, the shape `vec.get` and
-// `alloc_array` of examples/ give back.
+// `alloc_array` of std/ give back.
 // What it prints: 42, then 7.
 
 variant Dec { yes; no; }

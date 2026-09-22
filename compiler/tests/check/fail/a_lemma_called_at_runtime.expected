@@ -5,5 +5,5 @@ error[LUS4002]: an erased definition or an axiom is used at runtime
    |               ^^^^^^^
    = definition: le_zero
 note: what makes it erased
-  --> examples/prelude.lus:195:5
+  --> std/prelude.lus:195:5
 1 error

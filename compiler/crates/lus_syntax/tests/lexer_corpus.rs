@@ -52,10 +52,10 @@ fn every_lus_file_of_the_repository_lexes_with_no_error() {
     }
 }
 
-/// Every `.lus` file under `examples/` and `comparison/`, sorted by path.
+/// Every `.lus` file under `std/` and `examples/`, sorted by path.
 fn corpus(root: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
-    for folder in ["examples", "comparison"] {
+    for folder in ["std", "examples"] {
         collect(&root.join(folder), &mut found);
     }
     found.sort();

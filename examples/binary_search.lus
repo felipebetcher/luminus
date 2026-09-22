@@ -1,5 +1,5 @@
 // binary_search.lus
-// The Luminus version of binary_search.c and binary_search.rs.
+// The Luminus version of binary_search.c.
 //
 // It follows the Rust file line by line: a half-open range [lower, upper), the
 // same midpoint, the same three-way test. The C file uses a closed range with

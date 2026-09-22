@@ -1,4 +1,4 @@
-//! The error codes of `lang.md` section 10 and their titles.
+//! The error codes of `lang.md` section 8 and their titles.
 //!
 //! A code never changes and is never used again. The first digit is the phase:
 //! 0 syntax, 1 names and modules, 2 types, 3 holes, 4 usage, 5 recursion,
@@ -130,7 +130,7 @@ codes! {
     INTERNAL_ERROR = 9003, "an error inside the compiler";
 }
 
-/// What the code is called: the "Error" column of `lang.md` section 10, word
+/// What the code is called: the "Error" column of `lang.md` section 8, word
 /// for word. A code with no row gives `unknown error`.
 pub fn title(code: Code) -> &'static str {
     match TABLE.binary_search_by_key(&code, |(found, _)| *found) {
@@ -144,16 +144,16 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
-    /// The rows of the table of `lang.md` section 10, as code and title.
+    /// The rows of the table of `lang.md` section 8, as code and title.
     fn rows_of_lang_md() -> Vec<(String, String)> {
-        let path = lus_testkit::repo_root().join("lang.md");
+        let path = lus_testkit::repo_root().join("docs/lang.md");
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
         let mut rows = Vec::new();
         let mut inside = false;
         for line in text.lines() {
             if line.starts_with("## ") {
-                inside = line.starts_with("## 10.");
+                inside = line.starts_with("## 8.");
                 continue;
             }
             if !inside {
@@ -248,7 +248,7 @@ mod tests {
         for (code, _) in TABLE {
             assert!(
                 rows.contains_key(&code.0),
-                "{code} has a constant and no row in lang.md section 10"
+                "{code} has a constant and no row in lang.md section 8"
             );
         }
     }

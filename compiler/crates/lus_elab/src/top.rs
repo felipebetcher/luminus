@@ -2,7 +2,7 @@
 //! in, every item in source order, and the errors of one run.
 //!
 //! Each item gives at most one error, the first one in it (`lang.md`
-//! section 10). A definition that failed keeps its declared type, so the ones
+//! section 8). A definition that failed keeps its declared type, so the ones
 //! that mention it are still checked; with no declared type it is absent, and
 //! the ones that mention it are listed as not checked.
 
@@ -24,7 +24,7 @@ use crate::function::{self, SelfAs};
 use crate::items::ItemRef;
 use crate::session::{ModuleId, ModuleState, Session};
 
-/// One definition that was not checked, and why (`lang.md` section 10).
+/// One definition that was not checked, and why (`lang.md` section 8).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct NotChecked {
     /// The module the definition is in.
@@ -112,7 +112,7 @@ impl<'s> Elaboration<'s> {
 
     /// True when the item gave an error in phase 2, or mentions something that
     /// was not checked. The passes over the core leave it alone: one
-    /// definition gives one error (`lang.md` section 10).
+    /// definition gives one error (`lang.md` section 8).
     pub fn failed(&self, item: ItemRef) -> bool {
         self.failed.contains(&item)
     }
@@ -262,12 +262,12 @@ fn failed(run: &mut Elaboration, item: ItemRef, error: &ElabError, loc: lus_diag
         run.ctx.set_absent(item);
     }
     // An item that failed has had its one error already, so the passes over
-    // the core say nothing more about it (`lang.md` section 10).
+    // the core say nothing more about it (`lang.md` section 8).
     run.failed.insert(item);
     if let ElabError::NotChecked(because) = error {
         let name = item_name(run, item);
         // What is listed is the first name the definition mentions that has
-        // no type (`lang.md` section 10).
+        // no type (`lang.md` section 8).
         let because = match because {
             NotCheckedBecause::Item(other) => item_name(run, *other),
             NotCheckedBecause::Member { module, name } => format!(

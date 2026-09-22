@@ -2,7 +2,7 @@
 //! orders them, and reports the errors of phase 1.
 //!
 //! [`graph::load`] reads the files and builds the [`session::Session`]: every
-//! module in the order of `lang.md` section 10, with its tree, what it imports
+//! module in the order of `lang.md` section 8, with its tree, what it imports
 //! and whether it will be checked. The bodies of definitions are not looked at
 //! here.
 //!

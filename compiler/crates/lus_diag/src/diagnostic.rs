@@ -6,7 +6,7 @@ use crate::codes::Code;
 use crate::span::{FileId, Loc};
 
 /// What an error carries. The `data` fields are what the row of the code in
-/// `lang.md` section 10 says it shows, in the order they are printed.
+/// `lang.md` section 8 says it shows, in the order they are printed.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Diagnostic {
     /// The number of the error.

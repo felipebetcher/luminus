@@ -406,7 +406,7 @@ fn inductive(
     }
 
     // The bodies are elaborated in source order, so that the first error of a
-    // definition is the first one its author wrote (`lang.md` section 10).
+    // definition is the first one its author wrote (`lang.md` section 8).
     let mut made: Vec<(usize, BranchData)> = Vec::new();
     let mut default_body: Option<TermId> = None;
     for (place, case) in cases.iter().enumerate() {
@@ -1167,7 +1167,7 @@ fn no_constructors(ctx: &mut Ctx, ty: &Value, origin: Origin) -> ElabError {
 }
 
 /// What a value that is no inductive type and no tuple type is, in words
-/// (`lang.md` section 10).
+/// (`lang.md` section 8).
 fn what_it_is(ty: &Value) -> &'static str {
     match ty {
         Value::Pi(_) => "a function type",
@@ -1271,7 +1271,7 @@ fn no_branch_for_tuple(ctx: &mut Ctx, at: Origin) -> ElabError {
 }
 
 /// LUS2003: a branch that can never be taken because an earlier one covers it
-/// (`lang.md` section 10).
+/// (`lang.md` section 8).
 ///
 /// `covered` is that earlier branch. The message says "is a variable here"
 /// only when its pattern is a bare name that the matched type has no

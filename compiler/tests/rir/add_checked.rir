@@ -1,7 +1,7 @@
 // add_checked.rir
 // What it shows: `add checked` both ways. Constructor 0 holds the sum when it
 // fits, constructor 1 holds nothing when it wraps. The sum is unsigned.
-// What it stands for: `add_u64_checked` of examples/machine.lus, which a
+// What it stands for: `add_u64_checked` of std/machine.lus, which a
 // program uses where it has no proof that the sum is below 2^64. Where it has
 // the proof it writes `add nowrap` instead, as sum_loop.rir does.
 // What it prints: 5, then `overflow`.

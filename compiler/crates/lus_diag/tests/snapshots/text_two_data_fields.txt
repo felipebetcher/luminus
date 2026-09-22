@@ -1,5 +1,5 @@
 error[LUS3001]: an arithmetic hole fails: the measure does not go down
- --> examples/data.lus:1:6
+ --> std/data.lus:1:6
   |
 1 | loop go (i = 0) unbounded {
   |      ^^

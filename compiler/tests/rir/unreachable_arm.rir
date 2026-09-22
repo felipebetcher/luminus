@@ -4,7 +4,7 @@
 // gave; under `--no-attributes` the emitter traps on them instead, and
 // neither trap is reached.
 // What it stands for: a `match` whose impossible branch is `match absurd { }`
-// (lang.md 5), and the `abort` of examples/effects.lus, whose unbounded loop
+// (lang.md 5), and the `abort` of std/effects.lus, whose unbounded loop
 // after `exit` never runs a turn.
 // What it prints: 7. The status is 3.
 

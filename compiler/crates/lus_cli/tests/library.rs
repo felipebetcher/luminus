@@ -1,5 +1,5 @@
-//! The library: every `.lus` file of `examples/` and of `comparison/`, run
-//! twice against the real `examples/` as its root.
+//! The library: every `.lus` file of `std/` and of `examples/`, run
+//! twice against the real `std/` as its root.
 //!
 //! `dump core` gives the core terms the file elaborates to, and its snapshot is
 //! `compiler/tests/elab/dump/NAME.core`. `check` gives what the checker still
@@ -151,12 +151,9 @@ fn reported(text: &str) -> Vec<(String, String)> {
 /// one name anywhere in it would share a snapshot and hide each other.
 fn library_files() -> Vec<PathBuf> {
     let root = repo_root();
-    let mut files = support::lus_files(&root.join("examples"));
-    files.extend(support::lus_files(&root.join("comparison")));
-    assert!(
-        !files.is_empty(),
-        "no .lus file under examples/ or comparison/"
-    );
+    let mut files = support::lus_files(&root.join("std"));
+    files.extend(support::lus_files(&root.join("examples")));
+    assert!(!files.is_empty(), "no .lus file under std/ or examples/");
     let mut names = BTreeSet::new();
     for path in &files {
         let name = support::stem(path);
@@ -175,13 +172,13 @@ fn into(path: &Path, kind: &str) -> PathBuf {
         .join(format!("{}.{kind}", support::stem(path)))
 }
 
-/// Runs one command on one file of the library, with `examples/` as the root,
+/// Runs one command on one file of the library, with `std/` as the root,
 /// and gives the exit status, standard output and standard error, all written
 /// the way the repository writes its paths.
 fn run(command: &[&str], file: &Path) -> (u8, String, String) {
     let mut args: Vec<String> = command.iter().map(|part| (*part).to_string()).collect();
     args.push("--root".to_string());
-    args.push(repo_root().join("examples").to_string_lossy().into_owned());
+    args.push(repo_root().join("std").to_string_lossy().into_owned());
     args.push(file.to_string_lossy().into_owned());
     let settings = lus_cli::Settings::default();
     let mut out = Vec::new();

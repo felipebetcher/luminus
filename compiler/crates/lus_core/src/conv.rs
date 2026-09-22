@@ -90,7 +90,7 @@ impl Conv {
 }
 
 /// One step into a value, for the path of a [`Conv::Different`]. This is what
-/// the type mismatch error of `lang.md` section 10 walks.
+/// the type mismatch error of `lang.md` section 8 walks.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Step {
     /// The argument at this place of a call, or of a constructor.
@@ -147,7 +147,7 @@ pub enum ConvMode {
 /// Where a comparison stands and what made it: the binders the two values are
 /// under, whether this is the speculative attempt, and the use that asked. The
 /// origin goes on the level edges, so that a universe cycle can say which use
-/// made each of its steps (`lang.md` section 10).
+/// made each of its steps (`lang.md` section 8).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct ConvAt {
     /// How many binders the two values stand under.
@@ -1381,7 +1381,7 @@ mod tests {
         );
         assert!(matches!(answer, Ok(Conv::Equal)));
         // `a = b` is the two edges `a <= b` and `b <= a`, and a cycle through
-        // one of them says which use made the step (`lang.md` section 10).
+        // one of them says which use made the step (`lang.md` section 8).
         assert_eq!(levels.edge_count(), 2);
         assert!(
             levels.edges().iter().all(|edge| edge.origin == Origin(7)),

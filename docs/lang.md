@@ -1,9 +1,10 @@
 # Luminus
 
 A small dependently typed language with linear resources and zero-cost proofs.
-This file is the reference. The `examples/` folder holds the standard library
-and a `Vec` written in the language (`.lus` files); the reference points to them
-instead of repeating their code.
+This file is the reference. The `std/` folder holds the standard library and
+`examples/` holds whole programs, all `.lus` files; the reference points to
+them instead of repeating their code. The reasons behind the rules are in
+`rationale.md`, under the same section numbers.
 
 ## 0. Principle
 
@@ -855,8 +856,7 @@ one instruction (section 5).
 
 A field path binds tighter than every operator: `vector.len < vector.cap`.
 `/` binds tighter than `+` and `-`, which bind tighter than `<` and `==`.
-Arithmetic is left associative. `/` takes only the literal `2` for now
-(section 8).
+Arithmetic is left associative. `/` takes only the literal `2` for now.
 
 `+` does not wrap and does not trap. It compiles only when the checker proves
 that the sum fits, and when it cannot, the error is the counterexample. Where the
@@ -1492,8 +1492,8 @@ free.
 
 ## 6. System library
 
-All of it is `extern` and `axiom` declarations plus definitions. Details are
-in `examples/`.
+All of it is `extern` and `axiom` declarations plus definitions. The library
+is in `std/`; the programs are in `examples/`.
 
 | File | Contents |
 |---|---|
@@ -1508,8 +1508,9 @@ in `examples/`.
 | `hello.lus` | a `main` |
 | `rc_main.lus` | a `main` that shares a `Vec` through two `Rc` handles |
 
-The `comparison/` folder holds one program, binary search, in C, Rust and
-Luminus. The C and Rust files are copied unchanged from Rosetta Code.
+`binary_search.lus` in `examples/` is binary search, next to
+`binary_search.c`, the same program in C copied unchanged from Rosetta Code.
+The C file is what the compiled loop is measured against.
 
 The pattern for machine operations is always the same: a proof of "no
 overflow" as an erased argument, and a tuple result carrying the equality
@@ -1525,144 +1526,7 @@ Allocation returns an `Option`, because `malloc` can fail, and a `Block`
 next to the permission, because freeing takes the whole block and a
 permission can be cut into parts.
 
-## 7. Decisions
-
-Recorded so the reasoning survives.
-
-| Decision | Reason |
-|---|---|
-| A binder with no mark is erased, and `0` is never written | 264 of the 445 marks in the library were `0`. Without them the marks of a signature are exactly what exists at runtime, which is the first thing a reader of low-level code wants to see. One spelling, and a forgotten mark fails safe: the first runtime use is an error. |
-| QTT with multiplicity only on binders | The older design classified types by multiplicity too; that duplicated what binders already say. |
-| No `Prop` universe; proofs are `0` values | One concept fewer. What is lost is definitional irrelevance, and it shows where a proof is an argument inside an index: `nth(items, index, in_bounds)` in the result of `get`. Two reads of one index then speak of two proofs. A lemma per such function closes it, `nth_same` in the prelude, and it is proved once. |
-| `Type` always erased; monomorphization | No runtime type descriptors. |
-| Marks written on signatures only | A signature is what a caller reads, and most have no body. Bindings and erased definitions are inferred by counting; the token rule makes that safe. |
-| Two words for what is assumed: `extern` exists at runtime, `axiom` does not | One word was tried. It left two facts outside the source: that `Heap` has no size and `u64` has, and that `split` is no instruction and `flush(world)` is a call. The checker needs the first for `NoSize`, so it cannot sit in a backend table, and neither can be read off a type. Both words are the trust boundary, and a search for them finds all of it. A `type` with a private constructor and no fields would need no word, and would hide an axiom about memory as ordinary code. |
-| Lemmas are proved, not assumed | An unproved lemma is an axiom in disguise. |
-| Copyable scalars via `*` binders | The QTT-native way. `Copy(T)` stays a marker for `read`. |
-| Allocation consumes a `Heap` token, separate from `World` | Closes the "resource from nothing" hole; keeps memory libraries independent of effects. |
-| No keyword for non-termination on definitions; the loop says `unbounded` | Totality is still the default and dropping it is still visible, at the loop that drops it. Whether a definition may not end follows from that and is inferred. Writing it on every caller up to `main` added nothing. A `function` recurses structurally or not at all. |
-| `pub` per name and per constructor, private by default | Resources only leave through exported consumers. |
-| One `type` construct, constructor result type optional | Record, variant and empty are the same thing with one, many or no constructors. |
-| Implicit iff erased and mentioned later; type formers explicit | What the checker can find, you do not write; what identifies a type, you always write. |
-| Constructors omit type parameters | Otherwise every `nil` needs its type. |
-| `;` ends every statement, `,` separates lists | One rule, trivially parsed. |
-| Nested patterns as surface sugar | Core stays one level. |
-| Literals typed by expectation; `nat(literal)` reduces | Removes the `zero_u64`/`nat_zero` axioms and their casts. |
-| `succ_u64` requires `succ(nat(x)) < 2^64` | The earlier `nat(x) < 2^64` was always true and did not prevent overflow. |
-| Pattern bindings, with and without `else` | Most nesting came from taking apart types with one constructor. Both forms are defined by `match`, so the core does not grow. |
-| The checker decides linear arithmetic; nothing else is automated | Bounds and overflow are most of what machine code proves, and the fragment is decidable: a proof or a counterexample, never a timeout. It lives in the erased layer, so it hides nothing that runs. |
-| The arithmetic procedure emits a certificate, and a small checker verifies it | A unary derivation about `2^64` cannot be written down, and that was the reason to trust the whole procedure. A certificate needs no such derivation: it is sums, divisions and case splits over big integers. The complete search is thousands of lines and the certificate checker is a page, so the trusted part shrinks by that much. Rocq's `lia` is built the same way. |
-| `Nat` kept in binary by the checker | Needed by decided arithmetic, and it turns `pow2_64` from an extern into a literal. |
-| A decided proof is written `_`; the keyword `arith` is gone | `_` already meant "the checker finds it", and operators already asked for these proofs without a word. One spelling also covers a later procedure for `List`. In a runtime position a hole is still unification only, so no value that runs is ever guessed. |
-| Tuple types replace the pair types of the library | `Pair`, `Sigma`, `Exists`, `Refined` and `Pack` were one idea, fields with marks where a later one may depend on an earlier one, written five times with predicates encoded as lambdas. Signatures are what a person reads, and they were the ugliest part. |
-| A tuple field is named through the tuple's self name, never bare | Rebinding makes results reuse parameter names, so a bare name would let a field hide a parameter silently. Same mechanism as `function self` and `type Self`. |
-| `tuple` is a keyword, not a form of `type` | A `type` whose body lists fields was tried on paper and read as a nominal declaration; tuples are structural. Constructor fields keep bare names. |
-| Lambdas stay in runtime code, with capture | Most of what a body uses here is erased context. A named function restates every hypothesis in its signature; a lambda captures them for free. |
-| Capture follows multiplicity: `*` lambdas capture `*` and `0`, `1` lambdas capture anything | The binder already says what Rust needs `Fn` and `FnOnce` for. `FnMut` is state in and out, because mutation is rebinding. |
-| `1` on a lambda means exactly once | No implicit destructors: an unused owned lambda would strand its captures. In exchange `1 body` proves the body ran. "Maybe call" takes `* f` plus explicit state, and a choice between consuming paths is a `match`. |
-| A function value is a code address plus captures by value; static dispatch is not guaranteed | The C trade: what you read is what runs, and the optimizer removes the indirection when it sees the target. A keyword for compile-time parameters and placement rules in the style of Futhark were both considered and rejected as more language than the gain was worth. |
-| Operators for machine integers only, fixed table | Each is one instruction and none can be a user call, which was the reason operators were left out. `+` compiles only with a proof that it fits. |
-| `loop` is a function called where it is written; the back edge is a call | A loop must give, at the back edge, the new value of every state variable and the new proof of every fact about them. There is no SMT solver to find those proofs again, so they are passed by hand, and an argument list is where they go. It is also what the backend builds: a block with parameters. ATS has both forms and recommends this one. |
-| No mutable variables | The type of a resource is its state and changes at almost every operation: `perm` has four types in `push`. An assignment that may change the type is a rebind. Mutation that is real is in memory, through `write`. |
-| The name of a `loop` is callable in tail position only, and that is checked | Constant stack is what makes it a loop, so the reader must not have to check it. There are no implicit destructors, so nothing runs after the call and every syntactic tail call is a real one. A `function` may still recurse on the stack. |
-| Loop state carries no marks, and types only where they are the invariant | Section 1.2 already says marks are written where there is no body. The type of the first value is right whenever it mentions no other state variable. A wrong guess is a type error at the first call, never unsound. A variable that is only passed on has no use to count, since that use counts at its own mark. It is `1` exactly when erasing it would strand its first value, which only a loop with no exit can do. |
-| Every loop says how it ends, and `decreases _` tries a fixed list of measures | A loop with no clause is an error, so termination is never dropped by forgetting. Writing the width of a range on every loop is noise, so the checker may be asked. The list is finite and each check is decided: a hole like any other, filled or "cannot infer". |
-| `decreases` is sugar over `Acc` in the prelude, and the proof is a hole | The core keeps one kind of recursion, and the trusted base does not grow: termination is a library, like memory. The word is the one Dafny, Verus and F\* use, which is what the target writer has seen. A symbol was considered: the grammar grows by the same production, and `<-` already means bind or assign elsewhere. |
-| No `for` and no iterator protocol in the language | `for x in v` calls a user's `next` that nobody wrote down, and finding that `next` is instance search. An iterator over a `Vec` is a resource, so every exit has to say where it goes, and then it is loop state. The bounds check that iterators remove in Rust is already gone here. A protocol can be a library convention used inside a `loop`. |
-| Freeing takes a `Block` token next to the permission | `split` cuts a permission into parts, and each part has the type of a small block. With the permission alone, `free_array` accepted one half and the other half still wrote into the freed memory. The token comes from the allocation, says how many cells it has, has no size, and cannot be cut. ATS does the same with `mfree_gc_v`. |
-| Allocation returns an `Option` | `malloc` can fail, so an extern that always returns a permission has a false type, and every guarantee rests on the externs being true. A primitive that reports failure also costs nothing over one that stops: stopping is `abort` in the `none` branch, and the reverse cannot be written. |
-| No extern returns `Empty`; `abort` is a definition with an `unbounded` loop | In an erased position every count is 0, so a proof could call such an extern on the shadow of a `World`. A definition that may not end is never erased, so its `Empty` only exists where it runs. A `match` with no branches agrees with any usage, which is what lets the owned values in scope stay where they are. |
-| What may not end is never erased, as an expression too, and a mention counts like a call | Both gaps gave a closed proof of `Empty`: an `unbounded` loop in a binding with no runtime use was inferred `0` and never ran, and `apply(spin)` mentions `spin` without calling it. |
-| `close` in `pool.lus` needs a share outside | A pool closed with none can never be opened again. With a content family that ignores its index that was a function that drops any owned value, and with it went "no leak", "the body ran" for `1 f`, and "a handle cannot be forgotten". |
-| The backend's table only says which externs are instructions | "One instruction" for `+` and "an extern becomes an external symbol" could not both hold. An instruction is something the backend knows how to emit, so that knowledge is its own. What produces nothing is an `axiom` and is in the source. An extern outside the table is a C symbol. |
-| Every runtime binder has a layout that erased values cannot change | Without it "inductives get a fixed layout" and "`cast` compiles to its argument" do not follow: a type computed by `match` on an erased `Nat` has two sizes. |
-| Pattern unification, plus argument by argument on stuck calls for erased unknowns only | `vec.lus` needs `append(left, right)` solved against a known `append`, and two checkers would disagree on it. The extra step can pick one solution among several, which is harmless where nothing runs and is never done where something does. |
-| `nat_inj` is assumed, and `Not(Eq(u64, a, b))` is read as numbers | It is true of the machine and cannot be proved, since `u64` and `nat` are extern. Without it the `no` branch of `==` tells the arithmetic nothing. |
-| `Self` inside another former: polarity is computed for a `type`, and a declared former is positive in its `Type` parameters only | Coq and Agda compute it for nested inductives, and Agda lets a postulate declare it (`POLARITY`). Here the declaration already is "what the checker assumes", so it needs no annotation, and for `CellPerm` and `Ptr` it is true. Any other argument is rejected: `Share(region, R)` with `Self` inside `R` would let a pool hold its own last share and strand its content. |
-| `NoSize` is a judgment the checker decides, not a keyword on the type | ATS has `dataview` and Verus has `tracked`. Here it is a proposition filled by a hole, like `Copy` and like arithmetic: written where it is demanded, so the error is there, and no new construct. The rule that constructors must not unify is what tells `Dec`, which needs its tag, from a permission with two shapes, which does not. |
-| `Ptr(T)` is typed, and a record in memory is its fields in memory | `p->next` has to be one load. Without it a field is read by reading the record, which costs instructions and needs `Copy` of the whole. As a library it takes one hand-written axiom per record saying where each field is, and a wrong offset there is a memory bug in the trusted base. VST (`field_at`) and RefinedC build it in for the same reason. The cost: the checker knows `Ptr` and `CellPerm` by name, and field order is a commitment, as in C. |
-| Fractions on memory permissions now, and no borrowing construct | Two readers, static data and threads all need a read-only part of a permission. Adding the index later changes every memory signature and every client; now it costs the word `whole` in a type. Fractional permissions are settled theory (Boyland; VeriFast, Viper). A lambda that receives the borrowed value does not work here, because its body is never in tail position. |
-| Equalities are decided by congruence closure and emit a term | The chains of `trans`, `sym` and `cong` were the longest proofs in `vec.lus`, and language models do worst where every step is an explicit proof term: on the same tasks, 27% in Lean, 44% in Verus and 82% in Dafny (Bursuc et al., 2025). Verus has a solver and sits in the middle, so automation is not the whole story, but the routine steps are where it helps. Congruence closure is decidable and complete for ground equations, and its output is checked by the core. A normalizer with built-in `List` rules was considered: the rule set is a choice that can be wrong, and the closure needs none. |
-| A mismatch between equal types is closed by the checker | It only acts where there was an error, only with decided procedures, and only on erased arguments, so nothing that runs is affected and failure is the old error plus the equation. It removes the casts whose target type is already written. |
-| `import module (names);`, qualified by default, never everything | No quotes and no extension: a module is a file. A form that imports everything makes adding a `pub` name a breaking change and hides where names come from. `.` serves for modules and fields, and a binding may not take a module's name, which is the one way Go gets that wrong. The prelude is always in scope because the checker already knows its names. |
-| Constructors are looked up in the type that is expected or matched | Type parameters already came from there. It removes qualified constructor names, lets two types share a name, and stops an unrelated constructor in scope from capturing a pattern variable. |
-| An unreachable branch is an error, and that covers a misspelled constructor | With fields a misspelling is already an error. Without, it is a catch-all, and either a later branch is unreachable or it covers exactly the intended case with no refinement. A lexical class for constructors was the alternative: types and constructors share a namespace here, so it ends in `MkVec`. Rust denies `bindings_with_variant_name` by default for the same class of bug. |
-| `decreases` on a `function`, and `Acc` over any order | The same sugar as on a loop. `Acc(T, less, x)` with `Lex` and `wf_lex` gives lexicographic measures as a library, which is how Coq and Lean do it. |
-| A tail call inside a recursion cycle is a jump | The stack only grows without bound through recursion, and the cycles are known from self names and forward declarations. No keyword and no new error. |
-| An owned parameter that is returned is updated in place | Consume-and-return is the only way to read, so it has to be free for a record of any size. Ownership gives the exclusivity that `inout` needs in Swift and Hylo. |
-| Record update is gone | `v.field = e;` followed by `v` says the same, with no special rule for a listed owned field. No example used it. |
-| No loop call that names only what changed | A second spelling of a call. Repetition costs a language model little and ambiguity costs it a lot. |
-| No unnamed tuple fields, no `()` for `Unit`, no `in` clause on `match` | Two spellings of one type; one more production for one line of prelude; indices are unified, and a helper function covers the stuck case. |
-| Integers: one type per width, no implicit conversion, `Int` in the prelude, wrapping by name, `*` for the product | C's promotions are a known source of bugs, and Zig, Rust, Austral and Verus have none. Wrapping is rare, so it is `add_wrap_u64` and not an operator. `*` cannot be confused with the mark: a mark starts a binder and an expression never starts with `*`. `/` and `%` by a literal stay decided; a product of two variables does not, and takes a proof or `mul_u64_checked`, as in Verus, which turns nonlinear arithmetic off by default. The library part is not written yet (section 8). |
-| Library names: `Ptr`, `CellPerm`, `ArrayPerm`, `CellState`, `as_cell`, `as_array` | They were `Loc`, `PointsTo`, `Arr`, `Mem`, `cell`, `uncell`. A name says what the thing is, in the words of C, Rust, Lean or Verus where they have one. An address with no permission is a raw pointer, and `null` already said so. `Arr` read as the array itself, and it is a permission of no size. `PointsTo` is the name of a relation, and with `T` first it did not read as one. Every variable of these types was already called `perm`. `cell` is what a program calls a variable. The names of Lean, Coq, Agda and Rust stay as they are: `Eq`, `refl`, `Acc`, `Dec`, `Option`, `Vec`. |
-| No prefix on exported names; the module qualifies | `rc_new` and `pool_new` had a prefix because there was no import, and `vec.lus` had none, so `push` of two libraries collided. Now it is `rc.new`, `pool.open`, `vec.push`, as in Go and Zig. A file lists the names it wants bare, which is how `vec.lus` uses the memory operations. |
-| Errors are part of the reference | The writer is a language model, and what it reads back decides whether it can fix its code (section 10). |
-| Field paths, with usage counted per path | Taking a record apart and building it again to touch one field was most of the text in `vec.lus`. A record is its fields, so ownership splits by field. It is defined by the irrefutable binding and the constructor, and it closed a gap: record update did not say where a replaced owned field went. |
-| The trusted parts of the checker are listed in section 0 | "`extern` and `axiom` are the only trust boundary" was true of a program and silent about the checker. Binary `Nat`, the record-in-a-cell rule, the certificate checker and the instruction table are all believed, and a reader should not have to find that out. |
-| Universe levels: one constraint graph, no cycle through `<`, no level polymorphism | It is the oldest algorithm that works (typical ambiguity in Coq) and fits in a page. Level polymorphism buys the use of one definition at two levels that depend on each other, which no library here does, and costs level variables in every signature of the core. Levels are erased, so a later change cannot reach a running program. |
-| The extra unification step is taken last, first equation in source order, left to right, never undone | The earlier text said two checkers would disagree. Backtracking would find more solutions and make the result depend on the search. A fixed order gives one solution or one error, and the error names the equation. |
-| Index unification has five rules, and an open equation is an error | "A branch that cannot unify is omitted" and "a branch that can never be taken is an error" both need an exact answer. An incomplete procedure that guesses is unsound one way and rejects good code the other. The rules are Agda's without its extensions, and what they cannot decide goes to a helper function or a lemma, where the program says it. |
-| "A piece" is defined by patterns, paths, transparent bindings and applied function fields | It is what stops erased code from proving `Empty`, so it cannot be a sketch. The definition is the syntactic one of Coq's guard without its special cases. What it rejects takes `decreases`, which is the general tool. The core checks the recursion and keeps it, because the backend needs the function as written. |
-| Erased inference: three kinds of error mean "erased", and a cycle is a fixpoint | "Fails only because of erased-mode operations" needed the list. A runtime use of a `0` name belongs in it: without it a lemma with unmarked parameters that returns one of them is an error and not an erased definition. |
-| Where a constructor and a definition share a name, the expected type decides | `half` is both in the library. Patterns already worked this way, and an expression that follows another rule would be the surprise. The definition stays reachable through its module. |
-| Congruence only at positions that nothing depends on | `cong` cannot be stated for a position that a later type mentions without an equality between values of two types, and that brings a second equality, its lemmas and uniqueness of identity proofs into the core. Lean pays that price. Here the dependent positions are the indices of `nth` and its kin, and a lemma for each was already the rule (`nth_same`). |
-| A `decided` term is equal to any other with the same goal | The procedure can find different certificates for one goal, and a term that depended on which would make two reads of one index differ by luck. These goals are facts about numbers with nothing to tell their proofs apart, so nothing is lost. It is not a `Prop` universe: a proof written by hand is still compared as a term. |
-| The cost of `sub` is stated, and there is no limit on it | A limit on case splits would be a third outcome next to the proof and the counterexample, and 3.1 promises two. Lazy splits and setting aside unrelated hypotheses keep every library goal small. A goal that is slow has many truncated subtractions in it, and the repair is visible: fewer hypotheses in scope, or a lemma. |
-| An inserted cast goes one position at a time, and stops where a family is not a type | Finding which occurrences to abstract is higher-order and has no best answer. One position at a time has one answer. Every cast that the library lets the checker insert has this shape. |
-| The core has projection, and paths are projections | The first text made a path a hidden pattern binding, so that the core had nothing new. But a path inside a type, as in `Lt(nat(vector.len), nat(vector.cap))`, has no block to put a binding in, and a binding changes what the checker knows about `v` while a read of one field should not. Projection without an eta rule is the small addition: it computes on a constructor and is stuck on a variable. |
-| A path on a permission needs the stored value taken apart, and the core has no eta rule for records | The other way was to make every record equal to its constructor applied to its fields, in the conversion check. That is a rule in the trusted core for the sake of one line, and the line (`node(item, next) = stored;`) is erased and says what the program relies on. |
-| Layout is the C struct of the target, padding included | "Laid out as a C struct" already meant it. Said in full because `ptr.field` is an offset and an `extern` symbol reads the same bytes. |
-| A recursive call may not build a lambda over a function value | The struct of a lambda is a type that monomorphization copies the callee for. A lambda that captures the function parameter it sits under has a larger type at each turn, which is polymorphic recursion in another form. Rust meets the same limit and reports it as a recursion depth. |
-| A top-level name is in scope after it is written, imports come first, one `import` for each module | The library was already written this way. One order to read a file in, and a name that is used before its line is a spelling mistake far more often than a plan. Mutual recursion has the forward declaration. |
-| A body belongs to the nearest `function` | `function (x: A) -> function (y: B) -> C { ... }` has two readings and a parser has to pick one without looking at types. The inner one is what a reader expects of a closing brace, and parentheses say the other. |
-| Tokens: `//` comments, decimal numbers, six string escapes, fifteen reserved words | The grammar used all of them and defined none. One spelling for each thing: no block comment, no digit separator, no second base. Other bases come with the integer layer if bytes need them. |
-| One error for each definition, stable codes, JSON by line | A model repairs a root cause better than its echoes, and most errors after the first in a dependently typed definition are echoes. Retries help little after the first few (DafnyBench), so the first message has to be complete. A code that never changes lets a model, and a test, name an error without matching prose. |
-| A name or a path is taken apart at its own mark; any other scrutinee is bound first | One rule for `match e`, `pattern = e;` and a path: the mark of a temporary is inferred like the mark of any binding, so nothing new is learned for it. It also makes a catch-all name the value and not compute it twice. |
-| A binding whose value may not end is at least `1` | The value runs, so what it returns exists. Dropping it without a word would be the one silent leak in the language. `match absurd { };` is one line. |
-| Three codes for "this only works erased" | A model has to tell "I forgot a mark" (LUS4001 at `0`) from "this lemma cannot run" (LUS4002) and from "this value is not there to look at" (LUS4003). The repairs differ: add a mark, move the call into a type or a proof argument, or pass a runtime test. |
-| Codes that start with 9 are limits of the compiler | A model that reads LUS2001 repairs its program. One that reads "too deep" or "not built yet" must not: nothing in the program is wrong, and a repair would make it worse. A family of its own says so in the first digit. |
-| An argument by name may stand anywhere in the list, and the order of arguments by name does not matter | The writer is a model; a rule "the argument that gives the type must come first" is one more thing to guess, and a wrong guess is an error that has nothing to do with the program. Agda and Lean postpone an argument whose type is not known yet for the same reason. The cost is nil: the term keeps the order of the parameters. |
-| An equation that waits to the end is "cannot infer", not a mismatch | It waits because an unknown is open, and nothing showed its two sides different. "Type mismatch" between two types with unknowns in them sends the writer to repair a type that may be right. "Cannot infer", at the hole or the call that made the unknown, with the waiting equations, says what to write: the argument by name. |
-| A runtime unknown is solved only by what holds where it stands | In the branch where `b` is `a`, `?m = succ(a)` and `?m = succ(b)` are the same equation, and outside it they are two programs. An erased unknown may take either: it is checked and never runs. A runtime one that takes either makes what runs depend on how an equation was spelled. So it waits, and "cannot infer" asks the writer for the value. |
-| Inside a constructor only the parameters of the type are names | A field of a constructor is kept under the parameters, which every value of the type shares. An index differs from value to value, so its name in the header could only mean a hidden field of each constructor that uses it. Hidden fields are what this language does not have: the constructor writes `k: Nat` and the reader sees it. |
-| A constructor has one branch, and a nested pattern covers its type alone | Branches that overlap on a constructor (`succ(zero)`, `succ(succ(k))`) need a pattern matrix, whose output no longer looks like what was written. One branch for each constructor keeps the core `match` the source `match`, and the writer of the inner case analysis sees it as a `match`. |
-| The index of `split` and `join` is erased and implicit | An axiom that produces no code takes no runtime value (section 2.2), and `split_at` is only read by the types. It is mentioned in a later parameter, so it is implicit (2.3): the proof `split_ok` names it when it is a lemma, and a call whose proof is a hole writes `split_at: vector.len`. |
-| A hole of a function type to a proposition is decided under its parameters | `pool.new` asks for `flat: function (shares: Nat) -> NoSize(R(shares))`, a fact about every `shares`. Writing a lambda around `_` says nothing the type does not say already, and the parameters are hypotheses like the variables in scope, which the decision already reads. |
-| A function with a `1` or `*` parameter is never inferred erased | Inference exists so that a lemma, whose parameters carry no mark, needs no keyword. A marked parameter says the opposite: uses are counted, so the function runs. Reporting the three erased kinds there puts the error at the mistake. Left to inference, the mistake would erase the function, then each caller in turn, and surface far away or never, since `main` itself takes `1 world`. |
-| A runtime `match` with no branch on an erased value is allowed when no constructor fits | The value cannot be, so there is nothing to look at and nothing to run: the match is the refutation, as `nth` refutes `Lt(n, zero)`. Which constructors fit is what section 2.6 already decides for every branch, so the rule reads that table and adds no new one. |
-| A hypothesis about a family of types counts for each of its instances, found by first-order matching | `pool.new` cannot name the one type its content has, only every `R(shares)` at once (section 3.3). Matching with the parameters of the hypothesis as the only unknowns is decided and never solves a name of the program; unification would, and "does this hypothesis cover this type" must not. |
-| In the size check of an axiom every binder of a list counts, whatever its order | A call gives every argument of a list at once, so `content` before `flat` is the same fact as `flat` before `content` (section 2.2). Ordering by hand would make the writer reorder a signature for the checker's sake. |
-
-## 8. Open
-
-No rule is open. What follows is decided (section 7) and not written yet.
-
-- `pop` for `Vec`, and a way to empty a `Vec` of copyable elements. Until
-  then only an empty `Vec` can be freed.
-- The congruence closure of 3.2 reads a call of a definition as it is
-  written, so two calls that are convertible only after unfolding
-  (`twice(a)` against `add(a, a)`) are two leaves it does not identify, and
-  3.1 sees them as two atoms as well. Whether the closure should unfold a
-  definition once, and at what cost, is open.
-- The integer layer: the other widths, `Int`, the wrapping operations,
-  `mul`, `div` and `mod` on `Nat` with their externs, and the rows of the
-  operator table for `*`, `%` and `/` by any literal. The decided fragment
-  grows with them by `div` and `mod` by a literal.
-- A source of `frozen` data. The bytes of a `Str` need a byte type, which is
-  the item above. Only static data is born frozen: a heap block that was
-  frozen could never be freed, since `free_array` wants `whole`, and its
-  `Block` would have nowhere to go.
-- A `type` inside a function that mentions a variable of the function. The
-  type would have to take that variable as one more parameter. Until then
-  the compiler says LUS9001, and a local `type` that mentions nothing
-  outside itself works.
-- Views of the containers over half a permission, so that two parts of a
-  program read one `Vec`.
-- A lint for `*` on a field whose type is a resource. The checker cannot
-  tell a resource from data, since both are declared types, so this is a
-  tool and not a rule. The error already shows where the value is built.
-
-## 9. References
+## 7. References
 
 Theory the core follows:
 
@@ -1687,7 +1551,7 @@ Theory the core follows:
 - Besson, *Fast Reflexive Arithmetic Tactics: the Linear Case and Beyond*,
   TYPES 2006. An untrusted search and a checked certificate, as in 3.1.
 - Bursuc et al., *A benchmark for vericoding: formally verified program
-  synthesis*, arXiv 2509.22908, 2025. The numbers in section 7.
+  synthesis*, arXiv 2509.22908, 2025. The numbers in `rationale.md` 3.2.
 
 Systems the externs come from:
 
@@ -1702,7 +1566,7 @@ Systems the externs come from:
 - Austral. Consumption rules and token sequencing without GC.
 - Clean. `World` as uniqueness token.
 
-## 10. Errors
+## 8. Errors
 
 The writer is a language model, and what it reads back decides whether it
 can repair its code. So what each error carries is part of the reference.
@@ -1793,7 +1657,7 @@ the real output:
 ```
 {"code": "LUS3001",
  "error": "an arithmetic hole fails",
- "file": "comparison/binary_search.lus",
+ "file": "examples/binary_search.lus",
  "start": {"line": 75, "column": 26, "offset": 3601},
  "end": {"line": 75, "column": 62, "offset": 3637},
  "message": "the measure does not go down",

@@ -152,19 +152,19 @@ fn two_spellings_of_one_path_are_one_module() {
 
 #[test]
 fn a_file_is_named_by_the_root_that_holds_it_most_closely() {
-    // `lus check --root . examples` over a library that holds `prelude` and
-    // `machine`: the closest root is `examples`, so the files are `prelude`
+    // `lus check --root . std` over a library that holds `prelude` and
+    // `machine`: the closest root is `std`, so the files are `prelude`
     // and `machine`, the names their own silent imports reach them by. Named
-    // by the first root they would be `examples.prelude` and
-    // `examples.machine`, which import themselves.
+    // by the first root they would be `std.prelude` and
+    // `std.machine`, which import themselves.
     let session = bare(
         &[
-            ("examples/prelude.lus", ""),
-            ("examples/machine.lus", ""),
-            ("examples/hello.lus", ""),
+            ("std/prelude.lus", ""),
+            ("std/machine.lus", ""),
+            ("std/hello.lus", ""),
         ],
         &["."],
-        &["examples"],
+        &["std"],
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
     assert_eq!(names(&session), vec!["prelude", "machine", "hello"]);
@@ -187,7 +187,7 @@ fn a_file_is_named_by_the_root_that_holds_it_most_closely() {
         session
             .module_by_name("prelude")
             .map(|id| session.path_of(id)),
-        Some("examples/prelude.lus")
+        Some("std/prelude.lus")
     );
 }
 
@@ -239,12 +239,12 @@ fn a_root_that_is_not_a_directory_is_passed_over() {
     // with no file in it, which the next root answers for.
     let root = lus_testkit::repo_root();
     let not_a_directory = root.join("CLAUDE.md").to_string_lossy().into_owned();
-    let examples = root.join("examples").to_string_lossy().into_owned();
+    let library = root.join("std").to_string_lossy().into_owned();
     let hello = root
         .join("examples/hello.lus")
         .to_string_lossy()
         .into_owned();
-    let session = load(&DiskFiles, &[not_a_directory, examples], &[hello]);
+    let session = load(&DiskFiles, &[not_a_directory, library], &[hello]);
     assert!(
         session.diagnostics().is_empty(),
         "{:?}",
@@ -788,10 +788,10 @@ fn a_module_whose_file_cannot_be_read_says_why() {
 #[test]
 fn the_library_of_the_repository_is_read_from_the_disk() {
     let root = lus_testkit::repo_root();
+    let library = root.join("std").to_string_lossy().into_owned();
     let examples = root.join("examples").to_string_lossy().into_owned();
-    let comparison = root.join("comparison").to_string_lossy().into_owned();
-    let roots = [examples.clone()];
-    let session = load(&DiskFiles, &roots, &[examples, comparison]);
+    let roots = [library.clone()];
+    let session = load(&DiskFiles, &roots, &[library, examples]);
     assert!(
         session.input_errors().is_empty(),
         "{:?}",
@@ -817,13 +817,13 @@ fn the_library_of_the_repository_is_read_from_the_disk() {
         "{:?}",
         names(&session)
     );
-    // The file of `comparison` is a module of the root it sits in.
+    // The file of `examples` is a module of the root it sits in.
     assert!(session.module_by_name("binary_search").is_some());
     let vec = session
         .module_by_name("vec")
         .and_then(|id| session.module(id));
     assert_eq!(
         vec.map(|module| session.sources.path(module.file)),
-        Some(format!("{}/vec.lus", root.join("examples").display()).as_str())
+        Some(format!("{}/vec.lus", root.join("std").display()).as_str())
     );
 }

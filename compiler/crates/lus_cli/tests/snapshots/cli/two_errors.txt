@@ -1,15 +1,15 @@
 error[LUS0001]: syntax error: found `;`, expected an expression
- --> examples/vec.lus:2:9
+ --> std/vec.lus:2:9
   |
 2 |     foo(;
   |         ^
   = found: `;`
   = expected: an expression, `)`
 note: the block starts here
- --> examples/vec.lus:1:41
+ --> std/vec.lus:1:41
 
 error[LUS0003]: a string is not closed
- --> examples/vec.lus:2:5
+ --> std/vec.lus:2:5
   |
 2 |     foo(;
   |     ^^^

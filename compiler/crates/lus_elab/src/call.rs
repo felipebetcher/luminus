@@ -458,7 +458,7 @@ fn not_a_function(ctx: &mut Ctx, callee: ExprId, ty: &Value) -> ElabError {
 }
 
 /// LUS2009: one implicit binder given twice. It shows the implicit names as
-/// the other LUS2009 does (`lang.md` section 10).
+/// the other LUS2009 does (`lang.md` section 8).
 pub(crate) fn given_twice(ctx: &Ctx, at: Loc, name: &str, list: &[Binder]) -> ElabError {
     ElabError::of(
         Diagnostic::new(

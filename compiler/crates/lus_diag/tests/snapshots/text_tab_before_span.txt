@@ -1,5 +1,5 @@
 error[LUS0001]: syntax error: found `;`, expected an expression
- --> examples/tab.lus:2:7
+ --> std/tab.lus:2:7
   |
 2 | 		foo(;
   | 		    ^

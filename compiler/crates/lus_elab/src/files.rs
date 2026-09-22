@@ -332,7 +332,7 @@ mod tests {
     #[test]
     fn the_disk_says_when_a_file_is_not_there() {
         let root = lus_testkit::repo_root();
-        let path = root.join("examples/no_such_file.lus");
+        let path = root.join("std/no_such_file.lus");
         assert_eq!(
             DiskFiles.read(&path.to_string_lossy()),
             Err(ReadError::NotFound)

@@ -1594,7 +1594,7 @@ fn a_runtime_match_on_an_erased_value_of_two_constructors_is_the_first_kind() {
     assert_eq!(shows(only(&errors), "type"), &Datum::TypeCon(two));
 }
 
-/// A tuple has no type former to name, so `lang.md` section 10 shows the type
+/// A tuple has no type former to name, so `lang.md` section 8 shows the type
 /// of the value in words.
 #[test]
 fn a_runtime_match_on_an_erased_tuple_says_it_is_a_tuple() {

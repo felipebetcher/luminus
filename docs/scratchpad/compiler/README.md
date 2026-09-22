@@ -30,7 +30,7 @@ These go into every brief, word for word.
 1. Read `CLAUDE.md`, the milestone file, and the sections of `lang.md` that your
    WP names. Read the code that exists in `compiler/` before you add to it.
 2. You own the paths your WP lists. Do not edit any other file. Never edit
-   `lang.md`, `compiler.md`, `compiler/plan/`, `examples/` or `comparison/`.
+   `lang.md`, `compiler.md`, `docs/scratchpad/compiler/`, `std/` or `examples/`.
 3. When the milestone file and `lang.md` disagree, or something you need is not
    decided, stop and report the question. Do not guess and do not pick.
    A wrong guess costs more than a pause.
@@ -43,7 +43,7 @@ These go into every brief, word for word.
 7. Every public item has a doc comment of one or two plain sentences. Code
    comments say why, not what. English, short sentences. Neither code, nor
    comments, nor tests, nor fixtures ever mention this plan: no file under
-   `compiler/plan/`, no `compiler.md`, no milestone, package, wave, round,
+   `docs/scratchpad/compiler/`, no `compiler.md`, no milestone, package, wave, round,
    review, orchestrator or agent. Say why in terms of the language and the
    code, and cite `lang.md` by section when a rule of the language is the
    reason. Your brief cites the plan so that you can read it; the code you
@@ -121,9 +121,10 @@ starts a milestone whose gate is not closed.
 | G5 | M5 | `m5.md`: erasure, monomorphization, layout, the runtime IR as Rust types, the LLVM IR shape for each IR node, the instruction table | after M4 passes on the whole library |
 | G6 | M6 | `m6.md`: the attribute table as code-level rules, the two C ABIs (written, track B); the parity method and its golden files (after M5 part C) | while M5 is built |
 
-Each gate also writes the worked examples that `compiler.md` section 6 lists as
-missing, for the features its milestone implements, so that no feature is
-built without a program that uses it.
+Each gate also writes the worked examples its milestone needs, so that no
+feature is built without a program that uses it. None exists yet for
+`decreases _`, `match ... as ... return`, `halve`/`rejoin`/`frozen`,
+`to_many`, `wf_lex`, `cast_ptr` and `unwrap_or_else`.
 
 A milestone file is complete when an implementer can build every WP in it
 without asking a question about intent. The test of a gate is the number of
@@ -134,12 +135,16 @@ rule 3 questions its milestone produces. The target is zero.
 | | Scope | Crates | Done when |
 |---|---|---|---|
 | M0 | Workspace, diagnostics, lexer, parser, `lus` command, syntax tests | `lus_testkit`, `lus_diag`, `lus_syntax`, `lus_cli` | Every `.lus` file in the repository parses to a snapshot. Every syntax error code has a failing file. No prefix of any corpus file makes the parser panic |
-| M1 | Module graph, top-level names, imports and visibility | `lus_elab` begins | `lus check --root examples` on all eleven files reports nothing. Every phase 1 code has a failing file |
+| M1 | Module graph, top-level names, imports and visibility | `lus_elab` begins | `lus check --root std` on all eleven files reports nothing. Every phase 1 code has a failing file |
 | M2 | Core, evaluation, conversion, elaboration, unification, dependent `match` | `lus_core`, `lus_elab` | `prelude.lus` checks, section by section, up the ladder that G2 fixes |
 | M3 | Usage, positivity, termination, may-not-end, universes, erased inference | `lus_core` | Phase 4 and 5 failing files fail with the right code. `prelude.lus` and `machine.lus` pass every pass |
-| M4 | 3.1 with certificates, 3.2, 3.3, 3.4, `decreases _` | `lus_decide`, `lus_core` | The whole library and `comparison/` check. `lus check` on the tree runs in under a second |
+| M4 | 3.1 with certificates, 3.2, 3.3, 3.4, `decreases _` | `lus_decide`, `lus_core` | The whole library and `examples/` check. `lus check` on the tree runs in under a second |
 | M5 | Erasure, monomorphization, layout, runtime IR, LLVM IR, `clang` | `lus_backend` | `hello.lus` and `rc_main.lus` run and print what they should |
 | M6 | Attributes from proofs, C ABI, `--no-attributes`, parity | `lus_backend` | The hot loop of `binary_search.lus` matches or beats the C file. The suite passes with and without attributes |
+
+After M6: the independent kernel over the core, Cranelift for debug builds,
+an LSP. Each milestone writes the failing files of its own phase first,
+before the code that makes them fail.
 
 ### Two tracks after M1
 
@@ -190,6 +195,35 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 - **M5 and M6.** `clang` 21 is what this machine has. The supported range is
   fixed at G5 by testing, not now.
 
+### What the language still lacks
+
+Decided in `lang.md` and `rationale.md`, not written yet. No rule is open.
+
+- `pop` for `Vec`, and a way to empty a `Vec` of copyable elements. Until
+  then only an empty `Vec` can be freed.
+- The congruence closure of 3.2 reads a call of a definition as it is
+  written, so two calls that are convertible only after unfolding
+  (`twice(a)` against `add(a, a)`) are two leaves it does not identify, and
+  3.1 sees them as two atoms as well. Whether the closure should unfold a
+  definition once, and at what cost, is open.
+- The integer layer: the other widths, `Int`, the wrapping operations,
+  `mul`, `div` and `mod` on `Nat` with their externs, and the rows of the
+  operator table for `*`, `%` and `/` by any literal. The decided fragment
+  grows with them by `div` and `mod` by a literal.
+- A source of `frozen` data. The bytes of a `Str` need a byte type, which is
+  the item above. Only static data is born frozen: a heap block that was
+  frozen could never be freed, since `free_array` wants `whole`, and its
+  `Block` would have nowhere to go.
+- A `type` inside a function that mentions a variable of the function. The
+  type would have to take that variable as one more parameter. Until then
+  the compiler says LUS9001, and a local `type` that mentions nothing
+  outside itself works.
+- Views of the containers over half a permission, so that two parts of a
+  program read one `Vec`.
+- A lint for `*` on a field whose type is a resource. The checker cannot
+  tell a resource from data, since both are declared types, so this is a
+  tool and not a rule. The error already shows where the value is built.
+
 ## 6. Status
 
 | WP | State |
@@ -214,7 +248,7 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M2.8 | done: reviewed, its round merged |
 | M2.10 | done: reviewed (no wrong acceptance in ~130 programs), three rounds merged. Part B of M2 is closed |
 | M2.11 | done: `Decided`, open holes, `dump holes`, the plug points of the rest of part C |
-| Code, tests, fixtures and commit messages describe only the language and the code (`CLAUDE.md`) | done: 197 commits rewritten with the same trees; no mention left outside `compiler/plan/` |
+| Code, tests, fixtures and commit messages describe only the language and the code (`CLAUDE.md`) | done: 197 commits rewritten with the same trees; no mention left outside `docs/scratchpad/compiler/` |
 | G6, track B | written |
 | The failing files of M2 (70 cases) | done; each has an `.expected` |
 | G3 | written |

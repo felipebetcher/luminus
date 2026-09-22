@@ -100,7 +100,7 @@ impl InferredMarks for Marks<'_> {
 /// of line:
 ///
 /// ```text
-/// hole examples/vec.lus:75:26
+/// hole std/vec.lus:75:26
 ///   goal Lt(nat(mid), length(items))
 ///   hypothesis nonempty: Lt(zero, length(items))
 ///   decided

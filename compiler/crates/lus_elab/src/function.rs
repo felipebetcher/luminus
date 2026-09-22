@@ -196,7 +196,7 @@ pub fn infer_function(
     let pi_value = ctx.eval(signature.pi)?;
     // A function with a signature is a function with a declared type
     // (`lang.md` 2.5), and a definition that fails keeps its declared type, so
-    // the ones that mention it are still checked (`lang.md` section 10). The
+    // the ones that mention it are still checked (`lang.md` section 8). The
     // global is declared before the body for that, once nothing in the
     // signature waits for the body to be solved.
     if self_as == SelfAs::Definition

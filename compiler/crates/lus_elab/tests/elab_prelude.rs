@@ -1,5 +1,5 @@
 //! The real library elaborates with no error,
-//! `lus check --root examples examples/prelude.lus`, run as a test.
+//! `lus check --root std std/prelude.lus`, run as a test.
 //!
 //! The second test is the defect the prelude showed first: a metavariable
 //! has to be a function of the self name of a local function too, since a
@@ -28,20 +28,15 @@ pub axiom Unit: Type;
 pub apply = function (f: function (k: Nat) -> Nat, m: Nat) -> Nat { f(m); };
 ";
 
-/// Every diagnostic of a run over the real `examples/`, phase 1 and phase 2.
+/// Every diagnostic of a run over the real `std/`, phase 1 and phase 2.
 fn diagnostics_of(inputs: &[&str]) -> Vec<Diagnostic> {
     let root = lus_testkit::repo_root();
-    let examples = root.join("examples").to_string_lossy().to_string();
+    let library = root.join("std").to_string_lossy().to_string();
     let inputs: Vec<String> = inputs
         .iter()
-        .map(|name| {
-            root.join("examples")
-                .join(name)
-                .to_string_lossy()
-                .to_string()
-        })
+        .map(|name| root.join("std").join(name).to_string_lossy().to_string())
         .collect();
-    let mut session = load(&DiskFiles, &[examples], &inputs);
+    let mut session = load(&DiskFiles, &[library], &inputs);
     collect(&mut session);
     let mut found: Vec<Diagnostic> = session.diagnostics().to_vec();
     let run = top::elaborate(&session);
@@ -50,9 +45,9 @@ fn diagnostics_of(inputs: &[&str]) -> Vec<Diagnostic> {
 }
 
 /// The disk with one file that is not on it. A test that needs the real
-/// `examples/` and a source of its own puts that source beside them, so the
-/// silent `import prelude` finds `examples/prelude.lus` and nothing of
-/// `examples/` is written to.
+/// `std/` and a source of its own puts that source beside them, so the
+/// silent `import prelude` finds `std/prelude.lus` and nothing of
+/// `std/` is written to.
 struct WithSource {
     /// Where the file of the test stands, under the directory of the roots.
     path: String,
@@ -85,17 +80,17 @@ impl Files for WithSource {
     }
 }
 
-/// Every diagnostic of a run over the real `examples/` and one source of the
+/// Every diagnostic of a run over the real `std/` and one source of the
 /// test, which is the only input.
 fn diagnostics_of_source(text: &str) -> Vec<Diagnostic> {
     let root = lus_testkit::repo_root();
-    let examples = root.join("examples").to_string_lossy().to_string();
-    let path = format!("{examples}/one_source_of_a_test.lus");
+    let library = root.join("std").to_string_lossy().to_string();
+    let path = format!("{library}/one_source_of_a_test.lus");
     let files = WithSource {
         path: path.clone(),
         text: text.to_string(),
     };
-    let mut session = load(&files, &[examples], &[path]);
+    let mut session = load(&files, &[library], &[path]);
     collect(&mut session);
     let mut found: Vec<Diagnostic> = session.diagnostics().to_vec();
     let run = top::elaborate(&session);
@@ -118,12 +113,12 @@ fn shown(diagnostics: &[Diagnostic]) -> Vec<String> {
 fn the_names_the_checker_knows_are_found_in_the_library() {
     lus_testkit::with_big_stack(|| {
         let root = lus_testkit::repo_root();
-        let examples = root.join("examples").to_string_lossy().to_string();
+        let library = root.join("std").to_string_lossy().to_string();
         let inputs: Vec<String> = ["prelude.lus", "machine.lus", "effects.lus", "memory.lus"]
             .iter()
-            .map(|name| format!("{examples}/{name}"))
+            .map(|name| format!("{library}/{name}"))
             .collect();
-        let mut session = load(&DiskFiles, &[examples], &inputs);
+        let mut session = load(&DiskFiles, &[library], &inputs);
         collect(&mut session);
         let run = top::elaborate(&session);
         let builtins = *run.ctx().cx().signature().builtins();

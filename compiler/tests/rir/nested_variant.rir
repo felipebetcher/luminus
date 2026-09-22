@@ -2,7 +2,7 @@
 // What it shows: a variant that holds a variant, and a variant held in a
 // struct in memory, with `store` and `load` of a variant type.
 // What it stands for: `Option(Option(u64))` of prelude.lus, and a record with
-// an Option field written to a cell (examples/memory.lus). A variant in memory
+// an Option field written to a cell (std/memory.lus). A variant in memory
 // is one word for the tag and then the leaves of the largest constructor
 // (lang.md 5), so OptionI64 is 16 bytes and Cell is 24.
 // What it prints: 7, none and `outer none` from the three values in registers,

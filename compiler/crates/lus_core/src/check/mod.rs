@@ -35,7 +35,7 @@ pub struct CheckInfo {
     pub positive_params: Vec<Vec<bool>>,
 }
 
-/// Which row of `lang.md` section 10 an error of a pass is.
+/// Which row of `lang.md` section 8 an error of a pass is.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum CheckCode {
     /// LUS4001: usage does not match the binder.
@@ -57,7 +57,7 @@ pub enum CheckCode {
 }
 
 impl CheckCode {
-    /// The number of the code, as `lang.md` section 10 and `lus_diag` have it.
+    /// The number of the code, as `lang.md` section 8 and `lus_diag` have it.
     pub fn number(self) -> u16 {
         match self {
             CheckCode::Usage => 4001,
@@ -98,7 +98,7 @@ pub enum Datum {
     Size(Box<SizeReason>),
 }
 
-/// An error of a pass. `data` is what `lang.md` section 10 says the code
+/// An error of a pass. `data` is what `lang.md` section 8 says the code
 /// shows, by key, in the order it is to be shown; `related` is other places
 /// the message points at, each with what it is.
 #[derive(Clone, PartialEq, Eq, Debug)]

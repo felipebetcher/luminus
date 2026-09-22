@@ -1,6 +1,6 @@
 // Two definitions with one mistake in each. Each top-level definition gives
 // its own error, and a definition that failed keeps its declared type, so the
-// second one is still checked (lang.md section 10). Errors inside a module
+// second one is still checked (lang.md section 8). Errors inside a module
 // come in the order of their position, so both markers stand where they are.
 
 first: Nat = Unit;    //~ ERROR LUS2001

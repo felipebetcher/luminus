@@ -3,7 +3,7 @@
 // read back field by field with `fieldaddr`, then freed. A field address is
 // an addition of a constant, and nothing else (lang.md 5).
 // What it stands for: `alloc_cell`, `write`, `read` and `free_cell` of
-// examples/memory.lus on a record of two u64. The CellPerm and the Block have
+// std/memory.lus on a record of two u64. The CellPerm and the Block have
 // no size, so nothing of them is left. `malloc` may give back null and a
 // Luminus program switches on that Option; array_sum.rir is the one that
 // shows the check.

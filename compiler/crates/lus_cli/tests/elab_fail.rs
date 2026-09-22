@@ -1,8 +1,8 @@
 //! The failing files: every case of `compiler/tests/elab/fail/`, run as
-//! `lus check --root CASE --root examples CASE/main.lus`.
+//! `lus check --root CASE --root std CASE/main.lus`.
 //!
 //! A case is a folder with a `main.lus` and what else it needs. The real
-//! `examples/` is the second root, so a case writes `Nat` and `Unit` and gets
+//! `std/` is the second root, so a case writes `Nat` and `Unit` and gets
 //! the prelude every program gets.
 //!
 //! There are two checks, as in the other suites of this crate. The JSON form
@@ -66,7 +66,7 @@ fn every_failing_case_reports_what_its_markers_say() {
         };
         let (library, own): (Vec<Found>, Vec<Found>) = found
             .into_iter()
-            .partition(|(file, _, _)| file.starts_with("examples/"));
+            .partition(|(file, _, _)| file.starts_with("std/"));
         let mut differs = String::new();
         if let Err(message) = compare(&support::library_still_reports(), &library) {
             let _ = write!(
@@ -194,13 +194,13 @@ fn leaf(case: &Path) -> String {
 /// status, standard output and standard error, all written the way the
 /// repository writes its paths.
 fn check(case: &Path, before: &[&str]) -> (u8, String, String) {
-    let examples = repo_root().join("examples");
+    let library = repo_root().join("std");
     let mut args = vec!["check".to_string()];
     args.extend(before.iter().map(|arg| (*arg).to_string()));
     args.push("--root".to_string());
     args.push(case.to_string_lossy().into_owned());
     args.push("--root".to_string());
-    args.push(examples.to_string_lossy().into_owned());
+    args.push(library.to_string_lossy().into_owned());
     args.push(case.join("main.lus").to_string_lossy().into_owned());
     let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
     call(&borrowed)

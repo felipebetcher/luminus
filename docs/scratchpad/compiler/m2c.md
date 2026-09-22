@@ -378,7 +378,7 @@ LUS2016 (C3). It is in `lang.md` section 10 and in `codes.rs`.
 
 ## C6a. Where the library stands after C-2 (input of M2.16)
 
-`LUS_OPEN_HOLES=1 lus check --root examples FILE`, one file at a time:
+`LUS_OPEN_HOLES=1 lus check --root std FILE`, one file at a time:
 
 - `prelude`, `machine`, `memory`, `pool`, `effects`: no diagnostic.
 - `chain.lus`: one LUS2011 at line 128, a path on `Ptr` (a memory path, M4);
@@ -395,7 +395,7 @@ LUS2016 (C3). It is in `lang.md` section 10 and in `codes.rs`.
   takes (M2.14 found them; C1's list has `NoSize` but not a `Pi` to one).
   Eight open holes with the goals a reader expects.
 - `hello.lus`, `rc_main.lus`: only what `vec` and `rc` owe.
-- `comparison/binary_search.lus`: only what `vec` owes; its own eight holes
+- `examples/binary_search.lus`: only what `vec` owes; its own eight holes
   are exactly the ones the header comment of the file lists, with one blemish:
   the value of `mid = lower + (upper - lower) / 2;` prints as `sum`, the
   field name of `add_u64`, because `mid` is a `Let` of that binder. M2.16
@@ -452,9 +452,9 @@ not is exactly the list in C7.
 8. **The wording** "takes 1 arguments" (`call.rs::wrong_count`,
    `matching.rs::wrong_count`) becomes "takes 1 argument"; the three
    `.expected` files that show it are written again.
-9. **Snapshots of `dump core`** for every file of `examples/` and
-   `comparison/`, in `compiler/tests/elab/dump/FILE.core`, one test in
-   `lus_cli/tests/` that runs `lus dump core --root examples FILE` for each
+9. **Snapshots of `dump core`** for every file of `std/` and
+   `examples/`, in `compiler/tests/elab/dump/FILE.core`, one test in
+   `lus_cli/tests/` that runs `lus dump core --root std FILE` for each
    and compares with `lus_testkit::snapshot`; and one test that runs
    `LUS_OPEN_HOLES=1 lus check` on each file and pins its status and the
    list of its errors and open holes, as `lus_testkit::expectations` or a
@@ -486,7 +486,7 @@ definition of those files is not checked).
 
 ## C7. Done
 
-- `LUS_OPEN_HOLES=1 lus check --root examples examples comparison` exits with
+- `LUS_OPEN_HOLES=1 lus check --root std std examples` exits with
   status 0 for every file that has no memory path and no equation that
   section 3.4 owes; the files that have one fail only with the "not built
   yet" of those paths (`chain.lus`) or with the LUS2001 of 3.4 (`vec.lus`
@@ -495,7 +495,7 @@ definition of those files is not checked).
   M2.16 found). The test that pins which files still report names those
   lines. An open hole of a function type prints as that type, `function
   (shares: Nat) -> NoSize(..)`, so the parameters are read with the goal.
-- `lus dump holes` on `comparison/binary_search.lus` was read by the reviewer
+- `lus dump holes` on `examples/binary_search.lus` was read by the reviewer
   against the source: every operator and every call of the loop owes what
   `lang.md` says it owes, with the hypotheses a reader expects.
 - Every code this part can raise has a failing file.

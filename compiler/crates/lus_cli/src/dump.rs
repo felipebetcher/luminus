@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! module std.vec                 the name it is imported by
-//!   path examples/std/vec.lus    the path the run prints for its file
+//!   path std/std/vec.lus    the path the run prints for its file
 //!   state ok                     `ok`, `syntax errors`, or
 //!                                `not checked (imports NAME)`
 //!   import vec std.vec           the alias, then the module as it is written
@@ -26,7 +26,7 @@ use std::fmt::Write as _;
 use lus_elab::items::ItemKind;
 use lus_elab::{Because, Module, ModuleState, Session};
 
-/// Every module of the run, in the order of `lang.md` section 10.
+/// Every module of the run, in the order of `lang.md` section 8.
 pub(crate) fn print_modules(session: &Session) -> String {
     let mut out = String::new();
     for module in session.modules() {

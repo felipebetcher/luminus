@@ -1302,7 +1302,7 @@ fn an_index_the_checker_has_not_worked_out_is_cannot_infer() {
 /// Every file of `compiler/tests/elab/fail/` whose marker carries a code of
 /// this module, run against the prelude of this file.
 ///
-/// They are written against `examples/prelude.lus`, which the test helper
+/// They are written against `std/prelude.lus`, which the test helper
 /// wires up; each of these uses only names this fixture also has, so the code
 /// and the line can be checked now.
 const FAILING: &[&str] = &[

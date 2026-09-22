@@ -1,5 +1,5 @@
 error[LUS0001]: syntax error: found end of file, expected `;`
- --> examples/many.lus:1:9
+ --> std/many.lus:1:9
   |
 1 | first = function () -> Nat {
   |         ^^^^^^^^^^^^^^^^^^^^

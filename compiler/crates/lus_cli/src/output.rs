@@ -38,7 +38,7 @@ pub(crate) fn write_diagnostics(
 }
 
 /// One thing a run did not check: a module, or one definition of a module
-/// that was checked (`lang.md` section 10).
+/// that was checked (`lang.md` section 8).
 pub(crate) struct NotChecked {
     /// The module, or `MODULE.NAME` for a definition.
     pub(crate) what: String,
@@ -121,7 +121,7 @@ mod tests {
     fn made_by_hand() -> (SourceMap, Vec<Diagnostic>) {
         let mut sources = SourceMap::new();
         let text = "pub double = function (* x: u64) -> u64 {\n    foo(;\n};\n";
-        let file = sources.add("examples/vec.lus".to_string(), text.to_string());
+        let file = sources.add("std/vec.lus".to_string(), text.to_string());
         let block = Loc::new(file, Span::new(40, 41));
         let diags = vec![
             Diagnostic::new(
@@ -216,10 +216,10 @@ mod tests {
     #[test]
     fn a_file_that_cannot_be_read_gives_one_line() {
         let mut err = Vec::new();
-        io_error(&mut err, "examples/vec.lus", "not UTF-8");
+        io_error(&mut err, "std/vec.lus", "not UTF-8");
         assert_eq!(
             String::from_utf8(err).unwrap_or_default(),
-            "lus: examples/vec.lus: not UTF-8\n"
+            "lus: std/vec.lus: not UTF-8\n"
         );
     }
 

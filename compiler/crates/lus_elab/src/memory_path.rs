@@ -267,7 +267,7 @@ fn no_path_on_an_array(ctx: &mut Ctx, field: Ident) -> ElabError {
 }
 
 /// LUS2007: a path on a permission whose stored value is not taken apart
-/// (`lang.md` 2.10 and section 10).
+/// (`lang.md` 2.10 and section 8).
 fn not_taken_apart(
     ctx: &mut Ctx,
     field: Ident,

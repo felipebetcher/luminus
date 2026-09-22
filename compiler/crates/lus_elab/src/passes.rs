@@ -19,7 +19,7 @@
 //! reads the fields, so its groups are built from them (`lang.md` 2.4).
 //!
 //! A definition that failed in phase 2 has had its one error already
-//! (`lang.md` section 10), so nothing here is reported for it.
+//! (`lang.md` section 8), so nothing here is reported for it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -69,7 +69,7 @@ struct Found {
 
 /// What a pass gave back: an error of the program, or a fault of the compiler.
 enum Refused {
-    /// An error of `lang.md` section 10, phases 4 and 5.
+    /// An error of `lang.md` section 8, phases 4 and 5.
     Check(CheckError),
     /// The core found its own data wrong while a pass read it. It is a defect
     /// of the compiler, reported at the definition and never a crash.
@@ -228,7 +228,7 @@ fn push(
 }
 
 /// Where a definition writes its name, which is where an error with no place
-/// of its own points (`lang.md` section 10).
+/// of its own points (`lang.md` section 8).
 fn item_loc(ctx: &Ctx, item: Option<ItemRef>) -> Loc {
     let Some(item) = item else {
         return ctx.definition_loc();
@@ -559,7 +559,7 @@ impl Tarjan {
 // ---- from data to a diagnostic -----------------------------------------------
 
 /// One error for each definition, the first in source order, as diagnostics in
-/// the order a run reports them (`lang.md` section 10).
+/// the order a run reports them (`lang.md` section 8).
 fn reported(run: &mut Elaboration, found: Vec<Found>) -> Vec<Diagnostic> {
     let mut kept: Vec<Found> = Vec::new();
     let mut first: BTreeMap<ItemRef, usize> = BTreeMap::new();
@@ -608,7 +608,7 @@ fn order(one: &Found) -> (u32, u32, u16) {
 }
 
 /// One error of a pass as a reader sees it: its place, its message, what its
-/// row of `lang.md` section 10 says it shows, and every other place it points
+/// row of `lang.md` section 8 says it shows, and every other place it points
 /// at.
 fn diagnostic(ctx: &mut Ctx, error: &CheckError, loc: Loc) -> Diagnostic {
     let mut made = Diagnostic::new(code_of(error.code), loc, message(ctx, error));

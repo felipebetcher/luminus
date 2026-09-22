@@ -234,20 +234,20 @@ mod tests {
     #[test]
     fn a_command_that_does_not_exist_is_a_wrong_use() {
         assert_eq!(read(&["build"]), None);
-        assert_eq!(read(&["Check", "examples"]), None);
+        assert_eq!(read(&["Check", "std"]), None);
     }
 
     #[test]
     fn version_stands_alone() {
         assert_eq!(read(&["--version"]), Some(Command::Version));
-        assert_eq!(read(&["--version", "examples"]), None);
-        assert_eq!(read(&["check", "--version", "examples"]), None);
+        assert_eq!(read(&["--version", "std"]), None);
+        assert_eq!(read(&["check", "--version", "std"]), None);
     }
 
     #[test]
     fn check_takes_its_paths() {
-        let check = checked(&["check", "examples", "comparison"]);
-        assert_eq!(check.paths, vec!["examples", "comparison"]);
+        let check = checked(&["check", "std", "examples"]);
+        assert_eq!(check.paths, vec!["std", "examples"]);
         assert_eq!(check.format, Format::Text);
         assert!(check.roots.is_empty());
     }
@@ -260,24 +260,24 @@ mod tests {
 
     #[test]
     fn an_option_comes_before_or_after_the_paths() {
-        let before = checked(&["check", "--format", "json", "--root", "lib", "examples"]);
-        let after = checked(&["check", "examples", "--format", "json", "--root", "lib"]);
+        let before = checked(&["check", "--format", "json", "--root", "lib", "std"]);
+        let after = checked(&["check", "std", "--format", "json", "--root", "lib"]);
         assert_eq!(before, after);
-        let between = checked(&["check", "--root", "lib", "examples", "--format", "json"]);
+        let between = checked(&["check", "--root", "lib", "std", "--format", "json"]);
         assert_eq!(between, after);
     }
 
     #[test]
     fn timings_is_a_flag_of_check_alone() {
-        assert!(!checked(&["check", "examples"]).timings);
-        assert!(checked(&["check", "--timings", "examples"]).timings);
-        assert!(checked(&["check", "examples", "--timings"]).timings);
+        assert!(!checked(&["check", "std"]).timings);
+        assert!(checked(&["check", "--timings", "std"]).timings);
+        assert!(checked(&["check", "std", "--timings"]).timings);
         assert_eq!(read(&["dump", "core", "--timings", "a.lus"]), None);
     }
 
     #[test]
     fn root_may_repeat_and_keeps_its_order() {
-        let check = checked(&["check", "--root", "lib", "--root", "vendor", "examples"]);
+        let check = checked(&["check", "--root", "lib", "--root", "vendor", "std"]);
         assert_eq!(check.roots, vec!["lib", "vendor"]);
     }
 
@@ -297,14 +297,14 @@ mod tests {
 
     #[test]
     fn an_option_without_its_value_is_a_wrong_use() {
-        assert_eq!(read(&["check", "examples", "--root"]), None);
-        assert_eq!(read(&["check", "examples", "--format"]), None);
+        assert_eq!(read(&["check", "std", "--root"]), None);
+        assert_eq!(read(&["check", "std", "--format"]), None);
     }
 
     #[test]
     fn an_unknown_option_is_a_wrong_use() {
-        assert_eq!(read(&["check", "--quiet", "examples"]), None);
-        assert_eq!(read(&["check", "-r", "lib", "examples"]), None);
+        assert_eq!(read(&["check", "--quiet", "std"]), None);
+        assert_eq!(read(&["check", "-r", "lib", "std"]), None);
     }
 
     #[test]
@@ -331,17 +331,10 @@ mod tests {
     #[test]
     fn dump_modules_takes_the_roots_and_the_paths() {
         assert_eq!(
-            read(&[
-                "dump",
-                "modules",
-                "--root",
-                "examples",
-                "examples",
-                "comparison"
-            ]),
+            read(&["dump", "modules", "--root", "std", "std", "examples"]),
             Some(Command::Dump(Dump::Modules {
-                roots: vec!["examples".to_string()],
-                paths: vec!["examples".to_string(), "comparison".to_string()],
+                roots: vec!["std".to_string()],
+                paths: vec!["std".to_string(), "examples".to_string()],
             }))
         );
         // A root may come after the paths and may repeat, as for `check`.
@@ -359,10 +352,10 @@ mod tests {
     #[test]
     fn dump_core_takes_the_roots_and_one_file() {
         assert_eq!(
-            read(&["dump", "core", "--root", "examples", "examples/prelude.lus"]),
+            read(&["dump", "core", "--root", "std", "std/prelude.lus"]),
             Some(Command::Dump(Dump::Core {
-                roots: vec!["examples".to_string()],
-                file: "examples/prelude.lus".to_string(),
+                roots: vec!["std".to_string()],
+                file: "std/prelude.lus".to_string(),
             }))
         );
         // One file and no more: the dump prints the definitions of one module.
@@ -376,10 +369,10 @@ mod tests {
     #[test]
     fn dump_holes_takes_the_roots_and_one_file() {
         assert_eq!(
-            read(&["dump", "holes", "--root", "examples", "examples/vec.lus"]),
+            read(&["dump", "holes", "--root", "std", "std/vec.lus"]),
             Some(Command::Dump(Dump::Holes {
-                roots: vec!["examples".to_string()],
-                file: "examples/vec.lus".to_string(),
+                roots: vec!["std".to_string()],
+                file: "std/vec.lus".to_string(),
             }))
         );
         // One file and no more, as `dump core` takes.

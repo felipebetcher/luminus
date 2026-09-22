@@ -1,4 +1,4 @@
-examples/prelude.lus
+std/prelude.lus
   Unit: erased
   Empty: erased
   Not: erased
@@ -48,7 +48,7 @@ examples/prelude.lus
   replicate_split: erased
   length_append_one: erased
   length_take: erased
-examples/machine.lus
+std/machine.lus
   u64: not erased
   nat: erased
   pow2_64: not erased

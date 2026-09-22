@@ -1,7 +1,7 @@
 // exit_status.rir
 // What it shows: the C symbol `exit` ends the program with a status of its
 // own, so `main` never returns.
-// What it stands for: `exit(world, 7)` of examples/effects.lus. The World
+// What it stands for: `exit(world, 7)` of std/effects.lus. The World
 // token has no size, so nothing of it is left and only the status crosses.
 // What it prints: nothing. The status is 7.
 

@@ -76,7 +76,7 @@ impl UsageError {
 }
 
 /// The key under which a mention of an erased definition shows the name it
-/// mentions (`lang.md` section 10, LUS4002).
+/// mentions (`lang.md` section 8, LUS4002).
 const DEFINITION: &str = "definition";
 
 /// What an error calls the binding whose mark asked for the uses it refuses
@@ -1505,7 +1505,7 @@ impl<'a> Walk<'a> {
                     path.fields.iter().map(|(_, name)| *name).collect(),
                 ),
             );
-            // `lang.md` section 10 shows the type of the value. A tuple type
+            // `lang.md` section 8 shows the type of the value. A tuple type
             // has no type former to name, so it is said in words.
             error = match data.type_con {
                 Some(id) => error.with("type", Datum::TypeCon(id)),

@@ -1,4 +1,4 @@
-//! The real `examples/prelude.lus` cut into
+//! The real `std/prelude.lus` cut into
 //! eight steps, each one elaborated on its own.
 //!
 //! A step file is a prefix of the prelude: the part the step adds, with every
@@ -9,7 +9,7 @@
 //! it, as `STEP.core`.
 //!
 //! The last step is the whole prelude, so the file `step8_list.lus` and
-//! `examples/prelude.lus` hold the same bytes.
+//! `std/prelude.lus` hold the same bytes.
 
 use std::path::PathBuf;
 
@@ -63,13 +63,13 @@ fn every_step_of_the_ladder_prints_the_core_beside_it() {
 
 #[test]
 fn every_step_is_a_prefix_of_the_prelude_it_was_cut_from() {
-    let prelude = read(&repo_root().join("examples/prelude.lus"));
+    let prelude = read(&repo_root().join("std/prelude.lus"));
     let mut before = 0;
     for (step, _) in LADDER {
         let text = text_of(step);
         assert!(
             prelude.starts_with(&text),
-            "{step}.lus is no longer the start of examples/prelude.lus: copy it again"
+            "{step}.lus is no longer the start of std/prelude.lus: copy it again"
         );
         // The steps go up, so each one holds the step before it.
         assert!(text.len() > before, "{step}.lus adds nothing");

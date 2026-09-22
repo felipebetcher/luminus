@@ -68,7 +68,7 @@ impl NoSize {
 
 /// One way a type has a size. It is what LUS3003 and LUS6001 show, so it
 /// carries the field or the two constructors that the rows of `lang.md`
-/// section 10 name.
+/// section 8 name.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum SizeReason {
     /// A type declared with `extern`: the backend gives it a layout.

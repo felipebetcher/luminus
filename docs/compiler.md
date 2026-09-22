@@ -5,7 +5,7 @@ truth for the language. When the two disagree, `lang.md` wins and this file is
 fixed.
 
 The compiler is written in Rust. The command is `lus`. How it gets built, work
-package by work package, is in `compiler/plan/`.
+package by work package, is in `docs/scratchpad/compiler/`.
 
 ## 1. Decisions
 
@@ -149,25 +149,9 @@ Rules for the emitter:
   versions is fixed and tested, because textual IR is not stable across
   versions.
 
-## 5. Milestones
+## 5. Workspace
 
-| | Delivers | Done when |
-|---|---|---|
-| M0 | Cargo workspace, diagnostics with text and JSON, lexer, parser, the `lus` command, failing files for every syntax code | Every `.lus` file in the repository parses to a snapshot, and no cut of one makes the parser panic |
-| M1 | Module graph, top-level names, imports and visibility | `lus check --root examples` on the whole tree reports nothing, and every phase 1 code has a failing case |
-| M2 | Elaborator: NbE with glued values, metavariables, pattern unification, dependent `match`, binary `Nat` | `prelude.lus` checks with no decided hole |
-| M3 | Core passes: usage per path, positivity, termination, may-not-end, universes, erased inference, loop state marks | The failing files for usage and recursion fail with the right error |
-| M4 | Decision procedures: 3.1 with its certificate checker, 3.2, 3.3, 3.4, `decreases _`. Before it starts, the integer layer of section 8 is written in `lang.md` and `machine.lus`: `div` and `mod` by a literal use the encoding of `half`, and the engine is built for them from the start | All of `examples/` and `comparison/` check. `lus check` on the whole tree runs in under a second |
-| M5 | Erasure, monomorphization, layout, runtime IR, LLVM IR text, `clang` | `hello.lus` and `rc_main.lus` run |
-| M6 | Attributes from proofs, the C ABI, `--no-attributes`, the parity gate | The hot loop of `binary_search.lus` matches or beats `binary_search.c`: assembly diff, `llvm-mca`, and a benchmark. The assembly is a golden file |
-
-After M6: the independent kernel over the core, Cranelift for debug builds,
-an LSP.
-
-Each milestone writes the failing files of its own phase first, before the
-code that makes them fail.
-
-Workspace, one crate per trust level:
+One crate per trust level:
 
 - `lus_diag`: spans, source map, diagnostics, text and JSON output.
 - `lus_syntax`: lexer, parser, AST.
@@ -194,41 +178,7 @@ with the expected code (`//~ ERROR LUS3001`), a robustness test that parses
 every cut of every corpus file, and from M5 a fuzz target that generates core
 terms and checks that erasure does not change what runs.
 
-## 6. What `lang.md` now says
-
-An implementer had to guess seventeen things. Each one is now a rule in
-`lang.md` with a row in its section 7. This table is the index.
-
-| | Was open | Rule | Where |
-|---|---|---|---|
-| 1 | The argument-by-argument unification step | Taken last, first waiting equation in source order, left to right, never undone | 2.3 |
-| 2 | Index unification in `match` | Five rules. An equation that none fits is the error LUS2005, never a yes or a no | 2.6 |
-| 3 | Universe levels | One constraint graph for the program, no cycle through `<`, cumulative, no level polymorphism | 1.4 |
-| 4 | Erased inference | Three kinds of error mean "erased". A cycle is a fixpoint from runtime to erased. A loop variable that is only passed on is `1` when its first value would end at 0 | 1.2 |
-| 5 | "A piece of the argument" | Pattern variables at any depth, paths, transparent bindings, applied function fields. First parameter that passes. The core keeps the recursion and checks it | 2.8 |
-| 6 | The cost of 3.1 | No limit, since a limit is a third outcome. Lazy `sub` splits, unrelated hypotheses set aside | 3.1 |
-| 7 | The term of an arithmetic hole | A `decided` term with goal, hypotheses and certificate. Two with the same goal are equal | 3.1, 3.2 |
-| 8 | The family of an inserted cast | One position at a time, left to right. Stops where a family is not a type | 3.4 |
-| 9 | Tokens | `//`, names, fifteen reserved words, decimal numbers, six string escapes | 2.1 |
-| 10 | `half` the function and `half` the constructor | The expected type decides, as in patterns. `prelude.half` reaches the function | 2.3, 2.9 |
-| 11 | A loop with no exit | Any expected type, or the one `-> T` gives | 2.14 |
-| 12 | What is trusted | Section 0 lists binary `Nat`, the record-in-a-cell rule, the certificate checker, the instruction table | 0 |
-| 13 | Padding; a path on `init(stored)` | The C layout of the target. `stored` is taken apart first in an erased binding, and the core has no eta rule | 5, 2.10 |
-| 14 | Monomorphization of lambdas | No lambda over a function value in a recursive call (LUS6003) | 5 |
-| 15 | Errors | Codes, one error for each definition, order, JSON by line | 10 |
-| 16 | The Lean and Dafny numbers | Cited, with the Verus number that sits between them | 7, 9 |
-| 17 | Congruence and dependent arguments | Only at positions that nothing depends on. A lemma for the rest, as `nth_same` | 3.2 |
-
-Nobody has run these rules yet. M2 to M4 check the library against them. When
-the library and a rule disagree, the better of the two wins and both files
-change together.
-
-No worked example exists yet for `decreases _`, `match ... as ... return`,
-`halve`/`rejoin`/`frozen`, `to_many`, `wf_lex`, `cast_ptr` and
-`unwrap_or_else`. Each one gets an example in `examples/` before the milestone
-that implements it.
-
-## 7. Risks
+## 6. Risks
 
 - **A wrong proof is a miscompile.** `noalias` on a false fact is undefined
   behaviour, and Rust turned it off twice over LLVM bugs. Hence
@@ -258,7 +208,7 @@ that implements it.
 - **Inlining boundaries.** A hot extern that becomes an opaque call costs more
   than any missing attribute.
 
-## 8. References
+## 7. References
 
 - Kovács, smalltt: NbE, glued evaluation, bounded unification.
   https://github.com/AndrasKovacs/smalltt

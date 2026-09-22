@@ -7,7 +7,7 @@
 // variant of three constructors, whose tag is a whole word and whose last
 // constructor holds two leaves.
 // What it stands for: a record with a `Option(Ptr)`-like field of
-// examples/memory.lus, written to a cell and read out of it, and an array of
+// std/memory.lus, written to a cell and read out of it, and an array of
 // such values.
 // What it prints: 3, 42 and `an address` from the struct, then 100,
 // `an address` and 7 from the array, then dot, 8, box and 9 from the second

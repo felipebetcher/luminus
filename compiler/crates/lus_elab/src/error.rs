@@ -25,7 +25,7 @@ use lus_syntax::intern::Symbol;
 pub type Elab<T> = Result<T, ElabError>;
 
 /// Why a definition failed. Only the first one of a definition is reported
-/// (`lang.md` section 10).
+/// (`lang.md` section 8).
 pub enum ElabError {
     /// An error whose text is ready.
     Plain(Box<Diagnostic>),
@@ -42,7 +42,7 @@ pub enum ElabError {
     /// LUS9002 or LUS9003: the core gave up.
     Core(CoreError),
     /// The definition mentions something that was not checked, so this one is
-    /// not checked either and gives no error (`lang.md` section 10).
+    /// not checked either and gives no error (`lang.md` section 8).
     NotChecked(NotCheckedBecause),
 }
 
@@ -118,7 +118,7 @@ impl Ctx<'_> {
     /// name of the definition.
     pub fn diagnostic(&mut self, error: &ElabError, at: Loc) -> Option<Diagnostic> {
         let made = self.made(error, at)?;
-        // A definition gives the first error in it (`lang.md` section 10).
+        // A definition gives the first error in it (`lang.md` section 8).
         // The verdict on a cast of 3.4 comes at the end of the definition, so
         // one that stands before this error has not had its say yet: it has it
         // here, and a cast whose equation the checker refutes wins.
@@ -269,7 +269,7 @@ impl Ctx<'_> {
 
     /// The type the hole itself has: the result of the metavariable's `Pi`
     /// under the locals it is a function of, and not that `Pi`
-    /// (`lang.md` section 10). For `add(a, _)` in a function of six
+    /// (`lang.md` section 8). For `add(a, _)` in a function of six
     /// parameters it is `Nat`, not a function type of six binders.
     fn hole_type(&mut self, meta: MetaId) -> String {
         let Some(ty) = self.cx().metas().ty(meta).cloned() else {

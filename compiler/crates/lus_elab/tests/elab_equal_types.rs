@@ -3,7 +3,7 @@
 //! A value of type `A` used where `B` is expected, with `A` and `B` the same
 //! type former at arguments that differ, is wrapped in `cast` of the prelude
 //! and the checker owes one equation for each differing argument. These tests
-//! run against the real `examples/`, so `Nat`, `add`, `sub`, `Eq` and `cast`
+//! run against the real `std/`, so `Nat`, `add`, `sub`, `Eq` and `cast`
 //! are the ones the library defines.
 
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -11,7 +11,7 @@ use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{ReportedHole, collect, dump, holes, load, top};
 
 /// The disk with one file that is not on it, so that the silent
-/// `import prelude` finds `examples/prelude.lus` and nothing of `examples/` is
+/// `import prelude` finds `std/prelude.lus` and nothing of `std/` is
 /// written to.
 struct WithSource {
     path: String,
@@ -143,13 +143,13 @@ width_of = function (* c: Nat, * d: Nat, * s: Span(c, d)) -> u64 {
 fn run(text: &str) -> Out {
     lus_testkit::with_big_stack(|| {
         let root = lus_testkit::repo_root();
-        let examples = root.join("examples").to_string_lossy().to_string();
-        let path = format!("{examples}/one_cast_of_a_test.lus");
+        let library = root.join("std").to_string_lossy().to_string();
+        let path = format!("{library}/one_cast_of_a_test.lus");
         let files = WithSource {
             path: path.clone(),
             text: text.to_string(),
         };
-        let mut session = load(&files, &[examples], &[path]);
+        let mut session = load(&files, &[library], &[path]);
         collect(&mut session);
         let mut diagnostics: Vec<Diagnostic> = session.diagnostics().to_vec();
         let mut elaboration = top::elaborate(&session);
@@ -467,7 +467,7 @@ pub probe = function (* a: Nat, * b: Nat, same: Eq(Nat, a, b)) -> Eq(Nat, a, b) 
 
 #[test]
 fn a_cast_that_stands_before_an_error_is_the_error() {
-    // A definition gives the first error in it (`lang.md` section 10). The
+    // A definition gives the first error in it (`lang.md` section 8). The
     // verdict on a cast comes at the end of the definition, and the unknown
     // name on the next line must not take its place.
     let out = with_span(
@@ -496,7 +496,7 @@ pub probe = function (* a: Nat, * s: Span(a, a)) -> u64 {
 #[test]
 fn an_error_before_a_cast_is_the_error() {
     // The other way round: the unknown name stands first, so it is the one
-    // error of the definition (`lang.md` section 10).
+    // error of the definition (`lang.md` section 8).
     let out = with_span(
         "\
 pub probe = function (* a: Nat, * s: Span(a, a)) -> u64 {

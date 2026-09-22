@@ -119,18 +119,18 @@ other = (b,);
 fn a_wrong_use_prints_the_usage_and_returns_two() {
     let uses: &[&[&str]] = &[
         &[],
-        &["build", "examples"],
+        &["build", "std"],
         &["check"],
         &["check", "--root"],
         &["check", "--root", "lib"],
-        &["check", "--format", "xml", "examples"],
-        &["check", "--quiet", "examples"],
+        &["check", "--format", "xml", "std"],
+        &["check", "--quiet", "std"],
         &["check", "--version"],
         &["dump"],
         &["dump", "ast"],
         &["dump", "types", "a.lus"],
         &["dump", "ast", "a.lus", "b.lus"],
-        &["--version", "examples"],
+        &["--version", "std"],
     ];
     for wrong in uses {
         let (status, out, err) = call(wrong);

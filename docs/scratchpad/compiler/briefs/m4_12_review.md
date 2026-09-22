@@ -12,7 +12,7 @@ You edit nothing; you report.
 
 ## Rules of the code you check against
 
-- `CLAUDE.md` and `compiler/plan/README.md` section 2 (the ten rules): rule
+- `CLAUDE.md` and `docs/scratchpad/compiler/README.md` section 2 (the ten rules): rule
   5, rule 6, rule 7 (no plan vocabulary anywhere in code, comments, tests,
   fixtures, commit message).
 - `lang.md` 3.3 in full (the hypothesis `function (x..) -> NoSize(S)` read by
@@ -25,7 +25,7 @@ You edit nothing; you report.
   2.6 (the `as` name of a `match`); section 10 rows LUS3003, LUS4002,
   LUS6001; section 0 (what is trusted: `check/nosize.rs`, `check/erased.rs`
   and `conv.rs` are trusted code).
-- `compiler/plan/m4.md` section 12 (every decision of the package), section
+- `docs/scratchpad/compiler/m4.md` section 12 (every decision of the package), section
   7 ("Found on the way"), section 8.
 - Code before the change: `lus_core/src/check/nosize.rs`,
   `check/erased.rs`, `conv.rs`, `index_unify.rs`, `lus_decide/src/proof.rs`
@@ -96,8 +96,8 @@ CLAIMS
    vocabulary; doc comments); the commit message.
 8. **Tests**: read every new test and case; which of your findings would
    they have caught.
-9. **Performance**: release build, `lus check --root examples examples
-   comparison` under a second; `--timings` output read.
+9. **Performance**: release build, `lus check --root std std
+   examples` under a second; `--timings` output read.
 
 ## Report
 

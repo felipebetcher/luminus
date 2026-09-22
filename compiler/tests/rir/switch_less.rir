@@ -2,7 +2,7 @@
 // What it shows: `less` gives a Dec, and the `switch` that ends a block takes
 // it apart. Both arms are taken, one call each way.
 // What it stands for: `match a < b { yes(_) => ..., no(_) => ... }`, the
-// `lt_u64` extern of examples/machine.lus. The proof each constructor holds
+// `lt_u64` extern of std/machine.lus. The proof each constructor holds
 // is erased, so `yes` and `no` take nothing.
 // What it prints: `less`, then `not less`. `puts` adds the line end.
 

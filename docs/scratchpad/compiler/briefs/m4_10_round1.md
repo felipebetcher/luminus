@@ -16,7 +16,7 @@ you do not redo it.
 1. Read `CLAUDE.md`, the milestone file, and the sections of `lang.md` that your
    WP names. Read the code that exists in `compiler/` before you add to it.
 2. You own the paths your WP lists. Do not edit any other file. Never edit
-   `lang.md`, `compiler.md`, `compiler/plan/`, `examples/` or `comparison/`.
+   `lang.md`, `compiler.md`, `docs/scratchpad/compiler/`, `std/` or `examples/`.
 3. When the milestone file and `lang.md` disagree, or something you need is not
    decided, stop and report the question. Do not guess and do not pick.
    A wrong guess costs more than a pause.
@@ -29,7 +29,7 @@ you do not redo it.
 7. Every public item has a doc comment of one or two plain sentences. Code
    comments say why, not what. English, short sentences. Neither code, nor
    comments, nor tests, nor fixtures ever mention this plan: no file under
-   `compiler/plan/`, no `compiler.md`, no milestone, package, wave, round,
+   `docs/scratchpad/compiler/`, no `compiler.md`, no milestone, package, wave, round,
    review, orchestrator or agent. Say why in terms of the language and the
    code, and cite `lang.md` by section when a rule of the language is the
    reason. Your brief cites the plan so that you can read it; the code you
@@ -50,7 +50,7 @@ code. The message follows rule 7.)
 
 - `CLAUDE.md`; `lang.md` 3.4, 2.3, section 10 ("each top-level definition
   gives at most one error, the first one in it"; LUS2001, LUS2002);
-  `compiler/plan/m4.md` section 10 and its paragraphs "Found by the round of
+  `docs/scratchpad/compiler/m4.md` section 10 and its paragraphs "Found by the round of
   M4.8" and "Settled when wave 4 opened".
 - Code: `lus_elab/src/equal_types.rs`, `expr.rs` (`check`,
   `check_against`), `call.rs` (`call`, `match_arguments`, `drain_casts`),
@@ -60,8 +60,8 @@ code. The message follows rule 7.)
   `hole_asked_by`), `unify.rs` (`hold`, `release`, `forget`, `waits`,
   `made_runtime`, `end_of_definition`), `holes.rs` (`Decide`, `AskedBy`),
   `lus_core/src/meta.rs`, `zonk.rs`; `lus_cli/tests/library.rs`
-  (`VEC_OWES`); `examples/vec.lus` 225 to 300 (`grow_push`) and
-  `examples/chain.lus` 100 to 140 (`pop`, line 138 waits on you now: `rest:
+  (`VEC_OWES`); `std/vec.lus` 225 to 300 (`grow_push`) and
+  `std/chain.lus` 100 to 140 (`pop`, line 138 waits on you now: `rest:
   Chain(after, tail) = rest;` with `after_same: Eq(Ptr(Node), after, next)`
   in scope, already a cast on the commit you reset to).
 
@@ -186,7 +186,7 @@ body gives a `Sort`) or remove it and say in the comment that
 - The probe of item 1 reports LUS2001 at `width_of` with the 3.4 note.
 - The probe of item 3 checks; `two_indices_that_need_equal_types` still
   checks.
-- `lus check --root examples examples comparison` reports exactly what
+- `lus check --root std std examples` reports exactly what
   `VEC_OWES`, `CHAIN_OWES` and the other tables say, and each table's
   comment tells the truth about why.
 - Release timing under 0.1 s.

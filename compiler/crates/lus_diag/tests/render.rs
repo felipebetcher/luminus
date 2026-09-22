@@ -36,7 +36,7 @@ fn vec_lus() -> (SourceMap, FileId) {
     text.push_str("    let x = 0;\n");
     text.push_str("    foo(;\n");
     text.push_str("}\n");
-    source("examples/vec.lus", &text)
+    source("std/vec.lus", &text)
 }
 
 /// The offset of the first byte of a 1-based line.
@@ -70,14 +70,14 @@ fn the_text_output_matches_the_example() {
     );
     let expected = concat!(
         "error[LUS0001]: syntax error: found `;`, expected an expression\n",
-        "  --> examples/vec.lus:12:9\n",
+        "  --> std/vec.lus:12:9\n",
         "   |\n",
         "12 |     foo(;\n",
         "   |         ^\n",
         "   = found: `;`\n",
         "   = expected: an expression\n",
         "note: the block starts here\n",
-        "  --> examples/vec.lus:10:1\n",
+        "  --> std/vec.lus:10:1\n",
     );
     assert_eq!(render_text(&diag, &sources), expected);
     lus_testkit::snapshot(&snapshot_path("text_example.txt"), expected);
@@ -85,7 +85,7 @@ fn the_text_output_matches_the_example() {
 
 #[test]
 fn a_span_of_one_column() {
-    let (sources, file) = source("examples/one.lus", "let x = 1;\nlet y = 2;\n");
+    let (sources, file) = source("std/one.lus", "let x = 1;\nlet y = 2;\n");
     let diag = Diagnostic::new(
         codes::CHARACTER_STARTS_NO_TOKEN,
         Loc::new(file, Span::new(4, 5)),
@@ -100,7 +100,7 @@ fn a_span_of_one_column() {
 #[test]
 fn a_span_that_goes_on_to_later_lines() {
     let (sources, file) = source(
-        "examples/many.lus",
+        "std/many.lus",
         "first = function () -> Nat {\n    body;\n}\n",
     );
     // From `function` on line 1 to the closing brace on line 3.
@@ -117,7 +117,7 @@ fn a_span_that_goes_on_to_later_lines() {
 
 #[test]
 fn a_span_that_covers_nothing() {
-    let (sources, file) = source("examples/empty.lus", "let x = 1\n");
+    let (sources, file) = source("std/empty.lus", "let x = 1\n");
     // The `;` that is missing, at the end of the line.
     let diag = Diagnostic::new(
         codes::SYNTAX_ERROR,
@@ -132,7 +132,7 @@ fn a_span_that_covers_nothing() {
 
 #[test]
 fn a_tab_before_the_span() {
-    let (sources, file) = source("examples/tab.lus", "fn = {\n\t\tfoo(;\n}\n");
+    let (sources, file) = source("std/tab.lus", "fn = {\n\t\tfoo(;\n}\n");
     // The `;` after two tabs, so the caret line carries the same two tabs.
     let diag = Diagnostic::new(
         codes::SYNTAX_ERROR,
@@ -147,7 +147,7 @@ fn a_tab_before_the_span() {
 
 #[test]
 fn two_data_fields_of_every_shape() {
-    let (sources, file) = source("examples/data.lus", "loop go (i = 0) unbounded {\n}\n");
+    let (sources, file) = source("std/data.lus", "loop go (i = 0) unbounded {\n}\n");
     let diag = Diagnostic::new(
         codes::ARITHMETIC_HOLE_FAILS,
         Loc::new(file, Span::new(5, 7)),
@@ -172,7 +172,7 @@ fn two_data_fields_of_every_shape() {
 
 #[test]
 fn a_diagnostic_with_notes() {
-    let (sources, file) = source("examples/note.lus", "import a;\nx = 1;\nimport b;\n");
+    let (sources, file) = source("std/note.lus", "import a;\nx = 1;\nimport b;\n");
     let diag = Diagnostic::new(
         codes::IMPORT_AFTER_DEFINITION,
         Loc::new(file, Span::new(17, 26)),
@@ -215,7 +215,7 @@ fn the_json_output_holds_every_field() {
     let value: serde_json::Value = serde_json::from_str(&out).expect("the output is JSON");
     assert_eq!(value["code"], "LUS0001");
     assert_eq!(value["error"], "syntax error");
-    assert_eq!(value["file"], "examples/vec.lus");
+    assert_eq!(value["file"], "std/vec.lus");
     assert_eq!(value["start"]["line"], 12);
     assert_eq!(value["start"]["column"], 9);
     assert_eq!(value["start"]["offset"], semi);
@@ -227,7 +227,7 @@ fn the_json_output_holds_every_field() {
     assert_eq!(value["data"]["expected"][0], "an expression");
     assert_eq!(value["data"]["expected"][1], "`)`");
     assert_eq!(value["data"]["counterexample"]["nat(mid)"], "0");
-    assert_eq!(value["notes"][0]["file"], "examples/vec.lus");
+    assert_eq!(value["notes"][0]["file"], "std/vec.lus");
     assert_eq!(value["notes"][0]["start"]["line"], 10);
     assert_eq!(value["notes"][0]["start"]["column"], 1);
     assert_eq!(value["notes"][0]["end"]["line"], 10);
@@ -236,7 +236,7 @@ fn the_json_output_holds_every_field() {
 
 #[test]
 fn the_json_output_escapes_what_a_message_may_hold() {
-    let (sources, file) = source("examples/escape.lus", "x = \"a\";\n");
+    let (sources, file) = source("std/escape.lus", "x = \"a\";\n");
     let message = "a \" and a \\ and a \n and é and ✓";
     let diag = Diagnostic::new(
         codes::UNKNOWN_ESCAPE,
@@ -258,7 +258,7 @@ fn the_json_output_escapes_what_a_message_may_hold() {
 
 #[test]
 fn the_json_of_a_bare_diagnostic_has_the_empty_shapes() {
-    let (sources, file) = source("examples/bare.lus", "x\n");
+    let (sources, file) = source("std/bare.lus", "x\n");
     let diag = Diagnostic::new(
         codes::NESTING_TOO_DEEP,
         Loc::new(file, Span::new(0, 1)),

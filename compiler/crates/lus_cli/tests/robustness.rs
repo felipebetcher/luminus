@@ -53,8 +53,8 @@ fn no_text_of_random_tokens_makes_the_parser_panic() {
 /// Every `.lus` file of the repository and of the syntax suite.
 fn every_file() -> Vec<PathBuf> {
     let root = lus_testkit::repo_root();
-    let mut files = support::lus_files(&root.join("examples"));
-    files.extend(support::lus_files(&root.join("comparison")));
+    let mut files = support::lus_files(&root.join("std"));
+    files.extend(support::lus_files(&root.join("examples")));
     files.extend(support::lus_files(&root.join("compiler/tests/syntax")));
     files
 }

@@ -1,10 +1,10 @@
 // binary_search.rir
-// What it shows: the search of comparison/binary_search.lus as it comes out
+// What it shows: the search of examples/binary_search.lus as it comes out
 // after erasure. The loop is b1 with its state as block parameters, `less` and
 // `equal` end their block with a `switch`, the midpoint is `sub nowrap`,
 // `shr 1` and `add nowrap`, the read is `elemaddr inbounds`, and the result is
 // an Option of the index.
-// What it stands for: comparison/binary_search.lus. Holds, Found, the
+// What it stands for: examples/binary_search.lus. Holds, Found, the
 // measure, `upper_ok` and every other proof are gone. The Vec is its leaves,
 // and only the base and the count are used. There is no bounds check and no
 // overflow check: `inbounds` and `nowrap` are what the proofs left behind.

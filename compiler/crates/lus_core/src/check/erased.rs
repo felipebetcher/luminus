@@ -36,7 +36,7 @@ use crate::value::{Env, Value};
 pub type NoSize<'a> = dyn Fn(&mut Cx, &mut LevelGraph, Lvl, &Value, &[Value]) -> Result<Option<SizeReason>, CoreError>
     + 'a;
 
-/// What the chain of LUS4002 says about one link (`lang.md` section 10).
+/// What the chain of LUS4002 says about one link (`lang.md` section 8).
 const WHY: &str = "what makes it erased";
 /// What it says about an `axiom` that handles a value with a size.
 const PARAMETER: &str = "the parameter that has a size";
@@ -192,7 +192,7 @@ pub fn check_group(
 
 /// One error to report. A mention of an erased definition also names why that
 /// definition is erased, down to the first cause that is not a definition
-/// (`lang.md` section 10).
+/// (`lang.md` section 8).
 fn with_chain(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -333,7 +333,7 @@ struct Sized {
 }
 
 /// LUS6001 at the declaration of an axiom written to run: the parameter or
-/// the result, its type, and why that type has a size (`lang.md` section 10).
+/// the result, its type, and why that type has a size (`lang.md` section 8).
 fn handles_a_size(sized: Sized) -> CheckError {
     let mut error = CheckError::new(Origin::CHECKER, CheckCode::AxiomHandlesAValueWithASize);
     if let Some(name) = sized.parameter {

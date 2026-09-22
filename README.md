@@ -1,0 +1,27 @@
+# Luminus
+
+A small dependently typed language with linear resources and zero-cost proofs.
+What you read is what runs: machine integers, addresses, moves, jumps, no GC,
+no hidden calls, no implicit destructors. Proofs and linearity sit on top and
+are erased before codegen. The target writer is a language model.
+
+## The map
+
+| | |
+|---|---|
+| `docs/lang.md` | the language reference: the rules, the grammar, the errors. The source of truth |
+| `docs/rationale.md` | why each rule is what it is, under the same section numbers |
+| `docs/compiler.md` | what the compiler is: decisions, pipeline, checker, backend |
+| `docs/scratchpad/` | the working notes of a round of work, one folder per round, deleted when the round closes. `compiler/` is the round that builds the compiler |
+| `std/` | the standard library in `.lus`: `prelude` and `machine`, always in scope, then memory, effects, `Vec`, a linked stack, pools and `Rc` |
+| `examples/` | whole programs: `hello.lus`, `rc_main.lus`, and binary search next to the C program it is measured against |
+| `compiler/` | the compiler `lus`, a Cargo workspace; its tests in `compiler/tests/` |
+
+## Running the checker
+
+```
+cd compiler
+cargo run -p lus_cli -- check --root ../std ../std ../examples
+```
+
+`compiler/check.sh` runs format, lints and every test.

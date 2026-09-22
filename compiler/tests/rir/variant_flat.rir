@@ -7,7 +7,7 @@
 // flat and move with a branch; both are here too, and a `Deep` holds a flat
 // variant inside a branch.
 // What it stands for: `Option(u64)`, `Option(Ptr)` and `Option(Option(u64))`
-// of prelude.lus written to a cell of examples/memory.lus and read out of it.
+// of prelude.lus written to a cell of std/memory.lus and read out of it.
 // What it prints: what each constructor held, in order.
 
 variant Dec { yes; no; }

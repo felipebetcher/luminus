@@ -18,15 +18,21 @@ the low-level side wins. A proof feature is welcome only if it erases to zero.
 
 ## Repository
 
-There is no compiler yet. The repository is the design.
+`README.md` is the map. In short:
 
-- `lang.md` is the language reference. It is the source of truth.
-- `examples/` is the standard library and sample programs, written in `.lus`.
-- `comparison/` is one program in C, Rust and Luminus.
-- `compiler.md` is the plan for the compiler: decisions, pipeline, milestones.
-- `compiler/` is the compiler, a Cargo workspace. `compiler/plan/` is the
-  execution plan: the protocol for the agents that build it, and one file for
-  each milestone.
+- `docs/lang.md` is the language reference. It is the source of truth, and it
+  states rules only.
+- `docs/rationale.md` is why each rule is what it is, under the same section
+  numbers as `lang.md`.
+- `docs/compiler.md` is what the compiler is: decisions, pipeline, checker,
+  backend.
+- `docs/scratchpad/<round>/` is the working notes of one round of work,
+  created with the round and deleted when it closes; git is the archive.
+  `docs/scratchpad/compiler/` is the round that builds the compiler: the
+  protocol for the agents, the milestones and the briefs.
+- `std/` is the standard library and `examples/` holds whole programs, all in
+  `.lus`.
+- `compiler/` is the compiler, a Cargo workspace.
 
 ## Rules
 
@@ -34,13 +40,15 @@ There is no compiler yet. The repository is the design.
   both.
 - Prove every lemma. `extern` and `axiom` are the only trust boundary, so never
   add one to skip a proof.
-- A design decision gets a row in section 7 of `lang.md`. An unresolved one goes
-  in section 8.
+- A design decision is a rule in `lang.md` and an entry in the same section of
+  `rationale.md`: the decision, then the reason and what was rejected. Both are
+  edited in place when a rule changes. What is decided and not written yet is
+  listed in the round's README.
 - Write in English, in plain short sentences, like `lang.md`.
-- Commits follow Conventional Commits: `docs(lang): ...`, `feat(examples): ...`.
+- Commits follow Conventional Commits: `docs(lang): ...`, `feat(std): ...`.
 - The code, its comments, its tests and fixtures, and every commit message
-  never mention the plan: no `compiler/plan`, `compiler.md`, milestone,
+  never mention the plan: no `docs/scratchpad`, `compiler.md`, milestone,
   package, wave, round, review, orchestrator or agent. A comment says why in
   terms of the language and the code, and cites `lang.md` by section when a
-  rule of the language is the reason. Only the files under `compiler/plan/`
+  rule of the language is the reason. Only the files under `docs/scratchpad/`
   name those things.

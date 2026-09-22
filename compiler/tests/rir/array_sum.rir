@@ -3,7 +3,7 @@
 // `elemaddr inbounds`, then freed. The null `malloc` may give back is checked
 // with `equal` on two addresses.
 // What it stands for: `alloc_array`, `at`, `write`, `read` and `free_array`
-// of examples/memory.lus. The ArrayPerm and the Block have no size, so the
+// of std/memory.lus. The ArrayPerm and the Block have no size, so the
 // array is its base alone; `inbounds` is all that is left of the proof that
 // the index is below the count, and the null branch is the `none` of the
 // Option that `alloc_array` gives back.

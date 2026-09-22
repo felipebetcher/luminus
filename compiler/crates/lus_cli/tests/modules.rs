@@ -29,7 +29,7 @@ type Found = (String, u32, String);
 /// empty `machine.lus`.
 const LIB: &str = "compiler/tests/modules/lib";
 
-/// Every module and name error code (`lang.md` section 10) except LUS1008: a
+/// Every module and name error code (`lang.md` section 8) except LUS1008: a
 /// module used as a value needs the type checker, which this suite does not
 /// run.
 const CODES: &[&str] = &[
@@ -212,8 +212,8 @@ fn the_modules_of_the_library_are_the_corpus_snapshot() {
 #[test]
 fn check_on_the_prelude_and_machine_reports_only_the_counts_of_its_lemmas() {
     // `check` also checks the types, and the prelude and `machine.lus` pass
-    // every pass: `lus check --root examples examples/prelude.lus
-    // examples/machine.lus` reports nothing, in either format.
+    // every pass: `lus check --root std std/prelude.lus
+    // std/machine.lus` reports nothing, in either format.
     // `support::LIBRARY_STILL_REPORTS` is what it would say if that stopped
     // holding.
     let root = repo_root();
@@ -221,8 +221,8 @@ fn check_on_the_prelude_and_machine_reports_only_the_counts_of_its_lemmas() {
         let mut args: Vec<String> = vec!["check".to_string()];
         args.extend(format.iter().map(|arg| (*arg).to_string()));
         args.push("--root".to_string());
-        args.push(root.join("examples").to_string_lossy().into_owned());
-        for file in ["examples/prelude.lus", "examples/machine.lus"] {
+        args.push(root.join("std").to_string_lossy().into_owned());
+        for file in ["std/prelude.lus", "std/machine.lus"] {
             args.push(root.join(file).to_string_lossy().into_owned());
         }
         let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -278,16 +278,16 @@ fn check(case: &Path, before: &[&str]) -> (u8, String, String) {
     call(&borrowed)
 }
 
-/// Runs a command over the library: `--root examples examples comparison`,
+/// Runs a command over the library: `--root std std examples`,
 /// the run whose `dump modules` output the corpus snapshot holds, from the
 /// repository root.
 fn library(before: &[&str]) -> (u8, String, String) {
     let root = repo_root();
     let mut args: Vec<String> = before.iter().map(|arg| (*arg).to_string()).collect();
     args.push("--root".to_string());
+    args.push(root.join("std").to_string_lossy().into_owned());
+    args.push(root.join("std").to_string_lossy().into_owned());
     args.push(root.join("examples").to_string_lossy().into_owned());
-    args.push(root.join("examples").to_string_lossy().into_owned());
-    args.push(root.join("comparison").to_string_lossy().into_owned());
     let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
     call(&borrowed)
 }
@@ -447,9 +447,9 @@ fn a_json_object_without_a_place_is_reported() {
 #[test]
 fn a_path_of_this_machine_never_reaches_a_snapshot() {
     let absolute = repo_root()
-        .join("examples/vec.lus")
+        .join("std/vec.lus")
         .to_string_lossy()
         .into_owned();
     let text = from_the_repository(&format!("  --> {absolute}:6:1\n"));
-    assert_eq!(text, "  --> examples/vec.lus:6:1\n");
+    assert_eq!(text, "  --> std/vec.lus:6:1\n");
 }

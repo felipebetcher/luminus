@@ -12,13 +12,13 @@ You edit nothing; you report.
 
 ## Rules of the code you check against
 
-- `CLAUDE.md` and `compiler/plan/README.md` section 2 (the ten rules): rule
+- `CLAUDE.md` and `docs/scratchpad/compiler/README.md` section 2 (the ten rules): rule
   5, rule 6, rule 7 (no plan vocabulary anywhere in code, comments, tests,
   fixtures, commit message).
 - `lang.md` 3.4 in full; 2.3 (equations that wait: "An equation that waits
   to the end is 'cannot infer', not a mismatch"; the pinned step); 3.1, 3.2;
   section 10 rows LUS2001, LUS2002; section 0 (what is trusted).
-- `compiler/plan/m4.md` section 10 with its two "Settled"/"Found" paragraphs
+- `docs/scratchpad/compiler/m4.md` section 10 with its two "Settled"/"Found" paragraphs
   (the mechanism as decided: `try_cast` in `expr::check`, a deferred cast
   drained by `call`, the failure reported as LUS2001 with the note; and the
   `curry` change to folded quoting).
@@ -107,7 +107,7 @@ You edit nothing; you report.
    vocabulary; doc comments); the commit message.
 5. **Tests**: read the eight tests of `elab_equal_types.rs` and the two new
    cases; which of your findings would they have caught.
-6. **Performance**: release build, library and `comparison/`, before and
+6. **Performance**: release build, library and `examples/`, before and
    after; the held equations must not make the fixed-point pass quadratic
    in the number of casts.
 

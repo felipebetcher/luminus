@@ -89,7 +89,7 @@ impl GoalKind {
 }
 
 /// What asked for a hole, when the program did not write the `_` itself
-/// (`lang.md` section 10).
+/// (`lang.md` section 8).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum AskedBy {
     /// A `loop` or a `decreases` owes the decrease of its measure
@@ -137,7 +137,7 @@ pub struct FoundHole {
     /// One `name: type` for each hypothesis that was read.
     pub hypotheses: Vec<String>,
     /// What asked for the hole, when the program did not write the `_` itself
-    /// (`lang.md` section 10).
+    /// (`lang.md` section 8).
     pub asked_by: Option<AskedBy>,
     /// Why it was not decided, when it was not.
     pub error: Option<Box<HoleError>>,
@@ -151,7 +151,7 @@ pub struct HoleError {
     pub code: Code,
     /// The one line of the error.
     pub message: String,
-    /// What the row of `lang.md` section 10 says the code shows.
+    /// What the row of `lang.md` section 8 says the code shows.
     pub data: Vec<(&'static str, Data)>,
     /// Further sentences, each at the place of the hole.
     pub notes: Vec<String>,
@@ -248,7 +248,7 @@ impl HoleSolver for Decide<'_> {
             .or_else(|| cx.metas().origin(meta))
             .unwrap_or(Origin::CHECKER);
         // A hole the program did not write says who asked for it
-        // (`lang.md` section 10): the measure of a `decreases` owes its
+        // (`lang.md` section 8): the measure of a `decreases` owes its
         // decrease, and "the measure does not go down" is what a reader of
         // that error needs first.
         hole.asked_by = site.and_then(|site| site.asked_by);

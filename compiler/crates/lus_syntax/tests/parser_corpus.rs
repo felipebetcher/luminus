@@ -13,11 +13,11 @@ use lus_syntax::lexer::lex;
 use lus_syntax::parser::parse;
 use lus_testkit::repo_root;
 
-/// Every `.lus` file of `examples/` and `comparison/`, sorted by path.
+/// Every `.lus` file of `std/` and `examples/`, sorted by path.
 fn corpus() -> Vec<PathBuf> {
     let root = repo_root();
     let mut files = Vec::new();
-    for folder in ["examples", "comparison"] {
+    for folder in ["std", "examples"] {
         let entries = fs::read_dir(root.join(folder)).expect("the folder is in the repository");
         for entry in entries.flatten() {
             let path = entry.path();
@@ -69,9 +69,9 @@ fn every_cut_of_a_library_file_returns() {
     // Three files: a library of declarations and lemmas, a program with blocks,
     // loops and bindings, and the longest file of the repository.
     for name in [
-        "examples/vec.lus",
-        "comparison/binary_search.lus",
-        "examples/prelude.lus",
+        "std/vec.lus",
+        "examples/binary_search.lus",
+        "std/prelude.lus",
     ] {
         let path = repo_root().join(name);
         let text = read(&path);

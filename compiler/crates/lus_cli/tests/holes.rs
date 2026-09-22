@@ -1,9 +1,9 @@
 //! The programs that exercise the holes the checker decides (`lang.md`
 //! section 3): every case of `compiler/tests/holes/`, run as
-//! `lus check --root CASE --root examples CASE/main.lus`.
+//! `lus check --root CASE --root std CASE/main.lus`.
 //!
 //! A case is a folder with a `main.lus` and what else it needs. The real
-//! `examples/` is the second root, so a case writes `Nat` and `Le` and gets the
+//! `std/` is the second root, so a case writes `Nat` and `Le` and gets the
 //! prelude and `machine` that every program gets.
 //!
 //! `ok/` holds programs that are right. Each one has to check, and what
@@ -248,7 +248,7 @@ fn a_case_of_ok_has_no_marker_and_a_case_of_fail_has_one() {
 }
 
 /// The codes of the holes and of the layout of an axiom, which `lang.md`
-/// section 10 lists and which this suite owes a failing case each.
+/// section 8 lists and which this suite owes a failing case each.
 const CODES: &[&str] = &["LUS3001", "LUS3002", "LUS3003", "LUS3004", "LUS6001"];
 
 #[test]
@@ -322,16 +322,16 @@ fn dump_holes(case: &Path) -> String {
     out
 }
 
-/// One command over one case, with the case and the real `examples/` as the
+/// One command over one case, with the case and the real `std/` as the
 /// roots.
 fn run(case: &Path, command: &str, before: &[&str]) -> (u8, String, String) {
-    let examples = repo_root().join("examples");
+    let library = repo_root().join("std");
     let mut args = vec![command.to_string()];
     args.extend(before.iter().map(|arg| (*arg).to_string()));
     args.push("--root".to_string());
     args.push(case.to_string_lossy().into_owned());
     args.push("--root".to_string());
-    args.push(examples.to_string_lossy().into_owned());
+    args.push(library.to_string_lossy().into_owned());
     args.push(case.join("main.lus").to_string_lossy().into_owned());
     let mut out = Vec::new();
     let mut err = Vec::new();
@@ -412,11 +412,11 @@ fn errors_of_json(out: &str) -> Result<Vec<Found>, String> {
 /// The code and the place of every error in the text of a run, in order. An
 /// error writes `error[CODE]: ...` and the place it points at on the next line.
 /// The errors of the library apart from the case's own: every case reads the
-/// real `examples/`, so what the library still reports comes with every run.
+/// real `std/`, so what the library still reports comes with every run.
 fn split(found: Vec<Found>) -> (Vec<Found>, Vec<Found>) {
     found
         .into_iter()
-        .partition(|(file, _, _)| file.starts_with("examples/"))
+        .partition(|(file, _, _)| file.starts_with("std/"))
 }
 
 fn codes_of_text(text: &str) -> Vec<Found> {

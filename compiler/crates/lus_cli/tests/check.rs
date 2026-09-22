@@ -2,7 +2,7 @@
 //! `lus dump core` writes.
 //!
 //! The run goes through `lus_cli::run`, so these are the bytes a user sees:
-//! the errors of phase 1 and phase 2 in the one order of `lang.md` section 10,
+//! the errors of phase 1 and phase 2 in the one order of `lang.md` section 8,
 //! the `not checked` lines, the count and the exit status.
 
 use std::fs;
@@ -147,7 +147,7 @@ fn a_definition_that_mentions_one_with_no_type_is_not_checked() {
     let dir = scratch("check_not_checked");
     write_lib(&dir);
     // `broken` has no declared type and fails, so it leaves none behind and
-    // `user` cannot be checked (`lang.md` section 10).
+    // `user` cannot be checked (`lang.md` section 8).
     write(
         &dir.join("main.lus"),
         "broken = nowhere;\nuser: Unit = broken;\n",
@@ -349,22 +349,16 @@ fn a_definition_nested_twenty_thousand_deep_gives_an_error_and_no_crash() {
 
 #[test]
 fn a_run_of_the_real_prelude_and_machine_reports_only_what_it_still_owes() {
-    // `lus check --root examples examples/prelude.lus examples/machine.lus`
+    // `lus check --root std std/prelude.lus std/machine.lus`
     // reports nothing: the standard library the checker ships with is itself
     // well-typed, every recursion goes down, and every lemma comes out erased
     // (`lang.md` 1.2). `support::LIBRARY_STILL_REPORTS` is what it would say
     // if any of that stopped holding.
     let root = lus_testkit::repo_root();
-    let examples = root.join("examples").to_string_lossy().into_owned();
-    let prelude = root
-        .join("examples/prelude.lus")
-        .to_string_lossy()
-        .into_owned();
-    let machine = root
-        .join("examples/machine.lus")
-        .to_string_lossy()
-        .into_owned();
-    let (status, out, err) = call(&["check", "--root", &examples, &prelude, &machine]);
+    let library = root.join("std").to_string_lossy().into_owned();
+    let prelude = root.join("std/prelude.lus").to_string_lossy().into_owned();
+    let machine = root.join("std/machine.lus").to_string_lossy().into_owned();
+    let (status, out, err) = call(&["check", "--root", &library, &prelude, &machine]);
     let heads: Vec<&str> = out
         .lines()
         .filter(|line| line.starts_with("error["))
@@ -395,12 +389,9 @@ fn dump_core_of_the_prelude_is_the_last_step_of_the_ladder() {
     // The last step of the ladder is the whole prelude, so the command and
     // the suite of `lus_elab` print the same bytes for it.
     let root = lus_testkit::repo_root();
-    let examples = root.join("examples").to_string_lossy().into_owned();
-    let prelude = root
-        .join("examples/prelude.lus")
-        .to_string_lossy()
-        .into_owned();
-    let (status, out, err) = call(&["dump", "core", "--root", &examples, &prelude]);
+    let library = root.join("std").to_string_lossy().into_owned();
+    let prelude = root.join("std/prelude.lus").to_string_lossy().into_owned();
+    let (status, out, err) = call(&["dump", "core", "--root", &library, &prelude]);
     assert_eq!(status, 0, "{err}");
     assert!(err.is_empty(), "{err}");
     let ladder = root.join("compiler/tests/elab/ladder/step8_list.core");
@@ -540,10 +531,10 @@ fn dump_holes_gives_the_same_bytes_twice() {
 #[test]
 fn the_real_prelude_and_machine_leave_no_hole_open() {
     let root = lus_testkit::repo_root();
-    let examples = root.join("examples").to_string_lossy().into_owned();
-    for name in ["examples/prelude.lus", "examples/machine.lus"] {
+    let library = root.join("std").to_string_lossy().into_owned();
+    for name in ["std/prelude.lus", "std/machine.lus"] {
         let file = root.join(name).to_string_lossy().into_owned();
-        let (status, out, err) = call(&["dump", "holes", "--root", &examples, &file]);
+        let (status, out, err) = call(&["dump", "holes", "--root", &library, &file]);
         assert_eq!(status, 0, "{name}: {err}");
         assert!(out.is_empty(), "{name} has an open hole: {out}");
     }

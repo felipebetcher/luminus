@@ -423,7 +423,7 @@ fn field_names_of_levels(ctx: &Ctx, levels: &[Lvl]) -> Vec<String> {
 }
 
 /// LUS2011: the type, and its fields when it has any, the closest first
-/// (`lang.md` section 10).
+/// (`lang.md` section 8).
 pub(crate) fn no_such_field(
     ctx: &mut Ctx,
     field: Ident,

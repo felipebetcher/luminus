@@ -373,7 +373,7 @@ fn an_implicit_argument_given_twice_is_an_error() {
     assert_eq!(out.codes(), vec!["LUS2009"]);
     assert_eq!(out.field("name"), vec!["T"]);
     // LUS2009 shows the implicit parameters, whichever of the two ways it
-    // was raised (`lang.md` section 10).
+    // was raised (`lang.md` section 8).
     assert_eq!(out.field("implicit"), vec!["T"]);
 }
 

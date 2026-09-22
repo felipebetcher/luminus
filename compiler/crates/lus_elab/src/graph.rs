@@ -26,7 +26,7 @@ const PRELUDE: &str = "prelude";
 const MACHINE: &str = "machine";
 
 /// Reads the modules of a run and gives the session: every module in the order
-/// of `lang.md` section 10, with its tree, its imports and its state, and the
+/// of `lang.md` section 8, with its tree, its imports and its state, and the
 /// errors of the graph.
 ///
 /// `roots` are the `--root` directories, in the order they were given, and
@@ -548,7 +548,7 @@ impl<'a> Loader<'a> {
         }
     }
 
-    /// The order of `lang.md` section 10: a module comes after every module it
+    /// The order of `lang.md` section 8: a module comes after every module it
     /// imports, and among the ones that are ready the smallest printed path
     /// comes first. The ones that are left over reach a cycle, and come last
     /// by path.
@@ -760,9 +760,9 @@ fn join(root: &str, below: &str) -> String {
 /// holds it most closely, without `.lus`, with `.` for `/`.
 ///
 /// The closest root and not the first: the directory of a file argument is a
-/// root, so with `--root . examples` the file `examples/prelude.lus` has to be
+/// root, so with `--root . std` the file `std/prelude.lus` has to be
 /// `prelude`, the name every silent import reaches it by, and not
-/// `examples.prelude`, which would make it import itself. The closest root is
+/// `std.prelude`, which would make it import itself. The closest root is
 /// one root, so the name does not turn on the order the roots came in or on
 /// which file of the run was read first.
 fn module_name(roots: &[Root], path: &str) -> String {
@@ -831,14 +831,14 @@ mod tests {
 
     #[test]
     fn printed_keeps_the_path_as_it_was_given() {
-        assert_eq!(printed("examples/"), "examples");
-        assert_eq!(printed("examples///"), "examples");
-        assert_eq!(printed("./examples"), "examples");
-        assert_eq!(printed("././examples"), "examples");
+        assert_eq!(printed("std/"), "std");
+        assert_eq!(printed("std///"), "std");
+        assert_eq!(printed("./std"), "std");
+        assert_eq!(printed("././std"), "std");
         assert_eq!(printed("."), "");
         assert_eq!(printed("./"), "");
         assert_eq!(printed("/"), "/");
-        assert_eq!(printed("../examples"), "../examples");
+        assert_eq!(printed("../std"), "../std");
         // The two forms part here: the printed one shows the path as it was
         // reached, whatever is in the middle of it.
         assert_eq!(printed("a//b.lus"), "a//b.lus");
@@ -847,8 +847,8 @@ mod tests {
 
     #[test]
     fn plain_drops_what_names_the_same_place() {
-        assert_eq!(plain("examples/"), "examples");
-        assert_eq!(plain("./examples"), "examples");
+        assert_eq!(plain("std/"), "std");
+        assert_eq!(plain("./std"), "std");
         assert_eq!(plain("a//b.lus"), "a/b.lus");
         assert_eq!(plain("a/./b.lus"), "a/b.lus");
         assert_eq!(plain("a/../b.lus"), "b.lus");
@@ -857,8 +857,8 @@ mod tests {
         assert_eq!(plain("."), "");
         assert_eq!(plain("/"), "/");
         // A `..` that leads out of the path has nothing to drop and stays.
-        assert_eq!(plain("../examples"), "../examples");
-        assert_eq!(plain("a/../../examples"), "../examples");
+        assert_eq!(plain("../std"), "../std");
+        assert_eq!(plain("a/../../std"), "../std");
     }
 
     #[test]
@@ -871,7 +871,7 @@ mod tests {
 
     #[test]
     fn a_path_below_a_root_keeps_one_separator() {
-        assert_eq!(join("examples", "vec.lus"), "examples/vec.lus");
+        assert_eq!(join("std", "vec.lus"), "std/vec.lus");
         assert_eq!(join("", "vec.lus"), "vec.lus");
         assert_eq!(join("/", "vec.lus"), "/vec.lus");
         assert_eq!(join("a/b", "c/d.lus"), "a/b/c/d.lus");
@@ -879,28 +879,25 @@ mod tests {
 
     #[test]
     fn a_module_is_its_path_below_a_root() {
-        let roots = roots(&["examples", "comparison"]);
-        assert_eq!(module_name(&roots, "examples/vec.lus"), "vec");
-        assert_eq!(module_name(&roots, "examples/std/vec.lus"), "std.vec");
+        let roots = roots(&["std", "examples"]);
+        assert_eq!(module_name(&roots, "std/vec.lus"), "vec");
+        assert_eq!(module_name(&roots, "std/std/vec.lus"), "std.vec");
         assert_eq!(
-            module_name(&roots, "comparison/binary_search.lus"),
+            module_name(&roots, "examples/binary_search.lus"),
             "binary_search"
         );
     }
 
     #[test]
     fn a_module_is_named_by_the_root_that_holds_it_most_closely() {
-        // `.` holds `examples/prelude.lus` as well, and would name it
-        // `examples.prelude`, which is the name of no silent import.
-        let here_first = roots(&[".", "examples"]);
-        assert_eq!(module_name(&here_first, "examples/prelude.lus"), "prelude");
-        assert_eq!(module_name(&here_first, "examples/machine.lus"), "machine");
+        // `.` holds `std/prelude.lus` as well, and would name it
+        // `std.prelude`, which is the name of no silent import.
+        let here_first = roots(&[".", "std"]);
+        assert_eq!(module_name(&here_first, "std/prelude.lus"), "prelude");
+        assert_eq!(module_name(&here_first, "std/machine.lus"), "machine");
         // The order the roots came in does not change the answer.
-        let examples_first = roots(&["examples", "."]);
-        assert_eq!(
-            module_name(&examples_first, "examples/prelude.lus"),
-            "prelude"
-        );
+        let library_first = roots(&["std", "."]);
+        assert_eq!(module_name(&library_first, "std/prelude.lus"), "prelude");
         // A file the closest root does not hold keeps the longer name.
         assert_eq!(module_name(&here_first, "other/a.lus"), "other.a");
     }

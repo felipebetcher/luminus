@@ -2,7 +2,7 @@
 //! takes, what it leaves in the core, what it reads out of the scope, and what
 //! it says about a goal it cannot decide.
 //!
-//! Every test runs against the real `examples/`, so `Nat`, `add`, `sub`,
+//! Every test runs against the real `std/`, so `Nat`, `add`, `sub`,
 //! `half`, `nat`, `Le`, `Lt`, `Eq`, `Lex`, `NoSize` and the lemmas `trans`,
 //! `sym` and `cong` are the ones the library defines.
 
@@ -15,7 +15,7 @@ use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{ReportedHole, collect, dump, holes, load, top};
 
 /// The disk with one file that is not on it, so that the silent
-/// `import prelude` finds `examples/prelude.lus` and nothing of `examples/`
+/// `import prelude` finds `std/prelude.lus` and nothing of `std/`
 /// is written to.
 struct WithSource {
     path: String,
@@ -135,13 +135,13 @@ fn shown(value: &Data) -> String {
 fn run(text: &str) -> Out {
     lus_testkit::with_big_stack(|| {
         let root = lus_testkit::repo_root();
-        let examples = root.join("examples").to_string_lossy().to_string();
-        let path = format!("{examples}/one_hole_of_a_test.lus");
+        let library = root.join("std").to_string_lossy().to_string();
+        let path = format!("{library}/one_hole_of_a_test.lus");
         let files = WithSource {
             path: path.clone(),
             text: text.to_string(),
         };
-        let mut session = load(&files, &[examples], &[path]);
+        let mut session = load(&files, &[library], &[path]);
         collect(&mut session);
         let mut diagnostics: Vec<Diagnostic> = session.diagnostics().to_vec();
         let mut elaboration = top::elaborate(&session);
@@ -855,13 +855,13 @@ pub use_it = function (* limit: Nat, * box: One(limit)) -> Nat {
 fn every_hole_of_the_binary_search_loop_is_decided() {
     let out = lus_testkit::with_big_stack(|| {
         let root = lus_testkit::repo_root();
+        let library = root.join("std").to_string_lossy().to_string();
         let examples = root.join("examples").to_string_lossy().to_string();
-        let comparison = root.join("comparison").to_string_lossy().to_string();
         let file = root
-            .join("comparison/binary_search.lus")
+            .join("examples/binary_search.lus")
             .to_string_lossy()
             .to_string();
-        let mut session = load(&DiskFiles, &[examples, comparison], &[file]);
+        let mut session = load(&DiskFiles, &[library, examples], &[file]);
         collect(&mut session);
         let wanted = session
             .modules()

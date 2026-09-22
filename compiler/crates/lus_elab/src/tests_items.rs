@@ -905,10 +905,10 @@ fn an_item_of_another_session_reaches_nothing() {
 #[test]
 fn collect_reports_nothing_on_the_library_of_the_repository() {
     let root = lus_testkit::repo_root();
+    let library = root.join("std").to_string_lossy().into_owned();
     let examples = root.join("examples").to_string_lossy().into_owned();
-    let comparison = root.join("comparison").to_string_lossy().into_owned();
-    let roots = [examples.clone()];
-    let mut session = load(&DiskFiles, &roots, &[examples, comparison]);
+    let roots = [library.clone()];
+    let mut session = load(&DiskFiles, &roots, &[library, examples]);
     collect(&mut session);
     assert!(
         session.diagnostics().is_empty(),

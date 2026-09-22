@@ -245,7 +245,7 @@ impl Clock {
 }
 
 /// The errors of every phase in the one order a run reports them: the modules
-/// in order, and inside a module by position (`lang.md` section 10). Each
+/// in order, and inside a module by position (`lang.md` section 8). Each
 /// phase already gives its own in that order, so the sort only merges them.
 fn all_diagnostics(
     session: &Session,
@@ -339,7 +339,7 @@ fn dump_one(
 
 /// What was not checked, in the order of the modules: a module that was not
 /// checked at all, and then every definition of a module that was checked
-/// whose type could not be found (`lang.md` section 10).
+/// whose type could not be found (`lang.md` section 8).
 fn not_checked(session: &Session, run: &Elaboration) -> Vec<NotChecked> {
     let mut found = Vec::new();
     for module in session.modules() {

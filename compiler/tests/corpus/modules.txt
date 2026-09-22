@@ -1,5 +1,5 @@
 module prelude
-  path examples/prelude.lus
+  path std/prelude.lus
   state ok
   item pub Unit def after 0
   item pub Empty def after 1
@@ -51,7 +51,7 @@ module prelude
   item pub length_append_one def after 47
   item pub length_take def after 48
 module machine
-  path examples/machine.lus
+  path std/machine.lus
   state ok
   import prelude prelude silent
   item pub u64 extern after 0
@@ -68,7 +68,7 @@ module machine
   item pub add_u64 extern after 11
   item pub add_u64_checked extern after 12
 module memory
-  path examples/memory.lus
+  path std/memory.lus
   state ok
   import prelude prelude silent
   import machine machine silent
@@ -101,7 +101,7 @@ module memory
   item pub halve axiom after 26
   item pub rejoin axiom after 27
 module chain
-  path examples/chain.lus
+  path std/chain.lus
   state ok
   import prelude prelude silent
   import machine machine silent
@@ -131,7 +131,7 @@ module chain
   item pub pop def after 10
   item pub free def after 11
 module effects
-  path examples/effects.lus
+  path std/effects.lus
   state ok
   import prelude prelude silent
   import machine machine silent
@@ -145,7 +145,7 @@ module effects
   item pub exit extern after 6
   item pub abort def after 7
 module pool
-  path examples/pool.lus
+  path std/pool.lus
   state ok
   import prelude prelude silent
   import machine machine silent
@@ -163,7 +163,7 @@ module pool
   item pub close axiom after 10
   item pub dissolve axiom after 11
 module rc
-  path examples/rc.lus
+  path std/rc.lus
   state ok
   import prelude prelude silent
   import machine machine silent
@@ -189,7 +189,7 @@ module rc
   item pub clone def after 6
   item pub release def after 7
 module vec
-  path examples/vec.lus
+  path std/vec.lus
   state ok
   import prelude prelude silent
   import machine machine silent
@@ -227,7 +227,7 @@ module vec
   item pub push def after 16
   item pub free def after 17
 module binary_search
-  path comparison/binary_search.lus
+  path examples/binary_search.lus
   state ok
   import prelude prelude silent
   import machine machine silent

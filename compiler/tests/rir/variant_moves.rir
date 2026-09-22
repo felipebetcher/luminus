@@ -5,7 +5,7 @@
 // the state a recursion cycle carries through `tailcall`, once with two
 // scalars, which still fit the registers, and once with four, which do not.
 // What it stands for: `Option(u64)` of prelude.lus passed around by the
-// programs of examples/: a loop whose state is an Option, a function that
+// programs of std/: a loop whose state is an Option, a function that
 // gives back a pair of them, and a `match` whose two branches bind the same
 // field and go on together.
 // What it prints: 5, 9, none, 8, 7, 1, 2, none and 6.

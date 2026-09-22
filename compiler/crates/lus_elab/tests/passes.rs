@@ -186,7 +186,7 @@ fn a_program_that_is_right_reports_nothing() {
 fn a_definition_that_two_passes_refuse_reports_the_first_of_them() {
     // `bad` recurses on the parameter itself, which is LUS5001 at the call,
     // and drops an owned name, which is LUS4001 at the binder. One definition
-    // gives one error, the first in source order (`lang.md` section 10), and
+    // gives one error, the first in source order (`lang.md` section 8), and
     // the binder comes before the call.
     let out = main_file(
         "bad = function bad(* n: Nat, 1 held: Unit) -> Nat {\n\
@@ -203,7 +203,7 @@ fn a_definition_that_two_passes_refuse_reports_the_first_of_them() {
 fn a_definition_that_failed_before_the_passes_reports_nothing_more() {
     // `wrong` has no declared type and its value does not check, so it is
     // absent; `mentions_it` is listed as not checked and neither of them
-    // reaches a pass (`lang.md` section 10).
+    // reaches a pass (`lang.md` section 8).
     let out = main_file(
         "wrong = nowhere;\n\
          mentions_it = function (1 held: Unit) -> Unit {\n    wrong;\n};\n",
@@ -276,7 +276,7 @@ fn a_group_runs_after_the_definitions_it_calls() {
 // ---- the library -------------------------------------------------------------
 
 /// The two files a reader holds `erased.txt` against.
-const LIBRARY: &[&str] = &["examples/prelude.lus", "examples/machine.lus"];
+const LIBRARY: &[&str] = &["std/prelude.lus", "std/machine.lus"];
 
 #[test]
 fn the_library_says_which_of_its_definitions_are_erased() {
@@ -288,12 +288,12 @@ fn the_library_says_which_of_its_definitions_are_erased() {
 /// found it erased and the code it still refuses it with.
 fn erased_table() -> String {
     let root = repo_root();
-    let examples = root.join("examples").to_string_lossy().into_owned();
+    let library = root.join("std").to_string_lossy().into_owned();
     let paths: Vec<String> = LIBRARY
         .iter()
         .map(|name| root.join(name).to_string_lossy().into_owned())
         .collect();
-    let mut session = load(&DiskFiles, &[examples], &paths);
+    let mut session = load(&DiskFiles, &[library], &paths);
     collect(&mut session);
     let mut run = top::elaborate(&session);
     let errors = passes::run(&mut run);

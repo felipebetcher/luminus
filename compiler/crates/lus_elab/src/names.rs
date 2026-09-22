@@ -167,7 +167,7 @@ pub fn module_as_value(ctx: &mut Ctx, name: Ident, target: ModuleId) -> ElabErro
 
 /// The global an item declares. An item whose definition failed and that
 /// declared no type leaves the definition that mentions it not checked
-/// (`lang.md` section 10).
+/// (`lang.md` section 8).
 fn global_of(ctx: &mut Ctx, item: ItemRef) -> Elab<Resolved> {
     match ctx.global_of_item(item) {
         Some(global) => Ok(Resolved::Global(global)),

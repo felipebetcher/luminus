@@ -1,4 +1,4 @@
-//! The session: every module of a run, in the order of `lang.md` section 10,
+//! The session: every module of a run, in the order of `lang.md` section 8,
 //! with its tree, its imports and its state.
 
 use std::collections::BTreeMap;
@@ -127,7 +127,7 @@ impl Session {
         Session::default()
     }
 
-    /// Every module of the run, in the order of `lang.md` section 10: a module
+    /// Every module of the run, in the order of `lang.md` section 8: a module
     /// comes after every module it imports.
     pub fn modules(&self) -> &[Module] {
         &self.modules

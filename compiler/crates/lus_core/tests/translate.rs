@@ -886,7 +886,7 @@ fn every_fact_names_the_hypothesis_it_came_from() {
     assert_eq!(out.facts, vec![Some(0), Some(1), Some(1), None, None, None]);
 }
 
-// ---- the hole of `comparison/binary_search.lus` -----------------------------
+// ---- the hole of `examples/binary_search.lus` -----------------------------
 
 #[test]
 fn the_hole_of_a_binary_search_reads_as_a_reader_would_write_it() {

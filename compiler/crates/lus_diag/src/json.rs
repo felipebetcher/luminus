@@ -8,7 +8,7 @@ use crate::source::{Position, SourceMap};
 use crate::span::Loc;
 
 /// The error as one JSON object on one line, with the fields of `lang.md`
-/// section 10 in their order. The writer is by hand, so the compiler takes no
+/// section 8 in their order. The writer is by hand, so the compiler takes no
 /// dependency to report an error.
 pub fn render_json(diag: &Diagnostic, sources: &SourceMap) -> String {
     let mut out = String::new();

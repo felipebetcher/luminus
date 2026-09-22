@@ -15,7 +15,7 @@ use lus_syntax::parser::parse;
 use lus_syntax::print::print_ast;
 
 /// What the library still reports, as the file, the 1-based line and the code
-/// of each error. Every failing case reads the real `examples/`, so every
+/// of each error. Every failing case reads the real `std/`, so every
 /// case reports these; they belong to the library and not to the case, and a
 /// suite holds them against this list apart.
 ///

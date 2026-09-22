@@ -2,7 +2,7 @@
 //! that `Acc`, `acc`, `wf_nat`, `wf_lex`, `Lex` and `Lt` are the ones the
 //! prelude defines.
 //!
-//! Each test writes one file beside `examples/` and reads the core term the
+//! Each test writes one file beside `std/` and reads the core term the
 //! run made, the errors it reported, and the proof holes it left open.
 
 mod elab_lib;
@@ -12,7 +12,7 @@ use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{ReportedHole, collect, dump, holes, load, top};
 
 /// The disk with one file that is not on it, so that the silent
-/// `import prelude` finds `examples/prelude.lus` and nothing of `examples/`
+/// `import prelude` finds `std/prelude.lus` and nothing of `std/`
 /// is written to.
 struct WithSource {
     path: String,
@@ -95,13 +95,13 @@ impl Out {
 fn run(text: &str) -> Out {
     lus_testkit::with_big_stack(|| {
         let root = lus_testkit::repo_root();
-        let examples = root.join("examples").to_string_lossy().to_string();
-        let path = format!("{examples}/one_loop_of_a_test.lus");
+        let library = root.join("std").to_string_lossy().to_string();
+        let path = format!("{library}/one_loop_of_a_test.lus");
         let files = WithSource {
             path: path.clone(),
             text: text.to_string(),
         };
-        let mut session = load(&files, &[examples], &[path]);
+        let mut session = load(&files, &[library], &[path]);
         collect(&mut session);
         let mut diagnostics: Vec<Diagnostic> = session.diagnostics().to_vec();
         let mut elaboration = top::elaborate(&session);
@@ -696,12 +696,12 @@ fn a_loop_inside_a_local_function_reads_its_scope() {
 fn library(inputs: &[&str]) -> Vec<String> {
     lus_testkit::with_big_stack(|| {
         let root = lus_testkit::repo_root();
-        let examples = root.join("examples").to_string_lossy().to_string();
+        let library = root.join("std").to_string_lossy().to_string();
         let inputs: Vec<String> = inputs
             .iter()
-            .map(|name| format!("{examples}/{name}"))
+            .map(|name| format!("{library}/{name}"))
             .collect();
-        let mut session = load(&DiskFiles, &[examples], &inputs);
+        let mut session = load(&DiskFiles, &[library], &inputs);
         collect(&mut session);
         let mut found: Vec<Diagnostic> = session.diagnostics().to_vec();
         let run = top::elaborate(&session);

@@ -43,14 +43,14 @@ mod tests {
 
     #[test]
     fn a_trailing_separator_is_not_printed() {
-        assert_eq!(printed_path("examples/"), "examples");
-        assert_eq!(printed_path("examples///"), "examples");
+        assert_eq!(printed_path("std/"), "std");
+        assert_eq!(printed_path("std///"), "std");
     }
 
     #[test]
     fn a_leading_dot_is_not_printed() {
-        assert_eq!(printed_path("./examples/a.lus"), "examples/a.lus");
-        assert_eq!(printed_path("././examples"), "examples");
+        assert_eq!(printed_path("./std/a.lus"), "std/a.lus");
+        assert_eq!(printed_path("././std"), "std");
         assert_eq!(printed_path("."), "");
         assert_eq!(printed_path("./"), "");
     }
@@ -62,7 +62,7 @@ mod tests {
 
     #[test]
     fn a_dot_dot_is_kept_as_it_was_given() {
-        assert_eq!(printed_path("../examples/a.lus"), "../examples/a.lus");
+        assert_eq!(printed_path("../std/a.lus"), "../std/a.lus");
     }
 
     #[test]
