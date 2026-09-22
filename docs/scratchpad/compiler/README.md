@@ -201,6 +201,14 @@ Decided in `lang.md` and `rationale.md`, not written yet. No rule is open.
 
 - `pop` for `Vec`, and a way to empty a `Vec` of copyable elements. Until
   then only an empty `Vec` can be freed.
+- Found by the differential test (M5.C8), owed by the checker: `f()`
+  evaluates to `f` in the core (`apply_at` on a value with no argument
+  gives the value back), so `Eq(Nat, three(), 3)` is refused; `first + 1`
+  with `first: u64 = 2000` is LUS9002 (something counts in unary); a loop
+  state used only on the exit path and mentioned by an unused binding is
+  inferred `1` where 1.2 says `*`. Whether `x = spin(0); match x == 0 {..}`
+  should be LUS5003 (the transparent binding puts a value that may not
+  end into the `Dec` type) is a question for 2.8.
 - Found by the programs of `compiler/tests/build/` (M5.C4): a hypothesis
   `Eq(u64, a, 10)` is not read by an arithmetic hole, although 3.1 says an
   equation between `u64` terms identifies atoms; the program writes
@@ -313,6 +321,7 @@ Decided in `lang.md` and `rationale.md`, not written yet. No rule is open.
 | Found by M5.C1: the size judgment read a `match` waiting on an axiom value as the axiom's type (`NoSize(Slot(nat(x)))` decided); fixed, with a failing case | done |
 | Found by the review of M5.C1: `Self` in the size judgment took any application of the former (`NoSize(Box(Box(u64)))` decided); fixed: `Self` is the former at the same type parameters, with two cases | done |
 | M5.C1 | done: reviewed, its round merged (with M5.C2's, by a new agent). Found: `TypeKeys::key` quotes unfolded and does not end on a stuck recursive call; variants keyed by the whole printed type; the `Type` field rule read too widely (`lang.md` 5 now says "a runtime field whose type mentions it"); an extern type the backend does not know (now LUS6002) |
+| M5.C8 | done: 1000 random programs agree between the core's evaluator and the runtime IR in strict mode (`LUS_SEED`, `LUS_COUNT`); `run_function` and `Strict` on the interpreter; the three ways erasure goes wrong as programs under `tests/build/`. Found: the core evaluator drops a call with no argument (`f()` is `f`); LUS9002 on `first + 1` with `first = 2000`; a loop state used only on the exit path and mentioned by an unused binding is inferred `1`, not `*`; the lowering refuses a loop with no state |
 | M5.C7 | done: `lus build`, `lus run`, `lus dump rir`; every program of `tests/build/` builds through `clang` and runs to its `.expected` with and without attributes; `hello.lus` and `rc_main.lus` run. Owed: the errors of the lowering print keys and variables by number |
 | M5.C5 | merged (e93cd56); its review is open. Every program of `tests/build/` lowers and runs through the interpreter; `WAITS` empty. Found: a `Let` of no size named at runtime is lowered for its effects; a call through any runtime head; "a call with no size produces no code" is a debt |
 | M5.C6 | done: the table of externs, planned before a function opens and written into it; 16 tests through the interpreter. Found: `Option` has `none` first, so `AddChecked` gets a variant of the table's own; a C symbol has one type (LUS6006) |
