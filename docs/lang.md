@@ -295,7 +295,11 @@ the thing is there when the program runs, which the types cannot tell:
   result, whatever its order: a call gives every argument of a list at once,
   so `new` in `pool.lus` may state `flat` after the `content` it speaks of.
   Any other axiom is erased and may only be mentioned in erased positions:
-  `nat`, `u64_bound`.
+  `nat`, `u64_bound`. An axiom whose signature marks a parameter `1` or `*`
+  was written to run, so one that handles a value with a size is an error
+  at its declaration (LUS6001, section 8). It is then read as if it
+  produced no code: the definitions that call it are checked against its
+  declared type and report only their own errors.
 
 A declared type is not an inductive type with no constructors: the checker
 knows nothing of its values, and a `match` on one is an error.

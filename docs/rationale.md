@@ -56,6 +56,8 @@ Each entry names the decision, then the reason.
 
 **In the size check of an axiom every binder of a list counts, whatever its order.** A call gives every argument of a list at once, so `content` before `flat` is the same fact as `flat` before `content` (section 2.2). Ordering by hand would make the writer reorder a signature for the checker's sake.
 
+**An axiom that fails its size check keeps its declared type.** The error stands at the declaration, where the mark and the type are. Erasing the axiom as well would make every runtime call of it a second error, LUS4002, that only echoes the first, which is what one error per definition is meant to prevent (section 8). Reporting at the declaration alone and erasing would leave the callers unchecked, and their own errors unseen until the axiom is fixed.
+
 ### 2.3 Application and implicit parameters
 
 **Implicit iff erased and mentioned later; type formers explicit.** What the checker can find, you do not write; what identifies a type, you always write.
