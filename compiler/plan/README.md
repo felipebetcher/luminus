@@ -259,4 +259,7 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M4.9 | done: reviewed, its round merged (by a new agent). A field with no cell weighs nothing in a permission; a `Join` is typed and compared by the cell it stands over; `CellState` and `ArrayPerm` by name. `chain.lus` owes only line 138 to 3.4 |
 | Before the round of M4.10: a `match` on a subsingleton is no use of the value, and a binding is kept for a loop only where the loop runs (`chain.lus:124`) | done |
 | M4.10 | done: reviewed, its round merged (by a new agent: the first error of a definition by position; a deferred cast's value is an unknown settled at the end; 3.4 on a call, a match and a loop as values; the pinned step sees held equations). `vec.lus` owes only 248 (an `append` against a `shape` that 3.2 cannot close) and `grow_push`/`push` are not checked because `fill` leaves no type; `chain.lus` reports nothing |
-| The rest of G5, G6 | not started |
+| `vec.lus` reports nothing: `fill` writes the type of its permission, `grow_push` counts its empty cells as the move asks | done |
+| Before M4.12: `lang.md` 3.3 reads a hypothesis about a family of types by first-order matching, and 2.2 counts every binder of an axiom's list in its size check; `m4.md` section 12 has everything the library still owes, decided; the brief of M4.12 | done |
+| G5 part C (`m5.md`): the lowering from the core to the runtime IR | drafted; final after M4.12 |
+| The rest of G6 | not started |
