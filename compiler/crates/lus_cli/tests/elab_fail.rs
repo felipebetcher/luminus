@@ -30,23 +30,7 @@ type Found = (String, u32, String);
 /// The test asserts that this is exactly the set of cases that disagree with
 /// their markers, so a case that starts passing, or one that breaks, is seen
 /// here.
-const NEEDS_PART_C: &[(&str, &str)] = &[
-    ("a_decrease_given_to_an_unbounded_loop", "a loop"),
-    ("a_loop_call_with_a_name_it_does_not_know", "a loop"),
-    ("a_loop_call_with_a_state_of_another_type", "a loop"),
-    ("a_loop_whose_type_nothing_says", "a loop"),
-    ("a_measure_left_to_the_checker", "a decreases clause"),
-    ("a_measure_that_is_not_a_nat", "a loop"),
-    (
-        "a_self_call_with_an_argument_of_another_type",
-        "a decreases clause",
-    ),
-    ("a_state_type_that_mentions_a_later_state", "a loop"),
-    ("a_state_variable_that_is_a_bare_literal", "a loop"),
-    ("a_string_where_a_number_is_expected", "a string literal"),
-    ("an_operator_in_a_measure", "an operator"),
-    ("too_few_state_arguments_for_a_loop", "a loop"),
-];
+const NEEDS_PART_C: &[(&str, &str)] = &[];
 
 #[test]
 fn every_failing_case_reports_what_its_markers_say() {

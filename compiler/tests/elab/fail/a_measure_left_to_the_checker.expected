@@ -1,0 +1,9 @@
+error[LUS3004]: cannot infer the measure: this `decreases` asks the checker for the measure
+ --> compiler/tests/elab/fail/a_measure_left_to_the_checker/main.lus:7:28
+  |
+7 |     loop down(n) decreases _ {   //~ ERROR LUS3004
+  |                            ^
+  = tried: 
+note: this build cannot infer a measure yet
+ --> compiler/tests/elab/fail/a_measure_left_to_the_checker/main.lus:7:28
+1 error

@@ -1,0 +1,9 @@
+error[LUS2001]: type mismatch: expected `u64`, found `Str`
+ --> compiler/tests/elab/fail/a_string_where_a_number_is_expected/main.lus:8:5
+  |
+8 |     "tick";   //~ ERROR LUS2001
+  |     ^^^^^^
+  = expected: u64
+  = found: Str
+  = difference: at = the whole type, expected = u64, found = Str
+1 error

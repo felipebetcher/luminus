@@ -1,0 +1,9 @@
+error[LUS2001]: type mismatch: expected `Nat`, found `u64`
+ --> compiler/tests/elab/fail/a_measure_that_is_not_a_nat/main.lus:7:28
+  |
+7 |     loop spin(n) decreases n {   //~ ERROR LUS2001
+  |                            ^
+  = expected: Nat
+  = found: u64
+  = difference: at = the whole type, expected = Nat, found = u64
+1 error
