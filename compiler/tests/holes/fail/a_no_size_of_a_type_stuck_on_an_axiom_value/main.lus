@@ -1,0 +1,17 @@
+// `Slot(nat(x))` is `u64` or `Unit` by a `match` on `nat(x)`, an axiom value
+// nothing computes. That is a type stuck on an erased value, which none of
+// the rules of lang.md 3.3 reads: it is not the type an axiom declares,
+// although `nat` is an axiom, so it has a size and the hole fails. Deciding
+// it would give a layout that depends on an erased value (lang.md 5).
+// The marker is on the hole.
+
+Slot = function (n: Nat) -> Type {
+    match n {
+        zero => u64,
+        succ(_) => Unit,
+    };
+};
+
+claim = function (x: u64) -> NoSize(Slot(nat(x))) {
+    _;   //~ ERROR LUS3003
+};

@@ -200,7 +200,14 @@ fn judge(
     }
     match force_at(cx, ty.clone(), rec)? {
         // Rule 1: a declared type, applied or not.
-        Value::Rigid(Head::Global(id), _) => declared(cx, id),
+        // Rule 1 speaks of the type an `axiom` or an `extern` declares. A
+        // `match` waiting on such a value is not that type: it is a type
+        // stuck on an erased value, which the rules cannot read.
+        Value::Rigid(Head::Global(id), spine)
+            if !spine.iter().any(|elim| matches!(elim, Elim::Match(..))) =>
+        {
+            declared(cx, id)
+        }
         // Rule 2: a tuple type.
         Value::TupleTy(closure, _) => tuple(cx, levels, depth, &closure, taken, rec),
         // Rule 3: a `type`.
