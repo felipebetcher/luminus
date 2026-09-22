@@ -210,6 +210,124 @@ pub fn term_may_not_end_at(
     }
 }
 
+/// The first thing that may not end in a runtime position of a value: what
+/// the value computes when it runs, and not the types it is written with,
+/// the motive of a `match`, or the parameters of a constructor, which are
+/// erased. A binding whose value may not end this way is never erased away
+/// (`lang.md` 2.8); a loop in an erased position is LUS5003 and nothing else.
+/// The arguments of a call are all read, since which of them are erased is
+/// not written on the term.
+pub fn runtime_may_not_end_at(
+    store: &TermStore,
+    signature: &Signature,
+    info: &CheckInfo,
+    term: TermId,
+    rec: u32,
+) -> Result<Option<Origin>, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    let node = store.term(term).ok_or(CoreError::BadId)?;
+    match node {
+        Term::Global(id) => {
+            if global_may_not_end(info, id) {
+                Ok(Some(origin_of(store, term)?))
+            } else {
+                Ok(None)
+            }
+        }
+        Term::Var(_)
+        | Term::TypeCon(_)
+        | Term::Ctor(_)
+        | Term::Meta(_)
+        | Term::Sort(_)
+        | Term::Nat(_)
+        | Term::U64(_)
+        | Term::Str(_)
+        | Term::Decided(_)
+        | Term::Pi(..)
+        | Term::TupleTy(..) => Ok(None),
+        Term::Lam(_, body) => runtime_may_not_end_at(store, signature, info, body, next),
+        Term::App(fun, args) => {
+            if let Some(origin) = runtime_may_not_end_at(store, signature, info, fun, next)? {
+                return Ok(Some(origin));
+            }
+            let skip = match store.term(fun).ok_or(CoreError::BadId)? {
+                Term::Ctor(id) => {
+                    let ctor = signature.ctor(id).ok_or(CoreError::BadId)?;
+                    let decl = signature.type_con(ctor.type_con).ok_or(CoreError::BadId)?;
+                    store.telescope(decl.params).ok_or(CoreError::BadId)?.len()
+                }
+                _ => 0,
+            };
+            for part in store.terms(args).iter().skip(skip) {
+                if let Some(origin) = runtime_may_not_end_at(store, signature, info, *part, next)? {
+                    return Ok(Some(origin));
+                }
+            }
+            Ok(None)
+        }
+        Term::Let(id) => {
+            let data = store.let_data(id).ok_or(CoreError::BadId)?;
+            for part in [data.value, data.body] {
+                if let Some(origin) = runtime_may_not_end_at(store, signature, info, part, next)? {
+                    return Ok(Some(origin));
+                }
+            }
+            Ok(None)
+        }
+        Term::Tuple(_, fields) => {
+            for part in store.terms(fields) {
+                if let Some(origin) = runtime_may_not_end_at(store, signature, info, *part, next)? {
+                    return Ok(Some(origin));
+                }
+            }
+            Ok(None)
+        }
+        Term::Proj(base, _, _) => runtime_may_not_end_at(store, signature, info, base, next),
+        Term::Join(id) => {
+            let data = store.join_data(id).ok_or(CoreError::BadId)?;
+            for part in store.terms(data.perms) {
+                if let Some(origin) = runtime_may_not_end_at(store, signature, info, *part, next)? {
+                    return Ok(Some(origin));
+                }
+            }
+            Ok(None)
+        }
+        Term::Match(id) => {
+            let data = store.match_data(id).ok_or(CoreError::BadId)?;
+            if let Some(origin) =
+                runtime_may_not_end_at(store, signature, info, data.scrutinee, next)?
+            {
+                return Ok(Some(origin));
+            }
+            let branches = store.branches(data.branches);
+            if count(branches.len()) != data.branches.len() {
+                return Err(CoreError::BadId);
+            }
+            for branch in branches {
+                if let Some(origin) =
+                    runtime_may_not_end_at(store, signature, info, branch.body, next)?
+                {
+                    return Ok(Some(origin));
+                }
+            }
+            match data.default {
+                Some(body) => runtime_may_not_end_at(store, signature, info, body, next),
+                None => Ok(None),
+            }
+        }
+        Term::Fix(id) => {
+            let data = store.fix_data(id).ok_or(CoreError::BadId)?;
+            if data.unfold == Unfold::Opaque {
+                return Ok(Some(origin_of(store, term)?));
+            }
+            runtime_may_not_end_at(store, signature, info, data.body, next)
+        }
+    }
+}
+
 /// The first one in the types of the binders of a telescope, in order.
 fn in_telescope(
     store: &TermStore,

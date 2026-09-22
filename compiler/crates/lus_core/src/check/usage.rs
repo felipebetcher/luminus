@@ -19,7 +19,7 @@
 //! `MAX_DEPTH` is `CoreError::TooDeep` and never a deep stack.
 
 use super::count::{Blame, Count, How, Made, Tree, Uses, mark_times};
-use super::ends::term_may_not_end_at;
+use super::ends::{runtime_may_not_end_at, term_may_not_end_at};
 use super::memory;
 use super::typing::type_of_at;
 use super::typing::{
@@ -822,9 +822,18 @@ impl<'a> Walk<'a> {
         // leaves are read against the mark.
         let alias = first_blame(&leaves);
         // A value that may not end runs where it is written, so the binding is
-        // never erased away (`lang.md` 2.8).
+        // never erased away (`lang.md` 2.8). Only what runs counts: a loop in
+        // an erased position of the value is LUS5003, found when the value
+        // is counted, and not a reason to keep the binding.
         if mark == Mark::Erased
-            && term_may_not_end_at(self.cx.store(), self.info, data.value, rec)?.is_some()
+            && runtime_may_not_end_at(
+                self.cx.store(),
+                self.cx.signature(),
+                self.info,
+                data.value,
+                rec,
+            )?
+            .is_some()
         {
             mark = Mark::One;
         }
@@ -1480,9 +1489,12 @@ impl<'a> Walk<'a> {
         scale: Mark,
         rec: u32,
     ) -> Result<Flow, CoreError> {
-        // Rule 5 of `lang.md` 1.3. An erased scrutinee is never counted, so a
+        // Rule 5 of `lang.md` 1.3. A `match` on a subsingleton binds nothing
+        // at runtime and compiles to the branch body, so it reads nothing and
+        // is no use of the value. An erased scrutinee is never counted, so a
         // `match` outside the rule is the one error and not two.
-        if mark == Mark::Erased && !self.subsingleton(data, rec)? {
+        let reads = !self.subsingleton(data, rec)?;
+        if mark == Mark::Erased && reads {
             let mut error = CheckError::new(origin, CheckCode::RuntimeMatchOnErased).with(
                 "value",
                 Datum::Path(
@@ -1509,7 +1521,7 @@ impl<'a> Walk<'a> {
         let mut joined: Option<(Vec<Tree>, Origin)> = None;
         for branch in &written {
             let stands = self.origin_of(branch.body);
-            let (delta, flow) = self.branch(data, branch, path, mark, origin, scale, rec)?;
+            let (delta, flow) = self.branch(data, branch, path, mark, reads, origin, scale, rec)?;
             if flow == Flow::Neutral {
                 self.report_excess(&delta, rec)?;
                 continue;
@@ -1561,8 +1573,9 @@ impl<'a> Walk<'a> {
     }
 
     /// One branch of a constructor: taking the value apart is one use of the
-    /// scrutinee, its fields come into scope at the mark of the scrutinee
-    /// times their own, and each is checked on the way out.
+    /// scrutinee, unless the type is a subsingleton and there is nothing to
+    /// read; its fields come into scope at the mark of the scrutinee times
+    /// their own, and each is checked on the way out.
     #[allow(clippy::too_many_arguments)]
     fn branch(
         &mut self,
@@ -1570,6 +1583,7 @@ impl<'a> Walk<'a> {
         branch: &BranchData,
         path: &Path,
         mark: Mark,
+        reads: bool,
         origin: Origin,
         scale: Mark,
         rec: u32,
@@ -1579,7 +1593,7 @@ impl<'a> Walk<'a> {
         let saved = self.take_trees(width);
         let entered = enter_branch_at(self.cx, self.levels, &mut self.locals, *data, *branch, rec)?;
         self.open_fields(&entered, &names, mark, origin);
-        if mark != Mark::Erased {
+        if mark != Mark::Erased && reads {
             self.add_use(path, scale, rec)?;
         }
         let flow = self.count(branch.body, scale, rec)?;

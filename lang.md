@@ -154,8 +154,8 @@ written is the word `unbounded` on the loop that causes it.
    allowed. In a runtime position a `match` on an erased value is allowed only
    when its type has at most one constructor and all of that constructor's
    fields are `0` (a subsingleton). Such a match has one branch, binds nothing
-   at runtime, and compiles to the branch body. `Eq` is the main example; it
-   is how `cast` works. A `match` with no branch on an erased value is
+   at runtime, and compiles to the branch body, so it is no use of the value
+   it looks at. `Eq` is the main example; it is how `cast` works. A `match` with no branch on an erased value is
    allowed in a runtime position as well when no constructor fits its type
    by the rules of section 2.6: it looks at nothing and compiles to nothing,
    as `nth` refutes `Lt(n, zero)`. The same goes for an owned value of a type with no
