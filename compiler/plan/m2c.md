@@ -467,8 +467,11 @@ not is exactly the list in C7.
   status 0 for every file that has no memory path and no equation that
   section 3.4 owes; the files that have one fail only with the "not built
   yet" of those paths (`chain.lus`) or with the LUS2001 of 3.4 (`vec.lus`
-  295 and 338, and what mentions `grow` and `free`). The report lists which
-  files those are.
+  248 in `fill`, 295 in `grow`, 338 in `free`, and `push`, which mentions
+  `fill`; 234 was the pinned step blaming its own equation for 248, which
+  M2.16 found). The test that pins which files still report names those
+  lines. An open hole of a function type prints as that type, `function
+  (shares: Nat) -> NoSize(..)`, so the parameters are read with the goal.
 - `lus dump holes` on `comparison/binary_search.lus` was read by the reviewer
   against the source: every operator and every call of the loop owes what
   `lang.md` says it owes, with the hypotheses a reader expects.
