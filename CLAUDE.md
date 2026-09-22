@@ -38,3 +38,9 @@ There is no compiler yet. The repository is the design.
   in section 8.
 - Write in English, in plain short sentences, like `lang.md`.
 - Commits follow Conventional Commits: `docs(lang): ...`, `feat(examples): ...`.
+- The code, its comments, its tests and fixtures, and every commit message
+  never mention the plan: no `compiler/plan`, `compiler.md`, milestone,
+  package, wave, round, review, orchestrator or agent. A comment says why in
+  terms of the language and the code, and cites `lang.md` by section when a
+  rule of the language is the reason. Only the files under `compiler/plan/`
+  name those things.

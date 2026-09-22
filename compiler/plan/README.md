@@ -41,7 +41,13 @@ These go into every brief, word for word.
 6. No hash map iteration may reach any output. Use a `Vec`, a `BTreeMap`, or
    sort before you print.
 7. Every public item has a doc comment of one or two plain sentences. Code
-   comments say why, not what. English, short sentences.
+   comments say why, not what. English, short sentences. Neither code, nor
+   comments, nor tests, nor fixtures ever mention this plan: no file under
+   `compiler/plan/`, no `compiler.md`, no milestone, package, wave, round,
+   review, orchestrator or agent. Say why in terms of the language and the
+   code, and cite `lang.md` by section when a rule of the language is the
+   reason. Your brief cites the plan so that you can read it; the code you
+   write does not.
 8. Tests come with the code, in the same WP. The WP lists the least that must
    be tested; add what you need to be sure.
 9. Before you report, run `compiler/check.sh` and paste its last lines. It must
@@ -65,7 +71,12 @@ These go into every brief, word for word.
 5. A question from rule 3 is answered by the orchestrator. When the answer is
    a rule of the language, it goes into `lang.md` with a row in section 7
    first, then into the milestone file, then back to the implementer.
-6. When everything passes, the orchestrator commits the WP as one commit on the
+6. A commit message names what changed in the language and the code, never
+   the plan, a milestone, a package, a wave, a round, a review or an agent
+   (`fix(compiler): a difference under a binder is shown with that binder in
+   scope`, not `fix(compiler): M2.4 round two`). The same holds for a commit
+   that edits the plan itself.
+7. When everything passes, the orchestrator commits the WP as one commit on the
    branch `compiler`, in the form `feat(compiler): M0.3 parser`. A change to
    `lang.md` is a commit of its own, `docs(lang): ...`.
 
