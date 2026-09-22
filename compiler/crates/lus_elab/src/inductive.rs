@@ -525,23 +525,28 @@ fn item_is_pub(ctx: &Ctx, item: ItemRef) -> bool {
         .is_some_and(|found| found.is_pub)
 }
 
-/// Fills `Builtins` for `Nat` and its two constructors (`lang.md` 2.11).
+/// Fills `Builtins` for `Nat` and `Acc` and their constructors (`lang.md`
+/// 2.11 and 2.8).
 ///
 /// `top::note_builtin` reads the name of the definition, which is the name of
 /// the type; a constructor has no definition of its own, so its arm can never
-/// fire and the two are set here, behind the same test: the type former this
-/// run made the builtin `Nat`.
+/// fire and the constructors are set here, behind the same test: the type
+/// former this run made is the builtin type.
 fn builtins(ctx: &mut Ctx, type_con: TypeConId, ctors: &[CtorInfo]) {
     top::note_builtin(ctx, Builtin::Type(type_con));
-    if ctx.cx().signature().builtins().nat != Some(type_con) {
+    let known = *ctx.cx().signature().builtins();
+    let of_nat = known.nat == Some(type_con);
+    let of_acc = known.acc_type == Some(type_con);
+    if !of_nat && !of_acc {
         return;
     }
     for ctor in ctors {
         let text = ctx.text(ctor.sym).to_string();
         let builtins = ctx.cx_mut().signature_mut().builtins_mut();
-        match text.as_str() {
-            "zero" => builtins.zero = Some(ctor.ctor),
-            "succ" => builtins.succ = Some(ctor.ctor),
+        match (text.as_str(), of_nat) {
+            ("zero", true) => builtins.zero = Some(ctor.ctor),
+            ("succ", true) => builtins.succ = Some(ctor.ctor),
+            ("acc", false) => builtins.acc = Some(ctor.ctor),
             _ => {}
         }
     }

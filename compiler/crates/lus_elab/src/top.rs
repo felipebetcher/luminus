@@ -375,7 +375,8 @@ pub enum Builtin {
 }
 
 /// Fills `Builtins` when the definition being elaborated is one of the names
-/// the checker knows, in `prelude` or in `machine` and in no other module.
+/// the checker knows, in `prelude`, `machine` or `effects` and in no other
+/// module.
 pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
     let Some(definition) = ctx.definition().copied() else {
         return;
@@ -397,8 +398,20 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("prelude", "Not", Builtin::Global(id)) => builtins.not = Some(id),
         ("prelude", "Lex", Builtin::Type(id)) => builtins.lex = Some(id),
         ("prelude", "NoSize", Builtin::Global(id)) => builtins.no_size = Some(id),
+        // What a `decreases` clause is sugar for (`lang.md` 2.8).
+        ("prelude", "Acc", Builtin::Type(id)) => builtins.acc_type = Some(id),
+        ("prelude", "wf_nat", Builtin::Global(id)) => builtins.wf_nat = Some(id),
+        ("prelude", "wf_lex", Builtin::Global(id)) => builtins.wf_lex = Some(id),
         ("machine", "u64", Builtin::Global(id)) => builtins.u64_type = Some(id),
         ("machine", "nat", Builtin::Global(id)) => builtins.nat_of_u64 = Some(id),
+        // What the five operators are sugar for (`lang.md` 2.12).
+        ("machine", "add_u64", Builtin::Global(id)) => builtins.add_u64 = Some(id),
+        ("machine", "sub_u64", Builtin::Global(id)) => builtins.sub_u64 = Some(id),
+        ("machine", "half_u64", Builtin::Global(id)) => builtins.half_u64 = Some(id),
+        ("machine", "lt_u64", Builtin::Global(id)) => builtins.lt_u64 = Some(id),
+        ("machine", "eq_u64", Builtin::Global(id)) => builtins.eq_u64 = Some(id),
+        // The type of a string literal (`lang.md` 2.11).
+        ("effects", "Str", Builtin::Global(id)) => builtins.str_type = Some(id),
         _ => {}
     }
 }

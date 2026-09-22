@@ -683,6 +683,23 @@ impl<'s> Ctx<'s> {
         level
     }
 
+    /// Brings the name of a `loop` into scope and gives its level. The name is
+    /// only legal as the callee of a call (`lang.md` 2.14); its type is the
+    /// function type of the loop, so a call of it is checked as any call.
+    pub fn push_self_loop(&mut self, sym: Option<Symbol>, name: Name, ty: Value) -> Lvl {
+        let level = self.depth;
+        self.push(Local {
+            sym,
+            name,
+            level,
+            ty,
+            mark: None,
+            kind: LocalKind::SelfLoop,
+            env_before: self.env.clone(),
+        });
+        level
+    }
+
     /// Brings the self name of a tuple type into scope, with the level of each
     /// of its fields (`lang.md` 2.13).
     pub fn push_tuple_self(

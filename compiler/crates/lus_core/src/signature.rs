@@ -64,8 +64,8 @@ pub struct CtorDecl {
 }
 
 /// The names the checker treats specially (`lang.md` 2.11). Each one is set
-/// when `prelude.lus` or `machine.lus` defines it. When one is not set, none
-/// of the rules that need it fire.
+/// when `prelude.lus`, `machine.lus` or `effects.lus` defines it. When one is
+/// not set, none of the rules that need it fire.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub struct Builtins {
     /// `Nat` of the prelude.
@@ -84,6 +84,25 @@ pub struct Builtins {
     pub u64_type: Option<GlobalId>,
     /// `nat` of `machine.lus`, which reads a `u64` as a `Nat`.
     pub nat_of_u64: Option<GlobalId>,
+    /// `add_u64` of `machine.lus`, what `a + b` stands for (`lang.md` 2.12).
+    pub add_u64: Option<GlobalId>,
+    /// `sub_u64` of `machine.lus`, what `a - b` stands for.
+    pub sub_u64: Option<GlobalId>,
+    /// `half_u64` of `machine.lus`, what `a / 2` stands for.
+    pub half_u64: Option<GlobalId>,
+    /// `lt_u64` of `machine.lus`, what `a < b` stands for.
+    pub lt_u64: Option<GlobalId>,
+    /// `eq_u64` of `machine.lus`, what `a == b` stands for.
+    pub eq_u64: Option<GlobalId>,
+    /// `Acc` of the prelude, the type of the fuel of a `decreases`
+    /// (`lang.md` 2.8).
+    pub acc_type: Option<TypeConId>,
+    /// Its `acc` constructor, which a loop body takes apart to reach `below`.
+    pub acc: Option<CtorId>,
+    /// `wf_nat` of the prelude, the first fuel of one measure.
+    pub wf_nat: Option<GlobalId>,
+    /// `wf_lex` of the prelude, the first fuel of a pair of measures.
+    pub wf_lex: Option<GlobalId>,
     /// `Str` of `effects.lus`, the type of a string literal.
     pub str_type: Option<GlobalId>,
     /// `Le` of the prelude, a `type`.

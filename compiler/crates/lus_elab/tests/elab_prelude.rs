@@ -111,6 +111,45 @@ fn shown(diagnostics: &[Diagnostic]) -> Vec<String> {
         .collect()
 }
 
+/// The names the checker knows by name (`lang.md` 2.11) are found in the
+/// real library: what an operator, a `decreases` and a string literal stand
+/// for, each set when its module defines it.
+#[test]
+fn the_names_the_checker_knows_are_found_in_the_library() {
+    lus_testkit::with_big_stack(|| {
+        let root = lus_testkit::repo_root();
+        let examples = root.join("examples").to_string_lossy().to_string();
+        let inputs: Vec<String> = ["prelude.lus", "machine.lus", "effects.lus"]
+            .iter()
+            .map(|name| format!("{examples}/{name}"))
+            .collect();
+        let mut session = load(&DiskFiles, &[examples], &inputs);
+        collect(&mut session);
+        let run = top::elaborate(&session);
+        let builtins = *run.ctx().cx().signature().builtins();
+        let set = [
+            ("Acc", builtins.acc_type.is_some()),
+            ("acc", builtins.acc.is_some()),
+            ("wf_nat", builtins.wf_nat.is_some()),
+            ("wf_lex", builtins.wf_lex.is_some()),
+            ("Lex", builtins.lex.is_some()),
+            ("Lt", builtins.lt.is_some()),
+            ("add_u64", builtins.add_u64.is_some()),
+            ("sub_u64", builtins.sub_u64.is_some()),
+            ("half_u64", builtins.half_u64.is_some()),
+            ("lt_u64", builtins.lt_u64.is_some()),
+            ("eq_u64", builtins.eq_u64.is_some()),
+            ("Str", builtins.str_type.is_some()),
+        ];
+        let missing: Vec<&str> = set
+            .iter()
+            .filter(|(_, found)| !found)
+            .map(|(name, _)| *name)
+            .collect();
+        assert!(missing.is_empty(), "not found in the library: {missing:?}");
+    });
+}
+
 #[test]
 fn the_prelude_and_the_machine_module_elaborate_with_no_error() {
     lus_testkit::with_big_stack(|| {
