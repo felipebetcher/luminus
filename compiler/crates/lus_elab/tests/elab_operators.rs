@@ -245,8 +245,8 @@ pub pick = function (* a: u64, * b: u64, * c: u64) -> u64 {
 
 #[test]
 fn an_operator_in_the_first_value_of_a_loop_state_belongs_to_the_statement() {
-    // The `loop` itself is not built yet, so what this says is that the
-    // operator of the first value was bound and is no error of its own.
+    // The first value stands outside the loop, so its operator is bound in
+    // front of the statement the loop is, and the loop starts at that value.
     let out = run("\
 pub walk = function (* a: u64, * b: u64) -> u64 {
     loop go(upper = a + b) unbounded {
@@ -254,7 +254,11 @@ pub walk = function (* a: u64, * b: u64) -> u64 {
     };
 };
 ");
-    assert_eq!(out.codes(), vec!["LUS9001"]);
+    assert_eq!(out.codes(), Vec::<String>::new());
+    let made = body(&out, "walk");
+    assert!(made.contains("add_u64(a, b, _)"), "{made}");
+    assert!(made.contains("(loop go(upper: u64) -> u64"), "{made}");
+    assert!(made.contains(")(sum)"), "{made}");
 }
 
 // ---- where an operator cannot be used ---------------------------------------
