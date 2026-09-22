@@ -461,6 +461,29 @@ not is exactly the list in C7.
    snapshot of the text. The M3.5 cases marked `//~ NEEDS m2c` stay marked:
    the driver that runs the passes of M3 is M3.7.
 
+What M2.16 settled. `vec.lus:234` was the pinned step blaming its own
+equation, made true by then, for the failure of `248` (B5 amended).
+`force_at_with` re-runs the rules of 2.11 on a rigid call of `nat`, `add`,
+`sub`, `half` when its arguments are closed numbers now, and runs the rest of
+the spine on the result. An equation whose difference is a call of a global
+with no body with an unsolved meta among its arguments waits
+(`unify::waits_on_an_argument`), in `unify` and in `round`. A hole's goal is
+the meta's type with the locals peeled and the written type kept, so a hole
+of a function type prints as that type; the hypotheses are still the locals
+whose type is a goal form. `Builtins` has `ptr` and `cell_perm`; a path on
+one is LUS9001 for a read and a rebind. `x = a + b;` names the value field
+`x` and has no `Let` of its own; `<`, `==`, a declared type, an `else`, or
+an operator inside an expression keep the statement. A state variable with
+no `= e` goes through `expr::value_of_bare_name`. `PrintOptions::meta_base`
+numbers the unknowns of a diagnostic from the first meta of the definition
+(`Ctx::begin_definition` records it; `OpenHole` carries it). "takes 1
+argument" (four files, not three). The note for 3.4 was not added: the three
+LUS2001 of `vec.lus` differ at a `List` argument, and a test on "same former,
+one argument differs" would fire on other fixtures; M4 owns 3.4 and its
+message. `lus_cli/tests/library.rs` pins, per file, the codes and lines that
+still report. Two `.core` snapshots are empty (`hello`, `rc_main`: every
+definition of those files is not checked).
+
 ## C7. Done
 
 - `LUS_OPEN_HOLES=1 lus check --root examples examples comparison` exits with

@@ -240,4 +240,6 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M2.12 | done |
 | M2.14 | done: reviewed, its round merged |
 | M2.13 | done: reviewed, its round merged. Wave C-2 of M2 is closed |
+| M2.16 | done: reviewed, its round merged (by a new agent: the first passed 350k). Every file of the library elaborates or fails only with what M4 owes; snapshots of `dump core` and `check` for each file. M2 is closed |
+| Before wave 3 of M3: the stub of `erased::check_group` | done |
 | The rest of G5, G6 | not started |
