@@ -788,8 +788,10 @@ field is `uninit`. Reading one field needs `Copy` of that field only, so a
 for fields nothing else depends on: after a new `len`, the old `len_ok` no
 longer fits and the whole does not check, so such a record is taken out,
 changed and put back. Erased fields and fields with no size occupy no cell.
-They are part of the stored value and have no path in memory. A variant has
-a tag and is read whole.
+They are part of the stored value and have no path in memory. A field whose
+type mentions an earlier field has no path either: an address alone does not
+say what the earlier fields hold, so the type of that field cannot be written
+from the pointer. A variant has a tag and is read whole.
 
 A path on a permission needs the state in one of those two forms. When it is
 `init(stored)` with `stored` a variable, the program takes `stored` apart
