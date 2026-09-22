@@ -34,12 +34,12 @@
 use crate::conv::{Conv, ConvAt, ConvMode, NoSolving, convert_at};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, close_body, eval_at, force_at, force_at_with, open_telescope};
-use crate::ids::{CtorId, GlobalId, Lvl, Mark, Name, Origin, TelescopeId, TypeConId};
+use crate::ids::{CtorId, GlobalId, Lvl, Mark, Name, Origin, TelescopeId, TermId, TypeConId};
 use crate::index_unify::{Indices, Occurs, as_constructor, occurs, unify_indices_at};
 use crate::level::LevelGraph;
 use crate::quote::{QuoteMode, quote_at};
 use crate::signature::GlobalKind;
-use crate::term::Binder;
+use crate::term::{Binder, Term};
 use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
 
 /// Whether a type occupies nothing at runtime.
@@ -124,19 +124,32 @@ impl PartialEq for UnifyingCtors {
 
 impl Eq for UnifyingCtors {}
 
+/// One type former that counts as having no size while an answer is being
+/// found: `Self`, which is the former at the same parameters and any indices
+/// (`lang.md` 3.3), or a former of a cycle a caller assumes, at any arguments.
+#[derive(Clone)]
+struct Assumed {
+    /// The former.
+    id: TypeConId,
+    /// The parameters it stands at, or `None` for a former a caller assumes
+    /// whatever its arguments.
+    params: Option<Vec<Value>>,
+}
+
 /// What counts as having no size while an answer is being found: the type
-/// formers a caller assumes, and the hypotheses in scope.
+/// formers a caller assumes, the ones being looked at, and the hypotheses in
+/// scope.
 #[derive(Clone, Copy)]
 struct Taken<'a> {
-    /// The type formers of a cycle, and the one being looked at.
-    assume: &'a [TypeConId],
+    /// The type formers of a cycle, and the ones being looked at.
+    assume: &'a [Assumed],
     /// The whole type of each hypothesis in scope.
     known: &'a [Value],
 }
 
 impl<'a> Taken<'a> {
     /// The same, with one more type former assumed.
-    fn with(self, assume: &'a [TypeConId]) -> Taken<'a> {
+    fn with(self, assume: &'a [Assumed]) -> Taken<'a> {
         Taken {
             assume,
             known: self.known,
@@ -176,7 +189,14 @@ pub fn no_size_at(
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
-    let taken = Taken { assume, known };
+    let assumed: Vec<Assumed> = assume
+        .iter()
+        .map(|&id| Assumed { id, params: None })
+        .collect();
+    let taken = Taken {
+        assume: &assumed,
+        known,
+    };
     judge(cx, levels, depth, ty, taken, rec)
 }
 
@@ -688,11 +708,6 @@ fn inductive(
     taken: Taken<'_>,
     rec: u32,
 ) -> Result<NoSize, CoreError> {
-    // A type of the cycle being looked at counts as having no size while it is
-    // looked at, and so does the type itself (`lang.md` 3.3).
-    if taken.assume.contains(&id) {
-        return Ok(NoSize::Yes);
-    }
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
     let (params, indices, ctors) = (decl.params, decl.indices, decl.ctors.clone());
     let arity = cx
@@ -709,8 +724,19 @@ fn inductive(
         .take(cx.store().telescope_len(params) as usize)
         .cloned()
         .collect();
+    // A type of the cycle being looked at counts as having no size while it
+    // is looked at, and so does `Self`: the former at the same parameters,
+    // whatever its indices (`lang.md` 3.3). The former at other parameters,
+    // `Box(u64)` inside `Box(Box(u64))`, is another type and is read by the
+    // rules.
+    if is_assumed(cx, levels, depth, id, &given, taken.assume, rec)? {
+        return Ok(NoSize::Yes);
+    }
     let mut inner = taken.assume.to_vec();
-    inner.push(id);
+    inner.push(Assumed {
+        id,
+        params: Some(given.clone()),
+    });
     let inner = taken.with(&inner);
     for &ctor in &ctors {
         if let Some(reason) = field_with_a_size(cx, levels, depth, ctor, &given, inner, rec)? {
@@ -726,6 +752,73 @@ fn inductive(
         }
     }
     Ok(NoSize::Yes)
+}
+
+/// Whether a former at these parameters is one that counts as having no size
+/// while the answer is found.
+fn is_assumed(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    id: TypeConId,
+    given: &[Value],
+    assume: &[Assumed],
+    rec: u32,
+) -> Result<bool, CoreError> {
+    // Only a parameter that is a type, or a family of types, can change the
+    // size: a value parameter is erased, and a layout cannot depend on an
+    // erased value (`lang.md` 5). So `Chain(next, tail)` inside `chain_node`
+    // is `Self` whatever `next` is, and `Box(u64)` inside `Box(Box(u64))` is
+    // not.
+    let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+    let binders = cx
+        .store()
+        .telescope(decl.params)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let is_type: Vec<bool> = binders
+        .iter()
+        .map(|binder| gives_a_type(cx, binder.ty))
+        .collect();
+    for assumed in assume {
+        if assumed.id != id {
+            continue;
+        }
+        let Some(params) = &assumed.params else {
+            return Ok(true);
+        };
+        if params.len() != given.len() {
+            continue;
+        }
+        let mut same = true;
+        for (place, (one, other)) in params.iter().zip(given.iter()).enumerate() {
+            if !is_type.get(place).copied().unwrap_or(true) {
+                continue;
+            }
+            if !equal(cx, levels, depth, one, other, rec)? {
+                same = false;
+                break;
+            }
+        }
+        if same {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether a binder's type, as declared, is `Type` or a function type to
+/// `Type`: a type or a family of types, which is what a layout may depend on.
+fn gives_a_type(cx: &Cx, ty: TermId) -> bool {
+    let mut at = ty;
+    for _ in 0..MAX_DEPTH {
+        match cx.store().term(at) {
+            Some(Term::Sort(_)) => return true,
+            Some(Term::Pi(_, body)) => at = body,
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// The first runtime field of one constructor whose type has a size. The

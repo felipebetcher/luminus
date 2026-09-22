@@ -1,0 +1,3 @@
+hole compiler/tests/holes/ok/a_record_nested_in_itself_of_no_size/main.lus:8:37
+  goal NoSize(Box(Box(Unit)))
+  decided

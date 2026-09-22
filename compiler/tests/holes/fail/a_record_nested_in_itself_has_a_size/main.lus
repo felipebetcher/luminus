@@ -1,0 +1,8 @@
+// `Self` in the size judgment is the former at the same parameters
+// (lang.md 3.3). `Box(u64)` inside `Box(Box(u64))` is another type: its
+// field `value` is a `u64`, which has a size, so the outer box has one too.
+// The marker is on the hole.
+
+Box = type (T: Type) { pub boxed(* value: T); };
+
+pub wrong: NoSize(Box(Box(u64))) = _;   //~ ERROR LUS3003

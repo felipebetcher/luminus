@@ -1,0 +1,8 @@
+// `Box(Box(Unit))` has no size: the inner box holds a `Unit`, which has
+// none, and so the outer box holds nothing either. The former at other
+// parameters is read by the rules and not taken as `Self` (lang.md 3.3).
+// The one hole is decided by the walk over the two boxes.
+
+Box = type (T: Type) { pub boxed(* value: T); };
+
+pub right: NoSize(Box(Box(Unit))) = _;
