@@ -1,6 +1,6 @@
-//! Usage (m3.md section 6): every binder is used as many times as its mark
+//! Usage (`lang.md` 1.1): every binder is used as many times as its mark
 //! says, and the marks a body does not write — those of a `Let` and those of
-//! the state of a `loop` — are inferred.
+//! the state of a `loop` — are inferred (`lang.md` 1.2).
 //!
 //! [`check_body`] walks the body of one definition once, keeping for each
 //! variable in scope a [`Tree`] of what the walk has counted. A position has a
@@ -9,9 +9,9 @@
 //! that goes out of scope is checked leaf by leaf against the mark of its path
 //! (`lang.md` 2.10), and what does not fit is LUS4001.
 //!
-//! Three of the errors mean "this only works erased" (m3.md 6.6). They carry
-//! an [`ErasedKind`], because M3.7 drops them when it infers that the whole
-//! definition is erased and reports them when it does not.
+//! Three of the errors mean "this only works erased" (`lang.md` 1.2). They
+//! carry an [`ErasedKind`], because they are dropped when the whole
+//! definition is found to be erased and reported when it is not.
 //!
 //! Nothing here changes a term. Types come from `check::typing`, which adds
 //! the nodes it has to write, and one depth count goes through the walk and
@@ -33,7 +33,7 @@ use crate::store::TermStore;
 use crate::term::{BranchData, FixData, FixKind, MatchData, Range, Term};
 use crate::value::{Env, Value};
 
-/// The three errors that only mean "this definition is erased" (m3.md 6.6).
+/// The three errors that only mean "this definition is erased" (`lang.md` 1.2).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum ErasedKind {
     /// E1: a runtime `match` on an erased value outside rule 5 of `lang.md`

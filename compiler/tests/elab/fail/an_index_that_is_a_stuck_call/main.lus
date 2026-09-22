@@ -2,7 +2,7 @@
 // `le_refl`, whose index is `zero`, no rule of lang.md 2.6 fits, so the
 // checker can say neither that the constructor fits nor that it does not.
 // LUS2005 stands at the scrutinee, since no branch is read yet
-// (m2.md B11 step 3), and the scrutinee is on the line of the `match`.
+// and the scrutinee is on the line of the `match`.
 
 bad = function (a: Nat, b: Nat, proof: Le(zero, add(a, b))) -> Nat {
     match proof {   //~ ERROR LUS2005

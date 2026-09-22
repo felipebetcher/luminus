@@ -1,4 +1,4 @@
-// A local is found before an item (m2.md B3 rules 2 and 3), and a local of
+// A local shadows an item of the same name in its own scope, and a local of
 // the name of a prelude function is just another name (lang.md 2.11). So
 // `add` here is the parameter, a `Nat`, and calling it is an error, which it
 // would not be if the definition of the prelude won. The marker is on the

@@ -1,4 +1,4 @@
-//! The printer (m2.md A11). It writes a term in the surface syntax as far as
+//! The printer. It writes a term in the surface syntax as far as
 //! the term has one. This is the text that errors and snapshots show.
 //!
 //! Three things the core has and the surface has not are written the way this
@@ -256,7 +256,7 @@ impl Printer<'_> {
                     let _ = write!(self.out, "<string #{}>", id.index());
                 }
             },
-            // A decided hole prints as the `_` the source wrote (m2c.md C1).
+            // A decided hole prints as the `_` the source wrote.
             Term::Decided(_) => self.out.push('_'),
         }
     }
@@ -266,7 +266,7 @@ impl Printer<'_> {
     fn call(&mut self, fun: TermId, args: Range<TermId>, depth: u32) {
         // A decided hole is applied to the context it stood in, which its
         // goal already holds, so it prints as the `_` the source wrote and
-        // nothing else (m2c.md C1).
+        // nothing else.
         if matches!(self.store.term(fun), Some(Term::Decided(_))) {
             self.out.push('_');
             return;
@@ -580,7 +580,7 @@ impl Printer<'_> {
             FixKind::Loop => "loop",
         };
         // The binders and the result are not under the function; only the body
-        // is, and there the function comes last (m2.md A3). So they are
+        // is, and there the function comes last. So they are
         // written aside first: the self name is only known once they are in
         // scope, because a binder of that name hides it.
         let around = std::mem::take(&mut self.out);
@@ -819,7 +819,7 @@ mod tests {
     #[test]
     fn a_term_nested_past_the_limit_is_cut_off() {
         // Ten thousand frames of the printer need more stack than a test
-        // thread is given, so this one runs on a big one (m2.md A1).
+        // thread is given, so this one runs on a big one.
         let text = lus_testkit::with_big_stack(|| {
             let mut builder = Builder::new();
             let mut term = builder.u64_lit(1);

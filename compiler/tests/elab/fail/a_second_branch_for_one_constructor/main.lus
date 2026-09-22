@@ -1,6 +1,6 @@
 // A `match` gives one branch to each constructor (lang.md 2.6). The second
-// branch for `zero` can never be taken: the first one already covers it
-// (m2.md B11 step 4). The marker is on the second branch, and LUS2003 points
+// branch for `zero` can never be taken: the first one already covers it.
+// The marker is on the second branch, and LUS2003 points
 // back at the first.
 
 bad = function (* n: Nat) -> Nat {

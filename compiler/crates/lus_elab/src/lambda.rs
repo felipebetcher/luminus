@@ -1,4 +1,4 @@
-//! Lambdas (m2.md B7).
+//! Lambdas.
 //!
 //! A lambda has no type of its own: its parameter types and its marks come
 //! from the function type its place asks for (`lang.md` 2.5), so only `check`
@@ -62,7 +62,7 @@ pub fn check_lambda(
         .map_or(Vec::new(), |ast| ast.field_pats(params).to_vec());
 
     // The names are checked before the count of the plain parameters, as they
-    // are in a call (m2.md B12).
+    // are in a call.
     let mut named: Vec<Option<PatId>> = vec![None; list.len()];
     let mut plain: Vec<PatId> = Vec::new();
     for parameter in &written {
@@ -173,7 +173,7 @@ fn binders(
 }
 
 /// Opens the body with every parameter that is a pattern and not a name, the
-/// leftmost outermost (m2.md B7 and B11).
+/// leftmost outermost.
 fn take_apart(
     ctx: &mut Ctx,
     opened: &[Opened],

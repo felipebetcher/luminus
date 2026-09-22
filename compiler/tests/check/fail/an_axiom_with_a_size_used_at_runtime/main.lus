@@ -1,7 +1,7 @@
 // An axiom is not erased only when every runtime binder and the result have
-// no size (m3.md section 5 rule 1, lang.md 2.2). `double` takes a `u64` at
+// no size (lang.md 2.2). `double` takes a `u64` at
 // `*` and returns one, and a `u64` has eight bytes, so it is erased and a
-// runtime mention of it is kind E2. The error shows the parameter that has a
+// runtime mention of it is the second of the three kinds (lang.md 1.2). The error shows the parameter that has a
 // size. `bad` marks `x` with `*`, so it is never inferred erased and the
 // error is reported. The marker is on the mention.
 

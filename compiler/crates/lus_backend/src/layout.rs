@@ -1,4 +1,4 @@
-//! Size, alignment and field offsets of a layout, per target (M5.B3).
+//! Size, alignment and field offsets of a layout, per target.
 //!
 //! `lang.md` section 5: a struct is laid out as the C compiler of the target
 //! does. Everything here comes from one table of scalars ([`Target::scalar`])

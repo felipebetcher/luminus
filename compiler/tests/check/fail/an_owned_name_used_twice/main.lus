@@ -1,6 +1,6 @@
 // `heap` is owned, so it must reach exactly one runtime use (lang.md 1.1).
 // The two fields of the result are both `1`, so each argument of `pair` is
-// counted once and `heap` reaches `*`, which does not fit `1` (m3.md 6.5).
+// counted once and `heap` reaches `*`, which does not fit `1`.
 // The marker is on the use that broke it, the second one.
 
 import memory (Heap);

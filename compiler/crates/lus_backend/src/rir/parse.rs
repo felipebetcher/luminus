@@ -1,4 +1,4 @@
-//! The reader of the text form (m5.md A4). One file is one program.
+//! The reader of the text form. One file is one program.
 //!
 //! A line is the unit. White space between tokens is free, `//` runs to the end
 //! of the line, and a blank line is nothing. A line that is wrong is reported

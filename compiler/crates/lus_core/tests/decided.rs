@@ -1,4 +1,4 @@
-//! The decided hole (m2c.md C0 and C1): what `Term::Decided` evaluates to,
+//! The decided hole: what `Term::Decided` evaluates to,
 //! how it is quoted, compared, printed and zonked, and what each pass of
 //! `check/` makes of a term that holds one.
 //!
@@ -126,7 +126,7 @@ fn quoting_a_decided_hole_gives_the_term_it_came_from() {
 #[test]
 fn a_decided_hole_applied_to_its_context_is_a_stuck_call() {
     // A hole that stood under locals is a function of them: the meta is
-    // solved with the `Decided` and the call applies it (m2c.md C1).
+    // solved with the `Decided` and the call applies it.
     let mut g = Goals::new();
     let hole = g.hole(1, 2);
     let one = g.p.b.nat_lit(1);
@@ -244,7 +244,7 @@ fn a_decided_hole_prints_as_the_hole_the_source_wrote() {
 #[test]
 fn a_decided_hole_applied_to_its_context_still_prints_as_one_hole() {
     // The arguments are the context it stood in, which its goal holds
-    // already, so they add nothing a reader wants (m2c.md C1).
+    // already, so they add nothing a reader wants.
     let mut g = Goals::new();
     let hole = g.hole(1, 2);
     let one = g.p.b.nat_lit(1);
@@ -348,7 +348,8 @@ fn the_goal_is_read_in_no_environment() {
 
 #[test]
 fn a_decided_hole_always_ends() {
-    // It holds a goal, which is a type and never runs (m2c.md C0).
+    // It holds a goal, which is a type and never runs, so it can never
+    // hold an unbounded loop (lang.md 2.8).
     let mut g = Goals::new();
     let hole = g.hole(1, 2);
     let info = CheckInfo::default();

@@ -4,7 +4,7 @@
 // What it shows: a `callsymbol` with a struct argument by value, and two with
 // a struct result. A struct is built from its leaves in order on the way out,
 // and a struct result gives the leaves of the struct as the results of the
-// instruction (m5.md A2).
+// instruction, since a struct that fits in registers comes back as its words.
 // What it stands for: an `extern` that is a symbol and not an instruction
 // (lang.md 5): a tuple that crosses the C boundary is a C struct of its
 // runtime fields, laid out as the C compiler of the target lays it out.

@@ -1,4 +1,4 @@
-//! Evaluation (m2.md A6 and A7): a term and an environment give a value.
+//! Evaluation: a term and an environment give a value.
 //!
 //! Every function here counts how deep it has gone and answers
 //! `CoreError::TooDeep` past `MAX_DEPTH`, so a program that loops gives an
@@ -22,7 +22,7 @@ use crate::store::TermStore;
 use crate::term::{BranchData, MatchData, Term, Unfold};
 use crate::value::{Args, Closure, Elim, Env, Head, Lazy, Spine, UnfoldHead, Value};
 
-/// A variable that a `match` gave a definition (m2.md A7).
+/// A variable that a `match` gave a definition.
 #[derive(Clone)]
 struct Def {
     level: Lvl,
@@ -33,7 +33,7 @@ struct Def {
 }
 
 /// What a cached value rests on: one local definition, by its place on the
-/// stack and the number it was pushed with (m2.md A5). The stack cannot change
+/// stack and the number it was pushed with. The stack cannot change
 /// below a place without changing what is at that place, so this pair stands
 /// for every definition that was in force.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -42,7 +42,7 @@ pub struct DefStamp {
     number: u64,
 }
 
-/// The local definitions that were in force at one moment (m2.md B5). An
+/// The local definitions that were in force at one moment. An
 /// equation that waits keeps one, because its two values mean what they mean
 /// under these definitions and under no others.
 #[derive(Clone, Default)]
@@ -87,7 +87,7 @@ pub struct Cx {
     /// a `Cell` keeps `eval` on a shared reference.
     forces: Cell<u64>,
     /// How many local definitions were read. A `Lazy` watches it to learn
-    /// whether its value rests on one (m2.md A5).
+    /// whether its value rests on one.
     def_reads: Cell<u64>,
     /// The number the next `push_def` takes. It only ever goes up.
     next_number: Cell<u64>,
@@ -138,7 +138,7 @@ impl Cx {
         &mut self.metas
     }
 
-    /// Gives a variable a definition while a branch is elaborated (m2.md A7).
+    /// Gives a variable a definition while a branch is elaborated.
     /// A value made before this is still right afterwards, because its head is
     /// forced again whenever it matters.
     pub fn push_def(&mut self, level: Lvl, value: Value) {
@@ -322,7 +322,7 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
         Term::U64(value) => Ok(Value::U64(value)),
         Term::Str(id) => Ok(Value::Str(id)),
         // A decided hole has nothing to compute: it is a rigid head with no
-        // spine, and a `match` on it is stuck (m2c.md C1).
+        // spine, and a `match` on it is stuck.
         Term::Decided(id) => Ok(Value::Rigid(Head::Decided(id), Spine::new())),
     }
 }
@@ -359,7 +359,7 @@ fn global_value(cx: &Cx, id: GlobalId) -> Result<Value, CoreError> {
 /// An unapplied local function is a value: there is nothing to compute until
 /// it is called, so `force` stops at one and `apply` is what runs its body.
 /// This is what the order of its binders asks for: the body stands under the
-/// binders and then the function itself (m2.md A3), and no closure can extend
+/// binders and then the function itself, and no closure can extend
 /// an environment with the arguments and then one value more.
 fn fix_value(cx: &Cx, id: FixId, env: &Env, depth: u32) -> Result<Value, CoreError> {
     if depth >= MAX_DEPTH {
@@ -383,7 +383,7 @@ fn fix_value(cx: &Cx, id: FixId, env: &Env, depth: u32) -> Result<Value, CoreErr
 
 /// The body of a transparent local function with its arguments. The
 /// environment gets the binders and then the function itself, which is index
-/// zero in the body (m2.md A3).
+/// zero in the body.
 fn apply_fix(
     cx: &Cx,
     id: FixId,
@@ -753,7 +753,7 @@ fn take_branch(
 // ---- forcing ---------------------------------------------------------------
 
 /// Whether a glued call may be unfolded. Conversion tries its first attempt
-/// without unfolding anything (m2.md A9).
+/// without unfolding anything.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Unfolding {
     /// Stop at a glued call: see through solved metas and defined variables
@@ -765,7 +765,7 @@ pub enum Unfolding {
 
 /// The value in weak head normal form: glued values are unfolded, a solved
 /// meta is seen through, and a variable with a local definition is replaced by
-/// it (m2.md A6 and A7).
+/// it.
 pub fn force(cx: &Cx, value: Value) -> Result<Value, CoreError> {
     force_at(cx, value, 0)
 }
@@ -877,7 +877,7 @@ pub fn open_telescope(
 /// The body of a closure under the values its binders stand for: the result of
 /// a `Pi`, the body of a `Lam`. It extends the environment with the values it
 /// is given, in order, and counts them itself: a local function is opened with
-/// one value more, because its body stands under the function too (m2.md A3).
+/// one value more, because its body stands under the function too.
 ///
 /// The closure of a `TupleTy` has no body of its own: its `body` is the tuple
 /// type it came from, so this gives that type again. A caller that walks a

@@ -1,17 +1,17 @@
-//! The failing files of M2: every case of `compiler/tests/elab/fail/`, run as
+//! The failing files: every case of `compiler/tests/elab/fail/`, run as
 //! `lus check --root CASE --root examples CASE/main.lus`.
 //!
 //! A case is a folder with a `main.lus` and what else it needs. The real
 //! `examples/` is the second root, so a case writes `Nat` and `Unit` and gets
 //! the prelude every program gets.
 //!
-//! There are two checks, as in the suites of M0.6 and M1.3. The JSON form
+//! There are two checks, as in the other suites of this crate. The JSON form
 //! gives the file, the line and the code of every error, and that set has to
 //! be exactly the set the `//~` markers of the files of the case expect: an
 //! error nobody expects fails the test as much as one that is missing. The
 //! text form of the same run is the snapshot `NAME.expected` beside the case,
 //! the whole output in order with duplicates kept, so that a change of wording
-//! is seen in review.
+//! shows up as a diff to this file.
 
 mod support;
 
@@ -25,10 +25,11 @@ use lus_testkit::{expectations, repo_root, snapshot};
 /// the 1-based line of its `span.start`, and its code.
 type Found = (String, u32, String);
 
-/// The cases that cannot pass until part C is built (m2.md part C), each with
-/// the form it needs. The test asserts that this is exactly the set of cases
-/// that disagree with their markers, so a case that starts passing, or one
-/// that breaks, is seen here.
+/// The cases that cannot pass until certain forms are elaborated (LUS9001:
+/// something the compiler does not build yet), each with the form it needs.
+/// The test asserts that this is exactly the set of cases that disagree with
+/// their markers, so a case that starts passing, or one that breaks, is seen
+/// here.
 const NEEDS_PART_C: &[(&str, &str)] = &[];
 
 #[test]
@@ -72,7 +73,7 @@ fn every_failing_case_reports_what_its_markers_say() {
         .collect();
     assert_eq!(
         disagreed, waiting,
-        "the cases that wait for part C are not the ones this test lists"
+        "the cases that are not yet elaborated are not the ones this test lists"
     );
 }
 
@@ -99,9 +100,9 @@ fn every_case_has_a_marker_and_a_main_file() {
     }
 }
 
-/// Every code M2 and M2.11 can raise has a case. LUS2007 and LUS2016 are
-/// part C's forms and LUS9003 is a defect of the compiler, which no program
-/// can ask for.
+/// Every code the checker can raise has a case, except LUS2007 and LUS2016,
+/// which are forms not built yet, and LUS9003, a defect of the compiler,
+/// which no program can ask for.
 const CODES: &[&str] = &[
     "LUS1004", "LUS1005", "LUS1008", "LUS2001", "LUS2002", "LUS2003", "LUS2004", "LUS2005",
     "LUS2006", "LUS2008", "LUS2009", "LUS2010", "LUS2011", "LUS2012", "LUS2013", "LUS2014",
@@ -109,7 +110,7 @@ const CODES: &[&str] = &[
 ];
 
 #[test]
-fn every_code_of_the_milestone_has_a_failing_case() {
+fn every_error_code_has_a_failing_case() {
     let mut found = BTreeSet::new();
     for case in cases() {
         for (_, _, code) in markers_of(&case).unwrap_or_default() {
@@ -130,12 +131,12 @@ fn a_case_is_run_the_same_way_twice() {
     assert_eq!(check(&case, &[]), check(&case, &[]));
 }
 
-/// True when the case is one the list above says part C has to come first for.
+/// True when the case is one the list above says needs its forms elaborated first.
 fn waits_for_part_c(name: &str) -> bool {
     NEEDS_PART_C.iter().any(|(case, _)| *case == name)
 }
 
-/// Where the failing files of M2 live.
+/// Where the failing files live.
 fn fail_dir() -> PathBuf {
     repo_root().join("compiler/tests/elab/fail")
 }
@@ -182,7 +183,7 @@ fn check(case: &Path, before: &[&str]) -> (u8, String, String) {
 ///
 /// The environment is passed and never read: a case that leaves a proof hole
 /// open reports it as an error here, whatever `LUS_OPEN_HOLES` says on the
-/// machine the tests run on (m2c.md C1).
+/// machine the tests run on.
 fn call(args: &[&str]) -> (u8, String, String) {
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
     let mut out = Vec::new();

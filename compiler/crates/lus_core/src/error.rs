@@ -4,7 +4,7 @@
 use std::fmt;
 
 /// How deep the core recurses before it gives up. Nothing here recurses on the
-/// Rust stack without counting against this (m2.md A1).
+/// Rust stack without counting against this.
 pub const MAX_DEPTH: u32 = 10_000;
 
 /// A failure of the core. Every operation that can recurse or that reads an id

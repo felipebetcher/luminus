@@ -3,7 +3,7 @@
 // holds an address, written to memory and read back: inside a struct with
 // `fieldaddr`, and as the element of an array with `elemaddr`. Its two
 // constructors hold leaves of two types, so the tag in memory decides which
-// one is read (m5.md A3) and the two are two slots in registers. Then a
+// one is read (lang.md 5) and the two are two slots in registers. Then a
 // variant of three constructors, whose tag is a whole word and whose last
 // constructor holds two leaves.
 // What it stands for: a record with a `Option(Ptr)`-like field of

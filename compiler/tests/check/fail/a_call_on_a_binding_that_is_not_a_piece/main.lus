@@ -1,6 +1,6 @@
 // A binding of a piece is a piece, because bindings are transparent (lang.md
-// 2.8). `held` is bound to a constructor instead, so by the table of m3.md
-// 4.2 it joins neither `same` nor `pieces`, and passing it is not
+// 2.8). `held` is bound to a constructor instead, so by that rule
+// it is neither the parameter nor a piece of it, and passing it is not
 // structural. The marker is on the recursive call.
 
 bad = function bad(* n: Nat) -> Nat {

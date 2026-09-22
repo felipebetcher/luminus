@@ -1,4 +1,4 @@
-//! What the core knows about top-level things (m2.md A4). The elaborator
+//! What the core knows about top-level things. The elaborator
 //! fills it as it goes; evaluation only reads it.
 
 use crate::error::CoreError;
@@ -86,7 +86,7 @@ pub struct Builtins {
     pub nat_of_u64: Option<GlobalId>,
     /// `Str` of `effects.lus`, the type of a string literal.
     pub str_type: Option<GlobalId>,
-    /// `Le` of the prelude, a `type` (m2c.md C1).
+    /// `Le` of the prelude, a `type`.
     pub le: Option<TypeConId>,
     /// `Lt` of the prelude, a function that gives `Le(succ(m), n)`.
     pub lt: Option<GlobalId>,

@@ -1,7 +1,7 @@
 // `le_refl : Le(m, m)`, so for `Le(succ(n), zero)` its index would make
 // `succ(n)` equal to `zero`, and two different constructors never unify
 // (lang.md 2.6). A branch written for a constructor the indices rule out is
-// an error and shows the two indices that clash (m2.md B11 step 3), so the
+// an error and shows the two indices that clash, so the
 // marker is on that branch. The whole `match` should have no branches at all.
 
 bad = function (n: Nat, proof: Le(succ(n), zero)) -> Nat {

@@ -1,6 +1,6 @@
 //~ NEEDS m2c
 // `forever` has an `unbounded` loop in it, so `may_not_end` holds for it
-// (m3.md section 5). A mention of such a definition in an erased position is
+// (lang.md 2.8). A mention of such a definition in an erased position is
 // the same error as the loop itself, and the error points back to the loop
 // (lang.md 2.8: a mention is enough, a call is not needed). The marker is on
 // the erased argument that mentions it.

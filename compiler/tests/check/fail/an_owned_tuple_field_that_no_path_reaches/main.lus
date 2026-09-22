@@ -1,5 +1,5 @@
 // A tuple is a record: a field name is a path and each mark follows lang.md
-// 2.10 (2.13). So the check of `held` runs leaf by leaf (m3.md 6.5):
+// 2.10 (2.13). So the check of `held` runs leaf by leaf (lang.md 1.1):
 // `held.heap` is used once, and no path ever reaches `held.spare`, whose
 // count is `Zero` and whose mark is `1`. The error names the path and stands
 // at the binder, since the count is `Zero`, so the marker is on the binder.

@@ -1,5 +1,5 @@
-//! The pattern binding (m2.md B11 and B8), which a binding in a block, a
-//! lambda parameter and a nested field of a branch all open a body with.
+//! The pattern binding, which a binding in a block, a lambda parameter and a
+//! nested field of a branch all open a body with.
 //!
 //! A binding is sugar for a `match` (`lang.md` 2.7), so this is the walk of
 //! `matching.rs` with one branch whose body is the rest of the block, and the
@@ -29,8 +29,9 @@ pub fn bind_pattern(
     expected: &Value,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
-    // A path rebinds a field of a local instead of binding a name, which is
-    // M2.14 (m2c.md C5). The stub never answers, so the error is all there is.
+    // A path rebinds a field of a local instead of binding a name; that is
+    // `opened::bind_path`'s job. The stub never answers, so the error is all
+    // there is.
     if let Pat::Path { .. } = ctx.pat(pat) {
         opened::bind_path(ctx, pat, Some(ty))?;
         return Err(ElabError::Core(CoreError::BadId));

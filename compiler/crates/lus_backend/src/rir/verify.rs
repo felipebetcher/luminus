@@ -1,6 +1,5 @@
-//! The verifier of the runtime IR (M5.B2, m5.md A5). It runs on every program
-//! before it is emitted, and it reports every error it finds, never the first
-//! one only.
+//! The verifier of the runtime IR. It runs on every program before it is
+//! emitted, and it reports every error it finds, never the first one only.
 //!
 //! The order is fixed: the variants, the layouts, the symbols and `main`
 //! first, then the functions in order, each by its blocks in order, each block
@@ -547,7 +546,7 @@ enum Held {
 /// True when a C type holds a code address: as its own leaf, as a leaf of the
 /// struct it names, or in a field of a constructor of a variant it holds,
 /// however deep. A variant crosses as its tag and the leaves of its largest
-/// constructor (m5.md A3), so a `Code` in any constructor reaches C.
+/// constructor (lang.md 5), so a `Code` in any constructor reaches C.
 fn holds_code(program: &Program, ctype: CType) -> bool {
     let mut stack = match ctype {
         CType::Int => return false,

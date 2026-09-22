@@ -1,7 +1,7 @@
-//! Strict positivity (m3.md section 3, `lang.md` 2.4), on types made by hand
+//! Strict positivity (`lang.md` 2.4), on types made by hand
 //! with `lus_core::testing`.
 //!
-//! Each rule of section 3 has a test that passes and one that fails, and the
+//! Each rule of 2.4 has a test that passes and one that fails, and the
 //! failing one says which rule refused the field.
 
 use lus_core::check::positivity;
@@ -13,7 +13,7 @@ use lus_core::signature::GlobalKind;
 use lus_core::term::{Term, Unfold};
 use lus_core::testing::Builder;
 
-/// The rules as `m3.md` section 3 words them.
+/// The rules as `lang.md` 2.4 words them.
 const LEFT_OF_ARROW: &str = "to the left of an arrow";
 const IN_AN_INDEX: &str = "in an index of `D`";
 const IN_A_PARAMETER: &str = "in parameter `p` of `D`, which `D` does not use positively";

@@ -1,6 +1,6 @@
 // The C side of variant_bytes.rir: the two variants of that program as the C
 // compiler of the target lays them out. A variant in memory is one word for
-// the tag and then the leaves of one constructor (m5.md A3), which is this
+// the tag and then the leaves of one constructor (lang.md 5), which is this
 // struct. What C writes here the program reads with `load`, and what the
 // program writes with `store` C reads here, so the two layouts have to be the
 // same byte for byte.

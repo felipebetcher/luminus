@@ -1,5 +1,5 @@
 //! The small pieces of LLVM text the emitter builds on: the names it makes up
-//! and the bytes of a string constant (M5.B5).
+//! and the bytes of a string constant.
 
 use std::fmt::Write as _;
 

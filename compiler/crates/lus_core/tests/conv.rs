@@ -1,4 +1,4 @@
-//! Conversion (m2.md A9, and the M2.4 lines of A12), on values built by hand
+//! Conversion, on values built by hand
 //! with `lus_core::testing`.
 //!
 //! The snapshots are under `tests/snapshots/conv/`. Run the tests with
@@ -151,8 +151,8 @@ impl Run {
 /// A handler that solves `?m` applied to the variables of its own context, in
 /// order, by the identity substitution: the solution is the other side under
 /// one binder for each of them. It proves that the shape of `convert` carries
-/// a handler that writes; B5 does the real thing, with an occurs check, a
-/// scope check and a renaming.
+/// a handler that writes; the elaborator's unifier does the real thing, with
+/// an occurs check, a scope check and a renaming.
 struct SolveIdentity {
     /// The type every binder of a solution is given. Nothing in the core reads
     /// it, and the elaborator has the real one.
@@ -170,7 +170,7 @@ impl FlexHandler for SolveIdentity {
         other: &Value,
     ) -> Result<Option<Conv>, CoreError> {
         // The speculative attempt may be thrown away, so nothing is solved in
-        // it (m2.md A9).
+        // it.
         if at.mode == ConvMode::Rigid {
             return Ok(None);
         }
@@ -361,7 +361,7 @@ fn two_opaque_local_functions_compare_what_they_captured() {
 // ---- local functions --------------------------------------------------------
 
 /// What a test's local function is made of. Its body stands under the binder
-/// and then the function itself (m2.md A3), so in the body `go` is index 0,
+/// and then the function itself, so in the body `go` is index 0,
 /// `n` is index 1, and a variable of the context around it is index 2.
 struct Local<'a> {
     name: &'a str,
@@ -620,7 +620,7 @@ fn a_tuple_compares_its_fields_and_not_its_type() {
     let second = p.b.binder(Mark::Many, "second", p.nat_ty);
     let ty = p.b.tuple_ty(&[first, second]);
     // A type term that cannot be evaluated: a tuple holds it lazily and
-    // conversion never asks for it (m2.md A3).
+    // conversion never asks for it.
     let broken = p.b.var(9);
     let one = p.b.nat_lit(1);
     let two = p.b.nat_lit(2);
@@ -861,7 +861,7 @@ fn sum(run: &mut Run, head: &Value, left: Value, right: Value) -> Value {
 #[test]
 fn two_calls_stuck_on_one_variable_end_on_an_unknown() {
     // On a big stack, so that a comparison that does not end answers
-    // `TooDeep` instead of filling the stack of a test thread (m2.md A1).
+    // `TooDeep` instead of filling the stack of a test thread.
     lus_testkit::with_big_stack(two_calls_on_one_variable);
 }
 
@@ -878,7 +878,7 @@ fn two_calls_on_one_variable() {
     // add(n, ?m) against add(n, b). Both unfold to the `match n` of `add`,
     // whose `zero` branch is the second argument, so comparing the branches
     // is `Stuck` there and meets the same two calls under a fresh variable in
-    // the `succ` branch, for ever (m2.md A9).
+    // the `succ` branch, for ever.
     let n = Value::var(Lvl(0));
     let b = Value::var(Lvl(1));
     let unknown = Value::Flex(meta, Spine::new());
@@ -1488,7 +1488,7 @@ fn a_difference_in_a_branch_stands_under_the_fields_it_binds() {
 #[test]
 fn a_comparison_that_goes_too_deep_stops() {
     // The two values are nested deeper than `MAX_DEPTH`, so the comparison
-    // runs out of depth before it runs out of values (m2.md A1).
+    // runs out of depth before it runs out of values.
     let answer = lus_testkit::with_big_stack(|| {
         let p = Prelude::new(false);
         let mut run = Run::of(p);

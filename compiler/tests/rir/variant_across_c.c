@@ -2,7 +2,7 @@
 // The C side of variant_across_c.rir. The harness compiles this file and
 // links it with that program.
 //
-// A variant with fields crosses as the struct of m5.md A3: one word for the
+// A variant with fields crosses as the struct of lang.md 5: one word for the
 // tag, then the leaves of one constructor, which is the tagged union below.
 // `option` and `either` are two words and travel in registers under both C
 // ABIs; `wide` is three and travels through memory. The members of each union

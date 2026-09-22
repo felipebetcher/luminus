@@ -1,10 +1,10 @@
-//! Holes that stay open (m2c.md C1).
+//! Holes that stay open.
 //!
-//! A hole whose type is a proposition is not for unification to solve. M4
-//! decides it; until then the elaborator has to be able to go on, so
-//! [`OpenHoles`] solves every such hole with a `Decided` term that carries the
-//! goal and no certificate, and writes the hole down so that the command can
-//! report it.
+//! A hole whose type is a proposition is not for unification to solve; a real
+//! proof search would decide it. Until one exists, the elaborator has to be
+//! able to go on, so [`OpenHoles`] solves every such hole with a `Decided`
+//! term that carries the goal and no certificate, and writes the hole down so
+//! that the command can report it.
 //!
 //! **What a goal form is.** A type whose head is `Le`, `Lt`, `Eq`, `Lex` or
 //! `NoSize` of the prelude, or `Not` of a goal form. The head is read twice,
@@ -88,8 +88,9 @@ pub struct OpenHole {
     pub hypotheses: Vec<Hypothesis>,
 }
 
-/// The solver of part C: it decides nothing and leaves every proof hole open,
-/// so that the rest of the library elaborates before M4 exists.
+/// The stand-in solver: it decides nothing and leaves every proof hole open,
+/// so that the rest of the library elaborates before a real proof search
+/// exists.
 pub struct OpenHoles<'a> {
     sites: &'a [HoleSite],
     found: &'a mut Vec<OpenHole>,
@@ -218,7 +219,7 @@ fn fresh_env(count: usize) -> Env {
 const MAX_NOT: u32 = 64;
 
 /// Which procedure decides this type, and `None` when no hole of it is decided
-/// at all (m2c.md C1).
+/// at all.
 ///
 /// The head is read twice. First as the source wrote it, with nothing
 /// unfolded: `Not` is a definition that gives a function type, so unfolding it

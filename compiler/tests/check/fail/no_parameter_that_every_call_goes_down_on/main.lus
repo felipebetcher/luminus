@@ -1,5 +1,5 @@
 // Each call goes down on one parameter and stands still on the other, so
-// neither choice works. The parameters are tried in order (m3.md 4.2), `a`
+// neither choice works. The parameters are tried in order (lang.md 2.8), `a`
 // first and then `b`, and the error stands at the first call that fails for
 // the last choice tried, which is `b`: `bad(b1, b)` passes `b` itself at
 // `b`'s position. The second call fails for `b` as well, one line later.

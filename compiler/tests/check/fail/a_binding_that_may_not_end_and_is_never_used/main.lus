@@ -1,7 +1,7 @@
 //~ NEEDS m2c
 // The value of `spun` has an `unbounded` loop in it, so the mark of the
 // binding is at least `1`: it runs where it is written, and a binding of one
-// is never inferred `0` (lang.md 2.8, m3.md 6.3). Nothing ever mentions
+// is never inferred `0` (lang.md 2.8). Nothing ever mentions
 // `spun`, so its count is `Zero`, which does not fit `1`, like any owned
 // value that is dropped. The error stands at the binder, and the marker is
 // on that line.

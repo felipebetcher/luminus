@@ -1,11 +1,11 @@
-//! What may not end (m3.md section 5). A definition may not end when its body
+//! What may not end. A definition may not end when its body
 //! has an `Opaque` `Fix` in it, or mentions a global that may not end
 //! (`lang.md` 2.8). A mention is enough: a call is not needed, because
 //! `apply(spin)` hands `spin` to someone who calls it.
 //!
-//! This pass raises nothing. LUS5003 is raised by usage (M3.6), which calls
+//! This pass raises nothing. LUS5003 is raised by usage, which calls
 //! [`term_may_not_end`] on every erased position and on the value of a `Let`;
-//! erasure (M3.7) reads the table. Both are other packages.
+//! erasure reads the table. Both are other passes.
 //!
 //! Nothing here evaluates: it reads the terms as they are written. That is
 //! what the rule says, and it is why a mention under a binder, inside a type
@@ -31,7 +31,7 @@ pub fn fill_may_not_end(
 ) -> Result<(), CoreError> {
     let mut bodies = Vec::with_capacity(group.len());
     for &id in group {
-        // An `extern` and an `axiom` have no body (m2.md A4), and neither has
+        // An `extern` and an `axiom` have no body, and neither has
         // a forward declaration whose definition has not come yet. Nothing is
         // there to hold a loop or a mention, so the least table says no.
         let decl = signature.global(id).ok_or(CoreError::BadId)?;
@@ -112,7 +112,7 @@ pub fn term_may_not_end_at(
             }
         }
         // None of these holds a term that runs. A decided hole holds its
-        // goal, which is a type and never runs (m2c.md C0).
+        // goal, which is a type and never runs.
         Term::Var(_)
         | Term::TypeCon(_)
         | Term::Ctor(_)

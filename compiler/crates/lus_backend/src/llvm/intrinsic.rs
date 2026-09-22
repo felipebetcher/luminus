@@ -1,5 +1,4 @@
-//! The LLVM intrinsics the emitter calls and the declarations they need
-//! (M5.B5).
+//! The LLVM intrinsics the emitter calls and the declarations they need.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;

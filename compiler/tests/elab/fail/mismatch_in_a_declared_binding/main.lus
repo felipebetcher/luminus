@@ -1,4 +1,4 @@
-// `x: T = e;` elaborates `T` first and checks `e` against it (m2.md B8).
+// `x: T = e;` elaborates `T` first and checks `e` against it.
 // `Unit` is a type, so its type is `Type` and not `Nat` (lang.md 2.7). The
 // marker is on the binding, where the value stands.
 

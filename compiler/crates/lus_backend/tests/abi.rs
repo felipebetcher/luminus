@@ -1,4 +1,4 @@
-//! The C ABI of `CallSymbol` (M6.B1).
+//! The C ABI of `CallSymbol`.
 //!
 //! `clang` is the specification, as it is for `layout.rs`. The first test
 //! writes a C file that declares and calls a list of prototypes, runs
@@ -53,7 +53,7 @@ struct Wide { uint64_t tag; union { struct { uint64_t a; uint64_t b; } big; } pa
 "#;
 
 /// The same types in the text form of the RIR. A variant crosses as the tag
-/// and the payload of m5.md A3, which is the struct with a union above it.
+/// and the payload (lang.md 5), which is the struct with a union above it.
 const RIR_TYPES: &str = r#"variant Dec { yes; no; }
 variant Colour { red; green; blue; }
 variant OptionI64 { some(i64); none; }
@@ -1322,9 +1322,9 @@ const SOON: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[test]
 fn a_tower_of_empty_structs_does_not_cross_and_says_so_at_once() {
-    // The reviewer's shape: 40 levels of `struct { A, A }` over an empty
-    // struct. Its size is 0, so it is refused from its size before anything
-    // walks over it.
+    // A worst case for exponential blowup: 40 levels of `struct { A, A }`
+    // over an empty struct. Its size is 0, so it is refused from its size
+    // before anything walks over it.
     let started = std::time::Instant::now();
     let mut program = empty_tower(40, None);
     takes_a_struct(&mut program, LayoutId::new(40), Vec::new());

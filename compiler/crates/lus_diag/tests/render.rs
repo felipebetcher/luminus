@@ -25,8 +25,8 @@ fn source(path: &str, text: &str) -> (SourceMap, FileId) {
     (sources, file)
 }
 
-/// The file of section 3.2 of `compiler/plan/m0.md`: `foo(;` on line 12, and
-/// the block it belongs to opening on line 10.
+/// A file with an unclosed call, `foo(;` on line 12, inside a block that
+/// opens on line 10.
 fn vec_lus() -> (SourceMap, FileId) {
     let mut text = String::new();
     for line in 1..=9 {

@@ -1,4 +1,4 @@
-//! The values of the core (m2.md A5): what a term evaluates to. Evaluation is
+//! The values of the core: what a term evaluates to. Evaluation is
 //! normalization by evaluation with glued values, so no substitution on a term
 //! happens anywhere in the crate.
 //!
@@ -29,7 +29,7 @@ use crate::ids::{MetaId, Name, StrId, TelescopeId, TermId, TypeConId};
 use crate::nat::BigUint;
 
 /// What a term evaluates to. A value is in weak head normal form only after
-/// `force` (m2.md A6): `Unfold`, a solved `Flex` and a defined variable are
+/// `force`: `Unfold`, a solved `Flex` and a defined variable are
 /// what `force` sees through.
 #[derive(Clone, Debug)]
 pub enum Value {
@@ -51,8 +51,7 @@ pub enum Value {
     /// is the `TupleTy` term itself, which nothing reads as a body.
     TupleTy(Closure, Option<Name>),
     /// A tuple: the type it was written with, and every field. The type is
-    /// evaluated only if someone quotes the tuple; conversion ignores it
-    /// (m2.md A3).
+    /// evaluated only if someone quotes the tuple; conversion ignores it.
     Tuple(Lazy<Value>, Rc<[Value]>),
     /// An inductive type former applied to its parameters and then its
     /// indices. It may hold fewer than it takes.
@@ -86,7 +85,7 @@ pub enum Head {
     /// environment is the one it was made in, so that quoting can write it
     /// back out.
     Fix(FixId, Env),
-    /// A hole the checker decided (m2c.md C1). It has nothing to compute and
+    /// A hole the checker decided. It has nothing to compute and
     /// its goal is closed, so it carries no environment; two of them are
     /// convertible whatever their ids (`lang.md` 3.1).
     Decided(DecidedId),
@@ -95,7 +94,7 @@ pub enum Head {
 /// What a glued value would unfold to if someone asked. A variable with a
 /// local definition is not one of these: it stays `Rigid` and `force` looks it
 /// up, because when the variable is evaluated the definition may not be in
-/// force yet (m2.md A5).
+/// force yet.
 #[derive(Clone, Debug)]
 pub enum UnfoldHead {
     /// A transparent global with a body.
@@ -221,9 +220,9 @@ struct Cache<T> {
 
 /// A value that is computed the first time someone asks for it, and then kept.
 ///
-/// A cache is an inference rule, so the cell knows what its value rests on
-/// (m2.md A5). The work of a glued call reads the local definitions of `Cx`
-/// (A7): `add(a, b)` is `7` while `a` is `3` and `b` is `4`, and stuck once
+/// A cache is an inference rule, so the cell knows what its value rests on.
+/// The work of a glued call reads the local definitions of `Cx`:
+/// `add(a, b)` is `7` while `a` is `3` and `b` is `4`, and stuck once
 /// the branch that said so is left. So `get` watches the count of reads: a
 /// work that read none is kept for good, and one that read some is kept with
 /// the stamp of the innermost definition in force and used again only while

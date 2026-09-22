@@ -1,10 +1,10 @@
-//! Loads, stores and addresses in LLVM IR (M5.B7).
+//! Loads, stores and addresses in LLVM IR.
 //!
 //! Every address is a byte `getelementptr` over the offsets of
 //! [`crate::layout`], which is checked against `clang`. Nothing is ever a
 //! `ptrtoint`.
 //!
-//! A variant in memory is the layout of m5.md A3: one word for the tag, then
+//! A variant in memory is the layout of lang.md 5: one word for the tag, then
 //! the leaves of one constructor.
 //!
 //! A variant is *flat* when no constructor holds a variant with fields and no

@@ -1,10 +1,10 @@
-//! `recursion`: structural calls and tail position (m3.md section 4,
-//! `lang.md` 2.8 and 2.14), on terms built by hand with `lus_core::testing`.
+//! `recursion`: structural calls and tail position (`lang.md` 2.8 and 2.14),
+//! on terms built by hand with `lus_core::testing`.
 //!
 //! Every function here is written as the core holds it: a global whose value
 //! is a `Fix`, whose body stands under the binders and then the function
 //! itself, so in the body the function is index 0 and the last parameter is
-//! index 1 (m2.md A3).
+//! index 1.
 
 use lus_core::check::recursion::{check_globals, check_term};
 use lus_core::check::{CheckCode, CheckError, Datum};
@@ -275,8 +275,7 @@ fn a_binding_of_the_parameter_is_not_a_piece() {
 #[test]
 fn a_catch_all_over_a_piece_names_a_piece() {
     // `f(a) = match a { zero => zero, succ(k) => match k { c => f(c) } }`. The
-    // elaborator writes the name of a catch-all as a `Let` of the scrutinee
-    // (m2.md B11).
+    // elaborator writes the name of a catch-all as a `Let` of the scrutinee.
     let mut p = Prelude::new(false);
     let (nat_con, zero, succ, ty) = (p.nat, p.zero, p.succ, p.nat_ty);
     let a = nat(&mut p, "a");
@@ -587,8 +586,8 @@ fn a_function_that_passes_its_fuel_on_whole_is_refused() {
 
 // ---- loops -------------------------------------------------------------------
 
-/// `loop l(x) unbounded { body }`, applied to `zero` where it is written
-/// (m3.md 6.7). In `body` the scope is [x, l].
+/// `loop l(x) unbounded { body }`, applied to `zero` where it is written.
+/// In `body` the scope is [x, l].
 fn a_loop(p: &mut Prelude, body: TermId, unfold: Unfold) -> TermId {
     let ty = p.nat_ty;
     let x = nat(p, "x");
@@ -657,7 +656,7 @@ fn a_loop_called_under_an_argument_is_not_in_tail_position() {
 #[test]
 fn a_loop_called_before_a_later_statement_is_not_in_tail_position() {
     // `loop l(x) { l(x); zero; }`: the statement before the last one is a
-    // binding with no name (m2.md B8).
+    // binding with no name.
     let mut p = Prelude::new(false);
     let itself = p.b.var(0);
     let x = p.b.var(1);
@@ -691,7 +690,7 @@ fn a_loop_called_inside_a_lambda_is_not_in_tail_position() {
 #[test]
 fn a_loop_inside_a_loop_may_not_call_the_outer_name() {
     // `loop l(x) { loop m(z) { l(x) } }`: the body of an inner `Fix` is no
-    // tail position of the outer loop (m3.md 4.3).
+    // tail position of the outer loop (lang.md 2.14).
     let mut p = Prelude::new(false);
     // In the body of `m` the scope is [x, l, z, m].
     let outer = p.b.var(2);

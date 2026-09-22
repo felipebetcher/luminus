@@ -1,4 +1,4 @@
-//! Tuple types and tuple values (m2.md B9).
+//! Tuple types and tuple values.
 //!
 //! A tuple type is a telescope. Its self name is the only way a field reaches
 //! another field (`lang.md` 2.13), so while the fields are elaborated it is a
@@ -39,7 +39,7 @@ pub fn infer_tuple_type(ctx: &mut Ctx, expr: ExprId, id: TupleTypeId) -> Elab<(T
     let origin = ctx.origin_of_expr(expr);
     let written = ctx.binders(data.binders);
     // A tuple type has no result, so only the type of a later field can make a
-    // field implicit, and it names it through the self name (m2.md B9).
+    // field implicit, and it names it through the self name.
     let flags = match ctx.ast() {
         Some(ast) => implicit_binders(
             ast,
@@ -58,7 +58,7 @@ pub fn infer_tuple_type(ctx: &mut Ctx, expr: ExprId, id: TupleTypeId) -> Elab<(T
     let outer = ctx.locals_len();
     let outside = ctx.env().clone();
     let level = ctx.fresh_level();
-    // Everything inside a type is erased (m2.md B2).
+    // Everything inside a type is erased.
     let was = ctx.set_position(Position::Erased);
     let made = fields(ctx, &written, &flags, it.as_ref(), level, &outside, origin);
     ctx.set_position(was);
@@ -156,8 +156,8 @@ pub fn check_tuple(
     let written = ctx.args(elems);
     let binders = Binders::of(&closure);
     let matched = match_arguments(ctx, &binders, &written, origin, "this tuple", None)?;
-    // Every core term has a type that can be read off it (m2.md A3), so the
-    // tuple keeps the type it was checked against, as it was written.
+    // Every core term has a type that can be read off it, so the tuple keeps
+    // the type it was checked against, as it was written.
     let ty = ctx.quote(expected)?;
     let range = ctx.cx_mut().store_mut().add_terms(&matched.terms);
     Ok(ctx.add(Term::Tuple(ty, range), origin))

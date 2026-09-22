@@ -1,5 +1,5 @@
-//! The top level (m2.md B12): every module in the order of M1, every item in
-//! source order, and the errors of one run.
+//! The top level: every module in the order the module graph resolved them
+//! in, every item in source order, and the errors of one run.
 //!
 //! Each item gives at most one error, the first one in it (`lang.md`
 //! section 10). A definition that failed keeps its declared type, so the ones
@@ -253,7 +253,7 @@ fn declare(ctx: &mut Ctx, item: ItemRef, name: Name, ty: ExprId, kind: GlobalKin
     Ok(())
 }
 
-/// `name [: T] = value;` (m2.md B12).
+/// `name [: T] = value;`.
 fn define(
     ctx: &mut Ctx,
     item: ItemRef,
@@ -296,7 +296,7 @@ fn define(
 
 /// Replaces every solved unknown in the declared type of a global. A hole in
 /// a declared type (`x: Vec(_, n)`) is solved by the body, so a stored type
-/// only holds what the definition settled (m2.md B12).
+/// only holds what the definition settled.
 fn zonk_global_ty(ctx: &mut Ctx, global: GlobalId) -> Elab<()> {
     let Some(ty) = ctx.cx().signature().global(global).map(|decl| decl.ty) else {
         return Ok(());
@@ -310,8 +310,9 @@ fn zonk_global_ty(ctx: &mut Ctx, global: GlobalId) -> Elab<()> {
 
 /// Replaces every solved unknown in what the type formers of this definition
 /// store: their parameters and indices, and the fields and result indices of
-/// each constructor (m2.md B10). A field type that calls a function with an
-/// implicit argument leaves a solved meta behind, and M3 reads stored terms.
+/// each constructor. A field type that calls a function with an implicit
+/// argument leaves a solved meta behind, and the checks that walk the stored
+/// term afterward need it already solved.
 ///
 /// Every type former the signature gained since the definition started is one
 /// the definition declared, so a `type` inside a body is zonked as well.
@@ -324,7 +325,7 @@ fn zonk_new_types(ctx: &mut Ctx, first: u32) -> Elab<()> {
 }
 
 /// The value of a definition. A `function` that is the whole value takes the
-/// definition itself as its self name (m2.md B4).
+/// definition itself as its self name.
 fn elaborate_value(
     ctx: &mut Ctx,
     value: ExprId,
@@ -348,7 +349,7 @@ fn elaborate_value(
 }
 
 /// An expression that has to be a type: its own type is `Type` at a level of
-/// its own (m2.md B12).
+/// its own.
 fn a_type(ctx: &mut Ctx, ty: ExprId) -> Elab<TermId> {
     let level = ctx.fresh_level();
     let was = ctx.set_position(Position::Erased);
@@ -357,7 +358,7 @@ fn a_type(ctx: &mut Ctx, ty: ExprId) -> Elab<TermId> {
     made
 }
 
-/// A term with every solved unknown replaced by its solution (m2.md A6).
+/// A term with every solved unknown replaced by its solution.
 fn zonked(ctx: &mut Ctx, term: TermId) -> Elab<TermId> {
     let depth = ctx.depth();
     Ok(zonk(ctx.cx_mut(), depth, term)?)
@@ -367,15 +368,14 @@ fn zonked(ctx: &mut Ctx, term: TermId) -> Elab<TermId> {
 pub enum Builtin {
     /// A definition, an `extern` or an `axiom`.
     Global(GlobalId),
-    /// An inductive type (M2.7).
+    /// An inductive type.
     Type(TypeConId),
-    /// A constructor (M2.7).
+    /// A constructor.
     Ctor(CtorId),
 }
 
 /// Fills `Builtins` when the definition being elaborated is one of the names
-/// the checker knows, in `prelude` or in `machine` and in no other module
-/// (m2.md B12).
+/// the checker knows, in `prelude` or in `machine` and in no other module.
 pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
     let Some(definition) = ctx.definition().copied() else {
         return;
@@ -390,7 +390,7 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("prelude", "add", Builtin::Global(id)) => builtins.add = Some(id),
         ("prelude", "sub", Builtin::Global(id)) => builtins.sub = Some(id),
         ("prelude", "half", Builtin::Global(id)) => builtins.half = Some(id),
-        // The goal forms a hole may be decided against (m2c.md C1).
+        // The goal forms a hole may be decided against.
         ("prelude", "Le", Builtin::Type(id)) => builtins.le = Some(id),
         ("prelude", "Lt", Builtin::Global(id)) => builtins.lt = Some(id),
         ("prelude", "Eq", Builtin::Type(id)) => builtins.eq = Some(id),

@@ -1,4 +1,4 @@
-//! Strict positivity of `type` definitions (m3.md section 3, `lang.md` 2.4).
+//! Strict positivity of `type` definitions (`lang.md` 2.4).
 //!
 //! A type may mention itself in a field only in a strictly positive position:
 //! as the type of the field, or as the result of a function type, never as a
@@ -204,7 +204,7 @@ struct Run<'a> {
 
 impl Run<'_> {
     /// Whether a type is strictly positive in what the run looks for, and the
-    /// rule that refused it when it is not (m3.md section 3, rules 1 to 7).
+    /// rule that refused it when it is not (rules 1 to 7, below).
     fn positive(&self, value: Value, at: At) -> Result<Option<Reason>, CoreError> {
         let at = at.deeper()?;
         let value = force_at(self.cx, value, at.depth)?;
@@ -367,7 +367,7 @@ impl Run<'_> {
     ///
     /// It does not look inside the body of a local function that waits for its
     /// arguments: the body needs the environment of the call that never came,
-    /// and M3.4 refuses a loop in a type anyway.
+    /// and a loop is refused as a type by another check anyway.
     fn occurs(&self, value: Value, at: At) -> Result<Option<Hit>, CoreError> {
         let at = at.deeper()?;
         let value = force_at(self.cx, value, at.depth)?;
@@ -379,8 +379,8 @@ impl Run<'_> {
                 self.occurs_in_all(&args, at)
             }
             Value::Ctor(_, args) => self.occurs_in_all(&args, at),
-            // The type a tuple was written with is not compared anywhere
-            // (m2.md A3), and every field of it is a field of the tuple.
+            // The type a tuple was written with is not compared anywhere,
+            // and every field of it is a field of the tuple.
             Value::Tuple(_, fields) => self.occurs_in_all(&fields, at),
             Value::Rigid(head, spine) => {
                 if let Head::Var(level) = head

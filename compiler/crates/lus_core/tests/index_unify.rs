@@ -1,4 +1,4 @@
-//! Index unification (m2.md B11, `lang.md` 2.6), on values built by hand with
+//! Index unification (`lang.md` 2.6), on values built by hand with
 //! `lus_core::testing`.
 //!
 //! Every rule of 2.6 has a test here, and so has what the rules leave behind:
@@ -129,7 +129,7 @@ impl Fixture {
     }
 
     /// `pair(A, B, first, second)`: a value holds the parameters of its type
-    /// in front of its fields (m2.md A5).
+    /// in front of its fields.
     fn pair(&self, params: (Value, Value), fields: (Value, Value)) -> Value {
         Value::Ctor(
             self.pair_of,

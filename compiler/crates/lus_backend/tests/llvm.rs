@@ -1,4 +1,4 @@
-//! The LLVM IR of a program (M5.B5).
+//! The LLVM IR of a program.
 //!
 //! Every snapshot under `tests/snapshots/llvm/` is the text the emitter gives
 //! back for one program, and one test hands every one of them to the real
@@ -677,13 +677,15 @@ fn a_cycle_of_up_to_three_results_stays_in_registers_and_a_larger_one_does_not()
 
 #[test]
 fn a_cycle_that_carries_a_variant_builds_without_the_optimiser() {
-    // A `musttail` whose result is a literal struct is the one shape M5.B5
-    // found a threshold in, and `-O2` hides it. `variant_moves` has both sides
-    // of that line: a cycle that gives back one Option, which is two scalars
-    // and comes back in registers, and one that gives back two, which is four
-    // and goes through the address the cycle is handed. The suite runs the
-    // program; this builds it at `-O0` for both targets, where LLVM refuses a
-    // `musttail` it would have to return through memory of its own.
+    // A `musttail` whose result is a literal struct is the one shape where
+    // LLVM draws a size threshold: past it the call would have to return
+    // through memory of its own, which `musttail` refuses, and `-O2` hides
+    // it. `variant_moves` has both sides of that line: a cycle that gives
+    // back one Option, which is two scalars and comes back in registers, and
+    // one that gives back two, which is four and goes through the address
+    // the cycle is handed. The suite runs the program; this builds it at
+    // `-O0` for both targets, where LLVM refuses the over-threshold
+    // `musttail`.
     let folder = temporary("llvm_variant_cycle");
     let text = test_program("variant_moves");
     for target in [Target::Arm64Apple, Target::X8664Linux] {
@@ -807,8 +809,8 @@ fn one_result_of_many_scalars_in_a_cycle_goes_through_memory() {
     // The struct of one result is a struct, and the cycle hands its address on.
     assert!(found.contains("alloca { i1, i64, ptr, i64 }"), "{found}");
     assert!(
-        // M6.B2 gives `%ret` the facts of its construction, on the definition
-        // and not at the call site.
+        // `%ret` gets the facts of its construction, on the definition and
+        // not at the call site (see `llvm::facts`).
         found.contains("define internal tailcc void @f.walk(ptr noundef nonnull noalias %ret"),
         "{found}"
     );

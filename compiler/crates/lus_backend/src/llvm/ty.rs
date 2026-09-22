@@ -1,5 +1,5 @@
 //! The LLVM scalars of each runtime type, and how a variant is held in
-//! registers (M5.B5, M5.B7).
+//! registers.
 
 use std::fmt::Write as _;
 

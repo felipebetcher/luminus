@@ -1,11 +1,11 @@
-//! Index unification (m2.md B11, `lang.md` 2.6): whether a constructor fits
+//! Index unification (`lang.md` 2.6): whether a constructor fits
 //! the indices of a scrutinee's type, and what the branch learns when it does.
 //!
 //! It lives in the core because more than the elaborator asks the question:
-//! rule 5 of `lang.md` 1.3 in M3, `NoSize` in M4 and the kernel after M6 ask
-//! it of the same values. So it knows nothing of `lus_elab`: it takes the
-//! context, the level graph, the depth the values stand at, and a list of
-//! equations.
+//! rule 5 of `lang.md` 1.3, `NoSize`, and a future independent kernel that
+//! re-checks the core all ask it of the same values. So it knows nothing of
+//! `lus_elab`: it takes the context, the level graph, the depth the values
+//! stand at, and a list of equations.
 //!
 //! The equations are taken left to right, each forced first, and each rule
 //! answers one of three things. `Yes` leaves the definitions it made in force:
@@ -28,7 +28,7 @@ use crate::level::LevelGraph;
 use crate::nat::{self, BigUint};
 use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
 
-/// What index unification says about one constructor (m2.md B11).
+/// What index unification says about one constructor.
 #[derive(Clone, Debug)]
 pub enum Indices {
     /// Every equation held. The definitions it made are in force, in the
@@ -382,7 +382,7 @@ fn occurs(
         Value::Flex(_, _) => Ok(Occurs::Elsewhere),
         Value::Ctor(_, args) => in_values(cx, level, depth, &args, rigid, next),
         // A tuple is injective in its fields, as a constructor is; its type
-        // is not part of the value that conversion compares (m2.md A3).
+        // is not part of the value that conversion compares.
         Value::Tuple(_, fields) => in_values(cx, level, depth, &fields, rigid, next),
         Value::TypeCon(_, args) => in_values(cx, level, depth, &args, false, next),
         Value::Pi(closure) | Value::Lam(closure) => {

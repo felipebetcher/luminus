@@ -1,6 +1,6 @@
 // `held` is bound to a tuple, which is not a piece expression, so `held`
-// joins neither `same` nor `pieces` (m3.md 4.2). A projection is a piece
-// only when its base is in one of the two sets, so `held.first` is not one,
+// is neither the parameter nor a piece of it. A projection is a piece
+// only when its base is, so `held.first` is not one,
 // although `n1` was. lang.md 2.8: a piece that went into a tuple and came
 // back is not a piece. The marker is on the recursive call.
 

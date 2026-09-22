@@ -1,4 +1,4 @@
-//! Facts as LLVM attributes, and what `--no-attributes` means (M6.B2).
+//! Facts as LLVM attributes, and what `--no-attributes` means.
 //!
 //! Two snapshots hold one program with every fact on and the same program with
 //! the facts off, and the real `clang` reads both for both targets.
@@ -181,7 +181,7 @@ fn every_fact_is_an_attribute_of_the_definition() {
     let found = ir("every_fact", EVERY_FACT, Target::Arm64Apple, true);
     lus_testkit::snapshot(&snapshots().join("every_fact.ll"), &found);
     // The order of the attributes is fixed: `noundef`, then the rows of the
-    // table of m6.md B2.
+    // table in `llvm::facts`.
     assert!(
         found.contains(
             "define internal fastcc noundef i64 @f.read_pair(\
@@ -345,7 +345,7 @@ const FORBIDDEN: [&str; 7] = [
 /// The exceptions are of the construction and not of a proof: the `%ret`
 /// parameter of a function that writes its results to an address is `nonnull
 /// noalias` always, and the `getelementptr` on `%ret` and on the landing
-/// `alloca` of a call into such a function is `inbounds` always (m5.md B2).
+/// `alloca` of a call into such a function is `inbounds` always.
 fn no_attributes_holds(name: &str, ir: &str) {
     let allocas: BTreeSet<&str> = ir.lines().filter_map(alloca_name).collect();
     let mut before = "";

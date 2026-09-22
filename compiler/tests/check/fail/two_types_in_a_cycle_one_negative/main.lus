@@ -1,7 +1,7 @@
 // `Even` and `Odd` are a cycle of forward declarations, so positivity runs
-// on the two together and `selves` holds both (m3.md section 3, lang.md
+// on the two together, over every type of the cycle (lang.md
 // 2.4). `Odd` then stands to the left of an arrow in a field of `Even`,
-// which rule 3 rejects. The marker is on that field; `Odd` itself is
+// which lang.md 2.4 rejects. The marker is on that field; `Odd` itself is
 // correct, since `Even` is the type of its field and nothing more.
 
 Odd: Type;

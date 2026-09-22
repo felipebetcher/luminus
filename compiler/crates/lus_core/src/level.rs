@@ -1,4 +1,4 @@
-//! Universe levels: the graph of constraints and its check (m2.md A10).
+//! Universe levels: the graph of constraints and its check.
 //!
 //! `lang.md` 1.4 is the specification. Checking a program collects `a <= b`
 //! and `a < b` between the levels its `Type`s stand for. The program is

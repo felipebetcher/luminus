@@ -1,4 +1,4 @@
-//! What `lus check` reports now that it checks the types (M2.10), and what
+//! What `lus check` reports once it checks the types, and what
 //! `lus dump core` writes.
 //!
 //! The run goes through `lus_cli::run`, so these are the bytes a user sees:
@@ -155,7 +155,7 @@ fn a_definition_that_mentions_one_with_no_type_is_not_checked() {
     assert_eq!(status, 1, "{err}");
     assert!(out.contains("LUS1004"), "{out}");
     // The line goes to standard output, after the errors, and only the count
-    // is left on standard error (m2.md B6).
+    // is left on standard error.
     assert!(
         out.ends_with("not checked: main.user (mentions broken)\n"),
         "{out}"
@@ -255,7 +255,7 @@ fn dump_core_writes_every_definition_of_the_file() {
     assert!(err.is_empty(), "{err}");
     snapshot(&snapshot_path("dump_core.txt"), &out);
     // The two that have no body write their type alone, with the word that
-    // declares them (m2.md B12).
+    // declares them.
     assert!(out.contains("axiom always : Bit\n"), "{out}");
     assert!(!out.contains("always ="), "{out}");
     assert!(out.contains("extern outside : "), "{out}");
@@ -323,9 +323,10 @@ fn a_definition_nested_twenty_thousand_deep_gives_an_error_and_no_crash() {
 }
 
 #[test]
-fn a_run_of_the_prelude_is_the_one_the_milestone_names() {
+fn a_run_of_the_real_prelude_and_machine_reports_nothing() {
     // `lus check --root examples examples/prelude.lus examples/machine.lus`
-    // reports nothing: the gate of M2 (m2.md B12).
+    // reports nothing: the standard library the checker ships with is itself
+    // well-typed.
     let root = lus_testkit::repo_root();
     let examples = root.join("examples").to_string_lossy().into_owned();
     let prelude = root
@@ -361,11 +362,11 @@ fn dump_core_of_the_prelude_is_the_last_step_of_the_ladder() {
     assert_eq!(out, kept);
 }
 
-// ---- holes that stay open (m2c.md C1) ---------------------------------------
+// ---- holes that stay open ---------------------------------------------------
 
 /// A prelude that states `Le`, so that a hole of it is one the checker owes
 /// (`lang.md` section 3). `Le` has to be in the module `prelude` and nowhere
-/// else for the checker to know it by name (m2.md B12).
+/// else for the checker to know it by name (`lang.md` 2.11).
 const LE_PRELUDE: &str = "\
 pub axiom Nat: Type;
 pub Le = type Le(m: Nat, n: Nat) {

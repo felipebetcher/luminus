@@ -1,11 +1,11 @@
-//! LLVM IR for a whole program (M5.B5, M5.B7): functions, blocks, scalars,
-//! calls, tail calls, variants and memory.
+//! LLVM IR for a whole program: functions, blocks, scalars, calls, tail
+//! calls, variants and memory.
 //!
 //! One program is one module, as text, for one target. [`emit`] expects a
-//! program the verifier of m5.md A5 accepted; on one it did not it gives back
-//! [`EmitError::Broken`] with the place, and it never panics. Nothing waits
-//! for a later package any more: a `callsymbol` that hands a struct over or
-//! takes one back crosses in the C ABI of [`crate::abi`] (M6.B1).
+//! program the verifier in `rir::verify` accepted; on one it did not it gives
+//! back [`EmitError::Broken`] with the place, and it never panics. A
+//! `callsymbol` that hands a struct over or takes one back crosses in the C
+//! ABI of [`crate::abi`].
 
 pub mod facts;
 pub mod func;

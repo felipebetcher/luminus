@@ -1,5 +1,5 @@
 // A name that is no constructor of the expected type, no local and no item is
-// unknown (m2.md B3 rule 5). `coutn` is one edit from the parameter `count`,
+// unknown. `coutn` is one edit from the parameter `count`,
 // which LUS1004 shows as the closest name. The marker is on the name.
 
 bad = function (* count: Nat) -> Nat {

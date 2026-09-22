@@ -1,5 +1,5 @@
-//! The store of terms (m2.md A3): one vector for each kind of node and one for
-//! each side list, as in the AST of M0. Terms are not hash-consed in M2.
+//! The store of terms: one vector for each kind of node and one for
+//! each side list, as in the surface syntax tree. Terms are not hash-consed.
 //!
 //! Every reader is total. An id the store does not hold gives `None`, and a
 //! range that does not fit gives an empty slice, so no malformed id can make

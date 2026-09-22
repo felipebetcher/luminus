@@ -1,5 +1,5 @@
-//! Unification (m2.md B5): conversion with a handler that solves
-//! metavariables, and the equations that wait.
+//! Unification: conversion with a handler that solves metavariables, and the
+//! equations that wait.
 //!
 //! `unify` is `convert` of A9 in `Full` mode with the handler below, so there
 //! is one traversal and not two. The handler does higher-order pattern
@@ -113,8 +113,8 @@ impl From<CoreError> for EndError {
     }
 }
 
-/// What decides a hole that unification left open (`lang.md` section 3). M4
-/// has the real one.
+/// What decides a hole that unification left open (`lang.md` section 3); a
+/// real proof search has the real one.
 pub trait HoleSolver {
     /// Tries to solve this meta, and says whether it did.
     fn solve(
@@ -284,7 +284,7 @@ impl Unifier {
             }
         }
         // A solution may be what another equation was waiting for, and the
-        // rounds are run here and never inside the handler (m2.md B5).
+        // rounds are run here and never inside the handler.
         if solved {
             self.round(cx, levels)?;
         }
@@ -300,12 +300,11 @@ impl Unifier {
         holes: &mut dyn HoleSolver,
     ) -> Result<(), EndError> {
         // A meta may have been solved after the last equation was tried, so
-        // an equation that became true is found true here and never reported
-        // (m2.md B5).
+        // an equation that became true is found true here and never reported.
         self.round(cx, levels)?;
         self.pinned_steps(cx, levels)?;
-        // M4 decides the holes here, between the pinned step and the errors
-        // (m2.md B5). `NoHoles` decides none.
+        // `holes` decides the holes here, between the pinned step and the
+        // errors. `NoHoles` decides none.
         let mut index = self.first_meta;
         while index < cx.metas().count() {
             let meta = MetaId::new(index);
@@ -387,7 +386,7 @@ impl Unifier {
 
     /// Tries every waiting equation again, oldest first, until a whole round
     /// solves nothing. Each one is tried under the local definitions that were
-    /// in force where it was made (m2.md B5).
+    /// in force where it was made.
     fn round(&mut self, cx: &mut Cx, levels: &mut LevelGraph) -> Result<(), Failed> {
         loop {
             let mut solved = false;
@@ -629,9 +628,8 @@ fn collect_metas(cx: &Cx, term: TermId, rec: u32, found: &mut Vec<MetaId>) {
             collect_in_terms(cx, cx.store().terms(fields), next, found);
         }
         Term::Proj(base, _, _) => collect_metas(cx, base, next, found),
-        // The goal of a decided hole is part of the term it stands for
-        // (m2c.md C1), so an unknown left in the goal is one the equation
-        // still waits on.
+        // The goal of a decided hole is part of the term it stands for, so an
+        // unknown left in the goal is one the equation still waits on.
         Term::Decided(id) => {
             if let Some(data) = cx.store().decided(id) {
                 collect_metas(cx, data.goal, next, found);
@@ -692,7 +690,7 @@ fn collect_in_fix(cx: &Cx, id: FixId, rec: u32, found: &mut Vec<MetaId>) {
 
 // ---- the handler -------------------------------------------------------------
 
-/// The handler of B5: higher-order pattern unification. It solves and never
+/// The handler: higher-order pattern unification. It solves and never
 /// compares, so it never calls `convert`.
 struct Solver<'a> {
     /// True once this run solved a meta, which is what asks for a new round of
@@ -768,7 +766,7 @@ impl FlexHandler for Solver<'_> {
         other: &Value,
     ) -> Result<Option<Conv>, CoreError> {
         // The speculative attempt may be thrown away, so nothing is solved and
-        // nothing is recorded there (m2.md A9).
+        // nothing is recorded there.
         if at.mode == ConvMode::Rigid {
             return Ok(None);
         }
@@ -778,8 +776,8 @@ impl FlexHandler for Solver<'_> {
         };
         let mut order = vec![(meta, pattern, other.clone())];
         // Two metas that are both patterns: the one made later is solved with
-        // the one made earlier, and the other way when the scope check refuses
-        // (m2.md B5).
+        // the one made earlier, and the other way when the scope check
+        // refuses.
         if let Value::Flex(other_meta, other_spine) = other
             && *other_meta != meta
             && let Some(other_pattern) = pattern_of(cx, other_spine)?
@@ -801,8 +799,8 @@ impl FlexHandler for Solver<'_> {
 }
 
 /// The distinct variables a meta is applied to, or `None` when its spine is no
-/// pattern. A meta is a function of its context and is applied to it at once
-/// (m2.md B2), so its spine is one call, or nothing when its context is empty.
+/// pattern. A meta is a function of its context and is applied to it at once,
+/// so its spine is one call, or nothing when its context is empty.
 fn pattern_of(cx: &Cx, spine: &Spine) -> Result<Option<Vec<Lvl>>, CoreError> {
     let args: &[Value] = match spine.as_slice() {
         [] => &[],
@@ -825,9 +823,9 @@ fn pattern_of(cx: &Cx, spine: &Spine) -> Result<Option<Vec<Lvl>>, CoreError> {
 /// The variable one argument of a spine stands for.
 ///
 /// It is read as it stands first, so a rigid variable with nothing on it is a
-/// variable here *even when a `match` defined it* (m2.md B5): a meta made
-/// outside a branch is still solved inside it, as a function of `n`, where `n`
-/// is `succ(k)`. Only something else is forced.
+/// variable here *even when a `match` defined it*: a meta made outside a
+/// branch is still solved inside it, as a function of `n`, where `n` is
+/// `succ(k)`. Only something else is forced.
 fn spine_variable(cx: &Cx, value: &Value) -> Result<Option<Lvl>, CoreError> {
     if let Value::Rigid(Head::Var(level), spine) = value
         && spine.is_empty()
@@ -844,9 +842,9 @@ fn spine_variable(cx: &Cx, value: &Value) -> Result<Option<Lvl>, CoreError> {
 /// each variable of its spine.
 ///
 /// The binders are the telescope of the meta's type, which is a `Pi` over the
-/// context the meta was made in (m2.md A8). A meta of an empty context takes
-/// no binder at all, and its solution is the body itself: a `Lam` of no binder
-/// is a value that `force` would never see through.
+/// context the meta was made in. A meta of an empty context takes no binder
+/// at all, and its solution is the body itself: a `Lam` of no binder is a
+/// value that `force` would never see through.
 fn solution_value(
     cx: &mut Cx,
     meta: MetaId,
@@ -878,7 +876,7 @@ mod tests {
     use lus_core::value::{Args, Env};
 
     /// A handler asked in the speculative attempt answers nothing and solves
-    /// nothing, whatever the equation is (m2.md A9).
+    /// nothing, whatever the equation is.
     #[test]
     fn the_speculative_attempt_solves_nothing() {
         let mut p = Prelude::new(true);

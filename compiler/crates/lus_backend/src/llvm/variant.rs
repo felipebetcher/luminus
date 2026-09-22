@@ -1,4 +1,4 @@
-//! A variant in registers (M5.B7): the scalars it is held in and the slots its
+//! A variant in registers: the scalars it is held in and the slots its
 //! constructors share.
 //!
 //! A variant with fields is always a list of SSA scalars: its tag, then its
@@ -538,9 +538,10 @@ mod tests {
 
     #[test]
     fn a_variant_of_too_many_scalars_is_broken_and_is_not_waited_for() {
-        // The reviewer's chain: level 12 is 8192 scalars, past the most a
-        // variant may take. The answer comes at once, because a variant is
-        // read once and the count is checked before anything holds it.
+        // A doubling chain of variants: level 12 is 8192 scalars, past the
+        // most a variant may take. The answer comes at once, because a
+        // variant is read once and the count is checked before anything
+        // holds it.
         let program = doubling(16);
         let found = slots_of(&program, VariantId::new(15));
         assert!(

@@ -37,8 +37,8 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// Writes the two modules every module imports without saying so. From M1 on
-/// a run that has no `prelude` and no `machine` reports LUS1002 twice, so a
+/// Writes the two modules every module imports without saying so. A run that
+/// has no `prelude` and no `machine` reports LUS1002 twice, so a
 /// directory a test gives to `check` holds them both.
 fn write_lib(dir: &Path) {
     write(&dir.join("prelude.lus"), b"");
@@ -84,8 +84,9 @@ fn snapshot_path(name: &str) -> PathBuf {
 const ONE_LEXER_ERROR: &str = "x = @;\n";
 
 /// The text the token snapshot is taken from. It parses with no error. It
-/// does not check: `+` is an operator, which is part C, and the empty
-/// `machine` that `write_lib` writes has no `u64`. Only the dumps read it.
+/// does not check: `+` is an operator, which this compiler does not build
+/// yet, and the empty `machine` that `write_lib` writes has no `u64`. Only
+/// the dumps read it.
 const SMALL: &str = "pub double = function (* x: u64) -> u64 {\n    x + x;\n};\n";
 
 /// A file that parses and checks with the empty `prelude` and `machine` that

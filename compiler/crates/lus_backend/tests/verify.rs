@@ -1,6 +1,6 @@
-//! The verifier of the runtime IR (m5.md A5, M5.B2).
+//! The verifier of the runtime IR.
 //!
-//! Most programs below are written in the text form of A4 and each breaks one
+//! Most programs below are written in the text form and each breaks one
 //! rule. What the reader of the text form already refuses cannot be written
 //! there, so the programs that name an id nothing defines, that define a value
 //! twice, or that give an instruction the wrong number of results, are built

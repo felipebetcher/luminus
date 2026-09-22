@@ -56,7 +56,7 @@ pub(crate) enum Dump {
         /// The one file whose definitions are printed.
         file: String,
     },
-    /// The holes of one file with their goals and hypotheses (m2c.md C1).
+    /// The holes of one file with their goals and hypotheses.
     Holes {
         /// The directories a module is looked for in.
         roots: Vec<String>,

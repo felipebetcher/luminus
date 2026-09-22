@@ -50,9 +50,9 @@ pub(crate) struct NotChecked {
 }
 
 /// Writes one line for each thing that was not checked, in module order,
-/// after the errors and on standard output, where what a command makes goes
-/// (m2.md B6). What was not checked is no error of its own: the error that
-/// stopped it was reported already.
+/// after the errors and on standard output, where what a command makes goes.
+/// What was not checked is no error of its own: the error that stopped it
+/// was reported already.
 pub(crate) fn write_not_checked(out: &mut dyn Write, what: &[NotChecked]) {
     for entry in what {
         if entry.mentions {
@@ -89,9 +89,9 @@ pub(crate) fn write_not_checked_json(out: &mut dyn Write, what: &[NotChecked]) {
 }
 
 /// Writes one `open hole: FILE:LINE:COL GOAL` line for each hole the run left
-/// open, after the diagnostics and before the count (m2c.md C1). It goes to
-/// standard error and the status is not affected: with `LUS_OPEN_HOLES=1` an
-/// open hole is a note and no error.
+/// open, after the diagnostics and before the count. It goes to standard
+/// error and the status is not affected: with `LUS_OPEN_HOLES=1` an open hole
+/// is a note and no error.
 pub(crate) fn write_open_holes(err: &mut dyn Write, holes: &[ReportedHole], sources: &SourceMap) {
     for hole in holes {
         let at = sources.position(hole.loc.file, hole.loc.span.start);

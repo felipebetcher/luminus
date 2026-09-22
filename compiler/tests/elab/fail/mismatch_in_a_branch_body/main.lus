@@ -1,5 +1,5 @@
 // The body of every branch is checked against the motive, which here is the
-// result type `Nat` (lang.md 2.6, m2.md B11 step 5). The `succ` branch gives
+// result type `Nat` (lang.md 2.6). The `succ` branch gives
 // `Unit`, whose type is `Type`. The marker is on that branch.
 
 bad = function (* n: Nat) -> Nat {

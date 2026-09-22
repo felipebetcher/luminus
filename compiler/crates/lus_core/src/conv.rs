@@ -1,4 +1,4 @@
-//! Conversion: whether two values are the same, and where they differ (m2.md A9).
+//! Conversion: whether two values are the same, and where they differ.
 //!
 //! [`convert`] is one traversal of two values. It is also unification: the
 //! elaborator passes a [`FlexHandler`] that solves metavariables, and the same
@@ -6,17 +6,17 @@
 //! The core's own handler, [`NoSolving`], never solves, so `convert` itself
 //! never changes a meta.
 //!
-//! **Why it takes `&mut Cx`.** A9 wrote `&Cx`, as evaluation takes. A handler
-//! that solves needs the metavariables, which `Cx` owns, and B5 solves by
-//! quoting the other side with a renaming, which writes terms to the store. A
-//! handler cannot be given `&mut Cx` from a `&Cx`, and the crate has no
-//! interior mutability (m2.md A6), so the borrow has to come in from the
+//! **Why it takes `&mut Cx`.** Evaluation takes `&Cx`, and conversion could
+//! too, but a handler that solves needs the metavariables, which `Cx` owns,
+//! and solves by quoting the other side with a renaming, which writes terms
+//! to the store. A handler cannot be given `&mut Cx` from a `&Cx`, and the
+//! crate has no interior mutability, so the borrow has to come in from the
 //! caller. Conversion itself only reads: every `&mut Cx` it holds is passed on
 //! to the handler and nowhere else.
 //!
 //! **An id is a shortcut, never the meaning.** Two local functions with
-//! different `FixId`s are compared by what they hold, because `quote` and the
-//! renaming of B5 build a copy with `add_fix` and a copy has a new id: a value
+//! different `FixId`s are compared by what they hold, because `quote` and
+//! renaming build a copy with `add_fix` and a copy has a new id: a value
 //! has to be convertible with its own quotation. The same id is only the cheap
 //! answer, where what they captured is all that is left to compare.
 //!
@@ -332,8 +332,8 @@ impl Conversion<'_> {
             return self.flex_values(at, &left, &right);
         }
         // Eta for functions. It comes before the glued rules because an
-        // unapplied local function is a value that forcing leaves as it is
-        // (m2.md A6): only applying it makes the comparison move.
+        // unapplied local function is a value that forcing leaves as it is:
+        // only applying it makes the comparison move.
         if self.is_function(&left) || self.is_function(&right) {
             return self.eta(at, &left, &right);
         }
@@ -447,7 +447,7 @@ impl Conversion<'_> {
     /// result, and the body.
     ///
     /// The telescope and the result stand where the `Fix` does; the body
-    /// stands under the binders and then the function itself (m2.md A3). So
+    /// stands under the binders and then the function itself. So
     /// both sides are opened under the same fresh variables, and the body
     /// under one more that stands for the function on both sides: that is
     /// what makes two recursive bodies comparable with nothing unfolded.
@@ -519,8 +519,8 @@ impl Conversion<'_> {
         under.push(Value::var(Lvl(at.depth.0.saturating_add(count))));
         let left_body = close_body(self.cx, &left_closure, &under, at.rec)?;
         let right_body = close_body(self.cx, &right_closure, &under, at.rec)?;
-        // The body stands under the binders and then the function itself
-        // (m2.md A3), so its name comes last.
+        // The body stands under the binders and then the function itself,
+        // so its name comes last.
         let mut names = names;
         names.push(left_data.name);
         let body = self.beneath(&names, |run| {
@@ -578,7 +578,7 @@ impl Conversion<'_> {
     // ---- functions ---------------------------------------------------------
 
     /// True for a value that is a function and has nothing applied to it: a
-    /// `Lam`, or a local function waiting for its arguments (m2.md A6).
+    /// `Lam`, or a local function waiting for its arguments.
     fn is_function(&self, value: &Value) -> bool {
         self.arity(value).is_some()
     }
@@ -677,7 +677,7 @@ impl Conversion<'_> {
                 Ok(places.add(spines).unwrap_or_else(|| places.done()))
             }
             // Levels are never a reason to fail: the equality is gathered and
-            // the graph is checked once, at the end of the run (m2.md A10). It
+            // the graph is checked once, at the end of the run. It
             // reaches the graph only if the whole comparison comes out
             // `Equal`, since it is a constraint that answer rests on.
             (Value::Sort(left_level), Value::Sort(right_level)) => {
@@ -709,7 +709,7 @@ impl Conversion<'_> {
             (Value::TupleTy(left_closure, _), Value::TupleTy(right_closure, _)) => {
                 self.binders(at, (left, right), left_closure, right_closure)
             }
-            // The type a tuple was written with is not compared (m2.md A3), so
+            // The type a tuple was written with is not compared, so
             // it is never even evaluated here.
             (Value::Tuple(_, left_fields), Value::Tuple(_, right_fields)) => {
                 self.list(at, (left, right), (left_fields, right_fields), Step::Field)
@@ -738,7 +738,7 @@ impl Conversion<'_> {
             (Value::U64(left_number), Value::U64(right_number)) => {
                 Ok(self.answer(left_number == right_number, left, right))
             }
-            // Strings are interned, so equal bytes are equal ids (m2.md A1).
+            // Strings are interned, so equal bytes are equal ids.
             (Value::Str(left_id), Value::Str(right_id)) => {
                 Ok(self.answer(left_id == right_id, left, right))
             }
@@ -917,7 +917,7 @@ impl Conversion<'_> {
     /// or a quoted copy, are compared by their motive and their branches.
     ///
     /// The branches are not a second try for one `match`, because that never
-    /// ends (m2.md A9, found on `vec.lus`): the branch of `cons` holds the
+    /// ends (found on `vec.lus`): the branch of `cons` holds the
     /// same call on the tail, which unfolds to this very `match` again, under
     /// a fresh variable and with no progress made. It is the rule of Rocq,
     /// where a `fix` unfolds only on a constructor, and of Agda, where a call
@@ -1037,7 +1037,7 @@ impl Conversion<'_> {
     /// A constructor the signature does not hold is `BadId` and not a branch
     /// of no fields: with the wrong count both bodies would be read under an
     /// environment that is short, and two bodies that differ could come out
-    /// equal (m2.md A1).
+    /// equal.
     fn branch_fields(&self, branch: &BranchData) -> Result<u32, CoreError> {
         match branch.ctor {
             Some(ctor) => {

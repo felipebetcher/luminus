@@ -1,4 +1,4 @@
-//! Quoting (m2.md A6): a value and the depth of the context give a term.
+//! Quoting: a value and the depth of the context give a term.
 //!
 //! It writes new nodes, so it takes `&mut Cx` where evaluation takes `&Cx`.
 //! Nothing here holds a reference into the store while it writes: a reader
@@ -114,7 +114,7 @@ pub fn quote_at(
             Ok(add(cx, Term::TupleTy(telescope, *name)))
         }
         Value::Tuple(ty, fields) => {
-            // Every core term has a type that can be read off it (m2.md A3),
+            // Every core term has a type that can be read off it,
             // so a tuple keeps the type it was written with.
             let ty = ty.get(cx, rec)?;
             let ty = quote_at(cx, depth, &ty, mode, next)?;
@@ -234,7 +234,7 @@ fn quote_telescope(
 /// A local function, built again over a fresh variable for each of its binders
 /// and one for itself. Its telescope and its result are not under the
 /// function; its body is, after the binders, and there the function is index
-/// zero (m2.md A3).
+/// zero.
 fn quote_fix(
     cx: &mut Cx,
     depth: Lvl,
@@ -347,7 +347,7 @@ fn branch_fields(cx: &Cx, branch: &BranchData) -> Result<u32, CoreError> {
             .ctor(ctor)
             .map(|decl| cx.store().telescope_len(decl.fields))
             // A branch of a constructor nobody declared would be read under the
-            // wrong number of binders (m2.md A1).
+            // wrong number of binders.
             .ok_or(CoreError::BadId),
         None => Ok(names_len(cx.store().names(branch.names).len())),
     }

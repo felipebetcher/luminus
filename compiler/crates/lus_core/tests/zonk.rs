@@ -1,5 +1,5 @@
 //! `zonk`: a copy of a term with every solved metavariable replaced and
-//! nothing else changed (m2.md A6, the last bullet), on terms built by hand
+//! nothing else changed, on terms built by hand
 //! with `lus_core::testing`.
 //!
 //! The snapshot is under `tests/snapshots/zonk/`. Run the tests with
@@ -971,7 +971,7 @@ fn metas_of_term(cx: &Cx, term: TermId, found: &mut Vec<MetaId>) {
             }
         }
         Term::Proj(base, _, _) => metas_of_term(cx, base, found),
-        // The goal of a decided hole is part of the term (m2c.md C1).
+        // The goal of a decided hole is part of the term.
         Term::Decided(id) => {
             if let Some(data) = cx.store().decided(id) {
                 metas_of_term(cx, data.goal, found);

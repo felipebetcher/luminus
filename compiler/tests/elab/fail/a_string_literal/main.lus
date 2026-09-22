@@ -1,4 +1,4 @@
-// A string literal is part C: it needs the type the library gives it and the
+// A string literal is not implemented yet: it needs the type the library gives it and the
 // bytes the backend lays out. Until then it is LUS9001 with `what` telling
 // what is not built. This case goes away when strings are built, and a string
 // is then a value like any other.

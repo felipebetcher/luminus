@@ -6,9 +6,9 @@
 //! and whether it will be checked. The bodies of definitions are not looked at
 //! here.
 //!
-//! [`top::elaborate`] is phase 2 (m2.md part B): it walks those modules and
-//! turns every item into a core term, with every implicit argument and every
-//! conversion decided.
+//! [`top::elaborate`] is phase 2: it walks those modules and turns every item
+//! into a core term, with every implicit argument and every conversion
+//! decided.
 
 #![forbid(unsafe_code)]
 

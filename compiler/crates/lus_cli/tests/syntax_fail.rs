@@ -1,12 +1,13 @@
-//! The harness of 7.2 for the failing files of `compiler/tests/syntax/fail/`.
+//! The harness that reads the `//~` markers, for the failing files of
+//! `compiler/tests/syntax/fail/`.
 //!
 //! Each file is run through `lus check`. The JSON form gives the code and the
 //! line of every error, and that set has to be exactly the set the markers of
 //! the file expect: an error that no marker expects fails the test as much as
 //! one that is missing. The text form of the same run is a snapshot beside the
-//! file, so that a change of wording is seen in review.
+//! file, so that a change of wording shows up as a diff to it.
 //!
-//! From M1 on, `check` finds the modules of a run, so every file needs a
+//! `check` finds the modules of a run, so every file needs a
 //! `prelude` and a `machine` and gets the modules it imports. These files are
 //! about the parser, so the run is given the root `tests/syntax_lib/`, which
 //! answers those imports with empty modules and leaves each file with the

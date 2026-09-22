@@ -1,4 +1,4 @@
-//! The usage pass (m3.md section 6), on terms made by hand with
+//! The usage pass (lang.md 1.1), on terms made by hand with
 //! `lus_core::testing`.
 //!
 //! Each test builds the body of one definition as the elaborator would build
@@ -483,8 +483,7 @@ fn an_owned_name_used_twice_is_refused_at_the_second_use() {
 }
 
 /// The walk counts the body of a `Let` before its value, so the two uses are
-/// told apart by their origins and not by the order they were counted in
-/// (m3.md 6.7).
+/// told apart by their origins and not by the order they were counted in.
 #[test]
 fn a_use_in_the_value_of_a_binding_is_the_first_of_the_two() {
     let mut s = Setup::new();
@@ -1165,9 +1164,9 @@ fn two_branches(s: &mut Setup, d_ix: u32, lost: TermId, kept: TermId, motive: Te
     )
 }
 
-/// The reviewer's term of M3.6. A neutral branch reads an erased binder, and
+/// A neutral branch reads an erased binder, and
 /// that is the third erased kind: a branch control never gets past excuses a
-/// value it did not use and nothing else (m3.md 6.4).
+/// value it did not use and nothing else.
 #[test]
 fn a_neutral_branch_that_reads_an_erased_binder_is_the_third_kind() {
     let mut s = Setup::new();
@@ -1366,7 +1365,7 @@ fn readable(run: &Run, error: &UsageError) -> String {
 }
 
 /// A path of a binding that a neutral branch uses twice is refused like any
-/// other: the mark m3.md 6.3 inferred was read off the join, which those uses
+/// other: the mark inferred for it was read off the join, which those uses
 /// are no part of.
 #[test]
 fn a_binding_a_neutral_branch_uses_twice_is_refused_like_a_binder() {
@@ -1410,7 +1409,7 @@ fn a_binding_a_neutral_branch_uses_twice_is_refused_like_a_binder() {
     );
 }
 
-/// m3.md 6.4: in a neutral block a binding nothing reads is erased, so what
+/// In a neutral block a binding nothing reads is erased, so what
 /// its value would have used counts nothing.
 #[test]
 fn a_binding_nothing_reads_in_a_neutral_block_is_erased_and_counts_nothing() {
@@ -2107,7 +2106,7 @@ fn the_rounds_of_a_loop_report_what_may_not_end_once() {
 }
 
 /// The walk counts the body of a loop before its first values, and here too
-/// the later origin is where the error stands (m3.md 6.7).
+/// the later origin is where the error stands.
 #[test]
 fn a_use_in_the_first_value_of_a_loop_is_the_first_of_the_two() {
     let mut s = Setup::new();
@@ -2191,7 +2190,7 @@ fn two_state_loop(s: &mut Setup, firsts: &[TermId]) -> TermId {
 }
 
 /// The `Fix` of a loop is applied where it is written, and an `App` of the
-/// wrong number of arguments is `CoreError::Arity` like any other (m3.md 6.7).
+/// wrong number of arguments is `CoreError::Arity` like any other.
 #[test]
 fn a_loop_applied_to_too_many_first_values_is_an_arity_error() {
     let mut s = Setup::new();

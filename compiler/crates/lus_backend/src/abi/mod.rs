@@ -1,4 +1,4 @@
-//! The C ABI of `CallSymbol` for each target (M6.B1).
+//! The C ABI of `CallSymbol` for each target.
 //!
 //! LLVM does not classify a struct that crosses to C: `declare void @f({ i64,
 //! i64, i64 })` is not what a C compiler calls. This module answers, for a
@@ -7,7 +7,7 @@
 //!
 //! What crosses: a leaf (`I64`, `Ptr`, a variant with no field as a word),
 //! `Int`, a struct, and a variant with fields, which crosses as the struct of
-//! m5.md A3: the tag word, then the payload. Every leaf is 8 bytes today, so
+//! lang.md 5: the tag word, then the payload. Every leaf is 8 bytes today, so
 //! every size here is a multiple of 8. A struct of size 0 does not cross,
 //! because C has no empty struct.
 //!

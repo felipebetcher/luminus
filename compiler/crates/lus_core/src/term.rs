@@ -1,4 +1,4 @@
-//! The terms of the core (m2.md A3). They live in a `TermStore` and refer to
+//! The terms of the core. They live in a `TermStore` and refer to
 //! each other by id, so a `Term` is small and cheap to copy.
 
 use std::marker::PhantomData;
@@ -121,7 +121,7 @@ pub enum Term {
     TupleTy(TelescopeId, Option<Name>),
     /// A tuple value: its type, then every field, the erased ones too. The
     /// type is a term that evaluates to a `TupleTy`, so every core term has a
-    /// type that can be found from the term alone, and the usage pass of M3
+    /// type that can be found from the term alone, and the usage pass
     /// can read the marks of the fields. Conversion compares the fields only.
     Tuple(TermId, Range<TermId>),
     /// The field of a tuple or of a one-constructor value, by its number. The
@@ -151,8 +151,8 @@ pub enum Term {
 pub struct DecidedData {
     /// What the hole proves, closed.
     pub goal: TermId,
-    /// The evidence. `None` until M4 builds one, and until then the checker
-    /// takes the goal on trust.
+    /// The evidence. `None` until a certificate is built for it, and until
+    /// then the checker takes the goal on trust.
     pub certificate: Option<CertificateId>,
 }
 
@@ -184,7 +184,7 @@ pub struct LetData {
     pub body: TermId,
 }
 
-/// A `match`. It is one level deep and its motive is written out (m2.md A3).
+/// A `match`. It is one level deep and its motive is written out.
 /// It is the match of Agda's internal syntax and not an eliminator, so the
 /// motive has one binder only.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -220,13 +220,13 @@ pub struct BranchData {
 }
 
 /// Which statement made a `Fix`. Neither fact can be read off the term, and
-/// M3 needs both.
+/// the checks need both.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum FixKind {
     /// A local function.
     Function,
-    /// A `loop`. M3 infers the marks of its binders and lets its name be
-    /// called in tail position only (`lang.md` 2.14).
+    /// A `loop`. The usage pass infers the marks of its binders and lets its
+    /// name be called in tail position only (`lang.md` 2.14).
     Loop,
 }
 
@@ -242,7 +242,7 @@ pub struct FixData {
     /// Its result type, under the binders.
     pub result: TermId,
     /// Its body, under the binders and then the function itself: the
-    /// function is index 0 (m2.md A3).
+    /// function is index 0.
     pub body: TermId,
     /// `Opaque` for an `unbounded` loop, `Transparent` otherwise.
     pub unfold: Unfold,
@@ -254,7 +254,7 @@ mod tests {
 
     #[test]
     fn a_term_is_no_wider_than_sixteen_bytes() {
-        // m2.md A3. The widest variants hold three numbers: `App`, `Tuple`,
+        // The widest variants hold three numbers: `App`, `Tuple`,
         // `Proj` and `TupleTy`. `Let` would hold four, so its parts live
         // behind a `LetId`, as `Match` and `Fix` do.
         assert_eq!(size_of::<Term>(), 16);

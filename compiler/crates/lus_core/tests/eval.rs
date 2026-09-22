@@ -1,5 +1,5 @@
-//! Evaluation, quoting and the metavariables (m2.md A5 to A8, and the M2.2
-//! lines of A12), on terms built by hand with `lus_core::testing`.
+//! Evaluation, quoting and the metavariables, on terms built by hand with
+//! `lus_core::testing`.
 //!
 //! The snapshots are under `tests/snapshots/eval/`. Run the tests with
 //! `LUS_BLESS=1` to write them.
@@ -191,7 +191,7 @@ fn define_add(
     let second = b.binder(Mark::Many, "b", nat_ty);
     let ty = b.pi(&[a, second], nat_ty);
     // Inside the body the scope is [a, b, add]: the body stands under the
-    // binders and then the function, which is index 0 (m2.md A3).
+    // binders and then the function, which is index 0.
     let scrutinee = b.var(2);
     let zero_body = b.var(1);
     // succ(a1) => succ(add(a1, b)); the scope is [a, b, add, a1].
@@ -630,7 +630,7 @@ fn a_transparent_fix_computes() {
 fn an_unapplied_local_function_is_a_value() {
     // A local function that has no arguments yet has nothing to compute, so
     // forcing it gives it back. Calling it is what runs its body, because the
-    // body stands under the binders and then the function (m2.md A3).
+    // body stands under the binders and then the function.
     let mut p = Prelude::new(false);
     // next = function next(* n: Nat) -> Nat { succ(n); };
     let n = p.b.binder(Mark::Many, "n", p.nat_ty);
@@ -676,7 +676,7 @@ fn an_opaque_fix_stays_rigid() {
 #[test]
 fn a_term_that_loops_stops_at_the_depth_limit() {
     // The chain of unfoldings is what goes deep here, so the test runs on a
-    // big stack (m2.md A1).
+    // big stack.
     let error = lus_testkit::with_big_stack(|| {
         let mut p = Prelude::new(false);
         let n = p.b.binder(Mark::Many, "n", p.nat_ty);
@@ -1094,7 +1094,7 @@ fn a_builtin_that_is_not_set_fires_no_rule() {
 
 #[test]
 fn a_glued_value_does_not_keep_what_a_local_definition_made_it() {
-    // A cache is an inference rule (m2.md A5). `g(n, m)` is built before
+    // A cache is an inference rule. `g(n, m)` is built before
     // anything is known about `n` and `m`, forced inside a branch that says
     // they are 3 and 4, and forced again once that branch is left.
     let mut p = Prelude::new(true);
@@ -1139,7 +1139,7 @@ fn a_glued_value_does_not_keep_what_a_local_definition_made_it() {
 #[test]
 fn a_cache_is_right_under_saved_definitions_that_come_back() {
     // An equation that waits keeps the definitions it was made under
-    // (m2.md B5) and is tried again under them, from some other branch. The
+    // and is tried again under them, from some other branch. The
     // same glued value is forced under each stack in turn.
     let mut p = Prelude::new(true);
     let a = p.b.binder(Mark::Many, "a", p.nat_ty);
@@ -1202,7 +1202,7 @@ fn saved_definitions_know_when_another_stack_only_adds_to_them() {
 
 #[test]
 fn a_unary_sum_of_four_thousand_is_quick() {
-    // A clone of a value is one step (m2.md A5). While a constructor held a
+    // A clone of a value is one step. While a constructor held a
     // `Vec` of fields this took seconds and grew fourfold at every doubling.
     let (seconds, answer) = lus_testkit::with_big_stack(|| {
         let mut p = Prelude::new(false);

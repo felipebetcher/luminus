@@ -1,5 +1,4 @@
-//! What a name at the top level of a module reaches: the lookups of
-//! `compiler/plan/m1.md` section 3.4.
+//! What a name at the top level of a module reaches.
 //!
 //! A bare name is looked for among the items of the module that are in scope,
 //! then among the names its imports bring in bare, then in `prelude` and
@@ -37,8 +36,9 @@ pub enum MemberError {
         item: ItemRef,
     },
     /// The module has no item at all: its file has a syntax error, or it was
-    /// not checked. M2 reports nothing for it, since the cause was reported
-    /// already, and the definition that asked is listed as not checked.
+    /// not checked. The elaborator reports nothing for it, since the cause
+    /// was reported already, and the definition that asked is listed as not
+    /// checked.
     NotChecked,
 }
 

@@ -3,7 +3,7 @@
 // and link it with this program.
 // What it shows: a variant with fields handed to C by value and taken back.
 // C sees `struct { uint64_t tag; union { .. } payload; }`, the layout of
-// m5.md A3. `OptionI64` is flat, so it moves into the block of memory with no
+// lang.md 5. `OptionI64` is flat, so it moves into the block of memory with no
 // branch; `Either` keeps a word in one constructor and an address in the other
 // at the same offset, so it is not flat and moves with a branch, and it still
 // fits two registers; `Wide` is three words, so it travels through memory and

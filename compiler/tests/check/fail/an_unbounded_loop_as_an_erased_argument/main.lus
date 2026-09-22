@@ -1,6 +1,6 @@
 //~ NEEDS m2c
 // `ignore` takes `n` with no mark, so it is erased and the argument is
-// counted at `Erased`. m3.md 6.2 says a term at that scale is not counted
+// counted at `Erased`, which counts nothing (lang.md 1.1), so it is not counted
 // and is only scanned for what may not end, and the `unbounded` loop here is
 // exactly that (lang.md 2.8). The marker is on the argument.
 

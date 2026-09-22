@@ -1,11 +1,10 @@
 //! `load`: it finds the modules of a run, reads them, orders them, and reports
 //! the two errors of the graph, LUS1002 and LUS1003.
 //!
-//! It is `lang.md` 2.2 and 2.9 read as an algorithm, written out in
-//! `compiler/plan/m1.md` sections 3.1 and 3.2. The walk is depth first: a file
-//! is read when it is first needed, the imports of a file in source order, the
-//! two silent ones first. A module that is reached again while it is still on
-//! the stack closes a cycle.
+//! It is `lang.md` 2.2 and 2.9 read as an algorithm. The walk is depth first:
+//! a file is read when it is first needed, the imports of a file in source
+//! order, the two silent ones first. A module that is reached again while it
+//! is still on the stack closes a cycle.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -133,8 +132,8 @@ impl<'a> Loader<'a> {
 
     /// Works out the roots and the files of the command line: the `--root`
     /// directories first, then the directory of each file argument and each
-    /// directory argument itself, doubles dropped. The files come out in the
-    /// order of `m0.md` section 6.2, sorted by their printed path.
+    /// directory argument itself, doubles dropped. The files come out sorted
+    /// by their printed path.
     fn take_inputs(&mut self, roots: &[String], inputs: &[String]) -> Vec<String> {
         for root in roots {
             add_root(&mut self.roots, printed(root));
@@ -685,9 +684,9 @@ fn add_root(roots: &mut Vec<Root>, given: String) {
 /// one a run shows, which is the path as it was given. [`plain`] makes the one
 /// a path is named and compared by.
 ///
-/// The path as the run prints it, which `m0.md` section 6.2 fixes: the
-/// argument as it was given, with a leading `./` and a trailing `/` dropped.
-/// Everything else stays, `..` and `//` included.
+/// The path as the run prints it: the argument as it was given, with a
+/// leading `./` and a trailing `/` dropped. Everything else stays, `..` and
+/// `//` included.
 fn printed(path: &str) -> String {
     let mut base = path;
     // A trailing separator names the same directory. The root is only a

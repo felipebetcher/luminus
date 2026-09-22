@@ -1,4 +1,4 @@
-//! The suites of M1.3: the cases of `compiler/tests/modules/`, the snapshot of
+//! The cases of `compiler/tests/modules/`, the snapshot of
 //! `lus dump modules` over the library, and `lus check` over the library.
 //!
 //! A case is a folder with a `main.lus` and what else it needs. It is run as
@@ -6,11 +6,12 @@
 //! The JSON form gives the file, the line and the code of every error, and
 //! that set has to be exactly the set the `//~` markers of the files of the
 //! case expect. The text form of the same run is the snapshot
-//! `CASE/expected.txt`, so that a change of wording is seen in review.
+//! `CASE/expected.txt`, so that a change of wording shows up as a diff to it.
 //!
 //! The command is given the paths of this machine and what came out is written
 //! back the way the repository writes it, so a snapshot holds no absolute path
-//! and the run is the one `m1.md` describes from the repository root.
+//! and the run is the one over the whole standard library, from the repository
+//! root.
 
 mod support;
 
@@ -28,8 +29,9 @@ type Found = (String, u32, String);
 /// empty `machine.lus`.
 const LIB: &str = "compiler/tests/modules/lib";
 
-/// Every code of `m1.md` section 3.5. LUS1008 is kept for M2, so no case of
-/// M1 has it.
+/// Every module and name error code (`lang.md` section 10) except LUS1008: a
+/// module used as a value needs the type checker, which this suite does not
+/// run.
 const CODES: &[&str] = &[
     "LUS1001", "LUS1002", "LUS1003", "LUS1004", "LUS1005", "LUS1006", "LUS1007", "LUS1009",
 ];
@@ -93,7 +95,7 @@ fn every_ok_case_prints_nothing_and_exits_with_zero() {
 }
 
 #[test]
-fn every_code_of_the_milestone_has_a_failing_case() {
+fn every_module_and_name_error_code_has_a_failing_case() {
     let mut found = BTreeSet::new();
     for case in cases("fail") {
         for (_, _, code) in markers_of(&case).unwrap_or_default() {
@@ -118,7 +120,7 @@ fn a_module_that_was_not_checked_is_reported_in_both_forms() {
     let (status, out, err) = check(&case, &[]);
     assert_eq!(status, 1, "{err}");
     // The lines go to standard output, after the errors, and only the count
-    // is left on standard error (m2.md B6).
+    // is left on standard error.
     let lines: Vec<&str> = out
         .lines()
         .filter(|line| line.starts_with("not checked:"))
@@ -208,11 +210,12 @@ fn the_modules_of_the_library_are_the_corpus_snapshot() {
 }
 
 #[test]
-fn check_on_the_two_modules_of_m2_prints_nothing_and_exits_with_zero() {
-    // From M2 on `check` also checks the types, and the rest of the library
-    // needs part C (m2.md part C), so the gate of this milestone is the
-    // prelude and `machine.lus`: `lus check --root examples
-    // examples/prelude.lus examples/machine.lus` reports nothing.
+fn check_on_the_prelude_and_machine_prints_nothing_and_exits_with_zero() {
+    // `check` also checks the types, and the rest of the library needs
+    // operators, strings and loops, which this compiler does not build yet,
+    // so only the prelude and `machine.lus` type-check clean: `lus check
+    // --root examples examples/prelude.lus examples/machine.lus` reports
+    // nothing.
     let root = repo_root();
     for format in [&[][..], &["--format", "json"][..]] {
         let mut args: Vec<String> = vec!["check".to_string()];
@@ -269,8 +272,9 @@ fn check(case: &Path, before: &[&str]) -> (u8, String, String) {
     call(&borrowed)
 }
 
-/// Runs a command over the library: `--root examples examples comparison`, the
-/// run of `m1.md` section 6, from the repository root.
+/// Runs a command over the library: `--root examples examples comparison`,
+/// the run whose `dump modules` output the corpus snapshot holds, from the
+/// repository root.
 fn library(before: &[&str]) -> (u8, String, String) {
     let root = repo_root();
     let mut args: Vec<String> = before.iter().map(|arg| (*arg).to_string()).collect();

@@ -2,7 +2,7 @@
 //!
 //! An [`ElabError`] holds everything the error needs but the text of values: a
 //! value is written out only when the diagnostic is made, because writing it
-//! quotes into the term store (m2.md B1).
+//! quotes into the term store.
 
 use lus_core::conv::Step;
 use lus_core::error::CoreError;
@@ -21,7 +21,7 @@ use crate::session::ModuleId;
 use crate::unify::Mismatch;
 use lus_syntax::intern::Symbol;
 
-/// What every rule of part B gives back.
+/// What every elaboration rule gives back.
 pub type Elab<T> = Result<T, ElabError>;
 
 /// Why a definition failed. Only the first one of a definition is reported
@@ -97,7 +97,7 @@ impl Ctx<'_> {
     /// definition that is not checked is listed and not reported.
     ///
     /// `at` is where an error with no place of its own points, which is the
-    /// name of the definition (m2.md B1).
+    /// name of the definition.
     pub fn diagnostic(&mut self, error: &ElabError, at: Loc) -> Option<Diagnostic> {
         match error {
             ElabError::Plain(diagnostic) => Some((**diagnostic).clone()),
@@ -146,7 +146,7 @@ impl Ctx<'_> {
     }
 
     /// LUS2002: the type of the hole, the unknown that stayed open, and every
-    /// equation that waits on it (m2.md B5).
+    /// equation that waits on it.
     fn unsolved(&mut self, meta: MetaId, at: Loc) -> Diagnostic {
         let loc = match self.cx().metas().origin(meta) {
             Some(origin) if !origin.is_checker() => self.loc(origin),
@@ -212,7 +212,7 @@ impl Ctx<'_> {
     }
 
     /// What a form that takes its type from where it is used answers when the
-    /// expected type does not fit (m2.md B1).
+    /// expected type does not fit.
     ///
     /// The type is a metavariable: it is not known yet, so LUS2002 with the
     /// reason. It is known and is another kind of type: LUS2001, with it and
@@ -304,7 +304,7 @@ impl Ctx<'_> {
 }
 
 /// LUS9002 for a term that is too deep, LUS9003 for anything else the core
-/// found wrong in its own data (m2.md B1).
+/// found wrong in its own data.
 fn core_error(error: &CoreError, at: Loc) -> Diagnostic {
     if matches!(error, CoreError::TooDeep) {
         return Diagnostic::new(

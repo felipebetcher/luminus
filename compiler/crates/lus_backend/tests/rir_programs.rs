@@ -1,14 +1,16 @@
-//! The test programs of `compiler/tests/rir/` (M5.B4).
+//! The test programs of `compiler/tests/rir/`.
 //!
-//! Each program is written by hand in the text form of m5.md A4, and each has
-//! an `NAME.expected` file next to it: the standard output of the program,
-//! then a last line `exit N` with its status. The emitter that runs them does
-//! not exist yet, so what is checked here is what can be checked without it:
-//! every program reads, prints back to a text that reads as the same program,
-//! and has an expected file of the right shape.
+//! Each program is written by hand in the RIR text form that `rir::parse` and
+//! `rir::print` implement, and each has an `NAME.expected` file next to it:
+//! the standard output of the program, then a last line `exit N` with its
+//! status. The emitter that runs them does not exist yet, so what is checked
+//! here is what can be checked without it: every program reads, prints back
+//! to a text that reads as the same program, and has an expected file of the
+//! right shape.
 //!
-//! Each program is also given to the verifier of m5.md A5, together with the
-//! snapshots of the text form, and every one of them has to come out clean.
+//! Each program is also given to the verifier in `rir::verify`, together with
+//! the snapshots of the text form, and every one of them has to come out
+//! clean.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -69,9 +71,9 @@ fn read_program(path: &Path, text: &str) -> lus_backend::rir::Program {
 fn the_folder_holds_the_programs() {
     let dir = folder();
     assert!(dir.is_dir(), "{} is missing", dir.display());
-    // The list of m5.md B1, the four M5.B4 added (a nested variant, an arm a
-    // proof ruled out, a struct across the C boundary and a status), and the
-    // four of M6.B1 that hand a struct or a variant with fields to C.
+    // The programs cover: a nested variant, an arm a proof rules out, a
+    // struct across the C boundary, a status, and several that hand a struct
+    // or a variant with fields to C.
     let mut names: Vec<String> = files_with("rir")
         .iter()
         .filter_map(|path| path.file_stem())

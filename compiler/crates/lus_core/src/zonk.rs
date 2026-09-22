@@ -1,4 +1,4 @@
-//! Replacing solved metavariables in a term, and nothing else (m2.md A6).
+//! Replacing solved metavariables in a term, and nothing else.
 //!
 //! `zonk` copies a term with every solved meta replaced by its solution and
 //! changes nothing else: a `Let` stays a `Let`, a call stays a call, a `Match`
@@ -21,7 +21,8 @@
 //! `zonk_terms` and `zonk_type_con` do the same for what a `TypeConDecl` and a
 //! `CtorDecl` hold: a field type like `ArrayPerm(T, base, length(items), whole)`
 //! keeps the implicit argument of `length` as a meta that unification solves
-//! later in the same definition, and the checks of M3 read the stored terms.
+//! later in the same definition, and the checks that follow read the stored
+//! terms.
 
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at};
@@ -137,7 +138,7 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
         Term::Match(id) => zonk_match(cx, depth, term, id, next),
         Term::Fix(id) => zonk_fix(cx, depth, term, id, next),
         // The goal of a decided hole is closed, so it is zonked under no
-        // binder whatever depth the hole itself stands at (m2c.md C1).
+        // binder whatever depth the hole itself stands at.
         Term::Decided(id) => {
             let data = cx.store().decided(id).ok_or(CoreError::BadId)?;
             let goal = zonk_at(cx, Lvl(0), data.goal, next)?;
@@ -231,7 +232,7 @@ pub fn zonk_terms_at(
 /// Replaces every solved metavariable in what a type former stores: its
 /// parameters, its indices, and the fields and the result indices of each of
 /// its constructors. The elaborator runs it at the end of a `type` definition,
-/// as it writes back the zonked type of a global (m2.md B10).
+/// as it writes back the zonked type of a global.
 ///
 /// The parameters stand under nothing, the indices under the parameters, the
 /// fields of a constructor under the parameters, and its result indices under
@@ -328,7 +329,7 @@ fn zonk_match(
 }
 
 /// A local function: its telescope and its result are not under the function,
-/// its body is, after the binders (m2.md A3).
+/// its body is, after the binders.
 fn zonk_fix(
     cx: &mut Cx,
     depth: Lvl,
@@ -400,7 +401,7 @@ fn branch_fields(cx: &Cx, branch: &BranchData) -> Result<u32, CoreError> {
             .ctor(ctor)
             .map(|decl| cx.store().telescope_len(decl.fields))
             // A branch of a constructor nobody declared would be read under the
-            // wrong number of binders (m2.md A1).
+            // wrong number of binders.
             .ok_or(CoreError::BadId),
         // A tuple branch names no constructor, and the term says nothing else
         // about how many fields its scrutinee has.

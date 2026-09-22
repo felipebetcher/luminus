@@ -1,4 +1,4 @@
-//! Hoist points (m2c.md C3). M2.12 builds them.
+//! Hoist points.
 //!
 //! An operator is a call that leaves an equation behind, so it cannot stand
 //! inside an expression: `lang.md` 2.12 says it is bound in front of the
@@ -6,8 +6,8 @@
 //! can go: a statement of a block, the body of a `match` branch, and a branch
 //! after `else`.
 //!
-//! [`point`] wraps the elaboration of one of those. M2.11 runs the body and
-//! does nothing else, so no term moves.
+//! [`point`] wraps the elaboration of one of those. For now it only runs the
+//! body and does nothing else, so no term moves.
 
 use lus_core::ids::TermId;
 use lus_core::value::Value;

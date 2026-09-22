@@ -1,4 +1,4 @@
-//! The passes over the core (m3.md): typing of terms, positivity, recursion,
+//! The passes over the core: typing of terms, positivity, recursion,
 //! what may not end, usage, erased definitions.
 //!
 //! A pass reads core terms and nothing else, and never changes one. What it

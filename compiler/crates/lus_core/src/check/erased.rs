@@ -1,2 +1,2 @@
-//! A pass of M3 (m3.md). This file is the empty one the orchestrator made
-//! before the waves; its package fills it.
+//! Not yet implemented: the pass that decides whether a definition only
+//! works erased (`lang.md` 1.2).

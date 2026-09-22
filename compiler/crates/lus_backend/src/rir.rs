@@ -1,6 +1,5 @@
-//! The runtime IR (m5.md A2): what is left of a program once everything erased
-//! is gone. It is first order, monomorphic, and in SSA form with block
-//! parameters.
+//! The runtime IR: what is left of a program once everything erased is gone.
+//! It is first order, monomorphic, and in SSA form with block parameters.
 //!
 //! A record is its fields: the RIR has no record values, only leaves. Struct
 //! layouts exist for memory alone.
@@ -134,7 +133,7 @@ pub enum CType {
 }
 
 /// What a proof gave about a function and its parameters. Everything is off
-/// until a proof turns it on (M6).
+/// until a proof turns it on.
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct FunctionFacts {
     /// The function returns on every input.

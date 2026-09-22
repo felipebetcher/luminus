@@ -1,5 +1,5 @@
-//! What the tree of uses does with a path that is nested past the depth limit
-//! (m3.md 6.1). The tables and the shape itself are tested next to the code;
+//! What the tree of uses does with a path that is nested past the depth limit.
+//! The tables and the shape itself are tested next to the code;
 //! this one needs a stack of its own, because reaching the limit is ten
 //! thousand frames.
 

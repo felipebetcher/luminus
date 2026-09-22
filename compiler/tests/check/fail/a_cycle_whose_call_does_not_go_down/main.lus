@@ -1,6 +1,6 @@
 // `even` and `odd` are a cycle of forward declarations, so each owes one
 // parameter and every call inside the cycle passes a piece of the caller's
-// (m3.md 4.2, lang.md 2.8). `odd(n)` passes the parameter itself, so the one
+// (lang.md 2.8). `odd(n)` passes the parameter itself, so the one
 // choice of parameters fails and the error stands at the first call that
 // fails for it. The call in `odd` does pass a piece.
 

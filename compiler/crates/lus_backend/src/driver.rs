@@ -1,10 +1,10 @@
-//! The `clang` driver and the run harness (M5.B6).
+//! The `clang` driver and the run harness.
 //!
 //! The back end prints LLVM IR as text and hands it to `clang`, which
-//! optimizes, assembles and links it (`compiler.md` section 4). This module is
-//! that hand-off: it finds `clang`, checks that its version is one this
-//! compiler writes IR for, builds a program, and runs a built program under a
-//! time limit so that a program which loops cannot hang a test suite.
+//! optimizes, assembles and links it. This module is that hand-off: it finds
+//! `clang`, checks that its version is one this compiler writes IR for,
+//! builds a program, and runs a built program under a time limit so that a
+//! program which loops cannot hang a test suite.
 //!
 //! Every command line is a `Vec` of arguments given to [`std::process::Command`].
 //! No shell is ever involved, so no path and no name needs quoting.
@@ -22,8 +22,8 @@ use std::time::{Duration, Instant};
 use crate::layout::Target;
 
 /// The LLVM major versions this compiler writes IR for. Textual LLVM IR is not
-/// stable across versions (`compiler.md` section 7), so the range is narrow and
-/// it is widened only by running the suite on the new version.
+/// stable across versions, so the range is narrow and it is widened only by
+/// running the suite on the new version.
 pub const SUPPORTED_LLVM: RangeInclusive<u32> = 21..=21;
 
 /// The environment variable that names the C compiler to use.

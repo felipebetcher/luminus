@@ -1,7 +1,7 @@
 // `make` is a lambda bound to a name, so it is counted like any binding: two
-// uses give it the mark `*`, and its value is counted at `*` (m3.md 6.3).
-// The captures of a lambda are added times the scale around it (6.2), so
-// `heap` reaches `*` and does not fit `1`. The marker is on the lambda,
+// uses give it the mark `*`, and its value is counted at `*` (lang.md 1.2).
+// The captures of a lambda are added times the scale around it (lang.md 2.5),
+// so `heap` reaches `*` and does not fit `1`. The marker is on the lambda,
 // where the capture stands.
 
 import memory (Heap);

@@ -1,5 +1,5 @@
-//! One function of the RIR as an LLVM function (M5.B5, M5.B7): its signature,
-//! its blocks, the `phi` of each block parameter, its instructions and its end.
+//! One function of the RIR as an LLVM function: its signature, its blocks,
+//! the `phi` of each block parameter, its instructions and its end.
 //!
 //! A value of the RIR is a list of LLVM operands: one for a scalar or a variant
 //! with no field, the tag and then the slots for a variant with fields. A value
@@ -1467,7 +1467,8 @@ impl<'a> Func<'a> {
 
     /// Writes the leaves of one struct argument into its block of memory, each
     /// at the offset `layout.rs` gives it. A leaf that is a variant goes in by
-    /// the `Store` of M5.B7, which is the layout C reads.
+    /// the same `Op::Store` that writes a variant in memory (`llvm::memory`),
+    /// which is the layout C reads.
     fn write_struct(
         &mut self,
         out: &mut String,

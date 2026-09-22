@@ -1,7 +1,11 @@
 //! The parser: the tokens of one file become a tree.
 //!
 //! It is hand-written recursive descent with a Pratt loop for the operators,
-//! and it follows the decisions P1 to P13 of `compiler/plan/m0.md` section 5.3.
+//! and it resolves every place where the grammar of `lang.md` 2.1 needs more
+//! than one token of lookahead: statement kind, function versus lambda, which
+//! block a body belongs to, marks, named arguments, parenthesized groups
+//! versus tuples, operator precedence, postfix chains, patterns, comma lists,
+//! and the top-level forms.
 //! Three rules hold everywhere, so that no input makes it panic, loop for ever
 //! or run out of stack:
 //!

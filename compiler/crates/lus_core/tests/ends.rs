@@ -1,9 +1,9 @@
-//! What may not end (m3.md section 5): the table over the globals, and the
+//! What may not end (lang.md 2.8): the table over the globals, and the
 //! first place in a term that drops the guarantee, on terms built by hand with
 //! `lus_core::testing`.
 //!
 //! An `unbounded` loop is an `Opaque` `Fix` applied where it is written
-//! (m3.md 6.7), so the fixture writes `loop spin() unbounded { spin(); }` as
+//! (lang.md 2.8), so the fixture writes `loop spin() unbounded { spin(); }` as
 //! `App(Fix, [])`. The builder gives every term the checker origin, so the
 //! tests that ask which place is found first make their `Fix` through the
 //! store, with an origin of their own.
@@ -44,7 +44,7 @@ fn answers(info: &CheckInfo, ids: &[GlobalId]) -> Vec<bool> {
 /// `loop name() unbounded { name(); }`, standing at `origin`.
 fn unbounded_loop(b: &mut Builder, name: &str, result: TermId, origin: Origin) -> TermId {
     // The body stands under the binders and then the loop itself, so with no
-    // parameter the loop is index 0 (m2.md A3).
+    // parameter the loop is index 0.
     let itself = b.var(0);
     let body = b.app(itself, &[]);
     let name = b.name(name);

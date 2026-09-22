@@ -1,9 +1,9 @@
-//! Facts as LLVM attributes, and `--no-attributes` (M6.B2).
+//! Facts as LLVM attributes, and `--no-attributes`.
 //!
 //! What a proof gave about a function and its parameters (`FunctionFacts` and
-//! `ParamFacts` of m5.md A2) is written on the DEFINITION of the function and
-//! nowhere else. A call site carries none: every function is `internal`, so
-//! LLVM reads the callee.
+//! `ParamFacts`, see [`crate::rir`]) is written on the DEFINITION of the
+//! function and nowhere else. A call site carries none: every function is
+//! `internal`, so LLVM reads the callee.
 //!
 //! | Fact | Attribute | Where |
 //! |---|---|---|

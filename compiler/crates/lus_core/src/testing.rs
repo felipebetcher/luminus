@@ -70,7 +70,7 @@ impl Builder {
             .unwrap_or_else(|| "?".to_string())
     }
 
-    /// The next universe level. There is no level graph before M2.3, and a
+    /// The next universe level. This builder builds no level graph, and a
     /// printed `Sort` shows no level, so the numbers only have to differ.
     pub fn level(&mut self) -> LevelId {
         let id = LevelId::new(self.levels);
@@ -282,7 +282,7 @@ impl Builder {
     /// A local function that may call itself. The telescope and the result
     /// stand where the `Fix` does; the body stands under the binders and then
     /// under the function itself, so in the body the function is index 0, the
-    /// last binder is index 1, and the first binder is index `n` (m2.md A3).
+    /// last binder is index 1, and the first binder is index `n`.
     pub fn fix(
         &mut self,
         name: &str,
@@ -340,7 +340,7 @@ impl Builder {
     }
 
     /// A hole the checker decided, with no certificate behind it, as
-    /// `OpenHoles` of M2.11 makes one. The goal has to be a closed type.
+    /// `OpenHoles` makes one. The goal has to be a closed type.
     pub fn decided(&mut self, goal: TermId) -> TermId {
         let id = self.store.add_decided(DecidedData {
             goal,
@@ -595,7 +595,7 @@ fn define_add(
     let second = b.binder(Mark::Many, "b", nat_ty);
     let ty = b.pi(&[a, second], nat_ty);
     // Inside the body the scope is [a, b, add]: the body stands under the
-    // binders and then the function, which is index 0 (m2.md A3).
+    // binders and then the function, which is index 0.
     let scrutinee = b.var(2);
     let zero_body = b.var(1);
     // succ(a1) => succ(add(a1, b)); the scope is [a, b, add, a1].

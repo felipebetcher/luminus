@@ -1,4 +1,4 @@
-//! The metavariables (m2.md A8). A meta stands for a closed function of the
+//! The metavariables. A meta stands for a closed function of the
 //! variables that were in scope where it was made, and the elaborator applies
 //! it to them. Unification is in `lus_elab`; the store is here because `force`
 //! needs to see through a solved meta.

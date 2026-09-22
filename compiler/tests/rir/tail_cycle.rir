@@ -2,7 +2,7 @@
 // What it shows: two functions of one `cycle` call each other with
 // `tailcall`. Each turn is a jump, so a million turns do not grow the stack.
 // The program has to run in constant stack; it is built with optimization, but
-// `musttail` is what makes that a promise and not a hope (m5.md B2).
+// `musttail` is what makes that a promise and not a hope.
 // What it stands for: a state machine written as mutually recursive
 // definitions (lang.md 5): a call in tail position to a definition of the
 // same cycle of forward declarations is a jump.

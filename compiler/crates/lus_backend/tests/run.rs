@@ -1,10 +1,9 @@
-//! The run harness (M5.B6): every program of `compiler/tests/rir/` is read,
+//! The run harness: every program of `compiler/tests/rir/` is read,
 //! verified, emitted, built by `clang` and run, and what it prints and the
 //! status it ends with are compared with its `NAME.expected` file.
 //!
-//! [`RUNS`] is every program of the folder, which a test checks: nothing waits
-//! for a later package any more, so a program that is added has to be one the
-//! emitter builds.
+//! [`RUNS`] is every program of the folder, which a test checks: a program
+//! that is added has to be one the emitter builds.
 //!
 //! The LLVM IR written by hand under `tests/run/` proves the harness apart
 //! from the emitter: it goes through [`build_and_run`], the very same function

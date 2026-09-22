@@ -1,4 +1,4 @@
-//! The text form of the runtime IR, both ways (m5.md A4, M5.B1).
+//! The text form of the runtime IR, both ways.
 //!
 //! Each program below is written in the text form, read, printed again and
 //! read once more, so that both round trips are checked. The printed form goes
@@ -72,7 +72,7 @@ b0():
 main = start
 "#;
 
-/// The example of m5.md A4, filled in: a binary search over an array of `i64`.
+/// A worked example of the text form: a binary search over an array of `i64`.
 const BINARY_SEARCH: &str = r#"variant Dec { yes; no; }
 variant OptionI64 { some(i64); none; }
 layout Node = struct { i64, ptr }

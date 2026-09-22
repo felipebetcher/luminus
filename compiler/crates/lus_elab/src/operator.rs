@@ -1,8 +1,8 @@
-//! Operators and string literals (m2c.md C2 and C3). M2.12 builds them.
+//! Operators and string literals: not built yet.
 //!
-//! M2.11 only moves the refusals out of `expr.rs`, so that the package that
-//! builds these edits this file and no other. Both entry points give the same
-//! LUS9001 they gave before.
+//! Moving the refusals out of `expr.rs` and into this file means that
+//! building them touches this file and no other. Both entry points give the
+//! same LUS9001 they gave before.
 //!
 //! Each one takes the expected type when the place has one, because `check`
 //! and `infer` both call it: an operator against `u64` and one whose type
@@ -22,8 +22,7 @@ pub fn binary(ctx: &mut Ctx, expr: ExprId, expected: Option<&Value>) -> Elab<(Te
     Err(ElabError::not_built_yet(ctx.expr_loc(expr), "an operator"))
 }
 
-/// A string literal, whose type is the `Str` of the module `effects`
-/// (m2c.md C2).
+/// A string literal, whose type is the `Str` of the module `effects`.
 pub fn string(ctx: &mut Ctx, expr: ExprId, expected: Option<&Value>) -> Elab<(TermId, Value)> {
     let _ = expected;
     Err(ElabError::not_built_yet(

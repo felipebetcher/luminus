@@ -1,5 +1,5 @@
-//! The printer of the text form (m5.md A4). The grammar it writes is the one
-//! in the doc comment of `parse.rs`, and the two round trip.
+//! The printer of the text form. The grammar it writes is the one in the doc
+//! comment of `parse.rs`, and the two round trip.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;

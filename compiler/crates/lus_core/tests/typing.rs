@@ -1,4 +1,4 @@
-//! Typing of core terms (m3.md section 2), on terms made by hand with
+//! Typing of core terms, on terms made by hand with
 //! `lus_core::testing`.
 //!
 //! A type is shown by quoting it and printing it under the names of the scope,
@@ -581,7 +581,7 @@ fn a_function_of_no_parameter_is_a_term_that_cannot_be() {
     let nat_ty = p.nat_ty;
     let body = p.b.nat_lit(1);
     let lam = p.b.lam(&[], body);
-    // A `Fix` of no binder stays: it is called where it is written (m2.md A6),
+    // A `Fix` of no binder stays: it is called where it is written,
     // so it is a value of its result type.
     let fix = p.b.fix("now", &[], nat_ty, body, Unfold::Transparent);
     let mut run = Run::of(p);
@@ -724,7 +724,7 @@ fn the_branch_of_a_constructor_with_no_field_still_tells_the_scrutinee() {
     assert!(entered.fields.is_empty());
     let inside = on.run.at(on.v);
     // The branch says the scrutinee is its constructor applied to its fields,
-    // as the elaborator did (m2.md B11), so it is `zero` and not the number
+    // as the elaborator did, so it is `zero` and not the number
     // `0` that evaluation would have made of it.
     assert_eq!(on.run.type_text_under_defs(inside), "Vect(T, zero)");
     on.run.leave(entered);
@@ -1027,7 +1027,7 @@ fn a_match_that_names_a_type_for_a_tuple_is_refused_by_both_entry_points() {
 
 #[test]
 fn the_names_of_a_tuple_branch_have_to_agree_with_the_telescope() {
-    // For a tuple branch the names are the count (m2.md A3), so a branch that
+    // For a tuple branch the names are the count, so a branch that
     // names one field of a tuple of two would be read under one binder.
     let mut p = Prelude::new(true);
     let vect = declare_vect(&mut p);
@@ -1059,7 +1059,7 @@ fn the_names_of_a_tuple_branch_have_to_agree_with_the_telescope() {
 fn a_constructor_branch_may_name_fewer_fields_but_never_more() {
     // The body of a constructor's branch stands under the fields the
     // constructor declares, whatever the names say, so a term the checker made
-    // may name fewer (m2.md A3) and the declared name stands in.
+    // may name fewer and the declared name stands in.
     let mut on = on_nat();
     let entered = on.run.enter(on.term, 1, &["k"]);
     assert_eq!(entered.fields.len(), 1);
@@ -1180,7 +1180,7 @@ fn the_type_of_a_field_comes_with_its_mark() {
 fn a_path_asks_for_a_constructor_that_refines_no_index() {
     // type Weird(A: Type)(n: Nat) { wrap(* x: A) -> Weird(A, zero); }
     // It has one constructor, and that constructor says `n` is `zero`, which a
-    // projection cannot give back (m2.md A3). The elaborator declines the same
+    // projection cannot give back. The elaborator declines the same
     // path, so nothing written today loses a field it could read.
     let mut p = Prelude::new(true);
     let nat_ty = p.nat_ty;

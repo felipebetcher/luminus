@@ -1,4 +1,4 @@
-// An argument by name is checked in step 3b of m2.md B6, after the result
+// An argument by name is checked after the result
 // type and before the positional ones (lang.md 2.3). Both arguments of this
 // call are wrong: `T: n` gives a `Nat` where a `Type` is expected, and `Unit`
 // is a type where a `List` is expected. The named one is checked first, so

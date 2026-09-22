@@ -2,9 +2,9 @@
 //! diagnostics.
 //!
 //! Everything but the usage and `--version` runs on a thread of its own with a
-//! stack of 1 GiB (m2.md B12), because evaluation and conversion go down to a
-//! depth of 10,000. What that thread writes comes back as bytes and is written
-//! out when it is done, so a run prints nothing until it has finished.
+//! stack of 1 GiB, because evaluation and conversion go down to a depth of
+//! 10,000. What that thread writes comes back as bytes and is written out
+//! when it is done, so a run prints nothing until it has finished.
 
 #![forbid(unsafe_code)]
 
@@ -38,12 +38,12 @@ lus dump holes [--root DIR]... FILE
 lus --version";
 
 /// The name of the environment variable that lets a run leave its proof holes
-/// open (m2c.md C1). M4 decides them and this goes away.
+/// open. This flag goes away once the solver can decide every hole on its own.
 const OPEN_HOLES: &str = "LUS_OPEN_HOLES";
 
 /// The stack the work of a run gets: evaluation and conversion go down to a
-/// depth of 10,000, which no thread's own stack holds (m2.md A1). The pages
-/// cost nothing until they are touched.
+/// depth of 10,000, which no thread's own stack holds. The pages cost nothing
+/// until they are touched.
 const BIG_STACK: usize = 1 << 30;
 
 /// Runs the command. It writes what the user asked for to `out`, the
@@ -59,7 +59,7 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct Settings {
     /// True with `LUS_OPEN_HOLES=1`: a run may leave its proof holes open and
-    /// reports them on standard error instead (m2c.md C1).
+    /// reports them on standard error instead.
     pub open_holes: bool,
 }
 
@@ -106,9 +106,9 @@ struct Made {
 }
 
 /// Does the work of a command on one thread with a stack of 1 GiB and waits
-/// for it (m2.md B12). A panic there is an error inside the compiler: it is
-/// reported and the run ends with the status of an error of the command, and
-/// it is never swallowed.
+/// for it. A panic there is an error inside the compiler: it is reported and
+/// the run ends with the status of an error of the command, and it is never
+/// swallowed.
 fn on_a_big_stack(command: Command, settings: Settings) -> Made {
     on_a_big_stack_with(move || {
         let mut out = Vec::new();
@@ -129,7 +129,7 @@ fn on_a_big_stack_with(work: impl FnOnce() -> Made + Send + 'static) -> Made {
         Err(error) => Err(format!("cannot start the thread of the run: {error}")),
     };
     // Status 3 and not 2: a caller has to tell "the command was wrong" from
-    // "the compiler broke, the program may be fine" (m0.md 6.1).
+    // "the compiler broke, the program may be fine".
     joined.unwrap_or_else(|reason| Made {
         status: 3,
         out: Vec::new(),
@@ -192,7 +192,7 @@ fn check_files(check: &Check, settings: Settings, out: &mut dyn Write, err: &mut
     }
     let mut run = elaborate(&session);
     // A hole this build cannot decide is an error, unless the environment
-    // says the run may leave it open (m2c.md C1).
+    // says the run may leave it open.
     let holes = lus_elab::holes::reported(run.ctx_mut());
     let mut diags = all_diagnostics(&session, &run);
     if !settings.open_holes {
@@ -201,8 +201,8 @@ fn check_files(check: &Check, settings: Settings, out: &mut dyn Write, err: &mut
     }
     output::write_diagnostics(out, &diags, &session.sources, check.format);
     // What the command makes goes to standard output, and that is what was
-    // not checked as much as the errors (m2.md B6). Only the open holes and
-    // the count are left on standard error.
+    // not checked as much as the errors. Only the open holes and the count
+    // are left on standard error.
     let not_checked = not_checked(&session, &run);
     match check.format {
         Format::Text => {

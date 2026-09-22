@@ -1,4 +1,4 @@
-//! Snapshot tests of the printer (m2.md A11 and A12), on terms built by hand
+//! Snapshot tests of the printer, on terms built by hand
 //! with `lus_core::testing`.
 //!
 //! The snapshots are under `tests/snapshots/print/`. Run the tests with
@@ -152,7 +152,7 @@ fn add_of_the_prelude(
     nat_ty: TermId,
 ) -> TermId {
     // Inside the body the scope is [a, b, add], so `add` is 0, `b` is 1 and
-    // `a` is 2: the function comes last (m2.md A3).
+    // `a` is 2: the function comes last.
     let a = b.binder(Mark::Many, "a", nat_ty);
     let bb = b.binder(Mark::Many, "b", nat_ty);
     let scrutinee = b.var(2);
@@ -838,7 +838,7 @@ fn terms_of_the_prelude_print() {
 
 #[test]
 fn the_binders_of_a_local_function_are_not_under_it() {
-    // m2.md A3: the telescope and the result of a `Fix` stand where the `Fix`
+    // The telescope and the result of a `Fix` stand where the `Fix`
     // does, and only its body is under the function. So under a binder `T`,
     // the type of a parameter that is index 0 is `T` and not the function's
     // own name.

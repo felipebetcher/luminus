@@ -1,5 +1,5 @@
 // An operator is hoisted into the statement in front of it (lang.md 2.12),
-// which is part C. Until part C builds it, an operator anywhere is LUS9001
+// but hoisting is not built yet. Until it is, an operator anywhere is LUS9001
 // with `what` telling what is not built. This case goes away when operators
 // are built, and the form it shows is then checked like any other call.
 

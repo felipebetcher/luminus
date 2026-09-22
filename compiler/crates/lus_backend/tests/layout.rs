@@ -1,9 +1,9 @@
-//! Layout: size, alignment and field offsets (m5.md A3, M5.B3).
+//! Layout: size, alignment and field offsets.
 //!
 //! The struct rule is checked on hand computed cases with mixed sizes, the
 //! rest on programs written in the text form. The last test asks the C
 //! compiler of this machine what it does with the same structs, since "as the
-//! C compiler of the target does" is the specification.
+//! C compiler of the target does" is the specification (lang.md 5).
 
 use std::fmt::Write as _;
 use std::fs;

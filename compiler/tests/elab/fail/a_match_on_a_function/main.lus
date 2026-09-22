@@ -1,6 +1,6 @@
 // A `match` needs constructors to look at, and a function type has none: the
-// type of the scrutinee has to be an inductive type or a tuple type
-// (m2.md B11 step 1). The type was declared with neither `extern` nor
+// type of the scrutinee has to be an inductive type or a tuple type. The
+// type was declared with neither `extern` nor
 // `axiom`, so LUS2013 says what it is instead (lang.md section 10). The
 // marker is on the `match`, where the scrutinee stands.
 

@@ -1,7 +1,7 @@
 // three_results.rir
 // What it shows: a function gives back three leaves at once, and each one is
-// used. The emitter returns them as a literal struct (m5.md B2), but the RIR
-// has no record value: three results are three results.
+// used. LLVM returns one value, so the emitter packs the three into a literal
+// struct that the caller unpacks again; the RIR has no record value, so three results are three results.
 // What it stands for: a tuple result such as
 // `tuple (* same: u64, * next: u64, * twice: u64)`. Taking the tuple apart
 // produces nothing (lang.md 5).

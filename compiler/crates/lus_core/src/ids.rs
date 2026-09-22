@@ -1,4 +1,4 @@
-//! The identifiers of the core (m2.md A2). Each one is a `NonZeroU32` over an
+//! The identifiers of the core. Each one is a `NonZeroU32` over an
 //! index into a vector, so an `Option` of one is still four bytes.
 
 use std::num::NonZeroU32;
@@ -43,8 +43,8 @@ define_id! {
     FixId,
     /// The parts of a hole the checker decided (`lang.md` section 3).
     DecidedId,
-    /// The evidence a decided hole rests on. M4 fills it; until then a decided
-    /// hole carries none.
+    /// The evidence a decided hole rests on. It is filled in later; until
+    /// then a decided hole carries none.
     CertificateId,
     /// A top-level definition, `extern` or `axiom`.
     GlobalId,

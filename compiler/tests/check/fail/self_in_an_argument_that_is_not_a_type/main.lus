@@ -1,5 +1,5 @@
-// `Share` is declared with `axiom`, so it is a former with no body. Rule 6
-// of m3.md section 3 takes such a former to be positive only in the
+// `Share` is declared with `axiom`, so it is a former with no body. By
+// lang.md 2.4 such a former is positive only in the
 // arguments whose binder has the type `Type`, and `R` has the type
 // `function (shares: Nat) -> Type`. lang.md 2.4 gives this very shape as the
 // one it rejects: a pool that could hold its own last share would strand its
