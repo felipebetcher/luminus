@@ -235,4 +235,9 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M3: `check/mod.rs` | written |
 | G2 part C (`m2c.md`) | written |
 | G4 (`m4.md`) | written |
+| Before C-2: `Builtins` knows `Acc`, `acc`, `wf_nat`, `wf_lex`, `Str` and the five externs of the operators; `push_self_loop` | done |
+| M2.15 | done: 28 cases, all agreed with the code of C-2 with no change |
+| M2.12 | done |
+| M2.14 | done: reviewed, its round merged |
+| M2.13 | done: reviewed, its round merged. Wave C-2 of M2 is closed |
 | The rest of G5, G6 | not started |

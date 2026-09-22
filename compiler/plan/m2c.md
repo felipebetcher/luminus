@@ -200,6 +200,26 @@ When no module of the run is `effects`, the error is LUS1004 for the name
   the statement the `loop` stands in. The measure is erased, so an operator
   in it is LUS2016.
 
+What M2.12 settled. A binding of `+`, `-` or `/` is `Let(pair = extern(..));
+Match(pair) { (value, eq) => rest }`: the scrutinee of a `Match` is always a
+path, so the call is bound first; the fields keep the extern's names (`sum`,
+`diff`, `h`, `eq`) with no surface symbol, so a hole reads `eq: Eq(Nat,
+nat(sum), add(nat(a), nat(b)))`. `<` and `==` are one `Let`. The statement's
+own name is one more `Let` (`mid: u64 = sum;`). The motive of that `Match`
+is the type of the rest of the point, so a point with no expected type needs
+one: `top.rs::value_of_definition` makes a type unknown for a definition with
+no declared type only when `hoist::has_operator` says the value has one. `/`
+with a right side that is not `2` is refused before the operands are
+checked. A missing `u64` is LUS1004 for `u64`; an extern of `machine` whose
+type is not the shape of 2.12 is a core error. The message of LUS2016 is
+its reason. The two stub cases `a_string_literal` and
+`an_operator_in_an_expression` went away with the stubs. The nine cases of
+M2.15 on operators and strings agreed with the code with no change. Found
+and left to M2.16: `vec.lus:234` gives LUS2001 with two types that print the
+same, once `fill` gets past `len1 = vector.len + 1;`; the same error comes
+from the extern call written by hand, so it is in the unifier's end of
+definition and not in the translation.
+
 ## C4. `loop` (M2.13)
 
 `lang.md` 2.14, the translation at its end.
@@ -250,6 +270,32 @@ point 4 for its calls. Marks are the declared ones.
 prelude of the run does not define one that a `decreases` needs, the error is
 LUS1004 for that name.
 
+What M2.13 settled. `LocalKind::SelfLoop(SelfLoopData { state:
+TelescopeId, below: Option<Lvl>, fuel: Option<TermId> })`: the state
+telescope a call matches, the level of `below` (the binder right after the
+name), and the fuel binder's type quoted under the `Fix`'s own binders (the
+review found it stored under the source scope, which is wrong for a
+`function` with `decreases` whose measure mentions an enclosing variable).
+`call_of_self` unifies the type of `below(y, p)` with the fuel binder at the
+new arguments and `applied_fix` the type of the first fuel with the binder at
+the first values, so a wrong translation is an error and never silent core.
+The arguments of a call of the loop stand in `Runtime` position, as C4.1
+says, except a state variable whose type is a goal form, which takes its
+argument at `Erased`: a proof is erased wherever it is written (`lang.md`
+section 3). For the same reason `Ctx::hole` makes an `Erased` meta for a `_`
+whose forced type is a goal form whatever the position, which is what leaves
+`upper_ok: Le(..) = _`, `search(vector, lower, mid, _)` and `mid_ok: Lt(..)
+= _;` open (before, a hole in a runtime position never reached `OpenHoles`).
+A self call of a `function` with `decreases` uses `call::match_arguments`
+on a copy of the state telescope, so implicit binders get metas and may be
+passed by name. A measure tuple with a named element is LUS2009; with three
+or more elements LUS2008 (nest them). A `function` with `decreases` and no
+body is a function type. A state with no `= e` resolves its name in
+`loops.rs`. `n` of `wf_nat` and the pair of `wf_lex` are implicit
+(`wf_nat()` checks). The twelve cases of M2.15 on loops agreed with the code
+with no change. The stub cases `a_decreases_clause` and `a_loop_in_a_body`
+went away with the stubs.
+
 ## C5. Rebinding by path (M2.14)
 
 `lang.md` 2.10, "A record is its fields" and "Rebind". Memory paths are M4.
@@ -277,6 +323,31 @@ LUS1004 for that name.
 - A field that was moved out and not put back is not seen here. It is a
   `Proj(v, i)` used twice, and M3 reports it with the path.
 
+What M2.14 settled. `rebind(ctx, stmt, pat, value, value_ty, body)`: the
+type of `e` comes from `block.rs::binding`. `bind_path(ctx, pat, local)`:
+the caller bound the variable (a `Bound` field of a tuple or constructor
+pattern, or the `Defined` local a catch-all makes) and this opens the
+record. `read_field(ctx, origin, base, base_value, (field, expected))` and
+`read_place` for the base of a longer path: a record under a path stays the
+variable (putting it together to read one field would use every field). A
+rebind pushes a new `Opened` copied from the innermost one for that local;
+`opened_record_mut` is unused. A `Rebound(level)` whose local has a record
+of its own is read as that record put together again, at every depth. The
+scope stamp of a record is `locals.len()` after the rebind's local, and
+`truncate_locals` keeps `outer <= len`, so a scope that starts right after
+the rebind does not drop it (the review found it dropped). `Expr::Path` has
+a `check` arm now (`expr::check_path`, `path::check_path`), so a nested
+tuple read whole through a path takes the type of its place. A path with
+`else` goes through `bind_pattern` as a catch-all, and LUS2003 prints the
+whole path. A `Pat::Path` as a `match` branch or a lambda parameter is a
+parse error. A path on `Ptr` or `CellPerm` is LUS2011 for a read and for a
+rebind alike (`path.rs` never had the "not built yet" of C7; it is owed by
+M4's memory paths). The head of a rebind that is no local is LUS1004 with
+the message that a path rebinds a field of a variable in scope, with
+`closest` from the locals. The seven cases of M2.15 on rebinding agreed
+with the code with no change. Owed to M2.16: a state variable of a `loop`
+with no `= e` resolves its name in `loops.rs` without `read_whole`.
+
 ## C5a. The failing files (M2.15)
 
 They are written from this file and `lang.md` alone, at the same time as the
@@ -288,9 +359,48 @@ reads every one against its markers: a disagreement is a misread of the
 specification by the case or by the code, or a gap in the specification,
 and all three are worth finding.
 
+What M2.15 settled. 28 cases; the marker stands on the operator for
+LUS2016, on the operand for LUS2001 of an operand, on the whole use for the
+whole-use LUS2001 and LUS2002, on the name after the dot for LUS2011, on the
+argument by name for LUS2009, on the call for LUS2008, on the `loop` for
+LUS3004 and for "cannot infer" of a loop, on the first value for a state
+that is a bare literal, on the measure for a measure that is not a `Nat`,
+on the literal for `Str` with no `effects`, on the name before the dot for a
+rebind of a definition (LUS1004, whose message says no variable of that
+name is in scope). A rebind elaborates its value before its path
+(`block.rs::binding` runs first), so a value that fails hides the LUS2011 of
+the path. The harness runs with holes closed, and a definition whose value
+fails never reaches `end_of_definition`, so it reports no hole.
+
 ## C6. Codes this part adds
 
 LUS2016 (C3). It is in `lang.md` section 10 and in `codes.rs`.
+
+## C6a. Where the library stands after C-2 (input of M2.16)
+
+`LUS_OPEN_HOLES=1 lus check --root examples FILE`, one file at a time:
+
+- `prelude`, `machine`, `memory`, `pool`, `effects`: no diagnostic.
+- `chain.lus`: one LUS2011 at line 128, a path on `Ptr` (a memory path, M4);
+  `free` is not checked because it mentions `pop`. C7 asks for "not built
+  yet" there, and `path.rs` gives LUS2011 because `Builtins` has no `Ptr`
+  and no `CellPerm`: M2.16 adds them (from `memory`) and the refusal.
+- `vec.lus`: three LUS2001. Line 234, `split(perm, vector.len, _)` in `fill`,
+  prints two types that are the same text (M2.12 found it; the extern call
+  written by hand gives the same). Lines 295 and 338, in `grow` and `free`.
+  `push` is not checked because it mentions `fill`. One open hole,
+  line 152.
+- `rc.lus`: three LUS2002 and one LUS2001. The LUS2002s are holes whose type
+  is a function type to `NoSize`, `pool.open(.., _)`, which no goal form
+  takes (M2.14 found them; C1's list has `NoSize` but not a `Pi` to one).
+  Eight open holes with the goals a reader expects.
+- `hello.lus`, `rc_main.lus`: only what `vec` and `rc` owe.
+- `comparison/binary_search.lus`: only what `vec` owes; its own eight holes
+  are exactly the ones the header comment of the file lists, with one blemish:
+  the value of `mid = lower + (upper - lower) / 2;` prints as `sum`, the
+  field name of `add_u64`, because `mid` is a `Let` of that binder. M2.16
+  names the value field after the binding when the operator is the whole
+  value of `x = ...;`.
 
 ## C7. Done
 
