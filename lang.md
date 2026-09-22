@@ -289,8 +289,12 @@ the thing is there when the program runs, which the types cannot tell:
   parameters and result all have no size (section 3.3) may be called in
   runtime code and produces no code: `split`, `join`, `clear_cell`,
   `open_heap`, `nat_inj`. The checker verifies that, so "this is not an
-  instruction" is checked and not a comment. Any other axiom is erased and
-  may only be mentioned in erased positions: `nat`, `u64_bound`.
+  instruction" is checked and not a comment. In that check every parameter
+  of a list is a hypothesis for every other one of the list and for the
+  result, whatever its order: a call gives every argument of a list at once,
+  so `new` in `pool.lus` may state `flat` after the `content` it speaks of.
+  Any other axiom is erased and may only be mentioned in erased positions:
+  `nat`, `u64_bound`.
 
 A declared type is not an inductive type with no constructors: the checker
 knows nothing of its values, and a `match` on one is an error.
@@ -1188,8 +1192,14 @@ hole of that type is decided by looking at `T`:
   `Chain` in `chain.lus` have no size. `Dec` has one: `yes` and `no` have the
   same result type, so it takes a tag to tell them apart;
 - a function type has a size;
-- a hypothesis `NoSize(T)` in scope counts, which is how a generic axiom such
-  as `new` in `pool.lus` states what it needs of its content.
+- a hypothesis `NoSize(T)` in scope counts. So does a hypothesis
+  `function (x: A, ..) -> NoSize(S)`, for every type its parameters make
+  from `S`: `flat: function (shares: Nat) -> NoSize(R(shares))` in
+  `pool.lus` covers `R(succ(zero))`. Which `shares` it is comes from
+  matching `R(shares)` against the type, first order, with the parameters
+  of the hypothesis as the only unknowns: a name of the program is never
+  solved by it. This is how a generic axiom such as `new` states what it
+  needs of its content.
 
 Whether two result types unify is asked as in 2.6, with the fields of both
 constructors as variables. An equation left open counts as "may unify", so
@@ -1620,6 +1630,8 @@ Recorded so the reasoning survives.
 | A hole of a function type to a proposition is decided under its parameters | `pool.new` asks for `flat: function (shares: Nat) -> NoSize(R(shares))`, a fact about every `shares`. Writing a lambda around `_` says nothing the type does not say already, and the parameters are hypotheses like the variables in scope, which the decision already reads. |
 | A function with a `1` or `*` parameter is never inferred erased | Inference exists so that a lemma, whose parameters carry no mark, needs no keyword. A marked parameter says the opposite: uses are counted, so the function runs. Reporting the three erased kinds there puts the error at the mistake. Left to inference, the mistake would erase the function, then each caller in turn, and surface far away or never, since `main` itself takes `1 world`. |
 | A runtime `match` with no branch on an erased value is allowed when no constructor fits | The value cannot be, so there is nothing to look at and nothing to run: the match is the refutation, as `nth` refutes `Lt(n, zero)`. Which constructors fit is what section 2.6 already decides for every branch, so the rule reads that table and adds no new one. |
+| A hypothesis about a family of types counts for each of its instances, found by first-order matching | `pool.new` cannot name the one type its content has, only every `R(shares)` at once (section 3.3). Matching with the parameters of the hypothesis as the only unknowns is decided and never solves a name of the program; unification would, and "does this hypothesis cover this type" must not. |
+| In the size check of an axiom every binder of a list counts, whatever its order | A call gives every argument of a list at once, so `content` before `flat` is the same fact as `flat` before `content` (section 2.2). Ordering by hand would make the writer reorder a signature for the checker's sake. |
 
 ## 8. Open
 
