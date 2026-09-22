@@ -1,0 +1,30 @@
+// main.lus
+// A program that calls binary_search.binary_search, so that the function is
+// built and its code can be read on its own.
+//
+// The code of a function does not depend on the data it is given: a `loop` is
+// a label and registers, a `match` a jump, the operators instructions
+// (lang.md 5). So an empty Vec is enough to make the function exist, and what
+// it compiles to is what it compiles to for any Vec. The data here is known,
+// so the optimizer folds this whole program to one `puts`: the function is
+// read from the IR, not from this `main`.
+
+import vec;
+import effects (World, puts, open_heap, close_heap);
+import binary_search;
+
+main = function (1 world: World) -> World {
+    (world, heap) = open_heap(world);
+    (heap, made) = vec.new(heap, 16, T: u64);
+    some(vector) = made else {
+        none => close_heap(puts(world, "out of memory"), heap),
+    };
+    (found, vector) = binary_search.binary_search(vector, 2);
+    world = match found {
+        some((index, _)) => puts(world, "found"),
+        none => puts(world, "not found"),
+    };
+    // An empty Vec may be freed: length(nil) is zero by computation.
+    heap = vec.free(heap, vector, refl);
+    close_heap(world, heap);
+};
