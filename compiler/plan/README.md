@@ -57,7 +57,11 @@ These go into every brief, word for word.
 3. The orchestrator runs `compiler/check.sh` and the WP's acceptance commands
    itself, and reads the whole diff.
 4. For a *review* WP, a reviewer reads the diff. Its findings go back to the
-   same implementer, which keeps its context.
+   same implementer, which keeps its context, while that implementer has
+   used about 350k tokens or fewer. Past that, the round goes to a NEW
+   agent with a full brief (the decisions are in the milestone file, so
+   nothing is lost): an agent that has 400k tokens of context spends far
+   more on each further step than a fresh one on the whole round.
 5. A question from rule 3 is answered by the orchestrator. When the answer is
    a rule of the language, it goes into `lang.md` with a row in section 7
    first, then into the milestone file, then back to the implementer.
