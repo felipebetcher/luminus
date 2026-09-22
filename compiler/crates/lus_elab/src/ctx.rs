@@ -25,9 +25,10 @@ use lus_syntax::ast::{Pat, PatId, Range, Stmt, StmtId};
 use lus_syntax::intern::Symbol;
 
 use crate::error::{Elab, ElabError};
+use crate::holes::{OpenHole, OpenHoles};
 use crate::items::ItemRef;
 use crate::session::{ModuleId, Session};
-use crate::unify::{EndError, NoHoles, Unifier, UnifyAt, UnifyError};
+use crate::unify::{EndError, Unifier, UnifyAt, UnifyError};
 
 /// A level no context holds. A value that is moved onto the binders of a
 /// metavariable and mentions a local that is no argument of it lands here, and
@@ -80,6 +81,9 @@ pub enum LocalKind {
     /// The self name of a tuple type: `out.got` is the variable of that field
     /// (m2.md B9).
     TupleSelf(Vec<Lvl>),
+    /// The name of the enclosing `loop`, which is only legal as the callee of
+    /// a call (`lang.md` 2.14). M2.13 makes one; M2.11 only names the kind.
+    SelfLoop,
 }
 
 impl LocalKind {
@@ -89,9 +93,35 @@ impl LocalKind {
         match self {
             LocalKind::Bound | LocalKind::Defined(_) => true,
             LocalKind::SelfFunction(what) => *what == SelfFunction::Local,
+            // The name of a loop is the `Fix` itself, which its body stands
+            // under, as the self name of a local function is.
+            LocalKind::SelfLoop => true,
             LocalKind::TupleSelf(_) => false,
         }
     }
+}
+
+/// Where the value of one field of an opened record is (m2c.md C5). M2.14
+/// fills these in; M2.11 makes the types and the scoping.
+#[derive(Clone, Debug)]
+pub enum OpenedField {
+    /// Nothing of this field was rebound: its value is `Proj(v, i)`.
+    Original,
+    /// A rebind put the value of this field in that local.
+    Rebound(Lvl),
+    /// Something inside this field was rebound.
+    Nested(Opened),
+}
+
+/// A local of record or tuple type whose fields were taken apart by a rebind
+/// (`lang.md` 2.10). It is scoped like the locals: what a branch or a loop
+/// body rebinds is gone at its end.
+#[derive(Clone, Debug)]
+pub struct Opened {
+    /// The local whose fields these are.
+    pub local: Lvl,
+    /// What each field holds now, in field order.
+    pub fields: Vec<OpenedField>,
 }
 
 /// One name in scope.
@@ -206,6 +236,11 @@ pub struct Ctx<'s> {
     definitions: Vec<Definition>,
     definition: Option<u32>,
     hole_sites: Vec<HoleSite>,
+    open_holes: Vec<OpenHole>,
+    operators: BTreeMap<ExprId, Lvl>,
+    /// Each opened record with the number of locals there were when it was
+    /// opened, so that `truncate_locals` drops the ones a scope made.
+    opened: Vec<(usize, Opened)>,
     types: BTreeMap<TypeConId, TypeInfo>,
     ctors_by_name: BTreeMap<Symbol, Vec<(TypeConId, CtorId)>>,
     globals: BTreeMap<ItemRef, GlobalId>,
@@ -236,6 +271,9 @@ impl<'s> Ctx<'s> {
             definitions: Vec::new(),
             definition: None,
             hole_sites: Vec::new(),
+            open_holes: Vec::new(),
+            operators: BTreeMap::new(),
+            opened: Vec::new(),
             types: BTreeMap::new(),
             ctors_by_name: BTreeMap::new(),
             globals: BTreeMap::new(),
@@ -669,8 +707,10 @@ impl<'s> Ctx<'s> {
         });
     }
 
-    /// Leaves a scope: every local past `len` goes away.
+    /// Leaves a scope: every local past `len` goes away, and so does every
+    /// record a rebind opened inside it (m2c.md C5).
     pub fn truncate_locals(&mut self, len: usize) {
+        self.opened.retain(|(outer, _)| *outer < len);
         if self.locals.len() <= len {
             return;
         }
@@ -685,9 +725,58 @@ impl<'s> Ctx<'s> {
     /// Drops every local. A definition starts with none.
     pub fn clear_locals(&mut self) {
         self.locals.clear();
+        self.opened.clear();
         self.env = Env::empty();
         self.depth = Lvl(0);
         self.names = None;
+    }
+
+    // ---- what a rebind opens (m2c.md C5) -----------------------------------
+
+    /// Says that the fields of a local were taken apart by a rebind. The
+    /// record goes away with the scope it was opened in.
+    pub fn open_record(&mut self, opened: Opened) {
+        let here = self.locals.len();
+        self.opened.push((here, opened));
+    }
+
+    /// What is known about a local whose fields were rebound, the innermost
+    /// record of that local first. Nothing opened gives `None`.
+    pub fn opened_record(&self, local: Lvl) -> Option<&Opened> {
+        self.opened
+            .iter()
+            .rev()
+            .find(|(_, opened)| opened.local == local)
+            .map(|(_, opened)| opened)
+    }
+
+    /// The same, to change what a field holds.
+    pub fn opened_record_mut(&mut self, local: Lvl) -> Option<&mut Opened> {
+        self.opened
+            .iter_mut()
+            .rev()
+            .find(|(_, opened)| opened.local == local)
+            .map(|(_, opened)| opened)
+    }
+
+    // ---- the operators of a hoist point (m2c.md C3) ------------------------
+
+    /// Says which local holds the value of a hoisted operator. M2.12 fills
+    /// this in before a hoist point is elaborated.
+    pub fn set_operator(&mut self, expr: ExprId, local: Lvl) {
+        self.operators.insert(expr, local);
+    }
+
+    /// The local that holds the value of an operator, when one was hoisted
+    /// in front of the statement being elaborated.
+    pub fn operator(&self, expr: ExprId) -> Option<Lvl> {
+        self.operators.get(&expr).copied()
+    }
+
+    /// Takes the table of hoisted operators away and gives it back, so that a
+    /// nested hoist point has its own and puts the outer one back after it.
+    pub fn swap_operators(&mut self, table: BTreeMap<ExprId, Lvl>) -> BTreeMap<ExprId, Lvl> {
+        std::mem::replace(&mut self.operators, table)
     }
 
     /// The innermost local of that name, so that a rebind hides the one before
@@ -813,6 +902,12 @@ impl<'s> Ctx<'s> {
         &self.hole_sites
     }
 
+    /// Every proof hole the run left open, in the order they were found
+    /// (m2c.md C1). M4 decides them and this list goes away.
+    pub fn open_holes(&self) -> &[OpenHole] {
+        &self.open_holes
+    }
+
     /// The term and the value of `?m` applied to the variables it is a
     /// function of.
     fn applied(&mut self, meta: MetaId, levels: &[Lvl], origin: Origin) -> Elab<(TermId, Value)> {
@@ -853,7 +948,9 @@ impl<'s> Ctx<'s> {
             // argument like any `Bound` local.
             if matches!(
                 local.kind,
-                LocalKind::Bound | LocalKind::SelfFunction(SelfFunction::Local)
+                LocalKind::Bound
+                    | LocalKind::SelfFunction(SelfFunction::Local)
+                    | LocalKind::SelfLoop
             ) {
                 let place = Lvl(u32::try_from(levels.len()).unwrap_or(u32::MAX));
                 env = env.push(Value::var(place));
@@ -897,16 +994,20 @@ impl<'s> Ctx<'s> {
         Ok(close_body(&self.cx, closure, values, 0)?)
     }
 
-    /// Ends a definition: the equations that waited are tried again, and what
-    /// is left is the first error (m2.md B5).
+    /// Ends a definition: the equations that waited are tried again, every
+    /// proof hole is left open, and what is left is the first error
+    /// (m2.md B5, m2c.md C1).
     pub fn end_of_definition(&mut self) -> Elab<()> {
         let Ctx {
             cx,
             levels,
             unifier,
+            hole_sites,
+            open_holes,
             ..
         } = self;
-        match unifier.end_of_definition(cx, levels, &mut NoHoles) {
+        let mut holes = OpenHoles::new(hole_sites, open_holes);
+        match unifier.end_of_definition(cx, levels, &mut holes) {
             Ok(()) => Ok(()),
             Err(EndError::Mismatch(mismatch)) => Err(ElabError::Mismatch(mismatch)),
             Err(EndError::Unsolved(meta)) => Err(ElabError::Unsolved(meta)),

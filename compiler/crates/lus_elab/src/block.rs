@@ -5,7 +5,6 @@
 //! `x: T = e;` are here: any other pattern, and any binding with an `else`, is
 //! a `match`, which `pattern.rs` builds.
 
-use lus_core::error::CoreError;
 use lus_core::ids::{Name, Origin, TermId};
 use lus_core::term::{LetData, Term};
 use lus_core::value::Value;
@@ -16,16 +15,10 @@ use lus_syntax::ast::{ExprId, Pat, PatId, Range, Stmt, StmtId};
 use crate::ctx::{Ctx, Position};
 use crate::error::{Elab, ElabError};
 use crate::expr::{check, infer};
+use crate::hoist;
 use crate::names::constructor_of;
+use crate::opened;
 use crate::pattern;
-
-/// One binding the block made, which wraps what follows it.
-struct Frame {
-    name: Name,
-    ty: TermId,
-    value: TermId,
-    origin: Origin,
-}
 
 /// `{ stmts }` against the type its place asks for. The expected type goes to
 /// the last statement.
@@ -51,9 +44,11 @@ pub fn infer_block(ctx: &mut Ctx, expr: ExprId, stmts: Range<StmtId>) -> Elab<(T
     Ok((term, ty))
 }
 
-/// The statements of a block, in order.
+/// The statements of a block, in order. Each one is a hoist point: the
+/// operators under it are bound in front of it and of everything that follows
+/// it, so the point wraps the statement and the rest together (m2c.md C3).
 fn statements(ctx: &mut Ctx, block: ExprId, stmts: &[StmtId], expected: &Value) -> Elab<TermId> {
-    let Some(last) = stmts.len().checked_sub(1) else {
+    let Some((&stmt, rest)) = stmts.split_first() else {
         let loc = ctx.expr_loc(block);
         return Err(ElabError::at(
             codes::BLOCK_ENDS_WITH_BINDING,
@@ -61,101 +56,118 @@ fn statements(ctx: &mut Ctx, block: ExprId, stmts: &[StmtId], expected: &Value) 
             "this block has no statement, so it has no value",
         ));
     };
-    let mut frames: Vec<Frame> = Vec::new();
-    let mut at = 0;
-    let tail = loop {
-        let Some(stmt) = stmts.get(at).copied() else {
-            return Err(ElabError::Core(CoreError::BadId));
-        };
-        let origin = ctx.origin_of_stmt(stmt);
-        match ctx.stmt(stmt) {
-            Stmt::Let {
-                pat,
-                ty,
-                value,
-                else_branches,
-            } => {
-                if at == last {
-                    return Err(ends_with_binding(ctx, stmt, pat));
-                }
-                let (scrutinee, scrutinee_ty) = binding(ctx, ty, value)?;
-                let name = match ctx.pat(pat) {
-                    Pat::Name(name) if else_branches.is_none() => {
-                        match constructor_of(ctx, &scrutinee_ty, name.sym)? {
-                            // A name that is a constructor of the type takes
-                            // the value apart, so it is a `match` (B8).
-                            Some(_) => None,
-                            None => Some(name),
-                        }
-                    }
-                    _ => None,
-                };
-                let Some(bound) = name else {
-                    // Any other pattern, and any `else`, is a `match` around
-                    // the rest of the block.
-                    let rest = stmts.get(at.saturating_add(1)..).unwrap_or(&[]);
-                    let mut body = |ctx: &mut Ctx| statements(ctx, block, rest, expected);
-                    let term = pattern::bind_pattern(
-                        ctx,
-                        scrutinee,
-                        &scrutinee_ty,
-                        pat,
-                        else_branches,
-                        expected,
-                        &mut body,
-                    )?;
-                    break term;
-                };
-                let text = ctx.name(bound.sym);
-                let ty = ctx.quote(&scrutinee_ty)?;
-                let value = ctx.eval(scrutinee)?;
-                ctx.push_defined(Some(bound.sym), text, scrutinee_ty, value);
-                frames.push(Frame {
-                    name: text,
-                    ty,
-                    value: scrutinee,
-                    origin,
-                });
-            }
-            Stmt::Expr(value) => {
-                if at == last {
-                    break check(ctx, value, expected)?;
-                }
-                let (term, ty) = infer(ctx, value)?;
-                let ty_term = ctx.quote(&ty)?;
-                let made = ctx.eval(term)?;
-                let name = ctx.no_name();
-                ctx.push_defined(None, name, ty, made);
-                frames.push(Frame {
-                    name,
-                    ty: ty_term,
-                    value: term,
-                    origin,
-                });
-            }
-            // The parser leaves nothing else in a block, and a file it could
-            // not read is not checked.
-            _ => {
-                let loc = ctx.loc(origin);
-                return Err(ElabError::not_built_yet(
-                    loc,
-                    "a statement the parser could not read",
-                ));
-            }
-        }
-        at = at.saturating_add(1);
-    };
-    let mut term = tail;
-    for frame in frames.into_iter().rev() {
-        let id = ctx.cx_mut().store_mut().add_let(LetData {
-            name: frame.name,
-            ty: frame.ty,
-            value: frame.value,
-            body: term,
-        });
-        term = ctx.add(Term::Let(id), frame.origin);
+    let roots = roots_of(ctx, stmt);
+    let mut body = |ctx: &mut Ctx| one_statement(ctx, block, stmt, rest, expected);
+    hoist::point(ctx, &roots, Some(expected), &mut body)
+}
+
+/// The expressions of a statement that a hoist point covers. The declared type
+/// of a binding is not one of them: it stands in an erased position, where an
+/// operator is LUS2016 (m2c.md C3).
+fn roots_of(ctx: &Ctx, stmt: StmtId) -> Vec<ExprId> {
+    match ctx.stmt(stmt) {
+        Stmt::Let { value, .. } | Stmt::Expr(value) => vec![value],
+        _ => Vec::new(),
     }
-    Ok(term)
+}
+
+/// One statement and the rest of the block under it.
+fn one_statement(
+    ctx: &mut Ctx,
+    block: ExprId,
+    stmt: StmtId,
+    rest: &[StmtId],
+    expected: &Value,
+) -> Elab<TermId> {
+    let origin = ctx.origin_of_stmt(stmt);
+    match ctx.stmt(stmt) {
+        Stmt::Let {
+            pat,
+            ty,
+            value,
+            else_branches,
+        } => {
+            if rest.is_empty() {
+                return Err(ends_with_binding(ctx, stmt, pat));
+            }
+            let (scrutinee, scrutinee_ty) = binding(ctx, ty, value)?;
+            // `v.f = e;` rebinds a field and opens the record (m2c.md C5).
+            if let Pat::Path { .. } = ctx.pat(pat) {
+                let mut body = |ctx: &mut Ctx| statements(ctx, block, rest, expected);
+                return opened::rebind(ctx, stmt, pat, scrutinee, expected, &mut body);
+            }
+            let name = match ctx.pat(pat) {
+                Pat::Name(name) if else_branches.is_none() => {
+                    match constructor_of(ctx, &scrutinee_ty, name.sym)? {
+                        // A name that is a constructor of the type takes the
+                        // value apart, so it is a `match` (B8).
+                        Some(_) => None,
+                        None => Some(name),
+                    }
+                }
+                _ => None,
+            };
+            let Some(bound) = name else {
+                // Any other pattern, and any `else`, is a `match` around the
+                // rest of the block.
+                let mut body = |ctx: &mut Ctx| statements(ctx, block, rest, expected);
+                return pattern::bind_pattern(
+                    ctx,
+                    scrutinee,
+                    &scrutinee_ty,
+                    pat,
+                    else_branches,
+                    expected,
+                    &mut body,
+                );
+            };
+            let text = ctx.name(bound.sym);
+            let ty = ctx.quote(&scrutinee_ty)?;
+            let made = ctx.eval(scrutinee)?;
+            ctx.push_defined(Some(bound.sym), text, scrutinee_ty, made);
+            let body = statements(ctx, block, rest, expected)?;
+            Ok(binding_term(ctx, text, ty, scrutinee, body, origin))
+        }
+        Stmt::Expr(value) => {
+            if rest.is_empty() {
+                return check(ctx, value, expected);
+            }
+            let (term, ty) = infer(ctx, value)?;
+            let ty_term = ctx.quote(&ty)?;
+            let made = ctx.eval(term)?;
+            let name = ctx.no_name();
+            ctx.push_defined(None, name, ty, made);
+            let body = statements(ctx, block, rest, expected)?;
+            Ok(binding_term(ctx, name, ty_term, term, body, origin))
+        }
+        // The parser leaves nothing else in a block, and a file it could not
+        // read is not checked.
+        _ => {
+            let loc = ctx.loc(origin);
+            Err(ElabError::not_built_yet(
+                loc,
+                "a statement the parser could not read",
+            ))
+        }
+    }
+}
+
+/// One binding around the rest of the block.
+fn binding_term(
+    ctx: &mut Ctx,
+    name: Name,
+    ty: TermId,
+    value: TermId,
+    body: TermId,
+    origin: Origin,
+) -> TermId {
+    let id = ctx.cx_mut().store_mut().add_let(LetData {
+        name,
+        ty,
+        value,
+        body,
+    });
+    ctx.add(Term::Let(id), origin)
 }
 
 /// The value of a binding and its type: with a declared type the type comes

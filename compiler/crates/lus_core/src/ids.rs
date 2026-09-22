@@ -41,6 +41,11 @@ define_id! {
     MatchId,
     /// A local function that may call itself.
     FixId,
+    /// The parts of a hole the checker decided (`lang.md` section 3).
+    DecidedId,
+    /// The evidence a decided hole rests on. M4 fills it; until then a decided
+    /// hole carries none.
+    CertificateId,
     /// A top-level definition, `extern` or `axiom`.
     GlobalId,
     /// An inductive type former.

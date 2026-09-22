@@ -629,6 +629,14 @@ fn collect_metas(cx: &Cx, term: TermId, rec: u32, found: &mut Vec<MetaId>) {
             collect_in_terms(cx, cx.store().terms(fields), next, found);
         }
         Term::Proj(base, _, _) => collect_metas(cx, base, next, found),
+        // The goal of a decided hole is part of the term it stands for
+        // (m2c.md C1), so an unknown left in the goal is one the equation
+        // still waits on.
+        Term::Decided(id) => {
+            if let Some(data) = cx.store().decided(id) {
+                collect_metas(cx, data.goal, next, found);
+            }
+        }
         Term::Match(id) => collect_in_match(cx, id, next, found),
         Term::Fix(id) => collect_in_fix(cx, id, next, found),
     }

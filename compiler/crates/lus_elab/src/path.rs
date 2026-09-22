@@ -21,6 +21,7 @@ use crate::closest::closest;
 use crate::ctx::{Ctx, LocalKind};
 use crate::error::{Elab, ElabError};
 use crate::expr::infer;
+use crate::opened;
 
 /// How deep a chain of projections may go while it is read back. The parser
 /// stops far below this, so nothing real reaches it.
@@ -229,6 +230,15 @@ fn projection(
     base_ty: &Value,
     field: &Field,
 ) -> Elab<TermId> {
+    // A field a rebind moved is read from the local that holds it now, and
+    // not from the record it came out of (m2c.md C5). Nothing is rebound
+    // until M2.14 builds it, so this is a projection as before.
+    if let Some(local) = base_local(ctx, base)
+        && let Some((level, _)) = opened::read_field(ctx, local, field.name)
+        && let Some(ix) = level.to_index(ctx.depth())
+    {
+        return Ok(ctx.add(Term::Var(ix), origin));
+    }
     if is_path(ctx, base, 0) {
         return Ok(ctx.add(Term::Proj(base, field.number, field.name), origin));
     }
@@ -244,6 +254,15 @@ fn projection(
         body,
     });
     Ok(ctx.add(Term::Let(id), origin))
+}
+
+/// The local a path starts at, when the base is a bare variable. A record is
+/// opened by its local, so a deeper path is M2.14's to follow.
+fn base_local(ctx: &Ctx, base: TermId) -> Option<Lvl> {
+    let Some(Term::Var(ix)) = ctx.cx().store().term(base) else {
+        return None;
+    };
+    Lvl::of_index(ctx.depth(), ix)
 }
 
 /// Whether a term is a variable, a top-level name, or a path on one. It is

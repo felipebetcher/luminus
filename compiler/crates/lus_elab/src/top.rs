@@ -390,6 +390,13 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("prelude", "add", Builtin::Global(id)) => builtins.add = Some(id),
         ("prelude", "sub", Builtin::Global(id)) => builtins.sub = Some(id),
         ("prelude", "half", Builtin::Global(id)) => builtins.half = Some(id),
+        // The goal forms a hole may be decided against (m2c.md C1).
+        ("prelude", "Le", Builtin::Type(id)) => builtins.le = Some(id),
+        ("prelude", "Lt", Builtin::Global(id)) => builtins.lt = Some(id),
+        ("prelude", "Eq", Builtin::Type(id)) => builtins.eq = Some(id),
+        ("prelude", "Not", Builtin::Global(id)) => builtins.not = Some(id),
+        ("prelude", "Lex", Builtin::Type(id)) => builtins.lex = Some(id),
+        ("prelude", "NoSize", Builtin::Global(id)) => builtins.no_size = Some(id),
         ("machine", "u64", Builtin::Global(id)) => builtins.u64_type = Some(id),
         ("machine", "nat", Builtin::Global(id)) => builtins.nat_of_u64 = Some(id),
         _ => {}

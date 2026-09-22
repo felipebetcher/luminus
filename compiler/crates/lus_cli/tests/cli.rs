@@ -131,7 +131,7 @@ fn a_wrong_use_prints_the_usage_and_returns_two() {
         let (status, out, err) = call(wrong);
         assert_eq!(status, 2, "{wrong:?}");
         assert!(out.is_empty(), "{wrong:?}: {out}");
-        assert_eq!(err.lines().count(), 6, "{wrong:?}: {err}");
+        assert_eq!(err.lines().count(), 7, "{wrong:?}: {err}");
         assert!(err.starts_with("lus check "), "{wrong:?}: {err}");
         assert!(err.ends_with("lus --version\n"), "{wrong:?}: {err}");
     }

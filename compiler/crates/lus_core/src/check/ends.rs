@@ -111,7 +111,8 @@ pub fn term_may_not_end_at(
                 Ok(None)
             }
         }
-        // None of these holds a term.
+        // None of these holds a term that runs. A decided hole holds its
+        // goal, which is a type and never runs (m2c.md C0).
         Term::Var(_)
         | Term::TypeCon(_)
         | Term::Ctor(_)
@@ -119,7 +120,8 @@ pub fn term_may_not_end_at(
         | Term::Sort(_)
         | Term::Nat(_)
         | Term::U64(_)
-        | Term::Str(_) => Ok(None),
+        | Term::Str(_)
+        | Term::Decided(_) => Ok(None),
         Term::Pi(telescope, result) => {
             if let Some(origin) = in_telescope(store, info, telescope, next)? {
                 return Ok(Some(origin));

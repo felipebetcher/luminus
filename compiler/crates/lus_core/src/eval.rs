@@ -321,6 +321,9 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
             .ok_or(CoreError::BadId),
         Term::U64(value) => Ok(Value::U64(value)),
         Term::Str(id) => Ok(Value::Str(id)),
+        // A decided hole has nothing to compute: it is a rigid head with no
+        // spine, and a `match` on it is stuck (m2c.md C1).
+        Term::Decided(id) => Ok(Value::Rigid(Head::Decided(id), Spine::new())),
     }
 }
 

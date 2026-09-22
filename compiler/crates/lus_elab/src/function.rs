@@ -20,6 +20,7 @@ use crate::ctx::{Ctx, Position, SelfFunction};
 use crate::error::{Elab, ElabError};
 use crate::expr::check;
 use crate::fix;
+use crate::loops;
 
 /// How deep the walk over the text of a signature goes. The parser stops at a
 /// nesting of 256, so nothing real reaches this.
@@ -174,9 +175,9 @@ pub fn infer_function(
     let Some(data) = ctx.function(id) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
+    // A `decreases` makes a `Fix` with fuel, which is M2.13 (m2c.md C4).
     if data.decreases.is_some() {
-        let loc = ctx.expr_loc(expr);
-        return Err(ElabError::not_built_yet(loc, "a `decreases` clause"));
+        return loops::function_with_decreases(ctx, expr, id);
     }
     let Some(body) = data.body else {
         return function_type(ctx, expr, id);

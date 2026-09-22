@@ -7,13 +7,15 @@
 //! which needs no rule of its own: the others fit, have no branch, and
 //! LUS2014 names them.
 
+use lus_core::error::CoreError;
 use lus_core::ids::TermId;
 use lus_core::value::Value;
-use lus_syntax::ast::{Branch, PatId, Range};
+use lus_syntax::ast::{Branch, Pat, PatId, Range};
 
 use crate::ctx::Ctx;
-use crate::error::Elab;
+use crate::error::{Elab, ElabError};
 use crate::matching::{self, Case, Subject};
+use crate::opened;
 
 /// Takes `scrutinee`, whose type is `ty`, apart with `pat`, and runs `body`
 /// with the variables of the pattern in scope. `else_branches` are the ones
@@ -27,6 +29,12 @@ pub fn bind_pattern(
     expected: &Value,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
+    // A path rebinds a field of a local instead of binding a name, which is
+    // M2.14 (m2c.md C5). The stub never answers, so the error is all there is.
+    if let Pat::Path { .. } = ctx.pat(pat) {
+        opened::bind_path(ctx, pat, Some(ty))?;
+        return Err(ElabError::Core(CoreError::BadId));
+    }
     let origin = ctx.origin_of_pat(pat);
     // The one branch has no expression: its body is the rest of the block,
     // which the caller runs.

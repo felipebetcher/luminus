@@ -1,0 +1,10 @@
+error[LUS3002]: an equality hole fails: this hole has to prove `Eq(Nat, a, b)`
+ --> compiler/tests/elab/fail/an_equality_hole_this_build_cannot_decide/main.lus:9:20
+  |
+9 |     needs_eq(a, b, _);   //~ ERROR LUS3002
+  |                    ^
+  = goal: Eq(Nat, a, b)
+  = hypotheses: known: Eq(Nat, a, b)
+note: this build cannot decide holes yet
+ --> compiler/tests/elab/fail/an_equality_hole_this_build_cannot_decide/main.lus:9:20
+1 error

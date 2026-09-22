@@ -1,0 +1,10 @@
+// A hole whose type is `Eq`, or `Not` of it, is for congruence closure to
+// decide (lang.md 3.2), which is the other code: LUS3002. This build has no
+// procedure, so it leaves the hole open and reports what it owes. This case
+// goes away when M4 decides holes.
+
+pub axiom needs_eq: function (* a: Nat, * b: Nat, proof: Eq(Nat, a, b)) -> Nat;
+
+pub probe = function (* a: Nat, * b: Nat, known: Eq(Nat, a, b)) -> Nat {
+    needs_eq(a, b, _);   //~ ERROR LUS3002
+};

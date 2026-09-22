@@ -8,6 +8,7 @@ use lus_diag::diagnostic::Diagnostic;
 use lus_diag::json::{quoted, render_json};
 use lus_diag::source::SourceMap;
 use lus_diag::text::render_text;
+use lus_elab::ReportedHole;
 
 use crate::args::Format;
 
@@ -83,6 +84,22 @@ pub(crate) fn write_not_checked_json(out: &mut dyn Write, what: &[NotChecked]) {
             "{{\"not_checked\": {}, \"because\": {}}}",
             quoted(&entry.what),
             quoted(&entry.because)
+        );
+    }
+}
+
+/// Writes one `open hole: FILE:LINE:COL GOAL` line for each hole the run left
+/// open, after the diagnostics and before the count (m2c.md C1). It goes to
+/// standard error and the status is not affected: with `LUS_OPEN_HOLES=1` an
+/// open hole is a note and no error.
+pub(crate) fn write_open_holes(err: &mut dyn Write, holes: &[ReportedHole], sources: &SourceMap) {
+    for hole in holes {
+        let at = sources.position(hole.loc.file, hole.loc.span.start);
+        let path = sources.path(hole.loc.file);
+        let _ = writeln!(
+            err,
+            "open hole: {path}:{}:{} {}",
+            at.line, at.column, hole.goal
         );
     }
 }

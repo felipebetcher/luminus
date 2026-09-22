@@ -1,0 +1,3 @@
+hole main.lus:3:20
+  goal Le(a, b)
+  hypothesis known: Le(a, b)

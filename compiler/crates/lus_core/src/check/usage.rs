@@ -383,11 +383,15 @@ impl<'a> Walk<'a> {
                 self.mention(id, scale, origin);
                 Ok(Flow::Normal)
             }
-            // A constructor with no field, a type former, a literal: nothing
+            // A constructor with no field, a type former, a literal, a
+            // decided hole (its goal is a type, an erased position): nothing
             // to count.
-            Term::TypeCon(_) | Term::Ctor(_) | Term::Nat(_) | Term::U64(_) | Term::Str(_) => {
-                Ok(Flow::Normal)
-            }
+            Term::TypeCon(_)
+            | Term::Ctor(_)
+            | Term::Nat(_)
+            | Term::U64(_)
+            | Term::Str(_)
+            | Term::Decided(_) => Ok(Flow::Normal),
             // No metavariable is left after M2.
             Term::Meta(_) => Err(CoreError::BadId),
             // A type is an erased position wherever it stands (`lang.md` 1.3).
@@ -1567,7 +1571,8 @@ fn children(store: &TermStore, node: Term) -> Result<Vec<TermId>, CoreError> {
         | Term::Sort(_)
         | Term::Nat(_)
         | Term::U64(_)
-        | Term::Str(_) => {}
+        | Term::Str(_)
+        | Term::Decided(_) => {}
         Term::Pi(id, result) => {
             parts.extend(telescope(id)?);
             parts.push(result);

@@ -131,6 +131,12 @@ impl Rename {
                 let base = add(cx, Term::Global(*id));
                 self.spine(cx, depth, base, spine, next)
             }
+            // The goal of a decided hole is closed, so the head needs no
+            // renaming and only its spine is moved (m2c.md C1).
+            Value::Rigid(Head::Decided(id), spine) => {
+                let base = add(cx, Term::Decided(*id));
+                self.spine(cx, depth, base, spine, next)
+            }
             Value::Rigid(Head::Fix(id, env), spine) => {
                 let (id, env) = (*id, env.clone());
                 let base = self.fix(cx, depth, id, &env, next)?;

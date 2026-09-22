@@ -86,6 +86,18 @@ pub struct Builtins {
     pub nat_of_u64: Option<GlobalId>,
     /// `Str` of `effects.lus`, the type of a string literal.
     pub str_type: Option<GlobalId>,
+    /// `Le` of the prelude, a `type` (m2c.md C1).
+    pub le: Option<TypeConId>,
+    /// `Lt` of the prelude, a function that gives `Le(succ(m), n)`.
+    pub lt: Option<GlobalId>,
+    /// `Eq` of the prelude, a `type`.
+    pub eq: Option<TypeConId>,
+    /// `Not` of the prelude, a function that gives a function type.
+    pub not: Option<GlobalId>,
+    /// `Lex` of the prelude, a `type`.
+    pub lex: Option<TypeConId>,
+    /// `NoSize` of the prelude, an `axiom`.
+    pub no_size: Option<GlobalId>,
 }
 
 /// Everything the core knows about the top level of a program.

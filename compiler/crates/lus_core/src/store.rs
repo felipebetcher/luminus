@@ -9,8 +9,9 @@ use std::collections::HashMap;
 
 use num_bigint::BigUint;
 
-use crate::ids::{FixId, LetId, MatchId, Name, NatId, Origin, StrId, TelescopeId, TermId};
-use crate::term::{Binder, BranchData, FixData, LetData, MatchData, Range, Term};
+use crate::ids::{DecidedId, FixId, LetId, MatchId, Name, NatId, Origin, StrId};
+use crate::ids::{TelescopeId, TermId};
+use crate::term::{Binder, BranchData, DecidedData, FixData, LetData, MatchData, Range, Term};
 
 /// Holds every term of a run and the side lists they point into.
 #[derive(Default)]
@@ -35,6 +36,8 @@ pub struct TermStore {
     matches: Vec<MatchData>,
     /// Every local recursive function. `FixId` indexes this.
     fixes: Vec<FixData>,
+    /// Every decided hole. `DecidedId` indexes this.
+    decided: Vec<DecidedData>,
     /// Every closed natural number. `NatId` indexes this.
     nats: Vec<BigUint>,
     /// The bytes of every string literal. `StrId` indexes this.
@@ -169,6 +172,19 @@ impl TermStore {
         self.fixes.get(id.index() as usize).copied()
     }
 
+    /// Adds a decided hole. Two holes of one goal are two ids: conversion
+    /// makes them equal and never compares their ids (`lang.md` 3.1).
+    pub fn add_decided(&mut self, data: DecidedData) -> DecidedId {
+        let id = DecidedId::new(count(self.decided.len()));
+        self.decided.push(data);
+        id
+    }
+
+    /// The parts of a decided hole.
+    pub fn decided(&self, id: DecidedId) -> Option<DecidedData> {
+        self.decided.get(id.index() as usize).copied()
+    }
+
     // ---- literals ----------------------------------------------------------
 
     /// Adds a closed natural number. Equal numbers are not shared: closed
@@ -261,6 +277,21 @@ mod tests {
         assert_eq!(store.fix_data(FixId::new(0)), None);
         assert_eq!(store.nat(NatId::new(0)), None);
         assert_eq!(store.str_bytes(StrId::new(0)), None);
+        assert_eq!(store.decided(DecidedId::new(0)), None);
+    }
+
+    #[test]
+    fn a_decided_hole_keeps_its_goal_and_its_certificate() {
+        let mut store = TermStore::new();
+        let goal = store.add(Term::U64(1), Origin::CHECKER);
+        let data = DecidedData {
+            goal,
+            certificate: None,
+        };
+        let id = store.add_decided(data);
+        assert_eq!(store.decided(id), Some(data));
+        // Two holes of one goal are two ids; nothing compares them.
+        assert_ne!(store.add_decided(data), id);
     }
 
     #[test]

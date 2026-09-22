@@ -5,6 +5,7 @@
 //! lus dump tokens FILE
 //! lus dump ast FILE
 //! lus dump modules [--root DIR]... PATH...
+//! lus dump holes [--root DIR]... FILE
 //! lus --version
 //! ```
 //!
@@ -53,6 +54,13 @@ pub(crate) enum Dump {
         /// The directories a module is looked for in.
         roots: Vec<String>,
         /// The one file whose definitions are printed.
+        file: String,
+    },
+    /// The holes of one file with their goals and hypotheses (m2c.md C1).
+    Holes {
+        /// The directories a module is looked for in.
+        roots: Vec<String>,
+        /// The one file whose holes are printed.
         file: String,
     },
 }
@@ -132,14 +140,12 @@ fn dump(args: &[String]) -> Option<Command> {
         "ast" => Dump::Ast(one_file(rest)?),
         "modules" => modules(rest)?,
         "core" => {
-            let (roots, paths) = with_roots(rest)?;
-            let [file] = paths.as_slice() else {
-                return None;
-            };
-            Dump::Core {
-                roots,
-                file: file.clone(),
-            }
+            let (roots, file) = with_roots_and_one_file(rest)?;
+            Dump::Core { roots, file }
+        }
+        "holes" => {
+            let (roots, file) = with_roots_and_one_file(rest)?;
+            Dump::Holes { roots, file }
         }
         _ => return None,
     };
@@ -159,6 +165,16 @@ fn one_file(args: &[String]) -> Option<String> {
 fn modules(args: &[String]) -> Option<Dump> {
     let (roots, paths) = with_roots(args)?;
     Some(Dump::Modules { roots, paths })
+}
+
+/// The roots and the one file of a dump that reads a whole run to print one
+/// module: `dump core` and `dump holes`.
+fn with_roots_and_one_file(args: &[String]) -> Option<(Vec<String>, String)> {
+    let (roots, paths) = with_roots(args)?;
+    let [file] = paths.as_slice() else {
+        return None;
+    };
+    Some((roots, file.clone()))
 }
 
 /// The roots and the paths of a dump that reads a whole run. It takes
@@ -339,6 +355,23 @@ mod tests {
         assert_eq!(read(&["dump", "core", "--root", "lib"]), None);
         assert_eq!(read(&["dump", "core", "a.lus", "--root"]), None);
         assert_eq!(read(&["dump", "core", "--format", "json", "a.lus"]), None);
+    }
+
+    #[test]
+    fn dump_holes_takes_the_roots_and_one_file() {
+        assert_eq!(
+            read(&["dump", "holes", "--root", "examples", "examples/vec.lus"]),
+            Some(Command::Dump(Dump::Holes {
+                roots: vec!["examples".to_string()],
+                file: "examples/vec.lus".to_string(),
+            }))
+        );
+        // One file and no more, as `dump core` takes.
+        assert_eq!(read(&["dump", "holes", "a.lus", "b.lus"]), None);
+        assert_eq!(read(&["dump", "holes"]), None);
+        assert_eq!(read(&["dump", "holes", "--root", "lib"]), None);
+        assert_eq!(read(&["dump", "holes", "a.lus", "--root"]), None);
+        assert_eq!(read(&["dump", "holes", "--format", "json", "a.lus"]), None);
     }
 
     #[test]

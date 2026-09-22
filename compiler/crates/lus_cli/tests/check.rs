@@ -360,3 +360,134 @@ fn dump_core_of_the_prelude_is_the_last_step_of_the_ladder() {
         .unwrap_or_else(|error| panic!("cannot read {}: {error}", ladder.display()));
     assert_eq!(out, kept);
 }
+
+// ---- holes that stay open (m2c.md C1) ---------------------------------------
+
+/// A prelude that states `Le`, so that a hole of it is one the checker owes
+/// (`lang.md` section 3). `Le` has to be in the module `prelude` and nowhere
+/// else for the checker to know it by name (m2.md B12).
+const LE_PRELUDE: &str = "\
+pub axiom Nat: Type;
+pub Le = type Le(m: Nat, n: Nat) {
+    pub le_refl: Le(m, m);
+};
+";
+
+/// A file with one hole that arithmetic owes, and one hypothesis in scope.
+const ONE_HOLE: &str = "\
+pub axiom needs_le: function (* a: Nat, * b: Nat, proof: Le(a, b)) -> Nat;
+pub probe = function (* a: Nat, * b: Nat, known: Le(a, b)) -> Nat {
+    needs_le(a, b, _);
+};
+";
+
+/// A directory with that prelude and that file.
+fn with_a_hole(name: &str) -> PathBuf {
+    let dir = scratch(name);
+    write(&dir.join("prelude.lus"), LE_PRELUDE);
+    write(&dir.join("machine.lus"), "");
+    write(&dir.join("main.lus"), ONE_HOLE);
+    dir
+}
+
+/// Runs `check` over a directory with the environment given, and writes the
+/// paths of this machine back the way the test names them. The environment
+/// is passed and never set: one process runs every test of this binary.
+fn check_with(dir: &Path, settings: lus_cli::Settings) -> (u8, String, String) {
+    let path = dir.to_string_lossy().into_owned();
+    let args: Vec<String> = ["check", "--root", &path, &path]
+        .iter()
+        .map(|arg| (*arg).to_string())
+        .collect();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let status = lus_cli::run_with(&args, settings, &mut out, &mut err);
+    let short = |text: Vec<u8>| String::from_utf8_lossy(&text).replace(&format!("{path}/"), "");
+    (status, short(out), short(err))
+}
+
+#[test]
+fn a_hole_this_build_cannot_decide_is_an_error() {
+    let dir = with_a_hole("open_hole_error");
+    let (status, out, err) = check_with(&dir, lus_cli::Settings::default());
+    assert_eq!(status, 1, "{err}");
+    assert!(out.contains("error[LUS3001]"), "{out}");
+    assert!(out.contains("goal: Le(a, b)"), "{out}");
+    assert!(out.contains("hypotheses: known: Le(a, b)"), "{out}");
+    assert!(out.contains("this build cannot decide holes yet"), "{out}");
+    assert_eq!(err, "1 error\n");
+}
+
+#[test]
+fn the_environment_lets_a_run_leave_its_holes_open() {
+    let dir = with_a_hole("open_hole_allowed");
+    let settings = lus_cli::Settings { open_holes: true };
+    let (status, out, err) = check_with(&dir, settings);
+    // The status is not affected and the run reports no error.
+    assert_eq!(status, 0, "{err}");
+    assert!(out.is_empty(), "{out}");
+    assert_eq!(err, "open hole: main.lus:3:20 Le(a, b)\n");
+}
+
+#[test]
+fn the_open_holes_come_after_the_errors_and_before_the_count() {
+    let dir = with_a_hole("open_hole_order");
+    // A second file with an error of its own, so that both are reported.
+    write(&dir.join("other.lus"), "wrong: Nat = Nat;\n");
+    let settings = lus_cli::Settings { open_holes: true };
+    let (status, out, err) = check_with(&dir, settings);
+    assert_eq!(status, 1, "{err}");
+    assert!(out.contains("error[LUS2001]"), "{out}");
+    let lines: Vec<&str> = err.lines().collect();
+    assert_eq!(lines.len(), 2, "{err}");
+    assert!(lines[0].starts_with("open hole: "), "{err}");
+    assert_eq!(lines[1], "1 error");
+}
+
+#[test]
+fn dump_holes_writes_every_hole_of_the_file() {
+    let dir = with_a_hole("dump_holes");
+    let file = dir.join("main.lus").to_string_lossy().into_owned();
+    let root = dir.to_string_lossy().into_owned();
+
+    let (status, out, err) = call(&["dump", "holes", "--root", &root, &file]);
+    assert_eq!(status, 0, "{err}");
+    assert!(err.is_empty(), "{err}");
+    let out = out.replace(&format!("{root}/"), "");
+    snapshot(&snapshot_path("dump_holes.txt"), &out);
+}
+
+#[test]
+fn dump_holes_of_a_file_with_no_hole_writes_nothing() {
+    let dir = scratch("dump_holes_none");
+    write(&dir.join("prelude.lus"), LE_PRELUDE);
+    write(&dir.join("machine.lus"), "");
+    write(&dir.join("main.lus"), "pub axiom n: Nat;\n");
+    let file = dir.join("main.lus").to_string_lossy().into_owned();
+    let root = dir.to_string_lossy().into_owned();
+
+    let (status, out, err) = call(&["dump", "holes", "--root", &root, &file]);
+    assert_eq!(status, 0, "{err}");
+    assert!(out.is_empty(), "{out}");
+}
+
+#[test]
+fn dump_holes_gives_the_same_bytes_twice() {
+    let dir = with_a_hole("dump_holes_twice");
+    let file = dir.join("main.lus").to_string_lossy().into_owned();
+    let root = dir.to_string_lossy().into_owned();
+    let args = ["dump", "holes", "--root", &root, &file];
+    assert_eq!(call(&args), call(&args));
+}
+
+#[test]
+fn the_real_prelude_and_machine_leave_no_hole_open() {
+    let root = lus_testkit::repo_root();
+    let examples = root.join("examples").to_string_lossy().into_owned();
+    for name in ["examples/prelude.lus", "examples/machine.lus"] {
+        let file = root.join(name).to_string_lossy().into_owned();
+        let (status, out, err) = call(&["dump", "holes", "--root", &examples, &file]);
+        assert_eq!(status, 0, "{name}: {err}");
+        assert!(out.is_empty(), "{name} has an open hole: {out}");
+    }
+}

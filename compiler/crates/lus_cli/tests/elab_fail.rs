@@ -99,12 +99,13 @@ fn every_case_has_a_marker_and_a_main_file() {
     }
 }
 
-/// Every code M2 can raise has a case. LUS2007 and LUS2016 are part C's forms
-/// and LUS9003 is a defect of the compiler, which no program can ask for.
+/// Every code M2 and M2.11 can raise has a case. LUS2007 and LUS2016 are
+/// part C's forms and LUS9003 is a defect of the compiler, which no program
+/// can ask for.
 const CODES: &[&str] = &[
     "LUS1004", "LUS1005", "LUS1008", "LUS2001", "LUS2002", "LUS2003", "LUS2004", "LUS2005",
     "LUS2006", "LUS2008", "LUS2009", "LUS2010", "LUS2011", "LUS2012", "LUS2013", "LUS2014",
-    "LUS2015", "LUS9001", "LUS9002",
+    "LUS2015", "LUS3001", "LUS3002", "LUS9001", "LUS9002",
 ];
 
 #[test]
@@ -178,11 +179,15 @@ fn check(case: &Path, before: &[&str]) -> (u8, String, String) {
 
 /// Runs the command and gives what came out, with the paths of this machine
 /// put back the way the repository writes them.
+///
+/// The environment is passed and never read: a case that leaves a proof hole
+/// open reports it as an error here, whatever `LUS_OPEN_HOLES` says on the
+/// machine the tests run on (m2c.md C1).
 fn call(args: &[&str]) -> (u8, String, String) {
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let status = lus_cli::run(&args, &mut out, &mut err);
+    let status = lus_cli::run_with(&args, lus_cli::Settings::default(), &mut out, &mut err);
     (
         status,
         from_the_repository(&String::from_utf8_lossy(&out)),

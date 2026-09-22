@@ -13,10 +13,11 @@ use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
 use lus_syntax::ast::{Arg, Expr, ExprId, Range};
 
-use crate::ctx::{Ctx, Position};
+use crate::ctx::{Ctx, LocalKind, Position};
 use crate::error::{Elab, ElabError};
 use crate::expr::{check, infer};
 use crate::inductive;
+use crate::loops;
 use crate::names::constructor_of;
 
 /// What runs between step 2 and step 4 of a call: it is where the expected
@@ -89,6 +90,11 @@ fn call(
         let term = inductive::check_constructor(ctx, expr, ctor, args, expected)?;
         return Ok((term, expected.clone()));
     }
+    // 1b. The name of the enclosing `loop` is only legal as a callee, and its
+    // call owes the decrease of the measure, so it is M2.13's (m2c.md C4).
+    if calls_a_loop(ctx, callee) {
+        return loops::call_of_self(ctx, expr, callee, args, expected);
+    }
     let origin = ctx.origin_of_expr(expr);
     let (fun, fun_ty) = infer(ctx, callee)?;
     let Value::Pi(closure) = ctx.force(&fun_ty)? else {
@@ -123,6 +129,19 @@ fn call(
     let range = ctx.cx_mut().store_mut().add_terms(&matched.terms);
     let term = ctx.add(Term::App(fun, range), origin);
     Ok((term, result))
+}
+
+/// True when the callee is the name of the enclosing `loop`. No local is of
+/// that kind until M2.13 makes one, so nothing goes this way yet.
+fn calls_a_loop(ctx: &Ctx, callee: ExprId) -> bool {
+    let Expr::Name(name) = ctx.expr(callee) else {
+        return false;
+    };
+    let Some(at) = ctx.lookup_local(name.sym) else {
+        return false;
+    };
+    ctx.local(at)
+        .is_some_and(|local| matches!(local.kind, LocalKind::SelfLoop))
 }
 
 /// Matches arguments to a telescope: m2.md B6 steps 2, 3b, 4 and 4b.

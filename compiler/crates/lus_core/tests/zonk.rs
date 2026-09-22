@@ -971,6 +971,12 @@ fn metas_of_term(cx: &Cx, term: TermId, found: &mut Vec<MetaId>) {
             }
         }
         Term::Proj(base, _, _) => metas_of_term(cx, base, found),
+        // The goal of a decided hole is part of the term (m2c.md C1).
+        Term::Decided(id) => {
+            if let Some(data) = cx.store().decided(id) {
+                metas_of_term(cx, data.goal, found);
+            }
+        }
         Term::Match(id) => {
             if let Some(data) = cx.store().match_data(id) {
                 metas_of_term(cx, data.scrutinee, found);

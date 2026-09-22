@@ -67,6 +67,9 @@ pub fn quote_at(
                 }
                 Head::Global(id) => add(cx, Term::Global(*id)),
                 Head::Fix(id, env) => quote_fix(cx, depth, *id, &env.clone(), mode, next)?,
+                // Its goal is closed, so the term it came from stands here as
+                // it stood there and nothing is built again.
+                Head::Decided(id) => add(cx, Term::Decided(*id)),
             };
             quote_spine(cx, depth, base, spine, mode, next)
         }

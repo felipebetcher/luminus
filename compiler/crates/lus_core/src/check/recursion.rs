@@ -668,13 +668,16 @@ impl<'a> Walk<'a> {
                 }
             }
             Term::Proj(base, _, _) => self.term(base, after, next)?,
+            // A decided hole holds a goal and no call, so there is no
+            // recursion to find in it (m2c.md C0).
             Term::TypeCon(_)
             | Term::Ctor(_)
             | Term::Meta(_)
             | Term::Sort(_)
             | Term::Nat(_)
             | Term::U64(_)
-            | Term::Str(_) => {}
+            | Term::Str(_)
+            | Term::Decided(_) => {}
         }
         Ok(())
     }

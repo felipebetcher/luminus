@@ -24,7 +24,7 @@ use std::rc::Rc;
 
 use crate::error::CoreError;
 use crate::eval::{Cx, DefStamp};
-use crate::ids::{CtorId, FixId, GlobalId, Ix, LevelId, Lvl, MatchId};
+use crate::ids::{CtorId, DecidedId, FixId, GlobalId, Ix, LevelId, Lvl, MatchId};
 use crate::ids::{MetaId, Name, StrId, TelescopeId, TermId, TypeConId};
 use crate::nat::BigUint;
 
@@ -86,6 +86,10 @@ pub enum Head {
     /// environment is the one it was made in, so that quoting can write it
     /// back out.
     Fix(FixId, Env),
+    /// A hole the checker decided (m2c.md C1). It has nothing to compute and
+    /// its goal is closed, so it carries no environment; two of them are
+    /// convertible whatever their ids (`lang.md` 3.1).
+    Decided(DecidedId),
 }
 
 /// What a glued value would unfold to if someone asked. A variable with a

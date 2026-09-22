@@ -27,14 +27,19 @@ use lus_syntax::print::print_ast;
 use crate::args::{Check, Command, Dump, Format};
 use crate::output::NotChecked;
 
-/// The six lines of the usage, printed on a wrong use.
+/// The seven lines of the usage, printed on a wrong use.
 const USAGE: &str = "\
 lus check [--root DIR]... [--format text|json] PATH...
 lus dump tokens FILE
 lus dump ast FILE
 lus dump modules [--root DIR]... PATH...
 lus dump core [--root DIR]... FILE
+lus dump holes [--root DIR]... FILE
 lus --version";
+
+/// The name of the environment variable that lets a run leave its proof holes
+/// open (m2c.md C1). M4 decides them and this goes away.
+const OPEN_HOLES: &str = "LUS_OPEN_HOLES";
 
 /// The stack the work of a run gets: evaluation and conversion go down to a
 /// depth of 10,000, which no thread's own stack holds (m2.md A1). The pages
@@ -46,13 +51,41 @@ const BIG_STACK: usize = 1 << 30;
 /// exit status: 0 with no error, 1 with errors, 2 on a wrong use or when a
 /// file cannot be read, 3 when the checker itself went wrong.
 pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    run_with(args, Settings::from_env(), out, err)
+}
+
+/// What the environment tells the command. The process environment is one for
+/// every test of a binary, so it is read once, in [`run`], and handed down.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Settings {
+    /// True with `LUS_OPEN_HOLES=1`: a run may leave its proof holes open and
+    /// reports them on standard error instead (m2c.md C1).
+    pub open_holes: bool,
+}
+
+impl Settings {
+    /// What the environment of this process says.
+    pub fn from_env() -> Settings {
+        Settings {
+            open_holes: std::env::var(OPEN_HOLES).is_ok_and(|value| value == "1"),
+        }
+    }
+}
+
+/// The same as [`run`] with the environment given instead of read.
+pub fn run_with(
+    args: &[String],
+    settings: Settings,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
     match args::parse(args) {
         Some(Command::Version) => {
             let _ = writeln!(out, "lus {}", env!("CARGO_PKG_VERSION"));
             0
         }
         Some(command) => {
-            let made = on_a_big_stack(command);
+            let made = on_a_big_stack(command, settings);
             let _ = out.write_all(&made.out);
             let _ = err.write_all(&made.err);
             made.status
@@ -76,11 +109,11 @@ struct Made {
 /// for it (m2.md B12). A panic there is an error inside the compiler: it is
 /// reported and the run ends with the status of an error of the command, and
 /// it is never swallowed.
-fn on_a_big_stack(command: Command) -> Made {
+fn on_a_big_stack(command: Command, settings: Settings) -> Made {
     on_a_big_stack_with(move || {
         let mut out = Vec::new();
         let mut err = Vec::new();
-        let status = work(command, &mut out, &mut err);
+        let status = work(command, settings, &mut out, &mut err);
         Made { status, out, err }
     })
 }
@@ -116,13 +149,18 @@ fn panic_reason(panic: &(dyn std::any::Any + Send)) -> String {
 }
 
 /// One command, on the thread that has the stack for it.
-fn work(command: Command, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+fn work(command: Command, settings: Settings, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     match command {
-        Command::Check(check) => check_files(&check, out, err),
+        Command::Check(check) => check_files(&check, settings, out, err),
         Command::Dump(Dump::Tokens(file)) => dump_file(OneFile::Tokens, &file, out, err),
         Command::Dump(Dump::Ast(file)) => dump_file(OneFile::Tree, &file, out, err),
         Command::Dump(Dump::Modules { roots, paths }) => dump_modules(&roots, &paths, out, err),
-        Command::Dump(Dump::Core { roots, file }) => dump_core(&roots, &file, out, err),
+        Command::Dump(Dump::Core { roots, file }) => {
+            dump_one(OneModule::Core, &roots, &file, out, err)
+        }
+        Command::Dump(Dump::Holes { roots, file }) => {
+            dump_one(OneModule::Holes, &roots, &file, out, err)
+        }
         // The version needs no thread and `run` has printed it already.
         Command::Version => 0,
     }
@@ -147,24 +185,39 @@ enum OneFile {
 /// `lus check`: finds the modules of the run, names their top level, checks
 /// the types of every definition, and prints the diagnostics to standard
 /// output in the order of the modules.
-fn check_files(check: &Check, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+fn check_files(check: &Check, settings: Settings, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let session = session_of(&check.roots, &check.paths);
     for input in session.input_errors() {
         output::io_error(err, &input.path, &input.reason);
     }
-    let run = elaborate(&session);
-    let diags = all_diagnostics(&session, &run);
+    let mut run = elaborate(&session);
+    // A hole this build cannot decide is an error, unless the environment
+    // says the run may leave it open (m2c.md C1).
+    let holes = lus_elab::holes::reported(run.ctx_mut());
+    let mut diags = all_diagnostics(&session, &run);
+    if !settings.open_holes {
+        diags.extend(holes.iter().map(lus_elab::holes::diagnostic));
+        sort(&mut diags, &session.file_order());
+    }
     output::write_diagnostics(out, &diags, &session.sources, check.format);
     // What the command makes goes to standard output, and that is what was
-    // not checked as much as the errors (m2.md B6). Only the count is left on
-    // standard error.
+    // not checked as much as the errors (m2.md B6). Only the open holes and
+    // the count are left on standard error.
     let not_checked = not_checked(&session, &run);
     match check.format {
         Format::Text => {
             output::write_not_checked(out, &not_checked);
+            if settings.open_holes {
+                output::write_open_holes(err, &holes, &session.sources);
+            }
             output::write_count(err, diags.len());
         }
-        Format::Json => output::write_not_checked_json(out, &not_checked),
+        Format::Json => {
+            if settings.open_holes {
+                output::write_open_holes(err, &holes, &session.sources);
+            }
+            output::write_not_checked_json(out, &not_checked);
+        }
     }
     status(!session.input_errors().is_empty(), diags.len())
 }
@@ -207,10 +260,26 @@ fn session_of(roots: &[String], paths: &[String]) -> Session {
     session
 }
 
-/// `lus dump core`: the definitions of one file as core terms on standard
+/// Which dump of one module is asked for. They run the whole of phase 2 and
+/// print one module of it, so they share everything but the printing.
+#[derive(Clone, Copy)]
+enum OneModule {
+    /// `dump core`: each definition as `name : type` and `name = body`.
+    Core,
+    /// `dump holes`: each hole with its goal and its hypotheses.
+    Holes,
+}
+
+/// `lus dump core` and `lus dump holes`: what one file became on standard
 /// output, and the diagnostics of the run on standard error, as the other
 /// dumps print them.
-fn dump_core(roots: &[String], file: &str, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+fn dump_one(
+    what: OneModule,
+    roots: &[String],
+    file: &str,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
     let asked = files::printed_path(file);
     let session = session_of(roots, std::slice::from_ref(&asked));
     for input in session.input_errors() {
@@ -222,7 +291,13 @@ fn dump_core(roots: &[String], file: &str, out: &mut dyn Write, err: &mut dyn Wr
         .iter()
         .find(|module| session.path_of(module.id) == asked)
     {
-        let _ = write!(out, "{}", lus_elab::dump::print_module(&mut run, module.id));
+        let text = match what {
+            OneModule::Core => lus_elab::dump::print_module(&mut run, module.id),
+            OneModule::Holes => {
+                lus_elab::dump::print_holes(&mut run, module.file, &session.sources)
+            }
+        };
+        let _ = write!(out, "{text}");
     }
     let diags = all_diagnostics(&session, &run);
     output::write_diagnostics(err, &diags, &session.sources, Format::Text);
@@ -332,16 +407,17 @@ mod tests {
     }
 
     #[test]
-    fn the_usage_has_the_six_lines() {
+    fn the_usage_has_the_seven_lines() {
         let (_, _, err) = call(&["check"]);
         let lines: Vec<&str> = err.lines().collect();
-        assert_eq!(lines.len(), 6, "{err}");
+        assert_eq!(lines.len(), 7, "{err}");
         assert!(lines[0].starts_with("lus check "), "{err}");
         assert_eq!(lines[1], "lus dump tokens FILE");
         assert_eq!(lines[2], "lus dump ast FILE");
         assert_eq!(lines[3], "lus dump modules [--root DIR]... PATH...");
         assert_eq!(lines[4], "lus dump core [--root DIR]... FILE");
-        assert_eq!(lines[5], "lus --version");
+        assert_eq!(lines[5], "lus dump holes [--root DIR]... FILE");
+        assert_eq!(lines[6], "lus --version");
     }
 
     #[test]

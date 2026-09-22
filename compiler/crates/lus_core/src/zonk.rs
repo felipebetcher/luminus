@@ -27,7 +27,7 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at};
 use crate::ids::{CtorId, FixId, Lvl, MatchId, MetaId, TelescopeId, TermId, TypeConId};
 use crate::quote::{QuoteMode, quote_at};
-use crate::term::{Binder, BranchData, FixData, LetData, MatchData, Range, Term};
+use crate::term::{Binder, BranchData, DecidedData, FixData, LetData, MatchData, Range, Term};
 use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
 
 /// A copy of `term`, which stands under `depth` variables, with every solved
@@ -136,6 +136,20 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
         }
         Term::Match(id) => zonk_match(cx, depth, term, id, next),
         Term::Fix(id) => zonk_fix(cx, depth, term, id, next),
+        // The goal of a decided hole is closed, so it is zonked under no
+        // binder whatever depth the hole itself stands at (m2c.md C1).
+        Term::Decided(id) => {
+            let data = cx.store().decided(id).ok_or(CoreError::BadId)?;
+            let goal = zonk_at(cx, Lvl(0), data.goal, next)?;
+            if goal == data.goal {
+                return Ok(term);
+            }
+            let made = cx.store_mut().add_decided(DecidedData {
+                goal,
+                certificate: data.certificate,
+            });
+            add_like(cx, term, Term::Decided(made))
+        }
     }
 }
 
@@ -443,6 +457,9 @@ fn unsolved_in_term(cx: &Cx, term: TermId, rec: u32) -> Option<MetaId> {
         Term::Tuple(ty, fields) => unsolved_in_term(cx, ty, next)
             .or_else(|| unsolved_in_terms(cx, cx.store().terms(fields), next)),
         Term::Proj(base, _, _) => unsolved_in_term(cx, base, next),
+        // The goal of a decided hole is part of the term: a goal with an
+        // unknown left in it is a hole nothing settled.
+        Term::Decided(id) => unsolved_in_term(cx, cx.store().decided(id)?.goal, next),
         Term::Match(id) => {
             let data = cx.store().match_data(id)?;
             let branches = cx.store().branches(data.branches);
@@ -502,6 +519,12 @@ fn unsolved_in_value(cx: &Cx, value: &Value, rec: u32) -> Option<MetaId> {
             let inside = match head {
                 Head::Var(_) | Head::Global(_) => None,
                 Head::Fix(id, env) => unsolved_in_closed_fix(cx, *id, env, next),
+                // The goal is a term of this store, and `zonk` goes into it,
+                // so what is left open there is left open here.
+                Head::Decided(id) => cx
+                    .store()
+                    .decided(*id)
+                    .and_then(|data| unsolved_in_term(cx, data.goal, next)),
             };
             inside.or_else(|| unsolved_in_spine(cx, spine, next))
         }

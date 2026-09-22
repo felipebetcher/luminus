@@ -37,7 +37,9 @@ use crate::closest::closest;
 use crate::ctx::{Ctx, Position};
 use crate::error::{Elab, ElabError};
 use crate::expr::check;
+use crate::hoist;
 use crate::names::constructor_of;
+use crate::opened;
 use crate::pattern;
 
 /// How deep a chain of projections a scrutinee may be. The parser stops far
@@ -660,7 +662,11 @@ fn define_scrutinee(ctx: &mut Ctx, shape: &Shape<'_>, applied: Value) -> Value {
 /// block that a binding gives.
 fn body_of(ctx: &mut Ctx, case: &Case, expected: &Value, rest: Rest<'_, '_>) -> Elab<TermId> {
     if let Some(expr) = case.body {
-        return check(ctx, expr, expected);
+        // The body of a branch is a hoist point (m2c.md C3). A body that is a
+        // block is a hoist point at each of its statements, and `hoist` stops
+        // at the nearer point, so wrapping it again finds nothing.
+        let mut body = |ctx: &mut Ctx| check(ctx, expr, expected);
+        return hoist::point(ctx, &[expr], Some(expected), &mut body);
     }
     match rest {
         Some(run) => run(ctx),
@@ -786,7 +792,15 @@ fn tuple(
         Pat::Ctor { .. } => {
             return Err(not_this_pattern(ctx, case.pat, "a constructor pattern"));
         }
-        Pat::Path { .. } | Pat::Error => {
+        // A path rebinds a field of a local, which is M2.14 (m2c.md C5).
+        // M2.14 goes on from the local `bind_path` answers with; the stub of
+        // M2.11 never answers, so the error is all there is.
+        Pat::Path { .. } => {
+            let ty = shape.subject.ty.clone();
+            opened::bind_path(ctx, case.pat, Some(&ty))?;
+            return Err(ElabError::Core(CoreError::BadId));
+        }
+        Pat::Error => {
             let origin = ctx.origin_of_pat(case.pat);
             let loc = ctx.loc(origin);
             return Err(ElabError::not_built_yet(loc, "this pattern"));
@@ -881,13 +895,11 @@ fn kind(ctx: &mut Ctx, pat: PatId, type_con: TypeConId) -> Elab<Kind> {
             None => Err(no_such_constructor(ctx, type_con, name)),
         },
         Pat::Tuple { .. } => Ok(Kind::Tuple),
+        // A path rebinds a field of a local, which is M2.14 (m2c.md C5). The
+        // stub never answers, so the error is all there is.
         Pat::Path { .. } => {
-            let origin = ctx.origin_of_pat(pat);
-            let loc = ctx.loc(origin);
-            Err(ElabError::not_built_yet(
-                loc,
-                "a pattern that rebinds a path",
-            ))
+            opened::bind_path(ctx, pat, None)?;
+            Err(ElabError::Core(CoreError::BadId))
         }
         Pat::Error => {
             let origin = ctx.origin_of_pat(pat);

@@ -756,6 +756,10 @@ impl Conversion<'_> {
             (Head::Global(left_id), Head::Global(right_id)) if left_id == right_id => {
                 Ok(Conv::Equal)
             }
+            // Two decided holes with one goal are one proof (`lang.md` 3.1),
+            // and conversion runs on values whose types already agree, so the
+            // ids and the goals are not looked at.
+            (Head::Decided(_), Head::Decided(_)) => Ok(Conv::Equal),
             (Head::Fix(left_id, left_env), Head::Fix(right_id, right_env)) => {
                 let (bare_left, bare_right) = (bare(left), bare(right));
                 self.local_functions(

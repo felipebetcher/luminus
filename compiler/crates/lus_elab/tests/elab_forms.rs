@@ -748,6 +748,7 @@ fn with_records(text: &str) -> Out {
         .iter()
         .map(|entry| (entry.name.clone(), entry.because.clone()))
         .collect();
+    let open_holes = lus_elab::holes::reported(run.ctx_mut());
     let holes = run.ctx().hole_sites().len();
     let levels = (
         run.ctx().levels().level_count(),
@@ -758,6 +759,7 @@ fn with_records(text: &str) -> Out {
         not_checked,
         dump,
         holes,
+        open_holes,
         levels,
         types_are_clean: true,
     }

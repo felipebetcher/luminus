@@ -18,7 +18,7 @@ use lus_elab::files::{Files, ReadError};
 use lus_elab::items::ItemRef;
 use lus_elab::session::Session;
 use lus_elab::top::Elaboration;
-use lus_elab::{collect, dump, load, top};
+use lus_elab::{ReportedHole, collect, dump, holes, load, top};
 use lus_syntax::intern::Symbol;
 use lus_testkit::memory_files::{self, MemoryFiles as Map};
 
@@ -45,6 +45,9 @@ pub struct Out {
     pub dump: String,
     /// How many `_` of the source the run met.
     pub holes: usize,
+    /// Every proof hole the run left open, as a report writes it
+    /// (m2c.md C1).
+    pub open_holes: Vec<ReportedHole>,
     /// How many universe levels and how many edges between them the run made.
     pub levels: (u32, u32),
     /// True when no type the run stored holds a metavariable, solved or not.
@@ -65,6 +68,22 @@ impl Out {
         self.diagnostics
             .iter()
             .map(|diag| diag.message.clone())
+            .collect()
+    }
+
+    /// The goal of each open hole, in the order they were found.
+    pub fn goals(&self) -> Vec<String> {
+        self.open_holes
+            .iter()
+            .map(|hole| hole.goal.clone())
+            .collect()
+    }
+
+    /// The code each open hole would report, in the same order.
+    pub fn hole_codes(&self) -> Vec<String> {
+        self.open_holes
+            .iter()
+            .map(|hole| hole.kind.code().to_string())
             .collect()
     }
 
@@ -154,6 +173,7 @@ pub fn files(files: &[(&str, &str)]) -> Out {
         .iter()
         .map(|entry| (entry.name.clone(), entry.because.clone()))
         .collect();
+    let open_holes = holes::reported(run.ctx_mut());
     let types_are_clean = types_are_clean(&mut run);
     let holes = run.ctx().hole_sites().len();
     let levels = (
@@ -165,6 +185,7 @@ pub fn files(files: &[(&str, &str)]) -> Out {
         not_checked,
         dump,
         holes,
+        open_holes,
         levels,
         types_are_clean,
     }

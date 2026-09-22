@@ -17,7 +17,8 @@ use crate::meta::MetaStore;
 use crate::print::{PrintOptions, print_term_with};
 use crate::signature::{CtorDecl, GlobalDecl, GlobalKind, Signature, TypeConDecl};
 use crate::store::TermStore;
-use crate::term::{Binder, BranchData, FixData, FixKind, LetData, MatchData, Range, Term, Unfold};
+use crate::term::{Binder, BranchData, DecidedData, FixData, FixKind, LetData, MatchData};
+use crate::term::{Range, Term, Unfold};
 
 /// One branch of a `match` a test writes.
 pub struct Arm<'a> {
@@ -336,6 +337,16 @@ impl Builder {
     pub fn str_lit(&mut self, text: &str) -> TermId {
         let id = self.store.add_str(text.as_bytes());
         self.add(Term::Str(id))
+    }
+
+    /// A hole the checker decided, with no certificate behind it, as
+    /// `OpenHoles` of M2.11 makes one. The goal has to be a closed type.
+    pub fn decided(&mut self, goal: TermId) -> TermId {
+        let id = self.store.add_decided(DecidedData {
+            goal,
+            certificate: None,
+        });
+        self.add(Term::Decided(id))
     }
 
     // ---- declarations ------------------------------------------------------

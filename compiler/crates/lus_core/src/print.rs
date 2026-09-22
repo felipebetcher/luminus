@@ -256,12 +256,21 @@ impl Printer<'_> {
                     let _ = write!(self.out, "<string #{}>", id.index());
                 }
             },
+            // A decided hole prints as the `_` the source wrote (m2c.md C1).
+            Term::Decided(_) => self.out.push('_'),
         }
     }
 
     /// A call. Arguments a caller would leave out are left out too, unless the
     /// options ask for them (`lang.md` 2.3).
     fn call(&mut self, fun: TermId, args: Range<TermId>, depth: u32) {
+        // A decided hole is applied to the context it stood in, which its
+        // goal already holds, so it prints as the `_` the source wrote and
+        // nothing else (m2c.md C1).
+        if matches!(self.store.term(fun), Some(Term::Decided(_))) {
+            self.out.push('_');
+            return;
+        }
         self.term(fun, Place::Head, depth);
         let hidden = self.hidden_arguments(fun);
         let shown: Vec<TermId> = self

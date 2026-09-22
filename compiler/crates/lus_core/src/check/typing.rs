@@ -269,6 +269,12 @@ pub fn type_of_at(
             let id = cx.signature().builtins().str_type.ok_or(CoreError::BadId)?;
             global_type(cx, id, next)
         }
+        // A decided hole has the type it says it proves. The goal is closed,
+        // so it is read in no environment (m2c.md C1).
+        Term::Decided(id) => {
+            let data = cx.store().decided(id).ok_or(CoreError::BadId)?;
+            eval_at(cx, &Env::empty(), data.goal, next)
+        }
     }
 }
 

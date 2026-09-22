@@ -358,7 +358,11 @@ fn occurs(
             }
             in_spine(cx, level, depth, &spine, next)
         }
-        Value::Rigid(Head::Global(_), spine) => in_spine(cx, level, depth, &spine, next),
+        // The goal of a decided hole is closed, so no variable of the context
+        // stands in it and only the spine is looked at.
+        Value::Rigid(Head::Global(_) | Head::Decided(_), spine) => {
+            in_spine(cx, level, depth, &spine, next)
+        }
         Value::Rigid(Head::Fix(_, env), spine) => {
             let captured = in_values(cx, level, depth, &values_of(&env), false, next)?;
             Ok(captured.and(in_spine(cx, level, depth, &spine, next)?))

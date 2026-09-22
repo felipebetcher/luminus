@@ -3,8 +3,8 @@
 
 use std::marker::PhantomData;
 
-use crate::ids::{CtorId, FixId, GlobalId, Ix, LetId, LevelId, Mark, MatchId};
-use crate::ids::{MetaId, Name, NatId, StrId, TelescopeId, TermId, TypeConId};
+use crate::ids::{CertificateId, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, LevelId};
+use crate::ids::{Mark, MatchId, MetaId, Name, NatId, StrId, TelescopeId, TermId, TypeConId};
 
 /// A run of neighbours in one side vector of the store. It is four bytes for
 /// the first and four for the count, and the type says what it points at.
@@ -137,6 +137,23 @@ pub enum Term {
     U64(u64),
     /// A string literal, by the bytes the store holds.
     Str(StrId),
+    /// A hole the checker decided (`lang.md` section 3). Its parts are in the
+    /// store under the id.
+    Decided(DecidedId),
+}
+
+/// A hole the checker decided: what it proves, and the evidence for it.
+///
+/// The goal is a closed type, so the term stands wherever it is put. A hole
+/// that stood under locals is decided as a function of them: the goal is then
+/// the `Pi` over those locals and the term is applied to them.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct DecidedData {
+    /// What the hole proves, closed.
+    pub goal: TermId,
+    /// The evidence. `None` until M4 builds one, and until then the checker
+    /// takes the goal on trust.
+    pub certificate: Option<CertificateId>,
 }
 
 /// One binder of a telescope. In a telescope the type of binder `i` is under
