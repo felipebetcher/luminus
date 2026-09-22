@@ -10,6 +10,7 @@ use lus_core::check::recursion::{check_globals, check_term};
 use lus_core::check::{CheckCode, CheckError, Datum};
 use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, Mark, Origin, TermId, TypeConId};
+use lus_core::level::LevelGraph;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, FixData, FixKind, LetData, Term, Unfold};
 use lus_core::testing::{Arm, Prelude};
@@ -78,14 +79,16 @@ fn define(p: &mut Prelude, name: &str, binders: &[Binder], body: TermId) -> Glob
 
 /// The errors of a definition.
 fn check(p: &mut Prelude, global: GlobalId) -> Vec<CheckError> {
-    let cx = p.b.take_cx();
-    ok(check_globals(&cx, &[global]))
+    let mut cx = p.b.take_cx();
+    let mut levels = LevelGraph::new();
+    ok(check_globals(&mut cx, &mut levels, &[global]))
 }
 
 /// The errors of a term that no global holds.
 fn check_in(p: &mut Prelude, term: TermId) -> Vec<CheckError> {
-    let cx = p.b.take_cx();
-    ok(check_term(&cx, term))
+    let mut cx = p.b.take_cx();
+    let mut levels = LevelGraph::new();
+    ok(check_term(&mut cx, &mut levels, term))
 }
 
 // ---- terms that stand at a place of their own --------------------------------
@@ -148,8 +151,11 @@ fn add_recurses_on_its_first_argument() {
     // `add` as `prelude.lus` writes it: `succ(a1) => succ(add(a1, b))`.
     let mut p = Prelude::new(false);
     let add = p.add;
-    let cx = p.b.take_cx();
-    assert_eq!(ok(check_globals(&cx, &[add])), Vec::new());
+    let mut cx = p.b.take_cx();
+    assert_eq!(
+        ok(check_globals(&mut cx, &mut LevelGraph::new(), &[add])),
+        Vec::new()
+    );
 }
 
 #[test]
@@ -429,15 +435,22 @@ fn parity(structural: bool) -> (Prelude, GlobalId, GlobalId) {
 #[test]
 fn a_cycle_of_two_globals_recurses_on_a_piece() {
     let (mut p, even, odd) = parity(true);
-    let cx = p.b.take_cx();
-    assert_eq!(ok(check_globals(&cx, &[even, odd])), Vec::new());
+    let mut cx = p.b.take_cx();
+    assert_eq!(
+        ok(check_globals(&mut cx, &mut LevelGraph::new(), &[even, odd])),
+        Vec::new()
+    );
 }
 
 #[test]
 fn a_cycle_that_passes_the_parameter_on_is_refused() {
     let (mut p, even, odd) = parity(false);
-    let cx = p.b.take_cx();
-    let error = only(ok(check_globals(&cx, &[even, odd])));
+    let mut cx = p.b.take_cx();
+    let error = only(ok(check_globals(
+        &mut cx,
+        &mut LevelGraph::new(),
+        &[even, odd],
+    )));
     assert_eq!(error.code, CheckCode::NotStructural);
 }
 
@@ -790,16 +803,156 @@ fn a_term_that_is_nested_too_deep_is_an_error_and_not_a_crash() {
     for _ in 0..12_000 {
         term = p.b.proj(term, 0, "first");
     }
-    let cx = p.b.take_cx();
-    assert_eq!(check_term(&cx, term), Err(CoreError::TooDeep));
+    let mut cx = p.b.take_cx();
+    assert_eq!(
+        check_term(&mut cx, &mut LevelGraph::new(), term),
+        Err(CoreError::TooDeep)
+    );
 }
 
 #[test]
 fn a_global_the_signature_does_not_hold_is_an_error_and_not_a_crash() {
     let mut p = Prelude::new(false);
-    let cx = p.b.take_cx();
+    let mut cx = p.b.take_cx();
     assert_eq!(
-        check_globals(&cx, &[GlobalId::new(99)]),
+        check_globals(&mut cx, &mut LevelGraph::new(), &[GlobalId::new(99)]),
         Err(CoreError::BadId)
     );
+}
+
+// ---- what a branch teaches ---------------------------------------------------
+
+/// `Same(a: Nat)` with the index `b: Nat` and the one constructor
+/// `same: Same(a, a)`, which is the shape that makes a branch say that two
+/// numbers are one (`lang.md` 2.6).
+fn same_type(p: &mut Prelude) -> (TypeConId, CtorId) {
+    let nat_ty = p.nat_ty;
+    let a = p.b.binder(Mark::Erased, "a", nat_ty);
+    let b = p.b.binder(Mark::Erased, "b", nat_ty);
+    let id = p.b.declare_type("Same", &[a], &[b]);
+    // The result index of `same` is the parameter, which is index 0 there.
+    let a_var = p.b.var(0);
+    let ctor = p.b.declare_ctor(id, "same", &[], &[a_var]);
+    (id, ctor)
+}
+
+/// The call `f(m, m, e)` as it stands under `[n, m, e, f, n1]`.
+fn call_on_m(p: &mut Prelude) -> TermId {
+    let itself = p.b.var(1);
+    let first = p.b.var(3);
+    let second = p.b.var(3);
+    let third = p.b.var(2);
+    p.b.app(itself, &[first, second, third])
+}
+
+/// `f(n, m, e: Same(succ(m), n))`, which calls itself on `m` inside the branch
+/// where the equation says that `m` is the predecessor of `n`.
+///
+/// When `refines` is false the same call stands where nothing was said, so
+/// nothing says it goes down.
+fn a_call_on_what_a_branch_taught(refines: bool) -> (Prelude, GlobalId) {
+    let mut p = Prelude::new(false);
+    let (same, same_of) = same_type(&mut p);
+    let nat_ty = p.nat_ty;
+    let n = nat(&mut p, "n");
+    let m = nat(&mut p, "m");
+    // Under [n, m]: `m` is index 0 and `n` is index 1.
+    let m_var = p.b.var(0);
+    let succ_term = p.b.ctor(p.succ);
+    let bound = p.b.app(succ_term, &[m_var]);
+    let n_var = p.b.var(1);
+    let same_ty = p.b.type_con(same);
+    let witness = p.b.app(same_ty, &[bound, n_var]);
+    let e = p.b.binder(Mark::Erased, "e", witness);
+    let binders = [n, m, e];
+    let pi = p.b.pi(&binders, nat_ty);
+
+    let inner = call_on_m(&mut p);
+    let scrutinee = p.b.var(2);
+    let arms = [Arm {
+        ctor: Some(same_of),
+        names: &[],
+        body: inner,
+    }];
+    let taught =
+        p.b.match_full(scrutinee, Some(same), "w", nat_ty, &arms, None);
+    let on_succ = match refines {
+        true => taught,
+        false => call_on_m(&mut p),
+    };
+    // Under [n, m, e, f]: `n` is index 3.
+    let on_zero = p.b.ctor(p.zero);
+    let scrutinee = p.b.var(3);
+    let body = on_nat(&mut p, scrutinee, on_zero, on_succ);
+    let value = p.b.fix("f", &binders, nat_ty, body, Unfold::Transparent);
+    let global = p.b.define("f", pi, value);
+    (p, global)
+}
+
+#[test]
+fn a_call_on_a_variable_a_branch_made_a_piece_goes_down() {
+    let (mut p, global) = a_call_on_what_a_branch_taught(true);
+    assert_eq!(check(&mut p, global), Vec::new());
+}
+
+#[test]
+fn the_same_call_with_no_branch_to_teach_it_is_refused() {
+    let (mut p, global) = a_call_on_what_a_branch_taught(false);
+    let error = only(check(&mut p, global));
+    assert_eq!(error.code, CheckCode::NotStructural);
+}
+
+// ---- a hole is no place a name stands ---------------------------------------
+
+#[test]
+fn the_name_of_a_loop_in_the_arguments_of_a_hole_is_no_occurrence() {
+    // A hole is a goal applied to everything in scope, the loop's own name
+    // included. Nothing of that is written in the source.
+    let mut p = Prelude::new(false);
+    let nat_ty = p.nat_ty;
+    let x = nat(&mut p, "x");
+    // Under [x, l]: the name is index 0 and `x` is index 1.
+    let goal = p.b.ctor(p.zero);
+    let hole = p.b.decided(goal);
+    let itself = p.b.var(0);
+    let carried = p.b.var(1);
+    let proof = p.b.app(hole, &[itself, carried]);
+    // Under the binding the name is index 1 and `x` is index 2.
+    let head = p.b.var(1);
+    let passed = p.b.var(2);
+    let call = p.b.app(head, &[passed]);
+    let body = p.b.let_in("proof", nat_ty, proof, call);
+    let fix =
+        p.b.fix_of_kind("l", FixKind::Loop, &[x], nat_ty, body, Unfold::Opaque);
+    let first = p.b.ctor(p.zero);
+    let term = p.b.app(fix, &[first]);
+    assert_eq!(check_in(&mut p, term), Vec::new());
+}
+
+// ---- a loop with no state ----------------------------------------------------
+
+#[test]
+fn a_loop_with_no_state_is_the_fix_itself_and_its_name_is_a_call() {
+    // `loop spin() unbounded { spin(); }` is the bare `Fix`, and the name
+    // standing alone in its body is that loop called with no argument
+    // (`lang.md` 2.14).
+    let mut p = Prelude::new(false);
+    let nat_ty = p.nat_ty;
+    let body = p.b.var(0);
+    let term =
+        p.b.fix_of_kind("spin", FixKind::Loop, &[], nat_ty, body, Unfold::Opaque);
+    assert_eq!(check_in(&mut p, term), Vec::new());
+}
+
+#[test]
+fn a_loop_with_no_state_still_owes_the_tail_position() {
+    let mut p = Prelude::new(false);
+    let nat_ty = p.nat_ty;
+    let itself = p.b.var(0);
+    let succ_term = p.b.ctor(p.succ);
+    let body = p.b.app(succ_term, &[itself]);
+    let term =
+        p.b.fix_of_kind("spin", FixKind::Loop, &[], nat_ty, body, Unfold::Opaque);
+    let error = only(check_in(&mut p, term));
+    assert_eq!(error.code, CheckCode::NotInTailPosition);
 }

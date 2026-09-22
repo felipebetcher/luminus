@@ -14,6 +14,7 @@ use lus_core::conv::{Conv, ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval, force};
 use lus_core::ids::{DecidedId, Lvl, Mark, MetaId, Origin, TermId, TypeConId};
+use lus_core::level::LevelGraph;
 use lus_core::meta::{MetaMode, MetaStore};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::Term;
@@ -380,8 +381,8 @@ fn a_decided_hole_that_holds_a_spinner_in_its_goal_still_ends() {
 fn recursion_finds_no_call_in_a_decided_hole() {
     let mut g = Goals::new();
     let hole = g.hole(1, 2);
-    let cx = g.p.b.take_cx();
-    assert!(ok(check_term(&cx, hole)).is_empty());
+    let mut cx = g.p.b.take_cx();
+    assert!(ok(check_term(&mut cx, &mut LevelGraph::new(), hole)).is_empty());
 }
 
 #[test]

@@ -37,10 +37,11 @@ type Found = (String, u32, String);
 /// disagrees, so a case that starts passing, or one that breaks, is seen here.
 const WAITS: &[(&str, &str)] = &[(
     "an_unbounded_loop_in_a_type",
-    "a defect of usage: the declared type of a binding is an erased \
-         position and is not scanned for what may not end; and a loop of no \
-         state written in a type elaborates to its bare name, which recursion \
-         reads as the name used as a value",
+    "LUS5003 comes, at the binding the case marks, and LUS4001 comes at the \
+         same place and is reported instead: the value of the binding mentions \
+         the loop, so the binding is `1` and it is never used. One definition \
+         reports one error (`lang.md` section 10), and of two at one place the \
+         lower code wins",
 )];
 
 #[test]

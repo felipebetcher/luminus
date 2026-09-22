@@ -243,6 +243,9 @@ struct Walk<'a> {
     /// False in an iteration whose errors are thrown away: the fixed point of
     /// `lang.md` 2.14, and the shadow count for its repeated first value.
     report: bool,
+    /// The nearest place the source wrote around where the walk stands. An
+    /// error about a term the checker wrote again points here.
+    standing: Origin,
     /// How the branches of a `match` are put together here.
     joining: Joining,
     /// The binding whose value is counted at `Many`, which an error about a
@@ -274,6 +277,7 @@ impl<'a> Walk<'a> {
             loops: Vec::new(),
             errors: Vec::new(),
             report: true,
+            standing: Origin::CHECKER,
             joining: Joining::Join,
             binding_origin: None,
             alias_blame: None,
@@ -400,6 +404,20 @@ impl<'a> Walk<'a> {
     /// Counts one term at a scale, the product of the marks of the positions
     /// around it (`lang.md` 1.1).
     fn count(&mut self, term: TermId, scale: Mark, rec: u32) -> Result<Flow, CoreError> {
+        // The nearest place the source wrote, which is where an error about
+        // something the checker wrote again points.
+        let before = self.standing;
+        let origin = self.origin_of(term);
+        if !origin.is_checker() {
+            self.standing = origin;
+        }
+        let flow = self.counted(term, scale, rec);
+        self.standing = before;
+        flow
+    }
+
+    /// The walk itself, under the place [`Walk::count`] remembered.
+    fn counted(&mut self, term: TermId, scale: Mark, rec: u32) -> Result<Flow, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
@@ -456,10 +474,32 @@ impl<'a> Walk<'a> {
     /// A term at scale `Erased`: nothing is counted, and it is only read for
     /// what may not end, which is LUS5003 (`lang.md` 2.8).
     fn erased_position(&mut self, term: TermId, rec: u32) -> Result<(), CoreError> {
+        let at = self.origin_of(term);
+        let at = match at.is_checker() {
+            true => self.standing,
+            false => at,
+        };
+        self.erased_position_at(term, at, rec)
+    }
+
+    /// The same, with the place to point at when the loop inside has none of
+    /// its own. The declared type of a binding is written again by the
+    /// checker, so nothing in it stands anywhere a reader could look; the
+    /// error then points at the binding that holds it.
+    fn erased_position_at(
+        &mut self,
+        term: TermId,
+        fallback: Origin,
+        rec: u32,
+    ) -> Result<(), CoreError> {
         let found = term_may_not_end_at(self.cx.store(), self.info, term, rec)?;
         if let Some(origin) = found {
+            let at = match origin.is_checker() {
+                true => fallback,
+                false => origin,
+            };
             self.push_error(UsageError {
-                error: CheckError::new(origin, CheckCode::MayNotEndInErasedPosition),
+                error: CheckError::new(at, CheckCode::MayNotEndInErasedPosition),
                 kind: None,
             });
         }
@@ -745,7 +785,7 @@ impl<'a> Walk<'a> {
         rec: u32,
     ) -> Result<Flow, CoreError> {
         let data = self.cx.store().let_data(id).ok_or(CoreError::BadId)?;
-        self.erased_position(data.ty, rec)?;
+        self.erased_position_at(data.ty, origin, rec)?;
         let env = self.locals.env().clone();
         let ty = eval_at(self.cx, &env, data.ty, rec)?;
         let value = eval_at(self.cx, &env, data.value, rec)?;
@@ -1550,7 +1590,15 @@ impl<'a> Walk<'a> {
     /// Whether the type of a scrutinee has at most one constructor with every
     /// field erased, which is what rule 5 of `lang.md` 1.3 allows a runtime
     /// `match` on an erased value to be.
+    ///
+    /// A `match` with no branch and no catch-all is a refutation: it looks at
+    /// nothing, so nothing of the value is read and the rule is met whatever
+    /// the type has. The other half of rule 5, a type with no size whose
+    /// constructors the checker has to count, waits on `lang.md` 3.3.
     fn subsingleton(&mut self, data: &MatchData, rec: u32) -> Result<bool, CoreError> {
+        if data.branches.is_empty() && data.default.is_none() {
+            return Ok(true);
+        }
         let ty = type_of_at(self.cx, self.levels, &mut self.locals, data.scrutinee, rec)?;
         let telescope = match force_at(self.cx, ty, rec)? {
             Value::TupleTy(closure, _) => closure.telescope,

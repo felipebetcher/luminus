@@ -1,31 +1,10 @@
-error[LUS5001]: recursion is not structural
-   --> examples/prelude.lus:300:47
-    |
-300 |             le_refl => acc(function (lower) { acc_below(lower); }),
-    |                                               ^^^^^^^^^^^^^^^^
-    = call: acc_below(#0)
-    = name: acc_below
-    = argument: #0
-note: add `decreases` to the function, or write a `loop`
-   --> examples/prelude.lus:300:47
-
-error[LUS4003]: a runtime match on an erased value
-   --> examples/prelude.lus:443:16
-    |
-443 |         nil => match in_bounds { },
-    |                ^^^^^^^^^^^^^^^^^^^
-    = value: in_bounds
-    = type: Le
-
-error[LUS3002]: an equality hole fails: this hole has to prove `append(items, nil)` equal to `items`
+error[LUS3002]: an equality hole fails: this hole has to prove `Eq(List(u64), append(items, nil), items)`
   --> compiler/tests/holes/fail/an_equality_that_needs_a_lemma/main.lus:11:5
    |
 11 |     _;   //~ ERROR LUS3002
    |     ^
-   = left: append(items, nil)
-   = right: items
+   = goal: Eq(List(u64), append(items, nil), items)
    = hypotheses: 
-   = difference: at = the whole type, left = match items { nil => nil, cons(head, tail) => cons(head, append(tail, nil)), }, right = items
-note: the value `append(items, nil)` could not be brought to normal form, so the closure did not read it
+note: this build cannot decide holes yet
   --> compiler/tests/holes/fail/an_equality_that_needs_a_lemma/main.lus:11:5
-3 errors
+1 error

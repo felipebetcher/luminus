@@ -2305,3 +2305,17 @@ fn a_let_id_the_pass_never_met_keeps_the_erased_mark() {
     assert_eq!(run.let_mark(0), None);
     assert_eq!(run.info.let_marks, Vec::<Mark>::new());
 }
+
+/// An empty `match` is a refutation: it looks at nothing, so rule 5 of
+/// `lang.md` 1.3 lets it stand on an erased value of any type. This is `nth`
+/// of the prelude, which refutes an erased `Lt(index, zero)`.
+#[test]
+fn a_runtime_match_with_no_branch_on_an_erased_value_is_allowed() {
+    let mut s = Setup::new();
+    let d = s.b.binder(Mark::Erased, "d", s.two_ty);
+    let scrutinee = var(&mut s.b, 0, 2);
+    let body = match_at(&mut s.b, 30, scrutinee, Some(s.two), s.num, &[], None);
+    let body = s.b.lam(&[d], body);
+    let mut run = Run::of(s);
+    assert_eq!(run.errors(body), Vec::new());
+}

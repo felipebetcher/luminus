@@ -24,12 +24,14 @@ use crate::ids::{GlobalId, Lvl, Mark, Origin, TermId};
 use crate::level::LevelGraph;
 use crate::signature::GlobalKind;
 use crate::term::Binder;
-use crate::value::{Env, Value};
+use crate::value::{Elim, Env, Head, Value};
 
 /// Whether a type has no size (`lang.md` 3.3), asked of a value that stands
-/// under that many variables. The driver answers it, and the pass never
-/// looks inside a type for it.
-pub type NoSize<'a> = dyn Fn(&mut Cx, &mut LevelGraph, Lvl, &Value) -> Result<bool, CoreError> + 'a;
+/// under that many variables, with the types that a hypothesis in scope says
+/// have no size. The driver answers it, and the pass never looks inside a
+/// type for it.
+pub type NoSize<'a> =
+    dyn Fn(&mut Cx, &mut LevelGraph, Lvl, &Value, &[Value]) -> Result<bool, CoreError> + 'a;
 
 /// What the chain of LUS4002 says about one link (`lang.md` section 10).
 const WHY: &str = "what makes it erased";
@@ -310,6 +312,11 @@ fn open_pi(cx: &Cx, value: Value, level: u32, depth: u32) -> Result<Opened, Core
 /// every one of those has no size, and is erased when one of them has one
 /// (`lang.md` 1.2). An erased binder is no runtime binder: nothing of it is
 /// there to hand over.
+///
+/// A binder whose type is `NoSize(X)`, or a function that gives one, is a
+/// hypothesis: it says that `X` has no size (`lang.md` 3.3, the last rule).
+/// The binders before the one being asked about are read for those, and the
+/// result is asked under every one of them.
 fn axiom_size(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -319,6 +326,7 @@ fn axiom_size(
     let mut result = ty;
     let mut value = eval_at(cx, &Env::empty(), ty, 0)?;
     let mut level = 0u32;
+    let mut known: Vec<Value> = Vec::new();
     for depth in 0..MAX_DEPTH {
         let (binders, open, next) = match open_pi(cx, value, level, depth)? {
             Opened::Function {
@@ -331,7 +339,7 @@ fn axiom_size(
                 (binders, open, value)
             }
             Opened::Done(value) => {
-                if no_size(cx, levels, Lvl(level), &value)? {
+                if no_size(cx, levels, Lvl(level), &value, &known)? {
                     return Ok(None);
                 }
                 return Ok(Some(Cause {
@@ -341,29 +349,81 @@ fn axiom_size(
                 }));
             }
         };
+        let mut owed: Option<Cause> = None;
         for (place, (binder, open)) in binders.iter().zip(open.iter()).enumerate() {
-            if binder.mark == Mark::Erased {
-                continue;
-            }
+            let under = Lvl(level.saturating_add(u32::try_from(place).unwrap_or(u32::MAX)));
             // Forced, so that a type written under another name is the type it
             // stands for and not a name the answer does not know. The type of
             // binder `place` stands under the binders before it.
-            let under = Lvl(level.saturating_add(u32::try_from(place).unwrap_or(u32::MAX)));
             let forced = force_at(cx, open.ty.clone(), depth)?;
-            if no_size(cx, levels, under, &forced)? {
-                continue;
+            if binder.mark != Mark::Erased
+                && owed.is_none()
+                && !no_size(cx, levels, under, &forced, &known)?
+            {
+                owed = Some(Cause {
+                    at: cx.store().origin(binder.ty).unwrap_or_default(),
+                    what: PARAMETER,
+                    names: None,
+                });
             }
-            return Ok(Some(Cause {
-                at: cx.store().origin(binder.ty).unwrap_or_default(),
-                what: PARAMETER,
-                names: None,
-            }));
+            gather(cx, &forced, under, &mut known, depth)?;
+        }
+        if let Some(cause) = owed {
+            return Ok(Some(cause));
         }
         level = level.saturating_add(u32::try_from(binders.len()).unwrap_or(u32::MAX));
         value = next;
     }
     // A type nested that deep is one no source wrote.
     Err(CoreError::TooDeep)
+}
+
+/// Reads one binder as a hypothesis. `NoSize(X)` says that `X` has no size,
+/// and `function (..) -> NoSize(X)` says it of the `X` its result names, under
+/// fresh variables for its own binders (`lang.md` 3.3).
+fn gather(
+    cx: &Cx,
+    ty: &Value,
+    level: Lvl,
+    known: &mut Vec<Value>,
+    depth: u32,
+) -> Result<(), CoreError> {
+    let mut value = ty.clone();
+    let mut under = level.0;
+    for step in 0..MAX_DEPTH {
+        match open_pi(cx, value, under, depth.saturating_add(step))? {
+            Opened::Function {
+                binders,
+                value: next,
+                ..
+            } => {
+                under = under.saturating_add(u32::try_from(binders.len()).unwrap_or(u32::MAX));
+                value = next;
+            }
+            Opened::Done(done) => {
+                if let Some(subject) = subject_of(cx, &done) {
+                    known.push(subject);
+                }
+                return Ok(());
+            }
+        }
+    }
+    Err(CoreError::TooDeep)
+}
+
+/// The type a `NoSize(X)` speaks of, or nothing when the value is not one.
+fn subject_of(cx: &Cx, value: &Value) -> Option<Value> {
+    let declared = cx.signature().builtins().no_size?;
+    let Value::Rigid(Head::Global(id), spine) = value else {
+        return None;
+    };
+    if *id != declared {
+        return None;
+    }
+    match spine.as_slice() {
+        [Elim::App(args)] => args.first().cloned(),
+        _ => None,
+    }
 }
 
 /// Whether the type of a definition ends in a `Sort`: the definition gives a

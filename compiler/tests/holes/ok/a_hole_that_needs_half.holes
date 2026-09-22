@@ -1,4 +1,1 @@
-hole compiler/tests/holes/ok/a_hole_that_needs_half/main.lus:15:26
-  goal Lt(half(nat(n)), nat(n))
-  hypothesis positive: Lt(0, nat(n))
-  decided
+open hole: compiler/tests/holes/ok/a_hole_that_needs_half/main.lus:15:26 Lt(half(nat(n)), nat(n))

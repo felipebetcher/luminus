@@ -57,7 +57,7 @@ fn at(values: &[Value], place: usize) -> Value {
 
 /// Whether the type has no size, with nothing assumed.
 fn judge(cx: &mut Cx, levels: &mut LevelGraph, depth: u32, ty: &Value) -> NoSize {
-    ok(no_size(cx, levels, Lvl(depth), ty, &[]))
+    ok(no_size(cx, levels, Lvl(depth), ty, &[], &[]))
 }
 
 /// The same, with type formers that count as having no size.
@@ -68,7 +68,7 @@ fn judge_with(
     ty: &Value,
     assume: &[TypeConId],
 ) -> NoSize {
-    ok(no_size(cx, levels, Lvl(depth), ty, assume))
+    ok(no_size(cx, levels, Lvl(depth), ty, assume, &[]))
 }
 
 /// Why the type has a size, or a test that fails because it has none.
@@ -634,7 +634,7 @@ fn a_type_that_never_stops_unfolding_is_too_deep_and_not_a_hang() {
     let ty = b.tuple_ty(&[cell]);
     let (mut cx, mut levels, values) = settle(b, &[ty], 0);
     assert_eq!(
-        no_size(&mut cx, &mut levels, Lvl(0), &at(&values, 0), &[]).err(),
+        no_size(&mut cx, &mut levels, Lvl(0), &at(&values, 0), &[], &[]).err(),
         Some(CoreError::TooDeep)
     );
 }
@@ -652,12 +652,13 @@ fn a_caller_that_has_gone_deep_enough_gets_an_error() {
             Lvl(0),
             &ty,
             &[],
+            &[],
             MAX_DEPTH / 2
         ))
         .is_yes()
     );
     assert_eq!(
-        no_size_at(&mut cx, &mut levels, Lvl(0), &ty, &[], MAX_DEPTH).err(),
+        no_size_at(&mut cx, &mut levels, Lvl(0), &ty, &[], &[], MAX_DEPTH).err(),
         Some(CoreError::TooDeep)
     );
 }
@@ -668,12 +669,12 @@ fn an_id_the_signature_does_not_hold_is_an_error_and_not_a_panic() {
     let mut levels = LevelGraph::new();
     let former = Value::TypeCon(TypeConId::new(0), Vec::new().into());
     assert_eq!(
-        no_size(&mut cx, &mut levels, Lvl(0), &former, &[]).err(),
+        no_size(&mut cx, &mut levels, Lvl(0), &former, &[], &[]).err(),
         Some(CoreError::BadId)
     );
     let declared = Value::Rigid(Head::Global(GlobalId::new(0)), Vec::new());
     assert_eq!(
-        no_size(&mut cx, &mut levels, Lvl(0), &declared, &[]).err(),
+        no_size(&mut cx, &mut levels, Lvl(0), &declared, &[], &[]).err(),
         Some(CoreError::BadId)
     );
 }
@@ -693,4 +694,31 @@ fn a_fit_leaves_the_definitions_as_it_found_them() {
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
     assert!(matches!(why(&answer), SizeReason::TwoCtors(_)));
     assert_eq!(cx.def_count(), before);
+}
+
+// ---- a hypothesis in scope ---------------------------------------------------
+
+#[test]
+fn a_type_a_hypothesis_speaks_of_has_no_size() {
+    // The last rule of `lang.md` 3.3: `NoSize(T)` in scope says that a `T`
+    // occupies nothing, whatever the five rules would read of it. Here the
+    // type is an `extern`, which by rule 1 has a size.
+    let mut b = Builder::new();
+    let (_, block) = extern_type(&mut b, "Block");
+    let (mut cx, mut levels, values) = settle(b, &[block], 0);
+    let ty = at(&values, 0);
+    assert!(!judge(&mut cx, &mut levels, 0, &ty).is_yes());
+    let known = [ty.clone()];
+    assert!(ok(no_size(&mut cx, &mut levels, Lvl(0), &ty, &[], &known)).is_yes());
+}
+
+#[test]
+fn a_hypothesis_about_another_type_says_nothing() {
+    let mut b = Builder::new();
+    let (_, block) = extern_type(&mut b, "Block");
+    let (_, other) = extern_type(&mut b, "World");
+    let (mut cx, mut levels, values) = settle(b, &[block, other], 0);
+    let ty = at(&values, 0);
+    let known = [at(&values, 1)];
+    assert!(!ok(no_size(&mut cx, &mut levels, Lvl(0), &ty, &[], &known)).is_yes());
 }

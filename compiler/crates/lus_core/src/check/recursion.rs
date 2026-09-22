@@ -2,21 +2,31 @@
 //! parameter, a self name is never a value, and the name of a `loop` is
 //! called in tail position only.
 //!
-//! The pass reads terms and evaluates nothing. [`check_globals`] takes one
-//! cycle of forward declarations and [`check_term`] a term that no global
-//! holds. Every `Fix` inside is a pass of its own, and the walk of the
-//! definition around it still looks for the outer name in its body.
+//! [`check_globals`] takes one cycle of forward declarations and
+//! [`check_term`] a term that no global holds. Every `Fix` inside is a pass of
+//! its own, and the walk of the definition around it still looks for the outer
+//! name in its body.
+//!
+//! The pass reads terms, and replays each `match` the way typing does, so that
+//! a variable a branch made equal to a piece counts as one: in `acc_below` the
+//! branch `le_refl` says that `m` is the predecessor that the `succ` branch
+//! bound, and the call goes down on it (`lang.md` 2.6 and 2.8). A term the
+//! replay cannot type teaches nothing, and the walk goes on with what the term
+//! alone says, which only ever refuses more.
 //!
 //! What an error shows, by key: `call` is the call, `occurrence` the term
 //! where the name stands instead of being called, `name` the self name, and
 //! `argument` the argument that is not a piece. LUS5002 points at what runs
 //! after a call that is not in tail position as a related place.
 
+use super::typing::{Entered, Locals, enter_branch_at, type_of_at};
 use super::{CheckCode, CheckError, Datum};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::Cx;
-use crate::ids::{FixId, GlobalId, Ix, Lvl, Name, Origin, TermId};
-use crate::term::{BranchData, FixKind, Term, Unfold};
+use crate::eval::{Cx, eval_at};
+use crate::ids::{FixId, GlobalId, Ix, Lvl, Mark, Name, Origin, TelescopeId, TermId};
+use crate::level::LevelGraph;
+use crate::term::{BranchData, FixKind, MatchData, Term, Unfold};
+use crate::value::{Elim, Head, Value};
 
 /// How many ways of giving one parameter to each function of a cycle the pass
 /// tries before it gives up. One function never comes near it; a long cycle of
@@ -27,19 +37,27 @@ const MAX_CHOICES: u32 = 100_000;
 /// Checks one cycle of definitions: every call inside the cycle is structural,
 /// and no name of the cycle is used as a value. Every `Fix` in the bodies is
 /// checked too, each as a pass of its own.
-pub fn check_globals(cx: &Cx, cycle: &[GlobalId]) -> Result<Vec<CheckError>, CoreError> {
+pub fn check_globals(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    cycle: &[GlobalId],
+) -> Result<Vec<CheckError>, CoreError> {
     let group = globals_group(cx, cycle)?;
     let mut errors = Vec::new();
-    let fixes = check_group(cx, &group, true, &mut errors)?;
+    let fixes = check_group(cx, levels, &group, true, &mut errors)?;
     for fix in fixes {
-        check_fix(cx, fix, &mut errors)?;
+        check_fix(cx, levels, fix, &mut errors)?;
     }
     Ok(errors)
 }
 
 /// Checks a term that no global holds: every `Fix` in it is a pass of its own.
 /// A term has no self name, so nothing else is looked at here.
-pub fn check_term(cx: &Cx, term: TermId) -> Result<Vec<CheckError>, CoreError> {
+pub fn check_term(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    term: TermId,
+) -> Result<Vec<CheckError>, CoreError> {
     let group = Group {
         globals: Vec::new(),
         kind: FixKind::Function,
@@ -50,14 +68,15 @@ pub fn check_term(cx: &Cx, term: TermId) -> Result<Vec<CheckError>, CoreError> {
             arity: 0,
             root: term,
             scope: 0,
+            locals: Some(Locals::new()),
             self_level: None,
             params: Vec::new(),
         }],
     };
     let mut errors = Vec::new();
-    let fixes = check_group(cx, &group, true, &mut errors)?;
+    let fixes = check_group(cx, levels, &group, true, &mut errors)?;
     for fix in fixes {
-        check_fix(cx, fix, &mut errors)?;
+        check_fix(cx, levels, fix, &mut errors)?;
     }
     Ok(errors)
 }
@@ -74,6 +93,10 @@ struct Member {
     root: TermId,
     /// How many binders are in scope there.
     scope: u32,
+    /// Those binders with their types, which is what the replay of a `match`
+    /// reads. Nothing when the pass could not type them, and the walk then
+    /// reads no refinement at all.
+    locals: Option<Locals>,
     /// The level of the self name, when the name is a variable and not a
     /// global.
     self_level: Option<Lvl>,
@@ -114,7 +137,9 @@ fn globals_group(cx: &Cx, cycle: &[GlobalId]) -> Result<Group, CoreError> {
             name,
             arity,
             root: body,
+            // The body of a global stands under no binder.
             scope: 0,
+            locals: Some(Locals::new()),
             self_level: None,
             params,
         });
@@ -168,18 +193,41 @@ fn parameters(cx: &Cx, body: TermId, arity: u32) -> Result<Vec<Lvl>, CoreError> 
     Ok(levels)
 }
 
-/// The group of one `Fix`.
-fn fix_group(cx: &Cx, id: FixId) -> Result<Group, CoreError> {
-    let data = cx.store().fix_data(id).ok_or(CoreError::BadId)?;
+/// One `Fix` the walk met, with the scope it stands in.
+struct Inner {
+    /// Which `Fix` it is.
+    id: FixId,
+    /// The node that holds it, whose type is the type of its name.
+    term: TermId,
+    /// The binders in scope where it stands, or nothing when the walk around
+    /// it could not type them.
+    outer: Option<Locals>,
+}
+
+/// The group of one `Fix`: its own binders and its name come into the scope
+/// it stands in, which is where its body is walked.
+fn fix_group(cx: &mut Cx, levels: &mut LevelGraph, inner: &Inner) -> Result<Group, CoreError> {
+    let data = cx.store().fix_data(inner.id).ok_or(CoreError::BadId)?;
     let arity = cx.store().telescope_len(data.telescope);
+    let locals = fix_locals(cx, levels, inner, data.telescope);
+    // With no scope to stand on, the body is numbered from its own binders:
+    // a variable of the definition around it then points past the scope and
+    // is a piece of nothing, which is what it was before.
+    let base = match &locals {
+        Some(_) => inner.outer.as_ref().map_or(0, |outer| count(outer.len())),
+        None => 0,
+    };
     let member = Member {
         name: data.name,
         arity,
         root: data.body,
         // The body stands under the binders and then the function itself.
-        scope: arity.saturating_add(1),
-        self_level: Some(Lvl(arity)),
-        params: (0..arity).map(Lvl).collect(),
+        scope: base.saturating_add(arity).saturating_add(1),
+        locals,
+        self_level: Some(Lvl(base.saturating_add(arity))),
+        params: (0..arity)
+            .map(|step| Lvl(base.saturating_add(step)))
+            .collect(),
     };
     Ok(Group {
         globals: Vec::new(),
@@ -189,11 +237,45 @@ fn fix_group(cx: &Cx, id: FixId) -> Result<Group, CoreError> {
     })
 }
 
+/// The scope the body of a `Fix` stands in: what stands around it, its own
+/// binders, and then its name, whose type is the function type the `Fix`
+/// writes. Nothing when any of that does not evaluate.
+fn fix_locals(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    inner: &Inner,
+    telescope: TelescopeId,
+) -> Option<Locals> {
+    let outer = inner.outer.clone()?;
+    let name_type = type_of_at(cx, levels, &mut outer.clone(), inner.term, 0).ok()?;
+    let mut locals = outer;
+    open_telescope_into(cx, &mut locals, telescope)?;
+    locals.push_bound(name_type, Mark::Many);
+    Some(locals)
+}
+
+/// Brings every binder of a telescope into scope, each under the ones before
+/// it. Nothing when a type does not evaluate.
+fn open_telescope_into(cx: &Cx, locals: &mut Locals, telescope: TelescopeId) -> Option<()> {
+    let binders = cx.store().telescope(telescope)?.to_vec();
+    for binder in binders {
+        let env = locals.env().clone();
+        let ty = eval_at(cx, &env, binder.ty, 0).ok()?;
+        locals.push_bound(ty, binder.mark);
+    }
+    Some(())
+}
+
 /// Checks one `Fix`. The `Fix`es inside it were gathered already by the walk
 /// of the definition around it, so this one gathers nothing.
-fn check_fix(cx: &Cx, id: FixId, errors: &mut Vec<CheckError>) -> Result<(), CoreError> {
-    let group = fix_group(cx, id)?;
-    let _ = check_group(cx, &group, false, errors)?;
+fn check_fix(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    inner: Inner,
+    errors: &mut Vec<CheckError>,
+) -> Result<(), CoreError> {
+    let group = fix_group(cx, levels, &inner)?;
+    let _ = check_group(cx, levels, &group, false, errors)?;
     Ok(())
 }
 
@@ -201,24 +283,26 @@ fn check_fix(cx: &Cx, id: FixId, errors: &mut Vec<CheckError>) -> Result<(), Cor
 /// makes every call structural. Gives the `Fix`es the walk met when it
 /// gathers them.
 fn check_group(
-    cx: &Cx,
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
     group: &Group,
     gather: bool,
     errors: &mut Vec<CheckError>,
-) -> Result<Vec<FixId>, CoreError> {
+) -> Result<Vec<Inner>, CoreError> {
     let mut fixes = Vec::new();
     let mut calls = Vec::new();
     for at in 0..group.members.len() {
-        let mut walk = Walk::new(cx, group, at, true, gather, None)?;
+        let mut walk = Walk::new(cx, levels, group, at, true, gather, None)?;
         walk.run()?;
-        errors.append(&mut walk.errors);
-        fixes.append(&mut walk.fixes);
-        calls.push(walk.calls);
+        let (found, inner, made) = walk.take();
+        errors.extend(found);
+        fixes.extend(inner);
+        calls.push(made);
     }
     // An `unbounded` loop is the one recursion the core takes on trust
     // (`lang.md` 2.14), so no parameter has to decrease in it.
     if !group.opaque
-        && let Some(error) = structural(cx, group, &calls)?
+        && let Some(error) = structural(cx, levels, group, &calls)?
     {
         errors.push(error);
     }
@@ -249,7 +333,8 @@ fn passes(call: &Call, position: usize) -> bool {
 /// `found` holds the calls of each member as the first walk met them, which is
 /// what says whether the group recurses at all.
 fn structural(
-    cx: &Cx,
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
     group: &Group,
     found: &[Vec<Call>],
 ) -> Result<Option<CheckError>, CoreError> {
@@ -268,9 +353,10 @@ fn structural(
             under.push(found.get(at).cloned().unwrap_or_default());
         }
         for &level in &member.params {
-            let mut walk = Walk::new(cx, group, at, false, false, Some(level))?;
+            let mut walk = Walk::new(cx, levels, group, at, false, false, Some(level))?;
             walk.run()?;
-            under.push(walk.calls);
+            let (_, _, made) = walk.take();
+            under.push(made);
         }
         tables.push(under);
     }
@@ -373,6 +459,17 @@ enum Rank {
     Piece,
 }
 
+/// What a branch found when it was entered, so that leaving it puts the scope
+/// back as it was.
+struct Outside {
+    /// What every variable was worth before the branch taught anything.
+    ranks: Vec<Rank>,
+    /// How many binders the scope held, when the walk keeps one.
+    locals: Option<usize>,
+    /// How many local definitions were in force.
+    defs: u32,
+}
+
 /// Where a term stands in a `loop`: in tail position, or after the term whose
 /// origin this carries.
 #[derive(Clone, Copy)]
@@ -385,7 +482,8 @@ enum Tail {
 
 /// One walk over the body of one member.
 struct Walk<'a> {
-    cx: &'a Cx,
+    cx: &'a mut Cx,
+    levels: &'a mut LevelGraph,
     group: &'a Group,
     /// Which member's body is walked.
     at: usize,
@@ -393,6 +491,9 @@ struct Walk<'a> {
     root: TermId,
     /// How many binders are in scope there.
     scope: u32,
+    /// Those binders with their types. Nothing once the walk has met something
+    /// it cannot type, and it then reads no refinement.
+    locals: Option<Locals>,
     /// The level of the self name inside the body, when it is a variable.
     self_level: Option<Lvl>,
     /// True in the pass that reports what it finds. The passes that try a
@@ -407,13 +508,14 @@ struct Walk<'a> {
     /// What the walk found, in the order it found it.
     errors: Vec<CheckError>,
     calls: Vec<Call>,
-    fixes: Vec<FixId>,
+    fixes: Vec<Inner>,
 }
 
 impl<'a> Walk<'a> {
     /// A walk over the body of member `at`.
     fn new(
-        cx: &'a Cx,
+        cx: &'a mut Cx,
+        levels: &'a mut LevelGraph,
         group: &'a Group,
         at: usize,
         report: bool,
@@ -423,10 +525,12 @@ impl<'a> Walk<'a> {
         let member = group.members.get(at).ok_or(CoreError::BadId)?;
         Ok(Walk {
             cx,
+            levels,
             group,
             at,
             root: member.root,
             scope: member.scope,
+            locals: member.locals.clone(),
             self_level: member.self_level,
             report,
             gather,
@@ -436,6 +540,11 @@ impl<'a> Walk<'a> {
             calls: Vec::new(),
             fixes: Vec::new(),
         })
+    }
+
+    /// What the walk found, once it is done.
+    fn take(self) -> (Vec<CheckError>, Vec<Inner>, Vec<Call>) {
+        (self.errors, self.fixes, self.calls)
     }
 
     /// Walks the whole body, which is the first tail position of a loop
@@ -455,14 +564,20 @@ impl<'a> Walk<'a> {
         Lvl(u32::try_from(self.ranks.len()).unwrap_or(u32::MAX))
     }
 
-    /// Brings in a binder that is a parameter of the function when the pass
-    /// is trying that one.
-    fn push_binder(&mut self, level: Lvl) {
-        let rank = if self.parameter == Some(level) {
+    /// What a binder at this level is worth: the parameter the pass is trying,
+    /// or nothing.
+    fn rank_of_binder(&self, level: Lvl) -> Rank {
+        if self.parameter == Some(level) {
             Rank::Same
         } else {
             Rank::Plain
-        };
+        }
+    }
+
+    /// Brings in a binder that the scope already holds, which is what the body
+    /// of a member starts under.
+    fn push_binder(&mut self, level: Lvl) {
+        let rank = self.rank_of_binder(level);
         self.ranks.push(rank);
     }
 
@@ -470,6 +585,67 @@ impl<'a> Walk<'a> {
     /// branch binds.
     fn push(&mut self, rank: Rank) {
         self.ranks.push(rank);
+    }
+
+    /// Brings in a variable the walk opened itself, with the type the replay
+    /// of a `match` needs. A type that does not evaluate ends the replay for
+    /// the rest of this walk.
+    fn push_typed(&mut self, rank: Rank, ty: TermId, mark: Mark, rec: u32) {
+        self.ranks.push(rank);
+        let Some(mut locals) = self.locals.take() else {
+            return;
+        };
+        let env = locals.env().clone();
+        if let Ok(value) = eval_at(self.cx, &env, ty, rec) {
+            locals.push_bound(value, mark);
+            self.locals = Some(locals);
+        }
+    }
+
+    /// The same for a value the walk already has, which is the name of a local
+    /// function or the binder of a motive.
+    fn push_value(&mut self, rank: Rank, ty: Option<Value>, mark: Mark) {
+        self.ranks.push(rank);
+        let (Some(mut locals), Some(ty)) = (self.locals.take(), ty) else {
+            return;
+        };
+        locals.push_bound(ty, mark);
+        self.locals = Some(locals);
+    }
+
+    /// Brings in a binding, which is transparent: what it stands for is in
+    /// scope with it (`lang.md` 2.2).
+    fn push_binding(&mut self, rank: Rank, ty: TermId, value: TermId, rec: u32) {
+        self.ranks.push(rank);
+        let Some(mut locals) = self.locals.take() else {
+            return;
+        };
+        let env = locals.env().clone();
+        let (Ok(ty), Ok(value)) = (
+            eval_at(self.cx, &env, ty, rec),
+            eval_at(self.cx, &env, value, rec),
+        ) else {
+            return;
+        };
+        locals.push_defined(ty, value);
+        self.locals = Some(locals);
+    }
+
+    /// Leaves every binder past `len`.
+    fn truncate(&mut self, len: usize) {
+        self.ranks.truncate(len);
+        if let Some(locals) = self.locals.as_mut() {
+            locals.truncate(len);
+        }
+    }
+
+    /// The type of a term where the walk stands, or nothing when the walk
+    /// cannot find one.
+    fn type_of(&mut self, term: TermId, rec: u32) -> Option<Value> {
+        // On its own copy of the scope: a question that fails leaves nothing
+        // behind, and the walk goes on where it was.
+        let mut scratch = self.locals.clone()?;
+        type_of_at(self.cx, self.levels, &mut scratch, term, rec).ok()
     }
 
     /// The rank of a variable. One that points past the scope is a variable of
@@ -581,6 +757,42 @@ impl<'a> Walk<'a> {
         self.errors.push(error.note(note));
     }
 
+    /// The self name standing on its own. A `loop` with no state and no
+    /// measure is the `Fix` itself, so its name alone is that loop called with
+    /// no argument (`lang.md` 2.14); every other bare name is a value.
+    fn self_name(&mut self, id: TermId, origin: Origin, member: usize, tail: Tail) {
+        let arity = self.group.members.get(member).map_or(0, |one| one.arity);
+        if self.group.kind == FixKind::Loop && arity == 0 {
+            self.full_call(id, origin, member, tail, Vec::new());
+            return;
+        }
+        self.not_a_value(origin, member, id);
+    }
+
+    /// A call of the self name that carries every argument: in a loop it owes
+    /// tail position, and everywhere it is a call the choice of parameter is
+    /// weighed against.
+    fn full_call(
+        &mut self,
+        id: TermId,
+        origin: Origin,
+        member: usize,
+        tail: Tail,
+        args: Vec<(TermId, bool)>,
+    ) {
+        if self.group.kind == FixKind::Loop
+            && let Tail::No(after) = tail
+        {
+            self.late_call(origin, member, id, after);
+        }
+        self.calls.push(Call {
+            callee: member,
+            term: id,
+            origin,
+            args,
+        });
+    }
+
     /// A call of a loop that is not in tail position, with what runs after it.
     fn late_call(&mut self, origin: Origin, member: usize, id: TermId, after: Origin) {
         if !self.report {
@@ -600,6 +812,7 @@ impl<'a> Walk<'a> {
         if depth >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
+
         let term = self.cx.store().term(id).ok_or(CoreError::BadId)?;
         let origin = self.cx.store().origin(id).unwrap_or_default();
         let next = depth.saturating_add(1);
@@ -609,7 +822,7 @@ impl<'a> Walk<'a> {
         match term {
             Term::Var(ix) => {
                 if let Some(member) = self.var_self(ix) {
-                    self.not_a_value(origin, member, id);
+                    self.self_name(id, origin, member, tail);
                 }
             }
             Term::Global(global) => {
@@ -620,14 +833,15 @@ impl<'a> Walk<'a> {
             Term::App(fun, args) => self.app(id, origin, fun, args, tail, next)?,
             Term::Let(let_id) => {
                 let data = self.cx.store().let_data(let_id).ok_or(CoreError::BadId)?;
+                let mark = self.ranks.len();
                 self.term(data.ty, after, next)?;
                 self.term(data.value, after, next)?;
                 // A binding is transparent, so what the value is worth the
                 // name is worth (`lang.md` 2.8).
                 let rank = self.classify(data.value, next)?;
-                self.push(rank);
+                self.push_binding(rank, data.ty, data.value, next);
                 self.term(data.body, tail, next)?;
-                self.ranks.pop();
+                self.truncate(mark);
             }
             Term::Match(match_id) => self.match_on(match_id, after, tail, next)?,
             Term::Lam(telescope, body) => {
@@ -635,32 +849,39 @@ impl<'a> Walk<'a> {
                 self.telescope(telescope, next)?;
                 // The body of a lambda is never in tail position.
                 self.term(body, after, next)?;
-                self.ranks.truncate(mark);
+                self.truncate(mark);
             }
             Term::Pi(telescope, result) => {
                 let mark = self.ranks.len();
                 self.telescope(telescope, next)?;
                 self.term(result, after, next)?;
-                self.ranks.truncate(mark);
+                self.truncate(mark);
             }
             Term::TupleTy(telescope, _) => {
                 let mark = self.ranks.len();
                 self.telescope(telescope, next)?;
-                self.ranks.truncate(mark);
+                self.truncate(mark);
             }
             Term::Fix(fix_id) => {
                 if self.gather {
-                    self.fixes.push(fix_id);
+                    self.fixes.push(Inner {
+                        id: fix_id,
+                        term: id,
+                        outer: self.locals.clone(),
+                    });
                 }
+                // The name of the local function is a value of the function
+                // type the `Fix` writes, which typing finds from here.
+                let name_type = self.type_of(id, next);
                 let data = self.cx.store().fix_data(fix_id).ok_or(CoreError::BadId)?;
                 let mark = self.ranks.len();
                 self.telescope(data.telescope, next)?;
                 self.term(data.result, after, next)?;
                 // The body stands under the binders and then the function.
-                self.push(Rank::Plain);
+                self.push_value(Rank::Plain, name_type, Mark::Many);
                 // The body of an inner function is never in tail position.
                 self.term(data.body, after, next)?;
-                self.ranks.truncate(mark);
+                self.truncate(mark);
             }
             Term::Tuple(ty, fields) => {
                 self.term(ty, after, next)?;
@@ -685,7 +906,7 @@ impl<'a> Walk<'a> {
 
     /// The types of a telescope, each under the binders before it. The binders
     /// stay in scope: the caller truncates.
-    fn telescope(&mut self, id: crate::ids::TelescopeId, depth: u32) -> Result<(), CoreError> {
+    fn telescope(&mut self, id: TelescopeId, depth: u32) -> Result<(), CoreError> {
         let binders = self
             .cx
             .store()
@@ -696,7 +917,8 @@ impl<'a> Walk<'a> {
             let origin = self.cx.store().origin(binder.ty).unwrap_or_default();
             self.term(binder.ty, Tail::No(origin), depth)?;
             let level = self.depth();
-            self.push_binder(level);
+            let rank = self.rank_of_binder(level);
+            self.push_typed(rank, binder.ty, binder.mark, depth);
         }
         Ok(())
     }
@@ -711,6 +933,16 @@ impl<'a> Walk<'a> {
         tail: Tail,
         depth: u32,
     ) -> Result<(), CoreError> {
+        // A hole is a goal applied to everything in scope: what stands in the
+        // arguments is the scope the elaborator handed it and not something
+        // the source wrote, so no name in there is an occurrence and no call
+        // in there is a recursive call.
+        if matches!(
+            self.cx.store().term(fun),
+            Some(Term::Decided(_) | Term::Meta(_))
+        ) {
+            return Ok(());
+        }
         let args = self.cx.store().terms(args).to_vec();
         match self.callee(fun)? {
             Some(member) => {
@@ -718,22 +950,12 @@ impl<'a> Walk<'a> {
                 if args.len() as u64 != u64::from(arity) {
                     self.short_call(origin, member, id);
                 } else {
-                    if self.group.kind == FixKind::Loop
-                        && let Tail::No(after) = tail
-                    {
-                        self.late_call(origin, member, id, after);
-                    }
                     let mut recorded = Vec::with_capacity(args.len());
                     for &arg in &args {
                         let rank = self.classify(arg, depth)?;
                         recorded.push((arg, rank == Rank::Piece));
                     }
-                    self.calls.push(Call {
-                        callee: member,
-                        term: id,
-                        origin,
-                        args: recorded,
-                    });
+                    self.full_call(id, origin, member, tail, recorded);
                 }
             }
             None => self.term(fun, Tail::No(origin), depth)?,
@@ -758,9 +980,10 @@ impl<'a> Walk<'a> {
         self.term(data.scrutinee, after, depth)?;
         let mark = self.ranks.len();
         // The motive stands under one binder: the scrutinee.
-        self.push(Rank::Plain);
+        let subject = self.type_of(data.scrutinee, depth);
+        self.push_value(Rank::Plain, subject, Mark::Erased);
         self.term(data.motive, after, depth)?;
-        self.ranks.truncate(mark);
+        self.truncate(mark);
         // Taking the parameter, or a piece of it, apart gives pieces
         // (`lang.md` 2.6 and 2.8).
         let field = match self.classify(data.scrutinee, depth)? {
@@ -768,12 +991,9 @@ impl<'a> Walk<'a> {
             _ => Rank::Piece,
         };
         for branch in self.cx.store().branches(data.branches).to_vec() {
-            let fields = self.branch_fields(&branch)?;
-            for _ in 0..fields {
-                self.push(field);
-            }
+            let outside = self.enter(&data, &branch, field, depth)?;
             self.term(branch.body, tail, depth)?;
-            self.ranks.truncate(mark);
+            self.leave(outside);
         }
         // The catch-all binds nothing: the elaborator wrote its name as a
         // `Let` of the scrutinee inside the body (`lang.md` 2.6).
@@ -781,6 +1001,127 @@ impl<'a> Walk<'a> {
             self.term(default, tail, depth)?;
         }
         Ok(())
+    }
+
+    /// Goes into one branch: its fields come into scope as pieces of what the
+    /// `match` took apart, and what the branch teaches is read, so that a
+    /// variable the branch made equal to a piece is a piece too
+    /// (`lang.md` 2.6 and 2.8).
+    fn enter(
+        &mut self,
+        data: &MatchData,
+        branch: &BranchData,
+        field: Rank,
+        depth: u32,
+    ) -> Result<Outside, CoreError> {
+        let outside = Outside {
+            ranks: self.ranks.clone(),
+            locals: self.locals.as_ref().map(Locals::len),
+            defs: self.cx.def_count(),
+        };
+        let replayed = self.replay(data, branch, depth);
+        let fields = match &replayed {
+            Some(entered) => count(entered.fields.len()),
+            None => self.branch_fields(branch)?,
+        };
+        for _ in 0..fields {
+            self.push(field);
+        }
+        if replayed.is_some() {
+            self.refine();
+        }
+        Ok(outside)
+    }
+
+    /// Replays one branch the way typing does, and gives what it brought into
+    /// scope. Nothing when the walk has no scope to replay in, or when the
+    /// branch does not type: the walk then reads no refinement and pushes the
+    /// fields itself.
+    fn replay(&mut self, data: &MatchData, branch: &BranchData, depth: u32) -> Option<Entered> {
+        let mut locals = self.locals.take()?;
+        let entered = enter_branch_at(self.cx, self.levels, &mut locals, *data, *branch, depth);
+        self.locals = Some(locals);
+        entered.ok()
+    }
+
+    /// Reads what the branch taught. A definition is an equation, so a
+    /// variable the branch made equal to a piece is a piece, and so is the
+    /// one on the other side of the equation: `le_refl` says that `m` and the
+    /// predecessor `n1` are the same number, whichever of the two the replay
+    /// wrote down (`lang.md` 2.6). One equation may name what another made a
+    /// piece, so this repeats until nothing changes.
+    fn refine(&mut self) {
+        for _ in 0..self.ranks.len() {
+            let mut changed = false;
+            for place in 0..self.ranks.len() {
+                let Some(value) = self.cx.def(Lvl(count(place))).cloned() else {
+                    continue;
+                };
+                let here = self.ranks.get(place).copied().unwrap_or(Rank::Plain);
+                let there = self.rank_of_value(&value);
+                if here == Rank::Plain && there != Rank::Plain {
+                    changed |= self.set_rank(place, there);
+                }
+                // The value is the whole of another variable, so what one of
+                // them is worth the other is worth.
+                if here != Rank::Plain
+                    && let Value::Rigid(Head::Var(other), spine) = &value
+                    && spine.is_empty()
+                {
+                    changed |= self.set_rank(other.0 as usize, here);
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+    }
+
+    /// Gives a variable a rank it did not have. True when that changed
+    /// something, which is what says the walk has to look again.
+    fn set_rank(&mut self, place: usize, rank: Rank) -> bool {
+        match self.ranks.get_mut(place) {
+            Some(slot) if *slot == Rank::Plain => {
+                *slot = rank;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// What a value is worth, by the same rules as [`Walk::classify`] reads a
+    /// term. Only a variable, with fields taken of it and calls made on it,
+    /// can be a piece.
+    fn rank_of_value(&self, value: &Value) -> Rank {
+        let Value::Rigid(Head::Var(level), spine) = value else {
+            return Rank::Plain;
+        };
+        let mut rank = self
+            .ranks
+            .get(level.0 as usize)
+            .copied()
+            .unwrap_or(Rank::Plain);
+        for elim in spine {
+            rank = match elim {
+                // A field of the parameter, or of a piece of it, is a piece.
+                Elim::Proj(_, _) if rank != Rank::Plain => Rank::Piece,
+                // A piece of function type applied is a piece; the parameter
+                // itself applied is not.
+                Elim::App(_) if rank == Rank::Piece => Rank::Piece,
+                _ => Rank::Plain,
+            };
+        }
+        rank
+    }
+
+    /// Leaves a branch: the scope, what it taught and the ranks it changed are
+    /// the ones the `match` stands in again.
+    fn leave(&mut self, outside: Outside) {
+        self.ranks = outside.ranks;
+        self.cx.truncate_defs(outside.defs);
+        if let (Some(locals), Some(len)) = (self.locals.as_mut(), outside.locals) {
+            locals.truncate(len);
+        }
     }
 
     /// How many binders a branch brings in: the fields of its constructor, or
@@ -796,4 +1137,9 @@ impl<'a> Walk<'a> {
             }
         }
     }
+}
+
+/// A length as a `u32`. A program never writes more binders than that.
+fn count(length: usize) -> u32 {
+    u32::try_from(length).unwrap_or(u32::MAX)
 }

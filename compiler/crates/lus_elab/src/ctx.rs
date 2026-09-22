@@ -566,16 +566,24 @@ impl<'s> Ctx<'s> {
     }
 
     /// Where an origin points. The origin of the checker, and one of another
-    /// run, point at the definition being elaborated.
+    /// run, point at the definition being elaborated: the checker's names no
+    /// place, so it must not be read as the first site of the table.
     pub fn loc(&self, origin: Origin) -> Loc {
+        if origin.is_checker() {
+            return self.definition_loc();
+        }
         match self.origins.get(origin_index(origin)) {
             Some(site) => site.loc,
             None => self.definition_loc(),
         }
     }
 
-    /// The definition an origin was made in, when it was made in one.
+    /// The definition an origin was made in, when it was made in one. The
+    /// checker's origin was made in none.
     pub fn definition_of_origin(&self, origin: Origin) -> Option<&Definition> {
+        if origin.is_checker() {
+            return None;
+        }
         let site = self.origins.get(origin_index(origin))?;
         let at = site.definition?;
         self.definitions.get(at as usize)

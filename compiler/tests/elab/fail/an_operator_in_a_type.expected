@@ -1,26 +1,7 @@
-error[LUS5001]: recursion is not structural
-   --> examples/prelude.lus:300:47
-    |
-300 |             le_refl => acc(function (lower) { acc_below(lower); }),
-    |                                               ^^^^^^^^^^^^^^^^
-    = call: acc_below(#0)
-    = name: acc_below
-    = argument: #0
-note: add `decreases` to the function, or write a `loop`
-   --> examples/prelude.lus:300:47
-
-error[LUS4003]: a runtime match on an erased value
-   --> examples/prelude.lus:443:16
-    |
-443 |         nil => match in_bounds { },
-    |                ^^^^^^^^^^^^^^^^^^^
-    = value: in_bounds
-    = type: Le
-
 error[LUS2016]: an operator cannot be used here: in a type or an erased argument, where there is no statement to put it in front of
  --> compiler/tests/elab/fail/an_operator_in_a_type/main.lus:7:51
   |
 7 | axiom half_eq: function (* a: u64) -> Eq(Nat, nat(a / 2), half(nat(a)));   //~ ERROR LUS2016
   |                                                   ^^^^^
   = reason: in a type or an erased argument, where there is no statement to put it in front of
-3 errors
+1 error

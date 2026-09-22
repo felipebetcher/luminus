@@ -288,6 +288,17 @@ impl Setup {
     }
 }
 
+/// Whether two values are the same name applied to nothing, which is as much
+/// as this fixture compares.
+fn same_value(one: &Value, other: &Value) -> bool {
+    match (one, other) {
+        (Value::Rigid(Head::Global(left), first), Value::Rigid(Head::Global(right), second)) => {
+            left == right && first.is_empty() && second.is_empty()
+        }
+        _ => false,
+    }
+}
+
 /// The fixture moved into a context, with the tables the pass reads and
 /// writes.
 struct Run {
@@ -323,12 +334,18 @@ impl Run {
         let ids = self.no_size.clone();
         // A type of no size is one of the tokens, as `lang.md` 3.3 has them
         // for the library.
-        let no_size = move |_: &mut Cx, _: &mut LevelGraph, _: Lvl, value: &Value| {
-            Ok(match value {
-                Value::Rigid(Head::Global(id), spine) => spine.is_empty() && ids.contains(id),
-                _ => false,
-            })
-        };
+        // A type of no size is one of the tokens, or one that a hypothesis in
+        // scope speaks of (`lang.md` 3.3, the last rule).
+        let no_size =
+            move |_: &mut Cx, _: &mut LevelGraph, _: Lvl, value: &Value, known: &[Value]| {
+                if known.iter().any(|other| same_value(value, other)) {
+                    return Ok(true);
+                }
+                Ok(match value {
+                    Value::Rigid(Head::Global(id), spine) => spine.is_empty() && ids.contains(id),
+                    _ => false,
+                })
+            };
         check_group(
             &mut self.cx,
             &mut self.levels,
@@ -1197,4 +1214,81 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
         Ok(value) => value,
         Err(error) => panic!("the core said: {error}"),
     }
+}
+
+// ---- a hypothesis that says a type has no size -------------------------------
+
+/// `axiom NoSize: function (T: Type) -> Type;`, and the term that names it.
+/// The signature has to know it, because the pass reads a binder of that type
+/// as a hypothesis (`lang.md` 3.3, the last rule).
+fn with_no_size(s: &mut Setup) -> TermId {
+    let sort = s.b.sort();
+    let t = s.b.binder(Mark::Erased, "T", sort);
+    let sort = s.b.sort();
+    let ty = s.b.pi(&[t], sort);
+    let id = s.b.axiom("NoSize", ty);
+    s.b.signature.builtins_mut().no_size = Some(id);
+    s.b.global(id)
+}
+
+#[test]
+fn a_hypothesis_before_a_parameter_says_its_type_has_no_size() {
+    let mut s = Setup::new();
+    let head = with_no_size(&mut s);
+    // `axiom take: function (flat: NoSize(u64), 1 x: u64) -> Heap;`
+    let said = s.b.app(head, &[s.num]);
+    let flat = s.b.binder(Mark::Erased, "flat", said);
+    let x = s.b.binder(Mark::One, "x", s.num);
+    let ty = s.b.pi(&[flat, x], s.heap);
+    let take = s.b.axiom("take", ty);
+    let mut run = Run::of(s);
+    run.check(&[take]);
+    assert!(!run.erased(take));
+}
+
+#[test]
+fn a_hypothesis_after_the_parameter_it_speaks_of_is_not_read() {
+    // Only the binders before the one being asked about are read, so the same
+    // two binders the other way round leave the axiom erased.
+    let mut s = Setup::new();
+    let head = with_no_size(&mut s);
+    let said = s.b.app(head, &[s.num]);
+    let x = s.b.binder(Mark::One, "x", s.num);
+    let flat = s.b.binder(Mark::Erased, "flat", said);
+    let ty = s.b.pi(&[x, flat], s.heap);
+    let take = s.b.axiom("take", ty);
+    let mut run = Run::of(s);
+    run.check(&[take]);
+    assert!(run.erased(take));
+}
+
+#[test]
+fn a_hypothesis_that_is_a_function_speaks_of_the_type_its_result_names() {
+    // `flat: function (n: u64) -> NoSize(u64)` says it of `u64` as much as a
+    // bare `NoSize(u64)` does, under a fresh variable for its own binder.
+    let mut s = Setup::new();
+    let head = with_no_size(&mut s);
+    let said = s.b.app(head, &[s.num]);
+    let n = s.b.binder(Mark::Erased, "n", s.num);
+    let family = s.b.pi(&[n], said);
+    let flat = s.b.binder(Mark::Erased, "flat", family);
+    let x = s.b.binder(Mark::One, "x", s.num);
+    let ty = s.b.pi(&[flat, x], s.heap);
+    let take = s.b.axiom("take", ty);
+    let mut run = Run::of(s);
+    run.check(&[take]);
+    assert!(!run.erased(take));
+}
+
+#[test]
+fn a_hypothesis_before_the_result_says_the_result_has_no_size() {
+    let mut s = Setup::new();
+    let head = with_no_size(&mut s);
+    let said = s.b.app(head, &[s.num]);
+    let flat = s.b.binder(Mark::Erased, "flat", said);
+    let ty = s.b.pi(&[flat], s.num);
+    let give = s.b.axiom("give", ty);
+    let mut run = Run::of(s);
+    run.check(&[give]);
+    assert!(!run.erased(give));
 }

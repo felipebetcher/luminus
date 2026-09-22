@@ -1,22 +1,3 @@
-error[LUS5001]: recursion is not structural
-   --> examples/prelude.lus:300:47
-    |
-300 |             le_refl => acc(function (lower) { acc_below(lower); }),
-    |                                               ^^^^^^^^^^^^^^^^
-    = call: acc_below(#0)
-    = name: acc_below
-    = argument: #0
-note: add `decreases` to the function, or write a `loop`
-   --> examples/prelude.lus:300:47
-
-error[LUS4003]: a runtime match on an erased value
-   --> examples/prelude.lus:443:16
-    |
-443 |         nil => match in_bounds { },
-    |                ^^^^^^^^^^^^^^^^^^^
-    = value: in_bounds
-    = type: Le
-
 error[LUS2001]: type mismatch: expected `Sized(m)`, found `Sized(n)`
   --> compiler/tests/elab/fail/a_whole_record_after_a_rebind_that_others_depend_on/main.lus:17:5
    |
@@ -26,4 +7,4 @@ error[LUS2001]: type mismatch: expected `Sized(m)`, found `Sized(n)`
    = found: Sized(n)
    = difference: at = argument 0, expected = m, found = n
    = path: s.tag
-3 errors
+1 error

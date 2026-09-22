@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use lus_core::ids::GlobalId;
-use lus_diag::diagnostic::Diagnostic;
+use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_elab::session::ModuleId;
 use lus_elab::{DiskFiles, collect, load, passes, top};
 use lus_testkit::{repo_root, snapshot, with_big_stack};
@@ -366,4 +366,70 @@ fn lines_of(
             }
         })
         .collect()
+}
+
+#[test]
+fn an_empty_match_on_an_erased_value_is_a_refutation() {
+    // A `match` with no branch looks at nothing, so rule 5 of `lang.md` 1.3
+    // lets it stand on an erased value whatever its type has. This is `nth`
+    // of the prelude, which refutes a proof that no constructor fits.
+    let out = main_file(
+        "Le = type Le(m: Nat, n: Nat) {\n\
+         \x20   le_refl: Le(m, m);\n\
+         \x20   le_step(k: Nat, rest: Le(m, k)): Le(m, succ(k));\n\
+         };\n\
+         refute = function (n: Nat, impossible: Le(succ(n), zero), * x: u64) -> u64 {\n\
+         \x20   match impossible { };\n\
+         };\n",
+    );
+    assert!(out.elaborated.is_empty(), "{:?}", out.elaborated);
+    assert_eq!(out.codes(), Vec::<String>::new());
+}
+
+#[test]
+fn a_loop_with_no_state_calls_itself_by_its_bare_name() {
+    // `loop spin() unbounded` is the `Fix` itself, so the name standing alone
+    // in the body is that loop called with no argument (`lang.md` 2.14) and
+    // not the name used as a value.
+    let out = main_file(
+        "forever = function (* x: u64) -> u64 {\n\
+         \x20   loop spin() unbounded {\n\
+         \x20       spin();\n\
+         \x20   };\n\
+         };\n",
+    );
+    assert!(out.elaborated.is_empty(), "{:?}", out.elaborated);
+    assert_eq!(out.codes(), Vec::<String>::new());
+}
+
+#[test]
+fn an_error_of_a_pass_writes_a_term_under_the_names_of_its_binders() {
+    // A pass hands over a term of the middle of a definition; the names of
+    // the binders it stands under are the ones the source wrote.
+    let out = main_file(
+        "bad = function bad(* n: Nat) -> Nat {\n\
+         \x20   match n {\n\
+         \x20       zero => zero,\n\
+         \x20       succ(n1) => bad(succ(n1)),\n\
+         \x20   };\n\
+         };\n",
+    );
+    let error = only(&out);
+    assert_eq!(error.code.to_string(), "LUS5001");
+    let shown: Vec<String> = error
+        .data
+        .iter()
+        .filter_map(|(key, value)| match value {
+            Data::Str(text) => Some(format!("{key}: {text}")),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        shown.contains(&"call: bad(succ(n1))".to_string()),
+        "{shown:?}"
+    );
+    assert!(
+        shown.contains(&"argument: succ(n1)".to_string()),
+        "{shown:?}"
+    );
 }

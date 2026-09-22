@@ -98,6 +98,21 @@ fn list(b: &mut Builder) -> (TypeConId, TermId) {
     (id, ty)
 }
 
+/// The two constructors of a type former that has exactly two, in the order
+/// they were declared.
+fn two_ctors(b: &Builder, id: TypeConId) -> (CtorId, CtorId) {
+    match b
+        .signature
+        .type_con(id)
+        .map(|decl| decl.ctors.clone())
+        .unwrap_or_default()
+        .as_slice()
+    {
+        [first, second] => (*first, *second),
+        other => panic!("the type has {} constructors", other.len()),
+    }
+}
+
 /// `Not = function (P: Type) -> Type { function (x: P) -> Empty; }`, a type
 /// former with a body, which the check unfolds.
 fn not_of(b: &mut Builder, empty_ty: TermId) -> GlobalId {
@@ -835,6 +850,58 @@ fn a_type_former_that_no_group_has_checked_is_an_error_and_not_a_panic() {
         positivity::check(&cx, &[id], &mut info).err(),
         Some(CoreError::BadId)
     );
+}
+
+#[test]
+fn a_definition_that_recurses_on_a_list_is_read_once() {
+    // `spec(T, items)` opens to a `match` on `items` whose branch calls itself
+    // on the tail, which opens to the same `match` again. The walk reads that
+    // node once, so it ends: the field holds no `Box` and the type passes.
+    let mut b = Builder::new();
+    let (empty_id, empty_ty) = empty(&mut b);
+    let (list_id, list_ty) = list(&mut b);
+    let sort = b.sort();
+    let t = b.erased("T", sort);
+    let t_var = b.var(0);
+    let items_ty = b.app(list_ty, &[t_var]);
+    let items = b.erased("items", items_ty);
+    let result = b.sort();
+    let declared = b.pi(&[t, items], result);
+    // In the body the name is index 0, `items` is index 1 and `T` is index 2;
+    // under the two fields of `cons` each of those is two further out.
+    let scrutinee = b.var(1);
+    let motive = b.sort();
+    let (nil, cons) = two_ctors(&b, list_id);
+    let itself = b.var(2);
+    let tail = b.var(0);
+    let type_arg = b.var(4);
+    let step = b.app(itself, &[type_arg, tail]);
+    let body = b.match_on(scrutinee, list_id, motive, &[(nil, empty_ty), (cons, step)]);
+    let result = b.sort();
+    let fix = b.fix("spec", &[t, items], result, body, Unfold::Transparent);
+    let spec = b.define("spec", declared, fix);
+
+    let sort = b.sort();
+    let t = b.erased("T", sort);
+    let t_var = b.var(0);
+    let items_ty = b.app(list_ty, &[t_var]);
+    let items = b.erased("items", items_ty);
+    let id = b.declare_type("Box", &[t, items], &[]);
+    let head = b.global(spec);
+    let t_var = b.var(1);
+    let items_var = b.var(0);
+    let field_ty = b.app(head, &[t_var, items_var]);
+    let field = b.binder(Mark::Many, "x", field_ty);
+    b.declare_ctor(id, "box", &[field], &[]);
+
+    let cx = b.take_cx();
+    let mut info = CheckInfo::default();
+    assert!(check(&cx, &[empty_id], &mut info).is_empty());
+    assert!(check(&cx, &[list_id], &mut info).is_empty());
+    assert!(check(&cx, &[id], &mut info).is_empty());
+    // `items` is not used positively: the definition is stuck on it, and the
+    // walk cannot see where it stands. `T` never comes out of the `match`.
+    assert_eq!(params(&info, id), vec![true, false]);
 }
 
 #[test]

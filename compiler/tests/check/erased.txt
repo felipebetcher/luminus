@@ -30,7 +30,7 @@ examples/prelude.lus
   le_of_lt: erased
   sub_succ: erased
   Acc: erased
-  acc_below: erased, LUS5001
+  acc_below: erased
   wf_nat: not erased
   Lex: erased
   lex_acc: not erased
@@ -41,7 +41,7 @@ examples/prelude.lus
   replicate: not erased
   take: not erased
   drop: not erased
-  nth: not erased, LUS4003
+  nth: not erased
   nth_same: erased
   append_nil: erased
   length_replicate: erased

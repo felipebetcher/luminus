@@ -40,19 +40,15 @@ fn every_file_of_the_library_checks_to_its_snapshot() {
 }
 
 /// What `prelude.lus` still reports, which every file of the library reads:
-/// `support::LIBRARY_STILL_REPORTS` says which two and why.
-const PRELUDE_LEMMAS: &[(&str, &str)] = &[
-    ("LUS5001", "examples/prelude.lus:300"),
-    ("LUS4003", "examples/prelude.lus:443"),
-];
+/// nothing. `support::LIBRARY_STILL_REPORTS` says what it would be.
+const PRELUDE_LEMMAS: &[(&str, &str)] = &[];
 
 /// What `vec.lus` owes: three mismatches that equal types under arithmetic owe
-/// (`lang.md` 3.4) at lines 248, 295 and 338; the positivity of `Vec` at 129,
-/// whose field types the checker walks past its depth; and one binding at 161
-/// whose owned path does not fit.
+/// (`lang.md` 3.4) at lines 248, 295 and 338; and one path at 161 that the
+/// count of the uses reads as used although only the record around it is
+/// moved, so an erased field of that record does not fit its mark.
 /// `push` is not checked, because it mentions `fill`.
 const VEC_OWES: &[(&str, &str)] = &[
-    ("LUS9002", "examples/vec.lus:129"),
     ("LUS4001", "examples/vec.lus:161"),
     ("LUS2001", "examples/vec.lus:248"),
     ("LUS2001", "examples/vec.lus:295"),
@@ -63,11 +59,12 @@ const VEC_OWES: &[(&str, &str)] = &[
 /// is not checked, because it mentions `pop`.
 const CHAIN_OWES: &[(&str, &str)] = &[("LUS9001", "examples/chain.lus:128")];
 
-/// What `rc.lus` owes: three runtime calls of `pool.new`, `pool.open` and
-/// `pool.close`, axioms the checker takes for erased because their content
-/// parameter has a size it cannot yet see through (`lang.md` 3.3, the
-/// hypothesis `flat`), and one binding at 162 whose value is needed any
-/// number of times, so the owned path inside it does not fit (`lang.md` 1.2).
+/// What `rc.lus` owes: three runtime calls of `pool.new` and `pool.open`,
+/// axioms whose content has no size only by the hypothesis `flat`, which
+/// speaks of every `R(shares)` at once; the checker reads a hypothesis about
+/// one type and not a family of them (`lang.md` 3.3). And one path at 162,
+/// the same count as `vec.lus:161`: the erased `count` of the content is
+/// never read, and the count of the uses reads it as used.
 const RC_OWES: &[(&str, &str)] = &[
     ("LUS4002", "examples/rc.lus:84"),
     ("LUS4002", "examples/rc.lus:110"),
@@ -75,14 +72,8 @@ const RC_OWES: &[(&str, &str)] = &[
     ("LUS4001", "examples/rc.lus:162"),
 ];
 
-/// What `binary_search.lus` owes on top of `vec.lus`: the positivity of
-/// `Holds` at line 29, walked past the depth of the checker, and a call of
-/// its `loop` under the bindings an operator makes, at 59, which the
-/// recursion pass does not read as a tail position yet.
-const BINARY_SEARCH_OWES: &[(&str, &str)] = &[
-    ("LUS9002", "comparison/binary_search.lus:29"),
-    ("LUS5002", "comparison/binary_search.lus:59"),
-];
+/// What `binary_search.lus` owes on top of `vec.lus`: nothing of its own.
+const BINARY_SEARCH_OWES: &[(&str, &str)] = &[];
 
 /// One error a file still gives: its code and the file and line it stands at.
 type Owed = (&'static str, &'static str);
@@ -199,7 +190,7 @@ fn run(command: &[&str], file: &Path) -> (u8, String, String) {
     args.push("--root".to_string());
     args.push(repo_root().join("examples").to_string_lossy().into_owned());
     args.push(file.to_string_lossy().into_owned());
-    let settings = lus_cli::Settings::default();
+    let settings = lus_cli::Settings { open_holes: true };
     let mut out = Vec::new();
     let mut err = Vec::new();
     let status = lus_cli::run_with(&args, settings, &mut out, &mut err);

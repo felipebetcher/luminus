@@ -6,10 +6,17 @@
 //! before it is read and `Not(Self)` is caught. The types of a cycle of forward
 //! declarations are one group and are checked together.
 //!
+//! A definition that recurses on a list gives one stuck `match` after another,
+//! every one of them the same node of the term: `shape(items, spare)` opens to
+//! a `match` on `items` whose branch calls itself on the tail. The walk reads
+//! each such node once, which is what it takes for the walk to end.
+//!
 //! The pass also fills `positive_params`: for each type former, which of its
 //! parameters it uses only positively. That table is what lets `List(Self)`
 //! pass, so the caller gives the groups in definition order and every type
 //! former is checked before anything that mentions it.
+
+use std::cell::RefCell;
 
 use crate::check::{CheckCode, CheckError, CheckInfo, Datum};
 use crate::error::{CoreError, MAX_DEPTH};
@@ -34,10 +41,12 @@ pub fn check(
     fill_positive_params(cx, group, info)?;
     let mut errors = Vec::new();
     for &id in group {
+        let inside = RefCell::new(Vec::new());
         let run = Run {
             cx,
             info,
             look: Looking::Types(group),
+            inside: &inside,
         };
         for field in fields_of(cx, id)? {
             if let Some(reason) = run.positive(field.ty, field.at)? {
@@ -200,6 +209,9 @@ struct Run<'a> {
     cx: &'a Cx,
     info: &'a CheckInfo,
     look: Looking<'a>,
+    /// The stuck `match`es the walk stands inside, so that a definition which
+    /// opens to the same one again is read once and not for ever.
+    inside: &'a RefCell<Vec<MatchId>>,
 }
 
 impl Run<'_> {
@@ -451,6 +463,36 @@ impl Run<'_> {
     /// read.
     fn occurs_in_match(&self, id: MatchId, env: &Env, at: At) -> Result<Option<Hit>, CoreError> {
         let at = at.deeper()?;
+        // A definition that recurses opens to this same node again and again,
+        // each time on what the branch before it bound. Reading it once is
+        // what the branches say; reading it for ever is what they do not.
+        if !self.enter(id) {
+            return Ok(None);
+        }
+        let found = self.in_branches(id, env, at);
+        self.leave();
+        found
+    }
+
+    /// Whether this node of the term is one the walk is not already inside.
+    /// A node it is inside is left alone, and the walk ends.
+    fn enter(&self, id: MatchId) -> bool {
+        let mut inside = self.inside.borrow_mut();
+        if inside.contains(&id) {
+            return false;
+        }
+        inside.push(id);
+        true
+    }
+
+    /// Leaves the node the walk just read.
+    fn leave(&self) {
+        self.inside.borrow_mut().pop();
+    }
+
+    /// The branches of one such `match`, once the walk knows it is not inside
+    /// it already.
+    fn in_branches(&self, id: MatchId, env: &Env, at: At) -> Result<Option<Hit>, CoreError> {
         let data = self.cx.store().match_data(id).ok_or(CoreError::BadId)?;
         let branches = self.cx.store().branches(data.branches).to_vec();
         for branch in branches {
@@ -586,10 +628,12 @@ fn fill_positive_params(
                 if !flag(info, id, place)? {
                     continue;
                 }
+                let inside = RefCell::new(Vec::new());
                 let run = Run {
                     cx,
                     info,
                     look: Looking::Param(Lvl(place)),
+                    inside: &inside,
                 };
                 if !uses_positively(&run, id)? {
                     set_flag(info, id, place)?;

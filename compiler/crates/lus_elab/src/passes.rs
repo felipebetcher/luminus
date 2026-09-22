@@ -27,11 +27,11 @@ use lus_core::check::ends::fill_may_not_end;
 use lus_core::check::{CheckCode, CheckError, Datum, erased, nosize, positivity, recursion};
 use lus_core::error::CoreError;
 use lus_core::eval::Cx;
-use lus_core::ids::{GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
+use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::print::PrintOptions;
 use lus_core::store::TermStore;
-use lus_core::term::{Range, Term};
+use lus_core::term::{BranchData, Range, Term};
 use lus_core::value::Value;
 use lus_diag::codes::{self, Code};
 use lus_diag::diagnostic::{Data, Diagnostic, sort};
@@ -153,7 +153,12 @@ fn globals_of(run: &mut Elaboration, module: &Declared, found: &mut Vec<Found>) 
 fn one_group(run: &mut Elaboration, group: &[GlobalId], found: &mut Vec<Found>) {
     let member = group.first().and_then(|id| run.ctx().item_of_global(*id));
     let at = item_loc(run.ctx(), member);
-    match recursion::check_globals(run.ctx().cx(), group) {
+    let recursive = {
+        let (ctx, _) = run.checking();
+        let (cx, levels) = ctx.core_mut();
+        recursion::check_globals(cx, levels, group)
+    };
+    match recursive {
         Ok(errors) => push(run, errors, member, at, found),
         Err(error) => found.push(Found {
             item: member,
@@ -176,9 +181,10 @@ fn one_group(run: &mut Elaboration, group: &[GlobalId], found: &mut Vec<Found>) 
     // Whether a type holds nothing at runtime is the judgment of `lang.md`
     // 3.3, asked with no cycle of type formers assumed: the formers of the
     // run are all declared by now.
-    let no_size = |cx: &mut Cx, levels: &mut LevelGraph, depth: Lvl, value: &Value| {
-        nosize::no_size(cx, levels, depth, value, &[]).map(|answer| answer.is_yes())
-    };
+    let no_size =
+        |cx: &mut Cx, levels: &mut LevelGraph, depth: Lvl, value: &Value, known: &[Value]| {
+            nosize::no_size(cx, levels, depth, value, &[], known).map(|answer| answer.is_yes())
+        };
     let counted = {
         let (ctx, info) = run.checking();
         let (cx, levels) = ctx.core_mut();
@@ -599,8 +605,9 @@ fn order(one: &Found) -> (u32, u32, u16) {
 /// at.
 fn diagnostic(ctx: &mut Ctx, error: &CheckError, loc: Loc) -> Diagnostic {
     let mut made = Diagnostic::new(code_of(error.code), loc, message(ctx, error));
+    let names = names_around(ctx, error);
     for (key, datum) in &error.data {
-        let text = shown(ctx, datum);
+        let text = shown(ctx, datum, &names);
         made = made.with_data(key, Data::Str(text));
     }
     for (origin, what) in &error.related {
@@ -656,14 +663,219 @@ fn message(ctx: &Ctx, error: &CheckError) -> String {
     }
 }
 
-/// One thing an error shows, as text. A term is written under no names: what
-/// a pass hands over is closed or stands under binders the reader sees in the
-/// source next to the error.
-fn shown(ctx: &mut Ctx, datum: &Datum) -> String {
+/// One thing an error shows, as text. A term is written under the names of
+/// the binders it stands under, so that a reader sees the names the source
+/// wrote and not `#0`.
+fn shown(ctx: &mut Ctx, datum: &Datum, names: &[Name]) -> String {
     match datum {
-        Datum::Term(term) => ctx.print_with(*term, &[], PrintOptions::default()),
+        Datum::Term(term) => ctx.print_with(*term, names, PrintOptions::default()),
         other => shown_plainly(ctx, other),
     }
+}
+
+/// The binders in scope where an error stands, outermost first.
+///
+/// A pass hands over a term of the middle of a definition, whose variables are
+/// indices into that scope. Only the elaborator knows the names, so the walk
+/// is here: it goes down the body of the definition the error belongs to,
+/// carrying the names it opens, until it reaches a term that the error shows.
+/// Nothing when the error shows no term, or when the term is not found, and
+/// the term then prints its variables by number.
+fn names_around(ctx: &Ctx, error: &CheckError) -> Vec<Name> {
+    let wanted: Vec<TermId> = error
+        .data
+        .iter()
+        .filter_map(|(_, datum)| match datum {
+            Datum::Term(term) => Some(*term),
+            _ => None,
+        })
+        .collect();
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    let Some(global) = ctx
+        .definition_of_origin(error.origin)
+        .and_then(|found| found.global)
+    else {
+        return Vec::new();
+    };
+    let Some(body) = ctx
+        .cx()
+        .signature()
+        .global(global)
+        .and_then(|decl| decl.body)
+    else {
+        return Vec::new();
+    };
+    let mut scope = Vec::new();
+    let mut found = Vec::new();
+    if in_scope(ctx, body, &wanted, &mut scope, &mut found, 0) {
+        return found;
+    }
+    Vec::new()
+}
+
+/// Walks a term for one of `wanted`, carrying the names of the binders it
+/// stands under. True once one is found, with `found` holding that scope.
+fn in_scope(
+    ctx: &Ctx,
+    term: TermId,
+    wanted: &[TermId],
+    scope: &mut Vec<Name>,
+    found: &mut Vec<Name>,
+    depth: u32,
+) -> bool {
+    if depth >= lus_core::error::MAX_DEPTH {
+        return false;
+    }
+    if wanted.contains(&term) {
+        found.clone_from(scope);
+        return true;
+    }
+    let next = depth.saturating_add(1);
+    let store = ctx.cx().store();
+    let Some(node) = store.term(term) else {
+        return false;
+    };
+    let mut under = |scope: &mut Vec<Name>, parts: &[TermId], added: &[Name]| {
+        let mark = scope.len();
+        scope.extend_from_slice(added);
+        let hit = parts
+            .iter()
+            .any(|part| in_scope(ctx, *part, wanted, scope, found, next));
+        scope.truncate(mark);
+        hit
+    };
+    match node {
+        Term::Pi(telescope, body) | Term::Lam(telescope, body) => {
+            telescope_scope(ctx, telescope, body, wanted, scope, found, next)
+        }
+        Term::TupleTy(telescope, _) => {
+            telescope_scope(ctx, telescope, term, wanted, scope, found, next)
+        }
+        Term::App(fun, args) => {
+            let mut parts = vec![fun];
+            parts.extend_from_slice(store.terms(args));
+            under(scope, &parts, &[])
+        }
+        Term::Tuple(ty, fields) => {
+            let mut parts = vec![ty];
+            parts.extend_from_slice(store.terms(fields));
+            under(scope, &parts, &[])
+        }
+        Term::Proj(base, _, _) => under(scope, &[base], &[]),
+        Term::Let(id) => match store.let_data(id) {
+            Some(data) => {
+                under(scope, &[data.ty, data.value], &[])
+                    || under(scope, &[data.body], &[data.name])
+            }
+            None => false,
+        },
+        Term::Match(id) => match_scope(ctx, id, wanted, scope, found, next),
+        Term::Fix(id) => match store.fix_data(id) {
+            Some(data) => {
+                let names = binder_names(ctx, data.telescope);
+                let mut inner = names.clone();
+                // The body stands under the binders and then the name itself
+                // (`lang.md` 2.5).
+                inner.push(data.name);
+                under(scope, &[data.result], &names) || under(scope, &[data.body], &inner)
+            }
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+/// The binders of a telescope and then one term under them, which is what a
+/// `Pi`, a `Lam` and a tuple type are.
+fn telescope_scope(
+    ctx: &Ctx,
+    telescope: TelescopeId,
+    body: TermId,
+    wanted: &[TermId],
+    scope: &mut Vec<Name>,
+    found: &mut Vec<Name>,
+    depth: u32,
+) -> bool {
+    let mark = scope.len();
+    let binders = ctx
+        .cx()
+        .store()
+        .telescope(telescope)
+        .map(<[_]>::to_vec)
+        .unwrap_or_default();
+    let mut hit = false;
+    for binder in &binders {
+        hit = hit || in_scope(ctx, binder.ty, wanted, scope, found, depth);
+        scope.push(binder.name);
+    }
+    hit = hit || in_scope(ctx, body, wanted, scope, found, depth);
+    scope.truncate(mark);
+    hit
+}
+
+/// The parts of a `match`: the scrutinee and the motive, and each branch under
+/// the fields it binds.
+fn match_scope(
+    ctx: &Ctx,
+    id: lus_core::ids::MatchId,
+    wanted: &[TermId],
+    scope: &mut Vec<Name>,
+    found: &mut Vec<Name>,
+    depth: u32,
+) -> bool {
+    let Some(data) = ctx.cx().store().match_data(id) else {
+        return false;
+    };
+    if in_scope(ctx, data.scrutinee, wanted, scope, found, depth) {
+        return true;
+    }
+    let mark = scope.len();
+    scope.push(data.motive_name);
+    let mut hit = in_scope(ctx, data.motive, wanted, scope, found, depth);
+    scope.truncate(mark);
+    for branch in ctx.cx().store().branches(data.branches).to_vec() {
+        if hit {
+            break;
+        }
+        scope.extend(field_names(ctx, &branch));
+        hit = in_scope(ctx, branch.body, wanted, scope, found, depth);
+        scope.truncate(mark);
+    }
+    // The catch-all stands under no binder (`lang.md` 2.6).
+    match data.default {
+        Some(body) if !hit => in_scope(ctx, body, wanted, scope, found, depth),
+        _ => hit,
+    }
+}
+
+/// The names of the binders of a telescope, in order.
+fn binder_names(ctx: &Ctx, telescope: TelescopeId) -> Vec<Name> {
+    ctx.cx()
+        .store()
+        .telescope(telescope)
+        .map(|binders| binders.iter().map(|binder| binder.name).collect())
+        .unwrap_or_default()
+}
+
+/// The names a branch binds: what its pattern wrote, and the declared name of
+/// every field it left out (`lang.md` 2.6).
+fn field_names(ctx: &Ctx, branch: &BranchData) -> Vec<Name> {
+    let store = ctx.cx().store();
+    let written = store.names(branch.names).to_vec();
+    let Some(ctor) = branch.ctor else {
+        return written;
+    };
+    let Some(decl) = ctx.cx().signature().ctor(ctor) else {
+        return written;
+    };
+    let declared = binder_names(ctx, decl.fields);
+    declared
+        .iter()
+        .enumerate()
+        .map(|(at, name)| written.get(at).copied().unwrap_or(*name))
+        .collect()
 }
 
 /// The same for everything but a term, which needs the printer.

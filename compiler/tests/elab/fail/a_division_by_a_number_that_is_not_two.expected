@@ -1,26 +1,7 @@
-error[LUS5001]: recursion is not structural
-   --> examples/prelude.lus:300:47
-    |
-300 |             le_refl => acc(function (lower) { acc_below(lower); }),
-    |                                               ^^^^^^^^^^^^^^^^
-    = call: acc_below(#0)
-    = name: acc_below
-    = argument: #0
-note: add `decreases` to the function, or write a `loop`
-   --> examples/prelude.lus:300:47
-
-error[LUS4003]: a runtime match on an erased value
-   --> examples/prelude.lus:443:16
-    |
-443 |         nil => match in_bounds { },
-    |                ^^^^^^^^^^^^^^^^^^^
-    = value: in_bounds
-    = type: Le
-
 error[LUS2016]: an operator cannot be used here: `/` takes only the literal `2`
  --> compiler/tests/elab/fail/a_division_by_a_number_that_is_not_two/main.lus:7:5
   |
 7 |     a / 3;   //~ ERROR LUS2016
   |     ^^^^^
   = reason: `/` takes only the literal `2`
-3 errors
+1 error

@@ -38,21 +38,11 @@ type Found = (String, u32, String);
 /// (`lang.md` 3.4). The test asserts that this is exactly the set of cases
 /// that do not check, so a case that starts checking is seen here.
 const WAITS_OK: &[(&str, &str)] = &[
-    (
-        "a_loop_that_ends_because_two_numbers_differ",
-        "LUS5002: a call of the loop under the bindings an operator makes is \
-         not read as a tail position yet",
-    ),
     ("a_measure_from_a_list_state", "LUS3004"),
     ("a_measure_from_a_nat_state", "LUS3004"),
     ("a_measure_from_a_test_that_leaves", "LUS3004"),
     ("a_measure_from_a_u64_state", "LUS3004"),
     ("two_indices_that_need_equal_types", "LUS2001"),
-    (
-        "two_measures_under_wf_lex",
-        "LUS5002: a call of the loop under the bindings an operator makes is \
-         not read as a tail position yet",
-    ),
 ];
 
 /// The cases of `fail/` whose markers no build meets yet, each with the code it

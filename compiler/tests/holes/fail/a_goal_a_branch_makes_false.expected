@@ -1,27 +1,10 @@
-error[LUS5001]: recursion is not structural
-   --> examples/prelude.lus:300:47
-    |
-300 |             le_refl => acc(function (lower) { acc_below(lower); }),
-    |                                               ^^^^^^^^^^^^^^^^
-    = call: acc_below(#0)
-    = name: acc_below
-    = argument: #0
-note: add `decreases` to the function, or write a `loop`
-   --> examples/prelude.lus:300:47
-
-error[LUS4003]: a runtime match on an erased value
-   --> examples/prelude.lus:443:16
-    |
-443 |         nil => match in_bounds { },
-    |                ^^^^^^^^^^^^^^^^^^^
-    = value: in_bounds
-    = type: Le
-
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `Lt(0, length(nil))`, which is false as it stands
-  --> compiler/tests/holes/fail/a_goal_a_branch_makes_false/main.lus:13:20
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `Le(a, b)`
+  --> compiler/tests/elab/fail/an_arithmetic_hole_this_build_cannot_decide/main.lus:11:20
    |
-13 |         nil => (0, _),   //~ ERROR LUS3001
+11 |     needs_le(a, b, _);   //~ ERROR LUS3001
    |                    ^
-   = goal: Lt(0, length(nil))
-   = hypotheses: 
-3 errors
+   = goal: Le(a, b)
+   = hypotheses: known: Le(a, b)
+note: this build cannot decide holes yet
+  --> compiler/tests/elab/fail/an_arithmetic_hole_this_build_cannot_decide/main.lus:11:20
+1 error

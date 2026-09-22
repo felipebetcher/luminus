@@ -1,30 +1,11 @@
 error[LUS5001]: recursion is not structural
-   --> examples/prelude.lus:300:47
-    |
-300 |             le_refl => acc(function (lower) { acc_below(lower); }),
-    |                                               ^^^^^^^^^^^^^^^^
-    = call: acc_below(#0)
-    = name: acc_below
-    = argument: #0
-note: add `decreases` to the function, or write a `loop`
-   --> examples/prelude.lus:300:47
-
-error[LUS4003]: a runtime match on an erased value
-   --> examples/prelude.lus:443:16
-    |
-443 |         nil => match in_bounds { },
-    |                ^^^^^^^^^^^^^^^^^^^
-    = value: in_bounds
-    = type: Le
-
-error[LUS5001]: recursion is not structural
   --> compiler/tests/check/fail/no_parameter_that_every_call_goes_down_on/main.lus:11:25
    |
 11 |             succ(b1) => bad(b1, b),   //~ ERROR LUS5001
    |                         ^^^^^^^^^^
-   = call: bad(#0, #1)
+   = call: bad(b1, b)
    = name: bad
-   = argument: #1
+   = argument: b
 note: add `decreases` to the function, or write a `loop`
   --> compiler/tests/check/fail/no_parameter_that_every_call_goes_down_on/main.lus:11:25
-3 errors
+1 error

@@ -1,26 +1,7 @@
-error[LUS5001]: recursion is not structural
-   --> examples/prelude.lus:300:47
-    |
-300 |             le_refl => acc(function (lower) { acc_below(lower); }),
-    |                                               ^^^^^^^^^^^^^^^^
-    = call: acc_below(#0)
-    = name: acc_below
-    = argument: #0
-note: add `decreases` to the function, or write a `loop`
-   --> examples/prelude.lus:300:47
-
-error[LUS4003]: a runtime match on an erased value
-   --> examples/prelude.lus:443:16
-    |
-443 |         nil => match in_bounds { },
-    |                ^^^^^^^^^^^^^^^^^^^
-    = value: in_bounds
-    = type: Le
-
 error[LUS2010]: a value that is not a function is called: this is not a function: its type is `Type`
  --> compiler/tests/elab/fail/a_type_with_no_parameters_called/main.lus:5:13
   |
 5 | bad: Type = Unit(Nat);   //~ ERROR LUS2010
   |             ^^^^
   = type: Type
-3 errors
+1 error

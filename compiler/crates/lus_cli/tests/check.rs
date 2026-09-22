@@ -332,10 +332,10 @@ fn a_definition_nested_twenty_thousand_deep_gives_an_error_and_no_crash() {
 #[test]
 fn a_run_of_the_real_prelude_and_machine_reports_only_what_it_still_owes() {
     // `lus check --root examples examples/prelude.lus examples/machine.lus`
-    // finds no type error: the standard library the checker ships with is
-    // itself well-typed, and every lemma comes out erased (`lang.md` 1.2).
-    // Two things are still reported, and `support::LIBRARY_STILL_REPORTS`
-    // says which and why; `machine.lus` reports nothing.
+    // reports nothing: the standard library the checker ships with is itself
+    // well-typed, every recursion goes down, and every lemma comes out erased
+    // (`lang.md` 1.2). `support::LIBRARY_STILL_REPORTS` is what it would say
+    // if any of that stopped holding.
     let root = lus_testkit::repo_root();
     let examples = root.join("examples").to_string_lossy().into_owned();
     let prelude = root
@@ -347,7 +347,6 @@ fn a_run_of_the_real_prelude_and_machine_reports_only_what_it_still_owes() {
         .to_string_lossy()
         .into_owned();
     let (status, out, err) = call(&["check", "--root", &examples, &prelude, &machine]);
-    assert_eq!(status, 1, "{err}");
     let heads: Vec<&str> = out
         .lines()
         .filter(|line| line.starts_with("error["))
@@ -361,7 +360,16 @@ fn a_run_of_the_real_prelude_and_machine_reports_only_what_it_still_owes() {
     for (file, line, _) in support::LIBRARY_STILL_REPORTS {
         assert!(out.contains(&format!("{file}:{line}:")), "{out}");
     }
-    assert_eq!(err, format!("{} errors\n", heads.len()), "{err}");
+    match heads.len() {
+        0 => {
+            assert_eq!(status, 0, "{err}");
+            assert_eq!(err, "", "{err}");
+        }
+        count => {
+            assert_eq!(status, 1, "{err}");
+            assert_eq!(err, format!("{count} errors\n"), "{err}");
+        }
+    }
 }
 
 #[test]

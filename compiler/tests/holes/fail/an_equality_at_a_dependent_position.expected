@@ -1,36 +1,10 @@
-error[LUS5001]: recursion is not structural
-   --> examples/prelude.lus:300:47
-    |
-300 |             le_refl => acc(function (lower) { acc_below(lower); }),
-    |                                               ^^^^^^^^^^^^^^^^
-    = call: acc_below(#0)
-    = name: acc_below
-    = argument: #0
-note: add `decreases` to the function, or write a `loop`
-   --> examples/prelude.lus:300:47
-
-error[LUS4003]: a runtime match on an erased value
-   --> examples/prelude.lus:443:16
-    |
-443 |         nil => match in_bounds { },
-    |                ^^^^^^^^^^^^^^^^^^^
-    = value: in_bounds
-    = type: Le
-
-error[LUS3002]: an equality hole fails: this hole has to prove `nth(items, i, fi)` equal to `nth(items, j, fj)`
+error[LUS3002]: an equality hole fails: this hole has to prove `Eq(u64, nth(items, i, fi), nth(items, j, fj))`
   --> compiler/tests/holes/fail/an_equality_at_a_dependent_position/main.lus:18:5
    |
 18 |     _;   //~ ERROR LUS3002
    |     ^
-   = left: nth(items, i, fi)
-   = right: nth(items, j, fj)
-   = hypotheses: same, fi, fj
-   = difference: at = captured 0, left = fi, right = fj
-   = lemma: Eq(u64, nth(items, i, fi), nth(items, j, fj))
-note: argument 2 is one that something depends on, so congruence is not taken there (`lang.md` 3.2): the two arguments have to be equal by computation, and a lemma of this shape covers the rest
+   = goal: Eq(u64, nth(items, i, fi), nth(items, j, fj))
+   = hypotheses: same: Eq(Nat, i, j), fi: Lt(i, length(items)), fj: Lt(j, length(items))
+note: this build cannot decide holes yet
   --> compiler/tests/holes/fail/an_equality_at_a_dependent_position/main.lus:18:5
-note: the value `nth(items, i, fi)` could not be brought to normal form, so the closure did not read it
-  --> compiler/tests/holes/fail/an_equality_at_a_dependent_position/main.lus:18:5
-note: the value `nth(items, j, fj)` could not be brought to normal form, so the closure did not read it
-  --> compiler/tests/holes/fail/an_equality_at_a_dependent_position/main.lus:18:5
-3 errors
+1 error

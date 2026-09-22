@@ -18,9 +18,11 @@
 //! is passed in `assume` and the answer stands when every one of them passes
 //! (`lang.md` 3.3).
 //!
-//! A hypothesis `NoSize(T)` in scope also counts (`lang.md` 3.3), and that is
-//! the caller's: this module reads the type and nothing else.
+//! A hypothesis `NoSize(T)` in scope also counts (`lang.md` 3.3). The caller
+//! gathers those and gives the types they speak of as `known`: a type equal
+//! to one of them has no size, whatever the five rules would say of it.
 
+use crate::conv::{Conv, ConvAt, ConvMode, NoSolving, convert_at};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at, force_at, open_telescope};
 use crate::ids::{CtorId, GlobalId, Lvl, Mark, Name, Origin, TelescopeId, TypeConId};
@@ -99,9 +101,29 @@ pub struct UnifyingCtors {
     pub equation: Option<(Value, Value)>,
 }
 
+/// What counts as having no size while an answer is being found: the type
+/// formers a caller assumes, and the types a hypothesis in scope speaks of.
+#[derive(Clone, Copy)]
+struct Taken<'a> {
+    /// The type formers of a cycle, and the one being looked at.
+    assume: &'a [TypeConId],
+    /// What a hypothesis `NoSize(X)` names.
+    known: &'a [Value],
+}
+
+impl<'a> Taken<'a> {
+    /// The same, with one more type former assumed.
+    fn with(self, assume: &'a [TypeConId]) -> Taken<'a> {
+        Taken {
+            assume,
+            known: self.known,
+        }
+    }
+}
+
 /// Whether `ty` has no size, where `depth` says how many variables are in
-/// scope around it and `assume` holds the type formers that count as having
-/// none.
+/// scope around it, `assume` holds the type formers that count as having none
+/// and `known` the types a hypothesis in scope says have none.
 ///
 /// `levels` takes the edges that comparing two sorts records, as index
 /// unification asks for them (`lang.md` 2.6).
@@ -111,8 +133,9 @@ pub fn no_size(
     depth: Lvl,
     ty: &Value,
     assume: &[TypeConId],
+    known: &[Value],
 ) -> Result<NoSize, CoreError> {
-    no_size_at(cx, levels, depth, ty, assume, 0)
+    no_size_at(cx, levels, depth, ty, assume, known, 0)
 }
 
 /// The same, counting from a depth a caller already reached. A type nested
@@ -123,19 +146,41 @@ pub fn no_size_at(
     depth: Lvl,
     ty: &Value,
     assume: &[TypeConId],
+    known: &[Value],
+    rec: u32,
+) -> Result<NoSize, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let taken = Taken { assume, known };
+    judge(cx, levels, depth, ty, taken, rec)
+}
+
+/// The judgment itself, with what is taken as having no size in one place.
+fn judge(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    ty: &Value,
+    taken: Taken<'_>,
     rec: u32,
 ) -> Result<NoSize, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
     let rec = rec.saturating_add(1);
+    // The last rule of `lang.md` 3.3: a hypothesis in scope settles the type
+    // it speaks of, and the five rules below are not read at all.
+    if is_known(cx, levels, depth, ty, taken.known, rec)? {
+        return Ok(NoSize::Yes);
+    }
     match force_at(cx, ty.clone(), rec)? {
         // Rule 1: a declared type, applied or not.
         Value::Rigid(Head::Global(id), _) => declared(cx, id),
         // Rule 2: a tuple type.
-        Value::TupleTy(closure, _) => tuple(cx, levels, depth, &closure, assume, rec),
+        Value::TupleTy(closure, _) => tuple(cx, levels, depth, &closure, taken, rec),
         // Rule 3: a `type`.
-        Value::TypeCon(id, args) => inductive(cx, levels, depth, id, &args, assume, rec),
+        Value::TypeCon(id, args) => inductive(cx, levels, depth, id, &args, taken, rec),
         // Rule 4.
         Value::Pi(_) => Ok(NoSize::No(SizeReason::FunctionType)),
         // Rule 5: a `Type` is erased and is never there to occupy anything
@@ -146,6 +191,32 @@ pub fn no_size_at(
         Value::Sort(_) => Ok(NoSize::Yes),
         _ => Ok(NoSize::No(SizeReason::Unknown)),
     }
+}
+
+/// Whether a hypothesis in scope already says this type has no size
+/// (`lang.md` 3.3, the last rule). The two are compared as they stand, with
+/// nothing solved: the question is whether the hypothesis is about this very
+/// type.
+fn is_known(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    ty: &Value,
+    known: &[Value],
+    rec: u32,
+) -> Result<bool, CoreError> {
+    for other in known {
+        let at = ConvAt {
+            depth,
+            mode: ConvMode::Full,
+            origin: Origin::CHECKER,
+        };
+        let answer = convert_at(cx, levels, at, ty, other, &mut NoSolving, rec)?;
+        if matches!(answer, Conv::Equal) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Rule 1: `axiom` has no size, `extern` has one. A definition that is stuck
@@ -166,7 +237,7 @@ fn tuple(
     levels: &mut LevelGraph,
     depth: Lvl,
     closure: &Closure,
-    assume: &[TypeConId],
+    taken: Taken<'_>,
     rec: u32,
 ) -> Result<NoSize, CoreError> {
     // The fresh variables stand above everything in scope: above the context
@@ -183,7 +254,7 @@ fn tuple(
             continue;
         }
         let under = Lvl(base.0.saturating_add(count(place)));
-        if let NoSize::No(why) = no_size_at(cx, levels, under, &binder.ty, assume, rec)? {
+        if let NoSize::No(why) = judge(cx, levels, under, &binder.ty, taken, rec)? {
             return Ok(NoSize::No(sized_field(
                 None,
                 count(place),
@@ -202,12 +273,12 @@ fn inductive(
     depth: Lvl,
     id: TypeConId,
     args: &[Value],
-    assume: &[TypeConId],
+    taken: Taken<'_>,
     rec: u32,
 ) -> Result<NoSize, CoreError> {
     // A type of the cycle being looked at counts as having no size while it is
     // looked at, and so does the type itself (`lang.md` 3.3).
-    if assume.contains(&id) {
+    if taken.assume.contains(&id) {
         return Ok(NoSize::Yes);
     }
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
@@ -226,10 +297,11 @@ fn inductive(
         .take(cx.store().telescope_len(params) as usize)
         .cloned()
         .collect();
-    let mut inner = assume.to_vec();
+    let mut inner = taken.assume.to_vec();
     inner.push(id);
+    let inner = taken.with(&inner);
     for &ctor in &ctors {
-        if let Some(reason) = field_with_a_size(cx, levels, depth, ctor, &given, &inner, rec)? {
+        if let Some(reason) = field_with_a_size(cx, levels, depth, ctor, &given, inner, rec)? {
             return Ok(NoSize::No(reason));
         }
     }
@@ -253,7 +325,7 @@ fn field_with_a_size(
     depth: Lvl,
     ctor: CtorId,
     given: &[Value],
-    assume: &[TypeConId],
+    taken: Taken<'_>,
     rec: u32,
 ) -> Result<Option<SizeReason>, CoreError> {
     let fields = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?.fields;
@@ -264,7 +336,7 @@ fn field_with_a_size(
             continue;
         }
         let under = Lvl(depth.0.saturating_add(count(place)));
-        if let NoSize::No(why) = no_size_at(cx, levels, under, ty, assume, rec)? {
+        if let NoSize::No(why) = judge(cx, levels, under, ty, taken, rec)? {
             return Ok(Some(sized_field(
                 Some(ctor),
                 count(place),
