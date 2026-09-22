@@ -1,2 +1,9 @@
-open hole: compiler/tests/holes/ok/a_loop_that_ends_because_two_numbers_differ/main.lus:14:14 Le(1, nat(n))
-open hole: compiler/tests/holes/ok/a_loop_that_ends_because_two_numbers_differ/main.lus:14:9 Lt(nat(diff), nat(n))
+hole compiler/tests/holes/ok/a_loop_that_ends_because_two_numbers_differ/main.lus:14:14
+  goal Le(1, nat(n))
+  hypothesis differ: Not(Eq(u64, n, 0))
+  decided
+hole compiler/tests/holes/ok/a_loop_that_ends_because_two_numbers_differ/main.lus:14:9
+  goal Lt(nat(diff), nat(n))
+  hypothesis differ: Not(Eq(u64, n, 0))
+  hypothesis eq: Eq(Nat, nat(diff), sub(nat(n), 1))
+  decided

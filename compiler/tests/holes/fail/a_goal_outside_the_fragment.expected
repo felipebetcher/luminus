@@ -1,10 +1,9 @@
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `Le(a, times(a, b))`
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `Le(a, times(a, b))`, and these numbers break it
   --> compiler/tests/holes/fail/a_goal_outside_the_fragment/main.lus:22:17
    |
 22 |     grows(a, b, _);   //~ ERROR LUS3001
    |                 ^
    = goal: Le(a, times(a, b))
    = hypotheses: 
-note: this build cannot decide holes yet
-  --> compiler/tests/holes/fail/a_goal_outside_the_fragment/main.lus:22:17
+   = counterexample: a = 1, times(a, b) = 0
 1 error

@@ -605,8 +605,12 @@ impl Decide<'_> {
         if let Some(assumed) = self.assumed_to_have_no_size(cx, levels, scope, ty)? {
             return Ok(Ok(decided_value(cx, closed, &[assumed], Evidence::NoSize)?));
         }
-        match no_size(cx, levels, scope.depth, ty, &[])? {
-            NoSize::Yes => Ok(Ok(decided_value(cx, closed, &[], Evidence::NoSize)?)),
+        // Under a field, a hypothesis `NoSize(T')` in scope still counts: the
+        // judgment takes those types as known. Which of them it read is not
+        // said back, so every one in scope is stored with the decision.
+        let (facts, known) = self.no_size_facts(cx, scope)?;
+        match no_size(cx, levels, scope.depth, ty, &[], &known)? {
+            NoSize::Yes => Ok(Ok(decided_value(cx, closed, &facts, Evidence::NoSize)?)),
             NoSize::No(reason) => {
                 let shown = self.show(cx, scope, ty)?;
                 Ok(Err(Box::new(HoleError {
@@ -1379,6 +1383,29 @@ impl Decide<'_> {
             }
         }
         Ok(None)
+    }
+
+    /// Every hypothesis `NoSize(T')` in scope: its term, and the type it
+    /// speaks of (`lang.md` 3.3).
+    fn no_size_facts(
+        &self,
+        cx: &mut Cx,
+        scope: &Scope,
+    ) -> Result<(Vec<TermId>, Vec<Value>), CoreError> {
+        let mut facts = Vec::new();
+        let mut known = Vec::new();
+        for number in 0..scope.facts.len() {
+            let Some(fact) = scope.facts.get(number) else {
+                continue;
+            };
+            let (ty, term) = (fact.ty.clone(), fact.term);
+            let Some(Shape::NoSize(assumed)) = shape_of(cx, &ty, 0)? else {
+                continue;
+            };
+            facts.push(term);
+            known.push(assumed);
+        }
+        Ok((facts, known))
     }
 
     /// Why a type has a size, as one sentence (`lang.md` 3.3).

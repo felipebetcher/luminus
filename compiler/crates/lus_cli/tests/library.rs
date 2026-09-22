@@ -185,7 +185,7 @@ fn run(command: &[&str], file: &Path) -> (u8, String, String) {
     args.push("--root".to_string());
     args.push(repo_root().join("examples").to_string_lossy().into_owned());
     args.push(file.to_string_lossy().into_owned());
-    let settings = lus_cli::Settings { open_holes: true };
+    let settings = lus_cli::Settings::default();
     let mut out = Vec::new();
     let mut err = Vec::new();
     let status = lus_cli::run_with(&args, settings, &mut out, &mut err);

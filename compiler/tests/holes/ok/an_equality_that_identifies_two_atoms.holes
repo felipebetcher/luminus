@@ -1,1 +1,4 @@
-open hole: compiler/tests/holes/ok/an_equality_that_identifies_two_atoms/main.lus:13:17 Le(nat(a), nat(b))
+hole compiler/tests/holes/ok/an_equality_that_identifies_two_atoms/main.lus:13:17
+  goal Le(nat(a), nat(b))
+  hypothesis known: Eq(u64, a, b)
+  decided
