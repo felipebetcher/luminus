@@ -242,4 +242,11 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M2.13 | done: reviewed, its round merged. Wave C-2 of M2 is closed |
 | M2.16 | done: reviewed, its round merged (by a new agent: the first passed 350k). Every file of the library elaborates or fails only with what M4 owes; snapshots of `dump core` and `check` for each file. M2 is closed |
 | Before wave 3 of M3: the stub of `erased::check_group` | done |
+| M3.7 | done: reviewed, its round merged (a marked parameter anywhere in a curried type says the function runs; the blame of an alias follows its path) |
+| Before wave 1 of M4: the crate `lus_decide`, the modules of `arith/` and `nosize.rs`, the sentence of `lang.md` 3.1 | done |
+| M4.4 | done: 25 cases under `tests/holes/`, their harness with `WAITS` and `WAITS_OK` |
+| M4.3 | done |
+| M4.1 | done: reviewed (no soundness hole in 160,000 random certificates), its round merged |
+| M4.2 | done: reviewed, its round merged. Wave 1 of M4 is closed |
+| Before wave 2 of M4: `DecidedData` names its hypotheses, the store holds certificates | done |
 | The rest of G5, G6 | not started |
