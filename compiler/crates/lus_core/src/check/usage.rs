@@ -162,6 +162,8 @@ struct ActiveLoop {
     self_level: Lvl,
     /// The marks of its state, as this fixed-point iteration has them.
     marks: Vec<Mark>,
+    /// Whether this iteration still raises the marks, or checks them.
+    joining: Joining,
 }
 
 /// Whether a term can be reached past. A `match` with no branch never lets
@@ -1368,6 +1370,7 @@ impl<'a> Walk<'a> {
         self.loops.push(ActiveLoop {
             self_level,
             marks: marks.to_vec(),
+            joining,
         });
         let saved = self.take_trees(here);
         let flow = self.count(data.body, Mark::One, rec);
@@ -1593,7 +1596,12 @@ impl<'a> Walk<'a> {
         let saved = self.take_trees(width);
         let entered = enter_branch_at(self.cx, self.levels, &mut self.locals, *data, *branch, rec)?;
         self.open_fields(&entered, &names, mark, origin);
-        if mark != Mark::Erased && reads {
+        // A state of a loop starts erased and is raised by what the body uses
+        // of it (`lang.md` 1.2), and a `match` that reads its tag is one of
+        // those uses. It counts while the marks are being raised, so that the
+        // mark rises; once they are fixed, an erased scrutinee is the one
+        // error above and not a use as well.
+        if reads && (mark != Mark::Erased || self.state_being_raised(path)) {
             self.add_use(path, scale, rec)?;
         }
         let flow = self.count(branch.body, scale, rec)?;
@@ -1610,6 +1618,20 @@ impl<'a> Walk<'a> {
         let delta = self.take_trees(width);
         self.put_trees(saved);
         Ok((delta, flow))
+    }
+
+    /// Whether the base of a path is a state variable of a loop whose marks
+    /// are still being raised.
+    fn state_being_raised(&self, path: &Path) -> bool {
+        let Base::Var(level) = path.base else {
+            return false;
+        };
+        self.loops.iter().any(|active| {
+            let arity = u32::try_from(active.marks.len()).unwrap_or(u32::MAX);
+            active.joining == Joining::Greater
+                && level.0 < active.self_level.0
+                && level.0 >= active.self_level.0.saturating_sub(arity)
+        })
     }
 
     /// Gives a slot to each field a branch brought into scope. A field stands

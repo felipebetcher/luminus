@@ -227,6 +227,24 @@ fn a_run_that_checks_prints_nothing_and_exits_with_zero() {
 }
 
 #[test]
+fn a_loop_state_that_a_match_reads_is_raised() {
+    let dir = scratch("check_loop_state_read");
+    write_lib(&dir);
+    // A state variable starts erased and is raised by the uses of it
+    // (`lang.md` 1.2). A `match` on `b` reads its tag, which is a use, so
+    // `b` comes out `*` and the `match` is on a value that is there.
+    write(
+        &dir.join("main.lus"),
+        "pub last = function (* b: Bit) -> Bit {\n    loop step(b) unbounded {\n        match b {\n            off => off,\n            on => step(off),\n        };\n    };\n};\n",
+    );
+
+    let (status, out, err) = check(&dir, &[]);
+    assert_eq!(status, 0, "{err}");
+    assert!(out.is_empty(), "{out}");
+    assert!(err.is_empty(), "{err}");
+}
+
+#[test]
 fn the_same_run_twice_gives_the_same_bytes() {
     let dir = scratch("check_twice");
     write_lib(&dir);
