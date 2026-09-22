@@ -742,7 +742,7 @@ through an exported function.
 
 ```
 perm = cast(vector.perm, ...);        // moves one field out
-(filled, spare) = split(perm, vector.len, _);
+(filled, spare) = split(perm, _, split_at: vector.len);
 ...
 vector.perm = cast(perm, ...);        // puts it back
 (found, same, vector);                // the whole Vec again
@@ -1611,6 +1611,7 @@ Recorded so the reasoning survives.
 | A runtime unknown is solved only by what holds where it stands | In the branch where `b` is `a`, `?m = succ(a)` and `?m = succ(b)` are the same equation, and outside it they are two programs. An erased unknown may take either: it is checked and never runs. A runtime one that takes either makes what runs depend on how an equation was spelled. So it waits, and "cannot infer" asks the writer for the value. |
 | Inside a constructor only the parameters of the type are names | A field of a constructor is kept under the parameters, which every value of the type shares. An index differs from value to value, so its name in the header could only mean a hidden field of each constructor that uses it. Hidden fields are what this language does not have: the constructor writes `k: Nat` and the reader sees it. |
 | A constructor has one branch, and a nested pattern covers its type alone | Branches that overlap on a constructor (`succ(zero)`, `succ(succ(k))`) need a pattern matrix, whose output no longer looks like what was written. One branch for each constructor keeps the core `match` the source `match`, and the writer of the inner case analysis sees it as a `match`. |
+| The index of `split` and `join` is erased and implicit | An axiom that produces no code takes no runtime value (section 2.2), and `split_at` is only read by the types. It is mentioned in a later parameter, so it is implicit (2.3): the proof `split_ok` names it when it is a lemma, and a call whose proof is a hole writes `split_at: vector.len`. |
 | A hole of a function type to a proposition is decided under its parameters | `pool.new` asks for `flat: function (shares: Nat) -> NoSize(R(shares))`, a fact about every `shares`. Writing a lambda around `_` says nothing the type does not say already, and the parameters are hypotheses like the variables in scope, which the decision already reads. |
 | A function with a `1` or `*` parameter is never inferred erased | Inference exists so that a lemma, whose parameters carry no mark, needs no keyword. A marked parameter says the opposite: uses are counted, so the function runs. Reporting the three erased kinds there puts the error at the mistake. Left to inference, the mistake would erase the function, then each caller in turn, and surface far away or never, since `main` itself takes `1 world`. |
 
