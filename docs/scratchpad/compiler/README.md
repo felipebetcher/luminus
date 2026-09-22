@@ -297,5 +297,6 @@ Decided in `lang.md` and `rationale.md`, not written yet. No rule is open.
 | Before M4.12: `lang.md` 3.3 reads a hypothesis about a family of types by first-order matching, and 2.2 counts every binder of an axiom's list in its size check; `m4.md` section 12 has everything the library still owes, decided; the brief of M4.12 | done |
 | Before M4.11 closed: a `match` that reads a loop state counts as a use while its mark is raised (found by its fixtures) | done |
 | M4.11 | done, with one round on its fixtures: the measure is an unknown of the head, the candidates of 2.14 are tried in order at the end of the definition on the decrease holes of that loop alone, LUS3004 lists each with its counterexample. `WAITS_OK` is empty |
-| G5 part C (`m5.md`): the lowering from the core to the runtime IR | drafted; final after M4.12 |
+| M4.12 | merged (c0632ec); its review is open. A hypothesis about a family of types by first-order matching; every binder of an axiom's list in its size check; LUS6001 emitted; a meta solved with the glued call; the closure computes a call to a constructor; a failed function keeps its declared type; `--timings`. The library and `examples/` report nothing, 0.08 s in release |
+| G5 part C (`m5.md`): the lowering from the core to the runtime IR | drafted; final after the review of M4.12 |
 | The rest of G6 | not started |
