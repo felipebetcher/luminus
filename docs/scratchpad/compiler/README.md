@@ -221,6 +221,15 @@ Decided in `lang.md` and `rationale.md`, not written yet. No rule is open.
   a branch is LUS4001), and a `1` value consumed before the branch and
   inside it passes. `lang.md` 2.6 has the rule: such a branch is a path
   like any other up to that point.
+- A question for 1.2 and 2.7, found by M5.C9: `world2 = puts(world, "x");
+  world;` checks. `world2` is unused, so it is `0`, its value is not
+  counted, `world` is then used once (returned), and the `puts` is
+  erased with its effect. By the letter of 1.2 that is right (the token
+  is consumed by a value that does not run, so nothing is left
+  unconsumed), and it is a trap: an effect whose result is dropped
+  vanishes without a word. The candidates: a binding whose value mentions
+  an owned `1` variable is never `0` (the value runs, and `world` is then
+  used twice, an error that names the trap); or a lint. Not decided.
 - Found by the programs of `compiler/tests/build/` (M5.C4): a hypothesis
   `Eq(u64, a, 10)` is not read by an arithmetic hole, although 3.1 says an
   equation between `u64` terms identifies atoms; the program writes
@@ -339,4 +348,7 @@ Decided in `lang.md` and `rationale.md`, not written yet. No rule is open.
 | Found by the driver of the parity gate: a branch that never returns was no path of the usage count (`lang.md` 2.6 says it is one now); a value read only on the way to `abort` was inferred `0` and the read refused, so correct programs failed, and a `1` value consumed before the branch and inside it passed | rule written; M5.C11 is its package, after M5.C9 |
 | M5.C6 | done: the table of externs, planned before a function opens and written into it; 16 tests through the interpreter. Found: `Option` has `none` first, so `AddChecked` gets a variant of the table's own; a C symbol has one type (LUS6006) |
 | M5.C2 | done: reviewed, its round merged (with M5.C1's, by a new agent: `names.rs`, keys with a placeholder, `call_presences`, LUS6003, LUS6004 pointwise and by the chain, `Builtins.world`). The review found a field's presence in a branch asked at the wrong depth, a capture of function type keyed by its type alone, captures found from the syntax, LUS6004 on a swap, names not injective, `World` by name. Found: a family binder must be part of an instance, a type's variables must not (`lang.md` 5 and `m5.md` C4 decide both); the core's names are bare, so the caller hands a qualified `global_name` in; the presences are three; polymorphic recursion by the chain of "asked by" |
+| M5.C9 | merged (2d9e06e); its review is open. `f()` computes; a sum of large literals stays binary (`closed_number`); a loop state used once on some paths only is `*` when `*` adds no error. Found: an unused binding whose value consumed a `World` is erased with its effect (a question for 1.2, below) |
+| M5.C11 | launched, after M5.C9 |
+| M6.C1, M6.C2 | launched |
 | The rest of G6 (`m6.md` part C): the parity method, measured by hand on 8464eab (arm64: 10 instructions in the hot loop of `search` against 11 in `bsearch`, one load each, no call and no check), the facts the lowering reads from the types, `at` without `inbounds`, the program with data | written |
