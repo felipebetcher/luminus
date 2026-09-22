@@ -7,11 +7,17 @@
 //! word `loop` in place of `function`. A tuple type whose source gave no self
 //! name, but one of whose fields a later one mentions, prints with the self
 //! name `self`.
+//!
+//! A fourth is written only when a caller hands over [`InferredMarks`]: the
+//! marks a body carries no mark for, those of a binding and of the state of a
+//! loop (`lang.md` 1.2). They are written where the source writes none, and
+//! the erased one is written `0`, which the source never writes: a reader of
+//! a dump wants to tell "inferred erased" from "nothing was inferred".
 
 use std::fmt::Write as _;
 
 use crate::error::MAX_DEPTH;
-use crate::ids::{CtorId, FixId, GlobalId, Ix, LetId, MatchId, MetaId, Name};
+use crate::ids::{CtorId, FixId, GlobalId, Ix, LetId, Mark, MatchId, MetaId, Name};
 use crate::ids::{TelescopeId, TermId, TypeConId};
 use crate::signature::Signature;
 use crate::store::TermStore;
@@ -43,6 +49,43 @@ impl PrintOptions {
             motives: true,
             ..PrintOptions::default()
         }
+    }
+}
+
+/// What a pass inferred for the binders that carry no mark: the binding of a
+/// `Let` and the state of a `loop` (`lang.md` 1.2). The printer asks for them
+/// and holds no table of its own, because the core does not run the passes.
+pub trait InferredMarks {
+    /// The mark of a binding, or nothing when none was inferred.
+    fn let_mark(&self, id: LetId) -> Option<Mark>;
+
+    /// The marks of the state of a loop, or nothing when none were inferred.
+    /// A local function has no state, so it has none.
+    fn loop_marks(&self, id: FixId) -> Option<&[Mark]>;
+}
+
+/// What a caller that ran no pass knows: nothing.
+struct NothingInferred;
+
+impl InferredMarks for NothingInferred {
+    fn let_mark(&self, _id: LetId) -> Option<Mark> {
+        None
+    }
+
+    fn loop_marks(&self, _id: FixId) -> Option<&[Mark]> {
+        None
+    }
+}
+
+/// How an inferred mark is written. The erased one is written `0` here and
+/// nowhere else: on a binder of a signature it is written by leaving it out
+/// (`lang.md` 1.1), but a reader of a dump has to tell it from a mark that no
+/// pass inferred.
+fn inferred_text(mark: Mark) -> &'static str {
+    match mark {
+        Mark::Erased => "0",
+        Mark::One => "1",
+        Mark::Many => "*",
     }
 }
 
@@ -89,11 +132,34 @@ pub fn print_open_term(
     term: TermId,
     options: PrintOptions,
 ) -> String {
+    print_open_term_with_marks(
+        store,
+        signature,
+        names,
+        scope,
+        term,
+        options,
+        &NothingInferred,
+    )
+}
+
+/// The same, showing what a pass inferred on the binders that carry no mark.
+/// This is what `lus dump core` writes once the passes have run.
+pub fn print_open_term_with_marks(
+    store: &TermStore,
+    signature: &Signature,
+    names: &dyn Fn(Name) -> String,
+    scope: &[Name],
+    term: TermId,
+    options: PrintOptions,
+    marks: &dyn InferredMarks,
+) -> String {
     let mut printer = Printer {
         store,
         signature,
         names,
         options,
+        marks,
         scope: Vec::new(),
         tuples: Vec::new(),
         out: String::new(),
@@ -160,6 +226,8 @@ struct Printer<'a> {
     signature: &'a Signature,
     names: &'a dyn Fn(Name) -> String,
     options: PrintOptions,
+    /// What a pass inferred for the binders the term carries no mark on.
+    marks: &'a dyn InferredMarks,
     /// Each binder in scope, the outermost first. A de Bruijn index counts
     /// back from the end.
     scope: Vec<Entry>,
@@ -403,7 +471,7 @@ impl Printer<'_> {
             if position > 0 {
                 self.out.push_str(", ");
             }
-            self.binder(*binder, depth, Some(frame));
+            self.binder(*binder, depth, Some(frame), None);
         }
         self.out.push(')');
         let inside = std::mem::replace(&mut self.out, around);
@@ -464,6 +532,11 @@ impl Printer<'_> {
         self.out.push_str("{ ");
         let text = self.fresh(data.name);
         let _ = write!(self.out, "{text}: ");
+        // A binding carries no mark in the source, so the one the usage pass
+        // inferred is written in front of its type (`lang.md` 1.2).
+        if let Some(mark) = self.marks.let_mark(id) {
+            let _ = write!(self.out, "{} ", inferred_text(mark));
+        }
         self.term(data.ty, Place::Top, depth);
         self.out.push_str(" = ");
         self.term(data.value, Place::Top, depth);
@@ -591,7 +664,13 @@ impl Printer<'_> {
         // written aside first: the self name is only known once they are in
         // scope, because a binder of that name hides it.
         let around = std::mem::take(&mut self.out);
-        let bound = self.telescope(data.telescope, "", depth);
+        // The state of a loop carries no mark in the source either, so the
+        // marks the usage pass inferred stand on its binders.
+        let state: Vec<Mark> = match self.marks.loop_marks(id) {
+            Some(marks) => marks.to_vec(),
+            None => Vec::new(),
+        };
+        let bound = self.telescope_marked(data.telescope, "", depth, &state);
         self.out.push_str(" -> ");
         self.term(data.result, Place::Top, depth);
         if data.unfold == Unfold::Opaque {
@@ -613,6 +692,18 @@ impl Printer<'_> {
     /// Writes `prefix` and then `(binder, binder, ...)`, leaving every binder
     /// in scope. The caller unbinds as many as this returns.
     fn telescope(&mut self, id: TelescopeId, prefix: &str, depth: u32) -> usize {
+        self.telescope_marked(id, prefix, depth, &[])
+    }
+
+    /// The same, with a mark for each binder that a pass inferred. A binder
+    /// past the end of `inferred` keeps the mark the term carries.
+    fn telescope_marked(
+        &mut self,
+        id: TelescopeId,
+        prefix: &str,
+        depth: u32,
+        inferred: &[Mark],
+    ) -> usize {
         let binders = self.store.telescope(id).unwrap_or(&[]).to_vec();
         self.out.push_str(prefix);
         self.out.push('(');
@@ -620,7 +711,7 @@ impl Printer<'_> {
             if position > 0 {
                 self.out.push_str(", ");
             }
-            self.binder(*binder, depth, None);
+            self.binder(*binder, depth, None, inferred.get(position).copied());
         }
         self.out.push(')');
         binders.len()
@@ -628,11 +719,22 @@ impl Printer<'_> {
 
     /// One binder, `1 name: T`. Its type is under the binders before it, so it
     /// is written before the name is pushed. `field_of` says which tuple type
-    /// it is a field of, when it is one.
-    fn binder(&mut self, binder: Binder, depth: u32, field_of: Option<u32>) {
-        let mark = binder.mark.as_str();
-        if !mark.is_empty() {
-            let _ = write!(self.out, "{mark} ");
+    /// it is a field of, when it is one, and `inferred` is the mark a pass
+    /// found for a binder the source writes none on.
+    fn binder(
+        &mut self,
+        binder: Binder,
+        depth: u32,
+        field_of: Option<u32>,
+        inferred: Option<Mark>,
+    ) {
+        if let Some(mark) = inferred {
+            let _ = write!(self.out, "{} ", inferred_text(mark));
+        } else {
+            let mark = binder.mark.as_str();
+            if !mark.is_empty() {
+                let _ = write!(self.out, "{mark} ");
+            }
         }
         // A field is reached through the self name of its tuple, so it never
         // hides an outer name and no outer name hides it.

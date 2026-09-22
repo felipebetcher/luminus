@@ -26,9 +26,10 @@ use crate::signature::GlobalKind;
 use crate::term::Binder;
 use crate::value::{Env, Value};
 
-/// Whether a type has no size (`lang.md` 3.3). The driver answers it, and
-/// the pass never looks inside a type for it.
-pub type NoSize<'a> = dyn Fn(&Cx, &Value) -> bool + 'a;
+/// Whether a type has no size (`lang.md` 3.3), asked of a value that stands
+/// under that many variables. The driver answers it, and the pass never
+/// looks inside a type for it.
+pub type NoSize<'a> = dyn Fn(&mut Cx, &mut LevelGraph, Lvl, &Value) -> Result<bool, CoreError> + 'a;
 
 /// What the chain of LUS4002 says about one link (`lang.md` section 10).
 const WHY: &str = "what makes it erased";
@@ -93,7 +94,7 @@ pub fn check_group(
             // body to count.
             GlobalKind::Extern => {}
             GlobalKind::Axiom => {
-                if let Some(cause) = axiom_size(cx, decl.ty, no_size)? {
+                if let Some(cause) = axiom_size(cx, levels, decl.ty, no_size)? {
                     set_erased(info, id, true);
                     causes.push((id, cause));
                 }
@@ -222,7 +223,7 @@ fn cause_of(
     let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
     match decl.kind {
         GlobalKind::Extern => Ok(None),
-        GlobalKind::Axiom => axiom_size(cx, decl.ty, no_size),
+        GlobalKind::Axiom => axiom_size(cx, levels, decl.ty, no_size),
         // Rule 3 of `lang.md` 1.3 counts no use in the body, here as well: a
         // count would write marks for a definition that never runs.
         GlobalKind::Def if gives_a_sort(cx, decl.ty)? => Ok(Some(a_type(cx, decl.ty))),
@@ -309,7 +310,12 @@ fn open_pi(cx: &Cx, value: Value, level: u32, depth: u32) -> Result<Opened, Core
 /// every one of those has no size, and is erased when one of them has one
 /// (`lang.md` 1.2). An erased binder is no runtime binder: nothing of it is
 /// there to hand over.
-fn axiom_size(cx: &Cx, ty: TermId, no_size: &NoSize<'_>) -> Result<Option<Cause>, CoreError> {
+fn axiom_size(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    ty: TermId,
+    no_size: &NoSize<'_>,
+) -> Result<Option<Cause>, CoreError> {
     let mut result = ty;
     let mut value = eval_at(cx, &Env::empty(), ty, 0)?;
     let mut level = 0u32;
@@ -325,7 +331,7 @@ fn axiom_size(cx: &Cx, ty: TermId, no_size: &NoSize<'_>) -> Result<Option<Cause>
                 (binders, open, value)
             }
             Opened::Done(value) => {
-                if no_size(cx, &value) {
+                if no_size(cx, levels, Lvl(level), &value)? {
                     return Ok(None);
                 }
                 return Ok(Some(Cause {
@@ -335,13 +341,16 @@ fn axiom_size(cx: &Cx, ty: TermId, no_size: &NoSize<'_>) -> Result<Option<Cause>
                 }));
             }
         };
-        for (binder, open) in binders.iter().zip(open.iter()) {
+        for (place, (binder, open)) in binders.iter().zip(open.iter()).enumerate() {
             if binder.mark == Mark::Erased {
                 continue;
             }
             // Forced, so that a type written under another name is the type it
-            // stands for and not a name the answer does not know.
-            if no_size(cx, &force_at(cx, open.ty.clone(), depth)?) {
+            // stands for and not a name the answer does not know. The type of
+            // binder `place` stands under the binders before it.
+            let under = Lvl(level.saturating_add(u32::try_from(place).unwrap_or(u32::MAX)));
+            let forced = force_at(cx, open.ty.clone(), depth)?;
+            if no_size(cx, levels, under, &forced)? {
                 continue;
             }
             return Ok(Some(Cause {

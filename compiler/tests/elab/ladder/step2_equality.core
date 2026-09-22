@@ -1,14 +1,14 @@
-Unit : Type
+Unit erased : Type
 Unit = Unit
-Empty : Type
+Empty erased : Type
 Empty = Empty
-Not : function (P: Type) -> Type
+Not erased : function (P: Type) -> Type
 Not = function (P: Type) { function (proof: P) -> Empty; }
-Eq : function (T: Type, left: T, right: T) -> Type
+Eq erased : function (T: Type, left: T, right: T) -> Type
 Eq = function (T: Type, left: T, right: T) { Eq(T, left, right); }
 sym : function (T: Type, a: T, b: T, eq: Eq(T, a, b)) -> Eq(T, b, a)
 sym = function (T: Type, a: T, b: T, eq: Eq(T, a, b)) { match eq as _ return Eq(T, b, a) { refl => refl(T, b), }; }
-trans : function (T: Type, a: T, b: T, c: T, ab: Eq(T, a, b), bc: Eq(T, b, c)) -> Eq(T, a, c)
+trans erased : function (T: Type, a: T, b: T, c: T, ab: Eq(T, a, b), bc: Eq(T, b, c)) -> Eq(T, a, c)
 trans = function (T: Type, a: T, b: T, c: T, ab: Eq(T, a, b), bc: Eq(T, b, c)) { match bc as _ return Eq(T, a, c) { refl => ab, }; }
 cong : function (A: Type, B: Type, f: function (x: A) -> B, a: A, b: A, eq: Eq(A, a, b)) -> Eq(B, f(a), f(b))
 cong = function (A: Type, B: Type, f: function (x: A) -> B, a: A, b: A, eq: Eq(A, a, b)) { match eq as _ return Eq(B, f(a), f(b)) { refl => refl(B, f(a)), }; }

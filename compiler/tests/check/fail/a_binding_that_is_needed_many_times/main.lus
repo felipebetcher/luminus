@@ -1,8 +1,9 @@
 // A binding carries no mark: the checker counts its uses and takes the
 // smallest mark that fits (lang.md 1.2). `held` is used twice, so
 // its mark is `*`, and its value is then counted at `*`. That makes `heap`
-// reach `*`, which does not fit `1`. The error stands at the use that broke
-// it, inside the value of the binding, and carries a note at the binding.
+// reach `*`, which does not fit `1`. A binding whose value is a path stands
+// for that path, so the error stands at the use that broke it, the second
+// `held`, and carries a note at the first use and one at the binding.
 
 import memory (Heap);
 
@@ -11,6 +12,6 @@ pair = function (1 first: Heap, 1 second: Heap) -> tuple (1 first: Heap, 1 secon
 };
 
 bad = function (1 heap: Heap) -> tuple (1 first: Heap, 1 second: Heap) {
-    held = heap;   //~ ERROR LUS4001
-    pair(held, held);
+    held = heap;
+    pair(held, held);   //~ ERROR LUS4001
 };

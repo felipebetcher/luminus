@@ -12,6 +12,11 @@
 //! text form of the same run is the snapshot `NAME.expected` beside the case,
 //! the whole output in order with duplicates kept, so that a change of wording
 //! shows up as a diff to this file.
+//!
+//! The library is read by every case and the passes over the core report
+//! errors in it, which `support::LIBRARY_STILL_REPORTS` names one by one with
+//! the reason. They are left out of the comparison of a case and checked
+//! against that list instead: they belong to the library and not to the case.
 
 mod support;
 
@@ -59,10 +64,23 @@ fn every_failing_case_reports_what_its_markers_say() {
                 continue;
             }
         };
-        if let Err(message) = compare(&expected, &found) {
+        let (library, own): (Vec<Found>, Vec<Found>) = found
+            .into_iter()
+            .partition(|(file, _, _)| file.starts_with("examples/"));
+        let mut differs = String::new();
+        if let Err(message) = compare(&support::library_still_reports(), &library) {
+            let _ = write!(
+                differs,
+                "  the library reports more or less than it did:\n{message}"
+            );
+        }
+        if let Err(message) = compare(&expected, &own) {
+            differs.push_str(&message);
+        }
+        if !differs.is_empty() {
             disagreed.push(name.clone());
             if !waits_for_part_c(&name) {
-                failures.push(format!("{name}:\n{message}"));
+                failures.push(format!("{name}:\n{differs}"));
             }
         }
     }

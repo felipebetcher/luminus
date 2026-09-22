@@ -4,5 +4,5 @@ extern puts : function (1 world: World, * text: Str) -> World
 axiom open_heap : function (1 world: World) -> tuple (1 world: World, 1 heap: Heap)
 axiom close_heap : function (1 world: World, 1 heap: Heap) -> World
 extern exit : function (1 world: World, * status: u64) -> World
-abort : function (1 world: World, * status: u64) -> Empty
-abort = function (1 world: World, * status: u64) { (loop spin(world'1: World) -> Empty unbounded { spin(exit(world'1, status)); })(world); }
+abort may not end : function (1 world: World, * status: u64) -> Empty
+abort = function (1 world: World, * status: u64) { (loop spin(1 world'1: World) -> Empty unbounded { spin(exit(world'1, status)); })(world); }

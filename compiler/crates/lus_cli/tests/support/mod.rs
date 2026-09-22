@@ -14,6 +14,32 @@ use lus_syntax::intern::Interner;
 use lus_syntax::parser::parse;
 use lus_syntax::print::print_ast;
 
+/// What the library still reports, as the file, the 1-based line and the code
+/// of each error. Every failing case reads the real `examples/`, so every
+/// case reports these; they belong to the library and not to the case, and a
+/// suite holds them against this list apart.
+///
+/// `acc_below` calls itself on a variable that the branch of a `match` made
+/// equal to a piece (`le_refl` says `m` is `n1`), which the recursion pass
+/// does not read yet (`lang.md` 2.8). `nth` refutes an erased `Lt` with an
+/// empty `match`, which rule 5 of `lang.md` 1.3 allows once the checker knows
+/// that no constructor fits (section 3.3).
+pub const LIBRARY_STILL_REPORTS: &[(&str, u32, &str)] = &[
+    ("examples/prelude.lus", 300, "LUS5001"),
+    ("examples/prelude.lus", 443, "LUS4003"),
+];
+
+/// The same, in the form a suite compares: the file, the line and the code,
+/// sorted.
+pub fn library_still_reports() -> Vec<(String, u32, String)> {
+    let mut found: Vec<(String, u32, String)> = LIBRARY_STILL_REPORTS
+        .iter()
+        .map(|(file, line, code)| ((*file).to_string(), *line, (*code).to_string()))
+        .collect();
+    found.sort();
+    found
+}
+
 /// Every `.lus` file under `dir`, at any depth, in the order of their paths.
 pub fn lus_files(dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();

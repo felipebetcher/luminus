@@ -35,6 +35,7 @@ pub mod measure;
 pub mod names;
 pub mod opened;
 pub mod operator;
+pub mod passes;
 pub mod path;
 pub mod pattern;
 pub mod session;

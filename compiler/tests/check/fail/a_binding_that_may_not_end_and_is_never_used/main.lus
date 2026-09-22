@@ -1,4 +1,3 @@
-//~ NEEDS m2c
 // The value of `spun` has an `unbounded` loop in it, so the mark of the
 // binding is at least `1`: it runs where it is written, and a binding of one
 // is never inferred `0` (lang.md 2.8). Nothing ever mentions

@@ -1,4 +1,58 @@
-exit 0
+exit 1
+error[LUS5001]: recursion is not structural
+   --> examples/prelude.lus:300:47
+    |
+300 |             le_refl => acc(function (lower) { acc_below(lower); }),
+    |                                               ^^^^^^^^^^^^^^^^
+    = call: acc_below(#0)
+    = name: acc_below
+    = argument: #0
+note: add `decreases` to the function, or write a `loop`
+   --> examples/prelude.lus:300:47
+
+error[LUS4003]: a runtime match on an erased value
+   --> examples/prelude.lus:443:16
+    |
+443 |         nil => match in_bounds { },
+    |                ^^^^^^^^^^^^^^^^^^^
+    = value: in_bounds
+    = type: Le
+
+error[LUS4002]: an erased definition or an axiom is used at runtime
+  --> examples/rc.lus:84:22
+   |
+84 |     (pools, share) = pool.new(
+   |                      ^^^^^^^^
+   = definition: new
+note: the parameter that has a size
+  --> examples/pool.lus:62:16
+
+error[LUS4002]: an erased definition or an axiom is used at runtime
+   --> examples/rc.lus:110:25
+    |
+110 |     (opened, content) = pool.open(pools, handle.share, _);
+    |                         ^^^^^^^^^
+    = definition: open
+note: the result that has a size
+   --> examples/pool.lus:74:6
+
+error[LUS4002]: an erased definition or an axiom is used at runtime
+   --> examples/rc.lus:133:25
+    |
+133 |     (opened, content) = pool.open(pools, handle.share, _);
+    |                         ^^^^^^^^^
+    = definition: open
+note: the result that has a size
+   --> examples/pool.lus:74:6
+
+error[LUS4001]: usage of `name` does not match its binder: `content.count` is used more than once, and its binder says `0`
+   --> examples/rc.lus:162:5
+    |
+162 | pub release = function (
+    |     ^^^^^^^
+    = path: content.count
+    = mark: 0
+    = count: more than once
 open hole: examples/rc.lus:87:9 function (shares: Nat) -> NoSize(Cells(T, count_ptr, value_ptr, value, shares))
 open hole: examples/rc.lus:110:56 function (shares: Nat) -> NoSize(Cells(T, handle.count_ptr, handle.value_ptr, value, shares))
 open hole: examples/rc.lus:114:41 function (shares: Nat) -> NoSize(Cells(T, handle.count_ptr, handle.value_ptr, value, shares))
@@ -15,3 +69,4 @@ open hole: examples/rc.lus:180:22 Le(1, nat(count))
 open hole: examples/rc.lus:187:17 function (shares: Nat) -> NoSize(Cells(T, handle.count_ptr, handle.value_ptr, value, shares))
 open hole: examples/rc.lus:188:17 Lt(0, others)
 open hole: examples/rc.lus:186:23 Eq(Nat, nat(count1), others)
+6 errors

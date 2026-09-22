@@ -1,0 +1,30 @@
+error[LUS5001]: recursion is not structural
+   --> examples/prelude.lus:300:47
+    |
+300 |             le_refl => acc(function (lower) { acc_below(lower); }),
+    |                                               ^^^^^^^^^^^^^^^^
+    = call: acc_below(#0)
+    = name: acc_below
+    = argument: #0
+note: add `decreases` to the function, or write a `loop`
+   --> examples/prelude.lus:300:47
+
+error[LUS4003]: a runtime match on an erased value
+   --> examples/prelude.lus:443:16
+    |
+443 |         nil => match in_bounds { },
+    |                ^^^^^^^^^^^^^^^^^^^
+    = value: in_bounds
+    = type: Le
+
+error[LUS4001]: usage of `name` does not match its binder: `b.heap` is used more than once, and its binder says `1`
+  --> compiler/tests/check/fail/an_owned_path_read_twice/main.lus:17:9
+   |
+17 |         b.heap,   //~ ERROR LUS4001
+   |         ^^^^^^
+   = path: b.heap
+   = mark: 1
+   = count: more than once
+note: first use
+  --> compiler/tests/check/fail/an_owned_path_read_twice/main.lus:16:9
+3 errors

@@ -1,0 +1,714 @@
+//! Phases 4 and 5: the passes over the core, run over what the elaborator
+//! built.
+//!
+//! The passes live in `lus_core` and answer with data. Only this file knows
+//! spans and names, so it is where a `CheckError` becomes a `Diagnostic`.
+//!
+//! The work is done one module at a time, in the order the modules resolved
+//! in, so that a definition is checked after everything it mentions. Inside a
+//! module the definitions are grouped: a group is a cycle of forward
+//! declarations, found as a strongly connected component of "the body of `a`
+//! mentions `b`", and a definition that is in no cycle is a group of one. The
+//! groups run callees first, which is the order the table of what may not end
+//! needs (`lang.md` 2.8): a mention outside the group is read from the table
+//! as it stands.
+//!
+//! Types are grouped apart. The body of the global a `type` defines is the
+//! type former and nothing else, so the mentions between two types stand in
+//! the fields of their constructors and not in those bodies. Positivity
+//! reads the fields, so its groups are built from them (`lang.md` 2.4).
+//!
+//! A definition that failed in phase 2 has had its one error already
+//! (`lang.md` section 10), so nothing here is reported for it.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use lus_core::check::ends::fill_may_not_end;
+use lus_core::check::{CheckCode, CheckError, Datum, erased, nosize, positivity, recursion};
+use lus_core::error::CoreError;
+use lus_core::eval::Cx;
+use lus_core::ids::{GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
+use lus_core::level::LevelGraph;
+use lus_core::print::PrintOptions;
+use lus_core::store::TermStore;
+use lus_core::term::{Range, Term};
+use lus_core::value::Value;
+use lus_diag::codes::{self, Code};
+use lus_diag::diagnostic::{Data, Diagnostic, sort};
+use lus_diag::span::Loc;
+
+use crate::ctx::Ctx;
+use crate::error::core_error;
+use crate::items::ItemRef;
+use crate::top::{Declared, Elaboration};
+
+/// Runs every pass over the core on what the elaborator built, and gives the
+/// errors in the order a run reports them. What the passes inferred stays in
+/// the run, where the dump reads it.
+pub fn run(run: &mut Elaboration) -> Vec<Diagnostic> {
+    let declared: Vec<Declared> = run.declared().to_vec();
+    let mut found: Vec<Found> = Vec::new();
+    for module in &declared {
+        types_of(run, module, &mut found);
+        globals_of(run, module, &mut found);
+    }
+    reported(run, found)
+}
+
+/// One thing a pass refused, with the definition it belongs to and the place
+/// it stands at.
+struct Found {
+    /// The definition, when there is one. One definition reports one error,
+    /// so this is the key that picks it.
+    item: Option<ItemRef>,
+    /// Where it stands.
+    at: Loc,
+    /// What was refused.
+    what: Refused,
+}
+
+/// What a pass gave back: an error of the program, or a fault of the compiler.
+enum Refused {
+    /// An error of `lang.md` section 10, phases 4 and 5.
+    Check(CheckError),
+    /// The core found its own data wrong while a pass read it. It is a defect
+    /// of the compiler, reported at the definition and never a crash.
+    Fault(CoreError),
+}
+
+/// Where one error of a pass stands and which definition it belongs to.
+///
+/// A pass that had no node to point at gives the origin of the checker, which
+/// names no place and no definition: such an error stands at the definition
+/// the group is about.
+fn placed(ctx: &Ctx, origin: Origin, whose: Option<ItemRef>, at: Loc) -> (Option<ItemRef>, Loc) {
+    if origin.is_checker() {
+        return (whose, at);
+    }
+    let item = ctx
+        .definition_of_origin(origin)
+        .map(|found| found.item)
+        .or(whose);
+    (item, ctx.loc(origin))
+}
+
+// ---- the groups of one module ------------------------------------------------
+
+/// Positivity over the type formers one module declared (`lang.md` 2.4).
+///
+/// The groups come callees first, so a former that another one mentions is
+/// checked before it: the rule for a parameter of a former outside the group
+/// reads what an earlier group settled.
+fn types_of(run: &mut Elaboration, module: &Declared, found: &mut Vec<Found>) {
+    let ids: Vec<TypeConId> = (module.type_cons.0..module.type_cons.1)
+        .map(TypeConId::new)
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    let edges = type_edges(run.ctx(), &ids);
+    for group in components(ids.len(), &edges) {
+        let group: Vec<TypeConId> = group
+            .iter()
+            .filter_map(|at| ids.get(*at).copied())
+            .collect();
+        let at = type_loc(run.ctx(), group.first().copied());
+        let outcome = {
+            let (ctx, info) = run.checking();
+            positivity::check(ctx.cx(), &group, info)
+        };
+        match outcome {
+            Ok(errors) => push(run, errors, None, at, found),
+            Err(error) => found.push(Found {
+                item: None,
+                at,
+                what: Refused::Fault(error),
+            }),
+        }
+    }
+}
+
+/// Recursion, what may not end, and usage with erasure, over the globals one
+/// module declared (`lang.md` 2.8, 1.1 and 1.2).
+fn globals_of(run: &mut Elaboration, module: &Declared, found: &mut Vec<Found>) {
+    let ids: Vec<GlobalId> = (module.globals.0..module.globals.1)
+        .map(GlobalId::new)
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    let edges = global_edges(run.ctx(), &ids);
+    for group in components(ids.len(), &edges) {
+        let group: Vec<GlobalId> = group
+            .iter()
+            .filter_map(|at| ids.get(*at).copied())
+            .collect();
+        one_group(run, &group, found);
+    }
+}
+
+/// The three passes of one group, in the order they need each other: what a
+/// recursive call is allowed to be, then the table of what may not end, then
+/// the count of the uses, which reads that table.
+fn one_group(run: &mut Elaboration, group: &[GlobalId], found: &mut Vec<Found>) {
+    let member = group.first().and_then(|id| run.ctx().item_of_global(*id));
+    let at = item_loc(run.ctx(), member);
+    match recursion::check_globals(run.ctx().cx(), group) {
+        Ok(errors) => push(run, errors, member, at, found),
+        Err(error) => found.push(Found {
+            item: member,
+            at,
+            what: Refused::Fault(error),
+        }),
+    }
+    {
+        let (ctx, info) = run.checking();
+        let cx = ctx.cx();
+        let filled = fill_may_not_end(cx.store(), cx.signature(), group, info);
+        if let Err(error) = filled {
+            found.push(Found {
+                item: member,
+                at,
+                what: Refused::Fault(error),
+            });
+        }
+    }
+    // Whether a type holds nothing at runtime is the judgment of `lang.md`
+    // 3.3, asked with no cycle of type formers assumed: the formers of the
+    // run are all declared by now.
+    let no_size = |cx: &mut Cx, levels: &mut LevelGraph, depth: Lvl, value: &Value| {
+        nosize::no_size(cx, levels, depth, value, &[]).map(|answer| answer.is_yes())
+    };
+    let counted = {
+        let (ctx, info) = run.checking();
+        let (cx, levels) = ctx.core_mut();
+        erased::check_group(cx, levels, info, group, &no_size)
+    };
+    match counted {
+        Ok(errors) => {
+            for (id, errors) in errors {
+                let whose = run.ctx().item_of_global(id);
+                let here = item_loc(run.ctx(), whose);
+                push(run, errors, whose, here, found);
+            }
+        }
+        Err(error) => found.push(Found {
+            item: member,
+            at,
+            what: Refused::Fault(error),
+        }),
+    }
+}
+
+/// Files the errors of one pass under the definitions they belong to.
+/// `whose` and `at` are the definition of the group and its name, which an
+/// error that points at no node of its own takes.
+fn push(
+    run: &Elaboration,
+    errors: Vec<CheckError>,
+    whose: Option<ItemRef>,
+    at: Loc,
+    found: &mut Vec<Found>,
+) {
+    for error in errors {
+        let (item, here) = placed(run.ctx(), error.origin, whose, at);
+        found.push(Found {
+            item,
+            at: here,
+            what: Refused::Check(error),
+        });
+    }
+}
+
+/// Where a definition writes its name, which is where an error with no place
+/// of its own points (`lang.md` section 10).
+fn item_loc(ctx: &Ctx, item: Option<ItemRef>) -> Loc {
+    let Some(item) = item else {
+        return ctx.definition_loc();
+    };
+    let session = ctx.session();
+    let span = session
+        .items(item.module)
+        .get(item.index as usize)
+        .map(|found| found.name.span);
+    let file = session.module(item.module).map(|found| found.file);
+    match (file, span) {
+        (Some(file), Some(span)) => Loc::new(file, span),
+        _ => ctx.definition_loc(),
+    }
+}
+
+/// Where an error of a group of type formers points when it has no place of
+/// its own: the first field of the first of them, which is written inside the
+/// `type` that declares it.
+fn type_loc(ctx: &Ctx, id: Option<TypeConId>) -> Loc {
+    let first = id
+        .map(|id| field_types(ctx, id))
+        .unwrap_or_default()
+        .first()
+        .copied();
+    match first.and_then(|ty| ctx.cx().store().origin(ty)) {
+        Some(origin) if !origin.is_checker() => ctx.loc(origin),
+        _ => ctx.definition_loc(),
+    }
+}
+
+// ---- what mentions what ------------------------------------------------------
+
+/// For each global of the module, the globals of the module its body mentions.
+fn global_edges(ctx: &Ctx, ids: &[GlobalId]) -> Vec<Vec<usize>> {
+    let places: BTreeMap<u32, usize> = ids
+        .iter()
+        .enumerate()
+        .map(|(at, id)| (id.index(), at))
+        .collect();
+    let store = ctx.cx().store();
+    ids.iter()
+        .map(|id| {
+            let body = ctx.cx().signature().global(*id).and_then(|decl| decl.body);
+            let mut out = BTreeSet::new();
+            if let Some(body) = body {
+                for term in nodes(store, body) {
+                    if let Term::Global(other) = term
+                        && let Some(at) = places.get(&other.index())
+                    {
+                        out.insert(*at);
+                    }
+                }
+            }
+            out.into_iter().collect()
+        })
+        .collect()
+}
+
+/// For each type former of the module, the type formers of the module that a
+/// field of one of its constructors mentions.
+///
+/// A mention may stand behind a name: a forward declaration `Odd: Type;` is a
+/// global with no body while the fields of the other type are elaborated, and
+/// only later does that global become the type former. So the walk follows
+/// the body of every global it meets.
+fn type_edges(ctx: &Ctx, ids: &[TypeConId]) -> Vec<Vec<usize>> {
+    let places: BTreeMap<u32, usize> = ids
+        .iter()
+        .enumerate()
+        .map(|(at, id)| (id.index(), at))
+        .collect();
+    ids.iter()
+        .map(|id| {
+            let mut out = BTreeSet::new();
+            for ty in field_types(ctx, *id) {
+                for other in type_cons_in(ctx, ty) {
+                    if let Some(at) = places.get(&other.index()) {
+                        out.insert(*at);
+                    }
+                }
+            }
+            out.into_iter().collect()
+        })
+        .collect()
+}
+
+/// The declared type of every field of every constructor of a type former.
+fn field_types(ctx: &Ctx, id: TypeConId) -> Vec<TermId> {
+    let signature = ctx.cx().signature();
+    let Some(decl) = signature.type_con(id) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for ctor in decl.ctors.clone() {
+        let Some(ctor) = signature.ctor(ctor) else {
+            continue;
+        };
+        let Some(fields) = ctx.cx().store().telescope(ctor.fields) else {
+            continue;
+        };
+        out.extend(fields.iter().map(|binder| binder.ty));
+    }
+    out
+}
+
+/// Every type former a term mentions, through the body of any name it meets.
+fn type_cons_in(ctx: &Ctx, term: TermId) -> BTreeSet<TypeConId> {
+    let store = ctx.cx().store();
+    let mut out = BTreeSet::new();
+    let mut seen: BTreeSet<u32> = BTreeSet::new();
+    let mut todo = vec![term];
+    while let Some(root) = todo.pop() {
+        for node in nodes(store, root) {
+            match node {
+                Term::TypeCon(id) => {
+                    out.insert(id);
+                }
+                Term::Global(id) => {
+                    if !seen.insert(id.index()) {
+                        continue;
+                    }
+                    if let Some(body) = ctx.cx().signature().global(id).and_then(|decl| decl.body) {
+                        todo.push(body);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// Every node of a term, each one once. A term is a graph: one subterm stands
+/// under many parents, so the walk remembers what it has read.
+fn nodes(store: &TermStore, root: TermId) -> Vec<Term> {
+    let mut seen: BTreeSet<u32> = BTreeSet::new();
+    let mut todo = vec![root];
+    let mut out = Vec::new();
+    while let Some(id) = todo.pop() {
+        if !seen.insert(id.index()) {
+            continue;
+        }
+        let Some(term) = store.term(id) else {
+            continue;
+        };
+        children(store, &term, &mut todo);
+        out.push(term);
+    }
+    out
+}
+
+/// The terms one node holds, in no particular order: the walk above only
+/// gathers, and nothing here depends on the order.
+fn children(store: &TermStore, term: &Term, todo: &mut Vec<TermId>) {
+    let telescope = |id, todo: &mut Vec<TermId>| {
+        if let Some(binders) = store.telescope(id) {
+            todo.extend(binders.iter().map(|binder| binder.ty));
+        }
+    };
+    let terms = |range: Range<TermId>, todo: &mut Vec<TermId>| {
+        todo.extend_from_slice(store.terms(range));
+    };
+    match *term {
+        Term::Var(_)
+        | Term::Global(_)
+        | Term::TypeCon(_)
+        | Term::Ctor(_)
+        | Term::Meta(_)
+        | Term::Sort(_)
+        | Term::Nat(_)
+        | Term::U64(_)
+        | Term::Str(_) => {}
+        Term::Pi(id, body) | Term::Lam(id, body) => {
+            telescope(id, todo);
+            todo.push(body);
+        }
+        Term::App(fun, args) => {
+            todo.push(fun);
+            terms(args, todo);
+        }
+        Term::Let(id) => {
+            if let Some(data) = store.let_data(id) {
+                todo.extend([data.ty, data.value, data.body]);
+            }
+        }
+        Term::TupleTy(id, _) => telescope(id, todo),
+        Term::Tuple(ty, fields) => {
+            todo.push(ty);
+            terms(fields, todo);
+        }
+        Term::Proj(base, _, _) => todo.push(base),
+        Term::Match(id) => {
+            if let Some(data) = store.match_data(id) {
+                todo.extend([data.scrutinee, data.motive]);
+                todo.extend(store.branches(data.branches).iter().map(|one| one.body));
+                todo.extend(data.default);
+            }
+        }
+        Term::Fix(id) => {
+            if let Some(data) = store.fix_data(id) {
+                telescope(data.telescope, todo);
+                todo.extend([data.result, data.body]);
+            }
+        }
+        Term::Decided(id) => {
+            if let Some(data) = store.decided(id) {
+                todo.push(data.goal);
+            }
+        }
+    }
+}
+
+// ---- the cycles --------------------------------------------------------------
+
+/// The strongly connected components of a graph over `0..count`, callees
+/// first: a component comes after every component it points into. The members
+/// of a component come in the order of their numbers.
+///
+/// This is Tarjan's algorithm with a stack of its own, so a run of thousands
+/// of definitions never goes deep on the machine stack.
+fn components(count: usize, edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    let mut state = Tarjan {
+        index: vec![None; count],
+        low: vec![0; count],
+        on_stack: vec![false; count],
+        stack: Vec::new(),
+        next: 0,
+        out: Vec::new(),
+    };
+    for start in 0..count {
+        if state.index_of(start).is_some() {
+            continue;
+        }
+        state.walk(start, edges);
+    }
+    state.out
+}
+
+/// What the walk above carries. Every read goes through a method that gives a
+/// safe answer for a number the graph does not have.
+struct Tarjan {
+    index: Vec<Option<usize>>,
+    low: Vec<usize>,
+    on_stack: Vec<bool>,
+    stack: Vec<usize>,
+    next: usize,
+    out: Vec<Vec<usize>>,
+}
+
+impl Tarjan {
+    fn index_of(&self, node: usize) -> Option<usize> {
+        self.index.get(node).copied().flatten()
+    }
+
+    fn low_of(&self, node: usize) -> usize {
+        self.low.get(node).copied().unwrap_or(0)
+    }
+
+    fn lower(&mut self, node: usize, value: usize) {
+        if let Some(found) = self.low.get_mut(node) {
+            *found = (*found).min(value);
+        }
+    }
+
+    fn open(&mut self, node: usize) {
+        if let Some(found) = self.index.get_mut(node) {
+            *found = Some(self.next);
+        }
+        if let Some(found) = self.low.get_mut(node) {
+            *found = self.next;
+        }
+        self.next = self.next.saturating_add(1);
+        self.stack.push(node);
+        if let Some(found) = self.on_stack.get_mut(node) {
+            *found = true;
+        }
+    }
+
+    fn walk(&mut self, start: usize, edges: &[Vec<usize>]) {
+        self.open(start);
+        let mut work: Vec<(usize, usize)> = vec![(start, 0)];
+        while let Some((node, at)) = work.pop() {
+            let neighbours = edges.get(node).map(Vec::as_slice).unwrap_or(&[]);
+            if let Some(&to) = neighbours.get(at) {
+                work.push((node, at.saturating_add(1)));
+                match self.index_of(to) {
+                    None => {
+                        self.open(to);
+                        work.push((to, 0));
+                    }
+                    Some(number) => {
+                        if self.on_stack.get(to).copied().unwrap_or(false) {
+                            self.lower(node, number);
+                        }
+                    }
+                }
+                continue;
+            }
+            if self.index_of(node) == Some(self.low_of(node)) {
+                let mut group = Vec::new();
+                while let Some(top) = self.stack.pop() {
+                    if let Some(found) = self.on_stack.get_mut(top) {
+                        *found = false;
+                    }
+                    group.push(top);
+                    if top == node {
+                        break;
+                    }
+                }
+                group.sort_unstable();
+                self.out.push(group);
+            }
+            let low = self.low_of(node);
+            if let Some(&(parent, _)) = work.last() {
+                self.lower(parent, low);
+            }
+        }
+    }
+}
+
+// ---- from data to a diagnostic -----------------------------------------------
+
+/// One error for each definition, the first in source order, as diagnostics in
+/// the order a run reports them (`lang.md` section 10).
+fn reported(run: &mut Elaboration, found: Vec<Found>) -> Vec<Diagnostic> {
+    let mut kept: Vec<Found> = Vec::new();
+    let mut first: BTreeMap<ItemRef, usize> = BTreeMap::new();
+    for one in found {
+        // A definition that already failed has had its one error.
+        if one.item.is_some_and(|item| run.failed(item)) {
+            continue;
+        }
+        let Some(item) = one.item else {
+            kept.push(one);
+            continue;
+        };
+        let key = order(&one);
+        match first.get(&item).copied() {
+            Some(at) => {
+                let worse = kept.get(at).map(order).is_some_and(|there| key < there);
+                if worse && let Some(slot) = kept.get_mut(at) {
+                    *slot = one;
+                }
+            }
+            None => {
+                first.insert(item, kept.len());
+                kept.push(one);
+            }
+        }
+    }
+    let mut diags: Vec<Diagnostic> = kept
+        .into_iter()
+        .map(|one| match one.what {
+            Refused::Check(error) => diagnostic(run.ctx_mut(), &error, one.at),
+            Refused::Fault(error) => core_error(&error, one.at),
+        })
+        .collect();
+    sort(&mut diags, &run.ctx().session().file_order());
+    diags
+}
+
+/// What puts two errors of one definition in source order: where they stand,
+/// and then the code, so that the same source gives the same bytes.
+fn order(one: &Found) -> (u32, u32, u16) {
+    let code = match &one.what {
+        Refused::Check(error) => error.code.number(),
+        Refused::Fault(_) => codes::INTERNAL_ERROR.0,
+    };
+    (one.at.span.start, one.at.span.end, code)
+}
+
+/// One error of a pass as a reader sees it: its place, its message, what its
+/// row of `lang.md` section 10 says it shows, and every other place it points
+/// at.
+fn diagnostic(ctx: &mut Ctx, error: &CheckError, loc: Loc) -> Diagnostic {
+    let mut made = Diagnostic::new(code_of(error.code), loc, message(ctx, error));
+    for (key, datum) in &error.data {
+        let text = shown(ctx, datum);
+        made = made.with_data(key, Data::Str(text));
+    }
+    for (origin, what) in &error.related {
+        // A related place with no node of its own points where the error does.
+        let at = match origin.is_checker() {
+            true => loc,
+            false => ctx.loc(*origin),
+        };
+        made = made.with_note(at, (*what).to_string());
+    }
+    for note in &error.notes {
+        made = made.with_note(loc, (*note).to_string());
+    }
+    made
+}
+
+/// The code of `lus_diag` for a row of the table the passes use.
+fn code_of(code: CheckCode) -> Code {
+    match code {
+        CheckCode::Usage => codes::USAGE_DOES_NOT_MATCH,
+        CheckCode::ErasedDefinitionAtRuntime => codes::ERASED_DEFINITION_USED_AT_RUNTIME,
+        CheckCode::RuntimeMatchOnErased => codes::RUNTIME_MATCH_ON_ERASED_VALUE,
+        CheckCode::NotStructural => codes::RECURSION_NOT_STRUCTURAL,
+        CheckCode::NotInTailPosition => codes::LOOP_NAME_NOT_IN_TAIL_POSITION,
+        CheckCode::MayNotEndInErasedPosition => codes::MAY_NOT_END_IN_ERASED_POSITION,
+        CheckCode::NotStrictlyPositive => codes::TYPE_NOT_STRICTLY_POSITIVE,
+    }
+}
+
+/// The one line an error says, after the title of its row. The title of
+/// LUS4001 writes `name` for the path, so that error says which path it is
+/// about and what did not fit; the other rows say the whole of it already, so
+/// their data and their notes are all there is to add.
+fn message(ctx: &Ctx, error: &CheckError) -> String {
+    if error.code != CheckCode::Usage {
+        return String::new();
+    }
+    let value = |key: &str| {
+        error
+            .data
+            .iter()
+            .find(|(found, _)| *found == key)
+            .map(|(_, datum)| shown_plainly(ctx, datum))
+    };
+    let Some(path) = value("path") else {
+        return String::new();
+    };
+    match (value("count"), value("mark")) {
+        (Some(count), Some(mark)) => {
+            format!("`{path}` is used {count}, and its binder says `{mark}`")
+        }
+        _ => format!("`{path}`"),
+    }
+}
+
+/// One thing an error shows, as text. A term is written under no names: what
+/// a pass hands over is closed or stands under binders the reader sees in the
+/// source next to the error.
+fn shown(ctx: &mut Ctx, datum: &Datum) -> String {
+    match datum {
+        Datum::Term(term) => ctx.print_with(*term, &[], PrintOptions::default()),
+        other => shown_plainly(ctx, other),
+    }
+}
+
+/// The same for everything but a term, which needs the printer.
+fn shown_plainly(ctx: &Ctx, datum: &Datum) -> String {
+    match datum {
+        Datum::Text(words) => (*words).to_string(),
+        Datum::Count(count) => count.to_string(),
+        Datum::Mark(mark) => mark_text(*mark).to_string(),
+        Datum::Name(name) => ctx.text_of(*name),
+        Datum::Path(name, fields) => {
+            let mut out = ctx.text_of(*name);
+            for field in fields {
+                out.push('.');
+                out.push_str(&ctx.text_of(*field));
+            }
+            out
+        }
+        Datum::Global(id) => global_text(ctx, *id),
+        Datum::TypeCon(id) => match ctx.cx().signature().type_con(*id) {
+            Some(decl) => ctx.text_of(decl.name),
+            None => String::new(),
+        },
+        Datum::Ctor(id) => match ctx.cx().signature().ctor(*id) {
+            Some(decl) => ctx.text_of(decl.name),
+            None => String::new(),
+        },
+        Datum::Term(_) => String::new(),
+    }
+}
+
+/// A mark as an error writes it. The erased one is written `0`: the source
+/// writes it by leaving it out (`lang.md` 1.1), and a message that said
+/// nothing there would read as a mark that is missing.
+fn mark_text(mark: Mark) -> &'static str {
+    match mark {
+        Mark::Erased => "0",
+        Mark::One => "1",
+        Mark::Many => "*",
+    }
+}
+
+/// The name of a definition.
+fn global_text(ctx: &Ctx, id: GlobalId) -> String {
+    match ctx.cx().signature().global(id) {
+        Some(decl) => ctx.text_of(decl.name),
+        None => String::new(),
+    }
+}

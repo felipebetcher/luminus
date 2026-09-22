@@ -1,4 +1,3 @@
-//~ NEEDS m2c
 // The body of a lambda is never in tail position (lang.md 2.14).
 // The loop name is not a value either: it cannot be
 // stored, and a lambda that calls it would carry the back edge away from the

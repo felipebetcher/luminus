@@ -4,9 +4,9 @@ extern eq_ptr : function (T: Type, * a: Ptr(T), * b: Ptr(T)) -> Dec(Eq(Ptr(T), a
 axiom copy_ptr : function (T: Type) -> Copy(Ptr(T))
 extern cast_ptr : function (A: Type, B: Type, * ptr: Ptr(A)) -> Ptr(B)
 axiom Heap : Type
-CellState : function (T: Type) -> Type
+CellState erased : function (T: Type) -> Type
 CellState = function (T: Type) { CellState(T); }
-Fraction : Type
+Fraction erased : Type
 Fraction = Fraction
 axiom Block : function (T: Type, base: Ptr(T), count: Nat) -> Type
 axiom block_not_null : function (T: Type, base: Ptr(T), count: Nat, block: Block(T, base, count)) -> Not(Eq(Ptr(T), base, null(T)))
@@ -22,8 +22,8 @@ axiom ArrayPerm : function (T: Type, base: Ptr(T), cells: List(CellState(T)), pa
 extern alloc_array : function (T: Type, 1 heap: Heap, * count: u64) -> tuple (1 heap: Heap, 1 array: Option(tuple out (* base: Ptr(T), 1 block: Block(T, out.base, nat(count)), 1 perm: ArrayPerm(T, out.base, replicate(CellState(T), nat(count), uninit(T)), whole))))
 extern free_array : function (T: Type, 1 heap: Heap, * base: Ptr(T), count: Nat, 1 block: Block(T, base, count), 1 perm: ArrayPerm(T, base, replicate(CellState(T), count, uninit(T)), whole)) -> Heap
 extern move_array : function (T: Type, cells: List(CellState(T)), * src: Ptr(T), * dst: Ptr(T), 1 src_perm: ArrayPerm(T, src, cells, whole), 1 dst_perm: ArrayPerm(T, dst, replicate(CellState(T), length(CellState(T), cells), uninit(T)), whole), * count: u64, count_ok: Eq(Nat, nat(count), length(CellState(T), cells))) -> tuple (1 src_perm: ArrayPerm(T, src, replicate(CellState(T), length(CellState(T), cells), uninit(T)), whole), 1 dst_perm: ArrayPerm(T, dst, cells, whole))
-axiom split : function (T: Type, base: Ptr(T), left: List(CellState(T)), right: List(CellState(T)), part: Fraction, 1 perm: ArrayPerm(T, base, append(CellState(T), left, right), part), * split_at: u64, split_ok: Eq(Nat, nat(split_at), length(CellState(T), left))) -> tuple (1 left_perm: ArrayPerm(T, base, left, part), 1 right_perm: ArrayPerm(T, at(T, base, split_at), right, part))
-axiom join : function (T: Type, base: Ptr(T), left: List(CellState(T)), right: List(CellState(T)), part: Fraction, * split_at: u64, 1 left_perm: ArrayPerm(T, base, left, part), 1 right_perm: ArrayPerm(T, at(T, base, split_at), right, part), split_ok: Eq(Nat, nat(split_at), length(CellState(T), left))) -> ArrayPerm(T, base, append(CellState(T), left, right), part)
+axiom split erased : function (T: Type, base: Ptr(T), left: List(CellState(T)), right: List(CellState(T)), part: Fraction, 1 perm: ArrayPerm(T, base, append(CellState(T), left, right), part), * split_at: u64, split_ok: Eq(Nat, nat(split_at), length(CellState(T), left))) -> tuple (1 left_perm: ArrayPerm(T, base, left, part), 1 right_perm: ArrayPerm(T, at(T, base, split_at), right, part))
+axiom join erased : function (T: Type, base: Ptr(T), left: List(CellState(T)), right: List(CellState(T)), part: Fraction, * split_at: u64, 1 left_perm: ArrayPerm(T, base, left, part), 1 right_perm: ArrayPerm(T, at(T, base, split_at), right, part), split_ok: Eq(Nat, nat(split_at), length(CellState(T), left))) -> ArrayPerm(T, base, append(CellState(T), left, right), part)
 axiom as_cell : function (T: Type, ptr: Ptr(T), state: CellState(T), part: Fraction, 1 perm: ArrayPerm(T, ptr, cons(CellState(T), state, nil(CellState(T))), part)) -> CellPerm(T, ptr, state, part)
 axiom as_array : function (T: Type, ptr: Ptr(T), state: CellState(T), part: Fraction, 1 perm: CellPerm(T, ptr, state, part)) -> ArrayPerm(T, ptr, cons(CellState(T), state, nil(CellState(T))), part)
 axiom halve : function (T: Type, base: Ptr(T), cells: List(CellState(T)), part: Fraction, 1 perm: ArrayPerm(T, base, cells, part)) -> tuple (1 first: ArrayPerm(T, base, cells, half(part)), 1 second: ArrayPerm(T, base, cells, half(part)))

@@ -1,3 +1,22 @@
+error[LUS5001]: recursion is not structural
+   --> examples/prelude.lus:300:47
+    |
+300 |             le_refl => acc(function (lower) { acc_below(lower); }),
+    |                                               ^^^^^^^^^^^^^^^^
+    = call: acc_below(#0)
+    = name: acc_below
+    = argument: #0
+note: add `decreases` to the function, or write a `loop`
+   --> examples/prelude.lus:300:47
+
+error[LUS4003]: a runtime match on an erased value
+   --> examples/prelude.lus:443:16
+    |
+443 |         nil => match in_bounds { },
+    |                ^^^^^^^^^^^^^^^^^^^
+    = value: in_bounds
+    = type: Le
+
 error[LUS2004]: ambiguous constructor: `unit` is a constructor of `Unit`, and nothing here says which type is expected
  --> compiler/tests/elab/fail/a_constructor_against_an_unknown/main.lus:8:5
   |
@@ -7,4 +26,4 @@ error[LUS2004]: ambiguous constructor: `unit` is a constructor of `Unit`, and no
   = types: Unit
 note: declare the type of the binding, or give the argument by name
  --> compiler/tests/elab/fail/a_constructor_against_an_unknown/main.lus:8:5
-1 error
+3 errors

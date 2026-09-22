@@ -1,4 +1,3 @@
-//~ NEEDS m2c
 // The body of an inner `Fix` is not a tail position of the outer loop
 // (lang.md 2.14). `outer(m)` is in tail position of `inner`, so it leaves
 // `inner` with that value, and the turn of `outer` would happen after

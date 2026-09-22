@@ -1,4 +1,47 @@
 exit 1
+error[LUS5001]: recursion is not structural
+   --> examples/prelude.lus:300:47
+    |
+300 |             le_refl => acc(function (lower) { acc_below(lower); }),
+    |                                               ^^^^^^^^^^^^^^^^
+    = call: acc_below(#0)
+    = name: acc_below
+    = argument: #0
+note: add `decreases` to the function, or write a `loop`
+   --> examples/prelude.lus:300:47
+
+error[LUS4003]: a runtime match on an erased value
+   --> examples/prelude.lus:443:16
+    |
+443 |         nil => match in_bounds { },
+    |                ^^^^^^^^^^^^^^^^^^^
+    = value: in_bounds
+    = type: Le
+
+error[LUS9002]: a term is too deep for the checker: this definition is deeper than the checker goes
+   --> examples/vec.lus:129:17
+    |
+129 |         * base: Ptr(T),
+    |                 ^^^^^^
+
+error[LUS4001]: usage of `name` does not match its binder: `vector.len_ok` is used once, and its binder says `0`
+   --> examples/vec.lus:161:33
+    |
+161 |     (vector.len, vector.len_ok, vector);
+    |                                 ^^^^^^
+    = path: vector.len_ok
+    = mark: 0
+    = count: once
+
+error[LUS4002]: an erased definition or an axiom is used at runtime
+   --> examples/vec.lus:189:28
+    |
+189 |     (prefix, from_index) = split(perm, index, len_take(in_bounds));
+    |                            ^^^^^
+    = definition: split
+note: the parameter that has a size
+   --> examples/memory.lus:190:17
+
 error[LUS2001]: type mismatch: expected `ArrayPerm(T, vector.base, shape(append(items, cons(item, nil)), sub(nat(vector.cap), nat(len1))), whole)`, found `ArrayPerm(T, vector.base, append(contents(items), append(cons(init(item), nil), match (match nat(vector.cap) { zero => 0, succ(a1) => sub(a1, nat(vector.len)), }) { zero => nil, succ(count1) => cons(uninit, replicate(count1, uninit)), })), whole)`
    --> examples/vec.lus:248:60
     |
@@ -27,4 +70,4 @@ error[LUS2001]: type mismatch: expected `ArrayPerm(T, vector.base, replicate(nat
     = difference: at = argument 2, the scrutinee, expected = nat, found = items
 not checked: vec.push (mentions fill)
 open hole: examples/vec.lus:152:41 Le(0, nat(cap))
-3 errors
+8 errors

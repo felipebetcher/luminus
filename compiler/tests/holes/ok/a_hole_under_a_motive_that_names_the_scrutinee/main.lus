@@ -3,11 +3,11 @@
 // so there is none to infer, and `T` names the list that was matched.
 // The two holes are one per branch, each read under the refined motive:
 // `Le(0, length(nil))` in the first, `Le(length(tail), length(cons(head,
-// tail)))` in the second. Both come from computation alone.
+// tail)))` in the second. Both come from computation alone. The list is
+// read at `*`, so the fields of `cons` are too, and `head` may go unused.
 
-pub trim = function (* count: Nat, * items: List(u64)) -> Nat {
-    rest = drop(count, items);
-    got = match rest as seen return tuple out (* size: Nat, ok: Le(out.size, length(seen))) {
+pub trim = function (* items: List(u64)) -> Nat {
+    got = match items as seen return tuple out (* size: Nat, ok: Le(out.size, length(seen))) {
         nil => (0, _),
         cons(head, tail) => (length(tail), _),
     };

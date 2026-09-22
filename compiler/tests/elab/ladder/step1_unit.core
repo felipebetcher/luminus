@@ -1,6 +1,6 @@
-Unit : Type
+Unit erased : Type
 Unit = Unit
-Empty : Type
+Empty erased : Type
 Empty = Empty
-Not : function (P: Type) -> Type
+Not erased : function (P: Type) -> Type
 Not = function (P: Type) { function (proof: P) -> Empty; }

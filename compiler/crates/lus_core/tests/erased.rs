@@ -14,7 +14,7 @@ use lus_core::check::typing::callee_binders_at;
 use lus_core::check::{CheckCode, CheckError, CheckInfo, Datum};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, eval_at};
-use lus_core::ids::{CtorId, GlobalId, Ix, Mark, Name, Origin, TermId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, BranchData, FixData, FixKind, LetData, MatchData, Term, Unfold};
@@ -323,9 +323,11 @@ impl Run {
         let ids = self.no_size.clone();
         // A type of no size is one of the tokens, as `lang.md` 3.3 has them
         // for the library.
-        let no_size = move |_: &Cx, value: &Value| match value {
-            Value::Rigid(Head::Global(id), spine) => spine.is_empty() && ids.contains(id),
-            _ => false,
+        let no_size = move |_: &mut Cx, _: &mut LevelGraph, _: Lvl, value: &Value| {
+            Ok(match value {
+                Value::Rigid(Head::Global(id), spine) => spine.is_empty() && ids.contains(id),
+                _ => false,
+            })
         };
         check_group(
             &mut self.cx,

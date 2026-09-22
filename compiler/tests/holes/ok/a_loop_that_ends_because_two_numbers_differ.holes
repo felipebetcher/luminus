@@ -1,2 +1,3 @@
 open hole: compiler/tests/holes/ok/a_loop_that_ends_because_two_numbers_differ/main.lus:14:14 Le(1, nat(n))
 open hole: compiler/tests/holes/ok/a_loop_that_ends_because_two_numbers_differ/main.lus:14:9 Lt(nat(diff), nat(n))
+3 errors

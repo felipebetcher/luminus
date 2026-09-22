@@ -7,8 +7,8 @@
 use lus_core::conv::Step;
 use lus_core::error::CoreError;
 use lus_core::eval::{Unfolding, close_body, force_at_with};
-use lus_core::ids::{Lvl, MetaId, Name, TermId};
-use lus_core::print::{PrintOptions, print_open_term};
+use lus_core::ids::{FixId, LetId, Lvl, Mark, MetaId, Name, TermId};
+use lus_core::print::{InferredMarks, PrintOptions, print_open_term_with_marks};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::value::Value;
 use lus_diag::codes::{self, Code};
@@ -336,6 +336,18 @@ impl Ctx<'_> {
     /// at the end of a run pins the base of the definition it was found in. So
     /// one and the same error reads the same whatever was elaborated before it.
     pub fn print_with(&self, term: TermId, names: &[Name], options: PrintOptions) -> String {
+        self.print_with_marks(term, names, options, &NoMarks)
+    }
+
+    /// The same, showing what the passes over the core inferred on the binders
+    /// the term carries no mark on. Only a dump asks for that.
+    pub fn print_with_marks(
+        &self,
+        term: TermId,
+        names: &[Name],
+        options: PrintOptions,
+        marks: &dyn InferredMarks,
+    ) -> String {
         let mut options = options;
         if options.meta_base.is_none() {
             options.meta_base = Some(self.meta_base());
@@ -347,20 +359,34 @@ impl Ctx<'_> {
                 .cloned()
                 .unwrap_or_else(|| "_".to_string())
         };
-        print_open_term(
+        print_open_term_with_marks(
             self.cx().store(),
             self.cx().signature(),
             &text,
             names,
             term,
             options,
+            marks,
         )
+    }
+}
+
+/// What a caller that ran no pass knows about the inferred marks: nothing.
+struct NoMarks;
+
+impl InferredMarks for NoMarks {
+    fn let_mark(&self, _id: LetId) -> Option<Mark> {
+        None
+    }
+
+    fn loop_marks(&self, _id: FixId) -> Option<&[Mark]> {
+        None
     }
 }
 
 /// LUS9002 for a term that is too deep, LUS9003 for anything else the core
 /// found wrong in its own data.
-fn core_error(error: &CoreError, at: Loc) -> Diagnostic {
+pub(crate) fn core_error(error: &CoreError, at: Loc) -> Diagnostic {
     if matches!(error, CoreError::TooDeep) {
         return Diagnostic::new(
             codes::TERM_TOO_DEEP,

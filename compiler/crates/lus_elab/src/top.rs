@@ -6,6 +6,9 @@
 //! that mention it are still checked; with no declared type it is absent, and
 //! the ones that mention it are listed as not checked.
 
+use std::collections::BTreeSet;
+
+use lus_core::check::CheckInfo;
 use lus_core::ids::{CtorId, GlobalId, Name, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
 use lus_core::value::Value;
@@ -45,6 +48,23 @@ pub struct Defined {
     pub global: GlobalId,
 }
 
+/// What one module declared: the globals and the type formers it added, each
+/// as the half-open range of ids the signature gave them.
+///
+/// A module comes after every module it imports, and ids are handed out in
+/// order, so these ranges put the definitions of a run in the order the
+/// passes over the core need: what is mentioned is declared before what
+/// mentions it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Declared {
+    /// The module.
+    pub module: ModuleId,
+    /// The first global it declared, and the one past its last.
+    pub globals: (u32, u32),
+    /// The first type former it declared, and the one past its last.
+    pub type_cons: (u32, u32),
+}
+
 /// What one run of the elaborator leaves: the errors, what was not checked,
 /// and everything the dump needs.
 pub struct Elaboration<'s> {
@@ -52,6 +72,9 @@ pub struct Elaboration<'s> {
     diagnostics: Vec<Diagnostic>,
     not_checked: Vec<NotChecked>,
     pub(crate) definitions: Vec<Defined>,
+    declared: Vec<Declared>,
+    failed: BTreeSet<ItemRef>,
+    check: CheckInfo,
 }
 
 impl<'s> Elaboration<'s> {
@@ -80,6 +103,30 @@ impl<'s> Elaboration<'s> {
     pub fn ctx_mut(&mut self) -> &mut Ctx<'s> {
         &mut self.ctx
     }
+
+    /// What each module that was checked declared, in the order of the
+    /// modules. It is what the passes over the core walk.
+    pub fn declared(&self) -> &[Declared] {
+        &self.declared
+    }
+
+    /// True when the item gave an error in phase 2, or mentions something that
+    /// was not checked. The passes over the core leave it alone: one
+    /// definition gives one error (`lang.md` section 10).
+    pub fn failed(&self, item: ItemRef) -> bool {
+        self.failed.contains(&item)
+    }
+
+    /// What the passes over the core inferred. It is empty until they run.
+    pub fn check_info(&self) -> &CheckInfo {
+        &self.check
+    }
+
+    /// The context and the table of the passes at once, which the driver of
+    /// the passes writes into while it reads the terms.
+    pub fn checking(&mut self) -> (&mut Ctx<'s>, &mut CheckInfo) {
+        (&mut self.ctx, &mut self.check)
+    }
 }
 
 /// Elaborates every module of a session that is checked.
@@ -99,13 +146,25 @@ pub fn elaborate_with(session: &Session, prepare: impl FnOnce(&mut Ctx)) -> Elab
         diagnostics: Vec::new(),
         not_checked: Vec::new(),
         definitions: Vec::new(),
+        declared: Vec::new(),
+        failed: BTreeSet::new(),
+        check: CheckInfo::default(),
     };
     prepare(&mut run.ctx);
     for module in session.modules() {
         if module.state != ModuleState::Ok {
             continue;
         }
+        let first_global = run.ctx.cx().signature().global_count();
+        let first_type_con = run.ctx.cx().signature().type_con_count();
         module_items(&mut run, module.id);
+        let last_global = run.ctx.cx().signature().global_count();
+        let last_type_con = run.ctx.cx().signature().type_con_count();
+        run.declared.push(Declared {
+            module: module.id,
+            globals: (first_global, last_global),
+            type_cons: (first_type_con, last_type_con),
+        });
     }
     universe_cycle(&mut run);
     let order = session.file_order();
@@ -202,6 +261,9 @@ fn failed(run: &mut Elaboration, item: ItemRef, error: &ElabError, loc: lus_diag
     if run.ctx.global_of_item(item).is_none() {
         run.ctx.set_absent(item);
     }
+    // An item that failed has had its one error already, so the passes over
+    // the core say nothing more about it (`lang.md` section 10).
+    run.failed.insert(item);
     if let ElabError::NotChecked(because) = error {
         let name = item_name(run, item);
         // What is listed is the first name the definition mentions that has

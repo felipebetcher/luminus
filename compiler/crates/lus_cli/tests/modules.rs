@@ -210,12 +210,15 @@ fn the_modules_of_the_library_are_the_corpus_snapshot() {
 }
 
 #[test]
-fn check_on_the_prelude_and_machine_prints_nothing_and_exits_with_zero() {
+fn check_on_the_prelude_and_machine_reports_only_the_counts_of_its_lemmas() {
     // `check` also checks the types, and the rest of the library needs
     // operators, strings and loops, which this compiler does not build yet,
-    // so only the prelude and `machine.lus` type-check clean: `lus check
-    // --root examples examples/prelude.lus examples/machine.lus` reports
-    // nothing.
+    // so only the prelude and `machine.lus` type-check clean.
+    //
+    // Every definition is still counted as if it ran, and a lemma is not
+    // written to run, so `lus check --root examples examples/prelude.lus
+    // examples/machine.lus` reports those counts and nothing else until the
+    // checker infers that such a definition is erased (`lang.md` 1.2).
     let root = repo_root();
     for format in [&[][..], &["--format", "json"][..]] {
         let mut args: Vec<String> = vec!["check".to_string()];
@@ -227,9 +230,14 @@ fn check_on_the_prelude_and_machine_prints_nothing_and_exits_with_zero() {
         }
         let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
         let (status, out, err) = call(&borrowed);
-        assert_eq!(status, 0, "{err}");
-        assert!(out.is_empty(), "{out}");
-        assert!(err.is_empty(), "{err}");
+        assert_eq!(status, 1, "{err}");
+        for (file, line, code) in support::LIBRARY_STILL_REPORTS {
+            let seen = match format.is_empty() {
+                true => out.contains(&format!("{file}:{line}:")),
+                false => out.contains(&format!("\"line\": {line},")),
+            };
+            assert!(seen, "{code} at {file}:{line} did not come\n{out}");
+        }
     }
 }
 

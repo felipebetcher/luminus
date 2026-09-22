@@ -1,4 +1,3 @@
-//~ NEEDS m2c
 // `heap` is loop state and its only occurrence is the argument of its own
 // position in a call, so it is only passed on (lang.md 1.2). Its first
 // value is the owned parameter, whose count would be `Zero` without it, so

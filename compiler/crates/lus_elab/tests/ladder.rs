@@ -137,6 +137,10 @@ fn run(text: &str) -> Made {
     let mut diagnostics: Vec<Diagnostic> = session.diagnostics().to_vec();
     let mut elaboration = top::elaborate(&session);
     diagnostics.extend(elaboration.diagnostics().iter().cloned());
+    // The dump shows the mark of every binding, which is inferred and not
+    // written (`lang.md` 1.2), so the passes run before it is printed. What
+    // they refuse belongs to the suites that read the errors.
+    let _ = lus_elab::passes::run(&mut elaboration);
     let dump = match session.module_by_name("prelude") {
         Some(module) => dump::print_module(&mut elaboration, module),
         None => String::new(),

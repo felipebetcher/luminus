@@ -8,6 +8,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod support;
+
 use lus_testkit::snapshot;
 
 /// Runs the command and gives the status, standard output and standard error.
@@ -208,9 +210,12 @@ fn a_module_and_a_definition_that_are_not_checked_come_in_module_order() {
 fn a_run_that_checks_prints_nothing_and_exits_with_zero() {
     let dir = scratch("check_clean");
     write_lib(&dir);
+    // `b` is marked `*`, so the `match` looks at a value that is there at
+    // runtime: an unmarked parameter is erased and a runtime `match` on it is
+    // an error of its own (`lang.md` 1.1 and rule 5 of 1.3).
     write(
         &dir.join("main.lus"),
-        "pub flip = function (b: Bit) -> Bit {\n    match b {\n        off => on,\n        on => off,\n    };\n};\n",
+        "pub flip = function (* b: Bit) -> Bit {\n    match b {\n        off => on,\n        on => off,\n    };\n};\n",
     );
 
     for format in [&[][..], &["--format", "json"][..]] {
@@ -255,8 +260,10 @@ fn dump_core_writes_every_definition_of_the_file() {
     assert!(err.is_empty(), "{err}");
     snapshot(&snapshot_path("dump_core.txt"), &out);
     // The two that have no body write their type alone, with the word that
-    // declares them.
-    assert!(out.contains("axiom always : Bit\n"), "{out}");
+    // declares them. `always` is an axiom of a type with a size, so it is
+    // erased and says so; `flip` matches on an erased value and is a lemma.
+    assert!(out.contains("axiom always erased : Bit\n"), "{out}");
+    assert!(out.contains("flip erased : "), "{out}");
     assert!(!out.contains("always ="), "{out}");
     assert!(out.contains("extern outside : "), "{out}");
 }
@@ -323,10 +330,12 @@ fn a_definition_nested_twenty_thousand_deep_gives_an_error_and_no_crash() {
 }
 
 #[test]
-fn a_run_of_the_real_prelude_and_machine_reports_nothing() {
+fn a_run_of_the_real_prelude_and_machine_reports_only_what_it_still_owes() {
     // `lus check --root examples examples/prelude.lus examples/machine.lus`
-    // reports nothing: the standard library the checker ships with is itself
-    // well-typed.
+    // finds no type error: the standard library the checker ships with is
+    // itself well-typed, and every lemma comes out erased (`lang.md` 1.2).
+    // Two things are still reported, and `support::LIBRARY_STILL_REPORTS`
+    // says which and why; `machine.lus` reports nothing.
     let root = lus_testkit::repo_root();
     let examples = root.join("examples").to_string_lossy().into_owned();
     let prelude = root
@@ -338,9 +347,21 @@ fn a_run_of_the_real_prelude_and_machine_reports_nothing() {
         .to_string_lossy()
         .into_owned();
     let (status, out, err) = call(&["check", "--root", &examples, &prelude, &machine]);
-    assert_eq!(status, 0, "{err}");
-    assert!(out.is_empty(), "{out}");
-    assert!(err.is_empty(), "{err}");
+    assert_eq!(status, 1, "{err}");
+    let heads: Vec<&str> = out
+        .lines()
+        .filter(|line| line.starts_with("error["))
+        .map(|line| line.split(']').next().unwrap_or(line))
+        .collect();
+    let expected: Vec<String> = support::LIBRARY_STILL_REPORTS
+        .iter()
+        .map(|(_, _, code)| format!("error[{code}"))
+        .collect();
+    assert_eq!(heads, expected, "{out}");
+    for (file, line, _) in support::LIBRARY_STILL_REPORTS {
+        assert!(out.contains(&format!("{file}:{line}:")), "{out}");
+    }
+    assert_eq!(err, format!("{} errors\n", heads.len()), "{err}");
 }
 
 #[test]

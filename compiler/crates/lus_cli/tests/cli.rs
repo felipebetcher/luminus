@@ -91,9 +91,13 @@ const SMALL: &str = "pub double = function (* x: u64) -> u64 {\n    x + x;\n};\n
 
 /// A file that parses and checks with the empty `prelude` and `machine` that
 /// `write_lib` writes: it brings its own type and uses nothing else.
+///
+/// `b` is marked `*`, so the `match` looks at a value that is there at
+/// runtime: an unmarked parameter is erased and a runtime `match` on it is an
+/// error of its own (`lang.md` 1.1 and rule 5 of 1.3).
 const CHECKS: &str = "\
 pub Bit = type { pub off; pub on; };
-pub flip = function (b: Bit) -> Bit {
+pub flip = function (* b: Bit) -> Bit {
     match b {
         off => on,
         on => off,

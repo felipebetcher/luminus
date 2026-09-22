@@ -7,9 +7,12 @@
 // working on, and it never overflows its stack. This is the one
 // code of the 9000 range that a program can reach without asking for a form
 // that is not built.
+//
+// `spin` passes the argument it was given, which is never a piece of it, so
+// recursion refuses it as well (lang.md 2.8). That error is the second marker.
 
 spin = function spin(* n: Nat) -> Nat {
-    spin(n);
+    spin(n);   //~ ERROR LUS5001
 };
 
 forced: Eq(Nat, spin(zero), zero) = refl;   //~ ERROR LUS9002

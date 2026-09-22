@@ -1,3 +1,22 @@
+error[LUS5001]: recursion is not structural
+   --> examples/prelude.lus:300:47
+    |
+300 |             le_refl => acc(function (lower) { acc_below(lower); }),
+    |                                               ^^^^^^^^^^^^^^^^
+    = call: acc_below(#0)
+    = name: acc_below
+    = argument: #0
+note: add `decreases` to the function, or write a `loop`
+   --> examples/prelude.lus:300:47
+
+error[LUS4003]: a runtime match on an erased value
+   --> examples/prelude.lus:443:16
+    |
+443 |         nil => match in_bounds { },
+    |                ^^^^^^^^^^^^^^^^^^^
+    = value: in_bounds
+    = type: Le
+
 error[LUS2009]: no implicit parameter of that name: `T` is given twice
  --> compiler/tests/elab/fail/an_implicit_name_given_twice/main.lus:7:34
   |
@@ -5,4 +24,4 @@ error[LUS2009]: no implicit parameter of that name: `T` is given twice
   |                                  ^
   = name: T
   = implicit: T
-1 error
+3 errors

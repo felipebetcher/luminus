@@ -1,7 +1,26 @@
+error[LUS5001]: recursion is not structural
+   --> examples/prelude.lus:300:47
+    |
+300 |             le_refl => acc(function (lower) { acc_below(lower); }),
+    |                                               ^^^^^^^^^^^^^^^^
+    = call: acc_below(#0)
+    = name: acc_below
+    = argument: #0
+note: add `decreases` to the function, or write a `loop`
+   --> examples/prelude.lus:300:47
+
+error[LUS4003]: a runtime match on an erased value
+   --> examples/prelude.lus:443:16
+    |
+443 |         nil => match in_bounds { },
+    |                ^^^^^^^^^^^^^^^^^^^
+    = value: in_bounds
+    = type: Le
+
 error[LUS2012]: a block does not end with an expression: this block ends with a binding, so it has no value
  --> compiler/tests/elab/fail/a_block_that_ends_with_a_binding/main.lus:6:5
   |
 6 |     x: Nat = zero;   //~ ERROR LUS2012
   |     ^^^^^^^^^^^^^^
   = binding: x
-1 error
+3 errors

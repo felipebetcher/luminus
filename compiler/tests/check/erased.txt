@@ -1,0 +1,64 @@
+examples/prelude.lus
+  Unit: erased
+  Empty: erased
+  Not: erased
+  Eq: erased
+  sym: not erased
+  trans: erased
+  cong: not erased
+  cast: not erased
+  Option: erased
+  Result: erased
+  Dec: erased
+  Copy: not erased
+  Many: erased
+  to_many: not erased
+  NoSize: not erased
+  Nat: erased
+  add: not erased
+  sub: not erased
+  half: not erased
+  Le: erased
+  Lt: erased
+  le_zero: erased
+  le_succ_both: erased
+  le_trans: erased
+  le_of_succ_le: erased
+  le_pred_both: erased
+  lt_pred: erased
+  succ_lt_of_lt_lt: erased
+  le_of_lt: erased
+  sub_succ: erased
+  Acc: erased
+  acc_below: erased, LUS5001
+  wf_nat: not erased
+  Lex: erased
+  lex_acc: not erased
+  wf_lex: erased
+  List: erased
+  length: not erased
+  append: not erased
+  replicate: not erased
+  take: not erased
+  drop: not erased
+  nth: not erased, LUS4003
+  nth_same: erased
+  append_nil: erased
+  length_replicate: erased
+  replicate_split: erased
+  length_append_one: erased
+  length_take: erased
+examples/machine.lus
+  u64: not erased
+  nat: erased
+  pow2_64: not erased
+  u64_bound: erased
+  copy_u64: not erased
+  nat_inj: not erased
+  lt_u64: not erased
+  eq_u64: not erased
+  succ_u64: not erased
+  sub_u64: not erased
+  half_u64: not erased
+  add_u64: not erased
+  add_u64_checked: not erased

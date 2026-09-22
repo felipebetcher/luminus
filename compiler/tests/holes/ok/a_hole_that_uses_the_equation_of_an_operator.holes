@@ -1,2 +1,3 @@
 open hole: compiler/tests/holes/ok/a_hole_that_uses_the_equation_of_an_operator/main.lus:8:11 Lt(add(nat(a), nat(b)), pow2_64)
 open hole: compiler/tests/holes/ok/a_hole_that_uses_the_equation_of_an_operator/main.lus:9:35 Le(nat(a), nat(sum))
+2 errors

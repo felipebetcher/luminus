@@ -1,4 +1,4 @@
-flip : function (b: Bit) -> Bit
+flip erased : function (b: Bit) -> Bit
 flip = function (b: Bit) { match b as _ return Bit { off => on, on => off, }; }
-axiom always : Bit
+axiom always erased : Bit
 extern outside : function (b: Bit) -> Bit

@@ -1,8 +1,8 @@
 extern u64 : Type
-axiom nat : function (x: u64) -> Nat
+axiom nat erased : function (x: u64) -> Nat
 pow2_64 : Nat
 pow2_64 = 18446744073709551616
-axiom u64_bound : function (x: u64) -> Lt(nat(x), pow2_64)
+axiom u64_bound erased : function (x: u64) -> Lt(nat(x), pow2_64)
 axiom copy_u64 : Copy(u64)
 axiom nat_inj : function (a: u64, b: u64, same: Eq(Nat, nat(a), nat(b))) -> Eq(u64, a, b)
 extern lt_u64 : function (* a: u64, * b: u64) -> Dec(Lt(nat(a), nat(b)))

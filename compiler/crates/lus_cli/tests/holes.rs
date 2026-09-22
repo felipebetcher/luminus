@@ -39,11 +39,21 @@ type Found = (String, u32, String);
 /// (`lang.md` 3.4). The test asserts that this is exactly the set of cases
 /// that do not check, so a case that starts checking is seen here.
 const WAITS_OK: &[(&str, &str)] = &[
+    (
+        "a_loop_that_ends_because_two_numbers_differ",
+        "LUS5002: a call of the loop under the bindings an operator makes is \
+         not read as a tail position yet",
+    ),
     ("a_measure_from_a_list_state", "LUS3004"),
     ("a_measure_from_a_nat_state", "LUS3004"),
     ("a_measure_from_a_test_that_leaves", "LUS3004"),
     ("a_measure_from_a_u64_state", "LUS3004"),
     ("two_indices_that_need_equal_types", "LUS2001"),
+    (
+        "two_measures_under_wf_lex",
+        "LUS5002: a call of the loop under the bindings an operator makes is \
+         not read as a tail position yet",
+    ),
 ];
 
 /// The cases of `fail/` whose markers no build meets yet, each with the code it
@@ -65,17 +75,26 @@ fn every_case_of_ok_checks_with_its_holes_open() {
     for case in cases(&ok_dir()) {
         let name = leaf(&case);
         let (status, out, err) = check(&case, &[], Holes::Open);
-        if status != 0 || !out.is_empty() {
+        // The library is read by every case, and what it still reports
+        // belongs to it and not to the case: `support::LIBRARY_STILL_REPORTS`
+        // names it, and a case checks when nothing of its own is reported.
+        let (library, own) = split(codes_of_text(&format!("{out}{err}")));
+        if let Err(message) = compare(&support::library_still_reports(), &library) {
+            failures.push(format!(
+                "{name}: the library reports more or less than it did:\n{message}"
+            ));
+        }
+        if !own.is_empty() {
             did_not.push(name.clone());
             if !waits(WAITS_OK, &name) {
                 failures.push(format!(
-                    "{name}: a case of ok/ checks and exits with 0, and this run exited with \
+                    "{name}: a case of ok/ checks, and this run exited with \
                      {status}\n{out}{err}"
                 ));
             }
             continue;
         }
-        if !waits(WAITS_OK, &name) && err.is_empty() {
+        if !waits(WAITS_OK, &name) && !err.contains("open hole: ") {
             failures.push(format!(
                 "{name}: no hole is open, so the case exercises nothing"
             ));
@@ -126,7 +145,13 @@ fn every_failing_case_reports_what_its_markers_say() {
                 continue;
             }
         };
-        let agrees = compare(&expected, &found);
+        let (library, own) = split(found);
+        if let Err(message) = compare(&support::library_still_reports(), &library) {
+            failures.push(format!(
+                "{name}: the library reports more or less than it did:\n{message}"
+            ));
+        }
+        let agrees = compare(&expected, &own);
         if status != 1 || agrees.is_err() {
             disagreed.push(name.clone());
             if waits(WAITS, &name) {
@@ -168,11 +193,16 @@ fn the_text_output_of_every_failing_case_is_the_snapshot_beside_it() {
 fn every_failing_case_reaches_its_hole() {
     for case in cases(&fail_dir()) {
         let name = leaf(&case);
+        // A case that waits may report the very thing it waits on.
+        if waits(WAITS, &name) {
+            continue;
+        }
         // With the holes left open, what is left is the program around them.
         // Anything but a hole coming back here is a typo in the case: the
         // error the case is written for would never be reached.
         let (_, out, err) = check(&case, &[], Holes::Open);
-        for (_, _, code) in codes_of_text(&format!("{out}{err}")) {
+        let (_, own) = split(codes_of_text(&format!("{out}{err}")));
+        for (_, _, code) in own {
             assert!(
                 code.starts_with("LUS3"),
                 "{name} reports {code}, which is not about a hole:\n{out}{err}"
@@ -386,6 +416,14 @@ fn errors_of_json(out: &str) -> Result<Vec<Found>, String> {
 
 /// The code and the place of every error in the text of a run, in order. An
 /// error writes `error[CODE]: ...` and the place it points at on the next line.
+/// The errors of the library apart from the case's own: every case reads the
+/// real `examples/`, so what the library still reports comes with every run.
+fn split(found: Vec<Found>) -> (Vec<Found>, Vec<Found>) {
+    found
+        .into_iter()
+        .partition(|(file, _, _)| file.starts_with("examples/"))
+}
+
 fn codes_of_text(text: &str) -> Vec<Found> {
     let mut found = Vec::new();
     let mut lines = text.lines();

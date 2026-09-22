@@ -1,1 +1,2 @@
 open hole: compiler/tests/holes/ok/no_size_of_an_axiom_type/main.lus:10:22 NoSize(Heap)
+2 errors

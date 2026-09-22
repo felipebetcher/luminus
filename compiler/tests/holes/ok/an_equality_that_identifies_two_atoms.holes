@@ -1,1 +1,2 @@
 open hole: compiler/tests/holes/ok/an_equality_that_identifies_two_atoms/main.lus:13:17 Le(nat(a), nat(b))
+2 errors

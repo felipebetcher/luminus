@@ -194,7 +194,8 @@ fn check_files(check: &Check, settings: Settings, out: &mut dyn Write, err: &mut
     // A hole this build cannot decide is an error, unless the environment
     // says the run may leave it open.
     let holes = lus_elab::holes::reported(run.ctx_mut());
-    let mut diags = all_diagnostics(&session, &run);
+    let passes = lus_elab::passes::run(&mut run);
+    let mut diags = all_diagnostics(&session, &run, passes);
     if !settings.open_holes {
         diags.extend(holes.iter().map(lus_elab::holes::diagnostic));
         sort(&mut diags, &session.file_order());
@@ -222,12 +223,17 @@ fn check_files(check: &Check, settings: Settings, out: &mut dyn Write, err: &mut
     status(!session.input_errors().is_empty(), diags.len())
 }
 
-/// The errors of both phases in the one order a run reports them: the modules
+/// The errors of every phase in the one order a run reports them: the modules
 /// in order, and inside a module by position (`lang.md` section 10). Each
 /// phase already gives its own in that order, so the sort only merges them.
-fn all_diagnostics(session: &Session, run: &Elaboration) -> Vec<Diagnostic> {
+fn all_diagnostics(
+    session: &Session,
+    run: &Elaboration,
+    passes: Vec<Diagnostic>,
+) -> Vec<Diagnostic> {
     let mut diags: Vec<Diagnostic> = session.diagnostics().to_vec();
     diags.extend(run.diagnostics().iter().cloned());
+    diags.extend(passes);
     sort(&mut diags, &session.file_order());
     diags
 }
@@ -286,6 +292,12 @@ fn dump_one(
         output::io_error(err, &input.path, &input.reason);
     }
     let mut run = elaborate(&session);
+    // `dump core` shows the marks the passes infer, so they run before it is
+    // written (`lang.md` 1.2). What they refuse is not printed here: a dump is
+    // a picture of what one module became, and `lus check` is what reports.
+    if matches!(what, OneModule::Core) {
+        let _ = lus_elab::passes::run(&mut run);
+    }
     if let Some(module) = session
         .modules()
         .iter()
@@ -299,7 +311,7 @@ fn dump_one(
         };
         let _ = write!(out, "{text}");
     }
-    let diags = all_diagnostics(&session, &run);
+    let diags = all_diagnostics(&session, &run, Vec::new());
     output::write_diagnostics(err, &diags, &session.sources, Format::Text);
     status(!session.input_errors().is_empty(), diags.len())
 }

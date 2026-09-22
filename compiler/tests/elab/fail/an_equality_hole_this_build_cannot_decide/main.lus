@@ -3,7 +3,7 @@
 // procedure, so it leaves the hole open and reports what it owes. This case
 // goes away once holes like this can be decided.
 
-pub axiom needs_eq: function (* a: Nat, * b: Nat, proof: Eq(Nat, a, b)) -> Nat;
+pub extern needs_eq: function (* a: Nat, * b: Nat, proof: Eq(Nat, a, b)) -> Nat;
 
 pub probe = function (* a: Nat, * b: Nat, known: Eq(Nat, a, b)) -> Nat {
     needs_eq(a, b, _);   //~ ERROR LUS3002

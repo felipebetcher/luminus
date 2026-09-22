@@ -1,4 +1,3 @@
-//~ NEEDS m2c
 // The tail positions of a block are its last statement and, through a `Let`,
 // the body that follows (lang.md 2.14). The value of a `Let` is
 // not one of them, so the call to `spin` is an error and what runs after it
