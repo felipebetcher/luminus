@@ -6,10 +6,9 @@
 //! `examples/` is the second root, so a case writes `Nat` and `Le` and gets the
 //! prelude and `machine` that every program gets.
 //!
-//! `ok/` holds programs that are right. Each one has to check, and the holes it
-//! means to exercise are the ones the run leaves open: the `open hole:` lines,
-//! with their goals, are the snapshot `NAME.holes` beside the case. Once a
-//! goal form is decided the list goes empty and the snapshot says so.
+//! `ok/` holds programs that are right. Each one has to check, and what
+//! `lus dump holes` writes for it - every hole with its goal, its hypotheses
+//! and the word `decided` - is the snapshot `NAME.holes` beside the case.
 //!
 //! `fail/` holds programs that are wrong, each with `//~ ERROR` markers on the
 //! lines that owe an error. The JSON form gives the file, the line and the code
@@ -61,20 +60,17 @@ const WAITS_OK: &[(&str, &str)] = &[
 /// hole as undecided instead, or reports nothing at all. The test asserts that
 /// this is exactly the set of cases that disagree with their markers.
 const WAITS: &[(&str, &str)] = &[
-    ("a_measure_that_does_not_go_down", "LUS3001"),
     ("an_axiom_whose_parameter_has_a_size", "LUS6001"),
     ("an_axiom_whose_result_has_a_size", "LUS6001"),
-    ("no_size_of_a_type_with_two_constructors", "LUS3003"),
-    ("no_size_of_an_extern_type", "LUS3003"),
 ];
 
 #[test]
-fn every_case_of_ok_checks_with_its_holes_open() {
+fn every_case_of_ok_checks() {
     let mut did_not = Vec::new();
     let mut failures = Vec::new();
     for case in cases(&ok_dir()) {
         let name = leaf(&case);
-        let (status, out, err) = check(&case, &[], Holes::Open);
+        let (status, out, err) = check(&case, &[]);
         // The library is read by every case, and what it still reports
         // belongs to it and not to the case: `support::LIBRARY_STILL_REPORTS`
         // names it, and a case checks when nothing of its own is reported.
@@ -94,10 +90,8 @@ fn every_case_of_ok_checks_with_its_holes_open() {
             }
             continue;
         }
-        if !waits(WAITS_OK, &name) && !err.contains("open hole: ") {
-            failures.push(format!(
-                "{name}: no hole is open, so the case exercises nothing"
-            ));
+        if !waits(WAITS_OK, &name) && !dump_holes(&case).contains("hole ") {
+            failures.push(format!("{name}: it has no hole, so it exercises nothing"));
         }
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
@@ -112,15 +106,34 @@ fn every_case_of_ok_checks_with_its_holes_open() {
 }
 
 #[test]
-fn the_open_holes_of_every_case_of_ok_are_the_snapshot_beside_it() {
+fn the_holes_of_every_case_of_ok_are_the_snapshot_beside_it() {
     for case in cases(&ok_dir()) {
         // A case that does not check reports an error and not the holes it was
         // written for, so there is no list worth keeping beside it.
         if waits(WAITS_OK, &leaf(&case)) {
             continue;
         }
-        let (_, _, err) = check(&case, &[], Holes::Open);
-        snapshot(&case.with_extension("holes"), &err);
+        snapshot(&case.with_extension("holes"), &dump_holes(&case));
+    }
+}
+
+#[test]
+fn every_hole_of_a_case_of_ok_is_decided() {
+    for case in cases(&ok_dir()) {
+        let name = leaf(&case);
+        if waits(WAITS_OK, &name) {
+            continue;
+        }
+        let text = dump_holes(&case);
+        for line in text.lines() {
+            let Some(rest) = line.strip_prefix("  ") else {
+                continue;
+            };
+            assert!(
+                !rest.starts_with("LUS"),
+                "{name} leaves a hole undecided:\n{text}"
+            );
+        }
     }
 }
 
@@ -137,7 +150,7 @@ fn every_failing_case_reports_what_its_markers_say() {
                 continue;
             }
         };
-        let (status, out, err) = check(&case, &["--format", "json"], Holes::Closed);
+        let (status, out, err) = check(&case, &["--format", "json"]);
         let found = match errors_of_json(&out) {
             Ok(found) => found,
             Err(message) => {
@@ -184,7 +197,7 @@ fn the_text_output_of_every_failing_case_is_the_snapshot_beside_it() {
         if waits(WAITS, &leaf(&case)) {
             continue;
         }
-        let (_, out, err) = check(&case, &[], Holes::Closed);
+        let (_, out, err) = check(&case, &[]);
         snapshot(&case.with_extension("expected"), &format!("{out}{err}"));
     }
 }
@@ -197,10 +210,10 @@ fn every_failing_case_reaches_its_hole() {
         if waits(WAITS, &name) {
             continue;
         }
-        // With the holes left open, what is left is the program around them.
-        // Anything but a hole coming back here is a typo in the case: the
-        // error the case is written for would never be reached.
-        let (_, out, err) = check(&case, &[], Holes::Open);
+        // The program around the hole is right, so a code that is not about a
+        // hole is a typo in the case: the error the case is written for would
+        // never be reached.
+        let (_, out, err) = check(&case, &[]);
         let (_, own) = split(codes_of_text(&format!("{out}{err}")));
         for (_, _, code) in own {
             assert!(
@@ -274,17 +287,7 @@ fn every_code_of_a_hole_has_a_failing_case() {
 #[test]
 fn a_case_is_run_the_same_way_twice() {
     let case = ok_dir().join("two_measures_under_wf_lex");
-    assert_eq!(
-        check(&case, &[], Holes::Open),
-        check(&case, &[], Holes::Open)
-    );
-}
-
-/// Whether a run leaves the holes it cannot decide open or reports each one.
-#[derive(Clone, Copy)]
-enum Holes {
-    Open,
-    Closed,
+    assert_eq!(check(&case, &[]), check(&case, &[]));
 }
 
 /// True when the table names the case, which is how a case that is waiting for
@@ -326,21 +329,30 @@ fn leaf(case: &Path) -> String {
 /// Runs one case with the arguments in front of the roots, and gives the exit
 /// status, standard output and standard error, all written the way the
 /// repository writes its paths.
-fn check(case: &Path, before: &[&str], holes: Holes) -> (u8, String, String) {
+fn check(case: &Path, before: &[&str]) -> (u8, String, String) {
+    run(case, "check", before)
+}
+
+/// The holes of a case as `lus dump holes` writes them.
+fn dump_holes(case: &Path) -> String {
+    let (_, out, _) = run(case, "dump", &["holes"]);
+    out
+}
+
+/// One command over one case, with the case and the real `examples/` as the
+/// roots.
+fn run(case: &Path, command: &str, before: &[&str]) -> (u8, String, String) {
     let examples = repo_root().join("examples");
-    let mut args = vec!["check".to_string()];
+    let mut args = vec![command.to_string()];
     args.extend(before.iter().map(|arg| (*arg).to_string()));
     args.push("--root".to_string());
     args.push(case.to_string_lossy().into_owned());
     args.push("--root".to_string());
     args.push(examples.to_string_lossy().into_owned());
     args.push(case.join("main.lus").to_string_lossy().into_owned());
-    let settings = lus_cli::Settings {
-        open_holes: matches!(holes, Holes::Open),
-    };
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let status = lus_cli::run_with(&args, settings, &mut out, &mut err);
+    let status = lus_cli::run_with(&args, lus_cli::Settings::default(), &mut out, &mut err);
     (
         status,
         from_the_repository(&String::from_utf8_lossy(&out)),

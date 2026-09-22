@@ -37,10 +37,6 @@ lus dump core [--root DIR]... FILE
 lus dump holes [--root DIR]... FILE
 lus --version";
 
-/// The name of the environment variable that lets a run leave its proof holes
-/// open. This flag goes away once the solver can decide every hole on its own.
-const OPEN_HOLES: &str = "LUS_OPEN_HOLES";
-
 /// The stack the work of a run gets: evaluation and conversion go down to a
 /// depth of 10,000, which no thread's own stack holds. The pages cost nothing
 /// until they are touched.
@@ -57,18 +53,12 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 /// What the environment tells the command. The process environment is one for
 /// every test of a binary, so it is read once, in [`run`], and handed down.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub struct Settings {
-    /// True with `LUS_OPEN_HOLES=1`: a run may leave its proof holes open and
-    /// reports them on standard error instead.
-    pub open_holes: bool,
-}
+pub struct Settings {}
 
 impl Settings {
     /// What the environment of this process says.
     pub fn from_env() -> Settings {
-        Settings {
-            open_holes: std::env::var(OPEN_HOLES).is_ok_and(|value| value == "1"),
-        }
+        Settings {}
     }
 }
 
@@ -185,38 +175,28 @@ enum OneFile {
 /// `lus check`: finds the modules of the run, names their top level, checks
 /// the types of every definition, and prints the diagnostics to standard
 /// output in the order of the modules.
-fn check_files(check: &Check, settings: Settings, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let session = session_of(&check.roots, &check.paths);
     for input in session.input_errors() {
         output::io_error(err, &input.path, &input.reason);
     }
     let mut run = elaborate(&session);
-    // A hole this build cannot decide is an error, unless the environment
-    // says the run may leave it open.
-    let holes = lus_elab::holes::reported(run.ctx_mut());
+    // A hole the checker could not decide is the error of the definition it
+    // stands in (`lang.md` section 3), so it is already among the errors of
+    // the run.
     let passes = lus_elab::passes::run(&mut run);
-    let mut diags = all_diagnostics(&session, &run, passes);
-    if !settings.open_holes {
-        diags.extend(holes.iter().map(lus_elab::holes::diagnostic));
-        sort(&mut diags, &session.file_order());
-    }
+    let diags = all_diagnostics(&session, &run, passes);
     output::write_diagnostics(out, &diags, &session.sources, check.format);
     // What the command makes goes to standard output, and that is what was
-    // not checked as much as the errors. Only the open holes and the count
-    // are left on standard error.
+    // not checked as much as the errors. Only the count is left on standard
+    // error.
     let not_checked = not_checked(&session, &run);
     match check.format {
         Format::Text => {
             output::write_not_checked(out, &not_checked);
-            if settings.open_holes {
-                output::write_open_holes(err, &holes, &session.sources);
-            }
             output::write_count(err, diags.len());
         }
         Format::Json => {
-            if settings.open_holes {
-                output::write_open_holes(err, &holes, &session.sources);
-            }
             output::write_not_checked_json(out, &not_checked);
         }
     }

@@ -403,6 +403,14 @@ pub probe = function (* a: Nat, * b: Nat, known: Le(a, b)) -> Nat {
 };
 ";
 
+/// The same hole with nothing in scope that decides it.
+const NO_HYPOTHESIS: &str = "\
+pub axiom needs_le: function (* a: Nat, * b: Nat, proof: Le(a, b)) -> Nat;
+pub probe = function (* a: Nat, * b: Nat) -> Nat {
+    needs_le(a, b, _);
+};
+";
+
 /// A directory with that prelude and that file.
 fn with_a_hole(name: &str) -> PathBuf {
     let dir = scratch(name);
@@ -429,41 +437,42 @@ fn check_with(dir: &Path, settings: lus_cli::Settings) -> (u8, String, String) {
 }
 
 #[test]
-fn a_hole_this_build_cannot_decide_is_an_error() {
-    let dir = with_a_hole("open_hole_error");
+fn a_hole_the_checker_decides_is_no_error() {
+    let dir = with_a_hole("decided_hole");
     let (status, out, err) = check_with(&dir, lus_cli::Settings::default());
-    assert_eq!(status, 1, "{err}");
+    assert_eq!(status, 0, "{out}{err}");
+    assert!(out.is_empty(), "{out}");
+    assert!(err.is_empty(), "{err}");
+}
+
+#[test]
+fn a_hole_the_checker_cannot_decide_is_an_error_with_a_counterexample() {
+    // Nothing in scope ties `a` to `b`, so the goal has an assignment that
+    // breaks it and the error shows it (`lang.md` 3.1).
+    let dir = scratch("undecided_hole");
+    write(&dir.join("prelude.lus"), LE_PRELUDE);
+    write(&dir.join("machine.lus"), "");
+    write(&dir.join("main.lus"), NO_HYPOTHESIS);
+    let (status, out, err) = check_with(&dir, lus_cli::Settings::default());
+    assert_eq!(status, 1, "{out}{err}");
     assert!(out.contains("error[LUS3001]"), "{out}");
     assert!(out.contains("goal: Le(a, b)"), "{out}");
-    assert!(out.contains("hypotheses: known: Le(a, b)"), "{out}");
-    assert!(out.contains("this build cannot decide holes yet"), "{out}");
+    assert!(out.contains("counterexample: "), "{out}");
+    assert!(out.contains("a = 1"), "{out}");
+    assert!(out.contains("b = 0"), "{out}");
     assert_eq!(err, "1 error\n");
 }
 
 #[test]
-fn the_environment_lets_a_run_leave_its_holes_open() {
-    let dir = with_a_hole("open_hole_allowed");
-    let settings = lus_cli::Settings { open_holes: true };
-    let (status, out, err) = check_with(&dir, settings);
-    // The status is not affected and the run reports no error.
+fn dump_holes_says_that_a_decided_hole_is_decided() {
+    let dir = with_a_hole("decided_hole_dump");
+    let file = dir.join("main.lus").to_string_lossy().into_owned();
+    let root = dir.to_string_lossy().into_owned();
+    let (status, out, err) = call(&["dump", "holes", "--root", &root, &file]);
     assert_eq!(status, 0, "{err}");
-    assert!(out.is_empty(), "{out}");
-    assert_eq!(err, "open hole: main.lus:3:20 Le(a, b)\n");
-}
-
-#[test]
-fn the_open_holes_come_after_the_errors_and_before_the_count() {
-    let dir = with_a_hole("open_hole_order");
-    // A second file with an error of its own, so that both are reported.
-    write(&dir.join("other.lus"), "wrong: Nat = Nat;\n");
-    let settings = lus_cli::Settings { open_holes: true };
-    let (status, out, err) = check_with(&dir, settings);
-    assert_eq!(status, 1, "{err}");
-    assert!(out.contains("error[LUS2001]"), "{out}");
-    let lines: Vec<&str> = err.lines().collect();
-    assert_eq!(lines.len(), 2, "{err}");
-    assert!(lines[0].starts_with("open hole: "), "{err}");
-    assert_eq!(lines[1], "1 error");
+    assert!(out.contains("  goal Le(a, b)"), "{out}");
+    assert!(out.contains("  hypothesis known: Le(a, b)"), "{out}");
+    assert!(out.contains("  decided\n"), "{out}");
 }
 
 #[test]

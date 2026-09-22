@@ -1,0 +1,28 @@
+error[LUS5001]: recursion is not structural
+   --> examples/prelude.lus:300:47
+    |
+300 |             le_refl => acc(function (lower) { acc_below(lower); }),
+    |                                               ^^^^^^^^^^^^^^^^
+    = call: acc_below(#0)
+    = name: acc_below
+    = argument: #0
+note: add `decreases` to the function, or write a `loop`
+   --> examples/prelude.lus:300:47
+
+error[LUS4003]: a runtime match on an erased value
+   --> examples/prelude.lus:443:16
+    |
+443 |         nil => match in_bounds { },
+    |                ^^^^^^^^^^^^^^^^^^^
+    = value: in_bounds
+    = type: Le
+
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `Lt(sub(nat(upper), nat(mid)), sub(nat(upper), nat(lower)))`, and these numbers break it
+  --> compiler/tests/holes/fail/a_measure_that_does_not_go_down/main.lus:14:9
+   |
+14 |         step(mid, upper);   //~ ERROR LUS3001
+   |         ^^^^^^^^^^^^^^^^
+   = goal: Lt(sub(nat(upper), nat(mid)), sub(nat(upper), nat(lower)))
+   = hypotheses: nonempty, eq
+   = counterexample: nat(lower) = 0, nat(upper) = 1, nat(diff) = 1, nat(h) = 0, nat(mid) = 0
+3 errors

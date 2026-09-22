@@ -155,8 +155,8 @@ pub struct DecidedData {
     /// the order the certificate numbers them (`lang.md` 3.1). Empty until a
     /// certificate is built.
     pub hypotheses: Range<TermId>,
-    /// The evidence. `None` until a certificate is built for it, and until
-    /// then the checker takes the goal on trust.
+    /// The evidence, as `TermStore::evidence` holds it. `None` until the
+    /// checker decides the hole, and until then it takes the goal on trust.
     pub certificate: Option<CertificateId>,
 }
 

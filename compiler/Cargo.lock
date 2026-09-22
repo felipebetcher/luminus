@@ -63,6 +63,7 @@ name = "lus_elab"
 version = "0.0.0"
 dependencies = [
  "lus_core",
+ "lus_decide",
  "lus_diag",
  "lus_syntax",
  "lus_testkit",

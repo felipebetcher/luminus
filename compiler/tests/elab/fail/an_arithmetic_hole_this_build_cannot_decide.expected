@@ -16,14 +16,4 @@ error[LUS4003]: a runtime match on an erased value
     |                ^^^^^^^^^^^^^^^^^^^
     = value: in_bounds
     = type: Le
-
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `Le(a, b)`
-  --> compiler/tests/elab/fail/an_arithmetic_hole_this_build_cannot_decide/main.lus:11:20
-   |
-11 |     needs_le(a, b, _);   //~ ERROR LUS3001
-   |                    ^
-   = goal: Le(a, b)
-   = hypotheses: known: Le(a, b)
-note: this build cannot decide holes yet
-  --> compiler/tests/elab/fail/an_arithmetic_hole_this_build_cannot_decide/main.lus:11:20
-3 errors
+2 errors

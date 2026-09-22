@@ -38,15 +38,23 @@ pub axiom sub: function (* a: Nat, * b: Nat) -> Nat;
 pub axiom half: function (* n: Nat) -> Nat;
 ";
 
-/// The five externs of `lang.md` 2.12, with the types `machine.lus` gives
+/// The five externs of `lang.md` 2.12, with the shapes `machine.lus` gives
 /// them.
+///
+/// What `add_u64` owes is weakened to a bound that holds for every pair of
+/// numbers. This file is about where the bindings of an operator go, and the
+/// programs below are written with no bound on their sums, so the real
+/// `Lt(add(nat(a), nat(b)), pow2_64)` would be a counterexample in every one
+/// of them and no core term would come out (`lang.md` 3.1). The obligation is
+/// still an argument the operator leaves as a hole, which is what the
+/// bindings are read for.
 const MACHINE: &str = "\
 pub extern u64: Type;
 pub axiom nat: function (x: u64) -> Nat;
 pub axiom pow2_64: Nat;
 pub extern lt_u64: function (* a: u64, * b: u64) -> Dec(Lt(nat(a), nat(b)));
 pub extern eq_u64: function (* a: u64, * b: u64) -> Dec(Eq(u64, a, b));
-pub extern add_u64: function (* a: u64, * b: u64, no_overflow: Lt(add(nat(a), nat(b)), pow2_64))
+pub extern add_u64: function (* a: u64, * b: u64, no_overflow: Le(nat(a), add(nat(a), nat(b))))
     -> tuple out (* sum: u64, eq: Eq(Nat, nat(out.sum), add(nat(a), nat(b))));
 pub extern sub_u64: function (* a: u64, * b: u64, no_underflow: Le(nat(b), nat(a)))
     -> tuple out (* diff: u64, eq: Eq(Nat, nat(out.diff), sub(nat(a), nat(b))));
@@ -119,7 +127,7 @@ pub mid = function (* lower: u64, * upper: u64, ok: Le(nat(lower), nat(upper))) 
         out.goals(),
         vec![
             "Le(nat(lower), nat(upper))".to_string(),
-            "Lt(add(nat(lower), nat(h)), pow2_64)".to_string(),
+            "Le(nat(lower), add(nat(lower), nat(h)))".to_string(),
         ]
     );
 }
@@ -435,7 +443,7 @@ pub use_it = function (* a: u64, * b: u64) -> u64 {
     assert_eq!(
         out.goals(),
         vec![
-            "Lt(add(nat(a), nat(b)), pow2_64)".to_string(),
+            "Le(nat(a), add(nat(a), nat(b)))".to_string(),
             "Lt(nat(sum), nat(sum))".to_string(),
         ]
     );

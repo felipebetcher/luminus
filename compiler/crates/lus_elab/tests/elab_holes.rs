@@ -1,49 +1,177 @@
-//! Holes that stay open under the decided-proof rules (`lang.md` 3): which
-//! types `OpenHoles` takes, what it leaves behind, and what a reader is told
-//! about each one.
+//! The holes the checker decides (`lang.md` section 3): which goal forms it
+//! takes, what it leaves in the core, what it reads out of the scope, and what
+//! it says about a goal it cannot decide.
 //!
-//! The prelude of these tests states the goal forms the way the real one
-//! does: `Le` and `Eq` are `type` definitions, `Lt` and `Not` are functions
-//! and `NoSize` is an `axiom`, so each one is found by a different head.
+//! Every test runs against the real `examples/`, so `Nat`, `add`, `sub`,
+//! `half`, `nat`, `Le`, `Lt`, `Eq`, `Lex`, `NoSize` and the lemmas `trans`,
+//! `sym` and `cong` are the ones the library defines.
 
 mod elab_lib;
 
-use elab_lib::{Out, files};
+use lus_diag::diagnostic::{Data, Diagnostic};
+use lus_elab::files::{DiskFiles, Files, ReadError};
+use lus_elab::{ReportedHole, collect, dump, holes, load, top};
 
-/// A prelude with the goal forms of `lang.md` section 3, as `prelude.lus`
-/// writes them.
-const GOALS: &str = "\
-pub axiom Nat: Type;
-pub axiom Unit: Type;
-pub Empty = type { };
-pub Not = function (P: Type) -> Type {
-    function (proof: P) -> Empty;
-};
-pub Eq = type Eq(T: Type, left: T, right: T) {
-    pub refl: Eq(T, left, left);
-};
-pub Le = type Le(m: Nat, n: Nat) {
-    pub le_refl: Le(m, m);
-};
-pub Lt = function (m: Nat, n: Nat) -> Type {
-    Le(m, n);
-};
-pub axiom NoSize: function (T: Type) -> Type;
-";
+/// The disk with one file that is not on it, so that the silent
+/// `import prelude` finds `examples/prelude.lus` and nothing of `examples/`
+/// is written to.
+struct WithSource {
+    path: String,
+    text: String,
+}
 
-/// One file of the caller's own against that prelude.
+impl Files for WithSource {
+    fn read(&self, path: &str) -> Result<String, ReadError> {
+        if path == self.path {
+            return Ok(self.text.clone());
+        }
+        DiskFiles.read(path)
+    }
+
+    fn identity(&self, path: &str) -> Option<String> {
+        if path == self.path {
+            return Some(self.path.clone());
+        }
+        DiskFiles.identity(path)
+    }
+
+    fn list(&self, dir: &str) -> Option<Vec<String>> {
+        let mut found = DiskFiles.list(dir)?;
+        if let Some(name) = self.path.strip_prefix(&format!("{dir}/")) {
+            found.push(name.to_string());
+            found.sort();
+        }
+        Some(found)
+    }
+}
+
+/// What one run left: the errors, the core of the file, and every hole the
+/// checker looked at.
+struct Out {
+    diagnostics: Vec<Diagnostic>,
+    dump: String,
+    holes: Vec<ReportedHole>,
+}
+
+impl Out {
+    /// The errors as `code message`, which is what a failing test shows.
+    fn shown(&self) -> Vec<String> {
+        self.diagnostics
+            .iter()
+            .map(|diag| format!("{} {}", diag.code, diag.message))
+            .collect()
+    }
+
+    /// The whole run passed.
+    fn is_clean(&self) -> bool {
+        self.diagnostics.is_empty()
+    }
+
+    /// The goal of each hole, in the order they were found.
+    fn goals(&self) -> Vec<String> {
+        self.holes.iter().map(|hole| hole.goal.clone()).collect()
+    }
+
+    /// The hypotheses of one hole, in the order they were bound.
+    fn hypotheses(&self, at: usize) -> Vec<String> {
+        match self.holes.get(at) {
+            Some(hole) => hole.hypotheses.clone(),
+            None => Vec::new(),
+        }
+    }
+
+    /// True when every hole the run met was decided.
+    fn all_decided(&self) -> bool {
+        !self.holes.is_empty() && self.holes.iter().all(ReportedHole::is_decided)
+    }
+
+    /// The only error of the run.
+    fn only(&self) -> &Diagnostic {
+        assert_eq!(
+            self.diagnostics.len(),
+            1,
+            "expected one error, found {:?}",
+            self.shown()
+        );
+        &self.diagnostics[0]
+    }
+
+    /// One data field of the only error, as text.
+    fn field(&self, key: &str) -> String {
+        let Some((_, value)) = self.only().data.iter().find(|(name, _)| *name == key) else {
+            return String::new();
+        };
+        shown(value)
+    }
+
+    /// Every note of the only error, as text.
+    fn notes(&self) -> Vec<String> {
+        self.only()
+            .notes
+            .iter()
+            .map(|note| note.message.clone())
+            .collect()
+    }
+}
+
+/// One data value as a test reads it.
+fn shown(value: &Data) -> String {
+    match value {
+        Data::Str(text) => text.clone(),
+        Data::List(items) => items.iter().map(shown).collect::<Vec<String>>().join(", "),
+        Data::Map(entries) => entries
+            .iter()
+            .map(|(name, value)| format!("{name} = {}", shown(value)))
+            .collect::<Vec<String>>()
+            .join(", "),
+    }
+}
+
+/// One source of a test, elaborated against the real library.
 fn run(text: &str) -> Out {
-    files(&[("lib/prelude.lus", GOALS), ("main.lus", text)])
+    lus_testkit::with_big_stack(|| {
+        let root = lus_testkit::repo_root();
+        let examples = root.join("examples").to_string_lossy().to_string();
+        let path = format!("{examples}/one_hole_of_a_test.lus");
+        let files = WithSource {
+            path: path.clone(),
+            text: text.to_string(),
+        };
+        let mut session = load(&files, &[examples], &[path]);
+        collect(&mut session);
+        let mut diagnostics: Vec<Diagnostic> = session.diagnostics().to_vec();
+        let mut elaboration = top::elaborate(&session);
+        diagnostics.extend(elaboration.diagnostics().iter().cloned());
+        let dump = match session.module_by_name("one_hole_of_a_test") {
+            Some(module) => dump::print_module(&mut elaboration, module),
+            None => String::new(),
+        };
+        let holes = holes::reported(elaboration.ctx_mut());
+        Out {
+            diagnostics,
+            dump,
+            holes,
+        }
+    })
+}
+
+/// The body of one definition as the dump writes it.
+fn body_of(out: &Out, name: &str) -> String {
+    let wanted = format!("{name} = ");
+    out.dump
+        .lines()
+        .find_map(|line| line.strip_prefix(wanted.as_str()))
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// A lemma that takes a proof of `goal`, and a definition that calls it with
-/// a hole. The hole stands in an erased argument, which is where a proof
-/// stands (`lang.md` 3.1). The two numbers are marked `*`, so that every
-/// argument is positional whatever the goal mentions.
+/// a hole. The two numbers are marked `*`, so that every argument is
+/// positional whatever the goal mentions.
 fn with_goal(goal: &str) -> Out {
     run(&format!(
         "\
-pub lemma = function (* a: Nat, * b: Nat, proof: {goal}) -> Nat {{ a; }};
+pub axiom lemma: function (* a: Nat, * b: Nat, proof: {goal}) -> Nat;
 pub use_it = function (* a: Nat, * b: Nat) -> Nat {{
     lemma(a, b, _);
 }};
@@ -51,180 +179,482 @@ pub use_it = function (* a: Nat, * b: Nat) -> Nat {{
     ))
 }
 
-// ---- which types are taken --------------------------------------------------
+// ---- the goal forms of linear arithmetic (lang.md 3.1) ----------------------
 
 #[test]
-fn a_hole_of_le_is_left_open_and_reported_as_arithmetic() {
-    let out = with_goal("Le(a, b)");
-    assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(out.goals(), vec!["Le(a, b)"]);
-    assert_eq!(out.hole_codes(), vec!["LUS3001"]);
+fn a_hole_of_le_is_decided_and_leaves_a_hole_in_the_core() {
+    // `a <= a + b` holds for every pair of natural numbers.
+    let out = with_goal("Le(a, add(a, b))");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+    assert_eq!(out.goals(), vec!["Le(a, add(a, b))"]);
+    // A decided hole prints as a bare `_` (`lang.md` 3.1).
+    assert!(body_of(&out, "use_it").contains("lemma(a, b, _)"));
 }
 
 #[test]
-fn a_hole_of_lt_is_arithmetic_although_lt_is_a_definition() {
-    let out = with_goal("Lt(a, b)");
-    assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(out.hole_codes(), vec!["LUS3001"]);
+fn a_hole_of_lt_is_decided_although_lt_is_a_definition() {
+    let out = with_goal("Lt(a, succ(add(a, b)))");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
 }
 
 #[test]
-fn a_hole_of_eq_is_reported_as_an_equality() {
-    let out = with_goal("Eq(Nat, a, b)");
-    assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(out.goals(), vec!["Eq(Nat, a, b)"]);
-    assert_eq!(out.hole_codes(), vec!["LUS3002"]);
+fn a_hole_of_an_equality_between_two_nat_terms_is_decided_by_arithmetic() {
+    // `Eq(Nat, ..)` is two inequalities and no congruence (`lang.md` 3.1).
+    let out = with_goal("Eq(Nat, add(a, b), add(b, a))");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
 }
 
 #[test]
-fn a_hole_of_not_takes_the_kind_of_what_it_denies() {
-    let arithmetic = with_goal("Not(Le(a, b))");
-    assert_eq!(arithmetic.codes(), Vec::<String>::new());
-    assert_eq!(arithmetic.hole_codes(), vec!["LUS3001"]);
-    let equality = with_goal("Not(Eq(Nat, a, b))");
-    assert_eq!(equality.codes(), Vec::<String>::new());
-    assert_eq!(equality.hole_codes(), vec!["LUS3002"]);
+fn a_hole_of_a_not_of_an_inequality_is_decided() {
+    let out = with_goal("Not(Le(succ(a), a))");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
 }
 
 #[test]
-fn a_hole_of_no_size_is_arithmetic() {
-    let out = with_goal("NoSize(Nat)");
-    assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(out.hole_codes(), vec!["LUS3001"]);
+fn a_hole_of_a_not_of_an_equality_between_two_nat_terms_is_decided() {
+    let out = with_goal("Not(Eq(Nat, a, succ(a)))");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
 }
 
 #[test]
-fn a_hole_whose_type_is_no_goal_form_stays_cannot_infer() {
-    let out = with_goal("Unit");
-    assert_eq!(out.codes(), vec!["LUS2002"]);
-    assert!(out.open_holes.is_empty(), "{:?}", out.goals());
+fn a_hole_that_needs_a_truncated_sub_and_a_half_is_decided() {
+    // `sub` is truncated and `half` is two facts (`lang.md` 3.1).
+    let out = with_goal("Le(half(sub(a, b)), a)");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+}
+
+// ---- decided equality (lang.md 3.2) -----------------------------------------
+
+/// A lemma over lists, so that the goal is an `Eq` at a type that is not
+/// `Nat` and the closure has to decide it.
+const LISTS: &str = "\
+pub axiom lemma: function (
+    * xs: List(u64),
+    * ys: List(u64),
+    proof: Eq(List(u64), xs, ys),
+) -> Nat;
+";
+
+#[test]
+fn an_equality_at_another_type_is_decided_from_a_hypothesis() {
+    let out = run(&format!(
+        "{LISTS}
+pub use_it = function (* xs: List(u64), * ys: List(u64), known: Eq(List(u64), xs, ys)) -> Nat {{
+    lemma(xs, ys, _);
+}};
+"
+    ));
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+    // The closure emits a proof term and no `Decided`, so the hole is the
+    // hypothesis itself (`lang.md` 3.2).
+    assert!(body_of(&out, "use_it").contains("known"), "{}", out.dump);
 }
 
 #[test]
-fn a_hole_of_a_type_the_prelude_does_not_name_stays_cannot_infer() {
-    // `Below` has the shape of a proposition and is not one of the names of
-    // `lang.md` section 3, so nothing decides it.
+fn an_equality_at_another_type_is_decided_by_congruence() {
+    // `cons` takes its head at a position nothing depends on, so `cong`
+    // closes the goal from an equality between the heads (`lang.md` 3.2).
+    let out = run(&format!(
+        "{LISTS}
+pub use_it = function (* a: u64, * b: u64, * xs: List(u64), known: Eq(u64, a, b)) -> Nat {{
+    lemma(cons(a, xs), cons(b, xs), _);
+}};
+"
+    ));
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+    let body = body_of(&out, "use_it");
+    assert!(body.contains("cong("), "{body}");
+}
+
+// ---- no size (lang.md 3.3) ---------------------------------------------------
+
+#[test]
+fn a_hole_of_no_size_of_a_type_declared_with_axiom_is_decided() {
     let out = run("\
-pub Below = type Below(m: Nat, n: Nat) { pub here: Below(m, m); };
-pub lemma = function (* a: Nat, * b: Nat, proof: Below(a, b)) -> Nat { a; };
+import memory (Heap);
+
+pub flat: NoSize(Heap) = _;
+");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+    assert_eq!(out.goals(), vec!["NoSize(Heap)"]);
+}
+
+#[test]
+fn a_hole_of_no_size_of_a_record_of_erased_fields_is_decided() {
+    let out = run("\
+pub Witness = type Witness(n: Nat) {
+    pub witness(small: Le(0, n), same: Eq(Nat, n, n));
+};
+
+pub flat: NoSize(Witness(3)) = _;
+");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+}
+
+#[test]
+fn a_hole_of_a_function_type_to_no_size_is_decided_under_its_parameter() {
+    // One proof for every `shares`, decided under the parameter, which stays
+    // in the goal a reader sees (`lang.md` section 3).
+    let out = run("\
+pub Witness = type Witness(n: Nat) {
+    pub witness(same: Eq(Nat, n, n));
+};
+
+pub flat: function (shares: Nat) -> NoSize(Witness(shares)) = _;
+");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+    // A `_` checked against a function type is that function, so the goal
+    // stands under the parameter and speaks of it.
+    assert_eq!(out.goals(), vec!["NoSize(Witness(shares))"]);
+}
+
+// ---- Lex, decided as its two cases (lang.md 2.8) -----------------------------
+
+/// A lemma that takes a `Lex` over two `Nat` measures, both ordered by `Lt`.
+const LEX: &str = "\
+pub less = function (m: Nat, n: Nat) -> Type { Lt(m, n); };
+
+pub axiom lemma: function (
+    * a: Nat,
+    * b: Nat,
+    proof: Lex(Nat, Nat, less, less, (a, b), (succ(a), succ(b))),
+) -> Nat;
+";
+
+#[test]
+fn a_hole_of_lex_is_decided_when_the_first_measure_goes_down() {
+    let out = run(&format!(
+        "{LEX}
+pub use_it = function (* a: Nat, * b: Nat) -> Nat {{
+    lemma(a, b, _);
+}};
+"
+    ));
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+}
+
+#[test]
+fn a_hole_of_lex_is_decided_when_the_first_stays_and_the_second_goes_down() {
+    let out = run("\
+pub less = function (m: Nat, n: Nat) -> Type { Lt(m, n); };
+
+pub axiom lemma: function (
+    * a: Nat,
+    * b: Nat,
+    proof: Lex(Nat, Nat, less, less, (a, b), (a, succ(b))),
+) -> Nat;
+
 pub use_it = function (* a: Nat, * b: Nat) -> Nat {
     lemma(a, b, _);
 };
 ");
-    assert_eq!(out.codes(), vec!["LUS2002"]);
-    assert!(out.open_holes.is_empty());
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
 }
 
 #[test]
-fn a_hole_of_a_function_type_to_a_goal_form_is_decided_under_its_parameters() {
-    // `flat: function (b: Nat) -> Le(a, b)` is one proof for every `b`, so it
-    // is decided under its parameter (`lang.md` section 3). What the hole has
-    // to prove is the type as it was written, the parameter included: a goal
-    // of `Le(a, b)` alone would speak of a `b` that stands nowhere.
+fn a_hole_of_lex_that_neither_case_holds_shows_both_counterexamples() {
     let out = run("\
-pub lemma = function (* a: Nat, flat: function (b: Nat) -> Le(a, b)) -> Nat { a; };
-pub use_it = function (* a: Nat, known: Le(a, a)) -> Nat {
-    lemma(a, _);
+pub less = function (m: Nat, n: Nat) -> Type { Lt(m, n); };
+
+pub axiom lemma: function (
+    * a: Nat,
+    * b: Nat,
+    proof: Lex(Nat, Nat, less, less, (succ(a), succ(b)), (a, b)),
+) -> Nat;
+
+pub use_it = function (* a: Nat, * b: Nat) -> Nat {
+    lemma(a, b, _);
 };
 ");
-    assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(out.goals(), vec!["function (b: Nat) -> Le(a, b)"]);
-    assert_eq!(out.hole_codes(), vec!["LUS3001"]);
-    // The hypotheses are the locals of the place the `_` was written, and the
-    // parameter of the written type is no local of that place.
-    let hypotheses: Vec<Vec<String>> = out
-        .open_holes
-        .iter()
-        .map(|hole| hole.hypotheses.clone())
-        .collect();
-    assert_eq!(hypotheses, vec![vec!["known: Le(a, a)".to_string()]]);
+    assert_eq!(out.shown().len(), 1, "{:#?}", out.shown());
+    assert_eq!(out.only().code.to_string(), "LUS3001");
+    assert!(out.only().message.contains("Lex"), "{}", out.only().message);
+    assert_eq!(out.notes().len(), 2, "{:?}", out.notes());
 }
 
-#[test]
-fn a_hole_of_a_function_type_to_no_goal_form_is_still_an_unknown() {
-    // The result is a plain type, so nothing of section 3 decides it and the
-    // definition reports the unknown it really has.
-    let out = run("\
-pub lemma = function (make: function (b: Nat) -> Nat) -> Nat { make(zero); };
-pub use_it = function () -> Nat {
-    lemma(_);
-};
-");
-    assert_eq!(out.codes(), vec!["LUS2002"]);
-    assert!(out.open_holes.is_empty());
-}
-
-// ---- what is reported -------------------------------------------------------
+// ---- what a hole reads out of the scope (lang.md 3.1) ------------------------
 
 #[test]
-fn an_open_hole_lists_the_hypotheses_in_scope_by_name_and_type() {
+fn an_erased_local_of_a_goal_form_is_a_hypothesis() {
     let out = run("\
-pub lemma = function (* a: Nat, * b: Nat, proof: Le(a, b)) -> Nat { a; };
+pub axiom lemma: function (* a: Nat, * b: Nat, proof: Le(a, b)) -> Nat;
 pub use_it = function (* a: Nat, * b: Nat, known: Le(a, b), other: Nat) -> Nat {
     lemma(a, b, _);
 };
 ");
-    assert_eq!(out.codes(), Vec::<String>::new());
-    let hypotheses: Vec<Vec<String>> = out
-        .open_holes
-        .iter()
-        .map(|hole| hole.hypotheses.clone())
-        .collect();
-    // Only the binders whose own type is a goal form are hypotheses, and each
-    // one is written under the binders before it.
-    assert_eq!(hypotheses, vec![vec!["known: Le(a, b)".to_string()]]);
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+    // Only what is of a goal form is read; `other: Nat` says nothing.
+    assert_eq!(out.hypotheses(0), vec!["known: Le(a, b)".to_string()]);
 }
 
 #[test]
-fn an_open_hole_points_at_the_hole_and_not_at_the_call() {
-    let text = "\
-pub lemma = function (* a: Nat, * b: Nat, proof: Le(a, b)) -> Nat { a; };
-pub use_it = function (* a: Nat, * b: Nat) -> Nat {
-    lemma(a, b, _);
+fn an_erased_field_of_a_record_in_scope_is_a_hypothesis_by_path() {
+    let out = run("\
+pub Bounded = type Bounded(limit: Nat) {
+    pub bounded(* value: u64, value_ok: Le(nat(value), limit));
 };
-";
-    let out = run(text);
-    let Some(hole) = out.open_holes.first() else {
-        panic!("no hole was left open");
-    };
-    // The `_` is one byte, and the call is the whole statement.
-    assert_eq!(hole.loc.span.len(), 1, "the error covers the `_`");
-}
 
-#[test]
-fn a_decided_hole_prints_as_a_hole_in_the_core() {
-    let out = with_goal("Le(a, b)");
-    assert_eq!(out.codes(), Vec::<String>::new());
-    assert!(
-        out.dump.contains("lemma(a, b, _)"),
-        "the dump does not write the hole back: {}",
-        out.dump
+pub axiom lemma: function (* n: u64, * limit: Nat, small: Lt(nat(n), succ(limit))) -> u64;
+
+pub use_it = function (* limit: Nat, * box: Bounded(limit)) -> u64 {
+    lemma(box.value, limit, _);
+};
+");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+    assert_eq!(
+        out.hypotheses(0),
+        vec!["box.value_ok: Le(nat(box.value), limit)".to_string()]
     );
 }
 
-// ---- two holes of one goal ---------------------------------------------------
-
 #[test]
-fn two_holes_of_one_goal_are_convertible() {
-    // Each definition leaves a hole of its own open, so the two calls of
-    // `lemma` differ only in which decided hole stands in them. They are one
-    // proof (`lang.md` 3.1), so `refl` checks.
+fn the_equation_an_operator_leaves_behind_is_a_hypothesis() {
+    // `a + b` is a binding whose second field is the equation
+    // (`lang.md` 2.12), which every later hole reads.
     let out = run("\
-pub axiom lemma: function (* a: Nat, * b: Nat, proof: Le(a, b)) -> Nat;
-pub first = function (* a: Nat, * b: Nat) -> Nat { lemma(a, b, _); };
-pub second = function (* a: Nat, * b: Nat) -> Nat { lemma(a, b, _); };
-pub same = function (* a: Nat, * b: Nat) -> Eq(Nat, first(a, b), second(a, b)) {
-    refl;
+pub above = function (* a: u64, * b: u64, fits: Lt(add(nat(a), nat(b)), pow2_64)) -> u64 {
+    sum = a + b;
+    grown: Le(nat(a), nat(sum)) = _;
+    sum;
 };
 ");
-    assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(out.open_holes.len(), 2, "{:?}", out.goals());
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+    let last = out.hypotheses(out.holes.len().saturating_sub(1));
+    assert!(
+        last.iter()
+            .any(|text| text.starts_with("eq: Eq(Nat, nat(sum)")),
+        "{last:?}"
+    );
 }
 
-// ---- nothing to decide -------------------------------------------------------
+/// A runtime decision that brings a proof into scope, and a lemma that wants
+/// one (`lang.md` section 3).
+const A_DECISION: &str = "\
+pub axiom decide_le: function (* a: Nat, * b: Nat) -> Dec(Le(a, b));
+pub axiom lemma: function (* a: Nat, * b: Nat, proof: Le(a, b)) -> Nat;
+";
 
 #[test]
-fn a_program_with_no_hole_leaves_none_open() {
-    let out = run("pub axiom free: Nat;\npub n: Nat = free;\n");
-    assert!(out.open_holes.is_empty());
+fn a_variable_bound_with_an_underscore_is_no_hypothesis() {
+    // The `yes` branch of a decision brings an erased proof into scope. Bound
+    // by name it decides the goal; bound with `_` it binds no local, so
+    // nothing of it is in scope (`lang.md` 3.1).
+    let named = run(&format!(
+        "{A_DECISION}
+pub probe = function (* a: Nat, * b: Nat) -> Nat {{
+    yes(small) = decide_le(a, b) else {{ no(_) => 0, }};
+    lemma(a, b, _);
+}};
+"
+    ));
+    assert!(named.is_clean(), "{:#?}", named.shown());
+    assert!(named.all_decided(), "{:?}", named.goals());
+    assert_eq!(named.hypotheses(0), vec!["small: Le(a, b)".to_string()]);
+
+    let nameless = run(&format!(
+        "{A_DECISION}
+pub probe = function (* a: Nat, * b: Nat) -> Nat {{
+    yes(_) = decide_le(a, b) else {{ no(_) => 0, }};
+    lemma(a, b, _);
+}};
+"
+    ));
+    assert_eq!(nameless.shown().len(), 1, "{:#?}", nameless.shown());
+    assert_eq!(nameless.only().code.to_string(), "LUS3001");
+    assert_eq!(nameless.field("hypotheses"), "");
+}
+
+#[test]
+fn a_goal_is_read_under_what_a_match_branch_refines() {
+    // The branch says `items` is `cons(head, tail)`, so `length(items)` is
+    // `succ(length(tail))` there (`lang.md` 2.6).
+    let out = run("\
+pub trim = function (* items: List(u64)) -> Nat {
+    got = match items as seen return tuple out (* size: Nat, ok: Le(out.size, length(seen))) {
+        nil => (0, _),
+        cons(head, tail) => (length(tail), _),
+    };
+    got.size;
+};
+");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+    assert_eq!(out.goals().len(), 2, "{:?}", out.goals());
+}
+
+#[test]
+fn the_second_hole_of_a_definition_reads_its_own_scope() {
+    // The first hole fails, and what the second reads is the scope it stands
+    // in and nothing of that failure.
+    let out = run("\
+pub axiom lemma: function (* a: Nat, * b: Nat, proof: Le(a, b)) -> Nat;
+pub use_it = function (* a: Nat, * b: Nat, known: Le(b, a)) -> Nat {
+    first = lemma(a, b, _);
+    second: Le(b, add(b, a)) = _;
+    first;
+};
+");
+    assert_eq!(out.holes.len(), 2, "{:?}", out.goals());
+    assert!(!out.holes[0].is_decided(), "{:?}", out.goals());
+    assert!(out.holes[1].is_decided(), "{:?}", out.goals());
+    assert_eq!(out.hypotheses(1), vec!["known: Le(b, a)".to_string()]);
+    // One error for the definition, and it is the hole that failed.
+    assert_eq!(out.only().code.to_string(), "LUS3001");
+}
+
+// ---- what a hole that fails says --------------------------------------------
+
+#[test]
+fn an_arithmetic_hole_that_fails_shows_a_counterexample() {
+    let out = with_goal("Le(b, a)");
+    assert_eq!(out.only().code.to_string(), "LUS3001");
+    assert_eq!(out.field("goal"), "Le(b, a)");
+    assert_eq!(out.field("counterexample"), "b = 1, a = 0");
+}
+
+#[test]
+fn a_goal_outside_the_fragment_is_a_counterexample_over_an_opaque_atom() {
+    // `length` is no interpreted head, so `length(xs)` and
+    // `length(append(xs, ys))` are two atoms with no tie between them and the
+    // goal has an assignment that breaks it (`lang.md` 3.1, "Atoms are
+    // opaque"). The missing fact is a lemma.
+    let out = run("\
+pub axiom lemma: function (
+    * xs: List(u64),
+    * ys: List(u64),
+    proof: Le(length(xs), length(append(xs, ys))),
+) -> Nat;
+pub use_it = function (* xs: List(u64), * ys: List(u64)) -> Nat {
+    lemma(xs, ys, _);
+};
+");
+    assert_eq!(out.only().code.to_string(), "LUS3001");
+    let text = out.field("counterexample");
+    assert!(text.contains("length("), "{text}");
+}
+
+#[test]
+fn an_equality_hole_that_fails_shows_the_two_forms_and_the_difference() {
+    // No rule about `List` is built in, so `append(items, nil)` and `items`
+    // differ at their heads (`lang.md` 3.2).
+    let out = run("\
+pub same = function (* items: List(u64)) -> Eq(List(u64), append(items, nil), items) {
+    _;
+};
+");
+    assert_eq!(out.only().code.to_string(), "LUS3002");
+    assert_eq!(out.field("left"), "append(items, nil)");
+    assert_eq!(out.field("right"), "items");
+    let text = out.field("difference");
+    assert!(text.contains("at = "), "{text}");
+}
+
+#[test]
+fn an_equality_hole_at_a_dependent_position_says_so_and_gives_the_lemma() {
+    // The type of `in_bounds` mentions `index`, so congruence is not taken
+    // there and a lemma covers it (`lang.md` 3.2).
+    let out = run("\
+pub read_twice = function (
+    * items: List(u64),
+    * i: Nat,
+    * j: Nat,
+    same: Eq(Nat, i, j),
+    fi: Lt(i, length(items)),
+    fj: Lt(j, length(items)),
+) -> Eq(u64, nth(items, i, fi), nth(items, j, fj)) {
+    _;
+};
+");
+    assert_eq!(out.only().code.to_string(), "LUS3002");
+    assert!(
+        out.notes()
+            .iter()
+            .any(|note| note.contains("something depends on")),
+        "{:?}",
+        out.notes()
+    );
+    assert_eq!(
+        out.field("lemma"),
+        "Eq(u64, nth(items, i, fi), nth(items, j, fj))"
+    );
+}
+
+#[test]
+fn no_size_that_fails_names_the_field_that_has_a_size() {
+    let out = run("\
+pub Heavy = type Heavy {
+    pub heavy(* weight: u64);
+};
+
+pub flat: NoSize(Heavy) = _;
+");
+    assert_eq!(out.only().code.to_string(), "LUS3003");
+    assert!(
+        out.field("reason").contains("weight"),
+        "{}",
+        out.field("reason")
+    );
+}
+
+#[test]
+fn no_size_that_fails_names_the_two_constructors_whose_results_unify() {
+    let out = run("pub flat: NoSize(Dec(Unit)) = _;\n");
+    assert_eq!(out.only().code.to_string(), "LUS3003");
+    let reason = out.field("reason");
+    assert!(reason.contains("yes"), "{reason}");
+    assert!(reason.contains("no"), "{reason}");
+}
+
+// ---- the library ------------------------------------------------------------
+
+#[test]
+fn every_hole_of_the_binary_search_loop_is_decided() {
+    let out = lus_testkit::with_big_stack(|| {
+        let root = lus_testkit::repo_root();
+        let examples = root.join("examples").to_string_lossy().to_string();
+        let comparison = root.join("comparison").to_string_lossy().to_string();
+        let file = root
+            .join("comparison/binary_search.lus")
+            .to_string_lossy()
+            .to_string();
+        let mut session = load(&DiskFiles, &[examples, comparison], &[file]);
+        collect(&mut session);
+        let wanted = session
+            .modules()
+            .iter()
+            .find(|module| session.path_of(module.id).ends_with("binary_search.lus"))
+            .map(|module| module.file);
+        let mut elaboration = top::elaborate(&session);
+        let holes = holes::reported(elaboration.ctx_mut());
+        holes
+            .into_iter()
+            .filter(|hole| Some(hole.loc.file) == wanted)
+            .collect::<Vec<ReportedHole>>()
+    });
+    let open: Vec<&String> = out
+        .iter()
+        .filter(|hole| !hole.is_decided())
+        .map(|hole| &hole.goal)
+        .collect();
+    assert!(open.is_empty(), "these holes are not decided: {open:?}");
+    // The loop owes eight: the bound of the vector, what the `-`, the `/` and
+    // the `+` of the midpoint owe, the index, and for each branch the bound
+    // of its own sum and the decrease of its call (`lang.md` 2.14 and 3.1).
+    assert_eq!(out.len(), 8, "{:?}", out.len());
 }

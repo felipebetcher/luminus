@@ -60,5 +60,4 @@ error[LUS2001]: type mismatch: expected `ArrayPerm(T, vector.base, replicate(nat
     = found: ArrayPerm(T, vector.base, shape(items, sub(nat(vector.cap), nat(vector.len))), whole)
     = difference: at = argument 2, the scrutinee, expected = nat, found = items
 not checked: vec.push (mentions fill)
-open hole: examples/vec.lus:152:41 Le(0, nat(cap))
 7 errors

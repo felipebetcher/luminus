@@ -96,18 +96,21 @@ impl InferredMarks for Marks<'_> {
     }
 }
 
-/// Every hole of one file, in the order they were found, each as three kinds
+/// Every hole of one file, in the order they were found, each as four kinds
 /// of line:
 ///
 /// ```text
 /// hole examples/vec.lus:75:26
 ///   goal Lt(nat(mid), length(items))
 ///   hypothesis nonempty: Lt(zero, length(items))
+///   decided
 /// ```
 ///
-/// A hole with no hypothesis writes none. The order is the order the checker
-/// found the holes in, which is the order of the definitions and then of the
-/// unknowns inside one, so the same source gives the same bytes.
+/// The last line is `decided` when the checker decided the hole, and the one
+/// line of the error when it did not. A hole with no hypothesis writes none.
+/// The order is the order the checker found the holes in, which is the order
+/// of the definitions and then of the unknowns inside one, so the same source
+/// gives the same bytes.
 pub fn print_holes(run: &mut Elaboration, file: FileId, sources: &SourceMap) -> String {
     let mut out = String::new();
     for hole in holes::reported(run.ctx_mut()) {
@@ -120,6 +123,14 @@ pub fn print_holes(run: &mut Elaboration, file: FileId, sources: &SourceMap) -> 
         let _ = writeln!(out, "  goal {}", hole.goal);
         for hypothesis in &hole.hypotheses {
             let _ = writeln!(out, "  hypothesis {hypothesis}");
+        }
+        match &hole.failed {
+            None => {
+                let _ = writeln!(out, "  decided");
+            }
+            Some(error) => {
+                let _ = writeln!(out, "  {}: {}", error.code, error.message);
+            }
         }
     }
     out

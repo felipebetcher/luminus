@@ -17,13 +17,13 @@ error[LUS4003]: a runtime match on an erased value
     = value: in_bounds
     = type: Le
 
-error[LUS3002]: an equality hole fails: this hole has to prove `Eq(List(u64), append(items, nil), items)`
+error[LUS3002]: an equality hole fails: this hole has to prove `append(items, nil)` equal to `items`
   --> compiler/tests/holes/fail/an_equality_that_needs_a_lemma/main.lus:11:5
    |
 11 |     _;   //~ ERROR LUS3002
    |     ^
-   = goal: Eq(List(u64), append(items, nil), items)
+   = left: append(items, nil)
+   = right: items
    = hypotheses: 
-note: this build cannot decide holes yet
-  --> compiler/tests/holes/fail/an_equality_that_needs_a_lemma/main.lus:11:5
+   = difference: at = the whole type, left = match items { nil => nil, cons(head, tail) => cons(head, append(tail, nil)), }, right = items
 3 errors

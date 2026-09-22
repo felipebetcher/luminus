@@ -53,20 +53,4 @@ error[LUS4001]: usage of `name` does not match its binder: `content.count` is us
     = path: content.count
     = mark: 0
     = count: more than once
-open hole: examples/rc.lus:87:9 function (shares: Nat) -> NoSize(Cells(T, count_ptr, value_ptr, value, shares))
-open hole: examples/rc.lus:110:56 function (shares: Nat) -> NoSize(Cells(T, handle.count_ptr, handle.value_ptr, value, shares))
-open hole: examples/rc.lus:114:41 function (shares: Nat) -> NoSize(Cells(T, handle.count_ptr, handle.value_ptr, value, shares))
-open hole: examples/rc.lus:114:44 Lt(0, succ(others))
-open hole: examples/rc.lus:133:56 function (shares: Nat) -> NoSize(Cells(T, handle.count_ptr, handle.value_ptr, value, shares))
-open hole: examples/rc.lus:150:9 function (shares: Nat) -> NoSize(Cells(T, handle.count_ptr, handle.value_ptr, value, shares))
-open hole: examples/rc.lus:151:9 Lt(0, succ(succ(others)))
-open hole: examples/rc.lus:149:15 Eq(Nat, nat(count1), succ(succ(others)))
-open hole: examples/rc.lus:138:49 function (shares: Nat) -> NoSize(Cells(T, handle.count_ptr, handle.value_ptr, value, shares))
-open hole: examples/rc.lus:138:52 Lt(0, succ(others))
-open hole: examples/rc.lus:175:72 function (shares: Nat) -> NoSize(Cells(T, handle.count_ptr, handle.value_ptr, value, shares))
-open hole: examples/rc.lus:196:35 Eq(Nat, others, 0)
-open hole: examples/rc.lus:180:22 Le(1, nat(count))
-open hole: examples/rc.lus:187:17 function (shares: Nat) -> NoSize(Cells(T, handle.count_ptr, handle.value_ptr, value, shares))
-open hole: examples/rc.lus:188:17 Lt(0, others)
-open hole: examples/rc.lus:186:23 Eq(Nat, nat(count1), others)
 6 errors

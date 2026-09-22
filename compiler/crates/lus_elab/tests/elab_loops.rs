@@ -572,8 +572,9 @@ fn a_hole_of_a_proposition_stays_open_wherever_it_is_written() {
         out.goals(),
         vec!["Le(n, n)", "Le(n, n)", "Le(j, n)", "Lt(j, k)"]
     );
-    // The call owes the decrease under what the state says.
-    assert_eq!(out.hypotheses(3), vec!["ok: Le(k, n)"]);
+    // The call owes the decrease under everything in scope: the binding of
+    // the block outside the loop and what the state says (`lang.md` 3.1).
+    assert_eq!(out.hypotheses(3), vec!["fact: Le(n, n)", "ok: Le(k, n)"]);
 }
 
 /// A `_` that is no proof still has to be solved: nothing fixes this state

@@ -14,6 +14,42 @@ use crate::ids::{CertificateId, DecidedId, FixId, LetId, MatchId, Name, NatId, O
 use crate::ids::{TelescopeId, TermId};
 use crate::term::{Binder, BranchData, DecidedData, FixData, LetData, MatchData, Range, Term};
 
+/// What stands behind a decided hole (`lang.md` section 3).
+///
+/// A goal of linear arithmetic leaves a certificate, which the checker of
+/// `arith::certificate` reads again (3.1). A `Lex` goal is one of its two
+/// cases and leaves the certificate of each goal that case owes (2.8). A
+/// `NoSize` goal leaves nothing: the judgment of 3.3 is a walk over the type
+/// and writes down no proof, so the type itself is the evidence.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Evidence {
+    /// A goal of linear arithmetic, refuted with this certificate.
+    Arithmetic(Certificate),
+    /// A `Lex` goal, decided as one of its two cases.
+    Lex(Box<LexCase>),
+    /// A `NoSize` goal, decided by reading the type.
+    NoSize,
+}
+
+/// Which case of `Lex` was proved, with what each case owes.
+///
+/// `lex_first` owes one goal and `lex_second` owes two, so the two cases do
+/// not hold the same number of certificates. A measure is a pair of measures
+/// again when a loop has more than two (`lang.md` 2.8), so what a case owes
+/// may be another `Lex`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum LexCase {
+    /// The first measure goes down.
+    First(Evidence),
+    /// The first measure stays and the second goes down.
+    Second {
+        /// That the two first measures are equal.
+        same: Certificate,
+        /// That the second measure goes down.
+        smaller: Evidence,
+    },
+}
+
 /// Holds every term of a run and the side lists they point into.
 #[derive(Default)]
 pub struct TermStore {
@@ -39,8 +75,8 @@ pub struct TermStore {
     fixes: Vec<FixData>,
     /// Every decided hole. `DecidedId` indexes this.
     decided: Vec<DecidedData>,
-    /// Every certificate a decided hole holds. `CertificateId` indexes this.
-    certificates: Vec<Certificate>,
+    /// The evidence every decided hole holds. `CertificateId` indexes this.
+    evidence: Vec<Evidence>,
     /// Every closed natural number. `NatId` indexes this.
     nats: Vec<BigUint>,
     /// The bytes of every string literal. `StrId` indexes this.
@@ -188,16 +224,16 @@ impl TermStore {
         self.decided.get(id.index() as usize).copied()
     }
 
-    /// Adds the certificate of a decided hole (`lang.md` 3.1).
-    pub fn add_certificate(&mut self, certificate: Certificate) -> CertificateId {
-        let id = CertificateId::new(count(self.certificates.len()));
-        self.certificates.push(certificate);
+    /// Adds the evidence of a decided hole (`lang.md` section 3).
+    pub fn add_evidence(&mut self, evidence: Evidence) -> CertificateId {
+        let id = CertificateId::new(count(self.evidence.len()));
+        self.evidence.push(evidence);
         id
     }
 
-    /// The certificate behind a decided hole.
-    pub fn certificate(&self, id: CertificateId) -> Option<&Certificate> {
-        self.certificates.get(id.index() as usize)
+    /// The evidence behind a decided hole.
+    pub fn evidence(&self, id: CertificateId) -> Option<&Evidence> {
+        self.evidence.get(id.index() as usize)
     }
 
     // ---- literals ----------------------------------------------------------

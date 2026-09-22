@@ -33,6 +33,9 @@ pub enum ElabError {
     Mismatch(Box<Mismatch>),
     /// LUS2002: a metavariable that nothing solved.
     Unsolved(MetaId),
+    /// LUS3001, LUS3002 or LUS3003: a hole the checker could not decide, by
+    /// its place among the holes of the run.
+    Hole(u32),
     /// LUS9002 or LUS9003: the core gave up.
     Core(CoreError),
     /// The definition mentions something that was not checked, so this one is
@@ -103,6 +106,7 @@ impl Ctx<'_> {
             ElabError::Plain(diagnostic) => Some((**diagnostic).clone()),
             ElabError::Mismatch(mismatch) => Some(self.mismatch(mismatch)),
             ElabError::Unsolved(meta) => Some(self.unsolved(*meta, at)),
+            ElabError::Hole(hole) => crate::holes::error_of(self, *hole),
             ElabError::Core(error) => Some(core_error(error, at)),
             ElabError::NotChecked(_) => None,
         }

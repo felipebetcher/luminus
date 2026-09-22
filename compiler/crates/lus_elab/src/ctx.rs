@@ -25,7 +25,8 @@ use lus_syntax::ast::{Pat, PatId, Range, Stmt, StmtId};
 use lus_syntax::intern::Symbol;
 
 use crate::error::{Elab, ElabError};
-use crate::holes::{OpenHole, OpenHoles};
+use crate::holes::{Decide, FoundHole};
+use crate::hypotheses::Hypothesis;
 use crate::items::ItemRef;
 use crate::session::{ModuleId, Session};
 use crate::unify::{EndError, Unifier, UnifyAt, UnifyError};
@@ -174,6 +175,25 @@ pub struct HoleSite {
     pub locals: Vec<Local>,
     /// The local definitions that were in force.
     pub defs: SavedDefs,
+    /// How many binders were in scope there.
+    pub depth: Lvl,
+    /// How many binders the metavariable is a function of, which is the depth
+    /// its goal and its hypotheses stand at.
+    pub arity: Lvl,
+    /// One value for each binder in scope: the binder of the metavariable it
+    /// became, and a variable no index reaches for one it did not.
+    pub env: Env,
+    /// The level of each binder of the metavariable, in order.
+    pub binders: Vec<Lvl>,
+    /// What a `match` branch says a binder of the metavariable is
+    /// (`lang.md` 2.6), by the level that binder takes in the goal. The goal
+    /// stands under the binders of the metavariable, so the refinements have
+    /// to be read there and not where they were made.
+    pub defs_at: Vec<(Lvl, Value)>,
+    /// What a hole of a goal form may read (`lang.md` 3.1). It is gathered
+    /// here, because this is the one place where the scope of the `_` stands:
+    /// the decision runs at the end of the definition, when it is gone.
+    pub hypotheses: Vec<Hypothesis>,
 }
 
 /// What `lus_elab` knows about one constructor that the core does not
@@ -227,12 +247,12 @@ struct OriginSite {
 
 /// A renaming from the context into the binders of a metavariable: which
 /// levels it keeps, and an environment that moves a value onto them.
-struct Abstraction {
+pub(crate) struct Abstraction {
     /// The levels the metavariable is a function of, in order.
-    levels: Vec<Lvl>,
+    pub(crate) levels: Vec<Lvl>,
     /// One value for each binder of the context: the new variable for a level
     /// that is kept, and [`OUT_OF_SCOPE`] for one that is not.
-    env: Env,
+    pub(crate) env: Env,
 }
 
 /// Everything the elaborator carries while it works on one definition.
@@ -256,7 +276,7 @@ pub struct Ctx<'s> {
     /// unknown an error or a dump of it shows is numbered from this one.
     meta_base: u32,
     hole_sites: Vec<HoleSite>,
-    open_holes: Vec<OpenHole>,
+    found_holes: Vec<FoundHole>,
     operators: BTreeMap<ExprId, Lvl>,
     /// Each opened record with the number of locals there were when it was
     /// opened, so that `truncate_locals` drops the ones a scope made.
@@ -292,7 +312,7 @@ impl<'s> Ctx<'s> {
             definition: None,
             meta_base: 0,
             hole_sites: Vec::new(),
-            open_holes: Vec::new(),
+            found_holes: Vec::new(),
             operators: BTreeMap::new(),
             opened: Vec::new(),
             types: BTreeMap::new(),
@@ -937,7 +957,8 @@ impl<'s> Ctx<'s> {
     /// hole is an erased unknown even where the program runs, which is what
     /// lets the checker decide it and lets it stay open until it does.
     pub fn hole(&mut self, ty: &Value, origin: Origin) -> Elab<(TermId, Value)> {
-        let was = match self.proves_a_proposition(ty) {
+        let decides = self.proves_a_proposition(ty);
+        let was = match decides {
             true => self.set_position(Position::Erased),
             false => self.position(),
         };
@@ -945,12 +966,27 @@ impl<'s> Ctx<'s> {
         self.set_position(was);
         let (term, value) = made?;
         if let Value::Flex(meta, _) = &value {
-            self.hole_sites.push(HoleSite {
+            let abstraction = self.abstraction();
+            let mut site = HoleSite {
                 meta: *meta,
                 origin,
                 locals: self.locals.clone(),
                 defs: self.cx.save_defs(),
-            });
+                depth: self.depth,
+                arity: Lvl(u32::try_from(abstraction.levels.len()).unwrap_or(u32::MAX)),
+                env: abstraction.env.clone(),
+                binders: abstraction.levels.clone(),
+                defs_at: Vec::new(),
+                hypotheses: Vec::new(),
+            };
+            // What a hole reads is the scope it was written in
+            // (`lang.md` 3.1), and the decision runs at the end of the
+            // definition, where that scope is gone. So it is read here.
+            if decides {
+                site.defs_at = crate::hypotheses::refinements(self, &site);
+                site.hypotheses = crate::hypotheses::in_scope(self, &site);
+            }
+            self.hole_sites.push(site);
         }
         Ok((term, value))
     }
@@ -966,10 +1002,10 @@ impl<'s> Ctx<'s> {
         &self.hole_sites
     }
 
-    /// Every proof hole the run left open, in the order they were found, for
-    /// later hole reporting.
-    pub fn open_holes(&self) -> &[OpenHole] {
-        &self.open_holes
+    /// Every proof hole the run decided or failed to decide, in the order
+    /// they were found.
+    pub fn found_holes(&self) -> &[FoundHole] {
+        &self.found_holes
     }
 
     /// The term and the value of `?m` applied to the variables it is a
@@ -996,7 +1032,7 @@ impl<'s> Ctx<'s> {
 
     /// The levels a metavariable made here is a function of, and the
     /// environment that moves a value onto its binders.
-    fn abstraction(&self) -> Abstraction {
+    pub(crate) fn abstraction(&self) -> Abstraction {
         let mut levels = Vec::new();
         let mut env = Env::empty();
         for local in &self.locals {
@@ -1063,16 +1099,31 @@ impl<'s> Ctx<'s> {
     /// before reporting any remaining hole.
     pub fn end_of_definition(&mut self) -> Elab<()> {
         let base = self.meta_base;
+        let first_hole = self.found_holes.len();
         let Ctx {
             cx,
             levels,
             unifier,
             hole_sites,
-            open_holes,
+            found_holes,
+            texts,
             ..
         } = self;
-        let mut holes = OpenHoles::new(hole_sites, open_holes, base);
-        match unifier.end_of_definition(cx, levels, &mut holes) {
+        let mut holes = Decide::new(hole_sites, found_holes, texts, base);
+        let ended = unifier.end_of_definition(cx, levels, &mut holes);
+        // A hole that was not decided leaves its metavariable unsolved, so the
+        // unifier answers `Unsolved` for the very hole that has a better error
+        // of its own (`lang.md` section 3). The hole's error wins.
+        if let Some(at) = self
+            .found_holes
+            .iter()
+            .skip(first_hole)
+            .position(|hole| hole.error.is_some())
+        {
+            let at = u32::try_from(first_hole.saturating_add(at)).unwrap_or(u32::MAX);
+            return Err(ElabError::Hole(at));
+        }
+        match ended {
             Ok(()) => Ok(()),
             Err(EndError::Mismatch(mismatch)) => Err(ElabError::Mismatch(mismatch)),
             Err(EndError::Unsolved(meta)) => Err(ElabError::Unsolved(meta)),

@@ -37,6 +37,17 @@ type Found = (String, u32, String);
 /// here.
 const NEEDS_PART_C: &[(&str, &str)] = &[];
 
+/// The cases whose hole the checker now decides (`lang.md` section 3), so
+/// that they report nothing of their own. They were written while no
+/// procedure existed and every hole of a goal form was an error; what they
+/// mean to show lives under `compiler/tests/holes/fail/` now, where each code
+/// of section 3 has a case with its counterexample. They are listed here, and
+/// not silently allowed, so that one of them reporting again is seen.
+const DECIDED: &[(&str, &str)] = &[
+    ("an_arithmetic_hole_this_build_cannot_decide", "LUS3001"),
+    ("an_equality_hole_this_build_cannot_decide", "LUS3002"),
+];
+
 #[test]
 fn every_failing_case_reports_what_its_markers_say() {
     let mut disagreed = Vec::new();
@@ -79,19 +90,22 @@ fn every_failing_case_reports_what_its_markers_say() {
         }
         if !differs.is_empty() {
             disagreed.push(name.clone());
-            if !waits_for_part_c(&name) {
+            if !waits_for_part_c(&name) && !is_decided(&name) {
                 failures.push(format!("{name}:\n{differs}"));
             }
         }
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
-    let waiting: Vec<String> = NEEDS_PART_C
+    let mut waiting: Vec<String> = NEEDS_PART_C
         .iter()
+        .chain(DECIDED.iter())
         .map(|(name, _)| (*name).to_string())
         .collect();
+    waiting.sort();
     assert_eq!(
         disagreed, waiting,
-        "the cases that are not yet elaborated are not the ones this test lists"
+        "the cases that do not report what their markers say are not the ones \
+         this test lists"
     );
 }
 
@@ -153,6 +167,11 @@ fn every_error_code_has_a_failing_case() {
 fn a_case_is_run_the_same_way_twice() {
     let case = fail_dir().join("a_hole_that_nothing_fixes");
     assert_eq!(check(&case, &[]), check(&case, &[]));
+}
+
+/// True when the case is one whose hole the checker decides now.
+fn is_decided(name: &str) -> bool {
+    DECIDED.iter().any(|(case, _)| *case == name)
 }
 
 /// True when the case is one the list above says needs its forms elaborated first.

@@ -76,13 +76,4 @@ error[LUS5002]: the loop name is not in tail position
 note: the name of a loop is not a value inside it
   --> comparison/binary_search.lus:59:5
 not checked: vec.push (mentions fill)
-open hole: examples/vec.lus:152:41 Le(0, nat(cap))
-open hole: comparison/binary_search.lus:62:98 Le(nat(count), length(items))
-open hole: comparison/binary_search.lus:68:24 Le(nat(lower), nat(upper))
-open hole: comparison/binary_search.lus:68:15 Lt(add(nat(lower), nat(h)), pow2_64)
-open hole: comparison/binary_search.lus:69:47 Lt(nat(mid), length(items))
-open hole: comparison/binary_search.lus:74:54 Le(nat(mid), length(items))
-open hole: comparison/binary_search.lus:74:27 Lt(sub(nat(mid), nat(lower)), sub(nat(upper), nat(lower)))
-open hole: comparison/binary_search.lus:75:41 Lt(add(nat(mid), 1), pow2_64)
-open hole: comparison/binary_search.lus:75:26 Lt(sub(nat(upper), nat(sum)), sub(nat(upper), nat(lower)))
 9 errors
