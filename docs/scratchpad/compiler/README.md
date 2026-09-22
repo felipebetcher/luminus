@@ -209,6 +209,13 @@ Decided in `lang.md` and `rationale.md`, not written yet. No rule is open.
   inferred `1` where 1.2 says `*`. Whether `x = spin(0); match x == 0 {..}`
   should be LUS5003 (the transparent binding puts a value that may not
   end into the `Dec` type) is a question for 2.8.
+- Found by the driver of the parity gate (M5.C11), owed by the checker: a
+  branch that ends in `match abort(..) {}` is left out of the usage count,
+  so a value read only there is inferred `0` and the read is then refused
+  against that `0` (a destructuring `(heap, pushed) = push(..)` before such
+  a branch is LUS4001), and a `1` value consumed before the branch and
+  inside it passes. `lang.md` 2.6 has the rule: such a branch is a path
+  like any other up to that point.
 - Found by the programs of `compiler/tests/build/` (M5.C4): a hypothesis
   `Eq(u64, a, 10)` is not read by an arithmetic hole, although 3.1 says an
   equation between `u64` terms identifies atoms; the program writes
@@ -323,7 +330,8 @@ Decided in `lang.md` and `rationale.md`, not written yet. No rule is open.
 | M5.C1 | done: reviewed, its round merged (with M5.C2's, by a new agent). Found: `TypeKeys::key` quotes unfolded and does not end on a stuck recursive call; variants keyed by the whole printed type; the `Type` field rule read too widely (`lang.md` 5 now says "a runtime field whose type mentions it"); an extern type the backend does not know (now LUS6002) |
 | M5.C8 | done: 1000 random programs agree between the core's evaluator and the runtime IR in strict mode (`LUS_SEED`, `LUS_COUNT`); `run_function` and `Strict` on the interpreter; the three ways erasure goes wrong as programs under `tests/build/`. Found: the core evaluator drops a call with no argument (`f()` is `f`); LUS9002 on `first + 1` with `first = 2000`; a loop state used only on the exit path and mentioned by an unused binding is inferred `1`, not `*`; the lowering refuses a loop with no state |
 | M5.C7 | done: `lus build`, `lus run`, `lus dump rir`; every program of `tests/build/` builds through `clang` and runs to its `.expected` with and without attributes; `hello.lus` and `rc_main.lus` run. Owed: the errors of the lowering print keys and variables by number |
-| M5.C5 | merged (e93cd56); its review is open. Every program of `tests/build/` lowers and runs through the interpreter; `WAITS` empty. Found: a `Let` of no size named at runtime is lowered for its effects; a call through any runtime head; "a call with no size produces no code" is a debt |
+| M5.C5 | done: reviewed, its round merged (4ae11d3). Every program of `tests/build/` lowers and runs through the interpreter; `WAITS` empty. The review found a lambda with captures in a record field miscompiled (LUS6007 now, `lang.md` 5), a rule-5 `match` on a path of an erased binder, a local function with no cycle, a captured function-typed field; the round also made a loop with no state lower, LUS6004 and LUS6005 print names, and one writer of the `.rir` snapshots. Found: a `Let` of no size named at runtime is lowered for its effects; a call through any runtime head; "a call with no size produces no code" is a debt; LUS6002 and LUS6006 still print some types by number |
+| Found by the driver of the parity gate: a branch that never returns was no path of the usage count (`lang.md` 2.6 says it is one now); a value read only on the way to `abort` was inferred `0` and the read refused, so correct programs failed, and a `1` value consumed before the branch and inside it passed | rule written; M5.C11 is its package, after M5.C9 |
 | M5.C6 | done: the table of externs, planned before a function opens and written into it; 16 tests through the interpreter. Found: `Option` has `none` first, so `AddChecked` gets a variant of the table's own; a C symbol has one type (LUS6006) |
 | M5.C2 | done: reviewed, its round merged (with M5.C1's, by a new agent: `names.rs`, keys with a placeholder, `call_presences`, LUS6003, LUS6004 pointwise and by the chain, `Builtins.world`). The review found a field's presence in a branch asked at the wrong depth, a capture of function type keyed by its type alone, captures found from the syntax, LUS6004 on a swap, names not injective, `World` by name. Found: a family binder must be part of an instance, a type's variables must not (`lang.md` 5 and `m5.md` C4 decide both); the core's names are bare, so the caller hands a qualified `global_name` in; the presences are three; polymorphic recursion by the chain of "asked by" |
 | The rest of G6 | not started |
