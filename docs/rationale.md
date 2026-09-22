@@ -216,6 +216,8 @@ Each entry names the decision, then the reason.
 
 **A hypothesis about a family of types counts for each of its instances, found by first-order matching.** `pool.new` cannot name the one type its content has, only every `R(shares)` at once (section 3.3). Matching with the parameters of the hypothesis as the only unknowns is decided and never solves a name of the program; unification would, and "does this hypothesis cover this type" must not.
 
+**A parameter that the matching does not bind leaves the hypothesis out.** `function (absurd: Empty) -> NoSize(u64)` can always be written and can never be applied, so counting it would make `u64` sizeless. Whether a parameter can be supplied is a question about inhabitants that the size judgment does not ask; leaving the hypothesis out loses a proof at most and never makes one up.
+
 ### 3.4 Equal types
 
 **A mismatch between equal types is closed by the checker.** It only acts where there was an error, only with decided procedures, and only on erased arguments, so nothing that runs is affected and failure is the old error plus the equation. It removes the casts whose target type is already written.
@@ -253,6 +255,12 @@ Each entry names the decision, then the reason.
 **Layout is the C struct of the target, padding included.** "Laid out as a C struct" already meant it. Said in full because `ptr.field` is an offset and an `extern` symbol reads the same bytes.
 
 **A recursive call may not build a lambda over a function value.** The struct of a lambda is a type that monomorphization copies the callee for. A lambda that captures the function parameter it sits under has a larger type at each turn, which is polymorphic recursion in another form. Rust meets the same limit and reports it as a recursion depth.
+
+**A type that holds itself by value in a runtime field has no layout.** `List(T)` and `Nat` are the specification of a program, not its data: a linked structure at runtime holds the address of its next node, and a count is a `u64`. A layout for them would need a hidden pointer or a hidden allocation, which the language never makes. The checker still accepts a loop over a `List` state (section 2.14 lists `length(x)` as a measure), and `lus build` refuses it with LUS6002: the split keeps the checker's rules about types and the backend's rules about memory apart.
+
+**Polymorphic recursion has its own code, LUS6004.** The rule was in section 5 from the start; the code names the two instances so that the writer sees which call grows the type. It is found exactly, by the stack of instances being built, and never by a bound on their number.
+
+**`main` has one type, and a wrong one is LUS6005.** `function (1 world: World) -> World` is the whole contract with the world: every effect goes through the token, and a `main` of another type would have to be given something the runtime does not have.
 
 ## 6. System library
 

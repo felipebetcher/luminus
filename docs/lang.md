@@ -1202,8 +1202,9 @@ hole of that type is decided by looking at `T`:
   `pool.lus` covers `R(succ(zero))`. Which `shares` it is comes from
   matching `R(shares)` against the type, first order, with the parameters
   of the hypothesis as the only unknowns: a name of the program is never
-  solved by it. This is how a generic axiom such as `new` states what it
-  needs of its content.
+  solved by it. A parameter the matching does not bind leaves the
+  hypothesis out: it may be one that nothing can supply. This is how a
+  generic axiom such as `new` states what it needs of its content.
 
 Whether two result types unify is asked as in 2.6, with the fields of both
 constructors as variables. An equation left open counts as "may unify", so
@@ -1411,14 +1412,20 @@ After erasing every `0` binder and every erased definition:
   tag; a tuple is its runtime fields in order; `0` fields and fields of no
   size (section 3.3) have no representation. A `Ptr(T)` is one word whatever
   `T` is, so a record may hold the address of its own type;
-- every `Type` binder is monomorphized. Polymorphic recursion is rejected (a
-  definition may not call itself at a structurally larger type), which is what
-  makes monomorphization terminate;
+- every `Type` binder is monomorphized, from `main` outwards: `main` is
+  `function (1 world: World) -> World` and anything else is an error
+  (LUS6005). Polymorphic recursion is rejected (a definition may not call
+  itself at a structurally larger type, LUS6004), which is what makes
+  monomorphization terminate;
 - the type of every `1` or `*` binder has a layout once the `Type` arguments
-  are known, and it is an error when it does not. Two shapes have none: a
+  are known, and it is an error when it does not. Three shapes have none: a
   type that is stuck on an erased value, like `Slot(n)` where `Slot` matches
   on a `n: Nat` to choose between two types, and a `Type` that a constructor
-  or tuple field binds, like `any(T: Type, 1 value: T)`. This is also what
+  or tuple field binds, like `any(T: Type, 1 value: T)`; and a type that
+  holds a value of itself, or of a type of its cycle of forward
+  declarations, in a runtime field not behind a `Ptr`, like `List(T)` or
+  `Nat` at runtime: a value of it would hold itself, so a record holds the
+  address of its own type and never the type. This is also what
   lets `cast` compile to its argument: `Family(from)` and `Family(to)` have
   the same layout, because a layout cannot depend on an erased value;
 - `match` is a jump on the tag;
@@ -1629,6 +1636,8 @@ and the compiler has a test that reads it.
 | LUS6001 | an axiom handles a value with a size | The parameter or result, and why its type has a size. |
 | LUS6002 | a runtime binder has no layout | The erased value the type is stuck on. |
 | LUS6003 | a recursive call needs a new lambda type at every turn | The call and the function value that the lambda captures. |
+| LUS6004 | a definition calls itself at a larger type | The call, and the two instances: the one being built and the larger one it asks for. |
+| LUS6005 | `main` has the wrong type | Its type, and the one it has to have. |
 | LUS9001 | this compiler cannot check this yet | What is not built. The row goes away when the compiler is complete. |
 | LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. |
 | LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data. It is a defect of the compiler. |
