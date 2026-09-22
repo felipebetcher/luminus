@@ -250,4 +250,7 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M4.2 | done: reviewed, its round merged. Wave 1 of M4 is closed |
 | Before wave 2 of M4: `DecidedData` names its hypotheses, the store holds certificates | done |
 | M3.8 | done (the harness of `check/fail/`, `lus check` with the passes, `dump core` with marks, `erased.txt`); the list of what it found is `m3.md` section 7 |
+| M4.5 | done: reviewed, its round merged (the translation takes the levels; `Kind` per unknown) |
+| M4.7 | done: reviewed, its round merged (congruence at the function position; leaves numbered by conversion; the closure's rule per position) |
+| M4.6 | done: reviewed, its round merged (the `mod hat` step over the problem's own unknowns; the goal's component first). Wave 2 of M4 is closed |
 | The rest of G5, G6 | not started |
