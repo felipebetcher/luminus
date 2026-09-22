@@ -127,6 +127,9 @@ codes! {
     DEFINITION_CALLS_ITSELF_AT_A_LARGER_TYPE = 6004, "a definition calls itself at a larger type";
     /// A `main` whose type is not `function (1 world: World) -> World`.
     MAIN_HAS_THE_WRONG_TYPE = 6005, "`main` has the wrong type";
+    /// An `extern` symbol that two declarations, or two instances of one
+    /// generic declaration, give different C types.
+    EXTERN_SYMBOL_HAS_TWO_C_TYPES = 6006, "an `extern` symbol has two C types";
     /// Something of the language that this compiler does not check yet.
     NOT_BUILT_YET = 9001, "this compiler cannot check this yet";
     /// A term deeper than the checker goes.
@@ -191,6 +194,7 @@ mod tests {
         assert_eq!(MODULE_NOT_FOUND.to_string(), "LUS1002");
         assert_eq!(Code(6003).to_string(), "LUS6003");
         assert_eq!(MAIN_HAS_THE_WRONG_TYPE.to_string(), "LUS6005");
+        assert_eq!(EXTERN_SYMBOL_HAS_TWO_C_TYPES.to_string(), "LUS6006");
     }
 
     #[test]
