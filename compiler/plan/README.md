@@ -214,6 +214,7 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M2.8 | done: reviewed, its round merged |
 | M2.10 | done: reviewed (no wrong acceptance in ~130 programs), three rounds merged. Part B of M2 is closed |
 | M2.11 | done: `Decided`, open holes, `dump holes`, the plug points of the rest of part C |
+| Code, tests, fixtures and commit messages describe only the language and the code (`CLAUDE.md`) | done: 197 commits rewritten with the same trees; no mention left outside `compiler/plan/` |
 | G6, track B | written |
 | The failing files of M2 (70 cases) | done; each has an `.expected` |
 | G3 | written |
