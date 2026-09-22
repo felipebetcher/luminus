@@ -257,5 +257,6 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | Before wave 3 of M4: `Builtins.nat_inj` | done |
 | M4.8 | done: reviewed, its round merged (the real binder types of a decided leaf; the goal printed as decided; `asked_by: measure`; `Not(Eq(u64))` through `nat_inj`; a note when a limit bit). The closure cannot read `add`/`sub` over open variables yet: M4.10 clears it first |
 | M4.9 | done: reviewed, its round merged (by a new agent). A field with no cell weighs nothing in a permission; a `Join` is typed and compared by the cell it stands over; `CellState` and `ArrayPerm` by name. `chain.lus` owes only line 138 to 3.4 |
-| M4.10 | built, reviewed: its round (the first error of a definition by position; a deferred cast's value as a metavariable so that the drain can run after the holes are decided; 3.4 on a call, a match and a loop as values) goes to a new agent |
+| Before the round of M4.10: a `match` on a subsingleton is no use of the value, and a binding is kept for a loop only where the loop runs (`chain.lus:124`) | done |
+| M4.10 | built and reviewed (rebased on `compiler` at `786543f` in the branch `worktree-agent-ad895a0cabff91d38`); its round (the first error of a definition by position; a deferred cast's value as a metavariable so that the drain can run after the holes are decided; 3.4 on a call, a match and a loop as values) is with a new agent |
 | The rest of G5, G6 | not started |
