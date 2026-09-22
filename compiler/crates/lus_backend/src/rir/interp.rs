@@ -1,3 +1,1096 @@
 //! An interpreter of a `Program`, for tests only. It runs a function of the
 //! runtime IR on values, so that what the lowering makes of a core program can
 //! be compared with what evaluation of the core gives, without a C compiler.
+//!
+//! Memory is one flat array of bytes, laid out by [`Layouts`] for the target,
+//! so a `load`, a `store`, a `fieldaddr` and an `elemaddr` touch the bytes the
+//! emitter would. An `i64`, a `ptr` and a `code` are eight bytes little endian;
+//! a `code` is the number of its function plus one, so that 0 is never a
+//! function. A variant in memory is its tag word, then the leaves of its
+//! constructor at the offsets `Layouts` gives (`lang.md` section 5).
+//!
+//! The first page is never handed out, so null and every field of null is an
+//! error. `malloc` bumps and `free` marks its block dead without ever giving
+//! it back, so a use after free is always seen. A string constant is its bytes
+//! and a final 0, in a block that may not be written.
+//!
+//! The facts a proof gave are trusted: `nowrap` and `inbounds` change nothing.
+//! An `unreachable` end, and a `switch` with no arm for the constructor it
+//! meets, are errors: the emitter traps there under `--no-attributes`, so an
+//! interpreter that meets one has found a program the checker should have
+//! refused.
+//!
+//! Frames live on a stack of their own, so a deep recursion is an error and
+//! never a crash, and a `tailcall` reuses the frame it leaves.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use super::verify::{RirError, verify};
+use super::{
+    BlockId, CArg, CType, End, FuncId, Function, Inst, Op, Program, Ty, ValueId, VariantId,
+};
+use crate::layout::{LayoutError, Layouts, Target};
+
+/// A bound on the instructions a run may take, block ends counted. It is there
+/// so that a test of a program that loops ends with an error and never hangs.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Steps(pub u64);
+
+impl Steps {
+    /// One hundred million. The most any program of the test suite takes is
+    /// twelve million, for two recursion cycles of a million turns each, so
+    /// this is room enough and still ends a loop in a few seconds.
+    pub const DEFAULT: Steps = Steps(100_000_000);
+}
+
+impl Default for Steps {
+    fn default() -> Self {
+        Steps::DEFAULT
+    }
+}
+
+/// How deep calls may nest before the run stops with
+/// [`InterpError::StackOverflow`]. A `tailcall` never adds to it.
+pub const MOST_FRAMES: usize = 1_000_000;
+
+/// How many bytes the whole memory may take. A `malloc` past it gives null,
+/// which a program has to be ready for anyway.
+pub const MEMORY_LIMIT: u64 = 1 << 28;
+
+/// The first address ever handed out. Everything below it is the page of null,
+/// so an access through null or a field of null is caught.
+const FIRST_ADDRESS: u64 = 4096;
+
+/// The alignment of every block `malloc` gives, as the C library's.
+const BLOCK_ALIGN: u64 = 16;
+
+/// How a run ended.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Outcome {
+    /// Everything the program wrote to standard output.
+    pub output: Vec<u8>,
+    /// The status the parent process would see: 0 when `main` returns, and the
+    /// low eight bits of the argument of `exit` when it is called.
+    pub exit: i32,
+}
+
+/// Why a run stopped without an outcome.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum InterpError {
+    /// The verifier refused the program.
+    Invalid(Vec<RirError>),
+    /// The program has no layout on the target.
+    Layout(LayoutError),
+    /// The program has no `main`.
+    NoMain,
+    /// A C symbol this interpreter does not know.
+    UnknownSymbol(String),
+    /// A C symbol it knows, declared with C types that are not its own.
+    SymbolSignature(String),
+    /// An access at or near the null address.
+    Null {
+        /// The address.
+        address: u64,
+    },
+    /// An access to a block that was freed.
+    UseAfterFree {
+        /// The address.
+        address: u64,
+    },
+    /// An access that is not inside one block.
+    OutOfBounds {
+        /// The address.
+        address: u64,
+        /// How many bytes were touched.
+        size: u64,
+    },
+    /// A write to a string constant.
+    ReadOnly {
+        /// The address.
+        address: u64,
+    },
+    /// A `free` of an address that is not the start of a live block.
+    InvalidFree {
+        /// The address.
+        address: u64,
+    },
+    /// A `free` of a block that was freed already.
+    DoubleFree {
+        /// The address.
+        address: u64,
+    },
+    /// A variant read from memory whose tag names no constructor.
+    BadTag {
+        /// What it is called.
+        variant: String,
+        /// The tag word that was read.
+        tag: u64,
+    },
+    /// A code address read from memory that names no function.
+    BadCode {
+        /// The word that was read.
+        word: u64,
+    },
+    /// A call through a code address whose function takes or gives back other
+    /// types than the call says.
+    CodeMismatch {
+        /// The function the address names.
+        function: String,
+    },
+    /// An `unreachable` end was reached.
+    Unreachable {
+        /// The function.
+        function: String,
+        /// The number of the block.
+        block: u32,
+    },
+    /// A `switch` met a constructor it has no arm for.
+    NoArm {
+        /// The function.
+        function: String,
+        /// The number of the block.
+        block: u32,
+        /// The constructor met.
+        ctor: String,
+    },
+    /// The run took more instructions than its bound.
+    OutOfSteps,
+    /// Calls nested deeper than [`MOST_FRAMES`].
+    StackOverflow,
+    /// The program is broken in a way the verifier should have refused.
+    Broken(String),
+}
+
+impl fmt::Display for InterpError {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            InterpError::Invalid(errors) => {
+                write!(out, "the program does not verify:")?;
+                for error in errors {
+                    write!(out, "\n  {error}")?;
+                }
+                Ok(())
+            }
+            InterpError::Layout(error) => write!(out, "the program has no layout: {error}"),
+            InterpError::NoMain => write!(out, "the program has no `main`"),
+            InterpError::UnknownSymbol(name) => {
+                write!(
+                    out,
+                    "the C symbol `{name}` is not one the interpreter knows"
+                )
+            }
+            InterpError::SymbolSignature(name) => {
+                write!(
+                    out,
+                    "the C symbol `{name}` is declared with types not its own"
+                )
+            }
+            InterpError::Null { address } => write!(out, "an access to null, at {address:#x}"),
+            InterpError::UseAfterFree { address } => {
+                write!(out, "an access to freed memory at {address:#x}")
+            }
+            InterpError::OutOfBounds { address, size } => {
+                write!(
+                    out,
+                    "an access of {size} bytes at {address:#x} is outside any block"
+                )
+            }
+            InterpError::ReadOnly { address } => {
+                write!(out, "a write to a string constant at {address:#x}")
+            }
+            InterpError::InvalidFree { address } => {
+                write!(
+                    out,
+                    "a `free` of {address:#x}, which is no block `malloc` gave"
+                )
+            }
+            InterpError::DoubleFree { address } => {
+                write!(out, "a second `free` of the block at {address:#x}")
+            }
+            InterpError::BadTag { variant, tag } => {
+                write!(
+                    out,
+                    "a `{variant}` in memory has the tag {tag}, which is no constructor"
+                )
+            }
+            InterpError::BadCode { word } => {
+                write!(out, "the code address {word:#x} names no function")
+            }
+            InterpError::CodeMismatch { function } => write!(
+                out,
+                "a call through a code address does not have the types of `{function}`"
+            ),
+            InterpError::Unreachable { function, block } => {
+                write!(
+                    out,
+                    "`unreachable` was reached in `{function}`, block b{block}"
+                )
+            }
+            InterpError::NoArm {
+                function,
+                block,
+                ctor,
+            } => write!(
+                out,
+                "the `switch` of `{function}`, block b{block}, has no arm for `{ctor}`"
+            ),
+            InterpError::OutOfSteps => write!(out, "the run took more steps than its bound"),
+            InterpError::StackOverflow => {
+                write!(out, "calls nested deeper than {MOST_FRAMES} frames")
+            }
+            InterpError::Broken(what) => write!(out, "a broken program: {what}"),
+        }
+    }
+}
+
+impl std::error::Error for InterpError {}
+
+/// Runs the `main` of a program on a target and gives what it printed and the
+/// status it ended with. The program is verified first.
+pub fn run(program: &Program, target: Target, limit: Steps) -> Result<Outcome, InterpError> {
+    verify(program).map_err(InterpError::Invalid)?;
+    let layouts = Layouts::new(program, target).map_err(InterpError::Layout)?;
+    let main = program.main.ok_or(InterpError::NoMain)?;
+    let mut machine = Machine::new(program, layouts, limit)?;
+    machine.push(main, Vec::new())?;
+    machine.run()
+}
+
+/// One runtime value.
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum Value {
+    I64(u64),
+    Ptr(u64),
+    Code(FuncId),
+    Variant {
+        variant: VariantId,
+        ctor: u32,
+        fields: Vec<Value>,
+    },
+}
+
+/// What a block of memory is now.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Live,
+    Freed,
+    Constant,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Region {
+    size: u64,
+    kind: Kind,
+}
+
+/// The flat memory: its bytes from address 0 on, and the blocks in it by the
+/// address they start at.
+struct Memory {
+    bytes: Vec<u8>,
+    blocks: BTreeMap<u64, Region>,
+}
+
+impl Memory {
+    fn new() -> Memory {
+        Memory {
+            bytes: vec![0; FIRST_ADDRESS as usize],
+            blocks: BTreeMap::new(),
+        }
+    }
+
+    /// A fresh block of zeroes, or `None` when memory is full. A block of no
+    /// byte still takes one, so that each block has an address of its own.
+    fn alloc(&mut self, size: u64, kind: Kind) -> Option<u64> {
+        let top = self.bytes.len() as u64;
+        let start = top.checked_add(BLOCK_ALIGN - 1)? / BLOCK_ALIGN * BLOCK_ALIGN;
+        let end = start.checked_add(size.max(1))?;
+        if end > MEMORY_LIMIT {
+            return None;
+        }
+        self.bytes.resize(usize::try_from(end).ok()?, 0);
+        self.blocks.insert(start, Region { size, kind });
+        Some(start)
+    }
+
+    fn free(&mut self, address: u64) -> Result<(), InterpError> {
+        if address == 0 {
+            // `free(NULL)` does nothing, in C as here.
+            return Ok(());
+        }
+        match self.blocks.get_mut(&address) {
+            Some(region) if region.kind == Kind::Live => {
+                region.kind = Kind::Freed;
+                Ok(())
+            }
+            Some(region) if region.kind == Kind::Freed => Err(InterpError::DoubleFree { address }),
+            _ => Err(InterpError::InvalidFree { address }),
+        }
+    }
+
+    /// The bytes of `size` at `address`, when they are all inside one block
+    /// that may be touched this way.
+    fn range(
+        &self,
+        address: u64,
+        size: u64,
+        write: bool,
+    ) -> Result<std::ops::Range<usize>, InterpError> {
+        if address < FIRST_ADDRESS {
+            return Err(InterpError::Null { address });
+        }
+        let outside = InterpError::OutOfBounds { address, size };
+        let Some((&start, region)) = self.blocks.range(..=address).next_back() else {
+            return Err(outside);
+        };
+        match region.kind {
+            Kind::Freed => return Err(InterpError::UseAfterFree { address }),
+            Kind::Constant if write => return Err(InterpError::ReadOnly { address }),
+            Kind::Live | Kind::Constant => {}
+        }
+        let end = address.checked_add(size).ok_or(outside.clone())?;
+        let block_end = start.checked_add(region.size).ok_or(outside.clone())?;
+        if end > block_end {
+            return Err(outside);
+        }
+        let low = usize::try_from(address).map_err(|_| outside.clone())?;
+        let high = usize::try_from(end).map_err(|_| outside)?;
+        Ok(low..high)
+    }
+
+    fn read(&self, address: u64, size: u64) -> Result<&[u8], InterpError> {
+        let range = self.range(address, size, false)?;
+        self.bytes
+            .get(range)
+            .ok_or_else(|| InterpError::Broken("a block lies past the bytes".to_string()))
+    }
+
+    fn write(&mut self, address: u64, bytes: &[u8]) -> Result<(), InterpError> {
+        let range = self.range(address, bytes.len() as u64, true)?;
+        let place = self
+            .bytes
+            .get_mut(range)
+            .ok_or_else(|| InterpError::Broken("a block lies past the bytes".to_string()))?;
+        place.copy_from_slice(bytes);
+        Ok(())
+    }
+
+    fn read_word(&self, address: u64) -> Result<u64, InterpError> {
+        let bytes = self.read(address, 8)?;
+        let mut word = [0u8; 8];
+        word.copy_from_slice(bytes);
+        Ok(u64::from_le_bytes(word))
+    }
+
+    fn write_word(&mut self, address: u64, word: u64) -> Result<(), InterpError> {
+        self.write(address, &word.to_le_bytes())
+    }
+
+    /// `memmove`: both ranges are checked, and they may overlap.
+    fn copy(&mut self, to: u64, from: u64, size: u64) -> Result<(), InterpError> {
+        if size == 0 {
+            return Ok(());
+        }
+        let source = self.range(from, size, false)?;
+        let target = self.range(to, size, true)?;
+        if source.end > self.bytes.len() || target.end > self.bytes.len() {
+            return Err(InterpError::Broken(
+                "a block lies past the bytes".to_string(),
+            ));
+        }
+        self.bytes.copy_within(source, target.start);
+        Ok(())
+    }
+}
+
+/// One call that has not returned. Its values are the slots from `base` on in
+/// the value stack, one for each value its function defines.
+#[derive(Clone, Copy, Debug)]
+struct Frame {
+    func: FuncId,
+    block: BlockId,
+    /// The instruction to run next in `block`. Once it is past the last, the
+    /// end of the block runs.
+    inst: usize,
+    base: usize,
+}
+
+/// What one instruction asks of the loop.
+enum Flow {
+    /// Go on with the next instruction.
+    Next,
+    /// Push a frame for a call.
+    Call(FuncId, Vec<Value>),
+    /// The program ends with this status.
+    Exit(i32),
+}
+
+/// The C functions the interpreter runs itself.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Known {
+    Malloc,
+    Free,
+    Memmove,
+    Puts,
+    Putchar,
+    Exit,
+}
+
+/// What one parameter of a known C function is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Param {
+    /// `size_t`: an `i64` leaf.
+    Word,
+    /// A pointer: a `ptr` leaf.
+    Address,
+    /// C's `int`: `int`, or an `i64` leaf that the callee reads the low half of.
+    Int,
+}
+
+impl Known {
+    fn of(name: &str) -> Option<Known> {
+        Some(match name {
+            "malloc" => Known::Malloc,
+            "free" => Known::Free,
+            "memmove" => Known::Memmove,
+            "puts" => Known::Puts,
+            "putchar" => Known::Putchar,
+            "exit" => Known::Exit,
+            _ => return None,
+        })
+    }
+
+    /// The parameters, and the one C type the result may be declared as. A
+    /// result may always be left out, since C lets a caller drop it.
+    fn signature(self) -> (&'static [Param], Option<CType>) {
+        match self {
+            Known::Malloc => (&[Param::Word], Some(CType::Leaf(Ty::Ptr))),
+            Known::Free => (&[Param::Address], None),
+            Known::Memmove => (
+                &[Param::Address, Param::Address, Param::Word],
+                Some(CType::Leaf(Ty::Ptr)),
+            ),
+            Known::Puts => (&[Param::Address], Some(CType::Int)),
+            Known::Putchar => (&[Param::Int], Some(CType::Int)),
+            Known::Exit => (&[Param::Int], None),
+        }
+    }
+}
+
+/// The whole state of a run.
+struct Machine<'a> {
+    program: &'a Program,
+    layouts: Layouts,
+    memory: Memory,
+    output: Vec<u8>,
+    /// The address of each string constant, by its id.
+    strings: Vec<u64>,
+    /// How many value slots each function needs, by its id.
+    slots: Vec<usize>,
+    frames: Vec<Frame>,
+    values: Vec<Option<Value>>,
+    steps: u64,
+    limit: u64,
+}
+
+impl<'a> Machine<'a> {
+    fn new(program: &'a Program, layouts: Layouts, limit: Steps) -> Result<Self, InterpError> {
+        let mut memory = Memory::new();
+        let mut strings = Vec::with_capacity(program.strings.len());
+        for bytes in &program.strings {
+            let size = bytes.len() as u64 + 1;
+            let address = memory
+                .alloc(size, Kind::Constant)
+                .ok_or_else(|| InterpError::Broken("the strings fill memory".to_string()))?;
+            let range = memory.range(address, bytes.len() as u64, false)?;
+            if let Some(place) = memory.bytes.get_mut(range) {
+                place.copy_from_slice(bytes);
+            }
+            strings.push(address);
+        }
+        let slots = program.functions.iter().map(slot_count).collect();
+        Ok(Machine {
+            program,
+            layouts,
+            memory,
+            output: Vec::new(),
+            strings,
+            slots,
+            frames: Vec::new(),
+            values: Vec::new(),
+            steps: 0,
+            limit: limit.0,
+        })
+    }
+
+    /// Runs until `main` returns or `exit` is called.
+    fn run(&mut self) -> Result<Outcome, InterpError> {
+        loop {
+            let frame = self.top()?;
+            let program = self.program;
+            let function = self.function(frame.func)?;
+            let block = function
+                .block(frame.block)
+                .ok_or_else(|| broken("a frame is in a block its function does not have"))?;
+            self.tick()?;
+            if let Some(inst) = block.insts.get(frame.inst) {
+                if let Some(top) = self.frames.last_mut() {
+                    top.inst += 1;
+                }
+                match self.exec(frame, inst)? {
+                    Flow::Next => {}
+                    Flow::Call(callee, args) => self.push(callee, args)?,
+                    Flow::Exit(status) => return Ok(self.outcome(status)),
+                }
+                continue;
+            }
+            match &block.end {
+                End::Jump { to, args } => {
+                    let args = self.gets(frame.base, args)?;
+                    self.enter(*to, args)?;
+                }
+                End::Switch { on, arms } => {
+                    let Value::Variant { ctor, fields, .. } = self.get(frame.base, *on)?.clone()
+                    else {
+                        return Err(broken("a `switch` is on a value that is not a variant"));
+                    };
+                    let Some(&(_, to)) = arms.iter().find(|(arm, _)| *arm == ctor) else {
+                        let name = match self.value_ty(function, *on) {
+                            Some(Ty::Variant(id)) => program
+                                .variant(id)
+                                .and_then(|def| def.ctor(ctor))
+                                .map(|def| def.name.clone()),
+                            _ => None,
+                        };
+                        return Err(InterpError::NoArm {
+                            function: function.name.clone(),
+                            block: frame.block.index(),
+                            ctor: name.unwrap_or_else(|| ctor.to_string()),
+                        });
+                    };
+                    self.enter(to, fields)?;
+                }
+                End::Return(results) => {
+                    let results = self.gets(frame.base, results)?;
+                    self.frames.pop();
+                    self.values.truncate(frame.base);
+                    let Some(caller) = self.frames.last().copied() else {
+                        return Ok(self.outcome(0));
+                    };
+                    let call = self.caller_inst(caller)?;
+                    self.put_all(caller.base, &call.results, results)?;
+                }
+                End::TailCall { func, args } => {
+                    let args = self.gets(frame.base, args)?;
+                    self.frames.pop();
+                    self.values.truncate(frame.base);
+                    self.push(*func, args)?;
+                }
+                End::Unreachable => {
+                    return Err(InterpError::Unreachable {
+                        function: function.name.clone(),
+                        block: frame.block.index(),
+                    });
+                }
+            }
+        }
+    }
+
+    fn outcome(&mut self, status: i32) -> Outcome {
+        Outcome {
+            output: std::mem::take(&mut self.output),
+            exit: status,
+        }
+    }
+
+    fn tick(&mut self) -> Result<(), InterpError> {
+        if self.steps >= self.limit {
+            return Err(InterpError::OutOfSteps);
+        }
+        self.steps += 1;
+        Ok(())
+    }
+
+    fn top(&self) -> Result<Frame, InterpError> {
+        self.frames
+            .last()
+            .copied()
+            .ok_or_else(|| broken("the run has no frame"))
+    }
+
+    fn function(&self, func: FuncId) -> Result<&'a Function, InterpError> {
+        self.program
+            .function(func)
+            .ok_or_else(|| broken("a call names no function"))
+    }
+
+    /// The call a frame is waiting on: the instruction before the one it runs
+    /// next.
+    fn caller_inst(&self, frame: Frame) -> Result<&'a Inst, InterpError> {
+        let function = self.function(frame.func)?;
+        frame
+            .inst
+            .checked_sub(1)
+            .and_then(|at| function.block(frame.block)?.insts.get(at))
+            .ok_or_else(|| broken("a return has no call to go back to"))
+    }
+
+    /// Starts a call: a new frame at the entry of `func`, its parameters bound
+    /// to `args`.
+    fn push(&mut self, func: FuncId, args: Vec<Value>) -> Result<(), InterpError> {
+        if self.frames.len() >= MOST_FRAMES {
+            return Err(InterpError::StackOverflow);
+        }
+        let count = self
+            .slots
+            .get(func.index() as usize)
+            .copied()
+            .ok_or_else(|| broken("a call names no function"))?;
+        let base = self.values.len();
+        self.values.resize(base + count, None);
+        self.frames.push(Frame {
+            func,
+            block: BlockId::new(0),
+            inst: 0,
+            base,
+        });
+        self.enter(BlockId::new(0), args)
+    }
+
+    /// Goes to a block of the frame on top, its parameters bound to `args`.
+    fn enter(&mut self, to: BlockId, args: Vec<Value>) -> Result<(), InterpError> {
+        let frame = self.top()?;
+        let function = self.function(frame.func)?;
+        let block = function
+            .block(to)
+            .ok_or_else(|| broken("a jump to a block the function does not have"))?;
+        if block.params.len() != args.len() {
+            return Err(broken("a block is given the wrong number of values"));
+        }
+        for (&(id, _), value) in block.params.iter().zip(args) {
+            self.put(frame.base, id, value)?;
+        }
+        if let Some(top) = self.frames.last_mut() {
+            top.block = to;
+            top.inst = 0;
+        }
+        Ok(())
+    }
+
+    fn get(&self, base: usize, id: ValueId) -> Result<&Value, InterpError> {
+        self.values
+            .get(base + id.index() as usize)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| broken("a value is read before it is defined"))
+    }
+
+    fn gets(&self, base: usize, ids: &[ValueId]) -> Result<Vec<Value>, InterpError> {
+        ids.iter().map(|id| self.get(base, *id).cloned()).collect()
+    }
+
+    fn put(&mut self, base: usize, id: ValueId, value: Value) -> Result<(), InterpError> {
+        let slot = self
+            .values
+            .get_mut(base + id.index() as usize)
+            .ok_or_else(|| broken("a value outside its frame"))?;
+        *slot = Some(value);
+        Ok(())
+    }
+
+    fn put_all(
+        &mut self,
+        base: usize,
+        ids: &[ValueId],
+        values: Vec<Value>,
+    ) -> Result<(), InterpError> {
+        if ids.len() != values.len() {
+            return Err(broken("an instruction gives the wrong number of values"));
+        }
+        for (id, value) in ids.iter().zip(values) {
+            self.put(base, *id, value)?;
+        }
+        Ok(())
+    }
+
+    fn word(&self, base: usize, id: ValueId) -> Result<u64, InterpError> {
+        match self.get(base, id)? {
+            Value::I64(word) => Ok(*word),
+            _ => Err(broken("an `i64` was expected")),
+        }
+    }
+
+    fn address(&self, base: usize, id: ValueId) -> Result<u64, InterpError> {
+        match self.get(base, id)? {
+            Value::Ptr(address) => Ok(*address),
+            _ => Err(broken("a `ptr` was expected")),
+        }
+    }
+
+    /// The type of a value of a function, read from where it is defined.
+    fn value_ty(&self, function: &Function, id: ValueId) -> Option<Ty> {
+        self.program.value_types(function).get(&id.index()).copied()
+    }
+
+    /// Runs one instruction of the frame on top.
+    fn exec(&mut self, frame: Frame, inst: &'a Inst) -> Result<Flow, InterpError> {
+        let base = frame.base;
+        let decision = |dec: VariantId, holds: bool| Value::Variant {
+            variant: dec,
+            ctor: if holds { 0 } else { 1 },
+            fields: Vec::new(),
+        };
+        let checked = |option: VariantId, found: Option<u64>| match found {
+            Some(value) => Value::Variant {
+                variant: option,
+                ctor: 0,
+                fields: vec![Value::I64(value)],
+            },
+            None => Value::Variant {
+                variant: option,
+                ctor: 1,
+                fields: Vec::new(),
+            },
+        };
+        let value = match &inst.op {
+            Op::ConstI64(word) => Value::I64(*word),
+            Op::ConstNull => Value::Ptr(0),
+            Op::ConstString(id) => Value::Ptr(
+                self.strings
+                    .get(id.index() as usize)
+                    .copied()
+                    .ok_or_else(|| broken("no string has this id"))?,
+            ),
+            Op::ConstCode(func) => {
+                self.function(*func)?;
+                Value::Code(*func)
+            }
+            Op::SizeOf(lay) => Value::I64(
+                self.layouts
+                    .of_lay(*lay)
+                    .ok_or_else(|| broken("`sizeof` of nothing the program has"))?
+                    .size,
+            ),
+            Op::Add { a, b, .. } => {
+                Value::I64(self.word(base, *a)?.wrapping_add(self.word(base, *b)?))
+            }
+            Op::Sub { a, b, .. } => {
+                Value::I64(self.word(base, *a)?.wrapping_sub(self.word(base, *b)?))
+            }
+            Op::Mul { a, b, .. } => {
+                Value::I64(self.word(base, *a)?.wrapping_mul(self.word(base, *b)?))
+            }
+            Op::ShiftRight { a, by } => Value::I64(
+                self.word(base, *a)?
+                    .checked_shr(u32::from(*by))
+                    .unwrap_or(0),
+            ),
+            Op::AddChecked { a, b, option } => checked(
+                *option,
+                self.word(base, *a)?.checked_add(self.word(base, *b)?),
+            ),
+            Op::MulChecked { a, b, option } => checked(
+                *option,
+                self.word(base, *a)?.checked_mul(self.word(base, *b)?),
+            ),
+            Op::Less { a, b, dec } => decision(*dec, self.word(base, *a)? < self.word(base, *b)?),
+            Op::Equal { a, b, dec } => {
+                let holds = match (self.get(base, *a)?, self.get(base, *b)?) {
+                    (Value::I64(x), Value::I64(y)) | (Value::Ptr(x), Value::Ptr(y)) => x == y,
+                    _ => return Err(broken("`equal` of two values of other types")),
+                };
+                decision(*dec, holds)
+            }
+            Op::Make {
+                variant,
+                ctor,
+                fields,
+            } => Value::Variant {
+                variant: *variant,
+                ctor: *ctor,
+                fields: self.gets(base, fields)?,
+            },
+            Op::FieldAddr {
+                base: at,
+                of,
+                field,
+            } => {
+                let offset = self
+                    .layouts
+                    .of_struct(*of)
+                    .and_then(|layout| layout.offset(*field))
+                    .ok_or_else(|| broken("`fieldaddr` of a field no struct has"))?;
+                Value::Ptr(self.address(base, *at)?.wrapping_add(offset))
+            }
+            Op::ElemAddr {
+                base: at,
+                of,
+                index,
+                ..
+            } => {
+                let size = self
+                    .layouts
+                    .of_lay(*of)
+                    .ok_or_else(|| broken("`elemaddr` of nothing the program has"))?
+                    .size;
+                let offset = self.word(base, *index)?.wrapping_mul(size);
+                Value::Ptr(self.address(base, *at)?.wrapping_add(offset))
+            }
+            Op::Load { from, ty } => {
+                let address = self.address(base, *from)?;
+                self.load(address, *ty)?
+            }
+            Op::Store { to, value } => {
+                let address = self.address(base, *to)?;
+                let value = self.get(base, *value)?.clone();
+                self.store(address, &value)?;
+                return self.results(base, inst, Vec::new());
+            }
+            Op::Call { func, args } => {
+                return Ok(Flow::Call(*func, self.gets(base, args)?));
+            }
+            Op::CallCode {
+                code,
+                params,
+                results,
+                args,
+            } => {
+                let Value::Code(func) = self.get(base, *code)? else {
+                    return Err(broken("`callcode` of a value that is no code address"));
+                };
+                let func = *func;
+                let callee = self.function(func)?;
+                let takes: Vec<Ty> = callee.params().iter().map(|(_, ty)| *ty).collect();
+                if &takes != params || &callee.results != results {
+                    return Err(InterpError::CodeMismatch {
+                        function: callee.name.clone(),
+                    });
+                }
+                return Ok(Flow::Call(func, self.gets(base, args)?));
+            }
+            Op::CallSymbol { symbol, args } => {
+                let symbol = self
+                    .program
+                    .symbol(*symbol)
+                    .ok_or_else(|| broken("a call names no symbol"))?;
+                let known = Known::of(&symbol.name)
+                    .ok_or_else(|| InterpError::UnknownSymbol(symbol.name.clone()))?;
+                let (params, result) = known.signature();
+                let fits = symbol.params.len() == params.len()
+                    && symbol.params.iter().zip(params).all(|(ctype, param)| {
+                        matches!(
+                            (param, ctype),
+                            (Param::Word, CType::Leaf(Ty::I64))
+                                | (Param::Address, CType::Leaf(Ty::Ptr))
+                                | (Param::Int, CType::Int | CType::Leaf(Ty::I64))
+                        )
+                    })
+                    && (symbol.result.is_none() || symbol.result == result);
+                if !fits {
+                    return Err(InterpError::SymbolSignature(symbol.name.clone()));
+                }
+                let mut words = Vec::with_capacity(args.len());
+                for arg in args {
+                    let CArg::Leaf(id) = arg else {
+                        return Err(InterpError::SymbolSignature(symbol.name.clone()));
+                    };
+                    words.push(match self.get(base, *id)? {
+                        Value::I64(word) | Value::Ptr(word) => *word,
+                        _ => return Err(broken("a C argument that is not a word")),
+                    });
+                }
+                let answer = match self.call_known(known, &words)? {
+                    Answer::Value(value) => value,
+                    Answer::Exit(status) => return Ok(Flow::Exit(status)),
+                };
+                let values = match symbol.result {
+                    None => Vec::new(),
+                    Some(_) => vec![answer],
+                };
+                return self.results(base, inst, values);
+            }
+        };
+        self.results(base, inst, vec![value])
+    }
+
+    fn results(
+        &mut self,
+        base: usize,
+        inst: &Inst,
+        values: Vec<Value>,
+    ) -> Result<Flow, InterpError> {
+        self.put_all(base, &inst.results, values)?;
+        Ok(Flow::Next)
+    }
+
+    /// Runs a C function the interpreter knows, on its arguments as words.
+    fn call_known(&mut self, known: Known, words: &[u64]) -> Result<Answer, InterpError> {
+        let arg = |index: usize| {
+            words
+                .get(index)
+                .copied()
+                .ok_or_else(|| broken("a C call is short of an argument"))
+        };
+        Ok(Answer::Value(match known {
+            Known::Malloc => Value::Ptr(self.memory.alloc(arg(0)?, Kind::Live).unwrap_or(0)),
+            Known::Free => {
+                self.memory.free(arg(0)?)?;
+                Value::I64(0)
+            }
+            Known::Memmove => {
+                let (to, from, size) = (arg(0)?, arg(1)?, arg(2)?);
+                self.memory.copy(to, from, size)?;
+                Value::Ptr(to)
+            }
+            Known::Puts => {
+                let mut at = arg(0)?;
+                loop {
+                    let byte = self.memory.read(at, 1)?.first().copied().unwrap_or(0);
+                    if byte == 0 {
+                        break;
+                    }
+                    self.output.push(byte);
+                    at = at.wrapping_add(1);
+                }
+                self.output.push(b'\n');
+                Value::I64(0)
+            }
+            Known::Putchar => {
+                // C converts the `int` to an `unsigned char`, writes it, and
+                // gives that back.
+                let byte = arg(0)? as u8;
+                self.output.push(byte);
+                Value::I64(u64::from(byte))
+            }
+            Known::Exit => {
+                // The parent sees only the low eight bits of the status.
+                return Ok(Answer::Exit(i32::from(arg(0)? as u8)));
+            }
+        }))
+    }
+
+    /// Reads a leaf of a type at an address, as the emitter lays it out.
+    fn load(&self, address: u64, ty: Ty) -> Result<Value, InterpError> {
+        match ty {
+            Ty::I64 => Ok(Value::I64(self.memory.read_word(address)?)),
+            Ty::Ptr => Ok(Value::Ptr(self.memory.read_word(address)?)),
+            Ty::Code => {
+                let word = self.memory.read_word(address)?;
+                let bad = InterpError::BadCode { word };
+                let index = word.checked_sub(1).ok_or(bad.clone())?;
+                let index = u32::try_from(index).map_err(|_| bad.clone())?;
+                let func = FuncId::new(index);
+                if self.program.function(func).is_none() {
+                    return Err(bad);
+                }
+                Ok(Value::Code(func))
+            }
+            Ty::Variant(id) => {
+                let layout = self
+                    .layouts
+                    .of_variant(id)
+                    .ok_or_else(|| broken("a `load` of a variant with no layout"))?;
+                let def = self
+                    .program
+                    .variant(id)
+                    .ok_or_else(|| broken("a `load` of a variant the program lacks"))?;
+                // The whole variant is checked, as the emitter may read every
+                // byte of it whatever the tag says.
+                self.memory.read(address, layout.size)?;
+                let tag = self
+                    .memory
+                    .read_word(address.wrapping_add(layout.tag_offset))?;
+                let bad = || InterpError::BadTag {
+                    variant: def.name.clone(),
+                    tag,
+                };
+                let ctor = u32::try_from(tag).map_err(|_| bad())?;
+                let (Some(fields), Some(payload)) = (def.ctor(ctor), layout.ctor(ctor)) else {
+                    return Err(bad());
+                };
+                let mut values = Vec::with_capacity(fields.fields.len());
+                for (field, &ty) in fields.fields.iter().enumerate() {
+                    let offset = payload
+                        .offsets
+                        .get(field)
+                        .copied()
+                        .ok_or_else(|| broken("a constructor with no offset for a field"))?;
+                    let at = address
+                        .wrapping_add(layout.payload_offset)
+                        .wrapping_add(offset);
+                    values.push(self.load(at, ty)?);
+                }
+                Ok(Value::Variant {
+                    variant: id,
+                    ctor,
+                    fields: values,
+                })
+            }
+        }
+    }
+
+    /// Writes a value at an address, as the emitter lays it out. A variant
+    /// writes its tag and the fields of its own constructor, and leaves the
+    /// other bytes as they were.
+    fn store(&mut self, address: u64, value: &Value) -> Result<(), InterpError> {
+        match value {
+            Value::I64(word) | Value::Ptr(word) => self.memory.write_word(address, *word),
+            Value::Code(func) => self.memory.write_word(address, u64::from(func.index()) + 1),
+            Value::Variant {
+                variant,
+                ctor,
+                fields,
+            } => {
+                let layout = self
+                    .layouts
+                    .of_variant(*variant)
+                    .ok_or_else(|| broken("a `store` of a variant with no layout"))?;
+                let (size, tag_offset, payload_offset) =
+                    (layout.size, layout.tag_offset, layout.payload_offset);
+                let offsets = layout
+                    .ctor(*ctor)
+                    .ok_or_else(|| broken("a variant value of a constructor it lacks"))?
+                    .offsets
+                    .clone();
+                self.memory.range(address, size, true)?;
+                self.memory
+                    .write_word(address.wrapping_add(tag_offset), u64::from(*ctor))?;
+                if offsets.len() != fields.len() {
+                    return Err(broken("a variant value with the wrong number of fields"));
+                }
+                for (offset, field) in offsets.iter().zip(fields) {
+                    let at = address.wrapping_add(payload_offset).wrapping_add(*offset);
+                    self.store(at, field)?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// What a known C function gives back.
+enum Answer {
+    Value(Value),
+    Exit(i32),
+}
+
+/// How many value slots a function needs: one more than the highest number
+/// of a value it defines.
+fn slot_count(function: &Function) -> usize {
+    let mut most = 0usize;
+    for block in &function.blocks {
+        let ids = block.params.iter().map(|(id, _)| *id).chain(
+            block
+                .insts
+                .iter()
+                .flat_map(|inst| inst.results.iter().copied()),
+        );
+        for id in ids {
+            most = most.max(id.index() as usize + 1);
+        }
+    }
+    most
+}
+
+fn broken(what: &str) -> InterpError {
+    InterpError::Broken(what.to_string())
+}
