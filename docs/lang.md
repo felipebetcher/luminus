@@ -1498,7 +1498,9 @@ After erasing every `0` binder and every erased definition:
   - an external **symbol** with the C calling convention, when it is not:
     `puts`, `exit`, anything a program declares. It receives its runtime
     arguments and nothing about the erased ones, so it cannot depend on the
-    size of a `T`. What crosses is laid out as above: a tuple is a C struct
+    size of a `T`. A symbol has one C type: two `extern` declarations of
+    one name with different runtime arguments, or one generic `extern`
+    called at two `T` with different layouts, are an error (LUS6006). What crosses is laid out as above: a tuple is a C struct
     of its runtime fields, a variant is a tag word followed by the largest
     constructor.
 
@@ -1654,6 +1656,7 @@ and the compiler has a test that reads it.
 | LUS6003 | a recursive call needs a new lambda type at every turn | The call and the function value that the lambda captures. |
 | LUS6004 | a definition calls itself at a larger type | The call, and the two instances: the one being built and the larger one it asks for. |
 | LUS6005 | `main` has the wrong type | Its type, and the one it has to have. |
+| LUS6006 | an `extern` symbol has two C types | The two declarations, or the two instances of one generic `extern`, and the C types each gives the symbol. |
 | LUS9001 | this compiler cannot check this yet | What is not built. The row goes away when the compiler is complete. |
 | LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. |
 | LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data. It is a defect of the compiler. |
