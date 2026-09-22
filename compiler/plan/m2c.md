@@ -17,10 +17,10 @@ against part B as built, before the first package opens.
 | Wave | Packages | Files |
 |---|---|---|
 | C-1 | M2.11 the `Decided` node and open holes | `lus_core`: `term.rs`, `store.rs`, `eval.rs`, `quote.rs`, `conv.rs`, `print.rs`; `lus_elab/src/holes.rs` |
-| C-2 | M2.12 operators, `u64` and string literals | `lus_elab/src/operator.rs`, `hoist.rs` |
+| C-2 | M2.12 operators, `u64` and string literals | `lus_elab/src/operator.rs`, `hoist.rs`; `top.rs` for the hoist point of a definition |
 | C-2 | M2.13 `loop` and `decreases` (review) | `lus_elab/src/loops.rs`, `measure.rs` |
-| C-2 | M2.14 rebinding by path, the opened record (review) | `lus_elab/src/opened.rs` |
-| C-2 | M2.15 failing files for the codes of this part, from this file and `lang.md` only | `compiler/tests/elab/fail/` |
+| C-2 | M2.14 rebinding by path, the opened record (review) | `lus_elab/src/opened.rs`, `path.rs`, `pattern.rs`, `matching.rs` (the `Pat::Path` arms), `expr.rs` (`value_of`, the local arm) |
+| C-2 | M2.15 failing files for the codes of this part, from this file and `lang.md` only | `compiler/tests/elab/fail/`, `lus_cli/tests/elab_fail.rs` |
 | C-3 | M2.16 the library: every file elaborates; snapshots of `dump core` (review) | everything in `lus_elab` |
 
 ## C0. The plug points (M2.11 makes them)
@@ -64,7 +64,12 @@ pub fn rebind(ctx: &mut Ctx, stmt: StmtId, pat: PatId, value: TermId, expected: 
               body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>) -> Elab<TermId>;
 pub fn bind_path(ctx: &mut Ctx, pat: PatId, ty: Option<&Value>) -> Elab<Lvl>;
 pub fn read_field(ctx: &Ctx, local: Lvl, field: Name) -> Option<(Lvl, Value)>;
-pub fn read_whole(ctx: &Ctx, local: Lvl) -> Option<Value>;
+// Set again before C-2: a whole read is a constructor call in `infer`, or a
+// tuple value in `check`, so it needs the context, the expected type and
+// the expression, and it answers with a term and its type. `None` when
+// nothing of the local was rebound.
+pub fn read_whole(ctx: &mut Ctx, expr: ExprId, local: Lvl, expected: Option<&Value>)
+    -> Elab<Option<(TermId, Value)>>;
 // ctx.rs
 pub enum LocalKind { .., SelfLoop }   // binds, and is an argument of a meta, as a local self name is
 pub struct Opened { pub local: Lvl, pub fields: Vec<OpenedField> }
@@ -74,7 +79,22 @@ pub fn set_operator(&mut self, expr: ExprId, local: Lvl); operator(&self, ExprId
 pub fn swap_operators(&mut self, BTreeMap<ExprId, Lvl>) -> BTreeMap<ExprId, Lvl>;
 // lus_cli
 pub struct Settings { pub open_holes: bool }   // LUS_OPEN_HOLES=1; run_with(args, settings, out, err)
+// ctx.rs, before C-2
+pub fn push_self_loop(&mut self, sym: Option<Symbol>, name: Name, ty: Value) -> Lvl;
 ```
+
+Before C-2 opened, `Builtins` (`lus_core/src/signature.rs`) grew by
+`add_u64`, `sub_u64`, `half_u64`, `lt_u64`, `eq_u64` of `machine`, by
+`acc_type` (`Acc`), `acc`, `wf_nat`, `wf_lex` of the prelude, and `str_type`
+is set from `effects`. `top::note_builtin` and `inductive::builtins` fill
+them. No package of C-2 edits `signature.rs`, `top.rs` (M2.12 excepted, for
+one wrap) or `ctx.rs`.
+
+`path.rs::projection` reads `opened::read_field` and drops the type it
+answers; `expr.rs::value_of` reads `read_whole`. Both call sites are
+M2.14's, with the arms of `Pat::Path` in `pattern.rs` and `matching.rs`.
+`bind_path` may change its signature with a reason in the report: the three
+call sites are M2.14's too.
 
 `block.rs::statements` is a recursion now, so that `hoist::point` wraps a
 statement with the rest of the block. The `what` of a rebind by path is "a
@@ -149,11 +169,15 @@ When no module of the run is `effects`, the error is LUS1004 for the name
 
 `lang.md` 2.12. The five externs are `Builtins` of the module `machine`.
 
-- **Hoist points.** A statement of a block, the body of a `match` branch, and
-  a branch after `else`. `hoist::operators(ast, expr)` lists the operator
-  nodes under `expr` that are not under a nearer hoist point (a nested block,
-  a lambda body, a loop body, a branch body), operands before their operator,
-  left before right.
+- **Hoist points.** A statement of a block, the body of a `match` branch, a
+  branch after `else`, and the value of a top-level definition, which is a
+  statement too (`top.rs::define` and its `elaborate_value`; the declared
+  type is not under it, as in `block.rs::roots_of`). `hoist::operators(ast,
+  expr)` lists the operator nodes under `expr` that are not under a nearer
+  hoist point (a nested block, a lambda body, a loop body, a branch body),
+  operands before their operator, left before right. The list does not
+  descend into a declared type, a state type of a `loop`, its `-> R` or its
+  measure: those are erased positions, where `binary` is LUS2016.
 - Before a hoist point is elaborated, each listed operator is, in order:
   its two operands checked against `u64` (an operand that is an earlier
   operator of the list is the variable that one made); then the binding that
@@ -166,7 +190,12 @@ When no module of the run is `effects`, the error is LUS1004 for the name
   hoisted the term is what it was.
 - LUS2016, "an operator cannot be used here", with data `reason`: `in a type
   or an erased argument, where there is no statement to put it in front of`
-  (the position is `Erased`), or `` `/` takes only the literal `2` ``.
+  (the position is `Erased`, which `binary` tests before it reads the side
+  table; the same words when no hoist point covers the node, which no form
+  of the grammar can reach), or `` `/` takes only the literal `2` ``.
+- `binary` answers the local of the side table as a `Var` with the local's
+  type; a `Dec` for `<` and `==`, `u64` for the other three. `string` is
+  `Term::Str` at the type `Str`.
 - The state list of a `loop`, the measure, and the first values belong to
   the statement the `loop` stands in. The measure is erased, so an operator
   in it is LUS2016.
@@ -247,6 +276,17 @@ LUS1004 for that name.
     value.
 - A field that was moved out and not put back is not seen here. It is a
   `Proj(v, i)` used twice, and M3 reports it with the path.
+
+## C5a. The failing files (M2.15)
+
+They are written from this file and `lang.md` alone, at the same time as the
+code, so their run in the tree they are written in still gives LUS9001. The
+harness lists them in `NEEDS_PART_C` with the form each needs, and its
+snapshot test skips a case on that list. At the merge of C-2 the
+orchestrator empties the list, writes the snapshots with `LUS_BLESS=1`, and
+reads every one against its markers: a disagreement is a misread of the
+specification by the case or by the code, or a gap in the specification,
+and all three are worth finding.
 
 ## C6. Codes this part adds
 
