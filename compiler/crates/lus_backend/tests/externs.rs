@@ -1030,9 +1030,10 @@ fn one_c_name_with_two_prototypes_is_refused() {
         case.plan("effects.puts", &[]);
         let other = case.try_plan(&format!("{MODULE}.puts"), &[]);
         assert!(
-            matches!(other, Err(LowerError::Internal { .. })),
+            matches!(other, Err(LowerError::SymbolHasTwoTypes { .. })),
             "{other:?}"
         );
+        assert_eq!(other.err().map(|error| error.code()), Some(6006));
         // The same one again is the same symbol.
         case.plan("effects.puts", &[]);
         let count = case

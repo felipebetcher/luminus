@@ -525,7 +525,20 @@ impl Externs {
             if same {
                 return Ok(id);
             }
-            return Err(ask.internal("two externs declare one C symbol with other C types"));
+            let first = ask
+                .leaves
+                .builder()
+                .program()
+                .symbol(id)
+                .map(|symbol| (symbol.params.clone(), symbol.result))
+                .unwrap_or_default();
+            return Err(LowerError::SymbolHasTwoTypes {
+                origin: ask.call.origin,
+                declared: ask.call.extern_id,
+                symbol: name.to_string(),
+                first,
+                second: (params, result),
+            });
         }
         if !is_name(name) {
             return Err(ask.internal("an extern has a name that is no C symbol"));

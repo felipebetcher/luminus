@@ -8,10 +8,12 @@
 
 use lus_core::check::CheckInfo;
 use lus_core::eval::Cx;
-use lus_core::ids::{GlobalId, Origin, TermId, TypeConId};
+use lus_core::ids::{GlobalId, Name, Origin, TermId, TypeConId};
+use lus_core::level::LevelGraph;
 
-use crate::layout::Target;
-use crate::rir::Program;
+use crate::layout::{Layouts, Target};
+use crate::rir::verify::verify;
+use crate::rir::{CType, Program};
 
 pub mod body;
 pub mod erase;
@@ -23,23 +25,38 @@ pub mod types;
 
 /// Lowers the program that `main` stands at the root of, for `target`.
 ///
-/// It will check that `main` is `function (1 world: World) -> World`, lower
+/// It checks that `main` is `function (1 world: World) -> World`, lowers
 /// every closed instance that a runtime position reaches from it once, and
-/// give every error it finds rather than stop at the first. Today it lowers
-/// nothing and says so.
+/// gives every error it finds rather than stop at the first: one for each
+/// instance that cannot be lowered. `names` gives the text of a name and
+/// `global_name` the qualified name of a global, `module.name`; conversion
+/// writes level equalities into `levels`. The program it gives passes the
+/// verifier and has a layout on `target`.
 pub fn lower(
     cx: &mut Cx,
+    levels: &mut LevelGraph,
     info: &CheckInfo,
+    names: &dyn Fn(Name) -> String,
+    global_name: &dyn Fn(GlobalId) -> String,
     main: GlobalId,
     target: Target,
 ) -> Result<Program, Vec<LowerError>> {
-    // Nothing is read yet; the parameters are the ones the finished walk
-    // needs, so that its callers are written against them now.
-    let _ = (cx, info, main, target);
-    Err(vec![LowerError::Internal {
-        origin: Origin::CHECKER,
-        what: "the lowering is not built yet",
-    }])
+    let program = body::lower_program(cx, levels, info, names, global_name, main)?;
+    // A checked program always lowers to a program the verifier accepts, so
+    // one it refuses is a defect of the lowering.
+    if verify(&program).is_err() {
+        return Err(vec![LowerError::Internal {
+            origin: Origin::CHECKER,
+            what: "the lowered program does not verify",
+        }]);
+    }
+    if Layouts::new(&program, target).is_err() {
+        return Err(vec![LowerError::Internal {
+            origin: Origin::CHECKER,
+            what: "the lowered program has no layout on the target",
+        }]);
+    }
+    Ok(program)
 }
 
 /// Why the lowering refused a program the checker accepted. Each variant is
@@ -85,6 +102,20 @@ pub enum LowerError {
         /// The instance the call asks for.
         asked: Instance,
     },
+    /// LUS6006: one C symbol declared with two C types, by two externs of
+    /// one name or by one generic extern at two layouts (`lang.md` 5).
+    SymbolHasTwoTypes {
+        /// The call that gave the symbol its second C type.
+        origin: Origin,
+        /// The extern of that call.
+        declared: GlobalId,
+        /// The name of the symbol.
+        symbol: String,
+        /// The C types of the parameters and of the result it had first.
+        first: (Vec<CType>, Option<CType>),
+        /// The C types the call gives it.
+        second: (Vec<CType>, Option<CType>),
+    },
     /// LUS6005: `main` is not `function (1 world: World) -> World`.
     WrongMain {
         /// Where `main` is defined.
@@ -116,6 +147,7 @@ impl LowerError {
             LowerError::LambdaOverAFunctionValue { .. } => 6003,
             LowerError::PolymorphicRecursion { .. } | LowerError::GrowingChain { .. } => 6004,
             LowerError::WrongMain { .. } => 6005,
+            LowerError::SymbolHasTwoTypes { .. } => 6006,
             LowerError::TooDeep { .. } => 9002,
             LowerError::Internal { .. } => 9003,
         }
@@ -218,10 +250,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lowering_says_it_is_not_built() {
+    fn a_main_the_signature_does_not_hold_is_a_defect() {
         let mut cx = Cx::default();
+        let mut levels = LevelGraph::new();
         let info = CheckInfo::default();
-        let result = lower(&mut cx, &info, GlobalId::new(0), Target::Arm64Apple);
+        let result = lower(
+            &mut cx,
+            &mut levels,
+            &info,
+            &|_| String::new(),
+            &|_| String::new(),
+            GlobalId::new(0),
+            Target::Arm64Apple,
+        );
         let Err(errors) = result else {
             panic!("the lowering gave a program");
         };
@@ -266,12 +307,20 @@ mod tests {
             origin: Origin::CHECKER,
             what: "test",
         };
+        let symbol = LowerError::SymbolHasTwoTypes {
+            origin: Origin(1),
+            declared: GlobalId::new(0),
+            symbol: "puts".to_string(),
+            first: (vec![CType::Leaf(crate::rir::Ty::Ptr)], Some(CType::Int)),
+            second: (vec![CType::Leaf(crate::rir::Ty::Ptr)], None),
+        };
         assert_eq!(no_layout.code(), 6002);
         assert_eq!(lambda.code(), 6003);
         assert_eq!(recursion.code(), 6004);
         assert_eq!(chain.code(), 6004);
         assert_eq!(deep.code(), 9002);
         assert_eq!(main.code(), 6005);
+        assert_eq!(symbol.code(), 6006);
         assert_eq!(internal.code(), 9003);
     }
 
