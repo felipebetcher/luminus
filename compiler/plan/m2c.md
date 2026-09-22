@@ -43,6 +43,51 @@ writes them here before wave C-2 opens.
 | `opened.rs` (M2.14) | `rebind(ctx, stmt, ..)` for the statement; `bind_path(ctx, pat, ..)` for a path inside a pattern; `read_field(ctx, local, field)` and `read_whole(ctx, local)`, which answer `None` when nothing of that local was rebound | `block.rs`, `matching.rs` and `pattern.rs` at `Pat::Path`; `path.rs` before it makes a `Proj`; `expr.rs` where a name resolves to a local | LUS9001 for the first two, `None` for the two reads |
 | `holes.rs` (M2.11) | `OpenHoles` | `ctx.rs::end_of_definition`, in place of `NoHoles` | built |
 
+The signatures as M2.11 fitted them to the code (wave C-2 builds behind
+these; a change needs a reason in the report):
+
+```rust
+// operator.rs (M2.12)
+pub fn binary(ctx: &mut Ctx, expr: ExprId, expected: Option<&Value>) -> Elab<(TermId, Value)>;
+pub fn string(ctx: &mut Ctx, expr: ExprId, expected: Option<&Value>) -> Elab<(TermId, Value)>;
+// hoist.rs (M2.12)
+pub fn point(ctx: &mut Ctx, roots: &[ExprId], expected: Option<&Value>,
+             body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>) -> Elab<TermId>;
+// loops.rs (M2.13)
+pub fn infer_loop(ctx: &mut Ctx, expr: ExprId, id: LoopId) -> Elab<(TermId, Value)>;
+pub fn check_loop(ctx: &mut Ctx, expr: ExprId, id: LoopId, expected: &Value) -> Elab<TermId>;
+pub fn function_with_decreases(ctx: &mut Ctx, expr: ExprId, id: FunctionId) -> Elab<(TermId, Value)>;
+pub fn call_of_self(ctx: &mut Ctx, expr: ExprId, callee: ExprId, args: Range<Arg>,
+                    expected: Option<&Value>) -> Elab<(TermId, Value)>;
+// opened.rs (M2.14)
+pub fn rebind(ctx: &mut Ctx, stmt: StmtId, pat: PatId, value: TermId, expected: &Value,
+              body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>) -> Elab<TermId>;
+pub fn bind_path(ctx: &mut Ctx, pat: PatId, ty: Option<&Value>) -> Elab<Lvl>;
+pub fn read_field(ctx: &Ctx, local: Lvl, field: Name) -> Option<(Lvl, Value)>;
+pub fn read_whole(ctx: &Ctx, local: Lvl) -> Option<Value>;
+// ctx.rs
+pub enum LocalKind { .., SelfLoop }   // binds, and is an argument of a meta, as a local self name is
+pub struct Opened { pub local: Lvl, pub fields: Vec<OpenedField> }
+pub enum OpenedField { Original, Rebound(Lvl), Nested(Opened) }
+pub fn open_record(&mut self, opened: Opened); opened_record(&self, Lvl) -> Option<&Opened>; opened_record_mut
+pub fn set_operator(&mut self, expr: ExprId, local: Lvl); operator(&self, ExprId) -> Option<Lvl>;
+pub fn swap_operators(&mut self, BTreeMap<ExprId, Lvl>) -> BTreeMap<ExprId, Lvl>;
+// lus_cli
+pub struct Settings { pub open_holes: bool }   // LUS_OPEN_HOLES=1; run_with(args, settings, out, err)
+```
+
+`block.rs::statements` is a recursion now, so that `hoist::point` wraps a
+statement with the rest of the block. The `what` of a rebind by path is "a
+rebind of a path" from `opened::rebind`. A goal form is read twice: folded
+(to see `Not` and `Lt`, which are functions) and in head normal form (to
+see `Le`, `Eq`, `Lex` under their definitions, and `NoSize`, an axiom). The
+hypotheses are the binders of the meta's `Pi` whose type is a goal form,
+with no filter by mark (marks are mostly not inferred yet in M2). One
+diagnostic for each open hole, not one for each definition: an open hole
+is no failure of the definition. `lus dump holes` prints the open holes of
+a file in the order found. Over the whole library one hole is open,
+`vec.lus:152` `Le(0, nat(cap))`.
+
 What the context gains, in `ctx.rs`, all made by M2.11 with nothing behind
 them yet: the table from the `ExprId` of an operator to the local that holds
 its value; `LocalKind::SelfLoop`; the opened records, scoped like the
@@ -64,9 +109,13 @@ decides it. Until then the elaborator has to be able to go on.
   form, `Lex`, or `NoSize`, of the prelude (`Builtins` grows by these). This is
   the list of `lang.md` section 3 and M4 owns its final shape.
 - `Term::Decided(DecidedId)`, with `DecidedData { goal: TermId, certificate:
-  Option<CertificateId> }`. The goal is a closed type under the context where
-  the hole stood, kept as a term. It evaluates to a rigid head with no
-  spine. Two `Decided` values are always convertible: conversion runs on
+  Option<CertificateId> }`. The goal is a closed type: the meta's whole `Pi`
+  type, quoted `Folded`, so its binders are the hypotheses. It evaluates to
+  `Value::Rigid(Head::Decided(id), [])`: a rigid HEAD, so that a `match` on
+  it or an application of it is a stuck spine (M2.11: `Value::Decided` as
+  first written could not be stuck). The elaborator's call applies the
+  solved meta to the locals, so a decided hole in a term is
+  `App(Decided, locals)`, printed as a bare `_`. Two `Decided` values are always convertible: conversion runs on
   values whose types already agree, and `lang.md` 3.1 says two decided holes
   with one goal are equal. A `Decided` against anything else is `Different`.
   A `match` on it is stuck. It prints as `_`.
@@ -75,8 +124,9 @@ decides it. Until then the elaborator has to be able to go on.
   to the `HoleSolver`. The solver of M4 answers with a certificate or an
   error. The solver of this part is `OpenHoles`: it solves the meta with
   `Decided { goal, certificate: None }` and records the hole in
-  `Session::open_holes` (origin, goal printed, the hypotheses in scope by
-  name). It is how part C is tested before M4 exists.
+  `Ctx::open_holes` (origin, goal printed, the hypotheses in scope by name;
+  `Session` is shared by reference during a run, so the list lives on the
+  context and the command reads it through `Elaboration`). It is how part C is tested before M4 exists.
 - `lus check` refuses a program with open holes unless the environment has
   `LUS_OPEN_HOLES=1`: each open hole is then a line `open hole: FILE:LINE:COL
   GOAL` on standard error and the status is still 0. Without the variable

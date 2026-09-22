@@ -213,7 +213,7 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M2.7, M2.9 | done |
 | M2.8 | done: reviewed, its round merged |
 | M2.10 | done: reviewed (no wrong acceptance in ~130 programs), three rounds merged. Part B of M2 is closed |
-| M2.11 | running |
+| M2.11 | done: `Decided`, open holes, `dump holes`, the plug points of the rest of part C |
 | G6, track B | written |
 | The failing files of M2 (70 cases) | done; each has an `.expected` |
 | G3 | written |
@@ -229,7 +229,7 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M3.1 | done (reviewed, round merged) |
 | M3.2, M3.3, M3.4 | done |
 | M3.5 | done: 51 cases, 9 of them wait for part C of M2 |
-| M3.6 | done; reviewed (two holes in what a neutral branch excuses; inverted labels); the round is running |
+| M3.6 | done: reviewed, its round merged |
 | M6.B2 | done |
 | M3: `check/mod.rs` | written |
 | G2 part C (`m2c.md`) | written |
