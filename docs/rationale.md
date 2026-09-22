@@ -216,7 +216,7 @@ Each entry names the decision, then the reason.
 
 **A hypothesis about a family of types counts for each of its instances, found by first-order matching.** `pool.new` cannot name the one type its content has, only every `R(shares)` at once (section 3.3). Matching with the parameters of the hypothesis as the only unknowns is decided and never solves a name of the program; unification would, and "does this hypothesis cover this type" must not.
 
-**`Self` is the former at the same parameters.** Reading every application of the former as `Self` made `Box(Box(u64))` sizeless while `Box(u64)` had one word: the inner box is an argument, not the type being defined, and its `u64` is there at runtime. Indices are left free because they change from constructor to constructor by definition (`Chain(head, nil)` and `Chain(head, cons(..))` are one type).
+**`Self` is the former at the same type parameters.** Reading every application of the former as `Self` made `Box(Box(u64))` sizeless while `Box(u64)` had one word: the inner box is an argument, not the type being defined, and its `u64` is there at runtime. Value parameters and indices are left free: `Chain(next, tail)` inside `chain_node` has another `head` at every node, and comparing it would make the walk into a chain never end; a size cannot depend on an erased value, so only a `Type` or a family can change it.
 
 **A parameter that the matching does not bind leaves the hypothesis out.** `function (absurd: Empty) -> NoSize(u64)` can always be written and can never be applied, so counting it would make `u64` sizeless. Whether a parameter can be supplied is a question about inhabitants that the size judgment does not ask; leaving the hypothesis out loses a proof at most and never makes one up.
 
@@ -268,7 +268,7 @@ Each entry names the decision, then the reason.
 
 **A type that holds itself at a larger type has no layout either.** `Nest(T)` holding `Nest(Pair(T))` has a finite value at each `T` and no finite layout for the family, and a layout is computed per type: the walk would build a struct for `Nest(Pair(Pair(..)))` without end. The test mirrors polymorphic recursion (LUS6004): the former met again at a `Type` argument that strictly contains the earlier one. A `Nat` index that grows and ends (`Down(k)` choosing `Unit` at `zero`) is finite and is not refused.
 
-**Polymorphic recursion has its own code, LUS6004.** The rule was in section 5 from the start; the code names the two instances so that the writer sees which call grows the type. It is found exactly, by the stack of instances being built, and never by a bound on their number.
+**Polymorphic recursion has its own code, LUS6004, found in two ways.** An instance larger at every position and strictly larger at one is the common case and is named exactly, with the two instances, so that the writer sees which call grows the type; `f(A, B)` calling `f(B, A)` is not larger and ends, so it is not refused. A growth that no pointwise test sees (`f(A, B)` calling `f(B, List(A))`) is caught by a bound on the depth of the chain of instances, which the error also names as this code: the text of section 5 promises that monomorphization ends, and a bound is the only test that promises it for every shape.
 
 **`main` has one type, and a wrong one is LUS6005.** `function (1 world: World) -> World` is the whole contract with the world: every effect goes through the token, and a `main` of another type would have to be given something the runtime does not have.
 

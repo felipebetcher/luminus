@@ -1192,10 +1192,11 @@ hole of that type is decided by looking at `T`:
 - a tuple type has no size when every runtime field has none;
 - a `type` has no size when every runtime field of every constructor has
   none, `Self` counting as having none, and no two constructors have result
-  types that unify. `Self` is the former applied to the same parameters,
-  whatever its indices: `List(T)` inside `cons`, `Chain(next, tail)` inside
-  `chain_node`. `Box(u64)` inside `Box(Box(u64))` is not `Self` and is read
-  by the rules. `Eq`, `Acc`, `Unit`, `Empty`, `Cells` in `rc.lus` and
+  types that unify. `Self` is the former at the same parameters of type
+  `Type` or of a family type, whatever its value parameters and indices,
+  since a size cannot depend on an erased value: `List(T)` inside `cons`,
+  `Chain(next, tail)` inside `chain_node`. `Box(u64)` inside
+  `Box(Box(u64))` is not `Self` and is read by the rules. `Eq`, `Acc`, `Unit`, `Empty`, `Cells` in `rc.lus` and
   `Chain` in `chain.lus` have no size. `Dec` has one: `yes` and `no` have the
   same result type, so it takes a tag to tell them apart;
 - a function type has a size;
@@ -1422,9 +1423,11 @@ After erasing every `0` binder and every erased definition:
   erased value the layout cannot depend on, so two instances that differ
   only there are one. From `main` outwards: `main` is
   `function (1 world: World) -> World` and anything else is an error
-  (LUS6005). Polymorphic recursion is rejected (a definition may not call
-  itself at a structurally larger type, LUS6004), which is what makes
-  monomorphization terminate;
+  (LUS6005). Polymorphic recursion is rejected (LUS6004): a definition may not
+  call itself, directly or through its cycle, at an instance that is
+  larger at every position and strictly larger at one, and a chain of
+  instances that grows past a fixed depth is refused the same way, which
+  is what makes monomorphization terminate;
 - the type of every `1` or `*` binder has a layout once the `Type` arguments
   are known, and it is an error when it does not. Three shapes have none: a
   type that is stuck on an erased value, like `Slot(n)` where `Slot` matches
