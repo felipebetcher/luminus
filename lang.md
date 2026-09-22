@@ -1118,9 +1118,14 @@ is a tree of four steps over the hypotheses and the negated goal, read as
 inequalities between unknown numbers. Add inequalities, each multiplied by a
 number that is not negative. Divide an inequality by a common factor of its
 coefficients and round the constant. Split on `t <= c` or `t >= c + 1` for a
-term `t`, with one subtree for each side. End a branch at `0 <= -1`. Checking
-a certificate is multiplying and adding big integers, a page of code, and
-that page is the trusted part. The search that finds it is not trusted.
+term `t`, with one subtree for each side. End a branch at `0 <= -1`. Two
+readings feed those steps: a truncated `sub(a, b)` is an unknown `d` with
+two guarded facts, `d = a - b` when `a >= b` and `d = 0` when `a < b`, and a
+step uses one once its guard is an inequality in hand; `Not(Eq(Nat, a, b))`
+is `a != b`, and a branch may end where `a <= b` and `a >= b` are both in
+hand. Checking a certificate is multiplying and adding big integers, a page
+of code, and that page is the trusted part. The search that finds it is not
+trusted.
 
 In the core the filled hole is a `decided` term: the goal, the hypotheses it
 used and the certificate. The certificate speaks of the atoms as unknown
