@@ -1050,8 +1050,6 @@
             (arg
               (name perm))
             (arg
-              (name index))
-            (arg
               (call
                 (name len_take)
                 (arg
@@ -1066,8 +1064,6 @@
             (name split)
             (arg
               (name from_index))
-            (arg
-              (number 1))
             (arg
               (name refl))
             (arg left
@@ -1089,7 +1085,9 @@
                         (arg
                           (name in_bounds))))))
                 (arg
-                  (name nil))))))
+                  (name nil))))
+            (arg split_at
+              (number 1))))
         (let
           (tuple
             (field_pat
@@ -1121,8 +1119,6 @@
           (call
             (name join)
             (arg
-              (number 1))
-            (arg
               (call
                 (name as_array)
                 (arg
@@ -1130,13 +1126,13 @@
             (arg
               (name rest))
             (arg
-              (name refl))))
+              (name refl))
+            (arg split_at
+              (number 1))))
         (let
           (name perm)
           (call
             (name join)
-            (arg
-              (name index))
             (arg
               (name prefix))
             (arg
@@ -1366,11 +1362,11 @@
             (arg
               (name perm))
             (arg
+              (hole))
+            (arg split_at
               (path
                 (name vector)
-                len))
-            (arg
-              (hole))))
+                len))))
         (let
           (tuple
             (field_pat
@@ -1382,8 +1378,6 @@
             (arg
               (name spare))
             (arg
-              (number 1))
-            (arg
               (name refl))
             (arg left
               (call
@@ -1391,7 +1385,9 @@
                 (arg
                   (name uninit))
                 (arg
-                  (name nil))))))
+                  (name nil))))
+            (arg split_at
+              (number 1))))
         (let
           (name hole)
           (call
@@ -1419,8 +1415,6 @@
           (call
             (name join)
             (arg
-              (number 1))
-            (arg
               (call
                 (name as_array)
                 (arg
@@ -1428,21 +1422,23 @@
             (arg
               (name rest))
             (arg
-              (name refl))))
+              (name refl))
+            (arg split_at
+              (number 1))))
         (let
           (name perm)
           (call
             (name join)
             (arg
-              (path
-                (name vector)
-                len))
-            (arg
               (name filled))
             (arg
               (name spare))
             (arg
-              (hole))))
+              (hole))
+            (arg split_at
+              (path
+                (name vector)
+                len))))
         (let
           (name len1)
           (binary +
@@ -1869,11 +1865,11 @@
             (arg
               (name fresh))
             (arg
+              (hole))
+            (arg split_at
               (path
                 (name vector)
-                len))
-            (arg
-              (hole))))
+                len))))
         (let
           (tuple
             (field_pat
@@ -1919,15 +1915,15 @@
           (call
             (name join)
             (arg
-              (path
-                (name vector)
-                len))
-            (arg
               (name target))
             (arg
               (name rest))
             (arg
-              (hole))))
+              (hole))
+            (arg split_at
+              (path
+                (name vector)
+                len))))
         (let
           (name grown)
           (type

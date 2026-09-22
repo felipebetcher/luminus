@@ -48,15 +48,12 @@ const PRELUDE_LEMMAS: &[(&str, &str)] = &[
 
 /// What `vec.lus` owes: three mismatches that equal types under arithmetic owe
 /// (`lang.md` 3.4) at lines 248, 295 and 338; the positivity of `Vec` at 129,
-/// whose field types the checker walks past its depth; one binding at 161
-/// whose owned path does not fit; and a runtime call at 189 of an axiom of
-/// `memory` that the checker takes for erased, because a parameter of it has
-/// a size it cannot yet see through (`lang.md` 3.3, a hypothesis `NoSize`).
+/// whose field types the checker walks past its depth; and one binding at 161
+/// whose owned path does not fit.
 /// `push` is not checked, because it mentions `fill`.
 const VEC_OWES: &[(&str, &str)] = &[
     ("LUS9002", "examples/vec.lus:129"),
     ("LUS4001", "examples/vec.lus:161"),
-    ("LUS4002", "examples/vec.lus:189"),
     ("LUS2001", "examples/vec.lus:248"),
     ("LUS2001", "examples/vec.lus:295"),
     ("LUS2001", "examples/vec.lus:338"),
