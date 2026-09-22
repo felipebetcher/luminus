@@ -1,0 +1,31 @@
+// Functions of no parameter (lang.md 2.3): `g` is the function, `g()` is
+// the call that runs its body.
+//
+// `seven` is one at the top level. `g` is a lambda of no parameter that
+// captures `n`, bound in `main` and called there. `call0` takes a function
+// of no parameter, and `_` in `call0(_, refl)` is inferred from `refl`,
+// which asks `h()` to be 5: the argument is the function that gives 5, not
+// the number 5.
+//
+// 7 + 2 + 5 is 14, so it prints `fourteen` and exits with 0.
+
+import effects (World, puts);
+
+seven = function () -> u64 {
+    7;
+};
+
+call0 = function (* h: function () -> u64, e: Eq(u64, h(), 5)) -> u64 {
+    h();
+};
+
+main = function (1 world: World) -> World {
+    n: u64 = 2;
+    g = function () -> u64 { n; };
+    five = call0(_, refl);
+    total = seven() + g() + five;
+    match total == 14 {
+        yes(same) => puts(world, "fourteen"),
+        no(other) => puts(world, "not fourteen"),
+    };
+};

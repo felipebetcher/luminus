@@ -576,16 +576,20 @@ fn a_local_function_is_the_function_type_of_its_telescope() {
 }
 
 #[test]
-fn a_function_of_no_parameter_is_a_term_that_cannot_be() {
+fn a_function_of_no_parameter_has_a_function_type_and_its_call_the_result() {
     let mut p = Prelude::new(true);
     let nat_ty = p.nat_ty;
     let body = p.b.nat_lit(1);
+    // `function () { 1; }` is a function of no parameter (`lang.md` 2.3), and
+    // `(function () { 1; })()` is a call of it.
     let lam = p.b.lam(&[], body);
-    // A `Fix` of no binder stays: it is called where it is written,
-    // so it is a value of its result type.
+    let call = p.b.app(lam, &[]);
+    // A `Fix` of no binder is another thing: it is called where it is
+    // written, so it is a value of its result type.
     let fix = p.b.fix("now", &[], nat_ty, body, Unfold::Transparent);
     let mut run = Run::of(p);
-    assert_eq!(run.try_ty(lam).err(), Some(CoreError::Malformed));
+    assert_eq!(run.type_text(lam), "function () -> Nat");
+    assert_eq!(run.type_text(call), "Nat");
     assert_eq!(run.type_text(fix), "Nat");
 }
 

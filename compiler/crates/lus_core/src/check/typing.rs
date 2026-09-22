@@ -364,9 +364,9 @@ fn global_type(cx: &mut Cx, id: GlobalId, rec: u32) -> Result<Value, CoreError> 
 
 /// The type of a function: the `Pi` of its telescope and the type of its body.
 ///
-/// A `Lam` of no binder is a term that cannot be: nothing makes one, and
-/// nothing would ever run its body, since `apply` needs an argument to reach
-/// it.
+/// A `Lam` of no binder is `function () { body }`, a function of no
+/// parameter (`lang.md` 2.3): its type is the `Pi` of no binder over the type
+/// of its body, and a call with no argument runs the body.
 fn lam_type(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -375,14 +375,6 @@ fn lam_type(
     body: TermId,
     rec: u32,
 ) -> Result<Value, CoreError> {
-    if cx
-        .store()
-        .telescope(telescope)
-        .ok_or(CoreError::BadId)?
-        .is_empty()
-    {
-        return Err(CoreError::Malformed);
-    }
     let outer = locals.env().clone();
     let here = locals.len();
     let made = lam_result(cx, levels, locals, telescope, body, rec);

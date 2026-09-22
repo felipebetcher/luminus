@@ -944,18 +944,28 @@ impl<'a> Solver<'a> {
         cx: &mut Cx,
         at: ConvAt,
         meta: MetaId,
-        pattern: &[Lvl],
+        pattern: &Pattern,
         value: &Value,
     ) -> Result<bool, CoreError> {
         if !self.may_solve(cx, meta) {
             return Ok(false);
         }
-        let body = match rename(cx, meta, at.depth, pattern, value) {
+        let body = match rename(cx, meta, at.depth, &pattern.levels, value) {
             Ok(body) => body,
             Err(RenameError::Blocked(_)) => return Ok(false),
             Err(RenameError::Core(error)) => return Err(error),
         };
-        let solution = solution_value(cx, meta, pattern.len(), body)?;
+        // `?m(x)()` is `v` when `?m(x)` is the function of no parameter whose
+        // body is `v` (`lang.md` 2.3). The variables of the pattern are the
+        // binders outside it, so the body reads them where it did.
+        let body = match pattern.called {
+            true => {
+                let none = cx.store_mut().add_telescope(&[]);
+                cx.store_mut().add(Term::Lam(none, body), Origin::CHECKER)
+            }
+            false => body,
+        };
+        let solution = solution_value(cx, meta, pattern.levels.len(), body)?;
         cx.metas_mut().solve(meta, solution)?;
         self.solved = true;
         Ok(true)
@@ -1003,13 +1013,32 @@ impl FlexHandler for Solver<'_> {
     }
 }
 
-/// The distinct variables a meta is applied to, or `None` when its spine is no
-/// pattern. A meta is a function of its context and is applied to it at once,
-/// so its spine is one call, or nothing when its context is empty.
-fn pattern_of(cx: &Cx, spine: &Spine) -> Result<Option<Vec<Lvl>>, CoreError> {
-    let args: &[Value] = match spine.as_slice() {
-        [] => &[],
-        [Elim::App(args)] => args,
+/// What a meta is applied to when its spine is a pattern.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Pattern {
+    /// The distinct variables of its context it is applied to.
+    levels: Vec<Lvl>,
+    /// True when the meta, applied to its context, is then called with no
+    /// argument: it stands for a function of no parameter (`lang.md` 2.3).
+    called: bool,
+}
+
+/// The pattern of a spine, or `None` when it is no pattern.
+///
+/// A meta is a function of its context and is applied to it at once, so its
+/// spine is one call, or nothing when its context is empty. The elaborator
+/// never applies a meta to an empty context, so a call with no argument is
+/// the call of a function of no parameter, which the source wrote: `h()`
+/// with `h` unknown. It stays a pattern, as a call with more arguments
+/// would when they are distinct variables: its one solution is a function of
+/// no parameter. A call with no argument and its head are two values, so
+/// `?m()` is never solved as `?m`.
+fn pattern_of(cx: &Cx, spine: &Spine) -> Result<Option<Pattern>, CoreError> {
+    let (args, called): (&[Value], bool) = match spine.as_slice() {
+        [] => (&[], false),
+        [Elim::App(args)] if args.is_empty() => (&[], true),
+        [Elim::App(args)] => (args, false),
+        [Elim::App(args), Elim::App(none)] if !args.is_empty() && none.is_empty() => (args, true),
         _ => return Ok(None),
     };
     let mut levels: Vec<Lvl> = Vec::with_capacity(args.len());
@@ -1022,7 +1051,7 @@ fn pattern_of(cx: &Cx, spine: &Spine) -> Result<Option<Vec<Lvl>>, CoreError> {
         }
         levels.push(level);
     }
-    Ok(Some(levels))
+    Ok(Some(Pattern { levels, called }))
 }
 
 /// The variable one argument of a spine stands for.
@@ -1048,8 +1077,8 @@ fn spine_variable(cx: &Cx, value: &Value) -> Result<Option<Lvl>, CoreError> {
 ///
 /// The binders are the telescope of the meta's type, which is a `Pi` over the
 /// context the meta was made in. A meta of an empty context takes no binder
-/// at all, and its solution is the body itself: a `Lam` of no binder is a
-/// value that `force` would never see through.
+/// at all, and its solution is the body itself: a `Lam` of no binder would be
+/// a function of no parameter, which is another value than its result.
 fn solution_value(
     cx: &mut Cx,
     meta: MetaId,
@@ -1118,6 +1147,36 @@ mod tests {
         assert!(matches!(value, Value::Nat(_)));
     }
 
+    /// `?m() = 5`, with `?m` of an empty context, solves `?m` with the
+    /// function of no parameter that gives 5, and not with 5.
+    #[test]
+    fn a_meta_called_with_no_argument_is_solved_with_a_function() {
+        let p = Prelude::new(true);
+        let mut b = p.b;
+        let u64_ty = b.sort();
+        let fun_ty = b.pi(&[], u64_ty);
+        let mut cx = b.take_cx();
+        let ty = eval(&cx, &Env::empty(), fun_ty).unwrap_or(Value::U64(0));
+        let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
+        let nowhere = BTreeMap::new();
+        let mut solver = Solver::new(&nowhere);
+        let at = ConvAt {
+            depth: Lvl(0),
+            mode: ConvMode::Full,
+            origin: Origin::CHECKER,
+        };
+        let spine = vec![Elim::App(Args::from(Vec::new()))];
+        let answer = solver.flex(&mut cx, at, (meta, &spine), &Value::U64(5));
+        assert!(matches!(answer, Ok(Some(Conv::Equal))), "{answer:?}");
+        let solution = cx.metas().lookup(meta).cloned();
+        let Some(Value::Lam(closure)) = solution else {
+            panic!("the solution is a function: {solution:?}");
+        };
+        assert_eq!(cx.store().telescope_len(closure.telescope), 0);
+        let called = lus_core::eval::apply(&cx, Value::Lam(closure), Args::from(Vec::new()));
+        assert!(matches!(called, Ok(Value::U64(5))), "{called:?}");
+    }
+
     /// A spine with a binder but a type that is no `Pi` is a fault of the
     /// compiler and not a panic.
     #[test]
@@ -1145,14 +1204,39 @@ mod tests {
             let args: Vec<Value> = levels.iter().map(|&l| Value::var(Lvl(l))).collect();
             vec![Elim::App(Args::from(args))]
         };
+        let pattern = |levels: &[u32], called: bool| Pattern {
+            levels: levels.iter().map(|&l| Lvl(l)).collect(),
+            called,
+        };
         assert_eq!(
             pattern_of(&cx, &variables(&[0, 1])),
-            Ok(Some(vec![Lvl(0), Lvl(1)]))
+            Ok(Some(pattern(&[0, 1], false)))
         );
         // The same variable twice is no pattern.
         assert_eq!(pattern_of(&cx, &variables(&[0, 0])), Ok(None));
         // Nothing applied at all is the pattern of no binder.
-        assert_eq!(pattern_of(&cx, &Spine::new()), Ok(Some(Vec::new())));
+        assert_eq!(
+            pattern_of(&cx, &Spine::new()),
+            Ok(Some(pattern(&[], false)))
+        );
+        // A call with no argument is a call, and not the meta alone.
+        assert_eq!(
+            pattern_of(&cx, &variables(&[])),
+            Ok(Some(pattern(&[], true)))
+        );
+        // The same after the context.
+        let mut then_called = variables(&[1, 0]);
+        then_called.push(Elim::App(Args::from(Vec::new())));
+        assert_eq!(
+            pattern_of(&cx, &then_called),
+            Ok(Some(pattern(&[1, 0], true)))
+        );
+        // Two calls with no argument are no pattern.
+        let twice = vec![
+            Elim::App(Args::from(Vec::new())),
+            Elim::App(Args::from(Vec::new())),
+        ];
+        assert_eq!(pattern_of(&cx, &twice), Ok(None));
         // A projection on a meta is no pattern.
         let projected = vec![Elim::Proj(0, Name(0))];
         assert_eq!(pattern_of(&cx, &projected), Ok(None));

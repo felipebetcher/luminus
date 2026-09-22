@@ -1,0 +1,52 @@
+variant Dec { yes; no; }
+symbol puts(ptr) -> int
+string s0 = "fourteen"
+string s1 = "not fourteen"
+
+function main_dmain() -> () {
+b0():
+    v0 = const 2
+    v1 = code main_dmain_dlambda_d0
+    v2 = code main_dmain_dlambda_d1
+    v3 = call main_dcall0_d1(v2)
+    v4 = call main_dseven()
+    v5 = callcode v1(v0) : (i64) -> (i64)
+    v6 = add nowrap v4, v5
+    v7 = add nowrap v6, v3
+    v8 = const 14
+    v9 = equal v7, v8 : Dec
+    switch v9 { yes => b1, no => b2 }
+b1():
+    v10 = string s0
+    v11 = callsymbol puts(v10)
+    return
+b2():
+    v12 = string s1
+    v13 = callsymbol puts(v12)
+    return
+}
+
+function main_dmain_dlambda_d0(v0: i64) -> (i64) {
+b0(v0: i64):
+    return v0
+}
+
+function main_dmain_dlambda_d1() -> (i64) {
+b0():
+    v0 = const 5
+    return v0
+}
+
+function main_dcall0_d1(v0: code) -> (i64) {
+b0(v0: code):
+    v1 = callcode v0() : () -> (i64)
+    return v1
+}
+
+function main_dseven() -> (i64) {
+b0():
+    v0 = const 7
+    return v0
+}
+
+main = main_dmain

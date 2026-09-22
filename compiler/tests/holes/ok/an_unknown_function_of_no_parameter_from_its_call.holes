@@ -1,0 +1,3 @@
+hole compiler/tests/holes/ok/an_unknown_function_of_no_parameter_from_its_call/main.lus:19:5
+  goal Lt(6, pow2_64)
+  decided

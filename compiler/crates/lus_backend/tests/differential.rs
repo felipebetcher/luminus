@@ -1726,8 +1726,9 @@ choose = function (* a: u64, decided: Dec(Lt(nat(a), 10))) -> u64 {{
 
 #[test]
 fn a_call_with_no_argument_is_a_call_in_the_core() {
-    // `three()` is 3, but the core evaluates it to `three` itself, so the
-    // equation is refused and printed as `Eq(Nat, three, 3)`.
+    // `three()` is a call of a function of no parameter, and the core runs
+    // its body: it is 3, so `refl` proves the equation (`lang.md` 2.3).
+    // `three` alone is the function, which is no number.
     let text = format!(
         "import effects (World, puts);
 
@@ -1743,7 +1744,9 @@ same: Eq(Nat, three(), 3) = refl;
 
 #[test]
 fn a_sum_over_a_binding_of_two_thousand_checks() {
-    // With 1500 in place of 2000 it checks; with 2000 it is LUS9002.
+    // A closed `Nat` is binary (`lang.md` 2.11), so the size of the literal
+    // costs nothing: the hole of `first + second` checks at 2000 as it does
+    // at 2, and nothing unfolds `add` one `succ` at a time.
     let text = format!(
         "import effects (World, puts);
 
@@ -1760,8 +1763,9 @@ sum = function (* start: u64) -> u64 {{
 #[test]
 fn a_loop_state_mentioned_by_an_unused_binding_checks() {
     // `unused` is `0`, so what it mentions is not a use at runtime, and
-    // `total` is used once on the way out and never on the way back to the top: it is
-    // `*` by `lang.md` 1.2. The checker infers `1` and refuses it (LUS4001).
+    // `total` is used once on the way out and never on the way back to the
+    // top. That is not once on every path, so it is `*` by `lang.md` 1.2, and
+    // the program checks.
     let text = format!(
         "import effects (World, puts);
 
