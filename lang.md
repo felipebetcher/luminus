@@ -1053,7 +1053,10 @@ position. Proofs come from five places:
 - an `axiom` whose type is a proposition: an assumption about the machine,
   such as `u64_bound`. These are the only unproved statements in a program;
 - a hole `_`, for what the checker decides: linear arithmetic (section 3.1),
-  equalities (3.2) and `NoSize` (3.3).
+  equalities (3.2) and `NoSize` (3.3). A hole whose type is a function type
+  to one of those is decided the same way, under the parameters, which are
+  hypotheses like the rest of the scope: `flat: function (shares: Nat) ->
+  NoSize(R(shares))` in `pool.lus` takes `_`.
 
 Carrying a proof next to a value is a tuple with a `0` field:
 `tuple out (* got: T, same: Eq(T, out.got, stored))`. It erases to just the
@@ -1603,6 +1606,7 @@ Recorded so the reasoning survives.
 | A runtime unknown is solved only by what holds where it stands | In the branch where `b` is `a`, `?m = succ(a)` and `?m = succ(b)` are the same equation, and outside it they are two programs. An erased unknown may take either: it is checked and never runs. A runtime one that takes either makes what runs depend on how an equation was spelled. So it waits, and "cannot infer" asks the writer for the value. |
 | Inside a constructor only the parameters of the type are names | A field of a constructor is kept under the parameters, which every value of the type shares. An index differs from value to value, so its name in the header could only mean a hidden field of each constructor that uses it. Hidden fields are what this language does not have: the constructor writes `k: Nat` and the reader sees it. |
 | A constructor has one branch, and a nested pattern covers its type alone | Branches that overlap on a constructor (`succ(zero)`, `succ(succ(k))`) need a pattern matrix, whose output no longer looks like what was written. One branch for each constructor keeps the core `match` the source `match`, and the writer of the inner case analysis sees it as a `match`. |
+| A hole of a function type to a proposition is decided under its parameters | `pool.new` asks for `flat: function (shares: Nat) -> NoSize(R(shares))`, a fact about every `shares`. Writing a lambda around `_` says nothing the type does not say already, and the parameters are hypotheses like the variables in scope, which the decision already reads. |
 | A function with a `1` or `*` parameter is never inferred erased | Inference exists so that a lemma, whose parameters carry no mark, needs no keyword. A marked parameter says the opposite: uses are counted, so the function runs. Reporting the three erased kinds there puts the error at the mistake. Left to inference, the mistake would erase the function, then each caller in turn, and surface far away or never, since `main` itself takes `1 world`. |
 
 ## 8. Open
