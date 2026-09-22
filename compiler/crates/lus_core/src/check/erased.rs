@@ -11,7 +11,9 @@
 //! its type and its result have no size, and is erased when one of them has
 //! one (`lang.md` 1.2). That is no error, unless a mark says the axiom was
 //! written to run: then it is LUS6001 at the declaration, with the parameter
-//! or the result and why its type has a size (`lang.md` 2.2).
+//! or the result and why its type has a size, and the axiom is not erased
+//! but read as if it produced no code, so that its callers report only their
+//! own errors (`lang.md` 2.2).
 //!
 //! A definition that is erased makes every runtime mention of it an error in
 //! turn, so the globals of one cycle are counted again until nothing changes.
@@ -109,12 +111,16 @@ pub fn check_group(
             GlobalKind::Extern => {}
             GlobalKind::Axiom => {
                 if let Some(sized) = axiom_size(cx, levels, decl.ty, no_size)? {
-                    set_erased(info, id, true);
-                    causes.push((id, sized.cause));
-                    // A mark says the axiom was meant to run, so being erased
-                    // is not what the writer asked for (`lang.md` 2.2).
+                    // A mark says the axiom was meant to run, so handling a
+                    // value with a size is an error at its declaration, and it
+                    // is then read as if it produced no code: it is not
+                    // erased, and a caller is checked against its declared
+                    // type and reports only its own errors (`lang.md` 2.2).
                     if written_to_run(cx, decl.ty)? {
                         member.own.push(handles_a_size(sized));
+                    } else {
+                        set_erased(info, id, true);
+                        causes.push((id, sized.cause));
                     }
                 }
             }

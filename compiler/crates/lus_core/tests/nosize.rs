@@ -12,11 +12,12 @@ use lus_core::check::nosize::{
     NoSize, SizeReason, SizedField, UnifyingCtors, covers, is_hypothesis, no_size, no_size_at,
 };
 use lus_core::error::{CoreError, MAX_DEPTH};
-use lus_core::eval::{Cx, eval};
-use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, TermId, TypeConId};
+use lus_core::eval::{Cx, apply, eval};
+use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
+use lus_core::meta::MetaMode;
 use lus_core::signature::GlobalKind;
-use lus_core::term::Unfold;
+use lus_core::term::{Binder, Unfold};
 use lus_core::testing::{Builder, Prelude};
 use lus_core::value::{Env, Head, Value};
 
@@ -975,4 +976,167 @@ fn a_family_whose_parameter_is_not_in_its_subject_covers_nothing() {
     let three = f.p.b.nat_lit(3);
     let ty = f.of(one, &[three]);
     assert!(!covered(f, hypothesis, ty, 0));
+}
+
+/// `extern name: function (binders) -> Type;` in the fixture, one more family
+/// with a size.
+fn declare_family(f: &mut Family, name: &str, binders: &[Binder]) -> GlobalId {
+    let sort = f.p.b.sort();
+    let ty = f.p.b.pi(binders, sort);
+    f.p.b
+        .declare_global(name, ty, None, Unfold::Transparent, GlobalKind::Extern)
+}
+
+/// `extern K: function (T: Type, a: Nat, b: Nat) -> Type;`, a family whose
+/// first argument is a sort, so that comparing it records level equalities.
+fn sorted_family(f: &mut Family) -> GlobalId {
+    let sort = f.p.b.sort();
+    let t = f.p.b.erased("T", sort);
+    let nat = f.p.nat_ty;
+    let a = f.p.b.erased("a", nat);
+    let c = f.p.b.erased("b", nat);
+    declare_family(f, "K", &[t, a, c])
+}
+
+/// `function (s: Nat) -> NoSize(K(Type, s, s))` against `K(Type, 3, last)`,
+/// where each `Type` has a level of its own. It gives whether the hypothesis
+/// covers the type, and how many level constraints the graph gained.
+fn sorted_match(last: u64) -> (bool, u32) {
+    let mut f = family();
+    let k = sorted_family(&mut f);
+    let hypothesis = f.hypothesis(|f| {
+        let sort = f.p.b.sort();
+        let (s, again) = (f.p.b.var(0), f.p.b.var(0));
+        f.of(k, &[sort, s, again])
+    });
+    let sort = f.p.b.sort();
+    let (three, last) = (f.p.b.nat_lit(3), f.p.b.nat_lit(last));
+    let ty = f.of(k, &[sort, three, last]);
+    let (mut cx, mut levels, values) = settle(f.p.b, &[hypothesis, ty], 0);
+    let (hypothesis, ty) = (at(&values, 0), at(&values, 1));
+    let before = levels.edge_count();
+    let answer = ok(covers(&mut cx, &mut levels, Lvl(0), &hypothesis, &ty, 0));
+    (answer, levels.edge_count() - before)
+}
+
+#[test]
+fn a_match_that_fails_leaves_the_level_graph_as_it_was() {
+    // The two sorts are compared first, and conversion says they are equal
+    // by recording their two levels as equal. The match then fails at the
+    // second `s`, since `3` is not `4`, and what it recorded on the way is
+    // taken back: the hypothesis covers nothing, so it says nothing of the
+    // levels either.
+    assert_eq!(sorted_match(4), (false, 0));
+}
+
+#[test]
+fn a_match_that_holds_records_the_levels_of_the_last_comparison_only() {
+    // The same match with `3` in both places holds. The instance is compared
+    // with the type once more, and that comparison is what writes the
+    // equality of the two levels: its two edges, once.
+    assert_eq!(sorted_match(3), (true, 2));
+}
+
+#[test]
+fn a_subject_of_another_head_covers_nothing() {
+    // `function (s: Nat) -> NoSize(Q(s))` against `P(3, 3)`.
+    let mut f = family();
+    let (one, two) = (f.one, f.two);
+    let hypothesis = f.hypothesis(|f| {
+        let s = f.p.b.var(0);
+        f.of(one, &[s])
+    });
+    let (three, again) = (f.p.b.nat_lit(3), f.p.b.nat_lit(3));
+    let ty = f.of(two, &[three, again]);
+    assert!(!covered(f, hypothesis, ty, 0));
+}
+
+#[test]
+fn an_unknown_under_a_lambda_is_refused() {
+    // `extern L: function (a: Nat, f: function (x: Nat) -> Nat) -> Type;`
+    // `function (s: Nat) -> NoSize(L(s, function (x: Nat) { s }))` against
+    // `L(3, function (x: Nat) { 3 })`. With `s = 3` the instance would be the
+    // type, and yet a first-order match does not go under a binder.
+    let mut f = family();
+    let nat = f.p.nat_ty;
+    let a = f.p.b.erased("a", nat);
+    let x = f.p.b.binder(Mark::Many, "x", nat);
+    let arrow = f.p.b.pi(&[x], nat);
+    let g = f.p.b.erased("f", arrow);
+    let l = declare_family(&mut f, "L", &[a, g]);
+    let hypothesis = f.hypothesis(|f| {
+        let s = f.p.b.var(0);
+        let nat = f.p.nat_ty;
+        let x = f.p.b.binder(Mark::Many, "x", nat);
+        // Under `s` and `x`, `s` is index 1.
+        let inner = f.p.b.var(1);
+        let lam = f.p.b.lam(&[x], inner);
+        f.of(l, &[s, lam])
+    });
+    let three = f.p.b.nat_lit(3);
+    let x = f.p.b.binder(Mark::Many, "x", nat);
+    let inner = f.p.b.nat_lit(3);
+    let lam = f.p.b.lam(&[x], inner);
+    let ty = f.of(l, &[three, lam]);
+    assert!(!covered(f, hypothesis, ty, 0));
+}
+
+#[test]
+fn an_unknown_under_a_function_type_is_refused() {
+    // `extern F: function (a: Nat, T: Type) -> Type;`
+    // `function (s: Nat) -> NoSize(F(s, function (x: Q(s)) -> Nat))` against
+    // `F(3, function (x: Q(3)) -> Nat)`: a function type is no first-order
+    // shape either.
+    let mut f = family();
+    let one = f.one;
+    let nat = f.p.nat_ty;
+    let a = f.p.b.erased("a", nat);
+    let sort = f.p.b.sort();
+    let t = f.p.b.erased("T", sort);
+    let former = declare_family(&mut f, "F", &[a, t]);
+    let hypothesis = f.hypothesis(|f| {
+        let s = f.p.b.var(0);
+        let again = f.p.b.var(0);
+        let domain = f.of(one, &[again]);
+        let x = f.p.b.binder(Mark::Many, "x", domain);
+        let nat = f.p.nat_ty;
+        let arrow = f.p.b.pi(&[x], nat);
+        f.of(former, &[s, arrow])
+    });
+    let three = f.p.b.nat_lit(3);
+    let again = f.p.b.nat_lit(3);
+    let domain = f.of(one, &[again]);
+    let x = f.p.b.binder(Mark::Many, "x", domain);
+    let arrow = f.p.b.pi(&[x], nat);
+    let ty = f.of(former, &[three, arrow]);
+    assert!(!covered(f, hypothesis, ty, 0));
+}
+
+#[test]
+fn a_meta_in_the_type_is_refused_where_the_subject_has_a_shape() {
+    // `function (s: Nat) -> NoSize(Q(succ(s)))` against `Q(?m)`: nothing says
+    // yet what `?m` is, so no `s` can be read off it.
+    let mut f = family();
+    let one = f.one;
+    let hypothesis = f.hypothesis(|f| {
+        let s = f.p.b.var(0);
+        let next = f.p.successor(s);
+        f.of(one, &[next])
+    });
+    let head = f.p.b.global(one);
+    let nat = f.p.nat;
+    let (mut cx, mut levels, values) = settle(f.p.b, &[hypothesis, head], 0);
+    let (hypothesis, head) = (at(&values, 0), at(&values, 1));
+    let ty = Value::TypeCon(nat, Vec::new().into());
+    let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
+    let unknown = Value::Flex(meta, Vec::new());
+    let ty = ok(apply(&cx, head, vec![unknown].into()));
+    assert!(!ok(covers(
+        &mut cx,
+        &mut levels,
+        Lvl(0),
+        &hypothesis,
+        &ty,
+        0
+    )));
 }

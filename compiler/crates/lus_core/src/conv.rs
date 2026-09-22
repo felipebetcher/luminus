@@ -406,19 +406,25 @@ impl Conversion<'_> {
     /// unfolds to. The side that unfolds to a meta goes first; otherwise the
     /// left does, and the next call of `values` unfolds the right if it is
     /// still in the way.
+    ///
+    /// When both sides unfold to the same meta, the two forced sides are
+    /// compared as they are: the meta against itself is decided by its
+    /// arguments, and handing it the other side's call instead would ask a
+    /// handler to solve a meta with a call that holds it.
     fn unfolded(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
         let left_glued = matches!(left, Value::Unfold(..));
         let right_glued = matches!(right, Value::Unfold(..));
         if left_glued && right_glued {
             let forced = force_at(self.cx, left.clone(), at.rec)?;
-            if matches!(forced, Value::Flex(..)) {
-                return self.values(at, &forced, right);
-            }
             let other = force_at(self.cx, right.clone(), at.rec)?;
-            if matches!(other, Value::Flex(..)) {
-                return self.values(at, left, &other);
+            match (&forced, &other) {
+                (Value::Flex(one, _), Value::Flex(two, _)) if one == two => {
+                    return self.values(at, &forced, &other);
+                }
+                (Value::Flex(..), _) => return self.values(at, &forced, right),
+                (_, Value::Flex(..)) => return self.values(at, left, &other),
+                _ => return self.values(at, &forced, right),
             }
-            return self.values(at, &forced, right);
         }
         if left_glued {
             let forced = force_at(self.cx, left.clone(), at.rec)?;

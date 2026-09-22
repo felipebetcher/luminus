@@ -613,6 +613,14 @@ impl Decide<'_> {
     /// A goal `Eq(T, a, b)` at a `T` that is not `Nat` (`lang.md` 3.2):
     /// congruence closure over the equalities in scope, with the arithmetic
     /// asked about each pair of `Nat` leaves.
+    ///
+    /// Every value is read as far as it computes. When one of them, goal or
+    /// hypothesis, computes deeper than the checker goes, it is left out. A
+    /// proof found without it rests on fewer facts and stands. When there is
+    /// none, the whole closure is read again with every value as it was
+    /// written, and that reading is the answer: a goal cut at one place and a
+    /// hypothesis cut at another never meet, where the same values all read
+    /// folded may. The two readings never mix.
     fn equality_hole(
         &self,
         cx: &mut Cx,
@@ -621,18 +629,46 @@ impl Decide<'_> {
         goal: (&Value, &Value, &Value),
         parts: &Parts,
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
+        let noted = scope.notes.borrow().len();
+        if let Some(made) = self.equality_reading(cx, levels, scope, goal, parts, Terms::new())? {
+            return Ok(made);
+        }
+        // The limits the computed reading met say nothing about the answer,
+        // which is the folded reading's alone.
+        scope.notes.borrow_mut().truncate(noted);
+        match self.equality_reading(cx, levels, scope, goal, parts, Terms::folded())? {
+            Some(made) => Ok(made),
+            None => Ok(Err(self.difference(cx, levels, scope, goal)?)),
+        }
+    }
+
+    /// One reading of an equality goal, with the table it is read into. It
+    /// gives nothing when the reading computes, some value of it went too
+    /// deep, and the goal was not proved: the goal is then to be read again
+    /// folded.
+    fn equality_reading(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        goal: (&Value, &Value, &Value),
+        parts: &Parts,
+        terms: Terms,
+    ) -> Result<Option<Result<Value, Box<HoleError>>>, CoreError> {
         let (ty, left, right) = goal;
-        let mut run = self.closure_of(cx, levels, scope, true)?;
-        let (Some(from), Some(to)) = (
-            self.curried(cx, levels, scope, &mut run, left)?,
-            self.curried(cx, levels, scope, &mut run, right)?,
-        ) else {
-            return Ok(Err(self.difference(
+        let mut run = self.closure_of(cx, levels, scope, true, terms)?;
+        let from = self.curried(cx, levels, scope, &mut run, left)?;
+        let to = self.curried(cx, levels, scope, &mut run, right)?;
+        let (Some(from), Some(to)) = (from, to) else {
+            if run.cut() {
+                return Ok(None);
+            }
+            return Ok(Some(Err(self.difference(
                 cx,
                 levels,
                 scope,
                 (ty, left, right),
-            )?));
+            )?)));
         };
         if !run.closure.same(from, to) {
             self.arithmetic_leaves(cx, levels, scope, &mut run, (left, right))?;
@@ -660,15 +696,18 @@ impl Decide<'_> {
                         .add(Term::Lam(telescope, term), Origin::CHECKER),
                     _ => term,
                 };
-                return Ok(Ok(eval_at(cx, &Env::empty(), term, 0)?));
+                return Ok(Some(Ok(eval_at(cx, &Env::empty(), term, 0)?)));
             }
         }
-        Ok(Err(self.difference(
+        if run.cut() {
+            return Ok(None);
+        }
+        Ok(Some(Err(self.difference(
             cx,
             levels,
             scope,
             (ty, left, right),
-        )?))
+        )?)))
     }
 
     /// A goal `NoSize(T)` (`lang.md` 3.3).
@@ -947,18 +986,43 @@ impl Decide<'_> {
         if atoms.len() < 2 {
             return Ok(Vec::new());
         }
-        let mut run = self.closure_of(cx, levels, scope, false)?;
+        // As for an equality goal: read computed, and read everything again
+        // folded when some value went too deep and the computed reading
+        // identified no pair (`lang.md` 3.2).
+        let noted = scope.notes.borrow().len();
+        if let Some(found) = self.atoms_reading(cx, levels, scope, &atoms, Terms::new())? {
+            return Ok(found);
+        }
+        scope.notes.borrow_mut().truncate(noted);
+        Ok(self
+            .atoms_reading(cx, levels, scope, &atoms, Terms::folded())?
+            .unwrap_or_default())
+    }
+
+    /// One reading of the atoms of a problem, with the table it is read into.
+    /// It gives nothing when the reading computes, some value of it went too
+    /// deep, and no pair was identified. A pair it did identify rests on fewer
+    /// facts and stands.
+    fn atoms_reading(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        atoms: &[Value],
+        terms: Terms,
+    ) -> Result<Option<Vec<(TermId, Value)>>, CoreError> {
+        let mut run = self.closure_of(cx, levels, scope, false, terms)?;
         if run.reasons.hypotheses.is_empty() {
-            return Ok(Vec::new());
+            return Ok((!run.cut()).then(Vec::new));
         }
         let mut nodes = Vec::with_capacity(atoms.len());
-        for atom in &atoms {
+        for atom in atoms {
             let node = self.curried(cx, levels, scope, &mut run, atom)?;
             nodes.push(node);
         }
         let builtins = *cx.signature().builtins();
         let Some(nat) = builtins.nat else {
-            return Ok(Vec::new());
+            return Ok(Some(Vec::new()));
         };
         let nat = Value::TypeCon(nat, Vec::new().into());
         let mut found = Vec::new();
@@ -987,7 +1051,10 @@ impl Decide<'_> {
                 found.push((term, equation(cx, &nat, a, b)));
             }
         }
-        Ok(found)
+        if found.is_empty() && run.cut() {
+            return Ok(None);
+        }
+        Ok(Some(found))
     }
 
     // ---- congruence closure --------------------------------------------------
@@ -1018,20 +1085,22 @@ impl Decide<'_> {
     }
 
     /// The closure over every equality in scope, with the proof term of each
-    /// one (`lang.md` 3.2).
+    /// one (`lang.md` 3.2), read into the table it is given.
     fn closure_of(
         &self,
         cx: &mut Cx,
         levels: &mut LevelGraph,
         scope: &Scope,
         at_nat: bool,
+        terms: Terms,
     ) -> Result<Run, CoreError> {
         let builtins = *cx.signature().builtins();
         let mut run = Run {
             closure: Closure::new(),
-            terms: Terms::new(),
+            terms,
             reasons: Reasons::new(),
             locals: locals_of(scope),
+            too_deep: false,
         };
         for fact in &scope.facts {
             let Some((ty, left, right)) = sides_of_equation(cx, &fact.ty)? else {
@@ -1582,16 +1651,26 @@ struct Run {
     terms: Terms,
     reasons: Reasons,
     locals: Locals,
+    /// Whether some value went deeper than the checker goes on its way in.
+    too_deep: bool,
 }
 
 impl Run {
+    /// Whether this run computes and some value of it went too deep, so that
+    /// the closure is to be read again folded. A folded run that goes too
+    /// deep only leaves the value out, as [`Run::add`] says.
+    fn cut(&self) -> bool {
+        self.too_deep && !self.terms.is_folded()
+    }
+
     /// Puts one value into the closure.
     ///
     /// The closure reads values in normal form (`lang.md` 3.2), and an open
     /// call of a recursive function has none: `length(items)` computes to a
     /// `match` that holds `length(tail)` again, without end. Such a value is
     /// left out, so the closure says less about the goal, which can lose a
-    /// proof and can never make one up.
+    /// proof and can never make one up. The run remembers it, since a run
+    /// that computes is then read again folded (`Run::cut`).
     fn add(
         &mut self,
         cx: &mut Cx,
@@ -1609,7 +1688,10 @@ impl Run {
             depth,
         ) {
             Ok(node) => Ok(Some(node)),
-            Err(CoreError::TooDeep) => Ok(None),
+            Err(CoreError::TooDeep) => {
+                self.too_deep = true;
+                Ok(None)
+            }
             Err(error) => Err(error),
         }
     }

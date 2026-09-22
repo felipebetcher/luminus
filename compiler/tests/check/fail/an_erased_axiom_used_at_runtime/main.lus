@@ -1,0 +1,13 @@
+// An axiom with no mark is for the checker only (lang.md 2.2). `seed` gives a
+// `u64`, which has eight bytes, and an axiom produces no code, so it is
+// erased and may only be mentioned in erased positions. That is no error at
+// the declaration, since no mark says it was written to run.
+// `bad` marks `x` with `*`, so it is never inferred erased, and it returns
+// `seed` at runtime: the second of the three kinds (lang.md 1.2). The error
+// shows the result of `seed` that has a size. The marker is on the mention.
+
+axiom seed: u64;
+
+bad = function (* x: u64) -> u64 {
+    seed;   //~ ERROR LUS4002
+};

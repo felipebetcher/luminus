@@ -309,6 +309,54 @@ pub use_it = function (* a: u64, * b: u64, * xs: List(u64), known: Eq(u64, a, b)
     assert!(body.contains("cong("), "{body}");
 }
 
+#[test]
+fn a_proof_the_computed_reading_finds_stands_beside_a_value_too_deep() {
+    // `big` speaks of `replicate(16384, 0)`, which computes deeper than the
+    // checker goes, so the closure leaves it out. The goal holds by
+    // computation alone: `append(cons(a, nil), xs)` is `cons(a, xs)`. Read
+    // as written, the two sides have different heads and nothing joins them,
+    // so the hole is decided only because the proof of the computed reading
+    // is kept (`lang.md` 3.2).
+    let out = run(&format!(
+        "{LISTS}
+pub use_it = function (
+    * a: u64,
+    * xs: List(u64),
+    other: List(Nat),
+    big: Eq(List(Nat), other, replicate(16384, 0)),
+) -> Nat {{
+    lemma(append(cons(a, nil), xs), cons(a, xs), _);
+}};
+"
+    ));
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+    // The two sides are one node of the closure, so the proof is `refl` and
+    // reads no hypothesis. `big` stands in the parameters only.
+    let body = body_of(&out, "use_it");
+    let call = body.split_once(") { ").map_or("", |(_, call)| call);
+    assert!(call.contains("refl("), "{body}");
+    assert!(!call.contains("big"), "{body}");
+}
+
+#[test]
+fn a_goal_the_computed_reading_cannot_decide_is_read_again_folded() {
+    // Here the goal itself holds `replicate(16384, 0)`, so the computed
+    // reading leaves a side out and proves nothing. Read as written, `big`
+    // joins `other` with that call, and `cons(1, _)` of both is congruence:
+    // the folded reading decides it, with `big` in the proof.
+    let out = run("\
+pub deep = function (other: List(Nat), big: Eq(List(Nat), other, replicate(16384, 0)))
+    -> Eq(List(Nat), cons(1, other), cons(1, replicate(16384, 0))) {
+    _;
+};
+");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+    let body = body_of(&out, "deep");
+    assert!(body.contains("big"), "{body}");
+}
+
 // ---- no size (lang.md 3.3) ---------------------------------------------------
 
 #[test]

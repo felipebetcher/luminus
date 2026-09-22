@@ -66,6 +66,14 @@ impl LevelCycle {
     }
 }
 
+/// A point in the history of a [`LevelGraph`], which the graph can be taken
+/// back to: how many levels and how many constraints it held.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LevelMark {
+    levels: usize,
+    edges: usize,
+}
+
 /// The constraints between the universe levels of one program.
 ///
 /// Levels are made by [`LevelGraph::fresh`], constraints by the `add_*`
@@ -119,6 +127,32 @@ impl LevelGraph {
         }
         self.add(a, b, false, origin)?;
         self.add(b, a, false, origin)
+    }
+
+    /// The point the graph stands at now, for [`LevelGraph::rewind`].
+    pub fn mark(&self) -> LevelMark {
+        LevelMark {
+            levels: self.out.len(),
+            edges: self.edges.len(),
+        }
+    }
+
+    /// Takes back every level and every constraint added since `mark`. A
+    /// comparison that only asks, and whose answer may be thrown away, leaves
+    /// nothing behind this way, at the cost of what it added and no more.
+    pub fn rewind(&mut self, mark: LevelMark) {
+        if mark.edges >= self.edges.len() && mark.levels >= self.out.len() {
+            return;
+        }
+        // Each list holds places in the order the edges were added, so the
+        // place of an edge taken back is at the end of the list it leaves.
+        for edge in self.edges.iter().skip(mark.edges) {
+            if let Some(list) = self.out.get_mut(edge.from.index() as usize) {
+                list.pop();
+            }
+        }
+        self.edges.truncate(mark.edges);
+        self.out.truncate(mark.levels);
     }
 
     /// How many levels the graph holds.
@@ -709,5 +743,36 @@ mod tests {
         assert_eq!(graph.add_le(at(&ids, 1), at(&ids, 0), Origin(2)), Ok(()));
         assert_eq!(graph.add_lt(at(&ids, 1), at(&ids, 2), Origin(3)), Ok(()));
         assert_eq!(graph.check(), Ok(()));
+    }
+
+    #[test]
+    fn a_rewind_takes_back_what_came_after_the_mark_and_nothing_before() {
+        let mut graph = LevelGraph::new();
+        let ids = levels(&mut graph, 2);
+        assert_eq!(graph.add_le(at(&ids, 0), at(&ids, 1), Origin(1)), Ok(()));
+        let mark = graph.mark();
+        // A level and a cycle through a `<`, both after the mark.
+        let later = graph.fresh();
+        assert_eq!(graph.add_lt(at(&ids, 1), at(&ids, 0), Origin(2)), Ok(()));
+        assert_eq!(graph.add_le(at(&ids, 0), later, Origin(3)), Ok(()));
+        assert!(graph.check().is_err());
+        graph.rewind(mark);
+        assert_eq!(graph.mark(), mark);
+        assert_eq!(graph.level_count(), 2);
+        assert_eq!(graph.edge_count(), 1);
+        assert_eq!(graph.check(), Ok(()));
+        // The lists of the edges that leave each level were taken back too,
+        // so the graph reads an edge added now at its own place.
+        assert_eq!(graph.add_lt(at(&ids, 1), at(&ids, 0), Origin(4)), Ok(()));
+        let Err(cycle) = graph.check() else {
+            panic!("the cycle added after the rewind has to fail")
+        };
+        assert_real_cycle(&graph, &cycle);
+        assert_eq!(cycle.strict_edge().origin, Origin(4));
+        assert_eq!(cycle.len(), 2);
+        // A rewind to where the graph already stands changes nothing.
+        let now = graph.mark();
+        graph.rewind(now);
+        assert_eq!(graph.edge_count(), 2);
     }
 }

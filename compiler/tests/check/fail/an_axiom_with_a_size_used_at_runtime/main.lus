@@ -1,14 +1,15 @@
-// An axiom is not erased only when every runtime binder and the result have
-// no size (lang.md 2.2). `double` takes a `u64` at
-// `*` and returns one, and a `u64` has eight bytes, so it is erased and a
-// runtime mention of it is the second of the three kinds (lang.md 1.2). The error shows the parameter that has a
-// size. `bad` marks `x` with `*`, so it is never inferred erased and the
-// error is reported. The marker is on the mention.
-// The `*` of `double` says it was written to run as well, so the declaration
-// has an error of its own, LUS6001, with the same parameter.
+// An axiom produces no code, so it runs only when every runtime binder and
+// the result have no size (lang.md 2.2). `double` takes a `u64` at `*` and
+// returns one, and a `u64` has eight bytes. The `*` says it was written to
+// run, so that is an error at the declaration, LUS6001, with the parameter
+// that has a size.
+// The axiom is then read as if it produced no code: it keeps its declared
+// type and is not erased. `bad` calls it at runtime and is checked against
+// that type, which it meets, so the call owes nothing and the declaration
+// holds the only error.
 
 axiom double: function (* x: u64) -> u64;   //~ ERROR LUS6001
 
 bad = function (* x: u64) -> u64 {
-    double(x);   //~ ERROR LUS4002
+    double(x);
 };

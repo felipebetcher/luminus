@@ -1,0 +1,9 @@
+error[LUS4002]: an erased definition or an axiom is used at runtime
+  --> compiler/tests/check/fail/an_erased_axiom_used_at_runtime/main.lus:12:5
+   |
+12 |     seed;   //~ ERROR LUS4002
+   |     ^^^^
+   = definition: seed
+note: the result that has a size
+  --> compiler/tests/check/fail/an_erased_axiom_used_at_runtime/main.lus:9:13
+1 error

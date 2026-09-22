@@ -20,6 +20,12 @@
 //! itself does not compute"), which is the checker's own answer and sees
 //! through every definition.
 //!
+//! A value that computes deeper than the checker goes is an error here and
+//! not a value cut short. The caller leaves it out, and when what is left
+//! proves nothing it reads the whole run again into a [`Terms::folded`]
+//! table, where every call stays as it was written, so that the goal and the
+//! hypotheses are always read the same way.
+//!
 //! Congruence is taken only at the argument positions that nothing depends on
 //! (`lang.md` 3.2), so the table of those positions is read once for each head,
 //! off the telescope the signature holds. At every other position the
@@ -101,12 +107,31 @@ pub struct Terms {
     /// convertible with, and a number of its own when it is convertible with
     /// none.
     leaves: Vec<Leaf>,
+    /// Whether every value goes in as it was written, with no call read as
+    /// what it computes to. One table is read one way throughout, so that two
+    /// values of one run are never cut at different places.
+    folded: bool,
 }
 
 impl Terms {
     /// An empty table.
     pub fn new() -> Terms {
         Terms::default()
+    }
+
+    /// An empty table that reads every value as it was written: a call stays
+    /// the call, whatever it computes to. It is the reading that remains when
+    /// computing a value of the run goes deeper than the checker does.
+    pub fn folded() -> Terms {
+        Terms {
+            folded: true,
+            ..Terms::default()
+        }
+    }
+
+    /// Whether this table reads every value as it was written.
+    pub fn is_folded(&self) -> bool {
+        self.folded
     }
 
     /// The binders every value of this table stands under, once something has
@@ -264,7 +289,11 @@ impl Currying<'_> {
         // defined variables, and leaves `sub(a, b)` the call the source wrote.
         // The call is then read as what it computes to, when that is a value.
         let forced = force_at_with(self.cx, value.clone(), rec, Unfolding::No)?;
-        let forced = computed(self.cx, forced, rec)?;
+        let forced = if terms.folded {
+            forced
+        } else {
+            computed(self.cx, forced, rec)?
+        };
         let (head, kind, args) = split(&forced);
         let leaf = terms.number(self.cx, self.levels, self.depth, &head, kind)?;
         let mut node = closure.node(Shape::Const(leaf));
@@ -333,9 +362,17 @@ const MAX_UNFOLDINGS: u32 = 64;
 /// else is stuck, most often a `match` on an open variable: an open recursive
 /// call has no finite normal form, so the last call of a definition met on
 /// the way stays as it was written. A local function waiting for its
-/// arguments is left as it is, and so is a call whose unfolding goes too
-/// deep.
-fn computed(cx: &Cx, value: Value, rec: u32) -> Result<Value, CoreError> {
+/// arguments is left as it is.
+///
+/// A call whose unfolding goes deeper than the checker does is an error and
+/// not a value kept as written: the other values of the run may have been cut
+/// at another place, and a goal read one way against hypotheses read another
+/// way can fail where the folded reading of all of them decides it. The
+/// caller leaves the value out, and reads the whole run again folded when
+/// what is left proves nothing.
+///
+/// It is public so that the reading can be tested on its own.
+pub fn computed(cx: &Cx, value: Value, rec: u32) -> Result<Value, CoreError> {
     // The last call of a definition met on the way, which is what stands for
     // the value when the way ends stuck. A global whose body is a local
     // function unfolds to a call of that function first, and such a call is
@@ -349,16 +386,8 @@ fn computed(cx: &Cx, value: Value, rec: u32) -> Result<Value, CoreError> {
             _ => return Ok(written),
         };
         let at = rec.saturating_add(step);
-        let next = match work.get(cx, at) {
-            Ok(next) => next,
-            Err(CoreError::TooDeep) => return Ok(written),
-            Err(error) => return Err(error),
-        };
-        let next = match force_at_with(cx, next, at, Unfolding::No) {
-            Ok(next) => next,
-            Err(CoreError::TooDeep) => return Ok(written),
-            Err(error) => return Err(error),
-        };
+        let next = work.get(cx, at)?;
+        let next = force_at_with(cx, next, at, Unfolding::No)?;
         match &next {
             Value::Ctor(..) | Value::Nat(_) | Value::U64(_) | Value::Str(_) => return Ok(next),
             // A call as the source writes it has one list of arguments and

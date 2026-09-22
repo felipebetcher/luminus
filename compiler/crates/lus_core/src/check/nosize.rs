@@ -273,9 +273,21 @@ pub fn covers(
         top: Lvl(opened.base.0.saturating_add(unknowns)),
         solutions: vec![None; unknowns as usize],
     };
-    if !matcher.pattern(cx, levels, &opened.subject, ty, rec)? {
+    // The matcher compares subterms and repeated parameters by conversion,
+    // which records level equalities as it goes. It only proposes, and a
+    // match that fails at a later place must leave no equality behind, so
+    // everything it recorded is taken back. Only the last comparison below
+    // writes into the graph.
+    let mark = levels.mark();
+    let matched = matcher.pattern(cx, levels, &opened.subject, ty, rec);
+    levels.rewind(mark);
+    if !matched? {
         return Ok(false);
     }
+    // The solutions are not type-checked, and need not be: each one is a
+    // subterm of `ty`, which is well typed, taken at the position of its
+    // parameter in the subject. Nothing downstream reads them but the
+    // conversion below, which compares the instance they build with `ty`.
     let Some(solutions) = matcher.solved(cx, rec)? else {
         return Ok(false);
     };

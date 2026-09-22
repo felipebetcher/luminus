@@ -1,0 +1,18 @@
+// Both sides of an equality and every hypothesis are brought to normal form
+// before the closure reads them (lang.md 3.2). `append(cons(x, nil), r)`
+// computes to `cons(x, append(nil, r))`, and the inner call to `r`, so the
+// goal holds by computation alone. Read as written, the two sides have
+// different heads and nothing in scope joins them.
+// `big` speaks of `replicate(16384, 0)`, which computes to a list deeper than
+// the checker goes (LUS9002 is its limit), so the closure leaves it out. The
+// goal does not need it: the proof found without it rests on fewer facts and
+// stands.
+
+pub beside = function (
+    x: Nat,
+    r: List(Nat),
+    other: List(Nat),
+    big: Eq(List(Nat), other, replicate(16384, 0)),
+) -> Eq(List(Nat), append(cons(x, nil), r), cons(x, r)) {
+    _;
+};

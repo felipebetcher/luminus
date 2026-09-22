@@ -406,7 +406,7 @@ fn ids(answer: &[(GlobalId, Vec<CheckError>)]) -> Vec<GlobalId> {
 // ---- an `axiom` and an `extern` ----------------------------------------------
 
 #[test]
-fn an_axiom_whose_runtime_parameter_has_a_size_is_erased() {
+fn an_axiom_written_to_run_whose_parameter_has_a_size_says_so_and_is_not_erased() {
     let mut s = Setup::new();
     // `axiom take: function (1 x: u64) -> Heap;`
     let x = s.b.binder(Mark::One, "x", s.num);
@@ -414,10 +414,11 @@ fn an_axiom_whose_runtime_parameter_has_a_size_is_erased() {
     let take = s.b.axiom("take", ty);
     let mut run = Run::of(s);
     let answer = run.check(&[take]);
-    assert!(run.erased(take));
-    // `1` says it was written to run, so being erased is an error of its own
-    // at the declaration (`lang.md` 2.2): LUS6001, with the parameter, its
-    // type and why that type has a size.
+    // `1` says it was written to run, so handling a `u64` is an error of its
+    // own at the declaration (`lang.md` 2.2): LUS6001, with the parameter,
+    // its type and why that type has a size. The axiom is then read as if it
+    // produced no code, so it is not erased.
+    assert!(!run.erased(take));
     let error = only(&answer, take);
     assert_eq!(error.code, CheckCode::AxiomHandlesAValueWithASize);
     assert!(error.origin.is_checker());
@@ -439,12 +440,40 @@ fn an_axiom_written_to_run_whose_result_has_a_size_says_so() {
     let give = s.b.axiom("give", ty);
     let mut run = Run::of(s);
     let answer = run.check(&[give]);
-    assert!(run.erased(give));
+    assert!(!run.erased(give));
     let error = only(&answer, give);
     assert_eq!(error.code, CheckCode::AxiomHandlesAValueWithASize);
     // The result has no name, so the error shows its type and why.
     let keys: Vec<&str> = error.data.iter().map(|(key, _)| *key).collect();
     assert_eq!(keys, ["type", "reason"]);
+}
+
+#[test]
+fn a_caller_of_an_axiom_that_fails_its_size_check_reports_nothing_of_it() {
+    let mut s = Setup::new();
+    // `axiom give: function (1 h: Heap) -> u64;` and
+    // `runner: function (1 h: Heap) -> u64 = function (1 h) { give(h) };`
+    let ty = s.takes_a_heap(s.num);
+    let give = s.b.axiom("give", ty);
+    let ty = s.takes_a_heap(s.num);
+    let head = global_at(&mut s.b, give, 30);
+    let h = var(&mut s.b, 0);
+    let call = s.b.app(head, &[h]);
+    let binder = s.b.binder(Mark::One, "h", s.heap);
+    let body = s.b.lam(&[binder], call);
+    let runner = s.b.define("runner", ty, body);
+    let mut run = Run::of(s);
+    let answer = run.check(&[give]);
+    assert_eq!(
+        only(&answer, give).code,
+        CheckCode::AxiomHandlesAValueWithASize
+    );
+    // The axiom keeps its declared type and is read as if it produced no
+    // code (`lang.md` 2.2), so the call is checked against that type and the
+    // caller owes nothing for it.
+    let answer = run.check(&[runner]);
+    assert!(!run.erased(runner));
+    assert!(errors_of(&answer, runner).is_empty());
 }
 
 #[test]
@@ -1362,11 +1391,32 @@ fn a_hypothesis_whose_parameter_the_match_leaves_unbound_says_nothing() {
     });
     let mut run = Run::of(s);
     let answer = run.check(&[take]);
-    assert!(run.erased(take));
+    assert!(!run.erased(take));
     assert_eq!(
         only(&answer, take).code,
         CheckCode::AxiomHandlesAValueWithASize
     );
+}
+
+#[test]
+fn a_hypothesis_in_a_later_list_is_not_read_in_an_earlier_one() {
+    // `axiom take: function (1 x: u64) -> function (flat: NoSize(u64)) -> Heap;`
+    // A call of the first list gives `x` before any `flat` is given, so the
+    // hypothesis says nothing of it (`lang.md` 2.2): `x` has a size.
+    let mut s = Setup::new();
+    let head = with_no_size(&mut s);
+    let said = s.b.app(head, &[s.num]);
+    let flat = s.b.binder(Mark::Erased, "flat", said);
+    let inner = s.b.pi(&[flat], s.heap);
+    let x = s.b.binder(Mark::One, "x", s.num);
+    let ty = s.b.pi(&[x], inner);
+    let take = s.b.axiom("take", ty);
+    let mut run = Run::of(s);
+    let answer = run.check(&[take]);
+    let error = only(&answer, take);
+    assert_eq!(error.code, CheckCode::AxiomHandlesAValueWithASize);
+    let keys: Vec<&str> = error.data.iter().map(|(key, _)| *key).collect();
+    assert_eq!(keys, ["parameter", "type", "reason"]);
 }
 
 #[test]

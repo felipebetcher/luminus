@@ -1012,6 +1012,55 @@ fn the_same_meta_with_the_same_spine_needs_no_handler() {
     assert_eq!(run.both_ways(2, &one, &other), "stuck");
 }
 
+/// `name = function (x: Nat) -> Nat { x };`, a definition whose call unfolds
+/// to its argument.
+fn identity(p: &mut Prelude, name: &str) -> GlobalId {
+    let nat_ty = p.nat_ty;
+    let x = p.b.binder(Mark::Many, "x", nat_ty);
+    let ty = p.b.pi(&[x], nat_ty);
+    let x = p.b.binder(Mark::Many, "x", nat_ty);
+    let body = p.b.var(0);
+    let value = p.b.lam(&[x], body);
+    p.b.define(name, ty, value)
+}
+
+#[test]
+fn two_calls_that_unfold_to_the_same_meta_compare_the_meta_with_itself() {
+    let mut p = Prelude::new(true);
+    let one = identity(&mut p, "one");
+    let other = identity(&mut p, "other");
+    let (one, other) = (p.b.global(one), p.b.global(other));
+    let mut run = Run::of(p);
+    let (one, other) = (run.value(one, 0), run.value(other, 0));
+    let ty = Value::TypeCon(run.p.nat, args(Vec::new()));
+    let meta = run
+        .cx
+        .metas_mut()
+        .fresh(ty, MetaMode::Erased, Origin::CHECKER);
+    let unknown = Value::Flex(meta, Spine::new());
+    // `one(?m)` against `other(?m)`: two glued calls of different heads, so
+    // both are unfolded, and each is `?m`.
+    let left = ok(apply(&run.cx, one, args(vec![unknown.clone()])));
+    let right = ok(apply(&run.cx, other, args(vec![unknown])));
+    assert!(matches!(left, Value::Unfold(..)), "{left:?}");
+    assert!(matches!(right, Value::Unfold(..)), "{right:?}");
+    assert_eq!(run.both_ways(0, &left, &right), "equal");
+    // No handler is asked: the meta meets itself and not the other call,
+    // which holds it and would be no solution.
+    let mut handler = SolveBare { calls: Vec::new() };
+    let answer = ok(convert(
+        &mut run.cx,
+        &mut run.levels,
+        at(0),
+        &left,
+        &right,
+        &mut handler,
+    ));
+    assert_eq!(kind(&answer), "equal");
+    assert!(handler.calls.is_empty(), "{:?}", handler.calls);
+    assert!(!run.cx.metas().is_solved(meta));
+}
+
 /// `f(left, right)`, where `f` is the variable at level 0: a stuck call, so
 /// that the two arguments are compared one after the other.
 fn call_of(left: Value, right: Value) -> Value {

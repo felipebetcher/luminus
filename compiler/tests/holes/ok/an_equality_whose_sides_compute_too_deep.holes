@@ -1,0 +1,4 @@
+hole compiler/tests/holes/ok/an_equality_whose_sides_compute_too_deep/main.lus:12:5
+  goal Eq(List(Nat), cons(1, other), cons(1, replicate(16384, 0)))
+  hypothesis big: Eq(List(Nat), other, replicate(16384, 0))
+  decided
