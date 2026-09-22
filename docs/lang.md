@@ -1192,7 +1192,10 @@ hole of that type is decided by looking at `T`:
 - a tuple type has no size when every runtime field has none;
 - a `type` has no size when every runtime field of every constructor has
   none, `Self` counting as having none, and no two constructors have result
-  types that unify. `Eq`, `Acc`, `Unit`, `Empty`, `Cells` in `rc.lus` and
+  types that unify. `Self` is the former applied to the same parameters,
+  whatever its indices: `List(T)` inside `cons`, `Chain(next, tail)` inside
+  `chain_node`. `Box(u64)` inside `Box(Box(u64))` is not `Self` and is read
+  by the rules. `Eq`, `Acc`, `Unit`, `Empty`, `Cells` in `rc.lus` and
   `Chain` in `chain.lus` have no size. `Dec` has one: `yes` and `no` have the
   same result type, so it takes a tag to tell them apart;
 - a function type has a size;
@@ -1430,7 +1433,10 @@ After erasing every `0` binder and every erased definition:
   holds a value of itself, or of a type of its cycle of forward
   declarations, in a runtime field not behind a `Ptr`, like `List(T)` or
   `Nat` at runtime: a value of it would hold itself, so a record holds the
-  address of its own type and never the type. An `extern` type the
+  address of its own type and never the type. The same holds of a type
+  that holds itself at a larger type, `Nest(T)` holding `Nest(Pair(T))`:
+  its layout would never end, as a definition that calls itself at a larger
+  type never ends to monomorphize. An `extern` type the
   backend does not know has no layout either: `u64`, `Ptr` and `Str` are
   the ones it knows. This is also what
   lets `cast` compile to its argument: `Family(from)` and `Family(to)` have

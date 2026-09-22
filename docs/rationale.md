@@ -216,6 +216,8 @@ Each entry names the decision, then the reason.
 
 **A hypothesis about a family of types counts for each of its instances, found by first-order matching.** `pool.new` cannot name the one type its content has, only every `R(shares)` at once (section 3.3). Matching with the parameters of the hypothesis as the only unknowns is decided and never solves a name of the program; unification would, and "does this hypothesis cover this type" must not.
 
+**`Self` is the former at the same parameters.** Reading every application of the former as `Self` made `Box(Box(u64))` sizeless while `Box(u64)` had one word: the inner box is an argument, not the type being defined, and its `u64` is there at runtime. Indices are left free because they change from constructor to constructor by definition (`Chain(head, nil)` and `Chain(head, cons(..))` are one type).
+
 **A parameter that the matching does not bind leaves the hypothesis out.** `function (absurd: Empty) -> NoSize(u64)` can always be written and can never be applied, so counting it would make `u64` sizeless. Whether a parameter can be supplied is a question about inhabitants that the size judgment does not ask; leaving the hypothesis out loses a proof at most and never makes one up.
 
 ### 3.4 Equal types
@@ -263,6 +265,8 @@ Each entry names the decision, then the reason.
 **A binder of a family of types is monomorphized like a `Type` binder, and a type's variables are not part of an instance.** `cast` binds `1 value: Family(from)`: with `Family` left out of the instance the value has no layout, and `cast` could not compile to its argument. A family is erased (rule 3 of 1.3), so keying on it costs nothing at runtime. A type argument such as `Vec(u64, items)` names `items`, an erased variable of the caller; the layout cannot depend on it (section 5, "every runtime binder has a layout that erased values cannot change"), so folding every such variable into one placeholder gives one instance where a literal reading would give one per call site.
 
 **A type that holds itself by value in a runtime field has no layout.** `List(T)` and `Nat` are the specification of a program, not its data: a linked structure at runtime holds the address of its next node, and a count is a `u64`. A layout for them would need a hidden pointer or a hidden allocation, which the language never makes. The checker still accepts a loop over a `List` state (section 2.14 lists `length(x)` as a measure), and `lus build` refuses it with LUS6002: the split keeps the checker's rules about types and the backend's rules about memory apart.
+
+**A type that holds itself at a larger type has no layout either.** `Nest(T)` holding `Nest(Pair(T))` has a finite value at each `T` and no finite layout for the family, and a layout is computed per type: the walk would build a struct for `Nest(Pair(Pair(..)))` without end. The test mirrors polymorphic recursion (LUS6004): the former met again at a `Type` argument that strictly contains the earlier one. A `Nat` index that grows and ends (`Down(k)` choosing `Unit` at `zero`) is finite and is not refused.
 
 **Polymorphic recursion has its own code, LUS6004.** The rule was in section 5 from the start; the code names the two instances so that the writer sees which call grows the type. It is found exactly, by the stack of instances being built, and never by a bound on their number.
 
