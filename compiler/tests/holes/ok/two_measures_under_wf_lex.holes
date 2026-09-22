@@ -1,0 +1,4 @@
+open hole: compiler/tests/holes/ok/two_measures_under_wf_lex/main.lus:20:19 Lt(add(nat(col), 1), pow2_64)
+open hole: compiler/tests/holes/ok/two_measures_under_wf_lex/main.lus:20:9 Lex(Nat, Nat, Lt, Lt, (sub(nat(rows), nat(row)), sub(nat(cols), nat(sum))), (sub(nat(rows), nat(row)), sub(nat(cols), nat(col))))
+open hole: compiler/tests/holes/ok/two_measures_under_wf_lex/main.lus:18:27 Lt(add(nat(row), 1), pow2_64)
+open hole: compiler/tests/holes/ok/two_measures_under_wf_lex/main.lus:18:22 Lex(Nat, Nat, Lt, Lt, (sub(nat(rows), nat(sum)), sub(nat(cols), 0)), (sub(nat(rows), nat(row)), sub(nat(cols), nat(col))))

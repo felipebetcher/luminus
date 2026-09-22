@@ -1,0 +1,15 @@
+// The second entry of the list of lang.md 2.14 is `nat(x)` for a `u64` state.
+// This loop has no test `a < b`, so the first entry gives nothing and the
+// measure is `nat(n)`.
+// The holes: the call owes `Lt(half(nat(n)), nat(n))`, which needs `nat(n)`
+// above zero, and that comes from `differ`, the `no` branch of `==`
+// (lang.md 3.1).
+
+pub halve_down = function (* n: u64) -> u64 {
+    loop step(n) decreases _ {
+        no(differ) = n == 0 else {
+            yes(_) => n,
+        };
+        step(n / 2);
+    };
+};

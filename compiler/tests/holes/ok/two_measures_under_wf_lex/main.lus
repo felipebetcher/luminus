@@ -1,0 +1,22 @@
+// `decreases (a, b)` has two measures, the first counting more, and every call
+// owes `Lex`, which a hole decides as its two cases (lang.md 2.8 and 3.1). The
+// fuel is `wf_lex(wf_nat, wf_nat)`.
+// This walks a grid row by row and has one call of each shape: the row call
+// makes the first measure go down, and the column call leaves it as it is and
+// makes the second go down.
+// The holes: the two sums, which `more_rows` and `more_cols` bound, and the
+// two decreases.
+
+pub scan = function (* rows: u64, * cols: u64) -> u64 {
+    loop step(row: u64 = 0, col: u64 = 0)
+        decreases (sub(nat(rows), nat(row)), sub(nat(cols), nat(col)))
+    {
+        yes(more_rows) = row < rows else {
+            no(_) => row,
+        };
+        yes(more_cols) = col < cols else {
+            no(_) => step(row + 1, 0),
+        };
+        step(row, col + 1);
+    };
+};

@@ -1,0 +1,22 @@
+// Mutual recursion goes through a forward declaration (lang.md 2.2), and each
+// call inside the cycle passes a piece of the caller's parameter, so the pair
+// is structural (lang.md 2.8).
+// Each function has one hole, the bound it hands to the other: in the branch
+// where `n` is `succ(k)` the hypothesis `fits` reads `Le(succ(k), limit)` and
+// the goal is `Le(k, limit)`.
+
+odd: function (* n: Nat, * limit: Nat, fits: Le(n, limit)) -> Nat;
+
+even = function (* n: Nat, * limit: Nat, fits: Le(n, limit)) -> Nat {
+    match n {
+        zero => 0,
+        succ(k) => odd(k, limit, _),
+    };
+};
+
+odd = function (* n: Nat, * limit: Nat, fits: Le(n, limit)) -> Nat {
+    match n {
+        zero => 1,
+        succ(k) => even(k, limit, _),
+    };
+};

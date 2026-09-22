@@ -1,0 +1,2 @@
+open hole: compiler/tests/holes/ok/a_hole_under_a_motive_that_names_the_scrutinee/main.lus:11:20 Le(0, length(nil))
+open hole: compiler/tests/holes/ok/a_hole_under_a_motive_that_names_the_scrutinee/main.lus:12:44 Le(length(tail), length(cons(head, tail)))

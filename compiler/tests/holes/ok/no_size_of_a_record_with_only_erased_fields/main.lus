@@ -1,0 +1,11 @@
+// A `type` has no size when every runtime field of every constructor has none
+// and no two constructors have result types that unify (lang.md 3.3).
+// `Witness` has one constructor, so nothing has to be told apart, and both its
+// fields are erased, so there is no runtime field to weigh.
+// The one hole has the goal `NoSize(Witness(3))` and needs no hypothesis.
+
+Witness = type Witness(n: Nat) {
+    witness(small: Le(0, n), same: Eq(Nat, n, n));
+};
+
+flat: NoSize(Witness(3)) = _;

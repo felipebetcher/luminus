@@ -1,0 +1,16 @@
+// `decreases _` tries the list of lang.md 2.14 in order, and the first entry
+// is `sub(nat(b), nat(a))` for a test `a < b` with a side that leaves. Here the
+// test is `lower < upper`, its `no` side leaves, and the measure is the width
+// of the range.
+// The holes: the sum `lower + 1` needs `Lt(add(nat(lower), 1), pow2_64)`, from
+// `nonempty` and the bound on `nat(upper)`; the call owes the decrease, which
+// `nonempty` gives.
+
+pub count_up = function (* upper: u64) -> u64 {
+    loop step(lower: u64 = 0, upper) decreases _ {
+        yes(nonempty) = lower < upper else {
+            no(_) => lower,
+        };
+        step(lower + 1, upper);
+    };
+};

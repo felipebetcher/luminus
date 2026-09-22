@@ -1,0 +1,16 @@
+// `half` is interpreted: a hole reads `half(t)` as an unknown `h` with
+// `t - 2h >= 0` and `2h + 1 - t >= 0`, and no case (lang.md 3.1).
+// The one hole has the goal `Lt(half(nat(n)), nat(n))` and the hypothesis
+// `positive`, which is what rules out `n` being zero.
+
+shrinks = function (
+    * n: u64,
+    positive: Lt(0, nat(n)),
+    smaller: Lt(half(nat(n)), nat(n)),
+) -> u64 {
+    n;
+};
+
+pub probe = function (* n: u64, positive: Lt(0, nat(n))) -> u64 {
+    shrinks(n, positive, _);
+};

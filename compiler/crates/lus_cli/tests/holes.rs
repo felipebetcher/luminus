@@ -1,0 +1,438 @@
+//! The programs that exercise the holes the checker decides (`lang.md`
+//! section 3): every case of `compiler/tests/holes/`, run as
+//! `lus check --root CASE --root examples CASE/main.lus`.
+//!
+//! A case is a folder with a `main.lus` and what else it needs. The real
+//! `examples/` is the second root, so a case writes `Nat` and `Le` and gets the
+//! prelude and `machine` that every program gets.
+//!
+//! `ok/` holds programs that are right. Each one has to check, and the holes it
+//! means to exercise are the ones the run leaves open: the `open hole:` lines,
+//! with their goals, are the snapshot `NAME.holes` beside the case. Once a
+//! goal form is decided the list goes empty and the snapshot says so.
+//!
+//! `fail/` holds programs that are wrong, each with `//~ ERROR` markers on the
+//! lines that owe an error. The JSON form gives the file, the line and the code
+//! of every error, and that set has to be exactly the set the markers expect.
+//! The text form of the same run is the snapshot `NAME.expected` beside the
+//! case, so that a change of wording shows up as a diff.
+//!
+//! Write `LUS_BLESS=1` in the environment to record the snapshots again, and
+//! read each one against the source it came from before it is kept.
+
+mod support;
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+use lus_testkit::{expectations, repo_root, snapshot};
+
+/// One error as the harness compares it: the file as the repository writes it,
+/// the 1-based line of its `span.start`, and its code.
+type Found = (String, u32, String);
+
+/// The cases of `ok/` that do not check yet, each with the code that still
+/// stands in the way. They are right programs, and what they wait for is the
+/// rule of the language that fills their hole: the measure of `decreases _`
+/// (`lang.md` 2.14) and the cast between two types that differ at an argument
+/// (`lang.md` 3.4). The test asserts that this is exactly the set of cases
+/// that do not check, so a case that starts checking is seen here.
+const WAITS_OK: &[(&str, &str)] = &[
+    ("a_measure_from_a_list_state", "LUS3004"),
+    ("a_measure_from_a_nat_state", "LUS3004"),
+    ("a_measure_from_a_test_that_leaves", "LUS3004"),
+    ("a_measure_from_a_u64_state", "LUS3004"),
+    ("two_indices_that_need_equal_types", "LUS2001"),
+];
+
+/// The cases of `fail/` whose markers no build meets yet, each with the code it
+/// waits on. Until the goal form behind it is decided, the run reports the
+/// hole as undecided instead, or reports nothing at all. The test asserts that
+/// this is exactly the set of cases that disagree with their markers.
+const WAITS: &[(&str, &str)] = &[
+    ("a_measure_that_does_not_go_down", "LUS3001"),
+    ("an_axiom_whose_parameter_has_a_size", "LUS6001"),
+    ("an_axiom_whose_result_has_a_size", "LUS6001"),
+    ("no_size_of_a_type_with_two_constructors", "LUS3003"),
+    ("no_size_of_an_extern_type", "LUS3003"),
+];
+
+#[test]
+fn every_case_of_ok_checks_with_its_holes_open() {
+    let mut did_not = Vec::new();
+    let mut failures = Vec::new();
+    for case in cases(&ok_dir()) {
+        let name = leaf(&case);
+        let (status, out, err) = check(&case, &[], Holes::Open);
+        if status != 0 || !out.is_empty() {
+            did_not.push(name.clone());
+            if !waits(WAITS_OK, &name) {
+                failures.push(format!(
+                    "{name}: a case of ok/ checks and exits with 0, and this run exited with \
+                     {status}\n{out}{err}"
+                ));
+            }
+            continue;
+        }
+        if !waits(WAITS_OK, &name) && err.is_empty() {
+            failures.push(format!(
+                "{name}: no hole is open, so the case exercises nothing"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    let waiting: Vec<String> = WAITS_OK
+        .iter()
+        .map(|(name, _)| (*name).to_string())
+        .collect();
+    assert_eq!(
+        did_not, waiting,
+        "the cases of ok/ that do not check are not the ones this test lists"
+    );
+}
+
+#[test]
+fn the_open_holes_of_every_case_of_ok_are_the_snapshot_beside_it() {
+    for case in cases(&ok_dir()) {
+        // A case that does not check reports an error and not the holes it was
+        // written for, so there is no list worth keeping beside it.
+        if waits(WAITS_OK, &leaf(&case)) {
+            continue;
+        }
+        let (_, _, err) = check(&case, &[], Holes::Open);
+        snapshot(&case.with_extension("holes"), &err);
+    }
+}
+
+#[test]
+fn every_failing_case_reports_what_its_markers_say() {
+    let mut disagreed = Vec::new();
+    let mut failures = Vec::new();
+    for case in cases(&fail_dir()) {
+        let name = leaf(&case);
+        let expected = match markers_of(&case) {
+            Ok(expected) => expected,
+            Err(message) => {
+                failures.push(format!("{name}:\n{message}"));
+                continue;
+            }
+        };
+        let (status, out, err) = check(&case, &["--format", "json"], Holes::Closed);
+        let found = match errors_of_json(&out) {
+            Ok(found) => found,
+            Err(message) => {
+                failures.push(format!("{name}: {message}"));
+                continue;
+            }
+        };
+        let agrees = compare(&expected, &found);
+        if status != 1 || agrees.is_err() {
+            disagreed.push(name.clone());
+            if waits(WAITS, &name) {
+                continue;
+            }
+            if status != 1 {
+                failures.push(format!(
+                    "{name}: a case with errors exits with 1, and this run exited with \
+                     {status}\n{err}"
+                ));
+            }
+            if let Err(message) = agrees {
+                failures.push(format!("{name}:\n{message}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    let waiting: Vec<String> = WAITS.iter().map(|(name, _)| (*name).to_string()).collect();
+    assert_eq!(
+        disagreed, waiting,
+        "the cases of fail/ that disagree with their markers are not the ones this test lists"
+    );
+}
+
+#[test]
+fn the_text_output_of_every_failing_case_is_the_snapshot_beside_it() {
+    for case in cases(&fail_dir()) {
+        // What comes out of a case that waits is not the text the case was
+        // written for, so no snapshot stands beside it.
+        if waits(WAITS, &leaf(&case)) {
+            continue;
+        }
+        let (_, out, err) = check(&case, &[], Holes::Closed);
+        snapshot(&case.with_extension("expected"), &format!("{out}{err}"));
+    }
+}
+
+#[test]
+fn every_failing_case_reaches_its_hole() {
+    for case in cases(&fail_dir()) {
+        let name = leaf(&case);
+        // With the holes left open, what is left is the program around them.
+        // Anything but a hole coming back here is a typo in the case: the
+        // error the case is written for would never be reached.
+        let (_, out, err) = check(&case, &[], Holes::Open);
+        for (_, _, code) in codes_of_text(&format!("{out}{err}")) {
+            assert!(
+                code.starts_with("LUS3"),
+                "{name} reports {code}, which is not about a hole:\n{out}{err}"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_case_has_a_main_file_and_says_what_it_is_for() {
+    for dir in [ok_dir(), fail_dir()] {
+        for case in cases(&dir) {
+            let name = leaf(&case);
+            let main = case.join("main.lus");
+            assert!(
+                main.is_file(),
+                "{name} has no main.lus, and the run reads one"
+            );
+            let text = support::read_text(&main);
+            assert!(
+                text.starts_with("//"),
+                "{name} starts with no header comment, so nothing says what its holes need"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_case_of_ok_has_no_marker_and_a_case_of_fail_has_one() {
+    for case in cases(&ok_dir()) {
+        let name = leaf(&case);
+        match markers_of(&case) {
+            Ok(markers) => assert!(
+                markers.is_empty(),
+                "{name} is a case of ok/ and expects an error"
+            ),
+            Err(message) => panic!("{name}:\n{message}"),
+        }
+    }
+    for case in cases(&fail_dir()) {
+        let name = leaf(&case);
+        match markers_of(&case) {
+            Ok(markers) => assert!(!markers.is_empty(), "{name} has no marker"),
+            Err(message) => panic!("{name}:\n{message}"),
+        }
+    }
+}
+
+/// The codes of the holes and of the layout of an axiom, which `lang.md`
+/// section 10 lists and which this suite owes a failing case each.
+const CODES: &[&str] = &["LUS3001", "LUS3002", "LUS3003", "LUS3004", "LUS6001"];
+
+#[test]
+fn every_code_of_a_hole_has_a_failing_case() {
+    let mut found = BTreeSet::new();
+    for case in cases(&fail_dir()) {
+        for (_, _, code) in markers_of(&case).unwrap_or_default() {
+            found.insert(code);
+        }
+    }
+    for code in CODES {
+        assert!(
+            found.contains(*code),
+            "no case expects {code}, only {found:?}"
+        );
+    }
+}
+
+#[test]
+fn a_case_is_run_the_same_way_twice() {
+    let case = ok_dir().join("two_measures_under_wf_lex");
+    assert_eq!(
+        check(&case, &[], Holes::Open),
+        check(&case, &[], Holes::Open)
+    );
+}
+
+/// Whether a run leaves the holes it cannot decide open or reports each one.
+#[derive(Clone, Copy)]
+enum Holes {
+    Open,
+    Closed,
+}
+
+/// True when the table names the case, which is how a case that is waiting for
+/// a rule of the language is told from one that is not.
+fn waits(table: &[(&str, &str)], name: &str) -> bool {
+    table.iter().any(|(case, _)| *case == name)
+}
+
+/// Where the cases that check live.
+fn ok_dir() -> PathBuf {
+    repo_root().join("compiler/tests/holes/ok")
+}
+
+/// Where the cases that do not check live.
+fn fail_dir() -> PathBuf {
+    repo_root().join("compiler/tests/holes/fail")
+}
+
+/// The folders of one of those directories, in the order of their names.
+fn cases(dir: &Path) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(dir)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", dir.display()));
+    let mut found: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.is_dir())
+        .collect();
+    found.sort();
+    assert!(!found.is_empty(), "no case under {}", dir.display());
+    found
+}
+
+/// The name a case is reported by: the last part of its path.
+fn leaf(case: &Path) -> String {
+    case.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| case.to_string_lossy().into_owned())
+}
+
+/// Runs one case with the arguments in front of the roots, and gives the exit
+/// status, standard output and standard error, all written the way the
+/// repository writes its paths.
+fn check(case: &Path, before: &[&str], holes: Holes) -> (u8, String, String) {
+    let examples = repo_root().join("examples");
+    let mut args = vec!["check".to_string()];
+    args.extend(before.iter().map(|arg| (*arg).to_string()));
+    args.push("--root".to_string());
+    args.push(case.to_string_lossy().into_owned());
+    args.push("--root".to_string());
+    args.push(examples.to_string_lossy().into_owned());
+    args.push(case.join("main.lus").to_string_lossy().into_owned());
+    let settings = lus_cli::Settings {
+        open_holes: matches!(holes, Holes::Open),
+    };
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let status = lus_cli::run_with(&args, settings, &mut out, &mut err);
+    (
+        status,
+        from_the_repository(&String::from_utf8_lossy(&out)),
+        from_the_repository(&String::from_utf8_lossy(&err)),
+    )
+}
+
+/// The text with every path of this machine written from the repository root,
+/// so that what a snapshot holds is what a run from there prints.
+fn from_the_repository(text: &str) -> String {
+    let root = repo_root().to_string_lossy().into_owned();
+    text.replace(&format!("{root}/"), "")
+}
+
+/// What the `//~` markers of every `.lus` file of a case expect. A marker that
+/// could not be read is a typo, so the count of `//~` has to be the number of
+/// expectations.
+fn markers_of(case: &Path) -> Result<Vec<Found>, String> {
+    let mut found = Vec::new();
+    for path in support::lus_files(case) {
+        let text = support::read_text(&path);
+        let expected = expectations(&text);
+        let markers = text.matches("//~").count();
+        if markers != expected.len() {
+            return Err(format!(
+                "  {} has {markers} markers and {} of them could be read",
+                support::relative(&path),
+                expected.len()
+            ));
+        }
+        for (line, code) in expected {
+            found.push((support::relative(&path), line, code));
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// The file, the line and the code of each error of a run in JSON form,
+/// sorted. Each line of standard output is one object.
+fn errors_of_json(out: &str) -> Result<Vec<Found>, String> {
+    let mut found = Vec::new();
+    for line in out.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let value: serde_json::Value = serde_json::from_str(line).map_err(|error| {
+            format!("this line of standard output is no JSON object: {error}\n{line}")
+        })?;
+        // What was not checked is an object of its own, after the errors, and
+        // carries no code.
+        if value.get("not_checked").is_some() {
+            continue;
+        }
+        let code = value.get("code").and_then(serde_json::Value::as_str);
+        let file = value.get("file").and_then(serde_json::Value::as_str);
+        let number = value
+            .get("start")
+            .and_then(|start| start.get("line"))
+            .and_then(serde_json::Value::as_u64);
+        let (Some(code), Some(file), Some(number)) = (code, file, number) else {
+            return Err(format!("a JSON object without a code and a place: {line}"));
+        };
+        found.push((
+            file.to_string(),
+            u32::try_from(number).unwrap_or(u32::MAX),
+            code.to_string(),
+        ));
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// The code and the place of every error in the text of a run, in order. An
+/// error writes `error[CODE]: ...` and the place it points at on the next line.
+fn codes_of_text(text: &str) -> Vec<Found> {
+    let mut found = Vec::new();
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        let Some(rest) = line.strip_prefix("error[") else {
+            continue;
+        };
+        let Some((code, _)) = rest.split_once(']') else {
+            continue;
+        };
+        let place = lines
+            .next()
+            .and_then(|next| next.split_once("--> "))
+            .map(|(_, place)| place.to_string())
+            .unwrap_or_default();
+        let mut parts = place.rsplitn(3, ':');
+        let _column = parts.next();
+        let number = parts
+            .next()
+            .and_then(|number| number.parse::<u32>().ok())
+            .unwrap_or(0);
+        let file = parts.next().unwrap_or_default().to_string();
+        found.push((file, number, code.to_string()));
+    }
+    found
+}
+
+/// Compares the set the markers expect with the set the run reported. They
+/// have to be equal, so each side lists what the other does not have.
+fn compare(expected: &[Found], found: &[Found]) -> Result<(), String> {
+    let expected: BTreeSet<Found> = expected.iter().cloned().collect();
+    let found: BTreeSet<Found> = found.iter().cloned().collect();
+    if expected == found {
+        return Ok(());
+    }
+    let mut message = String::new();
+    for (file, line, code) in expected.difference(&found) {
+        let _ = writeln!(
+            message,
+            "  {file}:{line}: {code} is expected and did not come"
+        );
+    }
+    for (file, line, code) in found.difference(&expected) {
+        let _ = writeln!(
+            message,
+            "  {file}:{line}: {code} came and no marker expects it"
+        );
+    }
+    Err(message)
+}

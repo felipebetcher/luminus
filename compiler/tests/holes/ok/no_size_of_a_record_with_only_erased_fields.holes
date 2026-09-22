@@ -1,0 +1,1 @@
+open hole: compiler/tests/holes/ok/no_size_of_a_record_with_only_erased_fields/main.lus:11:28 NoSize(Witness(3))

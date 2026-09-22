@@ -1,0 +1,8 @@
+// A type declared with `extern` gets its layout from the backend, so it has a
+// size, where a type declared with `axiom` has none (lang.md 3.3 and 2.2).
+// `u64` is eight bytes, and the two words look the same in a signature, which
+// is why the checker reads the word and not the shape.
+// The error names the declaration that gives `u64` its size.
+// The marker is on the hole.
+
+flat: NoSize(u64) = _;   //~ ERROR LUS3003

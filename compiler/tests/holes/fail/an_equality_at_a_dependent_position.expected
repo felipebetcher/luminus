@@ -1,0 +1,10 @@
+error[LUS3002]: an equality hole fails: this hole has to prove `Eq(u64, nth(items, i, fi), nth(items, j, fj))`
+  --> compiler/tests/holes/fail/an_equality_at_a_dependent_position/main.lus:18:5
+   |
+18 |     _;   //~ ERROR LUS3002
+   |     ^
+   = goal: Eq(u64, nth(items, i, fi), nth(items, j, fj))
+   = hypotheses: same: Eq(Nat, i, j), fi: Lt(i, length(items)), fj: Lt(j, length(items))
+note: this build cannot decide holes yet
+  --> compiler/tests/holes/fail/an_equality_at_a_dependent_position/main.lus:18:5
+1 error

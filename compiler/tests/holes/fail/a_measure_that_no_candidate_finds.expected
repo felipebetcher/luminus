@@ -1,0 +1,9 @@
+error[LUS3004]: cannot infer the measure: this `decreases` asks the checker for the measure
+  --> compiler/tests/holes/fail/a_measure_that_no_candidate_finds/main.lus:10:28
+   |
+10 |     loop step(n) decreases _ {   //~ ERROR LUS3004
+   |                            ^
+   = tried: 
+note: this build cannot infer a measure yet
+  --> compiler/tests/holes/fail/a_measure_that_no_candidate_finds/main.lus:10:28
+1 error

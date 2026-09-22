@@ -1,0 +1,10 @@
+// An `axiom` exists for the checker only. One whose runtime parameters and
+// result all have no size may be called in runtime code and produces no code,
+// and the checker verifies that, so "this is not an instruction" is checked
+// and not a comment (lang.md 2.2 and 3.3).
+// `* x` says this one was written to run, and `u64` is declared with `extern`,
+// so it has eight bytes: the axiom would have to move a value and there is no
+// instruction behind it. `extern` is the word for that.
+// The marker is on the declaration.
+
+pub axiom weigh: function (* x: u64) -> Nat;   //~ ERROR LUS6001

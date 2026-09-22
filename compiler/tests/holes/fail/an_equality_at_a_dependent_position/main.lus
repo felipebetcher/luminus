@@ -1,0 +1,19 @@
+// Congruence is taken at the argument positions that nothing depends on
+// (lang.md 3.2). `index` of `nth(items, index, in_bounds)` is not one of them:
+// the type of `in_bounds` mentions it, so `i` and `j` have to be equal by
+// computation and `same` does not make them so.
+// The message says that the place is an argument something depends on, and
+// names the lemma that covers it: `nth_same` of the prelude, one lemma for
+// each such function.
+// The marker is on the hole.
+
+pub read_twice = function (
+    * items: List(u64),
+    * i: Nat,
+    * j: Nat,
+    same: Eq(Nat, i, j),
+    fi: Lt(i, length(items)),
+    fj: Lt(j, length(items)),
+) -> Eq(u64, nth(items, i, fi), nth(items, j, fj)) {
+    _;   //~ ERROR LUS3002
+};

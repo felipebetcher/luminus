@@ -1,0 +1,8 @@
+// A `type` has no size only when no two constructors have result types that
+// unify (lang.md 3.3). Both fields of `Dec` are erased, so nothing of the
+// proof is there, but `yes` and `no` both give `Dec(P)`: nothing tells them
+// apart, so `Dec(P)` is one tag and has a size.
+// The error names those two constructors and the result types that unify.
+// The marker is on the hole.
+
+flat: NoSize(Dec(Unit)) = _;   //~ ERROR LUS3003

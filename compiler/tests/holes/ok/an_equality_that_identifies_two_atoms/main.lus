@@ -1,0 +1,14 @@
+// An `Eq` between terms that are not `Nat` identifies atoms: with
+// `Eq(u64, a, b)` in scope, `nat(a)` and `nat(b)` are one unknown
+// (lang.md 3.1).
+// The one hole has the goal `Le(nat(a), nat(b))` and the hypothesis `known`.
+// Without `known` the two atoms are unrelated and the goal has a
+// counterexample.
+
+order = function (* a: u64, * b: u64, small: Le(nat(a), nat(b))) -> u64 {
+    a;
+};
+
+pub probe = function (* a: u64, * b: u64, known: Eq(u64, a, b)) -> u64 {
+    order(a, b, _);
+};

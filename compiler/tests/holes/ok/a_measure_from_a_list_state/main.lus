@@ -1,0 +1,14 @@
+// The last entry of the list of lang.md 2.14 is `length(x)` for a `List`
+// state. `seen` is a `Nat` state and comes first in the list, but it counts up,
+// so it is ruled out by its own counterexample and `length(rest)` is taken.
+// The one hole: the call owes `Lt(length(tail), length(cons(head, tail)))`,
+// which computes to `Lt(length(tail), succ(length(tail)))`.
+
+pub count_items = function (* items: List(u64)) -> Nat {
+    loop step(rest: List(u64) = items, seen: Nat = 0) decreases _ {
+        match rest {
+            nil => seen,
+            cons(head, tail) => step(tail, succ(seen)),
+        };
+    };
+};
