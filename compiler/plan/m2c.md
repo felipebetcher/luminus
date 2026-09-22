@@ -402,12 +402,73 @@ LUS2016 (C3). It is in `lang.md` section 10 and in `codes.rs`.
   names the value field after the binding when the operator is the whole
   value of `x = ...;`.
 
+## C6b. What M2.16 builds (wave C-3)
+
+Everything in `lus_elab`, and `lus_core` where a rule below names it. One
+implementer, reviewed. Its job is the goal at the top of this file: every
+file of the repository elaborates, with the holes left open, and what does
+not is exactly the list in C7.
+
+1. **A hole of a function type to a goal form** (`lang.md` section 3, the
+   row of section 7): `holes::goal_kind` looks under a `Pi`, so that the
+   meta's whole `Pi` type is the goal and the parameters of the written type
+   are hypotheses with the rest of the scope. `Ctx::hole` erases it as it
+   erases any goal-form hole. This is what `pool.open(.., _)` in `rc.lus`
+   needs.
+2. **An equation that waits on `nat`.** `rc.lus:83`: `refl` is checked
+   against `Eq(Nat, nat(?count), 1)` before the argument that solves
+   `?count` is read, and the unifier answers `Different` for `nat(?count)`
+   against `1`. A rigid application of a global with no body (an `extern` or
+   `axiom`) whose spine holds an unsolved meta, against a term that is not
+   convertible now, waits (`Stuck`), as a stuck `match` does (`m2.md` B5),
+   and is tried again when the meta is solved: `nat(1)` then reduces to `1`
+   (`lang.md` 2.11). An equation that still waits at the end of the
+   definition is LUS2002 as today.
+3. **Memory paths are refused as not built yet.** `Builtins` grows by `Ptr`
+   and `CellPerm` of `memory`; a path (a read or a rebind) whose base is one
+   of those is LUS9001 with `what` "a path on a pointer" or "a path on a
+   permission" (`lang.md` 2.10, M4). Today `path.rs` gives LUS2011 there.
+4. **`vec.lus:234`** prints two types with one text and no difference. Find
+   what differs (a solved meta printed through its solution, a `Let`-bound
+   local, a `Decided`, a difference under a binder that the path does not
+   show) and fix the unifier, the printer or the term, whichever is wrong.
+   The extern call written by hand (`(len1, len1_eq) = add_u64(vector.len,
+   1, _);`) gives the same error, so it is not the hoisting.
+5. **`vec.lus:295` and `:338`** are LUS2001 that section 3.4 (equal types
+   under arithmetic) owes, which is M4: `length(contents(items))` against
+   `nat(vector.len)` under `vector.len_ok`. They stay. The message of such a
+   LUS2001 gets the note "this build cannot decide equal types yet
+   (`lang.md` 3.4)" when both sides have the same head and differ only in an
+   argument of type `Nat`; if that test is hard to state, report the shape
+   and leave the note out.
+6. **The name of an operator's value.** When an operator is the whole value
+   of `x = a + b;`, the value field of its binding is named `x` and the
+   statement's own `Let` goes (`mid` and not `sum` in the goals of
+   `binary_search.lus`). When the operator is part of a larger expression,
+   the field keeps the extern's name.
+7. **A state variable with no `= e`** goes through `expr.rs` (a
+   `value_of`-like entry that takes the `Ident` and the expected type), so
+   that a rebound record read as a first value is put together again.
+8. **The wording** "takes 1 arguments" (`call.rs::wrong_count`,
+   `matching.rs::wrong_count`) becomes "takes 1 argument"; the three
+   `.expected` files that show it are written again.
+9. **Snapshots of `dump core`** for every file of `examples/` and
+   `comparison/`, in `compiler/tests/elab/dump/FILE.core`, one test in
+   `lus_cli/tests/` that runs `lus dump core --root examples FILE` for each
+   and compares with `lus_testkit::snapshot`; and one test that runs
+   `LUS_OPEN_HOLES=1 lus check` on each file and pins its status and the
+   list of its errors and open holes, as `lus_testkit::expectations` or a
+   snapshot of the text. The M3.5 cases marked `//~ NEEDS m2c` stay marked:
+   the driver that runs the passes of M3 is M3.7.
+
 ## C7. Done
 
 - `LUS_OPEN_HOLES=1 lus check --root examples examples comparison` exits with
-  status 0 for every file that has no memory path, and the files that have
-  one fail only with the "not built yet" of those paths. The report lists
-  which files those are.
+  status 0 for every file that has no memory path and no equation that
+  section 3.4 owes; the files that have one fail only with the "not built
+  yet" of those paths (`chain.lus`) or with the LUS2001 of 3.4 (`vec.lus`
+  295 and 338, and what mentions `grow` and `free`). The report lists which
+  files those are.
 - `lus dump holes` on `comparison/binary_search.lus` was read by the reviewer
   against the source: every operator and every call of the loop owes what
   `lang.md` says it owes, with the hypotheses a reader expects.
