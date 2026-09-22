@@ -1,16 +1,14 @@
-//! The tests of M2.7: `type` definitions and the constructors they bring
-//! (m2.md B10).
+//! Tests of `type` definitions and the constructors they bring (lang.md 2.4).
 //!
 //! A test of this file writes its own `prelude`, with the types written as the
 //! source writes them, and reads back the text of `dump.rs` and the
 //! diagnostics. The helper of `elab_lib` builds the session; the run itself is
 //! started here, because `elab_lib::files` puts an inductive `Nat` and `Unit`
-//! behind the items of those names before the run, which is what M2.6 needed
-//! while `type` was a stub and what a prelude that defines them cannot take.
+//! behind the items of those names before the run, which is needed while a
+//! prelude that defines them cannot take.
 //!
-//! The section "what waits for wave B-2" at the end holds the tests that need
-//! `match`, a tuple, a lambda or a path, which other packages of the wave
-//! build. They are gated on [`WAVE_B2_MERGED`].
+//! The section for source-dependent forms at the end holds tests for forms that
+//! need `match`, a tuple, a lambda or a path.
 
 mod elab_lib;
 
@@ -20,12 +18,12 @@ use lus_core::ids::TypeConId;
 use lus_diag::diagnostic::Diagnostic;
 use lus_elab::{dump, top};
 
-/// True once `match`, tuples, lambdas and paths are merged. The tests below it
-/// pin rules of this package that cannot run without them.
-const WAVE_B2_MERGED: bool = true;
+/// True when the source of a test may say `match`, tuples, lambdas and paths.
+/// The tests below it pin rules of this module that cannot run without them.
+const ALL_SOURCE_FORMS_ARE_READ: bool = true;
 
 /// The prelude most tests of this file read: the types of the library that
-/// M2.7 has to build, written as `prelude.lus` writes them.
+/// the library has to build, written as `prelude.lus` writes them.
 const PRELUDE: &str = "\
 pub Unit = type Unit {
     pub unit;
@@ -221,7 +219,7 @@ fn the_types_of_the_prelude_elaborate() {
 
 #[test]
 fn eq_keeps_its_type_and_its_left_side_and_makes_the_right_one_an_index() {
-    // m2.md B10: parameter `i` stays a parameter while every constructor
+    // Parameter `i` stays a parameter while every constructor
     // gives back the variable at that place. `refl : Eq(T, left, left)` gives
     // back `T` and `left`, and `left` where `right` stands.
     let out = main("");
@@ -246,7 +244,7 @@ fn a_vector_keeps_its_element_type_and_makes_its_length_an_index() {
 #[test]
 fn a_parameter_after_an_index_is_an_index_too() {
     // The rule is a prefix: once a place varies, everything after it is an
-    // index, even when every constructor gives that one back (m2.md B10).
+    // index, even when every constructor gives that one back (lang.md 2.4).
     let out = run(&[
         ("lib/prelude.lus", ""),
         (
@@ -360,14 +358,14 @@ fn a_constructor_with_no_field_is_written_bare() {
     let out = main("pub x: Nat = zero;\npub y: Unit = unit;\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     // The dump writes the term as the source wrote it, and a constructor of
-    // no field is a term of its own (m2.md A3).
+    // no field is a term of its own (lang.md 2.4).
     assert_eq!(out.dump, "x : Nat\nx = zero\ny : Unit\ny = unit\n");
 }
 
 #[test]
 fn the_parameters_of_a_constructor_come_from_the_expected_type() {
     // `none` takes the parameter of `Option` from where it stands, and the
-    // dump writes it because it shows the implicit arguments (m2.md B12).
+    // dump writes it because it shows the implicit arguments (lang.md 2.3).
     let out = main("pub x: Option(Nat) = none;\npub y: Option(Nat) = some(zero);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
@@ -415,7 +413,7 @@ fn too_many_fields_for_a_constructor_is_an_error() {
 #[test]
 fn an_implicit_field_is_left_out_and_inferred() {
     // `k` of `le_step` is erased and its name is in the type of `rest`, so it
-    // is implicit (m2.md B6), and the index of the expected type fixes it.
+    // is implicit (lang.md 2.3), and the index of the expected type fixes it.
     let out = main("pub x: Le(zero, succ(zero)) = le_step(le_refl);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     // The implicit field and the parameter of the type come from the expected
@@ -478,8 +476,8 @@ fn a_literal_and_the_constructors_of_nat_are_one_value() {
 
 #[test]
 fn a_literal_against_a_nat_of_another_module_is_no_builtin() {
-    // Only the `Nat` of `prelude` counts (m2.md B12). This `Nat` is a known
-    // type of another kind, so the literal is a mismatch (m2.md B1).
+    // Only the `Nat` of `prelude` counts. This `Nat` is a known type of
+    // another kind, so the literal is a mismatch.
     let out = run(&[
         ("lib/prelude.lus", ""),
         (
@@ -500,7 +498,7 @@ fn the_constructors_of_nat_make_closed_numbers() {
     );
 }
 
-// ---- which type a constructor belongs to (m2.md B3) ------------------------
+// ---- which type a constructor belongs to -----------------------------------
 
 #[test]
 fn two_types_may_share_a_constructor_name_and_the_expected_type_chooses() {
@@ -545,7 +543,7 @@ fn a_constructor_applied_with_no_expected_type_is_ambiguous_too() {
 
 #[test]
 fn a_constructor_of_another_type_is_a_mismatch() {
-    // `compiler/tests/elab/fail/a_constructor_of_another_type`: m2.md B3
+    // `compiler/tests/elab/fail/a_constructor_of_another_type`.
     // rule 4 answers LUS2001 and not an unknown name.
     let out = main("pub bad: Nat = add(zero, unit);\n");
     assert_eq!(out.codes(), vec!["LUS2001"]);
@@ -664,7 +662,8 @@ fn a_constructor_of_a_local_type_is_reached_through_its_type() {
 fn a_type_under_a_binder_that_it_mentions_is_not_built_yet() {
     // A `TypeConDecl` stands under its own parameters alone, so a field that
     // reaches a binder outside the `type` has nowhere to be kept. It is a
-    // limit of this compiler and not of the language (m2.md B10 says nothing
+    // limit of this compiler and not of the language (the language reference
+    // says nothing
     // about it).
     let out = main(
         "pub f: function (T: Type) -> Type = function (T: Type) -> Type {\n\
@@ -702,7 +701,7 @@ fn a_type_that_failed_keeps_its_name_and_has_no_constructor() {
     assert_eq!(out.codes(), vec!["LUS2001", "LUS1004"]);
     assert_eq!(out.dump, "Bad : Type\nx : Bad\n");
     // The type former is in the signature, with no constructor; nothing in the
-    // side tables of B3 names one, so `ok` is an unknown name and no crash.
+    // side tables name one, so `ok` is an unknown name and no crash.
     assert_eq!(out.type_of("Bad"), Some((0, 0)));
     assert_eq!(out.not_checked, Vec::new());
 }
@@ -724,7 +723,7 @@ fn a_type_that_failed_and_has_no_self_name_leaves_nothing_behind() {
 #[test]
 fn a_constructor_of_a_type_that_was_given_by_hand_is_checked() {
     // `elab_lib` puts an inductive `Nat` behind the `axiom Nat` of its own
-    // prelude, which is what M2.6 built while this package was a stub. A
+    // prelude, which is what this helper built while the parser was a stub. A
     // constructor of it takes the same walk as one of a `type` of the source,
     // since both read the signature and the side tables and nothing else.
     let out = elab_lib::main("pub n: Nat = zero;\npub m: Nat = succ(zero);\n");
@@ -790,13 +789,13 @@ fn a_constructor_field_that_is_a_function_into_the_type_elaborates() {
     assert_eq!(out.type_of("Acc"), Some((3, 0)));
 }
 
-// ---- what waits for wave B-2 -----------------------------------------------
+// ---- source-dependent forms -------------------------------------------------
 
 #[test]
 fn a_constructor_in_a_pattern_takes_the_type_of_the_scrutinee() {
-    // `match` is M2.8. The rule of this package that it pins: the side tables
-    // of B3 answer a constructor by name for the type that is matched.
-    if !WAVE_B2_MERGED {
+    // The rule in `lang.md` 2.6 answers a constructor by name for the type
+    // that is matched.
+    if !ALL_SOURCE_FORMS_ARE_READ {
         return;
     }
     let out = main(
@@ -809,8 +808,8 @@ fn a_constructor_in_a_pattern_takes_the_type_of_the_scrutinee() {
 
 #[test]
 fn a_type_whose_field_is_a_tuple_elaborates() {
-    // Tuples are M2.9.
-    if !WAVE_B2_MERGED {
+    // Tuple syntax is covered here.
+    if !ALL_SOURCE_FORMS_ARE_READ {
         return;
     }
     let out = main("pub Both = type Both { both(* pair: tuple (* a: Nat, * b: Nat)); };\n");

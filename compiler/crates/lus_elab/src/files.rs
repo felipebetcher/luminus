@@ -287,12 +287,13 @@ mod tests {
 
     #[test]
     fn the_disk_lists_a_directory_with_no_lus_file_as_empty() {
-        let root = lus_testkit::repo_root();
-        // The plan of the compiler is all Markdown, so it holds no module.
-        assert_eq!(
-            DiskFiles.list(&root.join("compiler/plan").to_string_lossy()),
-            Some(Vec::new())
-        );
+        // This directory has only a Markdown file, so it holds no module.
+        let dir = std::env::temp_dir().join(format!("lus_elab_no_lus_{}", std::process::id()));
+        assert!(fs::create_dir_all(&dir).is_ok());
+        assert!(fs::write(dir.join("notes.md"), "").is_ok());
+        let found = DiskFiles.list(&dir.to_string_lossy());
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(found, Some(Vec::new()));
     }
 
     #[test]

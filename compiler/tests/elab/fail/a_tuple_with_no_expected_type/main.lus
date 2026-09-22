@@ -1,7 +1,7 @@
 // A tuple value takes its marks and its field types from the expected type,
 // so it appears only where one exists (lang.md 2.13). This definition
 // declares no type, so the tuple is in `infer` position and there is nothing
-// at all to take them from: m2.md B1 and B9 answer LUS2002 and not a
+// at all to take them from: the checker reports LUS2002, not a
 // mismatch, because no type was written. The marker is on the tuple.
 
 bad = (zero, zero);   //~ ERROR LUS2002

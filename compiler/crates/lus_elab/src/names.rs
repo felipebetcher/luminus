@@ -1,4 +1,4 @@
-//! What a name of an expression reaches (m2.md B3): a constructor of the
+//! What a name of an expression reaches: a constructor of the
 //! expected type, a local, a global, or an error.
 //!
 //! The five rules are tried in order. The constructor comes first, so that
@@ -70,7 +70,7 @@ pub fn resolve(ctx: &mut Ctx, name: Ident, expected: Option<&Value>) -> Elab<Res
     if let Some(at) = ctx.lookup_local(name.sym) {
         return Ok(Resolved::Local(at));
     }
-    // 3. The top level, as m1.md 3.4 says.
+    // 3. The top level, after locals have been checked.
     let module = ctx.module();
     if let Some(item) = ctx.session().lookup(module, ctx.statement(), name.sym) {
         return global_of(ctx, item);
@@ -98,7 +98,7 @@ pub fn resolve(ctx: &mut Ctx, name: Ident, expected: Option<&Value>) -> Elab<Res
 }
 
 /// What the head of a path reaches. An alias of an `import` is a module here,
-/// and only here (m1.md 3.4).
+/// and only here.
 pub fn resolve_head(ctx: &mut Ctx, name: Ident) -> Elab<PathHead> {
     if let Some(at) = ctx.lookup_local(name.sym) {
         return Ok(PathHead::Value(Resolved::Local(at)));
@@ -111,7 +111,7 @@ pub fn resolve_head(ctx: &mut Ctx, name: Ident) -> Elab<PathHead> {
     }
 }
 
-/// `module.name`: the `pub` item of that module (m2.md B3).
+/// `module.name`: the `pub` item of that module.
 pub fn member(ctx: &mut Ctx, target: ModuleId, field: Ident) -> Elab<Resolved> {
     match ctx.session().member(target, field.sym) {
         Ok(item) => global_of(ctx, item),
@@ -176,7 +176,7 @@ fn global_of(ctx: &mut Ctx, item: ItemRef) -> Elab<Resolved> {
 }
 
 /// LUS2001: a constructor of another type where a value of this one belongs.
-/// `add(zero, unit)` is a mismatch and no unknown name (m2.md B3 rule 4).
+/// `add(zero, unit)` is a mismatch and no unknown name.
 fn of_another_type(ctx: &mut Ctx, name: Ident, expected: &Value, types: &[TypeConId]) -> ElabError {
     let text = ctx.text(name.sym).to_string();
     let loc = ctx.loc_of_span(name.span);

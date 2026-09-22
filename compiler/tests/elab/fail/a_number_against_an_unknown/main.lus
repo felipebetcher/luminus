@@ -1,8 +1,8 @@
-// The middle answer of m2.md B1. `T` of `to_many` is implicit (prelude.lus),
-// and this definition declares no type, so the type expected for the first
-// argument is an unknown. A number waits for the other arguments (B6 step 4b),
-// and here the second one is a hole, so nothing ever says which type it will
-// be. That is not a mismatch: B4 answers LUS2002. The marker is on the
+// `T` of `to_many` is implicit (prelude.lus), and this definition declares no
+// type, so the type expected for the first argument is an unknown (lang.md 2.3).
+// A number waits for the other arguments, and here the second one is a hole, so
+// nothing ever says which type it will be. That is not a mismatch: the checker
+// reports LUS2002. The marker is on the
 // argument.
 
 bad = to_many(

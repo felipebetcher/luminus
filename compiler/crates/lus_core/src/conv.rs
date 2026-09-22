@@ -167,7 +167,7 @@ pub struct ConvAt {
 pub trait FlexHandler {
     /// Settles the meta of `flexible`, applied to its spine, against `other`,
     /// or declines. It gets `&mut Cx` because solving writes to the
-    /// metavariables and, in B5, to the terms.
+    /// metavariables and to the terms.
     fn flex(
         &mut self,
         cx: &mut Cx,
@@ -427,8 +427,8 @@ impl Conversion<'_> {
 
     /// Two local functions. The same id is the cheap answer: the two are the
     /// same term, so only what they captured is left to compare. Two ids are
-    /// not a difference, because `quote` and the renaming of B5 give a copy a
-    /// new id, and a value has to be convertible with its own quotation.
+    /// not a difference, because `quote` gives a copy a new id, and a value
+    /// has to be convertible with its own quotation.
     fn local_functions(
         &mut self,
         at: At,
@@ -552,7 +552,7 @@ impl Conversion<'_> {
                 return Ok(Conv::Equal);
             }
             // One equation, one call: the handler hears about this meta once,
-            // so that B5 postpones it once.
+            // so that this pending attempt is reported once.
             let answer = self
                 .flex
                 .flex(self.cx, at.outer(), (*left_meta, left_spine), right)?;

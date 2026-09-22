@@ -1,8 +1,8 @@
-//! What `lus dump core` writes (m2.md B12): each definition of a module as
+//! What `lus dump core` writes: each definition of a module as
 //! `name : type` and `name = body`, with the implicit arguments shown.
 //!
-//! What `lus dump holes` writes (m2c.md C1): every hole of a module with its
-//! goal and its hypotheses. It stays after M4: it is what the writer of a
+//! What `lus dump holes` writes: every hole of a module with its
+//! goal and its hypotheses. It stays after elaboration: it is what the writer of a
 //! proof wants to see.
 
 use std::fmt::Write as _;
@@ -21,7 +21,7 @@ use crate::top::Elaboration;
 
 /// The definitions of one module, in source order. An `extern`, an `axiom`
 /// and a definition that failed have no body and write their type alone, with
-/// the word that declares them (m2.md B12).
+/// the word that declares them.
 pub fn print_module(run: &mut Elaboration, module: ModuleId) -> String {
     let wanted: Vec<(String, GlobalKind, TermId, Option<TermId>)> = run
         .definitions()
@@ -84,7 +84,7 @@ pub fn print_holes(run: &mut Elaboration, file: FileId, sources: &SourceMap) -> 
 }
 
 /// One closed term as the dump writes it: every solved unknown replaced, and
-/// every implicit argument and every motive shown (m2.md A11). The motive is
+/// every implicit argument and every motive shown. The motive is
 /// the one thing a `match` cannot be read back from, so the dump carries it.
 fn written(run: &mut Elaboration, term: TermId) -> String {
     let term = match zonk(run.ctx_mut().cx_mut(), Lvl(0), term) {

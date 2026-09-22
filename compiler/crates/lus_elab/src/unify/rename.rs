@@ -1,4 +1,4 @@
-//! The renaming pass of a solution (m2.md B5): a value read as a term under
+//! The renaming pass of a solution: a value read as a term under
 //! the binders of the metavariable it is about to solve.
 //!
 //! It is not `quote`. The scope check and the occurs check are part of the
@@ -24,7 +24,7 @@ use lus_core::ids::{FixId, Lvl, MatchId, MetaId, Origin, TelescopeId, TermId};
 use lus_core::term::{Binder, BranchData, FixData, MatchData, Term};
 use lus_core::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
 
-/// Why a renaming could not go on. Neither is an error yet (m2.md B5).
+/// Why a renaming could not go on. Neither is an error yet.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Blocked {
     /// The value mentions the meta that is being solved.
@@ -132,7 +132,7 @@ impl Rename {
                 self.spine(cx, depth, base, spine, next)
             }
             // The goal of a decided hole is closed, so the head needs no
-            // renaming and only its spine is moved (m2c.md C1).
+            // renaming and only its spine is moved.
             Value::Rigid(Head::Decided(id), spine) => {
                 let base = add(cx, Term::Decided(*id));
                 self.spine(cx, depth, base, spine, next)
@@ -144,7 +144,7 @@ impl Rename {
             }
             Value::Flex(meta, spine) => {
                 // A solved meta stands for its solution, as it does everywhere
-                // else (m2.md A6).
+                // elsewhere.
                 if let Some(solution) = cx.metas().lookup(*meta).cloned() {
                     let value = apply_spine(cx, solution, spine.clone(), rec)?;
                     return self.value(cx, depth, &value, next);
@@ -159,11 +159,11 @@ impl Rename {
                 let folded = self.folded(cx, depth, head, spine, next);
                 match folded {
                     // A glued call is kept as it was written. Only a check it
-                    // fails makes the pass look at what it unfolds to (B5).
+                    // fails makes the pass look at what it unfolds to.
                     Err(RenameError::Blocked(blocked)) => {
                         let forced = force_at(cx, value.clone(), rec)?;
                         // A local function that is waiting for its arguments
-                        // is a value (m2.md A6): forcing gives it back, and
+                        // is a value: forcing gives it back, and
                         // the folded form was all there was to look at.
                         if matches!(forced, Value::Unfold(..)) {
                             return Err(blocked.into());
@@ -192,7 +192,7 @@ impl Rename {
                 Ok(add(cx, Term::TupleTy(telescope, *name)))
             }
             Value::Tuple(ty, fields) => {
-                // Every core term has a type that can be read off it (A3), so
+                // Every core term has a type that can be read off it, so
                 // the type a tuple was written with is part of the solution.
                 let ty = ty.get(cx, rec)?;
                 let ty = self.value(cx, depth, &ty, next)?;
@@ -219,7 +219,7 @@ impl Rename {
 
     /// A variable with what waits on it. One the meta can see becomes its
     /// binder; one it cannot is replaced by what a `match` defined it as, and
-    /// without a definition it escapes (m2.md B5 and A7).
+    /// without a definition it escapes.
     fn variable(
         &self,
         cx: &mut Cx,
@@ -353,7 +353,7 @@ impl Rename {
     }
 
     /// A local function, built again over a fresh variable for each of its
-    /// binders and one for itself (m2.md A3).
+    /// binders and one for itself.
     fn fix(
         &self,
         cx: &mut Cx,
@@ -461,7 +461,7 @@ impl Rename {
 
 /// Adds a node the checker made. A solution stands at no place in the source;
 /// the meta node it replaces keeps the origin of the hole, and `zonk` puts the
-/// solution there (m2.md B5).
+/// solution there.
 fn add(cx: &mut Cx, term: Term) -> TermId {
     cx.store_mut().add(term, Origin::CHECKER)
 }

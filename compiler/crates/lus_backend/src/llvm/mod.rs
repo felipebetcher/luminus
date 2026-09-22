@@ -79,7 +79,7 @@ pub fn emit(program: &Program, target: Target, options: EmitOptions) -> Result<S
     }
 
     let mut out = String::new();
-    let _ = writeln!(out, "; the LLVM IR of a Luminus program (m5.md B2)");
+    let _ = writeln!(out, "; the LLVM IR of a Luminus program");
     let _ = writeln!(out, "target triple = \"{}\"", target.triple());
     if !program.strings.is_empty() {
         out.push('\n');

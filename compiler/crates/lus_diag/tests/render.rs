@@ -52,7 +52,7 @@ fn line_start(text: &str, line: u32) -> u32 {
 }
 
 #[test]
-fn the_text_output_is_the_one_the_plan_shows() {
+fn the_text_output_matches_the_example() {
     let (sources, file) = vec_lus();
     let text = sources.text(file).to_string();
     // The `;` sits at column 9 of line 12.
@@ -80,7 +80,7 @@ fn the_text_output_is_the_one_the_plan_shows() {
         "  --> examples/vec.lus:10:1\n",
     );
     assert_eq!(render_text(&diag, &sources), expected);
-    lus_testkit::snapshot(&snapshot_path("text_plan_example.txt"), expected);
+    lus_testkit::snapshot(&snapshot_path("text_example.txt"), expected);
 }
 
 #[test]

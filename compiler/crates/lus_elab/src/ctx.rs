@@ -1,7 +1,7 @@
-//! The context of the elaborator (m2.md B2): the session, the core, the
+//! The context of the elaborator: the session, the core, the
 //! locals, the metavariables and the side tables the core does not have.
 //!
-//! Everything a rule of part B needs goes through [`Ctx`]. It owns the `Cx` of
+//! Everything the elaborator needs goes through [`Ctx`]. It owns the `Cx` of
 //! `lus_core`, so evaluation, quoting and conversion all read one store, and
 //! it keeps the map from an `Origin` back to the place in the source that an
 //! error points at.
@@ -36,9 +36,8 @@ use crate::unify::{EndError, Unifier, UnifyAt, UnifyError};
 /// environment already holds its value, so nothing reaches this.
 const OUT_OF_SCOPE: Lvl = Lvl(u32::MAX);
 
-/// Where a term stands: inside a type, or where the program runs (m2.md B2).
-/// M2 uses it for the mode of a metavariable only; M3 checks what may appear
-/// where.
+/// Where a term stands: inside a type, or where the program runs.
+/// The mode is recorded for metavariables and later resource checking.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Position {
     /// The value is there when the program runs.
@@ -62,14 +61,14 @@ impl Position {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SelfFunction {
     /// The top-level definition being defined: the name is that global
-    /// (m2.md B4).
+    /// for a top-level definition.
     Definition(GlobalId),
     /// A local function: the name is the variable at the local's own level,
-    /// which is what a `Fix` binds (`fix.rs`, M2.9).
+    /// which is what a `Fix` binds (`fix.rs`).
     Local,
 }
 
-/// What a name in scope is bound to (m2.md B2).
+/// What a name in scope is bound to.
 #[derive(Clone, Debug)]
 pub enum LocalKind {
     /// A parameter or a pattern variable: a rigid variable.
@@ -79,10 +78,10 @@ pub enum LocalKind {
     /// The self name of the enclosing function.
     SelfFunction(SelfFunction),
     /// The self name of a tuple type: `out.got` is the variable of that field
-    /// (m2.md B9).
+    /// (`lang.md` 2.13).
     TupleSelf(Vec<Lvl>),
     /// The name of the enclosing `loop`, which is only legal as the callee of
-    /// a call (`lang.md` 2.14). M2.13 makes one; M2.11 only names the kind.
+    /// a call (`lang.md` 2.14). Loop elaboration creates one.
     SelfLoop,
 }
 
@@ -101,8 +100,7 @@ impl LocalKind {
     }
 }
 
-/// Where the value of one field of an opened record is (m2c.md C5). M2.14
-/// fills these in; M2.11 makes the types and the scoping.
+/// Where the value of one field of an opened record is (`lang.md` 2.10).
 #[derive(Clone, Debug)]
 pub enum OpenedField {
     /// Nothing of this field was rebound: its value is `Proj(v, i)`.
@@ -137,7 +135,7 @@ pub struct Local {
     pub level: Lvl,
     /// Its type.
     pub ty: Value,
-    /// Its mark as the source wrote it, or `None` when M3 infers it.
+    /// Its mark as the source wrote it, or `None` when inference supplies it.
     pub mark: Option<Mark>,
     /// What it is bound to.
     pub kind: LocalKind,
@@ -146,8 +144,7 @@ pub struct Local {
     env_before: Env,
 }
 
-/// Where a `_` of the source was written and what was in scope there. M2 only
-/// fills it; part C and M4 read it (m2.md B2).
+/// Where a `_` of the source was written and what was in scope there.
 pub struct HoleSite {
     /// The metavariable the hole made.
     pub meta: MetaId,
@@ -160,7 +157,7 @@ pub struct HoleSite {
 }
 
 /// What `lus_elab` knows about one constructor that the core does not
-/// (m2.md B3).
+/// (`lang.md` 2.9).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CtorInfo {
     /// Its name, as a name of the source.
@@ -183,7 +180,7 @@ pub struct TypeInfo {
     pub ctors: Vec<CtorInfo>,
 }
 
-/// The top-level definition being elaborated (m2.md B12).
+/// The top-level definition being elaborated.
 #[derive(Clone, Copy, Debug)]
 pub struct Definition {
     /// The item it defines.
@@ -351,7 +348,7 @@ impl<'s> Ctx<'s> {
     }
 
     /// The index of the top-level statement being elaborated, which is what a
-    /// lookup of a name needs (m1.md 3.4).
+    /// lookup of a name needs.
     pub fn statement(&self) -> u32 {
         self.statement
     }
@@ -606,7 +603,7 @@ impl<'s> Ctx<'s> {
     }
 
     /// The names of the binders in scope, by level. It is made again only when
-    /// the locals changed, because every equation keeps one (m2.md B2).
+    /// the locals changed, because every equation keeps one.
     pub fn names(&mut self) -> Rc<[Name]> {
         if let Some(found) = &self.names {
             return Rc::clone(found);
@@ -687,7 +684,7 @@ impl<'s> Ctx<'s> {
     }
 
     /// Brings the self name of a tuple type into scope, with the level of each
-    /// of its fields (m2.md B9).
+    /// of its fields (`lang.md` 2.13).
     pub fn push_tuple_self(
         &mut self,
         sym: Option<Symbol>,
@@ -708,7 +705,7 @@ impl<'s> Ctx<'s> {
     }
 
     /// Leaves a scope: every local past `len` goes away, and so does every
-    /// record a rebind opened inside it (m2c.md C5).
+    /// record a rebind opened inside it (`lang.md` 2.10).
     pub fn truncate_locals(&mut self, len: usize) {
         self.opened.retain(|(outer, _)| *outer < len);
         if self.locals.len() <= len {
@@ -731,7 +728,7 @@ impl<'s> Ctx<'s> {
         self.names = None;
     }
 
-    // ---- what a rebind opens (m2c.md C5) -----------------------------------
+    // ---- what a rebind opens -----------------------------------------------
 
     /// Says that the fields of a local were taken apart by a rebind. The
     /// record goes away with the scope it was opened in.
@@ -759,9 +756,9 @@ impl<'s> Ctx<'s> {
             .map(|(_, opened)| opened)
     }
 
-    // ---- the operators of a hoist point (m2c.md C3) ------------------------
+    // ---- the operators of a hoist point ------------------------------------
 
-    /// Says which local holds the value of a hoisted operator. M2.12 fills
+    /// Says which local holds the value of a hoisted operator. Hoisting fills
     /// this in before a hoist point is elaborated.
     pub fn set_operator(&mut self, expr: ExprId, local: Lvl) {
         self.operators.insert(expr, local);
@@ -780,7 +777,7 @@ impl<'s> Ctx<'s> {
     }
 
     /// The innermost local of that name, so that a rebind hides the one before
-    /// it (m2.md B2).
+    /// it.
     pub fn lookup_local(&self, sym: Symbol) -> Option<usize> {
         self.locals.iter().rposition(|local| local.sym == Some(sym))
     }
@@ -833,7 +830,7 @@ impl<'s> Ctx<'s> {
     // ---- metavariables -----------------------------------------------------
 
     /// A fresh metavariable of that type, as a function of the `Bound` locals
-    /// in scope, applied to them at once (m2.md B2). A `Runtime` one is
+    /// in scope, applied to them at once. A `Runtime` one is
     /// announced to the unifier, which solves it only under the local
     /// definitions that are in force here.
     pub fn fresh_meta(&mut self, ty: &Value, origin: Origin) -> Elab<(TermId, Value)> {
@@ -847,7 +844,7 @@ impl<'s> Ctx<'s> {
             let place = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
             let ty = self.rename(&local.ty, &abstraction, place)?;
             binders.push(Binder {
-                // The marks of the context ride along for printing. M3 reads
+                // The marks of the context ride along for printing. Resource checking reads
                 // the term a meta was solved with, never this type.
                 mark: local.mark.unwrap_or(Mark::Many),
                 name: local.name,
@@ -883,7 +880,7 @@ impl<'s> Ctx<'s> {
     }
 
     /// A fresh metavariable for a `_` of the source, whose place and context
-    /// are kept for part C and M4 (m2.md B2).
+    /// are kept for later hole reporting.
     pub fn hole(&mut self, ty: &Value, origin: Origin) -> Elab<(TermId, Value)> {
         let (term, value) = self.fresh_meta(ty, origin)?;
         if let Value::Flex(meta, _) = &value {
@@ -902,8 +899,8 @@ impl<'s> Ctx<'s> {
         &self.hole_sites
     }
 
-    /// Every proof hole the run left open, in the order they were found
-    /// (m2c.md C1). M4 decides them and this list goes away.
+    /// Every proof hole the run left open, in the order they were found, for
+    /// later hole reporting.
     pub fn open_holes(&self) -> &[OpenHole] {
         &self.open_holes
     }
@@ -942,7 +939,7 @@ impl<'s> Ctx<'s> {
             // A `Defined` local is already in the environment, so it is no
             // argument. A `Bound` one that a `match` defined is one: the
             // unifier reads a spine argument as it stands, and the type of a
-            // later local may mention it (m2.md B2). The self name of a local
+            // later local may mention it. The self name of a local
             // function is a rigid variable of the term too: a solution may
             // mention it (`apply(inner, k)` inside `inner`), so it is an
             // argument like any `Bound` local.
@@ -996,7 +993,7 @@ impl<'s> Ctx<'s> {
 
     /// Ends a definition: the equations that waited are tried again, every
     /// proof hole is left open, and what is left is the first error
-    /// (m2.md B5, m2c.md C1).
+    /// before reporting any remaining hole.
     pub fn end_of_definition(&mut self) -> Elab<()> {
         let Ctx {
             cx,
@@ -1016,7 +1013,7 @@ impl<'s> Ctx<'s> {
     }
 
     /// Makes `found` equal to `expected`. An equation that waits is not an
-    /// error yet (m2.md B5).
+    /// error yet.
     pub fn unify(&mut self, origin: Origin, found: &Value, expected: &Value) -> Elab<()> {
         let at = self.unify_at(origin);
         let Ctx {
@@ -1060,7 +1057,7 @@ impl<'s> Ctx<'s> {
     }
 
     /// Gives the definition being elaborated its global, which its self name
-    /// stands for (m2.md B4).
+    /// stands for.
     pub fn set_definition_global(&mut self, global: GlobalId) {
         if let Some(at) = self.definition
             && let Some(definition) = self.definitions.get_mut(at as usize)
@@ -1110,7 +1107,7 @@ impl<'s> Ctx<'s> {
         self.items.get(&global).copied()
     }
 
-    /// The type an item declares, when the item is a `type` (M2.7).
+    /// The type an item declares, when the item is a `type`.
     pub fn type_of_item(&self, item: ItemRef) -> Option<TypeConId> {
         self.type_items.get(&item).copied()
     }
@@ -1127,9 +1124,9 @@ impl<'s> Ctx<'s> {
         self.absent.contains_key(&item)
     }
 
-    // ---- the side tables of B3 ---------------------------------------------
+    // ---- the side tables ---------------------------------------------------
 
-    /// Declares what `lus_elab` knows about an inductive type (M2.7).
+    /// Declares what `lus_elab` knows about an inductive type.
     pub fn declare_type(&mut self, type_con: TypeConId, item: Option<ItemRef>, info: TypeInfo) {
         for ctor in &info.ctors {
             self.ctors_by_name
@@ -1166,7 +1163,7 @@ impl<'s> Ctx<'s> {
     /// Whether a constructor of that type is visible in the module being
     /// elaborated: in the module that defines the type always, and elsewhere
     /// when the constructor and the item of the type are both `pub`
-    /// (m2.md B3).
+    /// (`lang.md` 2.9).
     pub fn ctor_is_visible(&self, type_con: TypeConId, ctor: CtorId) -> bool {
         let Some(info) = self.types.get(&type_con) else {
             return false;

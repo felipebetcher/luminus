@@ -1,10 +1,7 @@
-//! `loop` and `decreases` (m2c.md C4, `lang.md` 2.14 and 2.8). M2.13 builds
-//! them.
+//! `loop` and `decreases` (`lang.md` 2.14 and 2.8).
 //!
-//! M2.11 only moves the refusals out of `expr.rs`, `function.rs` and
-//! `call.rs`, so that the package that builds these edits this file and
-//! `measure.rs` and no others. Each entry point gives the same LUS9001 those
-//! places gave before.
+//! These entry points keep the same LUS9001 diagnostics as the expression,
+//! function and call paths. The implementation is shared with `measure.rs`.
 
 use lus_core::ids::TermId;
 use lus_core::value::Value;
@@ -42,7 +39,7 @@ pub fn function_with_decreases(
 
 /// A call whose callee is the name of the enclosing `loop`, or the self name
 /// of a function with `decreases`: the state positionally, and `decreases: p`
-/// as the one argument by name it knows (m2c.md C4 point 4).
+/// as the one argument by name it knows (`lang.md` 2.8).
 pub fn call_of_self(
     ctx: &mut Ctx,
     expr: ExprId,

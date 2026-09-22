@@ -1,7 +1,7 @@
 // A binder is implicit when it is erased and its name occurs in the type of a
-// later binder (lang.md 2.3, m2.md B6). `n` occurs in `Same(n)`, so in
+// later binder (lang.md 2.3). `n` occurs in `Same(n)`, so in
 // `implicit_arg` it is implicit, and in the declared type of `bad` it is not.
-// Two function types that differ in that flag are not equal (m2.md A9), so
+// Two function types that differ in that flag are not equal (lang.md 3.4), so
 // the marker is on the value of `bad`.
 
 Same = function (n: Nat) -> Type { Nat; };

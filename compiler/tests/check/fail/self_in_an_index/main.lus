@@ -1,6 +1,6 @@
 // `Holds` has one constructor whose result fixes the argument to `Unit`, so
 // that argument varies and is an index and not a parameter (lang.md 2.4).
-// Rule 5 of m3.md section 3 allows no occurrence of a member of `selves` in
+// The positivity rule of lang.md 2.4 allows no occurrence of a member of `selves` in
 // an index, whatever the type former does with it. The marker is on the
 // field of `Bad` whose type puts `Bad` there.
 

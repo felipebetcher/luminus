@@ -1,4 +1,4 @@
-//! `type` definitions and constructors (m2.md B10).
+//! `type` definitions and constructors.
 //!
 //! A `type` expression makes three things: a `TypeConDecl` with the
 //! parameters, the indices and the level; one `CtorDecl` for each constructor;
@@ -39,7 +39,7 @@ use crate::items::ItemRef;
 use crate::top::{self, Builtin};
 
 /// One parameter of a `type`, kept so that the walk can bring it back into
-/// scope behind the self name (m2.md B10).
+/// scope behind the self name.
 struct Param {
     /// Its name as the source wrote it.
     sym: Option<Symbol>,
@@ -78,7 +78,7 @@ pub fn infer_type_def(ctx: &mut Ctx, expr: ExprId, id: TypeDefId) -> Elab<(TermI
     };
     let outer = ctx.locals_len();
     // Everything a `type` holds is a type, so all of it stands in an erased
-    // position (m2.md B2).
+    // position (`lang.md` 2.3).
     let was = ctx.set_position(Position::Erased);
     let made = type_def(ctx, expr, &data, outer);
     ctx.set_position(was);
@@ -86,7 +86,7 @@ pub fn infer_type_def(ctx: &mut Ctx, expr: ExprId, id: TypeDefId) -> Elab<(TermI
     made
 }
 
-/// The walk of B10, with the locals of the caller already noted.
+/// The walk for a type definition, with the locals of the caller already noted.
 fn type_def(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -101,7 +101,7 @@ fn type_def(
 
     // The type of the self name is closed, so the parameters go away while it
     // is read, and come back behind the self name: a parameter of that name
-    // hides it, as it does in a function (m2.md B12).
+    // hides it, as it does in a function.
     ctx.truncate_locals(outer);
     let sort = ctx.add(Term::Sort(level), origin);
     let self_ty = if binders.is_empty() {
@@ -128,7 +128,7 @@ fn type_def(
         None => None,
     };
     // Which of the declared parameters stay parameters, and which are indices
-    // (m2.md B10). Only the parameters are in scope in a constructor, because
+    // Only the parameters are in scope in a constructor, because
     // that is the context the core keeps its fields under, so the answer comes
     // before any constructor is read.
     let kept = parameter_count(ctx, data, &params);
@@ -161,7 +161,7 @@ fn type_def(
     let body = value_of(ctx, type_con, all, &binders, origin)?;
     // A `type` that is the value of a top-level definition leaves the body of
     // its global to `top.rs`, which sets it once, with every unknown written
-    // out (m2.md B12).
+    // out.
     if let Some(global) = global
         && item.is_none()
     {
@@ -269,7 +269,7 @@ fn constructor(
 /// The arguments of the result of a constructor. A result that is written is
 /// checked to be the self name applied to as many arguments as the type has
 /// parameters; the call itself reports a wrong count (LUS2008). A result that
-/// is not written is the self name applied to the parameters (m2.md B10).
+/// is not written is the self name applied to the parameters.
 fn result(
     ctx: &mut Ctx,
     ctor: &AstCtor,
@@ -318,9 +318,9 @@ fn result(
 
 /// How many of the declared parameters stay parameters: parameter `i` stays
 /// one when `i` is zero or parameter `i - 1` stayed one, and every constructor
-/// gives back the variable of parameter `i` at that place (m2.md B10).
+/// gives back the variable of parameter `i` at that place.
 ///
-/// The test is on the text of the results, as the test of B6 for implicit
+/// The test is on the text of the results, as the test for implicit
 /// binders is. It has to be: the fields of a constructor are kept under the
 /// parameters of the type and not under its indices, so which is which is
 /// known before a single field is read.
@@ -403,7 +403,7 @@ fn declare(
 }
 
 /// Adds every constructor to the type former, in declaration order, and gives
-/// what the side tables of B3 keep about them.
+/// what the side tables keep about them.
 fn add_constructors(
     ctx: &mut Ctx,
     type_con: TypeConId,
@@ -433,7 +433,7 @@ fn add_constructors(
 
 /// What the `type` expression stands for: the type former applied to the
 /// parameters, under a `Lam` over them, or the bare type former when there are
-/// none (m2.md B10).
+/// none.
 fn value_of(
     ctx: &mut Ctx,
     type_con: TypeConId,
@@ -462,7 +462,7 @@ fn value_of(
 }
 
 /// The name of the type former: the name of the top-level definition when the
-/// `type` expression is its value, else the self name (m2.md B10).
+/// `type` expression is its value, else the self name.
 fn type_name(ctx: &mut Ctx, data: &TypeDefData, item: Option<ItemRef>) -> Name {
     if item.is_some()
         && let Some(definition) = ctx.definition()
@@ -517,7 +517,7 @@ fn definition_item(ctx: &Ctx, expr: ExprId) -> Option<ItemRef> {
 }
 
 /// True when the item of the type is `pub`, which is what lets another module
-/// see its constructors (m2.md B3).
+/// see its constructors (`lang.md` 2.9).
 fn item_is_pub(ctx: &Ctx, item: ItemRef) -> bool {
     ctx.session()
         .items(item.module)
@@ -598,7 +598,7 @@ fn escapes(ctx: &mut Ctx, term: TermId, depth: u32) -> bool {
 // ---- a constructor in an expression -----------------------------------------
 
 /// A constructor in an expression, `c` or `c(args)`, whose parameters come
-/// from the expected type (m2.md B10).
+/// from the expected type.
 pub fn check_constructor(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -615,8 +615,8 @@ pub fn check_constructor(
     };
     let count = ctx.cx().store().telescope_len(owner.params) as usize;
     let arity = count.saturating_add(ctx.cx().store().telescope_len(owner.indices) as usize);
-    // The name reached this constructor through the expected type (m2.md B3
-    // rule 1), so the type is that constructor's own and is applied whole.
+    // The expected type selected this constructor, so the type is that
+    // constructor's own and is applied whole.
     let Value::TypeCon(type_con, values) = ctx.force(expected)? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
@@ -632,7 +632,7 @@ pub fn check_constructor(
     };
     let written = ctx.args(args);
     let result_indices = ctx.cx().store().terms(decl.result_indices).to_vec();
-    // Between step 2 and step 4 of the walk: the indices of the constructor's
+    // Between choosing the constructor and checking its fields: the indices of the constructor's
     // result meet the indices of the expected type. `refl` against
     // `Eq(T, a, b)` makes `a` and `b` equal here.
     let mut between = |ctx: &mut Ctx, fields: &[Value]| -> Elab<()> {
@@ -658,7 +658,7 @@ pub fn check_constructor(
     }
     terms.extend(matched.terms.iter().copied());
     // A constructor with no parameters and no fields is a term of its own
-    // (m2.md A3).
+    // and needs no additional arguments.
     if terms.is_empty() {
         return Ok(head);
     }

@@ -636,7 +636,7 @@ fn a_literal_whose_type_the_checker_does_not_know_is_an_error() {
 }
 
 #[test]
-fn a_metavariable_has_no_type_after_m2() {
+fn a_metavariable_has_no_type_in_core() {
     let mut p = Prelude::new(true);
     let meta = p.b.meta(0);
     let mut run = Run::of(p);

@@ -1,8 +1,8 @@
-//! What every test file of part B shares: text in, a run of phase 1 and
+//! What every test file shares: text in, a run of phase 1 and
 //! phase 2 over files in memory, and the text of `dump.rs` or the diagnostics
 //! out.
 //!
-//! The prelude of a test is small and written by hand. `type` is wave B-2, so
+//! The prelude of a test is small and written by hand. `type` is source syntax, so
 //! a test that needs `Nat` and its constructors declares `Nat` with an
 //! `axiom` and [`with_nat`] puts the inductive type behind that name.
 
@@ -22,7 +22,7 @@ use lus_elab::{ReportedHole, collect, dump, holes, load, top};
 use lus_syntax::intern::Symbol;
 use lus_testkit::memory_files::{self, MemoryFiles as Map};
 
-/// True when the unifier solves metavariables. M2.5 is merged, so it does;
+/// True when the unifier solves metavariables. It does;
 /// the constant stays because the tests below it are the ones that need a
 /// solution and are worth finding as a group.
 pub const SOLVES: bool = true;
@@ -46,7 +46,7 @@ pub struct Out {
     /// How many `_` of the source the run met.
     pub holes: usize,
     /// Every proof hole the run left open, as a report writes it
-    /// (m2c.md C1).
+    /// (the decided-proof rules in `lang.md` section 3).
     pub open_holes: Vec<ReportedHole>,
     /// How many universe levels and how many edges between them the run made.
     pub levels: (u32, u32),
@@ -155,7 +155,7 @@ pub fn files(files: &[(&str, &str)]) -> Out {
             .collect::<Vec<(String, String)>>()
     );
     // The names of the constructors have to be in the interner before the
-    // run: nothing of the source writes them until M2.7 does.
+    // run: nothing of the source writes them until inductive declarations do.
     let zero = session.interner.intern("zero");
     let succ = session.interner.intern("succ");
     let unit = session.interner.intern("unit");
@@ -232,7 +232,7 @@ pub fn session(files: &[(&str, &str)]) -> Session {
 }
 
 /// Puts an inductive `Nat` with `zero` and `succ` behind the `axiom Nat` of
-/// the prelude, and makes it the builtin. It is what M2.7 will build from
+/// the prelude, and makes it the builtin. It is what the library builds from
 /// `type Nat { zero; succ(* pred: Nat); }`.
 pub fn with_nat(ctx: &mut Ctx, zero: Symbol, succ: Symbol) {
     let Some(module) = ctx.session().module_by_name("prelude") else {

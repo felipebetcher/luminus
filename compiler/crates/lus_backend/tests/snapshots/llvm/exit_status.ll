@@ -1,4 +1,4 @@
-; the LLVM IR of a Luminus program (m5.md B2)
+; the LLVM IR of a Luminus program
 target triple = "arm64-apple-macosx"
 
 declare void @exit(i32 noundef)

@@ -1,4 +1,4 @@
-//! Blocks and the bindings in them (m2.md B8).
+//! Blocks and the bindings in them.
 //!
 //! The statements are elaborated in order, each in the context the ones before
 //! it left, and the term is the nesting of what they make. Only `x = e;` and
@@ -36,7 +36,7 @@ pub fn check_block(
 }
 
 /// `{ stmts }` with no type to go by: the block gets a fresh unknown for its
-/// type, and the statements are checked against it (m2.md B1).
+/// type, and the statements are checked against it.
 pub fn infer_block(ctx: &mut Ctx, expr: ExprId, stmts: Range<StmtId>) -> Elab<(TermId, Value)> {
     let origin = ctx.origin_of_expr(expr);
     let (_, ty) = ctx.fresh_type_meta(origin)?;
@@ -46,7 +46,7 @@ pub fn infer_block(ctx: &mut Ctx, expr: ExprId, stmts: Range<StmtId>) -> Elab<(T
 
 /// The statements of a block, in order. Each one is a hoist point: the
 /// operators under it are bound in front of it and of everything that follows
-/// it, so the point wraps the statement and the rest together (m2c.md C3).
+/// it, so the point wraps the statement and the rest together.
 fn statements(ctx: &mut Ctx, block: ExprId, stmts: &[StmtId], expected: &Value) -> Elab<TermId> {
     let Some((&stmt, rest)) = stmts.split_first() else {
         let loc = ctx.expr_loc(block);
@@ -63,7 +63,7 @@ fn statements(ctx: &mut Ctx, block: ExprId, stmts: &[StmtId], expected: &Value) 
 
 /// The expressions of a statement that a hoist point covers. The declared type
 /// of a binding is not one of them: it stands in an erased position, where an
-/// operator is LUS2016 (m2c.md C3).
+/// operator is LUS2016.
 fn roots_of(ctx: &Ctx, stmt: StmtId) -> Vec<ExprId> {
     match ctx.stmt(stmt) {
         Stmt::Let { value, .. } | Stmt::Expr(value) => vec![value],
@@ -91,7 +91,7 @@ fn one_statement(
                 return Err(ends_with_binding(ctx, stmt, pat));
             }
             let (scrutinee, scrutinee_ty) = binding(ctx, ty, value)?;
-            // `v.f = e;` rebinds a field and opens the record (m2c.md C5).
+            // `v.f = e;` rebinds a field and opens the record (`lang.md` 2.10).
             if let Pat::Path { .. } = ctx.pat(pat) {
                 let mut body = |ctx: &mut Ctx| statements(ctx, block, rest, expected);
                 return opened::rebind(ctx, stmt, pat, scrutinee, expected, &mut body);
@@ -100,7 +100,7 @@ fn one_statement(
                 Pat::Name(name) if else_branches.is_none() => {
                     match constructor_of(ctx, &scrutinee_ty, name.sym)? {
                         // A name that is a constructor of the type takes the
-                        // value apart, so it is a `match` (B8).
+                        // value apart, so it is a `match`.
                         Some(_) => None,
                         None => Some(name),
                     }

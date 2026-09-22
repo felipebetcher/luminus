@@ -1,8 +1,7 @@
-//! Calls and implicit arguments (m2.md B6).
+//! Calls and implicit arguments.
 //!
-//! [`match_arguments`] is steps 2 and 4 on their own: a lambda, a tuple value
-//! and a constructor match their fields to a telescope in the same way, so
-//! wave B-2 calls it with a telescope of its own.
+//! [`match_arguments`] performs binder allocation and argument checking. A
+//! lambda, a tuple value, and a constructor use the same telescope matching.
 
 use lus_core::error::CoreError;
 use lus_core::ids::{Mark, Origin, TelescopeId, TermId};
@@ -20,7 +19,7 @@ use crate::inductive;
 use crate::loops;
 use crate::names::constructor_of;
 
-/// What runs between step 2 and step 4 of a call: it is where the expected
+/// What runs between binder allocation and argument checking: it is where the expected
 /// type of a call meets the result type, before the arguments are checked.
 pub type Between<'a> = &'a mut dyn FnMut(&mut Ctx, &[Value]) -> Elab<()>;
 
@@ -52,7 +51,7 @@ pub struct Matched {
     pub values: Vec<Value>,
 }
 
-/// `callee(args)` in `infer` (m2.md B6).
+/// `callee(args)` in `infer`.
 pub fn infer_call(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -63,7 +62,7 @@ pub fn infer_call(
 }
 
 /// `callee(args)` in `check`: the expected type meets the result type before
-/// the arguments are checked, so that what it fixes is known (m2.md B6 step 3).
+/// the arguments are checked, so that what it fixes is known.
 pub fn check_call(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -82,7 +81,7 @@ fn call(
     args: Range<Arg>,
     expected: Option<&Value>,
 ) -> Elab<(TermId, Value)> {
-    // 1. A bare name that the expected type makes a constructor is B10.
+    // 1. A bare name that the expected type makes a constructor.
     if let Expr::Name(name) = ctx.expr(callee)
         && let Some(expected) = expected
         && let Some(ctor) = constructor_of(ctx, expected, name.sym)?
@@ -91,7 +90,7 @@ fn call(
         return Ok((term, expected.clone()));
     }
     // 1b. The name of the enclosing `loop` is only legal as a callee, and its
-    // call owes the decrease of the measure, so it is M2.13's (m2c.md C4).
+    // call owes the decrease of the measure (`lang.md` 2.8).
     if calls_a_loop(ctx, callee) {
         return loops::call_of_self(ctx, expr, callee, args, expected);
     }
@@ -132,7 +131,7 @@ fn call(
 }
 
 /// True when the callee is the name of the enclosing `loop`. No local is of
-/// that kind until M2.13 makes one, so nothing goes this way yet.
+/// that kind until loop elaboration makes one, so nothing goes this way yet.
 fn calls_a_loop(ctx: &Ctx, callee: ExprId) -> bool {
     let Expr::Name(name) = ctx.expr(callee) else {
         return false;
@@ -144,19 +143,18 @@ fn calls_a_loop(ctx: &Ctx, callee: ExprId) -> bool {
         .is_some_and(|local| matches!(local.kind, LocalKind::SelfLoop))
 }
 
-/// Matches arguments to a telescope: m2.md B6 steps 2, 3b, 4 and 4b.
+/// Matches arguments to a telescope.
 ///
-/// Step 2 walks the binders left to right and gives every one of them a fresh
+/// First, the binders are walked left to right and each gets a fresh
 /// metavariable, named or not, implicit or explicit. `between` then runs,
 /// which is where a call unifies its result type with the expected one and a
-/// constructor its result indices. Step 3b checks the arguments by name, in
-/// the order they were written, and step 4 the positional ones; each one is
+/// constructor its result indices. Named arguments are checked in the order
+/// they were written, then positional ones; each one is
 /// made equal to the metavariable that stood for it.
 ///
 /// The arguments are checked only after `between`, so that an argument that
 /// takes its type from where it is used knows everything the expected type
-/// can tell (m2.md B6 step 3b). One that would still have to guess there
-/// waits for the others (step 4b, [`waits`]).
+/// can tell. One that would still have to guess there waits for the others.
 pub fn match_arguments(
     ctx: &mut Ctx,
     binders: &Binders,
@@ -173,7 +171,7 @@ pub fn match_arguments(
         .to_vec();
     // The arguments by name, in the order they were written, the binder each
     // one goes to, and where each argument stands in the source, which is the
-    // order the ones that wait are checked in (m2.md B6 step 4b).
+    // order the ones that wait are checked in.
     let mut by_name: Vec<(usize, Written)> = Vec::new();
     let mut positional: Vec<Written> = Vec::new();
     for (place, arg) in args.iter().enumerate() {
@@ -218,7 +216,7 @@ pub fn match_arguments(
         ));
     }
 
-    // Step 2: every binder takes a fresh metavariable, named or not. An
+    // Every binder takes a fresh metavariable, named or not. An
     // erased binder makes an `Erased` one, which is every implicit binder and
     // so every one an argument by name goes to.
     let mut values: Vec<Value> = Vec::with_capacity(list.len());
@@ -235,16 +233,16 @@ pub fn match_arguments(
         values.push(value);
     }
 
-    // Step 3 of a call.
+    // Unify the result with the expected type before checking arguments.
     if let Some(between) = between {
         between(ctx, &values)?;
     }
 
-    // What step 4b holds back: an argument that would have to guess its type,
+    // Hold back an argument that would have to guess its type,
     // with the binder it goes to.
     let mut later: Vec<(usize, Written)> = Vec::new();
 
-    // Step 3b: the arguments by name, in the order they were written.
+    // Check named arguments in the order they were written.
     for (at, written) in by_name {
         let Some(binder) = list.get(at).copied() else {
             return Err(ElabError::Core(CoreError::BadId));
@@ -256,7 +254,7 @@ pub fn match_arguments(
         given(ctx, binders, &metas, at, written.expr, &mut terms, binder)?;
     }
 
-    // Step 4: the positional arguments, left to right.
+    // Check positional arguments left to right.
     let mut next = 0;
     for (at, binder) in list.iter().enumerate() {
         if binder.implicit {
@@ -273,9 +271,9 @@ pub fn match_arguments(
         given(ctx, binders, &metas, at, written.expr, &mut terms, *binder)?;
     }
 
-    // Step 4b: the ones that waited, in the order they were written, against
+    // Finally, check the ones that waited, in the order they were written, against
     // the binder types as the other arguments left them. One whose type is
-    // still unknown takes the ordinary path and gives what B3 and B4 give.
+    // still unknown takes the ordinary path and is checked normally.
     later.sort_by_key(|(_, written)| written.place);
     for (at, written) in later {
         let Some(binder) = list.get(at).copied() else {
@@ -300,7 +298,7 @@ struct Written {
     place: usize,
 }
 
-/// Whether an argument waits for the others (m2.md B6 step 4b): it takes its
+/// Whether an argument waits for the others: it takes its
 /// type from where it stands, and the type of its binder is not known yet.
 ///
 /// The order in which a writer gives the arguments by name must not decide
@@ -322,11 +320,11 @@ fn waits(
 }
 
 /// Whether an expression has no type of its own, so that it can only be
-/// checked once the type of its place is known (m2.md B1 and B6 step 4b).
+/// checked once the type of its place is known (`lang.md` 2.3).
 ///
 /// A bare name is one of these when some type in scope has a constructor of
 /// that name, whether or not the name also reaches a local or an item: rule 1
-/// of B3 gives the constructor when the type is known and the local or the
+/// gives the constructor when the type is known and the local or the
 /// global when it is not, so a call that read the name before it knew the
 /// type would let the order of the arguments decide which of the two the
 /// writer gets, and say nothing (`lang.md` 2.3, and `half` of 2.3 is the
@@ -373,7 +371,7 @@ fn given(
     let value = ctx.eval(term)?;
     ctx.set_position(was);
     if let Some(meta) = metas.get(at) {
-        // The elaborator never solves a meta itself (m2.md B2): the argument
+        // The elaborator never solves a meta itself: the argument
         // and what stood for it are one equation like any other, and the ones
         // that wait are tried again after it.
         let here = ctx.origin_of_expr(arg);
@@ -385,7 +383,7 @@ fn given(
     Ok(())
 }
 
-/// An erased binder takes its argument in an erased position (m2.md B2). The
+/// An erased binder takes its argument in an erased position (`lang.md` 2.3). The
 /// caller puts back what this gives.
 fn position_of(ctx: &mut Ctx, mark: Mark) -> Position {
     match mark {

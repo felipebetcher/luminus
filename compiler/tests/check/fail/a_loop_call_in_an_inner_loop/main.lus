@@ -1,6 +1,6 @@
 //~ NEEDS m2c
 // The body of an inner `Fix` is not a tail position of the outer loop
-// (m3.md 4.3). `outer(m)` is in tail position of `inner`, so it leaves
+// (lang.md 2.14). `outer(m)` is in tail position of `inner`, so it leaves
 // `inner` with that value, and the turn of `outer` would happen after
 // `inner` returned. The marker is on the call to `outer`; the call is in
 // tail position for `inner` and for nothing else.

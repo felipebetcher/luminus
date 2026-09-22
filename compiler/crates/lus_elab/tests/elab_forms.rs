@@ -1,11 +1,10 @@
-//! The tests of M2.9: tuple types, tuple values, field paths, lambdas and
+//! Tuple types, tuple values, field paths, lambdas and
 //! local functions.
 //!
-//! Two sections at the end wait for something that is not in this tree. The
-//! ones behind `WAVE_B2_MERGED` need `type` or `match` in the source, which
-//! wave B-2 brings. The ones behind `TUPLE_SELF_FIELDS_ARE_IMPLICIT` pin a
-//! rule of `lang.md` 2.13 that `function::implicit_binders` does not read yet;
-//! the report of this package says why.
+//! Two sections at the end cover forms not needed by the earlier tests. One
+//! covers `type` or `match` in the source. The other pins a rule of `lang.md`
+//! 2.13 that `function::implicit_binders` does not read yet; the report of
+//! this test module says why.
 
 mod elab_lib;
 
@@ -20,9 +19,8 @@ use lus_elab::items::ItemRef;
 use lus_elab::{dump, top};
 use lus_syntax::intern::Symbol;
 
-/// True when the source of a test may say `type` or `match`. Wave B-2 brings
-/// both; the orchestrator flips this at the merge.
-const WAVE_B2_MERGED: bool = true;
+/// True when the source of a test may say `type` or `match`.
+const ALL_SOURCE_FORMS_ARE_READ: bool = true;
 
 /// True when a field of a tuple type that a later field names through the self
 /// name is read as implicit (`lang.md` 2.13). `function::implicit_binders`
@@ -69,7 +67,7 @@ fn a_later_field_reaches_an_earlier_one_through_the_self_name() {
 
 #[test]
 fn a_tuple_type_no_field_of_which_names_another_needs_no_self_name() {
-    // The printer writes the self name only when a field used it (m2.md A11).
+    // The printer writes the self name only when a field used it (lang.md 2.13).
     let out = with_forms("pub axiom both: tuple out (* first: Nat, 1 second: Nat);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
@@ -193,7 +191,7 @@ fn a_tuple_value_with_a_name_that_is_no_implicit_field_is_an_error() {
 #[test]
 fn a_tuple_value_against_a_type_of_another_kind_is_a_mismatch() {
     // The type is written and is no tuple type, so it is a mismatch and not
-    // "cannot infer" (m2.md B1).
+    // "cannot infer" when no expected type supplies the missing information.
     let out = with_forms("pub bad: Nat = (one, one);\n");
     assert_eq!(out.codes(), vec!["LUS2001"]);
     assert_eq!(out.field("expected"), vec!["Nat"]);
@@ -238,8 +236,8 @@ fn a_path_on_a_tuple_is_a_projection() {
 
 #[test]
 fn the_type_of_a_later_field_stands_on_the_fields_before_it() {
-    // `sized.items` is a `Vec(Nat, sized.len)`, which is what B9 means by "the
-    // type of field n under the projections of the fields before it".
+    // `sized.items` is a `Vec(Nat, sized.len)`, which follows the rule for
+    // the type of a field under the projections before it (`lang.md` 2.10).
     let out = with_forms(
         "pub axiom sized: tuple out (* len: Nat, 1 items: Vec(Nat, out.len));\n\
          pub v: Vec(Nat, sized.len) = sized.items;\n",
@@ -255,7 +253,7 @@ fn the_type_of_a_later_field_stands_on_the_fields_before_it() {
 
 #[test]
 fn a_path_on_something_that_is_not_a_path_binds_it_first() {
-    // The base of a `Proj` is always a path (m2.md A3), so a call is bound by
+    // The base of a `Proj` is always a path, so a call is bound by
     // a `Let` with no surface name first.
     let out = with_forms("pub n: Nat = pair(one).first;\n");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -347,7 +345,7 @@ fn a_lambda_against_a_dependent_function_type_checks_its_body_under_the_binders(
     let out = with_forms("pub f: function (T: Type, 1 x: T) -> T = function (x) { x; };\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     // `T` is implicit and the lambda does not name it, so it is bound with the
-    // name of the type (m2.md B7).
+    // name of the type (lang.md 2.4).
     assert_eq!(
         out.dump,
         "f : function (T: Type, 1 x: T) -> T\nf = function (T: Type, 1 x: T) { x; }\n"
@@ -377,7 +375,7 @@ fn a_lambda_given_to_a_function_that_takes_a_function_is_checked_against_it() {
 #[test]
 fn a_lambda_given_to_a_function_whose_type_is_still_open_is_checked_once_it_is_fixed() {
     // `lift` has an implicit `T`, which the third argument fixes. The lambda
-    // is checked after that, as m2.md B6 step 3 asks.
+    // is checked after that, as required by application checking (lang.md 2.3).
     let out = with_forms("pub n: Nat = lift(function (x) { x; }, one);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
@@ -420,7 +418,7 @@ fn a_lambda_that_names_one_implicit_parameter_twice_is_an_error() {
 
 #[test]
 fn the_name_of_a_parameter_is_read_before_the_count_of_the_plain_ones() {
-    // m2.md B12: LUS2009 comes before LUS2008.
+    // LUS2009 comes before LUS2008.
     let out = with_forms("pub bad: function (1 a: Nat) -> Nat = function (a, b, U: W) { a; };\n");
     assert_eq!(out.codes(), vec!["LUS2009"]);
 }
@@ -443,7 +441,7 @@ fn a_lambda_against_an_unknown_takes_its_type_from_nowhere() {
 fn a_lambda_against_a_type_that_is_no_function_type_is_a_mismatch() {
     // Here the expected type of the call fixes the implicit parameter to
     // `Nat` before the argument is checked, so the type is known and a lambda
-    // is not one of its values (m2.md B1).
+    // is not one of its values.
     let out = with_forms("pub n: Nat = id(function (x) { x; });\n");
     assert_eq!(out.codes(), vec!["LUS2001"]);
     assert_eq!(out.field("expected"), vec!["Nat"]);
@@ -458,12 +456,12 @@ fn a_lambda_with_no_expected_type_at_all_takes_its_type_from_nowhere() {
 
 #[test]
 fn a_parameter_that_is_a_pattern_opens_the_body_with_the_pattern_binding() {
-    // `pattern::bind_pattern` is the stub of M2.8 in this tree.
+    // `pattern::bind_pattern` is not implemented in this tree.
     let out = with_forms(
         "pub bad: function (1 p: tuple (* first: Nat, * second: Nat)) -> Nat\n\
          \x20   = function ((a, b)) { a; };\n",
     );
-    if WAVE_B2_MERGED {
+    if ALL_SOURCE_FORMS_ARE_READ {
         assert_eq!(out.codes(), Vec::<String>::new());
     } else {
         assert_eq!(out.codes(), vec!["LUS9001"]);
@@ -556,8 +554,8 @@ fn a_local_function_whose_result_does_not_fit_is_a_mismatch() {
 #[test]
 fn the_self_name_of_a_local_function_hides_a_parameter_of_that_name() {
     // The body of a `Fix` stands under the binders and then the function
-    // (m2.md A3), so the self name is the innermost of the two. At the top
-    // level the order is the other way round (m2.md B12), and this is the one
+    // so the self name is the innermost of the two. At the top
+    // level the order is different, and this is the one
     // place where the two differ.
     // A `Nat` is no function, so `h(one)` only elaborates when `h` in the body
     // is the function and not the parameter.
@@ -684,11 +682,11 @@ fn a_field_a_later_field_names_through_the_self_name_is_implicit() {
     assert_eq!(named.codes(), Vec::<String>::new());
 }
 
-// ---- what waits for wave B-2 ------------------------------------------------
+// ---- source-dependent forms -------------------------------------------------
 
 #[test]
 fn a_path_reaches_a_field_of_a_type_written_in_the_source() {
-    if !WAVE_B2_MERGED {
+    if !ALL_SOURCE_FORMS_ARE_READ {
         return;
     }
     let out = with_forms(
@@ -718,8 +716,8 @@ const RECORDS: &str = "pub axiom Nat: Type;\n\
 /// A run whose prelude has the four record types a path is asked about:
 /// `Holder` with two fields, `Sized` whose second field mentions the first,
 /// `Same` whose one constructor refines an index, and `Shut` whose
-/// constructor is not exported. `type` is wave B-2, so this is how a type with
-/// one constructor reaches a test of this file (m2.md B1).
+/// constructor is not exported. This is how a type with one constructor
+/// reaches a test of this file.
 fn with_records(text: &str) -> Out {
     let mut session = elab_lib::session(&[("lib/prelude.lus", RECORDS), ("main.lus", text)]);
     let phase_one = session.diagnostics().to_vec();
@@ -852,7 +850,7 @@ fn records(ctx: &mut Ctx, names: Ctors) {
 
 /// One inductive type, its constructors, and the global that the `axiom` of
 /// the prelude declares for it. With parameters or indices the global is the
-/// `Lam` over them that gives the type applied to them (m2.md B10).
+/// `Lam` over them that gives the type applied to them.
 fn a_type_con(
     ctx: &mut Ctx,
     module: lus_elab::session::ModuleId,

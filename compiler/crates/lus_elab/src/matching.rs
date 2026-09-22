@@ -1,19 +1,20 @@
-//! `match` (m2.md B11), and the machinery a pattern binding shares with it.
+//! `match`, and the machinery a pattern binding shares with it.
 //!
-//! The six steps of B11 are one walk: the scrutinee, the motive, which
+//! The scrutinee, the motive, which
 //! constructors fit, the branches in source order, the constructors with no
 //! branch, and the tuple. [`run`] is that walk, and `pattern.rs` calls it with
 //! one branch whose body is a callback.
 //!
 //! **What a branch stands under.** Its fields are `Bound` locals and what
-//! index unification found is a stack of local definitions (m2.md A7), both in
+//! index unification found is a stack of local definitions, both in
 //! force while the body is elaborated and both gone when it ends, on the error
 //! paths too. A metavariable made inside the branch is a function of the
-//! fields (B2) and an equation postponed inside it keeps the definitions (B5);
+//! fields and an equation postponed inside it keeps the definitions;
 //! neither needs anything from here but that they stand while the body runs.
 //!
 //! **The scrutinee is always a path.** One that is not is bound by a `Let`
-//! with no surface name, and the `Match` is on that variable. M3 counts on it:
+//! with no surface name, and the `Match` is on that variable. Resource checking
+//! relies on this:
 //! the value is taken apart at the mark of the path, and a catch-all names the
 //! same value and does not compute it again.
 
@@ -47,7 +48,7 @@ use crate::pattern;
 const MAX_PATH: u32 = 256;
 
 /// The body of the one branch of a binding, which is the rest of the block
-/// and not an expression of the source (m2.md B1).
+/// and not an expression of the source.
 pub(crate) type Body<'b> = &'b mut dyn FnMut(&mut Ctx) -> Elab<TermId>;
 
 /// That body as it is handed down the walk. It is a reference to the slot and
@@ -87,8 +88,7 @@ pub fn infer_match(ctx: &mut Ctx, expr: ExprId, id: MatchId) -> Elab<(TermId, Va
     elaborate_match(ctx, expr, id, None)
 }
 
-/// The two entry points are one walk; only the motive differs (m2.md B11
-/// step 2).
+/// The two entry points are one walk; only the motive differs.
 fn elaborate_match(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -118,7 +118,7 @@ fn elaborate_match(
     run(ctx, subject, &cases, at, expected, data.motive, &mut None)
 }
 
-/// The walk of B11, from the scrutinee to the term. `expected` is the type the
+/// The walk from the scrutinee to the term. `expected` is the type the
 /// place asks for, `motive` the `as x return T` of the source, and `rest` the
 /// body of the one branch that has no expression of its own.
 pub(crate) fn run(
@@ -134,7 +134,7 @@ pub(crate) fn run(
     let defs = ctx.cx().def_count();
     let made = walk(ctx, subject, cases, at, expected, motive, rest);
     // Each branch pops its own, so this only says that nothing can leak past
-    // an error path that a later package adds.
+    // an error path that a later branch may add.
     ctx.cx_mut().truncate_defs(defs);
     ctx.truncate_locals(outer);
     made
@@ -286,7 +286,7 @@ fn close_binding(ctx: &mut Ctx, shape: &Shape<'_>, term: TermId) -> Elab<TermId>
 
 // ---- an inductive type ------------------------------------------------------
 
-/// What one constructor of the matched type turned out to be (B11 step 3).
+/// What one constructor of the matched type turned out to be.
 enum Fit {
     /// Index unification says it can fit, so it needs a branch.
     Yes,
@@ -306,7 +306,7 @@ enum Taken {
     CatchAll(usize),
 }
 
-/// Steps 3 to 5: the constructors that fit, the branches in source order, and
+/// Find the constructors that fit, the branches in source order, and
 /// the ones that fit and have no branch.
 fn inductive(
     ctx: &mut Ctx,
@@ -418,7 +418,7 @@ fn inductive(
         made.push((position, data));
     }
     // The branches of the core term are in declaration order, whatever the
-    // source order was (m2.md A3).
+    // source order was.
     made.sort_by_key(|(position, _)| *position);
     let branches: Vec<BranchData> = made.into_iter().map(|(_, data)| data).collect();
     let range = ctx.cx_mut().store_mut().add_branches(&branches);
@@ -453,8 +453,8 @@ fn last_branch(taken: &[Taken]) -> Option<usize> {
         .max()
 }
 
-/// Whether a constructor fits the indices of the scrutinee's type (B11
-/// step 3). Its fields come into scope for the question and go away again;
+/// Whether a constructor fits the indices of the scrutinee's type. Its fields
+/// come into scope for the question and go away again;
 /// the branch opens them once more, with the names the pattern gave.
 fn probe(
     ctx: &mut Ctx,
@@ -488,7 +488,7 @@ fn probe(
         Answer::Yes => Ok(Fit::Yes),
         Answer::No(left, right) => Ok(Fit::No(left, right)),
         // What the checker cannot decide is the unknown, not the constructor
-        // (m2.md B11, what M2.8 chose).
+        // rather than the constructor.
         Answer::Open(left, right, Some(meta)) => {
             Err(cannot_infer_index(ctx, meta, left, right, origin))
         }
@@ -525,7 +525,7 @@ fn written(ctx: &mut Ctx, value: &Value) -> Elab<(String, Option<MetaId>)> {
 }
 
 /// The fields of a constructor as `Bound` locals with their declared names:
-/// what the probe of step 3 needs, before any pattern is read.
+/// what the probe needs, before any pattern is read.
 fn open_declared(ctx: &mut Ctx, ctor: CtorId, params: &[Value]) -> Elab<Vec<Value>> {
     let binders = field_binders(ctx, ctor)?;
     let mut env = Env::empty().extend(params.iter().cloned());
@@ -619,7 +619,7 @@ fn branch(
             shape.subject.origin,
         )?;
         if !answer.fits() {
-            // Step 3 said this constructor fits, and the same question is
+            // The constructor fits, and the same question is
             // asked again here, so the two answers cannot differ.
             return Err(ElabError::Core(CoreError::Malformed));
         }
@@ -646,7 +646,7 @@ fn branch(
 }
 
 /// A `Bound` scrutinee that nothing has defined learns what this branch says
-/// it is (B11 step 3), and the branch reads it through its own variable. One
+/// it is, and the branch reads it through its own variable. One
 /// that is not a variable is the value itself.
 fn define_scrutinee(ctx: &mut Ctx, shape: &Shape<'_>, applied: Value) -> Value {
     let Some(level) = shape.variable() else {
@@ -662,7 +662,7 @@ fn define_scrutinee(ctx: &mut Ctx, shape: &Shape<'_>, applied: Value) -> Value {
 /// block that a binding gives.
 fn body_of(ctx: &mut Ctx, case: &Case, expected: &Value, rest: Rest<'_, '_>) -> Elab<TermId> {
     if let Some(expr) = case.body {
-        // The body of a branch is a hoist point (m2c.md C3). A body that is a
+        // The body of a branch is a hoist point. A body that is a
         // block is a hoist point at each of its statements, and `hoist` stops
         // at the nearer point, so wrapping it again finds nothing.
         let mut body = |ctx: &mut Ctx| check(ctx, expr, expected);
@@ -676,7 +676,7 @@ fn body_of(ctx: &mut Ctx, case: &Case, expected: &Value, rest: Rest<'_, '_>) -> 
 }
 
 /// A field whose pattern is not a name is taken apart by a nested match on a
-/// fresh variable, around the branch body (B11 step 4).
+/// fresh variable, around the branch body.
 struct Nested {
     /// The level of the variable the field was bound to. It is a level and
     /// not an index because each nested match stands inside the one before
@@ -712,9 +712,9 @@ fn open_nested(
 }
 
 /// The catch-all: elaborated once, with its name a transparent binding equal
-/// to the scrutinee and no equation (B11 step 4).
+/// to the scrutinee and no equation.
 ///
-/// `default` stands under no binder of its own (m2.md A3), so the name is a
+/// `default` stands under no binder of its own, so the name is a
 /// `Let` around the body whose value is the scrutinee. The scrutinee is a
 /// path, so nothing is computed a second time.
 fn catch_all(ctx: &mut Ctx, shape: &Shape<'_>, case: &Case, rest: Rest<'_, '_>) -> Elab<TermId> {
@@ -760,7 +760,7 @@ fn catch_all(ctx: &mut Ctx, shape: &Shape<'_>, case: &Case, rest: Rest<'_, '_>) 
 
 // ---- a tuple ----------------------------------------------------------------
 
-/// Step 6: one branch, whose pattern is a tuple of the right length, or a
+/// One branch has a pattern that is a tuple of the right length, or a
 /// catch-all.
 fn tuple(
     ctx: &mut Ctx,
@@ -792,9 +792,8 @@ fn tuple(
         Pat::Ctor { .. } => {
             return Err(not_this_pattern(ctx, case.pat, "a constructor pattern"));
         }
-        // A path rebinds a field of a local, which is M2.14 (m2c.md C5).
-        // M2.14 goes on from the local `bind_path` answers with; the stub of
-        // M2.11 never answers, so the error is all there is.
+        // A path rebinds a field of a local (`lang.md` 2.10). The stub of
+        // `bind_path` never answers, so the error is all there is.
         Pat::Path { .. } => {
             let ty = shape.subject.ty.clone();
             opened::bind_path(ctx, case.pat, Some(&ty))?;
@@ -895,8 +894,8 @@ fn kind(ctx: &mut Ctx, pat: PatId, type_con: TypeConId) -> Elab<Kind> {
             None => Err(no_such_constructor(ctx, type_con, name)),
         },
         Pat::Tuple { .. } => Ok(Kind::Tuple),
-        // A path rebinds a field of a local, which is M2.14 (m2c.md C5). The
-        // stub never answers, so the error is all there is.
+        // A path rebinds a field of a local (`lang.md` 2.10). The stub never
+        // answers, so the error is all there is.
         Pat::Path { .. } => {
             opened::bind_path(ctx, pat, None)?;
             Err(ElabError::Core(CoreError::BadId))
@@ -913,7 +912,7 @@ fn kind(ctx: &mut Ctx, pat: PatId, type_con: TypeConId) -> Elab<Kind> {
 }
 
 /// The constructor of that name of that type, when it is visible here
-/// (m2.md B3).
+/// (`lang.md` 2.9).
 fn visible_ctor(ctx: &Ctx, type_con: TypeConId, name: Ident) -> Option<CtorId> {
     let ctor = ctx.ctor_of(type_con, name.sym)?;
     if ctx.ctor_is_visible(type_con, ctor) {
@@ -944,7 +943,7 @@ struct Opened {
 }
 
 /// Brings the fields of a constructor or of a tuple into scope as `Bound`
-/// locals, matched to the telescope as lambda parameters are (m2.md B7): a
+/// locals, matched to the telescope as lambda parameters are: a
 /// plain pattern to the next explicit binder, `name: pattern` to the implicit
 /// binder of that name, and an implicit binder the pattern leaves out bound
 /// without a surface name.
@@ -967,7 +966,7 @@ fn open_fields(
         let bound = match found {
             Some(field) => field_name(ctx, field, &ty)?,
             // An implicit field the pattern leaves out is still bound,
-            // without a surface name (m2.md B7).
+            // without a surface name.
             None => BoundAs::Variable(None, binder.name),
         };
         let (sym, name) = match bound {
@@ -1021,7 +1020,7 @@ fn field_name(ctx: &mut Ctx, field: FieldPat, ty: &Value) -> Elab<BoundAs> {
     }
 }
 
-/// Matches the fields of a pattern to a telescope, as B6 steps 2 and 4 match
+/// Matches the fields of a pattern to a telescope, as call arguments match
 /// the arguments of a call: the names first (LUS2009), then the count of the
 /// plain ones (LUS2008).
 ///
@@ -1085,8 +1084,8 @@ fn match_fields(
 // ---- what a scrutinee looks like --------------------------------------------
 
 /// Whether a term is a variable, a top-level name, or a path on one, which is
-/// what a `Match` may take apart (m2.md B11 step 1). `path.rs` asks the same
-/// question of the base of a `Proj` (B9), and the two answers agree.
+/// what a `Match` may take apart. `path.rs` asks the same question of the base
+/// of a `Proj`, and the two answers agree.
 fn is_path(ctx: &Ctx, term: TermId, depth: u32) -> bool {
     if depth >= MAX_PATH {
         return false;
@@ -1098,7 +1097,7 @@ fn is_path(ctx: &Ctx, term: TermId, depth: u32) -> bool {
     }
 }
 
-/// An expression that has to be a type, at a level of its own (m2.md B12).
+/// An expression that has to be a type, at a level of its own.
 fn a_type(ctx: &mut Ctx, ty: ExprId) -> Elab<TermId> {
     let level = ctx.fresh_level();
     let was = ctx.set_position(Position::Erased);
@@ -1184,7 +1183,7 @@ fn may_not_fit(
 }
 
 /// LUS2002: index unification met an unknown, so what it cannot decide is
-/// that unknown and not the constructor (m2.md B11).
+/// that unknown and not the constructor.
 ///
 /// It stands at the scrutinee, as LUS2005 would, and the two indices are the
 /// equation that waits on the unknown.

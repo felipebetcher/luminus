@@ -1,4 +1,4 @@
-//! Unification (m2.md B5), on values built by hand with `lus_core::testing`.
+//! Unification on values built by hand with `lus_core::testing`.
 //!
 //! Every test writes the equation the elaborator would make, runs it through
 //! [`Unifier`], and reads the solution back in the surface syntax.
@@ -62,7 +62,7 @@ impl Run {
     }
 
     /// A fresh meta that is a function of one binder for each name, as the
-    /// elaborator makes one (m2.md B2).
+    /// elaborator makes one.
     fn meta(&mut self, binders: &[&str], mode: MetaMode) -> MetaId {
         let ty = self.meta_type(binders);
         let meta = self.cx.metas_mut().fresh(ty, mode, Origin::CHECKER);
@@ -178,7 +178,7 @@ impl Run {
     }
 
     /// Solves a meta of one binder with the identity, as something that is not
-    /// `unify` would: no round of the waiting equations follows it.
+    /// `unify` would: no further pass over the waiting equations follows it.
     fn solve_with_identity(&mut self, meta: MetaId) {
         let nat = self.nat;
         let name = self.p.b.name("a");
@@ -378,7 +378,7 @@ fn a_spine_that_is_not_distinct_variables_waits_and_another_equation_solves_it()
     run.assert_unify(&["x"], &applied_to_zero, &zero);
     assert_eq!(run.unifier.postponed(), 1);
     assert!(!run.solved(meta));
-    // ?m x = x solves it, and the round that follows discharges the first.
+    // ?m x = x solves it, and the following pass discharges the first.
     let left = run.applied(meta, &[0]);
     run.assert_unify(&["x"], &left, &Value::var(Lvl(0)));
     assert_eq!(run.solution(meta), "function (* a: Nat) { a; }");
@@ -390,7 +390,7 @@ fn a_spine_that_is_not_distinct_variables_waits_and_another_equation_solves_it()
 fn the_same_meta_twice_against_two_values_is_a_mismatch() {
     let mut run = Run::of(Prelude::new(true));
     // Pair(?m, ?m) against Pair(a, b): the first place solves ?m with `a`, and
-    // the second then compares `a` with `b` (m2.md A9).
+    // the second then compares `a` with `b`.
     let meta = run.meta(&["p", "q"], MetaMode::Runtime);
     let applied = run.applied(meta, &[0, 1]);
     let left = Value::TypeCon(run.p.pair, Args::from(vec![applied.clone(), applied]));
@@ -415,7 +415,7 @@ fn a_spine_variable_that_a_match_defined_is_still_a_variable() {
     let left = run.applied(meta, &[0]);
     // ?m n = succ(n). The argument `n` is read as it stands, so the spine is a
     // pattern, and `n` inside the value becomes that binder and not `succ(k)`,
-    // which the meta could not even mention (m2.md B5).
+    // which the meta could not even mention.
     let successor = Value::Ctor(run.p.succ, Args::from(vec![Value::var(Lvl(0))]));
     run.assert_unify(&["n", "k"], &left, &successor);
     assert_eq!(run.solution(meta), "function (* a: Nat) { succ(a); }");
@@ -513,7 +513,7 @@ fn the_speculative_attempt_never_solves_a_meta() {
     let (left, right) = (run.value(left, 0), run.value(right, 0));
     run.assert_unify(&[], &left, &right);
     // The two calls are equal once they are unfolded, and the meta the first
-    // attempt met is left alone (m2.md A9).
+    // attempt met is left alone.
     assert!(!run.solved(meta));
     assert_eq!(run.unifier.postponed(), 0);
 }
@@ -573,7 +573,7 @@ fn the_pinned_step_is_not_taken_for_a_runtime_meta() {
     run.assert_unify(&["a", "b"], &left, &right);
     assert_eq!(run.unifier.postponed(), 1);
     // The equation waits to the end, and what is reported there is the oldest
-    // meta nothing solved (m2.md B5).
+    // meta nothing solved.
     assert!(matches!(run.end(), Err(EndError::Unsolved(meta)) if meta == left_meta));
     assert!(!run.solved(left_meta));
     assert!(!run.solved(right_meta));
@@ -595,7 +595,7 @@ fn the_pinned_step_is_not_taken_when_one_unknown_of_the_equation_runs() {
     assert!(!run.solved(right_meta));
 }
 
-// ---- what a round at the end catches ----------------------------------------
+// ---- what a final pass catches ---------------------------------------------
 
 #[test]
 fn an_equation_that_became_true_is_found_true_at_the_end() {
@@ -606,7 +606,7 @@ fn an_equation_that_became_true_is_found_true_at_the_end() {
     let applied_to_zero = Value::Flex(meta, vec![Elim::App(Args::from(vec![zero.clone()]))]);
     run.assert_unify(&["x"], &applied_to_zero, &zero);
     assert_eq!(run.unifier.postponed(), 1);
-    // Something outside `unify` solves the meta with the identity, so no round
+    // Something outside `unify` solves the meta with the identity, so no further pass
     // ran. The end has to try the equation again before it reports anything.
     run.solve_with_identity(meta);
     assert!(run.end().is_ok());
@@ -635,7 +635,7 @@ fn a_solution_that_is_a_local_function_is_convertible_with_it() {
     let zero = Value::Nat(0u32.into());
     let applied_to_zero = Value::Flex(meta, vec![Elim::App(Args::from(vec![zero]))]);
     run.assert_unify(&["x"], &applied_to_zero, &go);
-    // ?m x = go solves it. Renaming makes a new `FixId`, so the round that
+    // ?m x = go solves it. Renaming makes a new `FixId`, so the pass that
     // follows compares the solution with `go` itself.
     let left = run.applied(meta, &[0]);
     run.assert_unify(&["x"], &left, &go);
@@ -800,7 +800,7 @@ fn an_equation_found_different_when_it_was_tried_again_is_the_mismatch() {
     let one = Value::Ctor(run.p.succ, Args::from(vec![zero]));
     run.assert_unify(&["x"], &applied_to_zero, &one);
     assert_eq!(run.unifier.postponed(), 1);
-    // ?m x = x solves the meta, and the round that follows finds the first
+    // ?m x = x solves the meta, and the following pass finds the first
     // equation false: `zero` against `succ(zero)`.
     let left_meta = meta;
     let left = run.applied(meta, &[0]);

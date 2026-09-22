@@ -41,8 +41,8 @@ pub fn fill_may_not_end(
         set(info, id, false);
     }
     // The answer for one member depends on the others, so the group is walked
-    // again until nothing is raised. Each round raises at least one member, so
-    // there are at most as many rounds as there are members.
+    // again until nothing is raised. Each iteration raises at least one
+    // member, so there are at most as many iterations as there are members.
     loop {
         let mut raised = false;
         for (position, &id) in group.iter().enumerate() {

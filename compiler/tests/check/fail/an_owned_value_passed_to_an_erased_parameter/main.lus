@@ -1,5 +1,5 @@
 // `ignore` takes its first parameter with no mark, so it is erased. An
-// argument is counted at the mark of the binder it goes to (m3.md 6.2), so
+// argument is counted at the mark of the binder it goes to (lang.md 1.1), so
 // passing `heap` there counts nothing and the owned name ends at `Zero`.
 // Handing a resource to a proof is not consuming it. The error stands at the
 // binder, since the count is `Zero`, and the marker is on that line.

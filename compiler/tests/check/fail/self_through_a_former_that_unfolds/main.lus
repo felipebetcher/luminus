@@ -1,5 +1,5 @@
 // `Not(P)` of the prelude is `function (proof: P) -> Empty`. Positivity runs
-// on the type evaluated and forced (m3.md section 3), so `Not(Bad)` unfolds
+// on the type evaluated and forced (lang.md 2.4), so `Not(Bad)` unfolds
 // to a `Pi` whose binder has the type `Bad`, and rule 3 rejects it. lang.md
 // 2.4 says this in words: the check is made after type formers are unfolded,
 // so `Not(Self)` is caught. The marker is on the field.

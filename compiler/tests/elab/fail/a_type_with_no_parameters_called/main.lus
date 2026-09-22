@@ -1,5 +1,5 @@
 // `Unit` is a type with no parameters (prelude.lus), so its type is `Type`
-// and not a function type. m2.md B6 step 1 answers LUS2010 and shows that
+// and not a function type (lang.md 2.3). Applying it reports LUS2010 and shows that
 // type. The marker is on the call.
 
 bad: Type = Unit(Nat);   //~ ERROR LUS2010

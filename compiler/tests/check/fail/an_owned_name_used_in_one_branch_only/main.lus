@@ -1,7 +1,7 @@
 // The branches of a `match` are counted apart and joined leaf by leaf, and
-// two different counts give `Many` (m3.md 6.4). `heap` is used once under
+// two different counts give `Many` (lang.md 1.1). `heap` is used once under
 // `yes` and not at all under `no`, so it comes out `*` and does not fit `1`.
-// The error names the branch where it is not used (m3.md 6.5, 6.7), so the
+// The error names the branch where it is not used (lang.md 2.6), so the
 // marker is on the `no` branch.
 
 import memory (Heap);

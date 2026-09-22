@@ -1,4 +1,4 @@
-//! Local functions (m2.md B4).
+//! Local functions.
 //!
 //! A `function` with a body and a self name that is not the top-level
 //! definition being elaborated is a `Fix`; `function.rs` settles which it is
@@ -7,7 +7,7 @@
 //! The signature is elaborated as it is for any function, and then the self
 //! name goes into scope on top of the binders: a `Fix` body stands under the
 //! binders and then the function, which is index zero there, while the
-//! telescope and the result do not stand under the function at all (m2.md A3).
+//! telescope and the result do not stand under the function at all.
 
 use lus_core::error::CoreError;
 use lus_core::ids::TermId;
@@ -40,8 +40,8 @@ pub fn infer_fix(ctx: &mut Ctx, expr: ExprId, id: FunctionId) -> Elab<(TermId, V
     open_signature(ctx, &signature);
     let name = ctx.name(written.sym);
     // The self name comes after the binders, which is the order the body of a
-    // `Fix` is read in (m2.md A3). So a parameter of the same name is hidden
-    // by it, and not the other way round as at the top level (m2.md B12).
+    // `Fix` is read with the self name after the binders. So a parameter of the
+    // same name is hidden by it, and not in reverse as at the top level.
     ctx.push_self_function(Some(written.sym), name, pi.clone(), SelfFunction::Local);
     let result_ty = signature.result_ty.clone();
     let made = check(ctx, body, &result_ty);

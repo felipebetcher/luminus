@@ -1,6 +1,6 @@
 // `add` has two explicit parameters (prelude.lus) and this call gives one. A
 // call gives its explicit arguments in declaration order (lang.md 2.3), so
-// m2.md B6 answers LUS2008 with the parameters by name. The marker is on the
+// The checker reports LUS2008 with the parameters by name. The marker is on the
 // call.
 
 bad: Nat = add(zero);   //~ ERROR LUS2008

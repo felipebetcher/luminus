@@ -20,7 +20,7 @@ use lus_backend::rir::{
 };
 
 /// The programs of `compiler/tests/rir/`. Every one of them is built; nothing
-/// waits for a later package.
+/// waits for a later implementation.
 const BUILT: [&str; 25] = [
     "add_checked",
     "array_sum",
@@ -101,7 +101,7 @@ fn snapshot_test_program(name: &str) {
     snapshot(name, &test_program(name), Target::Arm64Apple, true);
 }
 
-// The programs of `compiler/tests/rir/` this package builds.
+// The programs of `compiler/tests/rir/` this module builds.
 
 #[test]
 fn exit_status_has_its_ir() {
@@ -885,7 +885,7 @@ fn every_program_of_the_folder_is_built() {
 }
 
 #[test]
-fn everything_this_package_builds_comes_out_on_both_targets() {
+fn everything_this_module_builds_comes_out_on_both_targets() {
     for name in BUILT {
         let text = test_program(name);
         for target in [Target::Arm64Apple, Target::X8664Linux] {

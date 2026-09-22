@@ -1,4 +1,4 @@
-//! Recursion (m3.md section 4): a recursive call passes a piece of a
+//! Recursion (`lang.md` 2.8): a recursive call passes a piece of a
 //! parameter, a self name is never a value, and the name of a `loop` is
 //! called in tail position only.
 //!
@@ -87,7 +87,7 @@ struct Group {
     /// The globals of the cycle, in the order of `members`. Empty for a `Fix`.
     globals: Vec<GlobalId>,
     /// Which statement made the `Fix`. A cycle of globals counts as a
-    /// `Function`: its errors are LUS5001 (m3.md 4.1).
+    /// `Function`: its errors are LUS5001 (`lang.md` 2.8).
     kind: FixKind,
     /// True for an `unbounded` loop, which owes no structural recursion.
     opaque: bool,
@@ -147,7 +147,8 @@ fn parameters(cx: &Cx, body: TermId, arity: u32) -> Result<Vec<Lvl>, CoreError> 
         if levels.len() as u64 >= u64::from(arity) {
             break;
         }
-        // A `Fix` puts its own name in scope after its binders (m2.md A3), and
+        // A `Fix` puts its own name in scope after its binders (`lang.md` 2.5),
+        // and
         // that name is no parameter.
         let (binders, itself, inner) = match cx.store().term(term).ok_or(CoreError::BadId)? {
             Term::Lam(telescope, inner) => (cx.store().telescope_len(telescope), 0, inner),
@@ -279,7 +280,7 @@ fn structural(
         return Ok(None);
     }
     // The last choice the order would have tried: the last parameter of every
-    // member (m3.md 4.2).
+    // member (`lang.md` 2.8).
     let last: Vec<usize> = tables
         .iter()
         .map(|under| under.len().saturating_sub(1))
@@ -360,7 +361,7 @@ fn first_failure(group: &Group, tables: &[Vec<Vec<Call>>], choice: &[usize]) -> 
 
 // ---- the walk ----------------------------------------------------------------
 
-/// What a term is worth for the parameter being tried (m3.md 4.2).
+/// What a term is worth for the parameter being tried (`lang.md` 2.8).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Rank {
     /// Neither the parameter nor a piece of it.
@@ -438,7 +439,7 @@ impl<'a> Walk<'a> {
     }
 
     /// Walks the whole body, which is the first tail position of a loop
-    /// (m3.md 4.3).
+    /// (`lang.md` 2.14).
     fn run(&mut self) -> Result<(), CoreError> {
         self.ranks.clear();
         for level in 0..self.scope {
@@ -532,7 +533,7 @@ impl<'a> Walk<'a> {
     }
 
     /// The code an error of this group carries: LUS5002 for a loop, LUS5001
-    /// for a function and a global (m3.md 4.1).
+    /// for a function and a global (`lang.md` 2.8).
     fn code(&self) -> CheckCode {
         match self.group.kind {
             FixKind::Loop => CheckCode::NotInTailPosition,
@@ -602,7 +603,7 @@ impl<'a> Walk<'a> {
         let term = self.cx.store().term(id).ok_or(CoreError::BadId)?;
         let origin = self.cx.store().origin(id).unwrap_or_default();
         let next = depth.saturating_add(1);
-        // Every position but the ones m3.md 4.3 lists has the term itself
+        // Every position but the tail positions listed in `lang.md` 2.14 has the term itself
         // running once what stands there is done.
         let after = Tail::No(origin);
         match term {
@@ -622,7 +623,7 @@ impl<'a> Walk<'a> {
                 self.term(data.ty, after, next)?;
                 self.term(data.value, after, next)?;
                 // A binding is transparent, so what the value is worth the
-                // name is worth (m3.md 4.2).
+                // name is worth (`lang.md` 2.8).
                 let rank = self.classify(data.value, next)?;
                 self.push(rank);
                 self.term(data.body, tail, next)?;
@@ -669,7 +670,7 @@ impl<'a> Walk<'a> {
             }
             Term::Proj(base, _, _) => self.term(base, after, next)?,
             // A decided hole holds a goal and no call, so there is no
-            // recursion to find in it (m2c.md C0).
+            // recursion to find in it.
             Term::TypeCon(_)
             | Term::Ctor(_)
             | Term::Meta(_)
@@ -761,7 +762,7 @@ impl<'a> Walk<'a> {
         self.term(data.motive, after, depth)?;
         self.ranks.truncate(mark);
         // Taking the parameter, or a piece of it, apart gives pieces
-        // (`lang.md` 2.6, m3.md 4.2).
+        // (`lang.md` 2.6 and 2.8).
         let field = match self.classify(data.scrutinee, depth)? {
             Rank::Plain => Rank::Plain,
             _ => Rank::Piece,
@@ -775,7 +776,7 @@ impl<'a> Walk<'a> {
             self.ranks.truncate(mark);
         }
         // The catch-all binds nothing: the elaborator wrote its name as a
-        // `Let` of the scrutinee inside the body (m2.md B11).
+        // `Let` of the scrutinee inside the body (`lang.md` 2.6).
         if let Some(default) = data.default {
             self.term(default, tail, depth)?;
         }
@@ -783,7 +784,7 @@ impl<'a> Walk<'a> {
     }
 
     /// How many binders a branch brings in: the fields of its constructor, or
-    /// for a tuple the names it carries, one for each field (m2.md A3).
+    /// for a tuple the names it carries, one for each field (`lang.md` 2.13).
     fn branch_fields(&self, branch: &BranchData) -> Result<u32, CoreError> {
         match branch.ctor {
             Some(ctor) => {

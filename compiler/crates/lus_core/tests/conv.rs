@@ -387,7 +387,7 @@ impl Local<'_> {
 }
 
 /// The term of such a function. Every call makes a new `FixId`, as `quote`
-/// and the renaming of B5 do.
+/// and its renaming do.
 fn local(p: &mut Prelude, it: Local<'_>) -> TermId {
     let binder = p.b.binder(it.mark, "n", it.binder);
     let result = p.nat_ty;

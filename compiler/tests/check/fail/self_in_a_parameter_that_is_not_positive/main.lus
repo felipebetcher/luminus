@@ -1,5 +1,5 @@
 // `Neg` uses its parameter `P` to the left of an arrow, so
-// `positive_params[Neg][0]` is false. Rule 5 of m3.md section 3 then asks
+// `positive_params[Neg][0]` is false. The positivity rule of lang.md 2.4 then asks
 // that no member of `selves` occur in that argument, so `Neg(Bad)` is an
 // error while `List(Bad)` would be fine (lang.md 2.4). `Neg` itself is
 // correct: it never mentions itself. The marker is on the field of `Bad`.

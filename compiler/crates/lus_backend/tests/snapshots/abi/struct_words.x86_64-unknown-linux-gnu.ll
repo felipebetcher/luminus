@@ -1,4 +1,4 @@
-; the LLVM IR of a Luminus program (m5.md B2)
+; the LLVM IR of a Luminus program
 target triple = "x86_64-unknown-linux-gnu"
 
 declare i32 @putchar(i32 noundef)

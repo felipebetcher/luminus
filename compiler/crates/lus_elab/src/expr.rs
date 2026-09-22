@@ -1,4 +1,4 @@
-//! The two ways an expression is elaborated (m2.md B4): `check` against a
+//! The two ways an expression is elaborated: `check` against a
 //! type that the place asks for, and `infer`, which works the type out.
 //!
 //! A form with no `check` rule of its own is inferred and its type is made
@@ -45,9 +45,9 @@ pub fn check(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
         Expr::Lambda { params, body } => lambda::check_lambda(ctx, expr, params, body, expected),
         Expr::Tuple { elems } => tuple::check_tuple(ctx, expr, elems, expected),
         Expr::Match(id) => matching::check_match(ctx, expr, id, expected),
-        // The forms of part C. Each one knows the expected type, because an
+        // Each form knows the expected type, because an
         // operator against `u64` and a `loop` whose result type comes from
-        // its place both need it (m2c.md C0).
+        // its place both need it (`lang.md` 2.8 and 2.11).
         Expr::Binary { .. } => {
             let (term, found) = operator::binary(ctx, expr, Some(expected))?;
             let origin = ctx.origin_of_expr(expr);
@@ -98,7 +98,7 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
         Expr::TypeDef(id) => inductive::infer_type_def(ctx, expr, id),
         Expr::Match(id) => matching::infer_match(ctx, expr, id),
         // A literal, a lambda and a tuple take their type from where they are
-        // used (m2.md B4 and B9).
+        // used (`lang.md` 2.3 and 2.13).
         Expr::Number(_) => Err(ElabError::cannot_infer(
             ctx.expr_loc(expr),
             "a literal takes its type from where it is used",
@@ -111,8 +111,7 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
             ctx.expr_loc(expr),
             "a tuple takes its type from where it is used",
         )),
-        // The forms of part C, each in the file of the package that builds it
-        // (m2c.md C0).
+        // Operators and loops are handled by their dedicated modules.
         Expr::Binary { .. } => operator::binary(ctx, expr, None),
         Expr::Str(_) => operator::string(ctx, expr, None),
         Expr::Loop(id) => loops::infer_loop(ctx, expr, id),
@@ -220,7 +219,7 @@ fn value_of(ctx: &mut Ctx, expr: ExprId, name: Ident, resolved: Resolved) -> Ela
             let level = local.level;
             let (term, _) = ctx.local_use(at, origin)?;
             // A record something rebound is read as its fields are now, which
-            // is M2.14 (m2c.md C5). Nothing is rebound until it is built, so
+            // is a path rebind (`lang.md` 2.10). Nothing is rebound until it is built, so
             // the name is the variable it always was.
             if let Some(whole) = opened::read_whole(ctx, level) {
                 let term = ctx.quote(&whole)?;
@@ -246,7 +245,7 @@ fn value_of(ctx: &mut Ctx, expr: ExprId, name: Ident, resolved: Resolved) -> Ela
     }
 }
 
-/// `base.field` where the base is a module (m2.md B3); anything else is B9.
+/// `base.field` where the base is a module; anything else is a field path.
 fn infer_path(ctx: &mut Ctx, expr: ExprId, base: ExprId, field: Ident) -> Elab<(TermId, Value)> {
     if let Expr::Name(name) = ctx.expr(base)
         && let PathHead::Module(target) = names::resolve_head(ctx, name)?

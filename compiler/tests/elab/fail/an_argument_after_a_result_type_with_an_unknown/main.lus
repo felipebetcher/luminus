@@ -1,4 +1,4 @@
-// The other half of m2.md B6 step 3. `Const(T)` is `Nat` whatever `T` is, so
+// The result type is checked before the arguments (lang.md 2.3). `Const(T)` is `Nat` whatever `T` is, so
 // the result type fits and leaves `T` open: it is an argument that fixes it.
 // Nothing was found different there, so the check goes on to the arguments,
 // and the mismatch is the argument's. The marker is on it and not on the

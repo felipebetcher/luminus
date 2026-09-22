@@ -1,4 +1,4 @@
-//! Field paths (m2.md B9).
+//! Field paths.
 //!
 //! A path whose base is a module is a name and no field, and `expr.rs`
 //! settles that before this is called.
@@ -43,7 +43,7 @@ pub fn infer_path(
     field: Ident,
 ) -> Elab<(TermId, Value)> {
     // The self name of a tuple type is no value, so its fields are reached
-    // before anything is inferred (m2.md B9).
+    // before anything is inferred.
     if let Some(found) = tuple_self_field(ctx, expr, base, field)? {
         return Ok(found);
     }
@@ -67,7 +67,7 @@ pub fn infer_path(
 
 /// `out.got` where `out` is the self name of the tuple type being elaborated:
 /// the field is a variable of the context and the path is no projection
-/// (m2.md B9).
+/// (`lang.md` 2.10).
 fn tuple_self_field(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -110,7 +110,7 @@ fn tuple_self_field(
 }
 
 /// The field of a tuple type, by name. Its type stands under the projections
-/// of the fields before it (m2.md B9).
+/// of the fields before it (`lang.md` 2.10).
 fn tuple_field(
     ctx: &mut Ctx,
     closure: &Closure,
@@ -222,7 +222,7 @@ fn the_one_constructor(ctx: &Ctx, type_con: TypeConId) -> Option<CtorId> {
 
 /// The term of a path. The base of a `Proj` is always a path, so a base that
 /// is anything else is bound by a `Let` with no surface name first, as a
-/// scrutinee is (m2.md B9 and B11).
+/// a scrutinee is.
 fn projection(
     ctx: &mut Ctx,
     origin: Origin,
@@ -231,8 +231,8 @@ fn projection(
     field: &Field,
 ) -> Elab<TermId> {
     // A field a rebind moved is read from the local that holds it now, and
-    // not from the record it came out of (m2c.md C5). Nothing is rebound
-    // until M2.14 builds it, so this is a projection as before.
+    // not from the record it came out of (`lang.md` 2.10). Nothing is rebound
+    // until path rebinding is implemented, so this is a projection as before.
     if let Some(local) = base_local(ctx, base)
         && let Some((level, _)) = opened::read_field(ctx, local, field.name)
         && let Some(ix) = level.to_index(ctx.depth())
@@ -257,7 +257,7 @@ fn projection(
 }
 
 /// The local a path starts at, when the base is a bare variable. A record is
-/// opened by its local, so a deeper path is M2.14's to follow.
+/// opened by its local, so a deeper path follows the same local.
 fn base_local(ctx: &Ctx, base: TermId) -> Option<Lvl> {
     let Some(Term::Var(ix)) = ctx.cx().store().term(base) else {
         return None;
@@ -266,7 +266,8 @@ fn base_local(ctx: &Ctx, base: TermId) -> Option<Lvl> {
 }
 
 /// Whether a term is a variable, a top-level name, or a path on one. It is
-/// what M3 counts a use at, so nothing that computes may stand under a `Proj`.
+/// what resource checking counts a use at, so nothing that computes may stand
+/// under a `Proj`.
 fn is_path(ctx: &Ctx, term: TermId, depth: u32) -> bool {
     if depth >= MAX_PATH {
         return false;

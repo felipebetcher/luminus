@@ -1,7 +1,7 @@
 // The other half of the rule. No parameter of `lost` carries a mark, so the
 // two erased kinds in it, the `match` on an erased `Nat` and the runtime use
 // of the erased `x`, only mean that it is erased, and they are dropped:
-// `lost` has no error of its own (lang.md 1.2, m3.md section 5 rule 4).
+// `lost` has no error of its own (lang.md 1.2).
 // `bad` marks `x` with `*`, so its mention of an erased definition is kind
 // E2 and is reported. The marker is on the use, not on `lost`.
 

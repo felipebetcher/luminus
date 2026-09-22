@@ -1,5 +1,5 @@
-//! Function types and functions (m2.md B4), and which binders are implicit
-//! (m2.md B6, `lang.md` 2.3).
+//! Function types and functions, and which binders are implicit
+//! (`lang.md` 2.3).
 //!
 //! The implicit test reads the text of the signature and never what
 //! unification found, so a call is written the same way wherever it stands.
@@ -27,13 +27,13 @@ use crate::loops;
 const MAX_WALK: u32 = 512;
 
 /// Whether the self name of a function is the top-level definition being
-/// elaborated (m2.md B4).
+/// elaborated.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SelfAs {
     /// The function is the whole value of the definition, so its self name is
     /// that global.
     Definition,
-    /// Anywhere else: the self name makes a `Fix` (M2.9).
+    /// Anywhere else: the self name makes a `Fix`.
     Local,
 }
 
@@ -49,7 +49,7 @@ pub struct SignatureLocal {
     pub mark: Mark,
 }
 
-/// A function type as B4 elaborates it. The binders are in scope when this is
+/// A function type as elaboration produces it. The binders are in scope when this is
 /// given back; the caller drops them with `Ctx::truncate_locals(outer)`.
 pub struct FunctionSignature {
     /// The binders, with their marks and their implicit flags.
@@ -165,7 +165,7 @@ pub fn implicit_binders(
     flags
 }
 
-/// A function type, or a function with a body (m2.md B4).
+/// A function type, or a function with a body.
 pub fn infer_function(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -175,7 +175,7 @@ pub fn infer_function(
     let Some(data) = ctx.function(id) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    // A `decreases` makes a `Fix` with fuel, which is M2.13 (m2c.md C4).
+    // A `decreases` makes a `Fix` with fuel (`lang.md` 2.8).
     if data.decreases.is_some() {
         return loops::function_with_decreases(ctx, expr, id);
     }
@@ -303,7 +303,7 @@ pub fn mark_of(mark: AstMark) -> Mark {
 
 /// The global the self name of a top-level definition stands for. A definition
 /// with a declared type has one already; one with none takes the function's
-/// own type (m2.md B4 and B12).
+/// own type.
 fn self_global(ctx: &mut Ctx, pi: TermId) -> Elab<GlobalId> {
     let Some(definition) = ctx.definition().copied() else {
         // A self name outside a definition cannot happen: `top.rs` is the only

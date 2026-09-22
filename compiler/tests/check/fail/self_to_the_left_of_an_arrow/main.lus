@@ -1,5 +1,5 @@
 // `Bad` is the type being defined, so it is a member of `selves`, and it
-// stands here as the type of a binder of a function type. Rule 3 of m3.md
+// stands here as the type of a binder of a function type. The positivity rule of lang.md 2.4
 // section 3 asks that no member occur in the type of any binder of a `Pi`,
 // and lang.md 2.4 allows `Self` only as the type of the field or as the
 // result of a function type. The marker is on the field that holds it.

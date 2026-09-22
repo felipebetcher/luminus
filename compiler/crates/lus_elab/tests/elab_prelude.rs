@@ -1,9 +1,9 @@
-//! The real library elaborates with no error: the first gate of M2.10,
+//! The real library elaborates with no error,
 //! `lus check --root examples examples/prelude.lus`, run as a test.
 //!
 //! The second test is the defect the prelude showed first: a metavariable
 //! has to be a function of the self name of a local function too, since a
-//! solution may mention it (m2.md B2).
+//! solution may mention it.
 
 mod elab_lib;
 
@@ -119,13 +119,13 @@ fn the_prelude_and_the_machine_module_elaborate_with_no_error() {
     });
 }
 
-/// What `vec.lus` showed and what m2.md A9 settled: the result type is
-/// unified first (B6 step 3), so `append(left, take(?m, left))` meets
-/// `append(left, take(a, left))` with `?m` unsolved. Both sides unfold to the
-/// `match left` of `append`; comparing its branches met the same two calls
-/// under a fresh variable, for ever. Two stuck `match`es of one `MatchId` are
-/// compared by their environments alone, so the answer is `Stuck`, the
-/// equation waits, and the argument `eq` solves `?m`.
+/// What `vec.lus` showed: the result type is unified first (`lang.md` 2.3),
+/// so `append(left, take(?m, left))` meets `append(left, take(a, left))` with
+/// `?m` unsolved. Both sides unfold to the `match left` of `append`; comparing
+/// its branches met the same two calls under a fresh variable, for ever. Two
+/// stuck `match`es of one `MatchId` are compared by their environments alone,
+/// so the answer is `Stuck`, the equation waits, and the argument `eq` solves
+/// `?m`.
 const STUCK_ON_A_VARIABLE: &str = "\
 diverges = function (T: Type, left: List(T), a: Nat, b: Nat, eq: Eq(Nat, a, b))
     -> Eq(List(T), append(left, take(a, left)), append(left, take(b, left))) {
@@ -154,7 +154,7 @@ fn a_local_function_that_passes_itself_as_an_argument_is_elaborated() {
 /// The shape of `vec.lus:294`: three arguments by name, and the one that
 /// types `item` comes after it. `none` is a constructor, so it can only be
 /// read once `T` is known, and the order the writer chose must not decide
-/// whether the call checks (`lang.md` 2.3, m2.md B6 step 4b).
+/// whether the call checks (`lang.md` 2.3).
 const NAMED_OUT_OF_ORDER: &str = "\
 out_of_order = function (n: Nat) -> Nat {
     empty_len = length_replicate(count: n, item: none, T: Option(Nat));

@@ -1,18 +1,18 @@
 //! Unification: conversion with a handler that solves metavariables, and the
 //! equations that wait.
 //!
-//! `unify` is `convert` of A9 in `Full` mode with the handler below, so there
+//! `unify` is `convert` in `Full` mode with the handler below, so there
 //! is one traversal and not two. The handler does higher-order pattern
 //! unification (`lang.md` 2.3): `?m` applied to distinct variables is solved
 //! with the other side, renamed under its binders (`unify::rename`). Anything
-//! else waits, and a whole round of the waiting equations is run again after
+//! else waits, and a whole fixed-point pass over the waiting equations is run again after
 //! every `convert` in which a meta was solved.
 //!
 //! A `Runtime` meta is solved only under the local definitions that were in
 //! force where it was made ([`Unifier::made_runtime`]), because a value that
 //! rests on what a branch taught is not the value that runs.
 //!
-//! The end of a definition runs a round, takes the pinned step of `lang.md` 2.3, asks the
+//! The end of a definition runs a fixed-point pass, takes the pinned step of `lang.md` 2.3, asks the
 //! [`HoleSolver`] about every unsolved erased meta, and then reports the first
 //! error that is left. An equation that only waits is no error of its own:
 //! nothing showed it false. What is reported is the meta it waits on.
@@ -176,7 +176,7 @@ impl Postponed {
     }
 }
 
-/// What a round of the waiting equations fails with. It is what `unify` and
+/// What a fixed-point pass over the waiting equations fails with. It is what `unify` and
 /// the end of a definition each turn into their own error.
 enum Failed {
     /// An equation that was tried again and cannot hold.
@@ -284,7 +284,7 @@ impl Unifier {
             }
         }
         // A solution may be what another equation was waiting for, and the
-        // rounds are run here and never inside the handler.
+        // fixed-point passes are run here and never inside the handler.
         if solved {
             self.round(cx, levels)?;
         }
@@ -329,7 +329,7 @@ impl Unifier {
         }
         if let Some(first) = self.postponed.first() {
             // Every meta of the definition is solved and an equation still
-            // waits. A round decides an equation once the metas it waits on
+            // waits. A pass decides an equation once the metas it waits on
             // are solved, so this means it waits on a meta of an earlier
             // definition that nothing solved.
             return Err(EndError::Mismatch(first.mismatch(None)));
@@ -358,7 +358,7 @@ impl Unifier {
     }
 
     /// Notes, for each equation that still waits, the metas it mentions. It
-    /// runs once the rounds are over, so every solution a meta got is in.
+    /// runs once the fixed-point passes are over, so every solution a meta got is in.
     ///
     /// A value that cannot be written out is left mentioning nothing: this
     /// only decides what an error shows under LUS2002, and the error itself
@@ -384,7 +384,7 @@ impl Unifier {
 
     // ---- the waiting equations ---------------------------------------------
 
-    /// Tries every waiting equation again, oldest first, until a whole round
+    /// Tries every waiting equation again, oldest first, until a whole pass
     /// solves nothing. Each one is tried under the local definitions that were
     /// in force where it was made.
     fn round(&mut self, cx: &mut Cx, levels: &mut LevelGraph) -> Result<(), Failed> {
@@ -693,7 +693,7 @@ fn collect_in_fix(cx: &Cx, id: FixId, rec: u32, found: &mut Vec<MetaId>) {
 /// The handler: higher-order pattern unification. It solves and never
 /// compares, so it never calls `convert`.
 struct Solver<'a> {
-    /// True once this run solved a meta, which is what asks for a new round of
+    /// True once this run solved a meta, which is what asks for a new pass over
     /// the waiting equations.
     solved: bool,
     /// Where each `Runtime` meta of the definition was made.

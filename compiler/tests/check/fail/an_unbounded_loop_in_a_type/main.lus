@@ -1,5 +1,5 @@
 //~ NEEDS m2c
-// The type of a binding is an erased position (m3.md 6.2), and an
+// The type of a binding is an erased position (lang.md 1.3), and an
 // `unbounded` loop may not end, so it is not allowed there (lang.md 2.8: a
 // definition that may not end is never unfolded and never stands in a type).
 // A term in an erased position is only scanned for this, and the error names

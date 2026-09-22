@@ -64,7 +64,7 @@ mod tests {
     }
 
     #[test]
-    fn the_depth_limit_is_the_one_the_plan_fixes() {
+    fn the_depth_limit_is_fixed() {
         assert_eq!(MAX_DEPTH, 10_000);
     }
 }

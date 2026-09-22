@@ -1,8 +1,7 @@
 //! The items of each module, the names its import lists bring in bare, and the
 //! errors of the top level.
 //!
-//! It is `lang.md` 2.2 and 2.9 read as an algorithm, written out in
-//! `compiler/plan/m1.md` sections 3.3 and 3.5. [`collect`] walks the modules in
+//! It is `lang.md` 2.2 and 2.9 read as an algorithm. [`collect`] walks the modules in
 //! the order of the session, so that the items an import list asks for are
 //! built before the list is read.
 

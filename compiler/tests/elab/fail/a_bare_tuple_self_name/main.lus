@@ -1,5 +1,5 @@
 // The self name of a tuple type names the tuple, and a field is reached only
-// through it; the name itself is not a value (lang.md 2.13, m2.md B9). The
+// through it; the name itself is not a value (lang.md 2.13). The
 // field `copy` mentions `out` bare. The marker is on that line, which is the
 // whole tuple type.
 

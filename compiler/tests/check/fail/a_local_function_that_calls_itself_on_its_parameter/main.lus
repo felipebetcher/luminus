@@ -1,5 +1,5 @@
-// The rule holds for a local `function self` as much as for a global: m3.md
-// 4.1 looks at every `Fix` whose body mentions its own variable, and only an
+// The rule holds for a local `function self` as much as for a global: lang.md
+// 2.8 looks at every `Fix` whose body mentions its own variable, and only an
 // `Opaque` one, which is a `loop`, is left alone. `go` calls itself on `m`,
 // the parameter itself, so it is not structural. The marker is on the call
 // inside `go`; the outer definition is correct.

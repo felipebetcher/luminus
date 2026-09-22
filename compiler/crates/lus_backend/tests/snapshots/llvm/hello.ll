@@ -1,4 +1,4 @@
-; the LLVM IR of a Luminus program (m5.md B2)
+; the LLVM IR of a Luminus program
 target triple = "arm64-apple-macosx"
 
 @s.0 = private constant [6 x i8] c"hello\00"

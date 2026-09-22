@@ -1,6 +1,6 @@
 // A catch-all branch does not take the value apart: its name is the
-// scrutinee itself, so a use of it is a use of the scrutinee (lang.md 2.6,
-// m3.md 6.4). `other` is used twice here, so `opt` reaches `*` in that
+// scrutinee itself, so a use of it is a use of the scrutinee (lang.md 2.6).
+// `other` is used twice here, so `opt` reaches `*` in that
 // branch and the join with the `none` branch keeps `*`, which does not fit
 // the `1` of `opt`. The marker is on the branch with the two uses.
 

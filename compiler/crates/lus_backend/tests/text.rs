@@ -1,7 +1,7 @@
 //! The text form of the runtime IR, both ways.
 //!
 //! Each program below is written in the text form, read, printed again and
-//! read once more, so that both round trips are checked. The printed form goes
+//! read once more, so that both conversions are checked. The printed form goes
 //! to a snapshot under `tests/snapshots/rir/`. Run the tests with `LUS_BLESS=1`
 //! to write those files.
 
@@ -227,7 +227,7 @@ fn snapshot_path(name: &str) -> PathBuf {
         .join(format!("{name}.rir"))
 }
 
-/// Reads a text, prints it again, and reads that. Both round trips have to
+/// Reads a text, prints it again, and reads that. Both conversions have to
 /// hold, and the printed form goes to its snapshot.
 fn round_trip(name: &str, text: &str) {
     let program = match parse_program(text) {

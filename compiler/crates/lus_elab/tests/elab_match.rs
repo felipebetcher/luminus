@@ -1,9 +1,9 @@
-//! The tests of M2.8: `match`, index unification in the elaborator, and the
-//! pattern binding (m2.md B11, `lang.md` 2.6 and 2.7).
+//! `match`, index unification in the elaborator, and pattern binding
+//! (`lang.md` 2.6 and 2.7).
 //!
 //! The types a test matches on are put behind the `axiom`s of a prelude
 //! written here, exactly as `elab_lib` puts `Nat` behind its own: the fixture
-//! stays the same whichever package of wave B-2 built `type`.
+//! stays the same whichever implementation supplies `type`.
 //!
 //! A test that has to know what a term MEANS and not only what it prints
 //! evaluates it with [`evaluating`], which calls a definition on numbers and
@@ -185,7 +185,7 @@ fn evaluated(run: &mut Elaboration, name: &str, args: &[u64]) -> Option<String> 
 // ---- the types behind the axioms --------------------------------------------
 
 /// The names of the constructors, interned before the run: nothing of the
-/// source writes them until M2.7 does.
+/// source writes them until inductive declarations do.
 struct Names {
     zero: Symbol,
     succ: Symbol,
@@ -214,7 +214,7 @@ impl Names {
     }
 }
 
-/// Puts an inductive type behind each `axiom` of the prelude, as M2.7 will
+/// Puts an inductive type behind each `axiom` of the prelude, as the library
 /// build them from `type`.
 fn prepare(ctx: &mut Ctx, names: &Names) {
     let nat = with_nat(ctx, names);
@@ -227,7 +227,7 @@ fn prepare(ctx: &mut Ctx, names: &Names) {
 }
 
 /// `up = function (* n: Nat) -> Nat { succ(n); };`. A constructor written in
-/// an expression is M2.7, so a test that needs one calls this instead.
+/// an expression is source syntax, so a test that needs one calls this instead.
 fn with_up(ctx: &mut Ctx, nat: Option<TypeConId>) {
     let (Some(nat), Some(item)) = (nat, item_named(ctx, "up")) else {
         return;
@@ -334,7 +334,7 @@ fn with_vec(ctx: &mut Ctx, names: &Names, nat: Option<TypeConId>) {
     let nil = ctor(ctx, vec, "nil", &[], &[nothing]);
 
     // `len` is erased and its name occurs in the type of `tail`, so it is an
-    // implicit field (m2.md B6) and a pattern leaves it out.
+    // implicit field (lang.md 2.3) and a pattern leaves it out.
     let nat_ty = ctx.add(Term::TypeCon(nat), Origin::CHECKER);
     let len = binder(ctx, Mark::Erased, "len", nat_ty, true);
     // Under [T, len], `T` is index 1.
@@ -453,7 +453,7 @@ fn ctor(
 }
 
 /// Says what `lus_elab` knows about a type: who defines it, that it is
-/// exported, and its constructors by name (m2.md B3).
+/// exported, and its constructors by name.
 fn visible(ctx: &mut Ctx, type_con: TypeConId, ctors: &[(Symbol, Option<CtorId>)]) {
     let Some(module) = ctx.session().module_by_name("prelude") else {
         return;
@@ -527,7 +527,7 @@ fn item_named(ctx: &Ctx, text: &str) -> Option<ItemRef> {
 
 // ---- a match on a type with no indices --------------------------------------
 //
-// A constructor written in an expression is M2.7, so a body writes a number
+// A constructor written in an expression means a body writes a number
 // (`lang.md` 2.11) or calls `up`, which is `succ` behind a name.
 
 #[test]
@@ -547,7 +547,7 @@ fn a_match_on_nat_takes_both_branches() {
 #[test]
 fn the_branches_of_the_term_are_in_declaration_order() {
     // The source writes `succ` first; the core term has `zero` first, because
-    // that is the order the type declares them in (m2.md A3).
+    // that is the order the type declares them in (lang.md 2.4).
     let out = main(
         "pub f = function (* n: Nat) -> Nat {\n\
          \x20   match n { succ(p) => p, zero => n, };\n\
@@ -604,7 +604,7 @@ fn a_catch_all_alone_covers_every_constructor() {
 
 #[test]
 fn a_scrutinee_that_is_a_call_is_bound_by_a_binding_first() {
-    // The `Match` of the core is always on a path (m2.md B11 step 1).
+    // The `Match` of the core is always on a path (lang.md 2.6).
     let out = main(
         "pub f = function (* a: Nat, * b: Nat) -> Nat {\n\
          \x20   match add(a, b) { zero => a, succ(p) => p, };\n\
@@ -974,7 +974,7 @@ fn a_nested_pattern_is_a_match_around_the_branch_body() {
 #[test]
 fn a_nested_pattern_that_leaves_a_case_open_names_it() {
     // A nested match is a binding with no `else`, so exactly one constructor
-    // of the field's type may fit (m2.md B8).
+    // of the field's type may fit (lang.md 2.7).
     let out = main(
         "pub f = function (* o: Option(Nat)) -> Nat {\n\
          \x20   match o { none => 0, some(succ(succ(k))) => k, };\n\
@@ -1060,7 +1060,7 @@ fn a_metavariable_made_outside_a_branch_is_solved_inside_it() {
 #[test]
 fn a_metavariable_made_inside_a_branch_is_solved_there() {
     // `rebuild` leaves two implicit arguments, both made inside the branch
-    // and both a function of its fields (m2.md B2).
+    // and both a function of its fields.
     let out = main(
         "pub f = function (T: Type, n: Nat, * v: Vec(T, n)) -> Vec(T, n) {\n\
          \x20   match v { nil => v, cons(head, tail) => rebuild(head, tail), };\n\
@@ -1085,7 +1085,8 @@ fn an_equation_postponed_inside_a_branch_is_solved_after_it() {
 
 // ---- tuples and a type written in the source --------------------------------
 
-/// A `match` on a tuple is step 6 of B11.
+/// A `match` on a tuple follows the tuple pattern rules (`lang.md` 2.6 and
+/// 2.13).
 #[test]
 fn a_match_on_a_tuple_binds_every_field() {
     let out = main(
@@ -1279,7 +1280,7 @@ fn a_global_scrutinee_is_a_path_and_gets_no_binding() {
 fn an_index_the_checker_has_not_worked_out_is_cannot_infer() {
     // The length of the vector is a hole, so index unification meets an
     // unknown. What cannot be decided is the unknown, not the constructor
-    // (m2.md B11).
+    // (lang.md 2.6).
     let source = "pub f = function (T: Type, * v: Vec(T, _)) -> Nat {\n\
                   \x20   match v { nil => 0, cons(head, tail) => 1, };\n\
                   };\n";
@@ -1299,9 +1300,9 @@ fn an_index_the_checker_has_not_worked_out_is_cannot_infer() {
 // ---- the failing files ------------------------------------------------------
 
 /// Every file of `compiler/tests/elab/fail/` whose marker carries a code of
-/// this package, run against the prelude of this file.
+/// this module, run against the prelude of this file.
 ///
-/// They are written against `examples/prelude.lus`, which the ladder of M2.10
+/// They are written against `examples/prelude.lus`, which the test helper
 /// wires up; each of these uses only names this fixture also has, so the code
 /// and the line can be checked now.
 const FAILING: &[&str] = &[
@@ -1319,7 +1320,7 @@ const FAILING: &[&str] = &[
 ];
 
 #[test]
-fn the_failing_files_of_this_package_say_what_their_markers_do() {
+fn the_failing_files_of_this_module_say_what_their_markers_do() {
     for name in FAILING {
         let path = lus_testkit::repo_root()
             .join("compiler/tests/elab/fail")

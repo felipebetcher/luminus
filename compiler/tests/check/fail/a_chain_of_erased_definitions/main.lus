@@ -1,7 +1,7 @@
 // A chain of two. `inner` is erased because it matches on an erased `Nat`;
 // `outer` is erased because its only error is a runtime mention of `inner`.
-// Neither marks a parameter, so neither has an error of its own (m3.md
-// section 5 rule 4). `bad` marks `x` with `*`, so its mention of `outer` is
+// Neither marks a parameter, so neither has an error of its own (lang.md
+// 1.2). `bad` marks `x` with `*`, so its mention of `outer` is
 // kind E2, and LUS4002 follows the chain down to the first cause that is not
 // a definition: the `match` in `inner`. The marker is on the use in `bad`.
 

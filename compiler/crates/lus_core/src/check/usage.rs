@@ -65,7 +65,7 @@ pub struct UsageError {
 /// order of the walk; the driver sorts them by span.
 ///
 /// A definition is counted again when a state variable of a loop in it turns
-/// out to be `One` (m3.md 6.7 step 4), at most once for each state variable,
+/// out to be `One` (`lang.md` 2.14), at most once for each state variable,
 /// and the second count writes over the marks of the first.
 pub fn check_body(
     cx: &mut Cx,
@@ -76,8 +76,9 @@ pub fn check_body(
     let states = loop_states(cx.store(), body, 0)?;
     let mut forced: Vec<(FixId, u32)> = Vec::new();
     let mut errors = Vec::new();
-    // Each round past the first forces one more state variable to `One`, and
-    // no state variable is forced twice, so `states` rounds past the first is
+    // Each iteration past the first forces one more state variable to `One`,
+    // and no state variable is forced twice, so `states` iterations past the
+    // first is
     // the whole of it.
     for _ in 0..=states {
         let mut walk = Walk::new(cx, levels, info, &forced);
@@ -100,23 +101,24 @@ struct Slot {
     /// What the walk has counted, by path.
     tree: Tree,
     /// How many times it may be used at runtime. A `Let` starts at `Erased`
-    /// and m3.md 6.3 infers the real one when the binding goes out of scope.
+    /// and usage inference determines it when the binding goes out of scope
+    /// (`lang.md` 1.2).
     mark: Mark,
     /// Its name, for the path an error shows.
     name: Name,
     /// Where the binder stands, which is where an error about a count of
     /// `Zero` goes.
     origin: Origin,
-    /// Uses that the first value of a loop would make (m3.md 6.7 step 4).
+    /// Uses that the first value of a loop would make (`lang.md` 2.14).
     pending: Vec<Pending>,
     /// What the neutral branches inside the body of a binding used of it. They
-    /// are no part of the join that gives the binding its mark (m3.md 6.4), so
-    /// they are read once 6.3 has inferred that mark.
+    /// are no part of the join that gives the binding its mark (`lang.md` 1.2),
+    /// so they are read once usage inference has determined that mark.
     excess: Vec<Tree>,
 }
 
 /// The uses the first value of a state variable that is only passed on would
-/// make, kept until the binder it mentions is checked (m3.md 6.7 step 4).
+/// make, kept until the binder it mentions is checked (`lang.md` 2.14).
 #[derive(Clone, Debug)]
 struct Pending {
     /// The loop the state variable belongs to.
@@ -133,7 +135,7 @@ struct Pending {
 struct ActiveLoop {
     /// The level of its name inside its body.
     self_level: Lvl,
-    /// The marks of its state, as this round of the fixed point has them.
+    /// The marks of its state, as this fixed-point iteration has them.
     marks: Vec<Mark>,
 }
 
@@ -153,7 +155,7 @@ enum Joining {
     /// Two branches that disagree give `Many`, which is the real rule.
     Join,
     /// The greater of the two, which is what "on every path" asks for while
-    /// the marks of a loop are raised (m3.md 6.7 step 1).
+    /// the marks of a loop are raised (`lang.md` 2.14).
     Greater,
 }
 
@@ -166,7 +168,8 @@ enum Base {
     Global(GlobalId),
 }
 
-/// A variable or a top-level name under zero or more projections (m2.md B11).
+/// A variable or a top-level name under zero or more projections
+/// (`lang.md` 2.10).
 #[derive(Clone, Debug)]
 struct Path {
     /// What it stands on.
@@ -193,7 +196,7 @@ struct Leaf {
     uses: Uses,
 }
 
-/// What one round over the body of a loop found.
+/// What one fixed-point iteration over the body of a loop found.
 struct Round {
     /// True when a mark of the state was raised.
     raised: bool,
@@ -214,15 +217,15 @@ struct Walk<'a> {
     loops: Vec<ActiveLoop>,
     /// What the walk refuses, in the order it found it.
     errors: Vec<UsageError>,
-    /// False in a round whose errors are thrown away: the fixed point of
-    /// m3.md 6.7 step 1, and the shadow count of its step 4.
+    /// False in an iteration whose errors are thrown away: the fixed point of
+    /// `lang.md` 2.14, and the shadow count for its repeated first value.
     report: bool,
     /// How the branches of a `match` are put together here.
     joining: Joining,
     /// The binding whose value is counted at `Many`, which an error about a
-    /// name inside that value names (m3.md 6.3).
+    /// name inside that value names (`lang.md` 1.2).
     binding_origin: Option<Origin>,
-    /// The state variables this count starts at `One` (m3.md 6.7 step 4).
+    /// The state variables this count starts at `One` (`lang.md` 2.14).
     forced: Vec<(FixId, u32)>,
     /// The state variable that asks for the definition to be counted again.
     recount: Option<(FixId, u32)>,
@@ -350,7 +353,7 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// Keeps an error, unless this round throws its errors away.
+    /// Keeps an error, unless this iteration throws its errors away.
     fn push_error(&mut self, error: UsageError) {
         if self.report {
             self.errors.push(error);
@@ -368,7 +371,7 @@ impl<'a> Walk<'a> {
     // ---- the walk ----------------------------------------------------------
 
     /// Counts one term at a scale, the product of the marks of the positions
-    /// around it (m3.md 6.2).
+    /// around it (`lang.md` 1.1).
     fn count(&mut self, term: TermId, scale: Mark, rec: u32) -> Result<Flow, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
@@ -398,7 +401,7 @@ impl<'a> Walk<'a> {
             | Term::U64(_)
             | Term::Str(_)
             | Term::Decided(_) => Ok(Flow::Normal),
-            // No metavariable is left after M2.
+            // No metavariable should reach the core.
             Term::Meta(_) => Err(CoreError::BadId),
             // A type is an erased position wherever it stands (`lang.md` 1.3).
             Term::Sort(_) | Term::Pi(_, _) | Term::TupleTy(_, _) => {
@@ -505,7 +508,8 @@ impl<'a> Walk<'a> {
     /// The mark of a path: the mark of its base times the mark of every field
     /// on the way (`lang.md` 2.4).
     ///
-    /// A binding carries no mark until m3.md 6.3 infers one, and this use is
+    /// A binding carries no mark until usage inference determines one
+    /// (`lang.md` 1.2), and this use is
     /// one of the uses that inference reads. So a binding stands at `unknown`,
     /// the scale of the position it is used in, which is what the use adds to
     /// its tree and therefore a lower bound on the mark it will get.
@@ -559,7 +563,7 @@ impl<'a> Walk<'a> {
     }
 
     /// A mention of a top-level name. Nothing is counted; a definition the
-    /// checker has already found to be erased is kind E2 (m3.md 6.6).
+    /// checker has already found to be erased is kind E2 (`lang.md` 1.2).
     fn mention(&mut self, id: GlobalId, scale: Mark, origin: Origin) {
         if scale == Mark::Erased || !erased_global(self.info, id) {
             return;
@@ -583,7 +587,7 @@ impl<'a> Walk<'a> {
         rec: u32,
     ) -> Result<Flow, CoreError> {
         let args = self.cx.store().terms(args).to_vec();
-        // A `loop` is a `Fix` applied where it is written (m3.md 6.7).
+        // A `loop` is a `Fix` applied where it is written (`lang.md` 2.14).
         if let Some(Term::Fix(id)) = self.cx.store().term(fun) {
             let kind = self.cx.store().fix_data(id).ok_or(CoreError::BadId)?.kind;
             if kind == FixKind::Loop {
@@ -670,7 +674,7 @@ impl<'a> Walk<'a> {
 
     // ---- bindings ----------------------------------------------------------
 
-    /// A `Let` (m3.md 6.3): the body is counted first with the binding in
+    /// A `Let` (`lang.md` 1.2): the body is counted first with the binding in
     /// scope and no mark, the smallest mark under which every leaf fits is the
     /// mark of the binding, and then its value is counted at the scale times
     /// that mark.
@@ -721,7 +725,8 @@ impl<'a> Walk<'a> {
 
     /// Every leaf of the tree of a binder, with the marks of the fields on the
     /// way multiplied together. A field of a record that no path reached is a
-    /// leaf too when another field of the same record was reached (m3.md 6.3).
+    /// leaf too when another field of the same record was reached
+    /// (`lang.md` 2.10).
     fn leaves_of(
         &self,
         tree: &Tree,
@@ -825,7 +830,7 @@ impl<'a> Walk<'a> {
             .collect())
     }
 
-    /// Checks one binder on its way out of scope (m3.md 6.5).
+    /// Checks one binder on its way out of scope (`lang.md` 1.1 and 1.2).
     ///
     /// A body that control never gets past satisfies the check for a value it
     /// drops (`lang.md` 2.6), but not for one it used twice: the code before
@@ -848,8 +853,8 @@ impl<'a> Walk<'a> {
     }
 
     /// The same for the binders around a branch that control never gets past.
-    /// Its counts are no part of the join (m3.md 6.4), so what it used is read
-    /// out of them here, where the branch stands.
+    /// Its counts are no part of the join (`lang.md` 1.2), so what it used is
+    /// read out of them here, where the branch stands.
     fn report_excess(&mut self, delta: &[Tree], rec: u32) -> Result<(), CoreError> {
         if !self.report {
             return Ok(());
@@ -859,7 +864,8 @@ impl<'a> Walk<'a> {
                 continue;
             }
             let level = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
-            // A binding has no mark yet. m3.md 6.3 infers it from the join,
+            // A binding has no mark yet. Usage inference gets it from the join
+            // (`lang.md` 1.2),
             // which these uses are no part of, so they wait for that mark
             // instead of being read against one the binding does not have.
             if self.locals.mark(level).is_none() {
@@ -880,7 +886,7 @@ impl<'a> Walk<'a> {
     }
 
     /// Reports what the neutral branches inside the body of a binding used of
-    /// it, once m3.md 6.3 has given the binding its mark.
+    /// it, once usage inference has given the binding its mark (`lang.md` 1.2).
     fn report_kept_excess(
         &mut self,
         slot: &Slot,
@@ -905,7 +911,7 @@ impl<'a> Walk<'a> {
                 continue;
             }
             // The first value of a loop may be what consumes this path
-            // (m3.md 6.7 step 4).
+            // (`lang.md` 2.14).
             if leaf.uses.count == Count::Zero && self.ask_again(slot, leaf) {
                 continue;
             }
@@ -936,7 +942,7 @@ impl<'a> Walk<'a> {
 
     /// Whether a leaf that nothing used is what the first value of a loop
     /// would have consumed. The definition is then counted again with that
-    /// state variable at `One` (m3.md 6.7 step 4).
+    /// state variable at `One` (`lang.md` 2.14).
     fn ask_again(&mut self, slot: &Slot, leaf: &Leaf) -> bool {
         if !self.report {
             return false;
@@ -957,7 +963,7 @@ impl<'a> Walk<'a> {
 
     /// A lambda: its body is counted apart with the binders at the marks of
     /// its telescope, each binder is checked, and what the body used of the
-    /// binders outside is added times the scale (m3.md 6.2).
+    /// binders outside is added times the scale (`lang.md` 1.1).
     fn lam(
         &mut self,
         telescope: TelescopeId,
@@ -1012,7 +1018,7 @@ impl<'a> Walk<'a> {
     }
 
     /// A local function or a loop. `firsts` are the arguments a loop is
-    /// applied to where it is written (m3.md 6.7).
+    /// applied to where it is written (`lang.md` 2.14).
     fn local_function(
         &mut self,
         id: FixId,
@@ -1029,8 +1035,8 @@ impl<'a> Walk<'a> {
     }
 
     /// The type of the name a local function calls itself by, where the `Fix`
-    /// stands. A function of no binder is called where it is written (m2.md
-    /// A6), so its name stands for its result.
+    /// stands. A function of no binder is called where it is written
+    /// (`lang.md` 2.5), so its name stands for its result.
     fn self_type(&mut self, data: &FixData, rec: u32) -> Result<Value, CoreError> {
         let env = self.locals.env().clone();
         if self.cx.store().telescope_len(data.telescope) == 0 {
@@ -1045,7 +1051,7 @@ impl<'a> Walk<'a> {
 
     /// A local function: a lambda that also has its own name in scope. A body
     /// that calls itself runs many times, so its captures are multiplied by
-    /// `Many` first (m3.md 6.2).
+    /// `Many` first (`lang.md` 1.1).
     fn fix_function(
         &mut self,
         data: &FixData,
@@ -1084,7 +1090,7 @@ impl<'a> Walk<'a> {
         self.merge(delta, factor, rec)
     }
 
-    /// A loop (m3.md 6.7). The marks of its state start at `Erased` and are
+    /// A loop (`lang.md` 2.14). The marks of its state start at `Erased` and are
     /// raised until each covers the uses on every path; then the body is
     /// counted once more with the branches joined as they really are, which is
     /// what says whether a state variable at `One` is used on every path.
@@ -1107,7 +1113,7 @@ impl<'a> Walk<'a> {
         }
         let mut marks = vec![Mark::Erased; arity];
         // A state variable an earlier count already found to be `One`
-        // (m3.md 6.7 step 4).
+        // (`lang.md` 2.14).
         for (fix, index) in self.forced.clone() {
             if fix == id
                 && let Some(mark) = marks.get_mut(index as usize)
@@ -1115,8 +1121,9 @@ impl<'a> Walk<'a> {
                 *mark = Mark::One;
             }
         }
-        // Each round raises at least one mark, and a mark rises at most twice,
-        // so two rounds for each state variable and one that raises nothing is
+        // Each iteration raises at least one mark, and a mark rises at most
+        // twice, so two iterations for each state variable and one that raises
+        // nothing is
         // the whole of the fixed point.
         let rounds = arity.saturating_mul(2).saturating_add(1);
         for _ in 0..rounds {
@@ -1158,9 +1165,9 @@ impl<'a> Walk<'a> {
         Ok((here, arity, self_level))
     }
 
-    /// One round over the body of a loop, with the state at the marks it has
+    /// One iteration over the body of a loop, with the state at the marks it has
     /// so far. In `Greater` a mark that the uses do not fit is raised; in
-    /// `Join` every state variable is checked as in 6.5.
+    /// `Join` every state variable is checked against its inferred mark.
     fn round(
         &mut self,
         data: &FixData,
@@ -1169,8 +1176,8 @@ impl<'a> Walk<'a> {
         joining: Joining,
         rec: u32,
     ) -> Result<Round, CoreError> {
-        // The rounds that only raise marks say nothing a reader should see:
-        // the round after them walks the same body and reports it once.
+        // Iterations that only raise marks say nothing a reader should see:
+        // the iteration after them walks the same body and reports it once.
         let before_join = self.joining;
         let before_report = self.report;
         self.joining = joining;
@@ -1235,7 +1242,7 @@ impl<'a> Walk<'a> {
     }
 
     /// Keeps the uses the first value of each state variable that is only
-    /// passed on would make (m3.md 6.7 step 4).
+    /// passed on would make (`lang.md` 2.14).
     ///
     /// Only passed on is read off the count alone: a state variable that ends
     /// the fixed point at `Erased` has no use to count (`lang.md` 1.2),
@@ -1274,7 +1281,7 @@ impl<'a> Walk<'a> {
 
     // ---- `match` -----------------------------------------------------------
 
-    /// A `match` (m3.md 6.4). Each branch is counted apart and the branches
+    /// A `match` (`lang.md` 1.2 and 2.6). Each branch is counted apart and the branches
     /// are joined leaf by leaf; a branch that control never gets past is the
     /// neutral element of that join.
     fn match_on(
@@ -1347,7 +1354,7 @@ impl<'a> Walk<'a> {
         if let Some(default) = data.default {
             // A catch-all does not take the value apart: the elaborator wrote
             // its name as a `Let` of the scrutinee, so its uses land on the
-            // scrutinee (m2.md B11).
+            // scrutinee (`lang.md` 2.6).
             let stands = self.origin_of(default);
             let saved = self.take_trees(width);
             let flow = self.count(default, scale, rec)?;
@@ -1444,7 +1451,7 @@ impl<'a> Walk<'a> {
     }
 
     /// The name of each field of a branch: the one the pattern wrote, or the
-    /// declared name of the field when the pattern wrote fewer (m2.md A3).
+    /// declared name of the field when the pattern wrote fewer (`lang.md` 2.6).
     fn branch_names(&self, branch: &BranchData) -> Result<Vec<Name>, CoreError> {
         let written = self.cx.store().names(branch.names).to_vec();
         let Some(ctor) = branch.ctor else {
@@ -1538,7 +1545,7 @@ fn set_loop_marks(info: &mut CheckInfo, id: FixId, marks: Vec<Mark>) {
 /// is excused and nothing else: a value the body did not use, which is a count
 /// of `Zero` against a mark of `One` (`lang.md` 2.6). A leaf that was used
 /// stands as it would anywhere, because the code before the empty `match` is
-/// what runs if the axiom that made the `Empty` was wrong (m3.md 6.4).
+/// what runs if the axiom that made the `Empty` was wrong (`lang.md` 2.6).
 fn keep_of(leaves: Vec<Leaf>, flow: Flow) -> Vec<Leaf> {
     match flow {
         Flow::Normal => leaves,
@@ -1550,11 +1557,12 @@ fn keep_of(leaves: Vec<Leaf>, flow: Flow) -> Vec<Leaf> {
 }
 
 /// The smallest of `Erased`, `One` and `Many` under which every leaf fits, the
-/// mark of a leaf being that mark times the marks of its fields (m3.md 6.3).
+/// mark of a leaf being that mark times the marks of its fields
+/// (`lang.md` 1.2 and 2.10).
 ///
 /// When no mark fits, a leaf whose own fields multiply to `Erased` is used
-/// anyway. `Many` is what then lets the check of 6.5 report that use as kind
-/// E3, which is the error m3.md 6.3 asks for.
+/// anyway. `Many` is what then lets the binder check report that use as kind
+/// E3, which is the usage error described by `lang.md` 1.1.
 fn smallest_mark(leaves: &[Leaf]) -> Mark {
     for mark in [Mark::Erased, Mark::One, Mark::Many] {
         let fits = leaves
@@ -1570,7 +1578,8 @@ fn smallest_mark(leaves: &[Leaf]) -> Mark {
 // ---- two readings of a term --------------------------------------------------
 
 /// How many state variables the loops of a term have together, which bounds
-/// how often m3.md 6.7 step 4 can ask for the definition to be counted again.
+/// how often the loop rule can ask for the definition to be counted again
+/// (`lang.md` 2.14).
 fn loop_states(store: &TermStore, term: TermId, rec: u32) -> Result<u32, CoreError> {
     let mut found = 0u32;
     let mut stack = vec![(term, rec)];

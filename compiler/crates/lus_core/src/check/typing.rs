@@ -1,11 +1,11 @@
-//! Typing of core terms (m3.md section 2).
+//! Typing of core terms.
 //!
-//! Every core term has a type that can be found from the term alone (m2.md
-//! A3), and this is where that is done. It *finds* a type and never compares
-//! two: the elaborator already checked what it built and the kernel after M6
-//! will check it again, so a pass that only has to know the type of a position
-//! — the marks of a call, the type of a field, what a branch learns — asks
-//! here and nothing more.
+//! Every core term has a type that can be found from the term alone, and this
+//! is where that is done. It *finds* a type and never compares two: the
+//! elaborator already checked what it built and a later checking layer checks
+//! it again, so a pass that only has to know the type of a position — the
+//! marks of a call, the type of a field, what a branch learns — asks here and
+//! nothing more.
 //!
 //! Nothing here changes a term. Writing the type of a `Lam`, of a constructor
 //! or of a type former adds new nodes, as quoting does, and the term that was
@@ -33,8 +33,8 @@ use crate::value::{Args, Env, Head, Lazy, Value};
 struct Entry {
     /// Its type.
     ty: Value,
-    /// How many times it may be used at runtime. A `Let` has none: M3.6 is
-    /// what infers the mark of a transparent binding (m3.md 6.3).
+    /// How many times it may be used at runtime. A `Let` has no mark until
+    /// usage inference determines it (`lang.md` 1.2).
     mark: Option<Mark>,
     /// What it is bound to, when a `Let` bound it.
     value: Option<Value>,
@@ -48,7 +48,7 @@ struct Entry {
 ///
 /// A binder of a `Lam`, of a `Fix` or of a branch is a variable; a `Let` is
 /// transparent, so the environment holds its value and a use of it computes
-/// (m2.md A3).
+/// (`lang.md` 2.2).
 #[derive(Clone, Default, Debug)]
 pub struct Locals {
     /// One for each level, the outermost first.
@@ -186,11 +186,11 @@ pub fn type_of_at(
         }
         Term::TypeCon(id) => type_con_type(cx, id, next),
         Term::Ctor(id) => ctor_type(cx, id, next),
-        // No metavariable is left after M2, so one here is a fault of the
-        // compiler and not a term with a type.
+        // No metavariable should reach the core, so one here is a malformed
+        // term rather than a term with a type.
         Term::Meta(_) => Err(CoreError::BadId),
-        // The level of the sort matters to no pass of M3, so a fresh one is
-        // right and cheap. The kernel of M6 is what checks the real one.
+        // The level of the sort is inferred by the universe rules
+        // (`lang.md` 1.4), so a fresh one is right and cheap here.
         Term::Sort(_) | Term::Pi(_, _) | Term::TupleTy(_, _) => Ok(Value::Sort(levels.fresh())),
         Term::Lam(telescope, body) => lam_type(cx, levels, locals, telescope, body, next),
         Term::App(fun, args) => {
@@ -221,7 +221,7 @@ pub fn type_of_at(
             made
         }
         // A tuple carries the term of its type, so that its type is read off
-        // it and the usage pass finds the mark of each field (m2.md A3).
+        // it and the usage pass finds the mark of each field (`lang.md` 2.13).
         Term::Tuple(ty, _) => {
             let env = locals.env().clone();
             eval_at(cx, &env, ty, next)
@@ -245,7 +245,8 @@ pub fn type_of_at(
             let data = cx.store().fix_data(id).ok_or(CoreError::BadId)?;
             let env = locals.env().clone();
             // A local function of no binder is called where it is written
-            // (m2.md A6), so it is a value of its result type and no function.
+            // (`lang.md` 2.5), so it is a value of its result type and no
+            // function.
             if cx.store().telescope_len(data.telescope) == 0 {
                 return eval_at(cx, &env, data.result, next);
             }
@@ -270,7 +271,7 @@ pub fn type_of_at(
             global_type(cx, id, next)
         }
         // A decided hole has the type it says it proves. The goal is closed,
-        // so it is read in no environment (m2c.md C1).
+        // so it is read in no environment (`lang.md` 3).
         Term::Decided(id) => {
             let data = cx.store().decided(id).ok_or(CoreError::BadId)?;
             eval_at(cx, &Env::empty(), data.goal, next)
@@ -369,7 +370,7 @@ fn type_con_type(cx: &mut Cx, id: TypeConId, rec: u32) -> Result<Value, CoreErro
 
 /// The type of a constructor: a `Pi` over the parameters of its type, erased
 /// and implicit, then its fields, to the type applied to the parameters and
-/// the result indices (m3.md section 2).
+/// the result indices (`lang.md` 2.4).
 fn ctor_type(cx: &mut Cx, id: CtorId, rec: u32) -> Result<Value, CoreError> {
     let decl = *cx.signature().ctor(id).ok_or(CoreError::BadId)?;
     let params_id = cx
@@ -426,7 +427,8 @@ fn ctor_type(cx: &mut Cx, id: CtorId, rec: u32) -> Result<Value, CoreError> {
 }
 
 /// What a `match` takes apart is a value of the inductive type it names, or of
-/// a tuple type when it names none (m2.md B11). It gives that type forced,
+/// a tuple type when it names none (`lang.md` 2.6 and 2.13). It gives that
+/// type forced,
 /// which is what a branch then reads, so that typing the `match` and going
 /// into one of its branches ask the one question.
 fn check_scrutinee(cx: &Cx, data: &MatchData, ty: &Value, rec: u32) -> Result<Value, CoreError> {
@@ -447,7 +449,7 @@ fn check_scrutinee(cx: &Cx, data: &MatchData, ty: &Value, rec: u32) -> Result<Va
 /// projections `base.0 ... base.(n - 1)`, so the base is needed and not only
 /// its type.
 ///
-/// A path on an inductive type asks for the whole condition of m2.md A3:
+/// A path on an inductive type asks for the whole condition of `lang.md` 2.10:
 /// exactly one constructor, and that constructor's result is the type applied
 /// to its own parameters, so no index is refined. A constructor that refines
 /// one says more about the value than a projection gives back, and the
@@ -568,22 +570,23 @@ pub struct Entered {
 }
 
 /// Goes into one branch of a `match`: its fields come into scope with their
-/// types, and what the branch teaches becomes local definitions (m2.md A7), so
+/// types, and what the branch teaches becomes local definitions (`lang.md`
+/// 2.6), so
 /// that a type which only reduces under the equations of the branch reduces
 /// here too.
 ///
-/// It replays step 3 of m2.md B11, in the order M2.8 chose: the fields first,
-/// then the definitions index unification found, then the scrutinee's own,
+/// It replays the match equations in source order: the fields first, then the
+/// definitions index unification found, then the scrutinee's own,
 /// last, when the scrutinee is a variable that nothing has defined yet. The
 /// equations are the constructor's result indices against the indices of the
 /// scrutinee's type.
 ///
-/// M2 already answered `Yes` for every branch that is in the term, so a `No`
-/// or an `Open` here is a term that cannot be: `CoreError::Malformed`. Nothing
-/// is left pushed on any error path.
+/// Every branch in the term was already checked to fit, so a `No` or an `Open`
+/// here is a term that cannot be: `CoreError::Malformed`. Nothing is left
+/// pushed on any error path.
 ///
 /// A catch-all is not a branch: `default` stands under no binder and takes no
-/// definition (m2.md A3 and B11 step 4), so a caller types it where the
+/// definition (`lang.md` 2.6), so a caller types it where the
 /// `match` itself stands.
 pub fn enter_branch(
     cx: &mut Cx,
@@ -663,7 +666,7 @@ fn open_branch(
     let forced = check_scrutinee(cx, data, &written, rec)?;
     let env = locals.env().clone();
     let scrutinee = eval_at(cx, &env, data.scrutinee, rec)?;
-    // The scrutinee is a path (m2.md B11), and only a bare variable that
+    // The scrutinee is a path (`lang.md` 2.10), and only a bare variable that
     // nothing has defined learns what the branch says it is.
     let variable = match &scrutinee {
         Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(*level),
@@ -732,7 +735,7 @@ fn ctor_branch(
     // The body of a constructor's branch stands under the fields the
     // constructor declares, which is what evaluation and quoting count too, so
     // the names are for printing only: a term the checker made may give fewer,
-    // and the declared name stands in (m2.md A3). More names than the
+    // and the declared name stands in (`lang.md` 2.6). More names than the
     // constructor has fields is a term that cannot be.
     if cx.store().names(branch.names).len() > binders.len() {
         return Err(CoreError::Malformed);
@@ -755,8 +758,8 @@ fn ctor_branch(
     let depth = locals.depth();
     match unify_indices_at(cx, levels, depth, subject.origin, &equations, rec)? {
         Indices::Yes(_) => {}
-        // M2 said this constructor fits, and the same question is asked again
-        // here, so the two answers cannot differ.
+        // The constructor was already checked to fit, and the same question
+        // is asked again here, so the two answers cannot differ.
         Indices::No { .. } | Indices::Open { .. } => return Err(CoreError::Malformed),
     }
 
@@ -784,7 +787,7 @@ fn tuple_branch(
         .telescope(closure.telescope)
         .ok_or(CoreError::BadId)?
         .to_vec();
-    // For the branch of a tuple the names are the count (m2.md A3): quoting
+    // For the branch of a tuple the names are the count (`lang.md` 2.13): quoting
     // reads the body under that many binders. So they have to agree with the
     // telescope, or the body would stand in a shifted context.
     if cx.store().names(branch.names).len() != binders.len() {
@@ -801,7 +804,7 @@ fn tuple_branch(
         fields.push(value);
     }
     // The type the tuple carries is the one typing found, as the elaborator
-    // wrote it and not the forced form (m2.md B11 step 6).
+    // wrote it and not the forced form (`lang.md` 2.6).
     Ok(Value::Tuple(
         Lazy::ready(subject.written.clone()),
         Args::from(fields),
@@ -852,7 +855,8 @@ mod tests {
         assert!(matches!(locals.definition(Lvl(0)), Some(Value::U64(7))));
         // The environment holds the value and not a variable.
         assert!(matches!(locals.env().lookup(Ix(0)), Some(Value::U64(7))));
-        // M3.6 infers the mark of a `Let`, so the scope has none to give.
+        // A `Let` has no mark until usage inference determines it
+        // (`lang.md` 1.2), so the scope has none to give.
         assert_eq!(locals.mark(Lvl(0)), None);
     }
 

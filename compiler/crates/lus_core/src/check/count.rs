@@ -1,4 +1,4 @@
-//! Counts and the tree of uses of one variable (m3.md 6.1).
+//! Counts and the tree of uses of one variable (`lang.md` 1.1).
 //!
 //! Nothing here holds a term or a context. It is the arithmetic of `lang.md`
 //! 1.1 — the two tables and what a binder takes — and the shape that carries a
@@ -11,9 +11,9 @@
 //! (`lang.md` 2.10), is added to the node and to every subtree under it, and
 //! reading a leaf is reading one count.
 //!
-//! Every use also carries where it stands, so that the error of m3.md 6.5 can
-//! point at the second use, at the branch that does not use the value, or at
-//! the binding that asked for many uses.
+//! Every use also carries where it stands, so that a usage error can point at
+//! the second use, at the branch that does not use the value, or at the
+//! binding that asked for many uses (`lang.md` 1.2).
 
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::ids::{Mark, Origin};
@@ -49,19 +49,19 @@ impl Count {
     }
 
     /// Two branches of a `match`, leaf by leaf: the same count stays, two that
-    /// differ give `Many` (m3.md 6.4).
+    /// differ give `Many` (`lang.md` 1.1 and 2.6).
     pub fn join(self, other: Count) -> Count {
         if self == other { self } else { Count::Many }
     }
 
     /// The greater of two counts, which is what "on every path" asks for when
-    /// the marks of a loop are raised (m3.md 6.7 step 1).
+    /// the marks of a loop are raised (`lang.md` 2.14).
     pub fn greater(self, other: Count) -> Count {
         if self >= other { self } else { other }
     }
 
     /// Whether a binder of that mark takes this count: `0` needs `Zero`, `1`
-    /// needs `One`, `*` takes any (m3.md 6.1).
+    /// needs `One`, `*` takes any (`lang.md` 1.1).
     pub fn fits(self, mark: Mark) -> bool {
         match mark {
             Mark::Erased => self == Count::Zero,
@@ -70,7 +70,7 @@ impl Count {
         }
     }
 
-    /// The words an error writes for a count (m3.md 6.9).
+    /// The words an error writes for a count.
     pub fn text(self) -> &'static str {
         match self {
             Count::Zero => "0 times",
@@ -134,8 +134,8 @@ impl Uses {
     }
 
     /// One use at `at`, counted at `count`. `note` is a place the error names
-    /// when this one use is already too many, which is the binding of m3.md
-    /// 6.3.
+    /// when this one use is already too many, which is the binding whose mark
+    /// usage inference must report (`lang.md` 1.2).
     pub fn once(count: Count, at: Origin, note: Option<(Origin, &'static str)>) -> Uses {
         Uses {
             count,
@@ -149,7 +149,7 @@ impl Uses {
 
     /// Two counts side by side. The error of a count that goes past `One`
     /// stands at the use with the later [`Origin`] and names the earlier one as
-    /// the first use (m3.md 6.7).
+    /// the first use (`lang.md` 1.1).
     ///
     /// The two are told apart by their origins and not by the order they were
     /// counted in: origins are made in elaboration order, which is source order
@@ -185,7 +185,7 @@ impl Uses {
 
     /// Two branches of a `match`, each with where its body stands. The error of
     /// a disagreement stands where the value is not used, and names a place
-    /// where it is (m3.md 6.9).
+    /// where it is, so the diagnostic can name the path.
     pub fn join(&self, other: &Uses, left: Origin, right: Origin) -> Uses {
         let first = earlier(self.first, other.first);
         if self.count == other.count {
@@ -230,9 +230,9 @@ impl Uses {
         }
     }
 
-    /// The greater of two counts, for the fixed point of m3.md 6.7 step 1. No
-    /// error is reported out of those rounds, so the trace of the greater side
-    /// is enough.
+    /// The greater of two counts, for the loop fixed point described by
+    /// `lang.md` 2.14. No error is reported out of those iterations, so the trace
+    /// of the greater side is enough.
     pub fn greater(&self, other: &Uses) -> Uses {
         if self.count >= other.count {
             self.clone()
@@ -309,12 +309,13 @@ pub enum How {
         /// Where the branch on the right stands.
         right: Origin,
     },
-    /// The greater of the two, which is what m3.md 6.7 step 1 reads.
+    /// The greater of the two, which is what loop usage requires
+    /// (`lang.md` 2.14).
     Greater,
 }
 
 /// The uses of one variable: a count for every field no path reached, and a
-/// tree for each field that a path did reach (m3.md 6.1).
+/// tree for each field that a path did reach (`lang.md` 1.1 and 2.10).
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Tree {
     rest: Uses,
@@ -616,7 +617,7 @@ mod tests {
     }
 
     /// The walk does not count in source order, so the two uses are told apart
-    /// by their origins (m3.md 6.7).
+    /// by their origins (`lang.md` 1.1).
     #[test]
     fn two_uses_put_the_error_at_the_later_origin_whichever_was_counted_first() {
         let late = use_at(Count::One, 7);
@@ -648,8 +649,8 @@ mod tests {
                 related: vec![(Origin(3), "first use"), (Origin(9), "the binding")],
             })
         );
-        // The other way round the error stands at the later of the two all the
-        // same.
+        // Regardless of order, the error stands at the later of the two all
+        // the same.
         assert_eq!(heavy.add(&late).blame, late.add(&heavy).blame);
     }
 

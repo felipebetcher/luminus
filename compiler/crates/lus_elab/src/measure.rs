@@ -1,4 +1,4 @@
-//! The measure of a `decreases` (m2c.md C4 point 3). M2.13 builds it.
+//! The measure of a `decreases` (`lang.md` 2.8).
 //!
 //! One measure is a `Nat` and its fuel is `Acc(Nat, Lt, m)`; a tuple of
 //! measures nests under `Lex`, as `wf_lex` of the prelude builds it. This file

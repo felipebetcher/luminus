@@ -1,6 +1,6 @@
 // A definition gives at most one error, the first one in it (lang.md section
 // 10). This one has two mistakes and the statements are elaborated in textual
-// order (lang.md 2.7, m2.md B8): the binding, then the call, which gives
+// order (lang.md 2.7): the binding, then the call, which gives
 // `Unit` where `add` wants a `Nat`. Only the binding is reported, so the
 // marker is on it and the call below carries none.
 

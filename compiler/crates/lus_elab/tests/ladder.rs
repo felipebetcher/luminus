@@ -1,4 +1,4 @@
-//! The ladder of M2.10 (m2.md B12): the real `examples/prelude.lus` cut into
+//! The real `examples/prelude.lus` cut into
 //! eight steps, each one elaborated on its own.
 //!
 //! A step file is a prefix of the prelude: the part the step adds, with every
@@ -22,7 +22,7 @@ use lus_elab::{collect, dump, load, top};
 use lus_testkit::memory_files::{self, MemoryFiles};
 use lus_testkit::{repo_root, snapshot, with_big_stack};
 
-/// The eight steps of B12, in order, with what each one adds.
+/// The eight steps of the prelude, in order, with what each one adds.
 const LADDER: &[(&str, &str)] = &[
     ("step1_unit", "Unit, Empty, Not"),
     ("step2_equality", "Eq, sym, trans, cong, cast"),
@@ -89,7 +89,7 @@ fn the_same_step_gives_the_same_bytes_twice() {
 
 /// A type whose field types call functions with an implicit argument. Each
 /// call leaves a solved metavariable for the `T` of `length` and of `append`,
-/// which the end of the definition has to write out (m2.md B10).
+/// which the end of the definition has to write out.
 const IMPLICIT_IN_A_FIELD: &str = "
 pub Sized = type Sized(T: Type, n: Nat) {
     pub sized(* items: List(T), same: Eq(Nat, length(items), length(items))): Sized(T, length(items));

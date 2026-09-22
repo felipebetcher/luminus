@@ -23,7 +23,7 @@ use lus_backend::rir::{
     ValueId, VariantDef, VariantId,
 };
 
-/// Where the snapshots of this package live.
+/// Where the snapshots of this module live.
 fn snapshots() -> PathBuf {
     lus_testkit::repo_root().join("compiler/crates/lus_backend/tests/snapshots/facts")
 }

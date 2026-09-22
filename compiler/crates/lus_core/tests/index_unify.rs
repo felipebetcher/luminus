@@ -201,7 +201,7 @@ fn a_variable_against_a_value_that_does_not_mention_it_is_defined() {
 #[test]
 fn the_variable_bound_later_takes_the_definition() {
     // Both sides are variables, so what the branch learns is written in terms
-    // of what was in scope before it, whichever way round the equation came.
+    // of what was in scope before it, regardless of equation order.
     for swapped in [false, true] {
         let mut f = Fixture::new(true);
         let (outer, inner) = (f.var(0), f.var(2));
@@ -501,7 +501,7 @@ fn the_fields_of_a_constructor_pair_are_the_equations_that_answer() {
 
 #[test]
 fn an_error_leaves_the_definitions_as_it_found_them() {
-    // A variable defined as itself makes `force` go round until the depth
+    // A variable defined as itself makes `force` iterate until the depth
     // runs out. The definitions the equations before it made go away all the
     // same, so the caller can go on and report something else.
     let mut f = Fixture::new(true);

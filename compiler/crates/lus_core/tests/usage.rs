@@ -2045,7 +2045,7 @@ fn a_state_with_no_use_and_no_owned_first_value_stays_erased() {
     assert_eq!(run.loop_marks(fix), vec![Mark::Erased, Mark::Erased]);
 }
 
-/// The rounds that raise the marks of a loop walk its body over and over, and
+/// The iterations that raise the marks of a loop walk its body over and over, and
 /// none of what they read may reach a reader twice.
 #[test]
 fn the_rounds_of_a_loop_report_what_may_not_end_once() {

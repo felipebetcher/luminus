@@ -1,9 +1,9 @@
-//! The tests of M2.6: the context, the names, the expressions with no
+//! The context, the names, the expressions with no
 //! inductive type, plain blocks, and the top level.
 //!
-//! The section "what waits for M2.5" at the end holds the tests that need a
+//! The section for unresolved metavariables at the end holds the tests that need a
 //! metavariable to be solved. They are gated on `elab_lib::SOLVES`, which the
-//! stub of the unifier makes false.
+//! incomplete unifier makes false.
 
 mod elab_lib;
 
@@ -100,7 +100,7 @@ fn a_u64_literal_that_does_not_fit_is_an_error() {
 }
 
 /// The three forms that take their type from where they are used, each with
-/// a type that is written and does not fit, and each with none (m2.md B1).
+/// a type that is written and does not fit, and each with none.
 const FORMS_WITH_NO_TYPE: [(&str, &str, &str); 3] = [
     (
         "3",
@@ -432,9 +432,9 @@ fn a_call_and_a_lambda_raise_the_same_two_errors() {
     assert_eq!(bound.field("implicit"), vec!["T"]);
 }
 
-// ---- the order of a call (m2.md B6) ----------------------------------------
+// ---- the order of a call ---------------------------------------------------
 
-/// A prelude the order of B6 is read on. It writes its types itself, so a run
+/// A prelude whose call order is read on. It writes its types itself, so a run
 /// over it puts nothing in the context first.
 const ORDER: &str = "\
 pub Nat = type Nat { pub zero; pub succ(* pred: Nat); };
@@ -483,10 +483,11 @@ fn with_prelude(prelude: &str, text: &str) -> (Vec<String>, Vec<String>, String)
 
 #[test]
 fn a_lambda_by_name_knows_what_the_expected_type_fixed() {
-    // m2.md B6 step 3b: the result type of `f` is `U`, and only the expected
+    // The result type of `f` is `U`, and only the expected
     // type of the whole call fixes it. The body of the lambda is a bare
-    // constructor, which needs that type to be known (B3 rule 1), so this
-    // passes only when the named argument is checked after step 3.
+    // constructor, which needs that type to be known, so this
+    // passes only when the named argument is checked after the other arguments
+    // (`lang.md` 2.3).
     let (codes, messages, dump) = with_order(
         "pub axiom head: Nat;\n\
          pub axiom xs: List(Nat);\n\
@@ -520,7 +521,7 @@ fn an_argument_by_name_that_is_wrong_for_its_binder_is_a_mismatch() {
     assert_eq!(messages, vec!["expected `Type`, found `Nat`"]);
 }
 
-// ---- an argument that would have to guess waits (m2.md B6 step 4b) ---------
+// ---- an argument that would have to guess waits ----------------------------
 
 /// A prelude with a constructor name that two types share, and a function
 /// whose implicit `item` is typed by its implicit `T`, as `length_replicate`
@@ -580,8 +581,8 @@ fn a_positional_argument_waits_for_a_later_positional_one() {
 
 #[test]
 fn an_argument_whose_type_stays_unknown_gives_what_it_gave_before() {
-    // Nothing fixes `T`, so the wait changes nothing: the answers are the
-    // ones B3 and B4 give, at the argument.
+    // Nothing fixes `T`, so the wait changes nothing: the answers from the
+    // application rules (`lang.md` 2.3) stay the same at the argument.
     let (codes, messages, _) = with_guess("pub a = keep(zero, item: 3);\n");
     assert_eq!(codes, vec!["LUS2002"], "{messages:?}");
     let (codes, messages, _) = with_guess("pub a = keep(zero, item: red);\n");
@@ -591,9 +592,9 @@ fn an_argument_whose_type_stays_unknown_gives_what_it_gave_before() {
 #[test]
 fn a_name_that_is_a_constructor_and_a_definition_waits_for_the_type() {
     // `half` of `lang.md` 2.3: a constructor of `Fraction` and a function of
-    // the prelude. Rule 1 of B3 gives the constructor where the type is known
-    // and the definition where it is not, so the call has to know the type
-    // before it reads the name, whichever order the arguments came in.
+    // the prelude. The application rules choose the constructor where the type
+    // is known and the definition where it is not, so the call has to know the
+    // type before it reads the name, whichever order the arguments came in.
     let (codes, messages, dump) = with_guess("pub a = keep(zero, item: half, T: Fraction);\n");
     assert_eq!(codes, Vec::<String>::new(), "{messages:?}");
     assert!(dump.contains("keep(Fraction, half, zero)"), "{dump}");
@@ -619,7 +620,7 @@ fn a_name_that_is_no_constructor_never_waits() {
     assert!(dump.contains("nat_copy"), "{dump}");
 }
 
-// ---- what an error shows (m2.md B6, the review of M2.10) -------------------
+// ---- what an error shows ----------------------------------------------------
 
 /// A prelude whose functions have bodies, so that a call of one is a glued
 /// value and an error has something it could wrongly unfold.
@@ -945,17 +946,17 @@ fn a_self_name_with_a_declared_type_is_the_definition() {
     );
 }
 
-// ---- the stubs of wave B-2 --------------------------------------------------
+// ---- forms not yet implemented ---------------------------------------------
 
-/// Each form that wave B-2 has still to build gives LUS9001 and no crash.
+/// Each form not yet implemented gives LUS9001 and no crash.
 ///
-/// A row goes away as its package lands: M2.8 built the `match` and the
-/// pattern binding, whose rules are pinned in `tests/elab_match.rs`.
+/// A case disappears when its implementation lands: `match` and pattern
+/// binding are covered in `tests/elab_match.rs`.
 #[test]
 fn every_form_that_is_not_built_yet_says_so() {
     let cases = [
         // A `type` definition, a tuple type, a `match` and a binding that takes
-        // a value apart are built: wave B-2 replaced their stubs, and
+        // a value apart are built: the implementations replaced their stubs, and
         // `elab_inductive.rs`, `elab_forms.rs` and `elab_match.rs` have the
         // tests of the forms.
         ("pub n: Nat = one + one;\n", "an operator"),
@@ -980,13 +981,12 @@ fn a_lambda_and_a_tuple_take_their_type_from_where_they_are_used() {
     assert_eq!(out.codes(), vec!["LUS2002"]);
 }
 
-// A lambda against a function type and a local function were stubs here. M2.9
-// built both; `elab_forms.rs` has the tests of the two forms.
+// A lambda against a function type and a local function were stubs here. Both
+// are implemented; `elab_forms.rs` has the tests of the two forms.
 
 #[test]
 fn a_constructor_of_the_expected_type_is_the_constructor() {
-    // Rule 1 of B3 on the table that the test filled by hand. M2.7 built what
-    // was a stub here.
+    // The expected type selects the constructor; this used to be a stub.
     let out = main("pub n: Nat = zero;\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(out.dump, "n : Nat\nn = zero\n");
@@ -997,7 +997,8 @@ fn a_constructor_of_the_expected_type_is_the_constructor() {
 
 #[test]
 fn a_constructor_with_no_expected_type_is_ambiguous() {
-    // Rule 4 of B3: in `infer` there is no type to tell the types apart.
+    // The decided constructor lookup rules (`lang.md` 2.3) leave no type to
+    // tell the constructors apart in `infer`.
     let out = main("pub n = zero;\n");
     assert_eq!(out.codes(), vec!["LUS2004"]);
     assert_eq!(out.field("types"), vec!["Nat"]);
@@ -1005,7 +1006,8 @@ fn a_constructor_with_no_expected_type_is_ambiguous() {
 
 #[test]
 fn a_constructor_of_another_type_is_a_mismatch_and_no_unknown_name() {
-    // Rule 4 of B3 in `check` against a type that has no such constructor.
+    // The decided constructor lookup rules (`lang.md` 2.3) reject this in
+    // `check` against a type that has no such constructor.
     let out = main("pub x: Nat = unit;\n");
     assert_eq!(out.codes(), vec!["LUS2001"]);
     assert_eq!(out.field("expected"), vec!["Nat"]);
@@ -1054,7 +1056,7 @@ fn the_dump_of_a_small_file_is_pinned() {
 
 #[test]
 fn a_meta_is_a_function_of_every_bound_local_a_match_defined_ones_too() {
-    // The shape of m2.md B2: `n` is a parameter, `p` mentions it, and `k` is
+    // `n` is a parameter, `p` mentions it, and `k` is
     // bound after `p`. A `match` makes `n` equal to `succ(k)`. A meta made
     // here is a function of all three, so the type of `p` is written under a
     // binder that is there, and nothing is out of scope.
@@ -1169,7 +1171,7 @@ fn a_runtime_hole_under_no_definition_is_still_solved() {
 
 #[test]
 fn a_hole_in_a_declared_type_is_solved_by_the_body_and_written_back() {
-    // m2.md B12: the declared type is zonked when the definition ends, so no
+    // The declared type is zonked when the definition ends, so no
     // stored type holds a metavariable.
     let out = with_calls(
         "pub axiom mk: function (T: Type, 1 x: T) -> Vec(T, one);\n\
@@ -1180,7 +1182,7 @@ fn a_hole_in_a_declared_type_is_solved_by_the_body_and_written_back() {
     assert!(out.types_are_clean, "a stored type holds a metavariable");
 }
 
-// ---- what waits for M2.5 ----------------------------------------------------
+// ---- unresolved metavariables ----------------------------------------------
 
 #[test]
 fn a_hole_that_the_expected_type_fills_is_solved() {

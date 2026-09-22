@@ -1,5 +1,5 @@
 // The result of `add` is a `Nat` where a `List(Nat)` is expected, and the
-// second argument is wrong too. m2.md B6 step 3 unifies the result type
+// second argument is wrong too. lang.md 2.3 checks the result type
 // before the arguments, and neither side has an unknown, so the mismatch is
 // reported at the call at once: no argument could repair it. The marker is on
 // the call, and the argument below carries none.

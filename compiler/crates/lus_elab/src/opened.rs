@@ -1,9 +1,6 @@
-//! Rebinding by path and the opened record (m2c.md C5, `lang.md` 2.10).
-//! M2.14 builds it.
+//! Rebinding by path and the opened record (`lang.md` 2.10).
 //!
-//! M2.11 only moves the refusals out of `block.rs`, `matching.rs` and
-//! `pattern.rs`, so that the package that builds this edits this file and no
-//! other. The two that bind give the same LUS9001 those places gave before,
+//! The two binding entry points give the same LUS9001 as their callers,
 //! and the two that read answer `None`: nothing of any local is rebound yet,
 //! so every path is the projection `path.rs` already makes.
 
@@ -54,7 +51,7 @@ pub fn read_field(ctx: &Ctx, local: Lvl, field: Name) -> Option<(Lvl, Value)> {
 }
 
 /// The value of a whole local whose fields were rebound, put together again
-/// (m2c.md C5). `None` when nothing of it was rebound.
+/// (`lang.md` 2.10). `None` when nothing of it was rebound.
 pub fn read_whole(ctx: &Ctx, local: Lvl) -> Option<Value> {
     let _ = (ctx, local);
     None

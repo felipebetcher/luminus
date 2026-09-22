@@ -1,5 +1,6 @@
-//! Holes that stay open (m2c.md C1): which types `OpenHoles` takes, what it
-//! leaves behind, and what a reader is told about each one.
+//! Holes that stay open under the decided-proof rules (`lang.md` 3): which
+//! types `OpenHoles` takes, what it leaves behind, and what a reader is told
+//! about each one.
 //!
 //! The prelude of these tests states the goal forms the way the real one
 //! does: `Le` and `Eq` are `type` definitions, `Lt` and `Not` are functions
