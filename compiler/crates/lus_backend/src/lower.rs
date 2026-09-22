@@ -102,6 +102,9 @@ pub enum NoLayout {
     /// The type holds a value of this type by value, in a runtime field not
     /// behind a `Ptr`: a value of it would hold itself.
     HoldsItself(TypeConId),
+    /// The type has no size (`lang.md` 3.3), so a value of it occupies no
+    /// place in memory and there is nothing to lay out.
+    NoSize,
 }
 
 /// One closed instance of a definition: the global and a closed argument for
