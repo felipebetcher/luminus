@@ -1,0 +1,696 @@
+//! Whether a type has no size (`lang.md` 3.3), on types built by hand with
+//! `lus_core::testing`.
+//!
+//! Each of the five rules has a test that answers yes and one that answers no,
+//! and the failing one says why: the field that has a size, or the two
+//! constructors whose results unify or may unify.
+//!
+//! The types are the ones `lang.md` 3.3 names: `Eq`, `Acc`, `Unit`, `Empty`,
+//! `Le`, `Dec`, `Nat`, `List`, and a `Chain`-like type that holds itself.
+
+use lus_core::check::nosize::{NoSize, SizeReason, SizedField, UnifyingCtors, no_size, no_size_at};
+use lus_core::error::{CoreError, MAX_DEPTH};
+use lus_core::eval::{Cx, eval};
+use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, TermId, TypeConId};
+use lus_core::level::LevelGraph;
+use lus_core::signature::GlobalKind;
+use lus_core::term::Unfold;
+use lus_core::testing::{Builder, Prelude};
+use lus_core::value::{Env, Head, Value};
+
+// ---- helpers ----------------------------------------------------------------
+
+/// The answer, or a test that fails saying what the core said.
+fn ok<T>(result: Result<T, CoreError>) -> T {
+    match result {
+        Ok(value) => value,
+        Err(error) => panic!("the core said: {error}"),
+    }
+}
+
+/// An environment of `depth` variables: the context a term is read in.
+fn context(depth: u32) -> Env {
+    (0..depth).fold(Env::empty(), |env, level| env.push(Value::var(Lvl(level))))
+}
+
+/// What a run has built, with the terms it asks about evaluated in a context
+/// of `depth` variables. The level graph is taken after the last term, so
+/// every level of a `Sort` it made is in it.
+fn settle(mut b: Builder, terms: &[TermId], depth: u32) -> (Cx, LevelGraph, Vec<Value>) {
+    let levels = b.level_graph();
+    let cx = b.take_cx();
+    let env = context(depth);
+    let values = terms
+        .iter()
+        .map(|&term| ok(eval(&cx, &env, term)))
+        .collect();
+    (cx, levels, values)
+}
+
+/// The value at a place of what `settle` gave back.
+fn at(values: &[Value], place: usize) -> Value {
+    match values.get(place) {
+        Some(value) => value.clone(),
+        None => panic!("the fixture built no term at {place}"),
+    }
+}
+
+/// Whether the type has no size, with nothing assumed.
+fn judge(cx: &mut Cx, levels: &mut LevelGraph, depth: u32, ty: &Value) -> NoSize {
+    ok(no_size(cx, levels, Lvl(depth), ty, &[]))
+}
+
+/// The same, with type formers that count as having no size.
+fn judge_with(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: u32,
+    ty: &Value,
+    assume: &[TypeConId],
+) -> NoSize {
+    ok(no_size(cx, levels, Lvl(depth), ty, assume))
+}
+
+/// Why the type has a size, or a test that fails because it has none.
+fn why(answer: &NoSize) -> &SizeReason {
+    match answer.reason() {
+        Some(reason) => reason,
+        None => panic!("the type was expected to have a size"),
+    }
+}
+
+/// The field a reason names, or a test that fails.
+fn field(reason: &SizeReason) -> &SizedField {
+    match reason {
+        SizeReason::Field(found) => found,
+        other => panic!("a field was expected, and the reason is {other:?}"),
+    }
+}
+
+/// The two constructors a reason names, or a test that fails.
+fn two_ctors(reason: &SizeReason) -> &UnifyingCtors {
+    match reason {
+        SizeReason::TwoCtors(found) => found,
+        other => panic!("two constructors were expected, and the reason is {other:?}"),
+    }
+}
+
+/// `extern name: Type;`, and the term that names it.
+fn extern_type(b: &mut Builder, name: &str) -> (GlobalId, TermId) {
+    let sort = b.sort();
+    let id = b.declare_global(name, sort, None, Unfold::Transparent, GlobalKind::Extern);
+    let ty = b.global(id);
+    (id, ty)
+}
+
+/// `axiom name: Type;`, and the term that names it.
+fn axiom_type(b: &mut Builder, name: &str) -> (GlobalId, TermId) {
+    let sort = b.sort();
+    let id = b.axiom(name, sort);
+    let ty = b.global(id);
+    (id, ty)
+}
+
+/// `axiom name: function (T: Type) -> Type;`, as `CellPerm` of `memory.lus`
+/// is one, and `extern` when `kind` says so, as `Ptr` is.
+fn one_parameter(b: &mut Builder, name: &str, kind: GlobalKind) -> GlobalId {
+    let sort = b.sort();
+    let param = b.erased("T", sort);
+    let result = b.sort();
+    let ty = b.pi(&[param], result);
+    b.declare_global(name, ty, None, Unfold::Transparent, kind)
+}
+
+/// `List(T)` with `nil` and `cons(1 head: T, 1 tail: List(T))`.
+fn list(b: &mut Builder) -> (TypeConId, CtorId, CtorId) {
+    let sort = b.sort();
+    let param = b.erased("T", sort);
+    let id = b.declare_type("List", &[param], &[]);
+    let nil = b.declare_ctor(id, "nil", &[], &[]);
+    // The fields stand under the parameter: `T` is index 0, and under `head`
+    // it is index 1.
+    let item = b.var(0);
+    let head = b.binder(Mark::One, "head", item);
+    let former = b.type_con(id);
+    let item = b.var(1);
+    let rest = b.app(former, &[item]);
+    let tail = b.binder(Mark::One, "tail", rest);
+    let cons = b.declare_ctor(id, "cons", &[head, tail], &[]);
+    (id, nil, cons)
+}
+
+/// `Le(m: Nat, n: Nat)` of the prelude: `m` is a parameter and `n` an index.
+fn le(p: &mut Prelude) -> (TypeConId, CtorId, CtorId) {
+    let nat = p.nat_ty;
+    let param = p.b.binder(Mark::Erased, "m", nat);
+    let index = p.b.binder(Mark::Erased, "n", nat);
+    let id = p.b.declare_type("Le", &[param], &[index]);
+    // `le_refl: Le(m, m)`: under the parameter alone, `m` is index 0.
+    let same = p.b.var(0);
+    let le_refl = p.b.declare_ctor(id, "le_refl", &[], &[same]);
+    // `le_step(k: Nat, rest: Le(m, k)): Le(m, succ(k))`.
+    let k = p.b.binder(Mark::Erased, "k", nat);
+    let former = p.b.type_con(id);
+    let (m, smaller) = (p.b.var(1), p.b.var(0));
+    let below = p.b.app(former, &[m, smaller]);
+    let rest = p.b.binder(Mark::Erased, "rest", below);
+    let k_again = p.b.var(1);
+    let result = p.successor(k_again);
+    let le_step = p.b.declare_ctor(id, "le_step", &[k, rest], &[result]);
+    (id, le_refl, le_step)
+}
+
+/// A type that holds itself, as `Chain` of `chain.lus` does: its index says
+/// which constructor it is, and its one runtime field is itself.
+fn chain(p: &mut Prelude) -> (TypeConId, CtorId, CtorId) {
+    let nat = p.nat_ty;
+    let index = p.b.binder(Mark::Erased, "items", nat);
+    let id = p.b.declare_type("Chain", &[], &[index]);
+    let end = p.b.ctor(p.zero);
+    let chain_end = p.b.declare_ctor(id, "chain_end", &[], &[end]);
+    let k = p.b.binder(Mark::Erased, "k", nat);
+    let former = p.b.type_con(id);
+    let tail = p.b.var(0);
+    let inner = p.b.app(former, &[tail]);
+    let rest = p.b.binder(Mark::One, "rest", inner);
+    let k_again = p.b.var(1);
+    let result = p.successor(k_again);
+    let chain_node = p.b.declare_ctor(id, "chain_node", &[k, rest], &[result]);
+    (id, chain_end, chain_node)
+}
+
+// ---- rule 1: a declared type ------------------------------------------------
+
+#[test]
+fn a_type_declared_with_axiom_has_no_size() {
+    let mut b = Builder::new();
+    let (_, heap) = axiom_type(&mut b, "Heap");
+    let cell_perm = one_parameter(&mut b, "CellPerm", GlobalKind::Axiom);
+    let (_, u64_ty) = extern_type(&mut b, "u64");
+    let head = b.global(cell_perm);
+    let applied = b.app(head, &[u64_ty]);
+    let (mut cx, mut levels, values) = settle(b, &[heap, applied], 0);
+    // Applied or not, an `axiom` type has no size (`lang.md` 2.2 and 3.3).
+    assert!(judge(&mut cx, &mut levels, 0, &at(&values, 0)).is_yes());
+    assert!(judge(&mut cx, &mut levels, 0, &at(&values, 1)).is_yes());
+}
+
+#[test]
+fn a_type_declared_with_extern_has_a_size() {
+    let mut b = Builder::new();
+    let (u64_id, u64_ty) = extern_type(&mut b, "u64");
+    let ptr = one_parameter(&mut b, "Ptr", GlobalKind::Extern);
+    let head = b.global(ptr);
+    let applied = b.app(head, &[u64_ty]);
+    let (mut cx, mut levels, values) = settle(b, &[u64_ty, applied], 0);
+    let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
+    assert!(matches!(why(&answer), SizeReason::Extern(id) if *id == u64_id));
+    let answer = judge(&mut cx, &mut levels, 0, &at(&values, 1));
+    assert!(matches!(why(&answer), SizeReason::Extern(id) if *id == ptr));
+}
+
+#[test]
+fn a_definition_that_never_unfolds_says_nothing() {
+    let mut b = Builder::new();
+    // An opaque definition is stuck, so what it stands for cannot be read.
+    let sort = b.sort();
+    let body = b.sort();
+    let opaque = b.declare_global("Opaque", sort, Some(body), Unfold::Opaque, GlobalKind::Def);
+    let term = b.global(opaque);
+    let (mut cx, mut levels, values) = settle(b, &[term], 0);
+    let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
+    assert!(matches!(why(&answer), SizeReason::Unknown));
+}
+
+// ---- rule 2: a tuple type ---------------------------------------------------
+
+#[test]
+fn a_tuple_with_a_runtime_field_that_has_a_size_has_one() {
+    let mut b = Builder::new();
+    let (_, heap) = axiom_type(&mut b, "Heap");
+    let (u64_id, u64_ty) = extern_type(&mut b, "u64");
+    let token = b.binder(Mark::One, "token", heap);
+    let value = b.binder(Mark::One, "value", u64_ty);
+    let ty = b.tuple_ty(&[token, value]);
+    let (mut cx, mut levels, values) = settle(b, &[ty], 0);
+    let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
+    let found = field(why(&answer));
+    // The first field has no size, so the second is the one that is blamed.
+    assert_eq!(found.ctor, None);
+    assert_eq!(found.field, 1);
+    assert!(matches!(found.why, SizeReason::Extern(id) if id == u64_id));
+}
+
+#[test]
+fn a_tuple_whose_sized_fields_are_erased_has_no_size() {
+    let mut b = Builder::new();
+    let (_, heap) = axiom_type(&mut b, "Heap");
+    let (_, u64_ty) = extern_type(&mut b, "u64");
+    // Only a runtime field counts (`lang.md` 3.3), and an unmarked binder is
+    // erased.
+    let value = b.binder(Mark::Erased, "value", u64_ty);
+    let token = b.binder(Mark::One, "token", heap);
+    let ty = b.tuple_ty(&[value, token]);
+    let (mut cx, mut levels, values) = settle(b, &[ty], 0);
+    assert!(judge(&mut cx, &mut levels, 0, &at(&values, 0)).is_yes());
+}
+
+#[test]
+fn a_tuple_of_no_fields_has_no_size() {
+    let mut b = Builder::new();
+    let ty = b.tuple_ty(&[]);
+    let (mut cx, mut levels, values) = settle(b, &[ty], 0);
+    assert!(judge(&mut cx, &mut levels, 0, &at(&values, 0)).is_yes());
+}
+
+#[test]
+fn a_field_of_a_tuple_stands_under_the_fields_before_it() {
+    let mut b = Builder::new();
+    let ptr = one_parameter(&mut b, "Ptr", GlobalKind::Extern);
+    let sort = b.sort();
+    // `tuple (T: Type, 1 p: Ptr(T))`: the second field reads the first.
+    let param = b.binder(Mark::Erased, "T", sort);
+    let head = b.global(ptr);
+    let earlier = b.var(0);
+    let applied = b.app(head, &[earlier]);
+    let cell = b.binder(Mark::One, "p", applied);
+    let ty = b.tuple_ty(&[param, cell]);
+    let (mut cx, mut levels, values) = settle(b, &[ty], 0);
+    let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
+    let found = field(why(&answer));
+    assert_eq!(found.field, 1);
+    assert!(matches!(found.why, SizeReason::Extern(id) if id == ptr));
+}
+
+// ---- rule 3: a `type` -------------------------------------------------------
+
+#[test]
+fn a_type_of_one_constructor_with_erased_fields_has_no_size() {
+    // `Eq(T, left, right)` with `refl: Eq(T, left, left)`: one constructor,
+    // no field, nothing to tell apart.
+    let mut b = Builder::new();
+    let (_, u64_ty) = extern_type(&mut b, "u64");
+    let sort = b.sort();
+    let t = b.erased("T", sort);
+    let carrier = b.var(0);
+    let left = b.binder(Mark::Erased, "left", carrier);
+    let carrier = b.var(1);
+    let right = b.binder(Mark::Erased, "right", carrier);
+    let id = b.declare_type("Eq", &[t, left], &[right]);
+    let same = b.var(0);
+    b.declare_ctor(id, "refl", &[], &[same]);
+    let former = b.type_con(id);
+    let (one, other) = (b.var(1), b.var(0));
+    let applied = b.app(former, &[u64_ty, one, other]);
+    let (mut cx, mut levels, values) = settle(b, &[applied], 2);
+    assert!(judge(&mut cx, &mut levels, 2, &at(&values, 0)).is_yes());
+}
+
+#[test]
+fn a_type_of_no_constructor_has_no_size() {
+    let mut b = Builder::new();
+    let id = b.declare_type("Empty", &[], &[]);
+    let former = b.type_con(id);
+    let (mut cx, mut levels, values) = settle(b, &[former], 0);
+    assert!(judge(&mut cx, &mut levels, 0, &at(&values, 0)).is_yes());
+}
+
+#[test]
+fn a_type_of_one_constructor_of_no_field_has_no_size() {
+    let mut b = Builder::new();
+    let id = b.declare_type("Unit", &[], &[]);
+    b.declare_ctor(id, "unit", &[], &[]);
+    let former = b.type_con(id);
+    let (mut cx, mut levels, values) = settle(b, &[former], 0);
+    assert!(judge(&mut cx, &mut levels, 0, &at(&values, 0)).is_yes());
+}
+
+#[test]
+fn two_constructors_with_the_same_result_take_a_tag() {
+    // `Dec(P)`: both fields are erased, and `yes` and `no` have one result
+    // type, so it takes a tag to tell them apart (`lang.md` 3.3).
+    let mut b = Builder::new();
+    let (_, u64_ty) = extern_type(&mut b, "u64");
+    let sort = b.sort();
+    let p = b.erased("P", sort);
+    let id = b.declare_type("Dec", &[p], &[]);
+    let claim = b.var(0);
+    let proof = b.binder(Mark::Erased, "proof", claim);
+    let yes = b.declare_ctor(id, "yes", &[proof], &[]);
+    let claim = b.var(0);
+    let refutation = b.binder(Mark::Erased, "refutation", claim);
+    let no = b.declare_ctor(id, "no", &[refutation], &[]);
+    let former = b.type_con(id);
+    let applied = b.app(former, &[u64_ty]);
+    let (mut cx, mut levels, values) = settle(b, &[applied], 0);
+    let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
+    let found = two_ctors(why(&answer));
+    assert_eq!((found.first, found.second), (yes, no));
+    // The results unify outright, so there is no equation left open.
+    assert!(found.equation.is_none());
+}
+
+#[test]
+fn nat_takes_a_tag() {
+    let p = Prelude::new(false);
+    let nat = p.nat;
+    let (zero, succ) = (p.zero, p.succ);
+    let mut b = p.b;
+    let former = b.type_con(nat);
+    let (mut cx, mut levels, values) = settle(b, &[former], 0);
+    let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
+    let found = two_ctors(why(&answer));
+    // The runtime field of `succ` is `Nat` itself, which counts as having no
+    // size, so what is blamed is the pair of constructors.
+    assert_eq!((found.first, found.second), (zero, succ));
+    assert!(found.equation.is_none());
+}
+
+#[test]
+fn a_type_whose_results_cannot_unify_has_no_size() {
+    // The `Chain` of `chain.lus`: the index says which constructor it is, and
+    // the one runtime field is the type itself.
+    let mut p = Prelude::new(false);
+    let (id, _, _) = chain(&mut p);
+    let former = p.b.type_con(id);
+    let index = p.b.var(0);
+    let applied = p.b.app(former, &[index]);
+    let (mut cx, mut levels, values) = settle(p.b, &[applied], 1);
+    assert!(judge(&mut cx, &mut levels, 1, &at(&values, 0)).is_yes());
+}
+
+#[test]
+fn an_equation_left_open_counts_as_may_unify() {
+    // `add(a, b)` against `succ(k)` fits no rule of `lang.md` 2.6, so the
+    // answer is neither yes nor no and the type has a size.
+    let mut p = Prelude::new(false);
+    let nat = p.nat_ty;
+    let index = p.b.binder(Mark::Erased, "n", nat);
+    let id = p.b.declare_type("Sum", &[], &[index]);
+    let a = p.b.binder(Mark::Erased, "a", nat);
+    let second = p.b.binder(Mark::Erased, "b", nat);
+    let (left, right) = (p.b.var(1), p.b.var(0));
+    let total = p.call(p.add, &[left, right]);
+    let sum_of = p.b.declare_ctor(id, "sum_of", &[a, second], &[total]);
+    let k = p.b.binder(Mark::Erased, "k", nat);
+    let k_again = p.b.var(0);
+    let next = p.successor(k_again);
+    let sum_succ = p.b.declare_ctor(id, "sum_succ", &[k], &[next]);
+    let former = p.b.type_con(id);
+    let index = p.b.var(0);
+    let applied = p.b.app(former, &[index]);
+    let (mut cx, mut levels, values) = settle(p.b, &[applied], 1);
+    let answer = judge(&mut cx, &mut levels, 1, &at(&values, 0));
+    let found = two_ctors(why(&answer));
+    assert_eq!((found.first, found.second), (sum_of, sum_succ));
+    // The reason shows the equation that was left open.
+    let Some((left, right)) = &found.equation else {
+        panic!("the equation was expected to be shown");
+    };
+    assert!(matches!(right, Value::Ctor(id, _) if *id == p.succ));
+    assert!(!matches!(left, Value::Ctor(_, _)));
+}
+
+#[test]
+fn the_parameters_of_the_application_are_what_the_fields_are_read_under() {
+    // `Le(zero, n)`: `le_refl` gives `Le(zero, zero)` and `le_step` gives
+    // `Le(zero, succ(k))`, and `zero` is not a `succ`, so nothing tells them
+    // apart at runtime. With an unknown `m` the two may be the same type.
+    let mut p = Prelude::new(false);
+    let (id, le_refl, le_step) = le(&mut p);
+    let former = p.b.type_con(id);
+    let (m, n) = (p.b.var(1), p.b.var(0));
+    let open = p.b.app(former, &[m, n]);
+    let former = p.b.type_con(id);
+    let zero = p.b.ctor(p.zero);
+    let index = p.b.var(0);
+    let closed = p.b.app(former, &[zero, index]);
+    let (mut cx, mut levels, values) = settle(p.b, &[open, closed], 2);
+    let answer = judge(&mut cx, &mut levels, 2, &at(&values, 0));
+    let found = two_ctors(why(&answer));
+    assert_eq!((found.first, found.second), (le_refl, le_step));
+    assert!(judge(&mut cx, &mut levels, 2, &at(&values, 1)).is_yes());
+}
+
+#[test]
+fn a_runtime_field_with_a_size_is_what_is_blamed_first() {
+    // `List(u64)`: `cons` holds a `u64`, which is `extern`.
+    let mut b = Builder::new();
+    let (u64_id, u64_ty) = extern_type(&mut b, "u64");
+    let (id, _, cons) = list(&mut b);
+    let former = b.type_con(id);
+    let applied = b.app(former, &[u64_ty]);
+    let (mut cx, mut levels, values) = settle(b, &[applied], 0);
+    let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
+    let found = field(why(&answer));
+    assert_eq!(found.ctor, Some(cons));
+    assert_eq!(found.field, 0);
+    assert!(matches!(found.why, SizeReason::Extern(id) if id == u64_id));
+}
+
+#[test]
+fn a_list_of_a_type_with_no_size_still_takes_a_tag() {
+    // Every field passes, and then `nil` and `cons` have one result type.
+    let mut b = Builder::new();
+    let (_, heap) = axiom_type(&mut b, "Heap");
+    let (id, nil, cons) = list(&mut b);
+    let former = b.type_con(id);
+    let applied = b.app(former, &[heap]);
+    let (mut cx, mut levels, values) = settle(b, &[applied], 0);
+    let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
+    let found = two_ctors(why(&answer));
+    assert_eq!((found.first, found.second), (nil, cons));
+}
+
+#[test]
+fn an_erased_field_of_a_function_type_costs_nothing() {
+    // `Acc` of the prelude: `below` is unmarked, so it is erased and the type
+    // has no size. Marked, the same field is a function at runtime.
+    let mut b = Builder::new();
+    let sort = b.sort();
+    let t = b.erased("T", sort);
+    let erased = b.declare_type("Acc", &[t], &[]);
+    let former = b.type_con(erased);
+    let carrier = b.var(0);
+    let inner = b.app(former, &[carrier]);
+    let small = b.binder(Mark::Erased, "y", carrier);
+    let arrow = b.pi(&[small], inner);
+    let below = b.binder(Mark::Erased, "below", arrow);
+    b.declare_ctor(erased, "acc", &[below], &[]);
+    let applied = b.app(former, &[carrier]);
+
+    let sort = b.sort();
+    let t = b.erased("T", sort);
+    let run = b.declare_type("Runner", &[t], &[]);
+    let former = b.type_con(run);
+    let carrier = b.var(0);
+    let inner = b.app(former, &[carrier]);
+    let small = b.binder(Mark::Erased, "y", carrier);
+    let arrow = b.pi(&[small], inner);
+    let step = b.binder(Mark::One, "step", arrow);
+    let runner = b.declare_ctor(run, "run", &[step], &[]);
+    let other = b.app(former, &[carrier]);
+
+    let (mut cx, mut levels, values) = settle(b, &[applied, other], 1);
+    assert!(judge(&mut cx, &mut levels, 1, &at(&values, 0)).is_yes());
+    let answer = judge(&mut cx, &mut levels, 1, &at(&values, 1));
+    let found = field(why(&answer));
+    assert_eq!(found.ctor, Some(runner));
+    assert!(matches!(found.why, SizeReason::FunctionType));
+}
+
+#[test]
+fn a_former_that_does_not_hold_every_argument_says_nothing() {
+    let mut p = Prelude::new(false);
+    let (id, _, _) = le(&mut p);
+    let former = p.b.type_con(id);
+    let m = p.b.var(0);
+    let half = p.b.app(former, &[m]);
+    let (mut cx, mut levels, values) = settle(p.b, &[half], 1);
+    let answer = judge(&mut cx, &mut levels, 1, &at(&values, 0));
+    assert!(matches!(why(&answer), SizeReason::Unknown));
+}
+
+// ---- a cycle of forward declarations ----------------------------------------
+
+#[test]
+fn two_formers_that_hold_each_other_pass_together() {
+    // `Even` holds an `Odd` and `Odd` holds an `Even`. Each counts as having
+    // no size while the other is looked at, and both pass.
+    let mut p = Prelude::new(false);
+    let nat = p.nat_ty;
+    let index = p.b.binder(Mark::Erased, "n", nat);
+    let even = p.b.declare_type("Even", &[index], &[]);
+    let index = p.b.binder(Mark::Erased, "n", nat);
+    let odd = p.b.declare_type("Odd", &[index], &[]);
+
+    let end = p.b.ctor(p.zero);
+    p.b.declare_ctor(even, "even_zero", &[], &[end]);
+    let k = p.b.binder(Mark::Erased, "k", nat);
+    let former = p.b.type_con(odd);
+    let smaller = p.b.var(0);
+    let inner = p.b.app(former, &[smaller]);
+    let rest = p.b.binder(Mark::One, "rest", inner);
+    let k_again = p.b.var(1);
+    let result = p.successor(k_again);
+    p.b.declare_ctor(even, "even_succ", &[k, rest], &[result]);
+
+    let k = p.b.binder(Mark::Erased, "k", nat);
+    let former = p.b.type_con(even);
+    let smaller = p.b.var(0);
+    let inner = p.b.app(former, &[smaller]);
+    let rest = p.b.binder(Mark::One, "rest", inner);
+    let k_again = p.b.var(1);
+    let result = p.successor(k_again);
+    p.b.declare_ctor(odd, "odd_succ", &[k, rest], &[result]);
+
+    let former = p.b.type_con(even);
+    let index = p.b.var(0);
+    let applied = p.b.app(former, &[index]);
+    let (mut cx, mut levels, values) = settle(p.b, &[applied], 1);
+    let ty = at(&values, 0);
+    // The answer is the same whether the caller names the cycle or not: a
+    // mention of a former that is being looked at counts as having no size.
+    assert!(judge(&mut cx, &mut levels, 1, &ty).is_yes());
+    assert!(judge_with(&mut cx, &mut levels, 1, &ty, &[even, odd]).is_yes());
+}
+
+#[test]
+fn a_former_that_is_assumed_counts_as_having_no_size() {
+    // `Box` holds a `Flag`, which takes a tag. Assuming `Flag` is what a
+    // caller does for a cycle it is in the middle of.
+    let mut b = Builder::new();
+    let flag = b.declare_type("Flag", &[], &[]);
+    b.declare_ctor(flag, "up", &[], &[]);
+    b.declare_ctor(flag, "down", &[], &[]);
+    let inner = b.type_con(flag);
+    let held = b.binder(Mark::One, "held", inner);
+    let id = b.declare_type("Box", &[], &[]);
+    b.declare_ctor(id, "boxed", &[held], &[]);
+    let former = b.type_con(id);
+    let (mut cx, mut levels, values) = settle(b, &[former], 0);
+    let ty = at(&values, 0);
+    let answer = judge(&mut cx, &mut levels, 0, &ty);
+    assert!(matches!(field(why(&answer)).why, SizeReason::TwoCtors(_)));
+    assert!(judge_with(&mut cx, &mut levels, 0, &ty, &[flag]).is_yes());
+}
+
+// ---- rules 4 and 5 ----------------------------------------------------------
+
+#[test]
+fn a_function_type_has_a_size() {
+    let mut b = Builder::new();
+    let (_, heap) = axiom_type(&mut b, "Heap");
+    let token = b.binder(Mark::One, "token", heap);
+    let ty = b.pi(&[token], heap);
+    let (mut cx, mut levels, values) = settle(b, &[ty], 0);
+    let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
+    assert!(matches!(why(&answer), SizeReason::FunctionType));
+}
+
+#[test]
+fn a_sort_has_no_size() {
+    // A type is erased, so a binder of type `Type` is never there
+    // (`lang.md` 1.3 rule 3).
+    let mut b = Builder::new();
+    let sort = b.sort();
+    let (mut cx, mut levels, values) = settle(b, &[sort], 0);
+    assert!(judge(&mut cx, &mut levels, 0, &at(&values, 0)).is_yes());
+}
+
+#[test]
+fn a_variable_and_a_metavariable_say_nothing() {
+    let mut b = Builder::new();
+    let meta = b.meta(0);
+    let (mut cx, mut levels, values) = settle(b, &[meta], 1);
+    let answer = judge(&mut cx, &mut levels, 1, &Value::var(Lvl(0)));
+    assert!(matches!(why(&answer), SizeReason::Unknown));
+    let answer = judge(&mut cx, &mut levels, 1, &at(&values, 0));
+    assert!(matches!(why(&answer), SizeReason::Unknown));
+}
+
+#[test]
+fn a_value_that_is_no_type_says_nothing() {
+    let p = Prelude::new(false);
+    let zero = p.zero;
+    let mut b = p.b;
+    let term = b.ctor(zero);
+    let (mut cx, mut levels, values) = settle(b, &[term], 0);
+    let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
+    assert!(matches!(why(&answer), SizeReason::Unknown));
+}
+
+// ---- what cannot be ---------------------------------------------------------
+
+#[test]
+fn a_type_that_never_stops_unfolding_is_too_deep_and_not_a_hang() {
+    let mut b = Builder::new();
+    // `Loop = Loop;` unfolds to itself, so forcing the field never settles.
+    let sort = b.sort();
+    let looping = b.declare_global("Loop", sort, None, Unfold::Transparent, GlobalKind::Def);
+    let term = b.global(looping);
+    assert_eq!(b.signature.set_global_body(looping, term), Ok(()));
+    let cell = b.binder(Mark::One, "x", term);
+    let ty = b.tuple_ty(&[cell]);
+    let (mut cx, mut levels, values) = settle(b, &[ty], 0);
+    assert_eq!(
+        no_size(&mut cx, &mut levels, Lvl(0), &at(&values, 0), &[]).err(),
+        Some(CoreError::TooDeep)
+    );
+}
+
+#[test]
+fn a_caller_that_has_gone_deep_enough_gets_an_error() {
+    let mut b = Builder::new();
+    let (_, heap) = axiom_type(&mut b, "Heap");
+    let (mut cx, mut levels, values) = settle(b, &[heap], 0);
+    let ty = at(&values, 0);
+    assert!(
+        ok(no_size_at(
+            &mut cx,
+            &mut levels,
+            Lvl(0),
+            &ty,
+            &[],
+            MAX_DEPTH / 2
+        ))
+        .is_yes()
+    );
+    assert_eq!(
+        no_size_at(&mut cx, &mut levels, Lvl(0), &ty, &[], MAX_DEPTH).err(),
+        Some(CoreError::TooDeep)
+    );
+}
+
+#[test]
+fn an_id_the_signature_does_not_hold_is_an_error_and_not_a_panic() {
+    let mut cx = Cx::default();
+    let mut levels = LevelGraph::new();
+    let former = Value::TypeCon(TypeConId::new(0), Vec::new().into());
+    assert_eq!(
+        no_size(&mut cx, &mut levels, Lvl(0), &former, &[]).err(),
+        Some(CoreError::BadId)
+    );
+    let declared = Value::Rigid(Head::Global(GlobalId::new(0)), Vec::new());
+    assert_eq!(
+        no_size(&mut cx, &mut levels, Lvl(0), &declared, &[]).err(),
+        Some(CoreError::BadId)
+    );
+}
+
+#[test]
+fn a_fit_leaves_the_definitions_as_it_found_them() {
+    // Asking whether two results unify makes definitions; none of them may
+    // still be in force when the answer comes back.
+    let mut b = Builder::new();
+    let flag = b.declare_type("Flag", &[], &[]);
+    b.declare_ctor(flag, "up", &[], &[]);
+    b.declare_ctor(flag, "down", &[], &[]);
+    let former = b.type_con(flag);
+    let (mut cx, mut levels, values) = settle(b, &[former], 0);
+    cx.push_def(Lvl(0), Value::var(Lvl(1)));
+    let before = cx.def_count();
+    let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
+    assert!(matches!(why(&answer), SizeReason::TwoCtors(_)));
+    assert_eq!(cx.def_count(), before);
+}
