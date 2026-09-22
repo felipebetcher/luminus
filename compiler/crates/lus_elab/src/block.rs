@@ -92,9 +92,13 @@ fn one_statement(
             }
             let (scrutinee, scrutinee_ty) = binding(ctx, ty, value)?;
             // `v.f = e;` rebinds a field and opens the record (`lang.md` 2.10).
-            if let Pat::Path { .. } = ctx.pat(pat) {
+            // With an `else` it is a `match` like any other pattern, and the
+            // path takes the whole value there.
+            if let Pat::Path { .. } = ctx.pat(pat)
+                && else_branches.is_none()
+            {
                 let mut body = |ctx: &mut Ctx| statements(ctx, block, rest, expected);
-                return opened::rebind(ctx, stmt, pat, scrutinee, expected, &mut body);
+                return opened::rebind(ctx, stmt, pat, scrutinee, &scrutinee_ty, &mut body);
             }
             let name = match ctx.pat(pat) {
                 Pat::Name(name) if else_branches.is_none() => {

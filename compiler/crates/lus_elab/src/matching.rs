@@ -720,13 +720,9 @@ fn open_nested(
 fn catch_all(ctx: &mut Ctx, shape: &Shape<'_>, case: &Case, rest: Rest<'_, '_>) -> Elab<TermId> {
     let here = ctx.locals_len();
     let made: Elab<_> = (|ctx: &mut Ctx| {
-        let named = match ctx.pat(case.pat) {
-            Pat::Name(name) => Some(name),
-            _ => None,
-        };
         let ty = ctx.quote(&shape.subject.ty)?;
-        let name = match named {
-            Some(found) => {
+        let name = match ctx.pat(case.pat) {
+            Pat::Name(found) => {
                 let name = ctx.name(found.sym);
                 ctx.push_defined(
                     Some(found.sym),
@@ -736,7 +732,20 @@ fn catch_all(ctx: &mut Ctx, shape: &Shape<'_>, case: &Case, rest: Rest<'_, '_>) 
                 );
                 Some(name)
             }
-            None => None,
+            // A path binds the value to a variable with no name of the source
+            // and makes that variable the field it names (`lang.md` 2.10).
+            Pat::Path { .. } => {
+                let name = ctx.no_name();
+                let level = ctx.push_defined(
+                    None,
+                    name,
+                    shape.subject.ty.clone(),
+                    shape.inner_value.clone(),
+                );
+                opened::bind_path(ctx, case.pat, level)?;
+                Some(name)
+            }
+            _ => None,
         };
         let known = shape.inner_value.clone();
         let expected = shape.expected(ctx, &known)?;
@@ -781,8 +790,9 @@ fn tuple(
         None => return Err(ElabError::Core(CoreError::BadId)),
     };
     let (branches, default) = match ctx.pat(case.pat) {
-        // A catch-all takes the tuple as it is and binds no field.
-        Pat::Wildcard | Pat::Name(_) => {
+        // A catch-all takes the tuple as it is and binds no field, and a path
+        // rebinds a field of another record with it (`lang.md` 2.10).
+        Pat::Wildcard | Pat::Name(_) | Pat::Path { .. } => {
             (Vec::new(), Some(catch_all(ctx, shape, case, &mut *rest)?))
         }
         Pat::Tuple { fields } => {
@@ -791,13 +801,6 @@ fn tuple(
         }
         Pat::Ctor { .. } => {
             return Err(not_this_pattern(ctx, case.pat, "a constructor pattern"));
-        }
-        // A path rebinds a field of a local (`lang.md` 2.10). The stub of
-        // `bind_path` never answers, so the error is all there is.
-        Pat::Path { .. } => {
-            let ty = shape.subject.ty.clone();
-            opened::bind_path(ctx, case.pat, Some(&ty))?;
-            return Err(ElabError::Core(CoreError::BadId));
         }
         Pat::Error => {
             let origin = ctx.origin_of_pat(case.pat);
@@ -894,12 +897,9 @@ fn kind(ctx: &mut Ctx, pat: PatId, type_con: TypeConId) -> Elab<Kind> {
             None => Err(no_such_constructor(ctx, type_con, name)),
         },
         Pat::Tuple { .. } => Ok(Kind::Tuple),
-        // A path rebinds a field of a local (`lang.md` 2.10). The stub never
-        // answers, so the error is all there is.
-        Pat::Path { .. } => {
-            opened::bind_path(ctx, pat, None)?;
-            Err(ElabError::Core(CoreError::BadId))
-        }
+        // A path takes the whole value, as a variable does, and rebinds a
+        // field of another record with it (`lang.md` 2.10).
+        Pat::Path { .. } => Ok(Kind::CatchAll),
         Pat::Error => {
             let origin = ctx.origin_of_pat(pat);
             let loc = ctx.loc(origin);
@@ -960,6 +960,7 @@ fn open_fields(
     let mut values = Vec::with_capacity(binders.len());
     let mut names = Vec::with_capacity(binders.len());
     let mut nested: Vec<Nested> = Vec::new();
+    let mut rebinds: Vec<(PatId, Lvl)> = Vec::new();
     for (at, binder) in binders.iter().enumerate() {
         let ty = ctx.eval_in(&env, binder.ty)?;
         let found = slots.get(at).copied().flatten();
@@ -971,23 +972,32 @@ fn open_fields(
         };
         let (sym, name) = match bound {
             BoundAs::Variable(sym, name) => (sym, name),
-            BoundAs::Nested(_) => (None, ctx.no_name()),
+            BoundAs::Rebind(_) | BoundAs::Nested(_) => (None, ctx.no_name()),
         };
         let level = ctx.push_bound(sym, name, ty.clone(), Some(binder.mark));
         let value = Value::var(level);
         env = env.push(value.clone());
         values.push(value);
         names.push(name);
-        if let BoundAs::Nested(inner) = bound {
-            // The level, not an index: `open_nested` writes the variable out
-            // where that nested match stands, which is inside the ones before
-            // it and so at a depth of its own.
-            nested.push(Nested {
-                level,
-                ty,
-                pat: inner,
-            });
+        match bound {
+            BoundAs::Nested(inner) => {
+                // The level, not an index: `open_nested` writes the variable
+                // out where that nested match stands, which is inside the ones
+                // before it and so at a depth of its own.
+                nested.push(Nested {
+                    level,
+                    ty,
+                    pat: inner,
+                });
+            }
+            BoundAs::Rebind(inner) => rebinds.push((inner, level)),
+            BoundAs::Variable(..) => {}
         }
+    }
+    // The record of a path opens once every field is bound, so a path reaches
+    // the variable the pattern gave that name and not an outer one.
+    for (pat, level) in rebinds {
+        opened::bind_path(ctx, pat, level)?;
     }
     Ok(Opened {
         values,
@@ -1000,6 +1010,9 @@ fn open_fields(
 enum BoundAs {
     /// A plain variable, with the name the source gave it.
     Variable(Option<lus_syntax::intern::Symbol>, Name),
+    /// A path: a fresh variable with no name of the source, which becomes the
+    /// field the path names (`lang.md` 2.10).
+    Rebind(PatId),
     /// Anything else: a fresh variable and a nested match around the body.
     Nested(PatId),
 }
@@ -1016,6 +1029,7 @@ fn field_name(ctx: &mut Ctx, field: FieldPat, ty: &Value) -> Elab<BoundAs> {
                 Ok(BoundAs::Variable(Some(name.sym), text))
             }
         },
+        Pat::Path { .. } => Ok(BoundAs::Rebind(field.pat)),
         _ => Ok(BoundAs::Nested(field.pat)),
     }
 }
@@ -1338,7 +1352,18 @@ fn pattern_text(ctx: &Ctx, pat: PatId, type_con: Option<TypeConId>) -> (String, 
         }
         Pat::Ctor { name, .. } => (ctx.text(name.sym).to_string(), None),
         Pat::Tuple { .. } => ("a tuple pattern".to_string(), None),
-        Pat::Path { base, .. } => (ctx.text(base.sym).to_string(), None),
+        // A path names the field it rebinds, so the whole path is the pattern
+        // and its head alone would name another value (`lang.md` 2.10).
+        // A path names the field it rebinds, so the whole path is the pattern
+        // and its head alone would name another value (`lang.md` 2.10).
+        Pat::Path { base, fields } => {
+            let mut text = ctx.text(base.sym).to_string();
+            for name in ctx.ast().map_or(&[][..], |ast| ast.idents(fields)) {
+                text.push('.');
+                text.push_str(ctx.text(name.sym));
+            }
+            (text, None)
+        }
         Pat::Error => ("an earlier branch".to_string(), None),
     }
 }

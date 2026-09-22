@@ -724,7 +724,10 @@ impl<'s> Ctx<'s> {
     /// Leaves a scope: every local past `len` goes away, and so does every
     /// record a rebind opened inside it (`lang.md` 2.10).
     pub fn truncate_locals(&mut self, len: usize) {
-        self.opened.retain(|(outer, _)| *outer < len);
+        // A record opened at a depth belongs to the scope that is at that
+        // depth, and leaves with the local it follows: `<=` keeps the one a
+        // rebind just before this scope opened.
+        self.opened.retain(|(outer, _)| *outer <= len);
         if self.locals.len() <= len {
             return;
         }

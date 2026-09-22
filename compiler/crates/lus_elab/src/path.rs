@@ -7,9 +7,12 @@
 //! value whose type has exactly one constructor that refines no index
 //! (`lang.md` 2.10), or the self name of a tuple type, whose fields are
 //! variables of the context and no projection at all.
+//!
+//! A field a rebind moved stands somewhere else, so `opened.rs` is asked
+//! first and this makes the projection only for a field that never moved.
 
 use lus_core::error::CoreError;
-use lus_core::eval::{open_telescope, project};
+use lus_core::eval::{OpenBinder, open_telescope, project};
 use lus_core::ids::{CtorId, Ix, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::term::{LetData, Term};
 use lus_core::value::{Args, Closure, Env, Value};
@@ -21,17 +24,35 @@ use crate::closest::closest;
 use crate::ctx::{Ctx, LocalKind};
 use crate::error::{Elab, ElabError};
 use crate::expr::infer;
+use crate::names::{self, PathHead};
 use crate::opened;
 
 /// How deep a chain of projections may go while it is read back. The parser
 /// stops far below this, so nothing real reaches it.
-const MAX_PATH: u32 = 512;
+pub(crate) const MAX_PATH: u32 = 512;
 
 /// The field a path reaches: its number, its name and its type.
-struct Field {
-    number: u32,
-    name: Name,
-    ty: Value,
+#[derive(Clone)]
+pub struct Field {
+    /// Its place in the record, which is what a `Proj` carries.
+    pub number: u32,
+    /// Its name.
+    pub name: Name,
+    /// Its type, under the projections of the fields before it.
+    pub ty: Value,
+}
+
+/// Whether a path is the value that is wanted, or only the base of a longer
+/// path. `v.f` is a use of that one field and of no other (`lang.md` 2.10),
+/// so a field that holds a record with a rebind inside it is put together
+/// again only when it is the value.
+#[derive(Clone, Copy)]
+enum Read<'a> {
+    /// The path is the expression, with the type its place asks for when
+    /// there is one: a tuple among the fields needs it (`lang.md` 2.13).
+    Value(Option<&'a Value>),
+    /// The path is the base of a longer one.
+    Base,
 }
 
 /// `base.field`, where `base` is a value: the field of a tuple, or of a type
@@ -42,27 +63,117 @@ pub fn infer_path(
     base: ExprId,
     field: Ident,
 ) -> Elab<(TermId, Value)> {
+    read_path(ctx, expr, base, field, Read::Value(None))
+}
+
+/// The same against the type its place asks for. The type is not made equal to
+/// what comes back here: the caller does that, as it does for any form with no
+/// `check` rule of its own.
+pub fn check_path(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    base: ExprId,
+    field: Ident,
+    expected: &Value,
+) -> Elab<(TermId, Value)> {
+    read_path(ctx, expr, base, field, Read::Value(Some(expected)))
+}
+
+/// One step of a path, at the depth its caller reads it.
+fn read_path(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    base: ExprId,
+    field: Ident,
+    how: Read<'_>,
+) -> Elab<(TermId, Value)> {
     // The self name of a tuple type is no value, so its fields are reached
     // before anything is inferred.
     if let Some(found) = tuple_self_field(ctx, expr, base, field)? {
         return Ok(found);
     }
-    let (base_term, base_ty) = infer(ctx, base)?;
+    let (base_term, base_ty) = path_base(ctx, base)?;
     let base_value = ctx.eval(base_term)?;
     let origin = ctx.origin_of_expr(expr);
-    let wanted = ctx.name(field.sym);
-    let forced = ctx.force(&base_ty)?;
-    let found = match &forced {
-        Value::TupleTy(closure, _) => tuple_field(ctx, closure, &base_value, wanted)?,
-        Value::TypeCon(type_con, args) => record_field(ctx, *type_con, args, &base_value, wanted)?,
-        _ => None,
+    let found = field_by_name(ctx, &base_ty, &base_value, field)?;
+    // A field a rebind moved is read where it stands now (`lang.md` 2.10).
+    let made = match how {
+        Read::Value(expected) => {
+            opened::read_field(ctx, origin, base_term, &base_value, (&found, expected))?
+        }
+        Read::Base => opened::read_place(ctx, origin, base_term, &found)?,
     };
-    let Some(found) = found else {
-        let fields = field_names(ctx, &forced);
-        return Err(no_such_field(ctx, field, &base_ty, &fields));
-    };
+    if let Some(made) = made {
+        return Ok(made);
+    }
     let term = projection(ctx, origin, base_term, &base_ty, &found)?;
     Ok((term, found.ty))
+}
+
+/// The base of a path, read as a path. A record whose fields moved stays the
+/// variable it is here: putting it together again to read one field out of it
+/// would be a use of every field (`lang.md` 2.10).
+fn path_base(ctx: &mut Ctx, base: ExprId) -> Elab<(TermId, Value)> {
+    let origin = ctx.origin_of_expr(base);
+    if let Expr::Name(name) = ctx.expr(base)
+        && let Some(at) = ctx.lookup_local(name.sym)
+        && let Some(local) = ctx.local(at)
+        && local.kind.binds()
+    {
+        let ty = local.ty.clone();
+        let (term, _) = ctx.local_use(at, origin)?;
+        return Ok((term, ty));
+    }
+    if let Expr::Path {
+        base: inner,
+        field: name,
+    } = ctx.expr(base)
+        && !names_a_module(ctx, inner)?
+    {
+        return read_path(ctx, base, inner, name, Read::Base);
+    }
+    infer(ctx, base)
+}
+
+/// Whether an expression is the name of a module. A path on one is a name and
+/// no field, which `expr.rs` settles.
+fn names_a_module(ctx: &mut Ctx, base: ExprId) -> Elab<bool> {
+    let Expr::Name(name) = ctx.expr(base) else {
+        return Ok(false);
+    };
+    Ok(matches!(
+        names::resolve_head(ctx, name)?,
+        PathHead::Module(_)
+    ))
+}
+
+/// The field of that name, or LUS2011 with the fields the type does have.
+pub(crate) fn field_by_name(
+    ctx: &mut Ctx,
+    base_ty: &Value,
+    base: &Value,
+    field: Ident,
+) -> Elab<Field> {
+    let forced = ctx.force(base_ty)?;
+    let wanted = ctx.name(field.sym);
+    let found = fields_of(ctx, &forced, base)?;
+    if let Some(fields) = &found
+        && let Some(one) = fields.iter().find(|it| it.name == wanted)
+    {
+        return Ok(one.clone());
+    }
+    let names = field_names(ctx, &forced);
+    Err(no_such_field(ctx, field, base_ty, &names))
+}
+
+/// Every field a value of this type has, with the type each one stands at on
+/// the projections of that value. `None` when the type takes no path at all.
+pub(crate) fn fields_of(ctx: &mut Ctx, forced: &Value, base: &Value) -> Elab<Option<Vec<Field>>> {
+    match forced {
+        Value::TupleTy(closure, _) => tuple_fields(ctx, closure, base).map(Some),
+        Value::TypeCon(type_con, args) => record_fields(ctx, *type_con, args, base),
+        _ => Ok(None),
+    }
 }
 
 /// `out.got` where `out` is the self name of the tuple type being elaborated:
@@ -109,44 +220,50 @@ fn tuple_self_field(
     Ok(Some((term, field_ty)))
 }
 
-/// The field of a tuple type, by name. Its type stands under the projections
-/// of the fields before it (`lang.md` 2.10).
-fn tuple_field(
-    ctx: &mut Ctx,
-    closure: &Closure,
-    base: &Value,
-    wanted: Name,
-) -> Elab<Option<Field>> {
+/// The fields of a tuple type. The type of each one stands under the
+/// projections of the fields before it (`lang.md` 2.10).
+fn tuple_fields(ctx: &mut Ctx, closure: &Closure, base: &Value) -> Elab<Vec<Field>> {
     let binders = ctx
         .cx()
         .store()
         .telescope(closure.telescope)
         .ok_or(CoreError::BadId)?
         .to_vec();
-    let Some(number) = binders.iter().position(|binder| binder.name == wanted) else {
-        return Ok(None);
-    };
     let values = projections(ctx, base, binders.iter().map(|binder| binder.name))?;
     let open = open_telescope(ctx.cx(), closure, &values, 0)?;
-    let Some(binder) = open.get(number) else {
-        return Err(ElabError::Core(CoreError::BadId));
-    };
-    Ok(Some(Field {
-        number: count(number),
-        name: wanted,
-        ty: binder.ty.clone(),
-    }))
+    Ok(fields_from(&open))
 }
 
-/// The field of a value whose type has exactly one constructor, visible here,
+/// The fields of a value whose type has exactly one constructor, visible here,
 /// whose result is the type applied to its own parameters (`lang.md` 2.10).
-fn record_field(
+/// `None` when the type is not one of those.
+fn record_fields(
     ctx: &mut Ctx,
     type_con: TypeConId,
     args: &Args,
     base: &Value,
-    wanted: Name,
-) -> Elab<Option<Field>> {
+) -> Elab<Option<Vec<Field>>> {
+    let Some(closure) = record_closure(ctx, type_con, args)? else {
+        return Ok(None);
+    };
+    let binders = ctx
+        .cx()
+        .store()
+        .telescope(closure.telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let values = projections(ctx, base, binders.iter().map(|binder| binder.name))?;
+    let open = open_telescope(ctx.cx(), &closure, &values, 0)?;
+    Ok(Some(fields_from(&open)))
+}
+
+/// The fields of the one constructor of a record type, as a closure over the
+/// parameters the expected type carries. `None` when the type takes no path.
+pub(crate) fn record_closure(
+    ctx: &mut Ctx,
+    type_con: TypeConId,
+    args: &Args,
+) -> Elab<Option<Closure>> {
     let Some(only) = the_one_constructor(ctx, type_con) else {
         return Ok(None);
     };
@@ -163,15 +280,6 @@ fn record_field(
         return Ok(None);
     };
     let params = ctx.cx().store().telescope_len(owner.params) as usize;
-    let binders = ctx
-        .cx()
-        .store()
-        .telescope(fields)
-        .ok_or(CoreError::BadId)?
-        .to_vec();
-    let Some(number) = binders.iter().position(|binder| binder.name == wanted) else {
-        return Ok(None);
-    };
     if args.len() < params {
         return Err(ElabError::Core(CoreError::Malformed));
     }
@@ -179,21 +287,24 @@ fn record_field(
     // the expected type carries those.
     let env = Env::empty().extend(args.iter().take(params).cloned());
     let body = ctx.add(Term::Ctor(only), Origin::CHECKER);
-    let closure = Closure {
+    Ok(Some(Closure {
         env,
         telescope: fields,
         body,
-    };
-    let values = projections(ctx, base, binders.iter().map(|binder| binder.name))?;
-    let open = open_telescope(ctx.cx(), &closure, &values, 0)?;
-    let Some(binder) = open.get(number) else {
-        return Err(ElabError::Core(CoreError::BadId));
-    };
-    Ok(Some(Field {
-        number: count(number),
-        name: wanted,
-        ty: binder.ty.clone(),
     }))
+}
+
+/// A telescope that stands on the projections of a value, read as the fields
+/// of that value.
+fn fields_from(open: &[OpenBinder]) -> Vec<Field> {
+    open.iter()
+        .enumerate()
+        .map(|(at, binder)| Field {
+            number: count(at),
+            name: binder.name,
+            ty: binder.ty.clone(),
+        })
+        .collect()
 }
 
 /// One projection of the base for each field, which is what the type of a
@@ -212,7 +323,7 @@ fn projections(
 
 /// The constructor of a type that has exactly one and that is visible in the
 /// module being elaborated (`lang.md` 2.9 and 2.10).
-fn the_one_constructor(ctx: &Ctx, type_con: TypeConId) -> Option<CtorId> {
+pub(crate) fn the_one_constructor(ctx: &Ctx, type_con: TypeConId) -> Option<CtorId> {
     let decl = ctx.cx().signature().type_con(type_con)?;
     let [only] = decl.ctors[..] else {
         return None;
@@ -230,15 +341,6 @@ fn projection(
     base_ty: &Value,
     field: &Field,
 ) -> Elab<TermId> {
-    // A field a rebind moved is read from the local that holds it now, and
-    // not from the record it came out of (`lang.md` 2.10). Nothing is rebound
-    // until path rebinding is implemented, so this is a projection as before.
-    if let Some(local) = base_local(ctx, base)
-        && let Some((level, _)) = opened::read_field(ctx, local, field.name)
-        && let Some(ix) = level.to_index(ctx.depth())
-    {
-        return Ok(ctx.add(Term::Var(ix), origin));
-    }
     if is_path(ctx, base, 0) {
         return Ok(ctx.add(Term::Proj(base, field.number, field.name), origin));
     }
@@ -254,15 +356,6 @@ fn projection(
         body,
     });
     Ok(ctx.add(Term::Let(id), origin))
-}
-
-/// The local a path starts at, when the base is a bare variable. A record is
-/// opened by its local, so a deeper path follows the same local.
-fn base_local(ctx: &Ctx, base: TermId) -> Option<Lvl> {
-    let Some(Term::Var(ix)) = ctx.cx().store().term(base) else {
-        return None;
-    };
-    Lvl::of_index(ctx.depth(), ix)
 }
 
 /// Whether a term is a variable, a top-level name, or a path on one. It is

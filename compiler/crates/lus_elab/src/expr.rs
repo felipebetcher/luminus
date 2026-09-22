@@ -40,6 +40,7 @@ pub fn check(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
         }
         Expr::Number(digits) => check_number(ctx, expr, digits, expected),
         Expr::Name(name) => check_name(ctx, expr, name, expected),
+        Expr::Path { base, field } => check_path(ctx, expr, base, field, expected),
         Expr::Call { callee, args } => call::check_call(ctx, expr, callee, args, expected),
         Expr::Block { stmts } => block::check_block(ctx, expr, stmts, expected),
         Expr::Lambda { params, body } => lambda::check_lambda(ctx, expr, params, body, expected),
@@ -182,7 +183,7 @@ fn check_name(ctx: &mut Ctx, expr: ExprId, name: Ident, expected: &Value) -> Ela
             expected,
         );
     }
-    let (term, found) = value_of(ctx, expr, name, resolved)?;
+    let (term, found) = value_of(ctx, expr, name, resolved, Some(expected))?;
     let origin = ctx.origin_of_expr(expr);
     ctx.unify(origin, &found, expected)?;
     Ok(term)
@@ -191,11 +192,19 @@ fn check_name(ctx: &mut Ctx, expr: ExprId, name: Ident, expected: &Value) -> Ela
 /// A name in `infer`.
 fn infer_name(ctx: &mut Ctx, expr: ExprId, name: Ident) -> Elab<(TermId, Value)> {
     let resolved = names::resolve(ctx, name, None)?;
-    value_of(ctx, expr, name, resolved)
+    value_of(ctx, expr, name, resolved, None)
 }
 
-/// The term and the type of a name that is not a constructor.
-fn value_of(ctx: &mut Ctx, expr: ExprId, name: Ident, resolved: Resolved) -> Elab<(TermId, Value)> {
+/// The term and the type of a name that is not a constructor. `expected` is
+/// the type its place asks for, which a record read whole needs when it is a
+/// tuple (`lang.md` 2.10).
+fn value_of(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    name: Ident,
+    resolved: Resolved,
+    expected: Option<&Value>,
+) -> Elab<(TermId, Value)> {
     let origin = ctx.origin_of_expr(expr);
     match resolved {
         Resolved::Local(at) => {
@@ -218,12 +227,10 @@ fn value_of(ctx: &mut Ctx, expr: ExprId, name: Ident, resolved: Resolved) -> Ela
             let ty = local.ty.clone();
             let level = local.level;
             let (term, _) = ctx.local_use(at, origin)?;
-            // A record something rebound is read as its fields are now, which
-            // is a path rebind (`lang.md` 2.10). Nothing is rebound until it is built, so
-            // the name is the variable it always was.
-            if let Some(whole) = opened::read_whole(ctx, level) {
-                let term = ctx.quote(&whole)?;
-                return Ok((term, ty));
+            // A record something rebound is no variable any more: it is the
+            // fields as they are now, put together again (`lang.md` 2.10).
+            if let Some(made) = opened::read_whole(ctx, expr, level, expected)? {
+                return Ok(made);
             }
             Ok((term, ty))
         }
@@ -251,9 +258,34 @@ fn infer_path(ctx: &mut Ctx, expr: ExprId, base: ExprId, field: Ident) -> Elab<(
         && let PathHead::Module(target) = names::resolve_head(ctx, name)?
     {
         let resolved = names::member(ctx, target, field)?;
-        return value_of(ctx, expr, field, resolved);
+        // A name of a module is a global, which no rebind reaches.
+        return value_of(ctx, expr, field, resolved, None);
     }
     path::infer_path(ctx, expr, base, field)
+}
+
+/// `base.field` in `check`. A field that holds a record something rebound is
+/// read as its fields are now, and a tuple among them takes its type from
+/// where it is used (`lang.md` 2.10 and 2.13), so the path gets the expected
+/// type.
+fn check_path(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    base: ExprId,
+    field: Ident,
+    expected: &Value,
+) -> Elab<TermId> {
+    let (term, found) = if let Expr::Name(name) = ctx.expr(base)
+        && let PathHead::Module(target) = names::resolve_head(ctx, name)?
+    {
+        let resolved = names::member(ctx, target, field)?;
+        value_of(ctx, expr, field, resolved, Some(expected))?
+    } else {
+        path::check_path(ctx, expr, base, field, expected)?
+    };
+    let origin = ctx.origin_of_expr(expr);
+    ctx.unify(origin, &found, expected)?;
+    Ok(term)
 }
 
 /// The type of a global, as a value. It is closed, so it is read in no
