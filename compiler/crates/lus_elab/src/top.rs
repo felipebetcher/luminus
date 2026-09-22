@@ -274,7 +274,7 @@ fn define(
         ctx.set_definition_global(global);
         expected = Some(crate::expr::global_type(ctx, global)?);
     }
-    let (term, ty) = elaborate_value(ctx, value, expected.as_ref())?;
+    let (term, ty) = value_of_definition(ctx, value, expected.as_ref())?;
     ctx.end_of_definition()?;
     let term = zonked(ctx, term)?;
     let global = match ctx.global_of_item(item) {
@@ -322,6 +322,47 @@ fn zonk_new_types(ctx: &mut Ctx, first: u32) -> Elab<()> {
         zonk_type_con(ctx.cx_mut(), TypeConId::new(index))?;
     }
     Ok(())
+}
+
+/// The value of a definition is a statement, so an operator in it is bound in
+/// front of it (`lang.md` 2.12). The declared type is not under that point:
+/// it holds no statement, as `block.rs` leaves the declared type of a binding
+/// outside.
+///
+/// With no declared type the type of the value is not known before the value
+/// is elaborated, and a binding hoisted in front of it is written out with the
+/// type of what follows it, so an unknown stands for that type and the value
+/// settles it.
+fn value_of_definition(
+    ctx: &mut Ctx,
+    value: ExprId,
+    expected: Option<&Value>,
+) -> Elab<(TermId, Value)> {
+    let goal = match expected {
+        Some(expected) => Some(expected.clone()),
+        None if crate::hoist::has_operator(ctx, value) => {
+            let origin = ctx.origin_of_expr(value);
+            Some(ctx.fresh_type_meta(origin)?.1)
+        }
+        None => None,
+    };
+    let mut found: Option<Value> = None;
+    let mut body = |ctx: &mut Ctx| {
+        let (term, ty) = elaborate_value(ctx, value, expected)?;
+        if expected.is_none()
+            && let Some(goal) = &goal
+        {
+            let origin = ctx.origin_of_expr(value);
+            ctx.unify(origin, &ty, goal)?;
+        }
+        found = Some(ty);
+        Ok(term)
+    };
+    let term = crate::hoist::point(ctx, &[value], goal.as_ref(), &mut body)?;
+    let Some(ty) = found else {
+        return Err(ElabError::Core(lus_core::error::CoreError::BadId));
+    };
+    Ok((term, ty))
 }
 
 /// The value of a definition. A `function` that is the whole value takes the

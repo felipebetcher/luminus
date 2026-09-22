@@ -1,32 +1,189 @@
-//! Operators and string literals: not built yet.
+//! Operators and string literals (`lang.md` 2.11 and 2.12).
 //!
-//! Moving the refusals out of `expr.rs` and into this file means that
-//! building them touches this file and no other. Both entry points give the
-//! same LUS9001 they gave before.
+//! An operator is sugar for a call of an extern of `machine`, and that call
+//! leaves an equation behind, so it cannot stand inside an expression:
+//! `hoist.rs` binds it in front of the statement it is written in and writes
+//! down which local holds its value. What is left here is the use of that
+//! local, and the two places where an operator has nothing to be bound in
+//! front of.
 //!
-//! Each one takes the expected type when the place has one, because `check`
-//! and `infer` both call it: an operator against `u64` and one whose type
-//! nothing says are the same node, and a string literal has a type of its own.
+//! Each entry point takes the expected type when the place has one, because
+//! `check` and `infer` both call it. Neither reads it: an operator has the
+//! type its extern gives and a string literal has `Str`, and `expr.rs`
+//! unifies afterwards.
 
+use lus_core::error::CoreError;
 use lus_core::ids::TermId;
+use lus_core::term::Term;
 use lus_core::value::Value;
-use lus_syntax::ast::ExprId;
+use lus_diag::codes;
+use lus_diag::diagnostic::{Data, Diagnostic};
+use lus_diag::span::{Loc, Span};
+use lus_syntax::ast::{Expr, ExprId};
 
-use crate::ctx::Ctx;
+use crate::ctx::{Ctx, Position};
 use crate::error::{Elab, ElabError};
+
+/// Why an operator cannot be used: there is no statement to hoist it in front
+/// of (`lang.md` 2.12).
+const NO_STATEMENT: &str =
+    "in a type or an erased argument, where there is no statement to put it in front of";
+
+/// The other reason: `/` is the one operator whose right side is fixed
+/// (`lang.md` 2.12).
+const ONLY_TWO: &str = "`/` takes only the literal `2`";
 
 /// `a + b` and the other four operators of `lang.md` 2.12. Its value is the
 /// local that `hoist::point` bound in front of the statement.
 pub fn binary(ctx: &mut Ctx, expr: ExprId, expected: Option<&Value>) -> Elab<(TermId, Value)> {
     let _ = expected;
-    Err(ElabError::not_built_yet(ctx.expr_loc(expr), "an operator"))
+    // A type and an erased argument have no statement in them, so the hoist
+    // point around them binds nothing and the operator is an error where it
+    // is written.
+    if ctx.position() == Position::Erased {
+        return Err(no_statement(ctx.expr_loc(expr)));
+    }
+    let Some(level) = ctx.operator(expr) else {
+        // Every form of the grammar that holds an operator stands under a
+        // hoist point, so nothing of a source that parsed gets here.
+        return Err(no_statement(ctx.expr_loc(expr)));
+    };
+    let at = ctx
+        .locals()
+        .iter()
+        .position(|local| local.kind.binds() && local.level == level);
+    let Some(at) = at else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let Some(ty) = ctx.local(at).map(|local| local.ty.clone()) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let origin = ctx.origin_of_expr(expr);
+    let (term, _) = ctx.local_use(at, origin)?;
+    Ok((term, ty))
 }
 
 /// A string literal, whose type is the `Str` of the module `effects`.
 pub fn string(ctx: &mut Ctx, expr: ExprId, expected: Option<&Value>) -> Elab<(TermId, Value)> {
     let _ = expected;
-    Err(ElabError::not_built_yet(
-        ctx.expr_loc(expr),
-        "a string literal",
-    ))
+    let Expr::Str(span) = ctx.expr(expr) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let Some(global) = ctx.cx().signature().builtins().str_type else {
+        return Err(unknown_builtin(
+            ctx.expr_loc(expr),
+            "Str",
+            "effects",
+            "a string literal has the type `Str` of the module `effects`",
+        ));
+    };
+    let bytes = bytes_of(ctx, span);
+    let id = ctx.cx_mut().store_mut().add_str(&bytes);
+    let origin = ctx.origin_of_expr(expr);
+    let term = ctx.add(Term::Str(id), origin);
+    // The type is read from the name, so a `Str` with a body is the value its
+    // body gives and not a stuck global.
+    let named = ctx.add(Term::Global(global), origin);
+    let ty = ctx.eval(named)?;
+    Ok((term, ty))
+}
+
+/// LUS2016: an operator in a place that no binding stands in front of.
+pub(crate) fn no_statement(at: Loc) -> ElabError {
+    cannot_be_used(
+        at,
+        format!("an operator cannot be used {NO_STATEMENT}"),
+        NO_STATEMENT,
+    )
+}
+
+/// LUS2016: `a / b` where `b` is not the literal `2`.
+pub(crate) fn only_two(at: Loc) -> ElabError {
+    cannot_be_used(at, ONLY_TWO.to_string(), ONLY_TWO)
+}
+
+/// LUS2016 with its reason, which is what a reader repairs the program by.
+fn cannot_be_used(at: Loc, message: String, reason: &str) -> ElabError {
+    ElabError::of(
+        Diagnostic::new(codes::OPERATOR_CANNOT_BE_USED_HERE, at, message)
+            .with_data("reason", Data::str(reason)),
+    )
+}
+
+/// LUS1004: one of the names the checker knows is not in the run, so what is
+/// sugar for it cannot be elaborated (`lang.md` 2.11).
+pub(crate) fn unknown_builtin(at: Loc, name: &str, module: &str, note: &str) -> ElabError {
+    ElabError::of(
+        Diagnostic::new(
+            codes::UNKNOWN_NAME,
+            at,
+            format!("`{name}` is not a name in scope"),
+        )
+        .with_data("name", Data::str(name))
+        .with_data("where", Data::str(module))
+        .with_note(at, note),
+    )
+}
+
+/// The bytes a string literal stands for: what is between the quotes, with the
+/// escapes of `lang.md` 2.1 resolved.
+fn bytes_of(ctx: &Ctx, span: Span) -> Vec<u8> {
+    let Some(module) = ctx.session().module(ctx.module()) else {
+        return Vec::new();
+    };
+    let text = ctx.session().sources.text(module.file);
+    let literal = text.get(span.range()).unwrap_or("");
+    let inner = literal.strip_prefix('"').unwrap_or(literal);
+    let inner = inner.strip_suffix('"').unwrap_or(inner);
+    resolved(inner)
+}
+
+/// The six escapes of `lang.md` 2.1. Anything else was reported by the lexer
+/// as LUS0004, and a file with that error is not checked, so the characters
+/// are kept as they were written.
+fn resolved(text: &str) -> Vec<u8> {
+    let bytes = text.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut at = 0usize;
+    while let Some(&byte) = bytes.get(at) {
+        at = at.saturating_add(1);
+        if byte != b'\\' {
+            out.push(byte);
+            continue;
+        }
+        let Some(&next) = bytes.get(at) else {
+            out.push(byte);
+            break;
+        };
+        at = at.saturating_add(1);
+        match next {
+            b'n' => out.push(b'\n'),
+            b't' => out.push(b'\t'),
+            b'\\' => out.push(b'\\'),
+            b'"' => out.push(b'"'),
+            b'0' => out.push(0),
+            b'x' => match (digit(bytes.get(at)), digit(bytes.get(at.saturating_add(1)))) {
+                (Some(high), Some(low)) => {
+                    out.push((high << 4) | low);
+                    at = at.saturating_add(2);
+                }
+                _ => {
+                    out.push(byte);
+                    out.push(next);
+                }
+            },
+            other => {
+                out.push(byte);
+                out.push(other);
+            }
+        }
+    }
+    out
+}
+
+/// One hexadecimal digit of a `\xHH` escape.
+fn digit(byte: Option<&u8>) -> Option<u8> {
+    let found = char::from(*byte?);
+    let value = found.to_digit(16)?;
+    u8::try_from(value).ok()
 }

@@ -1,8 +1,0 @@
-// An operator is hoisted into the statement in front of it (lang.md 2.12),
-// but hoisting is not built yet. Until it is, an operator anywhere is LUS9001
-// with `what` telling what is not built. This case goes away when operators
-// are built, and the form it shows is then checked like any other call.
-
-sum = function (* a: u64, * b: u64) -> u64 {
-    a + b;   //~ ERROR LUS9001
-};

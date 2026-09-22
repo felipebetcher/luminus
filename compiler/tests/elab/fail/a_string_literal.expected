@@ -1,7 +1,0 @@
-error[LUS9001]: this compiler cannot check this yet: this compiler cannot check a string literal yet
- --> compiler/tests/elab/fail/a_string_literal/main.lus:6:16
-  |
-6 | message: Nat = "hello";   //~ ERROR LUS9001
-  |                ^^^^^^^
-  = what: a string literal
-1 error

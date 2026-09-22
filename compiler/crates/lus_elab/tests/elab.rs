@@ -948,26 +948,10 @@ fn a_self_name_with_a_declared_type_is_the_definition() {
 
 // ---- forms not yet implemented ---------------------------------------------
 
-/// Each form not yet implemented gives LUS9001 and no crash.
-///
-/// A case disappears when its implementation lands: `match` and pattern
-/// binding are covered in `tests/elab_match.rs`.
-#[test]
-fn every_form_that_is_not_built_yet_says_so() {
-    let cases = [
-        // A `type` definition, a tuple type, a `match` and a binding that takes
-        // a value apart are built: the implementations replaced their stubs, and
-        // `elab_inductive.rs`, `elab_forms.rs` and `elab_match.rs` have the
-        // tests of the forms.
-        ("pub n: Nat = one + one;\n", "an operator"),
-        ("pub n: Nat = \"text\";\n", "a string literal"),
-    ];
-    for (text, what) in cases {
-        let out = with_calls(text);
-        assert_eq!(out.codes(), vec!["LUS9001"], "for {text}");
-        assert_eq!(out.field("what"), vec![what], "for {text}");
-    }
-}
+// A `type` definition, a tuple type, a `match` and a binding that takes a
+// value apart were stubs here, and so were an operator and a string literal.
+// All of them are elaborated now: `elab_inductive.rs`, `elab_forms.rs`,
+// `elab_match.rs` and `elab_operators.rs` have the tests of the forms.
 
 #[test]
 fn a_lambda_and_a_tuple_take_their_type_from_where_they_are_used() {

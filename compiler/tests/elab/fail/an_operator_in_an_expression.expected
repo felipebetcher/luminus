@@ -1,7 +1,0 @@
-error[LUS9001]: this compiler cannot check this yet: this compiler cannot check an operator yet
- --> compiler/tests/elab/fail/an_operator_in_an_expression/main.lus:7:5
-  |
-7 |     a + b;   //~ ERROR LUS9001
-  |     ^^^^^
-  = what: an operator
-1 error
