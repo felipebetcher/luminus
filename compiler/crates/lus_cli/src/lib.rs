@@ -9,8 +9,10 @@
 #![forbid(unsafe_code)]
 
 mod args;
+mod build;
 mod dump;
 mod files;
+mod lowering;
 mod output;
 
 use std::io::Write;
@@ -27,14 +29,17 @@ use lus_syntax::print::print_ast;
 use crate::args::{Check, Command, Dump, Format};
 use crate::output::NotChecked;
 
-/// The seven lines of the usage, printed on a wrong use.
+/// The ten lines of the usage, printed on a wrong use.
 const USAGE: &str = "\
 lus check [--root DIR]... [--format text|json] [--timings] PATH...
+lus build [--root DIR]... [--target arm64-apple|x86_64-linux] [--no-attributes] [--emit-ir] [--timings] -o OUT FILE
+lus run [--root DIR]... FILE
 lus dump tokens FILE
 lus dump ast FILE
 lus dump modules [--root DIR]... PATH...
 lus dump core [--root DIR]... FILE
 lus dump holes [--root DIR]... FILE
+lus dump rir [--root DIR]... FILE
 lus --version";
 
 /// The stack the work of a run gets: evaluation and conversion go down to a
@@ -44,21 +49,29 @@ const BIG_STACK: usize = 1 << 30;
 
 /// Runs the command. It writes what the user asked for to `out`, the
 /// diagnostics of `dump` and the errors of the run to `err`, and returns the
-/// exit status: 0 with no error, 1 with errors, 2 on a wrong use or when a
-/// file cannot be read, 3 when the checker itself went wrong.
+/// exit status: 0 with no error, 1 with errors, 2 on a wrong use, when a file
+/// cannot be read or written or when `clang` cannot do its part, 3 when the
+/// compiler itself went wrong. `lus run` ends with the status of the program
+/// once it has run.
 pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     run_with(args, Settings::from_env(), out, err)
 }
 
 /// What the environment tells the command. The process environment is one for
 /// every test of a binary, so it is read once, in [`run`], and handed down.
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub struct Settings {}
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub struct Settings {
+    /// The C compiler that `$LUS_CLANG` names, if it names one. With none,
+    /// `clang` is looked for on the path.
+    pub clang: Option<std::ffi::OsString>,
+}
 
 impl Settings {
     /// What the environment of this process says.
     pub fn from_env() -> Settings {
-        Settings {}
+        Settings {
+            clang: std::env::var_os(lus_backend::driver::CLANG_VARIABLE),
+        }
     }
 }
 
@@ -142,6 +155,9 @@ fn panic_reason(panic: &(dyn std::any::Any + Send)) -> String {
 fn work(command: Command, settings: Settings, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     match command {
         Command::Check(check) => check_files(&check, settings, out, err),
+        Command::Build(what) => build::build(&what, &settings, err),
+        Command::Run(entry) => build::run(&entry, &settings, out, err),
+        Command::Dump(Dump::Rir(entry)) => build::dump_rir(&entry, out, err),
         Command::Dump(Dump::Tokens(file)) => dump_file(OneFile::Tokens, &file, out, err),
         Command::Dump(Dump::Ast(file)) => dump_file(OneFile::Tree, &file, out, err),
         Command::Dump(Dump::Modules { roots, paths }) => dump_modules(&roots, &paths, out, err),
@@ -440,17 +456,24 @@ mod tests {
     }
 
     #[test]
-    fn the_usage_has_the_seven_lines() {
+    fn the_usage_has_the_ten_lines() {
         let (_, _, err) = call(&["check"]);
         let lines: Vec<&str> = err.lines().collect();
-        assert_eq!(lines.len(), 7, "{err}");
+        assert_eq!(lines.len(), 10, "{err}");
         assert!(lines[0].starts_with("lus check "), "{err}");
-        assert_eq!(lines[1], "lus dump tokens FILE");
-        assert_eq!(lines[2], "lus dump ast FILE");
-        assert_eq!(lines[3], "lus dump modules [--root DIR]... PATH...");
-        assert_eq!(lines[4], "lus dump core [--root DIR]... FILE");
-        assert_eq!(lines[5], "lus dump holes [--root DIR]... FILE");
-        assert_eq!(lines[6], "lus --version");
+        assert_eq!(
+            lines[1],
+            "lus build [--root DIR]... [--target arm64-apple|x86_64-linux] \
+             [--no-attributes] [--emit-ir] [--timings] -o OUT FILE"
+        );
+        assert_eq!(lines[2], "lus run [--root DIR]... FILE");
+        assert_eq!(lines[3], "lus dump tokens FILE");
+        assert_eq!(lines[4], "lus dump ast FILE");
+        assert_eq!(lines[5], "lus dump modules [--root DIR]... PATH...");
+        assert_eq!(lines[6], "lus dump core [--root DIR]... FILE");
+        assert_eq!(lines[7], "lus dump holes [--root DIR]... FILE");
+        assert_eq!(lines[8], "lus dump rir [--root DIR]... FILE");
+        assert_eq!(lines[9], "lus --version");
     }
 
     #[test]

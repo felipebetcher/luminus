@@ -2,22 +2,34 @@
 //!
 //! ```text
 //! lus check [--root DIR]... [--format text|json] [--timings] PATH...
+//! lus build [--root DIR]... [--target arm64-apple|x86_64-linux]
+//!           [--no-attributes] [--emit-ir] [--timings] -o OUT FILE
+//! lus run [--root DIR]... FILE
 //! lus dump tokens FILE
 //! lus dump ast FILE
 //! lus dump modules [--root DIR]... PATH...
+//! lus dump core [--root DIR]... FILE
 //! lus dump holes [--root DIR]... FILE
+//! lus dump rir [--root DIR]... FILE
 //! lus --version
 //! ```
 //!
-//! An option may come before or after the paths. `--root` and `--format` take
-//! the next argument as their value; `--timings` takes none. Anything else that starts with `-` is an
-//! unknown option, and every wrong use gives `None`.
+//! An option may come before or after the paths. `--root`, `--format`,
+//! `--target` and `-o` take the next argument as their value; the flags take
+//! none. Anything else that starts with `-` is an unknown option, and every
+//! wrong use gives `None`.
+
+use lus_backend::layout::Target;
 
 /// What the run was asked to do.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum Command {
     /// `lus check`: find the modules, name the top level and report.
     Check(Check),
+    /// `lus build`: check one program and make an executable of it.
+    Build(Build),
+    /// `lus run`: build one program into a temporary file and run it.
+    Run(Entry),
     /// `lus dump ...`: print what one phase made.
     Dump(Dump),
     /// `lus --version`.
@@ -35,6 +47,32 @@ pub(crate) struct Check {
     pub(crate) paths: Vec<String>,
     /// Whether the time each phase took is printed to standard error.
     pub(crate) timings: bool,
+}
+
+/// The arguments of `build`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct Build {
+    /// The program and the directories its modules are looked for in.
+    pub(crate) program: Entry,
+    /// The machine to build for, or `None` for this one.
+    pub(crate) target: Option<Target>,
+    /// False with `--no-attributes`: no fact a proof gave reaches LLVM.
+    pub(crate) attributes: bool,
+    /// Whether the LLVM IR is kept beside the output.
+    pub(crate) emit_ir: bool,
+    /// Whether the time each phase took is printed to standard error.
+    pub(crate) timings: bool,
+    /// The file to write.
+    pub(crate) out: String,
+}
+
+/// The one file of a program and the roots its imports are found in.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct Entry {
+    /// The directories a module is looked for in, in the order they were given.
+    pub(crate) roots: Vec<String>,
+    /// The file that defines `main`.
+    pub(crate) file: String,
 }
 
 /// What `dump` prints.
@@ -65,6 +103,8 @@ pub(crate) enum Dump {
         /// The one file whose holes are printed.
         file: String,
     },
+    /// The program whose `main` one file defines, lowered to the runtime IR.
+    Rir(Entry),
 }
 
 /// The form the diagnostics are printed in.
@@ -96,6 +136,11 @@ pub(crate) fn parse(args: &[String]) -> Option<Command> {
         // option, as any other misplaced one.
         "--version" if rest.is_empty() => Some(Command::Version),
         "check" => check(rest),
+        "build" => build(rest),
+        "run" => {
+            let (roots, file) = with_roots_and_one_file(rest)?;
+            Some(Command::Run(Entry { roots, file }))
+        }
         "dump" => dump(rest),
         _ => None,
     }
@@ -140,6 +185,70 @@ fn check(args: &[String]) -> Option<Command> {
     }))
 }
 
+/// The arguments after `build`. It needs `-o` and exactly one file; an option
+/// that takes a value may be given once.
+fn build(args: &[String]) -> Option<Command> {
+    let mut roots = Vec::new();
+    let mut target = None;
+    let mut attributes = true;
+    let mut emit_ir = false;
+    let mut timings = false;
+    let mut out = None;
+    let mut files = Vec::new();
+    let mut at = 0;
+    while let Some(arg) = args.get(at) {
+        match arg.as_str() {
+            "--no-attributes" => attributes = false,
+            "--emit-ir" => emit_ir = true,
+            "--timings" => timings = true,
+            "--root" => {
+                roots.push(args.get(at + 1)?.clone());
+                at += 1;
+            }
+            "--target" => {
+                if target.is_some() {
+                    return None;
+                }
+                target = Some(target_named(args.get(at + 1)?)?);
+                at += 1;
+            }
+            "-o" => {
+                if out.is_some() {
+                    return None;
+                }
+                out = Some(args.get(at + 1)?.clone());
+                at += 1;
+            }
+            option if option.starts_with('-') => return None,
+            file => files.push(file.to_string()),
+        }
+        at += 1;
+    }
+    let [file] = files.as_slice() else {
+        return None;
+    };
+    Some(Command::Build(Build {
+        program: Entry {
+            roots,
+            file: file.clone(),
+        },
+        target,
+        attributes,
+        emit_ir,
+        timings,
+        out: out?,
+    }))
+}
+
+/// The machine a name of `--target` stands for.
+fn target_named(name: &str) -> Option<Target> {
+    match name {
+        "arm64-apple" => Some(Target::Arm64Apple),
+        "x86_64-linux" => Some(Target::X8664Linux),
+        _ => None,
+    }
+}
+
 /// The arguments after `dump`: what to print, and what to print it of.
 fn dump(args: &[String]) -> Option<Command> {
     let (what, rest) = args.split_first()?;
@@ -154,6 +263,10 @@ fn dump(args: &[String]) -> Option<Command> {
         "holes" => {
             let (roots, file) = with_roots_and_one_file(rest)?;
             Dump::Holes { roots, file }
+        }
+        "rir" => {
+            let (roots, file) = with_roots_and_one_file(rest)?;
+            Dump::Rir(Entry { roots, file })
         }
         _ => return None,
     };
@@ -175,8 +288,8 @@ fn modules(args: &[String]) -> Option<Dump> {
     Some(Dump::Modules { roots, paths })
 }
 
-/// The roots and the one file of a dump that reads a whole run to print one
-/// module: `dump core` and `dump holes`.
+/// The roots and the one file of a command that reads a whole run for one
+/// module: `dump core`, `dump holes`, `dump rir` and `run`.
 fn with_roots_and_one_file(args: &[String]) -> Option<(Vec<String>, String)> {
     let (roots, paths) = with_roots(args)?;
     let [file] = paths.as_slice() else {
@@ -233,7 +346,8 @@ mod tests {
 
     #[test]
     fn a_command_that_does_not_exist_is_a_wrong_use() {
-        assert_eq!(read(&["build"]), None);
+        assert_eq!(read(&["make"]), None);
+        assert_eq!(read(&["Build", "-o", "a", "a.lus"]), None);
         assert_eq!(read(&["Check", "std"]), None);
     }
 
@@ -393,5 +507,127 @@ mod tests {
             None
         );
         assert_eq!(read(&["dump", "modules", "-r", "lib", "a.lus"]), None);
+    }
+
+    fn built(args: &[&str]) -> Build {
+        match read(args) {
+            Some(Command::Build(build)) => build,
+            other => panic!("expected a build, found {other:?}"),
+        }
+    }
+
+    fn program(roots: &[&str], file: &str) -> Entry {
+        Entry {
+            roots: roots.iter().map(|root| (*root).to_string()).collect(),
+            file: file.to_string(),
+        }
+    }
+
+    #[test]
+    fn build_takes_the_output_and_one_file() {
+        let build = built(&["build", "-o", "hello", "hello.lus"]);
+        assert_eq!(build.program, program(&[], "hello.lus"));
+        assert_eq!(build.out, "hello");
+        assert_eq!(build.target, None);
+        assert!(build.attributes);
+        assert!(!build.emit_ir);
+        assert!(!build.timings);
+    }
+
+    #[test]
+    fn build_takes_every_option_before_or_after_the_file() {
+        let before = built(&[
+            "build",
+            "--root",
+            "std",
+            "--target",
+            "x86_64-linux",
+            "--no-attributes",
+            "--emit-ir",
+            "--timings",
+            "-o",
+            "out",
+            "a.lus",
+        ]);
+        let after = built(&[
+            "build",
+            "a.lus",
+            "--timings",
+            "-o",
+            "out",
+            "--emit-ir",
+            "--no-attributes",
+            "--target",
+            "x86_64-linux",
+            "--root",
+            "std",
+        ]);
+        assert_eq!(before, after);
+        assert_eq!(before.program, program(&["std"], "a.lus"));
+        assert_eq!(before.target, Some(Target::X8664Linux));
+        assert!(!before.attributes);
+        assert!(before.emit_ir);
+        assert!(before.timings);
+        assert_eq!(
+            built(&["build", "--target", "arm64-apple", "-o", "o", "a.lus"]).target,
+            Some(Target::Arm64Apple)
+        );
+    }
+
+    #[test]
+    fn build_needs_the_output_and_exactly_one_file() {
+        assert_eq!(read(&["build"]), None);
+        assert_eq!(read(&["build", "a.lus"]), None);
+        assert_eq!(read(&["build", "-o", "out"]), None);
+        assert_eq!(read(&["build", "-o", "out", "a.lus", "b.lus"]), None);
+        assert_eq!(read(&["build", "a.lus", "-o"]), None);
+        assert_eq!(read(&["build", "-o", "x", "-o", "y", "a.lus"]), None);
+    }
+
+    #[test]
+    fn build_takes_the_two_targets_and_no_other_option() {
+        assert_eq!(read(&["build", "--target", "riscv", "-o", "o", "a"]), None);
+        assert_eq!(read(&["build", "-o", "o", "a", "--target"]), None);
+        assert_eq!(
+            read(&[
+                "build",
+                "--target",
+                "arm64-apple",
+                "--target",
+                "arm64-apple",
+                "-o",
+                "o",
+                "a"
+            ]),
+            None
+        );
+        assert_eq!(read(&["build", "--format", "json", "-o", "o", "a"]), None);
+        assert_eq!(read(&["build", "--attributes", "-o", "o", "a"]), None);
+    }
+
+    #[test]
+    fn run_takes_the_roots_and_one_file() {
+        assert_eq!(
+            read(&["run", "--root", "std", "examples/hello.lus"]),
+            Some(Command::Run(program(&["std"], "examples/hello.lus")))
+        );
+        assert_eq!(read(&["run"]), None);
+        assert_eq!(read(&["run", "a.lus", "b.lus"]), None);
+        assert_eq!(read(&["run", "--timings", "a.lus"]), None);
+        assert_eq!(read(&["run", "-o", "out", "a.lus"]), None);
+    }
+
+    #[test]
+    fn dump_rir_takes_the_roots_and_one_file() {
+        assert_eq!(
+            read(&["dump", "rir", "a.lus", "--root", "std"]),
+            Some(Command::Dump(Dump::Rir(program(&["std"], "a.lus"))))
+        );
+        assert_eq!(read(&["dump", "rir"]), None);
+        assert_eq!(read(&["dump", "rir", "a.lus", "b.lus"]), None);
+        assert_eq!(
+            read(&["dump", "rir", "--target", "x86_64-linux", "a"]),
+            None
+        );
     }
 }

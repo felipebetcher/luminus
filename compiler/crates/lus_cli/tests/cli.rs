@@ -131,12 +131,18 @@ fn a_wrong_use_prints_the_usage_and_returns_two() {
         &["dump", "types", "a.lus"],
         &["dump", "ast", "a.lus", "b.lus"],
         &["--version", "std"],
+        &["build", "-o", "out"],
+        &["build", "-o", "out", "a.lus", "b.lus"],
+        &["build", "--target", "riscv", "-o", "out", "a.lus"],
+        &["run"],
+        &["run", "a.lus", "b.lus"],
+        &["dump", "rir"],
     ];
     for wrong in uses {
         let (status, out, err) = call(wrong);
         assert_eq!(status, 2, "{wrong:?}");
         assert!(out.is_empty(), "{wrong:?}: {out}");
-        assert_eq!(err.lines().count(), 7, "{wrong:?}: {err}");
+        assert_eq!(err.lines().count(), 10, "{wrong:?}: {err}");
         assert!(err.starts_with("lus check "), "{wrong:?}: {err}");
         assert!(err.ends_with("lus --version\n"), "{wrong:?}: {err}");
     }
@@ -535,5 +541,249 @@ fn the_run_has_three_exit_statuses() {
         ])
         .0,
         2
+    );
+}
+
+/// A file that checks with the empty library `write_lib` writes and has a
+/// `main` of the wrong type: it takes a `Bit` and not the `World`.
+const WRONG_MAIN: &str = "\
+pub Bit = type { pub off; pub on; };
+main = function (* b: Bit) -> Bit {
+    match b {
+        off => on,
+        on => off,
+    };
+};
+";
+
+/// The root of the real library and the path of one example, as the command
+/// is given them.
+fn example(name: &str) -> (String, String) {
+    let repo = lus_testkit::repo_root();
+    (
+        repo.join("std").to_string_lossy().into_owned(),
+        repo.join("examples")
+            .join(name)
+            .to_string_lossy()
+            .into_owned(),
+    )
+}
+
+/// The C compiler, or the test fails with the message the driver wrote. A
+/// missing `clang` is a failure, never a skip.
+fn require_clang() {
+    if let Err(error) = lus_backend::driver::Clang::find() {
+        panic!("{error}");
+    }
+}
+
+#[test]
+fn build_of_a_file_with_no_main_is_lus6005_and_writes_nothing() {
+    let dir = scratch("build_no_main");
+    write_lib(&dir);
+    let file = dir.join("a.lus");
+    write(&file, CHECKS.as_bytes());
+    let out = dir.join("a");
+    let (status, stdout, err) = call(&[
+        "build",
+        "--root",
+        &dir.to_string_lossy(),
+        "-o",
+        &out.to_string_lossy(),
+        &file.to_string_lossy(),
+    ]);
+    assert_eq!(status, 1, "{err}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(
+        err.starts_with("error[LUS6005]: `main` has the wrong type: the file has no `main`\n"),
+        "{err}"
+    );
+    assert!(err.contains("a.lus:1:1"), "{err}");
+    assert!(
+        err.contains("= expected: function (1 world: World) -> World"),
+        "{err}"
+    );
+    assert!(err.ends_with("1 error\n"), "{err}");
+    assert!(!out.exists());
+}
+
+#[test]
+fn build_of_a_main_of_the_wrong_type_shows_its_type() {
+    let dir = scratch("build_wrong_main");
+    write_lib(&dir);
+    let file = dir.join("a.lus");
+    write(&file, WRONG_MAIN.as_bytes());
+    let out = dir.join("a");
+    let (status, stdout, err) = call(&[
+        "build",
+        "--root",
+        &dir.to_string_lossy(),
+        "-o",
+        &out.to_string_lossy(),
+        &file.to_string_lossy(),
+    ]);
+    assert_eq!(status, 1, "{err}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(err.starts_with("error[LUS6005]: "), "{err}");
+    assert!(err.contains("= type: "), "{err}");
+    assert!(err.contains("Bit"), "{err}");
+    assert!(
+        err.contains("= expected: function (1 world: World) -> World"),
+        "{err}"
+    );
+    assert!(!out.exists());
+}
+
+#[test]
+fn build_of_a_file_with_a_check_error_prints_it_and_writes_nothing() {
+    let dir = scratch("build_check_error");
+    write_lib(&dir);
+    let file = dir.join("bad.lus");
+    write(&file, ONE_LEXER_ERROR.as_bytes());
+    let out = dir.join("bad");
+    let (status, stdout, err) = call(&[
+        "build",
+        "--root",
+        &dir.to_string_lossy(),
+        "-o",
+        &out.to_string_lossy(),
+        &file.to_string_lossy(),
+    ]);
+    assert_eq!(status, 1, "{err}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(err.starts_with("error[LUS0002]"), "{err}");
+    assert!(err.ends_with("1 error\n"), "{err}");
+    assert!(!out.exists());
+    assert!(!dir.join("bad.ll").exists());
+    // `run` and `dump rir` stop at the same error.
+    for command in [&["run"][..], &["dump", "rir"][..]] {
+        let mut args = command.to_vec();
+        let root = dir.to_string_lossy();
+        let path = file.to_string_lossy();
+        args.extend(["--root", &root, &path]);
+        let (status, stdout, err) = call(&args);
+        assert_eq!(status, 1, "{command:?}: {err}");
+        assert!(stdout.is_empty(), "{command:?}: {stdout}");
+        assert!(err.starts_with("error[LUS0002]"), "{command:?}: {err}");
+    }
+}
+
+#[test]
+fn build_of_a_file_that_is_not_there_gives_status_two() {
+    let dir = scratch("build_missing");
+    let (status, stdout, err) = call(&[
+        "build",
+        "-o",
+        &dir.join("out").to_string_lossy(),
+        &dir.join("gone.lus").to_string_lossy(),
+    ]);
+    assert_eq!(status, 2, "{err}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(err.starts_with("lus: "), "{err}");
+}
+
+#[test]
+fn dump_rir_prints_the_runtime_ir_of_hello() {
+    let (std, hello) = example("hello.lus");
+    let (status, out, err) = call(&["dump", "rir", "--root", &std, &hello]);
+    assert_eq!(status, 0, "{err}");
+    assert!(err.is_empty(), "{err}");
+    assert!(out.contains("symbol puts"), "{out}");
+    assert!(out.contains("\nmain = "), "{out}");
+}
+
+#[test]
+fn build_for_x86_64_linux_on_another_machine_compiles_to_an_object() {
+    require_clang();
+    let dir = scratch("build_x86_64_linux");
+    let (std, hello) = example("hello.lus");
+    let out = dir.join("hello.o");
+    let (status, _, err) = call(&[
+        "build",
+        "--root",
+        &std,
+        "--target",
+        "x86_64-linux",
+        "-o",
+        &out.to_string_lossy(),
+        &hello,
+    ]);
+    assert_eq!(status, 0, "{err}");
+    let bytes = fs::read(&out).unwrap_or_else(|error| panic!("{}: {error}", out.display()));
+    // An object or a program for Linux is an ELF file, whatever this machine is.
+    assert!(bytes.starts_with(b"\x7fELF"), "{err}");
+    assert!(!dir.join("hello.o.ll").exists());
+}
+
+#[test]
+fn emit_ir_writes_the_llvm_ir_beside_the_output_and_nothing_else_does() {
+    require_clang();
+    let dir = scratch("build_emit_ir");
+    let (std, hello) = example("hello.lus");
+    let kept = dir.join("kept");
+    let (status, _, err) = call(&[
+        "build",
+        "--root",
+        &std,
+        "--emit-ir",
+        "-o",
+        &kept.to_string_lossy(),
+        &hello,
+    ]);
+    assert_eq!(status, 0, "{err}");
+    assert!(kept.is_file());
+    let ir = fs::read_to_string(dir.join("kept.ll")).unwrap_or_default();
+    assert!(ir.contains("define "), "{ir}");
+    assert!(ir.contains("@puts"), "{ir}");
+
+    let plain = dir.join("plain");
+    let (status, _, err) = call(&[
+        "build",
+        "--root",
+        &std,
+        "-o",
+        &plain.to_string_lossy(),
+        &hello,
+    ]);
+    assert_eq!(status, 0, "{err}");
+    assert!(plain.is_file());
+    assert!(!dir.join("plain.ll").exists());
+}
+
+#[test]
+fn timings_on_build_prints_the_phases_of_check_and_then_the_back_end() {
+    require_clang();
+    let dir = scratch("build_timings");
+    let (std, hello) = example("hello.lus");
+    let out = dir.join("hello");
+    let (status, stdout, err) = call(&[
+        "build",
+        "--timings",
+        "--root",
+        &std,
+        "-o",
+        &out.to_string_lossy(),
+        &hello,
+    ]);
+    assert_eq!(status, 0, "{err}");
+    assert!(stdout.is_empty(), "{stdout}");
+    let phases: Vec<&str> = err
+        .lines()
+        .filter_map(|line| line.strip_prefix("time "))
+        .filter_map(|rest| rest.split_once(':'))
+        .map(|(phase, _)| phase)
+        .collect();
+    assert_eq!(
+        phases,
+        [
+            "modules and names",
+            "types and holes",
+            "passes over the core",
+            "lower",
+            "emit",
+            "clang",
+            "total"
+        ],
+        "{err}"
     );
 }

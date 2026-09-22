@@ -1,0 +1,440 @@
+//! `lus build`, `lus run` and `lus dump rir`: a checked program lowered to the
+//! runtime IR, and from there through LLVM IR and `clang` to an executable.
+//!
+//! The three share one path up to the runtime IR: every error of `check`
+//! stops it, then `main` is found among the definitions of the file, then
+//! the lowering runs from it (`lang.md` 5). Every diagnostic goes to standard
+//! error, since standard output is the program's under `run` and the text of
+//! the IR under `dump rir`.
+
+use std::ffi::OsStr;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use lus_backend::driver::{self, BuildJob, Clang, OptLevel};
+use lus_backend::layout::Target;
+use lus_backend::llvm::{EmitOptions, emit};
+use lus_backend::lower::lower;
+use lus_backend::rir::Program;
+use lus_backend::rir::print::print_program;
+use lus_core::ids::{GlobalId, Name};
+use lus_diag::diagnostic::{Diagnostic, sort};
+use lus_diag::span::Loc;
+use lus_elab::{Elaboration, Session, elaborate};
+
+use crate::args::{Build, Entry, Format};
+use crate::{Clock, Settings, all_diagnostics, files, not_checked, output, session_of, status};
+
+/// How long `lus run` lets a program run. The driver needs a limit; this one
+/// is a year, which no program run by hand reaches.
+const RUN_LIMIT: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+
+/// The machine a build is for when `--target` does not say: this one, or
+/// `arm64-apple` on a machine that is neither of the two targets.
+pub(crate) fn default_target() -> Target {
+    Target::host().unwrap_or(Target::Arm64Apple)
+}
+
+/// `lus build`: the executable, or an object file when the target is not this
+/// machine, since a program for another machine cannot be linked here.
+pub(crate) fn build(build: &Build, settings: &Settings, err: &mut dyn Write) -> u8 {
+    let mut clock = Clock::new();
+    let status = build_with(build, settings, &mut clock, err);
+    if build.timings {
+        clock.write(err);
+    }
+    status
+}
+
+/// The work of `build`, with the clock it laps.
+fn build_with(build: &Build, settings: &Settings, clock: &mut Clock, err: &mut dyn Write) -> u8 {
+    let target = build.target.unwrap_or_else(default_target);
+    let program = match lowered(&build.program, target, clock, err) {
+        Ok(program) => program,
+        Err(status) => return status,
+    };
+    let ir = match emitted(&program, target, build.attributes, err) {
+        Ok(ir) => ir,
+        Err(status) => return status,
+    };
+    clock.lap("emit");
+    let Some(clang) = found_clang(settings, err) else {
+        return 2;
+    };
+    let object_only = Target::host() != Some(target);
+    if object_only {
+        output::io_error(
+            err,
+            &build.out,
+            "the target is not this machine, so this is an object file and it is not linked",
+        );
+    }
+    let out = PathBuf::from(&build.out);
+    let built = if build.emit_ir {
+        // The driver writes the IR beside what it builds, which is where
+        // `--emit-ir` asks for it.
+        clang
+            .build(&job(&ir, out, target, object_only))
+            .map_err(|error| error.to_string())
+    } else {
+        build_elsewhere(&clang, &ir, &out, target, object_only)
+    };
+    clock.lap("clang");
+    match built {
+        Ok(()) => 0,
+        Err(message) => {
+            let _ = writeln!(err, "lus: {message}");
+            2
+        }
+    }
+}
+
+/// `lus run`: builds the program for this machine into a directory of its
+/// own, runs it and passes on what it wrote. The status is the program's.
+pub(crate) fn run(
+    entry: &Entry,
+    settings: &Settings,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    let Some(target) = Target::host() else {
+        let _ = writeln!(
+            err,
+            "lus: this machine is neither arm64 Apple nor x86-64 Linux, so no program can run on it"
+        );
+        return 2;
+    };
+    let mut clock = Clock::new();
+    let program = match lowered(entry, target, &mut clock, err) {
+        Ok(program) => program,
+        Err(status) => return status,
+    };
+    let ir = match emitted(&program, target, true, err) {
+        Ok(ir) => ir,
+        Err(status) => return status,
+    };
+    let Some(clang) = found_clang(settings, err) else {
+        return 2;
+    };
+    let dir = match Scratch::new() {
+        Ok(dir) => dir,
+        Err(message) => {
+            let _ = writeln!(err, "lus: {message}");
+            return 2;
+        }
+    };
+    let path = dir.path().join(program_name(&entry.file));
+    if let Err(error) = clang.build(&job(&ir, path.clone(), target, false)) {
+        let _ = writeln!(err, "lus: {error}");
+        return 2;
+    }
+    let ran = match driver::run(&path, RUN_LIMIT) {
+        Ok(ran) => ran,
+        Err(error) => {
+            let _ = writeln!(err, "lus: {error}");
+            return 2;
+        }
+    };
+    let _ = out.write_all(&ran.stdout);
+    let _ = err.write_all(&ran.stderr);
+    match ran.status {
+        // A status is one byte on every system this runs on, and it is what
+        // the program gave to `exit`.
+        Some(code) => u8::try_from(code & 0xff).unwrap_or(1),
+        None => {
+            let _ = writeln!(err, "lus: the program was killed by a signal");
+            1
+        }
+    }
+}
+
+/// `lus dump rir`: the runtime IR of the program, for this machine's target,
+/// in its text form.
+pub(crate) fn dump_rir(entry: &Entry, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    let mut clock = Clock::new();
+    match lowered(entry, default_target(), &mut clock, err) {
+        Ok(program) => {
+            let _ = write!(out, "{}", print_program(&program));
+            0
+        }
+        Err(status) => status,
+    }
+}
+
+/// Checks the program whose `main` the file defines and lowers it for
+/// `target`. Every error is written to `err` and gives the status the command
+/// ends with.
+fn lowered(
+    entry: &Entry,
+    target: Target,
+    clock: &mut Clock,
+    err: &mut dyn Write,
+) -> Result<Program, u8> {
+    let asked = files::printed_path(&entry.file);
+    let session = session_of(&entry.roots, std::slice::from_ref(&asked));
+    clock.lap("modules and names");
+    for input in session.input_errors() {
+        output::io_error(err, &input.path, &input.reason);
+    }
+    let mut run = elaborate(&session);
+    clock.lap("types and holes");
+    let passes = lus_elab::passes::run(&mut run);
+    clock.lap("passes over the core");
+    let diags = all_diagnostics(&session, &run, passes);
+    let skipped = not_checked(&session, &run);
+    let trouble = !session.input_errors().is_empty();
+    if trouble || !diags.is_empty() || !skipped.is_empty() {
+        output::write_diagnostics(err, &diags, &session.sources, Format::Text);
+        output::write_not_checked(err, &skipped);
+        output::write_count(err, diags.len());
+        // What was not checked always has an error behind it, but a build
+        // must not go on from a definition nobody checked.
+        return Err(status(trouble, diags.len().max(1)));
+    }
+    let Some(module) = session
+        .modules()
+        .iter()
+        .find(|module| session.path_of(module.id) == asked)
+    else {
+        output::io_error(
+            err,
+            &asked,
+            "is a directory, and a program is built from the one file that defines `main`",
+        );
+        return Err(2);
+    };
+    let Some((main, main_loc)) = main_of(&session, &run, module.id, module.file) else {
+        write_errors(err, &session, vec![crate::lowering::no_main(module.file)]);
+        return Err(1);
+    };
+    let global_name = qualified_names(&session, &run);
+    let texts = run.ctx().name_texts().to_vec();
+    let names = move |name: Name| {
+        texts
+            .get(name.0 as usize)
+            .cloned()
+            .unwrap_or_else(|| "_".to_string())
+    };
+    let info = run.check_info().clone();
+    let lowered = {
+        let (cx, levels) = run.ctx_mut().core_mut();
+        lower(cx, levels, &info, &names, &global_name, main, target)
+    };
+    clock.lap("lower");
+    lowered.map_err(|errors| {
+        let diags = errors
+            .iter()
+            .map(|error| crate::lowering::diagnostic(&run, main_loc, &global_name, error))
+            .collect();
+        write_errors(err, &session, diags);
+        1
+    })
+}
+
+/// Writes errors in the order a run reports them, and their count.
+fn write_errors(err: &mut dyn Write, session: &Session, mut diags: Vec<Diagnostic>) {
+    sort(&mut diags, &session.file_order());
+    output::write_diagnostics(err, &diags, &session.sources, Format::Text);
+    output::write_count(err, diags.len());
+}
+
+/// The global of the definition `main` of a module, and where it writes its
+/// name.
+fn main_of(
+    session: &Session,
+    run: &Elaboration,
+    module: lus_elab::ModuleId,
+    file: lus_diag::span::FileId,
+) -> Option<(GlobalId, Loc)> {
+    let defined = run
+        .definitions()
+        .iter()
+        .find(|defined| defined.module == module && run.ctx().text_of(defined.name) == "main")?;
+    let span = session
+        .items(module)
+        .get(defined.item.index as usize)
+        .map_or(lus_diag::span::Span::empty(0), |item| item.name.span);
+    Some((defined.global, Loc::new(file, span)))
+}
+
+/// The qualified name of every global, `module.name`, by its number. The
+/// lowering names the functions of the program from these.
+fn qualified_names(session: &Session, run: &Elaboration) -> impl Fn(GlobalId) -> String + use<> {
+    let signature = run.ctx().cx().signature();
+    let mut qualified = vec![String::new(); signature.global_count() as usize];
+    for declared in run.declared() {
+        let module = session.name_of(declared.module);
+        for index in declared.globals.0..declared.globals.1 {
+            let bare = signature
+                .global(GlobalId::new(index))
+                .map_or_else(String::new, |decl| run.ctx().text_of(decl.name));
+            if let Some(slot) = qualified.get_mut(index as usize) {
+                *slot = format!("{module}.{bare}");
+            }
+        }
+    }
+    move |id: GlobalId| {
+        qualified
+            .get(id.index() as usize)
+            .cloned()
+            .unwrap_or_default()
+    }
+}
+
+/// The LLVM IR of a lowered program. The lowering gives only programs that
+/// verify and have a layout, so a refusal here is a defect of the compiler.
+fn emitted(
+    program: &Program,
+    target: Target,
+    attributes: bool,
+    err: &mut dyn Write,
+) -> Result<String, u8> {
+    emit(program, target, EmitOptions { facts: attributes }).map_err(|error| {
+        let _ = writeln!(
+            err,
+            "lus: internal error: no LLVM IR for the program: {error}"
+        );
+        3
+    })
+}
+
+/// The C compiler, with a warning when its version cannot be known to be
+/// supported, or `None` after the error has been written.
+fn found_clang(settings: &Settings, err: &mut dyn Write) -> Option<Clang> {
+    match Clang::find_with(settings.clang.as_deref()) {
+        Ok(clang) => {
+            if let Some(warning) = clang.version_warning() {
+                let _ = writeln!(err, "lus: warning: {warning}");
+            }
+            Some(clang)
+        }
+        Err(error) => {
+            let _ = writeln!(err, "lus: {error}");
+            None
+        }
+    }
+}
+
+/// One build at `-O2`, the level a program is built at.
+fn job(ir: &str, out: PathBuf, target: Target, object_only: bool) -> BuildJob<'_> {
+    BuildJob {
+        ir,
+        extra_c: &[],
+        out,
+        target,
+        opt: OptLevel::O2,
+        object_only,
+    }
+}
+
+/// Builds in a directory of its own and copies the result to `out`, so that
+/// the IR the driver writes beside what it builds is not left beside `out`.
+fn build_elsewhere(
+    clang: &Clang,
+    ir: &str,
+    out: &Path,
+    target: Target,
+    object_only: bool,
+) -> Result<(), String> {
+    let dir = Scratch::new()?;
+    let made = dir
+        .path()
+        .join(out.file_name().unwrap_or(OsStr::new("program")));
+    clang
+        .build(&job(ir, made.clone(), target, object_only))
+        .map_err(|error| error.to_string())?;
+    if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("{}: cannot make the directory: {error}", parent.display()))?;
+    }
+    // A copy and not a rename: the temporary directory may be on another
+    // file system. The copy keeps the permission to execute.
+    fs::copy(&made, out).map_err(|error| format!("{}: cannot write: {error}", out.display()))?;
+    Ok(())
+}
+
+/// The name of the executable `run` builds: the name of the file without its
+/// `.lus`.
+fn program_name(file: &str) -> String {
+    Path::new(file)
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or_else(|| "program".to_string())
+}
+
+/// A directory of its own under the temporary directory of the system, taken
+/// away with what is in it when it is dropped.
+struct Scratch {
+    path: PathBuf,
+}
+
+/// Tells apart the directories one process makes.
+static MADE: AtomicU64 = AtomicU64::new(0);
+
+impl Scratch {
+    /// Makes a fresh directory. A name that is taken, by another process or an
+    /// earlier run, is passed over for the next.
+    fn new() -> Result<Scratch, String> {
+        let base = std::env::temp_dir();
+        let mut last = String::new();
+        for _ in 0..16 {
+            let number = MADE.fetch_add(1, Ordering::Relaxed);
+            let path = base.join(format!("lus-{}-{number}", std::process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => return Ok(Scratch { path }),
+                Err(error) => {
+                    last = format!("{}: cannot make the directory: {error}", path.display())
+                }
+            }
+        }
+        Err(last)
+    }
+
+    /// The directory.
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_program_run_builds_is_named_after_its_file() {
+        assert_eq!(program_name("examples/hello.lus"), "hello");
+        assert_eq!(program_name("main.lus"), "main");
+        assert_eq!(program_name(""), "program");
+    }
+
+    #[test]
+    fn a_scratch_directory_is_fresh_and_goes_away() {
+        let (one, other) = match (Scratch::new(), Scratch::new()) {
+            (Ok(one), Ok(other)) => (one, other),
+            _ => panic!("cannot make a temporary directory"),
+        };
+        assert_ne!(one.path(), other.path());
+        assert!(one.path().is_dir());
+        let path = one.path().to_path_buf();
+        drop(one);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn the_default_target_is_this_machine_when_it_is_one_of_the_two() {
+        match Target::host() {
+            Some(host) => assert_eq!(default_target(), host),
+            None => assert_eq!(default_target(), Target::Arm64Apple),
+        }
+    }
+}

@@ -1,0 +1,256 @@
+//! The programs of `compiler/tests/build/`, through the command: each
+//! `NAME/main.lus` is built with `lus build`, with the facts of its proofs
+//! and without them (`--no-attributes`), on this machine's target, and run.
+//! What it prints and the status it ends with are its `NAME.expected`. What
+//! `lus dump rir` prints of it is its `NAME.rir`.
+//!
+//! `clang` is never skipped. A machine with no `clang` fails these tests with
+//! the driver's message, which says where to put one.
+//!
+//! Write `LUS_BLESS=1` in the environment to record the `.rir` snapshots
+//! again, and read each one against its program before it is kept.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use lus_backend::driver::{Clang, RunResult, run};
+use lus_testkit::{repo_root, snapshot};
+
+/// The programs the command cannot build yet, each with the code of the
+/// first error it gives. The test asserts this list is exact.
+const WAITS: &[(&str, &str)] = &[];
+
+/// The time a program gets before it is killed. Every program of the folder
+/// takes a fraction of a second; the limit only keeps a loop from hanging the
+/// suite.
+const LIMIT: Duration = Duration::from_secs(20);
+
+/// Where the programs are.
+fn cases_dir() -> PathBuf {
+    repo_root().join("compiler").join("tests").join("build")
+}
+
+/// The name of every program, in order.
+fn cases() -> Vec<String> {
+    let dir = cases_dir();
+    let listing =
+        fs::read_dir(&dir).unwrap_or_else(|error| panic!("cannot read {}: {error}", dir.display()));
+    let mut found: Vec<String> = listing
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().join("main.lus").is_file())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    found.sort();
+    found
+}
+
+/// The file of a program, as the command is given it.
+fn main_of(name: &str) -> String {
+    cases_dir()
+        .join(name)
+        .join("main.lus")
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// The root the programs import the library from.
+fn std_root() -> String {
+    repo_root().join("std").to_string_lossy().into_owned()
+}
+
+/// Runs the command on these arguments and gives the status, the standard
+/// output and the standard error.
+fn call(args: &[&str]) -> (u8, String, String) {
+    let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let status = lus_cli::run(&args, &mut out, &mut err);
+    (
+        status,
+        String::from_utf8(out).unwrap_or_default(),
+        String::from_utf8(err).unwrap_or_default(),
+    )
+}
+
+/// A fresh directory of this test, under the one Cargo gives the test binary.
+fn scratch(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("build")
+        .join(name);
+    // A stale program of an earlier run would be run as this one.
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir)
+        .unwrap_or_else(|error| panic!("cannot make {}: {error}", dir.display()));
+    dir
+}
+
+/// The C compiler, or the test fails with the message the driver wrote. A
+/// missing `clang` is a failure, never a skip.
+fn require_clang() {
+    if let Err(error) = Clang::find() {
+        panic!("{error}");
+    }
+}
+
+/// The code of the first error the command wrote, as `LUSnnnn`.
+fn first_code(err: &str) -> String {
+    err.split("error[")
+        .nth(1)
+        .and_then(|rest| rest.split(']').next())
+        .unwrap_or("no code")
+        .to_string()
+}
+
+/// What a `NAME.expected` file holds: everything the program printed, then a
+/// last line with its status.
+fn transcript(result: &RunResult) -> String {
+    let mut text = String::from_utf8_lossy(&result.stdout).into_owned();
+    match result.status {
+        Some(status) => text.push_str(&format!("exit {status}\n")),
+        None => text.push_str("killed by a signal\n"),
+    }
+    text
+}
+
+/// Builds one program with the command, with or without the facts, runs it,
+/// and says what went wrong, if anything. A build that fails gives the code of
+/// its first error, which is how a program waits.
+fn build_and_run(dir: &Path, name: &str, attributes: bool) -> Result<String, BuildFailed> {
+    let variant = if attributes { "facts" } else { "no-facts" };
+    let out = dir.join(format!("{name}-{variant}"));
+    let out_arg = out.to_string_lossy().into_owned();
+    let root = std_root();
+    let file = main_of(name);
+    let mut args = vec!["build", "--root", root.as_str(), "-o", out_arg.as_str()];
+    if !attributes {
+        args.push("--no-attributes");
+    }
+    args.push(file.as_str());
+    let (status, _, err) = call(&args);
+    if status != 0 {
+        return Err(BuildFailed {
+            code: first_code(&err),
+            said: format!("{name} ({variant}) did not build, status {status}:\n{err}"),
+        });
+    }
+    let ran = run(&out, LIMIT).map_err(|error| BuildFailed {
+        code: "no code".to_string(),
+        said: format!("{name} ({variant}) did not run: {error}"),
+    })?;
+    Ok(transcript(&ran))
+}
+
+/// A program the command did not build: the code of its first error and all
+/// that it said.
+struct BuildFailed {
+    code: String,
+    said: String,
+}
+
+#[test]
+fn every_program_builds_and_runs_as_expected_with_and_without_facts() {
+    require_clang();
+    let dir = scratch("programs");
+    let mut waiting: Vec<(String, String)> = Vec::new();
+    let mut failures: Vec<String> = Vec::new();
+    for name in cases() {
+        let expected = fs::read_to_string(cases_dir().join(format!("{name}.expected")))
+            .unwrap_or_else(|error| panic!("{name}.expected: {error}"));
+        for attributes in [true, false] {
+            match build_and_run(&dir, &name, attributes) {
+                Ok(got) if got == expected => {}
+                Ok(got) => failures.push(format!(
+                    "{name} (attributes: {attributes}) printed\n{got}and not\n{expected}"
+                )),
+                Err(failed) => {
+                    let waits = WAITS
+                        .iter()
+                        .any(|(wait, code)| *wait == name && *code == failed.code);
+                    if !waits {
+                        failures.push(failed.said);
+                    }
+                    if attributes {
+                        waiting.push((name.clone(), failed.code));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    let wanted: Vec<(String, String)> = WAITS
+        .iter()
+        .map(|(name, code)| (name.to_string(), code.to_string()))
+        .collect();
+    assert_eq!(
+        waiting, wanted,
+        "the list of programs that wait is not exact"
+    );
+}
+
+#[test]
+fn dump_rir_of_every_program_is_its_snapshot() {
+    let root = std_root();
+    let mut failures: Vec<String> = Vec::new();
+    for name in cases() {
+        let file = main_of(&name);
+        let (status, out, err) = call(&["dump", "rir", "--root", &root, &file]);
+        if status != 0 {
+            if !WAITS.iter().any(|(wait, _)| *wait == name) {
+                failures.push(format!("{name}: status {status}\n{err}"));
+            }
+            continue;
+        }
+        assert!(err.is_empty(), "{name}: {err}");
+        let path = cases_dir().join(format!("{name}.rir"));
+        // A program that has no snapshot yet gets one only when it is
+        // blessed; the others are compared.
+        if path.is_file() || std::env::var_os("LUS_BLESS").is_some() {
+            snapshot(&path, &out);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+#[test]
+fn hello_and_rc_main_are_among_the_programs() {
+    let found = cases();
+    for name in ["hello", "rc_main"] {
+        assert!(found.iter().any(|case| case == name), "{name}");
+    }
+    assert!(found.len() >= 14, "{found:?}");
+}
+
+#[test]
+fn run_passes_the_output_and_the_status_of_the_program_on() {
+    require_clang();
+    let root = std_root();
+    let hello = main_of("hello");
+    let (status, out, err) = call(&["run", "--root", &root, &hello]);
+    assert_eq!(status, 0, "{err}");
+    assert_eq!(out, "hello\nworld\n");
+    // A program that aborts ends with its own status, and `run` with it.
+    let aborts = main_of("a_match_with_no_branch_after_abort");
+    let (status, out, err) = call(&["run", "--root", &root, &aborts]);
+    assert_eq!(status, 1, "{err}");
+    assert_eq!(out, "before\n");
+}
+
+#[test]
+fn the_examples_that_define_main_run() {
+    require_clang();
+    let repo = repo_root();
+    let root = std_root();
+    let hello = repo
+        .join("examples/hello.lus")
+        .to_string_lossy()
+        .into_owned();
+    let (status, out, err) = call(&["run", "--root", &root, &hello]);
+    assert_eq!((status, out.as_str()), (0, "hello\nworld\n"), "{err}");
+    let rc_main = repo
+        .join("examples/rc_main.lus")
+        .to_string_lossy()
+        .into_owned();
+    let (status, out, err) = call(&["run", "--root", &root, &rc_main]);
+    assert_eq!((status, out.as_str()), (0, ""), "{err}");
+}
