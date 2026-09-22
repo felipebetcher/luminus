@@ -157,6 +157,17 @@ pub fn term_may_not_end_at(
             in_terms(store, info, fields, next)
         }
         Term::Proj(base, _, _) => term_may_not_end_at(store, info, base, next),
+        // A permission put together again holds the type of the record, the
+        // address, the state and one permission for each cell.
+        Term::Join(id) => {
+            let data = store.join_data(id).ok_or(CoreError::BadId)?;
+            for part in [data.record, data.ptr, data.state] {
+                if let Some(origin) = term_may_not_end_at(store, info, part, next)? {
+                    return Ok(Some(origin));
+                }
+            }
+            in_terms(store, info, data.perms, next)
+        }
         Term::Match(id) => {
             let data = store.match_data(id).ok_or(CoreError::BadId)?;
             for part in [data.scrutinee, data.motive] {

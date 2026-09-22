@@ -30,6 +30,7 @@ use lus_syntax::ast::{Ident, Pat, PatId, StmtId};
 use crate::closest::closest;
 use crate::ctx::{Ctx, Opened, OpenedField, Position};
 use crate::error::{Elab, ElabError};
+use crate::memory_path;
 use crate::path::{self, Field, MAX_PATH};
 
 /// What a tuple value answers when its place asks for no tuple type. It is
@@ -214,7 +215,7 @@ fn local_value(ctx: &mut Ctx, origin: Origin, level: Lvl) -> Elab<(TermId, Value
 /// together again (`lang.md` 2.10). A rebind of `v.inner.f` after `v.inner`
 /// was replaced whole opens a record on the local that holds `v.inner`, and
 /// every read of `v.inner` has to see it.
-fn rebound_value(
+pub(crate) fn rebound_value(
     ctx: &mut Ctx,
     origin: Origin,
     level: Lvl,
@@ -295,6 +296,7 @@ fn place_of(ctx: &mut Ctx, pat: PatId, origin: Origin) -> Elab<Place> {
         return Err(ElabError::Core(CoreError::Malformed));
     };
     for name in before {
+        no_address(ctx, &ty, *name)?;
         let field = path::field_by_name(ctx, &ty, &value, *name)?;
         place
             .steps
@@ -320,11 +322,22 @@ fn place_of(ctx: &mut Ctx, pat: PatId, origin: Origin) -> Elab<Place> {
             }
         }
     }
+    no_address(ctx, &ty, *last)?;
     let field = path::field_by_name(ctx, &ty, &value, *last)?;
     place
         .steps
         .push((field.number, width_of(ctx, &ty, &value)?));
     Ok(place)
+}
+
+/// A rebind of a field of an address is LUS2011: an address is read, and what
+/// the cell holds is written through a permission (`lang.md` 2.10).
+fn no_address(ctx: &mut Ctx, ty: &Value, field: Ident) -> Elab<()> {
+    let forced = ctx.force(ty)?;
+    if memory_path::is_an_address(ctx, &forced) {
+        return Err(memory_path::address_is_not_rebound(ctx, field));
+    }
+    Ok(())
 }
 
 /// The local at the head of a path, with its term, its value and its type. A
@@ -354,6 +367,11 @@ fn root_of(ctx: &Ctx, term: TermId) -> Elab<Lvl> {
 /// out as that many original fields.
 fn width_of(ctx: &mut Ctx, ty: &Value, value: &Value) -> Elab<usize> {
     let forced = ctx.force(ty)?;
+    // A permission is opened at the fields of the record in the cell
+    // (`lang.md` 2.10).
+    if let Some(width) = memory_path::width_of(ctx, &forced)? {
+        return Ok(width);
+    }
     let found = path::fields_of(ctx, &forced, value)?;
     Ok(found.map_or(0, |fields| fields.len()))
 }
@@ -417,7 +435,7 @@ struct Record<'a> {
 /// its type applied to the fields as they are now, or the tuple of them
 /// (`lang.md` 2.10). `at` is the value the original fields are read from, the
 /// type of the record, and the type its place asks for when there is one.
-fn whole(
+pub(crate) fn whole(
     ctx: &mut Ctx,
     origin: Origin,
     base: TermId,
@@ -439,9 +457,14 @@ fn whole(
             record_whole(ctx, origin, &record, type_con, &args)
         }
         Value::TupleTy(..) => tuple_whole(ctx, origin, &record, ty, expected),
-        // A record is only opened once a path was read on it, and a path needs
-        // one of those two types.
-        _ => Err(ElabError::Core(CoreError::Malformed)),
+        // A permission over a record is the permissions over its fields
+        // joined again (`lang.md` 2.10).
+        _ => match memory_path::permission_of(ctx, &forced) {
+            Some(cell) => memory_path::join_whole(ctx, origin, (base, base_value), opened, &cell),
+            // A record is only opened once a path was read on it, and a path
+            // needs one of those types.
+            None => Err(ElabError::Core(CoreError::Malformed)),
+        },
     }
 }
 

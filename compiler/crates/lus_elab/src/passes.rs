@@ -438,6 +438,12 @@ fn children(store: &TermStore, term: &Term, todo: &mut Vec<TermId>) {
                 todo.push(data.goal);
             }
         }
+        Term::Join(id) => {
+            if let Some(data) = store.join_data(id) {
+                todo.extend([data.record, data.ptr, data.state]);
+                terms(data.perms, todo);
+            }
+        }
     }
 }
 

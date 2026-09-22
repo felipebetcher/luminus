@@ -522,8 +522,8 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("machine", "eq_u64", Builtin::Global(id)) => builtins.eq_u64 = Some(id),
         // The type of a string literal (`lang.md` 2.11).
         ("effects", "Str", Builtin::Global(id)) => builtins.str_type = Some(id),
-        // A record in memory is reached through one of these two, and a path
-        // on either is not built yet (`lang.md` 2.10).
+        // A record in memory is its fields in memory, and these are the two
+        // names the checker knows that by (`lang.md` 2.10).
         ("memory", "Ptr", Builtin::Global(id)) => builtins.ptr = Some(id),
         ("memory", "CellPerm", Builtin::Global(id)) => builtins.cell_perm = Some(id),
         ("memory", "CellState", Builtin::Type(id)) => builtins.cell_state = Some(id),

@@ -1,9 +1,11 @@
 exit 1
-error[LUS9001]: this compiler cannot check this yet: this compiler cannot check a path on a pointer yet
-   --> examples/chain.lus:128:51
+error[LUS2001]: type mismatch: expected `Chain(after, tail'1)`, found `Chain(next, tail)`
+   --> examples/chain.lus:138:32
     |
-128 |     (item, item_same, perm.item) = read(pile.head.item, perm.item, copy_u64);
-    |                                                   ^^^^
-    = what: a path on a pointer
+138 |     rest: Chain(after, tail) = rest;
+    |                                ^^^^
+    = expected: Chain(after, tail'1)
+    = found: Chain(next, tail)
+    = difference: at = argument 0, expected = after, found = next
 not checked: chain.free (mentions pop)
 1 error

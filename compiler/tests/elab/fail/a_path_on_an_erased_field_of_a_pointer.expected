@@ -1,0 +1,9 @@
+error[LUS2011]: a value has no such field: the field `tag` has no path in memory: it is erased, so it occupies no cell
+  --> compiler/tests/elab/fail/a_path_on_an_erased_field_of_a_pointer/main.lus:11:9
+   |
+11 |     ptr.tag;   //~ ERROR LUS2011
+   |         ^^^
+   = name: tag
+   = reason: it is erased, so it occupies no cell
+   = fields: item
+1 error

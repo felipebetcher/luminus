@@ -718,15 +718,17 @@ fn the_unbounded_loop_of_the_library_elaborates() {
 }
 
 #[test]
-fn the_loop_of_the_library_over_a_structure_leaves_only_the_path_on_a_pointer() {
+fn the_loop_of_the_library_over_a_structure_leaves_only_the_types_to_make_equal() {
     // `free` walks a `Stack` with the length of what is left as its measure.
-    // What is left in that file is the path on a `Ptr`, which needs the
-    // layout rules of `lang.md` 3.3.
+    // The paths on the pointer and on the permission check (`lang.md` 2.10).
+    // What is left is the chain that comes back at the address that was read:
+    // the two addresses are equal and the types are not made equal yet
+    // (`lang.md` 3.4).
     let found = library(&["chain.lus"]);
     assert_eq!(found.len(), 1, "{found:#?}");
     let only = found.first().cloned().unwrap_or_default();
-    assert!(only.starts_with("LUS9001"), "{only}");
-    assert!(only.contains("a path on a pointer"), "{only}");
+    assert!(only.starts_with("LUS2001"), "{only}");
+    assert!(only.contains("Chain(after, tail"), "{only}");
 }
 
 // ---- a prelude that lacks what a `decreases` needs ---------------------------

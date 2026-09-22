@@ -910,6 +910,17 @@ impl<'a> Walk<'a> {
                 }
             }
             Term::Proj(base, _, _) => self.term(base, after, next)?,
+            // Every part of a permission put together again is a value the
+            // `Join` holds, and none of them is in tail position.
+            Term::Join(join_id) => {
+                let data = self.cx.store().join_data(join_id).ok_or(CoreError::BadId)?;
+                for part in [data.record, data.ptr, data.state] {
+                    self.term(part, after, next)?;
+                }
+                for perm in self.cx.store().terms(data.perms).to_vec() {
+                    self.term(perm, after, next)?;
+                }
+            }
             // A decided hole holds a goal and no call, so there is no
             // recursion to find in it.
             Term::TypeCon(_)

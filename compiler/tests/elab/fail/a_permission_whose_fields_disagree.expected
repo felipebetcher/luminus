@@ -1,0 +1,7 @@
+error[LUS2001]: type mismatch: this permission is neither initialised nor empty as a whole
+  --> compiler/tests/elab/fail/a_permission_whose_fields_disagree/main.lus:18:5
+   |
+18 |     perm;   //~ ERROR LUS2001
+   |     ^^^^
+   = fields: item is uninit, next is init(second)
+1 error

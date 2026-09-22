@@ -1,0 +1,9 @@
+error[LUS2011]: a value has no such field: the field `rest` has no path in memory: its type mentions the earlier field `len`, and an address does not say what that field holds
+  --> compiler/tests/elab/fail/a_path_on_a_field_that_depends_on_another/main.lus:15:16
+   |
+15 |     rest = ptr.rest;   //~ ERROR LUS2011
+   |                ^^^^
+   = name: rest
+   = reason: its type mentions the earlier field `len`, and an address does not say what that field holds
+   = fields: len
+1 error

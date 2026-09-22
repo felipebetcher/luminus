@@ -1,0 +1,9 @@
+error[LUS2001]: type mismatch: the field `ok` of the record in the cell no longer fits: it is `Proof(first)` and the record asks for `Proof(other)`
+  --> compiler/tests/elab/fail/a_field_of_a_cell_that_no_longer_fits/main.lus:24:5
+   |
+24 |     perm;   //~ ERROR LUS2001
+   |     ^^^^
+   = expected: Proof(other)
+   = found: Proof(first)
+   = path: ok
+1 error

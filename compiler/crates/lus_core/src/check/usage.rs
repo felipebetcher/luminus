@@ -20,6 +20,7 @@
 
 use super::count::{Blame, Count, How, Made, Tree, Uses, mark_times};
 use super::ends::term_may_not_end_at;
+use super::memory;
 use super::typing::type_of_at;
 use super::typing::{
     Entered, Locals, callee_binders_at, enter_branch_at, field_type_at, leave_branch,
@@ -27,7 +28,8 @@ use super::typing::{
 use super::{CheckCode, CheckError, CheckInfo, Datum};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at, force_at, project_at};
-use crate::ids::{FixId, GlobalId, LetId, Lvl, Mark, MatchId, Name, Origin, TelescopeId, TermId};
+use crate::ids::{FixId, GlobalId, JoinId, LetId, Lvl, Mark, MatchId, Name, Origin};
+use crate::ids::{TelescopeId, TermId};
 use crate::level::LevelGraph;
 use crate::store::TermStore;
 use crate::term::{BranchData, FixData, FixKind, MatchData, Range, Term};
@@ -458,6 +460,10 @@ impl<'a> Walk<'a> {
                 self.tuple(ty, fields, scale, next)?;
                 Ok(Flow::Normal)
             }
+            Term::Join(id) => {
+                self.join(id, scale, next)?;
+                Ok(Flow::Normal)
+            }
             Term::Let(id) => self.binding(id, origin, scale, next),
             Term::Match(id) => self.match_on(id, origin, scale, next),
             Term::Lam(telescope, body) => {
@@ -771,6 +777,21 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
+    /// A permission over a record, from the permissions over its fields
+    /// (`lang.md` 2.10): each of them is used where the whole is. The record,
+    /// the address and the state say what the permission is over, which is a
+    /// type and an erased position.
+    fn join(&mut self, id: JoinId, scale: Mark, rec: u32) -> Result<(), CoreError> {
+        let data = self.cx.store().join_data(id).ok_or(CoreError::BadId)?;
+        for part in [data.record, data.ptr, data.state] {
+            self.erased_position(part, rec)?;
+        }
+        for perm in self.cx.store().terms(data.perms).to_vec() {
+            self.count(perm, scale, rec)?;
+        }
+        Ok(())
+    }
+
     // ---- bindings ----------------------------------------------------------
 
     /// A `Let` (`lang.md` 1.2): the body is counted first with the binding in
@@ -926,7 +947,25 @@ impl<'a> Walk<'a> {
     /// The name and the mark of each field of a record type: a tuple, or a
     /// type with one constructor that refines no index (`lang.md` 2.10).
     fn record_binders(&self, ty: &Value, rec: u32) -> Result<Vec<(Name, Mark)>, CoreError> {
-        let telescope = match force_at(self.cx, ty.clone(), rec)? {
+        let forced = force_at(self.cx, ty.clone(), rec)?;
+        // A record in memory is its fields in memory (`lang.md` 2.10): the
+        // fields of an address and of a permission are the fields of the
+        // record in the cell, each at what a path on it stands at.
+        if let Some(found) = memory::memory_of(self.cx, &forced) {
+            let record = memory::record_of(&found).clone();
+            let fields =
+                memory::declared_fields(self.cx, &record, rec)?.ok_or(CoreError::Malformed)?;
+            let mark = memory::mark_of(&found);
+            return Ok(fields
+                .into_iter()
+                .map(|(name, declared)| match declared {
+                    // An erased field is no part of the record in the cell.
+                    Mark::Erased => (name, Mark::Erased),
+                    _ => (name, mark),
+                })
+                .collect());
+        }
+        let telescope = match forced {
             Value::TupleTy(closure, _) => closure.telescope,
             Value::TypeCon(id, _) => {
                 let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
@@ -1802,6 +1841,11 @@ fn children(store: &TermStore, node: Term) -> Result<Vec<TermId>, CoreError> {
             parts.extend(terms(fields)?);
         }
         Term::Proj(base, _, _) => parts.push(base),
+        Term::Join(id) => {
+            let data = store.join_data(id).ok_or(CoreError::BadId)?;
+            parts.extend([data.record, data.ptr, data.state]);
+            parts.extend(terms(data.perms)?);
+        }
         Term::Match(id) => {
             let data = store.match_data(id).ok_or(CoreError::BadId)?;
             parts.extend([data.scrutinee, data.motive]);

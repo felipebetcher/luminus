@@ -1,0 +1,12 @@
+// An ArrayPerm has no paths: its cells are reached with `at` (lang.md 2.10).
+
+import memory (Ptr, ArrayPerm, CellState);
+
+read_one = function (
+    * base: Ptr(u64),
+    cells: List(CellState(u64)),
+    1 perm: ArrayPerm(u64, base, cells, whole),
+) -> Ptr(u64) {
+    one = perm.first;   //~ ERROR LUS2011
+    base;
+};

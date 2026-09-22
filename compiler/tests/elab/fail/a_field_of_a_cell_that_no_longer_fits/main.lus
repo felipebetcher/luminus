@@ -1,0 +1,25 @@
+// Writing one field is for fields nothing else depends on (lang.md 2.10):
+// after a new `len`, the `ok` the cell still holds speaks of the old one, so
+// the record does not hold together and the whole permission does not check.
+
+import memory (Ptr, CellPerm, write, clear_cell);
+
+Proof = type Proof(n: u64) {
+    done;
+};
+
+Counted = type Counted {
+    counted(* len: u64, * ok: Proof(len));
+};
+
+change = function (
+    * ptr: Ptr(Counted),
+    * first: u64,
+    * other: u64,
+    * ok: Proof(first),
+    * fresh: Proof(other),
+    1 perm: CellPerm(Counted, ptr, init(counted(first, ok)), whole),
+) -> CellPerm(Counted, ptr, init(counted(other, fresh)), whole) {
+    perm.len = write(ptr.len, clear_cell(perm.len, copy_u64), other);
+    perm;   //~ ERROR LUS2001
+};

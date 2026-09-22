@@ -724,6 +724,33 @@ impl Conversion<'_> {
             {
                 self.list(at, (left, right), (left_args, right_args), Step::Argument)
             }
+            // Two permissions over one cell are the same permission when the
+            // permissions over the fields are (`lang.md` 2.10). The record and
+            // the state say what the cell held when it was opened, which two
+            // equal permissions may have reached by different roads.
+            (Value::Join(left_join), Value::Join(right_join)) => {
+                if left_join.perms.len() != right_join.perms.len()
+                    || left_join
+                        .perms
+                        .iter()
+                        .zip(&right_join.perms)
+                        .any(|((had, _), (found, _))| had != found)
+                {
+                    return Ok(self.different(left, right));
+                }
+                let address = self.step(Step::Scrutinee, |run| {
+                    run.values(at, &left_join.ptr, &right_join.ptr)
+                })?;
+                let mut places = Places::default();
+                if let Some(settled) = places.add(address) {
+                    return Ok(settled);
+                }
+                let held: Vec<Value> = left_join.perms.iter().map(|(_, it)| it.clone()).collect();
+                let theirs: Vec<Value> =
+                    right_join.perms.iter().map(|(_, it)| it.clone()).collect();
+                let fields = self.list(at, (left, right), (&held, &theirs), Step::Field)?;
+                Ok(places.add(fields).unwrap_or_else(|| places.done()))
+            }
             (Value::Nat(left_number), Value::Nat(right_number)) => {
                 Ok(self.answer(left_number == right_number, left, right))
             }

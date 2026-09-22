@@ -1,0 +1,17 @@
+// An address does not say what the earlier fields hold, so a field whose type
+// mentions one of them has no path (lang.md 2.10).
+
+import memory (Ptr);
+
+Tagged = type Tagged(n: u64) {
+    tagged(* value: u64);
+};
+
+Node = type Node {
+    node(* len: u64, * rest: Tagged(len));
+};
+
+address = function (* ptr: Ptr(Node)) -> Ptr(u64) {
+    rest = ptr.rest;   //~ ERROR LUS2011
+    ptr.len;
+};

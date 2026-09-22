@@ -8,6 +8,9 @@
 //! (`lang.md` 2.10), or the self name of a tuple type, whose fields are
 //! variables of the context and no projection at all.
 //!
+//! A base whose type is an address or a permission is a record in memory, and
+//! `memory_path.rs` says what its fields are.
+//!
 //! A field a rebind moved stands somewhere else, so `opened.rs` is asked
 //! first and this makes the projection only for a field that never moved.
 
@@ -15,7 +18,7 @@ use lus_core::error::CoreError;
 use lus_core::eval::{OpenBinder, open_telescope, project};
 use lus_core::ids::{CtorId, Ix, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::term::{LetData, Term};
-use lus_core::value::{Args, Closure, Env, Head, Value};
+use lus_core::value::{Args, Closure, Env, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::{Expr, ExprId, Ident};
@@ -24,6 +27,7 @@ use crate::closest::closest;
 use crate::ctx::{Ctx, LocalKind};
 use crate::error::{Elab, ElabError};
 use crate::expr::infer;
+use crate::memory_path;
 use crate::names::{self, PathHead};
 use crate::opened;
 
@@ -162,31 +166,13 @@ pub(crate) fn field_by_name(
     {
         return Ok(one.clone());
     }
-    // A pointer and a permission hold no field the source may read, and
-    // taking a record in memory apart needs "no size" (`lang.md` 2.10, 3.3),
-    // which the checker does not decide yet. So the path says so instead of
-    // naming fields that the type does not have.
-    if let Some(what) = a_memory_path(ctx, &forced) {
-        return Err(ElabError::not_built_yet(ctx.loc_of_span(field.span), what));
+    // A record in memory is its fields in memory (`lang.md` 2.10): a path on
+    // a pointer or on a permission reaches the field in the cell.
+    if let Some(found) = memory_path::field_by_name(ctx, &forced, field)? {
+        return Ok(found);
     }
     let names = field_names(ctx, &forced);
     Err(no_such_field(ctx, field, base_ty, &names))
-}
-
-/// What a path on a value of one of the two memory types is, when the base is
-/// one of them.
-fn a_memory_path(ctx: &Ctx, forced: &Value) -> Option<&'static str> {
-    let Value::Rigid(Head::Global(id), _) = forced else {
-        return None;
-    };
-    let builtins = ctx.cx().signature().builtins();
-    if builtins.ptr == Some(*id) {
-        return Some("a path on a pointer");
-    }
-    if builtins.cell_perm == Some(*id) {
-        return Some("a path on a permission");
-    }
-    None
 }
 
 /// Every field a value of this type has, with the type each one stands at on
@@ -438,7 +424,12 @@ fn field_names_of_levels(ctx: &Ctx, levels: &[Lvl]) -> Vec<String> {
 
 /// LUS2011: the type, and its fields when it has any, the closest first
 /// (`lang.md` section 10).
-fn no_such_field(ctx: &mut Ctx, field: Ident, ty: &Value, fields: &[String]) -> ElabError {
+pub(crate) fn no_such_field(
+    ctx: &mut Ctx,
+    field: Ident,
+    ty: &Value,
+    fields: &[String],
+) -> ElabError {
     let text = ctx.text(field.sym).to_string();
     let loc = ctx.loc_of_span(field.span);
     let names = ctx.names();

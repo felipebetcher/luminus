@@ -1,0 +1,8 @@
+error[LUS2007]: a path on a permission whose stored value is not taken apart: this permission holds `init(stored)`: take the value apart first
+  --> compiler/tests/elab/fail/a_path_on_a_stored_permission/main.lus:14:16
+   |
+14 |     one = perm.item;   //~ ERROR LUS2007
+   |                ^^^^
+   = state: init(stored)
+   = binding: node(item, next) = stored;
+1 error

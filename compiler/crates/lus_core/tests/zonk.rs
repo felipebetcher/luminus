@@ -972,6 +972,17 @@ fn metas_of_term(cx: &Cx, term: TermId, found: &mut Vec<MetaId>) {
             }
         }
         Term::Proj(base, _, _) => metas_of_term(cx, base, found),
+        // Every part of a permission over a record is part of the term.
+        Term::Join(id) => {
+            if let Some(data) = cx.store().join_data(id) {
+                for part in [data.record, data.ptr, data.state] {
+                    metas_of_term(cx, part, found);
+                }
+                for &perm in &cx.store().terms(data.perms).to_vec() {
+                    metas_of_term(cx, perm, found);
+                }
+            }
+        }
         // The goal of a decided hole is part of the term.
         Term::Decided(id) => {
             if let Some(data) = cx.store().decided(id) {

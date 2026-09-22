@@ -12,15 +12,16 @@
 //! that evaluation reads and quoting alone writes.
 
 use std::cell::Cell;
+use std::rc::Rc;
 
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::ids::{CtorId, FixId, GlobalId, Lvl, Mark, MatchId, MetaId, Name, TermId};
+use crate::ids::{CtorId, FixId, GlobalId, JoinId, Lvl, Mark, MatchId, MetaId, Name, TermId};
 use crate::meta::MetaStore;
 use crate::nat::{self, BigUint};
 use crate::signature::Signature;
 use crate::store::TermStore;
 use crate::term::{BranchData, MatchData, Term, Unfold};
-use crate::value::{Args, Closure, Elim, Env, Head, Lazy, Spine, UnfoldHead, Value};
+use crate::value::{Args, Closure, Elim, Env, Head, Joined, Lazy, Spine, UnfoldHead, Value};
 
 /// A variable that a `match` gave a definition.
 #[derive(Clone)]
@@ -324,6 +325,7 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
         // A decided hole has nothing to compute: it is a rigid head with no
         // spine, and a `match` on it is stuck.
         Term::Decided(id) => Ok(Value::Rigid(Head::Decided(id), Spine::new())),
+        Term::Join(id) => join_value(cx, env, id, next),
     }
 }
 
@@ -334,6 +336,27 @@ fn eval_list(cx: &Cx, env: &Env, terms: Vec<TermId>, depth: u32) -> Result<Args,
         values.push(eval_at(cx, env, term, depth)?);
     }
     Ok(Args::from(values))
+}
+
+/// A permission over a record in a cell: every part evaluated, with the
+/// number of the field each permission stands for (`lang.md` 2.10).
+fn join_value(cx: &Cx, env: &Env, id: JoinId, depth: u32) -> Result<Value, CoreError> {
+    let data = cx.store.join_data(id).ok_or(CoreError::BadId)?;
+    let terms = cx.store.terms(data.perms).to_vec();
+    let cells = cx.store.numbers(data.cells).to_vec();
+    if terms.len() != cells.len() {
+        return Err(CoreError::Malformed);
+    }
+    let mut perms = Vec::with_capacity(terms.len());
+    for (term, number) in terms.into_iter().zip(cells) {
+        perms.push((number, eval_at(cx, env, term, depth)?));
+    }
+    Ok(Value::Join(Rc::new(Joined {
+        record: eval_at(cx, env, data.record, depth)?,
+        ptr: eval_at(cx, env, data.ptr, depth)?,
+        state: eval_at(cx, env, data.state, depth)?,
+        perms,
+    })))
 }
 
 /// A shared run of no values.
@@ -626,6 +649,9 @@ pub fn project_at(
     }
     match value {
         Value::Tuple(_, fields) => at(&fields, field as usize),
+        // A field of a permission over a record is the permission over that
+        // field, which the `Join` holds (`lang.md` 2.10).
+        Value::Join(joined) => joined.perm(field).cloned().ok_or(CoreError::Malformed),
         Value::Ctor(id, args) => {
             // The parameters of the type come before the fields.
             let (params, _) = ctor_arity(cx, id)?;

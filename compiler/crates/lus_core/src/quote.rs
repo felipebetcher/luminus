@@ -22,7 +22,7 @@
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, apply_spine, close_body, eval_at, force_at, open_telescope};
 use crate::ids::{FixId, Lvl, MatchId, Origin, TelescopeId, TermId};
-use crate::term::{Binder, BranchData, FixData, MatchData, Term};
+use crate::term::{Binder, BranchData, FixData, JoinData, MatchData, Term};
 use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
 
 /// How much of a glued value a quoted term shows.
@@ -136,6 +136,29 @@ pub fn quote_at(
         }
         Value::U64(number) => Ok(add(cx, Term::U64(*number))),
         Value::Str(id) => Ok(add(cx, Term::Str(*id))),
+        // A permission put together again is written back as it stands: every
+        // part of it is a value of this scope (`lang.md` 2.10).
+        Value::Join(joined) => {
+            let record = quote_at(cx, depth, &joined.record, mode, next)?;
+            let ptr = quote_at(cx, depth, &joined.ptr, mode, next)?;
+            let state = quote_at(cx, depth, &joined.state, mode, next)?;
+            let mut terms = Vec::with_capacity(joined.perms.len());
+            let mut cells = Vec::with_capacity(joined.perms.len());
+            for (number, perm) in &joined.perms {
+                terms.push(quote_at(cx, depth, perm, mode, next)?);
+                cells.push(*number);
+            }
+            let perms = cx.store_mut().add_terms(&terms);
+            let cells = cx.store_mut().add_numbers(&cells);
+            let id = cx.store_mut().add_join(JoinData {
+                record,
+                ptr,
+                state,
+                perms,
+                cells,
+            });
+            Ok(add(cx, Term::Join(id)))
+        }
     }
 }
 

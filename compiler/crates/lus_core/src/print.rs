@@ -314,6 +314,23 @@ impl Printer<'_> {
             }
             Term::Match(id) => self.match_term(id, next),
             Term::Fix(id) => self.fix(id, next),
+            // A permission over a record is written as its fields joined
+            // again (`lang.md` 2.10). The record, the address and the state
+            // are in the type it is used at, so only the fields are shown.
+            Term::Join(id) => {
+                self.out.push_str("join(");
+                let perms = match self.store.join_data(id) {
+                    Some(data) => self.store.terms(data.perms).to_vec(),
+                    None => Vec::new(),
+                };
+                for (at, perm) in perms.iter().enumerate() {
+                    if at > 0 {
+                        self.out.push_str(", ");
+                    }
+                    self.term(*perm, Place::Top, next);
+                }
+                self.out.push(')');
+            }
             Term::Nat(id) => match self.store.nat(id) {
                 Some(value) => {
                     let _ = write!(self.out, "{value}");

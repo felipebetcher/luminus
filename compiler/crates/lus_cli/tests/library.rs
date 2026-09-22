@@ -52,9 +52,11 @@ const VEC_OWES: &[(&str, &str)] = &[
     ("LUS2001", "examples/vec.lus:338"),
 ];
 
-/// What `chain.lus` owes: the one path on a pointer (`lang.md` 2.10). `free`
-/// is not checked, because it mentions `pop`.
-const CHAIN_OWES: &[(&str, &str)] = &[("LUS9001", "examples/chain.lus:128")];
+/// What `chain.lus` owes: one mismatch that equal types owe (`lang.md` 3.4)
+/// at line 138. The chain that comes back is a chain from `next`, the address
+/// that was read is `after`, and the equation between the two is not read
+/// yet. `free` is not checked, because it mentions `pop`.
+const CHAIN_OWES: &[(&str, &str)] = &[("LUS2001", "examples/chain.lus:138")];
 
 /// What `rc.lus` owes: four runtime calls of `pool.new` and `pool.open`,
 /// axioms whose content has no size only by the hypothesis `flat`, which

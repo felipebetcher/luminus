@@ -28,7 +28,8 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at};
 use crate::ids::{CtorId, FixId, Lvl, MatchId, MetaId, TelescopeId, TermId, TypeConId};
 use crate::quote::{QuoteMode, quote_at};
-use crate::term::{Binder, BranchData, DecidedData, FixData, LetData, MatchData, Range, Term};
+use crate::term::{Binder, BranchData, DecidedData, FixData, JoinData, LetData, MatchData};
+use crate::term::{Range, Term};
 use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
 
 /// A copy of `term`, which stands under `depth` variables, with every solved
@@ -134,6 +135,30 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
                 return Ok(term);
             }
             add_like(cx, term, Term::Proj(zonked, field, name))
+        }
+        // A permission put together again: every part stands where the
+        // `Join` does, so none of them is zonked under a binder.
+        Term::Join(id) => {
+            let data = cx.store().join_data(id).ok_or(CoreError::BadId)?;
+            let record = zonk_at(cx, depth, data.record, next)?;
+            let ptr = zonk_at(cx, depth, data.ptr, next)?;
+            let state = zonk_at(cx, depth, data.state, next)?;
+            let perms = zonk_terms_at(cx, depth, data.perms, next)?;
+            if record == data.record
+                && ptr == data.ptr
+                && state == data.state
+                && perms == data.perms
+            {
+                return Ok(term);
+            }
+            let made = cx.store_mut().add_join(JoinData {
+                record,
+                ptr,
+                state,
+                perms,
+                cells: data.cells,
+            });
+            add_like(cx, term, Term::Join(made))
         }
         Term::Match(id) => zonk_match(cx, depth, term, id, next),
         Term::Fix(id) => zonk_fix(cx, depth, term, id, next),
@@ -459,6 +484,13 @@ fn unsolved_in_term(cx: &Cx, term: TermId, rec: u32) -> Option<MetaId> {
         Term::Tuple(ty, fields) => unsolved_in_term(cx, ty, next)
             .or_else(|| unsolved_in_terms(cx, cx.store().terms(fields), next)),
         Term::Proj(base, _, _) => unsolved_in_term(cx, base, next),
+        Term::Join(id) => {
+            let data = cx.store().join_data(id)?;
+            unsolved_in_term(cx, data.record, next)
+                .or_else(|| unsolved_in_term(cx, data.ptr, next))
+                .or_else(|| unsolved_in_term(cx, data.state, next))
+                .or_else(|| unsolved_in_terms(cx, cx.store().terms(data.perms), next))
+        }
         // The goal of a decided hole is part of the term: a goal with an
         // unknown left in it is a hole nothing settled.
         Term::Decided(id) => unsolved_in_term(cx, cx.store().decided(id)?.goal, next),
@@ -548,6 +580,19 @@ fn unsolved_in_value(cx: &Cx, value: &Value, rec: u32) -> Option<MetaId> {
             unsolved_in_closure(cx, closure, next)
         }
         Value::Tuple(_, fields) => unsolved_in_values(cx, fields, next),
+        Value::Join(joined) => {
+            let parts = [
+                joined.record.clone(),
+                joined.ptr.clone(),
+                joined.state.clone(),
+            ];
+            unsolved_in_values(cx, &parts, next).or_else(|| {
+                joined
+                    .perms
+                    .iter()
+                    .find_map(|(_, perm)| unsolved_in_value(cx, perm, next))
+            })
+        }
         Value::TypeCon(_, args) | Value::Ctor(_, args) => unsolved_in_values(cx, args, next),
     }
 }

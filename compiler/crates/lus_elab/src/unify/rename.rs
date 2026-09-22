@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, apply_spine, close_body, eval_at, force_at, open_telescope};
 use lus_core::ids::{FixId, Lvl, MatchId, MetaId, Origin, TelescopeId, TermId};
-use lus_core::term::{Binder, BranchData, FixData, MatchData, Term};
+use lus_core::term::{Binder, BranchData, FixData, JoinData, MatchData, Term};
 use lus_core::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
 
 /// Why a renaming could not go on. Neither is an error yet.
@@ -199,6 +199,30 @@ impl Rename {
                 let fields = self.values(cx, depth, fields, next)?;
                 let range = cx.store_mut().add_terms(&fields);
                 Ok(add(cx, Term::Tuple(ty, range)))
+            }
+            // A permission over a record is written back as it stands: every
+            // part of it is a value of the scope it was made in
+            // (`lang.md` 2.10).
+            Value::Join(joined) => {
+                let record = self.value(cx, depth, &joined.record, next)?;
+                let ptr = self.value(cx, depth, &joined.ptr, next)?;
+                let state = self.value(cx, depth, &joined.state, next)?;
+                let mut terms = Vec::with_capacity(joined.perms.len());
+                let mut cells = Vec::with_capacity(joined.perms.len());
+                for (number, perm) in &joined.perms {
+                    terms.push(self.value(cx, depth, perm, next)?);
+                    cells.push(*number);
+                }
+                let perms = cx.store_mut().add_terms(&terms);
+                let cells = cx.store_mut().add_numbers(&cells);
+                let id = cx.store_mut().add_join(JoinData {
+                    record,
+                    ptr,
+                    state,
+                    perms,
+                    cells,
+                });
+                Ok(add(cx, Term::Join(id)))
             }
             Value::TypeCon(id, args) => {
                 let base = add(cx, Term::TypeCon(*id));

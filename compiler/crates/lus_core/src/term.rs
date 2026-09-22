@@ -3,7 +3,7 @@
 
 use std::marker::PhantomData;
 
-use crate::ids::{CertificateId, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, LevelId};
+use crate::ids::{CertificateId, CtorId, DecidedId, FixId, GlobalId, Ix, JoinId, LetId, LevelId};
 use crate::ids::{Mark, MatchId, MetaId, Name, NatId, StrId, TelescopeId, TermId, TypeConId};
 
 /// A run of neighbours in one side vector of the store. It is four bytes for
@@ -140,6 +140,27 @@ pub enum Term {
     /// A hole the checker decided (`lang.md` section 3). Its parts are in the
     /// store under the id.
     Decided(DecidedId),
+    /// The permission over a record in a cell, from the permissions over its
+    /// fields (`lang.md` 2.10). Its parts are in the store under the id.
+    Join(JoinId),
+}
+
+/// The parts of a `Join`: a record in memory is its fields in memory
+/// (`lang.md` 2.10), and this reads that fact the other way round.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct JoinData {
+    /// The type of the record the cell holds.
+    pub record: TermId,
+    /// The address of the cell.
+    pub ptr: TermId,
+    /// The state the permission was in when its fields were taken apart.
+    pub state: TermId,
+    /// One permission for each field that occupies a cell, in field order.
+    pub perms: Range<TermId>,
+    /// The number of the field each of those permissions stands for. Which
+    /// fields occupy a cell is read from the size judgment (`lang.md` 3.3),
+    /// which evaluation cannot ask for, so the term carries the answer.
+    pub cells: Range<u32>,
 }
 
 /// A hole the checker decided: what it proves, and the evidence for it.

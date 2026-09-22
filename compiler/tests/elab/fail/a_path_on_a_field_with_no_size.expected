@@ -1,0 +1,9 @@
+error[LUS2011]: a value has no such field: the field `nothing` has no path in memory: its type has no size, so it occupies no cell
+  --> compiler/tests/elab/fail/a_path_on_a_field_with_no_size/main.lus:11:9
+   |
+11 |     ptr.nothing;   //~ ERROR LUS2011
+   |         ^^^^^^^
+   = name: nothing
+   = reason: its type has no size, so it occupies no cell
+   = fields: item
+1 error

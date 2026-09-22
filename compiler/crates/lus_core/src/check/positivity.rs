@@ -465,6 +465,21 @@ impl Run<'_> {
                 }
                 Ok(None)
             }
+            // A permission over a record holds the parts it was put together
+            // from, and each of them is looked at.
+            Value::Join(joined) => {
+                for part in [&joined.record, &joined.ptr, &joined.state] {
+                    if let Some(hit) = self.occurs(part.clone(), at)? {
+                        return Ok(Some(hit));
+                    }
+                }
+                for (_, perm) in &joined.perms {
+                    if let Some(hit) = self.occurs(perm.clone(), at)? {
+                        return Ok(Some(hit));
+                    }
+                }
+                Ok(None)
+            }
             Value::Sort(_) | Value::Nat(_) | Value::U64(_) | Value::Str(_) => Ok(None),
         }
     }

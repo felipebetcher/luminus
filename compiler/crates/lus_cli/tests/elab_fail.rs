@@ -126,16 +126,15 @@ fn every_case_has_a_marker_and_a_main_file() {
     }
 }
 
-/// Every code the checker can raise has a case, except LUS2007, a path on a
-/// permission, which is a form not built yet, and LUS9003, a defect of the
-/// compiler, which no program can ask for. LUS3001, LUS3002 and LUS3003, the
-/// codes of a hole the checker decides (`lang.md` section 3), are covered by
-/// `compiler/tests/holes/fail/`, where each of them has a case with its
+/// Every code the checker can raise has a case, except LUS9003, a defect of
+/// the compiler, which no program can ask for. LUS3001, LUS3002 and LUS3003,
+/// the codes of a hole the checker decides (`lang.md` section 3), are covered
+/// by `compiler/tests/holes/fail/`, where each of them has a case with its
 /// counterexample.
 const CODES: &[&str] = &[
     "LUS1004", "LUS1005", "LUS1008", "LUS2001", "LUS2002", "LUS2003", "LUS2004", "LUS2005",
-    "LUS2006", "LUS2008", "LUS2009", "LUS2010", "LUS2011", "LUS2012", "LUS2013", "LUS2014",
-    "LUS2015", "LUS2016", "LUS3004", "LUS9001", "LUS9002",
+    "LUS2006", "LUS2007", "LUS2008", "LUS2009", "LUS2010", "LUS2011", "LUS2012", "LUS2013",
+    "LUS2014", "LUS2015", "LUS2016", "LUS3004", "LUS9001", "LUS9002",
 ];
 
 #[test]

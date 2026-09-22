@@ -17,9 +17,11 @@
 //! end of a tuple, a `match` on a value with no constructors — is
 //! `CoreError::Malformed` or `BadId`, and never a panic.
 
+use crate::check::memory::{self, memory_of};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, close_body, eval_at, force_at, project_at};
-use crate::ids::{CtorId, GlobalId, Ix, Lvl, Mark, Origin, TelescopeId, TermId, TypeConId};
+use crate::ids::{CtorId, GlobalId, Ix, JoinId, Lvl, Mark, Origin, TelescopeId};
+use crate::ids::{TermId, TypeConId};
 use crate::index_unify::{Indices, unify_indices_at};
 use crate::level::LevelGraph;
 use crate::quote::{QuoteMode, quote_at};
@@ -228,11 +230,20 @@ pub fn type_of_at(
         }
         Term::Proj(base, field, _) => {
             let base_type = type_of_at(cx, levels, locals, base, next)?;
+            // A field of a pointer or of a permission is the field in memory,
+            // and it needs a path (`lang.md` 2.10).
+            let forced = force_at(cx, base_type.clone(), next)?;
+            if let Some(memory) = memory_of(cx, &forced) {
+                return memory_field(cx, levels, locals.depth(), &memory, field, next);
+            }
+            // The type of a field stands on the fields before it, so the base
+            // is needed and not only its type.
             let env = locals.env().clone();
             let value = eval_at(cx, &env, base, next)?;
             let (_, ty) = field_type_at(cx, &value, &base_type, field, next)?;
             Ok(ty)
         }
+        Term::Join(id) => join_type(cx, levels, locals, id, next),
         Term::Match(id) => {
             let data = cx.store().match_data(id).ok_or(CoreError::BadId)?;
             let scrutinee_ty = type_of_at(cx, levels, locals, data.scrutinee, next)?;
@@ -276,6 +287,70 @@ pub fn type_of_at(
             let data = cx.store().decided(id).ok_or(CoreError::BadId)?;
             eval_at(cx, &Env::empty(), data.goal, next)
         }
+    }
+}
+
+/// The type of `base.field` where the type of `base` is `Ptr(T)` or
+/// `CellPerm(T, ptr, state, part)` (`lang.md` 2.10).
+///
+/// The field has to have a path: a field that is erased or whose type has no
+/// size occupies no cell, and a field whose type mentions an earlier field
+/// cannot be typed from an address alone.
+fn memory_field(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    memory: &memory::Memory,
+    field: u32,
+    rec: u32,
+) -> Result<Value, CoreError> {
+    let record = match memory {
+        memory::Memory::Pointer(record) => record.clone(),
+        memory::Memory::Permission(cell) => cell.record.clone(),
+    };
+    let fields = memory::fields_of(cx, levels, depth, &record, rec)?.ok_or(CoreError::Malformed)?;
+    let found = fields
+        .get(field as usize)
+        .ok_or(CoreError::Malformed)?
+        .clone();
+    if found.path().is_none() {
+        return Err(CoreError::Malformed);
+    }
+    let (_, ty) = memory::field_at(cx, memory, field, rec)?;
+    Ok(ty)
+}
+
+/// The type of a permission over a record, from the permissions over its
+/// fields (`lang.md` 2.10).
+fn join_type(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    id: JoinId,
+    rec: u32,
+) -> Result<Value, CoreError> {
+    let data = cx.store().join_data(id).ok_or(CoreError::BadId)?;
+    let terms = cx.store().terms(data.perms).to_vec();
+    let numbers = cx.store().numbers(data.cells).to_vec();
+    if terms.len() != numbers.len() {
+        return Err(CoreError::Malformed);
+    }
+    let env = locals.env().clone();
+    let cell = memory::Opened {
+        record: eval_at(cx, &env, data.record, rec)?,
+        ptr: eval_at(cx, &env, data.ptr, rec)?,
+        state: eval_at(cx, &env, data.state, rec)?,
+    };
+    let mut perms = Vec::with_capacity(terms.len());
+    for (term, number) in terms.into_iter().zip(numbers) {
+        perms.push((number, type_of_at(cx, levels, locals, term, rec)?));
+    }
+    let depth = locals.depth();
+    match memory::whole_of(cx, levels, depth, &cell, &perms, rec)? {
+        memory::Whole::Type(ty) => Ok(ty),
+        // A mixture of states and a record that no longer holds together are
+        // ill typed terms, which the elaborator reports before it builds one.
+        memory::Whole::Mixed(_) | memory::Whole::DoesNotFit(_) => Err(CoreError::Malformed),
     }
 }
 
@@ -475,7 +550,15 @@ pub fn field_type_at(
         return Err(CoreError::TooDeep);
     }
     let next = rec.saturating_add(1);
-    match force_at(cx, base_type.clone(), next)? {
+    let forced = force_at(cx, base_type.clone(), next)?;
+    // A record in memory is its fields in memory (`lang.md` 2.10). Whether
+    // the field occupies a cell is asked where the term is typed; here the
+    // term is read as it stands, so that a pass that wants the mark of a path
+    // does not walk the size judgment again.
+    if let Some(memory) = memory_of(cx, &forced) {
+        return memory::field_at(cx, &memory, field, next);
+    }
+    match forced {
         Value::TupleTy(closure, _) => {
             let binders = cx
                 .store()

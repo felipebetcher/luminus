@@ -10,9 +10,10 @@ use std::collections::HashMap;
 use num_bigint::BigUint;
 
 use crate::arith::certificate::Certificate;
-use crate::ids::{CertificateId, DecidedId, FixId, LetId, MatchId, Name, NatId, Origin, StrId};
-use crate::ids::{TelescopeId, TermId};
-use crate::term::{Binder, BranchData, DecidedData, FixData, LetData, MatchData, Range, Term};
+use crate::ids::{CertificateId, DecidedId, FixId, JoinId, LetId, MatchId, Name, NatId, Origin};
+use crate::ids::{StrId, TelescopeId, TermId};
+use crate::term::{Binder, BranchData, DecidedData, FixData, JoinData, LetData, MatchData};
+use crate::term::{Range, Term};
 
 /// What stands behind a decided hole (`lang.md` section 3).
 ///
@@ -67,12 +68,16 @@ pub struct TermStore {
     branch_lists: Vec<BranchData>,
     /// The names a branch gives the fields it binds, as neighbours.
     name_lists: Vec<Name>,
+    /// The field numbers a `Join` names, as neighbours.
+    number_lists: Vec<u32>,
     /// The parts of every `Let`. `LetId` indexes this.
     lets: Vec<LetData>,
     /// Every `match`. `MatchId` indexes this.
     matches: Vec<MatchData>,
     /// Every local recursive function. `FixId` indexes this.
     fixes: Vec<FixData>,
+    /// Every permission put together again. `JoinId` indexes this.
+    joins: Vec<JoinData>,
     /// Every decided hole. `DecidedId` indexes this.
     decided: Vec<DecidedData>,
     /// The evidence every decided hole holds. `CertificateId` indexes this.
@@ -173,6 +178,16 @@ impl TermStore {
         slice(&self.name_lists, range)
     }
 
+    /// Adds the field numbers a `Join` names, as neighbours.
+    pub fn add_numbers(&mut self, numbers: &[u32]) -> Range<u32> {
+        append(&mut self.number_lists, numbers)
+    }
+
+    /// The numbers a range points at. A range that does not fit gives nothing.
+    pub fn numbers(&self, range: Range<u32>) -> &[u32] {
+        slice(&self.number_lists, range)
+    }
+
     // ---- nodes with their own vector ---------------------------------------
 
     /// Adds the parts of a `Let`.
@@ -209,6 +224,19 @@ impl TermStore {
     /// The parts of a local recursive function.
     pub fn fix_data(&self, id: FixId) -> Option<FixData> {
         self.fixes.get(id.index() as usize).copied()
+    }
+
+    /// Adds a permission put together again from the permissions over the
+    /// fields of the record in the cell (`lang.md` 2.10).
+    pub fn add_join(&mut self, data: JoinData) -> JoinId {
+        let id = JoinId::new(count(self.joins.len()));
+        self.joins.push(data);
+        id
+    }
+
+    /// The parts of a permission put together again.
+    pub fn join_data(&self, id: JoinId) -> Option<JoinData> {
+        self.joins.get(id.index() as usize).copied()
     }
 
     /// Adds a decided hole. Two holes of one goal are two ids: conversion

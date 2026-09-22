@@ -525,6 +525,22 @@ fn mentions(cx: &Cx, term: TermId, ix: u32, rec: u32) -> Result<bool, CoreError>
                 next,
             )
         }
+        // A permission over a record carries no binder: every part of it
+        // stands where the permission does (`lang.md` 2.10).
+        Term::Join(id) => {
+            let data = cx.store().join_data(id).ok_or(CoreError::BadId)?;
+            for part in [data.record, data.ptr, data.state] {
+                if mentions(cx, part, ix, next)? {
+                    return Ok(true);
+                }
+            }
+            for perm in cx.store().terms(data.perms).to_vec() {
+                if mentions(cx, perm, ix, next)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
     }
 }
 

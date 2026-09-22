@@ -1,0 +1,13 @@
+// The address of a field is read and never rebound: what the cell holds is
+// written through a permission over it (lang.md 2.10).
+
+import memory (Ptr, null);
+
+Node = type Node {
+    node(* item: u64, * next: Ptr(Node));
+};
+
+move_it = function (* ptr: Ptr(Node)) -> Ptr(Node) {
+    ptr.next = null();   //~ ERROR LUS2011
+    ptr;
+};

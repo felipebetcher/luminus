@@ -65,6 +65,38 @@ pub enum Value {
     U64(u64),
     /// A string literal, by the id the store interned it under.
     Str(StrId),
+    /// The permission over a record in a cell, from the permissions over its
+    /// fields (`lang.md` 2.10). It is behind an `Rc`, so a clone of it is one
+    /// step whatever the record holds.
+    Join(Rc<Joined>),
+}
+
+/// The parts of a permission over a record in a cell (`lang.md` 2.10).
+///
+/// A permission occupies nothing at runtime, so this value only ever stands
+/// in an erased position, and nothing of it reaches the backend.
+#[derive(Clone, Debug)]
+pub struct Joined {
+    /// The type of the record the cell holds.
+    pub record: Value,
+    /// The address of the cell.
+    pub ptr: Value,
+    /// The state the permission was in when its fields were taken apart.
+    pub state: Value,
+    /// The permission over each field that occupies a cell, by the number of
+    /// that field, in field order.
+    pub perms: Vec<(u32, Value)>,
+}
+
+impl Joined {
+    /// The permission over the field of that number, when the record holds a
+    /// cell for it.
+    pub fn perm(&self, field: u32) -> Option<&Value> {
+        self.perms
+            .iter()
+            .find(|(number, _)| *number == field)
+            .map(|(_, value)| value)
+    }
 }
 
 impl Value {
