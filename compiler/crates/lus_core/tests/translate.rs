@@ -1,0 +1,1235 @@
+//! The translation of a goal and its hypotheses into a problem of linear
+//! arithmetic (`lang.md` 3.1), on values built by hand with
+//! `lus_core::testing`.
+//!
+//! The fixture declares the pieces of `prelude.lus` and `machine.lus` that
+//! the reading is about, with the bodies the library really writes, so that a
+//! test sees what the checker sees: `Lt` and `Not` are definitions, `sub` and
+//! `half` are recursive functions, and `nat` is an axiom.
+//!
+//! Every test checks the problem term by term. The translation is trusted, so
+//! a fact that is one too many or one the wrong way round is the whole
+//! failure mode.
+
+use lus_core::arith::linear::{BigInt, Linear, Unknown};
+use lus_core::arith::problem::{Guarded, Problem};
+use lus_core::arith::translate::{Kind, NotInFragment, Translated, translate};
+use lus_core::error::{CoreError, MAX_DEPTH};
+use lus_core::eval::{Cx, eval};
+use lus_core::ids::{GlobalId, Lvl, Mark, TermId, TypeConId};
+use lus_core::level::LevelGraph;
+use lus_core::nat::BigUint;
+use lus_core::signature::GlobalKind;
+use lus_core::term::Unfold;
+use lus_core::testing::Prelude;
+use lus_core::value::{Args, Env, Value};
+
+// ---- the fixture ------------------------------------------------------------
+
+/// The names of `prelude.lus` and `machine.lus` that decided arithmetic reads,
+/// declared the way those files declare them.
+struct Fixture {
+    /// What made them. A test writes its terms with it.
+    p: Prelude,
+    /// `sub` of the prelude, which truncates at zero.
+    sub: GlobalId,
+    /// `half` of the prelude.
+    half: GlobalId,
+    /// `nat` of `machine.lus`, an axiom from `u64` to `Nat`.
+    nat_of: GlobalId,
+    /// `pow2_64`, a definition whose body is the literal `2^64`.
+    pow2_64: GlobalId,
+    /// An alias of `nat` that only unfolding sees through.
+    alias: GlobalId,
+    /// `Le`, the definition whose body is the type former.
+    le: GlobalId,
+    /// The type former `Le` itself.
+    le_con: TypeConId,
+    /// `Lt`, the definition whose body is `Le(succ(m), n)`.
+    lt: GlobalId,
+    /// `Eq`, the definition whose body is the type former.
+    eq: GlobalId,
+    /// `Not`, the definition whose body is a function type.
+    not: GlobalId,
+    /// `size`, an axiom whose one argument is a type.
+    size: GlobalId,
+    /// `List`, to write an `Eq` at a type that is not `Nat`.
+    list: TypeConId,
+    /// The term `Nat`.
+    nat_ty: TermId,
+}
+
+impl Fixture {
+    /// The prelude and the machine as the checker knows them.
+    fn new() -> Fixture {
+        let mut p = Prelude::new(true);
+        let nat_ty = p.nat_ty;
+
+        // extern u64: Type;
+        let sort = p.b.sort();
+        let u64_global =
+            p.b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
+        let u64_ty = p.b.global(u64_global);
+
+        let sub = define_sub(&mut p);
+        let half = define_half(&mut p);
+
+        // axiom nat: function (x: u64) -> Nat;
+        let x = p.b.binder(Mark::Many, "x", u64_ty);
+        let ty = p.b.pi(&[x], nat_ty);
+        let nat_of = p.b.axiom("nat", ty);
+
+        // pow2_64: Nat = 18446744073709551616;
+        let literal = p.b.big_nat_lit(BigUint::from(1u128 << 64));
+        let pow2_64 = p.b.define("pow2_64", nat_ty, literal);
+
+        // An alias: a name that is `nat(x)` only once it is unfolded.
+        let x = p.b.binder(Mark::Many, "x", u64_ty);
+        let ty = p.b.pi(&[x], nat_ty);
+        let x = p.b.binder(Mark::Many, "x", u64_ty);
+        let head = p.b.global(nat_of);
+        let inner = p.b.var(0);
+        let body = p.b.app(head, &[inner]);
+        let body = p.b.lam(&[x], body);
+        let alias = p.b.define("as_nat", ty, body);
+
+        // Le = type Le(m: Nat, n: Nat) { .. };
+        let m = p.b.binder(Mark::Many, "m", nat_ty);
+        let n = p.b.binder(Mark::Many, "n", nat_ty);
+        let le_con = p.b.declare_type("Le", &[m, n], &[]);
+        let sort = p.b.sort();
+        let ty = p.b.pi(&[m, n], sort);
+        let body = p.b.type_con(le_con);
+        let le = p.b.define("Le", ty, body);
+
+        // Lt = function (m: Nat, n: Nat) -> Type { Le(succ(m), n); };
+        let sort = p.b.sort();
+        let ty = p.b.pi(&[m, n], sort);
+        let head = p.b.global(le);
+        let small = p.b.var(1);
+        let small = p.successor(small);
+        let big = p.b.var(0);
+        let body = p.b.app(head, &[small, big]);
+        let body = p.b.lam(&[m, n], body);
+        let lt = p.b.define("Lt", ty, body);
+
+        // Eq = type Eq(T: Type, left: T, right: T) { refl; };
+        let sort = p.b.sort();
+        let ty_param = p.b.binder(Mark::Many, "T", sort);
+        let first = p.b.var(0);
+        let left = p.b.binder(Mark::Many, "left", first);
+        let second = p.b.var(1);
+        let right = p.b.binder(Mark::Many, "right", second);
+        let eq_con = p.b.declare_type("Eq", &[ty_param, left, right], &[]);
+        let sort = p.b.sort();
+        let ty = p.b.pi(&[ty_param, left, right], sort);
+        let body = p.b.type_con(eq_con);
+        let eq = p.b.define("Eq", ty, body);
+
+        // Empty = type { }; Not = function (P: Type) -> Type { .. };
+        let empty_con = p.b.declare_type("Empty", &[], &[]);
+        let sort = p.b.sort();
+        let prop = p.b.binder(Mark::Many, "P", sort);
+        let sort = p.b.sort();
+        let ty = p.b.pi(&[prop], sort);
+        let held = p.b.var(0);
+        let proof = p.b.binder(Mark::Many, "proof", held);
+        let empty = p.b.type_con(empty_con);
+        let body = p.b.pi(&[proof], empty);
+        let body = p.b.lam(&[prop], body);
+        let not = p.b.define("Not", ty, body);
+
+        // axiom size: function (T: Type) -> Nat; an atom that holds a `Sort`.
+        let sort = p.b.sort();
+        let measured = p.b.binder(Mark::Many, "T", sort);
+        let ty = p.b.pi(&[measured], nat_ty);
+        let size = p.b.axiom("size", ty);
+
+        // List(T), for an `Eq` at a type that is not `Nat`.
+        let sort = p.b.sort();
+        let item = p.b.binder(Mark::Many, "T", sort);
+        let list = p.b.declare_type("List", &[item], &[]);
+
+        let builtins = p.b.signature.builtins_mut();
+        builtins.sub = Some(sub);
+        builtins.half = Some(half);
+        builtins.nat_of_u64 = Some(nat_of);
+        builtins.u64_type = Some(u64_global);
+        builtins.le = Some(le_con);
+        builtins.lt = Some(lt);
+        builtins.eq = Some(eq_con);
+        builtins.not = Some(not);
+
+        Fixture {
+            p,
+            le_con,
+            sub,
+            half,
+            nat_of,
+            pow2_64,
+            alias,
+            le,
+            lt,
+            eq,
+            not,
+            size,
+            list,
+            nat_ty,
+        }
+    }
+
+    // ---- terms -------------------------------------------------------------
+
+    /// A local variable, by de Bruijn index.
+    fn var(&mut self, ix: u32) -> TermId {
+        self.p.b.var(ix)
+    }
+
+    /// `nat(x)`.
+    fn nat_of(&mut self, x: TermId) -> TermId {
+        self.p.call(self.nat_of, &[x])
+    }
+
+    /// `as_nat(x)`, which unfolds to `nat(x)`.
+    fn alias_of(&mut self, x: TermId) -> TermId {
+        self.p.call(self.alias, &[x])
+    }
+
+    /// `add(a, b)`.
+    fn add_of(&mut self, a: TermId, b: TermId) -> TermId {
+        self.p.call(self.p.add, &[a, b])
+    }
+
+    /// `sub(a, b)`.
+    fn sub_of(&mut self, a: TermId, b: TermId) -> TermId {
+        self.p.call(self.sub, &[a, b])
+    }
+
+    /// `half(t)`.
+    fn half_of(&mut self, t: TermId) -> TermId {
+        self.p.call(self.half, &[t])
+    }
+
+    /// `Le(a, b)`.
+    fn le(&mut self, a: TermId, b: TermId) -> TermId {
+        self.p.call(self.le, &[a, b])
+    }
+
+    /// `Lt(a, b)`.
+    fn lt(&mut self, a: TermId, b: TermId) -> TermId {
+        self.p.call(self.lt, &[a, b])
+    }
+
+    /// `Eq(Nat, a, b)`.
+    fn eq_nat(&mut self, a: TermId, b: TermId) -> TermId {
+        let ty = self.nat_ty;
+        self.p.call(self.eq, &[ty, a, b])
+    }
+
+    /// `Eq(T, a, b)` at any type.
+    fn eq_at(&mut self, ty: TermId, a: TermId, b: TermId) -> TermId {
+        self.p.call(self.eq, &[ty, a, b])
+    }
+
+    /// `Not(P)`.
+    fn not(&mut self, prop: TermId) -> TermId {
+        self.p.call(self.not, &[prop])
+    }
+
+    /// `size(Type)`, with a universe level of its own each time.
+    fn size_of_a_type(&mut self) -> TermId {
+        let sort = self.p.b.sort();
+        self.p.call(self.size, &[sort])
+    }
+
+    /// `List(Nat)`.
+    fn list_of_nat(&mut self) -> TermId {
+        let head = self.p.b.type_con(self.list);
+        let item = self.nat_ty;
+        self.p.b.app(head, &[item])
+    }
+
+    /// The context the terms are read in, with the levels of every `Sort` it
+    /// made. The builder makes no more terms after it.
+    fn take_cx(&mut self) -> (Cx, LevelGraph) {
+        let levels = self.p.b.level_graph();
+        (self.p.b.take_cx(), levels)
+    }
+}
+
+/// `sub` as `prelude.lus` writes it: the recursion is on the second argument.
+fn define_sub(p: &mut Prelude) -> GlobalId {
+    let nat_ty = p.nat_ty;
+    let first = p.b.binder(Mark::Many, "a", nat_ty);
+    let second = p.b.binder(Mark::Many, "b", nat_ty);
+    let ty = p.b.pi(&[first, second], nat_ty);
+    // Inside the body the scope is [a, b, sub]: the function is index 0.
+    let scrutinee = p.b.var(1);
+    let zero_body = p.b.var(2);
+    // succ(b1) => match a { .. }; the scope is [a, b, sub, b1].
+    let inner_scrutinee = p.b.var(3);
+    let inner_zero = p.b.ctor(p.zero);
+    // succ(a1) => sub(a1, b1); the scope is [a, b, sub, b1, a1].
+    let itself = p.b.var(2);
+    let a1 = p.b.var(0);
+    let b1 = p.b.var(1);
+    let inner_succ = p.b.app(itself, &[a1, b1]);
+    let inner = p.b.match_on(
+        inner_scrutinee,
+        p.nat,
+        nat_ty,
+        &[(p.zero, inner_zero), (p.succ, inner_succ)],
+    );
+    let body = p.b.match_on(
+        scrutinee,
+        p.nat,
+        nat_ty,
+        &[(p.zero, zero_body), (p.succ, inner)],
+    );
+    let value =
+        p.b.fix("sub", &[first, second], nat_ty, body, Unfold::Transparent);
+    p.b.define("sub", ty, value)
+}
+
+/// `half` as `prelude.lus` writes it: the recursion is two steps at a time.
+fn define_half(p: &mut Prelude) -> GlobalId {
+    let nat_ty = p.nat_ty;
+    let only = p.b.binder(Mark::Many, "n", nat_ty);
+    let ty = p.b.pi(&[only], nat_ty);
+    // Inside the body the scope is [n, half].
+    let scrutinee = p.b.var(1);
+    let zero_body = p.b.ctor(p.zero);
+    // succ(n1) => match n1 { .. }; the scope is [n, half, n1].
+    let inner_scrutinee = p.b.var(0);
+    let inner_zero = p.b.ctor(p.zero);
+    // succ(n2) => succ(half(n2)); the scope is [n, half, n1, n2].
+    let itself = p.b.var(2);
+    let n2 = p.b.var(0);
+    let recursive = p.b.app(itself, &[n2]);
+    let head = p.b.ctor(p.succ);
+    let inner_succ = p.b.app(head, &[recursive]);
+    let inner = p.b.match_on(
+        inner_scrutinee,
+        p.nat,
+        nat_ty,
+        &[(p.zero, inner_zero), (p.succ, inner_succ)],
+    );
+    let body = p.b.match_on(
+        scrutinee,
+        p.nat,
+        nat_ty,
+        &[(p.zero, zero_body), (p.succ, inner)],
+    );
+    let value = p.b.fix("half", &[only], nat_ty, body, Unfold::Transparent);
+    p.b.define("half", ty, value)
+}
+
+// ---- running one translation ------------------------------------------------
+
+/// The value, or a test that fails saying why.
+fn ok<T>(result: Result<T, CoreError>) -> T {
+    match result {
+        Ok(value) => value,
+        Err(error) => panic!("the core said: {error}"),
+    }
+}
+
+/// The value of a term that stands under `depth` variables.
+fn value(cx: &Cx, term: TermId, depth: u32) -> Value {
+    let env = (0..depth).fold(Env::empty(), |env, level| env.push(Value::var(Lvl(level))));
+    ok(eval(cx, &env, term))
+}
+
+/// The term `constant + sum of coefficient times unknown`.
+fn lin(constant: i64, terms: &[(u32, i64)]) -> Linear {
+    Linear::new(
+        BigInt::from(constant),
+        terms
+            .iter()
+            .map(|(unknown, coefficient)| (Unknown(*unknown), BigInt::from(*coefficient)))
+            .collect(),
+    )
+}
+
+/// `2^64 - 1 - unknown >= 0`, the bound every `nat(x)` carries.
+fn bound(unknown: u32) -> Linear {
+    Linear::new(
+        BigInt::from(u64::MAX),
+        vec![(Unknown(unknown), BigInt::from(-1))],
+    )
+}
+
+/// The problem of a goal and the types of its hypotheses, every value read
+/// under `depth` variables. The problem is checked before it is handed back:
+/// nothing here may build one that `Problem::check` refuses.
+fn run(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: u32,
+    goal: TermId,
+    hypotheses: &[TermId],
+) -> Translated {
+    let answer = try_run(cx, levels, depth, goal, hypotheses);
+    match answer {
+        Ok(translated) => {
+            assert_eq!(translated.problem.check(), Ok(()));
+            assert_eq!(translated.problem.facts.len(), translated.facts.len());
+            assert_eq!(
+                translated.problem.differ.len(),
+                translated.differ_from.len()
+            );
+            let unknowns = translated.unknowns.len();
+            assert_eq!(translated.kinds.len(), unknowns);
+            assert_eq!(translated.problem.unknowns as usize, unknowns);
+            translated
+        }
+        Err(reason) => panic!("the goal was not in the fragment: {reason:?}"),
+    }
+}
+
+/// The same, keeping the answer that says the goal is out of the fragment.
+fn try_run(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: u32,
+    goal: TermId,
+    hypotheses: &[TermId],
+) -> Result<Translated, NotInFragment> {
+    let goal = value(cx, goal, depth);
+    // The proof term of a hypothesis is not read here, so any term stands for
+    // it; what is translated is its type.
+    let hypotheses: Vec<(TermId, Value)> = hypotheses
+        .iter()
+        .map(|ty| (*ty, value(cx, *ty, depth)))
+        .collect();
+    ok(translate(cx, levels, Lvl(depth), &goal, &hypotheses))
+}
+
+// ---- the propositions -------------------------------------------------------
+
+/// A goal of `Le(0, 0)`, whose negation is the one fact `-1 >= 0` and which
+/// makes no unknown. Every test about a hypothesis uses it so that what the
+/// hypothesis added is what is left.
+fn trivial_goal(f: &mut Fixture) -> TermId {
+    let zero = f.p.b.nat_lit(0);
+    let other = f.p.b.nat_lit(0);
+    f.le(zero, other)
+}
+
+#[test]
+fn le_as_a_hypothesis_is_one_fact() {
+    let mut f = Fixture::new();
+    let (x, y) = (f.var(0), f.var(1));
+    let (a, b) = (f.nat_of(x), f.nat_of(y));
+    let hypothesis = f.le(a, b);
+    let goal = trivial_goal(&mut f);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 2, goal, &[hypothesis]);
+    // `Le(a, b)` is `b - a >= 0`, then the negated goal, then the bounds.
+    assert_eq!(
+        out.problem.facts,
+        vec![lin(0, &[(0, -1), (1, 1)]), lin(-1, &[]), bound(0), bound(1),]
+    );
+    assert_eq!(out.facts, vec![Some(0), None, None, None]);
+    assert_eq!(out.problem.unknowns, 2);
+}
+
+#[test]
+fn lt_as_a_hypothesis_unfolds_to_le_of_succ() {
+    let mut f = Fixture::new();
+    let (x, y) = (f.var(0), f.var(1));
+    let (a, b) = (f.nat_of(x), f.nat_of(y));
+    let hypothesis = f.lt(a, b);
+    let goal = trivial_goal(&mut f);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 2, goal, &[hypothesis]);
+    // `Lt(a, b)` is `Le(succ(a), b)`, which is `b - a - 1 >= 0`.
+    assert_eq!(
+        out.problem.facts.first(),
+        Some(&lin(-1, &[(0, -1), (1, 1)]))
+    );
+    assert_eq!(out.facts.first(), Some(&Some(0)));
+}
+
+#[test]
+fn eq_at_nat_as_a_hypothesis_is_two_facts() {
+    let mut f = Fixture::new();
+    let (x, y) = (f.var(0), f.var(1));
+    let (a, b) = (f.nat_of(x), f.nat_of(y));
+    let hypothesis = f.eq_nat(a, b);
+    let goal = trivial_goal(&mut f);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 2, goal, &[hypothesis]);
+    assert_eq!(
+        out.problem.facts,
+        vec![
+            lin(0, &[(0, 1), (1, -1)]),
+            lin(0, &[(0, -1), (1, 1)]),
+            lin(-1, &[]),
+            bound(0),
+            bound(1),
+        ]
+    );
+    assert_eq!(out.facts, vec![Some(0), Some(0), None, None, None]);
+    assert!(out.problem.differ.is_empty());
+}
+
+#[test]
+fn not_le_as_a_hypothesis_is_the_other_way_round() {
+    let mut f = Fixture::new();
+    let (x, y) = (f.var(0), f.var(1));
+    let (a, b) = (f.nat_of(x), f.nat_of(y));
+    let inner = f.le(a, b);
+    let hypothesis = f.not(inner);
+    let goal = trivial_goal(&mut f);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 2, goal, &[hypothesis]);
+    // Not `a <= b` is `a > b`, which on whole numbers is `a - b - 1 >= 0`.
+    assert_eq!(
+        out.problem.facts.first(),
+        Some(&lin(-1, &[(0, 1), (1, -1)]))
+    );
+}
+
+#[test]
+fn not_eq_at_nat_as_a_hypothesis_is_a_difference() {
+    let mut f = Fixture::new();
+    let (x, y) = (f.var(0), f.var(1));
+    let (a, b) = (f.nat_of(x), f.nat_of(y));
+    let inner = f.eq_nat(a, b);
+    let hypothesis = f.not(inner);
+    let goal = trivial_goal(&mut f);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 2, goal, &[hypothesis]);
+    assert_eq!(out.problem.differ, vec![lin(0, &[(0, 1), (1, -1)])]);
+    assert_eq!(out.differ_from, vec![Some(0)]);
+    // The facts are the negated goal and the two bounds, and nothing else.
+    assert_eq!(out.problem.facts, vec![lin(-1, &[]), bound(0), bound(1)]);
+    assert_eq!(out.facts, vec![None, None, None]);
+}
+
+#[test]
+fn le_as_a_goal_is_negated() {
+    let mut f = Fixture::new();
+    let (x, y) = (f.var(0), f.var(1));
+    let (a, b) = (f.nat_of(x), f.nat_of(y));
+    let goal = f.le(a, b);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 2, goal, &[]);
+    // To prove `a <= b` the problem holds `a > b`.
+    assert_eq!(
+        out.problem.facts,
+        vec![lin(-1, &[(0, 1), (1, -1)]), bound(0), bound(1)]
+    );
+    assert_eq!(out.facts, vec![None, None, None]);
+}
+
+#[test]
+fn lt_as_a_goal_is_negated() {
+    let mut f = Fixture::new();
+    let (x, y) = (f.var(0), f.var(1));
+    let (a, b) = (f.nat_of(x), f.nat_of(y));
+    let goal = f.lt(a, b);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 2, goal, &[]);
+    // `Lt(a, b)` is `succ(a) <= b`, and negated it is `a - b >= 0`.
+    assert_eq!(out.problem.facts.first(), Some(&lin(0, &[(0, 1), (1, -1)])));
+}
+
+#[test]
+fn eq_as_a_goal_is_one_difference() {
+    let mut f = Fixture::new();
+    let (x, y) = (f.var(0), f.var(1));
+    let (a, b) = (f.nat_of(x), f.nat_of(y));
+    let goal = f.eq_nat(a, b);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 2, goal, &[]);
+    assert_eq!(out.problem.differ, vec![lin(0, &[(0, 1), (1, -1)])]);
+    assert_eq!(out.differ_from, vec![None]);
+    assert_eq!(out.problem.facts, vec![bound(0), bound(1)]);
+}
+
+#[test]
+fn not_le_as_a_goal_is_the_le_itself() {
+    let mut f = Fixture::new();
+    let (x, y) = (f.var(0), f.var(1));
+    let (a, b) = (f.nat_of(x), f.nat_of(y));
+    let inner = f.le(a, b);
+    let goal = f.not(inner);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 2, goal, &[]);
+    assert_eq!(out.problem.facts.first(), Some(&lin(0, &[(0, -1), (1, 1)])));
+}
+
+#[test]
+fn not_eq_as_a_goal_is_two_facts() {
+    let mut f = Fixture::new();
+    let (x, y) = (f.var(0), f.var(1));
+    let (a, b) = (f.nat_of(x), f.nat_of(y));
+    let inner = f.eq_nat(a, b);
+    let goal = f.not(inner);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 2, goal, &[]);
+    assert_eq!(
+        out.problem.facts,
+        vec![
+            lin(0, &[(0, 1), (1, -1)]),
+            lin(0, &[(0, -1), (1, 1)]),
+            bound(0),
+            bound(1),
+        ]
+    );
+    assert!(out.problem.differ.is_empty());
+}
+
+// ---- the interpreted heads --------------------------------------------------
+
+/// The one fact of a goal `Le(term, 0)`, negated: `term - 1 >= 0`. It is how
+/// a test reads one term with nothing else in the problem.
+fn only_fact(out: &Translated) -> &Linear {
+    match out.problem.facts.first() {
+        Some(fact) => fact,
+        None => panic!("the problem has no fact"),
+    }
+}
+
+#[test]
+fn a_literal_is_its_number() {
+    let mut f = Fixture::new();
+    let five = f.p.b.nat_lit(5);
+    let zero = f.p.b.nat_lit(0);
+    let goal = f.le(five, zero);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 0, goal, &[]);
+    // `5 <= 0` negated is `5 - 0 - 1 >= 0`.
+    assert_eq!(only_fact(&out), &lin(4, &[]));
+    assert!(out.unknowns.is_empty());
+}
+
+#[test]
+fn zero_and_succ_are_numbers() {
+    let mut f = Fixture::new();
+    let zero = f.p.b.ctor(f.p.zero);
+    let one = f.p.successor(zero);
+    let two = f.p.successor(one);
+    let other = f.p.b.nat_lit(0);
+    let goal = f.le(two, other);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 0, goal, &[]);
+    assert_eq!(only_fact(&out), &lin(1, &[]));
+}
+
+#[test]
+fn succ_of_an_atom_adds_one() {
+    let mut f = Fixture::new();
+    let x = f.var(0);
+    let a = f.nat_of(x);
+    let a = f.p.successor(a);
+    let zero = f.p.b.nat_lit(0);
+    let goal = f.le(a, zero);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 1, goal, &[]);
+    // `succ(nat(x)) <= 0` negated is `nat(x) + 1 - 0 - 1 >= 0`.
+    assert_eq!(only_fact(&out), &lin(0, &[(0, 1)]));
+}
+
+#[test]
+fn add_is_the_sum_of_its_arguments() {
+    let mut f = Fixture::new();
+    let (x, y) = (f.var(0), f.var(1));
+    let (a, b) = (f.nat_of(x), f.nat_of(y));
+    let sum = f.add_of(a, b);
+    let zero = f.p.b.nat_lit(0);
+    let goal = f.le(sum, zero);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 2, goal, &[]);
+    assert_eq!(only_fact(&out), &lin(-1, &[(0, 1), (1, 1)]));
+    assert_eq!(out.problem.unknowns, 2);
+}
+
+#[test]
+fn sub_is_an_unknown_with_two_guarded_facts() {
+    let mut f = Fixture::new();
+    let (x, y) = (f.var(0), f.var(1));
+    let (a, b) = (f.nat_of(x), f.nat_of(y));
+    let difference = f.sub_of(a, b);
+    let zero = f.p.b.nat_lit(0);
+    let goal = f.le(difference, zero);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 2, goal, &[]);
+    // The unknowns are `nat(x)`, `nat(y)` and the `sub` itself.
+    assert_eq!(out.problem.unknowns, 3);
+    assert_eq!(only_fact(&out), &lin(-1, &[(2, 1)]));
+    assert_eq!(
+        out.problem.guarded,
+        vec![
+            Guarded {
+                // When `a >= b`, the unknown is `a - b`.
+                guard: lin(0, &[(0, 1), (1, -1)]),
+                then: vec![
+                    lin(0, &[(0, -1), (1, 1), (2, 1)]),
+                    lin(0, &[(0, 1), (1, -1), (2, -1)]),
+                ],
+            },
+            Guarded {
+                // When `b > a`, it is zero.
+                guard: lin(-1, &[(0, -1), (1, 1)]),
+                then: vec![lin(0, &[(2, 1)]), lin(0, &[(2, -1)])],
+            },
+        ]
+    );
+    // A guarded fact says what `sub` means, so it rests on no hypothesis and
+    // the bounds are the only facts the goal did not make.
+    assert_eq!(
+        out.problem.facts,
+        vec![lin(-1, &[(2, 1)]), bound(0), bound(1)]
+    );
+}
+
+#[test]
+fn half_is_an_unknown_with_two_plain_facts() {
+    let mut f = Fixture::new();
+    let x = f.var(0);
+    let a = f.nat_of(x);
+    let halved = f.half_of(a);
+    let zero = f.p.b.nat_lit(0);
+    let goal = f.le(halved, zero);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 1, goal, &[]);
+    assert_eq!(out.problem.unknowns, 2);
+    assert_eq!(
+        out.problem.facts,
+        vec![
+            // `t - 2h >= 0` and `2h + 1 - t >= 0`, which is `2h <= t <= 2h + 1`.
+            lin(0, &[(0, 1), (1, -2)]),
+            lin(1, &[(0, -1), (1, 2)]),
+            // The negated goal.
+            lin(-1, &[(1, 1)]),
+            bound(0),
+        ]
+    );
+    // The two facts of `half` hold whatever the hypotheses are.
+    assert_eq!(out.facts, vec![None, None, None, None]);
+    assert!(out.problem.guarded.is_empty());
+}
+
+#[test]
+fn a_sub_written_twice_is_one_unknown() {
+    let mut f = Fixture::new();
+    let (x, y) = (f.var(0), f.var(1));
+    let (a, b) = (f.nat_of(x), f.nat_of(y));
+    let first = f.sub_of(a, b);
+    // The same call written again, with terms of its own.
+    let (x, y) = (f.var(0), f.var(1));
+    let (a, b) = (f.nat_of(x), f.nat_of(y));
+    let second = f.sub_of(a, b);
+    let goal = f.le(first, second);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 2, goal, &[]);
+    assert_eq!(out.problem.unknowns, 3);
+    // Both sides are the same unknown, so the negated goal is `-1 >= 0`.
+    assert_eq!(only_fact(&out), &lin(-1, &[]));
+    assert_eq!(out.problem.guarded.len(), 2);
+}
+
+#[test]
+fn two_convertible_atoms_are_one_unknown() {
+    let mut f = Fixture::new();
+    let x = f.var(0);
+    let a = f.alias_of(x);
+    let x = f.var(0);
+    let b = f.nat_of(x);
+    let goal = f.le(a, b);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 1, goal, &[]);
+    // `as_nat(x)` is `nat(x)` once it is unfolded, so there is one unknown,
+    // and the bound of `nat(x)` holds for it.
+    assert_eq!(out.problem.unknowns, 1);
+    assert_eq!(out.problem.facts, vec![lin(-1, &[]), bound(0)]);
+}
+
+#[test]
+fn a_nat_of_a_literal_is_that_number() {
+    let mut f = Fixture::new();
+    let five = f.p.b.u64_lit(5);
+    let a = f.nat_of(five);
+    let zero = f.p.b.nat_lit(0);
+    let goal = f.le(a, zero);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 0, goal, &[]);
+    // `nat(5)` is `5`, so it is no atom and carries no bound.
+    assert_eq!(only_fact(&out), &lin(4, &[]));
+    assert!(out.unknowns.is_empty());
+}
+
+#[test]
+fn a_name_that_hides_a_literal_is_that_literal() {
+    let mut f = Fixture::new();
+    let big = f.p.b.global(f.pow2_64);
+    let zero = f.p.b.nat_lit(0);
+    let goal = f.le(big, zero);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 0, goal, &[]);
+    // `pow2_64` is a definition whose body is `2^64`.
+    let expected = Linear::constant(BigInt::from(u64::MAX));
+    assert_eq!(only_fact(&out), &expected);
+    assert!(out.unknowns.is_empty());
+}
+
+#[test]
+fn an_atom_that_is_no_call_is_one_unknown() {
+    let mut f = Fixture::new();
+    // A variable of type `Nat` is an atom, and it carries no bound.
+    let a = f.var(0);
+    let zero = f.p.b.nat_lit(0);
+    let goal = f.le(a, zero);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 1, goal, &[]);
+    assert_eq!(out.problem.unknowns, 1);
+    assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1)])]);
+}
+
+// ---- what is not of a goal form ---------------------------------------------
+
+#[test]
+fn a_hypothesis_that_is_no_goal_form_is_skipped() {
+    let mut f = Fixture::new();
+    // A local of type `Nat` says nothing about the goal.
+    let plain = f.nat_ty;
+    let list = f.list_of_nat();
+    let (x, y) = (f.var(0), f.var(1));
+    let of_a_list = f.eq_at(list, x, y);
+    let goal = trivial_goal(&mut f);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 2, goal, &[plain, of_a_list]);
+    assert_eq!(out.problem.facts, vec![lin(-1, &[])]);
+    assert_eq!(out.facts, vec![None]);
+    assert!(out.unknowns.is_empty());
+}
+
+#[test]
+fn a_not_of_an_eq_at_another_type_is_skipped_too() {
+    let mut f = Fixture::new();
+    let list = f.list_of_nat();
+    let (x, y) = (f.var(0), f.var(1));
+    let inner = f.eq_at(list, x, y);
+    let hypothesis = f.not(inner);
+    let goal = trivial_goal(&mut f);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 2, goal, &[hypothesis]);
+    assert_eq!(out.problem.facts, vec![lin(-1, &[])]);
+    assert!(out.problem.differ.is_empty());
+}
+
+#[test]
+fn a_goal_that_is_no_goal_form_is_out_of_the_fragment() {
+    let mut f = Fixture::new();
+    let goal = f.nat_ty;
+    let (mut cx, mut levels) = f.take_cx();
+    let answer = try_run(&mut cx, &mut levels, 0, goal, &[]);
+    let reason = match answer {
+        Err(NotInFragment::Goal(reason)) => reason,
+        other => panic!("the goal was read as a proposition: {other:?}"),
+    };
+    assert!(reason.contains("not `Le`"), "the reason was {reason}");
+}
+
+#[test]
+fn an_eq_at_another_type_as_a_goal_is_out_of_the_fragment() {
+    let mut f = Fixture::new();
+    let list = f.list_of_nat();
+    let (x, y) = (f.var(0), f.var(1));
+    let goal = f.eq_at(list, x, y);
+    let (mut cx, mut levels) = f.take_cx();
+    let answer = try_run(&mut cx, &mut levels, 2, goal, &[]);
+    let reason = match answer {
+        Err(NotInFragment::Goal(reason)) => reason,
+        other => panic!("the goal was read as a proposition: {other:?}"),
+    };
+    assert_eq!(reason, "an `Eq` at a type that is not `Nat`");
+}
+
+#[test]
+fn a_not_of_an_eq_at_another_type_as_a_goal_says_so() {
+    let mut f = Fixture::new();
+    let list = f.list_of_nat();
+    let (x, y) = (f.var(0), f.var(1));
+    let inner = f.eq_at(list, x, y);
+    let goal = f.not(inner);
+    let (mut cx, mut levels) = f.take_cx();
+    let answer = try_run(&mut cx, &mut levels, 2, goal, &[]);
+    let reason = match answer {
+        Err(NotInFragment::Goal(reason)) => reason,
+        other => panic!("the goal was read as a proposition: {other:?}"),
+    };
+    assert_eq!(reason, "`Not` of an `Eq` at a type that is not `Nat`");
+}
+
+// ---- where each fact came from ----------------------------------------------
+
+#[test]
+fn every_fact_names_the_hypothesis_it_came_from() {
+    let mut f = Fixture::new();
+    let (x, y) = (f.var(0), f.var(1));
+    let (a, b) = (f.nat_of(x), f.nat_of(y));
+    let first = f.le(a, b);
+    let (x, y) = (f.var(0), f.var(1));
+    let (a, b) = (f.nat_of(x), f.nat_of(y));
+    let second = f.eq_nat(b, a);
+    let (x, y) = (f.var(0), f.var(1));
+    let (a, b) = (f.nat_of(x), f.nat_of(y));
+    let goal = f.lt(a, b);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 2, goal, &[first, second]);
+    // One fact for the first hypothesis, two for the second, one for the
+    // negated goal, and one bound for each of the two atoms.
+    assert_eq!(out.facts, vec![Some(0), Some(1), Some(1), None, None, None]);
+}
+
+// ---- the hole of `comparison/binary_search.lus` -----------------------------
+
+#[test]
+fn the_hole_of_a_binary_search_reads_as_a_reader_would_write_it() {
+    let mut f = Fixture::new();
+    // The variables, outermost first: lower, upper, mid, h, diff. Under five
+    // binders the index of `lower` is 4 and the index of `diff` is 0.
+    let index = |name: &str| match name {
+        "lower" => 4,
+        "upper" => 3,
+        "mid" => 2,
+        "h" => 1,
+        _ => 0,
+    };
+    let nat_of = |f: &mut Fixture, name: &str| {
+        let x = f.var(index(name));
+        f.nat_of(x)
+    };
+
+    // nonempty: Le(succ(nat(lower)), nat(upper))
+    let lower = nat_of(&mut f, "lower");
+    let lower = f.p.successor(lower);
+    let upper = nat_of(&mut f, "upper");
+    let nonempty = f.le(lower, upper);
+
+    // Eq(Nat, nat(mid), add(nat(lower), nat(h)))
+    let mid = nat_of(&mut f, "mid");
+    let lower = nat_of(&mut f, "lower");
+    let h = nat_of(&mut f, "h");
+    let sum = f.add_of(lower, h);
+    let mid_is = f.eq_nat(mid, sum);
+
+    // Eq(Nat, nat(h), half(nat(diff)))
+    let h = nat_of(&mut f, "h");
+    let diff = nat_of(&mut f, "diff");
+    let halved = f.half_of(diff);
+    let h_is = f.eq_nat(h, halved);
+
+    // Eq(Nat, nat(diff), sub(nat(upper), nat(lower)))
+    let diff = nat_of(&mut f, "diff");
+    let upper = nat_of(&mut f, "upper");
+    let lower = nat_of(&mut f, "lower");
+    let difference = f.sub_of(upper, lower);
+    let diff_is = f.eq_nat(diff, difference);
+
+    // Lt(sub(nat(mid), nat(lower)), sub(nat(upper), nat(lower)))
+    let mid = nat_of(&mut f, "mid");
+    let lower = nat_of(&mut f, "lower");
+    let left = f.sub_of(mid, lower);
+    let upper = nat_of(&mut f, "upper");
+    let lower = nat_of(&mut f, "lower");
+    let right = f.sub_of(upper, lower);
+    let goal = f.lt(left, right);
+
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(
+        &mut cx,
+        &mut levels,
+        5,
+        goal,
+        &[nonempty, mid_is, h_is, diff_is],
+    );
+
+    // The unknowns, in the order the reading meets them:
+    //   0 nat(lower)  1 nat(upper)  2 nat(mid)  3 nat(h)  4 nat(diff)
+    //   5 half(nat(diff))
+    //   6 sub(nat(upper), nat(lower))
+    //   7 sub(nat(mid), nat(lower))
+    assert_eq!(out.problem.unknowns, 8);
+    assert_eq!(out.unknowns.len(), 8);
+    assert_eq!(
+        out.problem.facts,
+        vec![
+            // nonempty: nat(upper) - nat(lower) - 1 >= 0
+            lin(-1, &[(0, -1), (1, 1)]),
+            // nat(mid) = nat(lower) + nat(h), as two facts
+            lin(0, &[(0, -1), (2, 1), (3, -1)]),
+            lin(0, &[(0, 1), (2, -1), (3, 1)]),
+            // what half(nat(diff)) means
+            lin(0, &[(4, 1), (5, -2)]),
+            lin(1, &[(4, -1), (5, 2)]),
+            // nat(h) = half(nat(diff)), as two facts
+            lin(0, &[(3, 1), (5, -1)]),
+            lin(0, &[(3, -1), (5, 1)]),
+            // nat(diff) = sub(nat(upper), nat(lower)), as two facts
+            lin(0, &[(4, 1), (6, -1)]),
+            lin(0, &[(4, -1), (6, 1)]),
+            // the negated goal: succ(u7) > u6 is u7 - u6 >= 0
+            lin(0, &[(6, -1), (7, 1)]),
+            // the bound of every nat(x)
+            bound(0),
+            bound(1),
+            bound(2),
+            bound(3),
+            bound(4),
+        ]
+    );
+    assert_eq!(
+        out.facts,
+        vec![
+            Some(0),
+            Some(1),
+            Some(1),
+            None,
+            None,
+            Some(2),
+            Some(2),
+            Some(3),
+            Some(3),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ]
+    );
+    assert!(out.problem.differ.is_empty());
+    // Two guarded facts for each of the two `sub` calls, and the `sub` of the
+    // goal's right side is the one the hypothesis already named.
+    assert_eq!(
+        out.problem.guarded,
+        vec![
+            Guarded {
+                guard: lin(0, &[(0, -1), (1, 1)]),
+                then: vec![
+                    lin(0, &[(0, 1), (1, -1), (6, 1)]),
+                    lin(0, &[(0, -1), (1, 1), (6, -1)]),
+                ],
+            },
+            Guarded {
+                guard: lin(-1, &[(0, 1), (1, -1)]),
+                then: vec![lin(0, &[(6, 1)]), lin(0, &[(6, -1)])],
+            },
+            Guarded {
+                guard: lin(0, &[(0, -1), (2, 1)]),
+                then: vec![
+                    lin(0, &[(0, 1), (2, -1), (7, 1)]),
+                    lin(0, &[(0, -1), (2, 1), (7, -1)]),
+                ],
+            },
+            Guarded {
+                guard: lin(-1, &[(0, 1), (2, -1)]),
+                then: vec![lin(0, &[(7, 1)]), lin(0, &[(7, -1)])],
+            },
+        ]
+    );
+}
+
+// ---- the depth bound --------------------------------------------------------
+
+#[test]
+fn a_term_deeper_than_the_checker_allows_is_an_error() {
+    let mut f = Fixture::new();
+    let succ = f.p.succ;
+    let le_con = f.le_con;
+    let (mut cx, mut levels) = f.take_cx();
+    // A chain of `succ` built as a value, so that nothing evaluates it on the
+    // way in. What is tested is that the reading stops and says so.
+    let mut deep = Value::var(Lvl(0));
+    for _ in 0..(MAX_DEPTH + 16) {
+        deep = Value::Ctor(succ, Args::from(vec![deep]));
+    }
+    let goal = Value::TypeCon(le_con, Args::from(vec![deep, Value::Nat(BigUint::ZERO)]));
+    let answer = translate(&mut cx, &mut levels, Lvl(1), &goal, &[]);
+    assert_eq!(answer.err(), Some(CoreError::TooDeep));
+}
+
+/// A problem with no fact at all still passes its own check, so a goal with
+/// no hypothesis is a problem like any other.
+#[test]
+fn an_empty_problem_is_a_problem() {
+    assert_eq!(Problem::new().check(), Ok(()));
+}
+
+#[test]
+fn a_chain_reads_the_same_deep_inside_as_at_the_top() {
+    // How many terms the chain holds. The deepest one stands under as many
+    // steps of the walk, and has to be read exactly as the first one is.
+    const LINKS: i64 = 400;
+    let mut f = Fixture::new();
+    let link = |f: &mut Fixture| {
+        let x = f.var(0);
+        let a = f.nat_of(x);
+        f.p.successor(a)
+    };
+    let alone = link(&mut f);
+    let zero = f.p.b.nat_lit(0);
+    let top = f.le(alone, zero);
+
+    let mut chain = link(&mut f);
+    for _ in 1..LINKS {
+        let next = link(&mut f);
+        chain = f.add_of(next, chain);
+    }
+    let zero = f.p.b.nat_lit(0);
+    let whole = f.le(chain, zero);
+
+    let (mut cx, mut levels) = f.take_cx();
+    let top = run(&mut cx, &mut levels, 1, top, &[]);
+    let whole = run(&mut cx, &mut levels, 1, whole, &[]);
+    // One link is `nat(x) + 1`, so the negated goal is `nat(x) >= 0`.
+    assert_eq!(only_fact(&top), &lin(0, &[(0, 1)]));
+    // The chain is that same reading, `LINKS` times over.
+    assert_eq!(only_fact(&whole), &lin(LINKS - 1, &[(0, LINKS)]));
+    assert_eq!(whole.problem.unknowns, 1);
+}
+
+// ---- what the unknowns are --------------------------------------------------
+
+#[test]
+fn every_unknown_says_which_rule_made_it() {
+    let mut f = Fixture::new();
+    let (x, y) = (f.var(0), f.var(1));
+    let (a, b) = (f.nat_of(x), f.nat_of(y));
+    let difference = f.sub_of(a, b);
+    let halved = f.half_of(difference);
+    let zero = f.p.b.nat_lit(0);
+    let goal = f.le(halved, zero);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 2, goal, &[]);
+    // `nat(x)`, `nat(y)`, the `sub` and the `half` over it.
+    assert_eq!(
+        out.kinds,
+        vec![Kind::Atom, Kind::Atom, Kind::Sub, Kind::Half]
+    );
+}
+
+#[test]
+fn an_atom_that_holds_a_type_written_twice_is_one_unknown() {
+    let mut f = Fixture::new();
+    // The two `Type`s are written apart, so they are two universe levels and
+    // comparing them records that they are one (`lang.md` 1.4).
+    let first = f.size_of_a_type();
+    let second = f.size_of_a_type();
+    let goal = f.le(first, second);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 0, goal, &[]);
+    assert_eq!(out.problem.unknowns, 1);
+    assert_eq!(out.kinds, vec![Kind::Atom]);
+    assert_eq!(out.problem.facts, vec![lin(-1, &[])]);
+    // What the answer rested on reached the levels of the run, and holds.
+    assert!(levels.edge_count() > 0);
+    assert!(levels.check().is_ok());
+}
+
+#[test]
+fn an_atom_whose_normal_form_is_nat_carries_the_bound() {
+    let mut f = Fixture::new();
+    let x = f.var(0);
+    let a = f.alias_of(x);
+    let zero = f.p.b.nat_lit(0);
+    let goal = f.le(a, zero);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 1, goal, &[]);
+    // `as_nat(x)` is `nat(x)` in normal form, and nothing else in the problem
+    // is, so the bound is there on its own account.
+    assert_eq!(out.problem.unknowns, 1);
+    assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1)]), bound(0)]);
+}
+
+#[test]
+fn two_atoms_that_are_not_convertible_stay_two_unknowns() {
+    let mut f = Fixture::new();
+    let (x, y) = (f.var(0), f.var(1));
+    let goal = f.le(x, y);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 2, goal, &[]);
+    assert_eq!(out.problem.unknowns, 2);
+    assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1), (1, -1)])]);
+}
+
+#[test]
+fn le_of_succ_written_by_hand_is_lt() {
+    let mut f = Fixture::new();
+    let (x, y) = (f.var(0), f.var(1));
+    let (a, b) = (f.nat_of(x), f.nat_of(y));
+    let by_hand = f.p.successor(a);
+    let by_hand = f.le(by_hand, b);
+    let (x, y) = (f.var(0), f.var(1));
+    let (a, b) = (f.nat_of(x), f.nat_of(y));
+    let by_name = f.lt(a, b);
+    let (mut cx, mut levels) = f.take_cx();
+    let by_hand = run(&mut cx, &mut levels, 2, by_hand, &[]);
+    let by_name = run(&mut cx, &mut levels, 2, by_name, &[]);
+    assert_eq!(by_hand.problem, by_name.problem);
+}
+
+#[test]
+fn a_skipped_hypothesis_does_not_shift_the_numbering() {
+    let mut f = Fixture::new();
+    let (x, y) = (f.var(0), f.var(1));
+    let (a, b) = (f.nat_of(x), f.nat_of(y));
+    let first = f.le(a, b);
+    // A local of type `Nat` sits between the two that are read.
+    let skipped = f.nat_ty;
+    let (x, y) = (f.var(0), f.var(1));
+    let (a, b) = (f.nat_of(x), f.nat_of(y));
+    let third = f.eq_nat(a, b);
+    let goal = trivial_goal(&mut f);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 2, goal, &[first, skipped, third]);
+    // The third hypothesis is still the third, not the second.
+    assert_eq!(out.facts, vec![Some(0), Some(2), Some(2), None, None, None]);
+}
+
+#[test]
+fn a_differ_from_the_goal_and_one_from_a_hypothesis_stand_together() {
+    let mut f = Fixture::new();
+    let (x, y) = (f.var(0), f.var(1));
+    let (a, b) = (f.nat_of(x), f.nat_of(y));
+    let inner = f.eq_nat(a, b);
+    let hypothesis = f.not(inner);
+    let (x, z) = (f.var(0), f.var(2));
+    let (a, c) = (f.nat_of(x), f.nat_of(z));
+    let goal = f.eq_nat(a, c);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 3, goal, &[hypothesis]);
+    assert_eq!(
+        out.problem.differ,
+        vec![lin(0, &[(0, 1), (1, -1)]), lin(0, &[(0, 1), (2, -1)])]
+    );
+    assert_eq!(out.differ_from, vec![Some(0), None]);
+    // The facts are the three bounds and nothing else.
+    assert_eq!(out.problem.facts, vec![bound(0), bound(1), bound(2)]);
+}
+
+#[test]
+fn a_not_of_a_not_is_out_of_the_fragment_and_reads_as_a_sentence() {
+    let mut f = Fixture::new();
+    let (x, y) = (f.var(0), f.var(1));
+    let (a, b) = (f.nat_of(x), f.nat_of(y));
+    let inner = f.le(a, b);
+    let inner = f.not(inner);
+    let goal = f.not(inner);
+    let (mut cx, mut levels) = f.take_cx();
+    let answer = try_run(&mut cx, &mut levels, 2, goal, &[]);
+    let reason = match answer {
+        Err(NotInFragment::Goal(reason)) => reason,
+        other => panic!("the goal was read as a proposition: {other:?}"),
+    };
+    assert_eq!(
+        reason,
+        "`Not` of a proposition that is not `Le`, `Lt`, `Eq(Nat, ..)` \
+         or `Not` of one of those"
+    );
+}
