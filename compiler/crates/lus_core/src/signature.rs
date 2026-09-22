@@ -135,6 +135,14 @@ pub struct Builtins {
     pub ptr: Option<GlobalId>,
     /// `CellPerm` of `memory.lus`, an `axiom`.
     pub cell_perm: Option<GlobalId>,
+    /// `CellState` of `memory.lus`, the state of a cell (`lang.md` 2.10).
+    pub cell_state: Option<TypeConId>,
+    /// Its `uninit` constructor.
+    pub uninit: Option<CtorId>,
+    /// Its `init` constructor.
+    pub init: Option<CtorId>,
+    /// `ArrayPerm` of `memory.lus`, an `axiom`: a permission with no paths.
+    pub array_perm: Option<GlobalId>,
 }
 
 /// Everything the core knows about the top level of a program.

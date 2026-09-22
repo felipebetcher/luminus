@@ -525,8 +525,8 @@ fn item_is_pub(ctx: &Ctx, item: ItemRef) -> bool {
         .is_some_and(|found| found.is_pub)
 }
 
-/// Fills `Builtins` for `Nat` and `Acc` and their constructors (`lang.md`
-/// 2.11 and 2.8).
+/// Fills `Builtins` for `Nat`, `Acc` and `CellState` and their constructors
+/// (`lang.md` 2.11, 2.8 and 2.10).
 ///
 /// `top::note_builtin` reads the name of the definition, which is the name of
 /// the type; a constructor has no definition of its own, so its arm can never
@@ -537,16 +537,19 @@ fn builtins(ctx: &mut Ctx, type_con: TypeConId, ctors: &[CtorInfo]) {
     let known = *ctx.cx().signature().builtins();
     let of_nat = known.nat == Some(type_con);
     let of_acc = known.acc_type == Some(type_con);
-    if !of_nat && !of_acc {
+    let of_cell_state = known.cell_state == Some(type_con);
+    if !of_nat && !of_acc && !of_cell_state {
         return;
     }
     for ctor in ctors {
         let text = ctx.text(ctor.sym).to_string();
         let builtins = ctx.cx_mut().signature_mut().builtins_mut();
-        match (text.as_str(), of_nat) {
-            ("zero", true) => builtins.zero = Some(ctor.ctor),
-            ("succ", true) => builtins.succ = Some(ctor.ctor),
-            ("acc", false) => builtins.acc = Some(ctor.ctor),
+        match (text.as_str(), of_nat, of_acc) {
+            ("zero", true, _) => builtins.zero = Some(ctor.ctor),
+            ("succ", true, _) => builtins.succ = Some(ctor.ctor),
+            ("acc", _, true) => builtins.acc = Some(ctor.ctor),
+            ("uninit", false, false) => builtins.uninit = Some(ctor.ctor),
+            ("init", false, false) => builtins.init = Some(ctor.ctor),
             _ => {}
         }
     }

@@ -119,7 +119,7 @@ fn the_names_the_checker_knows_are_found_in_the_library() {
     lus_testkit::with_big_stack(|| {
         let root = lus_testkit::repo_root();
         let examples = root.join("examples").to_string_lossy().to_string();
-        let inputs: Vec<String> = ["prelude.lus", "machine.lus", "effects.lus"]
+        let inputs: Vec<String> = ["prelude.lus", "machine.lus", "effects.lus", "memory.lus"]
             .iter()
             .map(|name| format!("{examples}/{name}"))
             .collect();
@@ -145,6 +145,12 @@ fn the_names_the_checker_knows_are_found_in_the_library() {
             ("cong", builtins.cong.is_some()),
             ("cast", builtins.cast.is_some()),
             ("nat_inj", builtins.nat_inj.is_some()),
+            ("Ptr", builtins.ptr.is_some()),
+            ("CellPerm", builtins.cell_perm.is_some()),
+            ("CellState", builtins.cell_state.is_some()),
+            ("uninit", builtins.uninit.is_some()),
+            ("init", builtins.init.is_some()),
+            ("ArrayPerm", builtins.array_perm.is_some()),
         ];
         let missing: Vec<&str> = set
             .iter()

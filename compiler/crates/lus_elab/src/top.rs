@@ -526,6 +526,8 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         // on either is not built yet (`lang.md` 2.10).
         ("memory", "Ptr", Builtin::Global(id)) => builtins.ptr = Some(id),
         ("memory", "CellPerm", Builtin::Global(id)) => builtins.cell_perm = Some(id),
+        ("memory", "CellState", Builtin::Type(id)) => builtins.cell_state = Some(id),
+        ("memory", "ArrayPerm", Builtin::Global(id)) => builtins.array_perm = Some(id),
         _ => {}
     }
 }
