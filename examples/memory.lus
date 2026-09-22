@@ -187,7 +187,7 @@ pub axiom split: function (
     right: List(CellState(T)),
     part: Fraction,
     1 perm: ArrayPerm(T, base, append(left, right), part),
-    * split_at: u64,
+    split_at: u64,
     split_ok: Eq(Nat, nat(split_at), length(left)),
 ) -> tuple (1 left_perm: ArrayPerm(T, base, left, part), 1 right_perm: ArrayPerm(T, at(base, split_at), right, part));
 
@@ -198,7 +198,7 @@ pub axiom join: function (
     left: List(CellState(T)),
     right: List(CellState(T)),
     part: Fraction,
-    * split_at: u64,
+    split_at: u64,
     1 left_perm: ArrayPerm(T, base, left, part),
     1 right_perm: ArrayPerm(T, at(base, split_at), right, part),
     split_ok: Eq(Nat, nat(split_at), length(left)),

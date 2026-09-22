@@ -186,12 +186,12 @@ pub get = function (
         shape_at(index: nat(index), in_bounds: in_bounds, spare: spare),
         Family: function (cells) { ArrayPerm(T, vector.base, cells, whole); },
     );
-    (prefix, from_index) = split(perm, index, len_take(in_bounds));
-    (target, rest) = split(from_index, 1, refl, left: cons(init(nth(items, nat(index), in_bounds)), nil));
+    (prefix, from_index) = split(perm, len_take(in_bounds));
+    (target, rest) = split(from_index, refl, left: cons(init(nth(items, nat(index), in_bounds)), nil), split_at: 1);
     (found, same, target) = read(at(vector.base, index), as_cell(target), copy);
     // Reassemble the permission, undo the view and put it back.
-    from_index = join(1, as_array(target), rest, refl);
-    perm = join(index, prefix, from_index, len_take(in_bounds));
+    from_index = join(as_array(target), rest, refl, split_at: 1);
+    perm = join(prefix, from_index, len_take(in_bounds));
     vector.perm = cast(
         perm,
         sym(shape_at(index: nat(index), in_bounds: in_bounds, spare: spare)),
@@ -231,11 +231,11 @@ fill = function (
         shape_hole(has_room),
         Family: function (cells) { ArrayPerm(T, vector.base, cells, whole); },
     );
-    (filled, spare) = split(perm, vector.len, _);
-    (hole, rest) = split(spare, 1, refl, left: cons(uninit, nil));
+    (filled, spare) = split(perm, _, split_at: vector.len);
+    (hole, rest) = split(spare, refl, left: cons(uninit, nil), split_at: 1);
     hole = write(at(vector.base, vector.len), as_cell(hole), item);
-    spare = join(1, as_array(hole), rest, refl);
-    perm = join(vector.len, filled, spare, _);
+    spare = join(as_array(hole), rest, refl, split_at: 1);
+    perm = join(filled, spare, _, split_at: vector.len);
     // perm : ArrayPerm(T, base, contents(items) ++ [init(item)] ++ replicate(cap - (len + 1), uninit), whole)
     len1 = vector.len + 1;
     // The constructor wants shape(items ++ [item], cap - nat(len1)). No cast: with
@@ -292,12 +292,12 @@ grow_push = function (
         Family: function (cells) { ArrayPerm(T, base, cells, whole); },
     );
     empty_len = length_replicate(count: nat(vector.len), item: uninit, T: CellState(T));
-    (target, rest) = split(fresh, vector.len, _);
+    (target, rest) = split(fresh, _, split_at: vector.len);
     // move_array wants length(contents(items)) empty cells and free_array wants
     // nat(cap) of them. Both are nat(len) here, and that is arithmetic.
     (old, target) = move_array(vector.base, base, old, target, vector.len, _);
     heap = free_array(heap, vector.base, vector.block, old);
-    perm = join(vector.len, target, rest, _);
+    perm = join(target, rest, _, split_at: vector.len);
     // perm : ArrayPerm(T, base, shape(items, sub(nat(bigger), nat(len))), whole), by definition of shape.
     grown: Vec(T, items) = vec(base, vector.len, bigger, vector.len_ok, _, block, perm);
     has_room: Lt(nat(vector.len), nat(bigger)) = _;
