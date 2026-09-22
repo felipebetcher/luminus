@@ -666,7 +666,7 @@ fn body_of(ctx: &mut Ctx, case: &Case, expected: &Value, rest: Rest<'_, '_>) -> 
         // block is a hoist point at each of its statements, and `hoist` stops
         // at the nearer point, so wrapping it again finds nothing.
         let mut body = |ctx: &mut Ctx| check(ctx, expr, expected);
-        return hoist::point(ctx, &[expr], Some(expected), &mut body);
+        return hoist::point(ctx, &[expr], None, Some(expected), &mut body);
     }
     match rest {
         Some(run) => run(ctx),
@@ -1450,14 +1450,14 @@ fn wrong_count(
         .filter(|binder| !binder.implicit)
         .map(|binder| Data::Str(ctx.text_of(binder.name)))
         .collect();
-    let wanted = explicit.len();
+    let wanted = crate::error::counted(explicit.len(), "field");
     let origin = ctx.origin_of_pat(pat);
     let loc = ctx.loc(origin);
     ElabError::of(
         Diagnostic::new(
             codes::WRONG_NUMBER_OF_ARGUMENTS,
             loc,
-            format!("{what} takes {wanted} fields and got {found}"),
+            format!("{what} takes {wanted} and got {found}"),
         )
         .with_data("parameters", Data::List(explicit))
         .with_data("found", Data::str(found.to_string())),

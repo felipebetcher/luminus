@@ -252,6 +252,9 @@ pub struct Ctx<'s> {
     origin_of: BTreeMap<(u32, u8, u32), Origin>,
     definitions: Vec<Definition>,
     definition: Option<u32>,
+    /// The first metavariable of the definition being elaborated. Every
+    /// unknown an error or a dump of it shows is numbered from this one.
+    meta_base: u32,
     hole_sites: Vec<HoleSite>,
     open_holes: Vec<OpenHole>,
     operators: BTreeMap<ExprId, Lvl>,
@@ -287,6 +290,7 @@ impl<'s> Ctx<'s> {
             origin_of: BTreeMap::new(),
             definitions: Vec::new(),
             definition: None,
+            meta_base: 0,
             hole_sites: Vec::new(),
             open_holes: Vec::new(),
             operators: BTreeMap::new(),
@@ -954,7 +958,7 @@ impl<'s> Ctx<'s> {
     /// Whether a type is one of the propositions the checker decides
     /// (`lang.md` section 3). A type it cannot force is not one.
     fn proves_a_proposition(&self, ty: &Value) -> bool {
-        crate::holes::goal_kind(&self.cx, ty, 0).is_some()
+        crate::holes::decides_a_hole(&self.cx, ty, 0).is_some()
     }
 
     /// Every `_` of the source, in the order they were written.
@@ -1058,6 +1062,7 @@ impl<'s> Ctx<'s> {
     /// proof hole is left open, and what is left is the first error
     /// before reporting any remaining hole.
     pub fn end_of_definition(&mut self) -> Elab<()> {
+        let base = self.meta_base;
         let Ctx {
             cx,
             levels,
@@ -1066,7 +1071,7 @@ impl<'s> Ctx<'s> {
             open_holes,
             ..
         } = self;
-        let mut holes = OpenHoles::new(hole_sites, open_holes);
+        let mut holes = OpenHoles::new(hole_sites, open_holes, base);
         match unifier.end_of_definition(cx, levels, &mut holes) {
             Ok(()) => Ok(()),
             Err(EndError::Mismatch(mismatch)) => Err(ElabError::Mismatch(mismatch)),
@@ -1100,11 +1105,21 @@ impl<'s> Ctx<'s> {
         self.definitions.get(at as usize)
     }
 
+    /// The first metavariable of the definition being elaborated, which is
+    /// the one every unknown it shows is numbered from.
+    pub fn meta_base(&self) -> u32 {
+        self.meta_base
+    }
+
     /// Starts a definition: it owns the metavariables and the origins from
     /// here on.
     pub fn begin_definition(&mut self, definition: Definition) {
         self.clear_locals();
         self.position = Position::Runtime;
+        // The unknowns of a definition are one range of ids, and a reader
+        // counts them from its first: an edit somewhere else in the run then
+        // leaves the numbers this one shows where they were.
+        self.meta_base = self.cx.metas().count();
         self.definitions.push(definition);
         let at = u32::try_from(self.definitions.len().saturating_sub(1)).unwrap_or(u32::MAX);
         self.definition = Some(at);
@@ -1115,6 +1130,9 @@ impl<'s> Ctx<'s> {
     /// Ends a definition, whether it passed or failed.
     pub fn end_definition(&mut self) {
         self.definition = None;
+        // Outside a definition there is nothing to count from, so an unknown
+        // is written with the number it really has.
+        self.meta_base = 0;
         self.clear_locals();
         self.position = Position::Runtime;
     }

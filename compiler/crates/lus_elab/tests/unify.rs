@@ -123,6 +123,30 @@ impl Run {
             .unify(&mut self.cx, &mut self.levels, at, left, right)
     }
 
+    /// One equation with a place of its own, so that an error says which of
+    /// several equations it stands on.
+    fn unify_at(
+        &mut self,
+        origin: Origin,
+        names: &[&str],
+        left: &Value,
+        right: &Value,
+    ) -> Result<(), UnifyError> {
+        let at = UnifyAt {
+            origin,
+            ..self.at(names)
+        };
+        self.unifier
+            .unify(&mut self.cx, &mut self.levels, at, left, right)
+    }
+
+    /// One equation with a place of its own that has to hold or to wait.
+    fn assert_unify_at(&mut self, origin: Origin, names: &[&str], left: &Value, right: &Value) {
+        if let Err(error) = self.unify_at(origin, names, left, right) {
+            panic!("the equation failed: {}", self.show_error(&error));
+        }
+    }
+
     /// One equation that has to hold or to wait.
     fn assert_unify(&mut self, names: &[&str], left: &Value, right: &Value) {
         if let Err(error) = self.unify(names, left, right) {
@@ -564,6 +588,87 @@ fn the_pinned_step_splits_two_calls_of_one_global_with_an_erased_meta() {
         run.solution(right_meta),
         "function (* p: Nat, * q: Nat) { q; }"
     );
+}
+
+/// Where each equation of the two tests below stands, so that the error says
+/// which one it is.
+const STEP: Origin = Origin(7);
+const HOLDS: Origin = Origin(8);
+const FAILS: Origin = Origin(9);
+
+#[test]
+fn an_equation_that_fails_after_the_pinned_step_stands_where_it_was_written() {
+    let (mut run, left_meta, right_meta, left, right) =
+        stuck_calls_of_one_global(MetaMode::Erased, MetaMode::Erased);
+    run.assert_unify_at(STEP, &["a", "b"], &left, &right);
+    // Two more equations wait: a spine of numbers is no list of variables, so
+    // pattern unification cannot move on either.
+    let zero = Value::Nat(0u32.into());
+    let numbers = Args::from(vec![zero.clone(), zero.clone()]);
+    let left_at_numbers = Value::Flex(left_meta, vec![Elim::App(numbers.clone())]);
+    let right_at_numbers = Value::Flex(right_meta, vec![Elim::App(numbers)]);
+    let one = Value::Nat(1u32.into());
+    run.assert_unify_at(HOLDS, &["a", "b"], &right_at_numbers, &zero);
+    run.assert_unify_at(FAILS, &["a", "b"], &left_at_numbers, &one);
+    assert_eq!(run.unifier.postponed(), 3);
+    // The step solves both metas, the first of the two becomes true and the
+    // second becomes false. What is reported is that second equation: its own
+    // place, its own values, and the difference the comparison found.
+    match run.end() {
+        Err(EndError::Mismatch(mismatch)) => {
+            assert_eq!(mismatch.at.origin, FAILS);
+            assert_eq!(run.show(&mismatch.right.clone(), 2), "1");
+            assert!(mismatch.found.is_some());
+        }
+        other => panic!(
+            "the equation that failed should be the error: {}",
+            ended(other)
+        ),
+    }
+}
+
+#[test]
+fn a_failure_among_the_equations_of_the_step_stands_where_the_step_stood() {
+    // `add(?l, 0)` against `add(a, 1)`: the step replaces it by `?l = a`,
+    // which solves, and `0 = 1`, which is false.
+    let mut p = Prelude::new(true);
+    let a = p.b.var(1);
+    let one = p.b.nat_lit(1);
+    let written = p.call(p.add, &[a, one]);
+    let mut run = Run::of(p);
+    let right = run.value(written, 2);
+    let meta = run.meta(&["p", "q"], MetaMode::Erased);
+    let args = Args::from(vec![run.applied(meta, &[0, 1]), Value::Nat(0u32.into())]);
+    let add = run.p.add;
+    let head = run.cx.store_mut().add(Term::Global(add), Origin::CHECKER);
+    let head = ok(eval(&run.cx, &Env::empty(), head));
+    let left = ok(apply(&run.cx, head, args));
+    run.assert_unify_at(STEP, &["a", "b"], &left, &right);
+    assert_eq!(run.unifier.postponed(), 1);
+    // The equations of the arguments carry the place of the equation the step
+    // started from, and the error names the argument that differs.
+    match run.end() {
+        Err(EndError::Mismatch(mismatch)) => {
+            assert_eq!(mismatch.at.origin, STEP);
+            assert_eq!(run.show(&mismatch.left.clone(), 2), "0");
+            assert_eq!(run.show(&mismatch.right.clone(), 2), "1");
+        }
+        other => panic!(
+            "the argument that differs should be the error: {}",
+            ended(other)
+        ),
+    }
+}
+
+/// What the end of a definition answered, for a test that expected another
+/// answer.
+fn ended(answer: Result<(), EndError>) -> String {
+    match answer {
+        Ok(()) => "nothing".to_string(),
+        Err(EndError::Mismatch(_)) => "a mismatch".to_string(),
+        Err(EndError::Unsolved(meta)) => format!("?{} unsolved", meta.index()),
+        Err(EndError::Core(error)) => error.to_string(),
+    }
 }
 
 #[test]

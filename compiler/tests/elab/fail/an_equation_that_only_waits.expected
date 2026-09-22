@@ -1,13 +1,13 @@
-error[LUS2002]: cannot infer: the checker cannot work out `?537`
+error[LUS2002]: cannot infer: the checker cannot work out `?5`
   --> compiler/tests/elab/fail/an_equation_that_only_waits/main.lus:10:28
    |
 10 | bad: Eq(Nat, zero, zero) = cong(same);   //~ ERROR LUS2002
    |                            ^^^^^^^^^^
    = type: Nat
-   = unknown: ?537
-   = waiting: `?537(0)` = `0`, `?537(0)` = `0`
-note: waits on `?537(0)` = `0`
+   = unknown: ?5
+   = waiting: `?5(0)` = `0`, `?5(0)` = `0`
+note: waits on `?5(0)` = `0`
   --> compiler/tests/elab/fail/an_equation_that_only_waits/main.lus:10:28
-note: waits on `?537(0)` = `0`
+note: waits on `?5(0)` = `0`
   --> compiler/tests/elab/fail/an_equation_that_only_waits/main.lus:10:28
 1 error

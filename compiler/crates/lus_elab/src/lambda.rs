@@ -101,7 +101,7 @@ pub fn check_lambda(
             &list,
             plain.len(),
             "this lambda",
-            "parameters",
+            "parameter",
         ));
     }
 

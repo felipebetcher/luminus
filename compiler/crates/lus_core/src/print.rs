@@ -11,7 +11,7 @@
 use std::fmt::Write as _;
 
 use crate::error::MAX_DEPTH;
-use crate::ids::{CtorId, FixId, GlobalId, Ix, LetId, MatchId, Name};
+use crate::ids::{CtorId, FixId, GlobalId, Ix, LetId, MatchId, MetaId, Name};
 use crate::ids::{TelescopeId, TermId, TypeConId};
 use crate::signature::Signature;
 use crate::store::TermStore;
@@ -26,6 +26,12 @@ pub struct PrintOptions {
     /// Show the motive of a `match`, as `match e as x return T`. Off by
     /// default, because the surface only writes it when inference needs it.
     pub motives: bool,
+    /// The metavariable that `?0` stands for: every other one is written with
+    /// its number counted from this one. A definition counts its own
+    /// unknowns from its first, so the number a reader sees does not move
+    /// when something before it in the run changes. `None`, which is the
+    /// default, writes the number the metavariable really has.
+    pub meta_base: Option<u32>,
 }
 
 impl PrintOptions {
@@ -35,6 +41,7 @@ impl PrintOptions {
         PrintOptions {
             implicits: true,
             motives: true,
+            ..PrintOptions::default()
         }
     }
 }
@@ -210,7 +217,7 @@ impl Printer<'_> {
             Term::TypeCon(id) => self.type_con_name(id),
             Term::Ctor(id) => self.ctor_name(id),
             Term::Meta(id) => {
-                let _ = write!(self.out, "?{}", id.index());
+                let _ = write!(self.out, "?{}", self.meta_number(id));
             }
             // Levels are inferred and never written in the source, so the
             // level itself is not shown.
@@ -644,6 +651,16 @@ impl Printer<'_> {
     }
 
     // ---- names -------------------------------------------------------------
+
+    /// The number a metavariable is written with: counted from the base when
+    /// there is one, and the number it really has when there is none or when
+    /// it was made before the base, which nothing of one definition is.
+    fn meta_number(&self, id: MetaId) -> u32 {
+        match self.options.meta_base {
+            Some(base) => id.index().checked_sub(base).unwrap_or(id.index()),
+            None => id.index(),
+        }
+    }
 
     fn variable(&mut self, ix: Ix) {
         let from_end = (ix.0 as usize).checked_add(1);

@@ -115,6 +115,45 @@ pub use_it = function (* a: Nat, * b: Nat) -> Nat {
     assert!(out.open_holes.is_empty());
 }
 
+#[test]
+fn a_hole_of_a_function_type_to_a_goal_form_is_decided_under_its_parameters() {
+    // `flat: function (b: Nat) -> Le(a, b)` is one proof for every `b`, so it
+    // is decided under its parameter (`lang.md` section 3). What the hole has
+    // to prove is the type as it was written, the parameter included: a goal
+    // of `Le(a, b)` alone would speak of a `b` that stands nowhere.
+    let out = run("\
+pub lemma = function (* a: Nat, flat: function (b: Nat) -> Le(a, b)) -> Nat { a; };
+pub use_it = function (* a: Nat, known: Le(a, a)) -> Nat {
+    lemma(a, _);
+};
+");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(out.goals(), vec!["function (b: Nat) -> Le(a, b)"]);
+    assert_eq!(out.hole_codes(), vec!["LUS3001"]);
+    // The hypotheses are the locals of the place the `_` was written, and the
+    // parameter of the written type is no local of that place.
+    let hypotheses: Vec<Vec<String>> = out
+        .open_holes
+        .iter()
+        .map(|hole| hole.hypotheses.clone())
+        .collect();
+    assert_eq!(hypotheses, vec![vec!["known: Le(a, a)".to_string()]]);
+}
+
+#[test]
+fn a_hole_of_a_function_type_to_no_goal_form_is_still_an_unknown() {
+    // The result is a plain type, so nothing of section 3 decides it and the
+    // definition reports the unknown it really has.
+    let out = run("\
+pub lemma = function (make: function (b: Nat) -> Nat) -> Nat { make(zero); };
+pub use_it = function () -> Nat {
+    lemma(_);
+};
+");
+    assert_eq!(out.codes(), vec!["LUS2002"]);
+    assert!(out.open_holes.is_empty());
+}
+
 // ---- what is reported -------------------------------------------------------
 
 #[test]

@@ -10,7 +10,7 @@ use lus_core::term::{LetData, Term};
 use lus_core::value::Value;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
-use lus_syntax::ast::{ExprId, Pat, PatId, Range, Stmt, StmtId};
+use lus_syntax::ast::{BinOp, Expr, ExprId, Ident, Pat, PatId, Range, Stmt, StmtId};
 
 use crate::ctx::{Ctx, Position};
 use crate::error::{Elab, ElabError};
@@ -57,8 +57,40 @@ fn statements(ctx: &mut Ctx, block: ExprId, stmts: &[StmtId], expected: &Value) 
         ));
     };
     let roots = roots_of(ctx, stmt);
+    let names = operator_binding(ctx, stmt);
     let mut body = |ctx: &mut Ctx| one_statement(ctx, block, stmt, rest, expected);
-    hoist::point(ctx, &roots, Some(expected), &mut body)
+    hoist::point(ctx, &roots, names, Some(expected), &mut body)
+}
+
+/// The value of a binding and the name it binds, when the whole value is one
+/// arithmetic operator: `mid = lower + (upper - lower) / 2;` is bindings whose
+/// last one is `(mid, e3) = add_u64(lower, t2, _);` (`lang.md` 2.12), so the
+/// operator's own binding is the binding of the source and the statement adds
+/// nothing.
+///
+/// A declared type, an `else`, or a pattern that is no plain name each make the
+/// statement more than the operator, and `<` and `==` give a `Dec`, whose
+/// binding may take the value apart. Those keep the statement of their own.
+fn operator_binding(ctx: &Ctx, stmt: StmtId) -> Option<(ExprId, Ident)> {
+    let Stmt::Let {
+        pat,
+        ty: None,
+        value,
+        else_branches: None,
+    } = ctx.stmt(stmt)
+    else {
+        return None;
+    };
+    let Pat::Name(name) = ctx.pat(pat) else {
+        return None;
+    };
+    let Expr::Binary { op, .. } = ctx.expr(value) else {
+        return None;
+    };
+    match op {
+        BinOp::Add | BinOp::Sub | BinOp::Div => Some((value, name)),
+        BinOp::Lt | BinOp::EqEq => None,
+    }
 }
 
 /// The expressions of a statement that a hoist point covers. The declared type
@@ -89,6 +121,11 @@ fn one_statement(
         } => {
             if rest.is_empty() {
                 return Err(ends_with_binding(ctx, stmt, pat));
+            }
+            // The whole value is one operator, whose own binding already binds
+            // this name (`lang.md` 2.12), so nothing is left of the statement.
+            if operator_binding(ctx, stmt).is_some() {
+                return statements(ctx, block, rest, expected);
             }
             let (scrutinee, scrutinee_ty) = binding(ctx, ty, value)?;
             // `v.f = e;` rebinds a field and opens the record (`lang.md` 2.10).

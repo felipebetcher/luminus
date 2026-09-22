@@ -1,0 +1,31 @@
+exit 1
+error[LUS2001]: type mismatch: expected `ArrayPerm(T, vector.base, shape(append(items, cons(item, nil)), sub(nat(vector.cap), nat(len1))), whole)`, found `ArrayPerm(T, vector.base, append(contents(items), append(cons(init(item), nil), match (match nat(vector.cap) { zero => 0, succ(a1) => sub(a1, nat(vector.len)), }) { zero => nil, succ(count1) => cons(uninit, replicate(count1, uninit)), })), whole)`
+   --> examples/vec.lus:248:60
+    |
+248 |     vec(vector.base, len1, vector.cap, _, _, vector.block, perm);
+    |                                                            ^^^^
+    = expected: ArrayPerm(T, vector.base, shape(append(items, cons(item, nil)), sub(nat(vector.cap), nat(len1))), whole)
+    = found: ArrayPerm(T, vector.base, append(contents(items), append(cons(init(item), nil), match (match nat(vector.cap) { zero => 0, succ(a1) => sub(a1, nat(vector.len)), }) { zero => nil, succ(count1) => cons(uninit, replicate(count1, uninit)), })), whole)
+    = difference: at = argument 2, expected = match (match (match items { nil => cons(item, nil), cons(head, tail) => cons(head, append(tail, cons(item, nil))), }) { nil => nil, cons(head, tail) => cons(init(head), contents(tail)), }) { nil => replicate(sub(nat(vector.cap), nat(len1)), uninit), cons(head, tail) => cons(head, append(tail, replicate(sub(nat(vector.cap), nat(len1)), uninit))), }, found = match (match items { nil => nil, cons(head, tail) => cons(init(head), contents(tail)), }) { nil => append(cons(init(item), nil), match (match nat(vector.cap) { zero => 0, succ(a1) => sub(a1, nat(vector.len)), }) { zero => nil, succ(count1) => cons(uninit, replicate(count1, uninit)), }), cons(head, tail) => cons(head, append(tail, append(cons(init(item), nil), match (match nat(vector.cap) { zero => 0, succ(a1) => sub(a1, nat(vector.len)), }) { zero => nil, succ(count1) => cons(uninit, replicate(count1, uninit)), }))), }
+
+error[LUS2001]: type mismatch: expected `ArrayPerm(T, base, append(replicate(length(contents(items)), uninit), ?85(T, items, heap'1, vector, item, full, _'5, _'4, double, double_eq, _'3, _'2, bigger, bigger_eq, _'1, heap, array, _, base, block, fresh'1)), whole)`, found `ArrayPerm(T, base, append(replicate(nat(vector.len), uninit), replicate(sub(nat(bigger), nat(vector.len)), uninit)), whole)`
+   --> examples/vec.lus:295:28
+    |
+295 |     (target, rest) = split(fresh, vector.len, _);
+    |                            ^^^^^
+    = expected: ArrayPerm(T, base, append(replicate(length(contents(items)), uninit), ?85(T, items, heap'1, vector, item, full, _'5, _'4, double, double_eq, _'3, _'2, bigger, bigger_eq, _'1, heap, array, _, base, block, fresh'1)), whole)
+    = found: ArrayPerm(T, base, append(replicate(nat(vector.len), uninit), replicate(sub(nat(bigger), nat(vector.len)), uninit)), whole)
+    = difference: at = argument 2, the scrutinee, expected = items, found = nat
+
+error[LUS2001]: type mismatch: expected `ArrayPerm(T, vector.base, replicate(nat(vector.cap), uninit), whole)`, found `ArrayPerm(T, vector.base, shape(items, sub(nat(vector.cap), nat(vector.len))), whole)`
+   --> examples/vec.lus:338:49
+    |
+338 |     free_array(heap, vector.base, vector.block, vector.perm);
+    |                                                 ^^^^^^^^^^^
+    = expected: ArrayPerm(T, vector.base, replicate(nat(vector.cap), uninit), whole)
+    = found: ArrayPerm(T, vector.base, shape(items, sub(nat(vector.cap), nat(vector.len))), whole)
+    = difference: at = argument 2, the scrutinee, expected = nat, found = items
+not checked: vec.push (mentions fill)
+not checked: hello.main (mentions free)
+open hole: examples/vec.lus:152:41 Le(0, nat(cap))
+3 errors

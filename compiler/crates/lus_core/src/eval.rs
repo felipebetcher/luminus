@@ -531,6 +531,27 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Args, depth: u32) -> Result<Value, Co
     }
 }
 
+/// The value of a stuck call of one of those globals, when its arguments are
+/// closed numbers now, with the eliminations that wait on it.
+///
+/// Only the first application is the call: what follows it stands on the
+/// value the rule gives, as a `match` on `half(nat(n))` does, and the caller
+/// runs it on that value.
+fn numbers_now(
+    cx: &Cx,
+    id: GlobalId,
+    spine: &Spine,
+    depth: u32,
+) -> Result<Option<(Value, Spine)>, CoreError> {
+    let Some((Elim::App(args), rest)) = spine.split_first() else {
+        return Ok(None);
+    };
+    let Some(value) = builtin_call(cx, id, args, depth)? else {
+        return Ok(None);
+    };
+    Ok(Some((value, rest.to_vec())))
+}
+
 /// The rules of `lang.md` 2.11 for the globals the checker knows: on closed
 /// numbers they compute in binary.
 ///
@@ -815,6 +836,18 @@ pub fn force_at_with(
             Value::Rigid(Head::Var(level), spine) => match cx.def(level).cloned() {
                 Some(value) => current = apply_spine(cx, value, spine, step)?,
                 None => return Ok(Value::Rigid(Head::Var(level), spine)),
+            },
+            // A rule of `lang.md` 2.11 fires on closed numbers, and an argument
+            // that was an unknown when the call was made is a number once the
+            // unknown is solved: `nat(?count)` is stuck, and `nat(1)` is `1`.
+            // So the rule is tried again here, where a solved meta is seen
+            // through. The globals it is about have no body, so this is no
+            // unfolding and `Unfolding::No` does it too. The rest of the spine
+            // waited on the call and runs on what the rule gives, as it does
+            // for a variable with a definition right above.
+            Value::Rigid(Head::Global(id), spine) => match numbers_now(cx, id, &spine, step)? {
+                Some((value, rest)) => current = apply_spine(cx, value, rest, step)?,
+                None => return Ok(Value::Rigid(Head::Global(id), spine)),
             },
             other => return Ok(other),
         }

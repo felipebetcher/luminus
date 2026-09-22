@@ -217,6 +217,28 @@ fn state_may_leave_out_its_type_its_first_value_and_may_speak_of_the_state_befor
     assert!(body.contains("Eq(Nat, x, x)"), "{body}");
 }
 
+/// A state variable with no `= e` whose record a rebind opened before the
+/// loop (`lang.md` 2.10 and 2.14).
+const A_REBOUND_RECORD_AS_A_FIRST_VALUE: &str = "\
+pub Counter = type Counter { pub counter(* seen: Nat, * left: Nat); };
+
+pub walk = function (* start: Nat, * c: Counter) -> Nat {
+    c.seen = start;
+    loop go(c) -> Nat unbounded { c.seen; };
+};
+";
+
+#[test]
+fn a_state_variable_with_no_value_reads_the_record_a_rebind_opened() {
+    let out = run(A_REBOUND_RECORD_AS_A_FIRST_VALUE);
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    let body = body_of(&out, "walk");
+    // The name outside the loop is no variable any more: it is the fields as
+    // they are now, put together again. The rebind binds no name of the
+    // source, so the field it replaced is the nameless local it made.
+    assert!(body.contains("counter(_, c.left)"), "{body}");
+}
+
 // ---- where the result type comes from ---------------------------------------
 
 /// The type of the loop comes from the place it stands in, with no `-> R`.
@@ -688,8 +710,8 @@ fn the_loop_of_the_library_over_a_structure_leaves_only_the_path_on_a_pointer() 
     let found = library(&["chain.lus"]);
     assert_eq!(found.len(), 1, "{found:#?}");
     let only = found.first().cloned().unwrap_or_default();
-    assert!(only.starts_with("LUS2011"), "{only}");
-    assert!(only.contains("`item`"), "{only}");
+    assert!(only.starts_with("LUS9001"), "{only}");
+    assert!(only.contains("a path on a pointer"), "{only}");
 }
 
 // ---- a prelude that lacks what a `decreases` needs ---------------------------
@@ -724,4 +746,28 @@ fn a_loop_with_no_state_and_no_fuel_is_the_fix_itself() {
     let body = body_of(&out, "walk");
     assert!(body.contains("loop go() -> Nat unbounded"), "{body}");
     assert!(!body.contains("})()"), "{body}");
+}
+
+// ---- a state variable that holds a proof of every value ----------------------
+
+/// A state variable whose type is a function type to a proposition is one
+/// proof for every value of its parameters, so it is erased like any other
+/// proof (`lang.md` section 3) and its argument at a call of the loop stands
+/// in an erased position, where an operator has no statement to stand in
+/// front of (`lang.md` 2.12).
+const A_PROOF_OF_EVERY_VALUE: &str = "\
+pub walk = function (* n: Nat, * w: u64) -> Nat {
+    loop go(k = n, fits: function (m: Nat) -> Le(k, add(k, m)) = _) -> Nat decreases k {
+        match k {
+            zero => zero,
+            succ(j) => go(j, w + w),
+        };
+    };
+};
+";
+
+#[test]
+fn an_argument_at_a_state_variable_of_a_function_type_to_a_proof_is_erased() {
+    let out = run(A_PROOF_OF_EVERY_VALUE);
+    assert_eq!(out.codes(), vec!["LUS2016"], "{:#?}", out.shown());
 }

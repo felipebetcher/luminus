@@ -15,7 +15,7 @@ use lus_core::error::CoreError;
 use lus_core::eval::{OpenBinder, open_telescope, project};
 use lus_core::ids::{CtorId, Ix, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::term::{LetData, Term};
-use lus_core::value::{Args, Closure, Env, Value};
+use lus_core::value::{Args, Closure, Env, Head, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::{Expr, ExprId, Ident};
@@ -162,8 +162,31 @@ pub(crate) fn field_by_name(
     {
         return Ok(one.clone());
     }
+    // A pointer and a permission hold no field the source may read, and
+    // taking a record in memory apart needs "no size" (`lang.md` 2.10, 3.3),
+    // which the checker does not decide yet. So the path says so instead of
+    // naming fields that the type does not have.
+    if let Some(what) = a_memory_path(ctx, &forced) {
+        return Err(ElabError::not_built_yet(ctx.loc_of_span(field.span), what));
+    }
     let names = field_names(ctx, &forced);
     Err(no_such_field(ctx, field, base_ty, &names))
+}
+
+/// What a path on a value of one of the two memory types is, when the base is
+/// one of them.
+fn a_memory_path(ctx: &Ctx, forced: &Value) -> Option<&'static str> {
+    let Value::Rigid(Head::Global(id), _) = forced else {
+        return None;
+    };
+    let builtins = ctx.cx().signature().builtins();
+    if builtins.ptr == Some(*id) {
+        return Some("a path on a pointer");
+    }
+    if builtins.cell_perm == Some(*id) {
+        return Some("a path on a permission");
+    }
+    None
 }
 
 /// Every field a value of this type has, with the type each one stands at on

@@ -29,10 +29,9 @@ use lus_syntax::intern::Symbol;
 use crate::call::{self, Binders, Matched};
 use crate::ctx::{Ctx, LocalKind, Position, SelfLoopData};
 use crate::error::{Elab, ElabError};
-use crate::expr::{check, global_type, infer};
+use crate::expr::{check, infer, value_of_bare_name};
 use crate::function;
 use crate::measure::{self, Built};
-use crate::names::{self, Resolved};
 
 /// One binder of the function a `loop` or a `decreases` stands for: how it is
 /// written, and its type under the binders before it.
@@ -358,6 +357,11 @@ pub fn call_of_self(
 /// variable holds a proof, and `*` otherwise, which leaves the position where
 /// the caller stands (`lang.md` 1.2 and section 3).
 ///
+/// A state variable of a function type to a proposition holds a proof too: it
+/// is one proof for every value of its parameters, so it is erased as well
+/// (`lang.md` section 3), which is the same rule a `_` of that type is decided
+/// under.
+///
 /// The type of a binder stands under the binders before it, and the head of
 /// a proposition is no function of them, so fresh variables stand in for
 /// them here.
@@ -371,7 +375,7 @@ fn mark_for(ctx: &mut Ctx, env: &Env, state: &[Binder], at: usize) -> Elab<Mark>
             .saturating_add(u32::try_from(which).unwrap_or(u32::MAX))))
     });
     let ty = ctx.eval_in(&env.extend(before), binder.ty)?;
-    match crate::holes::goal_kind(ctx.cx(), &ty, 0).is_some() {
+    match crate::holes::decides_a_hole(ctx.cx(), &ty, 0).is_some() {
         true => Ok(Mark::Erased),
         false => Ok(Mark::Many),
     }
@@ -740,29 +744,10 @@ fn first_value_of(ctx: &mut Ctx, state: &LoopState, ty: Option<&Value>) -> Elab<
         };
     }
     let origin = ctx.origin_of_span(state.name.span);
-    // The name stands outside the loop, so nothing of the state can be a
-    // constructor of its type: it is looked up as a value.
-    let (term, found) = match names::resolve(ctx, state.name, None)? {
-        Resolved::Local(at) => {
-            let Some(local) = ctx.local(at) else {
-                return Err(ElabError::Core(CoreError::BadId));
-            };
-            let found = local.ty.clone();
-            let (term, _) = ctx.local_use(at, origin)?;
-            (term, found)
-        }
-        Resolved::Global(global) => {
-            let term = ctx.add(Term::Global(global), origin);
-            let found = global_type(ctx, global)?;
-            (term, found)
-        }
-        Resolved::Ctor(_) => {
-            return Err(ElabError::cannot_infer(
-                ctx.loc_of_span(state.name.span),
-                "a constructor takes its type from where it is used",
-            ));
-        }
-    };
+    // The name stands outside the loop and is read there as any other use of
+    // it, so a record something rebound is put together again
+    // (`lang.md` 2.10).
+    let (term, found) = value_of_bare_name(ctx, state.name, ty)?;
     if let Some(ty) = ty {
         ctx.unify(origin, &found, ty)?;
         return Ok((term, ty.clone()));

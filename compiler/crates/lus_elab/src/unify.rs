@@ -275,12 +275,17 @@ impl Unifier {
                 path,
                 under,
             } => {
-                return Err(UnifyError::Mismatch(equation.mismatch(Some(Found {
+                let found = Found {
                     left,
                     right,
                     path,
                     under,
-                }))));
+                };
+                if waits_on_an_argument(cx, &equation.at, &found)? {
+                    self.postponed.push(equation);
+                } else {
+                    return Err(UnifyError::Mismatch(equation.mismatch(Some(found))));
+                }
             }
         }
         // A solution may be what another equation was waiting for, and the
@@ -410,27 +415,39 @@ impl Unifier {
                     &equation.right,
                     &mut solver,
                 );
-                let _ = cx.swap_defs(saved);
                 solved |= solver.solved;
-                match answer {
-                    Err(error) => failure = Some(Failed::Core(error)),
-                    Ok(Conv::Equal) => {}
-                    Ok(Conv::Stuck(_)) => kept.push(equation),
+                // The local definitions of the equation are still in force, so
+                // that a difference is read under them, as the comparison was.
+                let decided = match answer {
+                    Err(error) => Err(Failed::Core(error)),
+                    Ok(Conv::Equal) => Ok(false),
+                    Ok(Conv::Stuck(_)) => Ok(true),
                     Ok(Conv::Different {
                         left,
                         right,
                         path,
                         under,
                     }) => {
-                        // The error is this equation's own, with the values and
-                        // the definitions it was made with.
-                        failure = Some(Failed::Mismatch(equation.mismatch(Some(Found {
+                        let found = Found {
                             left,
                             right,
                             path,
                             under,
-                        }))));
+                        };
+                        match waits_on_an_argument(cx, &equation.at, &found) {
+                            Err(error) => Err(Failed::Core(error)),
+                            Ok(true) => Ok(true),
+                            // The error is this equation's own, with the values
+                            // and the definitions it was made with.
+                            Ok(false) => Err(Failed::Mismatch(equation.mismatch(Some(found)))),
+                        }
                     }
+                };
+                let _ = cx.swap_defs(saved);
+                match decided {
+                    Ok(true) => kept.push(equation),
+                    Ok(false) => {}
+                    Err(error) => failure = Some(error),
                 }
             }
             self.postponed = kept;
@@ -449,8 +466,13 @@ impl Unifier {
     /// equation between two calls of one global that mentions an erased meta
     /// is replaced by the equations of its arguments, left to right.
     ///
-    /// It is never gone back on: when what follows fails, the error is the
-    /// mismatch of the equation the step started from.
+    /// It is never gone back on: what fails after it is the error. The
+    /// equations of the arguments carry the place and the scope of the equation
+    /// the step started from, so a failure among them still stands where the
+    /// source wrote it and names the argument that differs. Reporting the
+    /// equation the step started from instead would print an equation that the
+    /// solutions found since have made true, which is two texts that read the
+    /// same and no difference at all.
     fn pinned_steps(&mut self, cx: &mut Cx, levels: &mut LevelGraph) -> Result<(), EndError> {
         loop {
             let Some((place, parts)) = self.pinned_candidate(cx)? else {
@@ -474,9 +496,7 @@ impl Unifier {
             self.postponed.append(&mut after);
             match self.round(cx, levels) {
                 Ok(()) => {}
-                Err(Failed::Mismatch(_)) => {
-                    return Err(EndError::Mismatch(equation.mismatch(None)));
-                }
+                Err(Failed::Mismatch(found)) => return Err(EndError::Mismatch(found)),
                 Err(Failed::Core(error)) => return Err(EndError::Core(error)),
             }
         }
@@ -564,6 +584,54 @@ fn spine_parts(left: &Spine, right: &Spine) -> Option<Parts> {
         }
     }
     Some(parts)
+}
+
+/// Whether a difference the comparison found may still turn into an answer, so
+/// that the equation waits instead of failing.
+///
+/// The sub-values stand under the binders the comparison went through, so they
+/// are read at that depth.
+fn waits_on_an_argument(cx: &mut Cx, at: &UnifyAt, found: &Found) -> Result<bool, CoreError> {
+    let under = u32::try_from(found.under.len()).unwrap_or(u32::MAX);
+    let depth = Lvl(at.depth().0.saturating_add(under));
+    Ok(waits_on_its_arguments(cx, depth, &found.left)?
+        || waits_on_its_arguments(cx, depth, &found.right)?)
+}
+
+/// True when this value is a call of a global with no body whose arguments hold
+/// an unknown.
+///
+/// A global with no body is an `extern` or an `axiom`, so nothing unfolds the
+/// call: what it is turns on its arguments alone. `nat(?count)` is such a call,
+/// and `nat(1)` is the closed number `1` (`lang.md` 2.11), so the call against
+/// `1` decides nothing until `?count` is known. Such an equation waits, as one
+/// that meets a stuck `match` does (`lang.md` 2.3), and is tried again when the
+/// unknown is solved. Once every unknown of the call is solved the call is what
+/// it is, and a difference is a mismatch.
+fn waits_on_its_arguments(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<bool, CoreError> {
+    let forced = force_at_with(cx, value.clone(), 0, Unfolding::No)?;
+    let Value::Rigid(Head::Global(id), spine) = forced else {
+        return Ok(false);
+    };
+    let has_body = cx
+        .signature()
+        .global(id)
+        .is_some_and(|decl| decl.body.is_some());
+    if has_body {
+        return Ok(false);
+    }
+    let mut arguments: Vec<Value> = Vec::new();
+    for elim in spine.iter() {
+        if let Elim::App(args) = elim {
+            arguments.extend(args.iter().cloned());
+        }
+    }
+    for argument in arguments {
+        if !mentioned_metas(cx, depth, &argument)?.is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Every unsolved meta a value mentions, in the order the metas were made and

@@ -25,7 +25,7 @@ use lus_core::term::{Binder, LetData, Term};
 use lus_core::value::{Args, Env, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
-use lus_syntax::ast::{ExprId, Ident, Pat, PatId, StmtId};
+use lus_syntax::ast::{Ident, Pat, PatId, StmtId};
 
 use crate::closest::closest;
 use crate::ctx::{Ctx, Opened, OpenedField, Position};
@@ -124,14 +124,13 @@ pub fn read_field(
 /// is the variable it always was.
 pub fn read_whole(
     ctx: &mut Ctx,
-    expr: ExprId,
+    origin: Origin,
     local: Lvl,
     expected: Option<&Value>,
 ) -> Elab<Option<(TermId, Value)>> {
     let Some(opened) = ctx.opened_record(local).cloned() else {
         return Ok(None);
     };
-    let origin = ctx.origin_of_expr(expr);
     // A record is opened on a local that binds, so `None` here would say
     // "nothing was rebound" of a local that has a record.
     let Some(ty) = level_type(ctx, local) else {

@@ -679,13 +679,13 @@ fn wrong_count(ctx: &mut Ctx, written: ExprId, declared: &[Binder], found: usize
         .iter()
         .map(|binder| Data::Str(ctx.text_of(binder.name)))
         .collect();
-    let wanted = names.len();
+    let wanted = crate::error::counted(names.len(), "argument");
     let loc = ctx.expr_loc(written);
     ElabError::of(
         Diagnostic::new(
             codes::WRONG_NUMBER_OF_ARGUMENTS,
             loc,
-            format!("this type takes {wanted} arguments and got {found}"),
+            format!("this type takes {wanted} and got {found}"),
         )
         .with_data("parameters", Data::List(names))
         .with_data("found", Data::str(found.to_string())),

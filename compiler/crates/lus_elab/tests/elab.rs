@@ -73,6 +73,21 @@ fn a_hole_that_nothing_fills_is_cannot_infer() {
     assert_eq!(out.holes, 1, "the place of the hole is kept");
 }
 
+#[test]
+fn an_unknown_is_numbered_from_the_first_one_of_its_definition() {
+    // Each definition counts its own unknowns, so `?0` is the first one of
+    // the definition it stands in and not the first one of the run: what a
+    // reader sees does not move when a definition before it is edited.
+    let out = main("pub axiom T: Type;\npub one: T = _;\npub two: T = _;\n");
+    assert_eq!(out.codes(), vec!["LUS2002", "LUS2002"]);
+    let unknowns: Vec<Vec<String>> = out
+        .diagnostics
+        .iter()
+        .map(|diag| elab_lib::field(diag, "unknown"))
+        .collect();
+    assert_eq!(unknowns, vec![vec!["?0"], vec!["?0"]]);
+}
+
 // ---- numbers ----------------------------------------------------------------
 
 #[test]
@@ -413,7 +428,7 @@ fn a_call_and_a_lambda_raise_the_same_two_errors() {
     let lambda = with_calls("pub f: function (1 a: Nat) -> Nat = function (a, b) { a; };\n");
     assert_eq!(
         lambda.messages(),
-        vec!["this lambda takes 1 parameters and got 2"]
+        vec!["this lambda takes 1 parameter and got 2"]
     );
     assert_eq!(lambda.field("parameters"), vec!["a"]);
     assert_eq!(lambda.field("found"), vec!["2"]);
@@ -1226,4 +1241,149 @@ fn the_signature_of_a_test_is_read_from_the_parser() {
     assert_eq!(binders.len(), 2);
     assert_eq!(binders[0].mark, Mark::Erased);
     assert!(matches!(ast.expr(result), Expr::Name(_)));
+}
+
+// ---- an equation that waits on a call ---------------------------------------
+
+/// A prelude with `Eq`, and a machine module whose `nat` reads a `u64` as a
+/// `Nat`, so that `nat(1)` is the number `1` (`lang.md` 2.11).
+const WITH_NAT: &str = "\
+pub axiom Nat: Type;
+pub axiom Unit: Type;
+pub Eq = type Eq(T: Type, left: T, right: T) {
+    pub refl: Eq(T, left, left);
+};
+";
+
+/// The machine module of those runs.
+const MACHINE_NAT: &str = "\
+pub extern u64: Type;
+pub axiom nat: function (x: u64) -> Nat;
+";
+
+/// A value whose count is an implicit `u64`: the equation about the count
+/// stands before the argument that says what the count is, which is the shape
+/// a cell of a counted resource has.
+const A_COUNT: &str = "\
+pub axiom Holder: function (n: u64) -> Type;
+pub axiom one: Holder(1);
+pub axiom two: Holder(2);
+pub axiom cell: function (n: u64, ok: Eq(Nat, nat(n), 1), h: Holder(n)) -> Unit;
+";
+
+/// One file over that prelude and that machine.
+fn with_nat_of_u64(text: &str) -> Out {
+    files(&[
+        ("lib/prelude.lus", WITH_NAT),
+        ("lib/machine.lus", MACHINE_NAT),
+        ("main.lus", text),
+    ])
+}
+
+#[test]
+fn an_equation_on_a_call_of_an_axiom_waits_until_its_argument_is_known() {
+    // `nat` is an `axiom`, so nothing unfolds `nat(?n)`: what it is turns on
+    // its argument alone. The equation waits, the next argument says the
+    // count is 1, and `nat(1)` is `1` (`lang.md` 2.11).
+    let out = with_nat_of_u64(&format!("{A_COUNT}pub held: Unit = cell(refl, one);\n"));
+    assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
+}
+
+#[test]
+fn such_an_equation_is_a_mismatch_once_its_argument_is_known() {
+    // The wait hides nothing: with the count known the call is what it is.
+    let out = with_nat_of_u64(&format!("{A_COUNT}pub held: Unit = cell(refl, two);\n"));
+    assert_eq!(out.codes(), vec!["LUS2001"], "{:?}", out.messages());
+    assert_eq!(out.field("expected"), vec!["1"]);
+    assert_eq!(out.field("found"), vec!["2"]);
+}
+
+// ---- two types that print the same ------------------------------------------
+
+#[test]
+fn a_mismatch_never_shows_one_text_twice() {
+    // A call leaves its implicit arguments out, as the source writes it, so
+    // both sides read `tag(refl)`. An error that shows one text twice tells a
+    // reader nothing, so both are written out with everything they hold.
+    let found = errors_of_show(
+        "\
+pub axiom tag: function (n: Nat, ok: Eq(Nat, n, n)) -> Nat;
+pub axiom Holds: function (m: Nat) -> Type;
+pub axiom at_zero: Holds(tag(n: zero, refl));
+pub at_one: Holds(tag(n: succ(zero), refl)) = at_zero;
+",
+    );
+    let Some(only) = found.first() else {
+        panic!("the two types differ and nothing was reported");
+    };
+    assert_eq!(only.code.to_string(), "LUS2001", "{}", only.message);
+    let expected = elab_lib::field(only, "expected");
+    let shown = elab_lib::field(only, "found");
+    assert_ne!(expected, shown, "the error shows one text twice");
+}
+
+// ---- a rule of `lang.md` 2.11 under a `match` -------------------------------
+
+/// A prelude where `add` and `half` are the functions of `lang.md` 2.11: each
+/// is a `match` on its argument, so a call of one on `nat(?n)` is a `match`
+/// that is stuck until `?n` is known. `Nat` is the inductive type the run puts
+/// behind the `axiom`, so `zero` and `succ` are its constructors.
+const WITH_ARITHMETIC: &str = "\
+pub axiom Nat: Type;
+pub axiom Unit: Type;
+pub add = function add(* a: Nat, * b: Nat) -> Nat {
+    match a {
+        zero => b,
+        succ(a1) => succ(add(a1, b)),
+    };
+};
+pub half = function half(* n: Nat) -> Nat {
+    match n {
+        zero => zero,
+        succ(n1) => match n1 {
+            zero => zero,
+            succ(n2) => succ(half(n2)),
+        },
+    };
+};
+pub Eq = type Eq(T: Type, left: T, right: T) {
+    pub refl: Eq(T, left, left);
+};
+";
+
+/// One file over that prelude, with `nat` of the module `machine`.
+fn with_arithmetic(text: &str) -> Out {
+    files(&[
+        ("lib/prelude.lus", WITH_ARITHMETIC),
+        ("lib/machine.lus", MACHINE_NAT),
+        ("main.lus", text),
+    ])
+}
+
+#[test]
+fn a_rule_of_the_language_fires_under_the_match_that_waited_on_it() {
+    // The first argument makes the equation `half(nat(?n)) = 1`, which waits
+    // on the `match` of `half`, stuck on `nat(?n)`. The second says `?n` is
+    // `2`, and `half(nat(2))` is `1` (`lang.md` 2.11): the `match` that waited
+    // runs on the number the rule gives.
+    let out = with_arithmetic(
+        "\
+pub want = function (n: u64, p: Eq(Nat, half(nat(n)), 1), m: Eq(u64, n, 2)) -> Nat { 0; };
+pub ok = function () -> Nat { want(refl, refl); };
+",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
+}
+
+#[test]
+fn the_same_holds_for_a_call_that_stands_under_the_match() {
+    // `add(nat(?n), 1)` is the `match` of `add` on `nat(?n)`, and its `succ`
+    // branch is a call of `add` again: the whole chain runs once `?n` is `1`.
+    let out = with_arithmetic(
+        "\
+pub want = function (n: u64, p: Eq(Nat, add(nat(n), 1), 2), m: Eq(u64, n, 1)) -> Nat { 0; };
+pub ok = function () -> Nat { want(refl, refl); };
+",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
 }

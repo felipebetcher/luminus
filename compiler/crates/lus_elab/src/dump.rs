@@ -91,12 +91,5 @@ fn written(run: &mut Elaboration, term: TermId) -> String {
         Ok(term) => term,
         Err(_) => term,
     };
-    run.ctx().print_with(
-        term,
-        &[],
-        PrintOptions {
-            implicits: true,
-            motives: true,
-        },
-    )
+    run.ctx().print_with(term, &[], PrintOptions::verbose())
 }

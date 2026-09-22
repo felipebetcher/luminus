@@ -562,3 +562,63 @@ fn a_path_on_a_name_of_a_module_is_still_a_name_and_a_field() {
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(out.body(), "size = a_bag.size\n");
 }
+
+// ---- a path on a pointer or on a permission ---------------------------------
+
+/// The two names of `memory.lus` the checker knows: a record in memory is
+/// reached through a pointer and a permission (`lang.md` 2.10).
+const MEMORY: &str = "\
+pub extern Ptr: function (T: Type) -> Type;
+pub axiom CellPerm: function (T: Type) -> Type;
+";
+
+/// `main.lus` with the prelude of this file and that `memory` module.
+fn with_memory(text: &str) -> Out {
+    let session = elab_lib::session(&[
+        ("lib/prelude.lus", PRELUDE),
+        ("lib/memory.lus", MEMORY),
+        ("main.lus", text),
+    ]);
+    let phase_one: Vec<(String, String)> = session
+        .diagnostics()
+        .iter()
+        .map(|diag| (diag.code.to_string(), diag.message.clone()))
+        .collect();
+    assert!(phase_one.is_empty(), "phase 1 reported {phase_one:?}");
+    let mut run = top::elaborate(&session);
+    let dump = match session.module_by_name("main") {
+        Some(module) => dump::print_module(&mut run, module),
+        None => String::new(),
+    };
+    Out {
+        diagnostics: run.diagnostics().to_vec(),
+        dump,
+    }
+}
+
+#[test]
+fn a_read_of_a_field_of_a_pointer_is_not_built_yet() {
+    // Reading a field through a pointer needs the layout rules of
+    // `lang.md` 3.3, which the checker does not decide yet.
+    let out = with_memory(
+        "import memory (Ptr);\n\
+         pub axiom node: Ptr(Nat);\n\
+         pub first: Nat = node.size;\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS9001".to_string()]);
+    assert_eq!(out.field("what"), vec!["a path on a pointer".to_string()]);
+}
+
+#[test]
+fn a_rebind_of_a_field_of_a_permission_is_not_built_yet() {
+    let out = with_memory(
+        "import memory (CellPerm);\n\
+         pub go: function (1 perm: CellPerm(Nat)) -> Nat = function (perm) {\n\
+         \x20   perm.size = four;\n    four;\n};\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS9001".to_string()]);
+    assert_eq!(
+        out.field("what"),
+        vec!["a path on a permission".to_string()]
+    );
+}

@@ -616,6 +616,7 @@ fn what_zonking_writes_where_binders_stand() {
     let with_motives = PrintOptions {
         implicits: false,
         motives: true,
+        ..PrintOptions::default()
     };
 
     cases.add(

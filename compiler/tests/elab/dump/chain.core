@@ -1,0 +1,18 @@
+Node : Type
+Node = Node
+Chain : function (head: Ptr(Node), items: List(u64)) -> Type
+Chain = function (head: Ptr(Node), items: List(u64)) { Chain(head, items); }
+chain_nil : function (head: Ptr(Node), items: List(u64), chain: Chain(head, items), at_end: Eq(Ptr(Node), head, null(Node))) -> Eq(List(u64), items, nil(u64))
+chain_nil = function (head: Ptr(Node), items: List(u64), chain: Chain(head, items), at_end: Eq(Ptr(Node), head, null(Node))) { match chain as _ return Eq(List(u64), items, nil(u64)) { chain_end(_) => refl(List(u64), items), chain_node(block, perm, rest, item: item, next: next, tail: tail) => { _: Empty = block_not_null(Node, head, 1, block)(at_end); match _ as _'1 return Eq(List(u64), items, nil(u64)) { }; }, }; }
+IsCons : function (items: List(u64)) -> Type
+IsCons = function (items: List(u64)) { IsCons(items); }
+chain_cons : function (head: Ptr(Node), items: List(u64), chain: Chain(head, items), has_node: Not(Eq(Ptr(Node), head, null(Node)))) -> IsCons(items)
+chain_cons = function (head: Ptr(Node), items: List(u64), chain: Chain(head, items), has_node: Not(Eq(Ptr(Node), head, null(Node)))) { match chain as _ return IsCons(items) { chain_end(at_end) => { _: Empty = has_node(at_end); match _ as _'1 return IsCons(items) { }; }, chain_node(block, perm, rest, item: item, next: next, tail: tail) => is_cons(items, item, tail, refl(List(u64), items)), }; }
+Stack : function (items: List(u64)) -> Type
+Stack = function (items: List(u64)) { Stack(items); }
+empty : function () -> Stack(nil(u64))
+empty = function () { stack(nil(u64), null(Node), chain_end(null(Node), refl(Ptr(Node), null(Node)))); }
+push : function (items: List(u64), 1 heap: Heap, 1 pile: Stack(items), * item: u64) -> tuple (1 heap: Heap, 1 pushed: Result(Stack(cons(u64, item, items)), Stack(items)))
+push = function (items: List(u64), 1 heap: Heap, 1 pile: Stack(items), * item: u64) { { _: tuple (1 heap: Heap, 1 cell: Option(tuple out (* ptr: Ptr(Node), 1 block: Block(Node, out.ptr, 1), 1 perm: CellPerm(Node, out.ptr, uninit(Node), whole)))) = alloc_cell(Node, heap); match _ as _'1 return tuple (1 heap: Heap, 1 pushed: Result(Stack(cons(u64, item, items)), Stack(items))) { (heap'1, cell) => match cell as _'1 return tuple (1 heap: Heap, 1 pushed: Result(Stack(cons(u64, item, items)), Stack(items))) { none => (heap'1, error(Stack(cons(u64, item, items)), Stack(items), pile)), some(_'1) => match _'1 as _'2 return tuple (1 heap: Heap, 1 pushed: Result(Stack(cons(u64, item, items)), Stack(items))) { (ptr, block, perm) => { perm'1: CellPerm(Node, ptr, init(Node, node(item, pile.head)), whole) = write(Node, ptr, perm, node(item, pile.head)); (heap'1, ok(Stack(cons(u64, item, items)), Stack(items), stack(cons(u64, item, items), ptr, chain_node(ptr, item, pile.head, items, block, perm'1, pile.chain)))); }, }, }, }; }; }
+Popped : function (items: List(u64)) -> Type
+Popped = function (items: List(u64)) { Result(tuple out (* item: u64, tail: List(u64), same: Eq(List(u64), items, cons(u64, out.item, out.tail)), 1 pile: Stack(out.tail)), tuple (1 pile: Stack(items), empty: Eq(List(u64), items, nil(u64)))); }

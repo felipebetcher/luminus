@@ -1,8 +1,8 @@
-error[LUS2002]: cannot infer: the checker cannot work out `?529`
+error[LUS2002]: cannot infer: the checker cannot work out `?0`
  --> compiler/tests/elab/fail/a_hole_that_nothing_fixes/main.lus:6:12
   |
 6 | bad: Nat = _;   //~ ERROR LUS2002
   |            ^
   = type: Nat
-  = unknown: ?529
+  = unknown: ?0
 1 error

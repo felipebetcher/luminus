@@ -1,4 +1,4 @@
-error[LUS2008]: wrong number of arguments: this lambda takes 1 parameters and got 2
+error[LUS2008]: wrong number of arguments: this lambda takes 1 parameter and got 2
  --> compiler/tests/elab/fail/too_many_parameters_for_a_lambda/main.lus:5:35
   |
 5 | bad: function (* a: Nat) -> Nat = function (a, b) { a; };   //~ ERROR LUS2008

@@ -25,7 +25,7 @@ use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId};
 use lus_core::term::{Binder, BranchData, LetData, MatchData, Term};
 use lus_core::value::{Closure, Value};
 use lus_diag::span::Loc;
-use lus_syntax::ast::{Ast, BinOp, Expr, ExprId};
+use lus_syntax::ast::{Ast, BinOp, Expr, ExprId, Ident};
 
 use crate::ctx::{Ctx, Position};
 use crate::error::{Elab, ElabError};
@@ -39,9 +39,17 @@ use crate::operator;
 /// statement and the value for a definition. `expected` is the type the point
 /// is checked against, when the place has one, because a binding in front of
 /// it does not change that type.
+///
+/// `names` is the expression the point stands for and the name the source
+/// bound it to, when the whole value of a binding is one operator: `lang.md`
+/// 2.12 writes `mid = lower + (upper - lower) / 2;` as bindings whose last one
+/// is `(mid, e3) = add_u64(lower, t2, _);`, so the value of that operator is
+/// the binding of the source and there is no second one. Every other operator
+/// keeps the name its extern gives the field.
 pub fn point(
     ctx: &mut Ctx,
     roots: &[ExprId],
+    names: Option<(ExprId, Ident)>,
     expected: Option<&Value>,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
@@ -65,7 +73,7 @@ pub fn point(
     // of its own, and the one here is back when it ends.
     let outer = ctx.swap_operators(BTreeMap::new());
     let here = ctx.locals_len();
-    let made = bindings(ctx, &found, expected, body);
+    let made = bindings(ctx, &found, names, expected, body);
     ctx.truncate_locals(here);
     ctx.swap_operators(outer);
     made
@@ -133,14 +141,16 @@ fn operators(ast: &Ast, expr: ExprId, found: &mut Vec<ExprId>) {
 fn bindings(
     ctx: &mut Ctx,
     found: &[ExprId],
+    names: Option<(ExprId, Ident)>,
     expected: Option<&Value>,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
     let Some((&first, rest)) = found.split_first() else {
         return body(ctx);
     };
-    let binding = one_operator(ctx, first, expected)?;
-    let inner = bindings(ctx, rest, expected, body)?;
+    let bound = names.filter(|(expr, _)| *expr == first).map(|(_, it)| it);
+    let binding = one_operator(ctx, first, bound, expected)?;
+    let inner = bindings(ctx, rest, names, expected, body)?;
     wrap(ctx, &binding, inner)
 }
 
@@ -218,7 +228,12 @@ fn wrap(ctx: &mut Ctx, binding: &Binding, rest: TermId) -> Elab<TermId> {
 /// One operator: its operands are checked against `u64`, the extern is
 /// called, and the value it gives is brought into scope for the rest of the
 /// point under a name no program can write.
-fn one_operator(ctx: &mut Ctx, expr: ExprId, expected: Option<&Value>) -> Elab<Binding> {
+fn one_operator(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    bound: Option<Ident>,
+    expected: Option<&Value>,
+) -> Elab<Binding> {
     let Expr::Binary { op, lhs, rhs } = ctx.expr(expr) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -281,7 +296,7 @@ fn one_operator(ctx: &mut Ctx, expr: ExprId, expected: Option<&Value>) -> Elab<B
     let ty = ctx.quote(&result)?;
     let how = match op {
         BinOp::Lt | BinOp::EqEq => one_value(ctx, expr, &result, value)?,
-        _ => tuple_of_value_and_equation(ctx, expr, &result, origin, expected)?,
+        _ => tuple_of_value_and_equation(ctx, expr, bound, &result, origin, expected)?,
     };
     Ok(Binding {
         origin,
@@ -306,6 +321,7 @@ fn one_value(ctx: &mut Ctx, expr: ExprId, result: &Value, value: TermId) -> Elab
 fn tuple_of_value_and_equation(
     ctx: &mut Ctx,
     expr: ExprId,
+    written_as: Option<Ident>,
     result: &Value,
     origin: Origin,
     expected: Option<&Value>,
@@ -340,12 +356,21 @@ fn tuple_of_value_and_equation(
     let mut value: Option<Lvl> = None;
     for binder in &list {
         let ty = ctx.eval_in(&env, binder.ty)?;
-        // The field binds no name of the source: the program cannot write the
-        // value or the equation of an operator (`lang.md` 2.12). The declared
-        // name rides along for printing.
-        let level = ctx.push_bound(None, binder.name, ty, Some(binder.mark));
+        // The value of the whole binding is the name the source wrote; every
+        // other field binds no name, because a program cannot write the value
+        // or the equation of an operator inside an expression
+        // (`lang.md` 2.12). The declared name rides along for printing.
+        let written = match written_as {
+            Some(ident) if value.is_none() => Some(ident.sym),
+            _ => None,
+        };
+        let name = match written {
+            Some(sym) => ctx.name(sym),
+            None => binder.name,
+        };
+        let level = ctx.push_bound(written, name, ty, Some(binder.mark));
         env = env.push(Value::var(level));
-        names.push(binder.name);
+        names.push(name);
         if value.is_none() {
             value = Some(level);
         }

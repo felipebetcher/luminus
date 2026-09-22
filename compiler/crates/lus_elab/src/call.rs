@@ -212,7 +212,7 @@ pub fn match_arguments(
             &list,
             positional.len(),
             what,
-            "arguments",
+            "argument",
         ));
     }
 
@@ -450,9 +450,9 @@ pub(crate) fn no_implicit(
     )
 }
 
-/// LUS2008: too few or too many of what comes by position. `places` is what
-/// they are called where this is raised: the arguments of a call, the
-/// parameters of a lambda, the fields of a tuple.
+/// LUS2008: too few or too many of what comes by position. `places` is what one
+/// of them is called where this is raised: an argument of a call, a parameter
+/// of a lambda, a field of a tuple.
 pub(crate) fn wrong_count(
     ctx: &Ctx,
     at: Loc,
@@ -466,12 +466,12 @@ pub(crate) fn wrong_count(
         .filter(|binder| !binder.implicit)
         .map(|binder| Data::Str(ctx.text_of(binder.name)))
         .collect();
-    let wanted = explicit.len();
+    let wanted = crate::error::counted(explicit.len(), places);
     ElabError::of(
         Diagnostic::new(
             codes::WRONG_NUMBER_OF_ARGUMENTS,
             at,
-            format!("{what} takes {wanted} {places} and got {found}"),
+            format!("{what} takes {wanted} and got {found}"),
         )
         .with_data("parameters", Data::List(explicit))
         .with_data("found", Data::str(found.to_string())),

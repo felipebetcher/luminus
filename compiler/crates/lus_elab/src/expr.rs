@@ -6,6 +6,7 @@
 
 use lus_core::error::CoreError;
 use lus_core::ids::GlobalId;
+use lus_core::ids::Origin;
 use lus_core::ids::TermId;
 use lus_core::nat::BigUint;
 use lus_core::term::Term;
@@ -183,8 +184,8 @@ fn check_name(ctx: &mut Ctx, expr: ExprId, name: Ident, expected: &Value) -> Ela
             expected,
         );
     }
-    let (term, found) = value_of(ctx, expr, name, resolved, Some(expected))?;
     let origin = ctx.origin_of_expr(expr);
+    let (term, found) = value_of(ctx, origin, name, resolved, Some(expected))?;
     ctx.unify(origin, &found, expected)?;
     Ok(term)
 }
@@ -192,7 +193,26 @@ fn check_name(ctx: &mut Ctx, expr: ExprId, name: Ident, expected: &Value) -> Ela
 /// A name in `infer`.
 fn infer_name(ctx: &mut Ctx, expr: ExprId, name: Ident) -> Elab<(TermId, Value)> {
     let resolved = names::resolve(ctx, name, None)?;
-    value_of(ctx, expr, name, resolved, None)
+    let origin = ctx.origin_of_expr(expr);
+    value_of(ctx, origin, name, resolved, None)
+}
+
+/// The value a name stands for where no expression of the source holds it: the
+/// first value of a state variable of a `loop` that has no `= e`
+/// (`lang.md` 2.14). It is read exactly as the same name written in the
+/// scope outside the loop would be, so a record something rebound there is
+/// put together again.
+///
+/// The name is resolved as a value: the state of a loop stands outside it, so
+/// nothing of the state can make the name a constructor of its type.
+pub fn value_of_bare_name(
+    ctx: &mut Ctx,
+    name: Ident,
+    expected: Option<&Value>,
+) -> Elab<(TermId, Value)> {
+    let resolved = names::resolve(ctx, name, None)?;
+    let origin = ctx.origin_of_span(name.span);
+    value_of(ctx, origin, name, resolved, expected)
 }
 
 /// The term and the type of a name that is not a constructor. `expected` is
@@ -200,12 +220,11 @@ fn infer_name(ctx: &mut Ctx, expr: ExprId, name: Ident) -> Elab<(TermId, Value)>
 /// tuple (`lang.md` 2.10).
 fn value_of(
     ctx: &mut Ctx,
-    expr: ExprId,
+    origin: Origin,
     name: Ident,
     resolved: Resolved,
     expected: Option<&Value>,
 ) -> Elab<(TermId, Value)> {
-    let origin = ctx.origin_of_expr(expr);
     match resolved {
         Resolved::Local(at) => {
             let Some(local) = ctx.local(at) else {
@@ -229,7 +248,7 @@ fn value_of(
             let (term, _) = ctx.local_use(at, origin)?;
             // A record something rebound is no variable any more: it is the
             // fields as they are now, put together again (`lang.md` 2.10).
-            if let Some(made) = opened::read_whole(ctx, expr, level, expected)? {
+            if let Some(made) = opened::read_whole(ctx, origin, level, expected)? {
                 return Ok(made);
             }
             Ok((term, ty))
@@ -259,7 +278,8 @@ fn infer_path(ctx: &mut Ctx, expr: ExprId, base: ExprId, field: Ident) -> Elab<(
     {
         let resolved = names::member(ctx, target, field)?;
         // A name of a module is a global, which no rebind reaches.
-        return value_of(ctx, expr, field, resolved, None);
+        let origin = ctx.origin_of_expr(expr);
+        return value_of(ctx, origin, field, resolved, None);
     }
     path::infer_path(ctx, expr, base, field)
 }
@@ -279,7 +299,8 @@ fn check_path(
         && let PathHead::Module(target) = names::resolve_head(ctx, name)?
     {
         let resolved = names::member(ctx, target, field)?;
-        value_of(ctx, expr, field, resolved, Some(expected))?
+        let origin = ctx.origin_of_expr(expr);
+        value_of(ctx, origin, field, resolved, Some(expected))?
     } else {
         path::check_path(ctx, expr, base, field, expected)?
     };

@@ -115,14 +115,12 @@ impl Ctx<'_> {
         let names = mismatch.at.names.clone();
         let defs = mismatch.defs.clone();
         let was = self.cx_mut().swap_defs(defs);
-        let found = self.show(&mismatch.left, &names);
-        let expected = self.show(&mismatch.right, &names);
-        let difference = mismatch.found.as_ref().map(|found| {
+        let (found, expected) = self.two_sides(&mismatch.left, &mismatch.right, &names, &[]);
+        let difference = mismatch.found.clone().map(|place| {
             // The sub-values stand under the binders the comparison went
             // through, so they are shown with those names in scope.
-            let left = self.show_under(&found.left, &names, &found.under);
-            let right = self.show_under(&found.right, &names, &found.under);
-            (left, right, steps(&found.path))
+            let (left, right) = self.two_sides(&place.left, &place.right, &names, &place.under);
+            (left, right, steps(&place.path))
         });
         self.cx_mut().swap_defs(was);
         let mut diagnostic = Diagnostic::new(
@@ -156,10 +154,10 @@ impl Ctx<'_> {
         let mut diagnostic = Diagnostic::new(
             codes::CANNOT_INFER,
             loc,
-            format!("the checker cannot work out `?{}`", meta.index()),
+            format!("the checker cannot work out `{}`", self.meta_text(meta)),
         )
         .with_data("type", Data::str(text))
-        .with_data("unknown", Data::str(format!("?{}", meta.index())));
+        .with_data("unknown", Data::str(self.meta_text(meta)));
         let waiting = self.unifier().waiting_on(meta);
         if waiting.is_empty() {
             return diagnostic;
@@ -181,6 +179,16 @@ impl Ctx<'_> {
             diagnostic = diagnostic.with_note(loc, message);
         }
         diagnostic
+    }
+
+    /// An unknown as an error names it: `?` and its number counted from the
+    /// first metavariable of the definition, as the printer writes one.
+    fn meta_text(&self, meta: MetaId) -> String {
+        let number = meta
+            .index()
+            .checked_sub(self.meta_base())
+            .unwrap_or(meta.index());
+        format!("?{number}")
     }
 
     /// The type the hole itself has: the result of the metavariable's `Pi`
@@ -265,6 +273,17 @@ impl Ctx<'_> {
     /// `under` names those binders, outermost first, and they come after the
     /// names of the context.
     pub fn show_under(&mut self, value: &Value, names: &[Name], under: &[Name]) -> String {
+        self.show_under_with(value, names, under, PrintOptions::default())
+    }
+
+    /// The same, showing as much of the value as `options` ask for.
+    pub fn show_under_with(
+        &mut self,
+        value: &Value,
+        names: &[Name],
+        under: &[Name],
+        options: PrintOptions,
+    ) -> String {
         let mut scope: Vec<Name> = names.to_vec();
         scope.extend_from_slice(under);
         let depth = Lvl(u32::try_from(scope.len()).unwrap_or(u32::MAX));
@@ -275,7 +294,34 @@ impl Ctx<'_> {
         let Ok(term) = quote(self.cx_mut(), depth, &forced, QuoteMode::Folded) else {
             return "?".to_string();
         };
-        self.print(term, &scope)
+        self.print_with(term, &scope, options)
+    }
+
+    /// The two sides of an equation, as the two texts an error shows.
+    ///
+    /// A type is written as the source would write it: a call leaves its
+    /// implicit arguments out and a `match` leaves its motive out
+    /// (`lang.md` 2.3). Two types that differ only there would read the same,
+    /// and an error that shows one text twice tells a reader nothing, so both
+    /// are written again with everything the terms hold.
+    fn two_sides(
+        &mut self,
+        left: &Value,
+        right: &Value,
+        names: &[Name],
+        under: &[Name],
+    ) -> (String, String) {
+        let plain = PrintOptions::default();
+        let found = self.show_under_with(left, names, under, plain);
+        let expected = self.show_under_with(right, names, under, plain);
+        if found != expected {
+            return (found, expected);
+        }
+        let whole = PrintOptions::verbose();
+        (
+            self.show_under_with(left, names, under, whole),
+            self.show_under_with(right, names, under, whole),
+        )
     }
 
     /// A term as an error or a dump writes it, under the names of a context.
@@ -284,7 +330,16 @@ impl Ctx<'_> {
     }
 
     /// The same, showing as much as the options ask for.
+    ///
+    /// An unknown is written with its number counted from the first one of the
+    /// definition, unless the caller pinned a base of its own: a hole reported
+    /// at the end of a run pins the base of the definition it was found in. So
+    /// one and the same error reads the same whatever was elaborated before it.
     pub fn print_with(&self, term: TermId, names: &[Name], options: PrintOptions) -> String {
+        let mut options = options;
+        if options.meta_base.is_none() {
+            options.meta_base = Some(self.meta_base());
+        }
         let texts = self.name_texts();
         let text = |name: Name| {
             texts
@@ -320,6 +375,15 @@ fn core_error(error: &CoreError, at: Loc) -> Diagnostic {
         format!("the compiler found its own data wrong: {what}"),
     )
     .with_data("what", Data::str(what))
+}
+
+/// A count and what it counts, with the noun in the number of the count: one
+/// argument and two arguments. An error a model reads has to read as English.
+pub(crate) fn counted(count: usize, singular: &str) -> String {
+    if count == 1 {
+        return format!("1 {singular}");
+    }
+    format!("{count} {singular}s")
 }
 
 /// The path of a difference as one line, the outermost step first.

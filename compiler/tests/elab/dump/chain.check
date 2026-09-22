@@ -1,0 +1,9 @@
+exit 1
+error[LUS9001]: this compiler cannot check this yet: this compiler cannot check a path on a pointer yet
+   --> examples/chain.lus:128:51
+    |
+128 |     (item, item_same, perm.item) = read(pile.head.item, perm.item, copy_u64);
+    |                                                   ^^^^
+    = what: a path on a pointer
+not checked: chain.free (mentions pop)
+1 error

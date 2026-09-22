@@ -1,8 +1,8 @@
-error[LUS2002]: cannot infer: the checker cannot work out `?529`
+error[LUS2002]: cannot infer: the checker cannot work out `?0`
  --> compiler/tests/elab/fail/a_loop_whose_type_nothing_says/main.lus:6:7
   |
 6 | bad = loop spin(index: u64 = 0) unbounded {   //~ ERROR LUS2002
   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = type: Type
-  = unknown: ?529
+  = unknown: ?0
 1 error

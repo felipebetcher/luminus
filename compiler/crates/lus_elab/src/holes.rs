@@ -21,11 +21,16 @@
 //! The term the meta is solved with is that `Decided`, and the call the
 //! elaborator wrote applies it to the locals, so the type at the hole is the
 //! result of the `Pi` at those arguments.
+//!
+//! What a report shows is that result: the type the `_` was written at, the
+//! locals peeled off and nothing else. A `_` of a function type to a
+//! proposition keeps its own parameters there, since the goal speaks of them.
 
 use lus_core::error::CoreError;
-use lus_core::eval::{Cx, Unfolding, eval_at, force, force_at_with};
+use lus_core::eval::{Cx, Unfolding, close_body, eval_at, force, force_at_with};
 use lus_core::ids::{DecidedId, GlobalId, Lvl, MetaId, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
+use lus_core::print::PrintOptions;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::Builtins;
 use lus_core::term::{DecidedData, Term};
@@ -86,6 +91,10 @@ pub struct OpenHole {
     pub goal: TermId,
     /// The hypotheses in scope, in the order they were bound.
     pub hypotheses: Vec<Hypothesis>,
+    /// The first metavariable of the definition the hole was found in, which
+    /// the unknowns of its goal are numbered from. A report is written when
+    /// the run is over, so the hole carries it.
+    pub base: u32,
 }
 
 /// The stand-in solver: it decides nothing and leaves every proof hole open,
@@ -94,13 +103,15 @@ pub struct OpenHole {
 pub struct OpenHoles<'a> {
     sites: &'a [HoleSite],
     found: &'a mut Vec<OpenHole>,
+    base: u32,
 }
 
 impl<'a> OpenHoles<'a> {
     /// A solver that reads the places the `_` of the source were written and
-    /// writes the holes it opens into `found`.
-    pub fn new(sites: &'a [HoleSite], found: &'a mut Vec<OpenHole>) -> OpenHoles<'a> {
-        OpenHoles { sites, found }
+    /// writes the holes it opens into `found`. `base` is the first
+    /// metavariable of the definition, which the goals are numbered from.
+    pub fn new(sites: &'a [HoleSite], found: &'a mut Vec<OpenHole>, base: u32) -> OpenHoles<'a> {
+        OpenHoles { sites, found, base }
     }
 }
 
@@ -147,15 +158,24 @@ impl HoleSolver for OpenHoles<'_> {
         let Some(ty) = cx.metas().ty(meta).cloned() else {
             return Ok(false);
         };
+        // A meta is a function of the locals the hole stood under, so its type
+        // is one `Pi` over them and those are the binders to peel.
+        let locals = match &ty {
+            Value::Pi(closure) => cx.store().telescope_len(closure.telescope),
+            _ => 0,
+        };
         // The type of a meta is closed, so it is quoted under no binder. This
         // is the goal itself, and reading it back gives the binders.
         let goal = quote(cx, Lvl(0), &ty, QuoteMode::Folded)?;
-        let (names, types, result) = parts_of_goal(cx, goal)?;
-        let under = fresh_env(names.len());
-        let value = eval_at(cx, &under, result, 0)?;
-        let Some(kind) = goal_kind(cx, &value, 0) else {
+        let Some(parts) = parts_of_goal(cx, goal, locals)? else {
             return Ok(false);
         };
+        let Parts {
+            names,
+            types,
+            result,
+            kind,
+        } = parts;
         let mut hypotheses = Vec::new();
         for (at, ty) in types.iter().enumerate() {
             // The type of binder `at` stands under the binders before it.
@@ -188,22 +208,61 @@ impl HoleSolver for OpenHoles<'_> {
             names,
             goal: result,
             hypotheses,
+            base: self.base,
         });
         Ok(true)
     }
 }
 
-/// The binders of a goal and its result: the names, the type of each binder,
-/// and the type the hole itself has. A goal with no binder has neither.
-fn parts_of_goal(cx: &Cx, goal: TermId) -> Result<(Vec<Name>, Vec<TermId>, TermId), CoreError> {
-    let node = cx.store().term(goal).ok_or(CoreError::BadId)?;
-    let Term::Pi(telescope, result) = node else {
-        return Ok((Vec::new(), Vec::new(), goal));
+/// A goal taken apart: the locals it stands under, the type of each of them,
+/// the type the hole itself has, and which procedure decides it.
+struct Parts {
+    /// The names of the locals, outermost first.
+    names: Vec<Name>,
+    /// The type of each binder, under the binders before it.
+    types: Vec<TermId>,
+    /// What the hole has to prove, under all of them.
+    result: TermId,
+    /// Which procedure decides it.
+    kind: GoalKind,
+}
+
+/// The locals of a goal, the type the hole itself has, and which procedure
+/// decides it. `None` when no hole of this type is decided at all.
+///
+/// A metavariable is a function of the locals it stood under, so its type is a
+/// `Pi` over them, `locals` of them, and only those are peeled. What is left is
+/// the type the `_` was written at. A `_` whose own type is a function type to
+/// a proposition is decided under its parameters (`lang.md` section 3), and
+/// those parameters stay in the goal: `flat: function (shares: Nat) ->
+/// NoSize(..)` is one proof for every `shares`, and the goal a reader has to
+/// read is that whole function type, with the name of every variable it speaks
+/// of in it.
+fn parts_of_goal(cx: &Cx, goal: TermId, locals: u32) -> Result<Option<Parts>, CoreError> {
+    let mut names: Vec<Name> = Vec::new();
+    let mut types: Vec<TermId> = Vec::new();
+    let mut result = goal;
+    if locals > 0 {
+        let node = cx.store().term(result).ok_or(CoreError::BadId)?;
+        let Term::Pi(telescope, body) = node else {
+            return Ok(None);
+        };
+        let binders = cx.store().telescope(telescope).ok_or(CoreError::BadId)?;
+        names.extend(binders.iter().map(|binder| binder.name));
+        types.extend(binders.iter().map(|binder| binder.ty));
+        result = body;
+    }
+    let under = fresh_env(names.len());
+    let value = eval_at(cx, &under, result, 0)?;
+    let Some(kind) = decides_a_hole(cx, &value, 0) else {
+        return Ok(None);
     };
-    let binders = cx.store().telescope(telescope).ok_or(CoreError::BadId)?;
-    let names = binders.iter().map(|binder| binder.name).collect();
-    let types = binders.iter().map(|binder| binder.ty).collect();
-    Ok((names, types, result))
+    Ok(Some(Parts {
+        names,
+        types,
+        result,
+        kind,
+    }))
 }
 
 /// An environment of one fresh variable for each of `count` binders.
@@ -217,6 +276,35 @@ fn fresh_env(count: usize) -> Env {
 
 /// How deep a stack of `Not` a goal form may be. Nothing real writes two.
 const MAX_NOT: u32 = 64;
+
+/// How many function types a goal may stand under. A hole of a function type
+/// to a proposition takes one, and nothing real writes more.
+const MAX_TELESCOPES: u32 = 64;
+
+/// Which procedure decides a hole of this type, looking under the parameters of
+/// a function type as well.
+///
+/// A `_` whose type is a function type to a proposition is a proof for every
+/// value of its parameters, so it is decided under them (`lang.md` section 3),
+/// and a proof stands in an erased position wherever it is written. This is
+/// what says so before the hole is made.
+pub(crate) fn decides_a_hole(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
+    if let Some(kind) = goal_kind(cx, ty, 0) {
+        return Some(kind);
+    }
+    if rec >= MAX_TELESCOPES {
+        return None;
+    }
+    // The binders stand for nothing here: only the head of the result says
+    // which procedure decides the goal, so fresh variables do.
+    let Value::Pi(closure) = force_at_with(cx, ty.clone(), 0, Unfolding::Yes).ok()? else {
+        return None;
+    };
+    let count = cx.store().telescope_len(closure.telescope);
+    let fresh: Vec<Value> = (0..count).map(|at| Value::var(Lvl(at))).collect();
+    let result = close_body(cx, &closure, &fresh, 0).ok()?;
+    decides_a_hole(cx, &result, rec.saturating_add(1))
+}
 
 /// Which procedure decides this type, and `None` when no hole of it is decided
 /// at all.
@@ -307,7 +395,14 @@ pub fn reported(ctx: &mut Ctx) -> Vec<ReportedHole> {
 
 /// One open hole with its goal and its hypotheses written out.
 fn report(ctx: &mut Ctx, hole: &OpenHole) -> ReportedHole {
-    let goal = ctx.print(hole.goal, &hole.names);
+    // A report is written when the run is over, so the numbers of the
+    // unknowns come from the definition the hole was found in and not from
+    // whatever was elaborated last.
+    let options = PrintOptions {
+        meta_base: Some(hole.base),
+        ..PrintOptions::default()
+    };
+    let goal = ctx.print_with(hole.goal, &hole.names, options);
     let hypotheses = hole
         .hypotheses
         .iter()
@@ -316,7 +411,7 @@ fn report(ctx: &mut Ctx, hole: &OpenHole) -> ReportedHole {
             // The type of a binder stands under the binders before it and
             // under no more, so it is written with those names alone.
             let under = hole.names.get(..hypothesis.at).unwrap_or(&hole.names);
-            let ty = ctx.print(hypothesis.ty, under);
+            let ty = ctx.print_with(hypothesis.ty, under, options);
             format!("{name}: {ty}")
         })
         .collect();

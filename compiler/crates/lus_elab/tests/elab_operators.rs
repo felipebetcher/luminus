@@ -91,7 +91,8 @@ fn body(out: &Out, name: &str) -> String {
 /// The core term of `mid = lower + (upper - lower) / 2;`: the three bindings
 /// of `lang.md` 2.12, in that order. Each one is a `Let` for the call, whose
 /// scrutinee a `match` with one branch takes apart into the value and the
-/// equation.
+/// equation. The value of the last one is `mid` itself, as 2.12 writes it, so
+/// the statement of the source leaves no binding of its own.
 const MID: &str = "\
     function (* lower: u64, * upper: u64, ok: Le(nat(lower), nat(upper))) { \
     { _: tuple out (* diff: u64, eq: Eq(Nat, nat(out.diff), sub(nat(upper), \
@@ -100,7 +101,7 @@ const MID: &str = "\
     half(nat(diff)))) = half_u64(diff); match _'1 as _'2 return u64 { (h, \
     eq'1) => { _'2: tuple out (* sum: u64, eq: Eq(Nat, nat(out.sum), \
     add(nat(lower), nat(h)))) = add_u64(lower, h, _); match _'2 as _'3 \
-    return u64 { (sum, eq'2) => { mid: u64 = sum; mid; }, }; }, }; }, }; }; \
+    return u64 { (mid, eq'2) => mid, }; }, }; }, }; }; \
     }";
 
 #[test]
@@ -152,6 +153,55 @@ pub grow = function (* a: u64, * b: u64) -> u64 {
     // the equation are both binders of the term (`lang.md` 2.12).
     assert!(body.contains("add_u64(a, b, _)"), "{body}");
     assert!(body.contains("(sum, eq) =>"), "{body}");
+}
+
+// ---- the name of the value --------------------------------------------------
+
+#[test]
+fn an_operator_that_is_the_whole_value_of_a_binding_takes_its_name() {
+    // `lang.md` 2.12 writes `mid = lower + ...;` as bindings whose last one
+    // is `(mid, e3) = add_u64(...);`, so the binding of the source is the
+    // binding of the operator and the statement leaves none of its own.
+    let out = run("\
+pub grow = function (* a: u64, * b: u64) -> u64 {
+    total = a + b;
+    total;
+};
+");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    let body = body(&out, "grow");
+    assert!(body.contains("(total, eq) => total"), "{body}");
+    assert!(!body.contains("total: u64 ="), "{body}");
+}
+
+#[test]
+fn an_operator_inside_a_larger_value_keeps_the_name_of_its_extern() {
+    let out = run("\
+pub twice = function (* a: u64) -> u64 { a; };
+pub use_it = function (* a: u64, * b: u64) -> u64 {
+    total = twice(a + b);
+    total;
+};
+");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    let body = body(&out, "use_it");
+    assert!(body.contains("(sum, eq) =>"), "{body}");
+    assert!(body.contains("total: u64 = twice(sum)"), "{body}");
+}
+
+#[test]
+fn a_comparison_keeps_the_binding_the_source_wrote() {
+    // `<` gives a `Dec`, which a binding may take apart, so its value is the
+    // nameless local and the statement of the source stands.
+    let out = run("\
+pub compare = function (* a: u64, * b: u64) -> Dec(Lt(nat(a), nat(b))) {
+    answer = a < b;
+    answer;
+};
+");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    let body = body(&out, "compare");
+    assert!(body.contains("answer: Dec(Lt(nat(a), nat(b))) ="), "{body}");
 }
 
 // ---- where a hoist point is -------------------------------------------------

@@ -117,6 +117,10 @@ pub struct Builtins {
     pub lex: Option<TypeConId>,
     /// `NoSize` of the prelude, an `axiom`.
     pub no_size: Option<GlobalId>,
+    /// `Ptr` of `memory.lus`, an `extern`.
+    pub ptr: Option<GlobalId>,
+    /// `CellPerm` of `memory.lus`, an `axiom`.
+    pub cell_perm: Option<GlobalId>,
 }
 
 /// Everything the core knows about the top level of a program.
