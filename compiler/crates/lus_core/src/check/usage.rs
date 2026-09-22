@@ -18,11 +18,11 @@
 //! through every call into `typing` and `ends`, so a term nested past
 //! `MAX_DEPTH` is `CoreError::TooDeep` and never a deep stack.
 
-use super::count::{Count, How, Tree, Uses, mark_times};
+use super::count::{Blame, Count, How, Made, Tree, Uses, mark_times};
 use super::ends::term_may_not_end_at;
 use super::typing::type_of_at;
 use super::typing::{
-    Entered, Locals, callee_binders, enter_branch_at, field_type_at, leave_branch,
+    Entered, Locals, callee_binders_at, enter_branch_at, field_type_at, leave_branch,
 };
 use super::{CheckCode, CheckError, CheckInfo, Datum};
 use crate::error::{CoreError, MAX_DEPTH};
@@ -57,6 +57,29 @@ pub struct UsageError {
     /// definition turns out to be.
     pub kind: Option<ErasedKind>,
 }
+
+impl UsageError {
+    /// The name this error is about when it is a mention of an erased
+    /// definition, which is the next link of the chain that says why that
+    /// definition is erased (`lang.md` 1.2).
+    pub fn erased_definition(&self) -> Option<GlobalId> {
+        if self.kind != Some(ErasedKind::ErasedDefinition) {
+            return None;
+        }
+        self.error.data.iter().find_map(|(key, datum)| match datum {
+            Datum::Global(id) if *key == DEFINITION => Some(*id),
+            _ => None,
+        })
+    }
+}
+
+/// The key under which a mention of an erased definition shows the name it
+/// mentions (`lang.md` section 10, LUS4002).
+const DEFINITION: &str = "definition";
+
+/// What an error calls the binding whose mark asked for the uses it refuses
+/// (`lang.md` 1.2).
+const THE_BINDING: &str = "the binding";
 
 /// Counts the body of one definition, under no binder, at scale `Many`.
 ///
@@ -225,6 +248,9 @@ struct Walk<'a> {
     /// The binding whose value is counted at `Many`, which an error about a
     /// name inside that value names (`lang.md` 1.2).
     binding_origin: Option<Origin>,
+    /// Where the uses of a binding whose value is a path stand, so that the
+    /// error about the path stands at the use of the name (`lang.md` 1.2).
+    alias_blame: Option<Blame>,
     /// The state variables this count starts at `One` (`lang.md` 2.14).
     forced: Vec<(FixId, u32)>,
     /// The state variable that asks for the definition to be counted again.
@@ -250,6 +276,7 @@ impl<'a> Walk<'a> {
             report: true,
             joining: Joining::Join,
             binding_origin: None,
+            alias_blame: None,
             forced: forced.to_vec(),
             recount: None,
         }
@@ -312,7 +339,7 @@ impl<'a> Walk<'a> {
     /// Adds what a body used of the binders around it, times the scale of the
     /// position the body stands in.
     fn merge(&mut self, delta: Vec<Tree>, factor: Mark, rec: u32) -> Result<(), CoreError> {
-        let note = self.binding_origin.map(|at| (at, "the binding"));
+        let note = self.binding_origin.map(|at| (at, THE_BINDING));
         for (slot, tree) in self.slots.iter_mut().zip(delta) {
             let scaled = tree.times(factor, note, rec)?;
             slot.tree = slot.tree.combine(&scaled, How::Add, rec)?;
@@ -494,14 +521,47 @@ impl<'a> Walk<'a> {
                 Ok(())
             }
             Base::Var(level) => {
-                let note = self.binding_origin.map(|at| (at, "the binding"));
-                let uses = Uses::once(Count::of(scale), path.origin, note);
+                let uses = self.one_use(path, Count::of(scale));
                 let fields: Vec<u32> = path.fields.iter().map(|(number, _)| *number).collect();
                 match self.slots.get_mut(level.0 as usize) {
                     Some(slot) => slot.tree.add_at(&fields, &uses, rec),
                     None => Err(CoreError::BadId),
                 }
             }
+        }
+    }
+
+    /// One use of a path, with where an error about it stands.
+    ///
+    /// The value of a binding whose value is a path is read exactly as often
+    /// as the name is, and the catch-all name of a `match` is such a binding
+    /// (`lang.md` 2.6). So the error stands at the use of the name, which is
+    /// what the source has, and not at the value the elaborator wrote.
+    fn one_use(&self, path: &Path, count: Count) -> Uses {
+        let note = self.binding_origin.map(|at| (at, THE_BINDING));
+        let Some(alias) = self.alias_blame.as_ref().filter(|_| count == Count::Many) else {
+            return Uses::once(count, path.origin, note);
+        };
+        let related = alias.related.clone();
+        // One binding is named, the innermost: it is the one whose name was
+        // used too often, and the aliases around it only pass that on.
+        let named = related.iter().any(|(_, what)| *what == THE_BINDING);
+        let mut related = related;
+        if let Some(note) = note
+            && !named
+            && note.0 != alias.at
+            && !related.iter().any(|(had, _)| *had == note.0)
+        {
+            related.push(note);
+        }
+        Uses {
+            count,
+            first: Some(path.origin),
+            blame: Some(Blame {
+                at: alias.at,
+                made: alias.made,
+                related,
+            }),
         }
     }
 
@@ -570,7 +630,7 @@ impl<'a> Walk<'a> {
         }
         self.push_error(UsageError {
             error: CheckError::new(origin, CheckCode::ErasedDefinitionAtRuntime)
-                .with("definition", Datum::Global(id)),
+                .with(DEFINITION, Datum::Global(id)),
             kind: Some(ErasedKind::ErasedDefinition),
         });
     }
@@ -609,10 +669,9 @@ impl<'a> Walk<'a> {
         }
         self.count(fun, scale, rec)?;
         let ty = type_of_at(self.cx, self.levels, &mut self.locals, fun, rec)?;
-        // Forced here, so that the force inside `callee_binders` is a step and
-        // not a walk of its own past the depth this call already reached.
-        let ty = force_at(self.cx, ty, rec)?;
-        let binders = callee_binders(self.cx, &ty)?;
+        // The type was found under the binders this walk stands in, so the
+        // force inside it counts from here and is not a walk of its own.
+        let binders = callee_binders_at(self.cx, &ty, rec)?;
         if binders.len() != args.len() {
             return Err(CoreError::Arity);
         }
@@ -698,6 +757,9 @@ impl<'a> Walk<'a> {
 
         let leaves = self.leaves_of(&slot.tree, level, &ty, rec)?;
         let mut mark = smallest_mark(&leaves);
+        // Where the name of the binding was used too often, kept before the
+        // leaves are read against the mark.
+        let alias = first_blame(&leaves);
         // A value that may not end runs where it is written, so the binding is
         // never erased away (`lang.md` 2.8).
         if mark == Mark::Erased
@@ -713,11 +775,20 @@ impl<'a> Walk<'a> {
         set_let_mark(self.info, id, mark);
 
         let before = self.binding_origin;
+        let before_alias = self.alias_blame.clone();
         if mark == Mark::Many {
             self.binding_origin = Some(origin);
+            // A value that is a path is read where the name is read, so the
+            // error about the path stands at the use of the name. This is
+            // where the catch-all name of a `match` is read (`lang.md` 2.6).
+            self.alias_blame = match self.read_path(data.value, rec)? {
+                Some(_) => alias,
+                None => None,
+            };
         }
         self.count(data.value, mark_times(scale, mark), rec)?;
         self.binding_origin = before;
+        self.alias_blame = before_alias;
         Ok(flow)
     }
 
@@ -1573,6 +1644,26 @@ fn smallest_mark(leaves: &[Leaf]) -> Mark {
         }
     }
     Mark::Many
+}
+
+/// Where the first leaf that was used more than once on one path says the
+/// error about it stands. A binding used that often is `Many`, and its value
+/// carries that place (`lang.md` 1.2).
+///
+/// A leaf that two branches disagree on is `Many` too, but its place is the
+/// branch that does not use the value, which says nothing about how often the
+/// value of the binding is read. Such a blame says who made it, and it is left
+/// where it is.
+fn first_blame(leaves: &[Leaf]) -> Option<Blame> {
+    leaves
+        .iter()
+        .filter(|leaf| leaf.uses.count == Count::Many)
+        .find_map(|leaf| {
+            leaf.uses
+                .blame
+                .clone()
+                .filter(|blame| blame.made == Made::Use)
+        })
 }
 
 // ---- two readings of a term --------------------------------------------------

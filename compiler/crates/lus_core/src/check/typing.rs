@@ -541,7 +541,17 @@ fn field_under(
 /// The mark of each binder of a callee, which says at what multiplicity each
 /// argument of a call stands (`lang.md` 2.4).
 pub fn callee_binders(cx: &Cx, callee_type: &Value) -> Result<Vec<Mark>, CoreError> {
-    let Value::Pi(closure) = force_at(cx, callee_type.clone(), 0)? else {
+    callee_binders_at(cx, callee_type, 0)
+}
+
+/// The same, counting from a depth a caller already reached: the type of a
+/// callee that stands under binders was found at that depth, and forcing it
+/// here is one step more and not a walk of its own.
+pub fn callee_binders_at(cx: &Cx, callee_type: &Value, depth: u32) -> Result<Vec<Mark>, CoreError> {
+    if depth >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let Value::Pi(closure) = force_at(cx, callee_type.clone(), depth)? else {
         return Err(CoreError::Malformed);
     };
     let binders = cx

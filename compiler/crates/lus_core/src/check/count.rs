@@ -106,12 +106,24 @@ pub fn mark_times(left: Mark, right: Mark) -> Mark {
 
 // ---- one leaf ----------------------------------------------------------------
 
+/// What put a count past what its binder takes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Made {
+    /// Uses side by side on one path: the place is a use.
+    Use,
+    /// Branches that disagree: the place is the branch that does not use the
+    /// value, which says nothing about how often it is read.
+    Join,
+}
+
 /// Where the error about a count stands, and what else it points at.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Blame {
     /// Where the error stands: the second use, or the branch that does not use
     /// the value.
     pub at: Origin,
+    /// Which of the two put the count past the binder.
+    pub made: Made,
     /// The other places the message names, each with what it is.
     pub related: Vec<(Origin, &'static str)>,
 }
@@ -142,6 +154,7 @@ impl Uses {
             first: (count != Count::Zero).then_some(at),
             blame: (count == Count::Many).then(|| Blame {
                 at,
+                made: Made::Use,
                 related: note.into_iter().collect(),
             }),
         }
@@ -166,8 +179,13 @@ impl Uses {
             } else {
                 (other, self)
             };
+            // The place is the one the late side already stood at, so what
+            // made that place stands too: a count that two branches disagree
+            // on does not become a use by standing beside one.
+            let made = late.blame.as_ref().map_or(Made::Use, |blame| blame.made);
             late.stands().map(|at| Blame {
                 at,
+                made,
                 related: related_of(late, early, at),
             })
         };
@@ -203,11 +221,13 @@ impl Uses {
         let blame = if self.count == Count::Zero {
             Blame {
                 at: left,
+                made: Made::Join,
                 related: used_here(other),
             }
         } else if other.count == Count::Zero {
             Blame {
                 at: right,
+                made: Made::Join,
                 related: used_here(self),
             }
         } else {
@@ -220,6 +240,7 @@ impl Uses {
             };
             heavy.clone().unwrap_or(Blame {
                 at: fallback,
+                made: Made::Join,
                 related: Vec::new(),
             })
         };
@@ -255,6 +276,7 @@ impl Uses {
         } else {
             self.first.map(|at| Blame {
                 at,
+                made: Made::Use,
                 related: note.into_iter().collect(),
             })
         };
@@ -630,6 +652,7 @@ mod tests {
                 both.blame,
                 Some(Blame {
                     at: Origin(7),
+                    made: Made::Use,
                     related: vec![(Origin(3), "first use")],
                 })
             );
@@ -646,6 +669,7 @@ mod tests {
             late.add(&heavy).blame,
             Some(Blame {
                 at: Origin(7),
+                made: Made::Use,
                 related: vec![(Origin(3), "first use"), (Origin(9), "the binding")],
             })
         );
@@ -662,10 +686,29 @@ mod tests {
             none.add(&heavy).blame,
             Some(Blame {
                 at: Origin(3),
+                made: Made::Use,
                 related: Vec::new(),
             })
         );
         assert_eq!(heavy.add(&none).blame, none.add(&heavy).blame);
+    }
+
+    /// A count that two branches disagree on keeps that as what made it, even
+    /// once something else stands beside it: the place is still the branch
+    /// that does not use the value.
+    #[test]
+    fn what_made_a_count_too_many_follows_it() {
+        let left = use_at(Count::One, 1);
+        let right = Uses::none();
+        let joined = left.join(&right, Origin(10), Origin(20));
+        assert_eq!(
+            joined.blame.as_ref().map(|blame| blame.made),
+            Some(Made::Join)
+        );
+        let beside = Uses::none().add(&joined);
+        assert_eq!(beside.blame.map(|blame| blame.made), Some(Made::Join));
+        let twice = use_at(Count::One, 1).add(&use_at(Count::One, 2));
+        assert_eq!(twice.blame.map(|blame| blame.made), Some(Made::Use));
     }
 
     #[test]
@@ -707,6 +750,7 @@ mod tests {
             blame,
             Some(Blame {
                 at: Origin(2),
+                made: Made::Use,
                 related: vec![(Origin(1), "first use")],
             })
         );
@@ -746,6 +790,7 @@ mod tests {
             many.field(0).and_then(|tree| tree.rest().blame.clone()),
             Some(Blame {
                 at: Origin(1),
+                made: Made::Use,
                 related: vec![(Origin(9), "the binding")],
             })
         );
@@ -787,6 +832,7 @@ mod tests {
             joined.rest().blame.clone(),
             Some(Blame {
                 at: Origin(20),
+                made: Made::Join,
                 related: vec![(Origin(1), "used here")],
             })
         );

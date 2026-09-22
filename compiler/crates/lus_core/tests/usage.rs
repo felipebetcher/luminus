@@ -681,10 +681,15 @@ fn a_binding_used_twice_is_copyable_and_its_value_runs_many_times() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    // The error stands at the use inside the value, and names the binding.
-    refused(error, CheckCode::Usage, 2, None);
+    // The value of the binding is `h` itself, so `h` is read where `held` is
+    // read: the error stands at the second use of the name, names the first,
+    // and names the binding that asked for many uses.
+    refused(error, CheckCode::Usage, 4, None);
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
-    assert_eq!(error.error.related, vec![(Origin(5), "the binding")]);
+    assert_eq!(
+        error.error.related,
+        vec![(Origin(3), "first use"), (Origin(5), "the binding")]
+    );
     assert_eq!(run.let_mark(0), Some(Mark::Many));
 }
 
@@ -819,8 +824,10 @@ fn a_catch_all_with_a_name_is_a_use_of_the_scrutinee() {
     let errors = run.errors(body);
     let error = only(&errors);
     // `other` is used twice, so its value, the scrutinee, is needed many
-    // times, and the binding says so.
-    refused(error, CheckCode::Usage, 3, None);
+    // times, and the binding says so. The error stands at the use of `other`,
+    // which is what the source has: the `Let` is what the elaborator wrote for
+    // the catch-all (`lang.md` 2.6).
+    refused(error, CheckCode::Usage, 4, None);
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
     assert_eq!(error.error.related, vec![(Origin(21), "the binding")]);
 }
