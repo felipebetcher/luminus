@@ -7,6 +7,4 @@ error[LUS3002]: an equality hole fails: this hole has to prove `append(items, ni
    = right: items
    = hypotheses: 
    = difference: at = the whole type, left = match items { nil => nil, cons(head, tail) => cons(head, append(tail, nil)), }, right = items
-note: the value `append(items, nil)` could not be brought to normal form, so the closure did not read it
-  --> compiler/tests/holes/fail/an_equality_that_needs_a_lemma/main.lus:11:5
 1 error

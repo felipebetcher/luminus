@@ -1,0 +1,10 @@
+hole compiler/tests/holes/ok/two_indices_that_need_equal_types/main.lus:24:20
+  goal Eq(Nat, a, c)
+  hypothesis first: Eq(Nat, a, c)
+  hypothesis second: Eq(Nat, b, d)
+  decided
+hole compiler/tests/holes/ok/two_indices_that_need_equal_types/main.lus:24:20
+  goal Eq(Nat, b, d)
+  hypothesis first: Eq(Nat, a, c)
+  hypothesis second: Eq(Nat, b, d)
+  decided

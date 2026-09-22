@@ -43,20 +43,20 @@ fn every_file_of_the_library_checks_to_its_snapshot() {
 /// nothing. `support::LIBRARY_STILL_REPORTS` says what it would be.
 const PRELUDE_LEMMAS: &[(&str, &str)] = &[];
 
-/// What `vec.lus` owes: three mismatches that equal types under arithmetic owe
-/// (`lang.md` 3.4) at lines 248, 295 and 338. `push` is not checked, because
-/// it mentions `fill`.
-const VEC_OWES: &[(&str, &str)] = &[
-    ("LUS2001", "examples/vec.lus:248"),
-    ("LUS2001", "examples/vec.lus:295"),
-    ("LUS2001", "examples/vec.lus:338"),
-];
+/// What `vec.lus` owes: one mismatch at 248 that the casts of `lang.md` 3.4
+/// cannot take yet, because the type of its value still holds the unknowns
+/// the `split` and the `join` above it left when the term is built; and
+/// `grow_push` is not elaborated at all, because the mismatch at 295 is put
+/// off and the mention of `fill` at 304 comes first. `push` is not checked,
+/// because it mentions `fill`.
+const VEC_OWES: &[(&str, &str)] = &[("LUS2001", "examples/vec.lus:248")];
 
-/// What `chain.lus` owes: one mismatch that equal types owe (`lang.md` 3.4)
-/// at line 138. The chain that comes back is a chain from `next`, the address
-/// that was read is `after`, and the equation between the two is not read
-/// yet. `free` is not checked, because it mentions `pop`.
-const CHAIN_OWES: &[(&str, &str)] = &[("LUS2001", "examples/chain.lus:138")];
+/// What `chain.lus` owes: one runtime call at 124 of `chain_cons`, a lemma the
+/// checker takes for erased because it matches on its erased `chain`, whose
+/// result `IsCons` has no size and is taken apart by a binding the elaborator
+/// marks `1`. Whether that binding is erased is what the usage of a `Let`
+/// decides (`lang.md` 1.3, 3.3), and it is not decided that way yet.
+const CHAIN_OWES: &[(&str, &str)] = &[("LUS4002", "examples/chain.lus:124")];
 
 /// What `rc.lus` owes: four runtime calls of `pool.new` and `pool.open`,
 /// axioms whose content has no size only by the hypothesis `flat`, which

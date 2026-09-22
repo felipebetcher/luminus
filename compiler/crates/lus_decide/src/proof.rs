@@ -3,9 +3,18 @@
 //!
 //! The closure of [`crate::closure`] works over a table of its own. This module
 //! is the two ways between that table and the core. [`curry`] puts a value in:
-//! it brings the value to normal form, numbers its head, and makes one
+//! it reads the value as it was written, numbers its head, and makes one
 //! application node for each argument. [`proof`] reads an explanation back out
 //! as a term the checker can type.
+//!
+//! A value goes in folded: a call of a definition stays the call as written and
+//! each argument is a node like any other. `add`, `sub` and `half`
+//! (`lang.md` 3.1) are recursive, so over open variables they have no normal
+//! form at all, and a side such as `shape(items, sub(nat(cap), nat(len)))`
+//! would never reach the closure. Congruence then applies to `sub` as to any
+//! other function, and what identifies two leaves is conversion
+//! (`lang.md` 3.2, "the closure itself does not compute"), which is the
+//! checker's own answer and sees through every definition.
 //!
 //! Congruence is taken only at the argument positions that nothing depends on
 //! (`lang.md` 3.2), so the table of those positions is read once for each head,
@@ -21,14 +30,14 @@ use std::rc::Rc;
 use lus_core::check::typing::{Locals, type_of_at};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::{CoreError, MAX_DEPTH};
-use lus_core::eval::{Cx, force_at};
+use lus_core::eval::{Cx, Unfolding, force_at_with};
 use lus_core::ids::{
     CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TelescopeId, TermId, TypeConId,
 };
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote_at};
 use lus_core::term::{Binder, BranchData, Term};
-use lus_core::value::{Elim, Head, Value};
+use lus_core::value::{Elim, Head, UnfoldHead, Value};
 
 use crate::closure::{Closure, Node, Reason, Shape, Step};
 
@@ -61,7 +70,7 @@ struct Leaf {
 
 /// What a node of the closure stands for, when it stands for a whole term.
 struct Known {
-    /// The value in normal form.
+    /// The value, as the source wrote it.
     value: Value,
     /// That value written out in the scope the caller curried in.
     term: TermId,
@@ -108,7 +117,7 @@ impl Terms {
         self.at(node).map(|known| known.term)
     }
 
-    /// The value a node stands for, in normal form.
+    /// The value a node stands for, as the source wrote it.
     pub fn value(&self, node: Node) -> Option<&Value> {
         self.at(node).map(|known| &known.value)
     }
@@ -195,10 +204,10 @@ impl Terms {
 
 /// Puts a value into the closure and gives the node it stands for.
 ///
-/// The value is brought to normal form first (`lang.md` 3.2), then split into
-/// a head and its arguments; the head is a node of its own and each argument
-/// adds one application node over the one before it. So `g(a, b)` and
-/// `g(a, c)` share the node of `g` applied to `a`.
+/// The value is read as it was written, then split into a head and its
+/// arguments; the head is a node of its own and each argument adds one
+/// application node over the one before it. So `g(a, b)` and `g(a, c)` share
+/// the node of `g` applied to `a`.
 ///
 /// It takes the levels and the scope because the type of each term is read
 /// here, once, and a proof term needs it later.
@@ -247,7 +256,9 @@ impl Currying<'_> {
             return Err(CoreError::TooDeep);
         }
         let next = rec.saturating_add(1);
-        let forced = force_at(self.cx, value.clone(), rec)?;
+        // Forcing stops at a glued call: it sees through solved metas and
+        // defined variables, and leaves `sub(a, b)` the call the source wrote.
+        let forced = force_at_with(self.cx, value.clone(), rec, Unfolding::No)?;
         let (head, kind, args) = split(&forced);
         let leaf = terms.number(self.cx, self.levels, self.depth, &head, kind)?;
         let mut node = closure.node(Shape::Const(leaf));
@@ -266,7 +277,7 @@ impl Currying<'_> {
             return Ok(node);
         }
         if terms.at(node).is_none() {
-            let term = quote_at(self.cx, self.depth, &forced, QuoteMode::Unfolded, rec)?;
+            let term = quote_at(self.cx, self.depth, &forced, QuoteMode::Folded, rec)?;
             let ty = self.type_term(term, rec)?;
             terms.record(
                 node,
@@ -302,8 +313,8 @@ impl Currying<'_> {
     }
 }
 
-/// A value in normal form, split into its head, what kind of head it is, and
-/// its arguments in order.
+/// A value split into its head, what kind of head it is, and its arguments in
+/// order.
 ///
 /// A call carries every argument (`lang.md` 2.3), so the trailing calls of a
 /// stuck value are one argument list. Anything the head is stuck on before
@@ -311,6 +322,21 @@ impl Currying<'_> {
 /// leaf.
 fn split(forced: &Value) -> (Value, HeadKind, Vec<Value>) {
     match forced {
+        // A call of a definition, kept as it was written. Its head alone has
+        // no body to unfold, so it stands as a leaf like an `axiom` does, and
+        // the whole call is `Global`: congruence may be taken at the positions
+        // its telescope leaves free (`lang.md` 3.2).
+        Value::Unfold(UnfoldHead::Global(id), spine, _) => match spine.as_slice() {
+            [Elim::App(args)] => (
+                Value::Rigid(Head::Global(*id), Vec::new()),
+                HeadKind::Global(*id),
+                args.to_vec(),
+            ),
+            // Anything else waiting on the call, such as a field of its
+            // result, is one leaf: taking it apart would need a head the core
+            // has no term for.
+            _ => (forced.clone(), HeadKind::Opaque, Vec::new()),
+        },
         Value::Rigid(head, spine) => {
             let mut trailing = 0;
             for elim in spine.iter().rev() {
@@ -1167,7 +1193,7 @@ fn mixed(
     swapped: usize,
 ) -> Result<TermId, CoreError> {
     let depth = run.depth;
-    let head = quote_at(run.cx, depth, head, QuoteMode::Unfolded, 0)?;
+    let head = quote_at(run.cx, depth, head, QuoteMode::Folded, 0)?;
     let args = arguments(run, sides, depth, |_| None, swapped)?;
     let range = run.cx.store_mut().add_terms(&args);
     Ok(run.add(Term::App(head, range)))
@@ -1187,7 +1213,7 @@ fn argument_family(
     binder_ty: TermId,
 ) -> Result<TermId, CoreError> {
     let under = Lvl(run.depth.0.saturating_add(1));
-    let head_term = quote_at(run.cx, under, head, QuoteMode::Unfolded, 0)?;
+    let head_term = quote_at(run.cx, under, head, QuoteMode::Folded, 0)?;
     let bound = run.add(Term::Var(Ix(0)));
     let args = arguments(
         run,
@@ -1250,7 +1276,7 @@ fn arguments(
         } else {
             value
         };
-        out.push(quote_at(run.cx, depth, value, QuoteMode::Unfolded, 0)?);
+        out.push(quote_at(run.cx, depth, value, QuoteMode::Folded, 0)?);
     }
     Ok(out)
 }

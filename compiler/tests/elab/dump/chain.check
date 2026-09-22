@@ -1,11 +1,10 @@
 exit 1
-error[LUS2001]: type mismatch: expected `Chain(after, tail'1)`, found `Chain(next, tail)`
-   --> examples/chain.lus:138:32
+error[LUS4002]: an erased definition or an axiom is used at runtime
+   --> examples/chain.lus:124:46
     |
-138 |     rest: Chain(after, tail) = rest;
-    |                                ^^^^
-    = expected: Chain(after, tail'1)
-    = found: Chain(next, tail)
-    = difference: at = argument 0, expected = after, found = next
-not checked: chain.free (mentions pop)
+124 |     is_cons(same, item: first, tail: tail) = chain_cons(pile.chain, has_node);
+    |                                              ^^^^^^^^^^
+    = definition: chain_cons
+note: what makes it erased
+   --> examples/chain.lus:67:5
 1 error

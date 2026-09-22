@@ -95,6 +95,11 @@ pub enum AskedBy {
     /// A `loop` or a `decreases` owes the decrease of its measure
     /// (`lang.md` 2.14).
     Measure,
+    /// A value whose type differs from the expected one at one argument owes
+    /// that the two arguments are equal (`lang.md` 3.4). The number is the
+    /// place of the mismatch the cast stands at, which the definition reports
+    /// as the ordinary type mismatch when the equation does not hold.
+    Cast(u32),
 }
 
 impl AskedBy {
@@ -102,13 +107,20 @@ impl AskedBy {
     pub fn name(self) -> &'static str {
         match self {
             AskedBy::Measure => "measure",
+            AskedBy::Cast(_) => "cast",
         }
     }
 
-    /// The one line the error of such a hole carries.
-    pub fn message(self) -> &'static str {
+    /// The one line the error of such a hole carries, when it reads better
+    /// than the one the decision wrote.
+    ///
+    /// A cast keeps the line of its own goal: what a reader of the type
+    /// mismatch needs is the equation and the counterexample, and those are
+    /// what LUS3001 and LUS3002 already say (`lang.md` 3.4).
+    pub fn message(self) -> Option<&'static str> {
         match self {
-            AskedBy::Measure => "the measure does not go down",
+            AskedBy::Measure => Some("the measure does not go down"),
+            AskedBy::Cast(_) => None,
         }
     }
 }
@@ -124,6 +136,9 @@ pub struct FoundHole {
     pub goal: String,
     /// One `name: type` for each hypothesis that was read.
     pub hypotheses: Vec<String>,
+    /// What asked for the hole, when the program did not write the `_` itself
+    /// (`lang.md` section 10).
+    pub asked_by: Option<AskedBy>,
     /// Why it was not decided, when it was not.
     pub error: Option<Box<HoleError>>,
 }
@@ -236,10 +251,13 @@ impl HoleSolver for Decide<'_> {
         // (`lang.md` section 10): the measure of a `decreases` owes its
         // decrease, and "the measure does not go down" is what a reader of
         // that error needs first.
-        if let Some(asked) = site.and_then(|site| site.asked_by)
+        hole.asked_by = site.and_then(|site| site.asked_by);
+        if let Some(asked) = hole.asked_by
             && let Some(error) = hole.error.as_mut()
         {
-            asked.message().clone_into(&mut error.message);
+            if let Some(said) = asked.message() {
+                said.clone_into(&mut error.message);
+            }
             error.data.insert(0, ("asked_by", Data::str(asked.name())));
         }
         self.found.push(hole);
@@ -320,6 +338,7 @@ impl Decide<'_> {
             kind: parts.kind,
             goal,
             hypotheses,
+            asked_by: None,
             error: None,
         };
         let shape = shape_of(cx, &scope.goal, 0)?;

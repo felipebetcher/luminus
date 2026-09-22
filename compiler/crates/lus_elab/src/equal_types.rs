@@ -1,0 +1,406 @@
+//! Equal types: the casts of `lang.md` 3.4.
+//!
+//! A value of type `A` used where `B` is expected, with `A` and `B` the same
+//! type former applied to arguments that differ, is wrapped in `cast` of the
+//! prelude, one argument at a time, left to right. The step for position `i`
+//! takes the family `function (x) { F(b1, .., x, .., an); }` — the arguments
+//! before `i` already replaced, the ones after not yet — and owes
+//! `Eq(Ti, ai, bi)`, which the checker decides by 3.1 and 3.2.
+//!
+//! It runs only where `check` would report the ordinary type mismatch, and only
+//! when both types are fully known: an unknown left in either is a type that
+//! unification has not fixed, and an equation about it would be about the wrong
+//! terms. Nothing runs either way: a `cast` compiles to its argument
+//! (`lang.md` section 5).
+
+use lus_core::check::typing::type_of;
+use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
+use lus_core::error::CoreError;
+use lus_core::ids::{GlobalId, Ix, Lvl, Mark, Origin, TermId, TypeConId};
+use lus_core::quote::{QuoteMode, quote};
+use lus_core::term::{Binder, Term};
+use lus_core::value::{Args, Elim, Env, Head, Value};
+
+use crate::ctx::Ctx;
+use crate::error::Elab;
+use crate::holes::AskedBy;
+use crate::unify::Mismatch;
+
+/// The type former two types share, when `lang.md` 3.4 lets a cast go between
+/// them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Former {
+    /// A `type`: an inductive type former.
+    Inductive(TypeConId),
+    /// A declared former: an `axiom` or an `extern` whose type is a function
+    /// type to `Type`, and a stuck call of one.
+    Declared(GlobalId),
+}
+
+/// One type read as a former applied to its arguments.
+struct Applied {
+    former: Former,
+    args: Vec<Value>,
+}
+
+/// What 3.4 did with one value.
+pub enum Cast {
+    /// The value, wrapped in one `cast` for each argument that differs.
+    Made(TermId),
+    /// Nothing was made, and there is nothing to say: the two types are not
+    /// one former applied to arguments, or no argument of them differs.
+    Nothing,
+    /// The checker tried nothing else, and this is why. The error is the
+    /// ordinary type mismatch with this sentence under it (`lang.md` 3.4).
+    Stops(String),
+}
+
+/// Wraps a term in the casts of `lang.md` 3.4, when the type it has and the
+/// type its place asks for are the same former at arguments that differ.
+///
+/// Anything but [`Cast::Made`] means the checker tries nothing else and the
+/// ordinary type mismatch is the error: the two types are not one former, an
+/// argument that differs is a `Type`, a family is not a type by itself, or the
+/// prelude has no `cast`.
+pub fn try_cast(
+    ctx: &mut Ctx,
+    origin: Origin,
+    term: TermId,
+    found: &Value,
+    expected: &Value,
+    mismatch: &Mismatch,
+) -> Elab<Cast> {
+    let (Some(cast), Some(eq)) = (
+        ctx.cx().signature().builtins().cast,
+        ctx.cx().signature().builtins().eq,
+    ) else {
+        return Ok(Cast::Nothing);
+    };
+    let (Some(left), Some(right)) = (applied(ctx, found)?, applied(ctx, expected)?) else {
+        return Ok(Cast::Nothing);
+    };
+    if left.former != right.former || left.args.len() != right.args.len() {
+        return Ok(Cast::Nothing);
+    }
+    let binders = binders_of(ctx, left.former)?;
+    if binders.len() != left.args.len() {
+        return Ok(Cast::Nothing);
+    }
+    let differ = differing_positions(ctx, &left.args, &right.args)?;
+    if differ.is_empty() {
+        return Ok(Cast::Nothing);
+    }
+    // The arguments as each step sees them: the ones before the position are
+    // already replaced, the ones after are not yet (`lang.md` 3.4).
+    let mut args = left.args.clone();
+    let mut made = term;
+    // The mismatch the casts stand at, written down with the first equation,
+    // so that one the checker cannot prove is the ordinary type mismatch again
+    // with the equation as a note.
+    let mut at = None;
+    for place in differ {
+        let Some(ty) = binder_type(ctx, &binders, &args, place)? else {
+            return Ok(Cast::Nothing);
+        };
+        // A differing argument of type `Type` takes no cast (`lang.md` 3.4).
+        if matches!(ctx.force(&ty)?, Value::Sort(_)) {
+            return Ok(Cast::Stops(
+                "the argument that differs is a `Type`, and section 3.4 takes \
+                 no cast there"
+                    .to_string(),
+            ));
+        }
+        if depends_later(ctx, &binders, &args, place)? {
+            return Ok(Cast::Stops(the_family_is_no_type(ctx, &binders, place)));
+        }
+        let (Some(from), Some(to)) = (args.get(place).cloned(), right.args.get(place).cloned())
+        else {
+            return Ok(Cast::Nothing);
+        };
+        let Some(family) = family(ctx, cast, right.former, &binders, &args, place, &ty)? else {
+            return Ok(Cast::Stops(the_family_is_no_type(ctx, &binders, place)));
+        };
+        let stands_at = match at {
+            Some(stands_at) => stands_at,
+            None => *at.insert(ctx.add_cast(mismatch)),
+        };
+        let goal = Value::TypeCon(eq, Args::from(vec![ty.clone(), from.clone(), to.clone()]));
+        let (proof, _) = ctx.hole_asked_by(&goal, origin, Some(AskedBy::Cast(stands_at)))?;
+        let ty_term = ctx.quote(&ty)?;
+        let from_term = ctx.quote(&from)?;
+        let to_term = ctx.quote(&to)?;
+        made = call(
+            ctx,
+            cast,
+            &[ty_term, from_term, to_term, family, made, proof],
+            origin,
+        );
+        if let Some(slot) = args.get_mut(place) {
+            *slot = to;
+        }
+    }
+    Ok(Cast::Made(made))
+}
+
+/// Why the checker tries nothing else at a position: the family of 3.4 is no
+/// type by itself, so the program writes the `cast` and its `Family`.
+fn the_family_is_no_type(ctx: &Ctx, binders: &[Binder], place: usize) -> String {
+    let name = binders
+        .get(place)
+        .map(|binder| ctx.text_of(binder.name))
+        .unwrap_or_else(|| "_".to_string());
+    format!(
+        "the family of section 3.4 for `{name}` is no type by itself, because \
+         the type of a later argument mentions it: write the `cast` and its \
+         `Family`"
+    )
+}
+
+/// Whether the two types are the same former applied to arguments, which is
+/// what 3.4 needs before it looks at anything else. A type that holds an
+/// unknown is not fixed yet, and the answer says so.
+pub fn same_former(ctx: &mut Ctx, found: &Value, expected: &Value) -> Elab<bool> {
+    let (Some(left), Some(right)) = (applied(ctx, found)?, applied(ctx, expected)?) else {
+        return Ok(false);
+    };
+    Ok(left.former == right.former && left.args.len() == right.args.len())
+}
+
+/// Whether a type holds no unsolved unknown, which is what "fully known" of
+/// `lang.md` 3.4 means.
+pub fn is_known(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
+    let depth = ctx.depth();
+    let (cx, _) = ctx.core_mut();
+    Ok(crate::unify::mentioned_metas(cx, depth, ty)?.is_empty())
+}
+
+/// A type read as a former applied to its arguments, or `None` when it is
+/// neither a `type`, a declared former, nor a stuck call of one. A tuple type
+/// and a function type are compared as they are (`lang.md` 3.4).
+fn applied(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Applied>> {
+    Ok(match ctx.force(ty)? {
+        Value::TypeCon(id, args) => Some(Applied {
+            former: Former::Inductive(id),
+            args: args.to_vec(),
+        }),
+        // A global with a body is not a former: the comparison unfolds it, so
+        // a difference found there is a difference of what it unfolds to.
+        Value::Rigid(Head::Global(id), spine)
+            if ctx
+                .cx()
+                .signature()
+                .global(id)
+                .is_none_or(|decl| decl.body.is_none()) =>
+        {
+            match spine.as_slice() {
+                [] => Some(Applied {
+                    former: Former::Declared(id),
+                    args: Vec::new(),
+                }),
+                [Elim::App(args)] => Some(Applied {
+                    former: Former::Declared(id),
+                    args: args.to_vec(),
+                }),
+                _ => None,
+            }
+        }
+        _ => None,
+    })
+}
+
+/// The binders a former takes, in order: the parameters and then the indices
+/// of a `type`, or the telescope of a declared former. Their types stand under
+/// the binders before them.
+fn binders_of(ctx: &Ctx, former: Former) -> Elab<Vec<Binder>> {
+    let store = ctx.cx().store();
+    Ok(match former {
+        Former::Inductive(id) => {
+            let Some(decl) = ctx.cx().signature().type_con(id) else {
+                return Err(CoreError::BadId.into());
+            };
+            let mut binders = store.telescope(decl.params).unwrap_or(&[]).to_vec();
+            binders.extend_from_slice(store.telescope(decl.indices).unwrap_or(&[]));
+            binders
+        }
+        Former::Declared(id) => {
+            let Some(decl) = ctx.cx().signature().global(id) else {
+                return Err(CoreError::BadId.into());
+            };
+            match store.term(decl.ty) {
+                Some(Term::Pi(telescope, _)) => store.telescope(telescope).unwrap_or(&[]).to_vec(),
+                _ => Vec::new(),
+            }
+        }
+    })
+}
+
+/// The positions where the two argument lists are not convertible, left to
+/// right. Conversion solves nothing here: 3.4 runs where unification already
+/// failed, and a solution found now would be one the equation did not make.
+fn differing_positions(ctx: &mut Ctx, left: &[Value], right: &[Value]) -> Elab<Vec<usize>> {
+    let at = ConvAt {
+        depth: ctx.depth(),
+        mode: ConvMode::Full,
+        origin: Origin::CHECKER,
+    };
+    let mut found = Vec::new();
+    for place in 0..left.len() {
+        let (Some(one), Some(two)) = (left.get(place).cloned(), right.get(place).cloned()) else {
+            continue;
+        };
+        let (cx, levels) = ctx.core_mut();
+        if !convert(cx, levels, at, &one, &two, &mut NoSolving)?.is_equal() {
+            found.push(place);
+        }
+    }
+    Ok(found)
+}
+
+/// The type of the binder at a place, under the arguments before it.
+fn binder_type(
+    ctx: &mut Ctx,
+    binders: &[Binder],
+    args: &[Value],
+    place: usize,
+) -> Elab<Option<Value>> {
+    let Some(binder) = binders.get(place) else {
+        return Ok(None);
+    };
+    // A former is closed, so its binders stand on nothing but each other.
+    let env = Env::empty().extend(args.get(..place).unwrap_or_default().iter().cloned());
+    Ok(Some(ctx.eval_in(&env, binder.ty)?))
+}
+
+/// Whether the type of a later binder depends on this one.
+///
+/// The family of `lang.md` 3.4 replaces the argument at this place and keeps
+/// the ones after it, so a later type that mentions this place makes the family
+/// no type at all, and the checker tries nothing else.
+///
+/// It is read by putting two variables of its own at the place and comparing:
+/// a later type that is the same under both mentions neither.
+fn depends_later(ctx: &mut Ctx, binders: &[Binder], args: &[Value], place: usize) -> Elab<bool> {
+    let depth = ctx.depth();
+    let one = Value::var(depth);
+    let two = Value::var(Lvl(depth.0.saturating_add(1)));
+    let at = ConvAt {
+        depth: Lvl(depth.0.saturating_add(2)),
+        mode: ConvMode::Full,
+        origin: Origin::CHECKER,
+    };
+    for later in place.saturating_add(1)..binders.len() {
+        let Some(binder) = binders.get(later) else {
+            continue;
+        };
+        let before = args.get(..later).unwrap_or_default();
+        let mut with_one: Vec<Value> = before.to_vec();
+        let mut with_two: Vec<Value> = before.to_vec();
+        if let (Some(a), Some(b)) = (with_one.get_mut(place), with_two.get_mut(place)) {
+            *a = one.clone();
+            *b = two.clone();
+        }
+        let first = ctx.eval_in(&Env::empty().extend(with_one), binder.ty)?;
+        let second = ctx.eval_in(&Env::empty().extend(with_two), binder.ty)?;
+        let (cx, levels) = ctx.core_mut();
+        if !convert(cx, levels, at, &first, &second, &mut NoSolving)?.is_equal() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The family of one step: `function (x) { F(b1, .., x, .., an); }`, with the
+/// arguments as this step holds them and `x` at the place
+/// (`lang.md` 3.4).
+///
+/// The body stands under one binder more than the context, so every argument is
+/// written out again at that depth.
+fn family(
+    ctx: &mut Ctx,
+    cast: GlobalId,
+    former: Former,
+    binders: &[Binder],
+    args: &[Value],
+    place: usize,
+    ty: &Value,
+) -> Elab<Option<TermId>> {
+    let origin = Origin::CHECKER;
+    let under = Lvl(ctx.depth().0.saturating_add(1));
+    let bound = ctx.add(Term::Var(Ix(0)), origin);
+    let mut written = Vec::with_capacity(args.len());
+    for (step, value) in args.iter().enumerate() {
+        if step == place {
+            written.push(bound);
+            continue;
+        }
+        let value = value.clone();
+        written.push(quote(ctx.cx_mut(), under, &value, QuoteMode::Folded)?);
+    }
+    let head = match former {
+        Former::Inductive(id) => ctx.add(Term::TypeCon(id), origin),
+        Former::Declared(id) => ctx.add(Term::Global(id), origin),
+    };
+    let range = ctx.cx_mut().store_mut().add_terms(&written);
+    let body = ctx.add(Term::App(head, range), origin);
+    let binder_ty = ctx.quote(ty)?;
+    // The name is the one the former gave the position, so that a dump reads
+    // as the source does; the mark and the implicitness are read off `cast`
+    // itself, so that the family it is given is the function type it declares.
+    let name = binders
+        .get(place)
+        .map(|binder| binder.name)
+        .unwrap_or_else(|| ctx.no_name());
+    let (mark, implicit) = family_binder(ctx, cast);
+    let telescope = ctx.cx_mut().store_mut().add_telescope(&[Binder {
+        mark,
+        name,
+        implicit,
+        ty: binder_ty,
+    }]);
+    let made = ctx.add(Term::Lam(telescope, body), origin);
+    // `cast` wants a family that is a type by itself: `function (x: Ti) ->
+    // Type` (`lang.md` 3.4). One the core cannot read the type of is no
+    // family, and then the checker tries nothing else.
+    let mut locals = ctx.scope_locals();
+    let (cx, levels) = ctx.core_mut();
+    let Ok(ty) = type_of(cx, levels, &mut locals, made) else {
+        return Ok(None);
+    };
+    if !matches!(ty, Value::Pi(_)) {
+        return Ok(None);
+    }
+    Ok(Some(made))
+}
+
+/// The mark and the implicitness of the binder of the family, read off the
+/// `Family` parameter of `cast`. A family that does not match what `cast`
+/// declares would be a term the core reads differently from the call.
+fn family_binder(ctx: &Ctx, cast: GlobalId) -> (Mark, bool) {
+    let fallback = (Mark::Many, false);
+    let store = ctx.cx().store();
+    let Some(decl) = ctx.cx().signature().global(cast) else {
+        return fallback;
+    };
+    let Some(Term::Pi(telescope, _)) = store.term(decl.ty) else {
+        return fallback;
+    };
+    // `cast(T, from, to, Family, value, eq)` of the prelude: the family is the
+    // fourth parameter, and it is a function of one argument.
+    let Some(shape) = store.telescope(telescope).and_then(|list| list.get(3)) else {
+        return fallback;
+    };
+    let Some(Term::Pi(inner, _)) = store.term(shape.ty) else {
+        return fallback;
+    };
+    match store.telescope(inner).and_then(|list| list.first()) {
+        Some(binder) => (binder.mark, binder.implicit),
+        None => fallback,
+    }
+}
+
+/// A call with every argument (`lang.md` 2.3).
+fn call(ctx: &mut Ctx, global: GlobalId, args: &[TermId], origin: Origin) -> TermId {
+    let head = ctx.add(Term::Global(global), origin);
+    let range = ctx.cx_mut().store_mut().add_terms(args);
+    ctx.add(Term::App(head, range), origin)
+}

@@ -17,6 +17,7 @@ pub mod call;
 pub mod closest;
 pub mod ctx;
 pub mod dump;
+pub mod equal_types;
 pub mod error;
 pub mod expr;
 pub mod files;

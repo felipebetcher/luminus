@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use lus_core::check::typing::Locals;
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, SavedDefs, close_body, eval, force};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TypeConId};
@@ -24,12 +25,12 @@ use lus_syntax::ast::{Arg, Ast, Binder as AstBinder, Expr, ExprId, FunctionData,
 use lus_syntax::ast::{Pat, PatId, Range, Stmt, StmtId};
 use lus_syntax::intern::Symbol;
 
-use crate::error::{Elab, ElabError};
+use crate::error::{CastFailure, Elab, ElabError};
 use crate::holes::{AskedBy, Decide, FoundHole};
 use crate::hypotheses::Hypothesis;
 use crate::items::ItemRef;
 use crate::session::{ModuleId, Session};
-use crate::unify::{EndError, Unifier, UnifyAt, UnifyError};
+use crate::unify::{EndError, Mismatch, Unifier, UnifyAt, UnifyError};
 
 /// A level no context holds. A value that is moved onto the binders of a
 /// metavariable and mentions a local that is no argument of it lands here, and
@@ -165,6 +166,29 @@ pub struct Local {
     env_before: Env,
 }
 
+/// A cast of `lang.md` 3.4 that waits for an unknown to be solved.
+///
+/// The two types are the same former at arguments that differ, and one of them
+/// is not fixed yet. The other arguments of the call may still fix it, so the
+/// term stands as it was inferred and the call looks again once they are
+/// checked.
+pub struct DeferredCast {
+    /// Where the value stands, which is where its error points.
+    pub origin: Origin,
+    /// The term as it was inferred, which is the one a cast would wrap.
+    pub term: TermId,
+    /// The type the value has.
+    pub found: Value,
+    /// The type its place asks for.
+    pub expected: Value,
+    /// The mismatch it reports when no cast can be made, which is also the
+    /// one an equation the checker cannot prove reports.
+    pub mismatch: Box<Mismatch>,
+    /// The equation that waits on the two types, when unification left one.
+    /// A cast takes it back, and the two are one answer and not two.
+    pub waiting: Option<u32>,
+}
+
 /// Where a `_` of the source was written and what was in scope there.
 pub struct HoleSite {
     /// The metavariable the hole made.
@@ -283,6 +307,14 @@ pub struct Ctx<'s> {
     meta_base: u32,
     hole_sites: Vec<HoleSite>,
     found_holes: Vec<FoundHole>,
+    /// The mismatch each cast of `lang.md` 3.4 stands at, by the number its
+    /// hole carries. An equation the checker cannot prove is that mismatch
+    /// again, with the equation as a note.
+    casts: Vec<Mismatch>,
+    /// The casts of `lang.md` 3.4 that wait for an unknown to be solved,
+    /// oldest first. A call drains the ones its arguments made; one that no
+    /// call drains is the mismatch at the end of the definition.
+    deferred: Vec<DeferredCast>,
     operators: BTreeMap<ExprId, Lvl>,
     /// Each opened record with the number of locals there were when it was
     /// opened, so that `truncate_locals` drops the ones a scope made.
@@ -319,6 +351,8 @@ impl<'s> Ctx<'s> {
             meta_base: 0,
             hole_sites: Vec::new(),
             found_holes: Vec::new(),
+            casts: Vec::new(),
+            deferred: Vec::new(),
             operators: BTreeMap::new(),
             opened: Vec::new(),
             types: BTreeMap::new(),
@@ -1037,6 +1071,100 @@ impl<'s> Ctx<'s> {
         &self.found_holes
     }
 
+    // ---- the casts of `lang.md` 3.4 ----------------------------------------
+
+    /// Writes down the mismatch a cast stands at and gives the number its
+    /// holes carry, so that an equation the checker cannot prove is the
+    /// ordinary type mismatch again.
+    pub fn add_cast(&mut self, mismatch: &Mismatch) -> u32 {
+        let at = u32::try_from(self.casts.len()).unwrap_or(u32::MAX);
+        self.casts.push(mismatch.clone());
+        at
+    }
+
+    /// The mismatch a cast stands at, by its number.
+    pub fn cast(&self, at: u32) -> Option<&Mismatch> {
+        self.casts.get(at as usize)
+    }
+
+    /// The equation between two values as it stands here, for a cast of
+    /// `lang.md` 3.4 to keep until its arguments are decided.
+    pub fn equation_at(
+        &mut self,
+        origin: Origin,
+        found: &Value,
+        expected: &Value,
+    ) -> Box<Mismatch> {
+        let at = self.unify_at(origin);
+        let defs = self.cx.save_defs();
+        Box::new(Mismatch::between(at, found.clone(), expected.clone(), defs))
+    }
+
+    /// The equation the last [`Ctx::unify`] left waiting, when it left one.
+    pub fn waiting_equation(&self) -> Option<u32> {
+        self.unifier.made()
+    }
+
+    /// Whether that equation still waits.
+    pub fn equation_waits(&self, mark: u32) -> bool {
+        self.unifier.waits(mark)
+    }
+
+    /// Takes back an equation a cast of `lang.md` 3.4 has covered.
+    pub fn forget_equation(&mut self, mark: u32) {
+        self.unifier.forget(mark);
+    }
+
+    /// Holds an equation while a cast of `lang.md` 3.4 is worked out over it,
+    /// so that nothing reports it before the cast has had its say.
+    pub fn hold_equation(&mut self, mark: u32) {
+        self.unifier.hold(mark);
+    }
+
+    /// Lets a held equation go again, which is what happens when no cast could
+    /// be made.
+    pub fn release_equation(&mut self, mark: u32) {
+        self.unifier.release(mark);
+    }
+
+    /// Puts off a cast whose two types are not fixed yet: the other arguments
+    /// of the call may still solve what one of them holds (`lang.md` 3.4).
+    pub fn defer_cast(&mut self, cast: DeferredCast) {
+        self.deferred.push(cast);
+    }
+
+    /// How many casts wait, which is what a call notes before it checks its
+    /// arguments so that it drains only its own.
+    pub fn deferred_casts(&self) -> usize {
+        self.deferred.len()
+    }
+
+    /// The casts that waited from `from` on, taken off the list.
+    pub fn take_deferred_casts(&mut self, from: usize) -> Vec<DeferredCast> {
+        if from >= self.deferred.len() {
+            return Vec::new();
+        }
+        self.deferred.split_off(from)
+    }
+
+    /// The scope as the core reads it, for asking the type of a term the
+    /// checker built.
+    pub fn scope_locals(&self) -> Locals {
+        let mut locals = Locals::new();
+        for local in &self.locals {
+            match &local.kind {
+                LocalKind::Defined(value) => {
+                    locals.push_defined(local.ty.clone(), value.clone());
+                }
+                kind if kind.binds() => {
+                    locals.push_bound(local.ty.clone(), local.mark.unwrap_or(Mark::Many));
+                }
+                _ => {}
+            }
+        }
+        locals
+    }
+
     /// The term and the value of `?m` applied to the variables it is a
     /// function of.
     fn applied(&mut self, meta: MetaId, levels: &[Lvl], origin: Origin) -> Elab<(TermId, Value)> {
@@ -1127,6 +1255,20 @@ impl<'s> Ctx<'s> {
     /// proof hole is left open, and what is left is the first error
     /// before reporting any remaining hole.
     pub fn end_of_definition(&mut self) -> Elab<()> {
+        // A cast no call drained stands at a value that was no argument of a
+        // call, and the term is built by now, so nothing can wrap it: the
+        // mismatch it put off is the error (`lang.md` 3.4). One whose equation
+        // waited is let go instead, and the unifier reports it as its own.
+        let mut owed = None;
+        for cast in self.take_deferred_casts(0) {
+            match cast.waiting {
+                Some(mark) => self.release_equation(mark),
+                None => owed = owed.or(Some(cast.mismatch)),
+            }
+        }
+        if let Some(mismatch) = owed {
+            return Err(ElabError::Mismatch(mismatch));
+        }
         let base = self.meta_base;
         let first_hole = self.found_holes.len();
         let Ctx {
@@ -1150,6 +1292,20 @@ impl<'s> Ctx<'s> {
             .position(|hole| hole.error.is_some())
         {
             let at = u32::try_from(first_hole.saturating_add(at)).unwrap_or(u32::MAX);
+            // An equation a cast of `lang.md` 3.4 owes is not a hole the
+            // program wrote: what a reader wrote is the value whose type
+            // differs, so the error is the ordinary type mismatch, with the
+            // equation and what the decision showed as its notes.
+            if let Some(hole) = self.found_holes.get(at as usize)
+                && let Some(AskedBy::Cast(which)) = hole.asked_by
+                && let Some(mismatch) = self.cast(which).cloned()
+            {
+                return Err(ElabError::CastFailed(Box::new(CastFailure {
+                    mismatch: Box::new(mismatch),
+                    hole: Some(at),
+                    notes: Vec::new(),
+                })));
+            }
             return Err(ElabError::Hole(at));
         }
         match ended {
@@ -1201,6 +1357,9 @@ impl<'s> Ctx<'s> {
         // leaves the numbers this one shows where they were.
         self.meta_base = self.cx.metas().count();
         self.definitions.push(definition);
+        // A cast that the definition before this one left waiting belongs to
+        // that definition and is reported with it.
+        self.deferred.clear();
         let at = u32::try_from(self.definitions.len().saturating_sub(1)).unwrap_or(u32::MAX);
         self.definition = Some(at);
         let Ctx { cx, unifier, .. } = self;

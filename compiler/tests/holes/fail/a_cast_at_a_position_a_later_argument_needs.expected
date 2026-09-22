@@ -1,0 +1,11 @@
+error[LUS2001]: type mismatch: expected `Room(add(b, a), two)`, found `Room(add(a, b), one)`
+  --> compiler/tests/holes/fail/a_cast_at_a_position_a_later_argument_needs/main.lus:18:29
+   |
+18 |     room_of(add(b, a), two, r);   //~ ERROR LUS2001
+   |                             ^
+   = expected: Room(add(b, a), two)
+   = found: Room(add(a, b), one)
+   = difference: at = argument 0, the scrutinee, expected = b, found = a
+note: the family of section 3.4 for `n` is no type by itself, because the type of a later argument mentions it: write the `cast` and its `Family`
+  --> compiler/tests/holes/fail/a_cast_at_a_position_a_later_argument_needs/main.lus:18:29
+1 error

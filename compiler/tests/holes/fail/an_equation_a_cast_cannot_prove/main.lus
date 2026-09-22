@@ -1,0 +1,17 @@
+// A value of type `Span(a, a)` used where `Span(succ(a), a)` is expected: the
+// two types are one former at arguments that differ, so the checker owes
+// `Eq(Nat, a, succ(a))` (lang.md 3.4). No number is its own successor, so the
+// error is the ordinary type mismatch, with the equation it could not prove
+// and the counterexample under it.
+
+Span = type Span(from: Nat, to: Nat) {
+    span(* width: u64);
+};
+
+width_of = function (* c: Nat, * d: Nat, * s: Span(c, d)) -> u64 {
+    s.width;
+};
+
+pub probe = function (* a: Nat, * s: Span(a, a)) -> u64 {
+    width_of(succ(a), a, s);   //~ ERROR LUS2001
+};

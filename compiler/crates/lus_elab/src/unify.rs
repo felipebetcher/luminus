@@ -81,6 +81,21 @@ pub struct Mismatch {
     pub defs: SavedDefs,
 }
 
+impl Mismatch {
+    /// The equation between two values as it was made, with no difference
+    /// found in it yet. A cast of `lang.md` 3.4 keeps one so that the value it
+    /// stands at reports it when the equation of an argument does not hold.
+    pub fn between(at: UnifyAt, left: Value, right: Value, defs: SavedDefs) -> Mismatch {
+        Mismatch {
+            at,
+            left,
+            right,
+            found: None,
+            defs,
+        }
+    }
+}
+
 /// What `unify` fails with.
 pub enum UnifyError {
     /// The two values are different.
@@ -141,6 +156,14 @@ impl HoleSolver for NoHoles {
 
 /// An equation that waits for a meta to be solved.
 struct Postponed {
+    /// What the equation is called while it waits, so that a caller that
+    /// covered it another way can take it back (`lang.md` 3.4).
+    mark: u32,
+    /// True while a cast of `lang.md` 3.4 stands over it. A held equation is
+    /// neither tried again nor reported: the cast is the answer the checker is
+    /// still working out, and it either takes the equation back or lets it go
+    /// again.
+    held: bool,
     at: UnifyAt,
     left: Value,
     right: Value,
@@ -213,6 +236,10 @@ impl From<Failed> for EndError {
 #[derive(Default)]
 pub struct Unifier {
     postponed: Vec<Postponed>,
+    /// The mark the next equation that waits takes.
+    next_mark: u32,
+    /// The mark of the equation the last [`Unifier::unify`] left waiting.
+    made: Option<u32>,
     /// The number of metas there were when the definition began.
     first_meta: u32,
     /// For each `Runtime` meta the elaborator announced, the local definitions
@@ -257,18 +284,24 @@ impl Unifier {
         right: &Value,
     ) -> Result<(), UnifyError> {
         let equation = Postponed {
+            mark: self.fresh_mark(),
+            held: false,
             at,
             left: left.clone(),
             right: right.clone(),
             defs: cx.save_defs(),
             metas: Vec::new(),
         };
+        self.made = None;
         let mut solver = Solver::new(&self.runtime);
         let answer = convert(cx, levels, equation.conv_at(), left, right, &mut solver)?;
         let solved = solver.solved;
         match answer {
             Conv::Equal => {}
-            Conv::Stuck(_) => self.postponed.push(equation),
+            Conv::Stuck(_) => {
+                self.made = Some(equation.mark);
+                self.postponed.push(equation);
+            }
             Conv::Different {
                 left,
                 right,
@@ -282,6 +315,7 @@ impl Unifier {
                     under,
                 };
                 if waits_on_an_argument(cx, &equation.at, &found)? {
+                    self.made = Some(equation.mark);
                     self.postponed.push(equation);
                 } else {
                     return Err(UnifyError::Mismatch(equation.mismatch(Some(found))));
@@ -332,7 +366,7 @@ impl Unifier {
                 return Err(EndError::Unsolved(meta));
             }
         }
-        if let Some(first) = self.postponed.first() {
+        if let Some(first) = self.postponed.iter().find(|equation| !equation.held) {
             // Every meta of the definition is solved and an equation still
             // waits. A pass decides an equation once the metas it waits on
             // are solved, so this means it waits on a meta of an earlier
@@ -345,6 +379,56 @@ impl Unifier {
     /// How many equations wait.
     pub fn postponed(&self) -> usize {
         self.postponed.len()
+    }
+
+    /// The mark of the equation the last [`Unifier::unify`] left waiting, when
+    /// it left one.
+    pub fn made(&self) -> Option<u32> {
+        self.made
+    }
+
+    /// Whether the equation of a mark still waits. One that no longer does was
+    /// found true, or was taken back.
+    pub fn waits(&self, mark: u32) -> bool {
+        self.postponed.iter().any(|equation| equation.mark == mark)
+    }
+
+    /// Takes back one equation that waits.
+    ///
+    /// It is what a cast of `lang.md` 3.4 does once it has wrapped the value:
+    /// the value has the type its place asks for by then, so the equation
+    /// between the type it had and that one owes nothing. A cast is made only
+    /// between two types that hold no unknown, so the equation could have
+    /// solved none either.
+    pub fn forget(&mut self, mark: u32) {
+        self.postponed.retain(|equation| equation.mark != mark);
+    }
+
+    /// Holds one equation while a cast of `lang.md` 3.4 is worked out over it:
+    /// it is not tried again and it is not reported until it is let go.
+    pub fn hold(&mut self, mark: u32) {
+        self.set_held(mark, true);
+    }
+
+    /// Lets a held equation go again, which is what happens when no cast could
+    /// be made: the equation is the unifier's own once more.
+    pub fn release(&mut self, mark: u32) {
+        self.set_held(mark, false);
+    }
+
+    fn set_held(&mut self, mark: u32, held: bool) {
+        for equation in &mut self.postponed {
+            if equation.mark == mark {
+                equation.held = held;
+            }
+        }
+    }
+
+    /// The mark of the next equation that waits.
+    fn fresh_mark(&mut self) -> u32 {
+        let mark = self.next_mark;
+        self.next_mark = self.next_mark.saturating_add(1);
+        mark
     }
 
     /// The equations that still wait and that mention this meta, oldest
@@ -400,8 +484,10 @@ impl Unifier {
             let mut kept = Vec::with_capacity(waiting.len());
             for equation in waiting {
                 // Once one equation failed the definition is over, and the
-                // rest are left as they are.
-                if failure.is_some() {
+                // rest are left as they are. An equation a cast of
+                // `lang.md` 3.4 holds is left alone in the same way, until the
+                // cast says whether it covered it.
+                if failure.is_some() || equation.held {
                     kept.push(equation);
                     continue;
                 }
@@ -479,9 +565,16 @@ impl Unifier {
                 return Ok(());
             };
             let equation = self.postponed.remove(place);
+            let mut marks = Vec::new();
+            for _ in 0..parts.len() {
+                marks.push(self.fresh_mark());
+            }
             let made: Vec<Postponed> = parts
                 .into_iter()
-                .map(|(left, right)| Postponed {
+                .zip(marks)
+                .map(|((left, right), mark)| Postponed {
+                    mark,
+                    held: false,
                     at: equation.at.clone(),
                     left,
                     right,
@@ -506,6 +599,9 @@ impl Unifier {
     /// its arguments.
     fn pinned_candidate(&self, cx: &mut Cx) -> Result<Option<(usize, Parts)>, CoreError> {
         for (place, equation) in self.postponed.iter().enumerate() {
+            if equation.held {
+                continue;
+            }
             let saved = cx.swap_defs(equation.defs.clone());
             let found = pinned_parts(cx, equation);
             let _ = cx.swap_defs(saved);
@@ -635,14 +731,15 @@ fn waits_on_its_arguments(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<bool
 }
 
 /// Every unsolved meta a value mentions, in the order the metas were made and
-/// each one once.
+/// each one once. It is what says whether a type is fully known, which is what
+/// the casts of `lang.md` 3.4 wait for.
 ///
 /// The value is written out with no glued call unfolded and every solved meta
 /// replaced by its solution, which is what `quote` in `Folded` mode does, and
 /// the term is then read for `Meta` nodes. So the answer is about the equation
 /// as a reader of it would see it: a meta reached only through the solution of
 /// another one counts, and a solved meta does not.
-fn mentioned_metas(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<Vec<MetaId>, CoreError> {
+pub fn mentioned_metas(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<Vec<MetaId>, CoreError> {
     let term = quote(cx, depth, value, QuoteMode::Folded)?;
     let mut found = Vec::new();
     collect_metas(cx, term, 0, &mut found);

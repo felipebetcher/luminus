@@ -13,7 +13,8 @@ use lus_diag::span::Loc;
 use lus_syntax::ast::{Arg, Expr, ExprId, Range};
 
 use crate::ctx::{Ctx, LocalKind, Position};
-use crate::error::{Elab, ElabError};
+use crate::equal_types::{self, Cast};
+use crate::error::{CastFailure, Elab, ElabError};
 use crate::expr::{check, infer};
 use crate::inductive;
 use crate::loops;
@@ -130,6 +131,95 @@ fn call(
     Ok((term, result))
 }
 
+/// Puts in the casts of `lang.md` 3.4 that the arguments put off.
+///
+/// An argument whose type differed from the one its binder asked for waited
+/// for the others, because one of them may be what fixes an unknown the two
+/// types hold. They are all checked by now, so each waiting cast is looked at
+/// again: the wrapped term replaces the argument's own and the equation
+/// between the two types is taken back, since the cast is the answer to it.
+///
+/// A cast that still cannot be made leaves what it found: an equation that
+/// waits is the unifier's and reports itself, and anything else is the
+/// ordinary type mismatch.
+fn drain_casts(ctx: &mut Ctx, from: usize, terms: &mut [Option<TermId>]) -> Elab<()> {
+    let mut taken: Vec<usize> = Vec::new();
+    for waiting in ctx.take_deferred_casts(from) {
+        // An equation that no longer waits was found true while it was held,
+        // so the two types are equal and there is nothing to cast.
+        if let Some(mark) = waiting.waiting
+            && !ctx.equation_waits(mark)
+        {
+            continue;
+        }
+        // The argument is found by the term it was checked to. Two arguments
+        // that gave one and the same term take one cast each, in order. A cast
+        // that stands at no argument of this call was made inside one of them,
+        // and it waits for a call outside this one.
+        let Some(at) = terms
+            .iter()
+            .enumerate()
+            .find(|(at, term)| **term == Some(waiting.term) && !taken.contains(at))
+            .map(|(at, _)| at)
+        else {
+            ctx.defer_cast(waiting);
+            continue;
+        };
+        let found = ctx.force(&waiting.found)?;
+        let expected = ctx.force(&waiting.expected)?;
+        // The two types have to be fully known before 3.4 looks at them
+        // (`lang.md` 3.4).
+        if !equal_types::is_known(ctx, &found)? || !equal_types::is_known(ctx, &expected)? {
+            // An argument of a call outside this one may still be what fixes
+            // them, so the cast waits again and keeps holding its equation.
+            match waiting.waiting {
+                Some(_) => ctx.defer_cast(waiting),
+                None => return Err(ElabError::Mismatch(waiting.mismatch)),
+            }
+            continue;
+        }
+        match equal_types::try_cast(
+            ctx,
+            waiting.origin,
+            waiting.term,
+            &found,
+            &expected,
+            &waiting.mismatch,
+        )? {
+            Cast::Made(made) => {
+                taken.push(at);
+                if let Some(slot) = terms.get_mut(at) {
+                    *slot = Some(made);
+                }
+                // The value has the type its place asks for now, so the
+                // equation between the type it had and that one owes nothing.
+                if let Some(mark) = waiting.waiting {
+                    ctx.forget_equation(mark);
+                }
+            }
+            // No cast can be made: an equation that waited is the unifier's
+            // own again, and it reports or solves it as it always would.
+            Cast::Nothing => match waiting.waiting {
+                Some(mark) => ctx.release_equation(mark),
+                None => return Err(ElabError::Mismatch(waiting.mismatch)),
+            },
+            // The checker tried nothing else and says why, at the place of
+            // the value (`lang.md` 3.4).
+            Cast::Stops(why) => {
+                if let Some(mark) = waiting.waiting {
+                    ctx.forget_equation(mark);
+                }
+                return Err(ElabError::CastFailed(Box::new(CastFailure {
+                    mismatch: waiting.mismatch,
+                    hole: None,
+                    notes: vec![why],
+                })));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// True when the callee is the name of the enclosing `loop`, which is the one
 /// place that name may stand (`lang.md` 2.14).
 fn calls_a_loop(ctx: &Ctx, callee: ExprId) -> bool {
@@ -169,6 +259,9 @@ pub fn match_arguments(
         .telescope(binders.telescope)
         .ok_or(CoreError::BadId)?
         .to_vec();
+    // A cast of `lang.md` 3.4 that one of these arguments puts off is drained
+    // at the end; the ones that waited before belong to what is outside this.
+    let waiting = ctx.deferred_casts();
     // The arguments by name, in the order they were written, the binder each
     // one goes to, and where each argument stands in the source, which is the
     // order the ones that wait are checked in.
@@ -281,6 +374,7 @@ pub fn match_arguments(
         };
         given(ctx, binders, &metas, at, written.expr, &mut terms, binder)?;
     }
+    drain_casts(ctx, waiting, &mut terms)?;
     let terms = terms.into_iter().flatten().collect::<Vec<TermId>>();
     if terms.len() != list.len() {
         return Err(ElabError::Core(CoreError::Arity));

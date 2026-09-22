@@ -1,0 +1,19 @@
+// The two types are one former at an argument that differs, but the type of a
+// later argument mentions that argument, so the family
+// `function (x) { Room(x, ok); }` is no type by itself. The checker tries
+// nothing else (lang.md 3.4): the error is the ordinary type mismatch, and the
+// note says to write the `cast` and its `Family`.
+
+axiom Room: function (n: Nat, ok: Le(n, n)) -> Type;
+
+axiom room_of: function (* n: Nat, * ok: Le(n, n), * r: Room(n, ok)) -> u64;
+
+pub probe = function (
+    * a: Nat,
+    * b: Nat,
+    * one: Le(add(a, b), add(a, b)),
+    * two: Le(add(b, a), add(b, a)),
+    * r: Room(add(a, b), one),
+) -> u64 {
+    room_of(add(b, a), two, r);   //~ ERROR LUS2001
+};

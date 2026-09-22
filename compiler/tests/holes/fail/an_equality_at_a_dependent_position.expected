@@ -10,8 +10,4 @@ error[LUS3002]: an equality hole fails: this hole has to prove `nth(items, i, fi
    = lemma: Eq(u64, nth(items, i, fi), nth(items, j, fj))
 note: argument 2 is one that something depends on, so congruence is not taken there (`lang.md` 3.2): the two arguments have to be equal by computation, and a lemma of this shape covers the rest
   --> compiler/tests/holes/fail/an_equality_at_a_dependent_position/main.lus:18:5
-note: the value `nth(items, i, fi)` could not be brought to normal form, so the closure did not read it
-  --> compiler/tests/holes/fail/an_equality_at_a_dependent_position/main.lus:18:5
-note: the value `nth(items, j, fj)` could not be brought to normal form, so the closure did not read it
-  --> compiler/tests/holes/fail/an_equality_at_a_dependent_position/main.lus:18:5
 1 error

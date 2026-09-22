@@ -718,17 +718,12 @@ fn the_unbounded_loop_of_the_library_elaborates() {
 }
 
 #[test]
-fn the_loop_of_the_library_over_a_structure_leaves_only_the_types_to_make_equal() {
+fn the_loop_of_the_library_over_a_structure_elaborates() {
     // `free` walks a `Stack` with the length of what is left as its measure.
-    // The paths on the pointer and on the permission check (`lang.md` 2.10).
-    // What is left is the chain that comes back at the address that was read:
-    // the two addresses are equal and the types are not made equal yet
-    // (`lang.md` 3.4).
-    let found = library(&["chain.lus"]);
-    assert_eq!(found.len(), 1, "{found:#?}");
-    let only = found.first().cloned().unwrap_or_default();
-    assert!(only.starts_with("LUS2001"), "{only}");
-    assert!(only.contains("Chain(after, tail"), "{only}");
+    // The paths on the pointer and on the permission check (`lang.md` 2.10),
+    // and the chain that comes back, at the address that was read, is cast to
+    // the address it is declared at (`lang.md` 3.4).
+    assert_eq!(library(&["chain.lus"]), Vec::<String>::new());
 }
 
 // ---- a prelude that lacks what a `decreases` needs ---------------------------

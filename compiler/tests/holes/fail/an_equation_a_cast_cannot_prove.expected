@@ -1,0 +1,15 @@
+error[LUS2001]: type mismatch: expected `Span(succ(a), a)`, found `Span(a, a)`
+  --> compiler/tests/holes/fail/an_equation_a_cast_cannot_prove/main.lus:16:26
+   |
+16 |     width_of(succ(a), a, s);   //~ ERROR LUS2001
+   |                          ^
+   = expected: Span(succ(a), a)
+   = found: Span(a, a)
+   = difference: at = argument 0, expected = succ(a), found = a
+note: the equation section 3.4 could not prove: `Eq(Nat, a, succ(a))`
+  --> compiler/tests/holes/fail/an_equation_a_cast_cannot_prove/main.lus:16:26
+note: this hole has to prove `Eq(Nat, a, succ(a))`, and these numbers break it
+  --> compiler/tests/holes/fail/an_equation_a_cast_cannot_prove/main.lus:16:26
+note: counterexample: a = 0
+  --> compiler/tests/holes/fail/an_equation_a_cast_cannot_prove/main.lus:16:26
+1 error

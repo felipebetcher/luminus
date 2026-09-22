@@ -36,11 +36,26 @@ pub enum ElabError {
     /// LUS3001, LUS3002 or LUS3003: a hole the checker could not decide, by
     /// its place among the holes of the run.
     Hole(u32),
+    /// LUS2001 for a cast of `lang.md` 3.4 whose equation the checker could
+    /// not prove: the mismatch as it was, and the hole that owed the equation.
+    CastFailed(Box<CastFailure>),
     /// LUS9002 or LUS9003: the core gave up.
     Core(CoreError),
     /// The definition mentions something that was not checked, so this one is
     /// not checked either and gives no error (`lang.md` section 10).
     NotChecked(NotCheckedBecause),
+}
+
+/// A cast of `lang.md` 3.4 whose equation did not hold: the mismatch the value
+/// reports, and where the equation stands among the holes of the run.
+pub struct CastFailure {
+    /// The equation between the two types, as `check` made it.
+    pub mismatch: Box<Mismatch>,
+    /// The hole that owed the equation, by its place among the holes the run
+    /// looked at. A cast the checker stopped before making owes none.
+    pub hole: Option<u32>,
+    /// What the checker has to say about the cast, before what the hole says.
+    pub notes: Vec<String>,
 }
 
 /// Why a definition is not checked.
@@ -107,6 +122,7 @@ impl Ctx<'_> {
             ElabError::Mismatch(mismatch) => Some(self.mismatch(mismatch)),
             ElabError::Unsolved(meta) => Some(self.unsolved(*meta, at)),
             ElabError::Hole(hole) => crate::holes::error_of(self, *hole),
+            ElabError::CastFailed(failure) => Some(self.cast_failed(failure)),
             ElabError::Core(error) => Some(core_error(error, at)),
             ElabError::NotChecked(_) => None,
         }
@@ -145,6 +161,49 @@ impl Ctx<'_> {
             );
         }
         diagnostic
+    }
+
+    /// LUS2001 for a cast of `lang.md` 3.4: the ordinary mismatch, then the
+    /// equation the checker could not prove and what its decision showed.
+    ///
+    /// The data of LUS2001 stay what they are, so a reader of the structured
+    /// form gets the two types as it always does; the equation, the one line
+    /// of LUS3001 or LUS3002 and everything they show are notes at the same
+    /// place.
+    fn cast_failed(&mut self, failure: &CastFailure) -> Diagnostic {
+        let mut made = self.mismatch(&failure.mismatch);
+        let loc = made.loc;
+        for note in &failure.notes {
+            made = made.with_note(loc, note.clone());
+        }
+        let Some(hole) = failure
+            .hole
+            .and_then(|at| self.found_holes().get(at as usize).cloned())
+        else {
+            return made;
+        };
+        made = made.with_note(
+            loc,
+            format!("the equation section 3.4 could not prove: `{}`", hole.goal),
+        );
+        let Some(error) = hole.error else {
+            return made;
+        };
+        made = made.with_note(loc, error.message.clone());
+        for (name, value) in &error.data {
+            // The word that says a cast asked for the hole, and the goal, are
+            // what the note above already is. An empty field says nothing at
+            // all, and a reader of a type mismatch has enough to read.
+            let text = one_line(value);
+            if *name == "asked_by" || *name == "goal" || text.is_empty() {
+                continue;
+            }
+            made = made.with_note(loc, format!("{name}: {text}"));
+        }
+        for note in &error.notes {
+            made = made.with_note(loc, note.clone());
+        }
+        made
     }
 
     /// LUS2002: the type of the hole, the unknown that stayed open, and every
@@ -414,6 +473,25 @@ pub(crate) fn counted(count: usize, singular: &str) -> String {
         return format!("1 {singular}");
     }
     format!("{count} {singular}s")
+}
+
+/// A data value of a hole's error as one line, so that a note can carry it: a
+/// list is joined with `, ` and a map is `key = value` pairs joined the same
+/// way, as the text form writes them.
+fn one_line(value: &Data) -> String {
+    match value {
+        Data::Str(text) => text.clone(),
+        Data::List(items) => items
+            .iter()
+            .map(one_line)
+            .collect::<Vec<String>>()
+            .join(", "),
+        Data::Map(pairs) => pairs
+            .iter()
+            .map(|(key, value)| format!("{key} = {}", one_line(value)))
+            .collect::<Vec<String>>()
+            .join(", "),
+    }
 }
 
 /// The path of a difference as one line, the outermost step first.

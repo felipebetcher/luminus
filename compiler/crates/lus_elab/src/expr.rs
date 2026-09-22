@@ -18,8 +18,9 @@ use lus_syntax::intern::Symbol;
 
 use crate::block;
 use crate::call;
-use crate::ctx::{Ctx, LocalKind};
-use crate::error::{Elab, ElabError};
+use crate::ctx::{Ctx, DeferredCast, LocalKind};
+use crate::equal_types::{self, Cast};
+use crate::error::{CastFailure, Elab, ElabError};
 use crate::function::{self, SelfAs};
 use crate::inductive;
 use crate::lambda;
@@ -53,22 +54,92 @@ pub fn check(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
         Expr::Binary { .. } => {
             let (term, found) = operator::binary(ctx, expr, Some(expected))?;
             let origin = ctx.origin_of_expr(expr);
-            ctx.unify(origin, &found, expected)?;
-            Ok(term)
+            check_against(ctx, term, &found, expected, origin)
         }
         Expr::Str(_) => {
             let (term, found) = operator::string(ctx, expr, Some(expected))?;
             let origin = ctx.origin_of_expr(expr);
-            ctx.unify(origin, &found, expected)?;
-            Ok(term)
+            check_against(ctx, term, &found, expected, origin)
         }
         Expr::Loop(id) => loops::check_loop(ctx, expr, id, expected),
         _ => {
             let (term, found) = infer(ctx, expr)?;
             let origin = ctx.origin_of_expr(expr);
-            ctx.unify(origin, &found, expected)?;
-            Ok(term)
+            check_against(ctx, term, &found, expected, origin)
         }
+    }
+}
+
+/// Makes the type a form inferred equal to the type its place asks for, and
+/// puts in the casts of `lang.md` 3.4 when the two are the same type former at
+/// arguments that differ.
+///
+/// It is the one place where a form that infers meets what is expected of it,
+/// so it is the one place 3.4 runs. A cast is tried only where the equation
+/// cannot hold: when the two types are fixed, the equation of each differing
+/// argument goes to the checker; when one of them still holds an unknown, the
+/// cast waits, because the other arguments of the call may fix it.
+pub fn check_against(
+    ctx: &mut Ctx,
+    term: TermId,
+    found: &Value,
+    expected: &Value,
+    origin: Origin,
+) -> Elab<TermId> {
+    let failed = match ctx.unify(origin, found, expected) {
+        // The equation holds, or it waits on an unknown. One that waits may
+        // still turn out to be a cast, so it is put off with the equation it
+        // left behind (`lang.md` 2.3 and 3.4).
+        Ok(()) => {
+            if let Some(waiting) = ctx.waiting_equation()
+                && equal_types::same_former(ctx, found, expected)?
+            {
+                // The equation is held while the cast is worked out: it must
+                // not be reported, and it must not be tried again, before the
+                // checker knows whether a cast covers it.
+                ctx.hold_equation(waiting);
+                let mismatch = ctx.equation_at(origin, found, expected);
+                ctx.defer_cast(DeferredCast {
+                    origin,
+                    term,
+                    found: found.clone(),
+                    expected: expected.clone(),
+                    mismatch,
+                    waiting: Some(waiting),
+                });
+            }
+            return Ok(term);
+        }
+        Err(ElabError::Mismatch(mismatch)) => mismatch,
+        Err(other) => return Err(other),
+    };
+    if !equal_types::same_former(ctx, found, expected)? {
+        return Err(ElabError::Mismatch(failed));
+    }
+    // A type that still holds an unknown is not fixed, and 3.4 runs only on
+    // two types that are. The other arguments of the call may fix it, so the
+    // cast waits for them.
+    if !equal_types::is_known(ctx, found)? || !equal_types::is_known(ctx, expected)? {
+        ctx.defer_cast(DeferredCast {
+            origin,
+            term,
+            found: found.clone(),
+            expected: expected.clone(),
+            mismatch: failed,
+            waiting: None,
+        });
+        return Ok(term);
+    }
+    match equal_types::try_cast(ctx, origin, term, found, expected, &failed)? {
+        Cast::Made(made) => Ok(made),
+        Cast::Nothing => Err(ElabError::Mismatch(failed)),
+        // The checker tries nothing else and says why, so that a reader knows
+        // to write the `cast` and its `Family` (`lang.md` 3.4).
+        Cast::Stops(why) => Err(ElabError::CastFailed(Box::new(CastFailure {
+            mismatch: failed,
+            hole: None,
+            notes: vec![why],
+        }))),
     }
 }
 
@@ -186,8 +257,7 @@ fn check_name(ctx: &mut Ctx, expr: ExprId, name: Ident, expected: &Value) -> Ela
     }
     let origin = ctx.origin_of_expr(expr);
     let (term, found) = value_of(ctx, origin, name, resolved, Some(expected))?;
-    ctx.unify(origin, &found, expected)?;
-    Ok(term)
+    check_against(ctx, term, &found, expected, origin)
 }
 
 /// A name in `infer`.
@@ -305,8 +375,7 @@ fn check_path(
         path::check_path(ctx, expr, base, field, expected)?
     };
     let origin = ctx.origin_of_expr(expr);
-    ctx.unify(origin, &found, expected)?;
-    Ok(term)
+    check_against(ctx, term, &found, expected, origin)
 }
 
 /// The type of a global, as a value. It is closed, so it is read in no

@@ -34,15 +34,13 @@ type Found = (String, u32, String);
 /// The cases of `ok/` that do not check yet, each with the code that still
 /// stands in the way. They are right programs, and what they wait for is the
 /// rule of the language that fills their hole: the measure of `decreases _`
-/// (`lang.md` 2.14) and the cast between two types that differ at an argument
-/// (`lang.md` 3.4). The test asserts that this is exactly the set of cases
+/// (`lang.md` 2.14). The test asserts that this is exactly the set of cases
 /// that do not check, so a case that starts checking is seen here.
 const WAITS_OK: &[(&str, &str)] = &[
     ("a_measure_from_a_list_state", "LUS3004"),
     ("a_measure_from_a_nat_state", "LUS3004"),
     ("a_measure_from_a_test_that_leaves", "LUS3004"),
     ("a_measure_from_a_u64_state", "LUS3004"),
-    ("two_indices_that_need_equal_types", "LUS2001"),
 ];
 
 /// The cases of `fail/` whose markers no build meets yet, each with the code it
@@ -202,12 +200,14 @@ fn every_failing_case_reaches_its_hole() {
         }
         // The program around the hole is right, so a code that is not about a
         // hole is a typo in the case: the error the case is written for would
-        // never be reached.
+        // never be reached. LUS2001 is about a hole too: the equation a cast
+        // of `lang.md` 3.4 owes is reported as the type mismatch the value
+        // stands at, with the equation under it.
         let (_, out, err) = check(&case, &[]);
         let (_, own) = split(codes_of_text(&format!("{out}{err}")));
         for (_, _, code) in own {
             assert!(
-                code.starts_with("LUS3"),
+                code.starts_with("LUS3") || code == "LUS2001",
                 "{name} reports {code}, which is not about a hole:\n{out}{err}"
             );
         }
