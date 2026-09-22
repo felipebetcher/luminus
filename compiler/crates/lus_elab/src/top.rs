@@ -513,6 +513,7 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("prelude", "wf_lex", Builtin::Global(id)) => builtins.wf_lex = Some(id),
         ("machine", "u64", Builtin::Global(id)) => builtins.u64_type = Some(id),
         ("machine", "nat", Builtin::Global(id)) => builtins.nat_of_u64 = Some(id),
+        ("machine", "nat_inj", Builtin::Global(id)) => builtins.nat_inj = Some(id),
         // What the five operators are sugar for (`lang.md` 2.12).
         ("machine", "add_u64", Builtin::Global(id)) => builtins.add_u64 = Some(id),
         ("machine", "sub_u64", Builtin::Global(id)) => builtins.sub_u64 = Some(id),

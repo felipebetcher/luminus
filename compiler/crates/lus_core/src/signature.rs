@@ -121,6 +121,10 @@ pub struct Builtins {
     /// `cast` of the prelude, which transports a value along an equality
     /// (`lang.md` 3.4).
     pub cast: Option<GlobalId>,
+    /// `nat_inj` of `machine.lus`, which reads an equality of two `u64` from
+    /// the equality of their numbers: what `Not(Eq(u64, a, b))` means to
+    /// decided arithmetic (`lang.md` 3.1).
+    pub nat_inj: Option<GlobalId>,
     /// `Not` of the prelude, a function that gives a function type.
     pub not: Option<GlobalId>,
     /// `Lex` of the prelude, a `type`.

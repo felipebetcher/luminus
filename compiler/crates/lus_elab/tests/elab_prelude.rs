@@ -144,6 +144,7 @@ fn the_names_the_checker_knows_are_found_in_the_library() {
             ("trans", builtins.trans.is_some()),
             ("cong", builtins.cong.is_some()),
             ("cast", builtins.cast.is_some()),
+            ("nat_inj", builtins.nat_inj.is_some()),
         ];
         let missing: Vec<&str> = set
             .iter()
