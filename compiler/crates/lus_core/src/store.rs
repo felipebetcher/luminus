@@ -9,7 +9,8 @@ use std::collections::HashMap;
 
 use num_bigint::BigUint;
 
-use crate::ids::{DecidedId, FixId, LetId, MatchId, Name, NatId, Origin, StrId};
+use crate::arith::certificate::Certificate;
+use crate::ids::{CertificateId, DecidedId, FixId, LetId, MatchId, Name, NatId, Origin, StrId};
 use crate::ids::{TelescopeId, TermId};
 use crate::term::{Binder, BranchData, DecidedData, FixData, LetData, MatchData, Range, Term};
 
@@ -38,6 +39,8 @@ pub struct TermStore {
     fixes: Vec<FixData>,
     /// Every decided hole. `DecidedId` indexes this.
     decided: Vec<DecidedData>,
+    /// Every certificate a decided hole holds. `CertificateId` indexes this.
+    certificates: Vec<Certificate>,
     /// Every closed natural number. `NatId` indexes this.
     nats: Vec<BigUint>,
     /// The bytes of every string literal. `StrId` indexes this.
@@ -185,6 +188,18 @@ impl TermStore {
         self.decided.get(id.index() as usize).copied()
     }
 
+    /// Adds the certificate of a decided hole (`lang.md` 3.1).
+    pub fn add_certificate(&mut self, certificate: Certificate) -> CertificateId {
+        let id = CertificateId::new(count(self.certificates.len()));
+        self.certificates.push(certificate);
+        id
+    }
+
+    /// The certificate behind a decided hole.
+    pub fn certificate(&self, id: CertificateId) -> Option<&Certificate> {
+        self.certificates.get(id.index() as usize)
+    }
+
     // ---- literals ----------------------------------------------------------
 
     /// Adds a closed natural number. Equal numbers are not shared: closed
@@ -286,6 +301,7 @@ mod tests {
         let goal = store.add(Term::U64(1), Origin::CHECKER);
         let data = DecidedData {
             goal,
+            hypotheses: Range::empty(),
             certificate: None,
         };
         let id = store.add_decided(data);

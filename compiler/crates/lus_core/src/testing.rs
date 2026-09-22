@@ -344,6 +344,7 @@ impl Builder {
     pub fn decided(&mut self, goal: TermId) -> TermId {
         let id = self.store.add_decided(DecidedData {
             goal,
+            hypotheses: Range::empty(),
             certificate: None,
         });
         self.add(Term::Decided(id))

@@ -147,6 +147,7 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
             }
             let made = cx.store_mut().add_decided(DecidedData {
                 goal,
+                hypotheses: data.hypotheses,
                 certificate: data.certificate,
             });
             add_like(cx, term, Term::Decided(made))

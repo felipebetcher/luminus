@@ -33,7 +33,7 @@ use lus_core::level::LevelGraph;
 use lus_core::print::PrintOptions;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::Builtins;
-use lus_core::term::{DecidedData, Term};
+use lus_core::term::{DecidedData, Range, Term};
 use lus_core::value::{Args, Elim, Env, Head, UnfoldHead, Value};
 use lus_diag::codes::{self, Code};
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -189,6 +189,7 @@ impl HoleSolver for OpenHoles<'_> {
         }
         let id = cx.store_mut().add_decided(DecidedData {
             goal,
+            hypotheses: Range::empty(),
             certificate: None,
         });
         let term = cx.store_mut().add(Term::Decided(id), Origin::CHECKER);

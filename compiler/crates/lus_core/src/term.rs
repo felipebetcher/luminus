@@ -151,6 +151,10 @@ pub enum Term {
 pub struct DecidedData {
     /// What the hole proves, closed.
     pub goal: TermId,
+    /// The hypotheses the decision read, as terms of the goal's binders, in
+    /// the order the certificate numbers them (`lang.md` 3.1). Empty until a
+    /// certificate is built.
+    pub hypotheses: Range<TermId>,
     /// The evidence. `None` until a certificate is built for it, and until
     /// then the checker takes the goal on trust.
     pub certificate: Option<CertificateId>,
