@@ -1,14 +1,17 @@
 // The last entry of the list of lang.md 2.14 is `length(x)` for a `List`
-// state. `seen` is a `Nat` state and comes first in the list, but it counts up,
-// so it is ruled out by its own counterexample and `length(rest)` is taken.
+// state. `seen` is a `Nat` state and comes before the `List` ones, but it
+// counts up, so its own counterexample rules it out. Of the two `List` states
+// `rest` is declared first, and `length(rest)` goes down. `kept` takes each
+// `head`, because `cons` owns its fields and nothing else may drop one
+// (lang.md 1.2).
 // The one hole: the call owes `Lt(length(tail), length(cons(head, tail)))`,
 // which computes to `Lt(length(tail), succ(length(tail)))`.
 
-pub count_items = function (* items: List(u64)) -> Nat {
-    loop step(rest: List(u64) = items, seen: Nat = 0) decreases _ {
+pub turn_counted = function (* items: List(u64)) -> tuple (1 kept: List(u64), 1 count: Nat) {
+    loop step(rest: List(u64) = items, kept: List(u64) = nil, seen: Nat = 0) decreases _ {
         match rest {
-            nil => seen,
-            cons(head, tail) => step(tail, succ(seen)),
+            nil => (kept, seen),
+            cons(head, tail) => step(tail, cons(head, kept), succ(seen)),
         };
     };
 };

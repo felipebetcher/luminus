@@ -30,6 +30,7 @@ use crate::error::{CastFailure, Elab, ElabError};
 use crate::holes::{AskedBy, Decide, FoundHole};
 use crate::hypotheses::Hypothesis;
 use crate::items::ItemRef;
+use crate::measure_search::Search;
 use crate::session::{ModuleId, Session};
 use crate::unify::{EndError, HoleSolver, Mismatch, Unifier, UnifyAt, UnifyError};
 
@@ -112,6 +113,10 @@ pub struct SelfLoopData {
     /// `below` of `acc(below) = fuel;`, which a call applies to get the fuel
     /// of the next turn. An `unbounded` loop has none, and owes nothing.
     pub below: Option<Lvl>,
+    /// The search for the measure of a `decreases _`, by its place among the
+    /// searches of the definition, when the checker was asked for the
+    /// measure (`lang.md` 2.14). Every call owes a decrease of it.
+    pub search: Option<u32>,
     /// The type of the fuel binder, under the binders of the `Fix`, as the
     /// telescope holds it. It is an `Acc`, whose third parameter is the
     /// measure the next turn has to go below.
@@ -357,6 +362,9 @@ pub struct Ctx<'s> {
     /// oldest first. A call drains the ones its arguments made; one that no
     /// call drains is settled at the end of the definition.
     deferred: Vec<DeferredCast>,
+    /// The searches for the measure of a `decreases _` of the definition
+    /// being elaborated, in the order their loops were met (`lang.md` 2.14).
+    searches: Vec<Search>,
     operators: BTreeMap<ExprId, Lvl>,
     /// Each opened record with the number of locals there were when it was
     /// opened, so that `truncate_locals` drops the ones a scope made.
@@ -397,6 +405,7 @@ impl<'s> Ctx<'s> {
             holes_decided: false,
             casts: Vec::new(),
             deferred: Vec::new(),
+            searches: Vec::new(),
             operators: BTreeMap::new(),
             opened: Vec::new(),
             types: BTreeMap::new(),
@@ -1383,9 +1392,72 @@ impl<'s> Ctx<'s> {
         // what they fix is what tells a cast whether its two types are known;
         // then every cast that waited is settled; then the holes are decided,
         // the equations the casts owe among them.
+        // The measures of `decreases _` come after the casts and before the
+        // other holes: a candidate is judged by the decrease holes of its
+        // loop alone, and once one is taken those holes are decided again
+        // with everything else (`lang.md` 2.14).
         self.settle_equations()?;
         self.settle_casts()?;
+        crate::measure_search::run(self)?;
         self.decide_holes()
+    }
+
+    /// Registers the search for the measure of a `decreases _` and gives its
+    /// place, which the calls of its loop name it by.
+    pub fn register_search(&mut self, search: Search) -> u32 {
+        self.searches.push(search);
+        u32::try_from(self.searches.len().saturating_sub(1)).unwrap_or(u32::MAX)
+    }
+
+    /// Notes that a hole site is a decrease the loop of a search owes.
+    pub fn note_search_site(&mut self, search: u32, site: usize) {
+        if let Some(found) = self.searches.get_mut(search as usize) {
+            found.sites.push(site);
+        }
+    }
+
+    /// The searches of the definition, taken off the context to be run.
+    pub fn take_searches(&mut self) -> Vec<Search> {
+        std::mem::take(&mut self.searches)
+    }
+
+    /// Tries the holes of some sites alone and takes back all it did: the
+    /// first hole that did not hold, or `None` when all held. The search for a
+    /// measure asks this once for each candidate (`lang.md` 2.14).
+    pub fn attempt_sites(&mut self, sites: &[usize]) -> Elab<Option<FoundHole>> {
+        let base = self.meta_base;
+        let Ctx {
+            cx,
+            levels,
+            hole_sites,
+            found_holes,
+            texts,
+            ..
+        } = self;
+        let mut holes = Decide::new(hole_sites, found_holes, texts, base);
+        Ok(holes.attempt(cx, levels, sites)?)
+    }
+
+    /// The solution a metavariable made here takes to stand for a value of
+    /// this scope: the value written under the binders of the metavariable.
+    ///
+    /// It is worked out where the scope stands and kept, so that the value
+    /// can be given to the metavariable later, when the scope is gone.
+    pub fn solution_here(&mut self, meta: MetaId, value: &Value) -> Elab<Value> {
+        let abstraction = self.abstraction();
+        let arity = Lvl(u32::try_from(abstraction.levels.len()).unwrap_or(u32::MAX));
+        let body = self.rename(value, &abstraction, arity)?;
+        if abstraction.levels.is_empty() {
+            return self.eval_in(&Env::empty(), body);
+        }
+        let ty = self.cx.metas().ty(meta).cloned().ok_or(CoreError::BadId)?;
+        let Value::Pi(closure) = force(&self.cx, ty)? else {
+            return Err(ElabError::Core(CoreError::Malformed));
+        };
+        if self.cx.store().telescope_len(closure.telescope) != arity.0 {
+            return Err(ElabError::Core(CoreError::Malformed));
+        }
+        Ok(Value::Lam(Closure { body, ..closure }))
     }
 
     /// Tries every waiting equation again and takes the pinned step of
@@ -1583,6 +1655,9 @@ impl<'s> Ctx<'s> {
         // A cast that the definition before this one left waiting belongs to
         // that definition and is reported with it.
         self.deferred.clear();
+        // So is a search for a measure: it belongs to the definition that met
+        // its loop.
+        self.searches.clear();
         self.first_hole_site = self.hole_sites.len();
         self.holes_decided = false;
         let at = u32::try_from(self.definitions.len().saturating_sub(1)).unwrap_or(u32::MAX);

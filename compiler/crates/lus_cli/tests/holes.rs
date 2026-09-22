@@ -32,16 +32,11 @@ use lus_testkit::{expectations, repo_root, snapshot};
 type Found = (String, u32, String);
 
 /// The cases of `ok/` that do not check yet, each with the code that still
-/// stands in the way. They are right programs, and what they wait for is the
-/// rule of the language that fills their hole: the measure of `decreases _`
-/// (`lang.md` 2.14). The test asserts that this is exactly the set of cases
-/// that do not check, so a case that starts checking is seen here.
-const WAITS_OK: &[(&str, &str)] = &[
-    ("a_measure_from_a_list_state", "LUS3004"),
-    ("a_measure_from_a_nat_state", "LUS3004"),
-    ("a_measure_from_a_test_that_leaves", "LUS3004"),
-    ("a_measure_from_a_u64_state", "LUS3004"),
-];
+/// stands in the way. They are right programs, and what they wait for is a
+/// rule of the language that fills their hole. None waits now. The test
+/// asserts that this is exactly the set of cases that do not check, so a case
+/// that starts or stops checking is seen here.
+const WAITS_OK: &[(&str, &str)] = &[];
 
 /// The cases of `fail/` whose markers no build meets yet, each with the code it
 /// waits on. Until the goal form behind it is decided, the run reports the

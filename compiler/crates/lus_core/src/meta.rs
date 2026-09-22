@@ -66,6 +66,18 @@ impl MetaStore {
         Ok(())
     }
 
+    /// Takes the solution of a meta back, so that it can be solved again. It
+    /// exists for a search that tries solutions in turn and has to undo the
+    /// one that did not fit; a meta with no solution stays as it is.
+    pub fn unsolve(&mut self, meta: MetaId) -> Result<(), CoreError> {
+        let entry = self
+            .metas
+            .get_mut(meta.index() as usize)
+            .ok_or(CoreError::BadId)?;
+        entry.solution = None;
+        Ok(())
+    }
+
     /// The solution of a meta, or `None` when it has none or there is no such
     /// meta.
     pub fn lookup(&self, meta: MetaId) -> Option<&Value> {
@@ -151,6 +163,22 @@ mod tests {
         );
         // The first solution stays.
         assert_eq!(level_of(store.lookup(meta)), Some(Lvl(3)));
+    }
+
+    #[test]
+    fn an_unsolved_meta_takes_a_new_solution() {
+        let mut store = MetaStore::new();
+        let meta = store.fresh(a_type(), MetaMode::Erased, Origin::CHECKER);
+        assert_eq!(store.solve(meta, Value::var(Lvl(3))), Ok(()));
+        assert_eq!(store.unsolve(meta), Ok(()));
+        assert!(!store.is_solved(meta));
+        assert_eq!(store.solve(meta, Value::var(Lvl(4))), Ok(()));
+        assert_eq!(level_of(store.lookup(meta)), Some(Lvl(4)));
+        // Taking back what is not there changes nothing.
+        let other = store.fresh(a_type(), MetaMode::Erased, Origin::CHECKER);
+        assert_eq!(store.unsolve(other), Ok(()));
+        assert!(!store.is_solved(other));
+        assert_eq!(store.unsolve(MetaId::new(9)), Err(CoreError::BadId));
     }
 
     #[test]

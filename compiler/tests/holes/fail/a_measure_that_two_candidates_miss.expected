@@ -1,0 +1,13 @@
+error[LUS3004]: cannot infer the measure: this `decreases` asks the checker for the measure, and none of its 2 candidates goes down at every call
+ --> compiler/tests/holes/fail/a_measure_that_two_candidates_miss/main.lus:9:37
+  |
+9 |     loop step(n: u64 = 0) decreases _ {   //~ ERROR LUS3004
+  |                                     ^
+  = tried: measure = sub(nat(limit), nat(n)), goal = Lt(sub(nat(limit), nat(n)), sub(nat(limit), nat(n))), counterexample = nat(n) = 0, nat(limit) = 1, measure = nat(n), goal = Lt(nat(n), nat(n)), counterexample = nat(n) = 0, nat(limit) = 1
+note: with `sub(nat(limit), nat(n))` this call owes `Lt(sub(nat(limit), nat(n)), sub(nat(limit), nat(n)))`: nat(n) = 0, nat(limit) = 1 breaks it
+ --> compiler/tests/holes/fail/a_measure_that_two_candidates_miss/main.lus:13:9
+note: with `nat(n)` this call owes `Lt(nat(n), nat(n))`: nat(n) = 0, nat(limit) = 1 breaks it
+ --> compiler/tests/holes/fail/a_measure_that_two_candidates_miss/main.lus:13:9
+note: write the measure after `decreases`, or say `unbounded`
+ --> compiler/tests/holes/fail/a_measure_that_two_candidates_miss/main.lus:9:37
+1 error

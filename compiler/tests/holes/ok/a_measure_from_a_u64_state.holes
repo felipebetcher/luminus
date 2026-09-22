@@ -1,0 +1,5 @@
+hole compiler/tests/holes/ok/a_measure_from_a_u64_state/main.lus:13:9
+  goal Lt(nat(h), nat(n))
+  hypothesis differ: Not(Eq(u64, n, 0))
+  hypothesis eq: Eq(Nat, nat(h), half(nat(n)))
+  decided

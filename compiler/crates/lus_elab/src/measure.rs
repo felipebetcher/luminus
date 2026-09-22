@@ -3,7 +3,7 @@
 //! One measure is a `Nat` and its fuel is `Acc(Nat, Lt, m)`; a tuple of
 //! measures nests under `Lex`, as `wf_lex` of the prelude builds it. This file
 //! makes the type of the fuel and the first fuel from the shape of the tuple.
-//! Nothing outside `loops.rs` calls it.
+//! Only `loops.rs` and the search for a measure of `decreases _` call it.
 //!
 //! The type of the measure, the order it goes down in and the function that
 //! gives an `Acc` of every value are closed terms: they speak of `Nat`, `Lt`,
@@ -123,21 +123,10 @@ fn shape_at(ctx: &Ctx, measure: ExprId, depth: u32) -> Elab<Shape> {
 pub fn elaborate(ctx: &mut Ctx, shape: &Shape, origin: Origin) -> Elab<Built> {
     match shape {
         Shape::One(measure) => {
-            let nat = nat_type(ctx, *measure)?;
-            let value = check(ctx, *measure, &Value::TypeCon(nat, [].into()))?;
             let loc = ctx.expr_loc(*measure);
-            let ty = ctx.add(Term::TypeCon(nat), origin);
-            let less = ctx.add(Term::Global(lt(ctx, loc)?), origin);
-            let all = ctx.add(Term::Global(wf_nat(ctx, loc)?), origin);
-            let fuel = accessible(ctx, ty, less, value, loc, origin)?;
-            Ok(Built {
-                ty,
-                less,
-                value,
-                all,
-                fuel,
-                parts: None,
-            })
+            let nat = nat_type(ctx, loc)?;
+            let value = check(ctx, *measure, &Value::TypeCon(nat, [].into()))?;
+            one(ctx, value, loc, origin)
         }
         Shape::Pair(first, second) => {
             let first = elaborate(ctx, first, origin)?;
@@ -145,6 +134,32 @@ pub fn elaborate(ctx: &mut Ctx, shape: &Shape, origin: Origin) -> Elab<Built> {
             pair(ctx, first, second, origin)
         }
     }
+}
+
+/// The fuel of one `Nat` measure that is already a term where the caller
+/// stands: `Acc(Nat, Lt, value)` under `wf_nat`. It is what a measure the
+/// checker is asked for gets, whose value is an unknown until one of the
+/// candidates of `lang.md` 2.14 is taken.
+pub fn one(ctx: &mut Ctx, value: TermId, loc: Loc, origin: Origin) -> Elab<Built> {
+    let nat = nat_type(ctx, loc)?;
+    let ty = ctx.add(Term::TypeCon(nat), origin);
+    let less = ctx.add(Term::Global(lt(ctx, loc)?), origin);
+    let all = ctx.add(Term::Global(wf_nat(ctx, loc)?), origin);
+    let fuel = accessible(ctx, ty, less, value, loc, origin)?;
+    Ok(Built {
+        ty,
+        less,
+        value,
+        all,
+        fuel,
+        parts: None,
+    })
+}
+
+/// `Nat` of the prelude as a value, the type every measure the checker tries
+/// has (`lang.md` 2.14).
+pub fn nat_value(ctx: &Ctx, loc: Loc) -> Elab<Value> {
+    Ok(Value::TypeCon(nat_type(ctx, loc)?, [].into()))
 }
 
 /// The fuel a call of the loop starts from, and its type: `wf_nat(m)` for one
@@ -348,12 +363,12 @@ fn applied(ctx: &mut Ctx, head: TermId, args: &[TermId], origin: Origin) -> Term
 // ---- the names a `decreases` needs -----------------------------------------
 
 /// `Nat` of the prelude, the type of one measure.
-fn nat_type(ctx: &Ctx, measure: ExprId) -> Elab<TypeConId> {
+fn nat_type(ctx: &Ctx, loc: Loc) -> Elab<TypeConId> {
     ctx.cx()
         .signature()
         .builtins()
         .nat
-        .ok_or_else(|| missing(ctx.expr_loc(measure), "Nat"))
+        .ok_or_else(|| missing(loc, "Nat"))
 }
 
 /// `Acc` of the prelude, the type of the fuel.

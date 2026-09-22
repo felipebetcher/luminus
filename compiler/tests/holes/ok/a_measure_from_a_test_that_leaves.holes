@@ -1,0 +1,9 @@
+hole compiler/tests/holes/ok/a_measure_from_a_test_that_leaves/main.lus:14:14
+  goal Lt(add(nat(lower), 1), pow2_64)
+  hypothesis nonempty: Lt(nat(lower), nat(upper))
+  decided
+hole compiler/tests/holes/ok/a_measure_from_a_test_that_leaves/main.lus:14:9
+  goal Lt(sub(nat(upper), nat(sum)), sub(nat(upper), nat(lower)))
+  hypothesis nonempty: Lt(nat(lower), nat(upper))
+  hypothesis eq: Eq(Nat, nat(sum), add(nat(lower), 1))
+  decided

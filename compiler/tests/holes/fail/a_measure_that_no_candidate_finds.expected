@@ -1,9 +1,11 @@
-error[LUS3004]: cannot infer the measure: this `decreases` asks the checker for the measure
+error[LUS3004]: cannot infer the measure: this `decreases` asks the checker for the measure, and its one candidate does not go down at every call
   --> compiler/tests/holes/fail/a_measure_that_no_candidate_finds/main.lus:10:28
    |
 10 |     loop step(n) decreases _ {   //~ ERROR LUS3004
    |                            ^
-   = tried: 
-note: this build cannot infer a measure yet
+   = tried: measure = nat(n), goal = Lt(nat(n), nat(n)), counterexample = nat(n) = 0
+note: with `nat(n)` this call owes `Lt(nat(n), nat(n))`: nat(n) = 0 breaks it
+  --> compiler/tests/holes/fail/a_measure_that_no_candidate_finds/main.lus:11:9
+note: write the measure after `decreases`, or say `unbounded`
   --> compiler/tests/holes/fail/a_measure_that_no_candidate_finds/main.lus:10:28
 1 error

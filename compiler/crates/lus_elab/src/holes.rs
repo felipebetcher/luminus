@@ -265,6 +265,69 @@ impl HoleSolver for Decide<'_> {
     }
 }
 
+impl Decide<'_> {
+    /// Decides the holes of some sites alone, in order, and says whether every
+    /// one of them held. It gives the first hole that did not, as a report
+    /// would show it, and `None` when all held.
+    ///
+    /// It is a trial and leaves nothing behind: every solution it gave is
+    /// taken back and every hole it looked at is taken off `found`, whether
+    /// the holes held or not. It is what the search for the measure of
+    /// `decreases _` runs once for each candidate (`lang.md` 2.14); the holes
+    /// of the candidate that is kept are decided again with all the others,
+    /// in the order of the definition, and give the same answer there, since
+    /// their goals and the facts in scope are the same.
+    ///
+    /// A trial writes `Decided` terms and their evidence into the store,
+    /// which only grows. Once the solutions are taken back nothing refers to
+    /// them: no meta is solved with them and no term was built over them, so
+    /// they are dead entries that no pass reads.
+    ///
+    /// A hole whose goal still holds an unknown is not looked at (the rule
+    /// "When" of `lang.md` 3.1), so it rules nothing out here. It is decided
+    /// with the others at the end, and its error is its own.
+    pub fn attempt(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        sites: &[usize],
+    ) -> Result<Option<FoundHole>, CoreError> {
+        let mark = self.found.len();
+        let mut solved = Vec::new();
+        let mut failed = None;
+        let mut made = Ok(());
+        for at in sites {
+            let Some(meta) = self.sites.get(*at).map(|site| site.meta) else {
+                continue;
+            };
+            if cx.metas().is_solved(meta) {
+                continue;
+            }
+            let before = self.found.len();
+            match self.solve(cx, levels, meta) {
+                Ok(true) => solved.push(meta),
+                Ok(false) => {
+                    let looked = self.found.get(before).cloned();
+                    if let Some(hole) = looked.filter(|hole| hole.error.is_some()) {
+                        failed = Some(hole);
+                        break;
+                    }
+                }
+                Err(error) => {
+                    made = Err(error);
+                    break;
+                }
+            }
+        }
+        for meta in solved {
+            cx.metas_mut().unsolve(meta)?;
+        }
+        self.found.truncate(mark);
+        made?;
+        Ok(failed)
+    }
+}
+
 /// What the goal of one hole is made of, once the binders of the
 /// metavariable and the parameters of the written type are peeled.
 struct Scope {
@@ -1690,7 +1753,7 @@ fn numbers_differ(
 }
 
 /// Whether a type is the `u64` of `machine.lus`.
-fn is_u64(cx: &mut Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
+pub(crate) fn is_u64(cx: &mut Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
     Ok(match force_at_with(cx, ty.clone(), 0, Unfolding::Yes)? {
         Value::Rigid(Head::Global(id), spine) => builtins.u64_type == Some(id) && spine.is_empty(),
         _ => false,
@@ -1793,7 +1856,7 @@ fn applied(cx: &Cx, fun: &Value, args: &[Value]) -> Result<Value, CoreError> {
 }
 
 /// Whether a type is `Nat`.
-fn is_nat(cx: &mut Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
+pub(crate) fn is_nat(cx: &mut Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
     Ok(match force_at_with(cx, ty.clone(), 0, Unfolding::Yes)? {
         Value::TypeCon(id, args) => builtins.nat == Some(id) && args.is_empty(),
         _ => false,

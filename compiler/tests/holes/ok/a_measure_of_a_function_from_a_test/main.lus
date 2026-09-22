@@ -1,0 +1,13 @@
+// `decreases _` on a `function` reads as it does on a loop (lang.md 2.8 and
+// 2.14): the parameters stand for the state, and a call of the self name owes
+// the decrease. The test `index < upper` leaves on its `no` side, so the
+// measure is `sub(nat(upper), nat(index))`.
+// The holes: the sum `index + 1`, which `more` bounds, and the decrease, which
+// `more` gives.
+
+pub last = function last(* index: u64, * upper: u64) -> u64 decreases _ {
+    yes(more) = index < upper else {
+        no(_) => index,
+    };
+    last(index + 1, upper);
+};

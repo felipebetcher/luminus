@@ -33,6 +33,7 @@ use crate::expr::{check, infer, value_of_bare_name};
 use crate::function;
 use crate::holes::AskedBy;
 use crate::measure::{self, Built};
+use crate::measure_search::{self, Head};
 
 /// One binder of the function a `loop` or a `decreases` stands for: how it is
 /// written, and its type under the binders before it.
@@ -69,6 +70,8 @@ struct Plan {
     result: TermId,
     /// What the measure asks for, or `None` for an `unbounded` loop.
     fuel: Option<Built>,
+    /// The search for the measure when the source wrote `decreases _`.
+    search: Option<u32>,
     /// The body.
     body: ExprId,
 }
@@ -187,9 +190,17 @@ fn loop_term(
     };
 
     // 3. How it ends.
-    let fuel = match data.ends {
-        Ends::Unbounded => None,
-        Ends::Decreases(written) => Some(a_measure(ctx, written, origin)?),
+    let (fuel, search) = match data.ends {
+        Ends::Unbounded => (None, None),
+        Ends::Decreases(written) => {
+            let head = Head {
+                self_name: Some(data.name.sym),
+                states: states.iter().map(|state| state.name.sym).collect(),
+                body: data.body,
+            };
+            let (built, search) = a_measure(ctx, written, &head, origin)?;
+            (Some(built), search)
+        }
     };
     ctx.truncate_locals(outer);
 
@@ -202,6 +213,7 @@ fn loop_term(
         declared,
         result,
         fuel,
+        search,
         body: data.body,
     };
     // A `loop` stands where its first values do, so its `Fix` stands there
@@ -255,12 +267,18 @@ pub fn function_with_decreases(
     // The measure stands with the declared binders in scope, as the result
     // does.
     function::open_signature(ctx, &signature);
+    let head = Head {
+        self_name: data.self_name.map(|name| name.sym),
+        states: declared.iter().filter_map(|one| one.sym).collect(),
+        body,
+    };
     let measure = match data.decreases {
-        Some(written) => a_measure(ctx, written, origin),
+        Some(written) => a_measure(ctx, written, &head, origin),
         // `function.rs` sends a function here only when it has a measure.
         None => Err(ElabError::Core(CoreError::BadId)),
     };
     ctx.truncate_locals(outer);
+    let measure = measure?;
     let plan = Plan {
         origin,
         loc,
@@ -272,7 +290,8 @@ pub fn function_with_decreases(
         kind: FixKind::Function,
         declared,
         result: signature.result,
-        fuel: Some(measure?),
+        fuel: Some(measure.0),
+        search: measure.1,
         body,
     };
 
@@ -338,7 +357,22 @@ pub fn call_of_self(
     // The fuel of the next turn: `below(y, p)`, where the type of the fuel
     // binder at the new arguments says what `y` is.
     if let (Some(below), Some(fuel)) = (loop_data.below, loop_data.fuel) {
+        let before = ctx.hole_sites().len();
         let term = next_fuel(ctx, below, fuel, &closure.env, &values, decrease, origin)?;
+        // The decrease this call owes is what the search for a measure of
+        // `decreases _` judges each candidate by (`lang.md` 2.14).
+        if let Some(search) = loop_data.search {
+            let owed: Vec<usize> = (before..ctx.hole_sites().len())
+                .filter(|at| {
+                    ctx.hole_sites()
+                        .get(*at)
+                        .is_some_and(|site| site.asked_by == Some(AskedBy::Measure))
+                })
+                .collect();
+            for at in owed {
+                ctx.note_search_site(search, at);
+            }
+        }
         values.push(ctx.eval(term)?);
         terms.push(term);
     }
@@ -565,6 +599,7 @@ fn fix_term(ctx: &mut Ctx, plan: &Plan, base: &Env, at_fix: &Env) -> Elab<Made> 
             kind: plan.kind,
             state,
             below,
+            search: plan.search,
             fuel: fuel.as_ref().map(|(_, _, written)| *written),
         },
     );
@@ -719,16 +754,24 @@ fn a_type(ctx: &mut Ctx, written: ExprId, whole: LevelId, origin: Origin) -> Ela
     Ok(made)
 }
 
-/// The measure of a `decreases`, which is erased (`lang.md` 2.14).
-fn a_measure(ctx: &mut Ctx, written: ExprId, origin: Origin) -> Elab<Built> {
+/// The measure of a `decreases`, which is erased (`lang.md` 2.14). A `_`
+/// asks the checker for it: the measure is an unknown until the search picks
+/// a candidate, and the number is that search.
+fn a_measure(
+    ctx: &mut Ctx,
+    written: ExprId,
+    head: &Head,
+    origin: Origin,
+) -> Elab<(Built, Option<u32>)> {
     if let Expr::Hole = ctx.expr(written) {
-        return Err(cannot_infer_measure(ctx, written));
+        let (built, search) = measure_search::begin(ctx, written, head, origin)?;
+        return Ok((built, Some(search)));
     }
     let shape = measure::shape_of(ctx, written)?;
     let was = ctx.set_position(Position::Erased);
     let made = measure::elaborate(ctx, &shape, origin);
     ctx.set_position(was);
-    made
+    Ok((made?, None))
 }
 
 /// The first value of a state variable, against its declared type when it has
@@ -874,19 +917,5 @@ fn no_decrease_to_give(ctx: &Ctx, name: Ident) -> ElabError {
         )
         .with_data("name", Data::str(text))
         .with_data("implicit", Data::List(Vec::new())),
-    )
-}
-
-/// LUS3004: `decreases _` asks the checker for the measure.
-fn cannot_infer_measure(ctx: &Ctx, written: ExprId) -> ElabError {
-    let loc = ctx.expr_loc(written);
-    ElabError::of(
-        Diagnostic::new(
-            codes::CANNOT_INFER_MEASURE,
-            loc,
-            "this `decreases` asks the checker for the measure",
-        )
-        .with_data("tried", Data::List(Vec::new()))
-        .with_note(loc, "this build cannot infer a measure yet"),
     )
 }

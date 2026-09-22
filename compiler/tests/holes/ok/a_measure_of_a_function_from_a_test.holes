@@ -1,0 +1,9 @@
+hole compiler/tests/holes/ok/a_measure_of_a_function_from_a_test/main.lus:12:10
+  goal Lt(add(nat(index), 1), pow2_64)
+  hypothesis more: Lt(nat(index), nat(upper))
+  decided
+hole compiler/tests/holes/ok/a_measure_of_a_function_from_a_test/main.lus:12:5
+  goal Lt(sub(nat(upper), nat(sum)), sub(nat(upper), nat(index)))
+  hypothesis more: Lt(nat(index), nat(upper))
+  hypothesis eq: Eq(Nat, nat(sum), add(nat(index), 1))
+  decided

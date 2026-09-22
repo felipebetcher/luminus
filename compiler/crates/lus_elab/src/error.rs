@@ -447,6 +447,81 @@ impl Ctx<'_> {
     }
 }
 
+/// One candidate measure of `decreases _` and the hole that ruled it out
+/// (`lang.md` 2.14): what LUS3004 lists for it.
+#[derive(Clone, Debug)]
+pub struct RuledOut {
+    /// The candidate, as a reader would write it after `decreases`.
+    pub measure: String,
+    /// The call whose decrease did not hold.
+    pub at: Loc,
+    /// The decrease that call owes with this candidate.
+    pub goal: String,
+    /// What LUS3001 shows for that hole: the counterexample, or the one line
+    /// of its error when it has none.
+    pub counterexample: Option<Data>,
+    /// The one line of the error of that hole.
+    pub reason: String,
+}
+
+/// LUS3004: no candidate of the list of `lang.md` 2.14 goes down at every call
+/// of the loop. `tried` lists each candidate with the counterexample that
+/// ruled it out, in the order they were tried; the list may be empty, and
+/// then a note says so.
+pub fn cannot_infer_measure(loc: Loc, tried: &[RuledOut]) -> ElabError {
+    let mut list = Vec::with_capacity(tried.len());
+    for one in tried {
+        let mut entry = vec![
+            ("measure".to_string(), Data::str(one.measure.clone())),
+            ("goal".to_string(), Data::str(one.goal.clone())),
+        ];
+        match &one.counterexample {
+            Some(found) => entry.push(("counterexample".to_string(), found.clone())),
+            None => entry.push(("reason".to_string(), Data::str(one.reason.clone()))),
+        }
+        list.push(Data::Map(entry));
+    }
+    let message = match tried.len() {
+        0 => "this `decreases` asks the checker for the measure, and the loop gives \
+              it no candidate"
+            .to_string(),
+        1 => "this `decreases` asks the checker for the measure, and its one candidate \
+              does not go down at every call"
+            .to_string(),
+        count => format!(
+            "this `decreases` asks the checker for the measure, and none of its {count} \
+             candidates goes down at every call"
+        ),
+    };
+    let mut made = Diagnostic::new(codes::CANNOT_INFER_MEASURE, loc, message)
+        .with_data("tried", Data::List(list));
+    if tried.is_empty() {
+        made = made.with_note(
+            loc,
+            "the list is empty: the body has no test `a < b` with a side that leaves, \
+             and the loop has no state of type `u64`, `Nat` or `List`",
+        );
+    }
+    for one in tried {
+        let why = match &one.counterexample {
+            Some(found) => format!("{} breaks it", one_line(found)),
+            None => one.reason.clone(),
+        };
+        made = made.with_note(
+            one.at,
+            format!(
+                "with `{}` this call owes `{}`: {why}",
+                one.measure, one.goal
+            ),
+        );
+    }
+    made = made.with_note(
+        loc,
+        "write the measure after `decreases`, or say `unbounded`",
+    );
+    ElabError::of(made)
+}
+
 /// What a caller that ran no pass knows about the inferred marks: nothing.
 struct NoMarks;
 

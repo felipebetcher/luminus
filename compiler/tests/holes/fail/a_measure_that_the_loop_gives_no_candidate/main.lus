@@ -1,0 +1,15 @@
+// The list of lang.md 2.14 can be empty: this loop has no test `a < b`, and
+// its one state is a `Switch`, which is none of `u64`, `Nat` and `List`. So
+// no candidate is tried, and LUS3004 says that the list is empty.
+// The marker is on the `_` of the clause.
+
+pub Switch = type { pub up; pub down; };
+
+pub settle = function (* start: Switch) -> Switch {
+    loop step(state: Switch = start) decreases _ {   //~ ERROR LUS3004
+        match state {
+            up => step(down),
+            down => state,
+        };
+    };
+};

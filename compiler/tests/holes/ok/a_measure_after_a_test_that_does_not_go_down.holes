@@ -1,0 +1,6 @@
+hole compiler/tests/holes/ok/a_measure_after_a_test_that_does_not_go_down/main.lus:17:9
+  goal Lt(nat(h), nat(n))
+  hypothesis below: Lt(nat(n), nat(limit))
+  hypothesis differ: Not(Eq(u64, n, 0))
+  hypothesis eq: Eq(Nat, nat(h), half(nat(n)))
+  decided

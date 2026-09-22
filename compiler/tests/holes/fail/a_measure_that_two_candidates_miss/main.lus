@@ -1,0 +1,15 @@
+// `decreases _` tries the list of lang.md 2.14 in order and reports each
+// candidate it tried. Here the test `n < limit` leaves on its `no` side, so
+// `sub(nat(limit), nat(n))` comes first, and the `u64` state `n` gives
+// `nat(n)` after it. The call passes `n` on as it is, so neither goes down,
+// and each comes with its own counterexample.
+// The marker is on the `_` of the clause.
+
+pub stall = function (* limit: u64) -> u64 {
+    loop step(n: u64 = 0) decreases _ {   //~ ERROR LUS3004
+        yes(below) = n < limit else {
+            no(_) => n,
+        };
+        step(n);
+    };
+};

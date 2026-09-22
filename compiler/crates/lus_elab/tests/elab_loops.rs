@@ -398,15 +398,16 @@ fn a_decreases_with_no_self_name_is_no_error() {
 
 // ---- what a loop refuses ----------------------------------------------------
 
-/// `decreases _` asks the checker for the measure (`lang.md` 2.14).
+/// `decreases _` asks the checker for the measure (`lang.md` 2.14), and the
+/// one candidate, the `Nat` state `k`, stays where it is at the call.
 const INFERRED_MEASURE: &str = "\
 pub walk = function (* n: Nat) -> Nat {
-    loop go(k = n) -> Nat decreases _ { k; };
+    loop go(k = n) -> Nat decreases _ { go(k); };
 };
 ";
 
 #[test]
-fn a_measure_this_build_cannot_infer_is_reported() {
+fn a_measure_the_checker_cannot_find_is_reported() {
     let out = run(INFERRED_MEASURE);
     assert_eq!(out.codes(), vec!["LUS3004"], "{:#?}", out.shown());
 }
