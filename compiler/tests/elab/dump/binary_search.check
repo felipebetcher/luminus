@@ -1,13 +1,4 @@
 exit 1
-error[LUS4001]: usage of `name` does not match its binder: `vector.len_ok` is used once, and its binder says `0`
-   --> examples/vec.lus:161:33
-    |
-161 |     (vector.len, vector.len_ok, vector);
-    |                                 ^^^^^^
-    = path: vector.len_ok
-    = mark: 0
-    = count: once
-
 error[LUS4002]: an erased definition or an axiom is used at runtime
    --> examples/vec.lus:189:28
     |
@@ -53,4 +44,4 @@ open hole: comparison/binary_search.lus:74:54 Le(nat(mid), length(items))
 open hole: comparison/binary_search.lus:74:27 Lt(sub(nat(mid), nat(lower)), sub(nat(upper), nat(lower)))
 open hole: comparison/binary_search.lus:75:41 Lt(add(nat(mid), 1), pow2_64)
 open hole: comparison/binary_search.lus:75:26 Lt(sub(nat(upper), nat(sum)), sub(nat(upper), nat(lower)))
-5 errors
+4 errors

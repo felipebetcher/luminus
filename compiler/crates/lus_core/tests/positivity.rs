@@ -853,10 +853,11 @@ fn a_type_former_that_no_group_has_checked_is_an_error_and_not_a_panic() {
 }
 
 #[test]
-fn a_definition_that_recurses_on_a_list_is_read_once() {
+fn a_definition_that_recurses_on_a_list_is_read_as_its_head() {
     // `spec(T, items)` opens to a `match` on `items` whose branch calls itself
-    // on the tail, which opens to the same `match` again. The walk reads that
-    // node once, so it ends: the field holds no `Box` and the type passes.
+    // on the tail, which opens to the same `match` again. `Box` stands in no
+    // argument of `spec`, so `spec` is never opened: the field holds no `Box`
+    // and the type passes.
     let mut b = Builder::new();
     let (empty_id, empty_ty) = empty(&mut b);
     let (list_id, list_ty) = list(&mut b);
@@ -899,15 +900,83 @@ fn a_definition_that_recurses_on_a_list_is_read_once() {
     assert!(check(&cx, &[empty_id], &mut info).is_empty());
     assert!(check(&cx, &[list_id], &mut info).is_empty());
     assert!(check(&cx, &[id], &mut info).is_empty());
-    // `items` is not used positively: the definition is stuck on it, and the
-    // walk cannot see where it stands. `T` never comes out of the `match`.
-    assert_eq!(params(&info, id), vec![true, false]);
+    // Neither parameter is used positively. Both stand in the arguments of
+    // `spec`, so the question is asked of its body, and its body is a `match`
+    // on `items`: the walk cannot see where either of them ends up.
+    assert_eq!(params(&info, id), vec![false, false]);
 }
 
 #[test]
-fn a_type_that_never_stops_unfolding_is_too_deep_and_not_a_hang() {
+fn a_bad_occurrence_that_needs_a_second_unfolding_is_found() {
+    // `neg = function neg(n, T, U) { match n { zero => function (x: U) -> Nat,
+    // succ(m) => neg(m, T, T) } };` puts its second argument to the left of an
+    // arrow, but only after it has gone round once. The field
+    // `f: neg(k, Bad(k), Nat)` is stuck on `k`, so rule 7 refuses it; what the
+    // walk must not do is answer that no `Bad` occurs in it.
     let mut b = Builder::new();
-    // `Loop = Loop;` unfolds to itself, so forcing the field never settles.
+    let (nat_id, nat_ty, zero, succ) = nat(&mut b);
+    let sort = b.sort();
+    let n = b.erased("n", nat_ty);
+    let sort_t = b.sort();
+    let t = b.erased("T", sort_t);
+    let sort_u = b.sort();
+    let u = b.erased("U", sort_u);
+    let declared = b.pi(&[n, t, u], sort);
+    // In the body the name is index 0, `U` is index 1, `T` is index 2 and `n`
+    // is index 3; under the one field of `succ` each of those is one further
+    // out and the field is index 0.
+    let u_var = b.var(1);
+    let x = b.binder(Mark::Many, "x", u_var);
+    let zero_body = b.pi(&[x], nat_ty);
+    let itself = b.var(1);
+    let m = b.var(0);
+    let t_var = b.var(3);
+    let t_again = b.var(3);
+    let step = b.app(itself, &[m, t_var, t_again]);
+    let scrutinee = b.var(3);
+    let motive = b.sort();
+    let body = b.match_on(
+        scrutinee,
+        nat_id,
+        motive,
+        &[(zero, zero_body), (succ, step)],
+    );
+    let n = b.erased("n", nat_ty);
+    let sort_t = b.sort();
+    let t = b.erased("T", sort_t);
+    let sort_u = b.sort();
+    let u = b.erased("U", sort_u);
+    let result = b.sort();
+    let fix = b.fix("neg", &[n, t, u], result, body, Unfold::Transparent);
+    let neg = b.define("neg", declared, fix);
+
+    let k = b.erased("k", nat_ty);
+    let id = b.declare_type("Bad", &[k], &[]);
+    let ty = b.type_con(id);
+    // Under [k] the parameter is index 0.
+    let k_var = b.var(0);
+    let inner = b.app(ty, &[k_var]);
+    let head = b.global(neg);
+    let k_var = b.var(0);
+    let field_ty = b.app(head, &[k_var, inner, nat_ty]);
+    let field = b.binder(Mark::Many, "f", field_ty);
+    b.declare_ctor(id, "bad", &[field], &[]);
+
+    let cx = b.take_cx();
+    let mut info = CheckInfo::default();
+    assert!(check(&cx, &[nat_id], &mut info).is_empty());
+    let errors = check(&cx, &[id], &mut info);
+    let error = only(&errors);
+    assert_eq!(rule(error), STUCK);
+    assert_eq!(datum(error, "occurrence"), Some(&Datum::TypeCon(id)));
+}
+
+#[test]
+fn a_type_that_never_stops_unfolding_is_read_once_and_is_not_a_hang() {
+    // `Loop = Loop;` opens to itself, so forcing the field never settles. The
+    // walk opens it once and then reads it as its head, which holds nothing:
+    // the field mentions no `Bad` and the type passes.
+    let mut b = Builder::new();
     let sort = b.sort();
     let looping = b.declare_global("Loop", sort, None, Unfold::Transparent, GlobalKind::Def);
     let term = b.global(looping);
@@ -917,10 +986,40 @@ fn a_type_that_never_stops_unfolding_is_too_deep_and_not_a_hang() {
     b.declare_ctor(id, "mk", &[field], &[]);
     let cx = b.take_cx();
     let mut info = CheckInfo::default();
-    assert_eq!(
-        positivity::check(&cx, &[id], &mut info).err(),
-        Some(CoreError::TooDeep)
-    );
+    assert!(check(&cx, &[id], &mut info).is_empty());
+}
+
+#[test]
+fn a_type_that_never_stops_unfolding_around_self_is_refused() {
+    // `Loop = function (T: Type) { Loop(T); };` never settles either, and
+    // `Bad` stands in its argument. The walk opens it once, reads what is left
+    // as its head, and rule 7 refuses what it cannot see through.
+    let mut b = Builder::new();
+    let sort = b.sort();
+    let t = b.erased("T", sort);
+    let sort = b.sort();
+    let ty = b.pi(&[t], sort);
+    let looping = b.declare_global("Loop", ty, None, Unfold::Transparent, GlobalKind::Def);
+    let head = b.global(looping);
+    let sort = b.sort();
+    let t = b.erased("T", sort);
+    // Under [T] the parameter is index 0.
+    let t_var = b.var(0);
+    let call = b.app(head, &[t_var]);
+    let body = b.lam(&[t], call);
+    assert_eq!(b.signature.set_global_body(looping, body), Ok(()));
+    let id = b.declare_type("Bad", &[], &[]);
+    let itself = b.type_con(id);
+    let head = b.global(looping);
+    let field_ty = b.app(head, &[itself]);
+    let field = b.binder(Mark::Many, "x", field_ty);
+    b.declare_ctor(id, "mk", &[field], &[]);
+    let cx = b.take_cx();
+    let mut info = CheckInfo::default();
+    let errors = check(&cx, &[id], &mut info);
+    let error = only(&errors);
+    assert_eq!(rule(error), STUCK);
+    assert_eq!(datum(error, "occurrence"), Some(&Datum::TypeCon(id)));
 }
 
 #[test]

@@ -3,6 +3,9 @@
 // definition that may not end is never unfolded and never stands in a type).
 // A term in an erased position is only scanned for this, and the error names
 // the loop it comes from. The marker is on the binding whose type holds it.
+// The value of the binding mentions the loop, so 6.3 of the usage rules makes
+// `held` owned; the `match` at the end uses it once, which is what its mark
+// asks for, so the one thing this case reports is the loop in the type.
 
 Wrap = type Wrap(n: Nat) {
     wrap;
@@ -10,5 +13,7 @@ Wrap = type Wrap(n: Nat) {
 
 bad = function (* x: u64) -> u64 {
     held: Wrap(loop spin() unbounded { spin(); }) = wrap;   //~ ERROR LUS5003
-    x;
+    match held {
+        wrap => x,
+    };
 };

@@ -1,0 +1,11 @@
+// `spec` carries no mark, so it is erased: lang.md 1.2 says nothing of it is
+// there at runtime. Moving the record it belongs to is no read of it, but
+// `r.spec` names it, and here it names it where a `u64` runs. The count of that
+// path is one against a mark of `0`, which is the usage error of lang.md 1.1.
+// The marker is on the path.
+
+Rec = type { mk(* a: u64, spec: u64); };
+
+bad = function (* r: Rec) -> u64 {
+    r.spec;   //~ ERROR LUS4001
+};

@@ -2319,3 +2319,48 @@ fn a_runtime_match_with_no_branch_on_an_erased_value_is_allowed() {
     let mut run = Run::of(s);
     assert_eq!(run.errors(body), Vec::new());
 }
+
+/// `Rec = type { mk(* tag: u64, spec: u64); };`, a record with one runtime
+/// field and one erased one, and a binder `* r: Rec` over it.
+fn record_with_an_erased_field(s: &mut Setup) -> Binder {
+    let num = s.num;
+    let tag = s.b.binder(Mark::Many, "tag", num);
+    let num = s.num;
+    let spec = s.b.binder(Mark::Erased, "spec", num);
+    let id = s.b.declare_type("Rec", &[], &[]);
+    s.b.declare_ctor(id, "mk", &[tag, spec], &[]);
+    let ty = s.b.add_at(Term::TypeCon(id), Origin(10));
+    s.b.binder(Mark::Many, "r", ty)
+}
+
+#[test]
+fn a_whole_move_of_a_record_reads_no_erased_field_of_it() {
+    // A use of the record as a whole is one use of every field of it
+    // (`lang.md` 2.10), and an erased field has nothing there to be used
+    // (`lang.md` 1.2), so the move owes it nothing.
+    let mut s = Setup::new();
+    let r = record_with_an_erased_field(&mut s);
+    let body = var(&mut s.b, 0, 2);
+    let body = s.b.lam(&[r], body);
+    let mut run = Run::of(s);
+    assert_eq!(run.errors(body), Vec::new());
+}
+
+#[test]
+fn a_runtime_read_of_an_erased_field_is_still_refused() {
+    // The path names the field itself, where a `u64` runs: that is a read of
+    // what nothing holds at runtime (`lang.md` 1.1 and 1.2).
+    let mut s = Setup::new();
+    let r = record_with_an_erased_field(&mut s);
+    let base = var(&mut s.b, 0, 2);
+    let body = proj_at(&mut s.b, 20, base, 1, "spec");
+    let body = s.b.lam(&[r], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 20, Some(ErasedKind::ErasedPath));
+    let path = run.path("r", &["spec"]);
+    assert_eq!(shows(only(&errors), "path"), &path);
+    assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Erased));
+    assert_eq!(shows(error, "count"), &Datum::Text("once"));
+}

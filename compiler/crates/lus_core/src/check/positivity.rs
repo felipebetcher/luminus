@@ -6,10 +6,12 @@
 //! before it is read and `Not(Self)` is caught. The types of a cycle of forward
 //! declarations are one group and are checked together.
 //!
-//! A definition that recurses on a list gives one stuck `match` after another,
-//! every one of them the same node of the term: `shape(items, spare)` opens to
-//! a `match` on `items` whose branch calls itself on the tail. The walk reads
-//! each such node once, which is what it takes for the walk to end.
+//! A definition is opened once on a path and no more. `length(items)` opens to
+//! a `match` on `items` whose branch calls `length` again, so a walk that
+//! opened it every time would not end. The second time the definition is read
+//! as its head: what it was applied to is walked, and its body is not, since
+//! the opening above walked that body and all this call changes is the
+//! arguments.
 //!
 //! The pass also fills `positive_params`: for each type former, which of its
 //! parameters it uses only positively. That table is what lets `List(Self)`
@@ -20,10 +22,12 @@ use std::cell::RefCell;
 
 use crate::check::{CheckCode, CheckError, CheckInfo, Datum};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, OpenBinder, close_body, eval_at, force_at, open_telescope};
-use crate::ids::{GlobalId, Lvl, MatchId, Name, TelescopeId, TypeConId};
+use crate::eval::{
+    Cx, OpenBinder, Unfolding, close_body, eval_at, force_at, force_at_with, open_telescope,
+};
+use crate::ids::{FixId, GlobalId, Lvl, MatchId, Name, TelescopeId, TypeConId};
 use crate::term::Binder;
-use crate::value::{Closure, Elim, Env, Head, Spine, Value};
+use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
 
 /// Checks every constructor of every type former of one group and fills
 /// `positive_params` for each of them. The errors come back in the order the
@@ -41,12 +45,12 @@ pub fn check(
     fill_positive_params(cx, group, info)?;
     let mut errors = Vec::new();
     for &id in group {
-        let inside = RefCell::new(Vec::new());
+        let opened = RefCell::new(Vec::new());
         let run = Run {
             cx,
             info,
             look: Looking::Types(group),
-            inside: &inside,
+            opened: &opened,
         };
         for field in fields_of(cx, id)? {
             if let Some(reason) = run.positive(field.ty, field.at)? {
@@ -209,9 +213,30 @@ struct Run<'a> {
     cx: &'a Cx,
     info: &'a CheckInfo,
     look: Looking<'a>,
-    /// The stuck `match`es the walk stands inside, so that a definition which
-    /// opens to the same one again is read once and not for ever.
-    inside: &'a RefCell<Vec<MatchId>>,
+    /// The definitions the walk stands inside, so that one which opens to a
+    /// call of itself is opened once and not for ever.
+    opened: &'a RefCell<Vec<Opened>>,
+}
+
+/// A definition the walk has opened: a global with a body, or a local
+/// function. The environment a local function was made in is not part of it,
+/// since what the walk reads of it is the body, which is the same every time.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Opened {
+    /// A global with a body.
+    Global(GlobalId),
+    /// A local function.
+    Fix(FixId),
+}
+
+impl Opened {
+    /// The definition a value with this head stands for.
+    fn of(head: &UnfoldHead) -> Opened {
+        match head {
+            UnfoldHead::Global(id) => Opened::Global(*id),
+            UnfoldHead::Fix(id, _) => Opened::Fix(*id),
+        }
+    }
 }
 
 impl Run<'_> {
@@ -219,7 +244,7 @@ impl Run<'_> {
     /// rule that refused it when it is not (rules 1 to 7, below).
     fn positive(&self, value: Value, at: At) -> Result<Option<Reason>, CoreError> {
         let at = at.deeper()?;
-        let value = force_at(self.cx, value, at.depth)?;
+        let value = self.head(value, at)?;
         // Rule 1: nothing the run looks for stands in this type.
         let Some(hit) = self.occurs(value.clone(), at)? else {
             return Ok(None);
@@ -373,16 +398,17 @@ impl Run<'_> {
     }
 
     /// The first thing the run looks for that occurs in a value. The check
-    /// unfolds: it runs on the forced value and forces under every head it
-    /// meets, so `Const(Self)` holds no occurrence when `Const` drops its
-    /// argument.
+    /// opens what it meets, so `Const(Self)` holds no occurrence when `Const`
+    /// drops its argument. A definition the walk already stands inside is read
+    /// as its head instead: what it was applied to counts as occurring in it,
+    /// which is what ends the walk on one that calls itself.
     ///
     /// It does not look inside the body of a local function that waits for its
     /// arguments: the body needs the environment of the call that never came,
     /// and a loop is refused as a type by another check anyway.
     fn occurs(&self, value: Value, at: At) -> Result<Option<Hit>, CoreError> {
         let at = at.deeper()?;
-        let value = force_at(self.cx, value, at.depth)?;
+        let value = force_at_with(self.cx, value, at.depth, Unfolding::No)?;
         match value {
             Value::TypeCon(id, args) => {
                 if self.look.has_type(id) {
@@ -403,7 +429,19 @@ impl Run<'_> {
                 self.occurs_in_spine(&spine, at)
             }
             Value::Flex(_, spine) => self.occurs_in_spine(&spine, at),
-            Value::Unfold(_, spine, _) => self.occurs_in_spine(&spine, at),
+            // A definition is opened, which is what `lang.md` 2.4 asks for: a
+            // name that stands for a type former opens to it, and `Not(Self)`
+            // is caught. One the walk already stands inside is read as its
+            // head instead: the opening above walked its body, and all this
+            // call changes is the arguments.
+            Value::Unfold(head, spine, work) => {
+                if !self.enter(Opened::of(&head)) {
+                    return self.occurs_in_spine(&spine, at);
+                }
+                let found = self.occurs(work.get(self.cx, at.depth)?, at);
+                self.leave();
+                found
+            }
             Value::Pi(closure) | Value::Lam(closure) => {
                 let (binders, fresh) = self.open(&closure, at)?;
                 let inner = at.under(count(binders.len()));
@@ -463,36 +501,6 @@ impl Run<'_> {
     /// read.
     fn occurs_in_match(&self, id: MatchId, env: &Env, at: At) -> Result<Option<Hit>, CoreError> {
         let at = at.deeper()?;
-        // A definition that recurses opens to this same node again and again,
-        // each time on what the branch before it bound. Reading it once is
-        // what the branches say; reading it for ever is what they do not.
-        if !self.enter(id) {
-            return Ok(None);
-        }
-        let found = self.in_branches(id, env, at);
-        self.leave();
-        found
-    }
-
-    /// Whether this node of the term is one the walk is not already inside.
-    /// A node it is inside is left alone, and the walk ends.
-    fn enter(&self, id: MatchId) -> bool {
-        let mut inside = self.inside.borrow_mut();
-        if inside.contains(&id) {
-            return false;
-        }
-        inside.push(id);
-        true
-    }
-
-    /// Leaves the node the walk just read.
-    fn leave(&self) {
-        self.inside.borrow_mut().pop();
-    }
-
-    /// The branches of one such `match`, once the walk knows it is not inside
-    /// it already.
-    fn in_branches(&self, id: MatchId, env: &Env, at: At) -> Result<Option<Hit>, CoreError> {
         let data = self.cx.store().match_data(id).ok_or(CoreError::BadId)?;
         let branches = self.cx.store().branches(data.branches).to_vec();
         for branch in branches {
@@ -522,6 +530,49 @@ impl Run<'_> {
             }
         }
         Ok(None)
+    }
+
+    /// The value in weak head normal form, with every definition in the way
+    /// opened: `lang.md` 2.4 is answered after type formers are unfolded, so a
+    /// name that stands for one opens to it and `Not(Self)` opens to an arrow.
+    /// A definition that opens to a call of itself is opened once, and what
+    /// comes out of that is what the rules below read.
+    fn head(&self, value: Value, at: At) -> Result<Value, CoreError> {
+        let mut value = value;
+        let mut depth = at.depth;
+        let mut opened: Vec<Opened> = Vec::new();
+        loop {
+            if depth >= MAX_DEPTH {
+                return Err(CoreError::TooDeep);
+            }
+            depth = depth.saturating_add(1);
+            value = force_at_with(self.cx, value, depth, Unfolding::No)?;
+            let Value::Unfold(head, _, work) = &value else {
+                return Ok(value);
+            };
+            let what = Opened::of(head);
+            if opened.contains(&what) {
+                return Ok(value);
+            }
+            opened.push(what);
+            value = work.get(self.cx, depth)?;
+        }
+    }
+
+    /// Takes the walk inside a definition, or says that it stands inside it
+    /// already and the body is not to be read again.
+    fn enter(&self, what: Opened) -> bool {
+        let mut opened = self.opened.borrow_mut();
+        if opened.contains(&what) {
+            return false;
+        }
+        opened.push(what);
+        true
+    }
+
+    /// Leaves the definition the walk just read.
+    fn leave(&self) {
+        self.opened.borrow_mut().pop();
     }
 
     /// The binders of a closure, with a fresh variable for each one. The
@@ -628,12 +679,12 @@ fn fill_positive_params(
                 if !flag(info, id, place)? {
                     continue;
                 }
-                let inside = RefCell::new(Vec::new());
+                let opened = RefCell::new(Vec::new());
                 let run = Run {
                     cx,
                     info,
                     look: Looking::Param(Lvl(place)),
-                    inside: &inside,
+                    opened: &opened,
                 };
                 if !uses_positively(&run, id)? {
                     set_flag(info, id, place)?;

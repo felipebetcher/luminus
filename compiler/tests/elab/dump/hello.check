@@ -1,13 +1,4 @@
 exit 1
-error[LUS4001]: usage of `name` does not match its binder: `vector.len_ok` is used once, and its binder says `0`
-   --> examples/vec.lus:161:33
-    |
-161 |     (vector.len, vector.len_ok, vector);
-    |                                 ^^^^^^
-    = path: vector.len_ok
-    = mark: 0
-    = count: once
-
 error[LUS4002]: an erased definition or an axiom is used at runtime
    --> examples/vec.lus:189:28
     |
@@ -46,4 +37,4 @@ error[LUS2001]: type mismatch: expected `ArrayPerm(T, vector.base, replicate(nat
 not checked: vec.push (mentions fill)
 not checked: hello.main (mentions free)
 open hole: examples/vec.lus:152:41 Le(0, nat(cap))
-5 errors
+4 errors

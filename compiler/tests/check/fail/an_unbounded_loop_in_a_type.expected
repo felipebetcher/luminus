@@ -1,0 +1,6 @@
+error[LUS5003]: something that may not end is in an erased position
+  --> compiler/tests/check/fail/an_unbounded_loop_in_a_type/main.lus:15:5
+   |
+15 |     held: Wrap(loop spin() unbounded { spin(); }) = wrap;   //~ ERROR LUS5003
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+1 error

@@ -35,14 +35,8 @@ type Found = (String, u32, String);
 /// The cases whose errors are not the ones their markers expect, each with
 /// what they wait on. The test asserts that this is exactly the set that
 /// disagrees, so a case that starts passing, or one that breaks, is seen here.
-const WAITS: &[(&str, &str)] = &[(
-    "an_unbounded_loop_in_a_type",
-    "LUS5003 comes, at the binding the case marks, and LUS4001 comes at the \
-         same place and is reported instead: the value of the binding mentions \
-         the loop, so the binding is `1` and it is never used. One definition \
-         reports one error (`lang.md` section 10), and of two at one place the \
-         lower code wins",
-)];
+/// Every case agrees with its markers today, so the list is empty.
+const WAITS: &[(&str, &str)] = &[];
 
 #[test]
 fn every_failing_case_reports_what_its_markers_say() {

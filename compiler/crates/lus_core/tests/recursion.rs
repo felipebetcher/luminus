@@ -895,6 +895,77 @@ fn a_call_on_a_variable_a_branch_made_a_piece_goes_down() {
     assert_eq!(check(&mut p, global), Vec::new());
 }
 
+/// The same, with the call inside a local function that the branch holds:
+/// `succ(k) => g(k)` goes down on the parameter of `g`, and the call of `f`
+/// goes down on what the branch taught.
+fn a_local_function_inside_what_a_branch_taught(structural: bool) -> (Prelude, GlobalId) {
+    let mut p = Prelude::new(false);
+    let (same, same_of) = same_type(&mut p);
+    let nat_ty = p.nat_ty;
+    let n = nat(&mut p, "n");
+    let m = nat(&mut p, "m");
+    // Under [n, m]: `m` is index 0 and `n` is index 1.
+    let m_var = p.b.var(0);
+    let succ_term = p.b.ctor(p.succ);
+    let bound = p.b.app(succ_term, &[m_var]);
+    let n_var = p.b.var(1);
+    let same_ty = p.b.type_con(same);
+    let witness = p.b.app(same_ty, &[bound, n_var]);
+    let e = p.b.binder(Mark::Erased, "e", witness);
+    let binders = [n, m, e];
+    let pi = p.b.pi(&binders, nat_ty);
+
+    // In the body of `g` the scope is [n, m, e, f, n1, k, g], and under the one
+    // field of its own `succ` branch each of those is one further out.
+    let inner_head = p.b.var(1);
+    let piece = if structural { p.b.var(0) } else { p.b.var(6) };
+    let on_succ = p.b.app(inner_head, &[piece]);
+    let outer_head = p.b.var(3);
+    let first = p.b.var(5);
+    let second = p.b.var(5);
+    let third = p.b.var(4);
+    let on_zero = p.b.app(outer_head, &[first, second, third]);
+    let scrutinee = p.b.var(1);
+    let inner_body = on_nat(&mut p, scrutinee, on_zero, on_succ);
+    let k = nat(&mut p, "k");
+    let g = p.b.fix("g", &[k], nat_ty, inner_body, Unfold::Transparent);
+    let start = p.b.ctor(p.zero);
+    let called = p.b.app(g, &[start]);
+
+    // Under [n, m, e, f, n1]: `e` is index 2.
+    let scrutinee = p.b.var(2);
+    let arms = [Arm {
+        ctor: Some(same_of),
+        names: &[],
+        body: called,
+    }];
+    let taught =
+        p.b.match_full(scrutinee, Some(same), "w", nat_ty, &arms, None);
+
+    // Under [n, m, e, f]: `n` is index 3.
+    let on_zero = p.b.ctor(p.zero);
+    let scrutinee = p.b.var(3);
+    let body = on_nat(&mut p, scrutinee, on_zero, taught);
+    let value = p.b.fix("f", &binders, nat_ty, body, Unfold::Transparent);
+    let global = p.b.define("f", pi, value);
+    (p, global)
+}
+
+#[test]
+fn a_local_function_inside_a_branch_is_checked_where_the_branch_stands() {
+    // The local function calls the outer name on what the branch taught, and
+    // itself on a piece of its own parameter. Both go down.
+    let (mut p, global) = a_local_function_inside_what_a_branch_taught(true);
+    assert_eq!(check(&mut p, global), Vec::new());
+}
+
+#[test]
+fn a_local_function_that_calls_itself_on_its_parameter_is_refused_there_too() {
+    let (mut p, global) = a_local_function_inside_what_a_branch_taught(false);
+    let error = only(check(&mut p, global));
+    assert_eq!(error.code, CheckCode::NotStructural);
+}
+
 #[test]
 fn the_same_call_with_no_branch_to_teach_it_is_refused() {
     let (mut p, global) = a_call_on_what_a_branch_taught(false);
@@ -955,4 +1026,33 @@ fn a_loop_with_no_state_still_owes_the_tail_position() {
         p.b.fix_of_kind("spin", FixKind::Loop, &[], nat_ty, body, Unfold::Opaque);
     let error = only(check_in(&mut p, term));
     assert_eq!(error.code, CheckCode::NotInTailPosition);
+}
+
+// ---- a branch that does not type ---------------------------------------------
+
+#[test]
+fn a_branch_that_does_not_type_teaches_nothing_to_the_ones_inside_it() {
+    // The scrutinee of the outer `match` is a name the signature does not
+    // hold, so its branch cannot be replayed. The field that branch binds is
+    // on the ranks all the same, so a scope kept from before it would count
+    // one variable where the ranks count another. The walk gives the scope up
+    // instead, and the call on that field, which no `match` made a piece of
+    // `n`, is refused.
+    let mut p = Prelude::new(false);
+    let n = nat(&mut p, "n");
+    let nothing = p.b.global(GlobalId::new(u32::MAX));
+    // Under the one field of the outer `succ` the function is index 1, `n` is
+    // index 2 and the field is index 0; under the one field of the inner
+    // `succ` each of those is one further out.
+    let inner_scrutinee = p.b.var(2);
+    let inner_zero = p.b.ctor(p.zero);
+    let head = p.b.var(2);
+    let carried = p.b.var(1);
+    let call = p.b.app(head, &[carried]);
+    let inner = on_nat(&mut p, inner_scrutinee, inner_zero, call);
+    let outer_zero = p.b.ctor(p.zero);
+    let body = on_nat(&mut p, nothing, outer_zero, inner);
+    let bad = define(&mut p, "bad", &[n], body);
+    let error = only(check(&mut p, bad));
+    assert_eq!(error.code, CheckCode::NotStructural);
 }

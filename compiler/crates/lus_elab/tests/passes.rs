@@ -433,3 +433,32 @@ fn an_error_of_a_pass_writes_a_term_under_the_names_of_its_binders() {
         "{shown:?}"
     );
 }
+
+#[test]
+fn the_names_around_an_error_are_read_from_a_nested_tuple_type_at_once() {
+    // A tuple type binds its fields and nothing stands under them, so the walk
+    // for the names reads it once. Reading it as a body of its own binders
+    // would read it again at every level, and three levels of nesting would
+    // take longer than anyone waits.
+    let out = main_file(
+        "bad = function bad(* n: Nat) -> Nat {\n\
+         \x20   t: tuple (* a: tuple (* b: tuple (* c: Nat, * d: Nat), * e: Nat), * f: Nat)\n\
+         \x20       = (((n, n), n), n);\n\
+         \x20   bad(succ(n));\n\
+         };\n",
+    );
+    let error = only(&out);
+    assert_eq!(error.code.to_string(), "LUS5001");
+    let shown: Vec<String> = error
+        .data
+        .iter()
+        .filter_map(|(key, value)| match value {
+            Data::Str(text) => Some(format!("{key}: {text}")),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        shown.contains(&"call: bad(succ(n))".to_string()),
+        "{shown:?}"
+    );
+}

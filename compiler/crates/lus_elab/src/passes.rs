@@ -681,6 +681,11 @@ fn shown(ctx: &mut Ctx, datum: &Datum, names: &[Name]) -> String {
 /// carrying the names it opens, until it reaches a term that the error shows.
 /// Nothing when the error shows no term, or when the term is not found, and
 /// the term then prints its variables by number.
+///
+/// The term is looked for by the identity of its node, so a node that stands
+/// in two places is met at the first of them in the order of the walk. The
+/// names are the same either way in what an error shows: the terms one error
+/// holds are nested in one another, so they stand under one scope.
 fn names_around(ctx: &Ctx, error: &CheckError) -> Vec<Name> {
     let wanted: Vec<TermId> = error
         .data
@@ -748,10 +753,12 @@ fn in_scope(
     };
     match node {
         Term::Pi(telescope, body) | Term::Lam(telescope, body) => {
-            telescope_scope(ctx, telescope, body, wanted, scope, found, next)
+            telescope_scope(ctx, telescope, Some(body), wanted, scope, found, next)
         }
+        // The second part of a tuple type is the name it gives itself, not a
+        // body: its binders are the whole of it (`lang.md` 2.13).
         Term::TupleTy(telescope, _) => {
-            telescope_scope(ctx, telescope, term, wanted, scope, found, next)
+            telescope_scope(ctx, telescope, None, wanted, scope, found, next)
         }
         Term::App(fun, args) => {
             let mut parts = vec![fun];
@@ -787,12 +794,12 @@ fn in_scope(
     }
 }
 
-/// The binders of a telescope and then one term under them, which is what a
-/// `Pi`, a `Lam` and a tuple type are.
+/// The binders of a telescope and then what stands under them, which is what
+/// a `Pi` and a `Lam` are. A tuple type has the binders and nothing else.
 fn telescope_scope(
     ctx: &Ctx,
     telescope: TelescopeId,
-    body: TermId,
+    body: Option<TermId>,
     wanted: &[TermId],
     scope: &mut Vec<Name>,
     found: &mut Vec<Name>,
@@ -810,7 +817,9 @@ fn telescope_scope(
         hit = hit || in_scope(ctx, binder.ty, wanted, scope, found, depth);
         scope.push(binder.name);
     }
-    hit = hit || in_scope(ctx, body, wanted, scope, found, depth);
+    if let Some(body) = body {
+        hit = hit || in_scope(ctx, body, wanted, scope, found, depth);
+    }
     scope.truncate(mark);
     hit
 }

@@ -862,7 +862,9 @@ impl<'a> Walk<'a> {
     }
 
     /// The walk of [`Walk::leaves_of`], reading the tree against the type so
-    /// that each field is met at the mark its record declares.
+    /// that each field is met at the mark its record declares. An erased field
+    /// that no path named weighs nothing: only a runtime read of the path
+    /// itself is a use of it (`lang.md` 1.2).
     #[allow(clippy::too_many_arguments)]
     fn walk_leaves(
         &self,
@@ -900,11 +902,19 @@ impl<'a> Walk<'a> {
                     let field_base = project_at(self.cx, base.clone(), number, *name, next)?;
                     self.walk_leaves(sub, &field_base, &field_ty, here, path, names, out, next)?;
                 }
+                // A use of the record as a whole is one use of every field of
+                // it (`lang.md` 2.10), and an erased field has nothing there
+                // to be used (`lang.md` 1.2): moving the record reads none of
+                // them. What reads one is a path that names it, and such a
+                // path reaches the tree, so it is the branch above.
                 None => out.push(Leaf {
                     path: path.clone(),
                     names: names.clone(),
                     fields_mark: here,
-                    uses: tree.rest().clone(),
+                    uses: match here {
+                        Mark::Erased => Uses::none(),
+                        _ => tree.rest().clone(),
+                    },
                 }),
             }
             path.pop();

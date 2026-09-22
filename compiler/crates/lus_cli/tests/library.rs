@@ -44,12 +44,9 @@ fn every_file_of_the_library_checks_to_its_snapshot() {
 const PRELUDE_LEMMAS: &[(&str, &str)] = &[];
 
 /// What `vec.lus` owes: three mismatches that equal types under arithmetic owe
-/// (`lang.md` 3.4) at lines 248, 295 and 338; and one path at 161 that the
-/// count of the uses reads as used although only the record around it is
-/// moved, so an erased field of that record does not fit its mark.
-/// `push` is not checked, because it mentions `fill`.
+/// (`lang.md` 3.4) at lines 248, 295 and 338. `push` is not checked, because
+/// it mentions `fill`.
 const VEC_OWES: &[(&str, &str)] = &[
-    ("LUS4001", "examples/vec.lus:161"),
     ("LUS2001", "examples/vec.lus:248"),
     ("LUS2001", "examples/vec.lus:295"),
     ("LUS2001", "examples/vec.lus:338"),
@@ -59,17 +56,15 @@ const VEC_OWES: &[(&str, &str)] = &[
 /// is not checked, because it mentions `pop`.
 const CHAIN_OWES: &[(&str, &str)] = &[("LUS9001", "examples/chain.lus:128")];
 
-/// What `rc.lus` owes: three runtime calls of `pool.new` and `pool.open`,
+/// What `rc.lus` owes: four runtime calls of `pool.new` and `pool.open`,
 /// axioms whose content has no size only by the hypothesis `flat`, which
 /// speaks of every `R(shares)` at once; the checker reads a hypothesis about
-/// one type and not a family of them (`lang.md` 3.3). And one path at 162,
-/// the same count as `vec.lus:161`: the erased `count` of the content is
-/// never read, and the count of the uses reads it as used.
+/// one type and not a family of them (`lang.md` 3.3).
 const RC_OWES: &[(&str, &str)] = &[
     ("LUS4002", "examples/rc.lus:84"),
     ("LUS4002", "examples/rc.lus:110"),
     ("LUS4002", "examples/rc.lus:133"),
-    ("LUS4001", "examples/rc.lus:162"),
+    ("LUS4002", "examples/rc.lus:175"),
 ];
 
 /// What `binary_search.lus` owes on top of `vec.lus`: nothing of its own.

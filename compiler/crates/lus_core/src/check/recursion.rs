@@ -22,7 +22,7 @@
 use super::typing::{Entered, Locals, enter_branch_at, type_of_at};
 use super::{CheckCode, CheckError, Datum};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, eval_at};
+use crate::eval::{Cx, SavedDefs, eval_at};
 use crate::ids::{FixId, GlobalId, Ix, Lvl, Mark, Name, Origin, TelescopeId, TermId};
 use crate::level::LevelGraph;
 use crate::term::{BranchData, FixKind, MatchData, Term, Unfold};
@@ -45,9 +45,7 @@ pub fn check_globals(
     let group = globals_group(cx, cycle)?;
     let mut errors = Vec::new();
     let fixes = check_group(cx, levels, &group, true, &mut errors)?;
-    for fix in fixes {
-        check_fix(cx, levels, fix, &mut errors)?;
-    }
+    check_fixes(cx, levels, fixes, &mut errors)?;
     Ok(errors)
 }
 
@@ -75,9 +73,7 @@ pub fn check_term(
     };
     let mut errors = Vec::new();
     let fixes = check_group(cx, levels, &group, true, &mut errors)?;
-    for fix in fixes {
-        check_fix(cx, levels, fix, &mut errors)?;
-    }
+    check_fixes(cx, levels, fixes, &mut errors)?;
     Ok(errors)
 }
 
@@ -202,6 +198,10 @@ struct Inner {
     /// The binders in scope where it stands, or nothing when the walk around
     /// it could not type them.
     outer: Option<Locals>,
+    /// What the branches around it made equal. The types in `outer` were
+    /// evaluated under these and mean what they mean under these, so the check
+    /// of the `Fix` puts them back in force before it reads them.
+    defs: SavedDefs,
 }
 
 /// The group of one `Fix`: its own binders and its name come into the scope
@@ -276,6 +276,25 @@ fn check_fix(
 ) -> Result<(), CoreError> {
     let group = fix_group(cx, levels, &inner)?;
     let _ = check_group(cx, levels, &group, false, errors)?;
+    Ok(())
+}
+
+/// Checks each local function where it was met: the branches around it made
+/// their equations, and the types the walk kept of the scope there were
+/// evaluated under them.
+fn check_fixes(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    fixes: Vec<Inner>,
+    errors: &mut Vec<CheckError>,
+) -> Result<(), CoreError> {
+    for mut fix in fixes {
+        let saved = std::mem::take(&mut fix.defs);
+        let outside = cx.swap_defs(saved);
+        let found = check_fix(cx, levels, fix, errors);
+        cx.swap_defs(outside);
+        found?;
+    }
     Ok(())
 }
 
@@ -868,6 +887,7 @@ impl<'a> Walk<'a> {
                         id: fix_id,
                         term: id,
                         outer: self.locals.clone(),
+                        defs: self.cx.save_defs(),
                     });
                 }
                 // The name of the local function is a value of the function
@@ -1037,11 +1057,19 @@ impl<'a> Walk<'a> {
     /// scope. Nothing when the walk has no scope to replay in, or when the
     /// branch does not type: the walk then reads no refinement and pushes the
     /// fields itself.
+    ///
+    /// A branch that does not type takes the scope with it. The fields of the
+    /// branch go on the ranks whether the replay worked or not, and a scope
+    /// that did not get them counts one variable where the ranks count
+    /// another; the refinement reads both by level, so from there it would
+    /// answer about the wrong variable. Nothing is what this walk knows of the
+    /// scope after that.
     fn replay(&mut self, data: &MatchData, branch: &BranchData, depth: u32) -> Option<Entered> {
         let mut locals = self.locals.take()?;
-        let entered = enter_branch_at(self.cx, self.levels, &mut locals, *data, *branch, depth);
+        let entered =
+            enter_branch_at(self.cx, self.levels, &mut locals, *data, *branch, depth).ok()?;
         self.locals = Some(locals);
-        entered.ok()
+        Some(entered)
     }
 
     /// Reads what the branch taught. A definition is an equation, so a
