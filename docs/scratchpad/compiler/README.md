@@ -201,6 +201,14 @@ Decided in `lang.md` and `rationale.md`, not written yet. No rule is open.
 
 - `pop` for `Vec`, and a way to empty a `Vec` of copyable elements. Until
   then only an empty `Vec` can be freed.
+- Found by the programs of `compiler/tests/build/` (M5.C4): a hypothesis
+  `Eq(u64, a, 10)` is not read by an arithmetic hole, although 3.1 says an
+  equation between `u64` terms identifies atoms; the program writes
+  `cong(a_is, f: nat)` by hand until the reading of `Eq(u64, ..)` gives
+  `nat(a) = nat(b)` to the closure (a checker fix, no rule). A cycle of
+  forward declarations over a `u64` has no `decreases` of its own (2.8
+  describes it for a `function` that calls itself), so the programs pass an
+  `Acc` by hand. Multiplication by a constant is the integer layer above.
 - The congruence closure of 3.2 reads a call of a definition as it is
   written, so two calls that are convertible only after unfolding
   (`twice(a)` against `add(a, a)`) are two leaves it does not identify, and
