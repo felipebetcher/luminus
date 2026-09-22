@@ -1,0 +1,8 @@
+error[LUS3003]: `NoSize` fails: `Slot(nat(x))` has a size: nothing of `lang.md` 3.3 reads it, and a type that is not known to have no size has one
+  --> compiler/tests/holes/fail/a_no_size_of_a_type_stuck_on_an_axiom_value/main.lus:16:5
+   |
+16 |     _;   //~ ERROR LUS3003
+   |     ^
+   = type: Slot(nat(x))
+   = reason: nothing of `lang.md` 3.3 reads it, and a type that is not known to have no size has one
+1 error
