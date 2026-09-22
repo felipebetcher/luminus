@@ -109,6 +109,10 @@ struct Slot {
     origin: Origin,
     /// Uses that the first value of a loop would make (m3.md 6.7 step 4).
     pending: Vec<Pending>,
+    /// What the neutral branches inside the body of a binding used of it. They
+    /// are no part of the join that gives the binding its mark (m3.md 6.4), so
+    /// they are read once 6.3 has inferred that mark.
+    excess: Vec<Tree>,
 }
 
 /// The uses the first value of a state variable that is only passed on would
@@ -260,6 +264,7 @@ impl<'a> Walk<'a> {
             name,
             origin,
             pending: Vec::new(),
+            excess: Vec::new(),
         });
         level
     }
@@ -273,6 +278,7 @@ impl<'a> Walk<'a> {
             name,
             origin,
             pending: Vec::new(),
+            excess: Vec::new(),
         });
         level
     }
@@ -588,8 +594,11 @@ impl<'a> Walk<'a> {
         }
         // A call of the name of a loop that is being counted.
         if let Some(marks) = self.loop_call(fun)? {
+            if marks.len() != args.len() {
+                return Err(CoreError::Arity);
+            }
             for (at, arg) in args.iter().enumerate() {
-                let mark = marks.get(at).copied().unwrap_or(Mark::Many);
+                let mark = marks.get(at).copied().ok_or(CoreError::Arity)?;
                 self.count(*arg, mark_times(scale, mark), rec)?;
             }
             return Ok(Flow::Normal);
@@ -696,6 +705,7 @@ impl<'a> Walk<'a> {
         // control never gets past, which `lang.md` 2.6 excuses.
         let reported = keep_of(leaves, flow);
         self.report_leaves(&slot, &reported, mark);
+        self.report_kept_excess(&slot, level, &ty, mark, rec)?;
         set_let_mark(self.info, id, mark);
 
         let before = self.binding_origin;
@@ -838,16 +848,25 @@ impl<'a> Walk<'a> {
     }
 
     /// The same for the binders around a branch that control never gets past.
-    /// Its counts are no part of the join (m3.md 6.4), so only what it used
-    /// twice is read out of them.
+    /// Its counts are no part of the join (m3.md 6.4), so what it used is read
+    /// out of them here, where the branch stands.
     fn report_excess(&mut self, delta: &[Tree], rec: u32) -> Result<(), CoreError> {
+        if !self.report {
+            return Ok(());
+        }
         for (at, tree) in delta.iter().enumerate() {
             if tree.is_empty() {
                 continue;
             }
             let level = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
-            // A binding has no mark to break: m3.md 6.3 gives it one that fits.
+            // A binding has no mark yet. m3.md 6.3 infers it from the join,
+            // which these uses are no part of, so they wait for that mark
+            // instead of being read against one the binding does not have.
             if self.locals.mark(level).is_none() {
+                match self.slots.get_mut(at) {
+                    Some(slot) => slot.excess.push(tree.clone()),
+                    None => return Err(CoreError::BadId),
+                }
                 continue;
             }
             let slot = self.slots.get(at).cloned().ok_or(CoreError::BadId)?;
@@ -856,6 +875,24 @@ impl<'a> Walk<'a> {
             let leaves = keep_of(leaves, Flow::Neutral);
             let mark = slot.mark;
             self.report_leaves(&slot, &leaves, mark);
+        }
+        Ok(())
+    }
+
+    /// Reports what the neutral branches inside the body of a binding used of
+    /// it, once m3.md 6.3 has given the binding its mark.
+    fn report_kept_excess(
+        &mut self,
+        slot: &Slot,
+        level: Lvl,
+        ty: &Value,
+        mark: Mark,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        for tree in &slot.excess {
+            let leaves = self.leaves_of(tree, level, ty, rec)?;
+            let leaves = keep_of(leaves, Flow::Neutral);
+            self.report_leaves(slot, &leaves, mark);
         }
         Ok(())
     }
@@ -1061,6 +1098,13 @@ impl<'a> Walk<'a> {
         rec: u32,
     ) -> Result<(), CoreError> {
         let arity = self.cx.store().telescope_len(data.telescope) as usize;
+        // A loop is a `Fix` applied where it is written, and an `App` of the
+        // wrong number of arguments is `CoreError::Arity` like any other.
+        if let Some(firsts) = firsts
+            && firsts.len() != arity
+        {
+            return Err(CoreError::Arity);
+        }
         let mut marks = vec![Mark::Erased; arity];
         // A state variable an earlier count already found to be `One`
         // (m3.md 6.7 step 4).
@@ -1088,7 +1132,7 @@ impl<'a> Walk<'a> {
         if let Some(firsts) = firsts {
             self.keep_pending(id, &marks, firsts, arity, rec)?;
             for (at, first) in firsts.iter().enumerate() {
-                let mark = marks.get(at).copied().unwrap_or(Mark::Erased);
+                let mark = marks.get(at).copied().ok_or(CoreError::Arity)?;
                 self.count(*first, mark_times(scale, mark), rec)?;
             }
         }
@@ -1211,11 +1255,9 @@ impl<'a> Walk<'a> {
             if marks.get(at).copied() != Some(Mark::Erased) {
                 continue;
             }
-            let Some(first) = firsts.get(at) else {
-                continue;
-            };
+            let first = *firsts.get(at).ok_or(CoreError::Arity)?;
             let index = u32::try_from(at).unwrap_or(u32::MAX);
-            let pending = self.count_apart(*first, Mark::One, rec)?;
+            let pending = self.count_apart(first, Mark::One, rec)?;
             for (slot, tree) in self.slots.iter_mut().zip(pending) {
                 if tree.is_empty() {
                     continue;
@@ -1276,9 +1318,12 @@ impl<'a> Walk<'a> {
                     path.fields.iter().map(|(_, name)| *name).collect(),
                 ),
             );
-            if let Some(id) = data.type_con {
-                error = error.with("type", Datum::TypeCon(id));
-            }
+            // `lang.md` section 10 shows the type of the value. A tuple type
+            // has no type former to name, so it is said in words.
+            error = match data.type_con {
+                Some(id) => error.with("type", Datum::TypeCon(id)),
+                None => error.with("type", Datum::Text("a tuple")),
+            };
             self.push_error(UsageError {
                 error,
                 kind: Some(ErasedKind::MatchOnErased),
@@ -1393,6 +1438,7 @@ impl<'a> Walk<'a> {
                 name: names.get(at).copied().unwrap_or(Name(0)),
                 origin,
                 pending: Vec::new(),
+                excess: Vec::new(),
             });
         }
     }
@@ -1488,14 +1534,17 @@ fn set_loop_marks(info: &mut CheckInfo, id: FixId, marks: Vec<Mark>) {
     }
 }
 
-/// The leaves a check reads: all of them, or, when control never gets past
-/// the body, only the ones that were used more than once.
+/// The leaves a check reads. When control never gets past the body, one thing
+/// is excused and nothing else: a value the body did not use, which is a count
+/// of `Zero` against a mark of `One` (`lang.md` 2.6). A leaf that was used
+/// stands as it would anywhere, because the code before the empty `match` is
+/// what runs if the axiom that made the `Empty` was wrong (m3.md 6.4).
 fn keep_of(leaves: Vec<Leaf>, flow: Flow) -> Vec<Leaf> {
     match flow {
         Flow::Normal => leaves,
         Flow::Neutral => leaves
             .into_iter()
-            .filter(|leaf| leaf.uses.count == Count::Many)
+            .filter(|leaf| leaf.uses.count != Count::Zero)
             .collect(),
     }
 }

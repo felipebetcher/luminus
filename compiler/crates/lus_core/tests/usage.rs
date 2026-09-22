@@ -482,6 +482,32 @@ fn an_owned_name_used_twice_is_refused_at_the_second_use() {
     assert_eq!(error.error.related, vec![(Origin(2), "first use")]);
 }
 
+/// The walk counts the body of a `Let` before its value, so the two uses are
+/// told apart by their origins and not by the order they were counted in
+/// (m3.md 6.7).
+#[test]
+fn a_use_in_the_value_of_a_binding_is_the_first_of_the_two() {
+    let mut s = Setup::new();
+    let h = s.b.binder(Mark::One, "h", s.heap);
+    // y = keep(h); join(y, h)
+    let taken = var(&mut s.b, 0, 60);
+    let value = call(&mut s.b, s.keep, &[taken]);
+    let bound = var(&mut s.b, 0, 3);
+    let again = var(&mut s.b, 1, 61);
+    let rest = call(&mut s.b, s.join, &[bound, again]);
+    let ty = s.heap;
+    let body = let_at(&mut s.b, 50, "y", ty, value, rest);
+    let body = s.b.lam(&[h], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 61, None);
+    let path = run.path("h", &[]);
+    assert_eq!(shows(only(&errors), "path"), &path);
+    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
+    assert_eq!(error.error.related, vec![(Origin(60), "first use")]);
+}
+
 #[test]
 fn an_owned_name_that_nothing_uses_is_refused_at_its_binder() {
     let mut s = Setup::new();
@@ -1022,10 +1048,17 @@ fn neutral_branch(s: &mut Setup, how_many: usize) -> TermId {
         let head = s.b.global(s.drain_one);
         s.b.app(head, &[only_use, spun])
     };
-    let scrutinee = s.b.var(0);
-    let nothing = match_at(&mut s.b, 31, scrutinee, Some(s.empty), s.num, &[], None);
     let ty = s.empty_ty;
-    let_at(&mut s.b, 62, "gone", ty, value, nothing)
+    neutral_block(s, "gone", ty, value, 0)
+}
+
+/// `name: ty = value; match <e> {}`: a block that control never gets past, with
+/// `value` counted before it. `e` is a value of `Empty` at index `ix` from
+/// inside the binding, which is the binding itself at index 0.
+fn neutral_block(s: &mut Setup, name: &str, ty: TermId, value: TermId, ix: u32) -> TermId {
+    let scrutinee = s.b.var(ix);
+    let nothing = match_at(&mut s.b, 31, scrutinee, Some(s.empty), s.num, &[], None);
+    let_at(&mut s.b, 62, name, ty, value, nothing)
 }
 
 #[test]
@@ -1103,6 +1136,307 @@ fn a_branch_control_never_gets_past_owes_nothing_for_one_use() {
     let body = s.b.lam(&[w, x, d], body);
     let mut run = Run::of(s);
     assert_eq!(run.errors(body), Vec::new());
+}
+
+/// The two branches of the outer `match` every test of a neutral branch
+/// writes: the first is the block that control never gets past, the second
+/// runs.
+fn two_branches(s: &mut Setup, d_ix: u32, lost: TermId, kept: TermId, motive: TermId) -> TermId {
+    let scrutinee = var(&mut s.b, d_ix, 2);
+    match_at(
+        &mut s.b,
+        30,
+        scrutinee,
+        Some(s.two),
+        motive,
+        &[
+            Case {
+                ctor: Some(s.one_of),
+                names: &[],
+                body: lost,
+            },
+            Case {
+                ctor: Some(s.two_of),
+                names: &["n"],
+                body: kept,
+            },
+        ],
+        None,
+    )
+}
+
+/// The reviewer's term of M3.6. A neutral branch reads an erased binder, and
+/// that is the third erased kind: a branch control never gets past excuses a
+/// value it did not use and nothing else (m3.md 6.4).
+#[test]
+fn a_neutral_branch_that_reads_an_erased_binder_is_the_third_kind() {
+    let mut s = Setup::new();
+    let x = s.b.binder(Mark::Erased, "x", s.heap);
+    let i = s.b.binder(Mark::Many, "i", s.num);
+    let d = s.b.binder(Mark::Many, "d", s.two_ty);
+    // one => { gone = drain_one(x, spin(i)); match gone {} }
+    let lost = neutral_branch(&mut s, 1);
+    // two(n) => i, one binder deeper.
+    let kept = var(&mut s.b, 2, 20);
+    let motive = s.num;
+    let body = two_branches(&mut s, 0, lost, kept, motive);
+    let body = s.b.lam(&[x, i, d], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 60, Some(ErasedKind::ErasedPath));
+    let path = run.path("x", &[]);
+    assert_eq!(shows(only(&errors), "path"), &path);
+    assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Erased));
+    assert_eq!(shows(error, "count"), &Datum::Text("once"));
+}
+
+#[test]
+fn a_runtime_match_on_an_erased_value_in_a_neutral_branch_is_the_first_kind() {
+    let mut s = Setup::new();
+    let i = s.b.binder(Mark::Many, "i", s.num);
+    let d = s.b.binder(Mark::Many, "d", s.two_ty);
+    let z = s.b.binder(Mark::Many, "z", s.empty_ty);
+    let e = s.b.binder(Mark::Erased, "e", s.two_ty);
+    // one => { held = plus(spin(i), match e { one => i, two(n) => i });
+    //          match z {} }
+    let left = s.b.var(3);
+    let right = s.b.var(4);
+    let scrutinee = s.b.var(0);
+    let pick = match_at(
+        &mut s.b,
+        35,
+        scrutinee,
+        Some(s.two),
+        s.num,
+        &[
+            Case {
+                ctor: Some(s.one_of),
+                names: &[],
+                body: left,
+            },
+            Case {
+                ctor: Some(s.two_of),
+                names: &["n"],
+                body: right,
+            },
+        ],
+        None,
+    );
+    let fuel = s.b.var(3);
+    let spun = unbounded_loop(&mut s, 41, fuel);
+    let value = call(&mut s.b, s.plus, &[spun, pick]);
+    let ty = s.num;
+    let lost = neutral_block(&mut s, "held", ty, value, 2);
+    let kept = s.b.var(4);
+    let motive = s.num;
+    let body = two_branches(&mut s, 2, lost, kept, motive);
+    let body = s.b.lam(&[i, d, z, e], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(
+        error,
+        CheckCode::RuntimeMatchOnErased,
+        35,
+        Some(ErasedKind::MatchOnErased),
+    );
+    let path = run.path("e", &[]);
+    assert_eq!(shows(only(&errors), "value"), &path);
+}
+
+#[test]
+fn a_runtime_mention_of_an_erased_definition_in_a_neutral_branch_is_the_second_kind() {
+    let mut s = Setup::new();
+    let i = s.b.binder(Mark::Many, "i", s.num);
+    let d = s.b.binder(Mark::Many, "d", s.two_ty);
+    let z = s.b.binder(Mark::Many, "z", s.empty_ty);
+    // one => { held = plus(spin(i), lemma(i)); match z {} }
+    let head = global_at(&mut s.b, s.lemma, 70);
+    let count = s.b.var(2);
+    let proved = s.b.app(head, &[count]);
+    let fuel = s.b.var(2);
+    let spun = unbounded_loop(&mut s, 41, fuel);
+    let value = call(&mut s.b, s.plus, &[spun, proved]);
+    let ty = s.num;
+    let lost = neutral_block(&mut s, "held", ty, value, 1);
+    let kept = s.b.var(3);
+    let motive = s.num;
+    let body = two_branches(&mut s, 1, lost, kept, motive);
+    let body = s.b.lam(&[i, d, z], body);
+    let lemma = s.lemma;
+    let mut run = Run::of(s);
+    run.info.erased.resize(lemma.index() as usize + 1, false);
+    if let Some(slot) = run.info.erased.get_mut(lemma.index() as usize) {
+        *slot = true;
+    }
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(
+        error,
+        CheckCode::ErasedDefinitionAtRuntime,
+        70,
+        Some(ErasedKind::ErasedDefinition),
+    );
+    assert_eq!(shows(error, "definition"), &Datum::Global(lemma));
+}
+
+/// The one thing a neutral branch excuses: an owned value it did not use.
+#[test]
+fn an_owned_field_a_neutral_branch_does_not_use_is_excused() {
+    let mut s = Setup::new();
+    let opt = s.b.binder(Mark::One, "o", s.opt_ty);
+    let z = s.b.binder(Mark::Many, "z", s.empty_ty);
+    // match o { none => 0, some(value) => match z {} }
+    let zero = s.b.u64_lit(0);
+    let scrutinee = var(&mut s.b, 1, 2);
+    let lost = {
+        let empty = s.b.var(1);
+        match_at(&mut s.b, 31, empty, Some(s.empty), s.num, &[], None)
+    };
+    let body = match_at(
+        &mut s.b,
+        30,
+        scrutinee,
+        Some(s.opt),
+        s.num,
+        &[
+            Case {
+                ctor: Some(s.none),
+                names: &[],
+                body: zero,
+            },
+            Case {
+                ctor: Some(s.some),
+                names: &["value"],
+                body: lost,
+            },
+        ],
+        None,
+    );
+    let body = s.b.lam(&[opt, z], body);
+    let mut run = Run::of(s);
+    assert_eq!(run.errors(body), Vec::new());
+}
+
+/// `match d { one => { gone = drain(y.heap, y.heap, spin(i)); match gone {} },
+/// two(n) => keep(y.heap) }`, where `y` holds a `Box`.
+fn drained_twice(s: &mut Setup, d_ix: u32, y_ix: u32, i_ix: u32) -> TermId {
+    let base = s.b.var(y_ix);
+    let first = proj_at(&mut s.b, 60, base, 0, "heap");
+    let base = s.b.var(y_ix);
+    let second = proj_at(&mut s.b, 61, base, 0, "heap");
+    let fuel = s.b.var(i_ix);
+    let spun = unbounded_loop(s, 41, fuel);
+    let head = s.b.global(s.drain);
+    let value = s.b.app(head, &[first, second, spun]);
+    let ty = s.empty_ty;
+    let lost = neutral_block(s, "gone", ty, value, 0);
+    // The `two(n)` branch stands under its field.
+    let base = s.b.var(y_ix.saturating_add(1));
+    let held = proj_at(&mut s.b, 22, base, 0, "heap");
+    let kept = call(&mut s.b, s.keep, &[held]);
+    let motive = s.heap;
+    two_branches(s, d_ix, lost, kept, motive)
+}
+
+/// What an error says, with every name spelled out, so that two runs can be
+/// read against each other.
+fn readable(run: &Run, error: &UsageError) -> String {
+    let data: Vec<String> = error
+        .error
+        .data
+        .iter()
+        .map(|(key, datum)| match datum {
+            Datum::Path(base, fields) => {
+                let mut out = format!("{key}: {}", run.s.b.text(*base));
+                for field in fields {
+                    out.push('.');
+                    out.push_str(&run.s.b.text(*field));
+                }
+                out
+            }
+            other => format!("{key}: {other:?}"),
+        })
+        .collect();
+    format!(
+        "{:?} at {:?} {:?} {data:?} {:?}",
+        error.error.code, error.error.origin, error.kind, error.error.related
+    )
+}
+
+/// A path of a binding that a neutral branch uses twice is refused like any
+/// other: the mark m3.md 6.3 inferred was read off the join, which those uses
+/// are no part of.
+#[test]
+fn a_binding_a_neutral_branch_uses_twice_is_refused_like_a_binder() {
+    // y = box_up(h); match d { one => { gone = drain(y.heap, y.heap, spin(i));
+    // match gone {} }, two(n) => keep(y.heap) }
+    let mut s = Setup::new();
+    let h = s.b.binder(Mark::One, "h", s.heap);
+    let d = s.b.binder(Mark::Many, "d", s.two_ty);
+    let i = s.b.binder(Mark::Many, "i", s.num);
+    let inner = drained_twice(&mut s, 2, 0, 1);
+    let taken = s.b.var(2);
+    let value = call(&mut s.b, s.box_up, &[taken]);
+    let ty = s.box_ty;
+    let body = let_at(&mut s.b, 50, "y", ty, value, inner);
+    let body = s.b.lam(&[h, d, i], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 61, None);
+    let path = run.path("y", &["heap"]);
+    assert_eq!(shows(only(&errors), "path"), &path);
+    assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::One));
+    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
+    assert_eq!(error.error.related, vec![(Origin(60), "first use")]);
+    // The binding is still owned: the join that gave it that mark holds only
+    // the branch that runs. The `gone` of the neutral block is the first `Let`.
+    assert_eq!(run.let_mark(1), Some(Mark::One));
+
+    // The same program with `y` as a parameter says the same thing.
+    let mut s = Setup::new();
+    let y = s.b.binder(Mark::One, "y", s.box_ty);
+    let d = s.b.binder(Mark::Many, "d", s.two_ty);
+    let i = s.b.binder(Mark::Many, "i", s.num);
+    let body = drained_twice(&mut s, 1, 2, 0);
+    let body = s.b.lam(&[y, d, i], body);
+    let mut other = Run::of(s);
+    let found = other.errors(body);
+    assert_eq!(
+        readable(&other, only(&found)),
+        readable(&run, only(&errors))
+    );
+}
+
+/// m3.md 6.4: in a neutral block a binding nothing reads is erased, so what
+/// its value would have used counts nothing.
+#[test]
+fn a_binding_nothing_reads_in_a_neutral_block_is_erased_and_counts_nothing() {
+    let mut s = Setup::new();
+    let w = s.b.binder(Mark::One, "w", s.heap);
+    let d = s.b.binder(Mark::Many, "d", s.two_ty);
+    let z = s.b.binder(Mark::Many, "z", s.empty_ty);
+    // one => { a = keep(w); b = keep(w); match z {} }
+    let taken = s.b.var(3);
+    let inner_value = call(&mut s.b, s.keep, &[taken]);
+    let ty = s.heap;
+    let inner = neutral_block(&mut s, "b", ty, inner_value, 2);
+    let taken = s.b.var(2);
+    let outer_value = call(&mut s.b, s.keep, &[taken]);
+    let lost = let_at(&mut s.b, 63, "a", ty, outer_value, inner);
+    // two(n) => keep(w), one binder deeper.
+    let held = s.b.var(3);
+    let kept = call(&mut s.b, s.keep, &[held]);
+    let motive = s.heap;
+    let body = two_branches(&mut s, 1, lost, kept, motive);
+    let body = s.b.lam(&[w, d, z], body);
+    let mut run = Run::of(s);
+    assert_eq!(run.errors(body), Vec::new());
+    // `b` is the first `Let` written, `a` the second, and neither is read.
+    assert_eq!(run.let_mark(0), Some(Mark::Erased));
+    assert_eq!(run.let_mark(1), Some(Mark::Erased));
 }
 
 // ---- lambdas and local functions ---------------------------------------------
@@ -1252,6 +1586,48 @@ fn a_runtime_match_on_an_erased_value_of_two_constructors_is_the_first_kind() {
     assert_eq!(shows(only(&errors), "value"), &path);
     let two = run.s.two;
     assert_eq!(shows(only(&errors), "type"), &Datum::TypeCon(two));
+}
+
+/// A tuple has no type former to name, so `lang.md` section 10 shows the type
+/// of the value in words.
+#[test]
+fn a_runtime_match_on_an_erased_tuple_says_it_is_a_tuple() {
+    let mut s = Setup::new();
+    let first = s.b.binder(Mark::One, "a", s.heap);
+    let second = s.b.binder(Mark::Many, "b", s.num);
+    let held_ty = s.b.tuple_ty(&[first, second]);
+    let held = s.b.binder(Mark::Erased, "t", held_ty);
+    let x = s.b.binder(Mark::Many, "x", s.num);
+    let scrutinee = var(&mut s.b, 1, 2);
+    // The branch stands under both fields, and uses neither: they are erased
+    // with the tuple they come from.
+    let count = var(&mut s.b, 2, 3);
+    let body = match_at(
+        &mut s.b,
+        30,
+        scrutinee,
+        None,
+        s.num,
+        &[Case {
+            ctor: None,
+            names: &["a", "b"],
+            body: count,
+        }],
+        None,
+    );
+    let body = s.b.lam(&[held, x], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(
+        error,
+        CheckCode::RuntimeMatchOnErased,
+        30,
+        Some(ErasedKind::MatchOnErased),
+    );
+    let path = run.path("t", &[]);
+    assert_eq!(shows(only(&errors), "value"), &path);
+    assert_eq!(shows(error, "type"), &Datum::Text("a tuple"));
 }
 
 #[test]
@@ -1727,6 +2103,151 @@ fn the_rounds_of_a_loop_report_what_may_not_end_once() {
         CheckCode::MayNotEndInErasedPosition,
         41,
         None,
+    );
+}
+
+/// The walk counts the body of a loop before its first values, and here too
+/// the later origin is where the error stands (m3.md 6.7).
+#[test]
+fn a_use_in_the_first_value_of_a_loop_is_the_first_of_the_two() {
+    let mut s = Setup::new();
+    let h = s.b.binder(Mark::One, "h", s.heap);
+    let d = s.b.binder(Mark::Many, "d", s.two_ty);
+    // y = loop go(s = h) { match d { one => s, two(n) => go(s) } }; join(y, h)
+    let state = s.b.binder(Mark::One, "s", s.heap);
+    let leaves = s.b.var(1);
+    // The `two(n)` branch stands under its field.
+    let carried = s.b.var(2);
+    let itself = s.b.var(1);
+    let again = s.b.app(itself, &[carried]);
+    let scrutinee = s.b.var(2);
+    let inner = match_at(
+        &mut s.b,
+        30,
+        scrutinee,
+        Some(s.two),
+        s.heap,
+        &[
+            Case {
+                ctor: Some(s.one_of),
+                names: &[],
+                body: leaves,
+            },
+            Case {
+                ctor: Some(s.two_of),
+                names: &["n"],
+                body: again,
+            },
+        ],
+        None,
+    );
+    let go = fix_at(
+        &mut s.b,
+        40,
+        "go",
+        (FixKind::Loop, Unfold::Transparent),
+        &[state],
+        s.heap,
+        inner,
+    );
+    let start = var(&mut s.b, 1, 60);
+    let value = s.b.app(go, &[start]);
+    let bound = var(&mut s.b, 0, 3);
+    let held = var(&mut s.b, 2, 61);
+    let rest = call(&mut s.b, s.join, &[bound, held]);
+    let ty = s.heap;
+    let body = let_at(&mut s.b, 50, "y", ty, value, rest);
+    let body = s.b.lam(&[h, d], body);
+    let fix = Builder::fix_id(0);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 61, None);
+    let path = run.path("h", &[]);
+    assert_eq!(shows(only(&errors), "path"), &path);
+    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
+    assert_eq!(error.error.related, vec![(Origin(60), "first use")]);
+    assert_eq!(run.loop_marks(fix), vec![Mark::One]);
+}
+
+/// `loop go(i, j) { go(i, j) }`, applied to `firsts`.
+fn two_state_loop(s: &mut Setup, firsts: &[TermId]) -> TermId {
+    let first = s.b.binder(Mark::Many, "i", s.num);
+    let second = s.b.binder(Mark::Many, "j", s.num);
+    let itself = s.b.var(0);
+    let left = s.b.var(2);
+    let right = s.b.var(1);
+    let again = s.b.app(itself, &[left, right]);
+    let go = fix_at(
+        &mut s.b,
+        40,
+        "go",
+        (FixKind::Loop, Unfold::Transparent),
+        &[first, second],
+        s.num,
+        again,
+    );
+    s.b.app(go, firsts)
+}
+
+/// The `Fix` of a loop is applied where it is written, and an `App` of the
+/// wrong number of arguments is `CoreError::Arity` like any other (m3.md 6.7).
+#[test]
+fn a_loop_applied_to_too_many_first_values_is_an_arity_error() {
+    let mut s = Setup::new();
+    let x = s.b.binder(Mark::Many, "x", s.num);
+    let one = s.b.var(0);
+    let two = s.b.var(0);
+    let three = s.b.var(0);
+    let body = two_state_loop(&mut s, &[one, two, three]);
+    let body = s.b.lam(&[x], body);
+    let mut run = Run::of(s);
+    assert_eq!(
+        check_body(&mut run.cx, &mut run.levels, &mut run.info, body),
+        Err(CoreError::Arity)
+    );
+}
+
+#[test]
+fn a_loop_applied_to_too_few_first_values_is_an_arity_error() {
+    let mut s = Setup::new();
+    let x = s.b.binder(Mark::Many, "x", s.num);
+    let one = s.b.var(0);
+    let body = two_state_loop(&mut s, &[one]);
+    let body = s.b.lam(&[x], body);
+    let mut run = Run::of(s);
+    assert_eq!(
+        check_body(&mut run.cx, &mut run.levels, &mut run.info, body),
+        Err(CoreError::Arity)
+    );
+}
+
+#[test]
+fn a_call_of_the_name_of_a_loop_with_too_many_arguments_is_an_arity_error() {
+    let mut s = Setup::new();
+    let x = s.b.binder(Mark::Many, "x", s.num);
+    // loop go(i) { go(i, i) }
+    let state = s.b.binder(Mark::Many, "i", s.num);
+    let itself = s.b.var(0);
+    let left = s.b.var(1);
+    let right = s.b.var(1);
+    let again = s.b.app(itself, &[left, right]);
+    let go = fix_at(
+        &mut s.b,
+        40,
+        "go",
+        (FixKind::Loop, Unfold::Transparent),
+        &[state],
+        s.num,
+        again,
+    );
+    let start = s.b.var(0);
+    let body = s.b.app(go, &[start]);
+    let body = s.b.lam(&[x], body);
+    let mut run = Run::of(s);
+    assert_eq!(
+        check_body(&mut run.cx, &mut run.levels, &mut run.info, body),
+        Err(CoreError::Arity)
     );
 }
 

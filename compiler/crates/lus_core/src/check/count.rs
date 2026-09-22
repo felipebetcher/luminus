@@ -147,31 +147,28 @@ impl Uses {
         }
     }
 
-    /// Two counts side by side. The error of a count that goes past `One` here
-    /// stands at the later use, and names the first (m3.md 6.9).
+    /// Two counts side by side. The error of a count that goes past `One`
+    /// stands at the use with the later [`Origin`] and names the earlier one as
+    /// the first use (m3.md 6.7).
+    ///
+    /// The two are told apart by their origins and not by the order they were
+    /// counted in: origins are made in elaboration order, which is source order
+    /// inside one body, while the walk counts the body of a `Let` before its
+    /// value and the body of a loop before its first values.
     pub fn add(&self, other: &Uses) -> Uses {
         let count = self.count + other.count;
-        let first = self.first.or(other.first);
+        let first = earlier(self.first, other.first);
         let blame = if count != Count::Many {
             None
-        } else if let Some(blame) = &self.blame {
-            Some(blame.clone())
-        } else if let Some(blame) = &other.blame {
-            // The later use was already too many on its own; an earlier use is
-            // still worth naming.
-            let mut blame = blame.clone();
-            if let Some(earlier) = self.first {
-                blame.related.insert(0, (earlier, "first use"));
-            }
-            Some(blame)
         } else {
-            other.first.or(self.first).map(|at| Blame {
+            let (late, early) = if self.stands() >= other.stands() {
+                (self, other)
+            } else {
+                (other, self)
+            };
+            late.stands().map(|at| Blame {
                 at,
-                related: self
-                    .first
-                    .filter(|_| other.first.is_some())
-                    .map(|earlier| vec![(earlier, "first use")])
-                    .unwrap_or_default(),
+                related: related_of(late, early, at),
             })
         };
         Uses {
@@ -181,11 +178,16 @@ impl Uses {
         }
     }
 
+    /// Where an error about this count stands, when there is one to stand at.
+    fn stands(&self) -> Option<Origin> {
+        self.blame.as_ref().map(|blame| blame.at).or(self.first)
+    }
+
     /// Two branches of a `match`, each with where its body stands. The error of
     /// a disagreement stands where the value is not used, and names a place
     /// where it is (m3.md 6.9).
     pub fn join(&self, other: &Uses, left: Origin, right: Origin) -> Uses {
-        let first = self.first.or(other.first);
+        let first = earlier(self.first, other.first);
         if self.count == other.count {
             return Uses {
                 count: self.count,
@@ -262,6 +264,35 @@ impl Uses {
             blame,
         }
     }
+}
+
+/// The earlier of two places, which is the first use. Origins are made in
+/// elaboration order, and that is source order inside one body.
+fn earlier(left: Option<Origin>, right: Option<Origin>) -> Option<Origin> {
+    match (left, right) {
+        (Some(left), Some(right)) => Some(left.min(right)),
+        (left, right) => left.or(right),
+    }
+}
+
+/// What the error of two uses side by side names besides where it stands: the
+/// earlier use, and the places each side already pointed at.
+fn related_of(late: &Uses, early: &Uses, at: Origin) -> Vec<(Origin, &'static str)> {
+    let mut related: Vec<(Origin, &'static str)> = Vec::new();
+    let mut name = |origin: Origin, what: &'static str| {
+        if origin != at && !related.iter().any(|(had, _)| *had == origin) {
+            related.push((origin, what));
+        }
+    };
+    if let Some(earliest) = early.first {
+        name(earliest, "first use");
+    }
+    for blame in late.blame.iter().chain(early.blame.iter()) {
+        for (origin, what) in &blame.related {
+            name(*origin, what);
+        }
+    }
+    related
 }
 
 // ---- the tree ----------------------------------------------------------------
@@ -582,6 +613,58 @@ mod tests {
 
     fn use_at(count: Count, at: u32) -> Uses {
         Uses::once(count, Origin(at), None)
+    }
+
+    /// The walk does not count in source order, so the two uses are told apart
+    /// by their origins (m3.md 6.7).
+    #[test]
+    fn two_uses_put_the_error_at_the_later_origin_whichever_was_counted_first() {
+        let late = use_at(Count::One, 7);
+        let early = use_at(Count::One, 3);
+        for (left, right) in [(&late, &early), (&early, &late)] {
+            let both = left.add(right);
+            assert_eq!(both.count, Count::Many);
+            assert_eq!(both.first, Some(Origin(3)));
+            assert_eq!(
+                both.blame,
+                Some(Blame {
+                    at: Origin(7),
+                    related: vec![(Origin(3), "first use")],
+                })
+            );
+        }
+    }
+
+    /// A use that is already too many on its own carries a note, and a later
+    /// use keeps it.
+    #[test]
+    fn a_use_that_is_already_too_many_keeps_what_it_names() {
+        let heavy = Uses::once(Count::Many, Origin(3), Some((Origin(9), "the binding")));
+        let late = use_at(Count::One, 7);
+        assert_eq!(
+            late.add(&heavy).blame,
+            Some(Blame {
+                at: Origin(7),
+                related: vec![(Origin(3), "first use"), (Origin(9), "the binding")],
+            })
+        );
+        // The other way round the error stands at the later of the two all the
+        // same.
+        assert_eq!(heavy.add(&late).blame, late.add(&heavy).blame);
+    }
+
+    #[test]
+    fn a_use_beside_nothing_at_all_stands_where_it_is() {
+        let heavy = Uses::once(Count::Many, Origin(3), None);
+        let none = Uses::none();
+        assert_eq!(
+            none.add(&heavy).blame,
+            Some(Blame {
+                at: Origin(3),
+                related: Vec::new(),
+            })
+        );
+        assert_eq!(heavy.add(&none).blame, none.add(&heavy).blame);
     }
 
     #[test]
