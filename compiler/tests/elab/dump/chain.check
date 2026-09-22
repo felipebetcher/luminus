@@ -1,10 +1,1 @@
-exit 1
-error[LUS4002]: an erased definition or an axiom is used at runtime
-   --> examples/chain.lus:124:46
-    |
-124 |     is_cons(same, item: first, tail: tail) = chain_cons(pile.chain, has_node);
-    |                                              ^^^^^^^^^^
-    = definition: chain_cons
-note: what makes it erased
-   --> examples/chain.lus:67:5
-1 error
+exit 0

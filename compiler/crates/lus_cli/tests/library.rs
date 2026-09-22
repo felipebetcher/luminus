@@ -58,12 +58,10 @@ const PRELUDE_LEMMAS: &[(&str, &str)] = &[];
 /// which `emptied` and the arithmetic of the hypotheses give.
 const VEC_OWES: &[(&str, &str)] = &[("LUS2001", "examples/vec.lus:248")];
 
-/// What `chain.lus` owes: one runtime call at 124 of `chain_cons`, a lemma the
-/// checker takes for erased because it matches on its erased `chain`, whose
-/// result `IsCons` has no size and is taken apart by a binding the elaborator
-/// marks `1`. Whether that binding is erased is what the usage of a `Let`
-/// decides (`lang.md` 1.3, 3.3), and it is not decided that way yet.
-const CHAIN_OWES: &[(&str, &str)] = &[("LUS4002", "examples/chain.lus:124")];
+/// What `chain.lus` owes: nothing. `pop` takes the cell apart through its
+/// paths and puts the permission together again, and the chain that comes
+/// back is cast to the address that was read (`lang.md` 2.10 and 3.4).
+const CHAIN_OWES: &[(&str, &str)] = &[];
 
 /// What `rc.lus` owes: four runtime calls of `pool.new` and `pool.open`,
 /// axioms whose content has no size only by the hypothesis `flat`, which
