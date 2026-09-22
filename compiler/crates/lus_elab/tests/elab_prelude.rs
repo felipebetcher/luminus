@@ -140,6 +140,10 @@ fn the_names_the_checker_knows_are_found_in_the_library() {
             ("lt_u64", builtins.lt_u64.is_some()),
             ("eq_u64", builtins.eq_u64.is_some()),
             ("Str", builtins.str_type.is_some()),
+            ("sym", builtins.sym.is_some()),
+            ("trans", builtins.trans.is_some()),
+            ("cong", builtins.cong.is_some()),
+            ("cast", builtins.cast.is_some()),
         ];
         let missing: Vec<&str> = set
             .iter()

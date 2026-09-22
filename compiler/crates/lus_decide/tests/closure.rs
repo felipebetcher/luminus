@@ -27,7 +27,8 @@ fn apply(closure: &mut Closure, fun: Node, arg: Node) -> Node {
 }
 
 /// An application at a position that something depends on, such as `items` of
-/// `nth(items, index, in_bounds)`: equal arguments there merge nothing
+/// `nth(items, index, in_bounds)`: two calls agree there only when they carry
+/// the same argument node, not when the two arguments are merely equal
 /// (`lang.md` 3.2).
 fn apply_dependent(closure: &mut Closure, fun: Node, arg: Node) -> Node {
     closure.node(Shape::Apply {
@@ -144,18 +145,27 @@ fn reads_as_a_proof(closure: &Closure, a: Node, b: Node, steps: &[Step], asked: 
                 else {
                     panic!("a congruence step between terms that are not applications: {step:?}");
                 };
-                assert!(
-                    left_congruent && right_congruent,
-                    "congruence at a position something depends on: {step:?}"
+                assert_eq!(
+                    left_congruent, right_congruent,
+                    "a congruence step between two steps of different kinds: {step:?}"
                 );
                 assert!(
                     read.same(fun, other_fun),
                     "a congruence step whose functions are not equal yet: {step:?}"
                 );
-                assert!(
-                    read.same(arg, other_arg),
-                    "a congruence step whose arguments are not equal yet: {step:?}"
-                );
+                if left_congruent {
+                    assert!(
+                        read.same(arg, other_arg),
+                        "a congruence step whose arguments are not equal yet: {step:?}"
+                    );
+                } else {
+                    // At a position something depends on, only the same
+                    // argument makes two calls congruent (`lang.md` 3.2).
+                    assert_eq!(
+                        arg, other_arg,
+                        "congruence at a position something depends on,                          between two arguments that are not the same node: {step:?}"
+                    );
+                }
                 read.join(from, to);
             }
         }
@@ -333,6 +343,56 @@ fn a_position_something_depends_on_is_not_congruent() {
     assert!(closure.same(fa, fc));
     assert!(!closure.same(fab, fcd));
     assert_eq!(closure.explain(fab, fcd), None);
+}
+
+#[test]
+fn a_dependent_position_with_the_same_argument_leaves_the_others_free() {
+    let mut closure = Closure::new();
+    // `hold(acc, n, below)`: something depends on `n`, nothing on `acc` and
+    // `below`. Two calls that carry the same `n` and the same `below` are
+    // congruent when their `acc` are equal (`lang.md` 3.2).
+    let hold = atom(&mut closure, 0);
+    let a = atom(&mut closure, 1);
+    let b = atom(&mut closure, 2);
+    let c = atom(&mut closure, 3);
+    let below = atom(&mut closure, 4);
+    let left = apply(&mut closure, hold, b);
+    let left = apply_dependent(&mut closure, left, a);
+    let left = apply(&mut closure, left, below);
+    let right = apply(&mut closure, hold, c);
+    let right = apply_dependent(&mut closure, right, a);
+    let right = apply(&mut closure, right, below);
+
+    closure.merge(b, c, Reason::Hypothesis(0));
+    assert!(closure.same(left, right));
+    let steps = closure
+        .explain(left, right)
+        .expect("the two calls are equal");
+    let mut asked = Asked::new();
+    asked.add(b, c, Reason::Hypothesis(0));
+    reads_as_a_proof(&closure, left, right, &steps, &asked);
+}
+
+#[test]
+fn a_dependent_position_with_two_equal_arguments_merges_nothing() {
+    let mut closure = Closure::new();
+    let hold = atom(&mut closure, 0);
+    let a = atom(&mut closure, 1);
+    let b = atom(&mut closure, 2);
+    let c = atom(&mut closure, 3);
+    let below = atom(&mut closure, 4);
+    let other = atom(&mut closure, 5);
+    let left = apply(&mut closure, hold, a);
+    let left = apply_dependent(&mut closure, left, b);
+    let left = apply(&mut closure, left, below);
+    let right = apply(&mut closure, hold, a);
+    let right = apply_dependent(&mut closure, right, c);
+    let right = apply(&mut closure, right, other);
+
+    closure.merge(b, c, Reason::Hypothesis(0));
+    closure.merge(below, other, Reason::Hypothesis(1));
+    assert!(!closure.same(left, right));
+    assert_eq!(closure.explain(left, right), None);
 }
 
 #[test]
@@ -560,8 +620,9 @@ impl Rolls {
 /// merge any two applications whose parts agree, until nothing changes.
 struct Slow {
     parent: Vec<u32>,
-    /// Every application with congruence, as its node number and its parts.
-    apps: Vec<(u32, u32, u32)>,
+    /// Every application, as its node number, its parts, and whether
+    /// congruence is taken at its argument.
+    apps: Vec<(u32, u32, u32, bool)>,
 }
 
 impl Slow {
@@ -572,10 +633,10 @@ impl Slow {
             if let Some(Shape::Apply {
                 fun,
                 arg,
-                congruent: true,
+                congruent,
             }) = closure.shape(Node(node))
             {
-                apps.push((node, fun.0, arg.0));
+                apps.push((node, fun.0, arg.0, congruent));
             }
         }
         Slow {
@@ -612,15 +673,24 @@ impl Slow {
             again = false;
             for first in 0..self.apps.len() {
                 for second in (first + 1)..self.apps.len() {
-                    let (Some(&(one, fun, arg)), Some(&(two, other_fun, other_arg))) =
-                        (self.apps.get(first), self.apps.get(second))
+                    let (
+                        Some(&(one, fun, arg, congruent)),
+                        Some(&(two, other_fun, other_arg, other_congruent)),
+                    ) = (self.apps.get(first), self.apps.get(second))
                     else {
                         continue;
                     };
-                    if self.find(fun) == self.find(other_fun)
-                        && self.find(arg) == self.find(other_arg)
-                        && self.join(one, two)
-                    {
+                    if congruent != other_congruent {
+                        continue;
+                    }
+                    // At a position something depends on the arguments have to
+                    // be the same node (`lang.md` 3.2).
+                    let parts = if congruent {
+                        self.find(arg) == self.find(other_arg)
+                    } else {
+                        arg == other_arg
+                    };
+                    if self.find(fun) == self.find(other_fun) && parts && self.join(one, two) {
                         again = true;
                     }
                 }

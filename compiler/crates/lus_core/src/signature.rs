@@ -111,6 +111,16 @@ pub struct Builtins {
     pub lt: Option<GlobalId>,
     /// `Eq` of the prelude, a `type`.
     pub eq: Option<TypeConId>,
+    /// `sym` of the prelude, which reads an equality the other way round.
+    pub sym: Option<GlobalId>,
+    /// `trans` of the prelude, which joins two equalities.
+    pub trans: Option<GlobalId>,
+    /// `cong` of the prelude, which applies a function to both sides
+    /// (`lang.md` 3.2).
+    pub cong: Option<GlobalId>,
+    /// `cast` of the prelude, which transports a value along an equality
+    /// (`lang.md` 3.4).
+    pub cast: Option<GlobalId>,
     /// `Not` of the prelude, a function that gives a function type.
     pub not: Option<GlobalId>,
     /// `Lex` of the prelude, a `type`.

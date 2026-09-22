@@ -498,6 +498,12 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("prelude", "Le", Builtin::Type(id)) => builtins.le = Some(id),
         ("prelude", "Lt", Builtin::Global(id)) => builtins.lt = Some(id),
         ("prelude", "Eq", Builtin::Type(id)) => builtins.eq = Some(id),
+        // The lemmas a decided equality is written with (`lang.md` 3.2), and
+        // the transport a decided cast is written with (`lang.md` 3.4).
+        ("prelude", "sym", Builtin::Global(id)) => builtins.sym = Some(id),
+        ("prelude", "trans", Builtin::Global(id)) => builtins.trans = Some(id),
+        ("prelude", "cong", Builtin::Global(id)) => builtins.cong = Some(id),
+        ("prelude", "cast", Builtin::Global(id)) => builtins.cast = Some(id),
         ("prelude", "Not", Builtin::Global(id)) => builtins.not = Some(id),
         ("prelude", "Lex", Builtin::Type(id)) => builtins.lex = Some(id),
         ("prelude", "NoSize", Builtin::Global(id)) => builtins.no_size = Some(id),

@@ -8,9 +8,12 @@
 //! closure answers whether two terms are equal, and [`Closure::explain`] says
 //! why: a chain of steps that a term of `trans`, `sym` and `cong` is built from.
 //!
-//! Congruence is taken only at the argument positions that nothing depends on
-//! (`lang.md` 3.2). The caller states that with the `congruent` flag of each
-//! application step, since it is the one that knows the telescope of the head.
+//! Two calls are congruent when every position where their arguments differ is
+//! one that nothing depends on (`lang.md` 3.2). The caller states which
+//! positions those are with the `congruent` flag of each application step,
+//! since it is the one that knows the telescope of the head; at a position
+//! something depends on, only the same argument node makes two calls
+//! congruent.
 //!
 //! The structure is the union-find with a proof forest of Nieuwenhuis and
 //! Oliveras: one proof edge per merge, re-rooted so that the edge joins the two
@@ -52,10 +55,13 @@ pub enum Shape {
         /// The argument of this step.
         arg: Node,
         /// Whether congruence may be taken at this argument (`lang.md` 3.2).
-        /// `false` says that something depends on this argument, so equal
-        /// arguments here merge nothing; the node still merges when the caller
-        /// merges it, and still stands as the `fun` or the `arg` of other
-        /// applications.
+        /// `false` says that something depends on this argument: two calls are
+        /// congruent there only when the argument is the same node, not when
+        /// it is merely equal. So a position something depends on that carries
+        /// the same argument on both sides leaves the positions before it free,
+        /// and one that carries two equal but different arguments merges
+        /// nothing. The node still merges when the caller merges it, and still
+        /// stands as the `fun` or the `arg` of other applications.
         congruent: bool,
     },
 }
@@ -116,6 +122,12 @@ enum Just {
     Congruence,
 }
 
+/// What two applications have to agree on to be congruent: the class of the
+/// `fun`, then the class of the `arg` where congruence is taken there and the
+/// `arg` itself where something depends on it, and the flag itself, so that
+/// two steps of different kinds never share a signature.
+type Signature = (u32, u32, bool);
+
 /// The congruence closure over the equalities of one hole (`lang.md` 3.2).
 ///
 /// Nodes are hash-consed, [`Closure::merge`] propagates congruences,
@@ -134,15 +146,15 @@ pub struct Closure {
     size: Vec<u32>,
     /// The proof forest: at most one edge per node, toward the root of its tree.
     proof: Vec<Option<Edge>>,
-    /// The applications with congruence whose `fun` or `arg` is in this class,
-    /// kept at the representative.
+    /// The applications whose signature this class is part of, kept at the
+    /// representative: every application whose `fun` is in it, and, when
+    /// congruence is taken at that step, every one whose `arg` is.
     uses: Vec<Vec<u32>>,
-    /// The application that owns each signature: the pair of the
-    /// representatives of its `fun` and its `arg`.
-    signature: BTreeMap<(u32, u32), u32>,
+    /// The application that owns each signature.
+    signature: BTreeMap<Signature, u32>,
     /// The signature each application was last filed under, so that the stale
     /// key goes when the class of a part changes.
-    sig_of: Vec<Option<(u32, u32)>>,
+    sig_of: Vec<Option<Signature>>,
     /// The merges that congruence has found and that are not done yet.
     pending: Vec<(u32, u32, Just)>,
     /// Scratch for the walk to the nearest common ancestor: the generation that
@@ -211,18 +223,24 @@ impl Closure {
         if let Shape::Apply {
             fun,
             arg,
-            congruent: true,
+            congruent,
         } = shape
         {
             let head = self.find(fun.0);
-            let part = self.find(arg.0);
             self.add_use(head, new);
-            if part != head {
-                self.add_use(part, new);
+            // Only a step that takes congruence has to be filed again when the
+            // class of its argument grows.
+            if congruent {
+                let part = self.find(arg.0);
+                if part != head {
+                    self.add_use(part, new);
+                }
             }
             // An equal application may be there already: `f(a)` is congruent to
             // `f(b)` when `a = b` was merged before `f(b)` was made.
-            self.file(new, (head, part));
+            if let Some(key) = self.key(new) {
+                self.file(new, key);
+            }
             self.run_pending();
         }
         Node(new)
@@ -399,10 +417,8 @@ impl Closure {
             None => Vec::new(),
         };
         for user in moved {
-            if let Some((fun, arg)) = self.parts(user) {
-                let head = self.find(fun);
-                let part = self.find(arg);
-                self.file(user, (head, part));
+            if let Some(key) = self.key(user) {
+                self.file(user, key);
             }
             self.add_use(big, user);
         }
@@ -420,6 +436,23 @@ impl Closure {
         }
     }
 
+    /// What an application is filed under now, or `None` for an atom. At a
+    /// position something depends on the argument stands for itself, so two
+    /// calls agree there only when they carry the same one (`lang.md` 3.2).
+    fn key(&mut self, node: u32) -> Option<Signature> {
+        let (fun, arg, congruent) = match self.shapes.get(node as usize).copied() {
+            Some(Shape::Apply {
+                fun,
+                arg,
+                congruent,
+            }) => (fun.0, arg.0, congruent),
+            _ => return None,
+        };
+        let head = self.find(fun);
+        let part = if congruent { self.find(arg) } else { arg };
+        Some((head, part, congruent))
+    }
+
     /// The `fun` and the `arg` of an application, or `None` for an atom.
     fn parts(&self, node: u32) -> Option<(u32, u32)> {
         match self.shapes.get(node as usize) {
@@ -430,7 +463,7 @@ impl Closure {
 
     /// Files an application under its signature. When another application sits
     /// there already, the two are congruent and their merge waits.
-    fn file(&mut self, user: u32, sig: (u32, u32)) {
+    fn file(&mut self, user: u32, sig: Signature) {
         if let Some(old) = self.sig_of.get(user as usize).copied().flatten()
             && self.signature.get(&old) == Some(&user)
         {

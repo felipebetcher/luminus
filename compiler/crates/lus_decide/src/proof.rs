@@ -1,2 +1,1273 @@
-//! Proof terms from the closure: `trans`, `sym` and `cong` of the prelude
-//! around decided leaves (`lang.md` 3.2). Not built yet.
+//! Proof terms from the congruence closure: `trans`, `sym` and `cong` of the
+//! prelude around the hypotheses and the decided leaves (`lang.md` 3.2).
+//!
+//! The closure of [`crate::closure`] works over a table of its own. This module
+//! is the two ways between that table and the core. [`curry`] puts a value in:
+//! it brings the value to normal form, numbers its head, and makes one
+//! application node for each argument. [`proof`] reads an explanation back out
+//! as a term the checker can type.
+//!
+//! Congruence is taken only at the argument positions that nothing depends on
+//! (`lang.md` 3.2), so the table of those positions is read once for each head,
+//! off the telescope the signature holds. At every other position the
+//! application node is made with `congruent: false`, and equal arguments there
+//! merge nothing.
+//!
+//! Nothing here is trusted. A term it builds has the type of its goal, and the
+//! checker reads it like any other term.
+
+use std::rc::Rc;
+
+use lus_core::check::typing::{Locals, type_of_at};
+use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
+use lus_core::error::{CoreError, MAX_DEPTH};
+use lus_core::eval::{Cx, force_at};
+use lus_core::ids::{
+    CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TelescopeId, TermId, TypeConId,
+};
+use lus_core::level::LevelGraph;
+use lus_core::quote::{QuoteMode, quote_at};
+use lus_core::term::{Binder, BranchData, Term};
+use lus_core::value::{Elim, Head, Value};
+
+use crate::closure::{Closure, Node, Reason, Shape, Step};
+
+// ---- the table between the closure and the core ------------------------------
+
+/// What kind of head an application has, which is what says whether congruence
+/// may be taken at its arguments (`lang.md` 3.2).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum HeadKind {
+    /// A definition, an `extern` or an `axiom`.
+    Global(GlobalId),
+    /// A constructor.
+    Ctor(CtorId),
+    /// An inductive type former.
+    TypeCon(TypeConId),
+    /// Anything else: a variable, a field, a `match`, a function. Congruence is
+    /// taken at none of its arguments.
+    Opaque,
+}
+
+/// One head or leaf of the table: the value it stands for and, for each of its
+/// argument positions, whether congruence may be taken there.
+struct Leaf {
+    /// The value, so that the head can be written out again under one more
+    /// binder when a family for `cong` is built.
+    value: Value,
+    /// Position by position, whether nothing depends on that argument.
+    congruent: Vec<bool>,
+}
+
+/// What a node of the closure stands for, when it stands for a whole term.
+struct Known {
+    /// The value in normal form.
+    value: Value,
+    /// That value written out in the scope the caller curried in.
+    term: TermId,
+    /// Its type, in the same scope. `None` when the type could not be found,
+    /// and then no proof is built about this node.
+    ty: Option<TermId>,
+}
+
+/// The table from the nodes of a [`Closure`] to the core values they stand for,
+/// and back.
+///
+/// One table belongs to one scope: every value is curried under the same
+/// binders, which is the scope of the hole being decided.
+#[derive(Default)]
+pub struct Terms {
+    /// The binders every value of this table stands under.
+    depth: Option<Lvl>,
+    /// What each node stands for, by node number. A node that stands for part
+    /// of a call has nothing here: the core has no partial application
+    /// (`lang.md` 2.3), so such a node has no term of its own.
+    known: Vec<Option<Known>>,
+    /// Every head and leaf the table has numbered, in the order they were
+    /// numbered. A new one takes the number of the first of these it is
+    /// convertible with, and a number of its own when it is convertible with
+    /// none.
+    leaves: Vec<Leaf>,
+}
+
+impl Terms {
+    /// An empty table.
+    pub fn new() -> Terms {
+        Terms::default()
+    }
+
+    /// The binders every value of this table stands under, once something has
+    /// been curried into it.
+    pub fn depth(&self) -> Option<Lvl> {
+        self.depth
+    }
+
+    /// The core term a node stands for, in the scope of the table. A node that
+    /// stands for a call short of its arguments has none.
+    pub fn term(&self, node: Node) -> Option<TermId> {
+        self.at(node).map(|known| known.term)
+    }
+
+    /// The value a node stands for, in normal form.
+    pub fn value(&self, node: Node) -> Option<&Value> {
+        self.at(node).map(|known| &known.value)
+    }
+
+    /// The type of the term a node stands for, in the scope of the table.
+    pub fn ty(&self, node: Node) -> Option<TermId> {
+        self.at(node).and_then(|known| known.ty)
+    }
+
+    fn at(&self, node: Node) -> Option<&Known> {
+        self.known.get(node.0 as usize)?.as_ref()
+    }
+
+    /// Whether congruence may be taken at argument `at` of the head numbered
+    /// `leaf` (`lang.md` 3.2). A position the table says nothing about is one
+    /// that something may depend on, so the answer is no.
+    fn congruent(&self, leaf: u32, at: usize) -> bool {
+        match self.leaves.get(leaf as usize) {
+            Some(head) => head.congruent.get(at).copied().unwrap_or(false),
+            None => false,
+        }
+    }
+
+    /// The value of the head numbered `leaf`.
+    fn head_value(&self, leaf: u32) -> Option<&Value> {
+        self.leaves.get(leaf as usize).map(|head| &head.value)
+    }
+
+    /// The number of a head or a leaf: the number of the one it is convertible
+    /// with, or a new one. Conversion is the checker's own answer to whether
+    /// two terms are the same (`lang.md` 3.2, "the closure itself does not
+    /// compute"), so the table asks it rather than keeping a second reading of
+    /// its own. The table of the congruent positions of a new head is read
+    /// once, here.
+    fn number(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        depth: Lvl,
+        value: &Value,
+        kind: HeadKind,
+    ) -> Result<u32, CoreError> {
+        let at = ConvAt {
+            depth,
+            mode: ConvMode::Full,
+            origin: Origin::CHECKER,
+        };
+        for number in 0..self.leaves.len() {
+            let Some(leaf) = self.leaves.get(number) else {
+                continue;
+            };
+            let known = leaf.value.clone();
+            if convert(cx, levels, at, value, &known, &mut NoSolving)?.is_equal() {
+                return Ok(u32::try_from(number).unwrap_or(u32::MAX));
+            }
+        }
+        let number = u32::try_from(self.leaves.len()).map_err(|_| CoreError::BadId)?;
+        let congruent = congruent_positions(cx, kind)?;
+        self.leaves.push(Leaf {
+            value: value.clone(),
+            congruent,
+        });
+        Ok(number)
+    }
+
+    /// Writes down what a node stands for, the first time it is seen.
+    fn record(&mut self, node: Node, known: Known) {
+        if node == Node::NONE {
+            return;
+        }
+        let at = node.0 as usize;
+        if at >= self.known.len() {
+            self.known.resize_with(at.saturating_add(1), || None);
+        }
+        if let Some(slot) = self.known.get_mut(at)
+            && slot.is_none()
+        {
+            *slot = Some(known);
+        }
+    }
+}
+
+// ---- currying ----------------------------------------------------------------
+
+/// Puts a value into the closure and gives the node it stands for.
+///
+/// The value is brought to normal form first (`lang.md` 3.2), then split into
+/// a head and its arguments; the head is a node of its own and each argument
+/// adds one application node over the one before it. So `g(a, b)` and
+/// `g(a, c)` share the node of `g` applied to `a`.
+///
+/// It takes the levels and the scope because the type of each term is read
+/// here, once, and a proof term needs it later.
+pub fn curry(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    closure: &mut Closure,
+    terms: &mut Terms,
+    value: &Value,
+    depth: Lvl,
+) -> Result<Node, CoreError> {
+    match terms.depth {
+        Some(already) if already != depth => return Err(CoreError::BadId),
+        Some(_) => {}
+        None => terms.depth = Some(depth),
+    }
+    let mut run = Currying {
+        cx,
+        levels,
+        locals,
+        depth,
+    };
+    run.node(closure, terms, value, 0)
+}
+
+/// What currying carries: the context to write in, the levels and the scope
+/// that typing needs, and the binders every value stands under.
+struct Currying<'a> {
+    cx: &'a mut Cx,
+    levels: &'a mut LevelGraph,
+    locals: &'a mut Locals,
+    depth: Lvl,
+}
+
+impl Currying<'_> {
+    /// One value, and then each of its arguments.
+    fn node(
+        &mut self,
+        closure: &mut Closure,
+        terms: &mut Terms,
+        value: &Value,
+        rec: u32,
+    ) -> Result<Node, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        let forced = force_at(self.cx, value.clone(), rec)?;
+        let (head, kind, args) = split(&forced);
+        let leaf = terms.number(self.cx, self.levels, self.depth, &head, kind)?;
+        let mut node = closure.node(Shape::Const(leaf));
+        for (at, argument) in args.iter().enumerate() {
+            if node == Node::NONE {
+                return Ok(node);
+            }
+            let arg = self.node(closure, terms, argument, next)?;
+            node = closure.node(Shape::Apply {
+                fun: node,
+                arg,
+                congruent: terms.congruent(leaf, at),
+            });
+        }
+        if node == Node::NONE {
+            return Ok(node);
+        }
+        if terms.at(node).is_none() {
+            let term = quote_at(self.cx, self.depth, &forced, QuoteMode::Unfolded, rec)?;
+            let ty = self.type_term(term, rec)?;
+            terms.record(
+                node,
+                Known {
+                    value: forced,
+                    term,
+                    ty,
+                },
+            );
+        }
+        Ok(node)
+    }
+
+    /// The type of a term, written out in the scope of the table.
+    ///
+    /// A term that has no type of its own leaves the node without one, and a
+    /// proof about that node is then not built: the search answers "not
+    /// decided" rather than a term whose type nothing can state. A term the
+    /// core could not read at all is another matter, and is reported.
+    fn type_term(&mut self, term: TermId, rec: u32) -> Result<Option<TermId>, CoreError> {
+        let ty = match type_of_at(self.cx, self.levels, self.locals, term, rec) {
+            Ok(ty) => ty,
+            Err(fault @ (CoreError::TooDeep | CoreError::Malformed)) => return Err(fault),
+            // A call short of its arguments and a term the scope does not hold
+            // have no type; that is an answer, not a fault.
+            Err(_) => return Ok(None),
+        };
+        match quote_at(self.cx, self.depth, &ty, QuoteMode::Folded, rec) {
+            Ok(term) => Ok(Some(term)),
+            Err(fault @ (CoreError::TooDeep | CoreError::Malformed)) => Err(fault),
+            Err(_) => Ok(None),
+        }
+    }
+}
+
+/// A value in normal form, split into its head, what kind of head it is, and
+/// its arguments in order.
+///
+/// A call carries every argument (`lang.md` 2.3), so the trailing calls of a
+/// stuck value are one argument list. Anything the head is stuck on before
+/// them, such as a field or a `match`, belongs to the head and is part of the
+/// leaf.
+fn split(forced: &Value) -> (Value, HeadKind, Vec<Value>) {
+    match forced {
+        Value::Rigid(head, spine) => {
+            let mut trailing = 0;
+            for elim in spine.iter().rev() {
+                match elim {
+                    Elim::App(_) => trailing += 1,
+                    _ => break,
+                }
+            }
+            let cut = spine.len().saturating_sub(trailing);
+            let mut args = Vec::new();
+            for elim in spine.iter().skip(cut) {
+                if let Elim::App(list) = elim {
+                    args.extend(list.iter().cloned());
+                }
+            }
+            let before = spine.get(..cut).unwrap_or(&[]).to_vec();
+            let kind = match (cut, head) {
+                (0, Head::Global(id)) => HeadKind::Global(*id),
+                _ => HeadKind::Opaque,
+            };
+            (Value::Rigid(head.clone(), before), kind, args)
+        }
+        Value::Ctor(id, held) => (
+            Value::Ctor(*id, Rc::from(Vec::new())),
+            HeadKind::Ctor(*id),
+            held.to_vec(),
+        ),
+        Value::TypeCon(id, held) => (
+            Value::TypeCon(*id, Rc::from(Vec::new())),
+            HeadKind::TypeCon(*id),
+            held.to_vec(),
+        ),
+        // A function, a tuple, a number, an unsolved unknown: nothing to take
+        // apart, so the whole value is one leaf.
+        other => (other.clone(), HeadKind::Opaque, Vec::new()),
+    }
+}
+
+// ---- which positions congruence may be taken at ------------------------------
+
+/// The argument positions of a head that nothing depends on (`lang.md` 3.2):
+/// no later binder's type and not the result type mentions that argument.
+/// `cong` of the prelude proves exactly these steps.
+fn congruent_positions(cx: &Cx, kind: HeadKind) -> Result<Vec<bool>, CoreError> {
+    match kind {
+        HeadKind::Global(id) => {
+            let ty = cx.signature().global(id).ok_or(CoreError::BadId)?.ty;
+            // A type that is not written as a function type takes no argument,
+            // and one that only becomes one by unfolding is left alone: fewer
+            // congruences is a hole not closed, never a wrong proof.
+            let Some(Term::Pi(telescope, result)) = cx.store().term(ty) else {
+                return Ok(Vec::new());
+            };
+            let binders = cx.store().telescope(telescope).ok_or(CoreError::BadId)?;
+            let types: Vec<TermId> = binders.iter().map(|binder| binder.ty).collect();
+            positions(cx, &types, &[result])
+        }
+        HeadKind::TypeCon(id) => {
+            let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+            let (params, indices) = (decl.params, decl.indices);
+            let mut types = telescope_types(cx, params)?;
+            types.extend(telescope_types(cx, indices)?);
+            // The result of a type former is `Type`, which mentions nothing.
+            positions(cx, &types, &[])
+        }
+        HeadKind::Ctor(id) => {
+            let decl = *cx.signature().ctor(id).ok_or(CoreError::BadId)?;
+            let owner = cx
+                .signature()
+                .type_con(decl.type_con)
+                .ok_or(CoreError::BadId)?;
+            let params = telescope_types(cx, owner.params)?;
+            let count = params.len();
+            let mut types = params;
+            types.extend(telescope_types(cx, decl.fields)?);
+            let result = cx.store().terms(decl.result_indices).to_vec();
+            let mut flags = positions(cx, &types, &result)?;
+            // The result of a constructor is its type applied to every
+            // parameter, so a parameter is a position the result depends on.
+            for flag in flags.iter_mut().take(count) {
+                *flag = false;
+            }
+            Ok(flags)
+        }
+        HeadKind::Opaque => Ok(Vec::new()),
+    }
+}
+
+/// The types of the binders of a telescope, each under the binders before it.
+fn telescope_types(cx: &Cx, telescope: TelescopeId) -> Result<Vec<TermId>, CoreError> {
+    let binders = cx.store().telescope(telescope).ok_or(CoreError::BadId)?;
+    Ok(binders.iter().map(|binder| binder.ty).collect())
+}
+
+/// Position by position: whether no later binder's type and no part of the
+/// result mentions that binder.
+fn positions(cx: &Cx, types: &[TermId], result: &[TermId]) -> Result<Vec<bool>, CoreError> {
+    let count = types.len();
+    let mut flags = Vec::with_capacity(count);
+    for at in 0..count {
+        let mut free = true;
+        for (later, ty) in types.iter().enumerate().skip(at.saturating_add(1)) {
+            // In the type of binder `later`, binder `at` is that many binders
+            // away.
+            let ix = index_of(later, at);
+            if mentions(cx, *ty, ix, 0)? {
+                free = false;
+                break;
+            }
+        }
+        if free {
+            for part in result {
+                if mentions(cx, *part, index_of(count, at), 0)? {
+                    free = false;
+                    break;
+                }
+            }
+        }
+        flags.push(free);
+    }
+    Ok(flags)
+}
+
+/// The de Bruijn index of binder `at` seen from under `under` binders.
+fn index_of(under: usize, at: usize) -> u32 {
+    let distance = under.saturating_sub(at).saturating_sub(1);
+    u32::try_from(distance).unwrap_or(u32::MAX)
+}
+
+/// Whether a term mentions the variable at a de Bruijn index. A binder the term
+/// carries moves the index along with it.
+fn mentions(cx: &Cx, term: TermId, ix: u32, rec: u32) -> Result<bool, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    let node = cx.store().term(term).ok_or(CoreError::BadId)?;
+    match node {
+        Term::Var(found) => Ok(found.0 == ix),
+        // The goal of a decided hole is closed (`lang.md` 3.1), so it mentions
+        // nothing of the scope it stands in.
+        Term::Global(_)
+        | Term::TypeCon(_)
+        | Term::Ctor(_)
+        | Term::Meta(_)
+        | Term::Sort(_)
+        | Term::Nat(_)
+        | Term::U64(_)
+        | Term::Str(_)
+        | Term::Decided(_) => Ok(false),
+        Term::Pi(telescope, body) | Term::Lam(telescope, body) => {
+            if mentions_telescope(cx, telescope, ix, next)? {
+                return Ok(true);
+            }
+            let len = cx.store().telescope_len(telescope);
+            mentions(cx, body, ix.saturating_add(len), next)
+        }
+        Term::TupleTy(telescope, _) => mentions_telescope(cx, telescope, ix, next),
+        Term::App(fun, args) => {
+            if mentions(cx, fun, ix, next)? {
+                return Ok(true);
+            }
+            mentions_any(cx, cx.store().terms(args), ix, next)
+        }
+        Term::Tuple(ty, fields) => {
+            if mentions(cx, ty, ix, next)? {
+                return Ok(true);
+            }
+            mentions_any(cx, cx.store().terms(fields), ix, next)
+        }
+        Term::Proj(base, _, _) => mentions(cx, base, ix, next),
+        Term::Let(id) => {
+            let data = cx.store().let_data(id).ok_or(CoreError::BadId)?;
+            if mentions(cx, data.ty, ix, next)? || mentions(cx, data.value, ix, next)? {
+                return Ok(true);
+            }
+            mentions(cx, data.body, ix.saturating_add(1), next)
+        }
+        Term::Match(id) => {
+            let data = cx.store().match_data(id).ok_or(CoreError::BadId)?;
+            if mentions(cx, data.scrutinee, ix, next)? {
+                return Ok(true);
+            }
+            if mentions(cx, data.motive, ix.saturating_add(1), next)? {
+                return Ok(true);
+            }
+            for branch in cx.store().branches(data.branches).to_vec() {
+                let bound = branch_binders(cx, &branch)?;
+                if mentions(cx, branch.body, ix.saturating_add(bound), next)? {
+                    return Ok(true);
+                }
+            }
+            match data.default {
+                Some(body) => mentions(cx, body, ix, next),
+                None => Ok(false),
+            }
+        }
+        Term::Fix(id) => {
+            let data = cx.store().fix_data(id).ok_or(CoreError::BadId)?;
+            if mentions_telescope(cx, data.telescope, ix, next)? {
+                return Ok(true);
+            }
+            let len = cx.store().telescope_len(data.telescope);
+            if mentions(cx, data.result, ix.saturating_add(len), next)? {
+                return Ok(true);
+            }
+            // The body stands under the binders and then the function itself.
+            mentions(
+                cx,
+                data.body,
+                ix.saturating_add(len).saturating_add(1),
+                next,
+            )
+        }
+    }
+}
+
+/// Whether any of a list of terms mentions the variable.
+fn mentions_any(cx: &Cx, terms: &[TermId], ix: u32, rec: u32) -> Result<bool, CoreError> {
+    for term in terms {
+        if mentions(cx, *term, ix, rec)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether any binder's type of a telescope mentions the variable. The type of
+/// binder `k` is under the `k` binders before it.
+fn mentions_telescope(
+    cx: &Cx,
+    telescope: TelescopeId,
+    ix: u32,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    let types = telescope_types(cx, telescope)?;
+    for (step, ty) in types.iter().enumerate() {
+        let moved = ix.saturating_add(u32::try_from(step).unwrap_or(u32::MAX));
+        if mentions(cx, *ty, moved, rec)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// How many variables a branch binds: the fields its constructor declares, or,
+/// for the branch of a tuple, the names the pattern wrote.
+fn branch_binders(cx: &Cx, branch: &BranchData) -> Result<u32, CoreError> {
+    match branch.ctor {
+        Some(ctor) => cx
+            .signature()
+            .ctor(ctor)
+            .map(|decl| cx.store().telescope_len(decl.fields))
+            .ok_or(CoreError::BadId),
+        None => Ok(u32::try_from(cx.store().names(branch.names).len()).unwrap_or(u32::MAX)),
+    }
+}
+
+// ---- the reasons the caller gave ---------------------------------------------
+
+/// The proof term behind each reason the caller gave the closure.
+///
+/// `hypotheses[i]` is the term of `Reason::Hypothesis(i)`: an `Eq` hypothesis
+/// in scope, whose type is `Eq(T, a, b)` with `a` and `b` in the order the
+/// caller wrote them in its `merge`. `arithmetic[i]` is the same for
+/// `Reason::Arithmetic(i)`, a decided term of `Eq(Nat, a, b)`
+/// (`lang.md` 3.1).
+#[derive(Clone, Default, Debug)]
+pub struct Reasons {
+    /// The `Eq` hypothesis behind each `Reason::Hypothesis`.
+    pub hypotheses: Vec<TermId>,
+    /// The decided term behind each `Reason::Arithmetic`.
+    pub arithmetic: Vec<TermId>,
+}
+
+impl Reasons {
+    /// No reason yet.
+    pub fn new() -> Reasons {
+        Reasons::default()
+    }
+
+    /// The term behind one reason, or `None` when the caller gave none.
+    pub fn term(&self, why: Reason) -> Option<TermId> {
+        match why {
+            Reason::Hypothesis(at) => self.hypotheses.get(at as usize).copied(),
+            Reason::Arithmetic(at) => self.arithmetic.get(at as usize).copied(),
+        }
+    }
+}
+
+// ---- the proof term ----------------------------------------------------------
+
+/// The term that proves two nodes equal, or `None` when the closure does not
+/// say they are, or when the term cannot be written.
+///
+/// The explanation is read left to right into a union-find of its own that
+/// carries a proof for each pair read, as [`Closure::explain`] says. A step of
+/// a hypothesis contributes the hypothesis itself, turned round with `sym` when
+/// it is walked the other way; a congruence step contributes a chain of `cong`,
+/// one argument at a time, left to right, as `lang.md` 3.4 writes it; and the
+/// pairs are joined with `trans`.
+pub fn proof(
+    cx: &mut Cx,
+    closure: &mut Closure,
+    terms: &Terms,
+    reasons: &Reasons,
+    from: Node,
+    to: Node,
+    depth: Lvl,
+) -> Result<Option<TermId>, CoreError> {
+    if terms.depth() != Some(depth) {
+        return Ok(None);
+    }
+    let Some(steps) = closure.explain(from, to) else {
+        return Ok(None);
+    };
+    let builtins = *cx.signature().builtins();
+    let (Some(sym), Some(trans), Some(cong)) = (builtins.sym, builtins.trans, builtins.cong) else {
+        // Without the lemmas of the prelude there is nothing to build the term
+        // out of, so the hole stays open.
+        return Ok(None);
+    };
+    let refl = refl_of(cx, builtins.eq);
+    let mut run = Proofs {
+        cx,
+        terms,
+        depth,
+        sym,
+        trans,
+        cong,
+        refl,
+    };
+    let mut read = Read::new(closure.count());
+    for step in steps {
+        match step {
+            Step::Because {
+                from: left,
+                to: right,
+                why,
+                flipped,
+            } => {
+                let Some(term) = reasons.term(why) else {
+                    return Ok(None);
+                };
+                // The term proves the merge as the caller wrote it, so a step
+                // that walks it the other way is not forward.
+                read.join(left, right, Some(term), !flipped);
+            }
+            Step::Congruence {
+                from: left,
+                to: right,
+            } => {
+                let term = congruence(&mut run, closure, &read, left, right)?;
+                read.join(left, right, term, true);
+            }
+        }
+    }
+    read.between(&mut run, from, to)
+}
+
+/// What building a term carries: the context to write in, the table, the scope,
+/// and the lemmas of the prelude it uses.
+struct Proofs<'a> {
+    cx: &'a mut Cx,
+    terms: &'a Terms,
+    depth: Lvl,
+    sym: GlobalId,
+    trans: GlobalId,
+    cong: GlobalId,
+    /// The constructor of `Eq` and how many arguments it takes, when the
+    /// checker knows `Eq`.
+    refl: Option<(CtorId, u32)>,
+}
+
+impl Proofs<'_> {
+    /// Adds a node the checker made.
+    fn add(&mut self, term: Term) -> TermId {
+        self.cx.store_mut().add(term, Origin::CHECKER)
+    }
+
+    /// A call with every argument (`lang.md` 2.3).
+    fn call(&mut self, head: Term, args: &[TermId]) -> TermId {
+        let head = self.add(head);
+        let range = self.cx.store_mut().add_terms(args);
+        self.add(Term::App(head, range))
+    }
+
+    /// `sym(T, a, b, eq)`: the equality the other way round.
+    fn sym(&mut self, ty: TermId, a: TermId, b: TermId, eq: TermId) -> TermId {
+        self.call(Term::Global(self.sym), &[ty, a, b, eq])
+    }
+
+    /// `trans(T, a, b, c, ab, bc)`: two equalities joined at `b`.
+    fn trans(
+        &mut self,
+        ty: TermId,
+        ends: (TermId, TermId, TermId),
+        ab: TermId,
+        bc: TermId,
+    ) -> TermId {
+        let (a, b, c) = ends;
+        self.call(Term::Global(self.trans), &[ty, a, b, c, ab, bc])
+    }
+
+    /// `cong(A, B, f, a, b, eq)`: the same function on both sides.
+    fn cong(
+        &mut self,
+        types: (TermId, TermId),
+        family: TermId,
+        sides: (TermId, TermId),
+        eq: TermId,
+    ) -> TermId {
+        let (from_ty, to_ty) = types;
+        let (a, b) = sides;
+        self.call(Term::Global(self.cong), &[from_ty, to_ty, family, a, b, eq])
+    }
+
+    /// `refl` at a term, which proves it equal to itself.
+    fn refl(&mut self, ty: TermId, term: TermId) -> Option<TermId> {
+        let (ctor, arity) = self.refl?;
+        // `Eq(T, left, right)` keeps the type and the left side as parameters,
+        // and `refl` has no field: every argument but the first is that side.
+        let mut args = vec![ty];
+        for _ in 1..arity {
+            args.push(term);
+        }
+        Some(self.call(Term::Ctor(ctor), &args))
+    }
+
+    /// The term of a node, in the scope of the table.
+    fn term(&self, node: Node) -> Option<TermId> {
+        self.terms.term(node)
+    }
+
+    /// The type of the term of a node.
+    fn ty(&self, node: Node) -> Option<TermId> {
+        self.terms.ty(node)
+    }
+}
+
+/// The constructor of `Eq` and how many arguments it takes, when the checker
+/// knows `Eq` and that constructor has no field.
+fn refl_of(cx: &Cx, eq: Option<TypeConId>) -> Option<(CtorId, u32)> {
+    let decl = cx.signature().type_con(eq?)?;
+    let params = cx.store().telescope_len(decl.params);
+    let ctor = *decl.ctors.first()?;
+    let fields = cx.store().telescope_len(cx.signature().ctor(ctor)?.fields);
+    if fields != 0 || params == 0 {
+        return None;
+    }
+    Some((ctor, params))
+}
+
+// ---- the union-find that carries a proof -------------------------------------
+
+/// One edge of the reader's forest: the node above, the term that proves the
+/// two equal, and which way round that term reads.
+#[derive(Clone, Copy)]
+struct Edge {
+    to: u32,
+    /// `None` when the pair is known equal but has no term: a call short of its
+    /// arguments is not a core term, so nothing states its equality.
+    proof: Option<TermId>,
+    /// True when the term proves the node below equal to the one above.
+    forward: bool,
+}
+
+/// One step of a walk between two nodes of the reader's forest.
+#[derive(Clone, Copy)]
+struct Walked {
+    /// Where the step starts.
+    from: u32,
+    /// Where it ends.
+    to: u32,
+    /// The term that proves the two equal, when there is one.
+    proof: Option<TermId>,
+    /// True when that term reads from `from` to `to`.
+    forward: bool,
+}
+
+/// The pairs an explanation has been read into so far, each with its proof.
+///
+/// It is the forest of [`Closure`] again, on the reader's side: one edge per
+/// pair read, re-rooted so that a new edge hangs off the node it names, and a
+/// walk to the nearest node above both when a proof is asked for.
+struct Read {
+    up: Vec<Option<Edge>>,
+}
+
+impl Read {
+    fn new(count: u32) -> Read {
+        Read {
+            up: vec![None; count as usize],
+        }
+    }
+
+    /// The top of the tree a node stands in.
+    fn root(&self, node: u32) -> u32 {
+        let mut at = node;
+        // A walk up a tree is never longer than the number of nodes.
+        for _ in 0..=self.up.len() {
+            match self.up.get(at as usize) {
+                Some(Some(edge)) => at = edge.to,
+                _ => return at,
+            }
+        }
+        at
+    }
+
+    /// Turns the edges above a node round, so that it becomes the top of its
+    /// tree. An equality reads both ways, so only the direction changes.
+    fn reroot(&mut self, node: Node) {
+        let mut at = node.0;
+        let mut carry: Option<Edge> = None;
+        for _ in 0..=self.up.len() {
+            let above = match self.up.get_mut(at as usize) {
+                Some(slot) => {
+                    let above = slot.take();
+                    *slot = carry;
+                    above
+                }
+                None => return,
+            };
+            match above {
+                None => return,
+                Some(edge) => {
+                    carry = Some(Edge {
+                        to: at,
+                        proof: edge.proof,
+                        forward: !edge.forward,
+                    });
+                    at = edge.to;
+                }
+            }
+        }
+    }
+
+    /// Writes down that two nodes are equal, with the term that says so.
+    fn join(&mut self, a: Node, b: Node, proof: Option<TermId>, forward: bool) {
+        if a == b || self.up.get(a.0 as usize).is_none() || self.up.get(b.0 as usize).is_none() {
+            return;
+        }
+        if self.root(a.0) == self.root(b.0) {
+            return;
+        }
+        self.reroot(a);
+        if let Some(slot) = self.up.get_mut(a.0 as usize) {
+            *slot = Some(Edge {
+                to: b.0,
+                proof,
+                forward,
+            });
+        }
+    }
+
+    /// The edges from a node up to one that stands above it.
+    fn up_to(&self, node: u32, top: u32) -> Vec<(u32, Edge)> {
+        let mut walk = Vec::new();
+        let mut at = node;
+        for _ in 0..=self.up.len() {
+            if at == top {
+                break;
+            }
+            match self.up.get(at as usize) {
+                Some(Some(edge)) => {
+                    walk.push((at, *edge));
+                    at = edge.to;
+                }
+                _ => break,
+            }
+        }
+        walk
+    }
+
+    /// The nearest node that stands above both, or `None` when they are in two
+    /// trees.
+    fn above(&self, left: u32, right: u32) -> Option<u32> {
+        let mut seen = vec![left];
+        let mut at = left;
+        for _ in 0..=self.up.len() {
+            match self.up.get(at as usize) {
+                Some(Some(edge)) => {
+                    at = edge.to;
+                    seen.push(at);
+                }
+                _ => break,
+            }
+        }
+        let mut at = right;
+        for _ in 0..=self.up.len() {
+            if seen.contains(&at) {
+                return Some(at);
+            }
+            match self.up.get(at as usize) {
+                Some(Some(edge)) => at = edge.to,
+                _ => break,
+            }
+        }
+        None
+    }
+
+    /// The steps from one node to another, each as the way it is walked.
+    fn path(&self, left: u32, right: u32) -> Option<Vec<Walked>> {
+        let top = self.above(left, right)?;
+        let mut path: Vec<Walked> = self
+            .up_to(left, top)
+            .into_iter()
+            .map(|(at, edge)| Walked {
+                from: at,
+                to: edge.to,
+                proof: edge.proof,
+                forward: edge.forward,
+            })
+            .collect();
+        let mut back = self.up_to(right, top);
+        while let Some((at, edge)) = back.pop() {
+            path.push(Walked {
+                from: edge.to,
+                to: at,
+                proof: edge.proof,
+                forward: !edge.forward,
+            });
+        }
+        Some(path)
+    }
+
+    /// The term that proves two nodes equal, out of the pairs read so far.
+    fn between(
+        &self,
+        run: &mut Proofs<'_>,
+        from: Node,
+        to: Node,
+    ) -> Result<Option<TermId>, CoreError> {
+        let (Some(start), Some(ty)) = (run.term(from), run.ty(from)) else {
+            return Ok(None);
+        };
+        if from == to {
+            return Ok(run.refl(ty, start));
+        }
+        let Some(path) = self.path(from.0, to.0) else {
+            return Ok(None);
+        };
+        let mut held: Option<(TermId, TermId)> = None;
+        for step in path {
+            let (Some(left), Some(right), Some(term)) = (
+                run.term(Node(step.from)),
+                run.term(Node(step.to)),
+                step.proof,
+            ) else {
+                return Ok(None);
+            };
+            let Some(step_ty) = run.ty(Node(step.from)) else {
+                return Ok(None);
+            };
+            // A term read the other way round is turned with `sym`.
+            let term = if step.forward {
+                term
+            } else {
+                run.sym(step_ty, right, left, term)
+            };
+            held = Some(match held {
+                None => (term, right),
+                Some((so_far, middle)) => {
+                    (run.trans(ty, (start, middle, right), so_far, term), right)
+                }
+            });
+        }
+        Ok(held.map(|(term, _)| term))
+    }
+}
+
+// ---- congruence --------------------------------------------------------------
+
+/// The head of a curried application and its arguments, each with whether
+/// congruence may be taken there.
+fn uncurry(closure: &Closure, node: Node) -> Option<(Node, Vec<(Node, bool)>)> {
+    let mut args = Vec::new();
+    let mut at = node;
+    for _ in 0..=closure.count() {
+        match closure.shape(at)? {
+            Shape::Const(_) => {
+                args.reverse();
+                return Some((at, args));
+            }
+            Shape::Apply {
+                fun,
+                arg,
+                congruent,
+            } => {
+                args.push((arg, congruent));
+                at = fun;
+            }
+        }
+    }
+    None
+}
+
+/// The term of one congruence step: the same head on both sides, with the
+/// arguments replaced one at a time, left to right (`lang.md` 3.4).
+///
+/// When the two calls do not have the same function, the function is the first
+/// position: `cong` is taken at `function (h) { h(a); }` over the equality
+/// between the two (`lang.md` 3.2, "equal functions applied to equal
+/// arguments").
+///
+/// It gives `None` when the step is between two calls short of their arguments,
+/// which is what the steps under a call of several arguments are: there is no
+/// core term for such a call (`lang.md` 2.3), so the whole call is proved at
+/// once, from its parts, when its own step comes.
+fn congruence(
+    run: &mut Proofs<'_>,
+    closure: &Closure,
+    read: &Read,
+    from: Node,
+    to: Node,
+) -> Result<Option<TermId>, CoreError> {
+    let (Some((head, left)), Some((other_head, right))) =
+        (uncurry(closure, from), uncurry(closure, to))
+    else {
+        return Ok(None);
+    };
+    if left.len() != right.len() {
+        return Ok(None);
+    }
+    let (Some(start), Some(end), Some(ty)) = (run.term(from), run.term(to), run.ty(from)) else {
+        return Ok(None);
+    };
+    // Every step but the first stands on the other side's function, so that is
+    // the one every family and every term in between is written with.
+    let Some(other_shape) = head_value(run, closure, other_head) else {
+        return Ok(None);
+    };
+    let (Some(arguments), Some(replaced)) = (values_of(run, &left), values_of(run, &right)) else {
+        return Ok(None);
+    };
+
+    // One step for the function when the two calls do not have the same one,
+    // then one for each position where their arguments differ. A position they
+    // share needs no step, and a position something depends on is one they
+    // share (`lang.md` 3.2).
+    let mut jobs: Vec<Where> = Vec::new();
+    if head != other_head {
+        jobs.push(Where::Function);
+    }
+    for (at, (side, congruent)) in left.iter().enumerate() {
+        let Some(&(other, _)) = right.get(at) else {
+            return Ok(None);
+        };
+        if *side == other {
+            continue;
+        }
+        if !congruent {
+            return Ok(None);
+        }
+        jobs.push(Where::Argument(at));
+    }
+
+    let mut held: Option<TermId> = None;
+    let mut so_far = start;
+    for step in 0..jobs.len() {
+        let Some(&job) = jobs.get(step) else {
+            return Ok(None);
+        };
+        let last = step.saturating_add(1) == jobs.len();
+        let (from_node, to_node) = match job {
+            Where::Function => (head, other_head),
+            Where::Argument(at) => {
+                let (Some(&(side, _)), Some(&(other, _))) = (left.get(at), right.get(at)) else {
+                    return Ok(None);
+                };
+                (side, other)
+            }
+        };
+        let (Some(a), Some(b), Some(step_ty)) =
+            (run.term(from_node), run.term(to_node), run.ty(from_node))
+        else {
+            return Ok(None);
+        };
+        let Some(made) = read.between(run, from_node, to_node)? else {
+            return Ok(None);
+        };
+        let sides = (arguments.as_slice(), replaced.as_slice());
+        let family = match job {
+            Where::Function => head_family(run, sides, step_ty)?,
+            Where::Argument(at) => argument_family(run, &other_shape, sides, at, step_ty)?,
+        };
+        let next = if last {
+            end
+        } else {
+            let taken = match job {
+                Where::Function => 0,
+                Where::Argument(at) => at.saturating_add(1),
+            };
+            mixed(run, &other_shape, sides, taken)?
+        };
+        let made = run.cong((step_ty, ty), family, (a, b), made);
+        held = Some(match held {
+            None => made,
+            Some(before) => run.trans(ty, (start, so_far, next), before, made),
+        });
+        so_far = next;
+    }
+    Ok(held)
+}
+
+/// Which position of a call one step of congruence stands at.
+#[derive(Clone, Copy)]
+enum Where {
+    /// The function itself: `f(a)` and `g(a)` with `f = g` (`lang.md` 3.2,
+    /// "equal functions applied to equal arguments").
+    Function,
+    /// One argument, by its place in the call.
+    Argument(usize),
+}
+
+/// The value the head of a curried call stands for.
+fn head_value(run: &Proofs<'_>, closure: &Closure, head: Node) -> Option<Value> {
+    let Shape::Const(number) = closure.shape(head)? else {
+        return None;
+    };
+    run.terms.head_value(number).cloned()
+}
+
+/// The values a list of argument nodes stands for, or nothing when one of them
+/// has none.
+fn values_of(run: &Proofs<'_>, args: &[(Node, bool)]) -> Option<Vec<Value>> {
+    args.iter()
+        .map(|(node, _)| run.terms.value(*node).cloned())
+        .collect()
+}
+
+/// The call with the first `swapped` arguments taken from the other side, in
+/// the scope of the table.
+fn mixed(
+    run: &mut Proofs<'_>,
+    head: &Value,
+    sides: (&[Value], &[Value]),
+    swapped: usize,
+) -> Result<TermId, CoreError> {
+    let depth = run.depth;
+    let head = quote_at(run.cx, depth, head, QuoteMode::Unfolded, 0)?;
+    let args = arguments(run, sides, depth, |_| None, swapped)?;
+    let range = run.cx.store_mut().add_terms(&args);
+    Ok(run.add(Term::App(head, range)))
+}
+
+/// The family `cong` is taken at for one argument position: the arguments
+/// before it already replaced, the ones after it not yet, and the position
+/// itself the binder (`lang.md` 3.4).
+///
+/// The body stands under one binder more than the call does, so every argument
+/// is written out again at that depth.
+fn argument_family(
+    run: &mut Proofs<'_>,
+    head: &Value,
+    sides: (&[Value], &[Value]),
+    at: usize,
+    binder_ty: TermId,
+) -> Result<TermId, CoreError> {
+    let under = Lvl(run.depth.0.saturating_add(1));
+    let head_term = quote_at(run.cx, under, head, QuoteMode::Unfolded, 0)?;
+    let bound = run.add(Term::Var(Ix(0)));
+    let args = arguments(
+        run,
+        sides,
+        under,
+        |step| if step == at { Some(bound) } else { None },
+        at,
+    )?;
+    let range = run.cx.store_mut().add_terms(&args);
+    let body = run.add(Term::App(head_term, range));
+    wrap(run, body, binder_ty)
+}
+
+/// The family `cong` is taken at for the function itself: the binder is what
+/// is called, and every argument stands as this side wrote it.
+fn head_family(
+    run: &mut Proofs<'_>,
+    sides: (&[Value], &[Value]),
+    binder_ty: TermId,
+) -> Result<TermId, CoreError> {
+    let under = Lvl(run.depth.0.saturating_add(1));
+    let bound = run.add(Term::Var(Ix(0)));
+    let args = arguments(run, sides, under, |_| None, 0)?;
+    let range = run.cx.store_mut().add_terms(&args);
+    let body = run.add(Term::App(bound, range));
+    wrap(run, body, binder_ty)
+}
+
+/// A family as the function of one binder that `cong` takes.
+fn wrap(run: &mut Proofs<'_>, body: TermId, binder_ty: TermId) -> Result<TermId, CoreError> {
+    let (mark, name, implicit) = family_binder(run);
+    let telescope = run.cx.store_mut().add_telescope(&[Binder {
+        mark,
+        name,
+        implicit,
+        ty: binder_ty,
+    }]);
+    Ok(run.add(Term::Lam(telescope, body)))
+}
+
+/// The arguments of a call written out at a depth: the first `swapped` taken
+/// from the other side, the rest from this one, and whatever `given` names
+/// instead.
+fn arguments(
+    run: &mut Proofs<'_>,
+    sides: (&[Value], &[Value]),
+    depth: Lvl,
+    given: impl Fn(usize) -> Option<TermId>,
+    swapped: usize,
+) -> Result<Vec<TermId>, CoreError> {
+    let (arguments, replaced) = sides;
+    let mut out = Vec::with_capacity(arguments.len());
+    for (step, value) in arguments.iter().enumerate() {
+        if let Some(term) = given(step) {
+            out.push(term);
+            continue;
+        }
+        let value = if step < swapped {
+            replaced.get(step).unwrap_or(value)
+        } else {
+            value
+        };
+        out.push(quote_at(run.cx, depth, value, QuoteMode::Unfolded, 0)?);
+    }
+    Ok(out)
+}
+
+/// The mark, the name and the implicitness of the binder of the family that
+/// `cong` takes, read off `cong` itself, so that the family it is given is the
+/// function type it declares.
+fn family_binder(run: &Proofs<'_>) -> (Mark, Name, bool) {
+    let fallback = (Mark::Many, Name(0), false);
+    let Some(decl) = run.cx.signature().global(run.cong) else {
+        return fallback;
+    };
+    let Some(Term::Pi(telescope, _)) = run.cx.store().term(decl.ty) else {
+        return fallback;
+    };
+    let Some(binders) = run.cx.store().telescope(telescope) else {
+        return fallback;
+    };
+    // `cong(A, B, f, a, b, eq)` of the prelude: the family is the third
+    // parameter, and it is a function of one argument.
+    let Some(shape) = binders.get(2) else {
+        return fallback;
+    };
+    let Some(Term::Pi(inner, _)) = run.cx.store().term(shape.ty) else {
+        return fallback;
+    };
+    match run
+        .cx
+        .store()
+        .telescope(inner)
+        .and_then(|list| list.first())
+    {
+        Some(binder) => (binder.mark, binder.name, binder.implicit),
+        None => fallback,
+    }
+}
