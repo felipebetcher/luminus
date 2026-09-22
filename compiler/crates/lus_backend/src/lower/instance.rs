@@ -44,8 +44,9 @@ use lus_core::check::CheckInfo;
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, Unfolding, close_body, eval, force, force_at_with, open_telescope};
-use lus_core::ids::{GlobalId, Lvl, Mark, Origin, TermId};
+use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId};
 use lus_core::level::LevelGraph;
+use lus_core::print::print_term;
 use lus_core::signature::GlobalKind;
 use lus_core::store::TermStore;
 use lus_core::term::Term;
@@ -59,6 +60,16 @@ use super::{CaptureKey, ClosureKey, Instance, InstanceArg, LowerError, TypeKey};
 /// How many instances of one cycle of forward declarations a chain may hold
 /// before monomorphization is taken not to end (`lang.md` 5, LUS6004).
 pub const MAX_CHAIN: usize = 256;
+
+/// What the texts of an error are written with: the core holds no text for
+/// a name, so the caller of the lowering hands both over.
+#[derive(Clone, Copy)]
+pub struct Printer<'a> {
+    /// The text of a name.
+    pub names: &'a dyn Fn(Name) -> String,
+    /// The qualified name of a global, `module.name`.
+    pub global_name: &'a dyn Fn(GlobalId) -> String,
+}
 
 /// One instance of the table.
 struct Entry {
@@ -191,7 +202,8 @@ impl Instances {
     /// that captures the variables `captured` of the scope, each with where
     /// it is bound: `Named` when it captures nothing, since it is then one
     /// code address. A capture of function type is the closure the scope
-    /// gives it; any other is the key of its type.
+    /// gives it, or `Named` when the scope gives none, since a function held
+    /// anywhere else is a code address; any other is the key of its type.
     pub fn lambda_key(
         &mut self,
         cx: &mut Cx,
@@ -220,11 +232,15 @@ impl Instances {
                 .cloned()
                 .ok_or(internal(origin, "a capture past its scope"))?;
             let forced = force(cx, ty).map_err(|error| core_error(origin, error))?;
+            // A function value the scope gives no closure is a field of a
+            // branch, a state of a loop or a parameter of a lambda: in each of
+            // them a function is a code address (`lang.md` 5).
             if let Value::Pi(_) = forced {
-                return Err(internal(
-                    origin,
-                    "a captured function value whose closure is not known",
-                ));
+                captures.push(CaptureKey::Closure {
+                    key: ClosureKey::Named,
+                    origin: bound,
+                });
+                continue;
             }
             captures.push(CaptureKey::Type(
                 self.type_key(cx, levels, depth, &forced, origin)?,
@@ -245,9 +261,16 @@ impl Instances {
     /// a call inside a cycle that passes a lambda over a function value is
     /// LUS6003; an instance of a definition on the chain that the new one is
     /// larger than, or a chain that would grow past [`MAX_CHAIN`], is LUS6004.
-    pub fn enter(&mut self, cx: &Cx, instance: Instance, call: Origin) -> Result<u32, LowerError> {
+    /// The instances an error names are written with `printer`.
+    pub fn enter(
+        &mut self,
+        cx: &Cx,
+        printer: Printer<'_>,
+        instance: Instance,
+        call: Origin,
+    ) -> Result<u32, LowerError> {
         self.check_lambdas(&instance, call)?;
-        self.check_recursion(cx, &instance, call)?;
+        self.check_recursion(cx, printer, &instance, call)?;
         if let Some(number) = self.table.get(&instance) {
             return Ok(*number);
         }
@@ -255,9 +278,12 @@ impl Instances {
         if let Some(parent) = parent {
             let (length, first) = self.chain(parent);
             if length >= MAX_CHAIN {
+                let first = first.unwrap_or_else(|| instance.clone());
                 return Err(LowerError::GrowingChain {
                     call,
-                    first: first.unwrap_or_else(|| instance.clone()),
+                    first_text: self.text(cx, printer, &first),
+                    asked_text: self.text(cx, printer, &instance),
+                    first,
                     asked: instance,
                 });
             }
@@ -317,6 +343,45 @@ impl Instances {
             None => format!("{base}.?"),
         };
         rewrite(&text)
+    }
+
+    /// An instance as a reader writes it: `name(arg, ..)` with the qualified
+    /// name of its global, each type in the surface syntax, `_` for a binder
+    /// the instance does not depend on, and what each closure is. An
+    /// instance that fixes nothing is its name.
+    pub fn text(&self, cx: &Cx, printer: Printer<'_>, instance: &Instance) -> String {
+        let name = (printer.global_name)(instance.global);
+        if instance.args.iter().all(|arg| *arg == InstanceArg::Plain) {
+            return name;
+        }
+        let args: Vec<String> = instance
+            .args
+            .iter()
+            .map(|arg| match arg {
+                InstanceArg::Plain => "_".to_string(),
+                InstanceArg::Type(key) => self.keys.text(cx, printer.names, *key),
+                InstanceArg::Closure(closure) => self.closure_text(cx, printer, closure),
+            })
+            .collect();
+        format!("{name}({})", args.join(", "))
+    }
+
+    /// A closure of an instance: a code address, or a lambda and the type of
+    /// each thing it captures.
+    fn closure_text(&self, cx: &Cx, printer: Printer<'_>, closure: &ClosureKey) -> String {
+        match closure {
+            ClosureKey::Named => "a named function".to_string(),
+            ClosureKey::Lambda { captures, .. } => {
+                let captures: Vec<String> = captures
+                    .iter()
+                    .map(|capture| match capture {
+                        CaptureKey::Type(key) => self.keys.text(cx, printer.names, *key),
+                        CaptureKey::Closure { key, .. } => self.closure_text(cx, printer, key),
+                    })
+                    .collect();
+                format!("a lambda capturing [{}]", captures.join(", "))
+            }
+        }
     }
 
     /// The key of a type argument or of a capture's type, standing under
@@ -400,7 +465,13 @@ impl Instances {
 
     /// LUS6004: the new instance against every instance of its definition on
     /// the chains of the instances being lowered.
-    fn check_recursion(&self, cx: &Cx, asked: &Instance, call: Origin) -> Result<(), LowerError> {
+    fn check_recursion(
+        &self,
+        cx: &Cx,
+        printer: Printer<'_>,
+        asked: &Instance,
+        call: Origin,
+    ) -> Result<(), LowerError> {
         let group = self.group_of(asked.global);
         let new = type_args(asked);
         for &top in self.stack.iter().rev() {
@@ -424,6 +495,8 @@ impl Instances {
                             call,
                             building: entry.instance.clone(),
                             asked: asked.clone(),
+                            building_text: self.text(cx, printer, &entry.instance),
+                            asked_text: self.text(cx, printer, asked),
                         });
                     }
                 }
@@ -484,11 +557,13 @@ pub fn closure_key(cx: &Cx, scope: &Scope, value: &Value) -> Result<ClosureKey, 
 ///
 /// `World` is the `axiom` of `effects.lus`, which the elaborator records in
 /// the builtins; a `World` a program declares itself is another type. The
-/// type is compared by conversion, so an alias of it is the same type.
+/// type is compared by conversion, so an alias of it is the same type. The
+/// error writes the type `main` has through `names`.
 pub fn main_of(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     info: &CheckInfo,
+    names: &dyn Fn(Name) -> String,
     main: GlobalId,
 ) -> Result<(), LowerError> {
     let decl = *cx.signature().global(main).ok_or(internal(
@@ -499,6 +574,7 @@ pub fn main_of(
     let wrong = LowerError::WrongMain {
         origin,
         found: decl.ty,
+        found_text: print_term(cx.store(), cx.signature(), names, decl.ty),
     };
     if decl.kind != GlobalKind::Def || !global_exists(info, cx.signature(), main) {
         return Err(wrong);

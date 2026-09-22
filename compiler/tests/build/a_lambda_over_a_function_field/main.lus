@@ -1,0 +1,33 @@
+// A lambda that captures a function taken out of a record field.
+//
+// `step(h) = named;` takes the record apart, and `h` is its field of
+// function type. In a field a function type is a code address (lang.md 5),
+// so `h` is one: the lambda captures that address and nothing else, and it
+// is passed to `apply`, which is compiled for the struct of that one capture
+// (lang.md 5). The lambda calls `h` through its address.
+//
+// halve_it(40) / 2 is 10. It prints `ten` and exits with 0.
+
+import effects (World, puts);
+
+Step = type {
+    step(* apply: function (* x: u64) -> u64);
+};
+
+halve_it = function (* x: u64) -> u64 {
+    x / 2;
+};
+
+apply = function (* f: function (* y: u64) -> u64, * value: u64) -> u64 {
+    f(value);
+};
+
+main = function (1 world: World) -> World {
+    named: Step = step(halve_it);
+    step(h) = named;
+    result = apply(function (y) { h(y) / 2; }, 40);
+    match result == 10 {
+        yes(_) => puts(world, "ten"),
+        no(_) => puts(world, "not ten"),
+    };
+};

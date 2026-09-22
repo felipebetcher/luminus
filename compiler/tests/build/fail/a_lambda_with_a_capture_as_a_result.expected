@@ -1,0 +1,11 @@
+error[LUS6007]: a function value with captures is stored or returned: this lambda captures `k` at runtime, and it is put where a function is a code address: only a named function or a lambda with no runtime capture may go there
+  --> compiler/tests/build/fail/a_lambda_with_a_capture_as_a_result/main.lus:11:5
+   |
+11 |     function (x) { x / 2 + k / 2; };   //~ ERROR LUS6007
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = captures: k
+note: it is put here: a field, a result, the value of a `match` or a state of a `loop`
+  --> compiler/tests/build/fail/a_lambda_with_a_capture_as_a_result/main.lus:10:33
+note: `k` is bound here
+  --> compiler/tests/build/fail/a_lambda_with_a_capture_as_a_result/main.lus:10:9
+1 error

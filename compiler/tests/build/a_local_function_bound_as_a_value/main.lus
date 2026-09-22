@@ -1,0 +1,30 @@
+// A local recursive function bound to a name and called ten million turns.
+//
+// `count` is a `function` with a self name, written inside `main` and bound
+// to `f` as a value (lang.md 2.5). It recurses structurally on an erased
+// `fuel: Acc(Nat, Lt, nat(n))` and hands itself a piece of it, `below(_)`,
+// at n - 1 (lang.md 2.8). Taking `Acc` apart is no instruction (lang.md 1.3,
+// rule 5).
+//
+// The call of its own name is in tail position, and a function that calls
+// itself is a recursion cycle of its own, so the call is a jump and the stack
+// does not grow (lang.md 5). `f` holds the address of `count`, and `main`
+// calls through it. Ten million turns run in constant stack.
+//
+// It counts down to 0, prints `zero` and exits with 0.
+
+import effects (World, puts);
+
+main = function (1 world: World) -> World {
+    f = function count(* n: u64, fuel: Acc(Nat, Lt, nat(n))) -> u64 {
+        acc(below) = fuel;
+        yes(positive) = 0 < n else {
+            no(_) => n,
+        };
+        count(n - 1, below(_));
+    };
+    match f(10000000, wf_nat()) == 0 {
+        yes(_) => puts(world, "zero"),
+        no(_) => puts(world, "not zero"),
+    };
+};

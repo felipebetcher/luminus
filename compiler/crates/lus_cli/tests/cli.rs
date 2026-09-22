@@ -787,3 +787,155 @@ fn timings_on_build_prints_the_phases_of_check_and_then_the_back_end() {
         "{err}"
     );
 }
+
+/// Builds `main.lus` among `files`, written to a directory of this test,
+/// with that directory and the real library as the roots. The build has to
+/// be refused by the lowering, and what it wrote to standard error is given
+/// back.
+fn refused_by_the_lowering(name: &str, files: &[(&str, &str)]) -> String {
+    let dir = scratch(name);
+    for (path, text) in files {
+        write(&dir.join(path), text.as_bytes());
+    }
+    let (std, _) = example("hello.lus");
+    let out = dir.join("out");
+    let (status, stdout, err) = call(&[
+        "build",
+        "--root",
+        &dir.to_string_lossy(),
+        "--root",
+        &std,
+        "-o",
+        &out.to_string_lossy(),
+        &dir.join("main.lus").to_string_lossy(),
+    ]);
+    assert_eq!(status, 1, "{err}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(!out.exists());
+    err
+}
+
+/// An error of the lowering names what it shows: never the number of a type
+/// key, a struct or a variant written `?N`, or a variable by its index.
+fn names_everything(err: &str) {
+    assert!(!err.contains("type #"), "{err}");
+    assert!(!err.contains('?'), "{err}");
+    let numbered = err
+        .split('#')
+        .skip(1)
+        .any(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
+    assert!(!numbered, "{err}");
+}
+
+#[test]
+fn build_of_a_runtime_list_shows_its_type_by_name() {
+    let err = refused_by_the_lowering(
+        "build_runtime_list",
+        &[(
+            "main.lus",
+            "import effects (World, puts);
+
+count = function (* items: List(u64)) -> u64 {
+    match items {
+        nil => 0,
+        cons(_, _) => 1,
+    };
+};
+
+main = function (1 world: World) -> World {
+    items: List(u64) = cons(7, nil);
+    match count(items) == 1 {
+        yes(_) => puts(world, \"one\"),
+        no(_) => puts(world, \"not one\"),
+    };
+};
+",
+        )],
+    );
+    assert!(err.starts_with("error[LUS6002]: "), "{err}");
+    assert!(err.contains("`List`"), "{err}");
+    assert!(err.contains("= type: List(u64)\n"), "{err}");
+    names_everything(&err);
+}
+
+#[test]
+fn build_of_a_definition_that_calls_itself_at_a_larger_type_shows_both_instances() {
+    let err = refused_by_the_lowering(
+        "build_larger_type",
+        &[(
+            "main.lus",
+            "import effects (World, puts);
+
+grow = function grow(T: Type, * n: u64, fuel: Acc(Nat, Lt, nat(n))) -> u64 {
+    acc(below) = fuel;
+    yes(positive) = 0 < n else {
+        no(_) => 0,
+    };
+    grow(List(T), n - 1, below(_));
+};
+
+main = function (1 world: World) -> World {
+    match grow(u64, 3, wf_nat()) == 0 {
+        yes(_) => puts(world, \"zero\"),
+        no(_) => puts(world, \"not zero\"),
+    };
+};
+",
+        )],
+    );
+    assert!(err.starts_with("error[LUS6004]: "), "{err}");
+    assert!(err.contains("= building: main.grow(u64, _, _)\n"), "{err}");
+    assert!(
+        err.contains("= asked: main.grow(List(u64), _, _)\n"),
+        "{err}"
+    );
+    names_everything(&err);
+}
+
+#[test]
+fn build_of_a_main_that_takes_no_world_shows_its_type() {
+    let err = refused_by_the_lowering(
+        "build_main_of_no_world",
+        &[("main.lus", "main = function () -> u64 {\n    7;\n};\n")],
+    );
+    assert!(err.starts_with("error[LUS6005]: "), "{err}");
+    assert!(err.contains("= type: function () -> u64\n"), "{err}");
+    assert!(
+        err.contains("= expected: function (1 world: World) -> World\n"),
+        "{err}"
+    );
+    names_everything(&err);
+}
+
+#[test]
+fn build_of_two_externs_of_one_c_name_shows_both_c_types() {
+    let err = refused_by_the_lowering(
+        "build_one_c_name",
+        &[
+            (
+                "own.lus",
+                "import effects (Str);\n\npub extern puts: function (* text: Str) -> u64;\n",
+            ),
+            (
+                "main.lus",
+                "import effects (World, puts);
+import own;
+
+main = function (1 world: World) -> World {
+    n: u64 = own.puts(\"a\");
+    match n == 0 {
+        yes(_) => puts(world, \"b\"),
+        no(_) => puts(world, \"c\"),
+    };
+};
+",
+            ),
+        ],
+    );
+    assert!(err.starts_with("error[LUS6006]: "), "{err}");
+    assert!(err.contains("= symbol: puts\n"), "{err}");
+    assert!(err.contains("= declared: effects.puts\n"), "{err}");
+    assert!(err.contains("= first: (ptr) -> i64\n"), "{err}");
+    assert!(err.contains("= second: (ptr) -> int\n"), "{err}");
+    names_everything(&err);
+}

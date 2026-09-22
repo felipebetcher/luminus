@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use lus_backend::lower::erase::{Presence, Scope};
-use lus_backend::lower::instance::{Instances, MAX_CHAIN, main_of};
+use lus_backend::lower::instance::{Instances, MAX_CHAIN, Printer, main_of};
 use lus_backend::lower::{CaptureKey, ClosureKey, Instance, InstanceArg, LowerError};
 use std::rc::Rc;
 
@@ -30,6 +30,22 @@ use lus_core::value::{Env, Value};
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, passes, top};
 use lus_testkit::{repo_root, with_big_stack};
+
+/// The text of a name, for a test that reads no error text.
+fn no_name(_: Name) -> String {
+    "_".to_string()
+}
+
+/// The qualified name of a global, for a test that reads no error text.
+fn no_global(_: GlobalId) -> String {
+    "f".to_string()
+}
+
+/// What the tests that read no error text write the errors with.
+const PRINTER: Printer<'static> = Printer {
+    names: &no_name,
+    global_name: &no_global,
+};
 
 // ---- the library -------------------------------------------------------------
 
@@ -262,7 +278,7 @@ fn a_definition_at_two_types_is_two_instances_and_at_one_type_one() {
             let args = [ty.clone(), Value::var(Lvl(0)), Value::U64(16)];
             let scope = Scope::new();
             let made = ok(instances.instance_of(lib.cx, lib.levels, &scope, new, &args, &[]));
-            ok(instances.enter(lib.cx, made, Origin::CHECKER))
+            ok(instances.enter(lib.cx, PRINTER, made, Origin::CHECKER))
         };
         assert_eq!(enter(&mut instances, lib, &u64_value), 0);
         assert_eq!(enter(&mut instances, lib, &ptr_value), 1);
@@ -478,18 +494,21 @@ fn the_main_of_the_examples_has_the_right_type() {
         assert!(lib.cx.signature().builtins().world.is_some());
         for module in ["hello", "rc_main"] {
             let main = lib.def(module, "main");
-            assert_eq!(main_of(lib.cx, lib.levels, &lib.info, main), Ok(()));
+            assert_eq!(
+                main_of(lib.cx, lib.levels, &lib.info, &no_name, main),
+                Ok(())
+            );
         }
         // A definition of another type is not a `main`.
         let size = lib.def("vec", "size");
         assert!(matches!(
-            main_of(lib.cx, lib.levels, &lib.info, size),
+            main_of(lib.cx, lib.levels, &lib.info, &no_name, size),
             Err(LowerError::WrongMain { .. })
         ));
         // Neither is an `extern` of the right shape.
         let puts = lib.global("puts");
         assert!(matches!(
-            main_of(lib.cx, lib.levels, &lib.info, puts),
+            main_of(lib.cx, lib.levels, &lib.info, &no_name, puts),
             Err(LowerError::WrongMain { .. })
         ));
     });
@@ -508,10 +527,16 @@ fn a_main_that_takes_no_world_is_refused() {
         Some(WRONG_MAIN),
         |lib| {
             let main = lib.def("main", "main");
-            let found = main_of(lib.cx, lib.levels, &lib.info, main);
+            let names = lib.names();
+            let found = main_of(lib.cx, lib.levels, &lib.info, &names, main);
             let ty = lib.cx.signature().global(main).map(|decl| decl.ty);
             match found {
-                Err(LowerError::WrongMain { found, .. }) => assert_eq!(Some(found), ty),
+                Err(LowerError::WrongMain {
+                    found, found_text, ..
+                }) => {
+                    assert_eq!(Some(found), ty);
+                    assert_eq!(found_text, "function () -> u64");
+                }
                 other => panic!("{other:?}"),
             }
         },
@@ -595,7 +620,7 @@ fn lower_call_with(
         .map(|argument| value_in(cx, &scope, *argument))
         .collect();
     let asked = ok(instances.instance_of(cx, levels, &scope, callee, &values, &[]));
-    let entered = instances.enter(cx, asked, Origin(7));
+    let entered = instances.enter(cx, PRINTER, asked, Origin(7));
     instances.pop_stack();
     entered
 }
@@ -613,7 +638,10 @@ fn a_definition_that_calls_itself_at_a_larger_type_is_refused() {
     let scope = Scope::new();
     let at_nat = closed(&cx, nat);
     let first = ok(instances.instance_of(&mut cx, &mut levels, &scope, f, &[at_nat], &[]));
-    assert_eq!(instances.enter(&cx, first.clone(), Origin(1)), Ok(0));
+    assert_eq!(
+        instances.enter(&cx, PRINTER, first.clone(), Origin(1)),
+        Ok(0)
+    );
     assert_eq!(instances.next().as_ref(), Some(&first));
     let found = lower_call(&mut instances, &mut cx, &mut levels, &first, f, argument);
     match found {
@@ -621,7 +649,13 @@ fn a_definition_that_calls_itself_at_a_larger_type_is_refused() {
             call,
             building,
             asked,
+            building_text,
+            asked_text,
         }) => {
+            // Both instances are written with the names the caller gave:
+            // every name is `_` here and the definition is `f`.
+            assert_eq!(building_text, "f(_)");
+            assert_eq!(asked_text, "f(_(_))");
             assert_eq!(call, Origin(7));
             assert_eq!(building, first);
             assert_eq!(asked.global, f);
@@ -649,7 +683,10 @@ fn a_cycle_of_forward_declarations_is_one_recursion() {
     assert_eq!(instances.group_of(f), instances.group_of(g));
     let at_nat = closed(&cx, nat);
     let first = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(), f, &[at_nat], &[]));
-    assert_eq!(instances.enter(&cx, first.clone(), Origin(1)), Ok(0));
+    assert_eq!(
+        instances.enter(&cx, PRINTER, first.clone(), Origin(1)),
+        Ok(0)
+    );
     let Some(lowering) = instances.next() else {
         panic!("no instance to lower");
     };
@@ -684,14 +721,20 @@ fn a_call_at_the_same_type_or_a_smaller_one_is_no_recursion_at_a_larger_type() {
     // f(List(Nat)) calls f(Nat), which is smaller, and f(Nat) calls itself.
     let at_list = closed(&cx, list_of_nat);
     let first = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(), f, &[at_list], &[]));
-    assert_eq!(instances.enter(&cx, first.clone(), Origin(1)), Ok(0));
+    assert_eq!(
+        instances.enter(&cx, PRINTER, first.clone(), Origin(1)),
+        Ok(0)
+    );
     let Some(lowering) = instances.next() else {
         panic!("no instance to lower");
     };
     ok(instances.push_stack(&lowering));
     let at_nat = closed(&cx, nat);
     let smaller = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(), f, &[at_nat], &[]));
-    assert_eq!(instances.enter(&cx, smaller.clone(), Origin(2)), Ok(1));
+    assert_eq!(
+        instances.enter(&cx, PRINTER, smaller.clone(), Origin(2)),
+        Ok(1)
+    );
     assert_eq!(instances.pop_stack(), Some(first));
     let Some(lowering) = instances.next() else {
         panic!("no instance to lower");
@@ -750,7 +793,7 @@ fn two_definitions_of_one_name_get_two_names() {
         args: vec![InstanceArg::Plain],
     };
     for instance in [&first, &second, &generic] {
-        ok(instances.enter(&cx, instance.clone(), Origin(1)));
+        ok(instances.enter(&cx, PRINTER, instance.clone(), Origin(1)));
     }
     assert_eq!(instances.name(&names, &first), "twin");
     assert_eq!(instances.name(&names, &second), "twin_d1");
@@ -911,7 +954,7 @@ fn run_calls(
     let mut instances = ok(Instances::new(&cx));
     let args = [closed(&cx, start.0), closed(&cx, start.1)];
     let first = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(), f, &args, &[]));
-    ok(instances.enter(&cx, first, Origin(1)));
+    ok(instances.enter(&cx, PRINTER, first, Origin(1)));
     for _ in 0..steps {
         let Some(lowering) = instances.next() else {
             return Ok(instances.len());
@@ -987,14 +1030,17 @@ fn a_chain_past_the_bound_is_refused() {
         ok(instances.instance_of(cx, &mut levels, &Scope::new(), f, &[value], &[]))
     };
     let first = instance_at(&mut cx, &mut instances, tags[0]);
-    assert_eq!(instances.enter(&cx, first.clone(), Origin(1)), Ok(0));
+    assert_eq!(
+        instances.enter(&cx, PRINTER, first.clone(), Origin(1)),
+        Ok(0)
+    );
     for (number, term) in tags.iter().enumerate().skip(1) {
         let Some(lowering) = instances.next() else {
             panic!("the worklist is empty at {number}");
         };
         ok(instances.push_stack(&lowering));
         let asked = instance_at(&mut cx, &mut instances, *term);
-        let entered = instances.enter(&cx, asked.clone(), Origin(7));
+        let entered = instances.enter(&cx, PRINTER, asked.clone(), Origin(7));
         instances.pop_stack();
         if number < MAX_CHAIN {
             assert_eq!(entered, Ok(number as u32));
@@ -1005,6 +1051,7 @@ fn a_chain_past_the_bound_is_refused() {
                 call,
                 first: from,
                 asked: refused,
+                ..
             }) => {
                 assert_eq!(call, Origin(7));
                 assert_eq!(from, first);
@@ -1058,15 +1105,18 @@ fn a_recursive_call_that_passes_a_lambda_over_a_function_value_is_refused() {
     }]);
     // From outside the cycle it is an instance like any other.
     assert_eq!(
-        instances.enter(&cx, over_function.clone(), Origin(1)),
+        instances.enter(&cx, PRINTER, over_function.clone(), Origin(1)),
         Ok(0)
     );
     ok(instances.push_stack(&over_function));
     // A lambda that captures no function value may be passed inside.
-    assert_eq!(instances.enter(&cx, over(Vec::new()), Origin(2)), Ok(1));
+    assert_eq!(
+        instances.enter(&cx, PRINTER, over(Vec::new()), Origin(2)),
+        Ok(1)
+    );
     // One that captures a function value may not.
     assert_eq!(
-        instances.enter(&cx, over_function.clone(), Origin(8)),
+        instances.enter(&cx, PRINTER, over_function.clone(), Origin(8)),
         Err(LowerError::LambdaOverAFunctionValue {
             call: Origin(8),
             lambda: Origin(3),
@@ -1102,13 +1152,13 @@ fn an_instance_and_a_global_of_a_like_name_do_not_meet() {
     for term in [nat, list_nat] {
         let value = closed(&cx, term);
         let made = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(), f, &[value], &[]));
-        ok(instances.enter(&cx, made, Origin(1)));
+        ok(instances.enter(&cx, PRINTER, made, Origin(1)));
     }
     let plain = Instance {
         global: f_1,
         args: Vec::new(),
     };
-    ok(instances.enter(&cx, plain.clone(), Origin(1)));
+    ok(instances.enter(&cx, PRINTER, plain.clone(), Origin(1)));
     let second = instances.instance(1).cloned();
     let Some(second) = second else {
         panic!("no second instance");
@@ -1135,7 +1185,7 @@ fn a_main_over_a_world_of_its_own_is_refused() {
             assert!(lib.cx.signature().builtins().world.is_some());
             let main = lib.def("main", "main");
             assert!(matches!(
-                main_of(lib.cx, lib.levels, &lib.info, main),
+                main_of(lib.cx, lib.levels, &lib.info, &no_name, main),
                 Err(LowerError::WrongMain { .. })
             ));
         },

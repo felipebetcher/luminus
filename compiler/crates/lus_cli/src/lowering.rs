@@ -4,7 +4,7 @@
 //! and the terms. Only the elaboration knows the places and the names, so the
 //! text of each error is made here.
 
-use lus_backend::lower::{CaptureKey, ClosureKey, Instance, InstanceArg, LowerError, NoLayout};
+use lus_backend::lower::{LowerError, NoLayout};
 use lus_backend::rir::{CType, Ty};
 use lus_core::ids::{GlobalId, Origin, TermId};
 use lus_diag::codes::{self, Code};
@@ -66,18 +66,28 @@ pub(crate) fn diagnostic(
         ),
         LowerError::PolymorphicRecursion {
             call,
-            building,
-            asked,
-        } => Diagnostic::new(code, at(*call), "")
-            .with_data("building", Data::str(instance(global_name, building)))
-            .with_data("asked", Data::str(instance(global_name, asked))),
-        LowerError::GrowingChain { call, first, asked } => Diagnostic::new(
+            building_text,
+            asked_text,
+            ..
+        } => Diagnostic::new(
+            code,
+            at(*call),
+            format!("`{building_text}` calls `{asked_text}`"),
+        )
+        .with_data("building", Data::str(building_text.clone()))
+        .with_data("asked", Data::str(asked_text.clone())),
+        LowerError::GrowingChain {
+            call,
+            first_text,
+            asked_text,
+            ..
+        } => Diagnostic::new(
             code,
             at(*call),
             "the chain of instances grows past the depth monomorphization allows",
         )
-        .with_data("first", Data::str(instance(global_name, first)))
-        .with_data("asked", Data::str(instance(global_name, asked))),
+        .with_data("first", Data::str(first_text.clone()))
+        .with_data("asked", Data::str(asked_text.clone())),
         LowerError::SymbolHasTwoTypes {
             origin,
             declared,
@@ -89,9 +99,43 @@ pub(crate) fn diagnostic(
             .with_data("declared", Data::str(global_name(*declared)))
             .with_data("first", Data::str(c_signature(first)))
             .with_data("second", Data::str(c_signature(second))),
-        LowerError::WrongMain { origin, found } => Diagnostic::new(code, at(*origin), "")
-            .with_data("type", Data::str(term(run, *found)))
+        LowerError::WrongMain {
+            origin, found_text, ..
+        } => Diagnostic::new(code, at(*origin), "")
+            .with_data("type", Data::str(found_text.clone()))
             .with_data("expected", Data::str(MAIN_TYPE)),
+        LowerError::CapturesStored {
+            origin,
+            captures,
+            names,
+            place,
+        } => {
+            let listed: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
+            let made = Diagnostic::new(
+                code,
+                at(*origin),
+                format!(
+                    "this lambda captures {} at runtime, and it is put where a function \
+                     is a code address: only a named function or a lambda with no runtime \
+                     capture may go there",
+                    listed.join(", ")
+                ),
+            )
+            .with_data(
+                "captures",
+                Data::List(names.iter().map(|name| Data::str(name.clone())).collect()),
+            )
+            .with_note(
+                at(*place),
+                "it is put here: a field, a result, the value of a `match` or a state of a `loop`",
+            );
+            captures
+                .iter()
+                .zip(names.iter())
+                .fold(made, |made, (bound, name)| {
+                    made.with_note(at(*bound), format!("`{name}` is bound here"))
+                })
+        }
         LowerError::TooDeep { origin } => Diagnostic::new(
             code,
             at(*origin),
@@ -157,44 +201,6 @@ fn no_layout_message(
     }
 }
 
-/// An instance as `name(arg, ...)`: `_` for a binder the instance does not
-/// depend on, the number of a type key, or the closure passed. The key of a
-/// type is a number of the lowering's own table, which does not outlive it,
-/// so the type itself cannot be written here.
-fn instance(global_name: &dyn Fn(GlobalId) -> String, instance: &Instance) -> String {
-    let name = global_name(instance.global);
-    if instance.args.iter().all(|arg| *arg == InstanceArg::Plain) {
-        return name;
-    }
-    let args: Vec<String> = instance
-        .args
-        .iter()
-        .map(|arg| match arg {
-            InstanceArg::Plain => "_".to_string(),
-            InstanceArg::Type(key) => format!("type #{}", key.index()),
-            InstanceArg::Closure(closure) => closure_text(closure),
-        })
-        .collect();
-    format!("{name}({})", args.join(", "))
-}
-
-/// A closure of an instance: a code address, or a lambda and what it captures.
-fn closure_text(closure: &ClosureKey) -> String {
-    match closure {
-        ClosureKey::Named => "a named function".to_string(),
-        ClosureKey::Lambda { captures, .. } => {
-            let captures: Vec<String> = captures
-                .iter()
-                .map(|capture| match capture {
-                    CaptureKey::Type(key) => format!("type #{}", key.index()),
-                    CaptureKey::Closure { key, .. } => closure_text(key),
-                })
-                .collect();
-            format!("a lambda capturing [{}]", captures.join(", "))
-        }
-    }
-}
-
 /// The C type of a symbol as `(params) -> result`. A struct or a variant is
 /// written by its number: the program that would name it was not made.
 fn c_signature((params, result): &(Vec<CType>, Option<CType>)) -> String {
@@ -220,7 +226,6 @@ fn c_type(ctype: CType) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lus_backend::lower::InstanceArg;
     use lus_backend::rir::{LayoutId, VariantId};
 
     #[test]
@@ -237,34 +242,5 @@ mod tests {
             None,
         );
         assert_eq!(c_signature(&second), "(i64, code, struct ?2, variant ?1)");
-    }
-
-    #[test]
-    fn an_instance_that_fixes_nothing_is_its_name() {
-        let name = |_: GlobalId| "vec.new".to_string();
-        let plain = Instance {
-            global: GlobalId::new(3),
-            args: vec![InstanceArg::Plain],
-        };
-        assert_eq!(instance(&name, &plain), "vec.new");
-        let fixed = Instance {
-            global: GlobalId::new(3),
-            args: vec![
-                InstanceArg::Plain,
-                InstanceArg::Closure(ClosureKey::Named),
-                InstanceArg::Closure(ClosureKey::Lambda {
-                    term: TermId::new(0),
-                    origin: Origin(1),
-                    captures: vec![CaptureKey::Closure {
-                        key: ClosureKey::Named,
-                        origin: Origin(2),
-                    }],
-                }),
-            ],
-        };
-        assert_eq!(
-            instance(&name, &fixed),
-            "vec.new(_, a named function, a lambda capturing [a named function])"
-        );
     }
 }

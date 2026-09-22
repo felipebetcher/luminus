@@ -11,8 +11,8 @@ use std::path::Path;
 
 use lus_backend::lower::erase::{
     Callee, MatchKind, Presence, Scope, binder_exists, binder_presence, call_presences,
-    ctor_fields, global_exists, let_presence, match_kind, presence, runtime_position_check,
-    state_exists, state_presence,
+    ctor_fields, erased_scrutinee, global_exists, let_presence, match_kind, presence,
+    runtime_position_check, state_exists, state_presence,
 };
 use lus_backend::lower::types::TypeKeys;
 use lus_backend::lower::{Instance, InstanceArg, LowerError};
@@ -730,6 +730,34 @@ fn an_unknown_or_an_erased_variable_is_refused_in_a_runtime_position() {
         assert_eq!(runtime_position_check(lib.cx, &scope, empty), Ok(()));
         assert_eq!(runtime_position_check(lib.cx, &scope, leaves), Ok(()));
         assert_eq!(runtime_position_check(lib.cx, &scope, number), Ok(()));
+    });
+}
+
+#[test]
+fn a_path_rooted_at_an_erased_binder_holds_nothing_to_read() {
+    with_run(&["std/prelude.lus", "std/machine.lus"], None, |lib| {
+        let u64_value = Value::Rigid(lus_core::value::Head::Global(lib.global("u64")), Vec::new());
+        let mut scope = Scope::new();
+        scope.bind(u64_value.clone(), Mark::Erased, Presence::Erased);
+        scope.bind(u64_value, Mark::Many, Presence::Leaves);
+        // Index 1 is the erased binder, index 0 the one that exists.
+        let erased = lib.add(Term::Var(Ix(1)));
+        let leaves = lib.add(Term::Var(Ix(0)));
+        let field = lib.add(Term::Proj(erased, 0, Name(0)));
+        let deeper = lib.add(Term::Proj(field, 1, Name(0)));
+        let args = lib.cx.store_mut().add_terms(&[leaves]);
+        let call = lib.add(Term::App(deeper, args));
+        let of_leaves = lib.add(Term::Proj(leaves, 0, Name(0)));
+        let args = lib.cx.store_mut().add_terms(&[erased]);
+        let over = lib.add(Term::App(leaves, args));
+        assert!(erased_scrutinee(lib.cx, &scope, erased));
+        assert!(erased_scrutinee(lib.cx, &scope, field));
+        assert!(erased_scrutinee(lib.cx, &scope, deeper));
+        assert!(erased_scrutinee(lib.cx, &scope, call));
+        assert!(!erased_scrutinee(lib.cx, &scope, leaves));
+        assert!(!erased_scrutinee(lib.cx, &scope, of_leaves));
+        // An erased argument is never lowered, so it says nothing of the call.
+        assert!(!erased_scrutinee(lib.cx, &scope, over));
     });
 }
 

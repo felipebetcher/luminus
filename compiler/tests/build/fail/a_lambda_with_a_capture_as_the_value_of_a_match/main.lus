@@ -1,0 +1,24 @@
+// A lambda that captures a runtime u64, as the value of a `match`.
+//
+// The branches of a `match` meet in one value, and a function value there is
+// a code address, as in a field or a result (lang.md 5). The first branch
+// gives a lambda that captures `offset`, so the build refuses it with
+// LUS6007. The second gives a named function, which is a code address.
+
+import effects (World, puts);
+
+halve_it = function (* x: u64) -> u64 {
+    x / 2;
+};
+
+main = function (1 world: World) -> World {
+    offset: u64 = 6;
+    f: function (* x: u64) -> u64 = match 1 < 2 {
+        yes(_) => function (x) { x / 2 + offset / 2; },   //~ ERROR LUS6007
+        no(_) => halve_it,
+    };
+    match f(20) == 13 {
+        yes(_) => puts(world, "thirteen"),
+        no(_) => puts(world, "not thirteen"),
+    };
+};

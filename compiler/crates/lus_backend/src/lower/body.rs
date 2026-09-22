@@ -43,11 +43,11 @@ use lus_core::term::{FixKind, Range, Term};
 use lus_core::value::{Closure, Env, Value};
 
 use super::erase::{
-    Callee, MatchKind, Presence, Scope, call_presences, core_error, ctor_fields, let_presence,
-    match_kind, open_fields, presence, runtime_position_check, state_presence, tuple_fields,
+    Callee, MatchKind, Presence, Scope, call_presences, core_error, erased_scrutinee, let_presence,
+    match_kind, open_fields, presence, runtime_position_check, state_presence,
 };
 use super::externs::{ExternArg, ExternCall, Externs, Plan, Row};
-use super::instance::{Instances, main_of};
+use super::instance::{Instances, Printer, main_of};
 use super::leaves::{LeafError, Leaves};
 use super::names::rewrite;
 use super::types::children;
@@ -69,7 +69,7 @@ pub fn lower_program(
     global_name: &dyn Fn(GlobalId) -> String,
     main: GlobalId,
 ) -> Result<Program, Vec<LowerError>> {
-    main_of(cx, levels, info, main).map_err(|error| vec![error])?;
+    main_of(cx, levels, info, names, main).map_err(|error| vec![error])?;
     let instances = Instances::new(cx).map_err(|error| vec![error])?;
     let externs = Externs::new(cx, global_name);
     let mut leaves = Leaves::new();
@@ -83,6 +83,8 @@ pub fn lower_program(
         externs,
         scope: Scope::new(),
         origins: BTreeMap::new(),
+        binder_names: BTreeMap::new(),
+        lambda_captures: BTreeMap::new(),
         declared: BTreeMap::new(),
         wrappers: BTreeMap::new(),
         recursive: BTreeMap::new(),
@@ -96,9 +98,10 @@ pub fn lower_program(
         global: main,
         args: vec![InstanceArg::Plain],
     };
+    let printer = lowering.printer();
     let number = lowering
         .instances
-        .enter(lowering.cx, first, origin)
+        .enter(lowering.cx, printer, first, origin)
         .map_err(|error| vec![error])?;
     let mut errors = Vec::new();
     while let Some(instance) = lowering.instances.next() {
@@ -156,6 +159,10 @@ struct Declared {
 #[derive(Clone, Debug)]
 struct Closed {
     func: FuncId,
+    /// The function whose address the value holds: `func` itself, or for a
+    /// local function, which has a cycle of its own, a function without a
+    /// cycle that calls it.
+    address: FuncId,
     /// The variables of the scope around it that it captures, in order of
     /// their level.
     captures: Vec<Lvl>,
@@ -194,10 +201,17 @@ enum Fact {
     /// A lambda or a local function, with the variables it captures.
     Lambda { func: FuncId, captures: Vec<Lvl> },
     /// A constructor: the variant and the number of the constructor when the
-    /// type is a variant, and what each field is.
+    /// type is a variant, what each field is, and how many leaves each field
+    /// has by its type.
     Ctor {
         make: Option<(crate::rir::VariantId, u32)>,
         presences: Vec<Presence>,
+        sizes: Vec<usize>,
+    },
+    /// A tuple: what each field is, and how many leaves each has by its type.
+    Tuple {
+        presences: Vec<Presence>,
+        sizes: Vec<usize>,
     },
     /// A field of a record value: where its leaves start and how many.
     Select { start: usize, len: usize },
@@ -255,6 +269,8 @@ enum Exit {
         block: Option<(BlockId, Vec<ValueId>)>,
         types: Vec<Ty>,
         reached: bool,
+        /// The `match` or the `loop` whose value this is.
+        place: Origin,
     },
 }
 
@@ -265,6 +281,10 @@ enum SelfCall {
     Loop {
         header: Option<BlockId>,
         presences: Vec<Presence>,
+        /// How many leaves each state has by its type.
+        sizes: Vec<usize>,
+        /// Where the loop is written.
+        place: Origin,
     },
     /// The name of a local function, inside its own body.
     Function {
@@ -306,10 +326,19 @@ struct Walk<'b> {
     built: BTreeMap<TermId, Closed>,
     results: Vec<Ty>,
     cycle: Option<u32>,
+    /// What the function's result is written at: its result type, or the
+    /// lambda when it writes none.
+    result_place: Origin,
 }
 
 impl<'b> Walk<'b> {
-    fn new(out: Out<'b>, base: Lvl, results: Vec<Ty>, cycle: Option<u32>) -> Walk<'b> {
+    fn new(
+        out: Out<'b>,
+        base: Lvl,
+        results: Vec<Ty>,
+        cycle: Option<u32>,
+        result_place: Origin,
+    ) -> Walk<'b> {
         Walk {
             out,
             tape: Vec::new(),
@@ -324,6 +353,7 @@ impl<'b> Walk<'b> {
             built: BTreeMap::new(),
             results,
             cycle,
+            result_place,
         }
     }
 
@@ -422,12 +452,14 @@ impl<'b> Walk<'b> {
         Ok(())
     }
 
-    /// Adds an exit where values meet in a block of these leaves.
-    fn join(&mut self, types: Vec<Ty>) -> usize {
+    /// Adds an exit where values meet in a block of these leaves, the value
+    /// of the `match` or the `loop` at `place`.
+    fn join(&mut self, types: Vec<Ty>, place: Origin) -> usize {
         self.exits.push(Exit::Join {
             block: None,
             types,
             reached: false,
+            place,
         });
         self.exits.len().saturating_sub(1)
     }
@@ -435,6 +467,15 @@ impl<'b> Walk<'b> {
     /// True when the exit is the function's return.
     fn returns(&self, exit: usize) -> bool {
         matches!(self.exits.get(exit), Some(Exit::Return))
+    }
+
+    /// What a value sent to an exit is put in: the function's result, or
+    /// the value of a `match` or a `loop`.
+    fn place_of(&self, exit: usize) -> Option<Origin> {
+        match self.exits.get(exit)? {
+            Exit::Return => Some(self.result_place),
+            Exit::Join { place, .. } => Some(*place),
+        }
     }
 
     /// Sends a value in tail position to its exit. The block ends.
@@ -450,12 +491,19 @@ impl<'b> Walk<'b> {
         let planning = self.planning();
         let (target, types) = match self.exits.get_mut(exit) {
             Some(Exit::Return) => {
+                if !planning && leaves.len() != self.results.len() {
+                    return Err(internal(
+                        origin,
+                        "a value returned with other leaves than the result's type",
+                    ));
+                }
                 return self.end(End::Return(leaves), origin);
             }
             Some(Exit::Join {
                 block,
                 types,
                 reached,
+                ..
             }) => {
                 *reached = true;
                 (block.as_ref().map(|(block, _)| *block), types.clone())
@@ -465,6 +513,12 @@ impl<'b> Walk<'b> {
         if planning {
             self.live = false;
             return Ok(());
+        }
+        if leaves.len() != types.len() {
+            return Err(internal(
+                origin,
+                "a value joined with other leaves than the join's type",
+            ));
         }
         let target = match target {
             Some(block) => block,
@@ -535,6 +589,11 @@ struct Lowering<'a> {
     scope: Scope,
     /// Where the variable at each level was bound, for the errors.
     origins: BTreeMap<u32, Origin>,
+    /// The name of the variable at each level, for the errors.
+    binder_names: BTreeMap<u32, Name>,
+    /// Where each capture of a lambda is bound and its name, by the body of
+    /// the lambda, as its closure names it.
+    lambda_captures: BTreeMap<TermId, (Vec<Origin>, Vec<String>)>,
     /// The function of each instance, by its number.
     declared: BTreeMap<u32, Declared>,
     /// The function that takes the address of a function of a cycle.
@@ -551,7 +610,7 @@ struct Lowering<'a> {
     current: GlobalId,
 }
 
-impl Lowering<'_> {
+impl<'a> Lowering<'a> {
     // ---- jobs ------------------------------------------------------------------
 
     /// Lowers one instance of a definition into its function.
@@ -586,25 +645,35 @@ impl Lowering<'_> {
         let whole = decl
             .body
             .ok_or_else(|| internal(origin, "a definition with no body"))?;
-        let body = match self.cx.store().term(whole) {
+        let (body, names) = match self.cx.store().term(whole) {
             Some(Term::Lam(telescope, body)) => {
                 if self.cx.store().telescope_len(telescope) as usize != instance.args.len() {
                     return Err(internal(origin, "a body whose binders are not its type's"));
                 }
-                body
+                (body, self.telescope_names(telescope, origin)?)
             }
-            Some(_) if instance.args.is_empty() => whole,
+            Some(_) if instance.args.is_empty() => (whole, Vec::new()),
             _ => return Err(internal(origin, "a function whose body is no function")),
+        };
+        let result_place = match self.cx.store().term(decl.ty) {
+            Some(Term::Pi(_, result)) => self.origin(result),
+            _ => origin,
         };
         let (scope, _) = Scope::of_instance(self.cx, self.levels, self.instances.keys(), instance)?;
 
         self.scope = scope.clone();
         self.bound_at(Lvl(0), scope.len(), origin);
+        // The placeholder is at level 0, and the binders follow it.
+        for (place, name) in names.iter().enumerate() {
+            self.binder_names
+                .insert(count(place).saturating_add(1), *name);
+        }
         let mut plan = Walk::new(
             Out::Plan(leaves),
             Lvl(0),
             declared.results.clone(),
             declared.cycle,
+            result_place,
         );
         self.lower(&mut plan, body, Tail::To(0), 0)?;
         let tape = std::mem::take(&mut plan.tape);
@@ -620,6 +689,7 @@ impl Lowering<'_> {
             Lvl(0),
             declared.results.clone(),
             declared.cycle,
+            result_place,
         );
         emit.tape = tape;
         let flat: Vec<Ty> = declared.params.iter().flatten().copied().collect();
@@ -646,24 +716,29 @@ impl Lowering<'_> {
     /// captures first, then its own parameters (`lang.md` 5). It is built
     /// while the function around it is being planned, in the scope where it
     /// is written, and gives the function, its captures and its closure.
+    ///
+    /// A local function calls itself, so it is a recursion cycle of its own
+    /// and a call of its name in tail position is a jump (`lang.md` 5),
+    /// whether the body around it calls it or passes it on as a value. Its
+    /// address is then a function without a cycle that calls it, as for a
+    /// global of a cycle.
     fn closed_job(
         &mut self,
         leaves: &mut Leaves,
         term: TermId,
-        direct: bool,
         rec: u32,
     ) -> Result<Closed, LowerError> {
         let origin = self.origin(term);
         let len = self.scope.len();
         let defs = self.cx.def_count();
         let depth = self.scope.depth();
-        let (telescope, body, fix, pi) = match self.cx.store().term(term) {
+        let (telescope, body, fix, pi, result_place) = match self.cx.store().term(term) {
             Some(Term::Lam(telescope, body)) => {
                 let ty = self.type_here(term, origin)?;
                 let Value::Pi(pi) = ty else {
                     return Err(internal(origin, "a lambda whose type is no function type"));
                 };
-                (telescope, body, None, pi)
+                (telescope, body, None, pi, origin)
             }
             Some(Term::Fix(id)) => {
                 let data =
@@ -674,10 +749,18 @@ impl Lowering<'_> {
                 let Value::Pi(pi) = ty.clone() else {
                     return Err(internal(origin, "a local function of no binder"));
                 };
-                (data.telescope, data.body, Some((id, ty)), pi)
+                let result_place = self.origin(data.result);
+                (
+                    data.telescope,
+                    data.body,
+                    Some((ty, data.name)),
+                    pi,
+                    result_place,
+                )
             }
             _ => return Err(internal(origin, "a closure that is no function")),
         };
+        let names = self.telescope_names(telescope, origin)?;
         let binders = self.open_binders(telescope, &pi.env, None, origin)?;
         let arity = count(binders.len());
         let fresh: Vec<Value> = (0..arity)
@@ -688,7 +771,7 @@ impl Lowering<'_> {
         let under = Lvl(depth.0.saturating_add(arity));
         let results = self.leaves_of(leaves, under, &result, origin)?;
         let cycle = match fix {
-            Some(_) if direct => {
+            Some(_) => {
                 let number = self
                     .cx
                     .signature()
@@ -697,16 +780,23 @@ impl Lowering<'_> {
                 self.local_cycles = self.local_cycles.saturating_add(1);
                 Some(number)
             }
-            _ => None,
+            None => None,
         };
         let presences: Vec<Presence> = binders.iter().map(|(_, _, presence)| *presence).collect();
 
         // The planning pass finds the captures.
-        let mut plan = Walk::new(Out::Plan(leaves), depth, results.clone(), cycle);
-        self.bind_binders(&binders, origin);
-        if let Some((_, ty)) = &fix {
+        let mut plan = Walk::new(
+            Out::Plan(leaves),
+            depth,
+            results.clone(),
+            cycle,
+            result_place,
+        );
+        self.bind_binders(&binders, &names, origin);
+        if let Some((ty, name)) = &fix {
             let level = self.scope.bind(ty.clone(), Mark::Many, Presence::Erased);
             self.origins.insert(level.0, origin);
+            self.binder_names.insert(level.0, *name);
             plan.selves.push((
                 level,
                 SelfCall::Function {
@@ -753,7 +843,13 @@ impl Lowering<'_> {
             .builder_mut()
             .function(func)
             .map_err(|_| internal(origin, "the runtime IR refused to open a function"))?;
-        let mut emit = Walk::new(Out::Emit(function), depth, results.clone(), cycle);
+        let mut emit = Walk::new(
+            Out::Emit(function),
+            depth,
+            results.clone(),
+            cycle,
+            result_place,
+        );
         emit.tape = tape;
         let (entry, values) = emit.new_block(&params, origin)?;
         emit.resume(Some(entry), origin)?;
@@ -765,13 +861,13 @@ impl Lowering<'_> {
             let taken = split(&mut rest, tys.len(), Presence::Leaves, origin)?;
             emit.bind(*level, taken);
         }
-        self.bind_binders(&binders, origin);
+        self.bind_binders(&binders, &names, origin);
         for (place, (_, _, presence)) in binders.iter().enumerate() {
             let level = Lvl(depth.0.saturating_add(count(place)));
             let size = own.get(place).map_or(0, Vec::len);
             emit.bind(level, split(&mut rest, size, *presence, origin)?);
         }
-        if let Some((_, ty)) = &fix {
+        if let Some((ty, _)) = &fix {
             let level = self.scope.bind(ty.clone(), Mark::Many, Presence::Erased);
             emit.selves.push((
                 level,
@@ -809,8 +905,16 @@ impl Lowering<'_> {
             origin,
             &captured,
         )?;
+        let texts = captures.iter().map(|level| self.name_at(*level)).collect();
+        let bound = captured.iter().map(|(_, bound)| *bound).collect();
+        self.lambda_captures.insert(body, (bound, texts));
+        let address = match cycle {
+            Some(_) => self.wrapper(leaves, func, &params, &results, origin)?,
+            None => func,
+        };
         Ok(Closed {
             func,
+            address,
             captures,
             key,
         })
@@ -818,10 +922,47 @@ impl Lowering<'_> {
 
     /// Brings the binders of a lambda or a local function into scope, with
     /// no leaves bound yet.
-    fn bind_binders(&mut self, binders: &[(Value, Mark, Presence)], origin: Origin) {
-        for (ty, mark, presence) in binders {
+    fn bind_binders(
+        &mut self,
+        binders: &[(Value, Mark, Presence)],
+        names: &[Name],
+        origin: Origin,
+    ) {
+        for (place, (ty, mark, presence)) in binders.iter().enumerate() {
             let level = self.scope.bind(ty.clone(), *mark, *presence);
             self.origins.insert(level.0, origin);
+            if let Some(name) = names.get(place) {
+                self.binder_names.insert(level.0, *name);
+            }
+        }
+    }
+
+    /// The name of each binder of a telescope, in order.
+    fn telescope_names(
+        &self,
+        telescope: lus_core::ids::TelescopeId,
+        origin: Origin,
+    ) -> Result<Vec<Name>, LowerError> {
+        self.cx
+            .store()
+            .telescope(telescope)
+            .map(|binders| binders.iter().map(|binder| binder.name).collect())
+            .ok_or_else(|| internal(origin, "a telescope the store does not hold"))
+    }
+
+    /// The name of the variable at a level, as the source wrote it, or `_`
+    /// when the walk has none for it.
+    fn name_at(&self, level: Lvl) -> String {
+        self.binder_names
+            .get(&level.0)
+            .map_or_else(|| "_".to_string(), |name| (self.names)(*name))
+    }
+
+    /// The texts of the errors are written with the names the caller gave.
+    fn printer(&self) -> Printer<'a> {
+        Printer {
+            names: self.names,
+            global_name: self.global_name,
         }
     }
 
@@ -963,33 +1104,44 @@ impl Lowering<'_> {
         if declared.cycle.is_none() {
             return Ok(declared.func);
         }
-        if let Some(found) = self.wrappers.get(&declared.func) {
+        let flat: Vec<Ty> = declared.params.iter().flatten().copied().collect();
+        self.wrapper(leaves, declared.func, &flat, &declared.results, origin)
+    }
+
+    /// The function without a cycle that calls `func` with its parameters
+    /// and returns what it gives: the address of a function of a cycle, made
+    /// once for each.
+    fn wrapper(
+        &mut self,
+        leaves: &mut Leaves,
+        func: FuncId,
+        params: &[Ty],
+        results: &[Ty],
+        origin: Origin,
+    ) -> Result<FuncId, LowerError> {
+        if let Some(found) = self.wrappers.get(&func) {
             return Ok(*found);
         }
         let name = leaves
             .builder()
             .program()
-            .function(declared.func)
+            .function(func)
             .map(|function| format!("{}_dcode", function.name))
             .ok_or_else(|| internal(origin, "a function the program does not hold"))?;
         let refused = |_| internal(origin, "the runtime IR refused the address of a function");
         let builder = leaves.builder_mut();
-        let func = builder
-            .declare_function(&name, declared.results.clone())
+        let made = builder
+            .declare_function(&name, results.to_vec())
             .map_err(refused)?;
-        let mut function = builder.function(func).map_err(refused)?;
-        let flat: Vec<Ty> = declared.params.iter().flatten().copied().collect();
-        let (_, params) = function.block(&flat).map_err(refused)?;
-        let results = function
-            .op(Op::Call {
-                func: declared.func,
-                args: params,
-            })
+        let mut function = builder.function(made).map_err(refused)?;
+        let (_, values) = function.block(params).map_err(refused)?;
+        let given = function
+            .op(Op::Call { func, args: values })
             .map_err(refused)?;
-        function.end(End::Return(results)).map_err(refused)?;
+        function.end(End::Return(given)).map_err(refused)?;
         function.finish().map_err(refused)?;
-        self.wrappers.insert(declared.func, func);
-        Ok(func)
+        self.wrappers.insert(func, made);
+        Ok(made)
     }
 
     // ---- the walk ------------------------------------------------------------------
@@ -1013,6 +1165,15 @@ impl Lowering<'_> {
         let rec = rec.saturating_add(1);
         if w.planning() {
             runtime_position_check(self.cx, &self.scope, term)?;
+            // A function value in tail position is the result of the function
+            // or the value of a `match` or a `loop`, where a function is a
+            // code address (`lang.md` 5).
+            if let Tail::To(exit) = tail {
+                let place = w
+                    .place_of(exit)
+                    .ok_or_else(|| internal(origin, "a value sent to no exit"))?;
+                self.check_stored(w, term, place, rec)?;
+            }
         }
         let node = self
             .cx
@@ -1149,7 +1310,10 @@ impl Lowering<'_> {
                             &fresh,
                             &[],
                         )?;
-                        let number = self.instances.enter(self.cx, instance.clone(), origin)?;
+                        let printer = self.printer();
+                        let number =
+                            self.instances
+                                .enter(self.cx, printer, instance.clone(), origin)?;
                         let declared = self.declare(leaves, number, &instance)?;
                         let func = self.address_of(leaves, &declared, origin)?;
                         w.tape.push(Fact::Address(func));
@@ -1290,7 +1454,10 @@ impl Lowering<'_> {
                 &values,
                 &closures,
             )?;
-            let number = self.instances.enter(self.cx, instance.clone(), origin)?;
+            let printer = self.printer();
+            let number = self
+                .instances
+                .enter(self.cx, printer, instance.clone(), origin)?;
             let Out::Plan(leaves) = &mut w.out else {
                 return Err(disagree(origin));
             };
@@ -1400,12 +1567,40 @@ impl Lowering<'_> {
                         .unwrap_or(ClosureKey::Named),
                 ))
             }
-            Some(Term::Lam(..)) => Ok(Some(self.build_closed(w, term, false, rec)?.key)),
+            Some(Term::Lam(..)) => Ok(Some(self.build_closed(w, term, rec)?.key)),
             Some(Term::Fix(id)) if self.fix_kind(id, origin)? == FixKind::Function => {
-                Ok(Some(self.build_closed(w, term, false, rec)?.key))
+                Ok(Some(self.build_closed(w, term, rec)?.key))
             }
             _ => Ok(None),
         }
+    }
+
+    /// LUS6007: a function value put in a field, a result, the value of a
+    /// `match` or a state of a `loop` is a code address there, so it may
+    /// not be a lambda with runtime captures (`lang.md` 5). A parameter of
+    /// function type is refused at an instance where it was given one. Any
+    /// other function value, a named function or a call's result, is a code
+    /// address already.
+    fn check_stored(
+        &mut self,
+        w: &mut Walk<'_>,
+        term: TermId,
+        place: Origin,
+        rec: u32,
+    ) -> Result<(), LowerError> {
+        let Some(ClosureKey::Lambda {
+            term: body, origin, ..
+        }) = self.closure_of_term(w, term, rec)?
+        else {
+            return Ok(());
+        };
+        let (captures, names) = self.lambda_captures.get(&body).cloned().unwrap_or_default();
+        Err(LowerError::CapturesStored {
+            origin,
+            captures,
+            names,
+            place,
+        })
     }
 
     /// The function of a lambda or of a local function met in the planning
@@ -1414,7 +1609,6 @@ impl Lowering<'_> {
         &mut self,
         w: &mut Walk<'_>,
         term: TermId,
-        direct: bool,
         rec: u32,
     ) -> Result<Closed, LowerError> {
         if let Some(found) = w.built.get(&term) {
@@ -1424,7 +1618,7 @@ impl Lowering<'_> {
         let Out::Plan(leaves) = &mut w.out else {
             return Err(disagree(origin));
         };
-        let closed = self.closed_job(leaves, term, direct, rec)?;
+        let closed = self.closed_job(leaves, term, rec)?;
         w.built.insert(term, closed.clone());
         Ok(closed)
     }
@@ -1439,17 +1633,17 @@ impl Lowering<'_> {
     ) -> Result<Vec<ValueId>, LowerError> {
         let origin = self.origin(term);
         let (func, captures) = if w.planning() {
-            let closed = self.build_closed(w, term, false, rec)?;
+            let closed = self.build_closed(w, term, rec)?;
             for level in &closed.captures {
                 if self.scope.presence(*level) == Some(Presence::Leaves) {
                     w.read(*level);
                 }
             }
             w.tape.push(Fact::Lambda {
-                func: closed.func,
+                func: closed.address,
                 captures: closed.captures.clone(),
             });
-            (closed.func, closed.captures)
+            (closed.address, closed.captures)
         } else {
             match w.take(origin)? {
                 Fact::Lambda { func, captures } => (func, captures),
@@ -1697,17 +1891,26 @@ impl Lowering<'_> {
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
         match call {
-            SelfCall::Loop { header, presences } => {
+            SelfCall::Loop {
+                header,
+                presences,
+                sizes,
+                place,
+            } => {
                 if tail == Tail::No {
                     return Err(internal(
                         origin,
                         "a loop's name called out of tail position",
                     ));
                 }
+                if w.planning() {
+                    self.check_states(w, args, &presences, place, rec)?;
+                }
                 let lowered = self.lower_args(w, args, &presences, origin, rec)?;
                 if !w.live {
                     return Ok(Vec::new());
                 }
+                check_sizes(w, &lowered, &sizes, origin)?;
                 if w.planning() {
                     w.live = false;
                     return Ok(Vec::new());
@@ -1801,12 +2004,31 @@ impl Lowering<'_> {
         if terms.len() != arity.saturating_add(fields) {
             return Err(internal(origin, "a constructor not given every argument"));
         }
-        let (make, presences) = if w.planning() {
+        let (make, presences, sizes) = if w.planning() {
             let params_terms = terms.get(..arity).unwrap_or(&[]);
             let params = self.values_here(params_terms, origin)?;
-            let presences = ctor_fields(self.cx, self.levels, self.scope.depth(), ctor, &params)?;
-            let ty = self.type_here(term, origin)?;
             let depth = self.scope.depth();
+            let fields = open_fields(
+                self.cx,
+                self.levels,
+                decl.fields,
+                Env::empty().extend(params),
+                depth,
+            )
+            .map_err(|error| core_error(origin, error))?;
+            let presences: Vec<Presence> = fields.iter().map(|field| field.presence).collect();
+            let places = self.field_places(decl.fields, origin)?;
+            for ((term, presence), place) in terms
+                .iter()
+                .skip(arity)
+                .zip(presences.iter())
+                .zip(places.iter())
+            {
+                if *presence == Presence::Leaves {
+                    self.check_stored(w, *term, *place, rec)?;
+                }
+            }
+            let ty = self.type_here(term, origin)?;
             let Out::Plan(leaves) = &mut w.out else {
                 return Err(disagree(origin));
             };
@@ -1815,14 +2037,20 @@ impl Lowering<'_> {
                 [Ty::Variant(id)] if several => Some((*id, decl.number)),
                 _ => None,
             };
+            let sizes = self.field_sizes(leaves, &fields, depth, origin)?;
             w.tape.push(Fact::Ctor {
                 make,
                 presences: presences.clone(),
+                sizes: sizes.clone(),
             });
-            (make, presences)
+            (make, presences, sizes)
         } else {
             match w.take(origin)? {
-                Fact::Ctor { make, presences } => (make, presences),
+                Fact::Ctor {
+                    make,
+                    presences,
+                    sizes,
+                } => (make, presences, sizes),
                 _ => return Err(disagree(origin)),
             }
         };
@@ -1832,6 +2060,8 @@ impl Lowering<'_> {
         if !w.live {
             return Ok(Vec::new());
         }
+        let own = lowered.get(arity..).unwrap_or(&[]);
+        check_sizes(w, own, &sizes, origin)?;
         let flat: Vec<ValueId> = lowered.into_iter().flatten().collect();
         let leaves = match make {
             Some((variant, number)) => w.one(
@@ -1857,18 +2087,40 @@ impl Lowering<'_> {
         tail: Tail,
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
-        let presences = if w.planning() {
+        let (presences, sizes) = if w.planning() {
             let value = self.value_here(ty, origin)?;
             let forced = force(self.cx, value).map_err(|error| core_error(origin, error))?;
             let Value::TupleTy(closure, _) = forced else {
                 return Err(internal(origin, "a tuple whose type is no tuple type"));
             };
-            let presences = tuple_fields(self.cx, self.levels, self.scope.depth(), &closure)?;
-            w.tape.push(Fact::Presences(presences.clone()));
-            presences
+            let depth = self.scope.depth();
+            let opened = open_fields(
+                self.cx,
+                self.levels,
+                closure.telescope,
+                closure.env.clone(),
+                depth,
+            )
+            .map_err(|error| core_error(origin, error))?;
+            let presences: Vec<Presence> = opened.iter().map(|field| field.presence).collect();
+            let terms = self.cx.store().terms(fields).to_vec();
+            for (term, presence) in terms.iter().zip(presences.iter()) {
+                if *presence == Presence::Leaves {
+                    self.check_stored(w, *term, origin, rec)?;
+                }
+            }
+            let Out::Plan(leaves) = &mut w.out else {
+                return Err(disagree(origin));
+            };
+            let sizes = self.field_sizes(leaves, &opened, depth, origin)?;
+            w.tape.push(Fact::Tuple {
+                presences: presences.clone(),
+                sizes: sizes.clone(),
+            });
+            (presences, sizes)
         } else {
             match w.take(origin)? {
-                Fact::Presences(presences) => presences,
+                Fact::Tuple { presences, sizes } => (presences, sizes),
                 _ => return Err(disagree(origin)),
             }
         };
@@ -1876,6 +2128,7 @@ impl Lowering<'_> {
         if !w.live {
             return Ok(Vec::new());
         }
+        check_sizes(w, &lowered, &sizes, origin)?;
         let flat = lowered.into_iter().flatten().collect();
         self.finish_value(w, tail, flat, origin)
     }
@@ -1981,6 +2234,47 @@ impl Lowering<'_> {
                 Err(internal(origin, "a field past the end of its record"))
             }
         }
+    }
+
+    /// How many leaves each field of a constructor or a tuple has by its
+    /// type: none for a field that does not exist.
+    fn field_sizes(
+        &mut self,
+        leaves: &mut Leaves,
+        fields: &[super::erase::Field],
+        depth: Lvl,
+        origin: Origin,
+    ) -> Result<Vec<usize>, LowerError> {
+        let above = fields
+            .last()
+            .map_or(depth, |last| Lvl(last.level.0.saturating_add(1)));
+        let mut sizes = Vec::with_capacity(fields.len());
+        for field in fields {
+            sizes.push(if field.presence == Presence::Leaves {
+                self.leaves_of(leaves, above, &field.ty, origin)?.len()
+            } else {
+                0
+            });
+        }
+        Ok(sizes)
+    }
+
+    /// Where each field of a constructor is declared: the type written for
+    /// it.
+    fn field_places(
+        &self,
+        telescope: lus_core::ids::TelescopeId,
+        origin: Origin,
+    ) -> Result<Vec<Origin>, LowerError> {
+        let binders = self
+            .cx
+            .store()
+            .telescope(telescope)
+            .ok_or_else(|| internal(origin, "a telescope the store does not hold"))?;
+        Ok(binders
+            .iter()
+            .map(|binder| self.origin(binder.ty))
+            .collect())
     }
 
     /// The fields of a record type, a tuple type or a type of one
@@ -2104,6 +2398,7 @@ impl Lowering<'_> {
             }
         };
         self.origins.insert(level.0, origin);
+        self.binder_names.insert(level.0, data.name);
         w.bind(level, leaves);
         let body = self.lower(w, data.body, tail, rec);
         self.scope.truncate(len);
@@ -2180,18 +2475,16 @@ impl Lowering<'_> {
     }
 
     /// The scrutinee of a `match` that is no switch: lowered for its leaves
-    /// and what it does, unless it is an erased binding, which a runtime
-    /// `match` takes apart without reading (`lang.md` 1.3 rule 5).
+    /// and what it does, unless it holds nothing to read, a path rooted at an
+    /// erased binder, which a runtime `match` takes apart without reading
+    /// (`lang.md` 1.3 rule 5).
     fn scrutinee(
         &mut self,
         w: &mut Walk<'_>,
         term: TermId,
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
-        if let Some(Term::Var(ix)) = self.cx.store().term(term)
-            && let Some(level) = Lvl::of_index(self.scope.depth(), ix)
-            && self.scope.presence(level) == Some(Presence::Erased)
-        {
+        if erased_scrutinee(self.cx, &self.scope, term) {
             return Ok(Vec::new());
         }
         self.lower(w, term, Tail::No, rec)
@@ -2214,9 +2507,31 @@ impl Lowering<'_> {
             .scope
             .enter_branch(self.cx, self.levels, data, branch)?;
         let fields = entered.fields.clone();
+        let names = self.branch_names(branch, fields.len());
+        for ((level, _), name) in fields.iter().zip(names) {
+            match name {
+                Some(name) => self.binder_names.insert(level.0, name),
+                None => self.binder_names.remove(&level.0),
+            };
+        }
         let result = self.branch_body(w, &fields, leaves, branch.body, origin, tail, rec);
         self.scope.leave_branch(self.cx, entered);
         result
+    }
+
+    /// The name of each field of a branch: as its pattern names it, or as
+    /// its constructor declares it when the pattern gives none.
+    fn branch_names(&self, branch: &lus_core::term::BranchData, count: usize) -> Vec<Option<Name>> {
+        let written = self.cx.store().names(branch.names);
+        let declared: Vec<Name> = branch
+            .ctor
+            .and_then(|ctor| self.cx.signature().ctor(ctor))
+            .and_then(|decl| self.cx.store().telescope(decl.fields))
+            .map(|binders| binders.iter().map(|binder| binder.name).collect())
+            .unwrap_or_default();
+        (0..count)
+            .map(|place| written.get(place).or_else(|| declared.get(place)).copied())
+            .collect()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2313,7 +2628,7 @@ impl Lowering<'_> {
         }
         let exit = match (tail, join) {
             (Tail::To(exit), None) => exit,
-            (Tail::No, Some(types)) => w.join(types),
+            (Tail::No, Some(types)) => w.join(types, origin),
             _ => return Err(disagree(origin)),
         };
         // The blocks of the arms, made before the switch that reaches them.
@@ -2495,14 +2810,16 @@ impl Lowering<'_> {
             .ok_or_else(|| internal(origin, "a local function the store does not hold"))?;
         match (data.kind, args) {
             (FixKind::Loop, Some(args)) => self.lower_loop(w, id, args, origin, tail, rec),
-            (FixKind::Loop, None) => Err(internal(origin, "a loop that is not called")),
+            // A loop with no state is the `Fix` itself, with no call around it.
+            (FixKind::Loop, None) => self.lower_loop(w, id, Range::empty(), origin, tail, rec),
             (FixKind::Function, None) => {
                 let leaves = self.closure_value(w, term, rec)?;
                 self.finish_value(w, tail, leaves, origin)
             }
             (FixKind::Function, Some(args)) => {
                 let (func, captures, presences) = if w.planning() {
-                    let closed = self.build_closed(w, term, true, rec)?;
+                    let closed = self.build_closed(w, term, rec)?;
+
                     for level in &closed.captures {
                         if self.scope.presence(*level) == Some(Presence::Leaves) {
                             w.read(*level);
@@ -2545,6 +2862,26 @@ impl Lowering<'_> {
                 self.finish_value(w, tail, leaves, origin)
             }
         }
+    }
+
+    /// LUS6007 for each state of a `loop` that exists, as the loop starts
+    /// or goes around: a state is a place where a function is a code address
+    /// (`lang.md` 5).
+    fn check_states(
+        &mut self,
+        w: &mut Walk<'_>,
+        args: Range<TermId>,
+        presences: &[Presence],
+        place: Origin,
+        rec: u32,
+    ) -> Result<(), LowerError> {
+        let terms = self.cx.store().terms(args).to_vec();
+        for (term, presence) in terms.iter().zip(presences.iter()) {
+            if *presence == Presence::Leaves {
+                self.check_stored(w, *term, place, rec)?;
+            }
+        }
+        Ok(())
     }
 
     /// What each binder of a local function is at runtime, where it is
@@ -2627,13 +2964,18 @@ impl Lowering<'_> {
                 _ => return Err(disagree(origin)),
             }
         };
+        if w.planning() {
+            self.check_states(w, args, &presences, origin, rec)?;
+        }
         let first = self.lower_args(w, args, &presences, origin, rec)?;
         if !w.live {
             return Ok(Vec::new());
         }
+        let sizes: Vec<usize> = states.iter().map(Vec::len).collect();
+        check_sizes(w, &first, &sizes, origin)?;
         let exit = match (tail, join) {
             (Tail::To(exit), None) => exit,
-            (Tail::No, Some(types)) => w.join(types),
+            (Tail::No, Some(types)) => w.join(types, origin),
             _ => return Err(disagree(origin)),
         };
         let mut header = None;
@@ -2653,17 +2995,30 @@ impl Lowering<'_> {
             values = params;
         }
         let len = self.scope.len();
+        let names = self.telescope_names(data.telescope, origin)?;
         let mut rest = values.as_slice();
-        for ((ty, mark, presence), tys) in binders.iter().zip(states.iter()) {
+        for (place, ((ty, mark, presence), tys)) in binders.iter().zip(states.iter()).enumerate() {
             let level = self.scope.bind(ty.clone(), *mark, *presence);
             self.origins.insert(level.0, origin);
+            if let Some(name) = names.get(place) {
+                self.binder_names.insert(level.0, *name);
+            }
             if !w.planning() {
                 w.bind(level, split(&mut rest, tys.len(), *presence, origin)?);
             }
         }
         let self_ty = self.fix_type(id, origin)?;
         let level = self.scope.bind(self_ty, Mark::Many, Presence::Erased);
-        w.selves.push((level, SelfCall::Loop { header, presences }));
+        self.binder_names.insert(level.0, data.name);
+        w.selves.push((
+            level,
+            SelfCall::Loop {
+                header,
+                presences,
+                sizes,
+                place: origin,
+            },
+        ));
         let body = self.lower(w, data.body, Tail::To(exit), rec);
         w.selves.pop();
         self.scope.truncate(len);
@@ -2968,6 +3323,32 @@ fn split(
             Ok(Some(taken.to_vec()))
         }
     }
+}
+
+/// Checks that each field that was lowered has the leaves its type was
+/// planned with. A field with more would shift every field after it, so a
+/// difference is never let through.
+fn check_sizes(
+    w: &Walk<'_>,
+    lowered: &[Vec<ValueId>],
+    sizes: &[usize],
+    origin: Origin,
+) -> Result<(), LowerError> {
+    if w.planning() {
+        return Ok(());
+    }
+    if lowered.len() != sizes.len()
+        || lowered
+            .iter()
+            .zip(sizes.iter())
+            .any(|(values, size)| values.len() != *size)
+    {
+        return Err(internal(
+            origin,
+            "a field with other leaves than its type was planned with",
+        ));
+    }
+    Ok(())
 }
 
 /// The error of the two passes over one function reading different things,

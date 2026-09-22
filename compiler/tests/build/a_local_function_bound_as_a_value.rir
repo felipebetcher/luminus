@@ -1,0 +1,43 @@
+variant Dec { yes; no; }
+symbol puts(ptr) -> int
+string s0 = "zero"
+string s1 = "not zero"
+
+function main_dmain() -> () {
+b0():
+    v0 = code main_dmain_dlambda_d0_dcode
+    v1 = const 10000000
+    v2 = callcode v0(v1) : (i64) -> (i64)
+    v3 = const 0
+    v4 = equal v2, v3 : Dec
+    switch v4 { yes => b1, no => b2 }
+b1():
+    v5 = string s0
+    v6 = callsymbol puts(v5)
+    return
+b2():
+    v7 = string s1
+    v8 = callsymbol puts(v7)
+    return
+}
+
+function main_dmain_dlambda_d0(v0: i64) -> (i64) cycle 98 {
+b0(v0: i64):
+    v1 = const 0
+    v2 = less v1, v0 : Dec
+    switch v2 { yes => b1, no => b2 }
+b1():
+    v3 = const 1
+    v4 = sub nowrap v0, v3
+    tailcall main_dmain_dlambda_d0(v4)
+b2():
+    return v0
+}
+
+function main_dmain_dlambda_d0_dcode(v0: i64) -> (i64) {
+b0(v0: i64):
+    v1 = call main_dmain_dlambda_d0(v0)
+    return v1
+}
+
+main = main_dmain

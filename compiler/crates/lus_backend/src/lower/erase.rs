@@ -29,7 +29,7 @@
 use lus_core::check::CheckInfo;
 use lus_core::check::nosize::no_size;
 use lus_core::check::typing::{Entered, Locals, enter_branch_at, leave_branch, type_of_at};
-use lus_core::error::CoreError;
+use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, close_body, eval, force};
 use lus_core::ids::{CtorId, FixId, GlobalId, LetId, Lvl, Mark, Origin, TelescopeId, TermId};
 use lus_core::index_unify::{Indices, unify_indices_at};
@@ -638,7 +638,7 @@ pub fn match_kind(
     // A scrutinee in an erased binding holds nothing to read, so its type
     // has no size, or the checker would have refused the match (`lang.md`
     // 1.3 rule 5).
-    if erased_binding(cx, scope, data.scrutinee)
+    if erased_scrutinee(cx, scope, data.scrutinee)
         && !no_size(cx, levels, scope.depth(), &forced, &[], &[])
             .map_err(fail)?
             .is_yes()
@@ -837,14 +837,28 @@ pub fn is_type_or_family(cx: &Cx, depth: Lvl, ty: &Value) -> Result<bool, CoreEr
     }
 }
 
-/// True when a term is a variable whose binder is erased.
-fn erased_binding(cx: &Cx, scope: &Scope, term: TermId) -> bool {
-    let Some(Term::Var(ix)) = cx.store().term(term) else {
-        return false;
-    };
-    Lvl::of_index(scope.depth(), ix)
-        .and_then(|level| scope.presence(level))
-        .is_some_and(|presence| presence == Presence::Erased)
+/// True when a scrutinee holds nothing to read: a variable whose binder is
+/// erased, a field of one at any depth (`pr.same`), or a call of one
+/// (`below(less)`). Such a value is erased, and a runtime `match` takes it
+/// apart without reading it (`lang.md` 1.3 rule 5). Only the head of the
+/// path is followed: an erased variable among the arguments of a call says
+/// nothing, since an argument at an erased binder is never lowered.
+pub fn erased_scrutinee(cx: &Cx, scope: &Scope, term: TermId) -> bool {
+    let mut at = term;
+    // A path is no deeper than the term that holds it, and the store refuses
+    // a term deeper than the checker walks, so the bound is never reached.
+    for _ in 0..MAX_DEPTH {
+        match cx.store().term(at) {
+            Some(Term::Var(ix)) => {
+                return Lvl::of_index(scope.depth(), ix)
+                    .and_then(|level| scope.presence(level))
+                    .is_some_and(|presence| presence == Presence::Erased);
+            }
+            Some(Term::Proj(base, _, _) | Term::App(base, _)) => at = base,
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// Where a term stands, or the checker's place when the store has no record.

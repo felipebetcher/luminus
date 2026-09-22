@@ -7,15 +7,23 @@
 //! `clang` is never skipped. A machine with no `clang` fails these tests with
 //! the driver's message, which says where to put one.
 //!
-//! Write `LUS_BLESS=1` in the environment to record the `.rir` snapshots
-//! again, and read each one against its program before it is kept.
+//! `fail/` holds programs that `lus check` accepts and `lus build` refuses,
+//! each with `//~ ERROR` markers on the lines that owe an error. The build
+//! has to report exactly the codes and lines the markers expect, and what it
+//! writes is the snapshot `NAME.expected` beside the case.
+//!
+//! Write `LUS_BLESS=1` in the environment to record the `.rir` and the
+//! `fail/` snapshots again, and read each one against its program before it
+//! is kept. This is the one test that records the `.rir` files; the test of
+//! the lowering in `lus_backend` only reads them.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use lus_backend::driver::{Clang, RunResult, run};
-use lus_testkit::{repo_root, snapshot};
+use lus_testkit::{expectations, repo_root, snapshot};
 
 /// The programs the command cannot build yet, each with the code of the
 /// first error it gives. The test asserts this list is exact.
@@ -208,6 +216,130 @@ fn dump_rir_of_every_program_is_its_snapshot() {
         if path.is_file() || std::env::var_os("LUS_BLESS").is_some() {
             snapshot(&path, &out);
         }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// Where the programs the build refuses are.
+fn fail_dir() -> PathBuf {
+    cases_dir().join("fail")
+}
+
+/// The name of every program of `fail/`, in order.
+fn fail_cases() -> Vec<String> {
+    let dir = fail_dir();
+    let listing =
+        fs::read_dir(&dir).unwrap_or_else(|error| panic!("cannot read {}: {error}", dir.display()));
+    let mut found: Vec<String> = listing
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().join("main.lus").is_file())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    found.sort();
+    found
+}
+
+/// The text with every path of this machine written from the repository
+/// root, so that a snapshot holds what a run from there prints.
+fn from_the_repository(text: &str) -> String {
+    let root = repo_root().to_string_lossy().into_owned();
+    text.replace(&format!("{root}/"), "")
+}
+
+/// One error as the harness compares it: the file as the repository writes
+/// it, the 1-based line it points at, and its code.
+type Found = (String, u32, String);
+
+/// The file, the line and the code of every error in the text a build wrote.
+/// An error writes `error[CODE]: ...` and the place it points at on the next
+/// line.
+fn errors_of_text(text: &str) -> BTreeSet<Found> {
+    let mut found = BTreeSet::new();
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        let Some(rest) = line.strip_prefix("error[") else {
+            continue;
+        };
+        let Some((code, _)) = rest.split_once(']') else {
+            continue;
+        };
+        let place = lines
+            .next()
+            .and_then(|next| next.split_once("--> "))
+            .map(|(_, place)| place.to_string())
+            .unwrap_or_default();
+        let mut parts = place.rsplitn(3, ':');
+        let _column = parts.next();
+        let number = parts
+            .next()
+            .and_then(|number| number.parse::<u32>().ok())
+            .unwrap_or(0);
+        let file = parts.next().unwrap_or_default().to_string();
+        found.insert((file, number, code.to_string()));
+    }
+    found
+}
+
+/// What the markers of a program of `fail/` expect. A marker that could not
+/// be read is a typo, so the count of `//~` has to be the number read.
+fn markers_of(name: &str) -> BTreeSet<Found> {
+    let path = fail_dir().join(name).join("main.lus");
+    let text = fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+    let expected = expectations(&text);
+    assert_eq!(
+        text.matches("//~").count(),
+        expected.len(),
+        "{name} has a marker that cannot be read"
+    );
+    let file = from_the_repository(&path.to_string_lossy());
+    expected
+        .into_iter()
+        .map(|(line, code)| (file.clone(), line, code))
+        .collect()
+}
+
+#[test]
+fn every_program_of_fail_is_refused_with_what_its_markers_say() {
+    let dir = scratch("refused");
+    let root = std_root();
+    let names = fail_cases();
+    assert!(
+        !names.is_empty(),
+        "no program under {}",
+        fail_dir().display()
+    );
+    let mut failures: Vec<String> = Vec::new();
+    for name in names {
+        let expected = markers_of(&name);
+        if expected.is_empty() {
+            failures.push(format!("{name} has no marker"));
+            continue;
+        }
+        let file = fail_dir()
+            .join(&name)
+            .join("main.lus")
+            .to_string_lossy()
+            .into_owned();
+        let out = dir.join(&name);
+        let out_arg = out.to_string_lossy().into_owned();
+        let (status, stdout, err) = call(&["build", "--root", &root, "-o", &out_arg, &file]);
+        let err = from_the_repository(&err);
+        if status != 1 || !stdout.is_empty() || out.exists() {
+            failures.push(format!(
+                "{name}: a refused build exits with 1 and writes nothing, and this one \
+                 exited with {status}\n{err}"
+            ));
+            continue;
+        }
+        let found = errors_of_text(&err);
+        if found != expected {
+            failures.push(format!(
+                "{name}: the markers expect {expected:?} and the build reported {found:?}\n{err}"
+            ));
+            continue;
+        }
+        snapshot(&fail_dir().join(format!("{name}.expected")), &err);
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }

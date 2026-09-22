@@ -1,14 +1,18 @@
 //! The lowering of whole programs (`lang.md` 5): each program under
 //! `compiler/tests/build/` is checked as `lus check` does, lowered, verified,
-//! written in the text form beside it, and run by the interpreter, which has
-//! to print what its `.expected` says and end with its status.
+//! compared with the text form beside it, and run by the interpreter, which
+//! has to print what its `.expected` says and end with its status.
+//!
+//! The text form is `NAME.rir`, which the test of the command records from
+//! `lus dump rir` (`lus_cli/tests/build.rs`, with `LUS_BLESS=1`). This file
+//! only reads it: one writer, so the two never race to record it.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use lus_backend::layout::Target;
 use lus_backend::lower::{LowerError, lower};
-use lus_backend::rir::interp::{Steps, run};
+use lus_backend::rir::interp::{InterpError, Steps, run};
 use lus_backend::rir::print::print_program;
 use lus_backend::rir::verify::verify;
 use lus_backend::rir::{End, Function, Lay, Op, Program, Ty};
@@ -22,7 +26,7 @@ use lus_core::term::{
 };
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, passes, top};
-use lus_testkit::{repo_root, snapshot, with_big_stack};
+use lus_testkit::{repo_root, with_big_stack};
 
 /// The programs that cannot be lowered yet, each with the code the lowering
 /// gives for it. The test asserts this list is exact.
@@ -165,7 +169,9 @@ fn every_program_lowers_verifies_and_runs_as_expected() {
             continue;
         }
         let text = print_program(&program);
-        snapshot(&cases_dir().join(format!("{name}.rir")), &text);
+        if let Err(message) = same_as_recorded(&name, &text) {
+            failures.push(message);
+        }
         let expected = std::fs::read_to_string(cases_dir().join(format!("{name}.expected")))
             .unwrap_or_default();
         let got = outcome_text(&program);
@@ -184,6 +190,59 @@ fn every_program_lowers_verifies_and_runs_as_expected() {
         waiting, wanted,
         "the list of programs that wait is not exact"
     );
+}
+
+/// Compares the text form of a program with its `.rir`, and says where they
+/// part when they do. The file is never written here.
+fn same_as_recorded(name: &str, text: &str) -> Result<(), String> {
+    let path = cases_dir().join(format!("{name}.rir"));
+    let Ok(recorded) = std::fs::read_to_string(&path) else {
+        return Err(format!(
+            "{name}.rir is missing: record it with `LUS_BLESS=1 cargo test -p lus_cli --test build`"
+        ));
+    };
+    if recorded == text {
+        return Ok(());
+    }
+    let mut message = format!("{name}.rir differs from the program the lowering gives:\n");
+    let recorded_lines: Vec<&str> = recorded.lines().collect();
+    let lines: Vec<&str> = text.lines().collect();
+    let first = recorded_lines
+        .iter()
+        .zip(lines.iter())
+        .position(|(old, new)| old != new)
+        .unwrap_or(recorded_lines.len().min(lines.len()));
+    let end = first + 5;
+    for (at, line) in recorded_lines.iter().enumerate().take(end).skip(first) {
+        message.push_str(&format!("- {:>4} {line}\n", at + 1));
+    }
+    for (at, line) in lines.iter().enumerate().take(end).skip(first) {
+        message.push_str(&format!("+ {:>4} {line}\n", at + 1));
+    }
+    Err(message)
+}
+
+#[test]
+fn a_local_function_bound_as_a_value_calls_itself_with_a_jump() {
+    let Ok(program) = lower_case("a_local_function_bound_as_a_value") else {
+        panic!("a_local_function_bound_as_a_value does not lower");
+    };
+    // The function has a cycle of its own, its self call is a tail call, and
+    // the address `main` calls through is a function with no cycle.
+    let count = function(&program, "main_dmain_dlambda_d0");
+    assert!(count.cycle.is_some());
+    let own = function_index(&program, "main_dmain_dlambda_d0");
+    assert!(count.blocks.iter().any(|block| matches!(
+        &block.end,
+        End::TailCall { func, .. } if func.index() == own
+    )));
+    let address = function(&program, "main_dmain_dlambda_d0_dcode");
+    assert_eq!(address.cycle, None);
+    let text = std::fs::read_to_string(cases_dir().join("a_local_function_bound_as_a_value.rir"))
+        .unwrap_or_default();
+    assert!(text.contains("tailcall main_dmain_dlambda_d0("), "{text}");
+    // Ten million turns in the interpreter, whose frames are bounded.
+    assert_eq!(ran(&program), ("zero\n".to_string(), 0));
 }
 
 #[test]
@@ -642,6 +701,47 @@ fn a_tail_call_in_a_cycle_is_a_tail_call_and_both_functions_carry_the_cycle() {
                 .iter()
                 .any(|inst| matches!(inst.op, Op::Call { .. }))
         );
+    });
+}
+
+#[test]
+fn a_loop_with_no_state_is_a_header_block_and_a_jump_to_it() {
+    with_hand(|hand| {
+        // loop forever() -> World unbounded { forever() }, with no call
+        // around it, as a loop of no state is written in the core.
+        let telescope = hand.cx.store_mut().add_telescope(&[]);
+        let result = hand.world();
+        // The body stands under [world, forever]: forever is 0.
+        let forever = hand.var(0);
+        let body = hand.app(forever, &[]);
+        let fix = hand.cx.store_mut().add_fix(FixData {
+            name: Name(0),
+            kind: FixKind::Loop,
+            telescope,
+            result,
+            body,
+            unfold: Unfold::Opaque,
+        });
+        let at = fix.index() as usize;
+        if hand.info.loop_marks.len() <= at {
+            hand.info.loop_marks.resize(at + 1, Vec::new());
+        }
+        hand.info.loop_marks[at] = Vec::new();
+        let body = hand.add(Term::Fix(fix));
+        let main = hand.main(body);
+        let program = lowered(hand.lower(main));
+        let main = function(&program, "hand_dmain");
+        assert_eq!(main.blocks.len(), 2);
+        let (entry, header) = (&main.blocks[0], &main.blocks[1]);
+        assert!(header.params.is_empty());
+        assert!(matches!(&entry.end, End::Jump { to, args } if to.index() == 1 && args.is_empty()));
+        assert!(
+            matches!(&header.end, End::Jump { to, args } if to.index() == 1 && args.is_empty())
+        );
+        assert!(matches!(
+            run(&program, Target::Arm64Apple, Steps(1000)),
+            Err(InterpError::OutOfSteps)
+        ));
     });
 }
 

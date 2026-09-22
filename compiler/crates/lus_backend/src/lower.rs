@@ -91,6 +91,10 @@ pub enum LowerError {
         building: Instance,
         /// The larger instance the call asks for.
         asked: Instance,
+        /// The instance being built, written `name(type, ..)`.
+        building_text: String,
+        /// The larger instance, written the same way.
+        asked_text: String,
     },
     /// LUS6004 too: a chain of instances of one cycle grew past the depth
     /// `lang.md` 5 fixes, so monomorphization would not end.
@@ -101,6 +105,10 @@ pub enum LowerError {
         first: Instance,
         /// The instance the call asks for.
         asked: Instance,
+        /// The instance the chain started at, written `name(type, ..)`.
+        first_text: String,
+        /// The instance the call asks for, written the same way.
+        asked_text: String,
     },
     /// LUS6006: one C symbol declared with two C types, by two externs of
     /// one name or by one generic extern at two layouts (`lang.md` 5).
@@ -122,6 +130,22 @@ pub enum LowerError {
         origin: Origin,
         /// The type it has.
         found: TermId,
+        /// The type it has, in the surface syntax.
+        found_text: String,
+    },
+    /// LUS6007: a function value with runtime captures put where a function
+    /// is a code address: a field of a constructor or a tuple, the result of
+    /// a function, the value of a `match` or a state of a `loop` (`lang.md`
+    /// 5). Its captures would shift every leaf after it.
+    CapturesStored {
+        /// Where the lambda is written.
+        origin: Origin,
+        /// Where each of its runtime captures is bound, in order.
+        captures: Vec<Origin>,
+        /// The name of each capture, in the same order.
+        names: Vec<String>,
+        /// The field, the result, the `match` or the `loop` it was put in.
+        place: Origin,
     },
     /// LUS9002: a term or a type is nested deeper than the lowering walks.
     /// It is a limit of the compiler, not a fault of the program.
@@ -148,6 +172,7 @@ impl LowerError {
             LowerError::PolymorphicRecursion { .. } | LowerError::GrowingChain { .. } => 6004,
             LowerError::WrongMain { .. } => 6005,
             LowerError::SymbolHasTwoTypes { .. } => 6006,
+            LowerError::CapturesStored { .. } => 6007,
             LowerError::TooDeep { .. } => 9002,
             LowerError::Internal { .. } => 9003,
         }
@@ -292,16 +317,27 @@ mod tests {
             call: Origin(1),
             building: instance.clone(),
             asked: instance.clone(),
+            building_text: String::new(),
+            asked_text: String::new(),
         };
         let chain = LowerError::GrowingChain {
             call: Origin(1),
             first: instance.clone(),
             asked: instance,
+            first_text: String::new(),
+            asked_text: String::new(),
+        };
+        let stored = LowerError::CapturesStored {
+            origin: Origin(1),
+            captures: vec![Origin(2)],
+            names: vec!["offset".to_string()],
+            place: Origin(3),
         };
         let deep = LowerError::TooDeep { origin: Origin(1) };
         let main = LowerError::WrongMain {
             origin: Origin(1),
             found: term,
+            found_text: String::new(),
         };
         let internal = LowerError::Internal {
             origin: Origin::CHECKER,
@@ -321,6 +357,7 @@ mod tests {
         assert_eq!(deep.code(), 9002);
         assert_eq!(main.code(), 6005);
         assert_eq!(symbol.code(), 6006);
+        assert_eq!(stored.code(), 6007);
         assert_eq!(internal.code(), 9003);
     }
 

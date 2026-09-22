@@ -1,0 +1,44 @@
+variant Dec { yes; no; }
+symbol puts(ptr) -> int
+string s0 = "ten"
+string s1 = "not ten"
+
+function main_dmain() -> () {
+b0():
+    v0 = code main_dhalve__it
+    v1 = code main_dmain_dlambda_d0
+    v2 = const 40
+    v3 = call main_dapply_d2(v1, v0, v2)
+    v4 = const 10
+    v5 = equal v3, v4 : Dec
+    switch v5 { yes => b1, no => b2 }
+b1():
+    v6 = string s0
+    v7 = callsymbol puts(v6)
+    return
+b2():
+    v8 = string s1
+    v9 = callsymbol puts(v8)
+    return
+}
+
+function main_dhalve__it(v0: i64) -> (i64) {
+b0(v0: i64):
+    v1 = shr v0, 1
+    return v1
+}
+
+function main_dmain_dlambda_d0(v0: code, v1: i64) -> (i64) {
+b0(v0: code, v1: i64):
+    v2 = callcode v0(v1) : (i64) -> (i64)
+    v3 = shr v2, 1
+    return v3
+}
+
+function main_dapply_d2(v0: code, v1: code, v2: i64) -> (i64) {
+b0(v0: code, v1: code, v2: i64):
+    v3 = callcode v0(v1, v2) : (code, i64) -> (i64)
+    return v3
+}
+
+main = main_dmain
