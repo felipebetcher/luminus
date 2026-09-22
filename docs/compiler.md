@@ -126,12 +126,12 @@ both ways. A difference in behaviour is a checker bug.
 | `x / 2` | `half_u64` | `lshr` by 1 |
 | index in bounds | the `in_bounds` proof | `getelementptr inbounds`, no check |
 | a field path on a `Ptr` | 2.10 | `getelementptr inbounds` on the struct type, never `ptrtoint` |
-| an owned `whole` permission | usage | `noalias` on the pointer parameter |
-| a `frozen` permission | 4.6 | `readonly` |
-| a successful allocation | the `some` branch | `nonnull`, `dereferenceable(n)`, `align` |
+| an owned `whole` permission | usage | nothing. `noalias` was the plan and is not written: a permission follows the value of a pointer, and `eq_ptr` with `cast` moves it to another name of the same address, while LLVM's `noalias` follows where a pointer came from. A program that reads through `p`, learns `p = q`, writes through `q` and reads `p` again was miscompiled with it |
+| a permission written `frozen` over a pointer parameter | 4.6 | `readonly` on the parameter. Not for a part that is a variable: an equation may make it `whole` |
+| a permission or a `Block` over a pointer parameter | section 4 | `nonnull`; `dereferenceable(n)` when it covers a closed number of cells and nothing the function calls may free |
 | no uninitialized value exists | the language | `noundef` |
 | no unwinding | 2.1 | `nounwind` |
-| a total definition | 2.8 | `willreturn`, `mustprogress` |
+| a definition that ends, and calls only definitions that end | 2.8 and the calls of the runtime IR | `willreturn`, `mustprogress`. A call through a function value or of `exit` takes it away: 2.8 counts a loop that may not end against the caller who passes it, so the callee's answer alone is not enough for LLVM |
 | a tail call in a recursion cycle | section 5 | `tailcc` and `musttail` |
 | the tag of a `Dec` | 3.3 | `!range` on the load |
 
