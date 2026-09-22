@@ -9,7 +9,7 @@ string s0 = "out of memory"
 string s1 = "sixty"
 string s2 = "not sixty"
 
-function main_dmain() -> () {
+function main_dmain() -> () total {
 b0():
     v0 = const 3
     v1 = sizeof i64

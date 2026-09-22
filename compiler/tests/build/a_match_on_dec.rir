@@ -5,7 +5,7 @@ string s1 = "not less"
 string s2 = "less"
 string s3 = "not less"
 
-function main_dmain() -> () {
+function main_dmain() -> () total {
 b0():
     v0 = const 3
     v1 = const 5

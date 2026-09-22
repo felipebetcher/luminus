@@ -1,0 +1,21 @@
+// A definition that ends may call a function value that does not.
+//
+// `apply` has no loop and mentions nothing that may not end, so it ends
+// (lang.md 2.8): the lambda that calls `abort` is counted against `main`,
+// which mentions it. At runtime `apply` calls that lambda, and the lambda
+// never returns: `abort` calls `exit`. So whether a function returns depends
+// on what it calls, and `apply`, which calls through a code address, is not
+// known to.
+//
+// It prints `before` and exits with 3.
+
+import effects (World, puts, abort);
+
+apply = function (* f: function (1 world: World) -> Empty, 1 world: World) -> Empty {
+    f(world);
+};
+
+main = function (1 world: World) -> World {
+    world = puts(world, "before");
+    match apply(function (world) { abort(world, 3); }, world) { };
+};

@@ -21,7 +21,7 @@ b2():
     return
 }
 
-function main_dmain_dlambda_d0(v0: i64) -> (i64) cycle 98 {
+function main_dmain_dlambda_d0(v0: i64) -> (i64) total cycle 98 {
 b0(v0: i64):
     v1 = const 0
     v2 = less v1, v0 : Dec
@@ -34,7 +34,7 @@ b2():
     return v0
 }
 
-function main_dmain_dlambda_d0_dcode(v0: i64) -> (i64) {
+function main_dmain_dlambda_d0_dcode(v0: i64) -> (i64) total {
 b0(v0: i64):
     v1 = call main_dmain_dlambda_d0(v0)
     return v1

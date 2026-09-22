@@ -7,7 +7,7 @@ string s1 = "some"
 string s2 = "five"
 string s3 = "not five"
 
-function main_dmain() -> () {
+function main_dmain() -> () total {
 b0():
     v0 = const 2
     v1 = const 3

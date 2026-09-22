@@ -1,0 +1,46 @@
+// A permission follows the value of an address, not the name it was given.
+//
+// `through_q` takes two addresses and the whole permission over the first.
+// It reads through `p`. When `eq_ptr` says that `q` is the same address,
+// `cast` moves the permission over to `q` along that equation (lang.md 3.4),
+// and the function writes 5 through `q`, moves the permission back and reads
+// through `p` again. Both names reach the one cell, so the second read gives
+// 5. An owned `whole` permission over `p` therefore says nothing about what
+// other names of the address the function holds: the compiler writes no
+// `noalias` from it.
+//
+// It prints `five` and exits with 0.
+
+import memory (Ptr, CellPerm, CellState, Fraction, alloc_cell, free_cell, write, read, clear_cell, eq_ptr);
+import effects (World, puts, open_heap, close_heap);
+
+through_q = function (* p: Ptr(u64), * q: Ptr(u64), v: u64, 1 perm: CellPerm(u64, p, init(v), whole))
+    -> tuple (* first: u64, * second: u64, 1 perm: CellPerm(u64, p, uninit, whole)) {
+    (first, first_is, perm) = read(p, perm, copy_u64);
+    match eq_ptr(p, q) {
+        yes(same) => {
+            moved = cast(perm, same, Family: function (at) { CellPerm(u64, at, init(v), whole); });
+            moved = write(q, clear_cell(moved, copy_u64), 5);
+            back = cast(moved, sym(same), Family: function (at) { CellPerm(u64, at, init(5), whole); });
+            (second, second_is, back) = read(p, back, copy_u64);
+            (first, second, clear_cell(back, copy_u64));
+        },
+        no(_) => (first, first, clear_cell(perm, copy_u64)),
+    };
+};
+
+main = function (1 world: World) -> World {
+    (world, heap) = open_heap(world);
+    (heap, cell) = alloc_cell(heap, T: u64);
+    some((p, block, perm)) = cell else {
+        none => close_heap(puts(world, "out of memory"), heap),
+    };
+    perm = write(p, perm, 1);
+    (first, second, perm) = through_q(p, p, perm);
+    heap = free_cell(heap, p, block, perm);
+    world = match second == 5 {
+        yes(_) => puts(world, "five"),
+        no(_) => puts(world, "not five"),
+    };
+    close_heap(world, heap);
+};

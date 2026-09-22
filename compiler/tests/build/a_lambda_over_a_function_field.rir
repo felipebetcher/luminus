@@ -22,7 +22,7 @@ b2():
     return
 }
 
-function main_dhalve__it(v0: i64) -> (i64) {
+function main_dhalve__it(v0: i64) -> (i64) total {
 b0(v0: i64):
     v1 = shr v0, 1
     return v1

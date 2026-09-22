@@ -3,7 +3,7 @@ symbol puts(ptr) -> int
 string s0 = "five"
 string s1 = "not five"
 
-function main_dmain() -> () {
+function main_dmain() -> () total {
 b0():
     v0 = const 5
     v1 = const 5
@@ -30,12 +30,12 @@ b5():
     return
 }
 
-function main_dpick(v0: i64, v1: i64) -> (i64) {
+function main_dpick(v0: i64, v1: i64) -> (i64) total {
 b0(v0: i64, v1: i64):
     return v0
 }
 
-function main_dnever(v0: i64) -> (i64) {
+function main_dnever(v0: i64) -> (i64) total {
 b0(v0: i64):
     unreachable
 }

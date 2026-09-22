@@ -9,7 +9,7 @@ string s0 = "hello"
 string s1 = "world"
 string s2 = "out of memory"
 
-function main_dmain() -> () {
+function main_dmain() -> () total {
 b0():
     v0 = string s0
     v1 = callsymbol puts(v0)
@@ -27,7 +27,7 @@ b2(v6: ptr, v7: i64, v8: i64):
     return
 }
 
-function vec_dnew_d1(v0: i64) -> (Option_ptr_i64_i64) {
+function vec_dnew_d1(v0: i64) -> (Option_ptr_i64_i64) total {
 b0(v0: i64):
     v1 = sizeof i64
     v2 = mul checked v1, v0 : u64_checked
@@ -54,14 +54,14 @@ b6(v10: ptr):
     return v13
 }
 
-function vec_dfree_d2(v0: ptr, v1: i64, v2: i64) -> () {
+function vec_dfree_d2(v0: ptr nonnull, v1: i64, v2: i64) -> () total {
 b0(v0: ptr, v1: i64, v2: i64):
     call prelude_dcast_d3()
     callsymbol free(v0)
     return
 }
 
-function prelude_dcast_d3() -> () {
+function prelude_dcast_d3() -> () total {
 b0():
     return
 }

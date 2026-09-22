@@ -47,13 +47,16 @@ use super::erase::{
     match_kind, open_fields, presence, runtime_position_check, state_presence,
 };
 use super::externs::{ExternArg, ExternCall, Externs, Plan, Row};
+use super::facts::{FactsOf, facts_of, total};
 use super::instance::{Instances, Printer, main_of};
 use super::leaves::{LeafError, Leaves};
 use super::names::rewrite;
 use super::types::children;
 use super::{CaptureKey, ClosureKey, Instance, InstanceArg, LowerError};
 use crate::rir::build::FunctionBuilder;
-use crate::rir::{BlockId, End, FuncId, Lay, LayoutId, Op, Program, StringId, Ty, ValueId};
+use crate::rir::{
+    BlockId, End, FuncId, FunctionFacts, Lay, LayoutId, Op, Program, StringId, Ty, ValueId,
+};
 
 /// Lowers every instance that a runtime position reaches from `main`, each
 /// once, into one program. Every instance that cannot be lowered gives its
@@ -680,6 +683,20 @@ impl<'a> Lowering<'a> {
         drop(plan);
 
         self.scope = scope;
+        let facts = facts_of(
+            self.cx,
+            self.levels,
+            self.names,
+            self.global_name,
+            leaves,
+            &FactsOf {
+                info: self.info,
+                global: instance.global,
+                scope: &self.scope,
+                params: &declared.params,
+                origin,
+            },
+        )?;
         let function = leaves
             .builder_mut()
             .function(declared.func)
@@ -695,6 +712,11 @@ impl<'a> Lowering<'a> {
         let flat: Vec<Ty> = declared.params.iter().flatten().copied().collect();
         let (entry, values) = emit.new_block(&flat, origin)?;
         emit.resume(Some(entry), origin)?;
+        if let Out::Emit(function) = &mut emit.out {
+            function
+                .set_facts(facts)
+                .map_err(|_| internal(origin, "the runtime IR refused the facts of a function"))?;
+        }
         let mut rest = values.as_slice();
         for (place, (tys, presence)) in declared
             .params
@@ -855,6 +877,17 @@ impl<'a> Lowering<'a> {
         emit.resume(Some(entry), origin)?;
         if let (Some(cycle), Out::Emit(function)) = (cycle, &mut emit.out) {
             function.set_cycle(cycle);
+        }
+        // A lambda or a local function is part of the definition it is
+        // written in, and returns when that definition does (`lang.md` 2.8).
+        if let Out::Emit(function) = &mut emit.out {
+            let facts = FunctionFacts {
+                total: total(self.info, self.current),
+                params: Vec::new(),
+            };
+            function
+                .set_facts(facts)
+                .map_err(|_| internal(origin, "the runtime IR refused the facts of a function"))?;
         }
         let mut rest = values.as_slice();
         for (level, tys) in captures.iter().zip(capture_tys.iter()) {
@@ -1135,6 +1168,14 @@ impl<'a> Lowering<'a> {
             .map_err(refused)?;
         let mut function = builder.function(made).map_err(refused)?;
         let (_, values) = function.block(params).map_err(refused)?;
+        // It does nothing but call `func`, so it returns when `func` does:
+        // the facts of the whole program settle that.
+        function
+            .set_facts(FunctionFacts {
+                total: true,
+                params: Vec::new(),
+            })
+            .map_err(refused)?;
         let given = function
             .op(Op::Call { func, args: values })
             .map_err(refused)?;

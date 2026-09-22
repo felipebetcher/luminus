@@ -24,7 +24,7 @@ b2():
     return
 }
 
-function main_dmain_dlambda_d0(v0: i64, v1: i64) -> (i64) {
+function main_dmain_dlambda_d0(v0: i64, v1: i64) -> (i64) total {
 b0(v0: i64, v1: i64):
     v2 = add checked v1, v0 : u64_checked
     switch v2 { value => b1, overflow => b2 }

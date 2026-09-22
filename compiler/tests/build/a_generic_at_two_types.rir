@@ -5,7 +5,7 @@ string s1 = "not forty two"
 string s2 = "null"
 string s3 = "not null"
 
-function main_dmain() -> () {
+function main_dmain() -> () total {
 b0():
     v0 = const 42
     v1 = call main_didentity_d1(v0)
@@ -36,12 +36,12 @@ b5():
     return
 }
 
-function main_didentity_d1(v0: i64) -> (i64) {
+function main_didentity_d1(v0: i64) -> (i64) total {
 b0(v0: i64):
     return v0
 }
 
-function main_didentity_d2(v0: ptr) -> (ptr) {
+function main_didentity_d2(v0: ptr) -> (ptr) total {
 b0(v0: ptr):
     return v0
 }

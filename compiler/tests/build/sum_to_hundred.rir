@@ -3,7 +3,7 @@ symbol puts(ptr) -> int
 string s0 = "5050"
 string s1 = "not 5050"
 
-function main_dmain() -> () {
+function main_dmain() -> () total {
 b0():
     v0 = const 1
     v1 = const 0

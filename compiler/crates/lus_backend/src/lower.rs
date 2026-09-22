@@ -18,6 +18,7 @@ use crate::rir::{CType, Program};
 pub mod body;
 pub mod erase;
 pub mod externs;
+pub mod facts;
 pub mod instance;
 pub mod leaves;
 pub mod names;
@@ -41,7 +42,10 @@ pub fn lower(
     main: GlobalId,
     target: Target,
 ) -> Result<Program, Vec<LowerError>> {
-    let program = body::lower_program(cx, levels, info, names, global_name, main)?;
+    let mut program = body::lower_program(cx, levels, info, names, global_name, main)?;
+    // Whether a function returns, and whether it may free, depend on every
+    // function it calls, so they are read once the program is whole.
+    facts::settle(&mut program);
     // A checked program always lowers to a program the verifier accepts, so
     // one it refuses is a defect of the lowering.
     if verify(&program).is_err() {

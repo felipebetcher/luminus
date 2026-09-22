@@ -3,14 +3,14 @@ symbol puts(ptr) -> int
 string s0 = "even"
 string s1 = "odd"
 
-function main_dmain() -> () {
+function main_dmain() -> () total {
 b0():
     v0 = const 1000000
     call main_deven(v0)
     return
 }
 
-function main_deven(v0: i64) -> () cycle 97 {
+function main_deven(v0: i64) -> () total cycle 97 {
 b0(v0: i64):
     v1 = const 0
     v2 = less v1, v0 : Dec
@@ -25,7 +25,7 @@ b2():
     return
 }
 
-function main_dodd(v0: i64) -> () cycle 97 {
+function main_dodd(v0: i64) -> () total cycle 97 {
 b0(v0: i64):
     v1 = const 0
     v2 = less v1, v0 : Dec

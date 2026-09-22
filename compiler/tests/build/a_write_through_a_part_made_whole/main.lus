@@ -1,0 +1,42 @@
+// A permission whose part is a variable may be whole.
+//
+// `overwrite` takes a permission over `p` at any part, and an equation that
+// says the part is `whole`. Taking the equation apart makes the part `whole`
+// in the branch (lang.md 2.6), and there the function writes 2 through `p`,
+// which `write` allows (lang.md 4.6). So a part that is a variable says
+// nothing about writing: only `frozen` does, since it is never made whole
+// again. `main` writes 1, calls `overwrite`, and reads the cell back.
+//
+// It prints `two` and exits with 0.
+
+import memory (Ptr, CellPerm, CellState, Fraction, alloc_cell, free_cell, write, read, clear_cell);
+import effects (World, puts, open_heap, close_heap);
+
+overwrite = function (
+    part: Fraction,
+    * p: Ptr(u64),
+    v: u64,
+    1 perm: CellPerm(u64, p, init(v), part),
+    is: Eq(Fraction, part, whole),
+) -> CellPerm(u64, p, init(2), part) {
+    match is {
+        refl => write(p, clear_cell(perm, copy_u64), 2),
+    };
+};
+
+main = function (1 world: World) -> World {
+    (world, heap) = open_heap(world);
+    (heap, cell) = alloc_cell(heap, T: u64);
+    some((p, block, perm)) = cell else {
+        none => close_heap(puts(world, "out of memory"), heap),
+    };
+    perm = write(p, perm, 1);
+    perm = overwrite(p, perm, refl);
+    (got, same, perm) = read(p, perm, copy_u64);
+    heap = free_cell(heap, p, block, clear_cell(perm, copy_u64));
+    world = match got == 2 {
+        yes(_) => puts(world, "two"),
+        no(_) => puts(world, "not two"),
+    };
+    close_heap(world, heap);
+};
