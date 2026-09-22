@@ -31,6 +31,7 @@ use crate::opened;
 use crate::operator;
 use crate::path;
 use crate::tuple;
+use crate::unify::Mismatch;
 
 /// Elaborates an expression against the type its place asks for.
 pub fn check(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
@@ -99,14 +100,7 @@ pub fn check_against(
                 // checker knows whether a cast covers it.
                 ctx.hold_equation(waiting);
                 let mismatch = ctx.equation_at(origin, found, expected);
-                ctx.defer_cast(DeferredCast {
-                    origin,
-                    term,
-                    found: found.clone(),
-                    expected: expected.clone(),
-                    mismatch,
-                    waiting: Some(waiting),
-                });
+                return defer(ctx, origin, term, found, expected, mismatch, Some(waiting));
             }
             return Ok(term);
         }
@@ -120,15 +114,7 @@ pub fn check_against(
     // two types that are. The other arguments of the call may fix it, so the
     // cast waits for them.
     if !equal_types::is_known(ctx, found)? || !equal_types::is_known(ctx, expected)? {
-        ctx.defer_cast(DeferredCast {
-            origin,
-            term,
-            found: found.clone(),
-            expected: expected.clone(),
-            mismatch: failed,
-            waiting: None,
-        });
-        return Ok(term);
+        return defer(ctx, origin, term, found, expected, failed, None);
     }
     match equal_types::try_cast(ctx, origin, term, found, expected, &failed)? {
         Cast::Made(made) => Ok(made),
@@ -141,6 +127,104 @@ pub fn check_against(
             notes: vec![why],
         }))),
     }
+}
+
+/// Compares the type a form will have with the one its place asks for, before
+/// the term of that form is built.
+///
+/// `lang.md` 3.4 puts no condition on the form of the value, so a call, a
+/// `match` and a `loop` are wrapped whole, and the comparison cannot be the
+/// answer until the term stands. So the answer here says whether
+/// [`check_against`] owes that comparison: it does when the two types cannot
+/// be made equal and they are one former at arguments that differ, and when
+/// the equation only waits on an unknown, which the arguments may still fix.
+///
+/// An equation that waits is held meanwhile, so that nothing reports it before
+/// the cast has had its say; [`owed_cast`] is what lets it go again.
+pub fn check_result(ctx: &mut Ctx, origin: Origin, found: &Value, expected: &Value) -> Elab<Owed> {
+    match ctx.unify(origin, found, expected) {
+        Ok(()) => {
+            let Some(waiting) = ctx.waiting_equation() else {
+                return Ok(Owed::Nothing);
+            };
+            if !equal_types::same_former(ctx, found, expected)? {
+                return Ok(Owed::Nothing);
+            }
+            ctx.hold_equation(waiting);
+            Ok(Owed::Cast(Some(waiting)))
+        }
+        Err(ElabError::Mismatch(mismatch)) => {
+            if equal_types::same_former(ctx, found, expected)? {
+                return Ok(Owed::Cast(None));
+            }
+            Err(ElabError::Mismatch(mismatch))
+        }
+        Err(other) => Err(other),
+    }
+}
+
+/// What [`check_result`] left for the term of the form to answer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Owed {
+    /// The two types fit, or they could never be one former, so the form owes
+    /// nothing more.
+    Nothing,
+    /// The comparison is owed once the term stands, with the equation the
+    /// unifier left waiting over the two, held meanwhile.
+    Cast(Option<u32>),
+}
+
+/// The cast [`check_result`] left owing, now that the term of the form stands.
+///
+/// The equation that waited is let go again, and the one [`check_against`]
+/// makes is the same one with everything checked since in it.
+pub fn owed_cast(
+    ctx: &mut Ctx,
+    owed: Owed,
+    term: TermId,
+    found: &Value,
+    expected: &Value,
+    origin: Origin,
+) -> Elab<TermId> {
+    let Owed::Cast(waiting) = owed else {
+        return Ok(term);
+    };
+    if let Some(mark) = waiting {
+        ctx.forget_equation(mark);
+    }
+    check_against(ctx, term, found, expected, origin)
+}
+
+/// Puts off a cast of `lang.md` 3.4 and gives back what stands for the value
+/// meanwhile: a fresh unknown of the type its place asks for, applied to the
+/// binders in scope.
+///
+/// The value goes into the term, into the types of what comes after it and
+/// into the equations the checker makes, and by the time the cast is settled
+/// no one of those places can be found again. The unknown is in all of them,
+/// so solving it once puts the value, or the cast around it, everywhere it
+/// belongs.
+fn defer(
+    ctx: &mut Ctx,
+    origin: Origin,
+    term: TermId,
+    found: &Value,
+    expected: &Value,
+    mismatch: Box<Mismatch>,
+    waiting: Option<u32>,
+) -> Elab<TermId> {
+    let (stands_for, value) = ctx.fresh_term_meta(expected, origin)?;
+    ctx.defer_cast(DeferredCast {
+        scope: ctx.scope(),
+        origin,
+        term,
+        stands_for: value,
+        found: found.clone(),
+        expected: expected.clone(),
+        mismatch,
+        waiting,
+    });
+    Ok(stands_for)
 }
 
 /// Elaborates an expression and works out its type.

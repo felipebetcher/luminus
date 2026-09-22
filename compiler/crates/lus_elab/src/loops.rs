@@ -82,8 +82,9 @@ pub fn infer_loop(ctx: &mut Ctx, expr: ExprId, id: LoopId) -> Elab<(TermId, Valu
 pub fn check_loop(ctx: &mut Ctx, expr: ExprId, id: LoopId, expected: &Value) -> Elab<TermId> {
     let (term, found) = elaborate_loop(ctx, expr, id, Some(expected))?;
     let origin = ctx.origin_of_expr(expr);
-    ctx.unify(origin, &found, expected)?;
-    Ok(term)
+    // A `loop` is a value like any other, so a result type that is the same
+    // former at arguments that differ takes a cast of `lang.md` 3.4.
+    crate::expr::check_against(ctx, term, &found, expected, origin)
 }
 
 /// The two entry points are one walk; only where the result type comes from
@@ -348,9 +349,12 @@ pub fn call_of_self(
     let head = ctx.add(Term::Var(ix), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&terms);
     let term = ctx.add(Term::App(head, range), origin);
-    if let Some(expected) = expected {
-        ctx.unify(origin, &result, expected)?;
-    }
+    // The call is a value like any other, so a result type that is the same
+    // former at arguments that differ takes a cast of `lang.md` 3.4.
+    let term = match expected {
+        Some(expected) => crate::expr::check_against(ctx, term, &result, expected, origin)?,
+        None => term,
+    };
     Ok((term, result))
 }
 

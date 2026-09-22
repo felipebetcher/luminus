@@ -403,3 +403,139 @@ pub probe = function (* a: Nat, * b: Nat, 1 h: Held(add(a, b))) -> u64 {
     assert!(out.all_decided(), "{:?}", out.goals());
     assert!(out.body("probe").contains("cast("), "{}", out.body("probe"));
 }
+
+// ---- 3.4 runs on a value however it is written -------------------------------
+
+#[test]
+fn a_call_used_as_a_value_is_cast() {
+    // `lang.md` 3.4 puts no condition on the form of the value: the whole call
+    // is what the cast wraps, exactly as a name bound to it would be.
+    let out = with_span(
+        "\
+make2 = function (* c: Nat, * d: Nat, * w: u64) -> Span(add(c, d), d) {
+    span(w);
+};
+
+pub probe = function (* a: Nat, * b: Nat, * w: u64) -> u64 {
+    width_of(add(b, a), b, make2(a, b, w));
+};
+",
+    );
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert_eq!(out.goals(), vec!["Eq(Nat, add(a, b), add(b, a))"]);
+    assert!(out.all_decided(), "{:?}", out.goals());
+    assert!(
+        out.body("probe").contains("cast(Nat, add(a, b), add(b, a)"),
+        "{}",
+        out.body("probe")
+    );
+}
+
+#[test]
+fn a_match_used_as_a_value_is_cast() {
+    // The motive says `Span(a, b)` and the place asks for `Span(b, a)`, so the
+    // cast goes around the whole `match` (`lang.md` 3.4).
+    let out = with_span(
+        "\
+pub probe = function (* a: Nat, * b: Nat, same: Eq(Nat, a, b), * s: Span(a, b)) -> u64 {
+    width_of(b, a, match same as x return Span(a, b) { refl => s, });
+};
+",
+    );
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert_eq!(out.goals(), vec!["Eq(Nat, a, b)", "Eq(Nat, b, a)"]);
+    assert!(out.all_decided(), "{:?}", out.goals());
+    assert!(out.body("probe").contains("cast("), "{}", out.body("probe"));
+}
+
+#[test]
+fn a_constructor_call_is_cast() {
+    // `refl` gives `Eq(Nat, a, a)` where `Eq(Nat, a, b)` is asked for, and the
+    // hypothesis makes the two indices equal (`lang.md` 3.2 and 3.4).
+    let out = run("\
+pub probe = function (* a: Nat, * b: Nat, same: Eq(Nat, a, b)) -> Eq(Nat, a, b) {
+    refl;
+};
+");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert_eq!(out.goals(), vec!["Eq(Nat, a, b)"]);
+    assert!(out.all_decided(), "{:?}", out.goals());
+    assert!(out.body("probe").contains("cast("), "{}", out.body("probe"));
+}
+
+// ---- the first error of a definition -----------------------------------------
+
+#[test]
+fn a_cast_that_stands_before_an_error_is_the_error() {
+    // A definition gives the first error in it (`lang.md` section 10). The
+    // verdict on a cast comes at the end of the definition, and the unknown
+    // name on the next line must not take its place.
+    let out = with_span(
+        "\
+pub probe = function (* a: Nat, * s: Span(a, a)) -> u64 {
+    w = width_of(succ(a), a, s);
+    no_such_name(w);
+};
+",
+    );
+    assert_eq!(out.only().code.to_string(), "LUS2001", "{:?}", out.shown());
+    let notes = out.notes();
+    assert!(
+        notes.iter().any(
+            |note| note.contains("the equation section 3.4 could not prove")
+                && note.contains("Eq(Nat, a, succ(a))")
+        ),
+        "{notes:?}"
+    );
+    assert!(
+        notes.iter().any(|note| note.starts_with("counterexample:")),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn an_error_before_a_cast_is_the_error() {
+    // The other way round: the unknown name stands first, so it is the one
+    // error of the definition (`lang.md` section 10).
+    let out = with_span(
+        "\
+pub probe = function (* a: Nat, * s: Span(a, a)) -> u64 {
+    w = no_such_name(a);
+    width_of(succ(a), a, s);
+};
+",
+    );
+    assert_eq!(out.only().code.to_string(), "LUS1004", "{:?}", out.shown());
+}
+
+// ---- nothing is owed where the checker tries nothing -------------------------
+
+#[test]
+fn a_later_position_that_takes_no_cast_leaves_no_equation_behind() {
+    // The first index differs by arithmetic and the second is a `Type`, which
+    // takes no cast (`lang.md` 3.4). The checker tries nothing else, so it
+    // must not owe the equation of the first position either: a refuted one
+    // would report a cast that was never made.
+    let out = run("\
+Box = type Box(n: Nat, T: Type) {
+    boxed(* width: u64);
+};
+
+open_box = function (* n: Nat, * T: Type, * b: Box(n, T)) -> u64 {
+    b.width;
+};
+
+pub probe = function (* a: Nat, * b: Box(succ(a), Nat)) -> u64 {
+    open_box(a, u64, b);
+};
+");
+    assert_eq!(out.only().code.to_string(), "LUS2001", "{:?}", out.shown());
+    let notes = out.notes();
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("the argument that differs is a `Type`")),
+        "{notes:?}"
+    );
+    assert!(out.goals().is_empty(), "{:?}", out.goals());
+}

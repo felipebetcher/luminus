@@ -25,12 +25,23 @@ use lus_syntax::ast::{Arg, Ast, Binder as AstBinder, Expr, ExprId, FunctionData,
 use lus_syntax::ast::{Pat, PatId, Range, Stmt, StmtId};
 use lus_syntax::intern::Symbol;
 
+use crate::equal_types::Settle;
 use crate::error::{CastFailure, Elab, ElabError};
 use crate::holes::{AskedBy, Decide, FoundHole};
 use crate::hypotheses::Hypothesis;
 use crate::items::ItemRef;
 use crate::session::{ModuleId, Session};
-use crate::unify::{EndError, Mismatch, Unifier, UnifyAt, UnifyError};
+use crate::unify::{EndError, HoleSolver, Mismatch, Unifier, UnifyAt, UnifyError};
+
+/// What the end of a definition failed with, as the elaborator reports it.
+fn end_error(ended: Result<(), EndError>) -> Elab<()> {
+    match ended {
+        Ok(()) => Ok(()),
+        Err(EndError::Mismatch(mismatch)) => Err(ElabError::Mismatch(mismatch)),
+        Err(EndError::Unsolved(meta)) => Err(ElabError::Unsolved(meta)),
+        Err(EndError::Core(error)) => Err(ElabError::Core(error)),
+    }
+}
 
 /// A level no context holds. A value that is moved onto the binders of a
 /// metavariable and mentions a local that is no argument of it lands here, and
@@ -166,17 +177,42 @@ pub struct Local {
     env_before: Env,
 }
 
+/// Everything about where a term stands: the names in scope, the environment
+/// their values are read in, the depth, what a `match` branch taught, and
+/// whether the program runs there.
+///
+/// It is what a value the checker comes back to needs, because by then the
+/// scope it was written in is gone.
+#[derive(Clone)]
+pub struct Scope {
+    locals: Vec<Local>,
+    opened: Vec<(usize, Opened)>,
+    env: Env,
+    depth: Lvl,
+    defs: SavedDefs,
+    position: Position,
+}
+
 /// A cast of `lang.md` 3.4 that waits for an unknown to be solved.
 ///
 /// The two types are the same former at arguments that differ, and one of them
 /// is not fixed yet. The other arguments of the call may still fix it, so the
-/// term stands as it was inferred and the call looks again once they are
-/// checked.
+/// value is an unknown from here on and the checker looks again once they are
+/// checked. Solving that unknown puts the value, or the cast around it, into
+/// every place the value went, so nothing has to be found in a term again.
 pub struct DeferredCast {
+    /// The scope the value stands in. The cast is worked out at the end of the
+    /// definition too, where that scope is gone, so it is kept here: the term
+    /// a cast wraps, the family it builds and the equation it owes all stand
+    /// under those binders and under what a `match` branch taught there.
+    pub scope: Scope,
     /// Where the value stands, which is where its error points.
     pub origin: Origin,
     /// The term as it was inferred, which is the one a cast would wrap.
     pub term: TermId,
+    /// The unknown that stands for the value meanwhile, applied to the binders
+    /// in scope.
+    pub stands_for: Value,
     /// The type the value has.
     pub found: Value,
     /// The type its place asks for.
@@ -306,14 +342,20 @@ pub struct Ctx<'s> {
     /// unknown an error or a dump of it shows is numbered from this one.
     meta_base: u32,
     hole_sites: Vec<HoleSite>,
+    /// The first hole site of the definition being elaborated. The sites are
+    /// those of the whole run, and only its own are a definition's business.
+    first_hole_site: usize,
     found_holes: Vec<FoundHole>,
+    /// True once the holes of the definition being elaborated were decided,
+    /// which is what says whether an error still has one to wait for.
+    holes_decided: bool,
     /// The mismatch each cast of `lang.md` 3.4 stands at, by the number its
     /// hole carries. An equation the checker cannot prove is that mismatch
     /// again, with the equation as a note.
     casts: Vec<Mismatch>,
     /// The casts of `lang.md` 3.4 that wait for an unknown to be solved,
     /// oldest first. A call drains the ones its arguments made; one that no
-    /// call drains is the mismatch at the end of the definition.
+    /// call drains is settled at the end of the definition.
     deferred: Vec<DeferredCast>,
     operators: BTreeMap<ExprId, Lvl>,
     /// Each opened record with the number of locals there were when it was
@@ -350,7 +392,9 @@ impl<'s> Ctx<'s> {
             definition: None,
             meta_base: 0,
             hole_sites: Vec::new(),
+            first_hole_site: 0,
             found_holes: Vec::new(),
+            holes_decided: false,
             casts: Vec::new(),
             deferred: Vec::new(),
             operators: BTreeMap::new(),
@@ -837,6 +881,32 @@ impl<'s> Ctx<'s> {
         self.names = None;
     }
 
+    /// The scope as it stands here.
+    pub fn scope(&self) -> Scope {
+        Scope {
+            locals: self.locals.clone(),
+            opened: self.opened.clone(),
+            env: self.env.clone(),
+            depth: self.depth,
+            defs: self.cx.save_defs(),
+            position: self.position,
+        }
+    }
+
+    /// Goes into a scope and gives back the one that was, which the caller
+    /// puts back.
+    pub fn enter_scope(&mut self, scope: Scope) -> Scope {
+        let was = self.scope();
+        self.locals = scope.locals;
+        self.opened = scope.opened;
+        self.env = scope.env;
+        self.depth = scope.depth;
+        self.position = scope.position;
+        self.cx.swap_defs(scope.defs);
+        self.names = None;
+        was
+    }
+
     /// Drops every local. A definition starts with none.
     pub fn clear_locals(&mut self) {
         self.locals.clear();
@@ -953,6 +1023,23 @@ impl<'s> Ctx<'s> {
     /// definitions that are in force here.
     pub fn fresh_meta(&mut self, ty: &Value, origin: Origin) -> Elab<(TermId, Value)> {
         let abstraction = self.abstraction();
+        self.meta_over(abstraction, ty, origin)
+    }
+
+    /// The same, as a function of every binder in scope, a transparent binding
+    /// among them: what an unknown that stands for a term of the source needs
+    /// (`lang.md` 3.4).
+    pub fn fresh_term_meta(&mut self, ty: &Value, origin: Origin) -> Elab<(TermId, Value)> {
+        let abstraction = self.abstraction_of_a_term();
+        self.meta_over(abstraction, ty, origin)
+    }
+
+    fn meta_over(
+        &mut self,
+        abstraction: Abstraction,
+        ty: &Value,
+        origin: Origin,
+    ) -> Elab<(TermId, Value)> {
         let arity = u32::try_from(abstraction.levels.len()).unwrap_or(u32::MAX);
         let mut binders = Vec::with_capacity(abstraction.levels.len());
         for (at, level) in abstraction.levels.iter().enumerate() {
@@ -1133,6 +1220,27 @@ impl<'s> Ctx<'s> {
         self.deferred.push(cast);
     }
 
+    /// Gives the unknown that stood for a value the term it stands for
+    /// (`lang.md` 3.4).
+    ///
+    /// The term is read under one variable for each binder in scope and not
+    /// under what they are bound to, so a transparent binding stays the name
+    /// the source wrote and its value is not written out again.
+    ///
+    /// It is one equation like any other, so the unifier does the renaming and
+    /// the scope check. An unknown that another equation already gave a value
+    /// is left with it: the two stand for one and the same value of the
+    /// source, and the error of the definition is not this one.
+    pub fn solve_for(&mut self, origin: Origin, stands_for: &Value, term: TermId) -> Elab<()> {
+        let env =
+            (0..self.depth.0).fold(Env::empty(), |env, level| env.push(Value::var(Lvl(level))));
+        let value = self.eval_in(&env, term)?;
+        match self.unify(origin, &value, stands_for) {
+            Ok(()) | Err(ElabError::Mismatch(_)) => Ok(()),
+            Err(other) => Err(other),
+        }
+    }
+
     /// How many casts wait, which is what a call notes before it checks its
     /// arguments so that it drains only its own.
     pub fn deferred_casts(&self) -> usize {
@@ -1190,6 +1298,19 @@ impl<'s> Ctx<'s> {
     /// The levels a metavariable made here is a function of, and the
     /// environment that moves a value onto its binders.
     pub(crate) fn abstraction(&self) -> Abstraction {
+        self.abstraction_of(false)
+    }
+
+    /// The same over every binder in scope, a transparent binding among them.
+    ///
+    /// It is what an unknown that stands for a term the source wrote needs: a
+    /// solution that names `x` of `x = e;` keeps the binding, and one that
+    /// cannot name it holds `e` again, which is the value written twice.
+    pub(crate) fn abstraction_of_a_term(&self) -> Abstraction {
+        self.abstraction_of(true)
+    }
+
+    fn abstraction_of(&self, with_defined: bool) -> Abstraction {
         let mut levels = Vec::new();
         let mut env = Env::empty();
         for local in &self.locals {
@@ -1203,12 +1324,14 @@ impl<'s> Ctx<'s> {
             // function is a rigid variable of the term too: a solution may
             // mention it (`apply(inner, k)` inside `inner`), so it is an
             // argument like any `Bound` local.
-            if matches!(
-                local.kind,
-                LocalKind::Bound
-                    | LocalKind::SelfFunction(SelfFunction::Local)
-                    | LocalKind::SelfLoop(_)
-            ) {
+            if with_defined && matches!(local.kind, LocalKind::Defined(_))
+                || matches!(
+                    local.kind,
+                    LocalKind::Bound
+                        | LocalKind::SelfFunction(SelfFunction::Local)
+                        | LocalKind::SelfLoop(_)
+                )
+            {
                 let place = Lvl(u32::try_from(levels.len()).unwrap_or(u32::MAX));
                 env = env.push(Value::var(place));
                 levels.push(local.level);
@@ -1255,20 +1378,51 @@ impl<'s> Ctx<'s> {
     /// proof hole is left open, and what is left is the first error
     /// before reporting any remaining hole.
     pub fn end_of_definition(&mut self) -> Elab<()> {
-        // A cast no call drained stands at a value that was no argument of a
-        // call, and the term is built by now, so nothing can wrap it: the
-        // mismatch it put off is the error (`lang.md` 3.4). One whose equation
-        // waited is let go instead, and the unifier reports it as its own.
+        // The order is what `lang.md` 3.4 asks for: the equations that wait
+        // are tried again and the pinned step of 2.3 is taken first, because
+        // what they fix is what tells a cast whether its two types are known;
+        // then every cast that waited is settled; then the holes are decided,
+        // the equations the casts owe among them.
+        self.settle_equations()?;
+        self.settle_casts()?;
+        self.decide_holes()
+    }
+
+    /// Tries every waiting equation again and takes the pinned step of
+    /// `lang.md` 2.3, before the casts of 3.4 are settled.
+    fn settle_equations(&mut self) -> Elab<()> {
+        let Ctx {
+            cx,
+            levels,
+            unifier,
+            ..
+        } = self;
+        end_error(unifier.settle(cx, levels))
+    }
+
+    /// Settles every cast that still waits (`lang.md` 3.4).
+    ///
+    /// Nothing can fix the two types any more, so each one is tried as it
+    /// stands, and the unknown that stood for the value is solved either way:
+    /// with the cast when one was made, and with the value as it was written
+    /// otherwise. What is left over then is an ordinary equation again.
+    fn settle_casts(&mut self) -> Elab<()> {
         let mut owed = None;
         for cast in self.take_deferred_casts(0) {
-            match cast.waiting {
-                Some(mark) => self.release_equation(mark),
-                None => owed = owed.or(Some(cast.mismatch)),
+            if let Err(error) = crate::equal_types::settle(self, cast, Settle::Last) {
+                owed = owed.or(Some(error));
             }
         }
-        if let Some(mismatch) = owed {
-            return Err(ElabError::Mismatch(mismatch));
+        match owed {
+            Some(error) => Err(error),
+            None => Ok(()),
         }
+    }
+
+    /// Decides every hole of the definition and reports the first error that
+    /// is left.
+    fn decide_holes(&mut self) -> Elab<()> {
+        self.holes_decided = true;
         let base = self.meta_base;
         let first_hole = self.found_holes.len();
         let Ctx {
@@ -1281,7 +1435,7 @@ impl<'s> Ctx<'s> {
             ..
         } = self;
         let mut holes = Decide::new(hole_sites, found_holes, texts, base);
-        let ended = unifier.end_of_definition(cx, levels, &mut holes);
+        let ended = unifier.decide(cx, levels, &mut holes);
         // A hole that was not decided leaves its metavariable unsolved, so the
         // unifier answers `Unsolved` for the very hole that has a better error
         // of its own (`lang.md` section 3). The hole's error wins.
@@ -1308,12 +1462,81 @@ impl<'s> Ctx<'s> {
             }
             return Err(ElabError::Hole(at));
         }
-        match ended {
-            Ok(()) => Ok(()),
-            Err(EndError::Mismatch(mismatch)) => Err(ElabError::Mismatch(mismatch)),
-            Err(EndError::Unsolved(meta)) => Err(ElabError::Unsolved(meta)),
-            Err(EndError::Core(error)) => Err(ElabError::Core(error)),
+        end_error(ended)
+    }
+
+    /// The error of the first cast of `lang.md` 3.4 that stands before a place
+    /// and whose equation the checker refutes, when there is one.
+    ///
+    /// A definition gives the first error in it (`lang.md` section 10). The
+    /// verdict on a cast comes at the end of the definition, so an error the
+    /// body raised on the way out would otherwise win over a cast that stands
+    /// before it. The equations of those casts are decided here instead, in
+    /// the order the casts stand in the source.
+    pub fn cast_before(&mut self, place: Loc) -> Option<ElabError> {
+        if self.holes_decided {
+            return None;
         }
+        let mut sites: Vec<(Loc, usize)> = Vec::new();
+        for at in self.first_hole_site..self.hole_sites.len() {
+            let Some(site) = self.hole_sites.get(at) else {
+                continue;
+            };
+            if !matches!(site.asked_by, Some(AskedBy::Cast(_))) {
+                continue;
+            }
+            let loc = self.loc(site.origin);
+            if loc < place {
+                sites.push((loc, at));
+            }
+        }
+        if sites.is_empty() {
+            return None;
+        }
+        // Left to right, so that the cast a reader meets first is the one the
+        // definition reports.
+        sites.sort_by_key(|(loc, at)| (*loc, *at));
+        let metas: Vec<MetaId> = sites
+            .iter()
+            .filter_map(|(_, at)| self.hole_sites.get(*at).map(|site| site.meta))
+            .collect();
+        let base = self.meta_base;
+        let first_hole = self.found_holes.len();
+        let Ctx {
+            cx,
+            levels,
+            hole_sites,
+            found_holes,
+            texts,
+            ..
+        } = self;
+        let mut holes = Decide::new(hole_sites, found_holes, texts, base);
+        for meta in metas {
+            if cx.metas().is_solved(meta) {
+                continue;
+            }
+            // A hole the core gave up on says nothing, and the error the
+            // definition already has is the one reported.
+            if holes.solve(cx, levels, meta).is_err() {
+                break;
+            }
+        }
+        let at = self
+            .found_holes
+            .iter()
+            .skip(first_hole)
+            .position(|hole| hole.error.is_some())?;
+        let at = u32::try_from(first_hole.saturating_add(at)).unwrap_or(u32::MAX);
+        let hole = self.found_holes.get(at as usize)?;
+        let Some(AskedBy::Cast(which)) = hole.asked_by else {
+            return None;
+        };
+        let mismatch = self.cast(which).cloned()?;
+        Some(ElabError::CastFailed(Box::new(CastFailure {
+            mismatch: Box::new(mismatch),
+            hole: Some(at),
+            notes: Vec::new(),
+        })))
     }
 
     /// Makes `found` equal to `expected`. An equation that waits is not an
@@ -1360,6 +1583,8 @@ impl<'s> Ctx<'s> {
         // A cast that the definition before this one left waiting belongs to
         // that definition and is reported with it.
         self.deferred.clear();
+        self.first_hole_site = self.hole_sites.len();
+        self.holes_decided = false;
         let at = u32::try_from(self.definitions.len().saturating_sub(1)).unwrap_or(u32::MAX);
         self.definition = Some(at);
         let Ctx { cx, unifier, .. } = self;

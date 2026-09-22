@@ -17,13 +17,15 @@
 //! of its type and not under its indices, so a constructor cannot be read
 //! before the two are told apart.
 
+use std::cell::Cell;
+
 use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, LevelId, Lvl, Mark, Name, Origin};
 use lus_core::ids::{TelescopeId, TermId, TypeConId};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::{CtorDecl, GlobalDecl, GlobalKind, TypeConDecl};
 use lus_core::term::{Binder, Term, Unfold};
-use lus_core::value::{Env, Value};
+use lus_core::value::{Args, Env, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::{Arg, Ast, Binder as AstBinder, CtorDecl as AstCtor, Expr, ExprId};
@@ -643,11 +645,18 @@ pub fn check_constructor(
     // Between choosing the constructor and checking its fields: the indices of the constructor's
     // result meet the indices of the expected type. `refl` against
     // `Eq(T, a, b)` makes `a` and `b` equal here.
+    // Whether an index of the result differs from the one the expected type
+    // asks for, which makes the two types one former at arguments that differ
+    // and so a cast of `lang.md` 3.4 around the whole call.
+    let differs = Cell::new(false);
     let mut between = |ctx: &mut Ctx, fields: &[Value]| -> Elab<()> {
         let inner = env.extend(fields.iter().cloned());
         for (term, expected) in result_indices.iter().zip(indices.iter()) {
             let found = ctx.eval_in(&inner, *term)?;
-            ctx.unify(origin, &found, expected)?;
+            match ctx.unify(origin, &found, expected) {
+                Err(ElabError::Mismatch(_)) => differs.set(true),
+                other => other?,
+            }
         }
         Ok(())
     };
@@ -667,11 +676,25 @@ pub fn check_constructor(
     terms.extend(matched.terms.iter().copied());
     // A constructor with no parameters and no fields is a term of its own
     // and needs no additional arguments.
-    if terms.is_empty() {
-        return Ok(head);
+    let term = if terms.is_empty() {
+        head
+    } else {
+        let range = ctx.cx_mut().store_mut().add_terms(&terms);
+        ctx.add(Term::App(head, range), origin)
+    };
+    if !differs.get() {
+        return Ok(term);
     }
-    let range = ctx.cx_mut().store_mut().add_terms(&terms);
-    Ok(ctx.add(Term::App(head, range), origin))
+    // The type the constructor gives back: its own indices under the fields as
+    // they were checked. A cast of `lang.md` 3.4 goes from it to the one the
+    // place asks for.
+    let inner = env.extend(matched.values.iter().cloned());
+    let mut args: Vec<Value> = params;
+    for index in &result_indices {
+        args.push(ctx.eval_in(&inner, *index)?);
+    }
+    let found = Value::TypeCon(type_con, Args::from(args));
+    crate::expr::check_against(ctx, term, &found, expected, origin)
 }
 
 /// LUS2008: the written result names the type with the wrong number of

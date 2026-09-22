@@ -117,6 +117,19 @@ impl Ctx<'_> {
     /// `at` is where an error with no place of its own points, which is the
     /// name of the definition.
     pub fn diagnostic(&mut self, error: &ElabError, at: Loc) -> Option<Diagnostic> {
+        let made = self.made(error, at)?;
+        // A definition gives the first error in it (`lang.md` section 10).
+        // The verdict on a cast of 3.4 comes at the end of the definition, so
+        // one that stands before this error has not had its say yet: it has it
+        // here, and a cast whose equation the checker refutes wins.
+        let Some(sooner) = self.cast_before(made.loc) else {
+            return Some(made);
+        };
+        self.made(&sooner, at).or(Some(made))
+    }
+
+    /// The diagnostic of one error, as it stands.
+    fn made(&mut self, error: &ElabError, at: Loc) -> Option<Diagnostic> {
         match error {
             ElabError::Plain(diagnostic) => Some((**diagnostic).clone()),
             ElabError::Mismatch(mismatch) => Some(self.mismatch(mismatch)),

@@ -338,8 +338,36 @@ impl Unifier {
         levels: &mut LevelGraph,
         holes: &mut dyn HoleSolver,
     ) -> Result<(), EndError> {
+        self.settle(cx, levels)?;
+        self.decide(cx, levels, holes)
+    }
+
+    /// Tries every waiting equation again, which is what an unknown solved
+    /// since the last one was tried may have decided.
+    ///
+    /// It is the half of the end of a definition that runs before the casts of
+    /// `lang.md` 3.4 that waited are settled: what it fixes is what tells such
+    /// a cast whether its two types are known. The pinned step of 2.3 waits for
+    /// [`Unifier::decide`] instead, because it is never gone back on and a
+    /// cast still holds the equation it left behind here.
+    pub fn settle(&mut self, cx: &mut Cx, levels: &mut LevelGraph) -> Result<(), EndError> {
         // A meta may have been solved after the last equation was tried, so
         // an equation that became true is found true here and never reported.
+        self.round(cx, levels)?;
+        self.pinned_steps(cx, levels)
+    }
+
+    /// Takes the pinned step of `lang.md` 2.3, decides the holes, and reports
+    /// the first error among what is left.
+    pub fn decide(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        holes: &mut dyn HoleSolver,
+    ) -> Result<(), EndError> {
+        // A cast settled before this solved the unknown that stood for its
+        // value and let go of the equation it held, so both are taken in
+        // first.
         self.round(cx, levels)?;
         self.pinned_steps(cx, levels)?;
         // `holes` decides the holes here, between the pinned step and the
@@ -484,13 +512,12 @@ impl Unifier {
             let mut kept = Vec::with_capacity(waiting.len());
             for equation in waiting {
                 // Once one equation failed the definition is over, and the
-                // rest are left as they are. An equation a cast of
-                // `lang.md` 3.4 holds is left alone in the same way, until the
-                // cast says whether it covered it.
-                if failure.is_some() || equation.held {
+                // rest are left as they are.
+                if failure.is_some() {
                     kept.push(equation);
                     continue;
                 }
+                let held = equation.held;
                 let mut solver = Solver::new(&self.runtime);
                 let saved = cx.swap_defs(equation.defs.clone());
                 let answer = convert(
@@ -523,6 +550,11 @@ impl Unifier {
                         match waits_on_an_argument(cx, &equation.at, &found) {
                             Err(error) => Err(Failed::Core(error)),
                             Ok(true) => Ok(true),
+                            // An equation a cast of `lang.md` 3.4 holds is
+                            // never the error: the cast is the answer the
+                            // checker is still working out, and it either
+                            // takes the equation back or lets it go again.
+                            Ok(false) if held => Ok(true),
                             // The error is this equation's own, with the values
                             // and the definitions it was made with.
                             Ok(false) => Err(Failed::Mismatch(equation.mismatch(Some(found)))),
@@ -565,16 +597,17 @@ impl Unifier {
                 return Ok(());
             };
             let equation = self.postponed.remove(place);
-            let mut marks = Vec::new();
-            for _ in 0..parts.len() {
-                marks.push(self.fresh_mark());
-            }
+            // The parts take the mark and the hold of the equation the step
+            // started from: a cast of `lang.md` 3.4 that stands over it takes
+            // them all back, or lets them all go, as one answer.
+            let marks = vec![equation.mark; parts.len()];
+            let held = equation.held;
             let made: Vec<Postponed> = parts
                 .into_iter()
                 .zip(marks)
                 .map(|((left, right), mark)| Postponed {
                     mark,
-                    held: false,
+                    held,
                     at: equation.at.clone(),
                     left,
                     right,
@@ -599,9 +632,6 @@ impl Unifier {
     /// its arguments.
     fn pinned_candidate(&self, cx: &mut Cx) -> Result<Option<(usize, Parts)>, CoreError> {
         for (place, equation) in self.postponed.iter().enumerate() {
-            if equation.held {
-                continue;
-            }
             let saved = cx.swap_defs(equation.defs.clone());
             let found = pinned_parts(cx, equation);
             let _ = cx.swap_defs(saved);

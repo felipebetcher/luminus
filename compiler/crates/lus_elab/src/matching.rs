@@ -207,9 +207,13 @@ fn walk(
     ctx.truncate_locals(before_motive);
     let motive_term = written?;
     let result_ty = ctx.eval_in(&env_runtime.push(outer_value.clone()), motive_term)?;
-    // A motive the source wrote has to give what the place asks for.
+    // A motive the source wrote has to give what the place asks for. A motive
+    // that is the same former at arguments that differ is a cast of
+    // `lang.md` 3.4 around the whole `match`, so the mismatch is not the
+    // answer until the term is built.
+    let mut owes_a_cast = crate::expr::Owed::Nothing;
     if let (Some(expected), Some(_)) = (expected, motive) {
-        ctx.unify(at, &result_ty, expected)?;
+        owes_a_cast = crate::expr::check_result(ctx, at, &result_ty, expected)?;
     }
 
     let shape = Shape {
@@ -228,6 +232,10 @@ fn walk(
         other => return Err(no_constructors(ctx, &other, subject.origin)),
     };
     let term = close_binding(ctx, &shape, term)?;
+    let term = match expected {
+        Some(expected) => crate::expr::owed_cast(ctx, owes_a_cast, term, &result_ty, expected, at)?,
+        None => term,
+    };
     Ok((term, result_ty))
 }
 

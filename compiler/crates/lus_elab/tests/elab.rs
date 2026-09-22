@@ -759,8 +759,13 @@ fn a_difference_under_a_binder_is_written_under_that_binder() {
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!(found[0].code.to_string(), "LUS2001");
     let difference = elab_lib::field(&found[0], "difference");
+    // The two types of the mismatch are the whole `Eq(..)`, because section
+    // 3.4 compares them as one former at arguments that differ, so the path
+    // names the argument first and then the place inside it.
     assert!(
-        difference.iter().any(|entry| entry == "at=the result"),
+        difference
+            .iter()
+            .any(|entry| entry == "at=argument 2, the result"),
         "{difference:?}"
     );
     // `expected` is what the declared type asks for, which is the body of

@@ -21,8 +21,8 @@ use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::{Binder, Term};
 use lus_core::value::{Args, Elim, Env, Head, Value};
 
-use crate::ctx::Ctx;
-use crate::error::Elab;
+use crate::ctx::{Ctx, DeferredCast};
+use crate::error::{CastFailure, Elab, ElabError};
 use crate::holes::AskedBy;
 use crate::unify::Mismatch;
 
@@ -43,6 +43,20 @@ struct Applied {
     args: Vec<Value>,
 }
 
+/// One step of `lang.md` 3.4, worked out before any of them is made: the
+/// position, the type of the argument there, the two arguments, and the family.
+struct Step {
+    /// The type of the argument at the position, which is the type of the
+    /// equation the step owes.
+    ty: Value,
+    /// The argument the value has there.
+    from: Value,
+    /// The argument its place asks for there.
+    to: Value,
+    /// The family `function (x) { F(b1, .., x, .., an); }` of the step.
+    family: TermId,
+}
+
 /// What 3.4 did with one value.
 pub enum Cast {
     /// The value, wrapped in one `cast` for each argument that differs.
@@ -53,6 +67,123 @@ pub enum Cast {
     /// The checker tried nothing else, and this is why. The error is the
     /// ordinary type mismatch with this sentence under it (`lang.md` 3.4).
     Stops(String),
+}
+
+/// Whether anything can still fix the two types of a cast that waits.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Settle {
+    /// A call outside this one may still fix them, so a cast whose types are
+    /// not known waits again.
+    Again,
+    /// Nothing comes after this, so a cast whose types are not known gives up.
+    Last,
+}
+
+/// What settling a cast that waited left behind.
+pub enum Settled {
+    /// The cast was made, or given up on: the unknown that stood for the value
+    /// is solved and nothing more is owed here.
+    Done,
+    /// The two types still hold an unknown, so the cast waits again.
+    Waits(Box<DeferredCast>),
+}
+
+/// Looks again at a cast of `lang.md` 3.4 that waited for an unknown.
+///
+/// The unknown that stood for the value is solved either way: with the cast
+/// when one was made, and with the value as it was written when none could be.
+/// So nothing has to find the value in a term again, and a cast reaches every
+/// place the value went.
+///
+/// A cast that still cannot be made leaves what it found: an equation that
+/// waits is the unifier's and reports itself, and anything else is the
+/// ordinary type mismatch.
+pub fn settle(ctx: &mut Ctx, cast: DeferredCast, when: Settle) -> Elab<Settled> {
+    // The term a cast wraps, the family it builds and the equation it owes all
+    // stand where the value was written, so the scope goes back on first: at
+    // the end of a definition it is gone.
+    let was = ctx.enter_scope(cast.scope.clone());
+    let made = settle_in_scope(ctx, cast, when);
+    ctx.enter_scope(was);
+    made
+}
+
+/// The same, with the scope of the value already in force.
+fn settle_in_scope(ctx: &mut Ctx, cast: DeferredCast, when: Settle) -> Elab<Settled> {
+    // An equation that no longer waits was found true while it was held, so
+    // the two types are equal and there is nothing to cast.
+    if let Some(mark) = cast.waiting
+        && !ctx.equation_waits(mark)
+    {
+        stands_as_written(ctx, &cast)?;
+        return Ok(Settled::Done);
+    }
+    let found = ctx.force(&cast.found)?;
+    let expected = ctx.force(&cast.expected)?;
+    // The two types have to be fully known before 3.4 looks at them
+    // (`lang.md` 3.4).
+    if !is_known(ctx, &found)? || !is_known(ctx, &expected)? {
+        if when == Settle::Again {
+            return Ok(Settled::Waits(Box::new(cast)));
+        }
+        stands_as_written(ctx, &cast)?;
+        return match cast.waiting {
+            Some(mark) => {
+                ctx.release_equation(mark);
+                Ok(Settled::Done)
+            }
+            None => Err(ElabError::Mismatch(cast.mismatch)),
+        };
+    }
+    match try_cast(
+        ctx,
+        cast.origin,
+        cast.term,
+        &found,
+        &expected,
+        &cast.mismatch,
+    )? {
+        Cast::Made(made) => {
+            ctx.solve_for(cast.origin, &cast.stands_for, made)?;
+            // The value has the type its place asks for now, so the equation
+            // between the type it had and that one owes nothing.
+            if let Some(mark) = cast.waiting {
+                ctx.forget_equation(mark);
+            }
+            Ok(Settled::Done)
+        }
+        // No cast can be made: an equation that waited is the unifier's own
+        // again, and it reports or solves it as it always would.
+        Cast::Nothing => {
+            stands_as_written(ctx, &cast)?;
+            match cast.waiting {
+                Some(mark) => {
+                    ctx.release_equation(mark);
+                    Ok(Settled::Done)
+                }
+                None => Err(ElabError::Mismatch(cast.mismatch)),
+            }
+        }
+        // The checker tried nothing else and says why, at the place of the
+        // value (`lang.md` 3.4).
+        Cast::Stops(why) => {
+            stands_as_written(ctx, &cast)?;
+            if let Some(mark) = cast.waiting {
+                ctx.forget_equation(mark);
+            }
+            Err(ElabError::CastFailed(Box::new(CastFailure {
+                mismatch: cast.mismatch,
+                hole: None,
+                notes: vec![why],
+            })))
+        }
+    }
+}
+
+/// The value stands as the source wrote it: the unknown that stood for it is
+/// solved with the term that was inferred, and no cast goes around it.
+fn stands_as_written(ctx: &mut Ctx, cast: &DeferredCast) -> Elab<()> {
+    ctx.solve_for(cast.origin, &cast.stands_for, cast.term)
 }
 
 /// Wraps a term in the casts of `lang.md` 3.4, when the type it has and the
@@ -90,56 +221,92 @@ pub fn try_cast(
     if differ.is_empty() {
         return Ok(Cast::Nothing);
     }
-    // The arguments as each step sees them: the ones before the position are
-    // already replaced, the ones after are not yet (`lang.md` 3.4).
-    let mut args = left.args.clone();
+    // Every position is worked out before any equation is owed: a hole made
+    // for an early position and a later one the checker stops at would leave
+    // an equation behind that no `cast` stands over, and refuting it would
+    // report a cast that was never made.
+    let steps = match steps(ctx, cast, &left, &right, &binders, &differ)? {
+        Ok(steps) => steps,
+        Err(stopped) => return Ok(stopped),
+    };
     let mut made = term;
     // The mismatch the casts stand at, written down with the first equation,
     // so that one the checker cannot prove is the ordinary type mismatch again
     // with the equation as a note.
     let mut at = None;
-    for place in differ {
-        let Some(ty) = binder_type(ctx, &binders, &args, place)? else {
-            return Ok(Cast::Nothing);
-        };
-        // A differing argument of type `Type` takes no cast (`lang.md` 3.4).
-        if matches!(ctx.force(&ty)?, Value::Sort(_)) {
-            return Ok(Cast::Stops(
-                "the argument that differs is a `Type`, and section 3.4 takes \
-                 no cast there"
-                    .to_string(),
-            ));
-        }
-        if depends_later(ctx, &binders, &args, place)? {
-            return Ok(Cast::Stops(the_family_is_no_type(ctx, &binders, place)));
-        }
-        let (Some(from), Some(to)) = (args.get(place).cloned(), right.args.get(place).cloned())
-        else {
-            return Ok(Cast::Nothing);
-        };
-        let Some(family) = family(ctx, cast, right.former, &binders, &args, place, &ty)? else {
-            return Ok(Cast::Stops(the_family_is_no_type(ctx, &binders, place)));
-        };
+    for step in steps {
         let stands_at = match at {
             Some(stands_at) => stands_at,
             None => *at.insert(ctx.add_cast(mismatch)),
         };
-        let goal = Value::TypeCon(eq, Args::from(vec![ty.clone(), from.clone(), to.clone()]));
+        let goal = Value::TypeCon(
+            eq,
+            Args::from(vec![step.ty.clone(), step.from.clone(), step.to.clone()]),
+        );
         let (proof, _) = ctx.hole_asked_by(&goal, origin, Some(AskedBy::Cast(stands_at)))?;
-        let ty_term = ctx.quote(&ty)?;
-        let from_term = ctx.quote(&from)?;
-        let to_term = ctx.quote(&to)?;
+        let ty_term = ctx.quote(&step.ty)?;
+        let from_term = ctx.quote(&step.from)?;
+        let to_term = ctx.quote(&step.to)?;
         made = call(
             ctx,
             cast,
-            &[ty_term, from_term, to_term, family, made, proof],
+            &[ty_term, from_term, to_term, step.family, made, proof],
             origin,
         );
-        if let Some(slot) = args.get_mut(place) {
-            *slot = to;
-        }
     }
     Ok(Cast::Made(made))
+}
+
+/// The step of each differing position, left to right, or what makes the
+/// checker try nothing else at one of them.
+///
+/// It owes nothing: no equation is made here, so a position the walk gives up
+/// at leaves the checker as it found it.
+fn steps(
+    ctx: &mut Ctx,
+    cast: GlobalId,
+    left: &Applied,
+    right: &Applied,
+    binders: &[Binder],
+    differ: &[usize],
+) -> Elab<Result<Vec<Step>, Cast>> {
+    // The arguments as each step sees them: the ones before the position are
+    // already replaced, the ones after are not yet (`lang.md` 3.4).
+    let mut args = left.args.clone();
+    let mut steps = Vec::with_capacity(differ.len());
+    for &place in differ {
+        let Some(ty) = binder_type(ctx, binders, &args, place)? else {
+            return Ok(Err(Cast::Nothing));
+        };
+        // A differing argument of type `Type` takes no cast (`lang.md` 3.4).
+        if matches!(ctx.force(&ty)?, Value::Sort(_)) {
+            return Ok(Err(Cast::Stops(
+                "the argument that differs is a `Type`, and section 3.4 takes \
+                 no cast there"
+                    .to_string(),
+            )));
+        }
+        if depends_later(ctx, binders, &args, place)? {
+            return Ok(Err(Cast::Stops(the_family_is_no_type(ctx, binders, place))));
+        }
+        let (Some(from), Some(to)) = (args.get(place).cloned(), right.args.get(place).cloned())
+        else {
+            return Ok(Err(Cast::Nothing));
+        };
+        let Some(family) = family(ctx, cast, right.former, binders, &args, place, &ty)? else {
+            return Ok(Err(Cast::Stops(the_family_is_no_type(ctx, binders, place))));
+        };
+        if let Some(slot) = args.get_mut(place) {
+            *slot = to.clone();
+        }
+        steps.push(Step {
+            ty,
+            from,
+            to,
+            family,
+        });
+    }
+    Ok(Ok(steps))
 }
 
 /// Why the checker tries nothing else at a position: the family of 3.4 is no
@@ -183,15 +350,12 @@ fn applied(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Applied>> {
             former: Former::Inductive(id),
             args: args.to_vec(),
         }),
-        // A global with a body is not a former: the comparison unfolds it, so
-        // a difference found there is a difference of what it unfolds to.
-        Value::Rigid(Head::Global(id), spine)
-            if ctx
-                .cx()
-                .signature()
-                .global(id)
-                .is_none_or(|decl| decl.body.is_none()) =>
-        {
+        // A global is a former when its type ends in `Type`: an `axiom`, an
+        // `extern`, a definition of a function type to `Type`, or a forward
+        // declaration of one. A global whose type ends in anything else gives
+        // back a value, so a difference found in a call of it is a difference
+        // of that value and not of a type former.
+        Value::Rigid(Head::Global(id), spine) if ends_in_a_type(ctx, id) => {
             match spine.as_slice() {
                 [] => Some(Applied {
                     former: Former::Declared(id),
@@ -206,6 +370,21 @@ fn applied(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Applied>> {
         }
         _ => None,
     })
+}
+
+/// Whether the type of a global ends in `Type`, which is what makes it a type
+/// former (`lang.md` 3.4). A forward declaration and the definition that fills
+/// it are one global, and both read the same here.
+fn ends_in_a_type(ctx: &Ctx, id: GlobalId) -> bool {
+    let store = ctx.cx().store();
+    let Some(decl) = ctx.cx().signature().global(id) else {
+        return false;
+    };
+    let result = match store.term(decl.ty) {
+        Some(Term::Pi(_, result)) => result,
+        _ => decl.ty,
+    };
+    matches!(store.term(result), Some(Term::Sort(_)))
 }
 
 /// The binders a former takes, in order: the parameters and then the indices
@@ -359,14 +538,17 @@ fn family(
     }]);
     let made = ctx.add(Term::Lam(telescope, body), origin);
     // `cast` wants a family that is a type by itself: `function (x: Ti) ->
-    // Type` (`lang.md` 3.4). One the core cannot read the type of is no
-    // family, and then the checker tries nothing else.
+    // Type` (`lang.md` 3.4). So the body has to be a type under the binder,
+    // which is what the core is asked here; a body it cannot read the type of,
+    // or one whose type is not a `Type`, is no family, and then the checker
+    // tries nothing else.
     let mut locals = ctx.scope_locals();
+    locals.push_bound(ty.clone(), mark);
     let (cx, levels) = ctx.core_mut();
-    let Ok(ty) = type_of(cx, levels, &mut locals, made) else {
+    let Ok(sort) = type_of(cx, levels, &mut locals, body) else {
         return Ok(None);
     };
-    if !matches!(ty, Value::Pi(_)) {
+    if !matches!(sort, Value::Sort(_)) {
         return Ok(None);
     }
     Ok(Some(made))

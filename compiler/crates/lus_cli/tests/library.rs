@@ -43,12 +43,19 @@ fn every_file_of_the_library_checks_to_its_snapshot() {
 /// nothing. `support::LIBRARY_STILL_REPORTS` says what it would be.
 const PRELUDE_LEMMAS: &[(&str, &str)] = &[];
 
-/// What `vec.lus` owes: one mismatch at 248 that the casts of `lang.md` 3.4
-/// cannot take yet, because the type of its value still holds the unknowns
-/// the `split` and the `join` above it left when the term is built; and
-/// `grow_push` is not elaborated at all, because the mismatch at 295 is put
-/// off and the mention of `fill` at 304 comes first. `push` is not checked,
-/// because it mentions `fill`.
+/// What `vec.lus` owes: one mismatch at 248. The cast of `lang.md` 3.4 is
+/// taken there — the pinned step of 2.3 fixes the cells the `split` and the
+/// `join` above it left unknown, and the two types are `ArrayPerm` at the
+/// cells that differ — but the equation it owes, that
+/// `contents(items) ++ [init(item)] ++ replicate(cap - (len + 1), uninit)` is
+/// `shape(items ++ [item], cap - (len + 1))`, is not one 3.2 decides: the
+/// closure has `snoc` in scope but the two sides are `append` and `shape`
+/// folded over a list nothing takes apart.
+///
+/// `fill` therefore leaves no type behind, so `grow_push` and `push`, which
+/// mention it, are not checked; 295 is never reached. `free` at 338 checks:
+/// its cast owes that `shape(items, cap - len)` is `replicate(cap, uninit)`,
+/// which `emptied` and the arithmetic of the hypotheses give.
 const VEC_OWES: &[(&str, &str)] = &[("LUS2001", "examples/vec.lus:248")];
 
 /// What `chain.lus` owes: one runtime call at 124 of `chain_cons`, a lemma the

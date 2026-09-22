@@ -3,6 +3,8 @@
 //! [`match_arguments`] performs binder allocation and argument checking. A
 //! lambda, a tuple value, and a constructor use the same telescope matching.
 
+use std::cell::Cell;
+
 use lus_core::error::CoreError;
 use lus_core::ids::{Mark, Origin, TelescopeId, TermId};
 use lus_core::term::{Binder, Term};
@@ -13,9 +15,9 @@ use lus_diag::span::Loc;
 use lus_syntax::ast::{Arg, Expr, ExprId, Range};
 
 use crate::ctx::{Ctx, LocalKind, Position};
-use crate::equal_types::{self, Cast};
-use crate::error::{CastFailure, Elab, ElabError};
-use crate::expr::{check, infer};
+use crate::equal_types::{self, Settle, Settled};
+use crate::error::{Elab, ElabError};
+use crate::expr::{Owed, check, check_result, infer, owed_cast};
 use crate::inductive;
 use crate::loops;
 use crate::names::constructor_of;
@@ -102,6 +104,10 @@ fn call(
     };
     let written = ctx.args(args);
     let binders = Binders::of(&closure);
+    // Whether the result type differs from the one the place asks for at an
+    // argument of one and the same former, which is a cast of `lang.md` 3.4
+    // around the whole call.
+    let differs = Cell::new(Owed::Nothing);
     let matched = match expected {
         // 3. The result type under the arguments, against the expected type.
         Some(expected) => {
@@ -109,7 +115,11 @@ fn call(
             let closure = closure.clone();
             let mut between = |ctx: &mut Ctx, values: &[Value]| {
                 let result = ctx.close(&closure, values)?;
-                ctx.unify(origin, &result, &expected)
+                // 3.4 puts no condition on the form of the value, and the
+                // whole call is what a cast wraps, so a result type that does
+                // not fit is looked at again once the term is built.
+                differs.set(check_result(ctx, origin, &result, &expected)?);
+                Ok(())
             };
             match_arguments(
                 ctx,
@@ -122,12 +132,18 @@ fn call(
         }
         None => match_arguments(ctx, &binders, &written, origin, "this call", None)?,
     };
+    let range = ctx.cx_mut().store_mut().add_terms(&matched.terms);
+    let mut term = ctx.add(Term::App(fun, range), origin);
     let result = match expected {
-        Some(expected) => expected.clone(),
+        Some(expected) => {
+            if differs.get() != Owed::Nothing {
+                let found = ctx.close(&closure, &matched.values)?;
+                term = owed_cast(ctx, differs.get(), term, &found, expected, origin)?;
+            }
+            expected.clone()
+        }
         None => ctx.close(&closure, &matched.values)?,
     };
-    let range = ctx.cx_mut().store_mut().add_terms(&matched.terms);
-    let term = ctx.add(Term::App(fun, range), origin);
     Ok((term, result))
 }
 
@@ -136,88 +152,28 @@ fn call(
 /// An argument whose type differed from the one its binder asked for waited
 /// for the others, because one of them may be what fixes an unknown the two
 /// types hold. They are all checked by now, so each waiting cast is looked at
-/// again: the wrapped term replaces the argument's own and the equation
-/// between the two types is taken back, since the cast is the answer to it.
-///
-/// A cast that still cannot be made leaves what it found: an equation that
-/// waits is the unifier's and reports itself, and anything else is the
-/// ordinary type mismatch.
-fn drain_casts(ctx: &mut Ctx, from: usize, terms: &mut [Option<TermId>]) -> Elab<()> {
-    let mut taken: Vec<usize> = Vec::new();
+/// again, and the unknown that stood for the value is solved with the cast, or
+/// with the value as it was written. One whose two types are still not known
+/// waits for a call outside this one.
+fn drain_casts(ctx: &mut Ctx, from: usize) -> Elab<()> {
+    let mut again = Vec::new();
+    let mut owed = None;
     for waiting in ctx.take_deferred_casts(from) {
-        // An equation that no longer waits was found true while it was held,
-        // so the two types are equal and there is nothing to cast.
-        if let Some(mark) = waiting.waiting
-            && !ctx.equation_waits(mark)
-        {
-            continue;
-        }
-        // The argument is found by the term it was checked to. Two arguments
-        // that gave one and the same term take one cast each, in order. A cast
-        // that stands at no argument of this call was made inside one of them,
-        // and it waits for a call outside this one.
-        let Some(at) = terms
-            .iter()
-            .enumerate()
-            .find(|(at, term)| **term == Some(waiting.term) && !taken.contains(at))
-            .map(|(at, _)| at)
-        else {
-            ctx.defer_cast(waiting);
-            continue;
-        };
-        let found = ctx.force(&waiting.found)?;
-        let expected = ctx.force(&waiting.expected)?;
-        // The two types have to be fully known before 3.4 looks at them
-        // (`lang.md` 3.4).
-        if !equal_types::is_known(ctx, &found)? || !equal_types::is_known(ctx, &expected)? {
-            // An argument of a call outside this one may still be what fixes
-            // them, so the cast waits again and keeps holding its equation.
-            match waiting.waiting {
-                Some(_) => ctx.defer_cast(waiting),
-                None => return Err(ElabError::Mismatch(waiting.mismatch)),
-            }
-            continue;
-        }
-        match equal_types::try_cast(
-            ctx,
-            waiting.origin,
-            waiting.term,
-            &found,
-            &expected,
-            &waiting.mismatch,
-        )? {
-            Cast::Made(made) => {
-                taken.push(at);
-                if let Some(slot) = terms.get_mut(at) {
-                    *slot = Some(made);
-                }
-                // The value has the type its place asks for now, so the
-                // equation between the type it had and that one owes nothing.
-                if let Some(mark) = waiting.waiting {
-                    ctx.forget_equation(mark);
-                }
-            }
-            // No cast can be made: an equation that waited is the unifier's
-            // own again, and it reports or solves it as it always would.
-            Cast::Nothing => match waiting.waiting {
-                Some(mark) => ctx.release_equation(mark),
-                None => return Err(ElabError::Mismatch(waiting.mismatch)),
-            },
-            // The checker tried nothing else and says why, at the place of
-            // the value (`lang.md` 3.4).
-            Cast::Stops(why) => {
-                if let Some(mark) = waiting.waiting {
-                    ctx.forget_equation(mark);
-                }
-                return Err(ElabError::CastFailed(Box::new(CastFailure {
-                    mismatch: waiting.mismatch,
-                    hole: None,
-                    notes: vec![why],
-                })));
-            }
+        match equal_types::settle(ctx, waiting, Settle::Again) {
+            Ok(Settled::Done) => {}
+            Ok(Settled::Waits(cast)) => again.push(*cast),
+            Err(error) => owed = owed.or(Some(error)),
         }
     }
-    Ok(())
+    // The ones that wait again are put back in the order they were made, so
+    // that a call outside this one sees them as this one did.
+    for cast in again {
+        ctx.defer_cast(cast);
+    }
+    match owed {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
 }
 
 /// True when the callee is the name of the enclosing `loop`, which is the one
@@ -374,7 +330,7 @@ pub fn match_arguments(
         };
         given(ctx, binders, &metas, at, written.expr, &mut terms, binder)?;
     }
-    drain_casts(ctx, waiting, &mut terms)?;
+    drain_casts(ctx, waiting)?;
     let terms = terms.into_iter().flatten().collect::<Vec<TermId>>();
     if terms.len() != list.len() {
         return Err(ElabError::Core(CoreError::Arity));
