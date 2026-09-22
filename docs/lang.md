@@ -1477,9 +1477,8 @@ After erasing every `0` binder and every erased definition:
   it is, a named function, or a lambda that captures no function value.
   Anything else would need a new struct type at every turn. In a
   runtime field or a result, a function type is a code address, so only a
-  named function or a lambda with no runtime captures may go there. Anything
-  else, a parameter of function type included, is an error and not a lost
-  capture. A program that needs captures known only at runtime allocates
+  named function or a lambda with no runtime captures may go there. Anything else, a parameter of function type included, is an error and
+  not a lost capture (LUS6007). A program that needs captures known only at runtime allocates
   them by hand, as in C;
 - a call through a function value is an indirect call. The optimizer makes it
   direct when it sees the target, as in C. The language does not promise it;
@@ -1657,6 +1656,7 @@ and the compiler has a test that reads it.
 | LUS6004 | a definition calls itself at a larger type | The call, and the two instances: the one being built and the larger one it asks for. |
 | LUS6005 | `main` has the wrong type | Its type, and the one it has to have. |
 | LUS6006 | an `extern` symbol has two C types | The two declarations, or the two instances of one generic `extern`, and the C types each gives the symbol. |
+| LUS6007 | a function value with captures is stored or returned | The lambda or the parameter, its captures, and the field, result or state it was put in. |
 | LUS9001 | this compiler cannot check this yet | What is not built. The row goes away when the compiler is complete. |
 | LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. |
 | LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data. It is a defect of the compiler. |
