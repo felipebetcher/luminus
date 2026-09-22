@@ -1,0 +1,10 @@
+error[LUS2001]: type mismatch: expected `Sized(n)`, found `Sized(other)`
+  --> compiler/tests/elab/fail/a_rebind_in_a_pattern_whose_value_does_not_fit/main.lus:21:5
+   |
+21 |     s;   //~ ERROR LUS2001
+   |     ^
+   = expected: Sized(n)
+   = found: Sized(other)
+   = difference: at = argument 0, expected = n, found = other
+   = path: s.tag
+1 error

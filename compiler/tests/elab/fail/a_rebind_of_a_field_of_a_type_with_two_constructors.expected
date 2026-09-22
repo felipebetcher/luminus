@@ -1,0 +1,8 @@
+error[LUS2011]: a value has no such field: this value has no field `value`: its type is `Bound`
+  --> compiler/tests/elab/fail/a_rebind_of_a_field_of_a_type_with_two_constructors/main.lus:13:11
+   |
+13 |     limit.value = n;   //~ ERROR LUS2011
+   |           ^^^^^
+   = name: value
+   = type: Bound
+1 error

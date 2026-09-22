@@ -1,0 +1,7 @@
+error[LUS2002]: cannot infer: a tuple takes its type from where it is used
+ --> compiler/tests/elab/fail/a_whole_tuple_after_a_rebind_with_no_expected_type/main.lus:9:13
+  |
+9 |     whole = pair;   //~ ERROR LUS2002
+  |             ^^^^
+  = reason: a tuple takes its type from where it is used
+1 error

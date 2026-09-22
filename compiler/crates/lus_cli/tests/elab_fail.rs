@@ -38,34 +38,12 @@ const NEEDS_PART_C: &[(&str, &str)] = &[
     ("a_measure_left_to_the_checker", "a decreases clause"),
     ("a_measure_that_is_not_a_nat", "a loop"),
     (
-        "a_rebind_in_a_pattern_whose_value_does_not_fit",
-        "a rebind of a path",
-    ),
-    ("a_rebind_of_a_field_of_a_definition", "a rebind of a path"),
-    ("a_rebind_of_a_field_of_a_number", "a rebind of a path"),
-    (
-        "a_rebind_of_a_field_of_a_type_with_two_constructors",
-        "a rebind of a path",
-    ),
-    (
-        "a_rebind_of_a_field_that_does_not_exist",
-        "a rebind of a path",
-    ),
-    (
         "a_self_call_with_an_argument_of_another_type",
         "a decreases clause",
     ),
     ("a_state_type_that_mentions_a_later_state", "a loop"),
     ("a_state_variable_that_is_a_bare_literal", "a loop"),
     ("a_string_where_a_number_is_expected", "a string literal"),
-    (
-        "a_whole_record_after_a_rebind_that_others_depend_on",
-        "a rebind of a path",
-    ),
-    (
-        "a_whole_tuple_after_a_rebind_with_no_expected_type",
-        "a rebind of a path",
-    ),
     ("an_operator_in_a_measure", "an operator"),
     ("too_few_state_arguments_for_a_loop", "a loop"),
 ];
