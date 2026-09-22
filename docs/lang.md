@@ -1412,7 +1412,12 @@ After erasing every `0` binder and every erased definition:
   tag; a tuple is its runtime fields in order; `0` fields and fields of no
   size (section 3.3) have no representation. A `Ptr(T)` is one word whatever
   `T` is, so a record may hold the address of its own type;
-- every `Type` binder is monomorphized, from `main` outwards: `main` is
+- every `Type` binder is monomorphized, and so is every binder whose type is
+  a function type to `Type`, a family such as the `Family` of `cast`: both
+  are erased, and the layout of what depends on them is fixed once they
+  are known. A type that mentions a variable of the program mentions an
+  erased value the layout cannot depend on, so two instances that differ
+  only there are one. From `main` outwards: `main` is
   `function (1 world: World) -> World` and anything else is an error
   (LUS6005). Polymorphic recursion is rejected (a definition may not call
   itself at a structurally larger type, LUS6004), which is what makes
