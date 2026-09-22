@@ -1,0 +1,38 @@
+// Two functions whose parameters are all erased, each still a function that
+// runs when it is called and not before.
+//
+// `answer` and `spin` take one erased `Nat` and give a `u64`, which has a
+// size, so each stays a function of no parameter (lang.md 5): the call is a
+// `call`, and nothing is worked out ahead of it. `spin` never ends: its loop is
+// `unbounded` (lang.md 2.14), and `main` calls it only in the branch that is
+// not taken. Were the call worked out where it is written, or the function
+// run once in advance because it takes nothing, the program would never
+// print `forty two`.
+//
+// It prints `before` then `forty two`, and exits with 0.
+
+import effects (World, puts);
+
+answer = function (n: Nat) -> u64 {
+    42;
+};
+
+spin = function (n: Nat) -> u64 {
+    loop forever(turns: u64 = 0) -> u64 unbounded {
+        forever(turns);
+    };
+};
+
+// `spin` gives a value that is `1` (lang.md 2.8), and this is where it goes.
+say = function (1 world: World, * number: u64) -> World {
+    puts(world, "spun");
+};
+
+main = function (1 world: World) -> World {
+    world = puts(world, "before");
+    value = answer(7);
+    match value == 42 {
+        yes(same) => puts(world, "forty two"),
+        no(other) => say(world, spin(0)),
+    };
+};

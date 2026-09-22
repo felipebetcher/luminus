@@ -1,14 +1,17 @@
 //! The interpreter of the runtime IR: every program of `compiler/tests/rir/`
 //! gives the transcript of its `NAME.expected`, as the run through `clang`
-//! does, and each way a run goes wrong is an error of its own kind.
+//! does, and each way a run goes wrong is an error of its own kind. A strict
+//! run checks the facts a proof gave, and one function may be run on its own.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use lus_backend::layout::Target;
-use lus_backend::rir::Program;
-use lus_backend::rir::interp::{InterpError, MOST_FRAMES, Outcome, Steps, run};
+use lus_backend::rir::interp::{
+    InterpError, MOST_FRAMES, Outcome, Steps, Strict, Value, run, run_function, run_with,
+};
 use lus_backend::rir::parse::parse_program;
+use lus_backend::rir::{FuncId, Program};
 
 /// The programs that call C code of their own, in a `NAME.c` beside them. The
 /// interpreter has none of that code, so each stops at the first symbol it does
@@ -829,4 +832,352 @@ b2():
 ",
     );
     assert_eq!(shown(&transcript(&outcome(&text))), "1exit 0\n");
+}
+
+// ---- strict runs and single functions -----------------------------------------
+
+fn strict_failure(text: &str) -> InterpError {
+    match run_with(
+        &program(text),
+        Target::Arm64Apple,
+        Steps::DEFAULT,
+        Strict::Yes,
+    ) {
+        Ok(outcome) => panic!(
+            "the strict run should have failed, and it gave:\n{}",
+            shown(&transcript(&outcome))
+        ),
+        Err(error) => error,
+    }
+}
+
+fn strict_outcome(text: &str) -> Outcome {
+    match run_with(
+        &program(text),
+        Target::Arm64Apple,
+        Steps::DEFAULT,
+        Strict::Yes,
+    ) {
+        Ok(outcome) => outcome,
+        Err(error) => panic!("the strict run failed: {error}"),
+    }
+}
+
+/// A function of a program by its name.
+fn function_id(program: &Program, name: &str) -> FuncId {
+    let index = program.functions.iter().position(|f| f.name == name);
+    match index.and_then(|index| u32::try_from(index).ok()) {
+        Some(index) => FuncId::new(index),
+        None => panic!("no function is named `{name}`"),
+    }
+}
+
+#[test]
+fn every_program_runs_the_same_with_its_facts_checked() {
+    let mut ran = 0;
+    for path in every_program() {
+        if path.with_extension("c").is_file() {
+            continue;
+        }
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) => panic!("cannot read {}: {error}", path.display()),
+        };
+        let program = program(&text);
+        let trusted = run(&program, Target::Arm64Apple, Steps::DEFAULT);
+        let checked = run_with(&program, Target::Arm64Apple, Steps::DEFAULT, Strict::Yes);
+        assert_eq!(checked, trusted, "`{}`", name_of(&path));
+        ran += 1;
+    }
+    assert_eq!(ran, 19);
+}
+
+#[test]
+fn a_nowrap_add_that_wraps_is_a_wrong_fact_when_strict() {
+    // The largest word plus one: a proof said it fits, and it does not.
+    let text = with_digit(
+        "
+function start() -> () {
+b0():
+    v0 = const 18446744073709551615
+    v1 = const 1
+    jump b1(v0, v1)
+b1(v2: i64, v3: i64):
+    v4 = add nowrap v2, v3
+    call digit(v4)
+    return
+}
+",
+    );
+    // Trusted, the sum wraps to 0 as the machine would.
+    assert_eq!(outcome(&text).output, b"0");
+    assert_eq!(
+        strict_failure(&text),
+        InterpError::FactWasWrong {
+            function: "start".to_string(),
+            block: 1,
+            fact: "`add nowrap` of 18446744073709551615 and 1 wraps".to_string(),
+        }
+    );
+}
+
+#[test]
+fn a_nowrap_sub_or_mul_that_wraps_is_a_wrong_fact_when_strict() {
+    let sub = with_digit(
+        "
+function start() -> () {
+b0():
+    v0 = const 2
+    v1 = const 3
+    v2 = sub nowrap v0, v1
+    return
+}
+",
+    );
+    assert!(matches!(
+        strict_failure(&sub),
+        InterpError::FactWasWrong { ref fact, block: 0, .. } if fact.starts_with("`sub nowrap`")
+    ));
+    let mul = with_digit(
+        "
+function start() -> () {
+b0():
+    v0 = const 4294967296
+    v1 = mul nowrap v0, v0
+    return
+}
+",
+    );
+    assert!(matches!(
+        strict_failure(&mul),
+        InterpError::FactWasWrong { ref fact, .. } if fact.starts_with("`mul nowrap`")
+    ));
+}
+
+#[test]
+fn a_plain_add_may_wrap_when_strict() {
+    // Without `nowrap` there is no fact to be wrong: the add of a checked sum
+    // and of a hash wraps on purpose.
+    let text = with_digit(
+        "
+function start() -> () {
+b0():
+    v0 = const 18446744073709551615
+    v1 = const 2
+    v2 = add v0, v1
+    call digit(v2)
+    return
+}
+",
+    );
+    assert_eq!(strict_outcome(&text).output, b"1");
+}
+
+#[test]
+fn an_inbounds_address_that_leaves_its_block_is_a_wrong_fact_when_strict() {
+    // Two words: element 2 is one past the end, which `inbounds` allows;
+    // element 3 is past that.
+    let text = |index: u64| {
+        with_digit(&format!(
+            "
+function start() -> () {{
+b0():
+    v0 = const 16
+    v1 = callsymbol malloc(v0)
+    v2 = const {index}
+    v3 = elemaddr inbounds v1, i64, v2
+    return
+}}
+"
+        ))
+    };
+    assert_eq!(strict_outcome(&text(2)).exit, 0);
+    assert!(matches!(
+        strict_failure(&text(3)),
+        InterpError::FactWasWrong { ref function, block: 0, ref fact }
+            if function == "start" && fact.starts_with("`elemaddr inbounds`")
+    ));
+    // Trusted, the address is only computed, never used.
+    assert_eq!(outcome(&text(3)).exit, 0);
+}
+
+#[test]
+fn an_address_with_no_inbounds_may_leave_its_block_when_strict() {
+    let text = with_digit(
+        "
+function start() -> () {
+b0():
+    v0 = const 16
+    v1 = callsymbol malloc(v0)
+    v2 = const 9
+    v3 = elemaddr v1, i64, v2
+    return
+}
+",
+    );
+    assert_eq!(strict_outcome(&text).exit, 0);
+}
+
+#[test]
+fn reaching_unreachable_is_a_wrong_fact_when_strict() {
+    let text = with_digit(
+        "
+function start() -> () {
+b0():
+    jump b1()
+b1():
+    unreachable
+}
+",
+    );
+    assert_eq!(
+        strict_failure(&text),
+        InterpError::FactWasWrong {
+            function: "start".to_string(),
+            block: 1,
+            fact: "`unreachable` was reached".to_string(),
+        }
+    );
+}
+
+#[test]
+fn run_function_gives_what_add_base_of_closure_returns() {
+    let path = programs().join("closure.rir");
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) => panic!("cannot read {}: {error}", path.display()),
+    };
+    let program = program(&text);
+    let add_base = function_id(&program, "add_base");
+    // The capture 10 first, then the argument 5, as `start` passes them.
+    let found = run_function(
+        &program,
+        Target::Arm64Apple,
+        add_base,
+        &[Value::I64(10), Value::I64(5)],
+        Steps::DEFAULT,
+        Strict::Yes,
+    );
+    match found {
+        Ok((values, outcome)) => {
+            assert_eq!(values, vec![Value::I64(15)]);
+            assert!(outcome.output.is_empty());
+            assert_eq!(outcome.exit, 0);
+        }
+        Err(error) => panic!("the run failed: {error}"),
+    }
+}
+
+#[test]
+fn run_function_refuses_values_its_parameters_do_not_take() {
+    let path = programs().join("closure.rir");
+    let text = fs::read_to_string(&path).unwrap_or_default();
+    let program = program(&text);
+    let add_base = function_id(&program, "add_base");
+    for args in [
+        vec![Value::I64(10)],
+        vec![Value::I64(10), Value::Ptr(5)],
+        vec![Value::I64(10), Value::I64(5), Value::I64(1)],
+    ] {
+        let found = run_function(
+            &program,
+            Target::Arm64Apple,
+            add_base,
+            &args,
+            Steps::DEFAULT,
+            Strict::No,
+        );
+        assert_eq!(
+            found,
+            Err(InterpError::Arguments {
+                function: "add_base".to_string()
+            }),
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn run_function_gives_a_variant_and_what_was_printed() {
+    let text = with_digit(
+        "
+function pick(v0: i64) -> (OptionI64) {
+b0(v0: i64):
+    call digit(v0)
+    v1 = const 5
+    v2 = less v0, v1 : Dec
+    switch v2 { yes => b1, no => b2 }
+b1():
+    v3 = make OptionI64.some(v0)
+    return v3
+b2():
+    v4 = make OptionI64.none()
+    return v4
+}
+
+function start() -> () {
+b0():
+    return
+}
+",
+    );
+    let program = program(&text);
+    let pick = function_id(&program, "pick");
+    let run_pick = |number: u64| match run_function(
+        &program,
+        Target::Arm64Apple,
+        pick,
+        &[Value::I64(number)],
+        Steps::DEFAULT,
+        Strict::Yes,
+    ) {
+        Ok(found) => found,
+        Err(error) => panic!("the run failed: {error}"),
+    };
+    let (values, outcome) = run_pick(3);
+    assert_eq!(outcome.output, b"3");
+    let [Value::Variant { ctor, fields, .. }] = values.as_slice() else {
+        panic!("{values:?}");
+    };
+    assert_eq!((*ctor, fields.clone()), (0, vec![Value::I64(3)]));
+    let (values, _) = run_pick(7);
+    assert!(matches!(
+        values.as_slice(),
+        [Value::Variant { ctor: 1, fields, .. }] if fields.is_empty()
+    ));
+}
+
+#[test]
+fn run_function_that_exits_gives_no_values_and_the_status() {
+    let text = with_digit(
+        "
+function stop(v0: i64) -> (i64) {
+b0(v0: i64):
+    callsymbol exit(v0)
+    unreachable
+}
+
+function start() -> () {
+b0():
+    return
+}
+",
+    );
+    let program = program(&text);
+    let stop = function_id(&program, "stop");
+    let found = run_function(
+        &program,
+        Target::Arm64Apple,
+        stop,
+        &[Value::I64(3)],
+        Steps::DEFAULT,
+        Strict::Yes,
+    );
+    match found {
+        Ok((values, outcome)) => {
+            assert!(values.is_empty());
+            assert_eq!(outcome.exit, 3);
+        }
+        Err(error) => panic!("the run failed: {error}"),
+    }
 }

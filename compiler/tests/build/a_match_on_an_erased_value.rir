@@ -1,0 +1,43 @@
+variant Dec { yes; no; }
+symbol puts(ptr) -> int
+string s0 = "five"
+string s1 = "not five"
+
+function main_dmain() -> () {
+b0():
+    v0 = const 5
+    v1 = const 5
+    v2 = call main_dpick(v0, v1)
+    v3 = const 0
+    v4 = less v2, v3 : Dec
+    switch v4 { yes => b1, no => b2 }
+b1():
+    v5 = call main_dnever(v2)
+    jump b3(v5)
+b2():
+    jump b3(v2)
+b3(v6: i64):
+    v7 = const 5
+    v8 = equal v6, v7 : Dec
+    switch v8 { yes => b4, no => b5 }
+b4():
+    v9 = string s0
+    v10 = callsymbol puts(v9)
+    return
+b5():
+    v11 = string s1
+    v12 = callsymbol puts(v11)
+    return
+}
+
+function main_dpick(v0: i64, v1: i64) -> (i64) {
+b0(v0: i64, v1: i64):
+    return v0
+}
+
+function main_dnever(v0: i64) -> (i64) {
+b0(v0: i64):
+    unreachable
+}
+
+main = main_dmain

@@ -14,7 +14,10 @@
 //! it back, so a use after free is always seen. A string constant is its bytes
 //! and a final 0, in a block that may not be written.
 //!
-//! The facts a proof gave are trusted: `nowrap` and `inbounds` change nothing.
+//! By default the facts a proof gave are trusted: `nowrap` and `inbounds`
+//! change nothing. Under [`Strict::Yes`] each one is checked where it is used,
+//! and one that does not hold is [`InterpError::FactWasWrong`]: the proof that
+//! gave it was wrong, and the emitter would have told LLVM something false.
 //! An `unreachable` end, and a `switch` with no arm for the constructor it
 //! meets, are errors: the emitter traps there under `--no-attributes`, so an
 //! interpreter that meets one has found a program the checker should have
@@ -48,6 +51,20 @@ impl Default for Steps {
     fn default() -> Self {
         Steps::DEFAULT
     }
+}
+
+/// Whether a run checks the facts a proof gave, or trusts them as the emitter
+/// does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Strict {
+    /// `nowrap` and `inbounds` change nothing, and an `unreachable` end is
+    /// [`InterpError::Unreachable`].
+    #[default]
+    No,
+    /// An `add`, `sub` or `mul` marked `nowrap` that wraps, an `elemaddr`
+    /// marked `inbounds` whose address leaves the block of its base, and an
+    /// `unreachable` end that is reached are [`InterpError::FactWasWrong`].
+    Yes,
 }
 
 /// How deep calls may nest before the run stops with
@@ -84,6 +101,11 @@ pub enum InterpError {
     Layout(LayoutError),
     /// The program has no `main`.
     NoMain,
+    /// A function was run on values that are not what its parameters take.
+    Arguments {
+        /// The function.
+        function: String,
+    },
     /// A C symbol this interpreter does not know.
     UnknownSymbol(String),
     /// A C symbol it knows, declared with C types that are not its own.
@@ -154,6 +176,16 @@ pub enum InterpError {
         /// The constructor met.
         ctor: String,
     },
+    /// Under [`Strict::Yes`], a fact a proof gave does not hold where it is
+    /// used.
+    FactWasWrong {
+        /// The function.
+        function: String,
+        /// The number of the block.
+        block: u32,
+        /// Which fact, and what the values were.
+        fact: String,
+    },
     /// The run took more instructions than its bound.
     OutOfSteps,
     /// Calls nested deeper than [`MOST_FRAMES`].
@@ -174,6 +206,12 @@ impl fmt::Display for InterpError {
             }
             InterpError::Layout(error) => write!(out, "the program has no layout: {error}"),
             InterpError::NoMain => write!(out, "the program has no `main`"),
+            InterpError::Arguments { function } => {
+                write!(
+                    out,
+                    "`{function}` is run on values its parameters do not take"
+                )
+            }
             InterpError::UnknownSymbol(name) => {
                 write!(
                     out,
@@ -235,6 +273,14 @@ impl fmt::Display for InterpError {
                 out,
                 "the `switch` of `{function}`, block b{block}, has no arm for `{ctor}`"
             ),
+            InterpError::FactWasWrong {
+                function,
+                block,
+                fact,
+            } => write!(
+                out,
+                "a fact a proof gave is wrong in `{function}`, block b{block}: {fact}"
+            ),
             InterpError::OutOfSteps => write!(out, "the run took more steps than its bound"),
             InterpError::StackOverflow => {
                 write!(out, "calls nested deeper than {MOST_FRAMES} frames")
@@ -247,25 +293,107 @@ impl fmt::Display for InterpError {
 impl std::error::Error for InterpError {}
 
 /// Runs the `main` of a program on a target and gives what it printed and the
-/// status it ended with. The program is verified first.
+/// status it ended with. The program is verified first, and the facts a proof
+/// gave are trusted.
 pub fn run(program: &Program, target: Target, limit: Steps) -> Result<Outcome, InterpError> {
-    verify(program).map_err(InterpError::Invalid)?;
-    let layouts = Layouts::new(program, target).map_err(InterpError::Layout)?;
-    let main = program.main.ok_or(InterpError::NoMain)?;
-    let mut machine = Machine::new(program, layouts, limit)?;
-    machine.push(main, Vec::new())?;
-    machine.run()
+    run_with(program, target, limit, Strict::No)
 }
 
-/// One runtime value.
+/// Runs the `main` of a program as [`run`] does, and checks the facts a proof
+/// gave when `strict` says so.
+pub fn run_with(
+    program: &Program,
+    target: Target,
+    limit: Steps,
+    strict: Strict,
+) -> Result<Outcome, InterpError> {
+    let main = program.main.ok_or(InterpError::NoMain)?;
+    let (_, outcome) = run_function(program, target, main, &[], limit, strict)?;
+    Ok(outcome)
+}
+
+/// Runs one function of a program on argument values, and gives the values it
+/// returned with what it printed. The program is verified first. When the run
+/// calls `exit`, there are no values and the outcome has the status; when the
+/// function returns, the status is 0.
+pub fn run_function(
+    program: &Program,
+    target: Target,
+    func: FuncId,
+    args: &[Value],
+    limit: Steps,
+    strict: Strict,
+) -> Result<(Vec<Value>, Outcome), InterpError> {
+    verify(program).map_err(InterpError::Invalid)?;
+    let layouts = Layouts::new(program, target).map_err(InterpError::Layout)?;
+    let function = program
+        .function(func)
+        .ok_or_else(|| broken("the function to run is not in the program"))?;
+    let takes: Vec<Ty> = function.params().iter().map(|(_, ty)| *ty).collect();
+    let fits = takes.len() == args.len()
+        && takes
+            .iter()
+            .zip(args)
+            .all(|(ty, value)| value_fits(program, value, *ty));
+    if !fits {
+        return Err(InterpError::Arguments {
+            function: function.name.clone(),
+        });
+    }
+    let mut machine = Machine::new(program, layouts, limit, strict)?;
+    machine.push(func, args.to_vec())?;
+    match machine.run()? {
+        Ended::Returned(results) => Ok((results, machine.outcome(0))),
+        Ended::Exited(status) => Ok((Vec::new(), machine.outcome(status))),
+    }
+}
+
+/// True when a value is one of a type. The arguments a caller hands in have
+/// not been through the verifier, so they are checked here.
+fn value_fits(program: &Program, value: &Value, ty: Ty) -> bool {
+    match (value, ty) {
+        (Value::I64(_), Ty::I64) | (Value::Ptr(_), Ty::Ptr) => true,
+        (Value::Code(func), Ty::Code) => program.function(*func).is_some(),
+        (
+            Value::Variant {
+                variant,
+                ctor,
+                fields,
+            },
+            Ty::Variant(id),
+        ) => {
+            let Some(def) = program.variant(id).and_then(|def| def.ctor(*ctor)) else {
+                return false;
+            };
+            *variant == id
+                && def.fields.len() == fields.len()
+                && def
+                    .fields
+                    .iter()
+                    .zip(fields)
+                    .all(|(ty, field)| value_fits(program, field, *ty))
+        }
+        _ => false,
+    }
+}
+
+/// One runtime value: what a value of the runtime IR holds while a program
+/// runs.
 #[derive(Clone, PartialEq, Eq, Debug)]
-enum Value {
+pub enum Value {
+    /// An `i64`, as its 64 bits.
     I64(u64),
+    /// A `ptr`, as its address in the flat memory.
     Ptr(u64),
+    /// A `code`: the function it names.
     Code(FuncId),
+    /// A value of a variant type.
     Variant {
+        /// The variant type.
         variant: VariantId,
+        /// The number of its constructor.
         ctor: u32,
+        /// The fields of that constructor, in order.
         fields: Vec<Value>,
     },
 }
@@ -415,6 +543,14 @@ struct Frame {
     base: usize,
 }
 
+/// How the function a run started with ended.
+enum Ended {
+    /// It returned these values.
+    Returned(Vec<Value>),
+    /// `exit` was called with this status.
+    Exited(i32),
+}
+
 /// What one instruction asks of the loop.
 enum Flow {
     /// Go on with the next instruction.
@@ -491,10 +627,16 @@ struct Machine<'a> {
     values: Vec<Option<Value>>,
     steps: u64,
     limit: u64,
+    strict: Strict,
 }
 
 impl<'a> Machine<'a> {
-    fn new(program: &'a Program, layouts: Layouts, limit: Steps) -> Result<Self, InterpError> {
+    fn new(
+        program: &'a Program,
+        layouts: Layouts,
+        limit: Steps,
+        strict: Strict,
+    ) -> Result<Self, InterpError> {
         let mut memory = Memory::new();
         let mut strings = Vec::with_capacity(program.strings.len());
         for bytes in &program.strings {
@@ -520,11 +662,12 @@ impl<'a> Machine<'a> {
             values: Vec::new(),
             steps: 0,
             limit: limit.0,
+            strict,
         })
     }
 
-    /// Runs until `main` returns or `exit` is called.
-    fn run(&mut self) -> Result<Outcome, InterpError> {
+    /// Runs until the first function returns or `exit` is called.
+    fn run(&mut self) -> Result<Ended, InterpError> {
         loop {
             let frame = self.top()?;
             let program = self.program;
@@ -540,7 +683,7 @@ impl<'a> Machine<'a> {
                 match self.exec(frame, inst)? {
                     Flow::Next => {}
                     Flow::Call(callee, args) => self.push(callee, args)?,
-                    Flow::Exit(status) => return Ok(self.outcome(status)),
+                    Flow::Exit(status) => return Ok(Ended::Exited(status)),
                 }
                 continue;
             }
@@ -575,7 +718,7 @@ impl<'a> Machine<'a> {
                     self.frames.pop();
                     self.values.truncate(frame.base);
                     let Some(caller) = self.frames.last().copied() else {
-                        return Ok(self.outcome(0));
+                        return Ok(Ended::Returned(results));
                     };
                     let call = self.caller_inst(caller)?;
                     self.put_all(caller.base, &call.results, results)?;
@@ -585,6 +728,13 @@ impl<'a> Machine<'a> {
                     self.frames.pop();
                     self.values.truncate(frame.base);
                     self.push(*func, args)?;
+                }
+                End::Unreachable if self.strict == Strict::Yes => {
+                    return Err(InterpError::FactWasWrong {
+                        function: function.name.clone(),
+                        block: frame.block.index(),
+                        fact: "`unreachable` was reached".to_string(),
+                    });
                 }
                 End::Unreachable => {
                     return Err(InterpError::Unreachable {
@@ -770,14 +920,26 @@ impl<'a> Machine<'a> {
                     .ok_or_else(|| broken("`sizeof` of nothing the program has"))?
                     .size,
             ),
-            Op::Add { a, b, .. } => {
-                Value::I64(self.word(base, *a)?.wrapping_add(self.word(base, *b)?))
+            Op::Add { a, b, no_wrap } => {
+                let (a, b) = (self.word(base, *a)?, self.word(base, *b)?);
+                if *no_wrap && self.strict == Strict::Yes && a.checked_add(b).is_none() {
+                    return Err(self.wrong(frame, format!("`add nowrap` of {a} and {b} wraps")));
+                }
+                Value::I64(a.wrapping_add(b))
             }
-            Op::Sub { a, b, .. } => {
-                Value::I64(self.word(base, *a)?.wrapping_sub(self.word(base, *b)?))
+            Op::Sub { a, b, no_wrap } => {
+                let (a, b) = (self.word(base, *a)?, self.word(base, *b)?);
+                if *no_wrap && self.strict == Strict::Yes && a.checked_sub(b).is_none() {
+                    return Err(self.wrong(frame, format!("`sub nowrap` of {a} and {b} wraps")));
+                }
+                Value::I64(a.wrapping_sub(b))
             }
-            Op::Mul { a, b, .. } => {
-                Value::I64(self.word(base, *a)?.wrapping_mul(self.word(base, *b)?))
+            Op::Mul { a, b, no_wrap } => {
+                let (a, b) = (self.word(base, *a)?, self.word(base, *b)?);
+                if *no_wrap && self.strict == Strict::Yes && a.checked_mul(b).is_none() {
+                    return Err(self.wrong(frame, format!("`mul nowrap` of {a} and {b} wraps")));
+                }
+                Value::I64(a.wrapping_mul(b))
             }
             Op::ShiftRight { a, by } => Value::I64(
                 self.word(base, *a)?
@@ -825,15 +987,22 @@ impl<'a> Machine<'a> {
                 base: at,
                 of,
                 index,
-                ..
+                in_bounds,
             } => {
                 let size = self
                     .layouts
                     .of_lay(*of)
                     .ok_or_else(|| broken("`elemaddr` of nothing the program has"))?
                     .size;
-                let offset = self.word(base, *index)?.wrapping_mul(size);
-                Value::Ptr(self.address(base, *at)?.wrapping_add(offset))
+                let index = self.word(base, *index)?;
+                let start = self.address(base, *at)?;
+                if *in_bounds && self.strict == Strict::Yes && !self.stays(start, index, size) {
+                    return Err(self.wrong(
+                        frame,
+                        format!("`elemaddr inbounds` of {start:#x} at {index} leaves its block"),
+                    ));
+                }
+                Value::Ptr(start.wrapping_add(index.wrapping_mul(size)))
             }
             Op::Load { from, ty } => {
                 let address = self.address(base, *from)?;
@@ -910,6 +1079,40 @@ impl<'a> Machine<'a> {
             }
         };
         self.results(base, inst, vec![value])
+    }
+
+    /// The error of a fact that does not hold where the frame is.
+    fn wrong(&self, frame: Frame, fact: String) -> InterpError {
+        match self.function(frame.func) {
+            Ok(function) => InterpError::FactWasWrong {
+                function: function.name.clone(),
+                block: frame.block.index(),
+                fact,
+            },
+            Err(error) => error,
+        }
+    }
+
+    /// True when element `index`, of `size` bytes each, from `start` is inside
+    /// the block `start` is in or one past its end, which is what
+    /// `getelementptr inbounds` asks. A step of no byte never leaves.
+    fn stays(&self, start: u64, index: u64, size: u64) -> bool {
+        let Some(offset) = index.checked_mul(size) else {
+            return false;
+        };
+        if offset == 0 {
+            return true;
+        }
+        let Some((&block, region)) = self.memory.blocks.range(..=start).next_back() else {
+            return false;
+        };
+        let Some(end) = block.checked_add(region.size) else {
+            return false;
+        };
+        start <= end
+            && start
+                .checked_add(offset)
+                .is_some_and(|address| address <= end)
     }
 
     fn results(

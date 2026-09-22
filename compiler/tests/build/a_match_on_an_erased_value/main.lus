@@ -1,0 +1,38 @@
+// A `match` on an erased value in a runtime position, in the two forms rule 5
+// allows, and nothing else.
+//
+// `pick` takes the proof `same` apart. Its type `Eq` has one constructor with
+// no field that exists, so the match looks at nothing and compiles to its
+// branch (lang.md 1.3, rule 5): no `switch`. `never` has a proof that
+// `nat(x)` is below 0, and no constructor of `Le` fits that type, so its match
+// has no branch and compiles to `unreachable` (lang.md 2.6). `main` calls it
+// in the branch where `first < 0` holds, which no run takes.
+//
+// A match on an erased `Dec`, which has two constructors, is refused
+// (LUS4003): the runtime has no tag to jump on.
+//
+// It prints `five` and exits with 0.
+
+import effects (World, puts);
+
+pick = function (* a: u64, * b: u64, same: Eq(u64, a, b)) -> u64 {
+    match same {
+        refl => a,
+    };
+};
+
+never = function (* x: u64, below_zero: Lt(nat(x), 0)) -> u64 {
+    match below_zero { };
+};
+
+main = function (1 world: World) -> World {
+    first = pick(5, 5, refl);
+    second = match first < 0 {
+        yes(impossible) => never(first, impossible),
+        no(fine) => first,
+    };
+    match second == 5 {
+        yes(five) => puts(world, "five"),
+        no(other) => puts(world, "not five"),
+    };
+};
