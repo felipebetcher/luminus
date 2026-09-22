@@ -1627,6 +1627,11 @@ No rule is open. What follows is decided (section 7) and not written yet.
 
 - `pop` for `Vec`, and a way to empty a `Vec` of copyable elements. Until
   then only an empty `Vec` can be freed.
+- The congruence closure of 3.2 reads a call of a definition as it is
+  written, so two calls that are convertible only after unfolding
+  (`twice(a)` against `add(a, a)`) are two leaves it does not identify, and
+  3.1 sees them as two atoms as well. Whether the closure should unfold a
+  definition once, and at what cost, is open.
 - The integer layer: the other widths, `Int`, the wrapping operations,
   `mul`, `div` and `mod` on `Nat` with their externs, and the rows of the
   operator table for `*`, `%` and `/` by any literal. The decided fragment
