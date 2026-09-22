@@ -261,5 +261,7 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M4.10 | done: reviewed, its round merged (by a new agent: the first error of a definition by position; a deferred cast's value is an unknown settled at the end; 3.4 on a call, a match and a loop as values; the pinned step sees held equations). `vec.lus` owes only 248 (an `append` against a `shape` that 3.2 cannot close) and `grow_push`/`push` are not checked because `fill` leaves no type; `chain.lus` reports nothing |
 | `vec.lus` reports nothing: `fill` writes the type of its permission, `grow_push` counts its empty cells as the move asks | done |
 | Before M4.12: `lang.md` 3.3 reads a hypothesis about a family of types by first-order matching, and 2.2 counts every binder of an axiom's list in its size check; `m4.md` section 12 has everything the library still owes, decided; the brief of M4.12 | done |
+| Before M4.11 closed: a `match` that reads a loop state counts as a use while its mark is raised (found by its fixtures) | done |
+| M4.11 | done, with one round on its fixtures: the measure is an unknown of the head, the candidates of 2.14 are tried in order at the end of the definition on the decrease holes of that loop alone, LUS3004 lists each with its counterexample. `WAITS_OK` is empty |
 | G5 part C (`m5.md`): the lowering from the core to the runtime IR | drafted; final after M4.12 |
 | The rest of G6 | not started |
