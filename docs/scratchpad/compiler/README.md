@@ -310,5 +310,7 @@ Decided in `lang.md` and `rationale.md`, not written yet. No rule is open.
 | M5.C0 | done: the entry, `LowerError`, the keys of an instance, `TypeKeys`, the stubs, LUS6004 and LUS6005. Found: the core holds no text for a `Name`, so the entry takes the caller's `names` and `LevelGraph` (M5.C5 adds them) |
 | M5.C4 | done: fourteen programs under `compiler/tests/build/`, each checked, with what it prints |
 | M5.C3 | done: the interpreter of the runtime IR, 19 programs of `tests/rir/` byte for byte on both targets |
-| M5.C1, M5.C2 | in progress |
+| Found by M5.C1: the size judgment read a `match` waiting on an axiom value as the axiom's type (`NoSize(Slot(nat(x)))` decided); fixed, with a failing case | done |
+| M5.C1 | merged (5b90df9); its review is open. Found: `TypeKeys::key` quotes unfolded and does not end on a stuck recursive call; variants keyed by the whole printed type; the `Type` field rule read too widely (`lang.md` 5 now says "a runtime field whose type mentions it"); an extern type the backend does not know (now LUS6002) |
+| M5.C2 | merged (bbdc3b4); its review is open. Found: a family binder must be part of an instance, a type's variables must not (`lang.md` 5 and `m5.md` C4 decide both); the core's names are bare, so the caller hands a qualified `global_name` in; the presences are three; polymorphic recursion by the chain of "asked by" |
 | The rest of G6 | not started |

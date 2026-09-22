@@ -14,8 +14,6 @@ lus_core = { workspace = true }
 [dev-dependencies]
 # The tests build core terms by hand, which the `testing` feature opens.
 lus_core = { workspace = true, features = ["testing"] }
-# The tests of the layout of closed types read the real library, which
-# only the elaborator can turn into core terms.
 # The tests elaborate the library and the examples, as `lus check` does.
 lus_elab = { workspace = true }
 lus_testkit = { workspace = true }
