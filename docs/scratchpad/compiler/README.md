@@ -299,5 +299,6 @@ Decided in `lang.md` and `rationale.md`, not written yet. No rule is open.
 | M4.11 | done, with one round on its fixtures: the measure is an unknown of the head, the candidates of 2.14 are tried in order at the end of the definition on the decrease holes of that loop alone, LUS3004 lists each with its counterexample. `WAITS_OK` is empty |
 | M4.12 | done: reviewed, its round merged (by a new agent: the first passed 350k). The closure keeps a proof found beside a value too deep and reads the run folded only when it found none; the matcher leaves the level graph as it was; an axiom that fails its size check keeps its declared type. M4 is closed. A hypothesis about a family of types by first-order matching; every binder of an axiom's list in its size check; LUS6001 emitted; a meta solved with the glued call; the closure computes a call to a constructor; a failed function keeps its declared type; `--timings`. The library and `examples/` report nothing, 0.08 s in release |
 | G5 part C (`m5.md`): the lowering from the core to the runtime IR | final. `lang.md` 5 has the third shape with no layout, LUS6004 and LUS6005; the briefs of M5.C0 to M5.C4 are written |
-| M5.C0 | in progress |
+| M5.C0 | done: the entry, `LowerError`, the keys of an instance, `TypeKeys`, the stubs, LUS6004 and LUS6005. Found: the core holds no text for a `Name`, so the entry takes the caller's `names` and `LevelGraph` (M5.C5 adds them) |
+| M5.C1, M5.C2, M5.C3, M5.C4 (wave C-1) | in progress |
 | The rest of G6 | not started |
