@@ -556,7 +556,10 @@ counts are computed per branch and every branch must agree. A `match` with no
 branches agrees with any usage. Control never gets past it, so an owned
 value still in scope is not lost there: either the scrutinee never returns
 (`match abort(world, 1) { }`) or the hypotheses are contradictory and this
-code does not run.
+code does not run. A branch that ends in such a `match` is a path like any
+other up to that point: what it reads adds to what its path read before it,
+and counts in the mark that 1.2 infers. Only what it leaves unused is
+excused, and only there.
 
 Patterns list the explicit fields of a constructor in order; implicit fields
 are omitted and may be bound by name (`le_step(rest, k: k)`). Patterns may

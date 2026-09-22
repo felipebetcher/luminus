@@ -108,6 +108,8 @@ Each entry names the decision, then the reason.
 
 **A constructor has one branch, and a nested pattern covers its type alone.** Branches that overlap on a constructor (`succ(zero)`, `succ(succ(k))`) need a pattern matrix, whose output no longer looks like what was written. One branch for each constructor keeps the core `match` the source `match`, and the writer of the inner case analysis sees it as a `match`.
 
+**A branch that never returns counts what it reads and is excused only what it leaves.** The excuse is for an owned value the branch does not consume: control never gets past `abort`, so nothing is lost. It is not an excuse for what the branch does read. A read there runs, so it is a use on that path: it raises an inferred mark like any use, and it adds to the uses before it on the same path. Rejected: leaving such a branch out of the count altogether and reading its uses against the mark afterwards. Then a value read only on the way to `abort` came out `0` and that read was refused against the `0`, so a correct program failed; and a `1` value consumed once before the branch and once inside it passed, a double free on the way out.
+
 ### 2.7 Blocks
 
 **Pattern bindings, with and without `else`.** Most nesting came from taking apart types with one constructor. Both forms are defined by `match`, so the core does not grow.
