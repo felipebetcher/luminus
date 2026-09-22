@@ -39,13 +39,10 @@ type Found = (String, u32, String);
 const WAITS_OK: &[(&str, &str)] = &[];
 
 /// The cases of `fail/` whose markers no build meets yet, each with the code it
-/// waits on. Until the goal form behind it is decided, the run reports the
-/// hole as undecided instead, or reports nothing at all. The test asserts that
-/// this is exactly the set of cases that disagree with their markers.
-const WAITS: &[(&str, &str)] = &[
-    ("an_axiom_whose_parameter_has_a_size", "LUS6001"),
-    ("an_axiom_whose_result_has_a_size", "LUS6001"),
-];
+/// waits on. None waits now. The test asserts that this is exactly the set of
+/// cases that disagree with their markers, so a case that stops meeting them
+/// is seen here.
+const WAITS: &[(&str, &str)] = &[];
 
 #[test]
 fn every_case_of_ok_checks() {
@@ -197,12 +194,13 @@ fn every_failing_case_reaches_its_hole() {
         // hole is a typo in the case: the error the case is written for would
         // never be reached. LUS2001 is about a hole too: the equation a cast
         // of `lang.md` 3.4 owes is reported as the type mismatch the value
-        // stands at, with the equation under it.
+        // stands at, with the equation under it. LUS6001 is the judgment of
+        // 3.3 asked of an axiom, as a `NoSize` hole asks it of a type.
         let (_, out, err) = check(&case, &[]);
         let (_, own) = split(codes_of_text(&format!("{out}{err}")));
         for (_, _, code) in own {
             assert!(
-                code.starts_with("LUS3") || code == "LUS2001",
+                code.starts_with("LUS3") || code == "LUS2001" || code == "LUS6001",
                 "{name} reports {code}, which is not about a hole:\n{out}{err}"
             );
         }

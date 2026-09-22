@@ -1,0 +1,4 @@
+hole compiler/tests/holes/ok/no_size_of_a_member_of_a_family/main.lus:13:5
+  goal NoSize(R(3))
+  hypothesis flat: function (s: Nat) -> NoSize(R(s))
+  decided

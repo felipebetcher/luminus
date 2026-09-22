@@ -18,19 +18,29 @@
 //! is passed in `assume` and the answer stands when every one of them passes
 //! (`lang.md` 3.3).
 //!
-//! A hypothesis `NoSize(T)` in scope also counts (`lang.md` 3.3). The caller
-//! gathers those and gives the types they speak of as `known`: a type equal
-//! to one of them has no size, whatever the five rules would say of it.
+//! A hypothesis in scope also counts (`lang.md` 3.3). The caller gathers
+//! them and gives the whole type of each as `known`. `NoSize(X)` covers a type
+//! equal to `X`; `function (x: A, ..) -> NoSize(S)` covers every type its
+//! parameters make from `S`, whatever the five rules would say of it.
+//!
+//! **Which instance a family covers** is found by first-order matching of `S`
+//! against the type, with the parameters of the hypothesis as the only
+//! unknowns (`lang.md` 3.3 and section 7). Unification would solve a name of
+//! the program, and "does this hypothesis cover this type" must not. The
+//! matcher only proposes: the instance it proposes is built with the
+//! solutions and compared with the type by conversion, and that comparison is
+//! the answer.
 
 use crate::conv::{Conv, ConvAt, ConvMode, NoSolving, convert_at};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, eval_at, force_at, open_telescope};
+use crate::eval::{Cx, Unfolding, close_body, eval_at, force_at, force_at_with, open_telescope};
 use crate::ids::{CtorId, GlobalId, Lvl, Mark, Name, Origin, TelescopeId, TypeConId};
-use crate::index_unify::{Indices, unify_indices_at};
+use crate::index_unify::{Indices, Occurs, as_constructor, occurs, unify_indices_at};
 use crate::level::LevelGraph;
+use crate::quote::{QuoteMode, quote_at};
 use crate::signature::GlobalKind;
 use crate::term::Binder;
-use crate::value::{Closure, Env, Head, Value};
+use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
 
 /// Whether a type occupies nothing at runtime.
 #[derive(Clone, Debug)]
@@ -59,7 +69,7 @@ impl NoSize {
 /// One way a type has a size. It is what LUS3003 and LUS6001 show, so it
 /// carries the field or the two constructors that the rows of `lang.md`
 /// section 10 name.
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum SizeReason {
     /// A type declared with `extern`: the backend gives it a layout.
     Extern(GlobalId),
@@ -76,7 +86,7 @@ pub enum SizeReason {
 }
 
 /// The runtime field that has a size, and why its own type has one.
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SizedField {
     /// The constructor it belongs to, or `None` for a field of a tuple type.
     pub ctor: Option<CtorId>,
@@ -101,13 +111,26 @@ pub struct UnifyingCtors {
     pub equation: Option<(Value, Value)>,
 }
 
+/// Two answers are the same when they name the same two constructors and
+/// both left an equation open or neither did. A value has no equality of its
+/// own: conversion is what compares two of them, and it needs a context.
+impl PartialEq for UnifyingCtors {
+    fn eq(&self, other: &UnifyingCtors) -> bool {
+        self.first == other.first
+            && self.second == other.second
+            && self.equation.is_some() == other.equation.is_some()
+    }
+}
+
+impl Eq for UnifyingCtors {}
+
 /// What counts as having no size while an answer is being found: the type
-/// formers a caller assumes, and the types a hypothesis in scope speaks of.
+/// formers a caller assumes, and the hypotheses in scope.
 #[derive(Clone, Copy)]
 struct Taken<'a> {
     /// The type formers of a cycle, and the one being looked at.
     assume: &'a [TypeConId],
-    /// What a hypothesis `NoSize(X)` names.
+    /// The whole type of each hypothesis in scope.
     known: &'a [Value],
 }
 
@@ -123,7 +146,8 @@ impl<'a> Taken<'a> {
 
 /// Whether `ty` has no size, where `depth` says how many variables are in
 /// scope around it, `assume` holds the type formers that count as having none
-/// and `known` the types a hypothesis in scope says have none.
+/// and `known` the type of each hypothesis in scope: `NoSize(X)`, or a
+/// function type whose result is one.
 ///
 /// `levels` takes the edges that comparing two sorts records, as index
 /// unification asks for them (`lang.md` 2.6).
@@ -194,9 +218,7 @@ fn judge(
 }
 
 /// Whether a hypothesis in scope already says this type has no size
-/// (`lang.md` 3.3, the last rule). The two are compared as they stand, with
-/// nothing solved: the question is whether the hypothesis is about this very
-/// type.
+/// (`lang.md` 3.3, the last rule).
 fn is_known(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -205,18 +227,389 @@ fn is_known(
     known: &[Value],
     rec: u32,
 ) -> Result<bool, CoreError> {
-    for other in known {
-        let at = ConvAt {
-            depth,
-            mode: ConvMode::Full,
-            origin: Origin::CHECKER,
-        };
-        let answer = convert_at(cx, levels, at, ty, other, &mut NoSolving, rec)?;
-        if matches!(answer, Conv::Equal) {
+    for hypothesis in known {
+        if covers(cx, levels, depth, hypothesis, ty, rec)? {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+// ---- a hypothesis about a family of types -------------------------------------
+
+/// Whether one hypothesis says that `ty` has no size (`lang.md` 3.3, the last
+/// rule). `hypothesis` is its whole type and `ty` stands under `depth`
+/// variables.
+///
+/// `NoSize(X)` covers a type equal to `X`, compared as they stand with
+/// nothing solved. `function (x: A, ..) -> NoSize(S)` covers the type that
+/// first-order matching of `S` against `ty` finds, with the parameters as the
+/// only unknowns, once the instance built from what it found is equal to `ty`
+/// by conversion.
+pub fn covers(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    hypothesis: &Value,
+    ty: &Value,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let rec = rec.saturating_add(1);
+    let Some(opened) = open_hypothesis(cx, depth, hypothesis, rec)? else {
+        return Ok(false);
+    };
+    let unknowns = opened
+        .arities
+        .iter()
+        .fold(0u32, |sum, arity| sum.saturating_add(*arity));
+    if unknowns == 0 {
+        return equal(cx, levels, depth, ty, &opened.subject, rec);
+    }
+    let mut matcher = Matcher {
+        base: opened.base,
+        top: Lvl(opened.base.0.saturating_add(unknowns)),
+        solutions: vec![None; unknowns as usize],
+    };
+    if !matcher.pattern(cx, levels, &opened.subject, ty, rec)? {
+        return Ok(false);
+    }
+    let Some(solutions) = matcher.solved(cx, rec)? else {
+        return Ok(false);
+    };
+    // The matcher only proposes. What is believed is that the hypothesis at
+    // those arguments gives the type, by conversion.
+    let Some(instance) = instance(cx, hypothesis, &opened.arities, &solutions, rec)? else {
+        return Ok(false);
+    };
+    equal(cx, levels, depth, ty, &instance, rec)
+}
+
+/// Whether a type is a hypothesis about sizes: `NoSize(X)`, or a function
+/// type whose result is one, through any number of parameter lists.
+pub fn is_hypothesis(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+    Ok(open_hypothesis(cx, Lvl(0), ty, rec)?.is_some())
+}
+
+/// A hypothesis with its parameters opened: the level of the first unknown,
+/// how many each parameter list has, and the `S` of the `NoSize(S)` it ends
+/// in.
+struct OpenHypothesis {
+    base: Lvl,
+    arities: Vec<u32>,
+    subject: Value,
+}
+
+/// Opens every parameter list of a hypothesis under fresh variables, down to
+/// the `NoSize(S)` it gives. `None` when it gives something else.
+///
+/// The variables stand above everything in scope: above the context the
+/// question stands in and above the environment the hypothesis was written
+/// in, whichever reaches further, so that no unknown can be taken for a
+/// variable of the program.
+fn open_hypothesis(
+    cx: &Cx,
+    depth: Lvl,
+    hypothesis: &Value,
+    rec: u32,
+) -> Result<Option<OpenHypothesis>, CoreError> {
+    let mut value = hypothesis.clone();
+    let mut base: Option<Lvl> = None;
+    let mut next = depth;
+    let mut arities = Vec::new();
+    for step in 0..MAX_DEPTH {
+        let at = rec.saturating_add(step);
+        match force_at(cx, value, at)? {
+            Value::Pi(closure) => {
+                // The unknowns of every list follow one another, so a list
+                // whose environment reaches past the ones before it has no
+                // place among them.
+                match base {
+                    None => {
+                        next = Lvl(depth.0.max(closure.env.len()));
+                        base = Some(next);
+                    }
+                    Some(_) if closure.env.len() > next.0 => return Ok(None),
+                    Some(_) => {}
+                }
+                let arity = cx.store().telescope_len(closure.telescope);
+                let fresh: Vec<Value> = (0..arity)
+                    .map(|place| Value::var(Lvl(next.0.saturating_add(place))))
+                    .collect();
+                value = close_body(cx, &closure, &fresh, at)?;
+                arities.push(arity);
+                next = Lvl(next.0.saturating_add(arity));
+            }
+            other => {
+                return Ok(subject_of(cx, &other).map(|subject| OpenHypothesis {
+                    base: base.unwrap_or(depth),
+                    arities,
+                    subject,
+                }));
+            }
+        }
+    }
+    Err(CoreError::TooDeep)
+}
+
+/// The hypothesis at the arguments the matcher found: each parameter list
+/// closed with its share of them, down to the type its `NoSize` names.
+fn instance(
+    cx: &Cx,
+    hypothesis: &Value,
+    arities: &[u32],
+    solutions: &[Value],
+    rec: u32,
+) -> Result<Option<Value>, CoreError> {
+    let mut value = hypothesis.clone();
+    let mut rest = solutions;
+    for &arity in arities {
+        let Value::Pi(closure) = force_at(cx, value, rec)? else {
+            return Ok(None);
+        };
+        if cx.store().telescope_len(closure.telescope) != arity {
+            return Ok(None);
+        }
+        let split = arity as usize;
+        let (Some(now), Some(later)) = (rest.get(..split), rest.get(split..)) else {
+            return Ok(None);
+        };
+        value = close_body(cx, &closure, now, rec)?;
+        rest = later;
+    }
+    let forced = force_at(cx, value, rec)?;
+    Ok(subject_of(cx, &forced))
+}
+
+/// The type a `NoSize(X)` speaks of, or nothing when the value is not one.
+fn subject_of(cx: &Cx, value: &Value) -> Option<Value> {
+    let declared = cx.signature().builtins().no_size?;
+    let Value::Rigid(Head::Global(id), spine) = value else {
+        return None;
+    };
+    if *id != declared {
+        return None;
+    }
+    match spine.as_slice() {
+        [Elim::App(args)] if args.len() == 1 => args.first().cloned(),
+        _ => None,
+    }
+}
+
+/// Whether two values are the same by conversion, with nothing solved.
+fn equal(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    one: &Value,
+    other: &Value,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    let at = ConvAt {
+        depth,
+        mode: ConvMode::Full,
+        origin: Origin::CHECKER,
+    };
+    let answer = convert_at(cx, levels, at, one, other, &mut NoSolving, rec)?;
+    Ok(matches!(answer, Conv::Equal))
+}
+
+/// First-order matching of the subject of a hypothesis against a type. The
+/// unknowns are the levels from `base` up to `top`, one for each parameter
+/// of the hypothesis.
+struct Matcher {
+    base: Lvl,
+    top: Lvl,
+    solutions: Vec<Option<Value>>,
+}
+
+impl Matcher {
+    /// The place of an unknown among the solutions, when the level is one.
+    fn unknown(&self, level: Lvl) -> Option<usize> {
+        if level.0 >= self.base.0 && level.0 < self.top.0 {
+            Some(level.0.saturating_sub(self.base.0) as usize)
+        } else {
+            None
+        }
+    }
+
+    /// Whether any unknown stands in a value.
+    fn mentions_an_unknown(&self, cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
+        for level in self.base.0..self.top.0 {
+            if occurs(cx, Lvl(level), self.top, value, false, rec)? != Occurs::Absent {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Matches a part of the subject against a part of the type. Both are
+    /// forced without unfolding: what is matched is what was written.
+    fn pattern(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        pattern: &Value,
+        target: &Value,
+        rec: u32,
+    ) -> Result<bool, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let rec = rec.saturating_add(1);
+        // A part with no unknown in it has nothing to find, and the two are
+        // compared as they are.
+        if !self.mentions_an_unknown(cx, pattern, rec)? {
+            return equal(cx, levels, self.top, pattern, target, rec);
+        }
+        let pattern = force_at_with(cx, pattern.clone(), rec, Unfolding::No)?;
+        let forced = force_at_with(cx, target.clone(), rec, Unfolding::No)?;
+        match (&pattern, &forced) {
+            (Value::Rigid(Head::Var(level), spine), _) => match self.unknown(*level) {
+                // An unknown applied to arguments asks for a function, which
+                // no first-order answer gives.
+                Some(_) if !spine.is_empty() => Ok(false),
+                Some(place) => self.bind(cx, levels, place, target, rec),
+                None => match &forced {
+                    Value::Rigid(Head::Var(other), second) if other == level => {
+                        self.spines(cx, levels, spine, second, rec)
+                    }
+                    _ => Ok(false),
+                },
+            },
+            (Value::Rigid(Head::Global(one), first), Value::Rigid(Head::Global(other), second)) => {
+                if one != other {
+                    return Ok(false);
+                }
+                self.spines(cx, levels, first, second, rec)
+            }
+            (
+                Value::Unfold(UnfoldHead::Global(one), first, _),
+                Value::Unfold(UnfoldHead::Global(other), second, _),
+            ) => {
+                if one != other {
+                    return Ok(false);
+                }
+                self.spines(cx, levels, first, second, rec)
+            }
+            (Value::TypeCon(one, first), Value::TypeCon(other, second)) => {
+                if one != other {
+                    return Ok(false);
+                }
+                self.all(cx, levels, first, second, rec)
+            }
+            // A closed number counts as `zero` or `succ` of the one before it
+            // (`lang.md` 2.11), so `succ(p)` peels one off a literal.
+            (Value::Ctor(..), Value::Ctor(..) | Value::Nat(_)) => {
+                let (Some(one), Some(other)) =
+                    (as_constructor(cx, &pattern), as_constructor(cx, &forced))
+                else {
+                    return Ok(false);
+                };
+                if one.ctor != other.ctor {
+                    return Ok(false);
+                }
+                self.all(cx, levels, &one.fields, &other.fields, rec)
+            }
+            // A lambda, a function type, a metavariable, a stuck loop, or two
+            // shapes that differ: no first-order match is sure there.
+            _ => Ok(false),
+        }
+    }
+
+    /// An unknown met: bound the first time, and compared by conversion with
+    /// what it was bound to every time after.
+    fn bind(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        place: usize,
+        target: &Value,
+        rec: u32,
+    ) -> Result<bool, CoreError> {
+        let top = self.top;
+        match self.solutions.get_mut(place) {
+            Some(Some(before)) => {
+                let before = before.clone();
+                equal(cx, levels, top, &before, target, rec)
+            }
+            Some(slot) => {
+                *slot = Some(target.clone());
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
+    /// Two lists of values, place by place.
+    fn all(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        patterns: &[Value],
+        targets: &[Value],
+        rec: u32,
+    ) -> Result<bool, CoreError> {
+        if patterns.len() != targets.len() {
+            return Ok(false);
+        }
+        for (pattern, target) in patterns.iter().zip(targets.iter()) {
+            if !self.pattern(cx, levels, pattern, target, rec)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Two spines of the same length: calls with as many arguments, and the
+    /// same field. A `match` that waits on a stuck value is no first-order
+    /// shape.
+    fn spines(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        first: &Spine,
+        second: &Spine,
+        rec: u32,
+    ) -> Result<bool, CoreError> {
+        if first.len() != second.len() {
+            return Ok(false);
+        }
+        for (one, other) in first.iter().zip(second.iter()) {
+            let fits = match (one, other) {
+                (Elim::App(left), Elim::App(right)) => self.all(cx, levels, left, right, rec)?,
+                (Elim::Proj(left, _), Elim::Proj(right, _)) => left == right,
+                _ => false,
+            };
+            if !fits {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Every solution, once each unknown has one and none of them mentions a
+    /// level at or above the base. A solution comes from the type, which
+    /// stands below the base; one that reached that high would name an
+    /// unknown, or a variable the type does not have.
+    fn solved(&self, cx: &mut Cx, rec: u32) -> Result<Option<Vec<Value>>, CoreError> {
+        let mut out = Vec::with_capacity(self.solutions.len());
+        for solution in &self.solutions {
+            let Some(solution) = solution else {
+                return Ok(None);
+            };
+            // Writing the value out under the binders below the base is what
+            // says that it needs none above: a level there has no index.
+            match quote_at(cx, self.base, solution, QuoteMode::Folded, rec) {
+                Ok(_) => out.push(solution.clone()),
+                Err(CoreError::BadId) => return Ok(None),
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(Some(out))
+    }
 }
 
 /// Rule 1: `axiom` has no size, `extern` has one. A definition that is stuck

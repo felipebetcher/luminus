@@ -312,6 +312,36 @@ fn check_on_files_that_read_prints_nothing_and_returns_zero() {
 }
 
 #[test]
+fn timings_prints_the_time_of_each_phase_to_standard_error() {
+    let dir = scratch("timings");
+    write_lib(&dir);
+    write(&dir.join("a.lus"), CHECKS.as_bytes());
+    let path = dir.to_string_lossy().into_owned();
+    let (status, out, err) = call(&["check", "--timings", &path]);
+    assert_eq!(status, 0, "{err}");
+    // What the command makes is the same with or without the times.
+    assert!(out.is_empty(), "{out}");
+    let phases: Vec<&str> = err
+        .lines()
+        .filter_map(|line| line.strip_prefix("time "))
+        .filter_map(|rest| rest.split_once(':'))
+        .map(|(phase, _)| phase)
+        .collect();
+    assert_eq!(
+        phases,
+        [
+            "modules and names",
+            "types and holes",
+            "passes over the core",
+            "output",
+            "total"
+        ],
+        "{err}"
+    );
+    assert_eq!(err.lines().count(), phases.len(), "{err}");
+}
+
+#[test]
 fn the_json_form_is_one_object_on_each_line_and_the_text_form_is_not() {
     let dir = scratch("formats");
     write_lib(&dir);

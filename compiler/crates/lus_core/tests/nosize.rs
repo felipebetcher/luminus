@@ -8,7 +8,9 @@
 //! The types are the ones `lang.md` 3.3 names: `Eq`, `Acc`, `Unit`, `Empty`,
 //! `Le`, `Dec`, `Nat`, `List`, and a `Chain`-like type that holds itself.
 
-use lus_core::check::nosize::{NoSize, SizeReason, SizedField, UnifyingCtors, no_size, no_size_at};
+use lus_core::check::nosize::{
+    NoSize, SizeReason, SizedField, UnifyingCtors, covers, is_hypothesis, no_size, no_size_at,
+};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, TermId, TypeConId};
@@ -698,27 +700,279 @@ fn a_fit_leaves_the_definitions_as_it_found_them() {
 
 // ---- a hypothesis in scope ---------------------------------------------------
 
+/// `axiom NoSize: function (T: Type) -> Type;`, known to the signature as the
+/// one of the prelude, and the term that names it.
+fn no_size_axiom(b: &mut Builder) -> TermId {
+    let sort = b.sort();
+    let param = b.erased("T", sort);
+    let result = b.sort();
+    let ty = b.pi(&[param], result);
+    let id = b.axiom("NoSize", ty);
+    b.signature.builtins_mut().no_size = Some(id);
+    b.global(id)
+}
+
 #[test]
 fn a_type_a_hypothesis_speaks_of_has_no_size() {
     // The last rule of `lang.md` 3.3: `NoSize(T)` in scope says that a `T`
     // occupies nothing, whatever the five rules would read of it. Here the
     // type is an `extern`, which by rule 1 has a size.
     let mut b = Builder::new();
+    let head = no_size_axiom(&mut b);
     let (_, block) = extern_type(&mut b, "Block");
-    let (mut cx, mut levels, values) = settle(b, &[block], 0);
+    let said = b.app(head, &[block]);
+    let (mut cx, mut levels, values) = settle(b, &[block, said], 0);
     let ty = at(&values, 0);
     assert!(!judge(&mut cx, &mut levels, 0, &ty).is_yes());
-    let known = [ty.clone()];
+    let known = [at(&values, 1)];
     assert!(ok(no_size(&mut cx, &mut levels, Lvl(0), &ty, &[], &known)).is_yes());
 }
 
 #[test]
 fn a_hypothesis_about_another_type_says_nothing() {
     let mut b = Builder::new();
+    let head = no_size_axiom(&mut b);
     let (_, block) = extern_type(&mut b, "Block");
     let (_, other) = extern_type(&mut b, "World");
-    let (mut cx, mut levels, values) = settle(b, &[block, other], 0);
+    let said = b.app(head, &[other]);
+    let (mut cx, mut levels, values) = settle(b, &[block, said], 0);
     let ty = at(&values, 0);
     let known = [at(&values, 1)];
     assert!(!ok(no_size(&mut cx, &mut levels, Lvl(0), &ty, &[], &known)).is_yes());
+}
+
+// ---- a hypothesis about a family: first-order matching ----------------------
+
+/// `extern P: function (a: Nat, b: Nat) -> Type;` and `extern Q: function (a:
+/// Nat) -> Type;`, two families with a size that only a hypothesis can say
+/// otherwise of, and the head `NoSize`.
+struct Family {
+    p: Prelude,
+    no_size: TermId,
+    two: GlobalId,
+    one: GlobalId,
+}
+
+fn family() -> Family {
+    let mut p = Prelude::new(true);
+    let no_size = no_size_axiom(&mut p.b);
+    let nat = p.nat_ty;
+    let a = p.b.erased("a", nat);
+    let c = p.b.erased("b", nat);
+    let sort = p.b.sort();
+    let ty = p.b.pi(&[a, c], sort);
+    let two =
+        p.b.declare_global("P", ty, None, Unfold::Transparent, GlobalKind::Extern);
+    let a = p.b.erased("a", nat);
+    let sort = p.b.sort();
+    let ty = p.b.pi(&[a], sort);
+    let one =
+        p.b.declare_global("Q", ty, None, Unfold::Transparent, GlobalKind::Extern);
+    Family {
+        p,
+        no_size,
+        two,
+        one,
+    }
+}
+
+impl Family {
+    /// `function (s: Nat) -> NoSize(S)`, where `subject` writes `S` with `s`
+    /// as index 0.
+    fn hypothesis(&mut self, subject: impl Fn(&mut Family) -> TermId) -> TermId {
+        let said_of = subject(self);
+        let said = self.p.b.app(self.no_size, &[said_of]);
+        let nat = self.p.nat_ty;
+        let s = self.p.b.erased("s", nat);
+        self.p.b.pi(&[s], said)
+    }
+
+    /// A call of `P` or `Q`.
+    fn of(&mut self, id: GlobalId, args: &[TermId]) -> TermId {
+        self.p.call(id, args)
+    }
+}
+
+/// Whether the hypothesis covers the type, both read in a context of `depth`
+/// variables.
+fn covered(f: Family, hypothesis: TermId, ty: TermId, depth: u32) -> bool {
+    let (mut cx, mut levels, values) = settle(f.p.b, &[hypothesis, ty], depth);
+    let (hypothesis, ty) = (at(&values, 0), at(&values, 1));
+    assert!(ok(is_hypothesis(&cx, &hypothesis, 0)));
+    ok(covers(
+        &mut cx,
+        &mut levels,
+        Lvl(depth),
+        &hypothesis,
+        &ty,
+        0,
+    ))
+}
+
+#[test]
+fn a_family_covers_the_member_its_parameter_matches() {
+    // `function (s: Nat) -> NoSize(Q(s))` covers `Q(3)`, with `s = 3`.
+    let mut f = family();
+    let one = f.one;
+    let hypothesis = f.hypothesis(|f| {
+        let s = f.p.b.var(0);
+        f.of(one, &[s])
+    });
+    let three = f.p.b.nat_lit(3);
+    let ty = f.of(one, &[three]);
+    assert!(covered(f, hypothesis, ty, 0));
+}
+
+#[test]
+fn a_family_covers_it_through_the_judgment() {
+    // The same hypothesis, handed to the judgment as a hypothesis in scope:
+    // `Q(3)` is an `extern` applied, which has a size by rule 1, and the
+    // hypothesis says otherwise (`lang.md` 3.3, the last rule).
+    let mut f = family();
+    let one = f.one;
+    let hypothesis = f.hypothesis(|f| {
+        let s = f.p.b.var(0);
+        f.of(one, &[s])
+    });
+    let three = f.p.b.nat_lit(3);
+    let ty = f.of(one, &[three]);
+    let (mut cx, mut levels, values) = settle(f.p.b, &[hypothesis, ty], 0);
+    let (hypothesis, ty) = (at(&values, 0), at(&values, 1));
+    assert!(!judge(&mut cx, &mut levels, 0, &ty).is_yes());
+    let known = [hypothesis];
+    assert!(ok(no_size(&mut cx, &mut levels, Lvl(0), &ty, &[], &known)).is_yes());
+}
+
+#[test]
+fn an_unknown_binds_once_and_is_compared_by_conversion_after() {
+    // `function (s: Nat) -> NoSize(P(s, s))`: `s` binds to the first `3`, and
+    // the second place is compared with it by conversion, so `add(1, 2)`
+    // there is `3`, and `4` is not.
+    let mut f = family();
+    let two = f.two;
+    let hypothesis = f.hypothesis(|f| {
+        let (s, again) = (f.p.b.var(0), f.p.b.var(0));
+        f.of(two, &[s, again])
+    });
+    let three = f.p.b.nat_lit(3);
+    let (one, other) = (f.p.b.nat_lit(1), f.p.b.nat_lit(2));
+    let add = f.p.add;
+    let sum = f.p.call(add, &[one, other]);
+    let ty = f.of(two, &[three, sum]);
+    assert!(covered(f, hypothesis, ty, 0));
+
+    let mut f = family();
+    let two = f.two;
+    let hypothesis = f.hypothesis(|f| {
+        let (s, again) = (f.p.b.var(0), f.p.b.var(0));
+        f.of(two, &[s, again])
+    });
+    let (three, four) = (f.p.b.nat_lit(3), f.p.b.nat_lit(4));
+    let ty = f.of(two, &[three, four]);
+    assert!(!covered(f, hypothesis, ty, 0));
+}
+
+#[test]
+fn an_unknown_applied_to_arguments_is_refused() {
+    // `function (F: function (n: Nat) -> Type) -> NoSize(F(3))` against
+    // `Q(3)`: `F` would have to be a function, and a first-order match never
+    // finds one, even where `F = Q` would do.
+    let mut f = family();
+    let one = f.one;
+    let nat = f.p.nat_ty;
+    let n = f.p.b.erased("n", nat);
+    let sort = f.p.b.sort();
+    let former = f.p.b.pi(&[n], sort);
+    let bound = f.p.b.erased("F", former);
+    let head = f.p.b.var(0);
+    let three = f.p.b.nat_lit(3);
+    let said_of = f.p.b.app(head, &[three]);
+    let said = f.p.b.app(f.no_size, &[said_of]);
+    let hypothesis = f.p.b.pi(&[bound], said);
+    let three = f.p.b.nat_lit(3);
+    let ty = f.of(one, &[three]);
+    assert!(!covered(f, hypothesis, ty, 0));
+}
+
+#[test]
+fn a_solution_that_reaches_the_base_is_refused() {
+    // The type stands under one variable and yet names a second one, level
+    // 1, which is where the unknown `s` is placed. Matching `Q(s)` against
+    // `Q(#1)` would bind `s` to a level at the base, and the instance built
+    // from it would be the type again: the check on the solution is what
+    // refuses it.
+    let mut f = family();
+    let one = f.one;
+    let hypothesis = f.hypothesis(|f| {
+        let s = f.p.b.var(0);
+        f.of(one, &[s])
+    });
+    let last = f.p.b.var(0);
+    let ty = f.of(one, &[last]);
+    // The hypothesis is closed, and the type is read under two variables.
+    let (mut cx, mut levels, values) = settle(f.p.b, &[hypothesis], 0);
+    let hypothesis = at(&values, 0);
+    let ty = ok(eval(&cx, &context(2), ty));
+    // Asked at the depth of one, the unknown stands at level 1.
+    assert!(!ok(covers(
+        &mut cx,
+        &mut levels,
+        Lvl(1),
+        &hypothesis,
+        &ty,
+        0
+    )));
+    // At the depth the type really stands under, the unknown is above it, and
+    // the same pair is covered.
+    assert!(ok(covers(
+        &mut cx,
+        &mut levels,
+        Lvl(2),
+        &hypothesis,
+        &ty,
+        0
+    )));
+}
+
+#[test]
+fn a_literal_is_peeled_against_succ() {
+    // `function (s: Nat) -> NoSize(Q(succ(s)))` covers `Q(3)` with `s = 2`,
+    // since a closed number counts as `succ` of the one before it
+    // (`lang.md` 2.11), and does not cover `Q(0)`.
+    let mut f = family();
+    let one = f.one;
+    let hypothesis = f.hypothesis(|f| {
+        let s = f.p.b.var(0);
+        let next = f.p.successor(s);
+        f.of(one, &[next])
+    });
+    let three = f.p.b.nat_lit(3);
+    let ty = f.of(one, &[three]);
+    assert!(covered(f, hypothesis, ty, 0));
+
+    let mut f = family();
+    let one = f.one;
+    let hypothesis = f.hypothesis(|f| {
+        let s = f.p.b.var(0);
+        let next = f.p.successor(s);
+        f.of(one, &[next])
+    });
+    let zero = f.p.b.nat_lit(0);
+    let ty = f.of(one, &[zero]);
+    assert!(!covered(f, hypothesis, ty, 0));
+}
+
+#[test]
+fn a_family_whose_parameter_is_not_in_its_subject_covers_nothing() {
+    // `function (s: Nat) -> NoSize(Q(3))` says nothing of which `s`, so the
+    // match leaves it unbound and the hypothesis covers nothing.
+    let mut f = family();
+    let one = f.one;
+    let hypothesis = f.hypothesis(|f| {
+        let three = f.p.b.nat_lit(3);
+        f.of(one, &[three])
+    });
+    let three = f.p.b.nat_lit(3);
+    let ty = f.of(one, &[three]);
+    assert!(!covered(f, hypothesis, ty, 0));
 }

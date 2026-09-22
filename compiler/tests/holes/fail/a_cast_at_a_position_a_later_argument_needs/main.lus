@@ -6,7 +6,7 @@
 
 axiom Room: function (n: Nat, ok: Le(n, n)) -> Type;
 
-axiom room_of: function (* n: Nat, * ok: Le(n, n), * r: Room(n, ok)) -> u64;
+extern room_of: function (* n: Nat, * ok: Le(n, n), * r: Room(n, ok)) -> u64;
 
 pub probe = function (
     * a: Nat,

@@ -1,7 +1,7 @@
 //! The arguments of the command, read by hand.
 //!
 //! ```text
-//! lus check [--root DIR]... [--format text|json] PATH...
+//! lus check [--root DIR]... [--format text|json] [--timings] PATH...
 //! lus dump tokens FILE
 //! lus dump ast FILE
 //! lus dump modules [--root DIR]... PATH...
@@ -10,7 +10,7 @@
 //! ```
 //!
 //! An option may come before or after the paths. `--root` and `--format` take
-//! the next argument as their value. Anything else that starts with `-` is an
+//! the next argument as their value; `--timings` takes none. Anything else that starts with `-` is an
 //! unknown option, and every wrong use gives `None`.
 
 /// What the run was asked to do.
@@ -33,6 +33,8 @@ pub(crate) struct Check {
     pub(crate) format: Format,
     /// The files and directories to check, as they were given.
     pub(crate) paths: Vec<String>,
+    /// Whether the time each phase took is printed to standard error.
+    pub(crate) timings: bool,
 }
 
 /// What `dump` prints.
@@ -104,9 +106,14 @@ fn check(args: &[String]) -> Option<Command> {
     let mut roots = Vec::new();
     let mut format = Format::Text;
     let mut paths = Vec::new();
+    let mut timings = false;
     let mut at = 0;
     while let Some(arg) = args.get(at) {
         match arg.as_str() {
+            "--timings" => {
+                timings = true;
+                at += 1;
+            }
             "--root" => {
                 roots.push(args.get(at + 1)?.clone());
                 at += 2;
@@ -129,6 +136,7 @@ fn check(args: &[String]) -> Option<Command> {
         roots,
         format,
         paths,
+        timings,
     }))
 }
 
@@ -257,6 +265,14 @@ mod tests {
         assert_eq!(before, after);
         let between = checked(&["check", "--root", "lib", "examples", "--format", "json"]);
         assert_eq!(between, after);
+    }
+
+    #[test]
+    fn timings_is_a_flag_of_check_alone() {
+        assert!(!checked(&["check", "examples"]).timings);
+        assert!(checked(&["check", "--timings", "examples"]).timings);
+        assert!(checked(&["check", "examples", "--timings"]).timings);
+        assert_eq!(read(&["dump", "core", "--timings", "a.lus"]), None);
     }
 
     #[test]

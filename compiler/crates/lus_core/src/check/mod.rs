@@ -16,6 +16,7 @@ pub mod typing;
 pub mod usage;
 
 use crate::ids::{CtorId, GlobalId, Mark, Name, Origin, TermId, TypeConId};
+use nosize::SizeReason;
 
 /// What the passes inferred about a run. Each list is indexed by the id its
 /// comment names, and a pass grows it to the ids it has seen.
@@ -51,6 +52,8 @@ pub enum CheckCode {
     MayNotEndInErasedPosition,
     /// LUS5004: a type mentions itself where it is not strictly positive.
     NotStrictlyPositive,
+    /// LUS6001: an axiom written to run handles a value with a size.
+    AxiomHandlesAValueWithASize,
 }
 
 impl CheckCode {
@@ -64,6 +67,7 @@ impl CheckCode {
             CheckCode::NotInTailPosition => 5002,
             CheckCode::MayNotEndInErasedPosition => 5003,
             CheckCode::NotStrictlyPositive => 5004,
+            CheckCode::AxiomHandlesAValueWithASize => 6001,
         }
     }
 }
@@ -90,6 +94,8 @@ pub enum Datum {
     Ctor(CtorId),
     /// A term, to be printed under the names of the place of the error.
     Term(TermId),
+    /// Why a type has a size (`lang.md` 3.3).
+    Size(Box<SizeReason>),
 }
 
 /// An error of a pass. `data` is what `lang.md` section 10 says the code
@@ -148,6 +154,7 @@ mod tests {
     fn a_code_has_the_number_of_its_row() {
         assert_eq!(CheckCode::Usage.number(), 4001);
         assert_eq!(CheckCode::NotStrictlyPositive.number(), 5004);
+        assert_eq!(CheckCode::AxiomHandlesAValueWithASize.number(), 6001);
     }
 
     #[test]

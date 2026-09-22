@@ -7,14 +7,18 @@
 //! application node for each argument. [`proof`] reads an explanation back out
 //! as a term the checker can type.
 //!
-//! A value goes in folded: a call of a definition stays the call as written and
-//! each argument is a node like any other. `add`, `sub` and `half`
-//! (`lang.md` 3.1) are recursive, so over open variables they have no normal
-//! form at all, and a side such as `shape(items, sub(nat(cap), nat(len)))`
-//! would never reach the closure. Congruence then applies to `sub` as to any
-//! other function, and what identifies two leaves is conversion
-//! (`lang.md` 3.2, "the closure itself does not compute"), which is the
-//! checker's own answer and sees through every definition.
+//! A value goes in as far as it computes (`lang.md` 3.2: both sides are
+//! brought to normal form first). A call of a definition whose unfolding is a
+//! constructor or a literal is read as that: `append(cons(x, nil), rest)` is
+//! `cons(x, append(nil, rest))`, and the inner call is `rest`. A call whose
+//! unfolding is stuck stays the call as written, and each argument is a node
+//! like any other. `add`, `sub` and `half` (`lang.md` 3.1) are recursive, so
+//! over open variables they have no normal form at all, and a side such as
+//! `shape(items, sub(nat(cap), nat(len)))` read in full would never reach the
+//! closure. Congruence then applies to `sub` as to any other function, and
+//! what identifies two leaves is conversion (`lang.md` 3.2, "the closure
+//! itself does not compute"), which is the checker's own answer and sees
+//! through every definition.
 //!
 //! Congruence is taken only at the argument positions that nothing depends on
 //! (`lang.md` 3.2), so the table of those positions is read once for each head,
@@ -258,7 +262,9 @@ impl Currying<'_> {
         let next = rec.saturating_add(1);
         // Forcing stops at a glued call: it sees through solved metas and
         // defined variables, and leaves `sub(a, b)` the call the source wrote.
+        // The call is then read as what it computes to, when that is a value.
         let forced = force_at_with(self.cx, value.clone(), rec, Unfolding::No)?;
+        let forced = computed(self.cx, forced, rec)?;
         let (head, kind, args) = split(&forced);
         let leaf = terms.number(self.cx, self.levels, self.depth, &head, kind)?;
         let mut node = closure.node(Shape::Const(leaf));
@@ -311,6 +317,73 @@ impl Currying<'_> {
             Err(_) => Ok(None),
         }
     }
+}
+
+/// How many unfoldings one value may take on its way to a constructor. A chain
+/// of calls that each give the next one is short in any real program.
+const MAX_UNFOLDINGS: u32 = 64;
+
+/// A glued call as what it computes to, one unfolding at a time
+/// (`lang.md` 3.2).
+///
+/// A constructor, a literal, or a variable with no `match` waiting on it is a
+/// value in normal form at its head, and it is what the call is read as. A
+/// call that unfolds to another call is read again as that one: `shape(items,
+/// spare)` is `append(contents(items), replicate(spare, uninit))`. Anything
+/// else is stuck, most often a `match` on an open variable: an open recursive
+/// call has no finite normal form, so the last call of a definition met on
+/// the way stays as it was written. A local function waiting for its
+/// arguments is left as it is, and so is a call whose unfolding goes too
+/// deep.
+fn computed(cx: &Cx, value: Value, rec: u32) -> Result<Value, CoreError> {
+    // The last call of a definition met on the way, which is what stands for
+    // the value when the way ends stuck. A global whose body is a local
+    // function unfolds to a call of that function first, and such a call is
+    // no head the closure can name, so it is passed through and never kept.
+    let mut written = value.clone();
+    let mut current = value;
+    for step in 0..MAX_UNFOLDINGS {
+        let work = match &current {
+            Value::Unfold(UnfoldHead::Global(_), _, work) => work,
+            Value::Unfold(UnfoldHead::Fix(..), spine, work) if !spine.is_empty() => work,
+            _ => return Ok(written),
+        };
+        let at = rec.saturating_add(step);
+        let next = match work.get(cx, at) {
+            Ok(next) => next,
+            Err(CoreError::TooDeep) => return Ok(written),
+            Err(error) => return Err(error),
+        };
+        let next = match force_at_with(cx, next, at, Unfolding::No) {
+            Ok(next) => next,
+            Err(CoreError::TooDeep) => return Ok(written),
+            Err(error) => return Err(error),
+        };
+        match &next {
+            Value::Ctor(..) | Value::Nat(_) | Value::U64(_) | Value::Str(_) => return Ok(next),
+            // A call as the source writes it has one list of arguments and
+            // nothing waiting on it. A `match` waiting on a call is stuck.
+            Value::Unfold(UnfoldHead::Global(_), spine, _)
+                if matches!(spine.as_slice(), [Elim::App(_)]) =>
+            {
+                written = next.clone();
+            }
+            Value::Unfold(UnfoldHead::Global(_), spine, _)
+                if spine.iter().any(|elim| matches!(elim, Elim::Match(..))) =>
+            {
+                return Ok(written);
+            }
+            Value::Unfold(..) => {}
+            Value::Rigid(Head::Var(_) | Head::Global(_), spine)
+                if !spine.iter().any(|elim| matches!(elim, Elim::Match(..))) =>
+            {
+                return Ok(next);
+            }
+            _ => return Ok(written),
+        }
+        current = next;
+    }
+    Ok(written)
 }
 
 /// A value split into its head, what kind of head it is, and its arguments in

@@ -1,0 +1,51 @@
+hole compiler/tests/holes/ok/a_permission_bound_with_no_type/main.lus:82:35
+  goal Eq(Nat, nat(vector.len), length(contents(items)))
+  hypothesis vector.len_ok: Eq(Nat, nat(vector.len), length(items))
+  hypothesis vector.cap_ok: Le(nat(vector.len), nat(vector.cap))
+  hypothesis has_room: Lt(nat(vector.len), nat(vector.cap))
+  hypothesis contents_len: Eq(Nat, length(contents(items)), length(items))
+  decided
+hole compiler/tests/holes/ok/a_permission_bound_with_no_type/main.lus:86:32
+  goal Eq(Nat, nat(vector.len), length(contents(items)))
+  hypothesis vector.len_ok: Eq(Nat, nat(vector.len), length(items))
+  hypothesis vector.cap_ok: Le(nat(vector.len), nat(vector.cap))
+  hypothesis has_room: Lt(nat(vector.len), nat(vector.cap))
+  hypothesis contents_len: Eq(Nat, length(contents(items)), length(items))
+  decided
+hole compiler/tests/holes/ok/a_permission_bound_with_no_type/main.lus:88:12
+  goal Lt(add(nat(vector.len), 1), pow2_64)
+  hypothesis vector.len_ok: Eq(Nat, nat(vector.len), length(items))
+  hypothesis vector.cap_ok: Le(nat(vector.len), nat(vector.cap))
+  hypothesis has_room: Lt(nat(vector.len), nat(vector.cap))
+  hypothesis contents_len: Eq(Nat, length(contents(items)), length(items))
+  decided
+hole compiler/tests/holes/ok/a_permission_bound_with_no_type/main.lus:91:40
+  goal Eq(Nat, nat(len1), length(append(items, cons(item, nil))))
+  hypothesis vector.len_ok: Eq(Nat, nat(vector.len), length(items))
+  hypothesis vector.cap_ok: Le(nat(vector.len), nat(vector.cap))
+  hypothesis has_room: Lt(nat(vector.len), nat(vector.cap))
+  hypothesis contents_len: Eq(Nat, length(contents(items)), length(items))
+  hypothesis eq: Eq(Nat, nat(len1), add(nat(vector.len), 1))
+  hypothesis snoc: Eq(List(CellState(T)), append(contents(items), cons(init(item), replicate(sub(nat(vector.cap), succ(nat(vector.len))), uninit))), shape(append(items, cons(item, nil)), sub(nat(vector.cap), succ(nat(vector.len)))))
+  hypothesis grown: Eq(Nat, length(append(items, cons(item, nil))), succ(length(items)))
+  decided
+hole compiler/tests/holes/ok/a_permission_bound_with_no_type/main.lus:91:43
+  goal Le(nat(len1), nat(vector.cap))
+  hypothesis vector.len_ok: Eq(Nat, nat(vector.len), length(items))
+  hypothesis vector.cap_ok: Le(nat(vector.len), nat(vector.cap))
+  hypothesis has_room: Lt(nat(vector.len), nat(vector.cap))
+  hypothesis contents_len: Eq(Nat, length(contents(items)), length(items))
+  hypothesis eq: Eq(Nat, nat(len1), add(nat(vector.len), 1))
+  hypothesis snoc: Eq(List(CellState(T)), append(contents(items), cons(init(item), replicate(sub(nat(vector.cap), succ(nat(vector.len))), uninit))), shape(append(items, cons(item, nil)), sub(nat(vector.cap), succ(nat(vector.len)))))
+  hypothesis grown: Eq(Nat, length(append(items, cons(item, nil))), succ(length(items)))
+  decided
+hole compiler/tests/holes/ok/a_permission_bound_with_no_type/main.lus:91:60
+  goal Eq(List(CellState(T)), append(contents(items), append(cons(init(item), nil), replicate(sub(nat(vector.cap), succ(nat(vector.len))), uninit))), shape(append(items, cons(item, nil)), sub(nat(vector.cap), nat(len1))))
+  hypothesis vector.len_ok: Eq(Nat, nat(vector.len), length(items))
+  hypothesis vector.cap_ok: Le(nat(vector.len), nat(vector.cap))
+  hypothesis has_room: Lt(nat(vector.len), nat(vector.cap))
+  hypothesis contents_len: Eq(Nat, length(contents(items)), length(items))
+  hypothesis eq: Eq(Nat, nat(len1), add(nat(vector.len), 1))
+  hypothesis snoc: Eq(List(CellState(T)), append(contents(items), cons(init(item), replicate(sub(nat(vector.cap), succ(nat(vector.len))), uninit))), shape(append(items, cons(item, nil)), sub(nat(vector.cap), succ(nat(vector.len)))))
+  hypothesis grown: Eq(Nat, length(append(items, cons(item, nil))), succ(length(items)))
+  decided

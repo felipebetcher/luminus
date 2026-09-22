@@ -4,8 +4,10 @@
 // runtime mention of it is the second of the three kinds (lang.md 1.2). The error shows the parameter that has a
 // size. `bad` marks `x` with `*`, so it is never inferred erased and the
 // error is reported. The marker is on the mention.
+// The `*` of `double` says it was written to run as well, so the declaration
+// has an error of its own, LUS6001, with the same parameter.
 
-axiom double: function (* x: u64) -> u64;
+axiom double: function (* x: u64) -> u64;   //~ ERROR LUS6001
 
 bad = function (* x: u64) -> u64 {
     double(x);   //~ ERROR LUS4002

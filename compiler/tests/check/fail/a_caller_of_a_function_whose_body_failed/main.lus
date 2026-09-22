@@ -1,0 +1,15 @@
+// `function (binders) -> T { body }` is a function with a declared type
+// (lang.md 2.5), even with no `name: T` written before it. A definition that
+// failed keeps its declared type, so the ones that mention it are still
+// checked (lang.md section 10). The body of `broken` fails, and `caller` is
+// checked against the type `broken` declares: it reports its own mistake and
+// is not listed as not checked.
+// The markers are on the body that fails and on the call of the wrong type.
+
+broken = function (* n: u64) -> u64 {
+    nil;   //~ ERROR LUS2004
+};
+
+caller = function (* n: u64) -> Nat {
+    broken(n);   //~ ERROR LUS2001
+};

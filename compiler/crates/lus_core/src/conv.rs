@@ -37,10 +37,10 @@
 //!
 //! **Why the work is bounded.** Two glued calls of the same thing are first
 //! compared by their spines, with nothing unfolded. If that says `Equal` the
-//! answer is `Equal` and neither body was ever run. If it does not, both are
-//! unfolded and compared again. That second attempt runs in [`ConvMode::Rigid`]
-//! and starts no speculation of its own: it fails, and the caller that started
-//! it unfolds. So on any path into a term there is at most one speculative
+//! answer is `Equal` and neither body was ever run. If it does not, they are
+//! unfolded, one side at a time, and compared again. That second attempt runs
+//! in [`ConvMode::Rigid`] and starts no speculation of its own: it fails, and
+//! the caller that started it unfolds. So on any path into a term there is at most one speculative
 //! attempt, and the work is at most twice the work of comparing the unfolded
 //! forms. This is the scheme of smalltt.
 
@@ -395,11 +395,37 @@ impl Conversion<'_> {
         Ok(())
     }
 
-    /// The two values with everything in the way unfolded, compared again.
+    /// The two values compared again with one side unfolded, and the other
+    /// left as it was written.
+    ///
+    /// One side at a time, so that a meta one side unfolds to meets the other
+    /// side as the call it was: a handler solves it with that call and not
+    /// with what the call computes to. `append(nil, ?right)` against
+    /// `replicate(n, uninit)` solves `?right` with `replicate(n, uninit)`.
+    /// Unfolding both at once would give it the `match` that `replicate`
+    /// unfolds to. The side that unfolds to a meta goes first; otherwise the
+    /// left does, and the next call of `values` unfolds the right if it is
+    /// still in the way.
     fn unfolded(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
-        let left = force_at(self.cx, left.clone(), at.rec)?;
-        let right = force_at(self.cx, right.clone(), at.rec)?;
-        self.values(at, &left, &right)
+        let left_glued = matches!(left, Value::Unfold(..));
+        let right_glued = matches!(right, Value::Unfold(..));
+        if left_glued && right_glued {
+            let forced = force_at(self.cx, left.clone(), at.rec)?;
+            if matches!(forced, Value::Flex(..)) {
+                return self.values(at, &forced, right);
+            }
+            let other = force_at(self.cx, right.clone(), at.rec)?;
+            if matches!(other, Value::Flex(..)) {
+                return self.values(at, left, &other);
+            }
+            return self.values(at, &forced, right);
+        }
+        if left_glued {
+            let forced = force_at(self.cx, left.clone(), at.rec)?;
+            return self.values(at, &forced, right);
+        }
+        let forced = force_at(self.cx, right.clone(), at.rec)?;
+        self.values(at, left, &forced)
     }
 
     /// Two glued calls of the same thing, compared without unfolding: what the

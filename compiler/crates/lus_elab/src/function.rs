@@ -11,6 +11,7 @@ use lus_core::ids::{GlobalId, LevelId, Mark, Name, TelescopeId, TermId};
 use lus_core::signature::{GlobalDecl, GlobalKind};
 use lus_core::term::{Binder, Term, Unfold};
 use lus_core::value::Value;
+use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_syntax::ast::FunctionId;
 use lus_syntax::ast::{Ast, Binder as AstBinder, Branch, CtorDecl, Expr, ExprId, FieldPat};
 use lus_syntax::ast::{Mark as AstMark, Pat, PatId, Range, Stmt, StmtId};
@@ -193,6 +194,19 @@ pub fn infer_function(
     // binders, so they go away while the global is declared.
     ctx.truncate_locals(outer);
     let pi_value = ctx.eval(signature.pi)?;
+    // A function with a signature is a function with a declared type
+    // (`lang.md` 2.5), and a definition that fails keeps its declared type, so
+    // the ones that mention it are still checked (`lang.md` section 10). The
+    // global is declared before the body for that, once nothing in the
+    // signature waits for the body to be solved.
+    if self_as == SelfAs::Definition
+        && data.self_name.is_none()
+        && has_unsolved_meta(ctx.cx(), signature.pi).is_none()
+    {
+        let depth = ctx.depth();
+        let pi = zonk(ctx.cx_mut(), depth, signature.pi)?;
+        self_global(ctx, pi)?;
+    }
     if let Some(name) = data.self_name {
         let global = self_global(ctx, signature.pi)?;
         let text = ctx.name(name.sym);

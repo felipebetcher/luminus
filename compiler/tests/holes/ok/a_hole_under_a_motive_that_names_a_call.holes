@@ -1,0 +1,6 @@
+hole compiler/tests/holes/ok/a_hole_under_a_motive_that_names_a_call/main.lus:12:25
+  goal Le(length(nil), length(nil))
+  decided
+hole compiler/tests/holes/ok/a_hole_under_a_motive_that_names_a_call/main.lus:13:42
+  goal Le(length(tail), length(cons(head, tail)))
+  decided

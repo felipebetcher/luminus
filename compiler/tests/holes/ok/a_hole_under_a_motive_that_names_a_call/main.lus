@@ -1,0 +1,16 @@
+// The scrutinee of a `match` may be a call and not a name. It is bound first
+// to a variable with no name (lang.md 2.6), and the name of `as` is that
+// variable: each branch refines it to the constructor it takes, as it would
+// refine a name the program bound.
+// The two holes are one per branch, each read under the refined motive:
+// `Le(length(nil), length(nil))` in the first, `Le(length(tail),
+// length(cons(head, tail)))` in the second. Both come from computation alone.
+// The list `drop` gives is owned, so each branch hands back all of it.
+
+pub behind = function (* count: Nat, * items: List(u64)) -> tuple (1 first: u64, 1 left: List(u64)) {
+    got = match drop(count, items) as seen return tuple out (1 first: u64, 1 left: List(u64), ok: Le(length(out.left), length(seen))) {
+        nil => (0, nil, _),
+        cons(head, tail) => (head, tail, _),
+    };
+    (got.first, got.left);
+};

@@ -1,0 +1,92 @@
+// `fill` of `vec.lus`, with the permission that the last `join` gives bound
+// with no type: the type stays a comment, and the checker has to find it.
+// Two things make that work. The unknown `right` of the second `split` is
+// solved with `replicate(..)` as the source wrote it, and not with the `match`
+// that call computes to. And the closure of lang.md 3.2 brings both sides to
+// normal form first, so `append(cons(init(item), nil), rest)` is read as
+// `cons(init(item), rest)`, which is the shape `snoc` speaks of.
+// The holes are the proofs of the first `split` and of the second `join`, the
+// overflow of `+`, the two facts of `vec`, and the equation a cast of 3.4 owes
+// at `perm`, which the closure decides with `snoc` and arithmetic.
+
+import memory (Ptr, CellState, Block, ArrayPerm, at, write, split, join, as_cell, as_array);
+
+contents = function contents(T: Type, * items: List(T)) -> List(CellState(T)) {
+    match items {
+        nil => nil,
+        cons(head, tail) => cons(init(head), contents(tail)),
+    };
+};
+
+shape = function (T: Type, * items: List(T), * spare: Nat) -> List(CellState(T)) {
+    append(contents(items), replicate(spare, uninit));
+};
+
+len_contents = function len_contents(T: Type, items: List(T))
+    -> Eq(Nat, length(contents(items)), length(items)) {
+    match items {
+        nil => refl,
+        cons(head, tail) => cong(len_contents(items: tail), f: function (n) { succ(n); }),
+    };
+};
+
+shape_hole = function (T: Type, items: List(T), len: Nat, cap: Nat, has_room: Lt(len, cap))
+    -> Eq(
+        List(CellState(T)),
+        shape(items, sub(cap, len)),
+        append(contents(items), cons(uninit, replicate(sub(cap, succ(len)), uninit))),
+    ) {
+    cong(sub_succ(has_room), f: function (spare) { append(contents(items), replicate(spare, uninit)); });
+};
+
+shape_snoc = function shape_snoc(T: Type, items: List(T), item: T, spare: Nat)
+    -> Eq(
+        List(CellState(T)),
+        append(contents(items), cons(init(item), replicate(spare, uninit))),
+        shape(append(items, cons(item, nil)), spare),
+    ) {
+    match items {
+        nil => refl,
+        cons(head, tail) => cong(
+            shape_snoc(items: tail, item: item, spare: spare),
+            f: function (rest) { cons(init(head), rest); },
+        ),
+    };
+};
+
+pub Vec = type Vec(T: Type, items: List(T)) {
+    vec(
+        * base: Ptr(T),
+        * len: u64,
+        * cap: u64,
+        len_ok: Eq(Nat, nat(len), length(items)),
+        cap_ok: Le(nat(len), nat(cap)),
+        1 block: Block(T, base, nat(cap)),
+        1 perm: ArrayPerm(T, base, shape(items, sub(nat(cap), nat(len))), whole),
+    );
+};
+
+pub fill = function (
+    T: Type,
+    items: List(T),
+    1 vector: Vec(T, items),
+    1 item: T,
+    has_room: Lt(nat(vector.len), nat(vector.cap)),
+) -> Vec(T, append(items, cons(item, nil))) {
+    contents_len = len_contents(items: items);
+    perm = cast(
+        vector.perm,
+        shape_hole(has_room),
+        Family: function (cells) { ArrayPerm(T, vector.base, cells, whole); },
+    );
+    (filled, spare) = split(perm, _, split_at: vector.len);
+    (hole, rest) = split(spare, refl, left: cons(uninit, nil), split_at: 1);
+    hole = write(at(vector.base, vector.len), as_cell(hole), item);
+    spare = join(as_array(hole), rest, refl, split_at: 1);
+    perm = join(filled, spare, _, split_at: vector.len);
+    // perm : ArrayPerm(T, base, contents(items) ++ [init(item)] ++ replicate(cap - (len + 1), uninit), whole)
+    len1 = vector.len + 1;
+    snoc = shape_snoc(items: items, item: item, spare: sub(nat(vector.cap), succ(nat(vector.len))));
+    grown = length_append_one(items: items, item: item);
+    vec(vector.base, len1, vector.cap, _, _, vector.block, perm);
+};

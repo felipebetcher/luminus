@@ -1,0 +1,13 @@
+error[LUS6001]: an axiom handles a value with a size: the parameter `x` has a size: `u64` is declared with `extern`
+  --> compiler/tests/holes/fail/an_axiom_whose_parameter_has_a_size/main.lus:10:11
+   |
+10 | pub axiom weigh: function (* x: u64) -> Nat;   //~ ERROR LUS6001
+   |           ^^^^^
+   = parameter: x
+   = type: u64
+   = reason: `u64` is declared with `extern`
+note: the parameter that has a size
+  --> compiler/tests/holes/fail/an_axiom_whose_parameter_has_a_size/main.lus:10:33
+note: an axiom produces no code, so it cannot hand over a value that occupies memory: declare it with `extern` if something runs, or leave every binder unmarked if it is for the checker only
+  --> compiler/tests/holes/fail/an_axiom_whose_parameter_has_a_size/main.lus:10:11
+1 error

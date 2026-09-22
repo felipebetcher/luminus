@@ -1,9 +1,22 @@
-error[LUS4002]: an erased definition or an axiom is used at runtime
-  --> compiler/tests/check/fail/an_axiom_with_a_size_used_at_runtime/main.lus:11:5
+error[LUS6001]: an axiom handles a value with a size: the parameter `x` has a size: `u64` is declared with `extern`
+  --> compiler/tests/check/fail/an_axiom_with_a_size_used_at_runtime/main.lus:10:7
    |
-11 |     double(x);   //~ ERROR LUS4002
+10 | axiom double: function (* x: u64) -> u64;   //~ ERROR LUS6001
+   |       ^^^^^^
+   = parameter: x
+   = type: u64
+   = reason: `u64` is declared with `extern`
+note: the parameter that has a size
+  --> compiler/tests/check/fail/an_axiom_with_a_size_used_at_runtime/main.lus:10:30
+note: an axiom produces no code, so it cannot hand over a value that occupies memory: declare it with `extern` if something runs, or leave every binder unmarked if it is for the checker only
+  --> compiler/tests/check/fail/an_axiom_with_a_size_used_at_runtime/main.lus:10:7
+
+error[LUS4002]: an erased definition or an axiom is used at runtime
+  --> compiler/tests/check/fail/an_axiom_with_a_size_used_at_runtime/main.lus:13:5
+   |
+13 |     double(x);   //~ ERROR LUS4002
    |     ^^^^^^
    = definition: double
 note: the parameter that has a size
-  --> compiler/tests/check/fail/an_axiom_with_a_size_used_at_runtime/main.lus:8:30
-1 error
+  --> compiler/tests/check/fail/an_axiom_with_a_size_used_at_runtime/main.lus:10:30
+2 errors

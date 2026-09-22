@@ -58,16 +58,12 @@ const VEC_OWES: &[(&str, &str)] = &[];
 /// back is cast to the address that was read (`lang.md` 2.10 and 3.4).
 const CHAIN_OWES: &[(&str, &str)] = &[];
 
-/// What `rc.lus` owes: four runtime calls of `pool.new` and `pool.open`,
-/// axioms whose content has no size only by the hypothesis `flat`, which
-/// speaks of every `R(shares)` at once; the checker reads a hypothesis about
-/// one type and not a family of them (`lang.md` 3.3).
-const RC_OWES: &[(&str, &str)] = &[
-    ("LUS4002", "examples/rc.lus:84"),
-    ("LUS4002", "examples/rc.lus:110"),
-    ("LUS4002", "examples/rc.lus:133"),
-    ("LUS4002", "examples/rc.lus:175"),
-];
+/// What `rc.lus` owes: nothing. `pool.new`, `pool.open` and `pool.close`
+/// run and produce no code: their content has no size by the hypothesis
+/// `flat`, which speaks of every `R(shares)` at once and is read by
+/// first-order matching, whatever its place in the list (`lang.md` 3.3 and
+/// 2.2).
+const RC_OWES: &[(&str, &str)] = &[];
 
 /// What `binary_search.lus` owes on top of `vec.lus`: nothing of its own.
 const BINARY_SEARCH_OWES: &[(&str, &str)] = &[];

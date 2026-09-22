@@ -37,7 +37,7 @@ use std::cell::RefCell;
 
 use lus_core::arith::certificate::{Certificate, check};
 use lus_core::arith::translate::{Kind, NotInFragment, Translated, translate};
-use lus_core::check::nosize::{NoSize, SizeReason, no_size};
+use lus_core::check::nosize::{NoSize, SizeReason, covers, is_hypothesis, no_size};
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::conv::{Conv, ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
@@ -680,16 +680,16 @@ impl Decide<'_> {
         ty: &Value,
         closed: TermId,
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
-        // A hypothesis `NoSize(T)` in scope counts (`lang.md` 3.3), and the
-        // judgment itself reads the type and nothing else, so the scope is
-        // read here. The hypothesis is stored with the decision, as the facts
-        // of an arithmetic hole are: what a proof rests on stands next to it.
+        // A hypothesis in scope counts (`lang.md` 3.3): `NoSize(T)`, or a
+        // function that gives one for every type its parameters make. The
+        // hypothesis is stored with the decision, as the facts of an
+        // arithmetic hole are: what a proof rests on stands next to it.
         if let Some(assumed) = self.assumed_to_have_no_size(cx, levels, scope, ty)? {
             return Ok(Ok(decided_value(cx, closed, &[assumed], Evidence::NoSize)?));
         }
-        // Under a field, a hypothesis `NoSize(T')` in scope still counts: the
-        // judgment takes those types as known. Which of them it read is not
-        // said back, so every one in scope is stored with the decision.
+        // Under a field, a hypothesis in scope still counts: the judgment
+        // takes their types as known. Which of them it read is not said back,
+        // so every one in scope is stored with the decision.
         let (facts, known) = self.no_size_facts(cx, scope)?;
         match no_size(cx, levels, scope.depth, ty, &[], &known)? {
             NoSize::Yes => Ok(Ok(decided_value(cx, closed, &facts, Evidence::NoSize)?)),
@@ -1439,7 +1439,8 @@ impl Decide<'_> {
 
     /// The hypothesis in scope that already says the type has no size
     /// (`lang.md` 3.3), when there is one: its proof term, which the decision
-    /// rests on.
+    /// rests on. A hypothesis about a family covers the instance a
+    /// first-order match finds.
     fn assumed_to_have_no_size(
         &self,
         cx: &mut Cx,
@@ -1447,28 +1448,23 @@ impl Decide<'_> {
         scope: &Scope,
         ty: &Value,
     ) -> Result<Option<TermId>, CoreError> {
-        let at = ConvAt {
-            depth: scope.depth,
-            mode: ConvMode::Full,
-            origin: Origin::CHECKER,
-        };
         for number in 0..scope.facts.len() {
             let Some(fact) = scope.facts.get(number) else {
                 continue;
             };
             let (known, term) = (fact.ty.clone(), fact.term);
-            let Some(Shape::NoSize(assumed)) = shape_of(cx, &known, 0)? else {
+            if !is_hypothesis(cx, &known, 0)? {
                 continue;
-            };
-            if convert(cx, levels, at, ty, &assumed, &mut NoSolving)?.is_equal() {
+            }
+            if covers(cx, levels, scope.depth, &known, ty, 0)? {
                 return Ok(Some(term));
             }
         }
         Ok(None)
     }
 
-    /// Every hypothesis `NoSize(T')` in scope: its term, and the type it
-    /// speaks of (`lang.md` 3.3).
+    /// Every hypothesis about sizes in scope: its term, and its whole type,
+    /// which is `NoSize(T')` or a function that gives one (`lang.md` 3.3).
     fn no_size_facts(
         &self,
         cx: &mut Cx,
@@ -1481,44 +1477,18 @@ impl Decide<'_> {
                 continue;
             };
             let (ty, term) = (fact.ty.clone(), fact.term);
-            let Some(Shape::NoSize(assumed)) = shape_of(cx, &ty, 0)? else {
+            if !is_hypothesis(cx, &ty, 0)? {
                 continue;
-            };
+            }
             facts.push(term);
-            known.push(assumed);
+            known.push(ty);
         }
         Ok((facts, known))
     }
 
     /// Why a type has a size, as one sentence (`lang.md` 3.3).
     fn why(&self, cx: &Cx, reason: &SizeReason) -> String {
-        match reason {
-            SizeReason::Extern(id) => {
-                format!("`{}` is declared with `extern`", self.global(cx, *id))
-            }
-            SizeReason::FunctionType => "a function type has a size".to_string(),
-            SizeReason::Field(field) => {
-                let name = self.text_of(field.name);
-                let why = self.why(cx, &field.why);
-                match field.ctor {
-                    Some(ctor) => format!(
-                        "the field `{name}` of `{}` has one, because {why}",
-                        self.ctor(cx, ctor)
-                    ),
-                    None => format!("the field `{name}` has one, because {why}"),
-                }
-            }
-            SizeReason::TwoCtors(two) => format!(
-                "`{}` and `{}` have result types that unify, so a tag tells them apart",
-                self.ctor(cx, two.first),
-                self.ctor(cx, two.second)
-            ),
-            SizeReason::Unknown => {
-                "nothing of `lang.md` 3.3 reads it, and a type that is not known to \
-                 have no size has one"
-                    .to_string()
-            }
-        }
+        why_it_has_a_size(cx, &|name| self.text_of(name), reason)
     }
 
     /// The further sentences LUS3003 shows: the equation that two constructors
@@ -1549,20 +1519,46 @@ impl Decide<'_> {
         }
         Ok(Vec::new())
     }
+}
 
-    /// The name of a global.
-    fn global(&self, cx: &Cx, id: GlobalId) -> String {
-        match cx.signature().global(id) {
-            Some(decl) => self.text_of(decl.name),
-            None => "?".to_string(),
+/// Why a type has a size, as one sentence (`lang.md` 3.3). LUS3003 and
+/// LUS6001 both say it, with the names of the run.
+pub(crate) fn why_it_has_a_size(
+    cx: &Cx,
+    text_of: &dyn Fn(Name) -> String,
+    reason: &SizeReason,
+) -> String {
+    let global = |id: GlobalId| match cx.signature().global(id) {
+        Some(decl) => text_of(decl.name),
+        None => "?".to_string(),
+    };
+    let ctor = |id: CtorId| match cx.signature().ctor(id) {
+        Some(decl) => text_of(decl.name),
+        None => "?".to_string(),
+    };
+    match reason {
+        SizeReason::Extern(id) => format!("`{}` is declared with `extern`", global(*id)),
+        SizeReason::FunctionType => "a function type has a size".to_string(),
+        SizeReason::Field(field) => {
+            let name = text_of(field.name);
+            let why = why_it_has_a_size(cx, text_of, &field.why);
+            match field.ctor {
+                Some(id) => format!(
+                    "the field `{name}` of `{}` has one, because {why}",
+                    ctor(id)
+                ),
+                None => format!("the field `{name}` has one, because {why}"),
+            }
         }
-    }
-
-    /// The name of a constructor.
-    fn ctor(&self, cx: &Cx, id: CtorId) -> String {
-        match cx.signature().ctor(id) {
-            Some(decl) => self.text_of(decl.name),
-            None => "?".to_string(),
+        SizeReason::TwoCtors(two) => format!(
+            "`{}` and `{}` have result types that unify, so a tag tells them apart",
+            ctor(two.first),
+            ctor(two.second)
+        ),
+        SizeReason::Unknown => {
+            "nothing of `lang.md` 3.3 reads it, and a type that is not known to \
+             have no size has one"
+                .to_string()
         }
     }
 }

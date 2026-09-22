@@ -250,9 +250,11 @@ fn constructors(cx: &Cx, left: &Value, right: &Value) -> Result<Step, CoreError>
 
 /// A constructor application: which constructor, and its fields with the
 /// parameters of its type left out.
-struct Applied {
-    ctor: CtorId,
-    fields: Vec<Value>,
+pub(crate) struct Applied {
+    /// The constructor.
+    pub(crate) ctor: CtorId,
+    /// Its fields, with the parameters of its type left out.
+    pub(crate) fields: Vec<Value>,
 }
 
 /// The constructor a value is, if it is one. A closed number counts as `zero`
@@ -262,7 +264,7 @@ struct Applied {
 /// A value that does not hold every parameter and every field is no
 /// constructor to these rules: `None` here means the caller answers `Open`,
 /// which rules nothing out. A value that holds more is a term that cannot be.
-fn as_constructor(cx: &Cx, value: &Value) -> Option<Applied> {
+pub(crate) fn as_constructor(cx: &Cx, value: &Value) -> Option<Applied> {
     match value {
         Value::Ctor(ctor, args) => {
             let decl = cx.signature().ctor(*ctor)?;
@@ -301,7 +303,7 @@ fn nat_constructor(cx: &Cx, number: &BigUint) -> Option<Applied> {
 
 /// Where a variable stands inside a value.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Occurs {
+pub(crate) enum Occurs {
     /// It is not in the value at all.
     Absent,
     /// It is under a constructor, so `variable = value` cannot hold: no term
@@ -332,7 +334,7 @@ impl Occurs {
 /// constructor, which is the path that makes an occurrence cyclic. Going
 /// through anything else — a call, a binder, a type former — clears it for
 /// good, because nothing below can be read back out.
-fn occurs(
+pub(crate) fn occurs(
     cx: &Cx,
     level: Lvl,
     depth: Lvl,

@@ -9,29 +9,32 @@
 //! An `extern` exists at runtime and is never erased. An `axiom` produces no
 //! code at all: it may stand in runtime code only when every runtime binder of
 //! its type and its result have no size, and is erased when one of them has
-//! one (`lang.md` 1.2).
+//! one (`lang.md` 1.2). That is no error, unless a mark says the axiom was
+//! written to run: then it is LUS6001 at the declaration, with the parameter
+//! or the result and why its type has a size (`lang.md` 2.2).
 //!
 //! A definition that is erased makes every runtime mention of it an error in
 //! turn, so the globals of one cycle are counted again until nothing changes.
 //! A definition only goes from not erased to erased, which is why this ends.
 
 use super::ends::global_may_not_end;
+use super::nosize::{SizeReason, is_hypothesis};
 use super::usage::{UsageError, check_body};
-use super::{CheckCode, CheckError, CheckInfo};
+use super::{CheckCode, CheckError, CheckInfo, Datum};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, OpenBinder, close_body, eval_at, force_at, open_telescope};
-use crate::ids::{GlobalId, Lvl, Mark, Origin, TermId};
+use crate::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId};
 use crate::level::LevelGraph;
 use crate::signature::GlobalKind;
 use crate::term::Binder;
-use crate::value::{Elim, Env, Head, Value};
+use crate::value::{Env, Value};
 
 /// Whether a type has no size (`lang.md` 3.3), asked of a value that stands
-/// under that many variables, with the types that a hypothesis in scope says
-/// have no size. The driver answers it, and the pass never looks inside a
-/// type for it.
-pub type NoSize<'a> =
-    dyn Fn(&mut Cx, &mut LevelGraph, Lvl, &Value, &[Value]) -> Result<bool, CoreError> + 'a;
+/// under that many variables, with the type of each hypothesis in scope. The
+/// answer is `None` when it has none, and why it has one otherwise. The
+/// driver answers it, and the pass never looks inside a type for it.
+pub type NoSize<'a> = dyn Fn(&mut Cx, &mut LevelGraph, Lvl, &Value, &[Value]) -> Result<Option<SizeReason>, CoreError>
+    + 'a;
 
 /// What the chain of LUS4002 says about one link (`lang.md` section 10).
 const WHY: &str = "what makes it erased";
@@ -41,6 +44,11 @@ const PARAMETER: &str = "the parameter that has a size";
 const RESULT: &str = "the result that has a size";
 /// What it says about a definition that gives a type (rule 3 of `lang.md` 1.3).
 const A_TYPE: &str = "a definition of a type";
+
+/// What LUS6001 says of an axiom (`lang.md` 2.2).
+const HANDLES_A_SIZE: &str = "an axiom produces no code, so it cannot hand over a value that \
+     occupies memory: declare it with `extern` if something runs, or leave every \
+     binder unmarked if it is for the checker only";
 
 /// Why one global is erased: where the first thing that says so stands, what
 /// that thing is, and the global it names when it names one.
@@ -63,6 +71,9 @@ struct Member {
     /// Whether its signature marks a parameter `1` or `*`, which says it was
     /// written to run (`lang.md` 1.2).
     written_to_run: bool,
+    /// What it reports whether or not it turns out erased: LUS6001 on an
+    /// axiom written to run.
+    own: Vec<CheckError>,
 }
 
 /// Counts the uses in every global of a group (a cycle of forward
@@ -90,15 +101,21 @@ pub fn check_group(
             id,
             body: None,
             written_to_run: false,
+            own: Vec::new(),
         };
         match decl.kind {
             // An `extern` exists at runtime (`lang.md` 1.2), and it has no
             // body to count.
             GlobalKind::Extern => {}
             GlobalKind::Axiom => {
-                if let Some(cause) = axiom_size(cx, levels, decl.ty, no_size)? {
+                if let Some(sized) = axiom_size(cx, levels, decl.ty, no_size)? {
                     set_erased(info, id, true);
-                    causes.push((id, cause));
+                    causes.push((id, sized.cause));
+                    // A mark says the axiom was meant to run, so being erased
+                    // is not what the writer asked for (`lang.md` 2.2).
+                    if written_to_run(cx, decl.ty)? {
+                        member.own.push(handles_a_size(sized));
+                    }
                 }
             }
             // Rule 3 of `lang.md` 1.3: a definition that gives a type is only
@@ -157,11 +174,12 @@ pub fn check_group(
         // The errors of a definition that turned out erased are dropped
         // (`lang.md` 1.2).
         if erased_global(info, member.id) {
-            reported.push((member.id, Vec::new()));
+            reported.push((member.id, member.own.clone()));
             continue;
         }
         let found = refused.get(at).ok_or(CoreError::BadId)?.clone();
-        let mut errors = Vec::with_capacity(found.len());
+        let mut errors = member.own.clone();
+        errors.reserve(found.len());
         for one in &found {
             errors.push(with_chain(cx, levels, info, &causes, one, no_size)?);
         }
@@ -225,7 +243,7 @@ fn cause_of(
     let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
     match decl.kind {
         GlobalKind::Extern => Ok(None),
-        GlobalKind::Axiom => axiom_size(cx, levels, decl.ty, no_size),
+        GlobalKind::Axiom => Ok(axiom_size(cx, levels, decl.ty, no_size)?.map(|sized| sized.cause)),
         // Rule 3 of `lang.md` 1.3 counts no use in the body, here as well: a
         // count would write marks for a definition that never runs.
         GlobalKind::Def if gives_a_sort(cx, decl.ty)? => Ok(Some(a_type(cx, decl.ty))),
@@ -305,6 +323,29 @@ fn open_pi(cx: &Cx, value: Value, level: u32, depth: u32) -> Result<Opened, Core
     })
 }
 
+/// The runtime binder of an `axiom`, or its result, whose type has a size:
+/// where it stands, the name of the parameter, its type and why.
+struct Sized {
+    cause: Cause,
+    parameter: Option<Name>,
+    ty: TermId,
+    reason: SizeReason,
+}
+
+/// LUS6001 at the declaration of an axiom written to run: the parameter or
+/// the result, its type, and why that type has a size (`lang.md` section 10).
+fn handles_a_size(sized: Sized) -> CheckError {
+    let mut error = CheckError::new(Origin::CHECKER, CheckCode::AxiomHandlesAValueWithASize);
+    if let Some(name) = sized.parameter {
+        error = error.with("parameter", Datum::Name(name));
+    }
+    error
+        .with("type", Datum::Term(sized.ty))
+        .with("reason", Datum::Size(Box::new(sized.reason)))
+        .at(sized.cause.at, sized.cause.what)
+        .note(HANDLES_A_SIZE)
+}
+
 /// The first runtime binder of the type of an `axiom`, or its result, whose
 /// type has a size.
 ///
@@ -314,15 +355,17 @@ fn open_pi(cx: &Cx, value: Value, level: u32, depth: u32) -> Result<Opened, Core
 /// there to hand over.
 ///
 /// A binder whose type is `NoSize(X)`, or a function that gives one, is a
-/// hypothesis: it says that `X` has no size (`lang.md` 3.3, the last rule).
-/// The binders before the one being asked about are read for those, and the
-/// result is asked under every one of them.
+/// hypothesis (`lang.md` 3.3, the last rule). A call gives every argument of
+/// a parameter list at once, so every binder of the list is a hypothesis for
+/// every other one of it, whatever its order, and for the lists after it and
+/// the result (`lang.md` 2.2). Each list is opened, all of its hypotheses are
+/// gathered, and only then are its runtime binders asked.
 fn axiom_size(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     ty: TermId,
     no_size: &NoSize<'_>,
-) -> Result<Option<Cause>, CoreError> {
+) -> Result<Option<Sized>, CoreError> {
     let mut result = ty;
     let mut value = eval_at(cx, &Env::empty(), ty, 0)?;
     let mut level = 0u32;
@@ -339,91 +382,57 @@ fn axiom_size(
                 (binders, open, value)
             }
             Opened::Done(value) => {
-                if no_size(cx, levels, Lvl(level), &value, &known)? {
+                let Some(reason) = no_size(cx, levels, Lvl(level), &value, &known)? else {
                     return Ok(None);
-                }
-                return Ok(Some(Cause {
-                    at: cx.store().origin(result).unwrap_or_default(),
-                    what: RESULT,
-                    names: None,
+                };
+                return Ok(Some(Sized {
+                    cause: Cause {
+                        at: cx.store().origin(result).unwrap_or_default(),
+                        what: RESULT,
+                        names: None,
+                    },
+                    parameter: None,
+                    ty: result,
+                    reason,
                 }));
             }
         };
-        let mut owed: Option<Cause> = None;
-        for (place, (binder, open)) in binders.iter().zip(open.iter()).enumerate() {
-            let under = Lvl(level.saturating_add(u32::try_from(place).unwrap_or(u32::MAX)));
-            // Forced, so that a type written under another name is the type it
-            // stands for and not a name the answer does not know. The type of
-            // binder `place` stands under the binders before it.
-            let forced = force_at(cx, open.ty.clone(), depth)?;
-            if binder.mark != Mark::Erased
-                && owed.is_none()
-                && !no_size(cx, levels, under, &forced, &known)?
-            {
-                owed = Some(Cause {
-                    at: cx.store().origin(binder.ty).unwrap_or_default(),
-                    what: PARAMETER,
-                    names: None,
-                });
+        let under = level.saturating_add(u32::try_from(binders.len()).unwrap_or(u32::MAX));
+        // Forced, so that a type written under another name is the type it
+        // stands for and not a name the answer does not know.
+        let mut forced = Vec::with_capacity(open.len());
+        for binder in &open {
+            let ty = force_at(cx, binder.ty.clone(), depth)?;
+            if is_hypothesis(cx, &ty, depth)? {
+                known.push(ty.clone());
             }
-            gather(cx, &forced, under, &mut known, depth)?;
+            forced.push(ty);
         }
-        if let Some(cause) = owed {
-            return Ok(Some(cause));
+        // Every binder is asked under the whole list. The type of one never
+        // mentions a later one, so it reads the same there, and a hypothesis
+        // after it may speak of it.
+        for (binder, ty) in binders.iter().zip(forced.iter()) {
+            if binder.mark == Mark::Erased {
+                continue;
+            }
+            if let Some(reason) = no_size(cx, levels, Lvl(under), ty, &known)? {
+                return Ok(Some(Sized {
+                    cause: Cause {
+                        at: cx.store().origin(binder.ty).unwrap_or_default(),
+                        what: PARAMETER,
+                        names: None,
+                    },
+                    parameter: Some(binder.name),
+                    ty: binder.ty,
+                    reason,
+                }));
+            }
         }
-        level = level.saturating_add(u32::try_from(binders.len()).unwrap_or(u32::MAX));
+        level = under;
         value = next;
     }
     // A type nested that deep is one no source wrote.
     Err(CoreError::TooDeep)
-}
-
-/// Reads one binder as a hypothesis. `NoSize(X)` says that `X` has no size,
-/// and `function (..) -> NoSize(X)` says it of the `X` its result names, under
-/// fresh variables for its own binders (`lang.md` 3.3).
-fn gather(
-    cx: &Cx,
-    ty: &Value,
-    level: Lvl,
-    known: &mut Vec<Value>,
-    depth: u32,
-) -> Result<(), CoreError> {
-    let mut value = ty.clone();
-    let mut under = level.0;
-    for step in 0..MAX_DEPTH {
-        match open_pi(cx, value, under, depth.saturating_add(step))? {
-            Opened::Function {
-                binders,
-                value: next,
-                ..
-            } => {
-                under = under.saturating_add(u32::try_from(binders.len()).unwrap_or(u32::MAX));
-                value = next;
-            }
-            Opened::Done(done) => {
-                if let Some(subject) = subject_of(cx, &done) {
-                    known.push(subject);
-                }
-                return Ok(());
-            }
-        }
-    }
-    Err(CoreError::TooDeep)
-}
-
-/// The type a `NoSize(X)` speaks of, or nothing when the value is not one.
-fn subject_of(cx: &Cx, value: &Value) -> Option<Value> {
-    let declared = cx.signature().builtins().no_size?;
-    let Value::Rigid(Head::Global(id), spine) = value else {
-        return None;
-    };
-    if *id != declared {
-        return None;
-    }
-    match spine.as_slice() {
-        [Elim::App(args)] => args.first().cloned(),
-        _ => None,
-    }
 }
 
 /// Whether the type of a definition ends in a `Sort`: the definition gives a

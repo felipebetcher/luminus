@@ -183,7 +183,8 @@ fn one_group(run: &mut Elaboration, group: &[GlobalId], found: &mut Vec<Found>) 
     // run are all declared by now.
     let no_size =
         |cx: &mut Cx, levels: &mut LevelGraph, depth: Lvl, value: &Value, known: &[Value]| {
-            nosize::no_size(cx, levels, depth, value, &[], known).map(|answer| answer.is_yes())
+            nosize::no_size(cx, levels, depth, value, &[], known)
+                .map(|answer| answer.reason().cloned())
         };
     let counted = {
         let (ctx, info) = run.checking();
@@ -640,17 +641,16 @@ fn code_of(code: CheckCode) -> Code {
         CheckCode::NotInTailPosition => codes::LOOP_NAME_NOT_IN_TAIL_POSITION,
         CheckCode::MayNotEndInErasedPosition => codes::MAY_NOT_END_IN_ERASED_POSITION,
         CheckCode::NotStrictlyPositive => codes::TYPE_NOT_STRICTLY_POSITIVE,
+        CheckCode::AxiomHandlesAValueWithASize => codes::AXIOM_HANDLES_A_VALUE_WITH_A_SIZE,
     }
 }
 
 /// The one line an error says, after the title of its row. The title of
 /// LUS4001 writes `name` for the path, so that error says which path it is
-/// about and what did not fit; the other rows say the whole of it already, so
-/// their data and their notes are all there is to add.
+/// about and what did not fit. LUS6001 says which binder has a size and why.
+/// The other rows say the whole of it already, so their data and their notes
+/// are all there is to add.
 fn message(ctx: &Ctx, error: &CheckError) -> String {
-    if error.code != CheckCode::Usage {
-        return String::new();
-    }
     let value = |key: &str| {
         error
             .data
@@ -658,6 +658,16 @@ fn message(ctx: &Ctx, error: &CheckError) -> String {
             .find(|(found, _)| *found == key)
             .map(|(_, datum)| shown_plainly(ctx, datum))
     };
+    if error.code == CheckCode::AxiomHandlesAValueWithASize {
+        let why = value("reason").unwrap_or_default();
+        return match value("parameter") {
+            Some(name) => format!("the parameter `{name}` has a size: {why}"),
+            None => format!("the result has a size: {why}"),
+        };
+    }
+    if error.code != CheckCode::Usage {
+        return String::new();
+    }
     let Some(path) = value("path") else {
         return String::new();
     };
@@ -704,24 +714,27 @@ fn names_around(ctx: &Ctx, error: &CheckError) -> Vec<Name> {
     if wanted.is_empty() {
         return Vec::new();
     }
-    let Some(global) = ctx
-        .definition_of_origin(error.origin)
-        .and_then(|found| found.global)
+    // An error that stands at the name of a declaration has no node of its
+    // own, and the places it points at say which definition it is about.
+    let origins = std::iter::once(error.origin).chain(error.related.iter().map(|(at, _)| *at));
+    let Some(global) = origins
+        .filter_map(|origin| ctx.definition_of_origin(origin))
+        .find_map(|found| found.global.or_else(|| ctx.global_of_item(found.item)))
     else {
         return Vec::new();
     };
-    let Some(body) = ctx
-        .cx()
-        .signature()
-        .global(global)
-        .and_then(|decl| decl.body)
-    else {
+    let Some(decl) = ctx.cx().signature().global(global).copied() else {
         return Vec::new();
     };
-    let mut scope = Vec::new();
-    let mut found = Vec::new();
-    if in_scope(ctx, body, &wanted, &mut scope, &mut found, 0) {
-        return found;
+    // A term of the declared type stands under the binders before it, as a
+    // parameter of an `axiom` does, and the type is walked for it the same
+    // way as the body.
+    for root in [decl.body, Some(decl.ty)].into_iter().flatten() {
+        let mut scope = Vec::new();
+        let mut found = Vec::new();
+        if in_scope(ctx, root, &wanted, &mut scope, &mut found, 0) {
+            return found;
+        }
     }
     Vec::new()
 }
@@ -929,6 +942,9 @@ fn shown_plainly(ctx: &Ctx, datum: &Datum) -> String {
             None => String::new(),
         },
         Datum::Term(_) => String::new(),
+        Datum::Size(reason) => {
+            crate::holes::why_it_has_a_size(ctx.cx(), &|name| ctx.text_of(name), reason)
+        }
     }
 }
 

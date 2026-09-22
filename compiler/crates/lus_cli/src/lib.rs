@@ -29,7 +29,7 @@ use crate::output::NotChecked;
 
 /// The seven lines of the usage, printed on a wrong use.
 const USAGE: &str = "\
-lus check [--root DIR]... [--format text|json] PATH...
+lus check [--root DIR]... [--format text|json] [--timings] PATH...
 lus dump tokens FILE
 lus dump ast FILE
 lus dump modules [--root DIR]... PATH...
@@ -176,17 +176,25 @@ enum OneFile {
 /// the types of every definition, and prints the diagnostics to standard
 /// output in the order of the modules.
 fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    let mut clock = Clock::new();
     let session = session_of(&check.roots, &check.paths);
+    clock.lap("modules and names");
     for input in session.input_errors() {
         output::io_error(err, &input.path, &input.reason);
     }
     let mut run = elaborate(&session);
+    clock.lap("types and holes");
     // A hole the checker could not decide is the error of the definition it
     // stands in (`lang.md` section 3), so it is already among the errors of
     // the run.
     let passes = lus_elab::passes::run(&mut run);
+    clock.lap("passes over the core");
     let diags = all_diagnostics(&session, &run, passes);
     output::write_diagnostics(out, &diags, &session.sources, check.format);
+    clock.lap("output");
+    if check.timings {
+        clock.write(err);
+    }
     // What the command makes goes to standard output, and that is what was
     // not checked as much as the errors. Only the count is left on standard
     // error.
@@ -201,6 +209,39 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
         }
     }
     status(!session.input_errors().is_empty(), diags.len())
+}
+
+/// The time each phase of a run took, in the order they ran.
+struct Clock {
+    last: std::time::Instant,
+    laps: Vec<(&'static str, std::time::Duration)>,
+}
+
+impl Clock {
+    /// A clock that starts now.
+    fn new() -> Clock {
+        Clock {
+            last: std::time::Instant::now(),
+            laps: Vec::new(),
+        }
+    }
+
+    /// Ends one phase and starts the next.
+    fn lap(&mut self, phase: &'static str) {
+        let now = std::time::Instant::now();
+        self.laps.push((phase, now.duration_since(self.last)));
+        self.last = now;
+    }
+
+    /// One line for each phase and one for the whole, in milliseconds.
+    fn write(&self, err: &mut dyn Write) {
+        let mut total = std::time::Duration::ZERO;
+        for (phase, took) in &self.laps {
+            total = total.saturating_add(*took);
+            let _ = writeln!(err, "time {phase}: {:.1} ms", took.as_secs_f64() * 1000.0);
+        }
+        let _ = writeln!(err, "time total: {:.1} ms", total.as_secs_f64() * 1000.0);
+    }
 }
 
 /// The errors of every phase in the one order a run reports them: the modules

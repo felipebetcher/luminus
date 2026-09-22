@@ -10,6 +10,7 @@
 
 use lus_core::check::ends::fill_may_not_end;
 use lus_core::check::erased::check_group;
+use lus_core::check::nosize::{SizeReason, covers};
 use lus_core::check::typing::callee_binders_at;
 use lus_core::check::{CheckCode, CheckError, CheckInfo, Datum};
 use lus_core::error::{CoreError, MAX_DEPTH};
@@ -288,17 +289,6 @@ impl Setup {
     }
 }
 
-/// Whether two values are the same name applied to nothing, which is as much
-/// as this fixture compares.
-fn same_value(one: &Value, other: &Value) -> bool {
-    match (one, other) {
-        (Value::Rigid(Head::Global(left), first), Value::Rigid(Head::Global(right), second)) => {
-            left == right && first.is_empty() && second.is_empty()
-        }
-        _ => false,
-    }
-}
-
 /// The fixture moved into a context, with the tables the pass reads and
 /// writes.
 struct Run {
@@ -332,20 +322,26 @@ impl Run {
 
     fn run(&mut self, group: &[GlobalId]) -> Result<Vec<(GlobalId, Vec<CheckError>)>, CoreError> {
         let ids = self.no_size.clone();
-        // A type of no size is one of the tokens, as `lang.md` 3.3 has them
-        // for the library.
         // A type of no size is one of the tokens, or one that a hypothesis in
-        // scope speaks of (`lang.md` 3.3, the last rule).
-        let no_size =
-            move |_: &mut Cx, _: &mut LevelGraph, _: Lvl, value: &Value, known: &[Value]| {
-                if known.iter().any(|other| same_value(value, other)) {
-                    return Ok(true);
+        // scope covers (`lang.md` 3.3, the last rule), which the judgment
+        // itself reads. Anything else has a size here.
+        let no_size = move |cx: &mut Cx,
+                            levels: &mut LevelGraph,
+                            depth: Lvl,
+                            value: &Value,
+                            known: &[Value]| {
+            for hypothesis in known {
+                if covers(cx, levels, depth, hypothesis, value, 0)? {
+                    return Ok(None);
                 }
-                Ok(match value {
-                    Value::Rigid(Head::Global(id), spine) => spine.is_empty() && ids.contains(id),
-                    _ => false,
-                })
-            };
+            }
+            Ok(match value {
+                Value::Rigid(Head::Global(id), spine) if spine.is_empty() && ids.contains(id) => {
+                    None
+                }
+                _ => Some(SizeReason::Unknown),
+            })
+        };
         check_group(
             &mut self.cx,
             &mut self.levels,
@@ -419,7 +415,36 @@ fn an_axiom_whose_runtime_parameter_has_a_size_is_erased() {
     let mut run = Run::of(s);
     let answer = run.check(&[take]);
     assert!(run.erased(take));
-    assert!(errors_of(&answer, take).is_empty());
+    // `1` says it was written to run, so being erased is an error of its own
+    // at the declaration (`lang.md` 2.2): LUS6001, with the parameter, its
+    // type and why that type has a size.
+    let error = only(&answer, take);
+    assert_eq!(error.code, CheckCode::AxiomHandlesAValueWithASize);
+    assert!(error.origin.is_checker());
+    let keys: Vec<&str> = error.data.iter().map(|(key, _)| *key).collect();
+    assert_eq!(keys, ["parameter", "type", "reason"]);
+    assert!(matches!(error.data.first(), Some((_, Datum::Name(_)))));
+    assert!(matches!(
+        error.data.get(2),
+        Some((_, Datum::Size(reason))) if **reason == SizeReason::Unknown
+    ));
+    assert_eq!(error.related.len(), 1);
+}
+
+#[test]
+fn an_axiom_written_to_run_whose_result_has_a_size_says_so() {
+    let mut s = Setup::new();
+    // `axiom give: function (1 h: Heap) -> u64;`
+    let ty = s.takes_a_heap(s.num);
+    let give = s.b.axiom("give", ty);
+    let mut run = Run::of(s);
+    let answer = run.check(&[give]);
+    assert!(run.erased(give));
+    let error = only(&answer, give);
+    assert_eq!(error.code, CheckCode::AxiomHandlesAValueWithASize);
+    // The result has no name, so the error shows its type and why.
+    let keys: Vec<&str> = error.data.iter().map(|(key, _)| *key).collect();
+    assert_eq!(keys, ["type", "reason"]);
 }
 
 #[test]
@@ -451,8 +476,10 @@ fn an_axiom_whose_result_has_a_size_is_erased() {
     let s = Setup::new();
     let fact = s.fact;
     let mut run = Run::of(s);
-    run.check(&[fact]);
+    let answer = run.check(&[fact]);
     assert!(run.erased(fact));
+    // No mark says it was written to run, so being erased is no error.
+    assert!(errors_of(&answer, fact).is_empty());
 }
 
 #[test]
@@ -1247,9 +1274,9 @@ fn a_hypothesis_before_a_parameter_says_its_type_has_no_size() {
 }
 
 #[test]
-fn a_hypothesis_after_the_parameter_it_speaks_of_is_not_read() {
-    // Only the binders before the one being asked about are read, so the same
-    // two binders the other way round leave the axiom erased.
+fn a_hypothesis_after_the_parameter_it_speaks_of_is_read() {
+    // A call gives every argument of a list at once, so a hypothesis counts
+    // for every binder of its list, whatever its place (`lang.md` 2.2).
     let mut s = Setup::new();
     let head = with_no_size(&mut s);
     let said = s.b.app(head, &[s.num]);
@@ -1258,26 +1285,88 @@ fn a_hypothesis_after_the_parameter_it_speaks_of_is_not_read() {
     let ty = s.b.pi(&[x, flat], s.heap);
     let take = s.b.axiom("take", ty);
     let mut run = Run::of(s);
-    run.check(&[take]);
-    assert!(run.erased(take));
+    let answer = run.check(&[take]);
+    assert!(!run.erased(take));
+    assert!(errors_of(&answer, take).is_empty());
 }
 
 #[test]
-fn a_hypothesis_that_is_a_function_speaks_of_the_type_its_result_names() {
-    // `flat: function (n: u64) -> NoSize(u64)` says it of `u64` as much as a
-    // bare `NoSize(u64)` does, under a fresh variable for its own binder.
+fn a_hypothesis_in_an_earlier_list_is_read_in_a_later_one() {
+    // `axiom take: function (flat: NoSize(u64)) -> function (1 x: u64) -> Heap;`
     let mut s = Setup::new();
     let head = with_no_size(&mut s);
     let said = s.b.app(head, &[s.num]);
-    let n = s.b.binder(Mark::Erased, "n", s.num);
-    let family = s.b.pi(&[n], said);
-    let flat = s.b.binder(Mark::Erased, "flat", family);
     let x = s.b.binder(Mark::One, "x", s.num);
-    let ty = s.b.pi(&[flat, x], s.heap);
+    let inner = s.b.pi(&[x], s.heap);
+    let flat = s.b.binder(Mark::Erased, "flat", said);
+    let ty = s.b.pi(&[flat], inner);
     let take = s.b.axiom("take", ty);
     let mut run = Run::of(s);
     run.check(&[take]);
     assert!(!run.erased(take));
+}
+
+/// `axiom take: function (F: function (n: u64) -> Type, k: u64, 1 x: F(k),
+/// flat: function (n: u64) -> NoSize(S)) -> Heap;`, where `subject` writes
+/// `S` under every binder before it and `n`.
+fn family_axiom(s: &mut Setup, subject: impl Fn(&mut Builder) -> TermId) -> GlobalId {
+    let head = with_no_size(s);
+    let n = s.b.binder(Mark::Erased, "n", s.num);
+    let sort = s.b.sort();
+    let former = s.b.pi(&[n], sort);
+    let f = s.b.binder(Mark::Erased, "F", former);
+    let k = s.b.binder(Mark::Erased, "k", s.num);
+    // Under `F` and `k`, `F(k)` is `#1(#0)`.
+    let (f_here, k_here) = (s.b.var(1), s.b.var(0));
+    let applied = s.b.app(f_here, &[k_here]);
+    let x = s.b.binder(Mark::One, "x", applied);
+    // The hypothesis stands under `F`, `k` and `x`, and its own `n`.
+    let said_of = subject(&mut s.b);
+    let said = s.b.app(head, &[said_of]);
+    let n = s.b.binder(Mark::Erased, "n", s.num);
+    let family = s.b.pi(&[n], said);
+    let flat = s.b.binder(Mark::Erased, "flat", family);
+    let ty = s.b.pi(&[f, k, x, flat], s.heap);
+    s.b.axiom("take", ty)
+}
+
+#[test]
+fn a_hypothesis_about_a_family_covers_the_member_a_match_finds() {
+    // `flat: function (n: u64) -> NoSize(F(n))` says it of every `F(n)`, and
+    // matching `F(n)` against `F(k)` finds `n = k` (`lang.md` 3.3). It stands
+    // after `x`, which it speaks of, and is read all the same.
+    let mut s = Setup::new();
+    let take = family_axiom(&mut s, |b| {
+        // Under `F`, `k`, `x` and `n`, `F(n)` is `#3(#0)`.
+        let f = b.var(3);
+        let n = b.var(0);
+        b.app(f, &[n])
+    });
+    let mut run = Run::of(s);
+    let answer = run.check(&[take]);
+    assert!(!run.erased(take));
+    assert!(errors_of(&answer, take).is_empty());
+}
+
+#[test]
+fn a_hypothesis_whose_parameter_the_match_leaves_unbound_says_nothing() {
+    // `flat: function (n: u64) -> NoSize(F(k))` names no `n` in its subject,
+    // so no match can say which `n` it is, and it covers nothing: `x` has a
+    // size, and the axiom is refused.
+    let mut s = Setup::new();
+    let take = family_axiom(&mut s, |b| {
+        // Under `F`, `k`, `x` and `n`, `F(k)` is `#3(#2)`.
+        let f = b.var(3);
+        let k = b.var(2);
+        b.app(f, &[k])
+    });
+    let mut run = Run::of(s);
+    let answer = run.check(&[take]);
+    assert!(run.erased(take));
+    assert_eq!(
+        only(&answer, take).code,
+        CheckCode::AxiomHandlesAValueWithASize
+    );
 }
 
 #[test]

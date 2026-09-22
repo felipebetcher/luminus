@@ -1,0 +1,14 @@
+// A hypothesis `function (x: A, ..) -> NoSize(S)` counts for every type its
+// parameters make from `S` (lang.md 3.3). `flat` says it of every `R(s)` at
+// once, as `pool.new` asks of its content, and the goal is one of them:
+// matching `R(s)` against `R(3)` finds `s = 3`, with `s` the only unknown, and
+// `R(3)` is then the type the hypothesis gives.
+// The one hole has the goal `NoSize(R(3))` and reads `flat`. Nothing is known
+// of `R` itself, so no rule of 3.3 but the hypothesis answers.
+
+pub third = function (
+    R: function (shares: Nat) -> Type,
+    flat: function (s: Nat) -> NoSize(R(s)),
+) -> NoSize(R(3)) {
+    _;
+};
