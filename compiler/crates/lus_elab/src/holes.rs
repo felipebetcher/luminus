@@ -231,7 +231,7 @@ const MAX_NOT: u32 = 64;
 /// not one may not end, and this solver may not turn a hole that nothing
 /// solved into an error of the checker: the definition reports the error it
 /// really has, as it did before.
-fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
+pub(crate) fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
     if rec >= MAX_NOT {
         return None;
     }

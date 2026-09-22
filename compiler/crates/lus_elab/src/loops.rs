@@ -1,26 +1,213 @@
 //! `loop` and `decreases` (`lang.md` 2.14 and 2.8).
 //!
-//! These entry points keep the same LUS9001 diagnostics as the expression,
-//! function and call paths. The implementation is shared with `measure.rs`.
+//! A `loop` is a function with a self name, called where it is written, so it
+//! elaborates to `App(Fix, firsts)`. A `decreases` gives that function one
+//! more binder, the fuel, whose type is an `Acc` of the measure; the body is
+//! opened with `acc(below) = fuel;`, which is a `Match` on the fuel, and every
+//! call of the name passes `below(y, p)`. That is the whole translation at the
+//! end of `lang.md` 2.14, and a `function` with a `decreases` is the same one
+//! (2.8) with the declared function as a `Lam` around the call of its `Fix`.
+//!
+//! **What stands where.** The binder types, the result and the measure are
+//! elaborated in the scope the source wrote them in, and the `Fix` may stand
+//! deeper than that scope: for a `function` it stands under the declared
+//! binders of the `Lam`. So every one of those terms is read again in the
+//! environment of the `Fix`'s own binders and written out there, which is
+//! what [`open_binders`] does.
 
-use lus_core::ids::TermId;
-use lus_core::value::Value;
-use lus_syntax::ast::{Arg, ExprId, FunctionId, LoopId, Range};
+use lus_core::error::CoreError;
+use lus_core::ids::{CtorId, LevelId, Lvl, Mark, Name, Origin, TermId};
+use lus_core::term::{Binder, BranchData, FixData, FixKind, MatchData, Term, Unfold};
+use lus_core::value::{Env, Value};
+use lus_diag::codes;
+use lus_diag::diagnostic::{Data, Diagnostic};
+use lus_diag::span::Loc;
+use lus_syntax::ast::{Arg, Ends, Expr, ExprId, FunctionId, Ident};
+use lus_syntax::ast::{LoopData, LoopId, LoopState, Range};
+use lus_syntax::intern::Symbol;
 
-use crate::ctx::Ctx;
+use crate::call::{self, Binders, Matched};
+use crate::ctx::{Ctx, LocalKind, Position, SelfLoopData};
 use crate::error::{Elab, ElabError};
+use crate::expr::{check, global_type, infer};
+use crate::function;
+use crate::measure::{self, Built};
+use crate::names::{self, Resolved};
+
+/// One binder of the function a `loop` or a `decreases` stands for: how it is
+/// written, and its type under the binders before it.
+struct Declared {
+    /// Its name as the source wrote it, for a name in the body to find.
+    sym: Option<Symbol>,
+    /// Its name, for printing.
+    name: Name,
+    /// Its mark. Loop state carries none, so it is `Erased` until the usage
+    /// pass infers it (`lang.md` 1.2).
+    mark: Mark,
+    /// True when a caller leaves it out.
+    implicit: bool,
+    /// Its type, under the binders before it.
+    ty: TermId,
+}
+
+/// Everything the `Fix` of a `loop` or of a `decreases` is built from, as the
+/// scope that wrote it left it.
+struct Plan {
+    /// Where the whole form is written.
+    origin: Origin,
+    /// The same, as a place in the source.
+    loc: Loc,
+    /// The name the body calls itself by, for printing.
+    name: Name,
+    /// That name as the source wrote it, when there is one.
+    sym: Option<Symbol>,
+    /// Which statement made it (`lang.md` 2.8 and 2.14).
+    kind: FixKind,
+    /// The binders, with their types under the ones before them.
+    declared: Vec<Declared>,
+    /// The result type, under those binders.
+    result: TermId,
+    /// What the measure asks for, or `None` for an `unbounded` loop.
+    fuel: Option<Built>,
+    /// The body.
+    body: ExprId,
+}
 
 /// A `loop` whose type nothing says.
 pub fn infer_loop(ctx: &mut Ctx, expr: ExprId, id: LoopId) -> Elab<(TermId, Value)> {
-    let _ = id;
-    Err(ElabError::not_built_yet(ctx.expr_loc(expr), "a `loop`"))
+    elaborate_loop(ctx, expr, id, None)
 }
 
 /// A `loop` against the type its place asks for.
 pub fn check_loop(ctx: &mut Ctx, expr: ExprId, id: LoopId, expected: &Value) -> Elab<TermId> {
-    let _ = expected;
-    let (term, _) = infer_loop(ctx, expr, id)?;
+    let (term, found) = elaborate_loop(ctx, expr, id, Some(expected))?;
+    let origin = ctx.origin_of_expr(expr);
+    ctx.unify(origin, &found, expected)?;
     Ok(term)
+}
+
+/// The two entry points are one walk; only where the result type comes from
+/// differs (`lang.md` 2.14).
+fn elaborate_loop(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    id: LoopId,
+    expected: Option<&Value>,
+) -> Elab<(TermId, Value)> {
+    let Some(data) = ctx.ast().and_then(|ast| ast.loop_data(id)).copied() else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let outer = ctx.locals_len();
+    let made = loop_term(ctx, expr, &data, expected);
+    // A rebind inside the body does not reach the enclosing block
+    // (`lang.md` 2.14).
+    ctx.truncate_locals(outer);
+    made
+}
+
+fn loop_term(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    data: &LoopData,
+    expected: Option<&Value>,
+) -> Elab<(TermId, Value)> {
+    let origin = ctx.origin_of_expr(expr);
+    let loc = ctx.expr_loc(expr);
+    let outer = ctx.locals_len();
+    let base = ctx.env().clone();
+    let level = ctx.fresh_level();
+    let states = ctx
+        .ast()
+        .map_or(Vec::new(), |ast| ast.loop_states(data.state).to_vec());
+
+    // 1. The state, left to right: each type with the state before it in
+    // scope, each first value in the scope outside the loop.
+    let mut declared: Vec<Declared> = Vec::with_capacity(states.len());
+    let mut firsts: Vec<TermId> = Vec::with_capacity(states.len());
+    let mut first_values: Vec<Value> = Vec::with_capacity(states.len());
+    for state in &states {
+        ctx.truncate_locals(outer);
+        let name = ctx.name(state.name.sym);
+        let (ty, first) = match state.ty {
+            Some(written) => {
+                open_binders(ctx, &base, &declared)?;
+                let ty = a_type(ctx, written, level, origin)?;
+                ctx.truncate_locals(outer);
+                // The first value stands outside the loop, so the type it is
+                // checked against is the declared one at the first values of
+                // the state before it (`lang.md` 2.14).
+                let env = base.extend(first_values.iter().cloned());
+                let at_firsts = ctx.eval_in(&env, ty)?;
+                let first = first_value(ctx, state, Some(&at_firsts))?;
+                (ty, first)
+            }
+            None => {
+                // With no type, the type is the type of the first value as it
+                // stands, which cannot mention the state.
+                let (first, found) = first_value_of(ctx, state, None)?;
+                open_binders(ctx, &base, &declared)?;
+                let ty = ctx.quote(&found)?;
+                ctx.truncate_locals(outer);
+                (ty, first)
+            }
+        };
+        let value = ctx.eval(first)?;
+        firsts.push(first);
+        first_values.push(value);
+        declared.push(Declared {
+            sym: Some(state.name.sym),
+            name,
+            // State carries no mark: the usage pass infers it
+            // (`lang.md` 1.2), and `FixKind::Loop` is what tells it so.
+            mark: Mark::Erased,
+            implicit: false,
+            ty,
+        });
+    }
+
+    // 2. The result type, with the state in scope.
+    ctx.truncate_locals(outer);
+    open_binders(ctx, &base, &declared)?;
+    let result = match data.result {
+        Some(written) => a_type(ctx, written, level, origin)?,
+        None => match expected {
+            // The expected type is no function of the state, so it is written
+            // out under the binders as it stands.
+            Some(expected) => ctx.quote(expected)?,
+            None => {
+                // A loop with no exit and no type leaves this unsolved, which
+                // is LUS2002 at the end of the definition (`lang.md` 2.14).
+                ctx.truncate_locals(outer);
+                let (_, ty) = ctx.fresh_type_meta(origin)?;
+                open_binders(ctx, &base, &declared)?;
+                ctx.quote(&ty)?
+            }
+        },
+    };
+
+    // 3. How it ends.
+    let fuel = match data.ends {
+        Ends::Unbounded => None,
+        Ends::Decreases(written) => Some(a_measure(ctx, written, origin)?),
+    };
+    ctx.truncate_locals(outer);
+
+    let plan = Plan {
+        origin,
+        loc,
+        name: ctx.name(data.name.sym),
+        sym: Some(data.name.sym),
+        kind: FixKind::Loop,
+        declared,
+        result,
+        fuel,
+        body: data.body,
+    };
+    // A `loop` stands where its first values do, so its `Fix` stands there
+    // too.
+    let at_fix = base.clone();
+    let made = assemble(ctx, &plan, &base)?;
+    applied_fix(ctx, &plan, &base, &at_fix, &made, &firsts, &first_values)
 }
 
 /// A `function` with a `decreases` clause (`lang.md` 2.8): the declared
@@ -30,11 +217,80 @@ pub fn function_with_decreases(
     expr: ExprId,
     id: FunctionId,
 ) -> Elab<(TermId, Value)> {
-    let _ = id;
-    Err(ElabError::not_built_yet(
-        ctx.expr_loc(expr),
-        "a `decreases` clause",
-    ))
+    let Some(data) = ctx.function(id) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let origin = ctx.origin_of_expr(expr);
+    let loc = ctx.expr_loc(expr);
+    let signature = function::signature(ctx, expr, id)?;
+    let outer = signature.outer;
+    // The function type stands outside the binders, so they go away while it
+    // is read.
+    ctx.truncate_locals(outer);
+    let pi = ctx.eval(signature.pi)?;
+    let Some(body) = data.body else {
+        // A `function` with no body is a function type, and a measure says
+        // nothing about a type (`lang.md` 2.5).
+        return Ok((signature.pi, Value::Sort(signature.level)));
+    };
+    let base = ctx.env().clone();
+    let written = ctx
+        .cx()
+        .store()
+        .telescope(signature.telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let mut declared = Vec::with_capacity(written.len());
+    for (binder, local) in written.iter().zip(signature.locals.iter()) {
+        declared.push(Declared {
+            sym: local.sym,
+            name: binder.name,
+            mark: binder.mark,
+            implicit: binder.implicit,
+            ty: binder.ty,
+        });
+    }
+
+    // The measure stands with the declared binders in scope, as the result
+    // does.
+    function::open_signature(ctx, &signature);
+    let measure = match data.decreases {
+        Some(written) => a_measure(ctx, written, origin),
+        // `function.rs` sends a function here only when it has a measure.
+        None => Err(ElabError::Core(CoreError::BadId)),
+    };
+    ctx.truncate_locals(outer);
+    let plan = Plan {
+        origin,
+        loc,
+        name: match data.self_name {
+            Some(name) => ctx.name(name.sym),
+            None => ctx.no_name(),
+        },
+        sym: data.self_name.map(|name| name.sym),
+        kind: FixKind::Function,
+        declared,
+        result: signature.result,
+        fuel: Some(measure?),
+        body,
+    };
+
+    // The declared function takes the declared binders and hands them to the
+    // `Fix` with the first fuel (`lang.md` 2.8).
+    let made: Elab<TermId> = (|ctx: &mut Ctx| {
+        let (_, values) = open_binders(ctx, &base, &plan.declared)?;
+        let mut firsts = Vec::with_capacity(values.len());
+        for value in &values {
+            firsts.push(ctx.quote(value)?);
+        }
+        // The `Fix` stands under the binders of the declared function.
+        let at_fix = ctx.env().clone();
+        let made = assemble(ctx, &plan, &base)?;
+        let (call, _) = applied_fix(ctx, &plan, &base, &at_fix, &made, &firsts, &values)?;
+        Ok(ctx.add(Term::Lam(signature.telescope, call), origin))
+    })(ctx);
+    ctx.truncate_locals(outer);
+    Ok((made?, pi))
 }
 
 /// A call whose callee is the name of the enclosing `loop`, or the self name
@@ -47,9 +303,599 @@ pub fn call_of_self(
     args: Range<Arg>,
     expected: Option<&Value>,
 ) -> Elab<(TermId, Value)> {
-    let _ = (callee, args, expected);
-    Err(ElabError::not_built_yet(
-        ctx.expr_loc(expr),
-        "a call of a `loop`",
-    ))
+    let origin = ctx.origin_of_expr(expr);
+    let Expr::Name(written) = ctx.expr(callee) else {
+        // `call.rs` sends only a bare name that is the name of a loop here.
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let Some(at) = ctx.lookup_local(written.sym) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let Some(local) = ctx.local(at).cloned() else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let LocalKind::SelfLoop(loop_data) = local.kind else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let Value::Pi(closure) = ctx.force(&local.ty)? else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let state = ctx
+        .cx()
+        .store()
+        .telescope(loop_data.state)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+
+    // `decreases` is the one name a call of a loop knows on top of the
+    // binders of the state (`lang.md` 2.14).
+    let (written, decrease) = arguments_of(ctx, args, &state, loop_data.below.is_some())?;
+    let matched = state_arguments(ctx, &closure.env, &state, &written, loop_data.kind, origin)?;
+    let mut terms = matched.terms;
+    let mut values = matched.values;
+
+    // The fuel of the next turn: `below(y, p)`, where the type of the fuel
+    // binder at the new arguments says what `y` is.
+    if let (Some(below), Some(fuel)) = (loop_data.below, loop_data.fuel) {
+        let term = next_fuel(ctx, below, fuel, &closure.env, &values, decrease, origin)?;
+        values.push(ctx.eval(term)?);
+        terms.push(term);
+    }
+    let result = ctx.close(&closure, &values)?;
+    let Some(ix) = local.level.to_index(ctx.depth()) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let head = ctx.add(Term::Var(ix), origin);
+    let range = ctx.cx_mut().store_mut().add_terms(&terms);
+    let term = ctx.add(Term::App(head, range), origin);
+    if let Some(expected) = expected {
+        ctx.unify(origin, &result, expected)?;
+    }
+    Ok((term, result))
+}
+
+/// The mark an argument of a call of a loop stands at: erased when the state
+/// variable holds a proof, and `*` otherwise, which leaves the position where
+/// the caller stands (`lang.md` 1.2 and section 3).
+///
+/// The type of a binder stands under the binders before it, and the head of
+/// a proposition is no function of them, so fresh variables stand in for
+/// them here.
+fn mark_for(ctx: &mut Ctx, env: &Env, state: &[Binder], at: usize) -> Elab<Mark> {
+    let Some(binder) = state.get(at) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let before = (0..at).map(|which| {
+        Value::var(Lvl(env
+            .len()
+            .saturating_add(u32::try_from(which).unwrap_or(u32::MAX))))
+    });
+    let ty = ctx.eval_in(&env.extend(before), binder.ty)?;
+    match crate::holes::goal_kind(ctx.cx(), &ty, 0).is_some() {
+        true => Ok(Mark::Erased),
+        false => Ok(Mark::Many),
+    }
+}
+
+/// The arguments of a call of the name, split as `call.rs` splits them: the
+/// state by position and by name, and `decreases: p` apart. Any other name
+/// has to be an implicit binder of the state, as for any call
+/// (`lang.md` 2.3 and 2.14).
+fn arguments_of(
+    ctx: &mut Ctx,
+    args: Range<Arg>,
+    state: &[Binder],
+    has_fuel: bool,
+) -> Elab<(Vec<Arg>, Option<ExprId>)> {
+    let mut written = Vec::new();
+    let mut decrease: Option<ExprId> = None;
+    for arg in ctx.args(args) {
+        let Some(name) = arg.name else {
+            written.push(arg);
+            continue;
+        };
+        if ctx.text(name.sym) != "decreases" {
+            let wanted = ctx.text(name.sym).to_string();
+            let known = state
+                .iter()
+                .any(|binder| binder.implicit && ctx.text_of(binder.name) == wanted);
+            if !known {
+                return Err(not_a_name_of_a_call(ctx, name, state, has_fuel));
+            }
+            written.push(arg);
+            continue;
+        }
+        if !has_fuel {
+            // An `unbounded` loop owes nothing, so it takes no proof
+            // (`lang.md` 2.14).
+            return Err(no_decrease_to_give(ctx, name));
+        }
+        if decrease.is_some() {
+            let loc = ctx.loc_of_span(name.span);
+            return Err(call::given_twice(ctx, loc, "decreases", state));
+        }
+        decrease = Some(arg.value);
+    }
+    Ok((written, decrease))
+}
+
+/// The state of the next turn: the arguments matched to the state binders.
+///
+/// An argument of a call of the loop stands where the program runs: the marks
+/// of the state are not inferred yet (`lang.md` 1.2), so the stricter of the
+/// two positions is the one that holds.
+fn state_arguments(
+    ctx: &mut Ctx,
+    env: &Env,
+    state: &[Binder],
+    written: &[Arg],
+    kind: FixKind,
+    origin: Origin,
+) -> Elab<Matched> {
+    // The marks of a `function` are declared, so an erased parameter takes
+    // its argument in an erased position as at any call (`lang.md` 2.3). The
+    // marks of loop state are placeholders, so its arguments take the
+    // stricter position, which is where the program runs; a state variable
+    // that holds a proof is the exception, since a proof is erased wherever
+    // it stands (`lang.md` section 3).
+    let list: Vec<Binder> = match kind {
+        FixKind::Loop => {
+            let mut list = Vec::with_capacity(state.len());
+            for (at, binder) in state.iter().enumerate() {
+                list.push(Binder {
+                    mark: mark_for(ctx, env, state, at)?,
+                    ..*binder
+                });
+            }
+            list
+        }
+        FixKind::Function => state.to_vec(),
+    };
+    let binders = Binders {
+        env: env.clone(),
+        telescope: ctx.cx_mut().store_mut().add_telescope(&list),
+    };
+    let was = match kind {
+        FixKind::Loop => ctx.set_position(Position::Runtime),
+        FixKind::Function => ctx.position(),
+    };
+    let made = call::match_arguments(ctx, &binders, written, origin, "this call", None);
+    ctx.set_position(was);
+    made
+}
+
+// ---- the `Fix` --------------------------------------------------------------
+
+/// Brings the binders of a plan into scope where the `Fix` stands and writes
+/// their types out there. `base` is the environment the types were read in;
+/// the `Fix` may stand deeper, and then each type is read again on the new
+/// variables.
+fn open_binders(
+    ctx: &mut Ctx,
+    base: &Env,
+    declared: &[Declared],
+) -> Elab<(Vec<Binder>, Vec<Value>)> {
+    let mut binders = Vec::with_capacity(declared.len());
+    let mut values = Vec::with_capacity(declared.len());
+    for one in declared {
+        let env = base.extend(values.iter().cloned());
+        let ty = ctx.eval_in(&env, one.ty)?;
+        let written = ctx.quote(&ty)?;
+        let level = ctx.push_bound(one.sym, one.name, ty, Some(one.mark));
+        values.push(Value::var(level));
+        binders.push(Binder {
+            mark: one.mark,
+            name: one.name,
+            implicit: one.implicit,
+            ty: written,
+        });
+    }
+    Ok((binders, values))
+}
+
+/// The `Fix` a plan makes, and the type of its fuel binder under its own
+/// binders, which is what the first fuel and every call have to give.
+struct Made {
+    /// The `Fix` term.
+    fix: TermId,
+    /// The type of the fuel binder, under the binders of the `Fix`.
+    fuel: Option<TermId>,
+}
+
+/// The `Fix` of a plan, built where the caller stands: the binders, the fuel,
+/// the name, and the body under `acc(below) = fuel;`.
+fn assemble(ctx: &mut Ctx, plan: &Plan, base: &Env) -> Elab<Made> {
+    let here = ctx.locals_len();
+    let at_fix = ctx.env().clone();
+    let made = fix_term(ctx, plan, base, &at_fix);
+    ctx.truncate_locals(here);
+    made
+}
+
+fn fix_term(ctx: &mut Ctx, plan: &Plan, base: &Env, at_fix: &Env) -> Elab<Made> {
+    let (mut binders, values) = open_binders(ctx, base, &plan.declared)?;
+    let state = ctx.cx_mut().store_mut().add_telescope(&binders);
+    let under_state = base.extend(values.iter().cloned());
+
+    // The fuel is the last binder, erased: nothing of an `Acc` is there at
+    // runtime (`lang.md` 2.8).
+    let fuel = match &plan.fuel {
+        Some(built) => {
+            let ty = ctx.eval_in(&under_state, built.fuel)?;
+            let written = ctx.quote(&ty)?;
+            let name = ctx.no_name();
+            let level = ctx.push_bound(None, name, ty.clone(), Some(Mark::Erased));
+            binders.push(Binder {
+                mark: Mark::Erased,
+                name,
+                implicit: false,
+                ty: written,
+            });
+            Some((level, ty, written))
+        }
+        None => None,
+    };
+
+    // The result stands under the binders and the fuel.
+    let result_ty = ctx.eval_in(&under_state, plan.result)?;
+    let result = ctx.quote(&result_ty)?;
+    let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
+    let pi = ctx.add(Term::Pi(telescope, result), plan.origin);
+    let pi = ctx.eval_in(at_fix, pi)?;
+
+    // The body stands under the binders and then the name, which is index
+    // zero there. The fuel is opened right after, so `below` is the binder
+    // that follows the name.
+    let self_level = ctx.depth();
+    let below = fuel.as_ref().map(|_| Lvl(self_level.0.saturating_add(1)));
+    ctx.push_self_loop(
+        plan.sym,
+        plan.name,
+        pi,
+        SelfLoopData {
+            kind: plan.kind,
+            state,
+            below,
+            fuel: fuel.as_ref().map(|(_, _, written)| *written),
+        },
+    );
+    let body = match &fuel {
+        Some((level, ty, _)) => open_fuel(ctx, plan, *level, ty, &result_ty)?,
+        None => check(ctx, plan.body, &result_ty)?,
+    };
+    let id = ctx.cx_mut().store_mut().add_fix(FixData {
+        name: plan.name,
+        kind: plan.kind,
+        telescope,
+        result,
+        body,
+        // An `unbounded` loop is the one recursion the core takes on trust,
+        // so its body is never unfolded (`lang.md` 2.14).
+        unfold: match plan.fuel {
+            Some(_) => Unfold::Transparent,
+            None => Unfold::Opaque,
+        },
+    });
+    Ok(Made {
+        fix: ctx.add(Term::Fix(id), plan.origin),
+        fuel: fuel.map(|(_, _, written)| written),
+    })
+}
+
+/// `acc(below) = fuel;` around the body: a `Match` on the fuel whose one
+/// branch is the `acc` constructor (`lang.md` 2.8).
+fn open_fuel(
+    ctx: &mut Ctx,
+    plan: &Plan,
+    fuel: Lvl,
+    fuel_ty: &Value,
+    result: &Value,
+) -> Elab<TermId> {
+    let acc = measure::acc_type(ctx, plan.loc)?;
+    let Value::TypeCon(found, params) = ctx.force(fuel_ty)? else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    if found != acc {
+        return Err(ElabError::Core(CoreError::Malformed));
+    }
+    let Some(ix) = fuel.to_index(ctx.depth()) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let scrutinee = ctx.add(Term::Var(ix), plan.origin);
+
+    // The motive stands under one binder, the fuel. The type of a loop does
+    // not speak of its fuel, so it is the result type whatever the branch
+    // taught.
+    let motive_name = ctx.no_name();
+    let before = ctx.locals_len();
+    ctx.push_bound(None, motive_name, fuel_ty.clone(), Some(Mark::Erased));
+    let motive = ctx.quote(result);
+    ctx.truncate_locals(before);
+    let motive = motive?;
+
+    let ctor = measure::acc_ctor(ctx, plan.loc)?;
+    let fields = field_binders(ctx, ctor)?;
+    let mut env = Env::empty().extend(params.iter().cloned());
+    let mut names = Vec::with_capacity(fields.len());
+    for field in &fields {
+        let ty = ctx.eval_in(&env, field.ty)?;
+        let level = ctx.push_bound(None, field.name, ty, Some(field.mark));
+        env = env.push(Value::var(level));
+        names.push(field.name);
+    }
+    let body = check(ctx, plan.body, result);
+    ctx.truncate_locals(before);
+    let body = body?;
+    let names = ctx.cx_mut().store_mut().add_names(&names);
+    let branches = ctx.cx_mut().store_mut().add_branches(&[BranchData {
+        ctor: Some(ctor),
+        names,
+        body,
+    }]);
+    let id = ctx.cx_mut().store_mut().add_match(MatchData {
+        scrutinee,
+        type_con: Some(acc),
+        motive_name,
+        motive,
+        branches,
+        default: None,
+    });
+    Ok(ctx.add(Term::Match(id), plan.origin))
+}
+
+/// The binders of the fields of a constructor, under the parameters of its
+/// type.
+fn field_binders(ctx: &Ctx, ctor: CtorId) -> Elab<Vec<Binder>> {
+    let Some(decl) = ctx.cx().signature().ctor(ctor) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let Some(binders) = ctx.cx().store().telescope(decl.fields) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    Ok(binders.to_vec())
+}
+
+/// The value of the whole form: the `Fix` applied to the first values and,
+/// with a measure, to the first fuel (`lang.md` 2.14). `at_fix` is the
+/// environment the `Fix` stands in, which its binders stand on.
+fn applied_fix(
+    ctx: &mut Ctx,
+    plan: &Plan,
+    base: &Env,
+    at_fix: &Env,
+    made: &Made,
+    firsts: &[TermId],
+    first_values: &[Value],
+) -> Elab<(TermId, Value)> {
+    let under_firsts = base.extend(first_values.iter().cloned());
+    let mut args = firsts.to_vec();
+    if let (Some(built), Some(fuel)) = (&plan.fuel, made.fuel) {
+        // The first fuel is the measure at the first values, made accessible:
+        // `wf_nat(m)`, or the `wf_lex` of a pair.
+        let at_firsts = ctx.eval_in(&under_firsts, built.value)?;
+        let at_firsts = ctx.quote(&at_firsts)?;
+        let (term, found) = measure::first_fuel(ctx, built, at_firsts, plan.loc, plan.origin)?;
+        // What the `Fix` asks for at the first values is what the first fuel
+        // has to prove, so a fuel that does not fit is an error here and no
+        // ill-typed term downstream.
+        let wanted = ctx.eval_in(&at_fix.extend(first_values.iter().cloned()), fuel)?;
+        ctx.unify(plan.origin, &found, &wanted)?;
+        args.push(term);
+    }
+    // A loop with no state and no fuel is the `Fix` itself, and a call with
+    // no argument is no call.
+    let term = match args.is_empty() {
+        true => made.fix,
+        false => {
+            let range = ctx.cx_mut().store_mut().add_terms(&args);
+            ctx.add(Term::App(made.fix, range), plan.origin)
+        }
+    };
+    let ty = ctx.eval_in(&under_firsts, plan.result)?;
+    Ok((term, ty))
+}
+
+// ---- the pieces of the source -----------------------------------------------
+
+/// One type of a `loop`: a state type or the result, which stand in an erased
+/// position and each at a level of their own, at most the level of the whole
+/// (`lang.md` 1.4).
+fn a_type(ctx: &mut Ctx, written: ExprId, whole: LevelId, origin: Origin) -> Elab<TermId> {
+    let here = ctx.fresh_level();
+    let was = ctx.set_position(Position::Erased);
+    let made = check(ctx, written, &Value::Sort(here));
+    ctx.set_position(was);
+    let made = made?;
+    ctx.level_le(here, whole, origin)?;
+    Ok(made)
+}
+
+/// The measure of a `decreases`, which is erased (`lang.md` 2.14).
+fn a_measure(ctx: &mut Ctx, written: ExprId, origin: Origin) -> Elab<Built> {
+    if let Expr::Hole = ctx.expr(written) {
+        return Err(cannot_infer_measure(ctx, written));
+    }
+    let shape = measure::shape_of(ctx, written)?;
+    let was = ctx.set_position(Position::Erased);
+    let made = measure::elaborate(ctx, &shape, origin);
+    ctx.set_position(was);
+    made
+}
+
+/// The first value of a state variable, against its declared type when it has
+/// one.
+fn first_value(ctx: &mut Ctx, state: &LoopState, ty: Option<&Value>) -> Elab<TermId> {
+    let (term, _) = first_value_of(ctx, state, ty)?;
+    Ok(term)
+}
+
+/// The same, with the type it turned out to have. Without `= e` the first
+/// value is the variable of the same name outside the loop
+/// (`lang.md` 2.14).
+fn first_value_of(ctx: &mut Ctx, state: &LoopState, ty: Option<&Value>) -> Elab<(TermId, Value)> {
+    if let Some(written) = state.init {
+        return match ty {
+            Some(ty) => Ok((check(ctx, written, ty)?, ty.clone())),
+            None => infer(ctx, written),
+        };
+    }
+    let origin = ctx.origin_of_span(state.name.span);
+    // The name stands outside the loop, so nothing of the state can be a
+    // constructor of its type: it is looked up as a value.
+    let (term, found) = match names::resolve(ctx, state.name, None)? {
+        Resolved::Local(at) => {
+            let Some(local) = ctx.local(at) else {
+                return Err(ElabError::Core(CoreError::BadId));
+            };
+            let found = local.ty.clone();
+            let (term, _) = ctx.local_use(at, origin)?;
+            (term, found)
+        }
+        Resolved::Global(global) => {
+            let term = ctx.add(Term::Global(global), origin);
+            let found = global_type(ctx, global)?;
+            (term, found)
+        }
+        Resolved::Ctor(_) => {
+            return Err(ElabError::cannot_infer(
+                ctx.loc_of_span(state.name.span),
+                "a constructor takes its type from where it is used",
+            ));
+        }
+    };
+    if let Some(ty) = ty {
+        ctx.unify(origin, &found, ty)?;
+        return Ok((term, ty.clone()));
+    }
+    Ok((term, found))
+}
+
+/// The fuel a call of the name passes: `below(y, p)`, with `y` the measure of
+/// the next turn and `p` the proof that it went down (`lang.md` 2.8).
+fn next_fuel(
+    ctx: &mut Ctx,
+    below: Lvl,
+    fuel: TermId,
+    base: &Env,
+    values: &[Value],
+    decrease: Option<ExprId>,
+    origin: Origin,
+) -> Elab<TermId> {
+    // `below` is the field of the `acc` the body took apart, which is the
+    // binder that follows the name of the loop.
+    let Some(ty) = ctx
+        .locals()
+        .iter()
+        .find(|local| local.kind.binds() && local.level == below)
+        .map(|local| local.ty.clone())
+    else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let Value::Pi(closure) = ctx.force(&ty)? else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let binders = ctx
+        .cx()
+        .store()
+        .telescope(closure.telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let [smaller_ty, proof_ty] = binders.as_slice() else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let was = ctx.set_position(Position::Erased);
+    let made: Elab<(TermId, TermId)> = (|ctx: &mut Ctx| {
+        // `y` is the measure of the next turn. The fuel binder at the new
+        // arguments is `Acc(T, less, m)`, and `Acc` holds the measure at its
+        // third parameter, so that `m` is what `y` stands for.
+        let y_ty = ctx.eval_in(&closure.env, smaller_ty.ty)?;
+        let (y, y_value) = ctx.fresh_meta(&y_ty, origin)?;
+        let at_arguments = ctx.eval_in(&base.extend(values.iter().cloned()), fuel)?;
+        let Value::TypeCon(_, params) = ctx.force(&at_arguments)? else {
+            return Err(ElabError::Core(CoreError::Malformed));
+        };
+        let Some(measure) = params.get(2).cloned() else {
+            return Err(ElabError::Core(CoreError::Malformed));
+        };
+        ctx.unify(origin, &y_value, &measure)?;
+        // The proof stands after `y`, so it speaks of the measure of the next
+        // turn and of the one of this turn.
+        let env = closure.env.extend([y_value.clone()]);
+        let goal = ctx.eval_in(&env, proof_ty.ty)?;
+        let proof = match decrease {
+            Some(written) => check(ctx, written, &goal)?,
+            // With no proof by name the checker owes it, and a hole is what
+            // it owes (`lang.md` 2.14 and section 3).
+            None => ctx.hole(&goal, origin)?.0,
+        };
+        // What `below` gives is the fuel of the next turn, and the `Fix`
+        // asks for its binder at the new arguments: a fuel that does not fit
+        // is an error here and no ill-typed term downstream.
+        let proof_value = ctx.eval(proof)?;
+        let found = ctx.close(&closure, &[y_value, proof_value])?;
+        ctx.unify(origin, &found, &at_arguments)?;
+        Ok((y, proof))
+    })(ctx);
+    ctx.set_position(was);
+    let (y, proof) = made?;
+    let Some(ix) = below.to_index(ctx.depth()) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let head = ctx.add(Term::Var(ix), origin);
+    let range = ctx.cx_mut().store_mut().add_terms(&[y, proof]);
+    Ok(ctx.add(Term::App(head, range), origin))
+}
+
+// ---- the errors -------------------------------------------------------------
+
+/// LUS2009: a name that is neither `decreases` nor an implicit binder of the
+/// state. A call of a loop gives the state and owes the decrease, and knows
+/// no other name (`lang.md` 2.14).
+fn not_a_name_of_a_call(ctx: &Ctx, name: Ident, state: &[Binder], has_fuel: bool) -> ElabError {
+    let text = ctx.text(name.sym);
+    let mut known: Vec<Data> = state
+        .iter()
+        .filter(|binder| binder.implicit)
+        .map(|binder| Data::Str(ctx.text_of(binder.name)))
+        .collect();
+    if has_fuel {
+        known.push(Data::str("decreases"));
+    }
+    ElabError::of(
+        Diagnostic::new(
+            codes::NO_IMPLICIT_PARAMETER,
+            ctx.loc_of_span(name.span),
+            format!("`{text}` is no implicit parameter of this call of a `loop`"),
+        )
+        .with_data("name", Data::str(text))
+        .with_data("implicit", Data::List(known)),
+    )
+}
+
+/// LUS2009: `decreases` on a loop that owes no decrease (`lang.md` 2.14).
+fn no_decrease_to_give(ctx: &Ctx, name: Ident) -> ElabError {
+    let text = ctx.text(name.sym);
+    ElabError::of(
+        Diagnostic::new(
+            codes::NO_IMPLICIT_PARAMETER,
+            ctx.loc_of_span(name.span),
+            format!("`{text}` is no implicit parameter of a call of an `unbounded` loop"),
+        )
+        .with_data("name", Data::str(text))
+        .with_data("implicit", Data::List(Vec::new())),
+    )
+}
+
+/// LUS3004: `decreases _` asks the checker for the measure.
+fn cannot_infer_measure(ctx: &Ctx, written: ExprId) -> ElabError {
+    let loc = ctx.expr_loc(written);
+    ElabError::of(
+        Diagnostic::new(
+            codes::CANNOT_INFER_MEASURE,
+            loc,
+            "this `decreases` asks the checker for the measure",
+        )
+        .with_data("tried", Data::List(Vec::new()))
+        .with_note(loc, "this build cannot infer a measure yet"),
+    )
 }

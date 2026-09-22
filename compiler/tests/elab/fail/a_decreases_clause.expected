@@ -1,7 +1,0 @@
-error[LUS9001]: this compiler cannot check this yet: this compiler cannot check a `decreases` clause yet
- --> compiler/tests/elab/fail/a_decreases_clause/main.lus:6:13
-  |
-6 | countdown = function countdown(* n: Nat) -> Nat decreases n {   //~ ERROR LUS9001
-  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  = what: a `decreases` clause
-1 error

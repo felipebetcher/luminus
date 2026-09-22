@@ -12,12 +12,12 @@ use std::rc::Rc;
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, SavedDefs, close_body, eval, force};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TypeConId};
-use lus_core::ids::{LevelId, MetaId, Name, TermId};
+use lus_core::ids::{LevelId, MetaId, Name, TelescopeId, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::{GlobalDecl, GlobalKind};
-use lus_core::term::{Binder, Term, Unfold};
+use lus_core::term::{Binder, FixKind, Term, Unfold};
 use lus_core::value::{Args, Closure, Elim, Env, Value};
 use lus_diag::span::{Loc, Span};
 use lus_syntax::ast::{Arg, Ast, Binder as AstBinder, Expr, ExprId, FunctionData, FunctionId};
@@ -82,7 +82,27 @@ pub enum LocalKind {
     TupleSelf(Vec<Lvl>),
     /// The name of the enclosing `loop`, which is only legal as the callee of
     /// a call (`lang.md` 2.14). Loop elaboration creates one.
-    SelfLoop,
+    SelfLoop(SelfLoopData),
+}
+
+/// What a call of the name of a `loop` needs to know about that loop
+/// (`lang.md` 2.14): the state it gives new values to, and how the next turn
+/// gets its fuel.
+#[derive(Clone, Debug)]
+pub struct SelfLoopData {
+    /// Whether a `loop` or a `function` with a `decreases` made it. The marks
+    /// of loop state are placeholders, so an argument of such a call stands
+    /// where the program runs (`lang.md` 1.2).
+    pub kind: FixKind,
+    /// The state binders, which a call gives new values for.
+    pub state: TelescopeId,
+    /// `below` of `acc(below) = fuel;`, which a call applies to get the fuel
+    /// of the next turn. An `unbounded` loop has none, and owes nothing.
+    pub below: Option<Lvl>,
+    /// The type of the fuel binder, under the binders of the `Fix`, as the
+    /// telescope holds it. It is an `Acc`, whose third parameter is the
+    /// measure the next turn has to go below.
+    pub fuel: Option<TermId>,
 }
 
 impl LocalKind {
@@ -94,7 +114,7 @@ impl LocalKind {
             LocalKind::SelfFunction(what) => *what == SelfFunction::Local,
             // The name of a loop is the `Fix` itself, which its body stands
             // under, as the self name of a local function is.
-            LocalKind::SelfLoop => true,
+            LocalKind::SelfLoop(_) => true,
             LocalKind::TupleSelf(_) => false,
         }
     }
@@ -686,7 +706,13 @@ impl<'s> Ctx<'s> {
     /// Brings the name of a `loop` into scope and gives its level. The name is
     /// only legal as the callee of a call (`lang.md` 2.14); its type is the
     /// function type of the loop, so a call of it is checked as any call.
-    pub fn push_self_loop(&mut self, sym: Option<Symbol>, name: Name, ty: Value) -> Lvl {
+    pub fn push_self_loop(
+        &mut self,
+        sym: Option<Symbol>,
+        name: Name,
+        ty: Value,
+        data: SelfLoopData,
+    ) -> Lvl {
         let level = self.depth;
         self.push(Local {
             sym,
@@ -694,7 +720,7 @@ impl<'s> Ctx<'s> {
             level,
             ty,
             mark: None,
-            kind: LocalKind::SelfLoop,
+            kind: LocalKind::SelfLoop(data),
             env_before: self.env.clone(),
         });
         level
@@ -901,8 +927,19 @@ impl<'s> Ctx<'s> {
 
     /// A fresh metavariable for a `_` of the source, whose place and context
     /// are kept for later hole reporting.
+    ///
+    /// A hole whose type is a proposition is a proof, and a proof stands in an
+    /// erased position wherever it is written (`lang.md` section 3). So such a
+    /// hole is an erased unknown even where the program runs, which is what
+    /// lets the checker decide it and lets it stay open until it does.
     pub fn hole(&mut self, ty: &Value, origin: Origin) -> Elab<(TermId, Value)> {
-        let (term, value) = self.fresh_meta(ty, origin)?;
+        let was = match self.proves_a_proposition(ty) {
+            true => self.set_position(Position::Erased),
+            false => self.position(),
+        };
+        let made = self.fresh_meta(ty, origin);
+        self.set_position(was);
+        let (term, value) = made?;
         if let Value::Flex(meta, _) = &value {
             self.hole_sites.push(HoleSite {
                 meta: *meta,
@@ -912,6 +949,12 @@ impl<'s> Ctx<'s> {
             });
         }
         Ok((term, value))
+    }
+
+    /// Whether a type is one of the propositions the checker decides
+    /// (`lang.md` section 3). A type it cannot force is not one.
+    fn proves_a_proposition(&self, ty: &Value) -> bool {
+        crate::holes::goal_kind(&self.cx, ty, 0).is_some()
     }
 
     /// Every `_` of the source, in the order they were written.
@@ -967,7 +1010,7 @@ impl<'s> Ctx<'s> {
                 local.kind,
                 LocalKind::Bound
                     | LocalKind::SelfFunction(SelfFunction::Local)
-                    | LocalKind::SelfLoop
+                    | LocalKind::SelfLoop(_)
             ) {
                 let place = Lvl(u32::try_from(levels.len()).unwrap_or(u32::MAX));
                 env = env.push(Value::var(place));

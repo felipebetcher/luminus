@@ -130,8 +130,8 @@ fn call(
     Ok((term, result))
 }
 
-/// True when the callee is the name of the enclosing `loop`. No local is of
-/// that kind until loop elaboration makes one, so nothing goes this way yet.
+/// True when the callee is the name of the enclosing `loop`, which is the one
+/// place that name may stand (`lang.md` 2.14).
 fn calls_a_loop(ctx: &Ctx, callee: ExprId) -> bool {
     let Expr::Name(name) = ctx.expr(callee) else {
         return false;
@@ -140,7 +140,7 @@ fn calls_a_loop(ctx: &Ctx, callee: ExprId) -> bool {
         return false;
     };
     ctx.local(at)
-        .is_some_and(|local| matches!(local.kind, LocalKind::SelfLoop))
+        .is_some_and(|local| matches!(local.kind, LocalKind::SelfLoop(_)))
 }
 
 /// Matches arguments to a telescope.
@@ -409,7 +409,7 @@ fn not_a_function(ctx: &mut Ctx, callee: ExprId, ty: &Value) -> ElabError {
 
 /// LUS2009: one implicit binder given twice. It shows the implicit names as
 /// the other LUS2009 does (`lang.md` section 10).
-fn given_twice(ctx: &Ctx, at: Loc, name: &str, list: &[Binder]) -> ElabError {
+pub(crate) fn given_twice(ctx: &Ctx, at: Loc, name: &str, list: &[Binder]) -> ElabError {
     ElabError::of(
         Diagnostic::new(
             codes::NO_IMPLICIT_PARAMETER,
