@@ -1420,12 +1420,14 @@ After erasing every `0` binder and every erased definition:
 - the type of every `1` or `*` binder has a layout once the `Type` arguments
   are known, and it is an error when it does not. Three shapes have none: a
   type that is stuck on an erased value, like `Slot(n)` where `Slot` matches
-  on a `n: Nat` to choose between two types, and a `Type` that a constructor
-  or tuple field binds, like `any(T: Type, 1 value: T)`; and a type that
+  on a `n: Nat` to choose between two types, a runtime field whose type mentions a `Type` that the same
+  constructor or tuple binds, like `value` in `any(T: Type, 1 value: T)`; and a type that
   holds a value of itself, or of a type of its cycle of forward
   declarations, in a runtime field not behind a `Ptr`, like `List(T)` or
   `Nat` at runtime: a value of it would hold itself, so a record holds the
-  address of its own type and never the type. This is also what
+  address of its own type and never the type. An `extern` type the
+  backend does not know has no layout either: `u64`, `Ptr` and `Str` are
+  the ones it knows. This is also what
   lets `cast` compile to its argument: `Family(from)` and `Family(to)` have
   the same layout, because a layout cannot depend on an erased value;
 - `match` is a jump on the tag;

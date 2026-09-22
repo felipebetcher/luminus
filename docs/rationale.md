@@ -256,6 +256,10 @@ Each entry names the decision, then the reason.
 
 **A recursive call may not build a lambda over a function value.** The struct of a lambda is a type that monomorphization copies the callee for. A lambda that captures the function parameter it sits under has a larger type at each turn, which is polymorphic recursion in another form. Rust meets the same limit and reports it as a recursion depth.
 
+**A `Type` field forbids a layout only where a runtime field's type mentions it.** What the rule guards is that a layout never depends on an erased value; a `Type` field that no runtime field mentions changes nothing about the bytes, so `tagged(T: Type, * n: u64)` is one word. Reading the rule as "any `Type` field" would refuse it for no gain.
+
+**An `extern` type the backend does not know has no layout.** Section 2.2 says an `extern` type gets its layout from the backend, and the backend has a table (`u64`, `Ptr`, `Str`); a type outside it would need a size the source cannot state, and inventing one would be a memory bug inside the trusted base.
+
 **A type that holds itself by value in a runtime field has no layout.** `List(T)` and `Nat` are the specification of a program, not its data: a linked structure at runtime holds the address of its next node, and a count is a `u64`. A layout for them would need a hidden pointer or a hidden allocation, which the language never makes. The checker still accepts a loop over a `List` state (section 2.14 lists `length(x)` as a measure), and `lus build` refuses it with LUS6002: the split keeps the checker's rules about types and the backend's rules about memory apart.
 
 **Polymorphic recursion has its own code, LUS6004.** The rule was in section 5 from the start; the code names the two instances so that the writer sees which call grows the type. It is found exactly, by the stack of instances being built, and never by a bound on their number.
