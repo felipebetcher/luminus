@@ -253,7 +253,7 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 | M4.5 | done: reviewed, its round merged (the translation takes the levels; `Kind` per unknown) |
 | M4.7 | done: reviewed, its round merged (congruence at the function position; leaves numbered by conversion; the closure's rule per position) |
 | M4.6 | done: reviewed, its round merged (the `mod hat` step over the problem's own unknowns; the goal's component first). Wave 2 of M4 is closed |
-| M3.8 found ten things; M3.9 built them | done, under review: its round (positivity's re-entry guard, a tuple type that re-entered itself, a whole move that counted erased fields) goes to a new agent |
+| M3.9 | done: reviewed, its round merged (by a new agent). Positivity opens a definition once on a path; a whole move reads no erased field; the prelude and `machine.lus` pass every pass. M3 is closed but for what M4.12 owes |
 | Before wave 3 of M4: `Builtins.nat_inj` | done |
 | M4.8 | done: reviewed, its round merged (the real binder types of a decided leaf; the goal printed as decided; `asked_by: measure`; `Not(Eq(u64))` through `nat_inj`; a note when a limit bit). The closure cannot read `add`/`sub` over open variables yet: M4.10 clears it first |
 | The rest of G5, G6 | not started |
