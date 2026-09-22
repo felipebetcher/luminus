@@ -54,13 +54,38 @@ const MAX_FIELDS: u32 = 3;
 /// more about a goal of a few atoms, and the search is over pairs of them.
 const MAX_HYPOTHESES: usize = 128;
 
+/// What a hole may read, and what a limit kept it from reading.
+///
+/// A limit is a bound on work and never a wrong answer: fewer facts can only
+/// fail to prove a goal, never prove one that does not hold. But `lang.md`
+/// 3.1 promises a certificate or a counterexample, and a counterexample found
+/// under a limit may satisfy fewer hypotheses than the scope really has, so
+/// the error says which limit was reached.
+#[derive(Clone, Debug, Default)]
+pub struct InScope {
+    /// The facts, in scope order.
+    pub hypotheses: Vec<Hypothesis>,
+    /// One sentence for each limit that was reached.
+    pub notes: Vec<String>,
+}
+
+impl InScope {
+    /// Writes down a limit, once. The same limit is reached by many locals of
+    /// one scope and says the same thing each time.
+    fn note(&mut self, said: String) {
+        if !self.notes.contains(&said) {
+            self.notes.push(said);
+        }
+    }
+}
+
 /// Everything in scope at a hole that a decision may read, in scope order.
 ///
 /// Nothing here reports: a local whose type cannot be read is passed over, as
 /// a local that says nothing about the goal is. A hole that then has too few
 /// facts is a counterexample and an error of its own (`lang.md` 3.1).
-pub fn in_scope(ctx: &mut Ctx, site: &HoleSite) -> Vec<Hypothesis> {
-    let mut found = Vec::new();
+pub fn in_scope(ctx: &mut Ctx, site: &HoleSite) -> InScope {
+    let mut found = InScope::default();
     for at in 0..site.locals.len() {
         let Some(local) = site.locals.get(at).cloned() else {
             continue;
@@ -111,23 +136,23 @@ fn root_of(ctx: &mut Ctx, site: &HoleSite, local: &Local) -> Option<(TermId, Val
 fn gather(
     ctx: &mut Ctx,
     site: &HoleSite,
-    out: &mut Vec<Hypothesis>,
+    out: &mut InScope,
     at: (TermId, &Value, &Value),
     text: String,
     depth: u32,
 ) {
-    if out.len() >= MAX_HYPOTHESES {
+    if out.hypotheses.len() >= MAX_HYPOTHESES {
+        out.note(format!(
+            "the hypotheses after the {MAX_HYPOTHESES}th were not read"
+        ));
         return;
     }
     let (term, value, ty) = at;
     if decides_a_hole(ctx.cx(), ty, 0).is_some() {
         // A proof holds no field a hole would read, so this is the leaf.
         if let Some(hypothesis) = moved(ctx, site, text, value, ty) {
-            out.push(hypothesis);
+            out.hypotheses.push(hypothesis);
         }
-        return;
-    }
-    if depth >= MAX_FIELDS {
         return;
     }
     let Ok(forced) = ctx.force(ty) else {
@@ -136,6 +161,15 @@ fn gather(
     let Ok(Some(fields)) = fields_of(ctx, &forced, value) else {
         return;
     };
+    if depth >= MAX_FIELDS {
+        if !fields.is_empty() {
+            out.note(format!(
+                "the fields of `{text}` were not read: a path is read \
+                 {MAX_FIELDS} fields deep"
+            ));
+        }
+        return;
+    }
     for field in fields {
         let Some((term, field_ty)) = field_place(ctx, site, term, value, &field) else {
             continue;

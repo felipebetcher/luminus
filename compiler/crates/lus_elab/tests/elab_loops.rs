@@ -165,9 +165,10 @@ fn a_call_with_no_proof_owes_that_the_measure_went_down() {
     let out = run(ONE_MEASURE);
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert_eq!(out.goals().len(), 1, "{:?}", out.goals());
-    // `j` is the measure of the next turn and `k`, which the branch says is
-    // `succ(j)`, is the one of this turn.
-    assert_eq!(out.goals(), vec!["Lt(j, k)"]);
+    // `j` is the measure of the next turn and `k` is the one of this turn.
+    // The branch says `k` is `succ(j)`, and a goal is shown as it was
+    // decided, under what the branch refines (`lang.md` 2.6).
+    assert_eq!(out.goals(), vec!["Lt(j, succ(j))"]);
     assert_eq!(out.hypotheses(0), Vec::<String>::new());
 }
 
@@ -308,7 +309,11 @@ fn a_pair_of_measures_is_a_fuel_over_lex_that_starts_as_wf_lex() {
     assert!(body.contains("Acc(tuple ("), "{body}");
     assert!(body.contains("Lex(Nat, Nat"), "{body}");
     assert!(body.contains("wf_lex(Nat, Nat"), "{body}");
-    assert_eq!(out.goals(), vec!["Lex(Nat, Nat, Lt, Lt, (a, j), (a, b))"]);
+    // The branch says `b` is `succ(j)`.
+    assert_eq!(
+        out.goals(),
+        vec!["Lex(Nat, Nat, Lt, Lt, (a, j), (a, succ(j)))"]
+    );
 }
 
 // ---- `unbounded` ------------------------------------------------------------
@@ -492,7 +497,11 @@ fn a_measure_may_be_a_call_on_the_state() {
     assert!(out.is_clean(), "{:#?}", out.shown());
     let body = body_of(&out, "walk");
     assert!(body.contains("wf_nat(length(Nat, items))"), "{body}");
-    assert_eq!(out.goals(), vec!["Lt(length(tail), length(rest))"]);
+    // The branch says `rest` is `cons(head, tail)`.
+    assert_eq!(
+        out.goals(),
+        vec!["Lt(length(tail), length(cons(head, tail)))"]
+    );
 }
 
 /// Three measures nest: `(a, (b, c))` (`lang.md` 2.8).
@@ -519,7 +528,7 @@ fn measures_nest_in_pairs() {
     let goal = out.goals().first().cloned().unwrap_or_default();
     assert_eq!(
         goal,
-        "Lex(Nat, tuple (* first: Nat, * second: Nat), Lt, function (small: tuple (* first: Nat, * second: Nat), big: tuple (* first: Nat, * second: Nat)) { Lex(Nat, Nat, Lt, Lt, small, big); }, (a, (b, j)), (a, (b, c)))"
+        "Lex(Nat, tuple (* first: Nat, * second: Nat), Lt, function (small: tuple (* first: Nat, * second: Nat), big: tuple (* first: Nat, * second: Nat)) { Lex(Nat, Nat, Lt, Lt, small, big); }, (a, (b, j)), (a, (b, succ(j))))"
     );
 }
 
@@ -570,11 +579,16 @@ fn a_hole_of_a_proposition_stays_open_wherever_it_is_written() {
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert_eq!(
         out.goals(),
-        vec!["Le(n, n)", "Le(n, n)", "Le(j, n)", "Lt(j, k)"]
+        vec!["Le(n, n)", "Le(n, n)", "Le(j, n)", "Lt(j, succ(j))"]
     );
     // The call owes the decrease under everything in scope: the binding of
     // the block outside the loop and what the state says (`lang.md` 3.1).
-    assert_eq!(out.hypotheses(3), vec!["fact: Le(n, n)", "ok: Le(k, n)"]);
+    // A hypothesis is shown as the decision read it, so `k` is what the
+    // branch says it is (`lang.md` 2.6).
+    assert_eq!(
+        out.hypotheses(3),
+        vec!["fact: Le(n, n)", "ok: Le(succ(j), n)"]
+    );
 }
 
 /// A `_` that is no proof still has to be solved: nothing fixes this state
@@ -623,10 +637,10 @@ pub walk = function walk(n: Nat, k: Nat, e: Eq(Nat, n, n)) -> Nat decreases k {
 fn a_self_call_counts_the_binders_a_caller_writes() {
     let positional = run(IMPLICIT_BINDERS);
     assert!(positional.is_clean(), "{:#?}", positional.shown());
-    assert_eq!(positional.goals(), vec!["Lt(j, k)"]);
+    assert_eq!(positional.goals(), vec!["Lt(j, succ(j))"]);
     let by_name = run(IMPLICIT_BY_NAME);
     assert!(by_name.is_clean(), "{:#?}", by_name.shown());
-    assert_eq!(by_name.goals(), vec!["Lt(j, k)"]);
+    assert_eq!(by_name.goals(), vec!["Lt(j, succ(j))"]);
 }
 
 // ---- what the scope around the `Fix` holds ----------------------------------
@@ -650,7 +664,7 @@ fn a_measure_may_speak_of_a_binder_of_an_enclosing_scope() {
     let body = body_of(&out, "outer");
     assert!(body.contains("walk(j, below(add(j, m), _))"), "{body}");
     assert!(body.contains("(k, wf_nat(add(k, m)))"), "{body}");
-    assert_eq!(out.goals(), vec!["Lt(add(j, m), add(k, m))"]);
+    assert_eq!(out.goals(), vec!["Lt(add(j, m), add(succ(j), m))"]);
 }
 
 /// The same for a state type of a `loop` written inside a local function.
@@ -672,7 +686,7 @@ pub outer = function (* n: Nat) -> Nat {
 fn a_loop_inside_a_local_function_reads_its_scope() {
     let out = run(A_LOOP_INSIDE_A_LOCAL_FUNCTION);
     assert!(out.is_clean(), "{:#?}", out.shown());
-    assert_eq!(out.goals(), vec!["Lt(add(j, k), add(x, k))"]);
+    assert_eq!(out.goals(), vec!["Lt(add(j, k), add(succ(j), k))"]);
 }
 
 // ---- the library ------------------------------------------------------------

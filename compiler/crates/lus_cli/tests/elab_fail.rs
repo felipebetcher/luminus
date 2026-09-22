@@ -37,17 +37,6 @@ type Found = (String, u32, String);
 /// here.
 const NEEDS_PART_C: &[(&str, &str)] = &[];
 
-/// The cases whose hole the checker now decides (`lang.md` section 3), so
-/// that they report nothing of their own. They were written while no
-/// procedure existed and every hole of a goal form was an error; what they
-/// mean to show lives under `compiler/tests/holes/fail/` now, where each code
-/// of section 3 has a case with its counterexample. They are listed here, and
-/// not silently allowed, so that one of them reporting again is seen.
-const DECIDED: &[(&str, &str)] = &[
-    ("an_arithmetic_hole_this_build_cannot_decide", "LUS3001"),
-    ("an_equality_hole_this_build_cannot_decide", "LUS3002"),
-];
-
 #[test]
 fn every_failing_case_reports_what_its_markers_say() {
     let mut disagreed = Vec::new();
@@ -90,7 +79,7 @@ fn every_failing_case_reports_what_its_markers_say() {
         }
         if !differs.is_empty() {
             disagreed.push(name.clone());
-            if !waits_for_part_c(&name) && !is_decided(&name) {
+            if !waits_for_part_c(&name) {
                 failures.push(format!("{name}:\n{differs}"));
             }
         }
@@ -98,7 +87,6 @@ fn every_failing_case_reports_what_its_markers_say() {
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
     let mut waiting: Vec<String> = NEEDS_PART_C
         .iter()
-        .chain(DECIDED.iter())
         .map(|(name, _)| (*name).to_string())
         .collect();
     waiting.sort();
@@ -140,11 +128,14 @@ fn every_case_has_a_marker_and_a_main_file() {
 
 /// Every code the checker can raise has a case, except LUS2007, a path on a
 /// permission, which is a form not built yet, and LUS9003, a defect of the
-/// compiler, which no program can ask for.
+/// compiler, which no program can ask for. LUS3001, LUS3002 and LUS3003, the
+/// codes of a hole the checker decides (`lang.md` section 3), are covered by
+/// `compiler/tests/holes/fail/`, where each of them has a case with its
+/// counterexample.
 const CODES: &[&str] = &[
     "LUS1004", "LUS1005", "LUS1008", "LUS2001", "LUS2002", "LUS2003", "LUS2004", "LUS2005",
     "LUS2006", "LUS2008", "LUS2009", "LUS2010", "LUS2011", "LUS2012", "LUS2013", "LUS2014",
-    "LUS2015", "LUS2016", "LUS3001", "LUS3002", "LUS3004", "LUS9001", "LUS9002",
+    "LUS2015", "LUS2016", "LUS3004", "LUS9001", "LUS9002",
 ];
 
 #[test]
@@ -167,11 +158,6 @@ fn every_error_code_has_a_failing_case() {
 fn a_case_is_run_the_same_way_twice() {
     let case = fail_dir().join("a_hole_that_nothing_fixes");
     assert_eq!(check(&case, &[]), check(&case, &[]));
-}
-
-/// True when the case is one whose hole the checker decides now.
-fn is_decided(name: &str) -> bool {
-    DECIDED.iter().any(|(case, _)| *case == name)
 }
 
 /// True when the case is one the list above says needs its forms elaborated first.

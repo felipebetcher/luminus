@@ -31,6 +31,7 @@ use crate::ctx::{Ctx, LocalKind, Position, SelfLoopData};
 use crate::error::{Elab, ElabError};
 use crate::expr::{check, infer, value_of_bare_name};
 use crate::function;
+use crate::holes::AskedBy;
 use crate::measure::{self, Built};
 
 /// One binder of the function a `loop` or a `decreases` stands for: how it is
@@ -810,8 +811,9 @@ fn next_fuel(
         let proof = match decrease {
             Some(written) => check(ctx, written, &goal)?,
             // With no proof by name the checker owes it, and a hole is what
-            // it owes (`lang.md` 2.14 and section 3).
-            None => ctx.hole(&goal, origin)?.0,
+            // it owes (`lang.md` 2.14 and section 3). The measure asked for
+            // it, which is what its error says when it fails.
+            None => ctx.hole_asked_by(&goal, origin, Some(AskedBy::Measure))?.0,
         };
         // What `below` gives is the fuel of the next turn, and the `Fix`
         // asks for its binder at the new arguments: a fuel that does not fit

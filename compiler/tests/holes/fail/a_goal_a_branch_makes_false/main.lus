@@ -1,0 +1,17 @@
+// A `match` branch refines its scrutinee (lang.md 2.6), and the goal of a hole
+// under it is read with that refinement. The motive here asks for
+// `Lt(out.size, length(seen))`, so the `nil` branch owes `Lt(0, length(nil))`,
+// which is `Lt(0, 0)` and false. The `cons` branch owes
+// `Lt(length(tail), length(cons(head, tail)))`, which holds by computation.
+// The goal a reader is shown is the refined one, and it has no atom: there is
+// no assignment of numbers to show, so the error says it is false as it
+// stands.
+// The marker is on the branch whose hole fails.
+
+pub trim = function (* items: List(u64)) -> Nat {
+    got = match items as seen return tuple out (* size: Nat, ok: Lt(out.size, length(seen))) {
+        nil => (0, _),   //~ ERROR LUS3001
+        cons(head, tail) => (length(tail), _),
+    };
+    got.size;
+};

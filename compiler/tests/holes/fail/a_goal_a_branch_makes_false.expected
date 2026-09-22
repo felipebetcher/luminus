@@ -16,4 +16,12 @@ error[LUS4003]: a runtime match on an erased value
     |                ^^^^^^^^^^^^^^^^^^^
     = value: in_bounds
     = type: Le
-2 errors
+
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `Lt(0, length(nil))`, which is false as it stands
+  --> compiler/tests/holes/fail/a_goal_a_branch_makes_false/main.lus:13:20
+   |
+13 |         nil => (0, _),   //~ ERROR LUS3001
+   |                    ^
+   = goal: Lt(0, length(nil))
+   = hypotheses: 
+3 errors

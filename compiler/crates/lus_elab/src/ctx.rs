@@ -25,7 +25,7 @@ use lus_syntax::ast::{Pat, PatId, Range, Stmt, StmtId};
 use lus_syntax::intern::Symbol;
 
 use crate::error::{Elab, ElabError};
-use crate::holes::{Decide, FoundHole};
+use crate::holes::{AskedBy, Decide, FoundHole};
 use crate::hypotheses::Hypothesis;
 use crate::items::ItemRef;
 use crate::session::{ModuleId, Session};
@@ -194,6 +194,12 @@ pub struct HoleSite {
     /// here, because this is the one place where the scope of the `_` stands:
     /// the decision runs at the end of the definition, when it is gone.
     pub hypotheses: Vec<Hypothesis>,
+    /// What asked for the hole, when the program did not write the `_`
+    /// itself (`lang.md` section 10).
+    pub asked_by: Option<AskedBy>,
+    /// One sentence for each limit that kept the scope from being read
+    /// whole, which the error of an undecided hole carries.
+    pub limits: Vec<String>,
 }
 
 /// What `lus_elab` knows about one constructor that the core does not
@@ -957,6 +963,17 @@ impl<'s> Ctx<'s> {
     /// hole is an erased unknown even where the program runs, which is what
     /// lets the checker decide it and lets it stay open until it does.
     pub fn hole(&mut self, ty: &Value, origin: Origin) -> Elab<(TermId, Value)> {
+        self.hole_asked_by(ty, origin, None)
+    }
+
+    /// The same for a hole the program did not write: the checker owes it,
+    /// and the error of such a hole says who asked (`lang.md` section 10).
+    pub fn hole_asked_by(
+        &mut self,
+        ty: &Value,
+        origin: Origin,
+        asked_by: Option<AskedBy>,
+    ) -> Elab<(TermId, Value)> {
         let decides = self.proves_a_proposition(ty);
         let was = match decides {
             true => self.set_position(Position::Erased),
@@ -978,13 +995,17 @@ impl<'s> Ctx<'s> {
                 binders: abstraction.levels.clone(),
                 defs_at: Vec::new(),
                 hypotheses: Vec::new(),
+                asked_by,
+                limits: Vec::new(),
             };
             // What a hole reads is the scope it was written in
             // (`lang.md` 3.1), and the decision runs at the end of the
             // definition, where that scope is gone. So it is read here.
             if decides {
                 site.defs_at = crate::hypotheses::refinements(self, &site);
-                site.hypotheses = crate::hypotheses::in_scope(self, &site);
+                let read = crate::hypotheses::in_scope(self, &site);
+                site.hypotheses = read.hypotheses;
+                site.limits = read.notes;
             }
             self.hole_sites.push(site);
         }

@@ -1,8 +1,8 @@
 hole compiler/tests/holes/ok/a_forward_declared_pair/main.lus:13:34
   goal Le(k, limit)
-  hypothesis fits: Le(n, limit)
+  hypothesis fits: Le(succ(k), limit)
   decided
 hole compiler/tests/holes/ok/a_forward_declared_pair/main.lus:20:35
   goal Le(k, limit)
-  hypothesis fits: Le(n, limit)
+  hypothesis fits: Le(succ(k), limit)
   decided

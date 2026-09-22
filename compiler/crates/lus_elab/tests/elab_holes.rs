@@ -8,6 +8,8 @@
 
 mod elab_lib;
 
+use lus_core::ids::{DecidedId, Name};
+use lus_core::print::{PrintOptions, print_open_term};
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{ReportedHole, collect, dump, holes, load, top};
@@ -45,12 +47,14 @@ impl Files for WithSource {
     }
 }
 
-/// What one run left: the errors, the core of the file, and every hole the
-/// checker looked at.
+/// What one run left: the errors, the core of the file, every hole the
+/// checker looked at, and the goal of every decided hole the store holds.
 struct Out {
     diagnostics: Vec<Diagnostic>,
     dump: String,
     holes: Vec<ReportedHole>,
+    decided: Vec<String>,
+    rests_on: Vec<usize>,
 }
 
 impl Out {
@@ -147,12 +151,43 @@ fn run(text: &str) -> Out {
             None => String::new(),
         };
         let holes = holes::reported(elaboration.ctx_mut());
+        let (decided, rests_on) = decided_goals(&elaboration);
         Out {
             diagnostics,
             dump,
             holes,
+            decided,
+            rests_on,
         }
     })
+}
+
+/// The goal of every decided hole the store holds, as a term is written, and
+/// how many hypotheses each one rests on.
+///
+/// A decided hole carries its goal as a closed type: the `Pi` over the
+/// binders it stands under (`lang.md` 3.1). What a test reads here is that
+/// `Pi`, so that the type of each binder is seen.
+fn decided_goals(run: &top::Elaboration) -> (Vec<String>, Vec<usize>) {
+    let ctx = run.ctx();
+    let cx = ctx.cx();
+    let (mut goals, mut rests_on) = (Vec::new(), Vec::new());
+    for number in 0.. {
+        let Some(data) = cx.store().decided(DecidedId::new(number)) else {
+            break;
+        };
+        let text = |name: Name| ctx.text_of(name);
+        goals.push(print_open_term(
+            cx.store(),
+            cx.signature(),
+            &text,
+            &[],
+            data.goal,
+            PrintOptions::default(),
+        ));
+        rests_on.push(cx.store().terms(data.hypotheses).len());
+    }
+    (goals, rests_on)
 }
 
 /// The body of one definition as the dump writes it.
@@ -423,6 +458,33 @@ pub use_it = function (* limit: Nat, * box: Bounded(limit)) -> u64 {
 }
 
 #[test]
+fn a_field_of_a_field_of_a_record_in_scope_is_a_hypothesis_by_path() {
+    // Fields of fields are read too, and the path a reader sees is the whole
+    // path (`lang.md` 2.10).
+    let out = run("\
+pub Inner = type Inner(limit: Nat) {
+    pub inner(* value: u64, value_ok: Le(nat(value), limit));
+};
+
+pub Outer = type Outer(limit: Nat) {
+    pub outer(* box: Inner(limit));
+};
+
+pub axiom lemma: function (* n: u64, * limit: Nat, small: Lt(nat(n), succ(limit))) -> u64;
+
+pub use_it = function (* limit: Nat, * wrap: Outer(limit)) -> u64 {
+    lemma(wrap.box.value, limit, _);
+};
+");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+    assert_eq!(
+        out.hypotheses(0),
+        vec!["wrap.box.value_ok: Le(nat(wrap.box.value), limit)".to_string()]
+    );
+}
+
+#[test]
 fn the_equation_an_operator_leaves_behind_is_a_hypothesis() {
     // `a + b` is a binding whose second field is the equation
     // (`lang.md` 2.12), which every later hole reads.
@@ -619,6 +681,172 @@ fn no_size_that_fails_names_the_two_constructors_whose_results_unify() {
     let reason = out.field("reason");
     assert!(reason.contains("yes"), "{reason}");
     assert!(reason.contains("no"), "{reason}");
+}
+
+// ---- what a decided hole stores (lang.md 3.1) -------------------------------
+
+/// A lemma over lists reached through a function of a `Nat`, so that the
+/// closure has to take a congruence step whose argument is a `Nat` and 3.1
+/// has to decide it.
+const THROUGH_A_FUNCTION: &str = "\
+axiom f: function (n: Nat) -> List(u64);
+axiom lemma: function (* xs: List(u64), * ys: List(u64), same: Eq(List(u64), xs, ys)) -> Nat;
+";
+
+#[test]
+fn the_goal_of_an_arithmetic_leaf_names_the_type_of_every_binder() {
+    // The arithmetic leaf of a congruence step is a decided hole of its own
+    // (`lang.md` 3.2), and its goal is the `Pi` over the binders of the
+    // definition. Each binder carries the type it really has: the `Decided`
+    // is applied to those very variables, so a `Pi` that said anything else
+    // would not be the type of that application.
+    let out = run(&format!(
+        "{THROUGH_A_FUNCTION}
+pub use_it = function (* m: Nat, * n: Nat, one: Le(m, n), two: Le(n, m)) -> Nat {{
+    lemma(f(m), f(n), _);
+}};
+"
+    ));
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+    assert!(body_of(&out, "use_it").contains("cong("), "{}", out.dump);
+    assert_eq!(
+        out.decided,
+        vec![
+            "function (* m: Nat, * n: Nat, one: Le(m, n), two: Le(n, m)) \
+             -> Eq(Nat, m, n)"
+        ]
+    );
+}
+
+#[test]
+fn a_no_size_decided_from_a_hypothesis_stores_that_hypothesis() {
+    // Nothing of 3.3 reads a type variable, so the hypothesis in scope is
+    // what decides the goal (`lang.md` 3.3). What the decision rests on is
+    // stored with it, as the facts of an arithmetic hole are.
+    let out = run("\
+pub use_it = function (T: Type, known: NoSize(T)) -> Nat {
+    flat: NoSize(T) = _;
+    0;
+};
+");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+    assert_eq!(out.goals(), vec!["NoSize(T)"]);
+    assert_eq!(out.rests_on, vec![1], "{:?}", out.decided);
+}
+
+// ---- what a hypothesis says about numbers (lang.md 3.1) ---------------------
+
+#[test]
+fn a_refutation_of_an_equality_of_two_u64_says_their_numbers_differ() {
+    // The `no` branch of `==` gives `Not(Eq(u64, a, b))`, which a hole reads
+    // as "`nat(a)` and `nat(b)` differ" (`lang.md` 3.1). `nat_inj` of
+    // `machine.lus` is the assumption behind that reading.
+    let out = run("\
+keep = function (* a: u64, * b: u64, d: Not(Eq(Nat, nat(a), nat(b)))) -> u64 { a; };
+pub probe = function (* a: u64, * b: u64, differ: Not(Eq(u64, a, b))) -> u64 {
+    keep(a, b, _);
+};
+");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+}
+
+#[test]
+fn a_loop_ends_because_two_numbers_differ() {
+    // Without that reading this loop has nothing to show that it ends: the
+    // decrease of `n - 1` holds only because `differ` says `nat(n)` is not
+    // zero.
+    let out = run("\
+pub to_zero = function (* n: u64) -> u64 {
+    loop step(n) decreases nat(n) {
+        no(differ) = n == 0 else {
+            yes(_) => n,
+        };
+        step(n - 1);
+    };
+};
+");
+    assert!(out.all_decided(), "{:#?}", out.goals());
+}
+
+#[test]
+fn an_argument_that_is_a_call_is_put_to_arithmetic() {
+    // Two `Nat` arguments in the same position count as equal when 3.1
+    // decides `Eq(Nat, x, y)` (`lang.md` 3.2), and an argument that is
+    // itself a call is one of them: `nat(x)` and `nat(y)` are a call each,
+    // and the two bounds in scope say they are one number.
+    let out = run(&format!(
+        "{THROUGH_A_FUNCTION}
+pub use_it = function (
+    * x: u64,
+    * y: u64,
+    one: Le(nat(x), nat(y)),
+    two: Le(nat(y), nat(x)),
+) -> Nat {{
+    lemma(f(nat(x)), f(nat(y)), _);
+}};
+"
+    ));
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+    assert!(body_of(&out, "use_it").contains("cong("), "{}", out.dump);
+}
+
+// ---- what a limit leaves out (lang.md 3.1) ----------------------------------
+
+#[test]
+fn a_hole_that_read_only_the_first_hypotheses_says_so() {
+    // A scope larger than the limit is read up to it. That can only fail to
+    // prove a goal, never prove one that does not hold, but the
+    // counterexample it leaves may satisfy fewer hypotheses than the scope
+    // really has, so the error names the limit.
+    let mut binders = String::new();
+    for at in 0..140 {
+        binders.push_str(&format!(", h{at}: Le(a, a)"));
+    }
+    let out = run(&format!(
+        "\
+pub axiom lemma: function (* a: Nat, * b: Nat, proof: Le(a, b)) -> Nat;
+pub use_it = function (* a: Nat, * b: Nat{binders}) -> Nat {{
+    lemma(b, a, _);
+}};
+"
+    ));
+    assert_eq!(out.only().code.to_string(), "LUS3001");
+    assert!(
+        out.notes()
+            .iter()
+            .any(|note| note.contains("after the 128th were not read")),
+        "{:?}",
+        out.notes()
+    );
+}
+
+#[test]
+fn a_hole_that_did_not_look_deep_enough_into_a_record_says_so() {
+    // A path is read three fields deep: `lang.md` 2.10 names the paths, and
+    // nothing real goes deeper. So a proof under a fourth field is no
+    // hypothesis, and the error says which fields were left out.
+    let out = run("\
+pub Four = type Four(limit: Nat) { pub four(fits: Le(0, limit)); };
+pub Three = type Three(limit: Nat) { pub three(* down: Four(limit)); };
+pub Two = type Two(limit: Nat) { pub two(* down: Three(limit)); };
+pub One = type One(limit: Nat) { pub one(* down: Two(limit)); };
+
+pub axiom lemma: function (* a: Nat, * b: Nat, proof: Le(a, b)) -> Nat;
+
+pub use_it = function (* limit: Nat, * box: One(limit)) -> Nat {
+    lemma(succ(limit), limit, _);
+};
+");
+    assert_eq!(out.only().code.to_string(), "LUS3001");
+    assert!(
+        out.notes().iter().any(|note| note.contains("fields deep")),
+        "{:?}",
+        out.notes()
+    );
 }
 
 // ---- the library ------------------------------------------------------------
