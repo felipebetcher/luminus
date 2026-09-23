@@ -559,7 +559,14 @@ value still in scope is not lost there: either the scrutinee never returns
 code does not run. A branch that ends in such a `match` is a path like any
 other up to that point: what it reads adds to what its path read before it,
 and counts in the mark that 1.2 infers. Only what it leaves unused is
-excused, and only there.
+excused, and only there. A `match` whose every branch ends that way never
+returns itself, and excuses what all of them leave unused.
+
+When the scrutinee is a binding with no mark yet, the fields its patterns
+bind are paths of it (section 2.10), and their uses are what infers its
+mark: a field used more than once, or left unused, in a branch makes the
+binding `*`, and a field used exactly once in every branch leaves it at
+`1`. The field is then bound at its own mark times the mark inferred.
 
 Patterns list the explicit fields of a constructor in order; implicit fields
 are omitted and may be bound by name (`le_step(rest, k: k)`). Patterns may
