@@ -1,0 +1,1212 @@
+//! The kernel against the checker, on the core terms the checker's own tests
+//! are written with, rebuilt here with the same builder and the same prelude.
+//!
+//! For each term: a type the checker infers converts with the one the kernel
+//! infers; two values the checker's conversion calls equal, the kernel does;
+//! a term the checker refuses, the kernel refuses (with any reason); and a
+//! program a pass of the checker refuses, the kernel refuses. The two share
+//! no code, so they agree by accident only when both are right.
+//!
+//! Every answer where the two differ is a finding, gathered with both answers
+//! and compared at the end with `KNOWN`, where each one is written down with
+//! the rule of `lang.md` that settles it.
+
+use lus_core::check::CheckInfo;
+use lus_core::check::typing::{Locals, type_of as core_type_of};
+use lus_core::conv::{Conv, ConvAt, ConvMode, NoSolving, convert};
+use lus_core::error::CoreError;
+use lus_core::eval::{Cx, eval as core_eval};
+use lus_core::ids::{CtorId, FixId, GlobalId, LetId, Lvl, Mark, Origin, TermId, TypeConId};
+use lus_core::level::LevelGraph;
+use lus_core::quote::{QuoteMode, quote};
+use lus_core::signature::GlobalKind;
+use lus_core::term::{FixKind, Term, Unfold};
+use lus_core::testing::{Arm, Prelude};
+use lus_core::value::{Env as CoreEnv, Value as CoreValue};
+use lus_kernel::conv::conv;
+use lus_kernel::eval::{eval, whnf};
+use lus_kernel::typing::{Context, Local, type_of};
+use lus_kernel::value::{Env, Value};
+use lus_kernel::{Kernel, Refusal};
+
+/// The disagreements the two have today, each with the rule that says which
+/// one is right. Each entry is the name of the case and what differs.
+const KNOWN: &[(&str, &str)] = &[
+    (
+        "a_local_function_of_no_binder",
+        // `lang.md` 2.3: a `function` of no parameter is a function, and its
+        // call is `f()`; only a `loop` of no state is its value (2.14). The
+        // checker types a local function of no binder as its result, the
+        // kernel as the function type of no binder: the checker is wrong.
+        "the checker types it, the kernel says the types differ",
+    ),
+    (
+        "a_binder_that_differs_in_its_mark",
+        // A binder carries its mark (`lang.md` 1.1): `function (1 x: Nat)`
+        // and `function (* x: Nat)` are two types, so the lambdas of those
+        // binders are two functions. The kernel compares the binders of two
+        // lambdas as it does those of two function types; the checker
+        // compares only the bodies.
+        "the checker: equal, the kernel: Ok(false)",
+    ),
+    // The checker's `type_of` infers: it reads the declared type of a `let`
+    // and the motive of a `match`, and leaves the value and the branches to
+    // the elaboration that made them. The kernel checks them, since a
+    // binding's value has its declared type (`lang.md` 2.2) and the branches
+    // of a `match` are exactly the constructors that fit, in order, each
+    // binding every field of a tuple (2.6, 2.13). The term is wrong and the
+    // kernel is right; the checker refuses these branches when it goes into
+    // them.
+    (
+        "a_let_in_its_body",
+        "the checker types it, the kernel refuses with Mismatch",
+    ),
+    (
+        "a_match_that_misses_a_constructor",
+        "the checker types it, the kernel refuses with Coverage",
+    ),
+    (
+        "a_match_out_of_order",
+        "the checker types it, the kernel refuses with Coverage",
+    ),
+    (
+        "a_match_with_a_branch_that_cannot_fit",
+        "the checker types it, the kernel refuses with Coverage",
+    ),
+    (
+        "a_tuple_branch_that_names_too_few",
+        "the checker types it, the kernel refuses with Malformed",
+    ),
+];
+
+// ---- the two checkers side by side -------------------------------------------
+
+/// The prelude moved into a context, a scope both checkers read, and the
+/// findings so far.
+struct Run {
+    p: Prelude,
+    cx: Cx,
+    levels: LevelGraph,
+    locals: Locals,
+    /// The type and the mark of each binder in scope, the outermost first.
+    scope: Vec<(TermId, Mark)>,
+}
+
+/// The answers the kernel reads that no test here gives: every binding at
+/// `*`, and the state of every loop at the mark of its binder.
+fn answers(cx: &Cx) -> CheckInfo {
+    let store = cx.store();
+    let mut info = CheckInfo::default();
+    while store
+        .let_data(LetId::new(info.let_marks.len() as u32))
+        .is_some()
+    {
+        info.let_marks.push(Mark::Many);
+    }
+    while let Some(fix) = store.fix_data(FixId::new(info.loop_marks.len() as u32)) {
+        let marks = match fix.kind {
+            FixKind::Function => Vec::new(),
+            FixKind::Loop => store
+                .telescope(fix.telescope)
+                .unwrap_or(&[])
+                .iter()
+                .map(|binder| binder.mark)
+                .collect(),
+        };
+        info.loop_marks.push(marks);
+    }
+    info
+}
+
+/// The kernel's context for the scope.
+fn context(kernel: &mut Kernel, scope: &[(TermId, Mark)]) -> Result<Context, Refusal> {
+    let mut cx = Context::new();
+    for (ty, mark) in scope {
+        let ty = eval(kernel, cx.env(), *ty)?;
+        cx = cx.push(Local {
+            ty,
+            mark: *mark,
+            definition: None,
+        });
+    }
+    Ok(cx)
+}
+
+/// An environment of `depth` variables, for the kernel.
+fn vars(depth: u32) -> Env {
+    (0..depth).fold(Env::new(), |env, level| env.push(Value::var(Lvl(level))))
+}
+
+/// The same, for the checker.
+fn core_vars(depth: u32) -> CoreEnv {
+    (0..depth).fold(CoreEnv::empty(), |env, level| {
+        env.push(CoreValue::var(Lvl(level)))
+    })
+}
+
+impl Run {
+    fn of(mut p: Prelude) -> Run {
+        let levels = p.b.level_graph();
+        let cx = p.b.take_cx();
+        Run {
+            p,
+            cx,
+            levels,
+            locals: Locals::new(),
+            scope: Vec::new(),
+        }
+    }
+
+    /// Brings a binder into scope in both checkers.
+    fn bind(&mut self, ty: TermId, mark: Mark) {
+        let env = self.locals.env().clone();
+        let value = core_eval(&self.cx, &env, ty).unwrap_or_else(|error| panic!("{error}"));
+        self.locals.push_bound(value, mark);
+        self.scope.push((ty, mark));
+    }
+
+    /// A variable of the scope, by its level.
+    fn at(&mut self, level: u32) -> TermId {
+        let ix = self.scope.len() as u32 - 1 - level;
+        self.cx
+            .store_mut()
+            .add(Term::Var(lus_core::ids::Ix(ix)), Origin::CHECKER)
+    }
+
+    /// Where the two disagree on the type of `term`, if they do.
+    fn typed(&mut self, term: TermId) -> Option<String> {
+        let core = core_type_of(&mut self.cx, &mut self.levels, &mut self.locals, term);
+        let depth = self.locals.depth();
+        let core = match core {
+            Ok(value) => Ok(quote(&mut self.cx, depth, &value, QuoteMode::Folded)
+                .unwrap_or_else(|error| panic!("the checker cannot quote: {error}"))),
+            Err(error) => Err(error),
+        };
+        let info = answers(&self.cx);
+        let mut kernel = Kernel::new(self.cx.store(), self.cx.signature(), &info);
+        let kcx = match context(&mut kernel, &self.scope) {
+            Ok(kcx) => kcx,
+            Err(refusal) => return Some(format!("the kernel refuses the scope: {refusal:?}")),
+        };
+        let found = type_of(&mut kernel, &kcx, term);
+        match (core, found) {
+            (Ok(core), Ok(found)) => {
+                let same = eval(&mut kernel, kcx.env(), core)
+                    .and_then(|core| conv(&mut kernel, depth, &found, &core));
+                match same {
+                    Ok(true) => None,
+                    other => Some(format!(
+                        "the checker types it, the kernel says the types differ ({other:?})"
+                    )),
+                }
+            }
+            (Err(_), Err(_)) => None,
+            (Ok(_), Err(refusal)) => Some(format!(
+                "the checker types it, the kernel refuses with {:?}",
+                refusal.why
+            )),
+            (Err(error), Ok(_)) => Some(format!(
+                "the checker refuses with {error:?}, the kernel types it"
+            )),
+        }
+    }
+
+    /// Where the two disagree on whether two terms under `depth` variables
+    /// are the same value, if they do. Only the checker's yes binds the
+    /// kernel; a no of the checker that the kernel calls yes is a finding too.
+    fn same(&mut self, depth: u32, left: TermId, right: TermId) -> Option<String> {
+        let env = core_vars(depth);
+        let values = core_eval(&self.cx, &env, left)
+            .and_then(|l| Ok((l, core_eval(&self.cx, &env, right)?)));
+        let core = match values {
+            Ok((l, r)) => {
+                let at = ConvAt {
+                    depth: Lvl(depth),
+                    mode: ConvMode::Full,
+                    origin: Origin::CHECKER,
+                };
+                convert(&mut self.cx, &mut self.levels, at, &l, &r, &mut NoSolving)
+            }
+            Err(error) => Err(error),
+        };
+        let info = answers(&self.cx);
+        let mut kernel = Kernel::new(self.cx.store(), self.cx.signature(), &info);
+        let env = vars(depth);
+        let found = eval(&mut kernel, &env, left).and_then(|l| {
+            let r = eval(&mut kernel, &env, right)?;
+            conv(&mut kernel, Lvl(depth), &l, &r)
+        });
+        match (core, found) {
+            (Ok(Conv::Equal), Ok(true)) => None,
+            (Ok(Conv::Equal), other) => Some(format!("the checker: equal, the kernel: {other:?}")),
+            (Ok(Conv::Different { .. }), Ok(true)) => {
+                Some("the checker: different, the kernel: equal".to_string())
+            }
+            _ => None,
+        }
+    }
+
+    /// Where the two disagree on what a closed term computes to: the value the
+    /// checker gives, written back as a term, converts in the kernel with the
+    /// kernel's own value. A term the checker cannot compute, the kernel
+    /// refuses.
+    fn computes(&mut self, term: TermId) -> Option<String> {
+        let core = core_eval(&self.cx, &CoreEnv::empty(), term).and_then(|value| {
+            let forced = lus_core::eval::force(&self.cx, value)?;
+            quote(&mut self.cx, Lvl(0), &forced, QuoteMode::Unfolded)
+        });
+        let info = answers(&self.cx);
+        let mut kernel = Kernel::new(self.cx.store(), self.cx.signature(), &info);
+        let found =
+            eval(&mut kernel, &Env::new(), term).and_then(|value| whnf(&mut kernel, &value));
+        match (core, found) {
+            (Ok(core), Ok(found)) => {
+                let same = eval(&mut kernel, &Env::new(), core)
+                    .and_then(|core| conv(&mut kernel, Lvl(0), &found, &core));
+                match same {
+                    Ok(true) => None,
+                    other => Some(format!("the values differ ({other:?})")),
+                }
+            }
+            (Err(_), Err(_)) => None,
+            (Ok(_), Err(refusal)) => Some(format!(
+                "the checker computes it, the kernel refuses with {:?}",
+                refusal.why
+            )),
+            (Err(error), Ok(_)) => Some(format!(
+                "the checker refuses with {error:?}, the kernel computes it"
+            )),
+        }
+    }
+}
+
+/// The findings of all the cases, each with the name of its case.
+struct Findings(Vec<(String, String)>);
+
+impl Findings {
+    fn note(&mut self, case: &str, found: Option<String>) {
+        if let Some(found) = found {
+            self.0.push((case.to_string(), found));
+        }
+    }
+}
+
+// ---- the fixtures of the checker's tests ------------------------------------------
+
+/// `Vect(A: Type)` indexed by a `Nat`, with `vnil` and `vcons`.
+struct Vect {
+    type_con: TypeConId,
+    vnil: CtorId,
+    vcons: CtorId,
+}
+
+fn declare_vect(p: &mut Prelude) -> Vect {
+    let nat_ty = p.nat_ty;
+    let sort = p.b.sort();
+    let a_param = p.b.erased("A", sort);
+    let n_index = p.b.binder(Mark::Many, "n", nat_ty);
+    let type_con = p.b.declare_type("Vect", &[a_param], &[n_index]);
+    let zero = p.b.ctor(p.zero);
+    let vnil = p.b.declare_ctor(type_con, "vnil", &[], &[zero]);
+    let k = p.b.binder(Mark::Many, "k", nat_ty);
+    let a_in_head = p.b.var(1);
+    let head = p.b.binder(Mark::Many, "head", a_in_head);
+    let vect = p.b.type_con(type_con);
+    let a_in_tail = p.b.var(2);
+    let k_in_tail = p.b.var(1);
+    let tail_ty = p.b.app(vect, &[a_in_tail, k_in_tail]);
+    let tail = p.b.binder(Mark::Many, "tail", tail_ty);
+    let succ = p.b.ctor(p.succ);
+    let k_in_result = p.b.var(2);
+    let index = p.b.app(succ, &[k_in_result]);
+    let vcons =
+        p.b.declare_ctor(type_con, "vcons", &[k, head, tail], &[index]);
+    Vect {
+        type_con,
+        vnil,
+        vcons,
+    }
+}
+
+/// `tuple (* len: Nat, 1 data: Vect(Nat, len))`.
+fn vector_tuple(p: &mut Prelude, vect: &Vect) -> TermId {
+    let nat_ty = p.nat_ty;
+    let len = p.b.binder(Mark::Many, "len", nat_ty);
+    let head = p.b.type_con(vect.type_con);
+    let nat = p.b.type_con(p.nat);
+    let len_in_ty = p.b.var(0);
+    let data_ty = p.b.app(head, &[nat, len_in_ty]);
+    let data = p.b.binder(Mark::One, "data", data_ty);
+    p.b.tuple_ty(&[len, data])
+}
+
+/// `u64` and `Str`, known by name.
+fn literals(p: &mut Prelude) {
+    let sort = p.b.sort();
+    let u64_type =
+        p.b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
+    let sort = p.b.sort();
+    let str_type = p.b.axiom("Str", sort);
+    p.b.signature.builtins_mut().u64_type = Some(u64_type);
+    p.b.signature.builtins_mut().str_type = Some(str_type);
+}
+
+// ---- typing -----------------------------------------------------------------------
+
+fn typing(findings: &mut Findings) {
+    // A variable, a global, type formers and constructors.
+    {
+        let mut p = Prelude::new(true);
+        let vect = declare_vect(&mut p);
+        let nat_ty = p.nat_ty;
+        let add = p.b.global(p.add);
+        let nat = p.b.type_con(p.nat);
+        let former = p.b.type_con(vect.type_con);
+        let vnil = p.b.ctor(vect.vnil);
+        let vcons = p.b.ctor(vect.vcons);
+        let zero = p.b.ctor(p.zero);
+        let succ = p.b.ctor(p.succ);
+        let mut run = Run::of(p);
+        findings.note("a_global", run.typed(add));
+        findings.note("a_type_former_with_nothing", run.typed(nat));
+        findings.note("a_type_former_with_an_index", run.typed(former));
+        findings.note("a_constructor_with_parameters", run.typed(vnil));
+        findings.note("a_constructor_with_fields", run.typed(vcons));
+        findings.note("a_constructor_with_nothing", run.typed(zero));
+        findings.note("a_constructor_of_one_field", run.typed(succ));
+        run.bind(nat_ty, Mark::Many);
+        let n = run.at(0);
+        findings.note("a_variable", run.typed(n));
+        let bad = run
+            .cx
+            .store_mut()
+            .add(Term::Var(lus_core::ids::Ix(5)), Origin::CHECKER);
+        findings.note("a_variable_out_of_scope", run.typed(bad));
+        let lost = run
+            .cx
+            .store_mut()
+            .add(Term::Ctor(CtorId::new(99)), Origin::CHECKER);
+        findings.note("a_constructor_the_signature_lacks", run.typed(lost));
+    }
+    // An index that repeats a parameter.
+    {
+        let mut p = Prelude::new(true);
+        let sort = p.b.sort();
+        let a_param = p.b.erased("A", sort);
+        let a_ty = p.b.var(0);
+        let a_value = p.b.erased("a", a_ty);
+        let a_ty_again = p.b.var(1);
+        let b_index = p.b.binder(Mark::Many, "b", a_ty_again);
+        let eq = p.b.declare_type("Eq", &[a_param, a_value], &[b_index]);
+        let a_in_result = p.b.var(0);
+        let refl = p.b.declare_ctor(eq, "refl", &[], &[a_in_result]);
+        let term = p.b.ctor(refl);
+        let mut run = Run::of(p);
+        findings.note("an_index_that_repeats_a_parameter", run.typed(term));
+    }
+    // Calls.
+    {
+        let mut p = Prelude::new(true);
+        let vect = declare_vect(&mut p);
+        let sort = p.b.sort();
+        let a = p.b.erased("A", sort);
+        let nat_ty = p.nat_ty;
+        let n = p.b.binder(Mark::Many, "n", nat_ty);
+        let a_in_value = p.b.var(1);
+        let value = p.b.binder(Mark::Many, "value", a_in_value);
+        let head = p.b.type_con(vect.type_con);
+        let a_in_result = p.b.var(2);
+        let n_in_result = p.b.var(1);
+        let applied = p.b.app(head, &[a_in_result, n_in_result]);
+        let ty = p.b.pi(&[a, n, value], applied);
+        let replicate = p.b.axiom("replicate", ty);
+        let nat = p.b.type_con(p.nat);
+        let three = p.b.nat_lit(3);
+        let zero = p.b.ctor(p.zero);
+        let call = p.call(replicate, &[nat, three, zero]);
+        let one = p.b.nat_lit(1);
+        let zero_again = p.b.ctor(p.zero);
+        let not_a_function = p.b.app(zero_again, &[one]);
+        let one = p.b.nat_lit(1);
+        let short = p.call(p.add, &[one]);
+        let two = p.b.nat_lit(2);
+        let five = p.b.nat_lit(5);
+        let full = p.call(p.add, &[two, five]);
+        let mut run = Run::of(p);
+        findings.note("a_call_whose_result_mentions_an_argument", run.typed(call));
+        findings.note("a_call_of_no_function", run.typed(not_a_function));
+        findings.note("a_call_with_too_few_arguments", run.typed(short));
+        findings.note("a_call_of_add", run.typed(full));
+    }
+    // Lambdas, lets, tuples and projections.
+    {
+        let mut p = Prelude::new(true);
+        let vect = declare_vect(&mut p);
+        let nat_ty = p.nat_ty;
+        let a = p.b.binder(Mark::Many, "a", nat_ty);
+        let b = p.b.binder(Mark::One, "b", nat_ty);
+        let body = p.b.var(0);
+        let lam = p.b.lam(&[a, b], body);
+
+        let sort = p.b.sort();
+        let big_a = p.b.erased("A", sort);
+        let n = p.b.binder(Mark::Many, "n", nat_ty);
+        let head = p.b.type_con(vect.type_con);
+        let a_in_ty = p.b.var(1);
+        let n_in_ty = p.b.var(0);
+        let vect_ty = p.b.app(head, &[a_in_ty, n_in_ty]);
+        let items = p.b.binder(Mark::Many, "items", vect_ty);
+        let body = p.b.var(0);
+        let dependent = p.b.lam(&[big_a, n, items], body);
+
+        let three = p.b.nat_lit(3);
+        let head = p.b.type_con(vect.type_con);
+        let nat = p.b.type_con(p.nat);
+        let n_in_ty = p.b.var(0);
+        let items_ty = p.b.app(head, &[nat, n_in_ty]);
+        let vnil = p.b.ctor(vect.vnil);
+        let nat_again = p.b.type_con(p.nat);
+        let empty = p.b.app(vnil, &[nat_again]);
+        let use_items = p.b.var(0);
+        let inner = p.b.let_in("items", items_ty, empty, use_items);
+        let lets = p.b.let_in("n", nat_ty, three, inner);
+
+        let tuple_ty = vector_tuple(&mut p, &vect);
+        let zero = p.b.ctor(p.zero);
+        let vnil = p.b.ctor(vect.vnil);
+        let nat = p.b.type_con(p.nat);
+        let empty = p.b.app(vnil, &[nat]);
+        let tuple = p.b.tuple(tuple_ty, &[zero, empty]);
+
+        let pair = p.b.type_con(p.pair);
+        let nat = p.b.type_con(p.nat);
+        let sort = p.b.sort();
+        let pair_ty = p.b.app(pair, &[nat, sort]);
+        let three = p.b.nat_lit(3);
+        let first = p.b.name("first");
+        let of_number = p.b.add(Term::Proj(three, 0, first));
+
+        let mut run = Run::of(p);
+        findings.note("a_lambda", run.typed(lam));
+        findings.note(
+            "a_lambda_whose_result_mentions_its_parameters",
+            run.typed(dependent),
+        );
+        findings.note("a_let_in_its_body", run.typed(lets));
+        findings.note("a_tuple", run.typed(tuple));
+        findings.note("a_tuple_type", run.typed(tuple_ty));
+        findings.note("a_projection_of_a_number", run.typed(of_number));
+
+        run.bind(tuple_ty, Mark::Many);
+        let base = run.at(0);
+        let len = run.p.b.name("len");
+        let data = run.p.b.name("data");
+        let first = run
+            .cx
+            .store_mut()
+            .add(Term::Proj(base, 0, len), Origin::CHECKER);
+        let second = run
+            .cx
+            .store_mut()
+            .add(Term::Proj(base, 1, data), Origin::CHECKER);
+        let past = run
+            .cx
+            .store_mut()
+            .add(Term::Proj(base, 7, data), Origin::CHECKER);
+        findings.note("the_first_field_of_a_tuple", run.typed(first));
+        findings.note("a_field_whose_type_mentions_the_first", run.typed(second));
+        findings.note("a_field_past_the_last", run.typed(past));
+
+        run.bind(pair_ty, Mark::Many);
+        let base = run.at(1);
+        let first_name = run.p.b.name("first");
+        let second_name = run.p.b.name("second");
+        let first = run
+            .cx
+            .store_mut()
+            .add(Term::Proj(base, 0, first_name), Origin::CHECKER);
+        let second = run
+            .cx
+            .store_mut()
+            .add(Term::Proj(base, 1, second_name), Origin::CHECKER);
+        findings.note("the_first_field_of_a_record", run.typed(first));
+        findings.note("the_second_field_of_a_record", run.typed(second));
+    }
+    // Local functions, sorts, function types.
+    {
+        let mut p = Prelude::new(true);
+        let nat_ty = p.nat_ty;
+        let a = p.b.binder(Mark::Many, "a", nat_ty);
+        let b = p.b.binder(Mark::Many, "b", nat_ty);
+        let body = p.b.var(1);
+        let fix = p.b.fix("again", &[a, b], nat_ty, body, Unfold::Transparent);
+        let one = p.b.nat_lit(1);
+        let two = p.b.nat_lit(2);
+        let call = p.b.app(fix, &[one, two]);
+        let body = p.b.nat_lit(1);
+        let lam = p.b.lam(&[], body);
+        let called = p.b.app(lam, &[]);
+        let now = p.b.fix("now", &[], nat_ty, body, Unfold::Transparent);
+        let sort = p.b.sort();
+        let x = p.b.binder(Mark::Many, "x", nat_ty);
+        let pi = p.b.pi(&[x], nat_ty);
+        let meta = p.b.meta(0);
+        let mut run = Run::of(p);
+        findings.note("a_local_function", run.typed(fix));
+        findings.note("a_call_of_a_local_function", run.typed(call));
+        findings.note("a_lambda_of_no_parameter", run.typed(lam));
+        findings.note("a_call_of_no_argument", run.typed(called));
+        findings.note("a_local_function_of_no_binder", run.typed(now));
+        findings.note("a_sort", run.typed(sort));
+        findings.note("a_function_type", run.typed(pi));
+        findings.note("a_metavariable", run.typed(meta));
+    }
+    // Literals, with and without the types known by name.
+    {
+        let mut p = Prelude::new(true);
+        literals(&mut p);
+        let three = p.b.nat_lit(3);
+        let word = p.b.u64_lit(7);
+        let text = p.b.str_lit("hello");
+        let mut run = Run::of(p);
+        findings.note("a_nat_literal", run.typed(three));
+        findings.note("a_u64_literal", run.typed(word));
+        findings.note("a_str_literal", run.typed(text));
+    }
+    {
+        let mut p = Prelude::new(false);
+        let three = p.b.nat_lit(3);
+        let word = p.b.u64_lit(7);
+        let text = p.b.str_lit("hello");
+        let mut run = Run::of(p);
+        findings.note("a_nat_literal_with_no_nat", run.typed(three));
+        findings.note("a_u64_literal_with_no_u64", run.typed(word));
+        findings.note("a_str_literal_with_no_str", run.typed(text));
+    }
+}
+
+// ---- `match` and index unification ------------------------------------------------
+
+fn matching(findings: &mut Findings) {
+    // `match n { zero => zero, succ(k) => k }` under [T, n, v: Vect(T, n)].
+    {
+        let mut p = Prelude::new(true);
+        let vect = declare_vect(&mut p);
+        let nat_ty = p.nat_ty;
+        let sort = p.b.sort();
+        let head = p.b.type_con(vect.type_con);
+        let t_in_ty = p.b.var(1);
+        let n_in_ty = p.b.var(0);
+        let v_ty = p.b.app(head, &[t_in_ty, n_in_ty]);
+        let scrutinee = p.b.var(1);
+        let zero_body = p.b.ctor(p.zero);
+        let succ_body = p.b.var(0);
+        let on_n = p.b.match_on(
+            scrutinee,
+            p.nat,
+            nat_ty,
+            &[(p.zero, zero_body), (p.succ, succ_body)],
+        );
+        // The same with the `succ` branch left out.
+        let scrutinee = p.b.var(1);
+        let zero_body = p.b.ctor(p.zero);
+        let missing =
+            p.b.match_on(scrutinee, p.nat, nat_ty, &[(p.zero, zero_body)]);
+        // The same in the wrong order.
+        let scrutinee = p.b.var(1);
+        let zero_body = p.b.ctor(p.zero);
+        let succ_body = p.b.var(0);
+        let swapped = p.b.match_on(
+            scrutinee,
+            p.nat,
+            nat_ty,
+            &[(p.succ, succ_body), (p.zero, zero_body)],
+        );
+        // `match v { vnil => zero, vcons(k, head, tail) => k }`: both fit an
+        // index that is a variable.
+        let scrutinee = p.b.var(0);
+        let vnil_body = p.b.ctor(p.zero);
+        let vcons_body = p.b.var(2);
+        let on_v = p.b.match_on(
+            scrutinee,
+            vect.type_con,
+            nat_ty,
+            &[(vect.vnil, vnil_body), (vect.vcons, vcons_body)],
+        );
+        let mut run = Run::of(p);
+        run.bind(sort, Mark::Erased);
+        run.bind(nat_ty, Mark::Many);
+        run.bind(v_ty, Mark::Many);
+        findings.note("a_match_on_a_number", run.typed(on_n));
+        findings.note("a_match_that_misses_a_constructor", run.typed(missing));
+        findings.note("a_match_out_of_order", run.typed(swapped));
+        findings.note("a_match_on_a_vector_of_any_length", run.typed(on_v));
+    }
+    // A vector of length `succ(m)`: `vnil` does not fit, `vcons` does and
+    // teaches `k = m`.
+    {
+        let mut p = Prelude::new(true);
+        let vect = declare_vect(&mut p);
+        let nat_ty = p.nat_ty;
+        let head = p.b.type_con(vect.type_con);
+        let nat = p.b.type_con(p.nat);
+        let succ = p.b.ctor(p.succ);
+        let m = p.b.var(0);
+        let succ_m = p.b.app(succ, &[m]);
+        let v_ty = p.b.app(head, &[nat, succ_m]);
+        // Under [m, v]; the motive is `Nat`.
+        let scrutinee = p.b.var(0);
+        let vcons_body = p.b.var(2);
+        let only_cons = p.b.match_on(
+            scrutinee,
+            vect.type_con,
+            nat_ty,
+            &[(vect.vcons, vcons_body)],
+        );
+        let scrutinee = p.b.var(0);
+        let vnil_body = p.b.ctor(p.zero);
+        let vcons_body = p.b.var(2);
+        let with_nil = p.b.match_on(
+            scrutinee,
+            vect.type_con,
+            nat_ty,
+            &[(vect.vnil, vnil_body), (vect.vcons, vcons_body)],
+        );
+        // Inside the `vcons` branch, `tail: Vect(Nat, k)` has the type
+        // `Vect(Nat, m)` once `k = m` is known: its identity at that type.
+        let scrutinee = p.b.var(0);
+        let head2 = p.b.type_con(vect.type_con);
+        let nat2 = p.b.type_con(p.nat);
+        // The motive stands under [m, v, it]: `m` is index 2.
+        let m_in_motive = p.b.var(2);
+        let motive = p.b.app(head2, &[nat2, m_in_motive]);
+        let tail = p.b.var(0);
+        let refined =
+            p.b.match_on(scrutinee, vect.type_con, motive, &[(vect.vcons, tail)]);
+        let mut run = Run::of(p);
+        run.bind(nat_ty, Mark::Many);
+        run.bind(v_ty, Mark::Many);
+        findings.note("a_match_where_one_constructor_fits", run.typed(only_cons));
+        findings.note("a_match_with_a_branch_that_cannot_fit", run.typed(with_nil));
+        findings.note(
+            "a_branch_that_reads_what_unification_taught",
+            run.typed(refined),
+        );
+    }
+    // A tuple match that binds every field, and a catch-all.
+    {
+        let mut p = Prelude::new(true);
+        let nat_ty = p.nat_ty;
+        let x = p.b.binder(Mark::Many, "x", nat_ty);
+        let y = p.b.binder(Mark::Many, "y", nat_ty);
+        let pair_ty = p.b.tuple_ty(&[x, y]);
+        let scrutinee = p.b.var(0);
+        let body = p.b.var(1);
+        let arms = [Arm {
+            ctor: None,
+            names: &["x", "y"],
+            body,
+        }];
+        let on_tuple = p.b.match_full(scrutinee, None, "it", nat_ty, &arms, None);
+        let scrutinee = p.b.var(0);
+        let arms = [Arm {
+            ctor: None,
+            names: &["x"],
+            body,
+        }];
+        let too_few = p.b.match_full(scrutinee, None, "it", nat_ty, &arms, None);
+        let three = p.b.nat_lit(3);
+        let zero_body = p.b.ctor(p.zero);
+        let other = p.b.nat_lit(9);
+        let arms = [Arm {
+            ctor: Some(p.zero),
+            names: &[],
+            body: zero_body,
+        }];
+        let catch_all =
+            p.b.match_full(three, Some(p.nat), "it", nat_ty, &arms, Some(other));
+        let mut run = Run::of(p);
+        run.bind(pair_ty, Mark::Many);
+        findings.note("a_match_on_a_tuple", run.typed(on_tuple));
+        findings.note("a_tuple_branch_that_names_too_few", run.typed(too_few));
+        findings.note("a_match_with_a_catch_all", run.typed(catch_all));
+    }
+}
+
+// ---- evaluation --------------------------------------------------------------------
+
+fn evaluation(findings: &mut Findings) {
+    let mut p = Prelude::new(false);
+    let nat_ty = p.nat_ty;
+    let x = p.b.binder(Mark::Many, "x", nat_ty);
+    let body = p.b.var(0);
+    let identity = p.b.lam(&[x], body);
+    let two = p.unary(2);
+    let identity_of_two = p.b.app(identity, &[two]);
+    let zero = p.b.ctor(p.zero);
+    let x = p.b.binder(Mark::Many, "x", nat_ty);
+    let constant = p.b.lam(&[x], zero);
+    let five = p.unary(5);
+    let constant_of_five = p.b.app(constant, &[five]);
+    let one = p.unary(1);
+    let used = p.b.var(0);
+    let lets = p.b.let_in("x", nat_ty, one, used);
+    let three = p.unary(3);
+    let four = p.unary(4);
+    let sum = p.call(p.add, &[three, four]);
+    let seven = p.unary(7);
+    let two = p.unary(2);
+    let zero_body = p.b.ctor(p.zero);
+    let succ_body = p.b.var(0);
+    let predecessor = p.b.match_on(
+        two,
+        p.nat,
+        nat_ty,
+        &[(p.zero, zero_body), (p.succ, succ_body)],
+    );
+    let zero = p.b.ctor(p.zero);
+    let one_body = p.unary(1);
+    let arms = [Arm {
+        ctor: Some(p.succ),
+        names: &["k"],
+        body: one_body,
+    }];
+    let other = p.unary(9);
+    let catch_all =
+        p.b.match_full(zero, Some(p.nat), "it", nat_ty, &arms, Some(other));
+    let zero = p.b.ctor(p.zero);
+    let body = p.unary(1);
+    let arms = [Arm {
+        ctor: Some(p.succ),
+        names: &["k"],
+        body,
+    }];
+    let no_branch = p.b.match_full(zero, Some(p.nat), "it", nat_ty, &arms, None);
+    let pair = p.b.ctor(p.pair_of);
+    let nat = p.b.type_con(p.nat);
+    let nat_again = p.b.type_con(p.nat);
+    let a = p.unary(1);
+    let b = p.unary(2);
+    let record = p.b.app(pair, &[nat, nat_again, a, b]);
+    let second = p.b.name("second");
+    let field = p.b.add(Term::Proj(record, 1, second));
+    let mut run = Run::of(p);
+    findings.note("the_identity_applied", run.computes(identity_of_two));
+    findings.note(
+        "a_constant_function_applied",
+        run.computes(constant_of_five),
+    );
+    findings.note("a_let", run.computes(lets));
+    findings.note("add_on_unary_numbers", run.computes(sum));
+    findings.note("add_is_seven", run.same(0, sum, seven));
+    findings.note("a_match_on_a_constructor", run.computes(predecessor));
+    findings.note("a_catch_all_taken", run.computes(catch_all));
+    findings.note(
+        "a_match_with_no_branch_for_its_constructor",
+        run.computes(no_branch),
+    );
+    findings.note("a_field_of_a_record_value", run.computes(field));
+}
+
+// ---- conversion --------------------------------------------------------------------
+
+fn conversion(findings: &mut Findings) {
+    let mut p = Prelude::new(true);
+    literals(&mut p);
+    let nat_ty = p.nat_ty;
+    // Two lambdas that differ only in their names.
+    let x = p.b.binder(Mark::Many, "x", nat_ty);
+    let body = p.b.var(0);
+    let named_x = p.b.lam(&[x], body);
+    let y = p.b.binder(Mark::Many, "y", nat_ty);
+    let body = p.b.var(0);
+    let other = p.b.lam(&[y], body);
+    // A function against its eta expansion, under one variable `f`.
+    let f = p.b.var(0);
+    let x = p.b.binder(Mark::Many, "x", nat_ty);
+    let f_inside = p.b.var(1);
+    let x_inside = p.b.var(0);
+    let applied = p.b.app(f_inside, &[x_inside]);
+    let expanded = p.b.lam(&[x], applied);
+    // A binder that differs in its mark.
+    let x = p.b.binder(Mark::One, "x", nat_ty);
+    let body = p.b.var(0);
+    let owned = p.b.lam(&[x], body);
+    // `add(0, n)` and `n` (the rule computes on the left only).
+    let zero = p.b.nat_lit(0);
+    let n = p.b.var(0);
+    let left = p.call(p.add, &[zero, n]);
+    let n = p.b.var(0);
+    let zero = p.b.nat_lit(0);
+    let right = p.call(p.add, &[n, zero]);
+    let bare = p.b.var(0);
+    // A closed number and the constructors it stands for.
+    let three = p.b.nat_lit(3);
+    let unary = p.unary(3);
+    let four = p.b.nat_lit(4);
+    // `add(2, 3)` and `5`, in binary.
+    let two = p.b.nat_lit(2);
+    let three_again = p.b.nat_lit(3);
+    let sum = p.call(p.add, &[two, three_again]);
+    let five = p.b.nat_lit(5);
+    // Two calls with convertible arguments.
+    let n1 = p.b.var(0);
+    let one = p.b.nat_lit(1);
+    let first_call = p.call(p.add, &[n1, one]);
+    let n2 = p.b.var(0);
+    let succ = p.b.ctor(p.succ);
+    let zero_ctor = p.b.ctor(p.zero);
+    let one_unary = p.b.app(succ, &[zero_ctor]);
+    let second_call = p.call(p.add, &[n2, one_unary]);
+    // Two tuple types that differ only in their names, and in a mark.
+    let a = p.b.binder(Mark::Many, "a", nat_ty);
+    let tuple_a = p.b.tuple_ty(&[a]);
+    let b = p.b.binder(Mark::Many, "b", nat_ty);
+    let tuple_b = p.b.tuple_ty(&[b]);
+    let c = p.b.binder(Mark::One, "c", nat_ty);
+    let tuple_c = p.b.tuple_ty(&[c]);
+    // Two u64 literals.
+    let seven = p.b.u64_lit(7);
+    let seven_again = p.b.u64_lit(7);
+    let eight = p.b.u64_lit(8);
+    let mut run = Run::of(p);
+    findings.note(
+        "two_lambdas_that_differ_in_names",
+        run.same(0, named_x, other),
+    );
+    findings.note("a_function_and_its_eta_expansion", run.same(1, f, expanded));
+    findings.note(
+        "a_binder_that_differs_in_its_mark",
+        run.same(0, named_x, owned),
+    );
+    findings.note("add_of_zero_on_the_left", run.same(1, left, bare));
+    findings.note("add_of_zero_on_the_right", run.same(1, right, bare));
+    findings.note(
+        "a_closed_number_and_its_constructors",
+        run.same(0, three, unary),
+    );
+    findings.note("two_different_numbers", run.same(0, three, four));
+    findings.note("a_sum_in_binary", run.same(0, sum, five));
+    findings.note(
+        "two_calls_with_convertible_arguments",
+        run.same(1, first_call, second_call),
+    );
+    findings.note(
+        "two_tuple_types_that_differ_in_names",
+        run.same(0, tuple_a, tuple_b),
+    );
+    findings.note(
+        "two_tuple_types_that_differ_in_a_mark",
+        run.same(0, tuple_a, tuple_c),
+    );
+    findings.note("two_equal_words", run.same(0, seven, seven_again));
+    findings.note("two_different_words", run.same(0, seven, eight));
+}
+
+// ---- the passes over whole programs -----------------------------------------------
+
+/// A program the checker's pass refuses, and the kernel with the answers the
+/// checker gave: it must refuse too. `globals` are checked in order.
+fn refused_by_both(
+    findings: &mut Findings,
+    case: &str,
+    cx: &Cx,
+    info: &CheckInfo,
+    globals: &[GlobalId],
+    core_refuses: bool,
+) {
+    let kernel = lus_kernel::check(cx.store(), cx.signature(), info, globals);
+    match (core_refuses, kernel) {
+        (true, Err(_)) | (false, Ok(())) => {}
+        (true, Ok(())) => {
+            findings.note(case, Some("the checker refuses, the kernel accepts".into()))
+        }
+        (false, Err(refusals)) => findings.note(
+            case,
+            Some(format!(
+                "the checker accepts, the kernel refuses with {:?}",
+                refusals[0].why
+            )),
+        ),
+    }
+}
+
+/// `function (m x: Nat) -> Nat { body }` as the global `f`, with the body
+/// written by `body` under [x].
+fn one_function(
+    mark: Mark,
+    body: impl FnOnce(&mut Prelude) -> TermId,
+) -> (Prelude, GlobalId, Vec<GlobalId>) {
+    let mut p = Prelude::new(true);
+    let nat_ty = p.nat_ty;
+    let x = p.b.binder(mark, "x", nat_ty);
+    let ty = p.b.pi(&[x], nat_ty);
+    let inner = body(&mut p);
+    let value = p.b.lam(&[x], inner);
+    let f = p.b.define("f", ty, value);
+    let globals = vec![p.add, f];
+    (p, f, globals)
+}
+
+fn passes(findings: &mut Findings) {
+    use lus_core::check::usage::check_body;
+    // Usage: an owned parameter used twice, once, and not at all.
+    let cases: [(&str, Mark, u32); 4] = [
+        ("an_owned_name_used_twice", Mark::One, 2),
+        ("an_owned_name_used_once", Mark::One, 1),
+        ("an_owned_name_never_used", Mark::One, 0),
+        ("a_copyable_name_used_twice", Mark::Many, 2),
+    ];
+    for (case, mark, uses) in cases {
+        let (mut p, f, globals) = one_function(mark, |p| match uses {
+            0 => p.b.ctor(p.zero),
+            1 => p.b.var(0),
+            _ => {
+                let a = p.b.var(0);
+                let b = p.b.var(0);
+                p.call(p.add, &[a, b])
+            }
+        });
+        let levels = p.b.level_graph();
+        let mut cx = p.b.take_cx();
+        let mut levels = levels;
+        let mut info = answers(&cx);
+        info.erased = vec![false; cx.signature().global_count() as usize];
+        info.may_not_end = vec![false; cx.signature().global_count() as usize];
+        let mut core_refuses = false;
+        for id in &globals {
+            let Some(body) = cx.signature().global(*id).and_then(|decl| decl.body) else {
+                continue;
+            };
+            let errors = check_body(&mut cx, &mut levels, &mut info, body)
+                .unwrap_or_else(|error| panic!("{error}"));
+            core_refuses |= !errors.is_empty();
+        }
+        let _ = f;
+        refused_by_both(findings, case, &cx, &info, &globals, core_refuses);
+    }
+
+    // Usage of what is erased: a runtime `match` on an erased number of two
+    // constructors, and a runtime mention of an erased definition, against
+    // the same at `*` and with the definition running.
+    for (case, erased) in [
+        ("a_runtime_match_on_an_erased_number", true),
+        ("a_runtime_match_on_a_copyable_number", false),
+    ] {
+        let mark = if erased { Mark::Erased } else { Mark::Many };
+        let (mut p, _, globals) = one_function(mark, |p| {
+            let scrutinee = p.b.var(0);
+            let nat_ty = p.nat_ty;
+            let zero_body = p.b.ctor(p.zero);
+            let succ_body = p.b.var(0);
+            p.b.match_on(
+                scrutinee,
+                p.nat,
+                nat_ty,
+                &[(p.zero, zero_body), (p.succ, succ_body)],
+            )
+        });
+        let mut levels = p.b.level_graph();
+        let mut cx = p.b.take_cx();
+        let count = cx.signature().global_count() as usize;
+        let mut info = answers(&cx);
+        info.erased = vec![false; count];
+        info.may_not_end = vec![false; count];
+        let mut core_refuses = false;
+        for id in &globals {
+            let Some(body) = cx.signature().global(*id).and_then(|decl| decl.body) else {
+                continue;
+            };
+            let errors = check_body(&mut cx, &mut levels, &mut info, body)
+                .unwrap_or_else(|error| panic!("{error}"));
+            core_refuses |= !errors.is_empty();
+        }
+        refused_by_both(findings, case, &cx, &info, &globals, core_refuses);
+    }
+    for (case, erased) in [
+        ("a_runtime_mention_of_an_erased_definition", true),
+        ("a_runtime_mention_of_a_definition_that_runs", false),
+    ] {
+        let mut p = Prelude::new(true);
+        let nat_ty = p.nat_ty;
+        let zero = p.b.ctor(p.zero);
+        let e = p.b.define("e", nat_ty, zero);
+        let x = p.b.binder(Mark::Many, "x", nat_ty);
+        let ty = p.b.pi(&[x], nat_ty);
+        let body = p.b.global(e);
+        let value = p.b.lam(&[x], body);
+        let f = p.b.define("f", ty, value);
+        let mut levels = p.b.level_graph();
+        let mut cx = p.b.take_cx();
+        let count = cx.signature().global_count() as usize;
+        let mut info = answers(&cx);
+        info.erased = vec![false; count];
+        info.erased[e.index() as usize] = erased;
+        info.may_not_end = vec![false; count];
+        let body = cx
+            .signature()
+            .global(f)
+            .and_then(|decl| decl.body)
+            .unwrap_or_else(|| panic!("no body"));
+        let errors = check_body(&mut cx, &mut levels, &mut info, body)
+            .unwrap_or_else(|error| panic!("{error}"));
+        refused_by_both(
+            findings,
+            case,
+            &cx,
+            &info,
+            &[p.add, e, f],
+            !errors.is_empty(),
+        );
+    }
+
+    // Recursion: `f(x) = f(x)` is not structural, `f(x) = match x { zero =>
+    // zero, succ(k) => f(k) }` is.
+    for (case, structural) in [
+        ("a_call_on_the_parameter_itself", false),
+        ("a_call_on_a_piece_of_the_parameter", true),
+    ] {
+        let mut p = Prelude::new(true);
+        let nat_ty = p.nat_ty;
+        let x = p.b.binder(Mark::Many, "x", nat_ty);
+        let ty = p.b.pi(&[x], nat_ty);
+        let f =
+            p.b.declare_global("f", ty, None, Unfold::Transparent, GlobalKind::Def);
+        let body = if structural {
+            let scrutinee = p.b.var(0);
+            let zero_body = p.b.ctor(p.zero);
+            let k = p.b.var(0);
+            let call = p.call(f, &[k]);
+            p.b.match_on(
+                scrutinee,
+                p.nat,
+                nat_ty,
+                &[(p.zero, zero_body), (p.succ, call)],
+            )
+        } else {
+            let x = p.b.var(0);
+            p.call(f, &[x])
+        };
+        let value = p.b.lam(&[x], body);
+        let _ = p.b.signature.set_global_body(f, value);
+        let levels = p.b.level_graph();
+        let mut cx = p.b.take_cx();
+        let mut levels = levels;
+        let errors = lus_core::check::recursion::check_globals(&mut cx, &mut levels, &[f])
+            .unwrap_or_else(|error| panic!("{error}"));
+        let mut info = answers(&cx);
+        info.erased = vec![false; cx.signature().global_count() as usize];
+        info.may_not_end = vec![false; cx.signature().global_count() as usize];
+        refused_by_both(findings, case, &cx, &info, &[p.add, f], !errors.is_empty());
+    }
+
+    // Ending: a definition with an unbounded loop, with the table the
+    // checker fills and with the table turned over.
+    for (case, turned) in [
+        ("an_unbounded_loop_in_the_table", false),
+        ("an_unbounded_loop_said_to_end", true),
+    ] {
+        let mut p = Prelude::new(true);
+        let nat_ty = p.nat_ty;
+        let i = p.b.binder(Mark::Many, "i", nat_ty);
+        let itself = p.b.var(0);
+        let i_use = p.b.var(1);
+        let body = p.b.app(itself, &[i_use]);
+        let fix =
+            p.b.fix_of_kind("spin", FixKind::Loop, &[i], nat_ty, body, Unfold::Opaque);
+        let zero = p.b.ctor(p.zero);
+        let value = p.b.app(fix, &[zero]);
+        let g = p.b.define("g", nat_ty, value);
+        let cx = p.b.take_cx();
+        let mut info = answers(&cx);
+        info.erased = vec![false; cx.signature().global_count() as usize];
+        info.may_not_end = vec![false; cx.signature().global_count() as usize];
+        lus_core::check::ends::fill_may_not_end(cx.store(), cx.signature(), &[p.add], &mut info)
+            .unwrap_or_else(|error| panic!("{error}"));
+        lus_core::check::ends::fill_may_not_end(cx.store(), cx.signature(), &[g], &mut info)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let core_says = lus_core::check::ends::global_may_not_end(&info, g);
+        if !core_says {
+            findings.note(case, Some("the checker says the loop ends".into()));
+        }
+        if turned {
+            info.may_not_end[g.index() as usize] = false;
+        }
+        refused_by_both(findings, case, &cx, &info, &[p.add, g], turned);
+    }
+
+    // Positivity: a type left of an arrow in its own field, and as the
+    // result.
+    for (case, broken) in [
+        ("a_type_left_of_an_arrow_in_its_own_field", true),
+        ("a_type_as_the_result_of_a_function_in_its_own_field", false),
+    ] {
+        let mut p = Prelude::new(true);
+        let own = p.b.declare_type("Own", &[], &[]);
+        let own_ty = p.b.type_con(own);
+        let nat_ty = p.nat_ty;
+        let (domain, codomain) = if broken {
+            (own_ty, nat_ty)
+        } else {
+            (nat_ty, own_ty)
+        };
+        let x = p.b.binder(Mark::Many, "x", domain);
+        let field_ty = p.b.pi(&[x], codomain);
+        let f = p.b.binder(Mark::Many, "f", field_ty);
+        let _ = p.b.declare_ctor(own, "own", &[f], &[]);
+        let sort = p.b.sort();
+        let body = p.b.type_con(own);
+        let g = p.b.define("Own", sort, body);
+        let cx = p.b.take_cx();
+        let mut info = answers(&cx);
+        info.erased = vec![false; cx.signature().global_count() as usize];
+        info.erased[g.index() as usize] = true;
+        info.may_not_end = vec![false; cx.signature().global_count() as usize];
+        let mut errors = lus_core::check::positivity::check(&cx, &[p.nat], &mut info)
+            .unwrap_or_else(|error| panic!("{error}"));
+        errors.extend(
+            lus_core::check::positivity::check(&cx, &[p.pair], &mut info)
+                .unwrap_or_else(|error| panic!("{error}")),
+        );
+        errors.extend(
+            lus_core::check::positivity::check(&cx, &[own], &mut info)
+                .unwrap_or_else(|error| panic!("{error}")),
+        );
+        refused_by_both(findings, case, &cx, &info, &[p.add, g], !errors.is_empty());
+    }
+}
+
+#[test]
+fn the_kernel_agrees_with_the_checker_on_its_terms() {
+    let mut findings = Findings(Vec::new());
+    lus_testkit::with_big_stack(|| {
+        typing(&mut findings);
+        matching(&mut findings);
+        evaluation(&mut findings);
+        conversion(&mut findings);
+        passes(&mut findings);
+    });
+    for (case, found) in &findings.0 {
+        println!("{case}: {found}");
+    }
+    let unknown: Vec<&(String, String)> = findings
+        .0
+        .iter()
+        .filter(|(case, found)| {
+            !KNOWN
+                .iter()
+                .any(|(known, what)| known == case && found.starts_with(what))
+        })
+        .collect();
+    assert!(unknown.is_empty(), "disagreements: {unknown:#?}");
+    for (known, what) in KNOWN {
+        assert!(
+            findings
+                .0
+                .iter()
+                .any(|(case, found)| case == known && found.starts_with(what)),
+            "{known} agrees now ({what}): take it off the list"
+        );
+    }
+    let _ = CoreError::Malformed;
+}

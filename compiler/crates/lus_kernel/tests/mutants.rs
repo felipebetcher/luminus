@@ -1,0 +1,1174 @@
+//! Mutants of every checked program of the corpus. Each mutant is one small
+//! change to the core or to the answers of the checker, made on a copy. The
+//! kernel is asked about each one.
+//!
+//! A mutant the kernel accepts may be another program that is just as well
+//! typed, so the mutations come in two classes. A mutation that must be
+//! refused breaks a rule the kernel checks, and a mutant of it that passes is
+//! a failure. A mutation that may be accepted is only counted: refused,
+//! accepted and convertible with the original, or accepted and different.
+//! The table is printed with `--nocapture`.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use lus_core::check::CheckInfo;
+use lus_core::ids::{
+    CertificateId, CtorId, DecidedId, FixId, GlobalId, Ix, Lvl, Mark, TelescopeId, TermId,
+    TypeConId,
+};
+use lus_core::signature::{GlobalDecl, Signature};
+use lus_core::store::TermStore;
+use lus_core::term::{Binder, FixKind, Term, Unfold};
+use lus_elab::{DiskFiles, collect, load};
+use lus_kernel::Kernel;
+use lus_kernel::conv::conv;
+use lus_kernel::eval::eval;
+use lus_kernel::value::Env;
+
+// ---- the mutations ------------------------------------------------------------
+
+/// Whether a mutation breaks a rule the kernel checks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Class {
+    /// Every mutant of it is refused.
+    MustRefuse,
+    /// A mutant of it may be another well-typed program.
+    MayAccept,
+}
+
+/// One kind of change.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Mutation {
+    DropBranch,
+    DropCell,
+    OneToZero,
+    LetToZero,
+    LoopToZero,
+    OpaqueToTransparent,
+    DropPositive,
+    MayNotEndFalse,
+    SwapArgs,
+    OtherBranchBody,
+    OtherCertificate,
+    DropHypothesis,
+    NatSucc,
+    OtherVar,
+    MarkUp,
+    TransparentToOpaque,
+}
+
+const ALL: [Mutation; 16] = [
+    Mutation::DropBranch,
+    Mutation::DropCell,
+    Mutation::OneToZero,
+    Mutation::LetToZero,
+    Mutation::LoopToZero,
+    Mutation::OpaqueToTransparent,
+    Mutation::DropPositive,
+    Mutation::MayNotEndFalse,
+    Mutation::SwapArgs,
+    Mutation::OtherBranchBody,
+    Mutation::OtherCertificate,
+    Mutation::DropHypothesis,
+    Mutation::NatSucc,
+    Mutation::OtherVar,
+    Mutation::MarkUp,
+    Mutation::TransparentToOpaque,
+];
+
+impl Mutation {
+    fn class(self) -> Class {
+        match self {
+            Mutation::DropBranch
+            | Mutation::DropCell
+            | Mutation::OneToZero
+            | Mutation::LetToZero
+            | Mutation::LoopToZero
+            | Mutation::OpaqueToTransparent
+            | Mutation::DropPositive
+            | Mutation::MayNotEndFalse => Class::MustRefuse,
+            Mutation::SwapArgs
+            | Mutation::OtherBranchBody
+            | Mutation::OtherCertificate
+            | Mutation::DropHypothesis
+            | Mutation::NatSucc
+            | Mutation::OtherVar
+            | Mutation::MarkUp
+            | Mutation::TransparentToOpaque => Class::MayAccept,
+        }
+    }
+
+    fn text(self) -> &'static str {
+        match self {
+            Mutation::DropBranch => "drop a branch",
+            Mutation::DropCell => "drop a cell of a join",
+            Mutation::OneToZero => "a used `1` binder at `0`",
+            Mutation::LetToZero => "a used binding at `0`",
+            Mutation::LoopToZero => "a used loop state at `0`",
+            Mutation::OpaqueToTransparent => "an opaque loop transparent",
+            Mutation::DropPositive => "drop a positive parameter",
+            Mutation::MayNotEndFalse => "an unbounded loop said to end",
+            Mutation::SwapArgs => "swap two arguments",
+            Mutation::OtherBranchBody => "another branch's body",
+            Mutation::OtherCertificate => "another hole's certificate",
+            Mutation::DropHypothesis => "drop a hypothesis",
+            Mutation::NatSucc => "a literal's successor",
+            Mutation::OtherVar => "another variable of the type",
+            Mutation::MarkUp => "a mark upward",
+            Mutation::TransparentToOpaque => "a transparent loop opaque",
+        }
+    }
+}
+
+// ---- the place of a term --------------------------------------------------------
+
+/// Which part of its holder a term is.
+#[derive(Clone, Copy, Debug)]
+enum Slot {
+    Head,
+    Arg(usize),
+    Binder(usize),
+    Body,
+    TupleTy,
+    Field(usize),
+    Base,
+    LetTy,
+    LetValue,
+    LetBody,
+    Scrutinee,
+    Motive,
+    Branch(usize),
+    Default,
+    FixResult,
+    FixBody,
+    Record,
+    Ptr,
+    State,
+    Perm(usize),
+}
+
+/// The holders of a term from the body of its global down, each with the
+/// slot the next one stands in.
+type Path = Vec<(TermId, Slot)>;
+
+/// A change to one program.
+enum Edit {
+    /// The node at the end of the path, the global's body when the path is
+    /// empty, is replaced by a node made by `make`.
+    Node {
+        global: GlobalId,
+        path: Path,
+        at: TermId,
+        make: Make,
+    },
+    /// Only the answers of the checker change.
+    Info(Box<dyn Fn(&mut CheckInfo)>),
+}
+
+/// How the new node of a `Node` edit is made from the old one.
+#[derive(Clone, Copy, Debug)]
+enum Make {
+    DropBranch(usize),
+    DropCell(usize),
+    BinderMark(usize, Mark),
+    Unfold(Unfold),
+    SwapArgs(usize),
+    BranchBody(usize, usize),
+    Certificate(CertificateId),
+    DropHypothesis(usize),
+    NatSucc,
+    Var(Ix),
+}
+
+/// One mutant: its kind and its edit.
+struct Mutant {
+    mutation: Mutation,
+    edit: Edit,
+}
+
+// ---- the corpus ---------------------------------------------------------------
+
+/// One checked program: its core and answers, the globals the kernel accepts
+/// in it, and those whose mutants are made here (each module is mutated in
+/// the first program that holds it).
+struct Program {
+    store: TermStore,
+    signature: Signature,
+    info: CheckInfo,
+    globals: Vec<GlobalId>,
+    targets: Vec<GlobalId>,
+    formers: Vec<TypeConId>,
+}
+
+fn load_program(paths: &[PathBuf], seen: &mut BTreeSet<String>) -> Program {
+    let repo = lus_testkit::repo_root();
+    let roots = vec![
+        repo.join("std").to_string_lossy().into_owned(),
+        repo.join("examples").to_string_lossy().into_owned(),
+    ];
+    let inputs: Vec<String> = paths
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    let mut session = load(&DiskFiles, &roots, &inputs);
+    collect(&mut session);
+    let mut run = lus_elab::elaborate(&session);
+    let _ = lus_elab::passes::run(&mut run);
+    let cx = run.ctx().cx();
+    let store = cx.store().clone();
+    let signature = cx.signature().clone();
+    let info = run.check_info().clone();
+    let mut globals: Vec<GlobalId> = Vec::new();
+    let mut targets = Vec::new();
+    let mut formers = Vec::new();
+    for declared in run.declared() {
+        let path = session.path_of(declared.module).to_string();
+        let fresh = seen.insert(path);
+        for index in declared.globals.0..declared.globals.1 {
+            globals.push(GlobalId::new(index));
+            if fresh {
+                targets.push(GlobalId::new(index));
+            }
+        }
+        if fresh {
+            formers.extend((declared.type_cons.0..declared.type_cons.1).map(TypeConId::new));
+        }
+    }
+    // The globals the kernel refuses as they are (the faults of the
+    // elaborator it has found) are left out, so that every mutant starts
+    // from a program the kernel accepts.
+    loop {
+        match lus_kernel::check(&store, &signature, &info, &globals) {
+            Ok(()) => break,
+            Err(refusals) => {
+                let before = globals.len();
+                globals.retain(|id| !refusals.iter().any(|refusal| refusal.global == *id));
+                assert!(globals.len() < before, "{refusals:?}");
+            }
+        }
+    }
+    targets.retain(|id| globals.contains(id));
+    Program {
+        store,
+        signature,
+        info,
+        globals,
+        targets,
+        formers,
+    }
+}
+
+/// Every run of the corpus, as `lus_cli/tests/kernel.rs` makes them.
+fn corpus() -> Vec<Vec<PathBuf>> {
+    let repo = lus_testkit::repo_root();
+    let tests = repo.join("compiler").join("tests");
+    let mut runs = vec![vec![repo.join("std"), repo.join("examples")]];
+    let listed = |dir: PathBuf, file: Option<&str>| -> Vec<PathBuf> {
+        let mut found: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", dir.display()))
+            .filter_map(Result::ok)
+            .map(|entry| match file {
+                Some(file) => entry.path().join(file),
+                None => entry.path(),
+            })
+            .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "lus"))
+            .collect();
+        found.sort();
+        found
+    };
+    for dir in [tests.join("build"), tests.join("holes").join("ok")] {
+        runs.extend(
+            listed(dir, Some("main.lus"))
+                .into_iter()
+                .map(|path| vec![path]),
+        );
+    }
+    runs.extend(
+        listed(tests.join("elab").join("ladder"), None)
+            .into_iter()
+            .map(|path| vec![path]),
+    );
+    runs
+}
+
+// ---- finding the places ----------------------------------------------------------
+
+/// The parts of a term, each with its slot, how many binders it stands under,
+/// and the types of those binders when known (`None` for a binder whose type
+/// the walk does not follow).
+fn parts(store: &TermStore, term: Term) -> Vec<(Slot, TermId, Vec<Option<TermId>>)> {
+    let tel = |id: TelescopeId| store.telescope(id).unwrap_or(&[]).to_vec();
+    let mut out = Vec::new();
+    match term {
+        Term::Pi(id, body) | Term::Lam(id, body) => {
+            let binders = tel(id);
+            let mut under = Vec::new();
+            for (at, binder) in binders.iter().enumerate() {
+                out.push((Slot::Binder(at), binder.ty, under.clone()));
+                under.push(Some(binder.ty));
+            }
+            out.push((Slot::Body, body, under));
+        }
+        Term::TupleTy(id, _) => {
+            let mut under = Vec::new();
+            for (at, binder) in tel(id).iter().enumerate() {
+                out.push((Slot::Binder(at), binder.ty, under.clone()));
+                under.push(Some(binder.ty));
+            }
+        }
+        Term::App(head, args) => {
+            out.push((Slot::Head, head, Vec::new()));
+            for (at, arg) in store.terms(args).iter().enumerate() {
+                out.push((Slot::Arg(at), *arg, Vec::new()));
+            }
+        }
+        Term::Tuple(ty, fields) => {
+            out.push((Slot::TupleTy, ty, Vec::new()));
+            for (at, field) in store.terms(fields).iter().enumerate() {
+                out.push((Slot::Field(at), *field, Vec::new()));
+            }
+        }
+        Term::Proj(base, _, _) => out.push((Slot::Base, base, Vec::new())),
+        Term::Let(id) => {
+            if let Some(data) = store.let_data(id) {
+                out.push((Slot::LetTy, data.ty, Vec::new()));
+                out.push((Slot::LetValue, data.value, Vec::new()));
+                out.push((Slot::LetBody, data.body, vec![Some(data.ty)]));
+            }
+        }
+        Term::Match(id) => {
+            if let Some(data) = store.match_data(id) {
+                out.push((Slot::Scrutinee, data.scrutinee, Vec::new()));
+                out.push((Slot::Motive, data.motive, vec![None]));
+                for (at, branch) in store.branches(data.branches).iter().enumerate() {
+                    out.push((
+                        Slot::Branch(at),
+                        branch.body,
+                        vec![None; fields(store, branch)],
+                    ));
+                }
+                if let Some(default) = data.default {
+                    out.push((Slot::Default, default, Vec::new()));
+                }
+            }
+        }
+        Term::Fix(id) => {
+            if let Some(data) = store.fix_data(id) {
+                let mut under = Vec::new();
+                for (at, binder) in tel(data.telescope).iter().enumerate() {
+                    out.push((Slot::Binder(at), binder.ty, under.clone()));
+                    under.push(Some(binder.ty));
+                }
+                out.push((Slot::FixResult, data.result, under.clone()));
+                under.push(None);
+                out.push((Slot::FixBody, data.body, under));
+            }
+        }
+        Term::Join(id) => {
+            if let Some(data) = store.join_data(id) {
+                out.push((Slot::Record, data.record, Vec::new()));
+                out.push((Slot::Ptr, data.ptr, Vec::new()));
+                out.push((Slot::State, data.state, Vec::new()));
+                for (at, perm) in store.terms(data.perms).iter().enumerate() {
+                    out.push((Slot::Perm(at), *perm, Vec::new()));
+                }
+            }
+        }
+        // A decided hole is closed: its goal and hypotheses see no variable
+        // of the scope around, and nothing in them is mutated but the hole
+        // itself.
+        _ => {}
+    }
+    out
+}
+
+/// How many variables a branch binds: the fields of its constructor, or one
+/// for each name of the one branch of a tuple.
+fn fields(store: &TermStore, branch: &lus_core::term::BranchData) -> usize {
+    match branch.ctor {
+        Some(ctor) => SIGNATURE.with(|signature| {
+            signature
+                .borrow()
+                .as_ref()
+                .and_then(|signature| signature.ctor(ctor))
+                .map_or(0, |decl| store.telescope_len(decl.fields) as usize)
+        }),
+        None => store.names(branch.names).len(),
+    }
+}
+
+thread_local! {
+    /// The signature of the program being walked, which says how many fields
+    /// each constructor has.
+    static SIGNATURE: std::cell::RefCell<Option<Signature>> = const { std::cell::RefCell::new(None) };
+}
+
+/// True when `term` holds no variable at all, so that it reads the same at
+/// any depth.
+fn closed(store: &TermStore, term: TermId) -> bool {
+    let mut todo = vec![term];
+    let mut seen = BTreeSet::new();
+    while let Some(at) = todo.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        let Some(node) = store.term(at) else {
+            return false;
+        };
+        match node {
+            Term::Var(_) | Term::Meta(_) => return false,
+            Term::Decided(_) => return false,
+            _ => todo.extend(parts(store, node).into_iter().map(|(_, part, _)| part)),
+        }
+    }
+    true
+}
+
+/// Two closed terms that are the same tree.
+fn same_tree(store: &TermStore, left: TermId, right: TermId) -> bool {
+    if left == right {
+        return true;
+    }
+    let (Some(a), Some(b)) = (store.term(left), store.term(right)) else {
+        return false;
+    };
+    let shallow = match (a, b) {
+        (Term::Global(x), Term::Global(y)) => x == y,
+        (Term::TypeCon(x), Term::TypeCon(y)) => x == y,
+        (Term::Ctor(x), Term::Ctor(y)) => x == y,
+        (Term::U64(x), Term::U64(y)) => x == y,
+        (Term::Nat(x), Term::Nat(y)) => store.nat(x) == store.nat(y),
+        (Term::App(..), Term::App(..)) => true,
+        (Term::Sort(_), Term::Sort(_)) => true,
+        _ => false,
+    };
+    if !shallow {
+        return false;
+    }
+    let left_parts = parts(store, a);
+    let right_parts = parts(store, b);
+    left_parts.len() == right_parts.len()
+        && left_parts
+            .iter()
+            .zip(&right_parts)
+            .all(|((_, x, _), (_, y, _))| same_tree(store, *x, *y))
+}
+
+/// True when the variable bound `depth` binders above `term` occurs in it.
+fn occurs(store: &TermStore, term: TermId, depth: u32) -> bool {
+    let Some(node) = store.term(term) else {
+        return false;
+    };
+    match node {
+        Term::Var(ix) => ix.0 == depth,
+        Term::Decided(_) => false,
+        _ => parts(store, node)
+            .into_iter()
+            .any(|(_, part, under)| occurs(store, part, depth + under.len() as u32)),
+    }
+}
+
+/// The walk that lists every place of every mutation in one global's body.
+struct Finder<'p> {
+    program: &'p Program,
+    global: GlobalId,
+    certificates: &'p [(DecidedId, CertificateId)],
+    out: Vec<Mutant>,
+}
+
+impl Finder<'_> {
+    fn node(&mut self, mutation: Mutation, path: &Path, at: TermId, make: Make) {
+        self.out.push(Mutant {
+            mutation,
+            edit: Edit::Node {
+                global: self.global,
+                path: path.clone(),
+                at,
+                make,
+            },
+        });
+    }
+
+    fn info(&mut self, mutation: Mutation, change: impl Fn(&mut CheckInfo) + 'static) {
+        self.out.push(Mutant {
+            mutation,
+            edit: Edit::Info(Box::new(change)),
+        });
+    }
+
+    fn walk(&mut self, term: TermId, path: &mut Path, scope: &mut Vec<Option<TermId>>) {
+        let store = &self.program.store;
+        let Some(node) = store.term(term) else {
+            return;
+        };
+        self.here(term, node, path, scope);
+        for (slot, part, under) in parts(store, node) {
+            let base = scope.len();
+            scope.extend(under);
+            path.push((term, slot));
+            self.walk(part, path, scope);
+            path.pop();
+            scope.truncate(base);
+        }
+    }
+
+    /// The mutations of the node itself.
+    fn here(&mut self, term: TermId, node: Term, path: &Path, scope: &[Option<TermId>]) {
+        let store = &self.program.store;
+        let info = &self.program.info;
+        match node {
+            Term::Var(ix) => {
+                let depth = scope.len();
+                let mine = depth
+                    .checked_sub(ix.0 as usize + 1)
+                    .and_then(|at| scope.get(at).copied().flatten());
+                if let Some(mine) = mine.filter(|ty| closed(store, *ty)) {
+                    for (at, other) in scope.iter().enumerate() {
+                        let other_ix = depth - 1 - at;
+                        if other_ix == ix.0 as usize {
+                            continue;
+                        }
+                        if let Some(other) = other
+                            && closed(store, *other)
+                            && same_tree(store, mine, *other)
+                        {
+                            let make = Make::Var(Ix(other_ix as u32));
+                            self.node(Mutation::OtherVar, path, term, make);
+                        }
+                    }
+                }
+            }
+            Term::App(_, args) => {
+                let args = store.terms(args);
+                for at in 1..args.len() {
+                    if args[at - 1] != args[at] {
+                        self.node(Mutation::SwapArgs, path, term, Make::SwapArgs(at - 1));
+                    }
+                }
+            }
+            Term::Nat(_) => self.node(Mutation::NatSucc, path, term, Make::NatSucc),
+            Term::Lam(id, body) => {
+                let binders = store.telescope(id).unwrap_or(&[]).to_vec();
+                self.binders(term, path, &binders, |store, at| {
+                    occurs(store, body, (binders.len() - 1 - at) as u32)
+                });
+            }
+            Term::Let(id) => {
+                if let Some(&mark) = info.let_marks.get(id.index() as usize) {
+                    let index = id.index() as usize;
+                    if mark != Mark::Erased {
+                        self.info(Mutation::LetToZero, move |info| {
+                            info.let_marks[index] = Mark::Erased;
+                        });
+                    }
+                    if let Some(up) = upward(mark) {
+                        self.info(Mutation::MarkUp, move |info| info.let_marks[index] = up);
+                    }
+                }
+            }
+            Term::Match(id) => {
+                let Some(data) = store.match_data(id) else {
+                    return;
+                };
+                let count = store.branches(data.branches).len();
+                if data.default.is_none() {
+                    for at in 0..count {
+                        self.node(Mutation::DropBranch, path, term, Make::DropBranch(at));
+                    }
+                }
+                for at in 0..count {
+                    for other in 0..count {
+                        if at != other {
+                            let make = Make::BranchBody(at, other);
+                            self.node(Mutation::OtherBranchBody, path, term, make);
+                        }
+                    }
+                }
+            }
+            Term::Fix(id) => {
+                let Some(data) = store.fix_data(id) else {
+                    return;
+                };
+                let (mutation, flipped) = match data.unfold {
+                    Unfold::Opaque => (Mutation::OpaqueToTransparent, Unfold::Transparent),
+                    Unfold::Transparent => (Mutation::TransparentToOpaque, Unfold::Opaque),
+                };
+                self.node(mutation, path, term, Make::Unfold(flipped));
+                let binders = store.telescope(data.telescope).unwrap_or(&[]).to_vec();
+                if data.kind == FixKind::Function {
+                    // The body stands under the binders and then the self name.
+                    self.binders(term, path, &binders, |store, at| {
+                        occurs(store, data.body, (binders.len() - at) as u32)
+                    });
+                } else if let Some(marks) = info.loop_marks.get(id.index() as usize) {
+                    let index = id.index() as usize;
+                    for (at, mark) in marks.iter().enumerate() {
+                        if *mark != Mark::Erased {
+                            self.info(Mutation::LoopToZero, move |info| {
+                                info.loop_marks[index][at] = Mark::Erased;
+                            });
+                        }
+                        if let Some(up) = upward(*mark) {
+                            self.info(Mutation::MarkUp, move |info| {
+                                info.loop_marks[index][at] = up;
+                            });
+                        }
+                    }
+                }
+            }
+            Term::Decided(id) => {
+                let Some(data) = store.decided(id) else {
+                    return;
+                };
+                for at in 0..store.terms(data.hypotheses).len() {
+                    self.node(
+                        Mutation::DropHypothesis,
+                        path,
+                        term,
+                        Make::DropHypothesis(at),
+                    );
+                }
+                if let Some(mine) = data.certificate {
+                    let others: Vec<CertificateId> = self
+                        .certificates
+                        .iter()
+                        .filter(|(hole, cert)| *hole != id && *cert != mine)
+                        .map(|(_, cert)| *cert)
+                        .collect();
+                    // The next hole's certificate, so that each hole makes one
+                    // mutant.
+                    let next = self
+                        .certificates
+                        .iter()
+                        .skip_while(|(hole, _)| *hole != id)
+                        .skip(1)
+                        .map(|(_, cert)| *cert)
+                        .find(|cert| *cert != mine)
+                        .or_else(|| others.first().copied());
+                    if let Some(other) = next {
+                        let make = Make::Certificate(other);
+                        self.node(Mutation::OtherCertificate, path, term, make);
+                    }
+                }
+            }
+            Term::Join(id) => {
+                let Some(data) = store.join_data(id) else {
+                    return;
+                };
+                for at in 0..store.numbers(data.cells).len() {
+                    self.node(Mutation::DropCell, path, term, Make::DropCell(at));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The mark mutations of the binders of a function or a local function.
+    fn binders(
+        &mut self,
+        term: TermId,
+        path: &Path,
+        binders: &[Binder],
+        used: impl Fn(&TermStore, usize) -> bool,
+    ) {
+        for (at, binder) in binders.iter().enumerate() {
+            if binder.mark == Mark::One && used(&self.program.store, at) {
+                let make = Make::BinderMark(at, Mark::Erased);
+                self.node(Mutation::OneToZero, path, term, make);
+            }
+            if let Some(up) = upward(binder.mark) {
+                self.node(Mutation::MarkUp, path, term, Make::BinderMark(at, up));
+            }
+        }
+    }
+}
+
+/// The next mark up: `0` to `1`, `1` to `*`.
+fn upward(mark: Mark) -> Option<Mark> {
+    match mark {
+        Mark::Erased => Some(Mark::One),
+        Mark::One => Some(Mark::Many),
+        Mark::Many => None,
+    }
+}
+
+/// Every mutant of a program, in a fixed order: the globals in order, each
+/// body in pre-order, then the tables.
+fn mutants(program: &Program) -> Vec<Mutant> {
+    let store = &program.store;
+    let mut certificates = Vec::new();
+    let mut index = 0u32;
+    while let Some(data) = store.decided(DecidedId::new(index)) {
+        if let Some(cert) = data.certificate {
+            certificates.push((DecidedId::new(index), cert));
+        }
+        index += 1;
+    }
+    let mut out = Vec::new();
+    for &global in &program.targets {
+        let Some(body) = program.signature.global(global).and_then(|decl| decl.body) else {
+            continue;
+        };
+        let mut finder = Finder {
+            program,
+            global,
+            certificates: &certificates,
+            out: Vec::new(),
+        };
+        finder.walk(body, &mut Vec::new(), &mut Vec::new());
+        out.extend(finder.out);
+        // What may not end, said to end, when the body holds an unbounded
+        // loop.
+        let index = global.index() as usize;
+        if program.info.may_not_end.get(index) == Some(&true) && has_opaque(store, body) {
+            out.push(Mutant {
+                mutation: Mutation::MayNotEndFalse,
+                edit: Edit::Info(Box::new(move |info| info.may_not_end[index] = false)),
+            });
+        }
+    }
+    for &type_con in &program.formers {
+        for param in relied_on(program, type_con) {
+            let index = type_con.index() as usize;
+            out.push(Mutant {
+                mutation: Mutation::DropPositive,
+                edit: Edit::Info(Box::new(move |info| {
+                    info.positive_params[index][param] = false;
+                })),
+            });
+        }
+    }
+    out
+}
+
+/// True when an opaque local function or loop stands in `term`.
+fn has_opaque(store: &TermStore, term: TermId) -> bool {
+    let Some(node) = store.term(term) else {
+        return false;
+    };
+    if let Term::Fix(id) = node
+        && store
+            .fix_data(id)
+            .is_some_and(|data| data.unfold == Unfold::Opaque)
+    {
+        return true;
+    }
+    parts(store, node)
+        .into_iter()
+        .any(|(_, part, _)| has_opaque(store, part))
+}
+
+/// The parameters of `type_con` marked positive that some field of a
+/// constructor relies on: it applies `type_con` with, at that parameter, a
+/// type that mentions the former the field belongs to (`lang.md` 2.4).
+fn relied_on(program: &Program, type_con: TypeConId) -> Vec<usize> {
+    let (store, signature) = (&program.store, &program.signature);
+    let Some(marks) = program.info.positive_params.get(type_con.index() as usize) else {
+        return Vec::new();
+    };
+    let mut found = BTreeSet::new();
+    for owner in 0..signature.type_con_count() {
+        let owner = TypeConId::new(owner);
+        let Some(decl) = signature.type_con(owner) else {
+            continue;
+        };
+        for ctor in &decl.ctors {
+            let Some(fields) = signature
+                .ctor(*ctor)
+                .and_then(|c| store.telescope(c.fields))
+            else {
+                continue;
+            };
+            for field in fields {
+                applications(store, field.ty, type_con, &mut |args: &[TermId]| {
+                    for (at, arg) in args.iter().enumerate() {
+                        if marks.get(at) == Some(&true) && mentions(store, *arg, owner) {
+                            found.insert(at);
+                        }
+                    }
+                });
+            }
+        }
+    }
+    found.into_iter().collect()
+}
+
+/// Calls `each` with the arguments of every application of `type_con` in
+/// `term`.
+fn applications(
+    store: &TermStore,
+    term: TermId,
+    type_con: TypeConId,
+    each: &mut dyn FnMut(&[TermId]),
+) {
+    let Some(node) = store.term(term) else {
+        return;
+    };
+    if let Term::App(head, args) = node
+        && store.term(head) == Some(Term::TypeCon(type_con))
+    {
+        each(store.terms(args));
+    }
+    for (_, part, _) in parts(store, node) {
+        applications(store, part, type_con, each);
+    }
+}
+
+/// True when `term` mentions the former `type_con`.
+fn mentions(store: &TermStore, term: TermId, type_con: TypeConId) -> bool {
+    let Some(node) = store.term(term) else {
+        return false;
+    };
+    node == Term::TypeCon(type_con)
+        || parts(store, node)
+            .into_iter()
+            .any(|(_, part, _)| mentions(store, part, type_con))
+}
+
+// ---- making a mutant ------------------------------------------------------------
+
+/// A copy of a node with one part replaced, added to the store. A new `let`
+/// or local function gets the answers of the one it copies.
+fn replaced(
+    store: &mut TermStore,
+    info: &mut CheckInfo,
+    holder: TermId,
+    slot: Slot,
+    part: TermId,
+) -> TermId {
+    let origin = store
+        .origin(holder)
+        .unwrap_or(lus_core::ids::Origin::CHECKER);
+    let node = store.term(holder).unwrap_or(Term::Var(Ix(0)));
+    let with_list = |store: &mut TermStore, list: &[TermId], at: usize| {
+        let mut list = list.to_vec();
+        list[at] = part;
+        store.add_terms(&list)
+    };
+    let with_binder = |store: &mut TermStore, id: TelescopeId, at: usize| {
+        let mut binders = store.telescope(id).unwrap_or(&[]).to_vec();
+        binders[at].ty = part;
+        store.add_telescope(&binders)
+    };
+    let term = match (node, slot) {
+        (Term::App(_, args), Slot::Head) => Term::App(part, args),
+        (Term::App(head, args), Slot::Arg(at)) => {
+            let list = store.terms(args).to_vec();
+            Term::App(head, with_list(store, &list, at))
+        }
+        (Term::Pi(id, body), Slot::Binder(at)) => Term::Pi(with_binder(store, id, at), body),
+        (Term::Pi(id, _), Slot::Body) => Term::Pi(id, part),
+        (Term::Lam(id, body), Slot::Binder(at)) => Term::Lam(with_binder(store, id, at), body),
+        (Term::Lam(id, _), Slot::Body) => Term::Lam(id, part),
+        (Term::TupleTy(id, name), Slot::Binder(at)) => {
+            Term::TupleTy(with_binder(store, id, at), name)
+        }
+        (Term::Tuple(_, fields), Slot::TupleTy) => Term::Tuple(part, fields),
+        (Term::Tuple(ty, fields), Slot::Field(at)) => {
+            let list = store.terms(fields).to_vec();
+            Term::Tuple(ty, with_list(store, &list, at))
+        }
+        (Term::Proj(_, field, name), Slot::Base) => Term::Proj(part, field, name),
+        (Term::Let(id), slot) => {
+            let mut data = store.let_data(id).unwrap_or_else(|| panic!("no let"));
+            match slot {
+                Slot::LetTy => data.ty = part,
+                Slot::LetValue => data.value = part,
+                _ => data.body = part,
+            }
+            let copy = store.add_let(data);
+            copy_entry(&mut info.let_marks, id.index(), copy.index(), Mark::Many);
+            Term::Let(copy)
+        }
+        (Term::Match(id), slot) => {
+            let mut data = store.match_data(id).unwrap_or_else(|| panic!("no match"));
+            match slot {
+                Slot::Scrutinee => data.scrutinee = part,
+                Slot::Motive => data.motive = part,
+                Slot::Default => data.default = Some(part),
+                Slot::Branch(at) => {
+                    let mut branches = store.branches(data.branches).to_vec();
+                    branches[at].body = part;
+                    data.branches = store.add_branches(&branches);
+                }
+                _ => panic!("no such part of a match"),
+            }
+            Term::Match(store.add_match(data))
+        }
+        (Term::Fix(id), slot) => {
+            let mut data = store.fix_data(id).unwrap_or_else(|| panic!("no fix"));
+            match slot {
+                Slot::Binder(at) => data.telescope = with_binder(store, data.telescope, at),
+                Slot::FixResult => data.result = part,
+                _ => data.body = part,
+            }
+            Term::Fix(add_fix(store, info, id, data))
+        }
+        (Term::Join(id), slot) => {
+            let mut data = store.join_data(id).unwrap_or_else(|| panic!("no join"));
+            match slot {
+                Slot::Record => data.record = part,
+                Slot::Ptr => data.ptr = part,
+                Slot::State => data.state = part,
+                Slot::Perm(at) => {
+                    let list = store.terms(data.perms).to_vec();
+                    data.perms = with_list(store, &list, at);
+                }
+                _ => panic!("no such part of a join"),
+            }
+            Term::Join(store.add_join(data))
+        }
+        (node, slot) => panic!("{node:?} has no part {slot:?}"),
+    };
+    store.add(term, origin)
+}
+
+/// A copy of a local function, with the loop marks of the one it copies.
+fn add_fix(
+    store: &mut TermStore,
+    info: &mut CheckInfo,
+    old: FixId,
+    data: lus_core::term::FixData,
+) -> FixId {
+    let copy = store.add_fix(data);
+    let marks = info
+        .loop_marks
+        .get(old.index() as usize)
+        .cloned()
+        .unwrap_or_default();
+    let at = copy.index() as usize;
+    if info.loop_marks.len() <= at {
+        info.loop_marks.resize(at + 1, Vec::new());
+    }
+    info.loop_marks[at] = marks;
+    copy
+}
+
+/// Gives the entry `to` of a table the value of the entry `from`.
+fn copy_entry(table: &mut Vec<Mark>, from: u32, to: u32, fill: Mark) {
+    let value = table.get(from as usize).copied().unwrap_or(fill);
+    if table.len() <= to as usize {
+        table.resize(to as usize + 1, fill);
+    }
+    table[to as usize] = value;
+}
+
+/// The node the edit makes in place of `at`.
+fn made(store: &mut TermStore, info: &mut CheckInfo, at: TermId, make: Make) -> TermId {
+    let origin = store.origin(at).unwrap_or(lus_core::ids::Origin::CHECKER);
+    let node = store.term(at).unwrap_or(Term::Var(Ix(0)));
+    let term = match (node, make) {
+        (Term::Match(id), Make::DropBranch(drop)) => {
+            let mut data = store.match_data(id).unwrap_or_else(|| panic!("no match"));
+            let mut branches = store.branches(data.branches).to_vec();
+            branches.remove(drop);
+            data.branches = store.add_branches(&branches);
+            Term::Match(store.add_match(data))
+        }
+        (Term::Match(id), Make::BranchBody(to, from)) => {
+            let mut data = store.match_data(id).unwrap_or_else(|| panic!("no match"));
+            let mut branches = store.branches(data.branches).to_vec();
+            branches[to].body = branches[from].body;
+            data.branches = store.add_branches(&branches);
+            Term::Match(store.add_match(data))
+        }
+        (Term::Join(id), Make::DropCell(drop)) => {
+            let mut data = store.join_data(id).unwrap_or_else(|| panic!("no join"));
+            let mut cells = store.numbers(data.cells).to_vec();
+            cells.remove(drop);
+            data.cells = store.add_numbers(&cells);
+            Term::Join(store.add_join(data))
+        }
+        (Term::Lam(id, body), Make::BinderMark(at, mark)) => {
+            let mut binders = store.telescope(id).unwrap_or(&[]).to_vec();
+            binders[at].mark = mark;
+            Term::Lam(store.add_telescope(&binders), body)
+        }
+        (Term::Fix(id), Make::BinderMark(at, mark)) => {
+            let mut data = store.fix_data(id).unwrap_or_else(|| panic!("no fix"));
+            let mut binders = store.telescope(data.telescope).unwrap_or(&[]).to_vec();
+            binders[at].mark = mark;
+            data.telescope = store.add_telescope(&binders);
+            Term::Fix(add_fix(store, info, id, data))
+        }
+        (Term::Fix(id), Make::Unfold(unfold)) => {
+            let mut data = store.fix_data(id).unwrap_or_else(|| panic!("no fix"));
+            data.unfold = unfold;
+            Term::Fix(add_fix(store, info, id, data))
+        }
+        (Term::App(head, args), Make::SwapArgs(first)) => {
+            let mut list = store.terms(args).to_vec();
+            list.swap(first, first + 1);
+            Term::App(head, store.add_terms(&list))
+        }
+        (Term::Decided(id), Make::Certificate(cert)) => {
+            let mut data = store.decided(id).unwrap_or_else(|| panic!("no hole"));
+            data.certificate = Some(cert);
+            Term::Decided(store.add_decided(data))
+        }
+        (Term::Decided(id), Make::DropHypothesis(drop)) => {
+            let mut data = store.decided(id).unwrap_or_else(|| panic!("no hole"));
+            let mut list = store.terms(data.hypotheses).to_vec();
+            list.remove(drop);
+            data.hypotheses = store.add_terms(&list);
+            Term::Decided(store.add_decided(data))
+        }
+        (Term::Nat(id), Make::NatSucc) => {
+            let next = store.nat(id).cloned().unwrap_or_default() + 1u32;
+            Term::Nat(store.add_nat(next))
+        }
+        (Term::Var(_), Make::Var(ix)) => Term::Var(ix),
+        (node, make) => panic!("{make:?} does not apply to {node:?}"),
+    };
+    store.add(term, origin)
+}
+
+/// The signature with the body of one global replaced.
+fn with_body(signature: &Signature, global: GlobalId, body: TermId) -> Signature {
+    let mut out = Signature::new();
+    for index in 0..signature.global_count() {
+        let id = GlobalId::new(index);
+        let Some(decl) = signature.global(id) else {
+            continue;
+        };
+        let mut decl: GlobalDecl = *decl;
+        if id == global {
+            decl.body = Some(body);
+        }
+        out.add_global(decl);
+    }
+    for index in 0..signature.type_con_count() {
+        if let Some(decl) = signature.type_con(TypeConId::new(index)) {
+            out.add_type_con(decl.clone());
+        }
+    }
+    for index in 0..signature.ctor_count() {
+        if let Some(decl) = signature.ctor(CtorId::new(index)) {
+            let _ = out.add_ctor(*decl);
+        }
+    }
+    *out.builtins_mut() = *signature.builtins();
+    out
+}
+
+// ---- asking the kernel -----------------------------------------------------------
+
+/// What the kernel said of one mutant.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Verdict {
+    Refused,
+    Convertible,
+    Different,
+}
+
+/// Asks the kernel about one mutant, made on `store`, a copy of the
+/// program's store that every mutant of the program adds its nodes to. The
+/// nodes of one mutant are never reached from another's.
+fn judge(program: &Program, store: &mut TermStore, mutant: &Mutant) -> Verdict {
+    let mut info = program.info.clone();
+    match &mutant.edit {
+        Edit::Info(change) => {
+            change(&mut info);
+            match lus_kernel::check(store, &program.signature, &info, &program.globals) {
+                Ok(()) => Verdict::Convertible,
+                Err(_) => Verdict::Refused,
+            }
+        }
+        Edit::Node {
+            global,
+            path,
+            at,
+            make,
+        } => {
+            let mut part = made(store, &mut info, *at, *make);
+            for (holder, slot) in path.iter().rev() {
+                part = replaced(store, &mut info, *holder, *slot, part);
+            }
+            let Some(original) = program.signature.global(*global).and_then(|decl| decl.body)
+            else {
+                panic!("the global has no body");
+            };
+            let signature = with_body(&program.signature, *global, part);
+            if lus_kernel::check(store, &signature, &info, &program.globals).is_err() {
+                return Verdict::Refused;
+            }
+            let mut kernel = Kernel::new(store, &signature, &info);
+            let same = eval(&mut kernel, &Env::new(), original).and_then(|left| {
+                let right = eval(&mut kernel, &Env::new(), part)?;
+                conv(&mut kernel, Lvl(0), &left, &right)
+            });
+            if same == Ok(true) {
+                Verdict::Convertible
+            } else {
+                Verdict::Different
+            }
+        }
+    }
+}
+
+// ---- the test --------------------------------------------------------------------
+
+#[test]
+fn every_mutant_that_breaks_a_rule_is_refused() {
+    let table = lus_testkit::with_big_stack(|| {
+        let mut seen = BTreeSet::new();
+        // Refused, convertible, different, for each mutation.
+        let mut counts = [[0usize; 3]; ALL.len()];
+        let mut failures: Vec<String> = Vec::new();
+        for paths in corpus() {
+            let program = load_program(&paths, &mut seen);
+            SIGNATURE.with(|slot| *slot.borrow_mut() = Some(program.signature.clone()));
+            let list = mutants(&program);
+            let mut store = program.store.clone();
+            for mutant in &list {
+                let verdict = judge(&program, &mut store, mutant);
+                let row = ALL.iter().position(|m| *m == mutant.mutation).unwrap_or(0);
+                let column = match verdict {
+                    Verdict::Refused => 0,
+                    Verdict::Convertible => 1,
+                    Verdict::Different => 2,
+                };
+                counts[row][column] += 1;
+                if mutant.mutation.class() == Class::MustRefuse && verdict != Verdict::Refused {
+                    let place = match &mutant.edit {
+                        Edit::Node { global, at, .. } => {
+                            let origin = program.store.origin(*at);
+                            format!("{global:?} at {origin:?}")
+                        }
+                        Edit::Info(_) => "a table".to_string(),
+                    };
+                    failures.push(format!(
+                        "{}: {} in {paths:?}, {place}",
+                        mutant.mutation.text(),
+                        if verdict == Verdict::Convertible {
+                            "accepted"
+                        } else {
+                            "accepted, different"
+                        },
+                    ));
+                }
+            }
+        }
+        (counts, failures)
+    });
+    let (counts, failures) = table;
+    println!(
+        "{:<34} {:>8} {:>8} {:>8}  class",
+        "mutation", "refused", "same", "other"
+    );
+    for (mutation, row) in ALL.iter().zip(counts.iter()) {
+        let class = match mutation.class() {
+            Class::MustRefuse => "must refuse",
+            Class::MayAccept => "may accept",
+        };
+        println!(
+            "{:<34} {:>8} {:>8} {:>8}  {class}",
+            mutation.text(),
+            row[0],
+            row[1],
+            row[2]
+        );
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

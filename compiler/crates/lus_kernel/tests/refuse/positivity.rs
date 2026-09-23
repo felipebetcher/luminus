@@ -135,3 +135,47 @@ fn a_type_under_a_parameter_not_marked_positive_is_refused() {
 fn a_type_under_a_parameter_marked_positive_passes() {
     under_parameter(false).0.accepted();
 }
+
+// ---- a type former no global is bound to --------------------------------------
+
+/// `Bad`, or `Good`, as in `arrow`, but with no global bound to it: only the
+/// type of `axiom use_it: function (* x: Bad) -> Nat;` mentions it. The former
+/// is checked all the same, and its refusal names the global that mentions
+/// it.
+fn unbound_arrow(broken: bool) -> (Case, CtorId) {
+    let mut fx = Fx::new();
+    let name = if broken { "Bad" } else { "Good" };
+    let own = fx.b.declare_type(name, &[], &[]);
+    let own_ty = fx.b.type_con(own);
+    let nat = fx.nat_ty();
+    let (domain, codomain) = if broken { (own_ty, nat) } else { (nat, own_ty) };
+    let x = fx.many("x", domain);
+    let field_ty: TermId = fx.b.pi(&[x], codomain);
+    let field_ty = fx.here(field_ty);
+    let f = fx.many("f", field_ty);
+    let ctor = fx.b.declare_ctor(own, "field", &[f], &[]);
+    let own_ty = fx.b.type_con(own);
+    let x = fx.many("x", own_ty);
+    let nat = fx.nat_ty();
+    let use_ty = fx.b.pi(&[x], nat);
+    let global = fx.declare(
+        "use_it",
+        use_ty,
+        None,
+        lus_core::signature::GlobalKind::Axiom,
+        false,
+    );
+    let info = fx.info();
+    (fx.case(info, global), ctor)
+}
+
+#[test]
+fn a_type_no_global_is_bound_to_left_of_an_arrow_is_refused() {
+    let (case, ctor) = unbound_arrow(true);
+    case.refused(Why::Positivity { ctor, field: 0 });
+}
+
+#[test]
+fn a_type_no_global_is_bound_to_as_the_result_of_a_function_passes() {
+    unbound_arrow(false).0.accepted();
+}

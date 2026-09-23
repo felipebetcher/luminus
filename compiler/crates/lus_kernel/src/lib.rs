@@ -22,7 +22,7 @@ pub mod size;
 pub mod typing;
 pub mod value;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use lus_core::check::CheckInfo;
@@ -240,6 +240,11 @@ pub fn check(
             refusals.push(refusal);
         }
     }
+    for refusal in check_unreached(&mut kernel, globals) {
+        if !refused(&refusals, refusal.global) {
+            refusals.push(refusal);
+        }
+    }
     kernel.cache.clear();
     if let Err(refusal) = level::check_levels(&kernel)
         && !refused(&refusals, refusal.global)
@@ -313,6 +318,129 @@ fn check_rest(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Res
     kernel.cache.clear();
     ended?;
     marks::check_marks(kernel, id)
+}
+
+/// Checks every type former that no global is bound to, in id order, as a
+/// bound one is checked: its telescopes, its constructors and its positivity.
+/// A `type` with no self name that is not the value of a definition has no
+/// global of its own. Each refusal names the first global of `globals` whose
+/// type or body mentions the former, or the first global when none does.
+///
+/// A former that belongs to a definition left out of `globals` is left out
+/// with it: one bound to such a global, or one that only such globals
+/// mention. A definition with an error is not given to the kernel, and its
+/// types are part of it (`lang.md` section 8: one definition, one error).
+/// With no global there is nothing to name, and nothing is checked.
+fn check_unreached(kernel: &mut Kernel, globals: &[GlobalId]) -> Vec<Refusal> {
+    let Some(&first) = globals.first() else {
+        return Vec::new();
+    };
+    let signature = kernel.signature;
+    let all: Vec<GlobalId> = (0..signature.global_count()).map(GlobalId::new).collect();
+    let bound: BTreeSet<TypeConId> = all
+        .iter()
+        .filter_map(|id| bound_type_con(kernel, *id))
+        .collect();
+    let unbound: Vec<TypeConId> = (0..signature.type_con_count())
+        .map(TypeConId::new)
+        .filter(|id| !bound.contains(id))
+        .collect();
+    if unbound.is_empty() {
+        return Vec::new();
+    }
+    let given: BTreeSet<GlobalId> = globals.iter().copied().collect();
+    let mentioned: Vec<(GlobalId, BTreeSet<TypeConId>)> = all
+        .iter()
+        .map(|id| (*id, mentions(kernel.store, signature, *id).formers))
+        .collect();
+    let mut refusals = Vec::new();
+    for type_con in unbound {
+        let by_given = globals.iter().find(|id| {
+            mentioned
+                .iter()
+                .any(|(other, formers)| other == *id && formers.contains(&type_con))
+        });
+        let by_other = mentioned
+            .iter()
+            .any(|(id, formers)| !given.contains(id) && formers.contains(&type_con));
+        let named = match (by_given, by_other) {
+            (Some(id), _) => *id,
+            (None, true) => continue,
+            (None, false) => first,
+        };
+        if let Err(refusal) = check_former(kernel, named, type_con) {
+            refusals.push(refusal);
+        }
+    }
+    refusals
+}
+
+/// The telescopes, the constructors and the positivity of one type former,
+/// with `global` as the global its refusals name.
+fn check_former(kernel: &mut Kernel, global: GlobalId, type_con: TypeConId) -> Result<(), Refusal> {
+    kernel.global = global;
+    typing::check_type_con(kernel, type_con)?;
+    let ctors = kernel
+        .signature
+        .type_con(type_con)
+        .map(|decl| decl.ctors.clone())
+        .unwrap_or_default();
+    for ctor in ctors {
+        typing::check_ctor(kernel, ctor)?;
+    }
+    kernel.global = global;
+    kernel.cache.clear();
+    let checked = positivity::check_positivity(kernel, type_con);
+    kernel.cache.clear();
+    checked
+}
+
+/// What the type and the body of a global mention: the globals, and the type
+/// formers, each itself or through one of its constructors.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Mentions {
+    /// The globals mentioned.
+    pub globals: BTreeSet<GlobalId>,
+    /// The type formers mentioned.
+    pub formers: BTreeSet<TypeConId>,
+}
+
+/// What the type and the body of the global `id` mention. A term the store
+/// does not hold mentions nothing.
+pub fn mentions(store: &TermStore, signature: &Signature, id: GlobalId) -> Mentions {
+    use lus_core::term::Term;
+    let mut found = Mentions::default();
+    let Some(decl) = signature.global(id) else {
+        return found;
+    };
+    let mut seen: BTreeSet<TermId> = BTreeSet::new();
+    let mut todo: Vec<TermId> = [Some(decl.ty), decl.body].into_iter().flatten().collect();
+    while let Some(at) = todo.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        let Some(term) = store.term(at) else {
+            continue;
+        };
+        match term {
+            Term::Global(global) => {
+                found.globals.insert(global);
+            }
+            Term::TypeCon(type_con) => {
+                found.formers.insert(type_con);
+            }
+            Term::Ctor(ctor) => {
+                if let Some(ctor) = signature.ctor(ctor) {
+                    found.formers.insert(ctor.type_con);
+                }
+            }
+            _ => {}
+        }
+        if let Some(parts) = ending::parts(store, signature, term) {
+            todo.extend(parts.iter().map(|part| part.term));
+        }
+    }
+    found
 }
 
 /// The type former a global is bound to: its body is the former itself, or a

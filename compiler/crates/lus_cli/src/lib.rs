@@ -276,13 +276,49 @@ fn kernel(session: &Session, run: &Elaboration, passes: &[Diagnostic]) -> Vec<Di
         .chain(run.diagnostics())
         .chain(passes)
         .collect();
-    let globals: Vec<GlobalId> = run
+    let declared: Vec<GlobalId> = run
         .declared()
         .iter()
         .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
+        .collect();
+    let mut globals: Vec<GlobalId> = declared
+        .iter()
+        .copied()
         .filter(|global| had_no_error(session, run, &earlier, *global))
         .collect();
     let cx = run.ctx().cx();
+    // A definition that mentions one with an error is checked against what
+    // that one declares, and reports only its own errors (`lang.md` 2.2,
+    // section 8). The kernel would read the definition with the error, so
+    // neither goes to it.
+    let mut left_out: std::collections::BTreeSet<GlobalId> = declared
+        .iter()
+        .copied()
+        .filter(|global| !globals.contains(global))
+        .collect();
+    if !left_out.is_empty() {
+        let mentioned: Vec<(GlobalId, std::collections::BTreeSet<GlobalId>)> = globals
+            .iter()
+            .map(|id| {
+                let found = lus_kernel::mentions(cx.store(), cx.signature(), *id);
+                (*id, found.globals)
+            })
+            .collect();
+        loop {
+            let reached: Vec<GlobalId> = mentioned
+                .iter()
+                .filter(|(id, found)| {
+                    !left_out.contains(id) && found.iter().any(|other| left_out.contains(other))
+                })
+                .map(|(id, _)| *id)
+                .collect();
+            if reached.is_empty() {
+                break;
+            }
+            left_out.extend(reached);
+        }
+        globals.retain(|global| !left_out.contains(global));
+    }
     match lus_kernel::check(cx.store(), cx.signature(), run.check_info(), &globals) {
         Ok(()) => Vec::new(),
         Err(refusals) => {
