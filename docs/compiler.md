@@ -37,6 +37,8 @@ source files
                                  3.4 casts, decreases _
   -> core passes                 universes, positivity, termination,
                                  may-not-end, usage per path, erased inference
+  -> kernel                      a second checker over the core, only on a run
+                                 with no error; infers nothing (section 3)
   ---------------------------------------------------------- `lus check` stops here
   -> erase                       drop 0 binders and erased definitions
   -> monomorphize + layout       Type binders and closure structs
@@ -113,6 +115,23 @@ Three IRs and no more:
   hypotheses that were read, by name: it turns "prove this" into "bring this
   lemma into scope".
 
+**The kernel.** A second checker runs over the core after the passes and
+infers nothing. It is given the type and body of every global, the telescopes,
+the marks of every binder, the erased and may-not-end tables, the branches of
+every `match`, the evidence of every decided hole and the cells of every
+`Join`, and it checks each against `lang.md`: the body has the type, the
+telescopes are well formed and positive, the uses of a binder fit its mark,
+the tables are closed under 2.8, the branches are exactly the constructors
+that fit by 2.6, a certificate refutes the negation of its goal, a `NoSize`
+holds by 3.3. Field counts, sizes and heads are read again from the
+telescopes, never from a cache. Its one answer is yes, or a list of refusals,
+each with the term it stopped at and why; a limit of depth or steps is a
+refusal too. `lus check` runs it only on a run with no other error (`lang.md`
+8), and `lus build` and `lus run` compile only what it accepted. There is no
+flag to skip it. A refusal is LUS7001, and the message says the program is
+not wrong. The kernel is a crate of its own, built without reading the passes
+of `lus_core`, so that the two agree only when both are right.
+
 ## 4. The backend
 
 Proven facts become LLVM flags and attributes. Each one is only as true as the
@@ -157,8 +176,13 @@ One crate per trust level:
 - `lus_syntax`: lexer, parser, AST.
 - `lus_core`: terms, values, evaluation, conversion, the core passes, the
   checker of arithmetic certificates. It depends on nothing else here, not
-  even on `lus_diag`, so it can become the kernel. A term carries an origin
-  number, and the driver maps it to a span.
+  even on `lus_diag`. A term carries an origin number, and the driver maps
+  it to a span.
+- `lus_kernel`: the second checker. It depends on `lus_core` for the data
+  only (terms, signature, evidence, the checker's answers) and on
+  `num-bigint`, and shares no code with the passes of `lus_core`: its own
+  evaluation, conversion, typing, levels, positivity, ending, `match`,
+  certificates, size and marks. It answers with data, not diagnostics.
 - `lus_elab`: module graph, top-level names, elaboration, unification.
 - `lus_decide`: arithmetic search, congruence closure, `NoSize`.
 - `lus_backend`: erasure, monomorphization, layout, runtime IR, LLVM IR.
