@@ -2,19 +2,28 @@
 //! found by a first-order unification of their result indices, and the check
 //! of each branch under the definitions that unification learned. A
 //! constructor that does not fit has no branch, and every other one has one.
+//!
+//! The unification is also the one `lang.md` 3.3 asks whether two
+//! constructors have result types that unify, so `size.rs` calls it with the
+//! fields of both constructors as the only variables it may solve.
 
-use lus_core::ids::{CtorId, Lvl, MatchId, Origin};
+use std::collections::{BTreeMap, HashSet};
 
-use crate::typing::Context;
-use crate::value::Value;
+use lus_core::ids::{CtorId, Lvl, MatchId, Origin, TypeConId};
+use lus_core::term::{BranchData, MatchData, Term};
+use num_bigint::BigUint;
+
+use crate::eval::{self, binders, ctor_shape, enter, eval, fresh, leave, whnf};
+use crate::typing::{self, Context, Local};
+use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
 /// Whether a constructor fits the indices of a scrutinee's type.
 #[derive(Clone, Debug)]
 pub enum Fit {
-    /// It fits. Each pair is a local of the context, by level, that the
-    /// unification bound, and what it was bound to. A branch defines them for
-    /// its extent.
+    /// It fits. Each pair is a variable the unification bound, by level (a
+    /// local of the context, or a field of the constructor at the levels after
+    /// it), and what it was bound to. A branch defines them for its extent.
     Fits(Vec<(Lvl, Value)>),
     /// It does not fit: a constructor against another, a literal against a
     /// constructor it is not, or a variable against a term that holds it.
@@ -23,44 +32,673 @@ pub enum Fit {
 
 /// Whether the constructor `ctor` fits a scrutinee of type `ty`, in `cx`.
 /// `ty` is in weak head normal form: the type former applied to its
-/// parameters and indices. It is not built yet and refuses with
-/// `Why::NotBuilt`.
+/// parameters and indices. The fields of the constructor are the variables
+/// at the levels right after the context, as a branch binds them.
 pub fn fits(kernel: &mut Kernel, cx: &Context, ty: &Value, ctor: CtorId) -> Result<Fit, Refusal> {
-    let _ = (cx, ty, ctor);
-    Err(kernel.refuse(Origin::CHECKER, Why::NotBuilt))
+    let ValueKind::TypeCon(type_con, args) = ty.kind() else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let shape = Shape::of(kernel, *type_con, args, ctor, Origin::CHECKER)?;
+    let depth = cx.depth();
+    let fields = fresh(depth, shape.fields);
+    let results = result_indices(kernel, ctor, &shape.params, &fields)?;
+    let equations: Vec<(Value, Value)> = shape.indices.iter().cloned().zip(results).collect();
+    let limit = depth.0.saturating_add(count(shape.fields));
+    let solvable = |lvl: Lvl| lvl.0 < limit;
+    match unify(kernel, Lvl(limit), equations, &solvable)? {
+        Unified::Solved(bindings) => Ok(Fit::Fits(bindings)),
+        Unified::Clash => Ok(Fit::NoFit),
+    }
 }
 
-/// The type of the `match` `id` in `cx`: the motive at the scrutinee, once
-/// the branches are exactly the constructors that fit (`Why::Coverage` else)
-/// and each one checks. It is not built yet and refuses with
-/// `Why::NotBuilt`.
-pub fn type_of_match(kernel: &mut Kernel, cx: &Context, id: MatchId) -> Result<Value, Refusal> {
-    let _ = (cx, id);
-    Err(kernel.refuse(Origin::CHECKER, Why::NotBuilt))
+/// The type of the `match` `id` in `cx`, whose scrutinee has the type
+/// `scrutinee_ty`: the motive at the scrutinee, once the branches are exactly
+/// the constructors that fit, in constructor order and each once
+/// (`Why::Coverage` else), and each branch checks against the motive at its
+/// constructor. A refusal that belongs to the whole `match` stands at `at`.
+pub fn type_of_match(
+    kernel: &mut Kernel,
+    cx: &Context,
+    id: MatchId,
+    scrutinee_ty: &Value,
+    at: Origin,
+) -> Result<Value, Refusal> {
+    let Some(data) = kernel.store.match_data(id) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let scrutinee = eval(kernel, cx.env(), data.scrutinee)?;
+    let ty = whnf(kernel, scrutinee_ty)?;
+    match data.type_con {
+        None => tuple_match(kernel, cx, &data, &scrutinee, &ty, at)?,
+        Some(type_con) => ctor_match(kernel, cx, &data, type_con, &scrutinee, &ty, at)?,
+    }
+    eval(kernel, &cx.env().push(scrutinee), data.motive)
+}
+
+// ---- the branches ---------------------------------------------------------------
+
+/// A `match` on a value of an inductive type: the branches against the
+/// constructors that fit, then each branch and the catch-all.
+fn ctor_match(
+    kernel: &mut Kernel,
+    cx: &Context,
+    data: &MatchData,
+    type_con: TypeConId,
+    scrutinee: &Value,
+    ty: &Value,
+    at: Origin,
+) -> Result<(), Refusal> {
+    let ValueKind::TypeCon(found, args) = ty.kind() else {
+        return Err(kernel.refuse_at(data.scrutinee, Why::Mismatch));
+    };
+    if *found != type_con {
+        return Err(kernel.refuse_at(data.scrutinee, Why::Mismatch));
+    }
+    let Some(ctors) = kernel
+        .signature
+        .type_con(type_con)
+        .map(|decl| decl.ctors.clone())
+    else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let mut fitting: Vec<(CtorId, Vec<(Lvl, Value)>)> = Vec::new();
+    for &ctor in &ctors {
+        if let Fit::Fits(bindings) = fits(kernel, cx, ty, ctor)? {
+            fitting.push((ctor, bindings));
+        }
+    }
+    let branches = kernel.store.branches(data.branches).to_vec();
+    let order = |ctor: CtorId| ctors.iter().position(|&each| each == ctor);
+    // The branches name constructors that fit, in the order the type declares
+    // them, each once; with no catch-all, every constructor that fits.
+    let mut last: Option<usize> = None;
+    for branch in &branches {
+        let Some(ctor) = branch.ctor else {
+            return Err(kernel.refuse(at, Why::Malformed));
+        };
+        let Some(place) = order(ctor) else {
+            return Err(kernel.refuse(at, Why::Coverage(ctor)));
+        };
+        if last.is_some_and(|last| place <= last) {
+            return Err(kernel.refuse(at, Why::Coverage(ctor)));
+        }
+        if !fitting.iter().any(|(each, _)| *each == ctor) {
+            return Err(kernel.refuse(at, Why::Coverage(ctor)));
+        }
+        last = Some(place);
+    }
+    if data.default.is_none()
+        && let Some((missing, _)) = fitting
+            .iter()
+            .find(|(ctor, _)| !branches.iter().any(|branch| branch.ctor == Some(*ctor)))
+    {
+        return Err(kernel.refuse(at, Why::Coverage(*missing)));
+    }
+    let params: Vec<Value> = match kernel.signature.type_con(type_con) {
+        Some(decl) => {
+            let count = kernel.store.telescope_len(decl.params) as usize;
+            args.iter().take(count).cloned().collect()
+        }
+        None => return Err(kernel.refuse(at, Why::Malformed)),
+    };
+    for branch in &branches {
+        let Some(bindings) = branch
+            .ctor
+            .and_then(|ctor| fitting.iter().find(|(each, _)| *each == ctor))
+            .map(|(_, bindings)| bindings.clone())
+        else {
+            return Err(kernel.refuse(at, Why::Malformed));
+        };
+        ctor_branch(kernel, cx, data, branch, &params, scrutinee, bindings, at)?;
+    }
+    if let Some(default) = data.default {
+        // The catch-all takes the scrutinee as it is and refines nothing
+        // (`lang.md` 2.6).
+        let expected = eval(kernel, &cx.env().push(scrutinee.clone()), data.motive)?;
+        typing::check(kernel, cx, default, &expected)?;
+    }
+    Ok(())
+}
+
+/// One branch of a constructor: its body, under the fields and with the
+/// context refined by what the unification bound, against the motive at the
+/// constructor applied to the parameters and the fields.
+#[allow(clippy::too_many_arguments)]
+fn ctor_branch(
+    kernel: &mut Kernel,
+    cx: &Context,
+    data: &MatchData,
+    branch: &BranchData,
+    params: &[Value],
+    scrutinee: &Value,
+    bindings: Vec<(Lvl, Value)>,
+    at: Origin,
+) -> Result<(), Refusal> {
+    let Some(ctor) = branch.ctor else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let Some(field_telescope) = kernel.signature.ctor(ctor).map(|decl| decl.fields) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let field_binders = binders(kernel, &Telescope::of_term(Env::new(), field_telescope), at)?;
+    // A branch may name fewer fields than the constructor has, and the
+    // declared names stand in; it never names more.
+    if branch.names.len() as usize > field_binders.len() {
+        return Err(kernel.refuse(at, Why::Malformed));
+    }
+    let depth = cx.depth();
+    let mut map: BTreeMap<Lvl, Value> = BTreeMap::new();
+    for (lvl, value) in bindings {
+        map.insert(lvl, value);
+    }
+    let fields: Vec<Value> = fresh(depth, field_binders.len())
+        .into_iter()
+        .enumerate()
+        .map(|(at, var)| {
+            let lvl = Lvl(depth.0.saturating_add(count(at)));
+            map.get(&lvl).cloned().unwrap_or(var)
+        })
+        .collect();
+    let mut params_now = Vec::with_capacity(params.len());
+    for param in params {
+        params_now.push(eval::substitute(kernel, param, &map)?);
+    }
+    let mut ctor_args = params_now.clone();
+    ctor_args.extend(fields.iter().cloned());
+    let taken = eval::apply(
+        kernel,
+        &Value::new(ValueKind::Ctor(ctor, Vec::new())),
+        ctor_args,
+        at,
+    )?;
+    // The scrutinee is this constructor for the extent of the branch, when it
+    // is a variable of the context: a binding teaches the checker that `v` is
+    // its constructor applied to its fields (`lang.md` 2.10).
+    define_scrutinee(kernel, cx, data, scrutinee, &taken, &mut map)?;
+    let outer = refine(kernel, cx, &map)?;
+    let expected = eval(kernel, &outer.env().push(taken), data.motive)?;
+    let mut inner = outer;
+    let env = Env::new().extend(&params_now);
+    for (at_field, binder) in field_binders.iter().enumerate() {
+        let before = fields.get(..at_field).unwrap_or(&[]);
+        let ty = eval(kernel, &env.extend(before), binder.ty)?;
+        let ty = eval::substitute(kernel, &ty, &map)?;
+        let lvl = Lvl(depth.0.saturating_add(count(at_field)));
+        inner = inner.push(Local {
+            ty,
+            mark: binder.mark,
+            definition: map.get(&lvl).cloned(),
+        });
+    }
+    typing::check(kernel, &inner, branch.body, &expected)
+}
+
+/// A `match` on a tuple: one branch, which binds every field, checked against
+/// the motive at the tuple of its fields.
+fn tuple_match(
+    kernel: &mut Kernel,
+    cx: &Context,
+    data: &MatchData,
+    scrutinee: &Value,
+    ty: &Value,
+    at: Origin,
+) -> Result<(), Refusal> {
+    let ValueKind::TupleTy(telescope, _) = ty.kind() else {
+        return Err(kernel.refuse_at(data.scrutinee, Why::Mismatch));
+    };
+    let branches = kernel.store.branches(data.branches).to_vec();
+    let ([branch], None) = (branches.as_slice(), data.default) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let list = binders(kernel, telescope, at)?;
+    // The body stands under one variable for each name, so the names are
+    // exactly the fields of the tuple.
+    if branch.ctor.is_some() || branch.names.len() as usize != list.len() {
+        return Err(kernel.refuse(at, Why::Malformed));
+    }
+    let depth = cx.depth();
+    let fields = fresh(depth, list.len());
+    let tuple = Value::new(ValueKind::Tuple(fields.clone()));
+    let mut map = BTreeMap::new();
+    define_scrutinee(kernel, cx, data, scrutinee, &tuple, &mut map)?;
+    let outer = refine(kernel, cx, &map)?;
+    let expected = eval(kernel, &outer.env().push(tuple), data.motive)?;
+    let mut inner = outer;
+    for (at_field, binder) in list.iter().enumerate() {
+        let before = fields.get(..at_field).unwrap_or(&[]);
+        let ty = eval::binder_type(kernel, telescope, binder, before)?;
+        let ty = eval::substitute(kernel, &ty, &map)?;
+        inner = inner.push(Local {
+            ty,
+            mark: binder.mark,
+            definition: None,
+        });
+    }
+    typing::check(kernel, &inner, branch.body, &expected)
+}
+
+/// Adds to `map` the definition of the scrutinee as `taken`, when the
+/// scrutinee is a local of the context: a variable, or the binding with no
+/// name that a scrutinee which is not a name becomes (`lang.md` 2.6). Each
+/// branch refines it to the constructor it takes.
+fn define_scrutinee(
+    kernel: &mut Kernel,
+    cx: &Context,
+    data: &MatchData,
+    scrutinee: &Value,
+    taken: &Value,
+    map: &mut BTreeMap<Lvl, Value>,
+) -> Result<(), Refusal> {
+    let named = match kernel.store.term(data.scrutinee) {
+        Some(Term::Var(ix)) => Lvl::of_index(cx.depth(), ix),
+        _ => None,
+    };
+    let bare = match scrutinee.kind() {
+        ValueKind::Var(lvl, spine) if spine.is_empty() => Some(*lvl),
+        _ => None,
+    };
+    let Some(lvl) = named.or(bare) else {
+        return Ok(());
+    };
+    if lvl >= cx.depth() || map.contains_key(&lvl) {
+        return Ok(());
+    }
+    let taken = eval::substitute(kernel, taken, map)?;
+    bind(kernel, map, lvl, taken)
+}
+
+/// The context `cx` with the locals of `map` defined to what it gives them,
+/// and every other type and definition read again under those definitions.
+fn refine(
+    kernel: &mut Kernel,
+    cx: &Context,
+    map: &BTreeMap<Lvl, Value>,
+) -> Result<Context, Refusal> {
+    let depth = cx.depth();
+    // A local that an earlier branch defined may mention variables bound
+    // after it (its fields), so every local is read again, not only the ones
+    // after the lowest bound level.
+    if !map.keys().any(|lvl| *lvl < depth) {
+        return Ok(cx.clone());
+    }
+    let mut refined = Context::new().with_position(cx.position());
+    for level in 0..depth.0 {
+        let Some(local) = cx.at_level(Lvl(level)).cloned() else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        let ty = eval::substitute(kernel, &local.ty, map)?;
+        let definition = match (map.get(&Lvl(level)), &local.definition) {
+            (Some(value), _) => Some(value.clone()),
+            (None, Some(value)) => Some(eval::substitute(kernel, value, map)?),
+            (None, None) => None,
+        };
+        refined = refined.push(Local {
+            ty,
+            mark: local.mark,
+            definition,
+        });
+    }
+    Ok(refined)
+}
+
+// ---- the unification ------------------------------------------------------------
+
+/// What a unification of indices ends with.
+#[derive(Clone, Debug)]
+pub(crate) enum Unified {
+    /// No equation clashed. The variables it bound, each with its value; an
+    /// equation no rule decides binds nothing and stays open.
+    Solved(Vec<(Lvl, Value)>),
+    /// Two different constructors met, or a variable met a term that holds it
+    /// under constructors: the two sides can never be equal.
+    Clash,
+}
+
+/// Unifies each pair of `equations`, left to right, by the five rules of
+/// `lang.md` 2.6: a variable that `solvable` accepts, against a term that
+/// does not mention it, is solved, on either side; two applications of one
+/// constructor give an equation for each pair of fields; two different
+/// constructors clash; a variable against a term that has it under
+/// constructors clashes; two equal sides are dropped. A closed `Nat` counts as
+/// `zero` or `succ`. An equation no rule fits is left open. `depth` is above
+/// every variable the values mention, for the conversions it asks.
+pub(crate) fn unify(
+    kernel: &mut Kernel,
+    depth: Lvl,
+    equations: Vec<(Value, Value)>,
+    solvable: &dyn Fn(Lvl) -> bool,
+) -> Result<Unified, Refusal> {
+    let mut map: BTreeMap<Lvl, Value> = BTreeMap::new();
+    let mut order: Vec<Lvl> = Vec::new();
+    // A stack whose top is the next equation, so the equations that two
+    // constructors give are taken before the ones after them.
+    let mut work: Vec<(Value, Value)> = equations.into_iter().rev().collect();
+    let mut steps: u64 = 0;
+    while let Some((left, right)) = work.pop() {
+        steps += 1;
+        if steps > eval::MAX_UNFOLDINGS {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Limit));
+        }
+        let left = eval::substitute(kernel, &left, &map)?;
+        let right = eval::substitute(kernel, &right, &map)?;
+        let left = whnf(kernel, &left)?;
+        let right = whnf(kernel, &right)?;
+        if crate::conv::conv(kernel, depth, &left, &right)? {
+            continue;
+        }
+        let mut decided = false;
+        for (var, term) in [(&right, &left), (&left, &right)] {
+            let Some(lvl) = variable(var, solvable) else {
+                continue;
+            };
+            if !mentions(term, lvl) {
+                bind(kernel, &mut map, lvl, term.clone())?;
+                order.push(lvl);
+                decided = true;
+                break;
+            }
+            if rigid(kernel, term, lvl)? {
+                return Ok(Unified::Clash);
+            }
+        }
+        if decided {
+            continue;
+        }
+        match split(kernel, &left, &right)? {
+            Split::Clash => return Ok(Unified::Clash),
+            Split::Open => {}
+            Split::Pairs(pairs) => work.extend(pairs.into_iter().rev()),
+        }
+    }
+    let solved = order
+        .into_iter()
+        .filter_map(|lvl| map.get(&lvl).map(|value| (lvl, value.clone())))
+        .collect();
+    Ok(Unified::Solved(solved))
+}
+
+/// The level of a value that is a bare variable the unification may solve.
+fn variable(value: &Value, solvable: &dyn Fn(Lvl) -> bool) -> Option<Lvl> {
+    match value.kind() {
+        ValueKind::Var(lvl, spine) if spine.is_empty() && solvable(*lvl) => Some(*lvl),
+        _ => None,
+    }
+}
+
+/// Binds `lvl` to `value` in a substitution that stays idempotent: what was
+/// bound before is read again with the new binding in it.
+fn bind(
+    kernel: &mut Kernel,
+    map: &mut BTreeMap<Lvl, Value>,
+    lvl: Lvl,
+    value: Value,
+) -> Result<(), Refusal> {
+    let one: BTreeMap<Lvl, Value> = BTreeMap::from([(lvl, value.clone())]);
+    let earlier: Vec<Lvl> = map.keys().copied().collect();
+    for key in earlier {
+        if let Some(bound) = map.get(&key).cloned() {
+            let bound = eval::substitute(kernel, &bound, &one)?;
+            map.insert(key, bound);
+        }
+    }
+    map.insert(lvl, value);
+    Ok(())
+}
+
+/// What two sides in weak head normal form give when neither is a variable to
+/// solve.
+enum Split {
+    Clash,
+    Open,
+    Pairs(Vec<(Value, Value)>),
+}
+
+fn split(kernel: &mut Kernel, left: &Value, right: &Value) -> Result<Split, Refusal> {
+    use ValueKind as V;
+    let succ = kernel.signature.builtins().succ;
+    let found = match (left.kind(), right.kind()) {
+        (V::Ctor(one, a), V::Ctor(other, b)) => {
+            if one != other {
+                return Ok(Split::Clash);
+            }
+            match (fields_of(kernel, *one, a), fields_of(kernel, *other, b)) {
+                (Some(a), Some(b)) if a.len() == b.len() => {
+                    Split::Pairs(a.iter().cloned().zip(b.iter().cloned()).collect())
+                }
+                _ => Split::Open,
+            }
+        }
+        (V::Nat(one), V::Nat(other)) => {
+            if one == other {
+                Split::Pairs(Vec::new())
+            } else {
+                Split::Clash
+            }
+        }
+        (V::Nat(number), V::Ctor(id, args)) | (V::Ctor(id, args), V::Nat(number)) => {
+            if Some(*id) != succ {
+                return Ok(Split::Open);
+            }
+            // `zero` is always the literal `0`, so the constructor is `succ`.
+            let Some([pred]) = fields_of(kernel, *id, args) else {
+                return Ok(Split::Open);
+            };
+            if *number == BigUint::ZERO {
+                return Ok(Split::Clash);
+            }
+            let less = Value::new(V::Nat(number - 1u32));
+            if matches!(left.kind(), V::Nat(_)) {
+                Split::Pairs(vec![(less, pred.clone())])
+            } else {
+                Split::Pairs(vec![(pred.clone(), less)])
+            }
+        }
+        (V::Tuple(a), V::Tuple(b)) if a.len() == b.len() => {
+            Split::Pairs(a.iter().cloned().zip(b.iter().cloned()).collect())
+        }
+        _ => Split::Open,
+    };
+    Ok(found)
+}
+
+/// The fields of a constructor applied to the parameters of its type and all
+/// its fields; `None` when it is not applied to all of them.
+fn fields_of<'v>(kernel: &Kernel, ctor: CtorId, args: &'v [Value]) -> Option<&'v [Value]> {
+    let (params, fields) = ctor_shape(kernel, ctor)?;
+    if args.len() != params + fields {
+        return None;
+    }
+    args.get(params..)
+}
+
+/// True when `lvl` stands in `term` under constructors only, so no value of
+/// the variable can make the two equal.
+fn rigid(kernel: &mut Kernel, term: &Value, lvl: Lvl) -> Result<bool, Refusal> {
+    enter(kernel, Origin::CHECKER)?;
+    let found = rigid_in(kernel, term, lvl);
+    leave(kernel);
+    found
+}
+
+fn rigid_in(kernel: &mut Kernel, term: &Value, lvl: Lvl) -> Result<bool, Refusal> {
+    let term = whnf(kernel, term)?;
+    let parts: Vec<Value> = match term.kind() {
+        ValueKind::Var(found, spine) => return Ok(*found == lvl && spine.is_empty()),
+        ValueKind::Ctor(ctor, args) => match fields_of(kernel, *ctor, args) {
+            Some(fields) => fields.to_vec(),
+            None => return Ok(false),
+        },
+        ValueKind::Tuple(fields) => fields.clone(),
+        _ => return Ok(false),
+    };
+    for part in &parts {
+        if rigid(kernel, part, lvl)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// True when the variable `lvl` occurs anywhere in `value`: in its spines,
+/// its arguments, or the environments of its closures. The walk keeps its own
+/// stack and visits a shared part once.
+pub(crate) fn mentions(value: &Value, lvl: Lvl) -> bool {
+    enum Item {
+        Value(Value),
+        Env(Env),
+    }
+    let mut seen: HashSet<usize> = HashSet::new();
+    let mut stack = vec![Item::Value(value.clone())];
+    let push_spine = |stack: &mut Vec<Item>, spine: &[Elim]| {
+        for elim in spine {
+            match elim {
+                Elim::App(args) => stack.extend(args.iter().cloned().map(Item::Value)),
+                Elim::Proj(_) => {}
+                Elim::Match(_, env) => stack.push(Item::Env(env.clone())),
+            }
+        }
+    };
+    let push_closure = |stack: &mut Vec<Item>, closure: &Closure| match closure {
+        Closure::Term { env, .. } => stack.push(Item::Env(env.clone())),
+        Closure::Value { value, .. } => stack.push(Item::Value(value.clone())),
+    };
+    while let Some(item) = stack.pop() {
+        match item {
+            Item::Env(env) => {
+                let mut at = env;
+                while let Some((value, rest)) = at.split() {
+                    if !seen.insert(at.address()) {
+                        break;
+                    }
+                    stack.push(Item::Value(value.clone()));
+                    let rest = rest.clone();
+                    at = rest;
+                }
+            }
+            Item::Value(value) => {
+                if !seen.insert(value.address()) {
+                    continue;
+                }
+                match value.kind() {
+                    ValueKind::Var(found, spine) => {
+                        if *found == lvl {
+                            return true;
+                        }
+                        push_spine(&mut stack, spine);
+                    }
+                    ValueKind::Global(_, spine) | ValueKind::Decided(_, spine) => {
+                        push_spine(&mut stack, spine);
+                    }
+                    ValueKind::Sort(_)
+                    | ValueKind::Nat(_)
+                    | ValueKind::U64(_)
+                    | ValueKind::Str(_) => {}
+                    ValueKind::Pi(telescope, closure) | ValueKind::Lam(telescope, closure) => {
+                        stack.push(Item::Env(telescope.env.clone()));
+                        push_closure(&mut stack, closure);
+                    }
+                    ValueKind::TupleTy(telescope, _) => {
+                        stack.push(Item::Env(telescope.env.clone()));
+                    }
+                    ValueKind::Tuple(args)
+                    | ValueKind::TypeCon(_, args)
+                    | ValueKind::Ctor(_, args) => {
+                        stack.extend(args.iter().cloned().map(Item::Value));
+                    }
+                    ValueKind::Fix(_, env, spine) => {
+                        stack.push(Item::Env(env.clone()));
+                        push_spine(&mut stack, spine);
+                    }
+                    ValueKind::Join(joined) => {
+                        stack.push(Item::Value(joined.record.clone()));
+                        stack.push(Item::Value(joined.ptr.clone()));
+                        stack.push(Item::Value(joined.state.clone()));
+                        stack.extend(joined.perms.iter().cloned().map(Item::Value));
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+// ---- constructors -------------------------------------------------------------
+
+/// A type former applied to its arguments, split for one of its
+/// constructors: the parameters, the indices, and how many fields the
+/// constructor has.
+struct Shape {
+    params: Vec<Value>,
+    indices: Vec<Value>,
+    fields: usize,
+}
+
+impl Shape {
+    fn of(
+        kernel: &mut Kernel,
+        type_con: TypeConId,
+        args: &[Value],
+        ctor: CtorId,
+        at: Origin,
+    ) -> Result<Shape, Refusal> {
+        let store = kernel.store;
+        let found = kernel.signature.ctor(ctor).and_then(|decl| {
+            let owner = kernel.signature.type_con(decl.type_con)?;
+            let params = store.telescope(owner.params)?.len();
+            let indices = store.telescope(owner.indices)?.len();
+            let fields = store.telescope(decl.fields)?.len();
+            let fits = decl.type_con == type_con && args.len() == params + indices;
+            fits.then_some((params, fields))
+        });
+        let Some((params, fields)) = found else {
+            return Err(kernel.refuse(at, Why::Malformed));
+        };
+        Ok(Shape {
+            params: args.get(..params).unwrap_or(&[]).to_vec(),
+            indices: args.get(params..).unwrap_or(&[]).to_vec(),
+            fields,
+        })
+    }
+}
+
+/// The result indices of `ctor` at these parameters and fields.
+pub(crate) fn result_indices(
+    kernel: &mut Kernel,
+    ctor: CtorId,
+    params: &[Value],
+    fields: &[Value],
+) -> Result<Vec<Value>, Refusal> {
+    let Some(range) = kernel.signature.ctor(ctor).map(|decl| decl.result_indices) else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let env = Env::new().extend(params).extend(fields);
+    let terms = kernel.store.terms(range);
+    let mut values = Vec::with_capacity(terms.len());
+    for &term in terms {
+        values.push(eval(kernel, &env, term)?);
+    }
+    Ok(values)
+}
+
+/// A length as a level offset. No context is `u32::MAX` deep.
+fn count(length: usize) -> u32 {
+    u32::try_from(length).unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    use crate::testing::Program;
-    use crate::value::ValueKind;
-
     #[test]
-    fn matching_is_not_built_yet() {
-        let program = Program::new();
-        let mut kernel = program.kernel();
-        let cx = Context::new();
-        let ty = Value::new(ValueKind::U64(0));
-        let refused = fits(&mut kernel, &cx, &ty, CtorId::new(0));
-        assert_eq!(
-            refused.err().map(|refusal| refusal.why),
-            Some(Why::NotBuilt)
-        );
-        let refused = type_of_match(&mut kernel, &cx, MatchId::new(0));
-        assert_eq!(
-            refused.err().map(|refusal| refusal.why),
-            Some(Why::NotBuilt)
-        );
+    fn a_variable_is_found_in_a_spine_and_in_an_environment() {
+        let var = Value::var(Lvl(3));
+        let other = Value::var(Lvl(4));
+        assert!(mentions(&var, Lvl(3)));
+        assert!(!mentions(&other, Lvl(3)));
+        let applied = Value::new(ValueKind::Var(Lvl(4), vec![Elim::App(vec![var.clone()])]));
+        assert!(mentions(&applied, Lvl(3)));
+        let tuple = Value::new(ValueKind::Tuple(vec![other.clone(), var]));
+        assert!(mentions(&tuple, Lvl(3)));
+        assert!(!mentions(&Value::new(ValueKind::U64(3)), Lvl(3)));
     }
 }

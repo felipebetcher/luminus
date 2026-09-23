@@ -134,13 +134,6 @@ fn place(kernel: &Kernel, term: TermId) -> Origin {
     kernel.store.origin(term).unwrap_or(Origin::CHECKER)
 }
 
-/// True when a refusal only says that the rule it comes from is not checked
-/// yet. The functions of `matching.rs`, `arith.rs` and `size.rs` answer so
-/// until they are built, and typing goes on without what they would check.
-fn not_built(refusal: &Refusal) -> bool {
-    refusal.why == Why::NotBuilt
-}
-
 /// The type of `term` in `cx`, after its subterms are checked.
 pub fn type_of(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<Value, Refusal> {
     let at = place(kernel, term);
@@ -431,7 +424,17 @@ fn app_type(
     at: Origin,
 ) -> Result<Value, Refusal> {
     let store = kernel.store;
-    let fun_ty = type_of(kernel, cx, fun)?;
+    // A decided hole applied to the locals of its site has its evidence
+    // checked there, with the arguments in its goal and hypotheses, so the
+    // refinements of the site count.
+    let hole = match store.term(fun) {
+        Some(Term::Decided(id)) => Some(id),
+        _ => None,
+    };
+    let fun_ty = match hole {
+        Some(id) => decided_goal(kernel, id, place(kernel, fun))?,
+        None => type_of(kernel, cx, fun)?,
+    };
     let fun_ty = whnf(kernel, &fun_ty)?;
     let ValueKind::Pi(telescope, closure) = fun_ty.kind() else {
         return Err(kernel.refuse(at, Why::Arity));
@@ -446,6 +449,9 @@ fn app_type(
         let expected = binder_type(kernel, telescope, binder, &values)?;
         check(kernel, &cx.under(binder.mark), arg, &expected)?;
         values.push(eval(kernel, cx.env(), arg)?);
+    }
+    if let Some(id) = hole {
+        arith::check_evidence_at(kernel, cx, id, &values, place(kernel, fun))?;
     }
     open(kernel, closure, &values, at)
 }
@@ -642,12 +648,9 @@ fn memory_field(
         .map(|at| Value::var(Lvl(first.0.saturating_add(at))))
         .collect();
     let ty = eval(kernel, &env.extend(&unread), binder.ty)?;
-    match size::no_size(kernel, depth, &ty, &[]) {
-        Ok(true) => Err(kernel.refuse(at, Why::Malformed)),
-        Ok(false) => Ok(ty),
-        // Whether the type has a size is not checked here yet.
-        Err(refusal) if not_built(&refusal) => Ok(ty),
-        Err(refusal) => Err(refusal),
+    match size::no_size(kernel, depth, &ty, &[])? {
+        true => Err(kernel.refuse(at, Why::Malformed)),
+        false => Ok(ty),
     }
 }
 
@@ -837,21 +840,12 @@ fn match_type(
     };
     let scrutinee_ty = type_of(kernel, cx, data.scrutinee)?;
     let motive_cx = cx.erased().push(Local {
-        ty: scrutinee_ty,
+        ty: scrutinee_ty.clone(),
         mark: Mark::Erased,
         definition: None,
     });
     is_type(kernel, &motive_cx, data.motive)?;
-    match matching::type_of_match(kernel, cx, id) {
-        Ok(ty) => Ok(ty),
-        // The branches are not checked here yet; the type is still the
-        // motive at the scrutinee.
-        Err(refusal) if not_built(&refusal) => {
-            let scrutinee = eval(kernel, cx.env(), data.scrutinee)?;
-            eval(kernel, &cx.env().push(scrutinee), data.motive)
-        }
-        Err(refusal) => Err(refusal),
-    }
+    matching::type_of_match(kernel, cx, id, &scrutinee_ty, at)
 }
 
 /// A local function or loop: its binders and result are types, and its body
@@ -893,16 +887,17 @@ fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<
 /// A decided hole: its goal is a closed type, and its type is the goal. The
 /// evidence is checked by `arith.rs`.
 fn decided_type(kernel: &mut Kernel, id: DecidedId, at: Origin) -> Result<Value, Refusal> {
+    let goal = decided_goal(kernel, id, at)?;
+    arith::check_evidence(kernel, id, at)?;
+    Ok(goal)
+}
+
+/// The goal of a decided hole, once it is a closed type.
+fn decided_goal(kernel: &mut Kernel, id: DecidedId, at: Origin) -> Result<Value, Refusal> {
     let Some(data) = kernel.store.decided(id) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
     is_type(kernel, &Context::new().erased(), data.goal)?;
-    match arith::check_evidence(kernel, id) {
-        Ok(()) => {}
-        // The evidence is not checked here yet.
-        Err(refusal) if not_built(&refusal) => {}
-        Err(refusal) => return Err(refusal),
-    }
     eval(kernel, &Env::new(), data.goal)
 }
 
@@ -924,6 +919,9 @@ fn join_type(kernel: &mut Kernel, cx: &Context, id: JoinId, at: Origin) -> Resul
     let named = cx.erased();
     is_type(kernel, &named, data.record)?;
     let record = eval(kernel, cx.env(), data.record)?;
+    if size::cells(kernel, cx.depth(), &record, at)? != store.numbers(data.cells) {
+        return Err(kernel.refuse(at, Why::Cells));
+    }
     let ptr_ty = Value::new(ValueKind::Global(
         ptr,
         vec![Elim::App(vec![record.clone()])],
@@ -932,7 +930,6 @@ fn join_type(kernel: &mut Kernel, cx: &Context, id: JoinId, at: Origin) -> Resul
     let address = eval(kernel, cx.env(), data.ptr)?;
     let state_ty = Value::new(ValueKind::TypeCon(cell_state, vec![record.clone()]));
     check(kernel, &named, data.state, &state_ty)?;
-    let state = eval(kernel, cx.env(), data.state)?;
 
     let perms = store.terms(data.perms);
     let cells = store.numbers(data.cells);
@@ -970,21 +967,7 @@ fn join_type(kernel: &mut Kernel, cx: &Context, id: JoinId, at: Origin) -> Resul
         }
         part.get_or_insert(field_part);
     }
-    match size::type_of_join(kernel, cx, id) {
-        Ok(ty) => Ok(ty),
-        // The cells, and the state each permission is in, are not checked
-        // here yet; the type is the permission over the record.
-        Err(refusal) if not_built(&refusal) => {
-            let Some(part) = part else {
-                return Err(kernel.refuse(at, Why::Malformed));
-            };
-            Ok(Value::new(ValueKind::Global(
-                cell_perm,
-                vec![Elim::App(vec![record, address, state, part])],
-            )))
-        }
-        Err(refusal) => Err(refusal),
-    }
+    size::type_of_join(kernel, cx, id, at)
 }
 
 // ---- the signature ----------------------------------------------------------

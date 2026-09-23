@@ -1,0 +1,765 @@
+//! The evidence of decided holes (`lang.md` section 3): a certificate runs on
+//! the negation of the goal the kernel translates itself (3.1), a `Lex` case
+//! owes what it says (2.8), and a `NoSize` goal holds by the judgment of 3.3.
+//!
+//! The problem a goal is read as numbers the facts of the hypotheses first,
+//! in order, then the facts of the negated goal, then the bound of each atom
+//! `nat(x)`; an unknown is numbered when it is first met, the two facts of a
+//! `half` are stated right then, and `Eq(a, b)` is `a - b >= 0` then
+//! `b - a >= 0`. The certificates below are written against that numbering.
+
+#[allow(dead_code)]
+#[path = "refuse/fixture.rs"]
+mod fixture;
+
+use fixture::{Fx, HERE};
+use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
+use lus_core::arith::linear::{BigInt, Linear, Unknown};
+use lus_core::ids::{GlobalId, Mark, Origin, TermId};
+use lus_core::store::{Evidence, LexCase};
+use lus_kernel::typing::check_global;
+use lus_kernel::{Kernel, Refusal, Why};
+use num_bigint::BigUint;
+
+/// The fixture with `add`, `sub`, `half` of the prelude, `nat` of
+/// `machine.lus` and `Not`, known by name. The first four are declared
+/// without a body: the translation reads them by their name.
+struct Arith {
+    fx: Fx,
+    add: GlobalId,
+    sub: GlobalId,
+    half: GlobalId,
+    nat_of_u64: GlobalId,
+    not: GlobalId,
+}
+
+fn arith() -> Arith {
+    let mut fx = Fx::new();
+    let nat = fx.nat_ty();
+    let a = fx.many("a", nat);
+    let b = fx.many("b", nat);
+    let two = fx.b.pi(&[a, b], nat);
+    let add = fx.b.axiom("add", two);
+    let sub = fx.b.axiom("sub", two);
+    let n = fx.many("n", nat);
+    let one = fx.b.pi(&[n], nat);
+    let half = fx.b.axiom("half", one);
+    let u64 = fx.u64_ty();
+    let x = fx.many("x", u64);
+    let of_u64 = fx.b.pi(&[x], nat);
+    let nat_of_u64 = fx.b.axiom("nat", of_u64);
+    // Not = function (P: Type) -> Type { function (proof: P) -> Empty; };
+    let sort = fx.sort();
+    let p = fx.erased("P", sort);
+    let sort = fx.sort();
+    let not_ty = fx.b.pi(&[p], sort);
+    let p_in_proof = fx.var(0);
+    let proof = fx.erased("proof", p_in_proof);
+    let empty = fx.b.type_con(fx.empty);
+    let refutation = fx.b.pi(&[proof], empty);
+    let not_value = fx.b.lam(&[p], refutation);
+    let not = fx.define("Not", not_ty, not_value, true);
+    let builtins = fx.b.signature.builtins_mut();
+    builtins.add = Some(add);
+    builtins.sub = Some(sub);
+    builtins.half = Some(half);
+    builtins.nat_of_u64 = Some(nat_of_u64);
+    builtins.not = Some(not);
+    Arith {
+        fx,
+        add,
+        sub,
+        half,
+        nat_of_u64,
+        not,
+    }
+}
+
+impl Arith {
+    /// A lemma whose value is a hole of `goal` with this evidence and these
+    /// hypotheses, the hole at `HERE`.
+    fn lemma(
+        &mut self,
+        goal: TermId,
+        hypotheses: &[TermId],
+        evidence: Option<Evidence>,
+    ) -> GlobalId {
+        let hole = self.fx.decided(goal, hypotheses, evidence);
+        let hole = self.fx.here(hole);
+        self.fx.define("lemma", goal, hole, true)
+    }
+
+    fn verdict(&self, global: GlobalId) -> Result<(), Refusal> {
+        let info = self.fx.info();
+        let mut kernel = Kernel::new(&self.fx.b.store, &self.fx.b.signature, &info);
+        check_global(&mut kernel, global)
+    }
+
+    fn accepted(&self, global: GlobalId) {
+        assert_eq!(self.verdict(global), Ok(()));
+    }
+
+    fn refused(&self, global: GlobalId, why: Why) {
+        assert_eq!(
+            self.verdict(global)
+                .map_err(|refusal| (refusal.origin, refusal.why)),
+            Err((Origin(HERE), why))
+        );
+    }
+
+    fn call(&mut self, global: GlobalId, args: &[TermId]) -> TermId {
+        self.fx.call(global, args)
+    }
+}
+
+fn one() -> BigUint {
+    BigUint::from(1u32)
+}
+
+/// The branch ends at a fact of the problem that is a negative constant.
+fn ends_at(fact: u32) -> Certificate {
+    Certificate::End(EndAt::Negative(FactRef::Problem(fact)))
+}
+
+fn add_then(parts: &[FactRef], then: Certificate) -> Certificate {
+    Certificate::Add {
+        parts: parts.iter().map(|&part| (part, one())).collect(),
+        then: Box::new(then),
+    }
+}
+
+// ---- a certificate proves its own goal -------------------------------------------
+
+/// `function (a: Nat) -> goal(a)`, where `goal` makes the conclusion under
+/// [a].
+fn over_a(ar: &mut Arith, goal: impl FnOnce(&mut Arith) -> TermId) -> TermId {
+    let nat = ar.fx.nat_ty();
+    let a = ar.fx.erased("a", nat);
+    let conclusion = goal(ar);
+    ar.fx.b.pi(&[a], conclusion)
+}
+
+#[test]
+fn a_certificate_for_a_below_a_plus_one_checks() {
+    // The negation of `Le(a, add(a, 1))` is `a - (a + 1) - 1 >= 0`, which is
+    // `-2 >= 0`: fact 0 ends the one branch.
+    let mut ar = arith();
+    let goal = over_a(&mut ar, |ar| {
+        let a = ar.fx.var(0);
+        let one = ar.fx.lit(1);
+        let a_plus_one = ar.call(ar.add, &[a, one]);
+        ar.fx.le_of(a, a_plus_one)
+    });
+    let lemma = ar.lemma(goal, &[], Some(Evidence::Arithmetic(ends_at(0))));
+    ar.accepted(lemma);
+}
+
+#[test]
+fn the_same_certificate_on_another_goal_is_refused() {
+    // The negation of `Lt(add(a, 1), a)` is `a + 2 - a - 1 >= 0`, which is
+    // `1 >= 0` and ends nothing.
+    let mut ar = arith();
+    let goal = over_a(&mut ar, |ar| {
+        let a = ar.fx.var(0);
+        let one = ar.fx.lit(1);
+        let a_plus_one = ar.call(ar.add, &[a, one]);
+        ar.fx.lt_of(a_plus_one, a)
+    });
+    let lemma = ar.lemma(goal, &[], Some(Evidence::Arithmetic(ends_at(0))));
+    ar.refused(lemma, Why::Evidence);
+}
+
+// ---- a truncated sub is two cases ----------------------------------------------------
+
+/// `function (a: Nat, b: Nat) -> Le(sub(a, b), a)`. The unknowns are `a`,
+/// `b` and `d = sub(a, b)`; the guarded facts are `a - b >= 0` then `d = a -
+/// b`, and `b - a - 1 >= 0` then `d = 0`; fact 0 is the negated goal,
+/// `d - a - 1 >= 0`.
+fn sub_goal(ar: &mut Arith, certificate: Certificate) -> GlobalId {
+    let nat = ar.fx.nat_ty();
+    let a = ar.fx.erased("a", nat);
+    let b = ar.fx.erased("b", nat);
+    let a_in_goal = ar.fx.var(1);
+    let b_in_goal = ar.fx.var(0);
+    let difference = ar.call(ar.sub, &[a_in_goal, b_in_goal]);
+    let conclusion = ar.fx.le_of(difference, a_in_goal);
+    let goal = ar.fx.b.pi(&[a, b], conclusion);
+    ar.lemma(goal, &[], Some(Evidence::Arithmetic(certificate)))
+}
+
+/// The side where `a - b >= 0`: `d = a - b`, and the negated goal plus
+/// `a - b - d >= 0` is `-b - 1 >= 0`, which `b >= 0` ends. `guard` is the
+/// fact that is the guard.
+fn when_a_is_above(guard: FactRef) -> Certificate {
+    Certificate::Use {
+        guarded: 0,
+        guard,
+        // The derived facts after `Use` are the guard's two, after the ones
+        // already derived on this side.
+        then: Box::new(add_then(
+            &[
+                FactRef::Problem(0),
+                FactRef::Derived(2),
+                FactRef::NonNegative(Unknown(1)),
+            ],
+            Certificate::End(EndAt::Negative(FactRef::Derived(3))),
+        )),
+    }
+}
+
+/// The side where `b - a - 1 >= 0`: `d = 0`, and the negated goal plus
+/// `-d >= 0` is `-a - 1 >= 0`, which `a >= 0` ends.
+fn when_a_is_below(guard: FactRef) -> Certificate {
+    Certificate::Use {
+        guarded: 1,
+        guard,
+        then: Box::new(add_then(
+            &[
+                FactRef::Problem(0),
+                FactRef::Derived(2),
+                FactRef::NonNegative(Unknown(0)),
+            ],
+            Certificate::End(EndAt::Negative(FactRef::Derived(3))),
+        )),
+    }
+}
+
+/// The cut on `a - b` at `-1`: `-1 - (a - b) >= 0` below, which is the guard
+/// `b - a - 1 >= 0`, and `a - b >= 0` above.
+fn cut(low: Certificate, high: Certificate) -> Certificate {
+    Certificate::Split {
+        term: Linear {
+            constant: BigInt::ZERO,
+            terms: vec![
+                (Unknown(0), BigInt::from(1)),
+                (Unknown(1), BigInt::from(-1)),
+            ],
+        },
+        at: BigInt::from(-1),
+        low: Box::new(low),
+        high: Box::new(high),
+    }
+}
+
+#[test]
+fn a_truncated_sub_is_proved_on_both_of_its_cases() {
+    let mut ar = arith();
+    let certificate = cut(
+        when_a_is_below(FactRef::Derived(0)),
+        when_a_is_above(FactRef::Derived(0)),
+    );
+    // `Use` adds two facts after the cut's one, so the sum is derived fact
+    // number 3; the numbers are the same on both sides.
+    let lemma = sub_goal(&mut ar, certificate);
+    ar.accepted(lemma);
+}
+
+#[test]
+fn a_certificate_that_covers_one_case_of_a_sub_is_refused() {
+    let mut ar = arith();
+    // The low side does not read its guarded fact, so it ends nothing.
+    let certificate = cut(
+        add_then(
+            &[FactRef::Problem(0), FactRef::NonNegative(Unknown(0))],
+            Certificate::End(EndAt::Negative(FactRef::Derived(1))),
+        ),
+        when_a_is_above(FactRef::Derived(0)),
+    );
+    let lemma = sub_goal(&mut ar, certificate);
+    ar.refused(lemma, Why::Evidence);
+    // Nor may a side use the guarded fact of the other side.
+    let mut ar = arith();
+    let certificate = cut(
+        when_a_is_above(FactRef::Derived(0)),
+        when_a_is_above(FactRef::Derived(0)),
+    );
+    let lemma = sub_goal(&mut ar, certificate);
+    ar.refused(lemma, Why::Evidence);
+}
+
+// ---- hypotheses ----------------------------------------------------------------------
+
+#[test]
+fn a_hypothesis_is_numbered_before_the_negated_goal() {
+    // `function (x: Nat, y: Nat, h: Lt(x, y)) -> Le(x, y)`: fact 0 is
+    // `y - x - 1 >= 0`, fact 1 is `x - y - 1 >= 0`.
+    let mut ar = arith();
+    let nat = ar.fx.nat_ty();
+    let x = ar.fx.erased("x", nat);
+    let y = ar.fx.erased("y", nat);
+    let x_in_h = ar.fx.var(1);
+    let y_in_h = ar.fx.var(0);
+    let lt = ar.fx.lt_of(x_in_h, y_in_h);
+    let h = ar.fx.erased("h", lt);
+    let x_in_goal = ar.fx.var(2);
+    let y_in_goal = ar.fx.var(1);
+    let conclusion = ar.fx.le_of(x_in_goal, y_in_goal);
+    let goal = ar.fx.b.pi(&[x, y, h], conclusion);
+    let h_in_goal = ar.fx.var(0);
+    let certificate = add_then(
+        &[FactRef::Problem(0), FactRef::Problem(1)],
+        Certificate::End(EndAt::Negative(FactRef::Derived(0))),
+    );
+    let lemma = ar.lemma(
+        goal,
+        &[h_in_goal],
+        Some(Evidence::Arithmetic(certificate.clone())),
+    );
+    ar.accepted(lemma);
+    // Without the hypothesis the problem has one fact, and the certificate
+    // names one it does not have.
+    let mut ar = arith();
+    let nat = ar.fx.nat_ty();
+    let x = ar.fx.erased("x", nat);
+    let y = ar.fx.erased("y", nat);
+    let x_in_goal = ar.fx.var(1);
+    let y_in_goal = ar.fx.var(0);
+    let conclusion = ar.fx.le_of(x_in_goal, y_in_goal);
+    let goal = ar.fx.b.pi(&[x, y], conclusion);
+    let lemma = ar.lemma(goal, &[], Some(Evidence::Arithmetic(certificate)));
+    ar.refused(lemma, Why::Evidence);
+}
+
+#[test]
+fn an_equality_of_two_u64_states_no_fact() {
+    // `function (x: u64, y: u64, h: Eq(u64, x, y)) -> Eq(Nat, nat(x),
+    // nat(y))`. An equation at `u64` states no fact: what it says of the
+    // numbers comes as a hypothesis `Eq(Nat, nat(x), nat(y))`. So the
+    // problem is the negated goal `nat(x) - nat(y) != 0` and the two bounds,
+    // and nothing ends it.
+    let mut ar = arith();
+    let Some(eq) = ar.fx.b.signature.builtins().eq else {
+        panic!("the fixture has Eq");
+    };
+    let u64 = ar.fx.u64_ty();
+    let x = ar.fx.erased("x", u64);
+    let y = ar.fx.erased("y", u64);
+    let x_in_h = ar.fx.var(1);
+    let y_in_h = ar.fx.var(0);
+    let equal = ar.fx.type_app(eq, &[u64, x_in_h, y_in_h]);
+    let h = ar.fx.erased("h", equal);
+    let x_in_goal = ar.fx.var(2);
+    let y_in_goal = ar.fx.var(1);
+    let nat_x = ar.call(ar.nat_of_u64, &[x_in_goal]);
+    let nat_y = ar.call(ar.nat_of_u64, &[y_in_goal]);
+    let nat = ar.fx.nat_ty();
+    let conclusion = ar.fx.type_app(eq, &[nat, nat_x, nat_y]);
+    let goal = ar.fx.b.pi(&[x, y, h], conclusion);
+    let h_in_goal = ar.fx.var(0);
+    let lemma = ar.lemma(
+        goal,
+        &[h_in_goal],
+        Some(Evidence::Arithmetic(same_number())),
+    );
+    ar.refused(lemma, Why::Evidence);
+    // With the equation of the numbers as a hypothesis, facts 0 and 1 are
+    // `nat(x) - nat(y) >= 0` and `nat(y) - nat(x) >= 0`, and they pin the
+    // difference to zero.
+    let mut ar = arith();
+    let Some(eq) = ar.fx.b.signature.builtins().eq else {
+        panic!("the fixture has Eq");
+    };
+    let u64 = ar.fx.u64_ty();
+    let nat = ar.fx.nat_ty();
+    let x = ar.fx.erased("x", u64);
+    let y = ar.fx.erased("y", u64);
+    let x_in_h = ar.fx.var(1);
+    let y_in_h = ar.fx.var(0);
+    let nat_x = ar.call(ar.nat_of_u64, &[x_in_h]);
+    let nat_y = ar.call(ar.nat_of_u64, &[y_in_h]);
+    let equal = ar.fx.type_app(eq, &[nat, nat_x, nat_y]);
+    let h = ar.fx.erased("h", equal);
+    let x_in_goal = ar.fx.var(2);
+    let y_in_goal = ar.fx.var(1);
+    let nat_x = ar.call(ar.nat_of_u64, &[x_in_goal]);
+    let nat_y = ar.call(ar.nat_of_u64, &[y_in_goal]);
+    let conclusion = ar.fx.type_app(eq, &[nat, nat_x, nat_y]);
+    let goal = ar.fx.b.pi(&[x, y, h], conclusion);
+    let h_in_goal = ar.fx.var(0);
+    let certificate = Certificate::End(EndAt::Differ {
+        differ: 0,
+        up: FactRef::Problem(0),
+        down: FactRef::Problem(1),
+    });
+    let lemma = ar.lemma(goal, &[h_in_goal], Some(Evidence::Arithmetic(certificate)));
+    ar.accepted(lemma);
+}
+
+#[test]
+fn the_bound_of_a_machine_number_comes_after_every_other_fact() {
+    // `function (x: u64) -> Lt(nat(x), 18446744073709551616)`: fact 0 is the
+    // negated goal, `nat(x) + 1 - 2^64 - 1 >= 0`, and fact 1 the bound
+    // `2^64 - 1 - nat(x) >= 0`. Their sum is `-1 >= 0`.
+    let mut ar = arith();
+    let u64 = ar.fx.u64_ty();
+    let x = ar.fx.erased("x", u64);
+    let x_in_goal = ar.fx.var(0);
+    let nat_x = ar.call(ar.nat_of_u64, &[x_in_goal]);
+    let top = ar.fx.b.big_nat_lit(BigUint::from(1u32) << 64u32);
+    let conclusion = ar.fx.lt_of(nat_x, top);
+    let goal = ar.fx.b.pi(&[x], conclusion);
+    let certificate = add_then(
+        &[FactRef::Problem(0), FactRef::Problem(1)],
+        Certificate::End(EndAt::Negative(FactRef::Derived(0))),
+    );
+    let lemma = ar.lemma(goal, &[], Some(Evidence::Arithmetic(certificate)));
+    ar.accepted(lemma);
+}
+
+#[test]
+fn an_equation_states_its_left_side_minus_its_right_first() {
+    // `function (a: Nat, b: Nat, h: Eq(Nat, a, b)) -> Le(a, b)`: fact 0 is
+    // `a - b >= 0`, fact 1 `b - a >= 0`, fact 2 the negated goal
+    // `a - b - 1 >= 0`. Facts 1 and 2 sum to `-1 >= 0`; facts 0 and 2 do not.
+    fn lemma_with(parts: &[FactRef]) -> (Arith, GlobalId) {
+        let mut ar = arith();
+        let Some(eq) = ar.fx.b.signature.builtins().eq else {
+            panic!("the fixture has Eq");
+        };
+        let nat = ar.fx.nat_ty();
+        let a = ar.fx.erased("a", nat);
+        let b = ar.fx.erased("b", nat);
+        let a_in_h = ar.fx.var(1);
+        let b_in_h = ar.fx.var(0);
+        let equal = ar.fx.type_app(eq, &[nat, a_in_h, b_in_h]);
+        let h = ar.fx.erased("h", equal);
+        let a_in_goal = ar.fx.var(2);
+        let b_in_goal = ar.fx.var(1);
+        let conclusion = ar.fx.le_of(a_in_goal, b_in_goal);
+        let goal = ar.fx.b.pi(&[a, b, h], conclusion);
+        let h_in_goal = ar.fx.var(0);
+        let certificate = add_then(
+            parts,
+            Certificate::End(EndAt::Negative(FactRef::Derived(0))),
+        );
+        let lemma = ar.lemma(goal, &[h_in_goal], Some(Evidence::Arithmetic(certificate)));
+        (ar, lemma)
+    }
+    let (ar, lemma) = lemma_with(&[FactRef::Problem(1), FactRef::Problem(2)]);
+    ar.accepted(lemma);
+    let (ar, lemma) = lemma_with(&[FactRef::Problem(0), FactRef::Problem(2)]);
+    ar.refused(lemma, Why::Evidence);
+}
+
+#[test]
+fn a_hole_of_a_function_type_is_decided_under_its_parameters() {
+    // `function (a: Nat) -> function (b: Nat) -> Le(b, add(b, 1))`, whose
+    // negated goal is `-2 >= 0`.
+    let mut ar = arith();
+    let nat = ar.fx.nat_ty();
+    let a = ar.fx.erased("a", nat);
+    let b = ar.fx.erased("b", nat);
+    let b_in_goal = ar.fx.var(0);
+    let one = ar.fx.lit(1);
+    let b_plus_one = ar.call(ar.add, &[b_in_goal, one]);
+    let conclusion = ar.fx.le_of(b_in_goal, b_plus_one);
+    let inner = ar.fx.b.pi(&[b], conclusion);
+    let goal = ar.fx.b.pi(&[a], inner);
+    let lemma = ar.lemma(goal, &[], Some(Evidence::Arithmetic(ends_at(0))));
+    ar.accepted(lemma);
+}
+
+#[test]
+fn a_negated_goal_and_half_are_read() {
+    // `function (n: Nat) -> Not(Lt(n, half(n)))`. `half(n)` is `h` with
+    // `n - 2h >= 0` (fact 0) and `2h + 1 - n >= 0` (fact 1); the negated goal
+    // is `Lt(n, half(n))`, `h - n - 1 >= 0` (fact 2). Twice fact 2 plus
+    // fact 0 is `-n - 2 >= 0`, and with `n >= 0` it is `-2 >= 0`.
+    let mut ar = arith();
+    let nat = ar.fx.nat_ty();
+    let n = ar.fx.erased("n", nat);
+    let n_in_goal = ar.fx.var(0);
+    let halved = ar.call(ar.half, &[n_in_goal]);
+    let lt = ar.fx.lt_of(n_in_goal, halved);
+    let conclusion = ar.call(ar.not, &[lt]);
+    let goal = ar.fx.b.pi(&[n], conclusion);
+    let certificate = Certificate::Add {
+        parts: vec![
+            (FactRef::Problem(2), BigUint::from(2u32)),
+            (FactRef::Problem(0), one()),
+            (FactRef::NonNegative(Unknown(0)), one()),
+        ],
+        then: Box::new(Certificate::End(EndAt::Negative(FactRef::Derived(0)))),
+    };
+    let lemma = ar.lemma(goal, &[], Some(Evidence::Arithmetic(certificate)));
+    ar.accepted(lemma);
+}
+
+// ---- Lex ------------------------------------------------------------------------------
+
+/// `Lex(Nat, Nat, Lt, Lt, (a, b), (c, d))` of four literals.
+fn lex_goal(ar: &mut Arith, small: [u64; 2], big: [u64; 2]) -> TermId {
+    let fx = &mut ar.fx;
+    let nat = fx.nat_ty();
+    let first = fx.many("first", nat);
+    let second = fx.many("second", nat);
+    let pair = fx.b.tuple_ty(&[first, second]);
+    let (a, b) = (fx.lit(small[0]), fx.lit(small[1]));
+    let small = fx.b.tuple(pair, &[a, b]);
+    let (c, d) = (fx.lit(big[0]), fx.lit(big[1]));
+    let big = fx.b.tuple(pair, &[c, d]);
+    let less = fx.b.global(fx.lt);
+    fx.type_app(fx.lex, &[nat, nat, less, less, small, big])
+}
+
+/// The certificate of `Eq(Nat, k, k)`: its negation is `0 != 0`, and the sum
+/// of nothing is `0 >= 0` both ways.
+fn same_number() -> Certificate {
+    add_then(
+        &[],
+        Certificate::End(EndAt::Differ {
+            differ: 0,
+            up: FactRef::Derived(0),
+            down: FactRef::Derived(0),
+        }),
+    )
+}
+
+#[test]
+fn a_lex_first_case_owes_the_first_measure_going_down() {
+    // `Lt(2, 3)` is negated as `3 - 3 - 1 >= 0`.
+    let mut ar = arith();
+    let goal = lex_goal(&mut ar, [2, 9], [3, 1]);
+    let case = LexCase::First(Evidence::Arithmetic(ends_at(0)));
+    let lemma = ar.lemma(goal, &[], Some(Evidence::Lex(Box::new(case))));
+    ar.accepted(lemma);
+    // With the first measure the same, the first case owes `Lt(3, 3)`.
+    let mut ar = arith();
+    let goal = lex_goal(&mut ar, [3, 1], [3, 5]);
+    let case = LexCase::First(Evidence::Arithmetic(ends_at(0)));
+    let lemma = ar.lemma(goal, &[], Some(Evidence::Lex(Box::new(case))));
+    ar.refused(lemma, Why::Evidence);
+}
+
+#[test]
+fn a_lex_second_case_owes_the_same_first_and_a_smaller_second() {
+    // `Eq(Nat, 3, 3)`, then `Lt(1, 5)`, negated as `2 - 5 - 1 >= 0`.
+    let mut ar = arith();
+    let goal = lex_goal(&mut ar, [3, 1], [3, 5]);
+    let case = LexCase::Second {
+        same: same_number(),
+        smaller: Evidence::Arithmetic(ends_at(0)),
+    };
+    let lemma = ar.lemma(goal, &[], Some(Evidence::Lex(Box::new(case))));
+    ar.accepted(lemma);
+    // The second measure going up is not owed by the same certificate.
+    let mut ar = arith();
+    let goal = lex_goal(&mut ar, [3, 5], [3, 1]);
+    let case = LexCase::Second {
+        same: same_number(),
+        smaller: Evidence::Arithmetic(ends_at(0)),
+    };
+    let lemma = ar.lemma(goal, &[], Some(Evidence::Lex(Box::new(case))));
+    ar.refused(lemma, Why::Evidence);
+    // Nor is a first measure that differs.
+    let mut ar = arith();
+    let goal = lex_goal(&mut ar, [2, 1], [3, 5]);
+    let case = LexCase::Second {
+        same: same_number(),
+        smaller: Evidence::Arithmetic(ends_at(0)),
+    };
+    let lemma = ar.lemma(goal, &[], Some(Evidence::Lex(Box::new(case))));
+    ar.refused(lemma, Why::Evidence);
+}
+
+#[test]
+fn a_certificate_for_a_lex_goal_is_refused() {
+    let mut ar = arith();
+    let goal = lex_goal(&mut ar, [2, 9], [3, 1]);
+    let lemma = ar.lemma(goal, &[], Some(Evidence::Arithmetic(ends_at(0))));
+    ar.refused(lemma, Why::Evidence);
+}
+
+// ---- NoSize ---------------------------------------------------------------------------
+
+#[test]
+fn no_size_of_an_equality_holds_and_of_nat_does_not() {
+    let mut ar = arith();
+    let Some(eq) = ar.fx.b.signature.builtins().eq else {
+        panic!("the fixture has Eq");
+    };
+    let nat = ar.fx.nat_ty();
+    let a = ar.fx.erased("a", nat);
+    let b = ar.fx.erased("b", nat);
+    let a_in_goal = ar.fx.var(1);
+    let b_in_goal = ar.fx.var(0);
+    let equal = ar.fx.type_app(eq, &[nat, a_in_goal, b_in_goal]);
+    let flat = ar.call(ar.fx.no_size, &[equal]);
+    let goal = ar.fx.b.pi(&[a, b], flat);
+    let lemma = ar.lemma(goal, &[], Some(Evidence::NoSize));
+    ar.accepted(lemma);
+    let nat = ar.fx.nat_ty();
+    let goal = ar.call(ar.fx.no_size, &[nat]);
+    let lemma = ar.lemma(goal, &[], Some(Evidence::NoSize));
+    ar.refused(lemma, Why::Evidence);
+}
+
+#[test]
+fn no_size_reads_the_facts_in_scope() {
+    // `function (T: Type, flat: NoSize(T)) -> NoSize(T)`: `T` is a variable,
+    // so only the fact says it has no size.
+    let mut ar = arith();
+    let sort = ar.fx.sort();
+    let t = ar.fx.erased("T", sort);
+    let t_in_flat = ar.fx.var(0);
+    let fact = ar.call(ar.fx.no_size, &[t_in_flat]);
+    let flat = ar.fx.erased("flat", fact);
+    let t_in_goal = ar.fx.var(1);
+    let conclusion = ar.call(ar.fx.no_size, &[t_in_goal]);
+    let goal = ar.fx.b.pi(&[t, flat], conclusion);
+    let lemma = ar.lemma(goal, &[], Some(Evidence::NoSize));
+    ar.accepted(lemma);
+    // Without the fact, nothing says so.
+    let mut ar = arith();
+    let sort = ar.fx.sort();
+    let t = ar.fx.erased("T", sort);
+    let t_in_goal = ar.fx.var(0);
+    let conclusion = ar.call(ar.fx.no_size, &[t_in_goal]);
+    let goal = ar.fx.b.pi(&[t], conclusion);
+    let lemma = ar.lemma(goal, &[], Some(Evidence::NoSize));
+    ar.refused(lemma, Why::Evidence);
+}
+
+#[test]
+fn a_fact_about_a_family_covers_each_of_its_members() {
+    // `function (R: function (s: Nat) -> Type, flat: function (s: Nat) ->
+    // NoSize(R(s))) -> NoSize(R(succ(zero)))`.
+    let mut ar = arith();
+    let nat = ar.fx.nat_ty();
+    let s = ar.fx.erased("s", nat);
+    let sort = ar.fx.sort();
+    let family = ar.fx.b.pi(&[s], sort);
+    let r = ar.fx.erased("R", family);
+    // `flat` stands under [R]; its result under [R, s].
+    let r_in_flat = ar.fx.var(1);
+    let s_in_flat = ar.fx.var(0);
+    let member = ar.fx.b.app(r_in_flat, &[s_in_flat]);
+    let fact = ar.call(ar.fx.no_size, &[member]);
+    let flat_ty = ar.fx.b.pi(&[s], fact);
+    let flat = ar.fx.erased("flat", flat_ty);
+    // The conclusion stands under [R, flat].
+    let r_in_goal = ar.fx.var(1);
+    let zero = ar.fx.ctor(ar.fx.zero);
+    let one = ar.fx.succ_of(zero);
+    let member = ar.fx.b.app(r_in_goal, &[one]);
+    let conclusion = ar.call(ar.fx.no_size, &[member]);
+    let goal = ar.fx.b.pi(&[r, flat], conclusion);
+    let lemma = ar.lemma(goal, &[], Some(Evidence::NoSize));
+    ar.accepted(lemma);
+}
+
+// ---- no evidence ----------------------------------------------------------------------
+
+#[test]
+fn a_hole_with_no_evidence_is_unproved() {
+    let mut ar = arith();
+    let two = ar.fx.lit(2);
+    let three = ar.fx.lit(3);
+    let goal = ar.fx.lt_of(two, three);
+    let lemma = ar.lemma(goal, &[], None);
+    ar.refused(lemma, Why::Unproved);
+    let mut ar = arith();
+    let two = ar.fx.lit(2);
+    let three = ar.fx.lit(3);
+    let goal = ar.fx.lt_of(two, three);
+    let lemma = ar.lemma(goal, &[], Some(Evidence::Arithmetic(ends_at(0))));
+    ar.accepted(lemma);
+}
+
+#[test]
+fn evidence_of_the_wrong_kind_is_refused() {
+    let mut ar = arith();
+    let two = ar.fx.lit(2);
+    let three = ar.fx.lit(3);
+    let goal = ar.fx.lt_of(two, three);
+    let lemma = ar.lemma(goal, &[], Some(Evidence::NoSize));
+    ar.refused(lemma, Why::Evidence);
+    let mut ar = arith();
+    let token = ar.fx.b.global(ar.fx.token);
+    let goal = ar.call(ar.fx.no_size, &[token]);
+    let lemma = ar.lemma(goal, &[], Some(Evidence::Arithmetic(ends_at(0))));
+    ar.refused(lemma, Why::Evidence);
+}
+
+#[test]
+fn an_atom_on_both_sides_cancels() {
+    let mut ar = arith();
+    let nat = ar.fx.nat_ty();
+    let x = ar.fx.marked(Mark::Many, "x", nat);
+    let x_in_goal = ar.fx.var(0);
+    let conclusion = ar.fx.le_of(x_in_goal, x_in_goal);
+    let goal = ar.fx.b.pi(&[x], conclusion);
+    // `Le(x, x)` negated is `x - x - 1 >= 0`, which is `-1 >= 0`.
+    let lemma = ar.lemma(goal, &[], Some(Evidence::Arithmetic(ends_at(0))));
+    ar.accepted(lemma);
+}
+
+// ---- a hole applied where it stands ------------------------------------------------
+
+/// `function (n: Nat, k: Nat) -> Le(succ(k), n)`, which is `Lt(k, n)`.
+fn below_goal(fx: &mut Fx) -> TermId {
+    let nat = fx.nat_ty();
+    let n = fx.erased("n", nat);
+    let k = fx.erased("k", nat);
+    let k_in_goal = fx.var(0);
+    let n_in_goal = fx.var(1);
+    let succ_k = fx.succ_of(k_in_goal);
+    let conclusion = fx.le_of(succ_k, n_in_goal);
+    fx.b.pi(&[n, k], conclusion)
+}
+
+/// `function (n: Nat, * c: Count(n)) -> Nat { match c { at_zero => zero,
+/// at_succ(k) => { proof = hole(n, k); zero } } }`, where the hole's goal is
+/// `below_goal`. Closed, its negated goal is `k + 1 - n - 1 >= 0`, which
+/// ends nothing; in the branch `n` is `succ(k)`, and read there it is
+/// `-1 >= 0`. The certificate that ends at fact 0 holds only where the hole
+/// stands.
+#[test]
+fn a_hole_applied_in_a_branch_is_checked_with_the_refinements_of_the_branch() {
+    let mut ar = arith();
+    let fx = &mut ar.fx;
+    let nat = fx.nat_ty();
+    let index = fx.erased("n", nat);
+    let count = fx.b.declare_type("Count", &[], &[index]);
+    let zero = fx.ctor(fx.zero);
+    let at_zero = fx.b.declare_ctor(count, "at_zero", &[], &[zero]);
+    let k = fx.erased("k", nat);
+    let k_var = fx.var(0);
+    let succ_k = fx.succ_of(k_var);
+    let at_succ = fx.b.declare_ctor(count, "at_succ", &[k], &[succ_k]);
+    let goal = below_goal(fx);
+    let hole = fx.decided(goal, &[], Some(Evidence::Arithmetic(ends_at(0))));
+    let hole = fx.here(hole);
+    let n = fx.erased("n", nat);
+    let n_in_c = fx.var(0);
+    let c_ty = fx.type_app(count, &[n_in_c]);
+    let c = fx.many("c", c_ty);
+    let result = fx.nat_ty();
+    let ty = fx.b.pi(&[n, c], result);
+    let motive = fx.nat_ty();
+    let zero_body = fx.ctor(fx.zero);
+    // The branch of `at_succ` stands under [n, c, k].
+    let n_in_branch = fx.var(2);
+    let k_in_branch = fx.var(0);
+    let proof = fx.b.app(hole, &[n_in_branch, k_in_branch]);
+    let succ_k_branch = fx.succ_of(k_in_branch);
+    let proof_ty = fx.le_of(succ_k_branch, n_in_branch);
+    // The rest stands under [n, c, k, proof].
+    let rest = fx.ctor(fx.zero);
+    let succ_body = fx.b.let_in("proof", proof_ty, proof, rest);
+    let scrutinee = fx.var(0);
+    let body = fx.b.match_on(
+        scrutinee,
+        count,
+        motive,
+        &[(at_zero, zero_body), (at_succ, succ_body)],
+    );
+    let value = fx.b.lam(&[n, c], body);
+    let global = fx.define("in_branch", ty, value, false);
+    ar.accepted(global);
+    // The same hole bare, on its closed goal, is refused.
+    let mut closed = arith();
+    let goal = below_goal(&mut closed.fx);
+    let lemma = closed.lemma(goal, &[], Some(Evidence::Arithmetic(ends_at(0))));
+    closed.refused(lemma, Why::Evidence);
+}

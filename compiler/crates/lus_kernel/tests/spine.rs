@@ -1083,12 +1083,17 @@ fn literals_have_their_builtin_types() {
 fn a_decided_hole_has_its_goal_and_the_goal_is_closed() {
     let mut f = Fixture::new();
     let goal = f.pair_of_nats();
-    let good = f.b().decided(goal);
+    let unproved = f.b().decided(goal);
     let open_goal = f.b().var(0);
     let bad = f.b().decided(open_goal);
     let info = CheckInfo::default();
     let mut k = kernel(&f.p.b, &info);
-    assert!(has_type(&mut k, good, goal));
+    // A hole with no evidence is not proved (`lang.md` section 3), whatever
+    // its goal.
+    assert_eq!(
+        why(type_of(&mut k, &Context::new(), unproved)),
+        Some(Why::Unproved)
+    );
     // A goal is closed even under locals.
     let cx = Context::new().push(Local {
         ty: Value::new(ValueKind::U64(0)),
