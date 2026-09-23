@@ -1,3 +1,15 @@
+-- two lambdas that differ in a mark
+different
+
+-- two lambdas that differ in the implicit flag
+different
+
+-- two lambdas that differ in a binder type
+different
+
+-- a lambda against a stuck function
+equal
+
 -- a function against itself
 equal
 

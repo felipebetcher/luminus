@@ -331,6 +331,13 @@ impl Conversion<'_> {
         if matches!(left, Value::Flex(..)) || matches!(right, Value::Flex(..)) {
             return self.flex_values(at, &left, &right);
         }
+        // Two lambdas are compared by their binders and then their bodies
+        // (`lang.md` 2.3): a binder carries its mark (1.1), so the lambdas of
+        // `1 x: Nat` and of `* x: Nat` are two functions, which eta alone
+        // would not see.
+        if let (Value::Lam(left_closure), Value::Lam(right_closure)) = (&left, &right) {
+            return self.closures(at, (&left, &right), left_closure, right_closure);
+        }
         // Eta for functions. It comes before the glued rules because an
         // unapplied local function is a value that forcing leaves as it is:
         // only applying it makes the comparison move.
@@ -636,10 +643,11 @@ impl Conversion<'_> {
         (binders > 0).then_some(binders)
     }
 
-    /// Two functions, compared by applying both to the same fresh variables.
-    /// A value that is not a function is applied the same way, which is eta
-    /// for functions; there is no such rule for tuples and records
-    /// (`lang.md` 2.10).
+    /// Two functions that are not both lambdas, compared by applying both to
+    /// the same fresh variables. A value that is not a function is applied the
+    /// same way, which is eta for functions (`lang.md` 2.3); there is no such
+    /// rule for tuples and records (2.10). A local function against a lambda
+    /// comes here too: the rule on binders names two lambdas.
     fn eta(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
         let (left_arity, right_arity) = (self.arity(left), self.arity(right));
         if let (Some(left_arity), Some(right_arity)) = (left_arity, right_arity)
@@ -719,22 +727,7 @@ impl Conversion<'_> {
                 Ok(Conv::Equal)
             }
             (Value::Pi(left_closure), Value::Pi(right_closure)) => {
-                let binders = self.binders(at, (left, right), left_closure, right_closure)?;
-                let mut places = Places::default();
-                if let Some(settled) = places.add(binders) {
-                    return Ok(settled);
-                }
-                let count = self.cx.store().telescope_len(left_closure.telescope);
-                let names = self.telescope_names(left_closure.telescope);
-                let fresh = fresh_values(at.depth, count);
-                let left_result = close_body(self.cx, left_closure, &fresh, at.rec)?;
-                let right_result = close_body(self.cx, right_closure, &fresh, at.rec)?;
-                let result = self.beneath(&names, |run| {
-                    run.step(Step::Result, |run| {
-                        run.values(at.under(count), &left_result, &right_result)
-                    })
-                })?;
-                Ok(places.add(result).unwrap_or_else(|| places.done()))
+                self.closures(at, (left, right), left_closure, right_closure)
             }
             // A tuple type is its binders: its closure has no body, and the
             // self name is a name, which no rule of the core reads.
@@ -855,6 +848,34 @@ impl Conversion<'_> {
                 Ok(self.different(&left, &right))
             }
         }
+    }
+
+    /// Two function types, or two lambdas: the binders first, and then what
+    /// stands under them, the result or the body, under the same fresh
+    /// variables. A difference in a binder is at that binder.
+    fn closures(
+        &mut self,
+        at: At,
+        here: (&Value, &Value),
+        left: &Closure,
+        right: &Closure,
+    ) -> Result<Conv, CoreError> {
+        let binders = self.binders(at, here, left, right)?;
+        let mut places = Places::default();
+        if let Some(settled) = places.add(binders) {
+            return Ok(settled);
+        }
+        let count = self.cx.store().telescope_len(left.telescope);
+        let names = self.telescope_names(left.telescope);
+        let fresh = fresh_values(at.depth, count);
+        let left_under = close_body(self.cx, left, &fresh, at.rec)?;
+        let right_under = close_body(self.cx, right, &fresh, at.rec)?;
+        let under = self.beneath(&names, |run| {
+            run.step(Step::Result, |run| {
+                run.values(at.under(count), &left_under, &right_under)
+            })
+        })?;
+        Ok(places.add(under).unwrap_or_else(|| places.done()))
     }
 
     /// The binders of two telescopes, under the same fresh variables. The

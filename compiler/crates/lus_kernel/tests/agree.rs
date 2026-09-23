@@ -32,15 +32,6 @@ use lus_kernel::{Kernel, Refusal};
 /// The disagreements the two have today, each with the rule that says which
 /// one is right. Each entry is the name of the case and what differs.
 const KNOWN: &[(&str, &str)] = &[
-    (
-        "a_binder_that_differs_in_its_mark",
-        // A binder carries its mark (`lang.md` 1.1): `function (1 x: Nat)`
-        // and `function (* x: Nat)` are two types, so the lambdas of those
-        // binders are two functions. The kernel compares the binders of two
-        // lambdas as it does those of two function types; the checker
-        // compares only the bodies.
-        "the checker: equal, the kernel: Ok(false)",
-    ),
     // The checker's `type_of` infers: it reads the declared type of a `let`
     // and the motive of a `match`, and leaves the value and the branches to
     // the elaboration that made them. The kernel checks them, since a

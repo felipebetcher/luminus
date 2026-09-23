@@ -556,6 +556,218 @@ fn two_local_functions_that_are_equal_only_after_unfolding_still_are() {
     );
 }
 
+// ---- two lambdas ------------------------------------------------------------
+
+/// `function (<binder>) { <body> }` with one binder, whose body is built under
+/// it.
+fn lam_of(p: &mut Prelude, binder: Binder, body: impl FnOnce(&mut Prelude) -> TermId) -> TermId {
+    let body = body(p);
+    p.b.lam(&[binder], body)
+}
+
+/// The path of a difference.
+fn path_of(answer: &Conv) -> Vec<Step> {
+    match answer {
+        Conv::Different { path, .. } => path.clone(),
+        other => panic!("{}", kind(other)),
+    }
+}
+
+#[test]
+fn two_lambdas_whose_binders_differ_only_in_a_mark_are_different() {
+    // `lang.md` 2.3: "A binder carries its mark (1.1), so `function (1 x:
+    // Nat) { x }` and `function (* x: Nat) { x }` are two functions."
+    let mut p = Prelude::new(true);
+    let owned = p.b.binder(Mark::One, "x", p.nat_ty);
+    let owned = lam_of(&mut p, owned, |p| p.b.var(0));
+    let copied = p.b.binder(Mark::Many, "x", p.nat_ty);
+    let copied = lam_of(&mut p, copied, |p| p.b.var(0));
+    let erased = p.b.binder(Mark::Erased, "x", p.nat_ty);
+    let erased = lam_of(&mut p, erased, |p| p.b.var(0));
+
+    let mut run = Run::of(p);
+    let (owned, copied, erased) = (
+        run.value(owned, 0),
+        run.value(copied, 0),
+        run.value(erased, 0),
+    );
+    assert_eq!(run.both_ways(0, &owned, &copied), "different");
+    assert_eq!(run.both_ways(0, &copied, &erased), "different");
+    // The difference is at the binder, and not in the body.
+    let answer = run.convert(0, &owned, &copied);
+    assert_eq!(path_of(&answer), vec![Step::Binder(0)]);
+}
+
+#[test]
+fn two_lambdas_whose_binders_differ_only_in_the_implicit_flag_are_different() {
+    // `lang.md` 2.3: "Two lambdas are the same function when their binders
+    // are the same, mark for mark, type for type, implicit for implicit".
+    let mut p = Prelude::new(true);
+    let explicit = p.b.binder(Mark::Many, "x", p.nat_ty);
+    let explicit = lam_of(&mut p, explicit, |p| p.b.var(0));
+    let implicit = p.b.implicit(Mark::Many, "x", p.nat_ty);
+    let implicit = lam_of(&mut p, implicit, |p| p.b.var(0));
+
+    let mut run = Run::of(p);
+    let (explicit, implicit) = (run.value(explicit, 0), run.value(implicit, 0));
+    assert_eq!(run.both_ways(0, &explicit, &implicit), "different");
+    let answer = run.convert(0, &explicit, &implicit);
+    assert_eq!(path_of(&answer), vec![Step::Binder(0)]);
+}
+
+#[test]
+fn two_lambdas_whose_binders_differ_only_in_a_type_are_different() {
+    // `lang.md` 2.3: "Two lambdas are the same function when their binders
+    // are the same, mark for mark, type for type, implicit for implicit".
+    // Every body throws its binders away, so only the types tell them apart.
+    let mut p = Prelude::new(true);
+    let of_nat = p.b.binder(Mark::Erased, "x", p.nat_ty);
+    let of_nat = lam_of(&mut p, of_nat, |p| p.b.nat_lit(0));
+    let sort = p.b.sort();
+    let of_type = p.b.binder(Mark::Erased, "x", sort);
+    let of_type = lam_of(&mut p, of_type, |p| p.b.nat_lit(0));
+    // Two binders, where the second one's type reads the first on one side.
+    let sort = p.b.sort();
+    let a = p.b.binder(Mark::Erased, "a", sort);
+    let of_a = p.b.var(0);
+    let b = p.b.binder(Mark::Erased, "b", of_a);
+    let body = p.b.nat_lit(0);
+    let reads_a = p.b.lam(&[a, b], body);
+    let a = p.b.binder(Mark::Erased, "a", sort);
+    let b = p.b.binder(Mark::Erased, "b", p.nat_ty);
+    let body = p.b.nat_lit(0);
+    let of_nat_after = p.b.lam(&[a, b], body);
+    let a = p.b.binder(Mark::Erased, "c", sort);
+    let of_c = p.b.var(0);
+    let b = p.b.binder(Mark::Erased, "d", of_c);
+    let body = p.b.nat_lit(0);
+    let renamed = p.b.lam(&[a, b], body);
+
+    let mut run = Run::of(p);
+    let (of_nat, of_type) = (run.value(of_nat, 0), run.value(of_type, 0));
+    assert_eq!(run.both_ways(0, &of_nat, &of_type), "different");
+    let answer = run.convert(0, &of_nat, &of_type);
+    assert_eq!(path_of(&answer), vec![Step::Binder(0)]);
+
+    let (reads_a, of_nat_after, renamed) = (
+        run.value(reads_a, 0),
+        run.value(of_nat_after, 0),
+        run.value(renamed, 0),
+    );
+    assert_eq!(run.both_ways(0, &reads_a, &of_nat_after), "different");
+    let answer = run.convert(0, &reads_a, &of_nat_after);
+    assert_eq!(path_of(&answer), vec![Step::Binder(1)]);
+    // The type of the second binder stands under the first.
+    assert_eq!(under_of(&run, &answer), vec!["a".to_string()]);
+    // Each type is read under the binders before it, the same fresh variables
+    // on both sides, so the same telescope with other names is the same.
+    assert_eq!(run.both_ways(0, &reads_a, &renamed), "equal");
+}
+
+#[test]
+fn two_lambdas_with_the_same_binders_and_convertible_bodies_are_equal() {
+    // `lang.md` 2.3: "and their bodies are the same under the same
+    // variables". `add(zero, x)` is `x` once it runs; the names are not
+    // compared.
+    let mut p = Prelude::new(true);
+    let add = p.add;
+    let x = p.b.binder(Mark::Many, "x", p.nat_ty);
+    let sum = lam_of(&mut p, x, |p| {
+        let zero = p.b.ctor(p.zero);
+        let x = p.b.var(0);
+        p.call(add, &[zero, x])
+    });
+    let y = p.b.binder(Mark::Many, "y", p.nat_ty);
+    let bare = lam_of(&mut p, y, |p| p.b.var(0));
+    // The same binders, and bodies that are not the same.
+    let z = p.b.binder(Mark::Many, "z", p.nat_ty);
+    let bigger = lam_of(&mut p, z, |p| {
+        let z = p.b.var(0);
+        p.successor(z)
+    });
+
+    let mut run = Run::of(p);
+    let (sum, bare, bigger) = (run.value(sum, 0), run.value(bare, 0), run.value(bigger, 0));
+    assert_eq!(run.both_ways(0, &sum, &bare), "equal");
+    assert_eq!(run.both_ways(0, &bare, &bigger), "different");
+    let answer = run.convert(0, &bare, &bigger);
+    assert_eq!(path_of(&answer), vec![Step::Result]);
+}
+
+#[test]
+fn a_lambda_against_a_stuck_function_goes_by_eta() {
+    // `lang.md` 2.3: "A lambda and a value that is not one are compared
+    // applied to the same fresh variables." The stuck value has no binders to
+    // compare, so the lambda's mark is not looked at.
+    let mut p = Prelude::new(true);
+    let apply_f = |p: &mut Prelude, mark: Mark| {
+        let x = p.b.binder(mark, "x", p.nat_ty);
+        lam_of(p, x, |p| {
+            let f = p.b.var(1);
+            let x = p.b.var(0);
+            p.b.app(f, &[x])
+        })
+    };
+    let copied = apply_f(&mut p, Mark::Many);
+    let owned = apply_f(&mut p, Mark::One);
+    let x = p.b.binder(Mark::Many, "x", p.nat_ty);
+    let other = lam_of(&mut p, x, |p| {
+        let f = p.b.var(1);
+        let x = p.b.var(0);
+        let x = p.successor(x);
+        p.b.app(f, &[x])
+    });
+
+    let mut run = Run::of(p);
+    // `f`, the one variable of the context, stands for a function.
+    let f = Value::var(Lvl(0));
+    let (copied, owned, other) = (
+        run.value(copied, 1),
+        run.value(owned, 1),
+        run.value(other, 1),
+    );
+    assert_eq!(run.both_ways(1, &copied, &f), "equal");
+    assert_eq!(run.both_ways(1, &owned, &f), "equal");
+    assert_eq!(run.both_ways(1, &other, &f), "different");
+    // Two lambdas that are each the stuck function by eta are still two
+    // functions when their binders differ.
+    assert_eq!(run.both_ways(1, &copied, &owned), "different");
+}
+
+#[test]
+fn a_binder_type_that_waits_on_a_meta_is_stuck_and_a_difference_wins() {
+    // A binder type that is an unsolved meta makes two lambdas wait on it,
+    // unless their bodies differ: a difference wins over a meta.
+    let mut p = Prelude::new(true);
+    let unknown = p.b.meta(0);
+    let x = p.b.binder(Mark::Many, "x", unknown);
+    let waiting = lam_of(&mut p, x, |p| p.b.var(0));
+    let x = p.b.binder(Mark::Many, "x", p.nat_ty);
+    let known = lam_of(&mut p, x, |p| p.b.var(0));
+    let x = p.b.binder(Mark::Many, "x", p.nat_ty);
+    let bigger = lam_of(&mut p, x, |p| {
+        let x = p.b.var(0);
+        p.successor(x)
+    });
+
+    let mut run = Run::of(p);
+    let ty = Value::Sort(run.levels.fresh());
+    let meta = run
+        .cx
+        .metas_mut()
+        .fresh(ty, MetaMode::Erased, Origin::CHECKER);
+    assert_eq!(meta, MetaId::new(0));
+    let (waiting, known, bigger) = (
+        run.value(waiting, 0),
+        run.value(known, 0),
+        run.value(bigger, 0),
+    );
+    assert_eq!(run.both_ways(0, &waiting, &known), "stuck");
+    assert_eq!(run.both_ways(0, &waiting, &bigger), "different");
+    let answer = run.convert(0, &waiting, &bigger);
+    assert_eq!(path_of(&answer), vec![Step::Result]);
+}
+
 // ---- telescopes -------------------------------------------------------------
 
 #[test]
@@ -1584,8 +1796,37 @@ fn every_pair_answers_the_same_in_both_directions() {
     let other_text = p.b.str_lit("goodbye");
     let machine = p.b.u64_lit(7);
     let stuck = stuck_match(&mut p);
+    let x = p.b.binder(Mark::One, "x", p.nat_ty);
+    let owned_identity = lam_of(&mut p, x, |p| p.b.var(0));
+    let x = p.b.implicit(Mark::Many, "x", p.nat_ty);
+    let implicit_identity = lam_of(&mut p, x, |p| p.b.var(0));
+    let x = p.b.binder(Mark::Many, "x", sort);
+    let identity_of_types = lam_of(&mut p, x, |p| p.b.var(0));
+    // function (x: Nat) { n(x); }, which is `n` by eta.
+    let x = p.b.binder(Mark::One, "x", p.nat_ty);
+    let expanded = lam_of(&mut p, x, |p| {
+        let n = p.b.var(1);
+        let x = p.b.var(0);
+        p.b.app(n, &[x])
+    });
 
     let pairs: Vec<(&str, TermId, TermId)> = vec![
+        (
+            "two lambdas that differ in a mark",
+            identity,
+            owned_identity,
+        ),
+        (
+            "two lambdas that differ in the implicit flag",
+            identity,
+            implicit_identity,
+        ),
+        (
+            "two lambdas that differ in a binder type",
+            identity,
+            identity_of_types,
+        ),
+        ("a lambda against a stuck function", expanded, n),
         ("a function against itself", identity, identity),
         ("two functions", identity, bigger),
         ("a sum that reduces", left_sum, n),
