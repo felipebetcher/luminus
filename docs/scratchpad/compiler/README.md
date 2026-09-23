@@ -217,6 +217,9 @@ package after M7.5 (with the ones `agree.rs` and the mutants find):
   `NoSize(U(x, y))` over a family whose constructors leave an index
   equation open fails with LUS9003 "an id that this store does not
   hold" (review of M7.3).
+- The checker's conversion calls two lambdas equal whose binders
+  differ only in a mark (`function (1 x: Nat) { x }` and `function (* x:
+  Nat) { x }`); a binder carries its mark (1.1). Found by `agree.rs`.
 - A local `Fix` of kind `Function` with no binder is typed as its
   result and evaluated as already called (`check/typing.rs` `Term::Fix`,
   `eval.rs` `is_call_already`), which is the rule of a loop (2.14);
@@ -401,7 +404,7 @@ list is kept so that nothing is forgotten, not as work to schedule.
 | M7.3 | done (merged from 0043b4a): `match`, evidence at the site, `Lex`, `NoSize`, `Join`; the corpus refuses only the elaborator's bugs listed for M7.6; kernel lap 8.1 ms |
 | M7.1R | done (2058225): closed numbers in binary, calls compared without unfolding first, one step limit that fires, no tuple eta, implicit constructor parameters |
 | Review of M7.3 | done: one acceptance too many (a type stuck on a `match` of an axiom value judged to have no size), five refusals too many (unification past an open equation, hypotheses of a function-typed hole read at the wrong depth, the `nat` bound not on every atom, a `half`/`sub` numbered before its arguments), a catch-all nobody reaches let through; the numbering of facts confirmed against `translate.rs`. Its round is M7.3R, after M7.5 |
-| M7.5 | first part built (37b26ee in its worktree): the kernel wired, every refusing term refused, the corpus test with its `KNOWN` list of seven; `agree.rs` and `mutants.rs` in progress. It lands on `compiler` together with M7.6, since the kernel refuses `vec` until the elaborator is fixed |
+| M7.5 | built (37b26ee and 443cb70 in its worktree): the kernel wired, every refusing term refused, the corpus test with its `KNOWN` list of seven, `agree.rs` (seven disagreements, all the checker's or by design), the mutants (no must-refuse mutant accepted). It lands on `compiler` together with M7.6, since fourteen tests of `lus_cli` fail through the seven faults of the elaborator until then |
 | M7.6 | in flight, from 37b26ee |
 | M6.C3 | done (f19af79): `binary_search` over the nine numbers that fit a `u64` prints `2 is found`, `5 is not found` and exits with the index 2; every harness of `tests/build/` passes `--root examples` too. The rule-3 stop was right: two `lus_backend` tests load the programs as well |
 | Review of M5.C9 | done: `?m()` is solved as `?m` in `unify.rs` (an ill-typed core passes `lus check`, older than C9); a `Lam` of no binder is refused by the core's typing (LUS9003 at `lus run`); the loop-state trial keeps `*` by comparing whole error sets, which refuses a data loop 1.2 accepts and hides a path error; one printed motive got less reduced; six seeds of the differential test agree. Its round is in two parts: the first is merged (6ef2583: `?m()` is solved as a function of no parameter, `[App([])]` and `[App(vars), App([])]` are patterns; a `Lam` of no binder is typed as a `Pi` of no binder; `a_function_of_no_parameter` builds and prints `fourteen`), the state rule comes after M5.C11 (both edit `usage.rs`) |
