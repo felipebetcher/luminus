@@ -6,6 +6,7 @@
 use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_core::ids::{CtorId, GlobalId, TermId, TypeConId};
 use lus_core::store::{Evidence, LexCase};
+use lus_core::testing::Arm;
 use lus_kernel::Why;
 use num_bigint::BigUint;
 
@@ -154,6 +155,59 @@ fn two_branches_for_one_constructor_are_refused() {
 #[test]
 fn one_branch_for_each_constructor_passes() {
     twice(false).accepted();
+}
+
+// ---- a catch-all stands for a constructor ------------------------------------
+
+/// `Bool = type { no; yes; };` and `function (* b: Bool) -> Bool { match b {
+/// no => yes, yes => no, other => other } }`, against the same `match`
+/// with no `yes` branch, where the catch-all stands for `yes`. With both
+/// branches the catch-all can never be taken (`lang.md` 2.6).
+fn catch_all(broken: bool) -> (Case, CtorId) {
+    let mut fx = Fx::new();
+    let boolean = fx.b.declare_type("Bool", &[], &[]);
+    let no = fx.b.declare_ctor(boolean, "no", &[], &[]);
+    let yes = fx.b.declare_ctor(boolean, "yes", &[], &[]);
+    let bool_ty = fx.b.type_con(boolean);
+    let b = fx.many("b", bool_ty);
+    let ty = fx.b.pi(&[b], bool_ty);
+    // Every branch stands under [b]; the catch-all names the scrutinee.
+    let yes_value = fx.ctor(yes);
+    let no_value = fx.ctor(no);
+    let mut arms = vec![Arm {
+        ctor: Some(no),
+        names: &[],
+        body: yes_value,
+    }];
+    if broken {
+        arms.push(Arm {
+            ctor: Some(yes),
+            names: &[],
+            body: no_value,
+        });
+    }
+    let other = fx.var(0);
+    let scrutinee = fx.var(0);
+    let motive = fx.b.type_con(boolean);
+    let body =
+        fx.b.match_full(scrutinee, Some(boolean), "b", motive, &arms, Some(other));
+    let body = fx.here(body);
+    let value = fx.b.lam(&[b], body);
+    let f = fx.define("f", ty, value, false);
+    let info = fx.info();
+    (fx.case(info, f), yes)
+}
+
+#[test]
+fn a_catch_all_that_no_constructor_reaches_is_refused() {
+    let (case, yes) = catch_all(true);
+    case.refused(Why::Coverage(yes));
+}
+
+#[test]
+fn a_catch_all_that_stands_for_a_constructor_passes() {
+    let (case, _) = catch_all(false);
+    case.accepted();
 }
 
 // ---- a branch has the motive at its constructor -----------------------------

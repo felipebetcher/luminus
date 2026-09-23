@@ -127,12 +127,25 @@ fn ctor_match(
         }
         last = Some(place);
     }
-    if data.default.is_none()
-        && let Some((missing, _)) = fitting
-            .iter()
-            .find(|(ctor, _)| !branches.iter().any(|branch| branch.ctor == Some(*ctor)))
-    {
-        return Err(kernel.refuse(at, Why::Coverage(*missing)));
+    let missing = fitting
+        .iter()
+        .find(|(ctor, _)| !branches.iter().any(|branch| branch.ctor == Some(*ctor)))
+        .map(|(ctor, _)| *ctor);
+    match (missing, data.default) {
+        (Some(missing), None) => return Err(kernel.refuse(at, Why::Coverage(missing))),
+        // A catch-all that no constructor reaches is a branch that can never
+        // be taken, which is an error (`lang.md` 2.6). It names the last
+        // constructor that has a branch, after which the catch-all stands,
+        // or the first of the type when none has one.
+        (None, Some(_)) => {
+            let named = fitting
+                .last()
+                .map(|(ctor, _)| *ctor)
+                .or_else(|| ctors.first().copied());
+            let why = named.map_or(Why::Malformed, Why::Coverage);
+            return Err(kernel.refuse(at, why));
+        }
+        _ => {}
     }
     let params: Vec<Value> = match kernel.signature.type_con(type_con) {
         Some(decl) => {
@@ -362,8 +375,9 @@ fn refine(
 /// What a unification of indices ends with.
 #[derive(Clone, Debug)]
 pub(crate) enum Unified {
-    /// No equation clashed. The variables it bound, each with its value; an
-    /// equation no rule decides binds nothing and stays open.
+    /// No equation clashed before the first open one, if any. The variables
+    /// bound before that point, each with its value; an equation no rule
+    /// decides binds nothing, and the ones after it are not read.
     Solved(Vec<(Lvl, Value)>),
     /// Two different constructors met, or a variable met a term that holds it
     /// under constructors: the two sides can never be equal.
@@ -376,8 +390,10 @@ pub(crate) enum Unified {
 /// constructor give an equation for each pair of fields; two different
 /// constructors clash; a variable against a term that has it under
 /// constructors clashes; two equal sides are dropped. A closed `Nat` counts as
-/// `zero` or `succ`. An equation no rule fits is left open. `depth` is above
-/// every variable the values mention, for the conversions it asks.
+/// `zero` or `succ`. An equation no rule fits is left open, and the
+/// unification stops there with "may unify": a clash after it is not read
+/// (`lang.md` 2.6, 3.3). `depth` is above every variable the values mention,
+/// for the conversions it asks.
 pub(crate) fn unify(
     kernel: &mut Kernel,
     depth: Lvl,
@@ -422,7 +438,7 @@ pub(crate) fn unify(
         }
         match split(kernel, &left, &right)? {
             Split::Clash => return Ok(Unified::Clash),
-            Split::Open => {}
+            Split::Open => break,
             Split::Pairs(pairs) => work.extend(pairs.into_iter().rev()),
         }
     }

@@ -61,12 +61,16 @@ fn judge_type(
     let normal = whnf(kernel, ty)?;
     let by_rules = match normal.kind() {
         // A type declared with `axiom` has no size, and one declared with
-        // `extern` has one. A definition that stays stuck says nothing.
-        ValueKind::Global(id, _) => match kernel.signature.global(*id).map(|decl| decl.kind) {
-            Some(GlobalKind::Axiom) => Some(true),
-            Some(GlobalKind::Extern) => Some(false),
-            Some(GlobalKind::Def) | None => None,
-        },
+        // `extern` has one: the global itself, or applied to arguments. A
+        // value stuck on a `match` or a projection of it is not a type so
+        // declared, and a definition that stays stuck says nothing.
+        ValueKind::Global(id, spine) if spine.iter().all(|elim| matches!(elim, Elim::App(_))) => {
+            match kernel.signature.global(*id).map(|decl| decl.kind) {
+                Some(GlobalKind::Axiom) => Some(true),
+                Some(GlobalKind::Extern) => Some(false),
+                Some(GlobalKind::Def) | None => None,
+            }
+        }
         // A type is erased, so a type of types occupies nothing.
         ValueKind::Sort(_) => Some(true),
         ValueKind::Pi(..) => Some(false),

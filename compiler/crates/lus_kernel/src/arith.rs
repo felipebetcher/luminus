@@ -51,9 +51,13 @@ pub fn check_evidence_at(
     };
     let goal = eval(kernel, &Env::new(), data.goal)?;
     let opened = open_goal(kernel, cx, &goal, args, at)?;
+    // The hypotheses are terms under the locals of the site alone. Values
+    // name variables by level, so a type read under those locals stands as
+    // it is under the parameters opened after them: that is the weakening
+    // past the parameters of a hole of function type (`lang.md` section 3).
     let mut hypotheses = Vec::new();
     for &term in store.terms(data.hypotheses) {
-        hypotheses.push(typing::type_of(kernel, &opened.cx, term)?);
+        hypotheses.push(typing::type_of(kernel, &opened.locals, term)?);
     }
     // The facts a `NoSize` goal may read: the hypotheses, and the erased
     // locals of the goal (`lang.md` 3.3).
@@ -83,9 +87,12 @@ struct Scope {
 
 /// A goal opened under its locals.
 struct Opened {
-    /// The context of the site with the locals of the goal after it. The
-    /// hypotheses are terms under exactly those locals.
+    /// The context of the site with every binder the goal opened after it:
+    /// the locals, then the parameters of a hole of function type.
     cx: Context,
+    /// The context of the site with the locals alone, the first binders of
+    /// the goal. The hypotheses are terms under exactly those.
+    locals: Context,
     /// The types of the locals of the goal that are erased.
     erased: Vec<Value>,
     /// What the evidence proves.
@@ -106,6 +113,7 @@ fn open_goal(
     at: Origin,
 ) -> Result<Opened, Refusal> {
     let mut inner = site.erased();
+    let mut locals: Option<Context> = None;
     let mut erased = Vec::new();
     let mut conclusion = goal.clone();
     let mut given = Some(args).filter(|args| !args.is_empty());
@@ -145,10 +153,17 @@ fn open_goal(
                 definition,
             });
         }
+        // The first list of binders is the locals of the hole; any list
+        // after it is the parameters of a goal of function type.
+        if locals.is_none() {
+            locals = Some(inner.clone());
+        }
         conclusion = open(kernel, closure, &vars, at)?;
     }
+    let locals = locals.unwrap_or_else(|| inner.clone());
     Ok(Opened {
         cx: inner,
+        locals,
         erased,
         conclusion,
     })
@@ -411,13 +426,14 @@ enum Kind {
 /// it states, and the negated goal after them. An unknown is numbered when it
 /// is first met, reading left to right; the two facts of a `half` are stated
 /// when it is met, before the fact that met it, and the two guarded facts of
-/// a `sub` go to `guarded` then. The bound of each atom `nat(x)` comes after
-/// every other fact, in the order the atoms were met. `Eq(a, b)` is
+/// a `sub` go to `guarded` then. The bound of each atom whose normal form is
+/// `nat(x)` comes after every other fact, in the order the atoms were met,
+/// even when the bound was learned later, on a merge. `Eq(a, b)` is
 /// `a - b >= 0` and then `b - a >= 0`.
 struct Translation {
     problem: Problem,
     kinds: Vec<Kind>,
-    /// The unknowns that are atoms `nat(x)`, in the order they were met.
+    /// The unknowns that are atoms `nat(x)`, each once.
     bounded: Vec<u32>,
     depth: Lvl,
 }
@@ -446,6 +462,9 @@ fn translate(kernel: &mut Kernel, scope: &Scope, goal: &Value) -> Result<Option<
     };
     work.state(kernel, &negated)?;
     let top = (BigInt::from(1u32) << 64u32) - 1u32;
+    // Unknowns are numbered as the atoms are met, so their order is the
+    // order the atoms were met.
+    work.bounded.sort_unstable();
     for &unknown in &work.bounded {
         let bound = Lin::constant(top.clone()).minus(&Lin::unknown(unknown));
         work.problem.facts.push(bound);
@@ -599,27 +618,55 @@ impl Translation {
     }
 
     /// The unknown of an atom: the one of an earlier atom it converts with, or
-    /// a new one. A new atom `nat(x)` comes with `2^64 - 1 - nat(x) >= 0`
-    /// (`lang.md` 3.1, "Built in").
+    /// a new one. An atom whose normal form is `nat(x)` has
+    /// `2^64 - 1 - nat(x) >= 0` (`lang.md` 3.1, "Built in"), whatever
+    /// spelling it was met under first: `len_nat(x)`, whose body is
+    /// `nat(x)`, is bounded when it is created, and an atom met first under
+    /// a spelling not seen to be `nat(..)` is bounded when a `nat(x)` merges
+    /// into it.
     fn atom(&mut self, kernel: &mut Kernel, value: &Value, bounded: bool) -> Result<Lin, Refusal> {
+        let bounded = bounded || self.is_machine_number(kernel, value)?;
+        let mut found = None;
         for (number, kind) in self.kinds.iter().enumerate() {
             if let Kind::Atom(earlier) = kind
                 && crate::conv::conv(kernel, self.depth, earlier, value)?
             {
-                return Ok(Lin::unknown(unknown_number(number)));
+                found = Some(unknown_number(number));
+                break;
             }
         }
-        let unknown = self.fresh(Kind::Atom(value.clone()));
-        if bounded {
+        let unknown = match found {
+            Some(unknown) => unknown,
+            None => self.fresh(Kind::Atom(value.clone())),
+        };
+        if bounded && !self.bounded.contains(&unknown) {
             self.bounded.push(unknown);
         }
         Ok(Lin::unknown(unknown))
     }
 
+    /// True when `value` computes to `nat(x)` of `machine.lus`.
+    fn is_machine_number(&self, kernel: &mut Kernel, value: &Value) -> Result<bool, Refusal> {
+        let Some(nat_of_u64) = kernel.signature.builtins().nat_of_u64 else {
+            return Ok(false);
+        };
+        let normal = whnf(kernel, value)?;
+        Ok(matches!(
+            normal.kind(),
+            ValueKind::Global(id, spine)
+                if *id == nat_of_u64 && matches!(spine.as_slice(), [Elim::App(args)] if args.len() == 1)
+        ))
+    }
+
     /// `sub(a, b)`: an unknown `d` with `d = a - b` when `a - b >= 0`, and
     /// `d = 0` when `b - a - 1 >= 0`. A `sub` of arguments convertible with an
     /// earlier one is that one's unknown.
+    ///
+    /// The arguments are read first, so the unknowns they hold are numbered
+    /// even when the `sub` is an earlier one.
     fn sub(&mut self, kernel: &mut Kernel, a: &Value, b: &Value) -> Result<Lin, Refusal> {
+        let left = self.term(kernel, a)?;
+        let right = self.term(kernel, b)?;
         for (number, kind) in self.kinds.iter().enumerate() {
             if let Kind::Sub(first, second) = kind
                 && crate::conv::conv(kernel, self.depth, first, a)?
@@ -628,8 +675,6 @@ impl Translation {
                 return Ok(Lin::unknown(unknown_number(number)));
             }
         }
-        let left = self.term(kernel, a)?;
-        let right = self.term(kernel, b)?;
         let unknown = self.fresh(Kind::Sub(a.clone(), b.clone()));
         let d = Lin::unknown(unknown);
         let difference = left.minus(&right);
@@ -644,8 +689,11 @@ impl Translation {
         Ok(d)
     }
 
-    /// `half(t)`: an unknown `h` with `t - 2h >= 0` and `2h + 1 - t >= 0`.
+    /// `half(t)`: an unknown `h` with `t - 2h >= 0` and `2h + 1 - t >= 0`. A
+    /// `half` of an argument convertible with an earlier one is that one's
+    /// unknown, and the argument is read first, as for `sub`.
     fn half(&mut self, kernel: &mut Kernel, of: &Value) -> Result<Lin, Refusal> {
+        let whole = self.term(kernel, of)?;
         for (number, kind) in self.kinds.iter().enumerate() {
             if let Kind::Half(earlier) = kind
                 && crate::conv::conv(kernel, self.depth, earlier, of)?
@@ -653,7 +701,6 @@ impl Translation {
                 return Ok(Lin::unknown(unknown_number(number)));
             }
         }
-        let whole = self.term(kernel, of)?;
         let unknown = self.fresh(Kind::Half(of.clone()));
         let twice = Lin::unknown(unknown).times(&BigInt::from(2u32));
         self.problem.facts.push(whole.minus(&twice));

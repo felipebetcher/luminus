@@ -594,3 +594,105 @@ fn a_scrutinee_bound_by_a_let_is_its_constructor_in_the_branch() {
     let global = fx.define("bound", ty, lam, true);
     accepted(&fx, global);
 }
+
+// ---- the unification stops at the first open equation -------------------------
+
+/// `f: function (x: Nat) -> Nat`, an axiom, and `U = type U(i: Nat, j: Nat) {
+/// d1(a: Nat): U(f(a), zero); d2(c: Nat): U(succ(c), 1); }`. The first
+/// equation of `d1` against `d2`, `f(a) = succ(c)`, is open, so the clash of
+/// `zero` against `1` after it is not read.
+struct Stuck {
+    f: GlobalId,
+    ty: TypeConId,
+    d1: CtorId,
+    d2: CtorId,
+}
+
+fn stuck(fx: &mut Fx) -> Stuck {
+    let nat = fx.nat_ty();
+    let x = fx.many("x", nat);
+    let f_ty = fx.b.pi(&[x], nat);
+    let f = fx.b.axiom("f", f_ty);
+    let i = fx.erased("i", nat);
+    let j = fx.erased("j", nat);
+    let ty = fx.b.declare_type("U", &[], &[i, j]);
+    // The result indices stand under the one field.
+    let a = fx.erased("a", nat);
+    let a_var = fx.var(0);
+    let f_a = fx.call(f, &[a_var]);
+    let zero = fx.ctor(fx.zero);
+    let d1 = fx.b.declare_ctor(ty, "d1", &[a], &[f_a, zero]);
+    let c = fx.erased("c", nat);
+    let c_var = fx.var(0);
+    let succ_c = fx.succ_of(c_var);
+    let one = fx.lit(1);
+    let d2 = fx.b.declare_ctor(ty, "d2", &[c], &[succ_c, one]);
+    Stuck { f, ty, d1, d2 }
+}
+
+#[test]
+fn two_constructors_whose_first_equation_is_open_may_unify_so_the_type_has_a_size() {
+    let mut fx = Fx::new();
+    let stuck = stuck(&mut fx);
+    let zero = fx.ctor(fx.zero);
+    let closed = fx.type_app(stuck.ty, &[zero, zero]);
+    let info = fx.info();
+    let mut kernel = Kernel::new(&fx.b.store, &fx.b.signature, &info);
+    let answer = lus_kernel::eval::eval(&mut kernel, &Env::new(), closed)
+        .and_then(|ty| lus_kernel::size::no_size(&mut kernel, Lvl(0), &ty, &[]));
+    assert_eq!(answer, Ok(false));
+}
+
+#[test]
+fn a_constructor_whose_first_equation_is_open_fits_whatever_follows() {
+    let mut fx = Fx::new();
+    let stuck = stuck(&mut fx);
+    // Under [k]: the scrutinee has the type `U(f(k), zero)`. For `d2`,
+    // `f(k) = succ(c)` is open, and `zero = 1` after it is not read.
+    let cx = nats(&fx, 1);
+    let f_k = Value::new(ValueKind::Global(
+        stuck.f,
+        vec![lus_kernel::value::Elim::App(vec![Value::var(Lvl(0))])],
+    ));
+    let ty = Value::new(ValueKind::TypeCon(stuck.ty, vec![f_k, nat_value(0)]));
+    for ctor in [stuck.d1, stuck.d2] {
+        match fit(&fx, &cx, &ty, ctor) {
+            Fit::Fits(bindings) => assert!(bindings.is_empty()),
+            Fit::NoFit => panic!("an open first equation keeps the constructor"),
+        }
+    }
+}
+
+/// `function (k: Nat, * u: U(f(k), zero)) -> Nat { match u { d1(a) => zero,
+/// d2(c) => zero } }`, or with the `d1` branch alone.
+fn on_stuck(both: bool) -> (Fx, GlobalId, CtorId) {
+    let mut fx = Fx::new();
+    let stuck = stuck(&mut fx);
+    let nat = fx.nat_ty();
+    let k = fx.erased("k", nat);
+    // `u` stands under [k].
+    let k_in_u = fx.var(0);
+    let f_k = fx.call(stuck.f, &[k_in_u]);
+    let zero = fx.ctor(fx.zero);
+    let u_ty = fx.type_app(stuck.ty, &[f_k, zero]);
+    let u = fx.many("u", u_ty);
+    let ty = fx.b.pi(&[k, u], nat);
+    let mut arms = vec![(stuck.d1, zero)];
+    if both {
+        arms.push((stuck.d2, zero));
+    }
+    let scrutinee = fx.var(0);
+    let body = fx.b.match_on(scrutinee, stuck.ty, nat, &arms);
+    let body = fx.here(body);
+    let value = fx.b.lam(&[k, u], body);
+    let global = fx.define("on_stuck", ty, value, false);
+    (fx, global, stuck.d2)
+}
+
+#[test]
+fn a_match_keeps_the_branch_of_a_constructor_whose_first_equation_is_open() {
+    let (fx, global, _) = on_stuck(true);
+    accepted(&fx, global);
+    let (fx, global, d2) = on_stuck(false);
+    refused(&fx, global, Why::Coverage(d2));
+}

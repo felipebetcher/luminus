@@ -17,6 +17,7 @@ use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_core::arith::linear::{BigInt, Linear, Unknown};
 use lus_core::ids::{GlobalId, Mark, Origin, TermId};
 use lus_core::store::{Evidence, LexCase};
+use lus_elab::{DiskFiles, collect, load};
 use lus_kernel::typing::check_global;
 use lus_kernel::{Kernel, Refusal, Why};
 use num_bigint::BigUint;
@@ -762,4 +763,185 @@ fn a_hole_applied_in_a_branch_is_checked_with_the_refinements_of_the_branch() {
     let goal = below_goal(&mut closed.fx);
     let lemma = closed.lemma(goal, &[], Some(Evidence::Arithmetic(ends_at(0))));
     closed.refused(lemma, Why::Evidence);
+}
+
+// ---- a hole of function type under locals -----------------------------------------
+
+/// `function (a: Nat, b: Nat, h: Le(a, b)) -> function (c: Nat) -> Le(a,
+/// add(a, c)) { hole(a, b, h) }`, the hole holding `h` as its hypothesis,
+/// or the same with no `h` when `with_h` is false. The hypothesis stands
+/// under the locals `a, b, h` alone, and the goal is decided under `c` too.
+/// With `h`, fact 0 is `b - a >= 0` and fact 1 the negated goal
+/// `a - (a + c) - 1 >= 0`, with `c` the unknown 2; without it, the negated
+/// goal is fact 0 and `c` the unknown 1. Either way the negated goal and
+/// `c >= 0` sum to `-1 >= 0`.
+fn under_locals(with_h: bool) -> (Arith, GlobalId) {
+    let mut ar = arith();
+    let nat = ar.fx.nat_ty();
+    let a = ar.fx.erased("a", nat);
+    let b = ar.fx.erased("b", nat);
+    let mut locals = vec![a, b];
+    if with_h {
+        let a_in_h = ar.fx.var(1);
+        let b_in_h = ar.fx.var(0);
+        let le = ar.fx.le_of(a_in_h, b_in_h);
+        locals.push(ar.fx.erased("h", le));
+    }
+    let count = u32::try_from(locals.len()).unwrap_or(u32::MAX);
+    // The inner goal stands under the locals and `c`.
+    let c = ar.fx.erased("c", nat);
+    let a_in_goal = ar.fx.var(count);
+    let c_in_goal = ar.fx.var(0);
+    let sum = ar.call(ar.add, &[a_in_goal, c_in_goal]);
+    let conclusion = ar.fx.le_of(a_in_goal, sum);
+    let function = ar.fx.b.pi(&[c], conclusion);
+    let goal = ar.fx.b.pi(&locals, function);
+    let (fact, unknown) = if with_h { (1, 2) } else { (0, 1) };
+    let certificate = add_then(
+        &[
+            FactRef::Problem(fact),
+            FactRef::NonNegative(Unknown(unknown)),
+        ],
+        Certificate::End(EndAt::Negative(FactRef::Derived(0))),
+    );
+    let hypotheses: Vec<TermId> = if with_h {
+        vec![ar.fx.var(0)]
+    } else {
+        Vec::new()
+    };
+    let hole = ar
+        .fx
+        .decided(goal, &hypotheses, Some(Evidence::Arithmetic(certificate)));
+    let hole = ar.fx.here(hole);
+    // The body stands under the locals; the type of the definition is the
+    // goal itself.
+    let args: Vec<TermId> = (0..count).rev().map(|ix| ar.fx.var(ix)).collect();
+    let body = ar.fx.b.app(hole, &args);
+    let value = ar.fx.b.lam(&locals, body);
+    let global = ar.fx.define("under_locals", goal, value, true);
+    (ar, global)
+}
+
+#[test]
+fn the_hypotheses_of_a_hole_of_function_type_stand_under_the_locals_alone() {
+    let (ar, global) = under_locals(true);
+    ar.accepted(global);
+    let (ar, global) = under_locals(false);
+    ar.accepted(global);
+}
+
+// ---- programs through the checker and the kernel -------------------------------------
+
+/// What the kernel says of a program the checker accepts with no error: the
+/// file `main.lus` holding `text`, checked with the library of the
+/// repository.
+fn through_the_checker(name: &str, text: &str) -> Result<(), Vec<Refusal>> {
+    let repo = lus_testkit::repo_root();
+    let dir = std::env::temp_dir().join(format!("lus-kernel-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    if let Err(error) = std::fs::create_dir_all(&dir) {
+        panic!("cannot make {}: {error}", dir.display());
+    }
+    let file = dir.join("main.lus");
+    if let Err(error) = std::fs::write(&file, text) {
+        panic!("cannot write {}: {error}", file.display());
+    }
+    let roots = vec![repo.join("std").to_string_lossy().into_owned()];
+    let inputs = vec![dir.to_string_lossy().into_owned()];
+    let answer = lus_testkit::with_big_stack(|| {
+        let mut session = load(&DiskFiles, &roots, &inputs);
+        collect(&mut session);
+        let mut run = lus_elab::elaborate(&session);
+        let passes = lus_elab::passes::run(&mut run);
+        assert!(
+            session.diagnostics().is_empty(),
+            "{:?}",
+            session.diagnostics()
+        );
+        assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
+        assert!(passes.is_empty(), "{passes:?}");
+        let globals: Vec<GlobalId> = run
+            .declared()
+            .iter()
+            .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
+            .collect();
+        let cx = run.ctx().cx();
+        lus_kernel::check(cx.store(), cx.signature(), run.check_info(), &globals)
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    answer
+}
+
+#[test]
+fn a_hole_of_function_type_is_checked_with_the_certificate_the_checker_stores() {
+    let with_h = "\
+use_it = function (a: Nat, b: Nat, f: function (c: Nat) -> Le(a, add(a, c))) -> u64 {
+    0;
+};
+
+pub probe = function (a: Nat, b: Nat, h: Le(a, b)) -> u64 {
+    use_it(a: a, b, _);
+};
+";
+    assert_eq!(through_the_checker("function-hole", with_h), Ok(()));
+    let alone = "\
+use_it = function (a: Nat, b: Nat, f: function (c: Nat) -> Le(a, add(a, c))) -> u64 {
+    0;
+};
+
+pub probe = function (a: Nat, b: Nat) -> u64 {
+    use_it(a: a, b, _);
+};
+";
+    assert_eq!(through_the_checker("function-hole-alone", alone), Ok(()));
+}
+
+#[test]
+fn every_atom_whose_normal_form_is_nat_is_bounded() {
+    // `len_nat(x)` computes to `nat(x)`, so it is below `2^64` as `nat(x)`
+    // is (`lang.md` 3.1, "Built in"). In `met_twice` the atom is met first
+    // as `len_nat(x)`, in the hypothesis, and then as `nat(x)`.
+    let text = "\
+needlt = function (m: Nat, n: Nat, p: Lt(m, n)) -> u64 {
+    0;
+};
+
+len_nat = function (x: u64) -> Nat {
+    nat(x);
+};
+
+pub through_a_definition = function (* x: u64) -> u64 {
+    needlt(m: len_nat(x), n: pow2_64, _);
+};
+
+pub met_twice = function (* x: u64, h: Le(len_nat(x), len_nat(x))) -> u64 {
+    needlt(m: nat(x), n: pow2_64, _);
+};
+";
+    assert_eq!(through_the_checker("nat-bound", text), Ok(()));
+}
+
+#[test]
+fn the_arguments_of_half_and_sub_are_numbered_before_an_earlier_one_is_found() {
+    // `half(len2(a, b))` converts with `half(add(a, b))`, met first, but its
+    // argument is read before that is found, so `len2(a, b)` is an atom
+    // numbered there. The same holds of `sub`.
+    let text = "\
+need = function (m: Nat, n: Nat, p: Le(m, n)) -> u64 {
+    0;
+};
+
+len2 = function (a: Nat, b: Nat) -> Nat {
+    add(a, b);
+};
+
+pub halves = function (a: Nat, b: Nat, c: Nat) -> u64 {
+    need(m: half(add(a, b)), n: add(half(len2(a, b)), c), _);
+};
+
+pub subs = function (a: Nat, b: Nat, c: Nat, e: Nat) -> u64 {
+    need(m: sub(add(a, b), c), n: add(sub(len2(a, b), c), e), _);
+};
+";
+    assert_eq!(through_the_checker("reuse", text), Ok(()));
 }

@@ -58,6 +58,49 @@ fn a_type_declared_with_axiom_has_no_size_and_one_with_extern_has_one() {
     assert!(!flat(&fx, machine, &[]));
 }
 
+#[test]
+fn a_type_stuck_on_a_match_of_an_axiom_is_not_a_type_declared_with_axiom() {
+    // `flag: Nat` is an axiom, so `match flag { zero => u64, succ(_) => u64 }`
+    // stays stuck on it. Either way it is `u64`, which has a size: only a
+    // type declared with `axiom`, alone or applied, has none by rule 1.
+    let mut fx = Fx::new();
+    let nat = fx.nat_ty();
+    let flag = fx.b.axiom("flag", nat);
+    let scrutinee = fx.b.global(flag);
+    // The motive stands under [scrutinee], a branch of `succ` under [pred].
+    let motive = fx.sort();
+    let on_zero = fx.u64_ty();
+    let on_succ = fx.u64_ty();
+    let stuck = fx.b.match_on(
+        scrutinee,
+        fx.nat,
+        motive,
+        &[(fx.zero, on_zero), (fx.succ, on_succ)],
+    );
+    assert!(!flat(&fx, stuck, &[]));
+    // The same match on a type declared with `axiom` in both branches is
+    // still no type so declared: it is read by no rule.
+    let token = fx.b.global(fx.token);
+    let motive = fx.sort();
+    let scrutinee = fx.b.global(flag);
+    let stuck_token = fx.b.match_on(
+        scrutinee,
+        fx.nat,
+        motive,
+        &[(fx.zero, token), (fx.succ, token)],
+    );
+    assert!(!flat(&fx, stuck_token, &[]));
+    // An axiom applied to arguments is one.
+    let sort = fx.sort();
+    let t = fx.erased("T", sort);
+    let sort = fx.sort();
+    let family_ty = fx.b.pi(&[t], sort);
+    let family = fx.b.axiom("Opaque", family_ty);
+    let machine = fx.u64_ty();
+    let applied = fx.call(family, &[machine]);
+    assert!(flat(&fx, applied, &[]));
+}
+
 // ---- rule 2: tuples --------------------------------------------------------------------
 
 #[test]
