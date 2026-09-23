@@ -26,13 +26,11 @@ fn type_in_type(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel does not check universe levels yet"]
 fn type_as_a_value_of_itself_is_refused() {
     type_in_type(true).refused(Why::Universe);
 }
 
 #[test]
-#[ignore = "the kernel does not check universe levels yet"]
 fn type_as_a_value_of_a_type_of_its_own_level_passes() {
     type_in_type(false).accepted();
 }
@@ -62,13 +60,11 @@ fn two_definitions(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel does not check universe levels yet"]
 fn a_cycle_of_levels_through_two_definitions_is_refused() {
     two_definitions(true).refused(Why::Universe);
 }
 
 #[test]
-#[ignore = "the kernel does not check universe levels yet"]
 fn two_definitions_whose_levels_only_go_up_pass() {
     two_definitions(false).accepted();
 }

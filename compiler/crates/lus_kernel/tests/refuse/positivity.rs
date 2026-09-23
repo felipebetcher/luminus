@@ -49,14 +49,12 @@ fn arrow(broken: bool) -> (Case, CtorId) {
 }
 
 #[test]
-#[ignore = "the kernel does not check strict positivity yet"]
 fn a_type_left_of_an_arrow_in_its_own_field_is_refused() {
     let (case, ctor) = arrow(true);
     case.refused(Why::Positivity { ctor, field: 0 });
 }
 
 #[test]
-#[ignore = "the kernel does not check strict positivity yet"]
 fn a_type_as_the_result_of_a_function_in_its_own_field_passes() {
     arrow(false).0.accepted();
 }
@@ -87,14 +85,12 @@ fn marked_positive(broken: bool) -> (Case, CtorId) {
 }
 
 #[test]
-#[ignore = "the kernel does not check strict positivity yet"]
 fn a_parameter_marked_positive_and_used_left_of_an_arrow_is_refused() {
     let (case, ctor) = marked_positive(true);
     case.refused(Why::Positivity { ctor, field: 0 });
 }
 
 #[test]
-#[ignore = "the kernel does not check strict positivity yet"]
 fn the_same_parameter_not_marked_positive_passes() {
     marked_positive(false).0.accepted();
 }
@@ -130,14 +126,12 @@ fn under_parameter(broken: bool) -> (Case, CtorId) {
 }
 
 #[test]
-#[ignore = "the kernel does not check strict positivity yet"]
 fn a_type_under_a_parameter_not_marked_positive_is_refused() {
     let (case, ctor) = under_parameter(true);
     case.refused(Why::Positivity { ctor, field: 0 });
 }
 
 #[test]
-#[ignore = "the kernel does not check strict positivity yet"]
 fn a_type_under_a_parameter_marked_positive_passes() {
     under_parameter(false).0.accepted();
 }

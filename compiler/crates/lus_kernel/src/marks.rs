@@ -716,44 +716,25 @@ impl<'k, 'a> Walk<'k, 'a> {
         Ok(answer)
     }
 
-    /// `T` when `ty` is `NoSize(T)`: a fact that `T` has no size.
+    /// `ty` itself when it is the type of a hypothesis about sizes,
+    /// `NoSize(T)` or a function to `NoSize(S)` (`lang.md` 3.3), which is
+    /// what the size judgment takes as known.
     fn no_size_fact(&mut self, ty: &Value) -> Result<Option<Value>, Refusal> {
-        let Some(no_size) = self.kernel.signature.builtins().no_size else {
-            return Ok(None);
-        };
-        let ty = whnf(self.kernel, ty)?;
-        let ValueKind::Global(head, spine) = ty.kind() else {
-            return Ok(None);
-        };
-        if *head != no_size {
-            return Ok(None);
-        }
-        Ok(match spine.as_slice() {
-            [Elim::App(args)] => match args.as_slice() {
-                [of] => Some(of.clone()),
-                _ => None,
-            },
-            _ => None,
-        })
+        Ok(size::is_hypothesis(self.kernel, ty)?.then(|| ty.clone()))
     }
 
-    /// The size judgment of `lang.md` 3.3, or `None` when it cannot answer
-    /// yet.
+    /// The size judgment of `lang.md` 3.3.
     fn no_size(
         &mut self,
         depth: Lvl,
         ty: &Value,
         known: &[Value],
     ) -> Result<Option<bool>, Refusal> {
-        match size::no_size(self.kernel, depth, ty, known) {
-            Ok(answer) => Ok(Some(answer)),
-            Err(refusal) if refusal.why == Why::NotBuilt => Ok(None),
-            Err(refusal) => Err(refusal),
-        }
+        size::no_size(self.kernel, depth, ty, known).map(Some)
     }
 
-    /// The size judgment in a scope, with the facts `NoSize(T)` of its locals
-    /// as what is known.
+    /// The size judgment in a scope, with the hypotheses about sizes among its
+    /// locals as what is known.
     fn no_size_in(&mut self, scope: &Scope, ty: &Value) -> Result<Option<bool>, Refusal> {
         let mut known = Vec::new();
         for level in 0..scope.depth().0 {
@@ -1227,7 +1208,9 @@ impl<'k, 'a> Walk<'k, 'a> {
         } else if fitting.len() > 1 && self.no_size_in(scope, &ty)? == Some(true) {
             return Err(self.refuse(at, Why::ErasedMatch));
         }
-        let takes_apart = mark != Mark::Erased && !subsingleton;
+        // Taking a value apart consumes it (`lang.md` 2.6), even when no field
+        // of it runs: only an erased value is looked at with no use.
+        let takes_apart = mark != Mark::Erased;
 
         let mut arms = Vec::with_capacity(branches.len() + 1);
         for branch in &branches {
@@ -1284,15 +1267,14 @@ impl<'k, 'a> Walk<'k, 'a> {
     }
 
     /// Whether a constructor with no branch of its own fits the scrutinee's
-    /// type, and so is one the catch-all stands for. When that cannot be
-    /// told yet it is taken to fit, which only ever refuses more.
+    /// type, and so is one the catch-all stands for.
     fn fits(&mut self, scope: &Scope, ty: &Value, ctor: CtorId) -> Result<bool, Refusal> {
-        match matching::fits(self.kernel, &scope.typing, ty, ctor) {
-            Ok(Fit::Fits(_)) => Ok(true),
-            Ok(Fit::NoFit) => Ok(false),
-            Err(refusal) if refusal.why == Why::NotBuilt => Ok(true),
-            Err(refusal) => Err(refusal),
-        }
+        Ok(
+            match matching::fits(self.kernel, &scope.typing, ty, ctor)? {
+                Fit::Fits(_) => true,
+                Fit::NoFit => false,
+            },
+        )
     }
 
     /// Checks the binders of `list`, bound from the level `base` on, against
@@ -1499,8 +1481,6 @@ impl<'k, 'a> Walk<'k, 'a> {
                         continue;
                     }
                     let ty = self.field_in_memory(&env, binder, number)?;
-                    // Whether a type has a size is not always told yet; a
-                    // field is then taken to have a cell, as typing does.
                     if self.no_size(depth, &ty, &[])? != Some(true) {
                         shape.push((number, binder.mark));
                     }

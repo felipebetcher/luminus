@@ -62,7 +62,6 @@ fn missing(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel's check does not run the typing of a global yet"]
 fn a_match_with_no_branch_for_a_constructor_that_fits_is_refused() {
     let case = missing(true);
     let succ = case.fx.succ;
@@ -70,7 +69,6 @@ fn a_match_with_no_branch_for_a_constructor_that_fits_is_refused() {
 }
 
 #[test]
-#[ignore = "the kernel's check does not run the typing of a global yet"]
 fn a_match_with_a_branch_for_each_constructor_passes() {
     missing(false).accepted();
 }
@@ -120,14 +118,12 @@ fn not_fitting(broken: bool) -> (Case, CtorId) {
 }
 
 #[test]
-#[ignore = "the kernel's check does not run the typing of a global yet"]
 fn a_branch_for_a_constructor_that_does_not_fit_is_refused() {
     let (case, at_zero) = not_fitting(true);
     case.refused(Why::Coverage(at_zero));
 }
 
 #[test]
-#[ignore = "the kernel's check does not run the typing of a global yet"]
 fn a_match_with_only_the_constructor_that_fits_passes() {
     not_fitting(false).0.accepted();
 }
@@ -149,7 +145,6 @@ fn twice(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel's check does not run the typing of a global yet"]
 fn two_branches_for_one_constructor_are_refused() {
     let case = twice(true);
     let zero = case.fx.zero;
@@ -157,7 +152,6 @@ fn two_branches_for_one_constructor_are_refused() {
 }
 
 #[test]
-#[ignore = "the kernel's check does not run the typing of a global yet"]
 fn one_branch_for_each_constructor_passes() {
     twice(false).accepted();
 }
@@ -203,13 +197,11 @@ fn branch_type(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel's check does not run the typing of a global yet"]
 fn a_branch_that_has_not_the_motive_at_its_constructor_is_refused() {
     branch_type(true).refused(Why::Mismatch);
 }
 
 #[test]
-#[ignore = "the kernel's check does not run the typing of a global yet"]
 fn a_branch_that_has_the_motive_at_its_constructor_passes() {
     branch_type(false).accepted();
 }
@@ -236,13 +228,11 @@ fn no_evidence(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel's check does not run the typing of a global yet"]
 fn a_decided_hole_with_no_evidence_is_refused() {
     no_evidence(true).refused(Why::Unproved);
 }
 
 #[test]
-#[ignore = "the kernel's check does not run the typing of a global yet"]
 fn a_decided_hole_with_its_certificate_passes() {
     no_evidence(false).accepted();
 }
@@ -290,13 +280,11 @@ fn other_goal(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel's check does not run the typing of a global yet"]
 fn the_certificate_of_another_goal_is_refused() {
     other_goal(true).refused(Why::Evidence);
 }
 
 #[test]
-#[ignore = "the kernel's check does not run the typing of a global yet"]
 fn the_certificate_of_its_own_goal_passes() {
     other_goal(false).accepted();
 }
@@ -336,13 +324,11 @@ fn lex_case(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel's check does not run the typing of a global yet"]
 fn a_lex_case_that_owes_a_false_goal_is_refused() {
     lex_case(true).refused(Why::Evidence);
 }
 
 #[test]
-#[ignore = "the kernel's check does not run the typing of a global yet"]
 fn the_lex_case_that_holds_passes() {
     lex_case(false).accepted();
 }
@@ -367,13 +353,11 @@ fn no_size(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel's check does not run the typing of a global yet"]
 fn no_size_of_a_type_with_a_size_is_refused() {
     no_size(true).refused(Why::Evidence);
 }
 
 #[test]
-#[ignore = "the kernel's check does not run the typing of a global yet"]
 fn no_size_of_a_type_with_none_passes() {
     no_size(false).accepted();
 }
@@ -435,19 +419,16 @@ fn join(cells: &[u32], both: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel's check does not run the typing of a global yet"]
 fn a_join_whose_cells_list_an_erased_field_is_refused() {
     join(&[0, 1, 2], true).refused(Why::Cells);
 }
 
 #[test]
-#[ignore = "the kernel's check does not run the typing of a global yet"]
 fn a_join_whose_cells_miss_a_field_with_a_size_is_refused() {
     join(&[0], false).refused(Why::Cells);
 }
 
 #[test]
-#[ignore = "the kernel's check does not run the typing of a global yet"]
 fn a_join_over_exactly_the_fields_that_occupy_a_cell_passes() {
     join(&[0, 2], true).accepted();
 }

@@ -46,13 +46,11 @@ fn used_twice(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "`check` does not run the marks check yet"]
 fn an_owned_binder_used_twice_is_refused() {
     used_twice(true).refused(Why::Marks);
 }
 
 #[test]
-#[ignore = "`check` does not run the marks check yet"]
 fn a_copyable_binder_used_twice_passes() {
     used_twice(false).accepted();
 }
@@ -88,13 +86,11 @@ fn one_branch(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "`check` does not run the marks check yet"]
 fn an_owned_binder_used_on_one_branch_only_is_refused() {
     one_branch(true).refused(Why::Marks);
 }
 
 #[test]
-#[ignore = "`check` does not run the marks check yet"]
 fn an_owned_binder_used_on_both_branches_passes() {
     one_branch(false).accepted();
 }
@@ -102,7 +98,10 @@ fn an_owned_binder_used_on_both_branches_passes() {
 // ---- a `0` binder is not used at runtime -------------------------------------
 
 /// `function (x: Nat) -> Nat { x; }` against `function (* x: Nat) -> Nat`. The
-/// definition runs, so its body is counted at runtime.
+/// definition runs, so its body is counted at runtime. A `0` binder used at
+/// runtime is a use that does not fit its mark (`lang.md` 1.1, LUS4001 at
+/// `0`), so it is `Why::Marks`; `Why::ErasedUse` is for an erased definition
+/// or an axiom.
 fn erased_binder(broken: bool) -> Case {
     let mut fx = Fx::new();
     let nat = fx.nat_ty();
@@ -118,13 +117,11 @@ fn erased_binder(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the marks check refuses a runtime use of an erased binder as `Marks`, not `ErasedUse`"]
 fn an_erased_binder_used_at_runtime_is_refused() {
-    erased_binder(true).refused(Why::ErasedUse);
+    erased_binder(true).refused(Why::Marks);
 }
 
 #[test]
-#[ignore = "`check` does not run the marks check yet"]
 fn a_copyable_binder_used_at_runtime_passes() {
     erased_binder(false).accepted();
 }
@@ -158,13 +155,11 @@ fn binding_twice(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "`check` does not run the marks check yet"]
 fn a_binding_marked_owned_and_used_twice_is_refused() {
     binding_twice(true).refused(Why::Marks);
 }
 
 #[test]
-#[ignore = "`check` does not run the marks check yet"]
 fn a_binding_marked_copyable_and_used_twice_passes() {
     binding_twice(false).accepted();
 }
@@ -196,13 +191,11 @@ fn state_twice(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "`check` does not run the marks check yet"]
 fn an_owned_loop_state_passed_twice_is_refused() {
     state_twice(true).refused(Why::Marks);
 }
 
 #[test]
-#[ignore = "`check` does not run the marks check yet"]
 fn a_copyable_loop_state_passed_twice_passes() {
     state_twice(false).accepted();
 }
@@ -243,13 +236,11 @@ fn erased_match(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "`check` does not run the marks check yet"]
 fn a_runtime_match_on_an_erased_value_with_two_constructors_is_refused() {
     erased_match(true).refused(Why::ErasedMatch);
 }
 
 #[test]
-#[ignore = "`check` does not run the marks check yet"]
 fn a_runtime_match_on_a_runtime_value_passes() {
     erased_match(false).accepted();
 }
@@ -271,13 +262,11 @@ fn erased_global(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "`check` does not run the marks check yet"]
 fn an_erased_definition_mentioned_at_runtime_is_refused() {
     erased_global(true).refused(Why::ErasedUse);
 }
 
 #[test]
-#[ignore = "`check` does not run the marks check yet"]
 fn a_runtime_definition_mentioned_at_runtime_passes() {
     erased_global(false).accepted();
 }
@@ -301,13 +290,11 @@ fn erased_with_parameter(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "`check` does not run the marks check yet"]
 fn an_erased_definition_with_an_owned_parameter_is_refused() {
     erased_with_parameter(true).refused(Why::Erased);
 }
 
 #[test]
-#[ignore = "`check` does not run the marks check yet"]
 fn a_runtime_definition_with_an_owned_parameter_passes() {
     erased_with_parameter(false).accepted();
 }
@@ -329,13 +316,11 @@ fn sized_axiom(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "`check` does not run the marks check yet"]
 fn an_axiom_with_a_size_used_at_runtime_is_refused() {
     sized_axiom(true).refused(Why::ErasedUse);
 }
 
 #[test]
-#[ignore = "`check` does not run the marks check yet"]
 fn an_axiom_with_a_size_used_in_an_erased_definition_passes() {
     sized_axiom(false).accepted();
 }
@@ -380,13 +365,51 @@ fn excused(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "`check` does not run the marks check yet"]
 fn an_owned_binder_left_behind_on_a_path_that_returns_is_refused() {
     excused(true).refused(Why::Marks);
 }
 
 #[test]
-#[ignore = "`check` does not run the marks check yet"]
 fn an_owned_binder_left_on_a_path_that_never_returns_passes() {
     excused(false).accepted();
+}
+
+// ---- taking a value apart consumes it ---------------------------------------
+
+/// `function (1 u: Unit) -> Nat { match u { unit => zero } }` against
+/// `function (1 u: Unit) -> Nat { zero }`. `unit` has no field, so the match
+/// looks at nothing at runtime, and it still consumes `u` (`lang.md` 2.6).
+fn taken_apart(broken: bool) -> Case {
+    let mut fx = Fx::new();
+    let Some(unit_type) = fx.b.signature.ctor(fx.unit).map(|decl| decl.type_con) else {
+        panic!("no type of `unit`");
+    };
+    let unit_ty = fx.b.type_con(unit_type);
+    let u = fx.one("u", unit_ty);
+    let nat = fx.nat_ty();
+    let ty = fx.b.pi(&[u], nat);
+    let zero = fx.ctor(fx.zero);
+    let body = if broken {
+        zero
+    } else {
+        let scrutinee = fx.var(0);
+        let motive = fx.nat_ty();
+        fx.b.match_on(scrutinee, unit_type, motive, &[(fx.unit, zero)])
+    };
+    let value = fx.b.lam(&[u], body);
+    // A binder never used is refused at the function that binds it.
+    let value = fx.here(value);
+    let f = fx.define("f", ty, value, false);
+    let info = fx.info();
+    fx.case(info, f)
+}
+
+#[test]
+fn an_owned_value_of_a_type_with_no_field_left_alone_is_refused() {
+    taken_apart(true).refused(Why::Marks);
+}
+
+#[test]
+fn an_owned_value_of_a_type_with_no_field_taken_apart_passes() {
+    taken_apart(false).accepted();
 }

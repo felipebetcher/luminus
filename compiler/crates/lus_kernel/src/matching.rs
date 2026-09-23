@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use lus_core::ids::{CtorId, Lvl, MatchId, Origin, TypeConId};
+use lus_core::ids::{CtorId, Lvl, MatchId, Origin, TermId, TypeConId};
 use lus_core::term::{BranchData, MatchData, Term};
 use num_bigint::BigUint;
 
@@ -215,6 +215,7 @@ fn ctor_branch(
     // is a variable of the context: a binding teaches the checker that `v` is
     // its constructor applied to its fields (`lang.md` 2.10).
     define_scrutinee(kernel, cx, data, scrutinee, &taken, &mut map)?;
+    learned(kernel, branch.body, depth, &map);
     let outer = refine(kernel, cx, &map)?;
     let expected = eval(kernel, &outer.env().push(taken), data.motive)?;
     let mut inner = outer;
@@ -261,6 +262,7 @@ fn tuple_match(
     let tuple = Value::new(ValueKind::Tuple(fields.clone()));
     let mut map = BTreeMap::new();
     define_scrutinee(kernel, cx, data, scrutinee, &tuple, &mut map)?;
+    learned(kernel, branch.body, depth, &map);
     let outer = refine(kernel, cx, &map)?;
     let expected = eval(kernel, &outer.env().push(tuple), data.motive)?;
     let mut inner = outer;
@@ -275,6 +277,20 @@ fn tuple_match(
         });
     }
     typing::check(kernel, &inner, branch.body, &expected)
+}
+
+/// Keeps what a branch defines, for the rules of recursion: a variable made
+/// equal to a piece of a parameter is a piece of it (`lang.md` 2.6, 2.8).
+/// A branch typed twice at one depth keeps what it learned first.
+fn learned(kernel: &mut Kernel, body: TermId, depth: Lvl, map: &BTreeMap<Lvl, Value>) {
+    if map.is_empty() {
+        return;
+    }
+    let found = map
+        .iter()
+        .map(|(lvl, value)| (*lvl, value.clone()))
+        .collect();
+    kernel.refinements.entry((body, depth)).or_insert(found);
 }
 
 /// Adds to `map` the definition of the scrutinee as `taken`, when the

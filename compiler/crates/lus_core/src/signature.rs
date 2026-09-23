@@ -149,7 +149,7 @@ pub struct Builtins {
 }
 
 /// Everything the core knows about the top level of a program.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Signature {
     globals: Vec<GlobalDecl>,
     type_cons: Vec<TypeConDecl>,

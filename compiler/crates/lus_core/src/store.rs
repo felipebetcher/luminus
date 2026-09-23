@@ -52,7 +52,7 @@ pub enum LexCase {
 }
 
 /// Holds every term of a run and the side lists they point into.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct TermStore {
     /// The nodes. `TermId` indexes this.
     terms: Vec<Term>,

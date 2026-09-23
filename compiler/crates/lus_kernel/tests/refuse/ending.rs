@@ -3,7 +3,7 @@
 //! in tail position only, and the table of what may not end is closed under
 //! the rule of 2.8.
 
-use lus_core::ids::{CtorId, GlobalId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, Mark, TypeConId};
 use lus_core::term::{FixKind, Unfold};
 use lus_kernel::Why;
 
@@ -47,13 +47,11 @@ fn on_itself(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel does not check recursion yet"]
 fn a_call_on_the_parameter_itself_is_refused() {
     on_itself(true).refused(Why::Recursion);
 }
 
 #[test]
-#[ignore = "the kernel does not check recursion yet"]
 fn a_call_on_a_piece_of_the_parameter_passes() {
     on_itself(false).accepted();
 }
@@ -86,13 +84,11 @@ fn as_value(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel does not check recursion yet"]
 fn a_self_name_passed_as_a_value_is_refused() {
     as_value(true).refused(Why::Recursion);
 }
 
 #[test]
-#[ignore = "the kernel does not check recursion yet"]
 fn another_function_passed_as_a_value_passes() {
     as_value(false).accepted();
 }
@@ -139,13 +135,11 @@ fn tail(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel does not check recursion yet"]
 fn a_loop_call_under_an_argument_is_refused() {
     tail(true).refused(Why::Recursion);
 }
 
 #[test]
-#[ignore = "the kernel does not check recursion yet"]
 fn a_loop_call_in_tail_position_passes() {
     tail(false).accepted();
 }
@@ -266,13 +260,11 @@ fn on_fuel(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel does not check recursion yet"]
 fn a_decreases_loop_that_passes_its_fuel_itself_is_refused() {
     on_fuel(true).refused(Why::Recursion);
 }
 
 #[test]
-#[ignore = "the kernel does not check recursion yet"]
 fn a_decreases_loop_that_passes_a_piece_of_its_fuel_passes() {
     on_fuel(false).accepted();
 }
@@ -294,7 +286,6 @@ fn loop_not_in_table(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel does not check the table of what may not end yet"]
 fn a_definition_with_an_unbounded_loop_said_to_end_is_refused() {
     let case = loop_not_in_table(true);
     let g = case.global;
@@ -302,7 +293,6 @@ fn a_definition_with_an_unbounded_loop_said_to_end_is_refused() {
 }
 
 #[test]
-#[ignore = "the kernel does not check the table of what may not end yet"]
 fn a_definition_with_an_unbounded_loop_said_not_to_end_passes() {
     loop_not_in_table(false).accepted();
 }
@@ -321,7 +311,6 @@ fn needless_entry(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel does not check the table of what may not end yet"]
 fn a_definition_that_ends_said_not_to_is_refused() {
     let case = needless_entry(true);
     let z = case.global;
@@ -329,14 +318,15 @@ fn a_definition_that_ends_said_not_to_is_refused() {
 }
 
 #[test]
-#[ignore = "the kernel does not check the table of what may not end yet"]
 fn a_definition_that_ends_said_to_end_passes() {
     needless_entry(false).accepted();
 }
 
 /// `g` holds an `unbounded` loop, the table says it may not end, and the
 /// table says it is erased, against the table that says it runs. What may
-/// not end is never erased (`lang.md` 2.8).
+/// not end is never erased (`lang.md` 2.8). The body of an erased definition
+/// is an erased position, and an `unbounded` loop there is the error, so the
+/// refusal stands at the loop.
 fn erased_entry(broken: bool) -> Case {
     let mut fx = Fx::new();
     let nat = fx.nat_ty();
@@ -345,9 +335,9 @@ fn erased_entry(broken: bool) -> Case {
     let i_use = fx.var(1);
     let body = fx.b.app(itself, &[i_use]);
     let fix = fx.loop_fix("l", &[i], nat, body, Unfold::Opaque);
+    let fix = fx.here(fix);
     let zero = fx.ctor(fx.zero);
     let value = fx.b.app(fix, &[zero]);
-    let value = fx.here(value);
     let g = fx.define("g", nat, value, broken);
     let mut info = fx.info();
     set(&mut info.may_not_end, g, true);
@@ -355,7 +345,6 @@ fn erased_entry(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel does not check the table of what may not end yet"]
 fn an_erased_definition_that_may_not_end_is_refused() {
     let case = erased_entry(true);
     let g = case.global;
@@ -363,7 +352,6 @@ fn an_erased_definition_that_may_not_end_is_refused() {
 }
 
 #[test]
-#[ignore = "the kernel does not check the table of what may not end yet"]
 fn a_runtime_definition_that_may_not_end_passes() {
     erased_entry(false).accepted();
 }
@@ -373,4 +361,96 @@ fn set(table: &mut [bool], global: GlobalId, value: bool) {
     if let Some(entry) = table.get_mut(global.index() as usize) {
         *entry = value;
     }
+}
+
+// ---- what may not end stays out of erased positions --------------------------
+
+/// `g: Nat = { x: Nat = loop l(* i: Nat = zero) -> Nat unbounded { l(i); }; x; }`
+/// with the binding at `*`, against the same binding at `0`. The loop runs
+/// where it is written, so a binding of it is never `0` (`lang.md` 2.8), and
+/// at `0` its value stands in an erased position. The body of a definition
+/// with no parameter is counted at `*`, so the binding that runs is at `*`.
+fn erased_binding(broken: bool) -> Case {
+    let mut fx = Fx::new();
+    let nat = fx.nat_ty();
+    let i = fx.many("i", nat);
+    let itself = fx.var(0);
+    let i_use = fx.var(1);
+    let body = fx.b.app(itself, &[i_use]);
+    let fix = fx.loop_fix("l", &[i], nat, body, Unfold::Opaque);
+    let fix = fx.here(fix);
+    let zero = fx.ctor(fx.zero);
+    let value = fx.b.app(fix, &[zero]);
+    // At `0` the body cannot use `x` at runtime, so it gives `zero`.
+    let rest = if broken { fx.ctor(fx.zero) } else { fx.var(0) };
+    let nat = fx.nat_ty();
+    let bound = fx.b.let_in("x", nat, value, rest);
+    let nat = fx.nat_ty();
+    let g = fx.define("g", nat, bound, false);
+    let mut info = fx.info();
+    set(&mut info.may_not_end, g, true);
+    if let Some(mark) = info.let_marks.first_mut() {
+        *mark = if broken { Mark::Erased } else { Mark::Many };
+    }
+    fx.case(info, g)
+}
+
+#[test]
+fn a_binding_at_zero_of_an_unbounded_loop_is_refused() {
+    let case = erased_binding(true);
+    let g = case.global;
+    case.refused(Why::Ending(g));
+}
+
+#[test]
+fn a_binding_at_many_of_an_unbounded_loop_passes() {
+    erased_binding(false).accepted();
+}
+
+/// `spin: Nat` a definition that may not end, `f = function (0 x: Nat) -> Nat
+/// { zero; }` and `k: Nat = f(spin);`, against `f` taking `x` at `*`. A
+/// mention of what may not end is an error in an erased position (`lang.md`
+/// 2.8), and the argument of a `0` binder is one.
+fn erased_mention(broken: bool) -> (Case, GlobalId) {
+    let mut fx = Fx::new();
+    let nat = fx.nat_ty();
+    let i = fx.many("i", nat);
+    let itself = fx.var(0);
+    let i_use = fx.var(1);
+    let body = fx.b.app(itself, &[i_use]);
+    let fix = fx.loop_fix("l", &[i], nat, body, Unfold::Opaque);
+    let zero = fx.ctor(fx.zero);
+    let value = fx.b.app(fix, &[zero]);
+    let nat = fx.nat_ty();
+    let spin = fx.define("spin", nat, value, false);
+
+    let mark = if broken { Mark::Erased } else { Mark::Many };
+    let nat = fx.nat_ty();
+    let x = fx.marked(mark, "x", nat);
+    let nat = fx.nat_ty();
+    let f_ty = fx.b.pi(&[x], nat);
+    let zero = fx.ctor(fx.zero);
+    let f_value = fx.b.lam(&[x], zero);
+    let f = fx.define("f", f_ty, f_value, false);
+
+    let spin_use = fx.b.global(spin);
+    let spin_use = fx.here(spin_use);
+    let call = fx.call(f, &[spin_use]);
+    let nat = fx.nat_ty();
+    let k = fx.define("k", nat, call, false);
+    let mut info = fx.info();
+    set(&mut info.may_not_end, spin, true);
+    set(&mut info.may_not_end, k, true);
+    (fx.case(info, k), spin)
+}
+
+#[test]
+fn a_mention_of_what_may_not_end_in_an_erased_argument_is_refused() {
+    let (case, spin) = erased_mention(true);
+    case.refused(Why::Ending(spin));
+}
+
+#[test]
+fn a_mention_of_what_may_not_end_in_a_runtime_argument_passes() {
+    erased_mention(false).0.accepted();
 }

@@ -19,7 +19,7 @@ use lus_core::term::{Binder, FixKind, Range, Term, Unfold};
 use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf, whnf_term};
 use crate::level::Level;
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
-use crate::{Kernel, Refusal, Why, arith, matching, size};
+use crate::{Kernel, Refusal, Why, arith, ending, matching, size};
 
 /// One local in scope: its type, its mark, and its value when it is defined,
 /// as a `let` is or as a `match` defines the variables its unification bound
@@ -158,7 +158,10 @@ fn type_of_term(
             Some(local) => Ok(local.ty.clone()),
             None => Err(kernel.refuse(at, Why::Malformed)),
         },
-        Term::Global(id) => global_type(kernel, id, at),
+        Term::Global(id) => {
+            ending::mention_in(kernel, cx, id, at)?;
+            global_type(kernel, id, at)
+        }
         Term::TypeCon(id) => type_con_type(kernel, id, at),
         Term::Ctor(id) => ctor_type(kernel, id, at),
         Term::Meta(_) => Err(kernel.refuse(at, Why::Meta)),
@@ -860,6 +863,7 @@ fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<
     let Some(data) = kernel.store.fix_data(id) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
+    ending::loop_in(kernel, cx, data.unfold, at)?;
     let (inner, _) = open_telescope(kernel, cx, data.telescope, at)?;
     is_type(kernel, &inner.erased(), data.result)?;
     let pi = Value::new(ValueKind::Pi(

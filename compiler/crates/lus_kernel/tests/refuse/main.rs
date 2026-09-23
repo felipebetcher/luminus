@@ -30,7 +30,6 @@ fn the_empty_program_passes() {
 }
 
 #[test]
-#[ignore = "the kernel checks no rule yet, so its yes says nothing of the fixture"]
 fn the_fixture_alone_passes() {
     let fx = fixture::Fx::new();
     let info = fx.info();

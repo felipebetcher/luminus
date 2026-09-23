@@ -315,6 +315,35 @@ fn covered(kernel: &mut Kernel, depth: Lvl, ty: &Value, known: &[Value]) -> Resu
     Ok(false)
 }
 
+/// True when `ty` is the type of a hypothesis about sizes that `no_size` takes
+/// in its `known` list (`lang.md` 3.3): `NoSize(T)`, or a function type,
+/// through any number of parameter lists, whose result is `NoSize(S)`.
+pub fn is_hypothesis(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
+    let mut at = ty.clone();
+    // A type function may give a function type again at every step, so the
+    // lists opened are counted as the depth of a term is.
+    for _ in 0..HYPOTHESIS_LISTS {
+        if no_size_of(kernel, &at)?.is_some() {
+            return Ok(true);
+        }
+        let normal = whnf(kernel, &at)?;
+        let ValueKind::Pi(telescope, closure) = normal.kind() else {
+            return Ok(false);
+        };
+        let count = binders(kernel, telescope, Origin::CHECKER)?.len();
+        let start = kernel
+            .cache
+            .placeholders(u32::try_from(count).unwrap_or(u32::MAX));
+        let vars = fresh(start, count);
+        at = open(kernel, closure, &vars, Origin::CHECKER)?;
+    }
+    Err(kernel.refuse(Origin::CHECKER, Why::Limit))
+}
+
+/// How many parameter lists a hypothesis about sizes is opened through before
+/// the kernel refuses with `Why::Limit`: the depth the core itself allows.
+const HYPOTHESIS_LISTS: u32 = 10_000;
+
 /// `T` when `fact` is `NoSize(T)`.
 pub(crate) fn no_size_of(kernel: &mut Kernel, fact: &Value) -> Result<Option<Value>, Refusal> {
     let Some(no_size) = kernel.signature.builtins().no_size else {

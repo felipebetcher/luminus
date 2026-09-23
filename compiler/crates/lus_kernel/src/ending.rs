@@ -11,13 +11,15 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use lus_core::ids::{GlobalId, Ix, Origin, TermId};
+use lus_core::ids::{GlobalId, Ix, Lvl, Origin, TermId};
 use lus_core::signature::Signature;
 use lus_core::store::TermStore;
 use lus_core::term::{FixKind, Term, Unfold};
 
 use crate::level::strong_components;
-use crate::{Kernel, Refusal, Why};
+use crate::typing::{Context, Position};
+use crate::value::{Elim, Value, ValueKind};
+use crate::{Kernel, Refinements, Refusal, Why};
 
 /// How deep a walk of one term goes before it refuses with `Why::Limit`. It
 /// is the depth the core itself allows.
@@ -169,6 +171,16 @@ pub(crate) fn parts(store: &TermStore, signature: &Signature, term: Term) -> Opt
         }
     }
     Some(out)
+}
+
+/// True when `arg` is a variable handed to a decided hole `head` as part of
+/// the scope it stood in (`lang.md` 3.1: a hole under locals is a function of
+/// them, applied to them). Such a variable is not an occurrence the program
+/// wrote: the hole is erased and runs nothing, so a self name there is no
+/// value that could be called back (2.8).
+pub(crate) fn in_scope_of_hole(store: &TermStore, head: TermId, arg: TermId) -> bool {
+    matches!(store.term(head), Some(Term::Decided(_)))
+        && matches!(store.term(arg), Some(Term::Var(_)))
 }
 
 /// How many variables a branch binds: the fields of its constructor, or for
@@ -383,6 +395,28 @@ pub fn check_ending(kernel: &mut Kernel, cycles: &Cycles, id: GlobalId) -> Resul
     check_entry(kernel, cycles, id, facts)
 }
 
+/// A mention of the global `id` where typing stands, at `at`. In an erased
+/// position it must not be a definition that may not end (`lang.md` 2.8):
+/// such a definition is never erased, so it cannot stand for a proof. A
+/// binding of one is never `0` for the same reason, and its value is typed at
+/// the binding's mark, so it is caught here too.
+pub fn mention_in(kernel: &Kernel, cx: &Context, id: GlobalId, at: Origin) -> Result<(), Refusal> {
+    if cx.position() == Position::Erased && entry(&kernel.info.may_not_end, id) {
+        return Err(kernel.refuse(at, Why::Ending(id)));
+    }
+    Ok(())
+}
+
+/// A local function or loop where typing stands, at `at`: an `unbounded`
+/// loop, which is opaque, is an error in an erased position (`lang.md` 2.8).
+/// It names the entry of the global being checked, which the loop makes true.
+pub fn loop_in(kernel: &Kernel, cx: &Context, unfold: Unfold, at: Origin) -> Result<(), Refusal> {
+    if cx.position() == Position::Erased && unfold == Unfold::Opaque {
+        return Err(kernel.refuse(at, Why::Ending(kernel.global)));
+    }
+    Ok(())
+}
+
 /// The entry of `id` in a table by global, false past its end.
 fn entry(table: &[bool], id: GlobalId) -> bool {
     table.get(id.index() as usize).copied().unwrap_or(false)
@@ -477,9 +511,11 @@ fn check_recursion(
     } else {
         Vec::new()
     };
+    let refinements = &kernel.refinements;
     let mut rules = Rules {
         store,
         signature,
+        refinements,
         global: id,
         cycle: &cycle,
         scope: Vec::new(),
@@ -488,7 +524,7 @@ fn check_recursion(
     };
     rules.walk(body, None)?;
     if !cycle.is_empty() {
-        structural_cycle(store, signature, id, &cycle)?;
+        structural_cycle(store, signature, refinements, id, &cycle)?;
     }
     Ok(())
 }
@@ -519,6 +555,8 @@ struct FixFrame {
 struct Rules<'w> {
     store: &'w TermStore,
     signature: &'w Signature,
+    /// What typing learned in each branch.
+    refinements: &'w Refinements,
     /// The global being checked, which every refusal names.
     global: GlobalId,
     /// The globals of its cycle and how many parameters each takes; empty
@@ -627,7 +665,9 @@ impl Rules<'_> {
                     _ => self.walk(head, None)?,
                 }
                 for arg in args {
-                    self.walk(*arg, None)?;
+                    if !in_scope_of_hole(self.store, head, *arg) {
+                        self.walk(*arg, None)?;
+                    }
                 }
                 Ok(())
             }
@@ -703,6 +743,7 @@ impl Rules<'_> {
             let sites = Pieces::run(
                 self.store,
                 self.signature,
+                self.refinements,
                 self.global,
                 Target::Fix,
                 kinds,
@@ -769,6 +810,9 @@ impl Site {
 struct Pieces<'w> {
     store: &'w TermStore,
     signature: &'w Signature,
+    /// What typing learned in each branch: a variable a branch makes equal to
+    /// a piece is a piece.
+    refinements: &'w Refinements,
     global: GlobalId,
     target: Target<'w>,
     /// What each variable in scope is, the first bound first.
@@ -783,6 +827,7 @@ impl<'w> Pieces<'w> {
     fn run(
         store: &'w TermStore,
         signature: &'w Signature,
+        refinements: &'w Refinements,
         global: GlobalId,
         target: Target<'w>,
         kinds: Vec<Kind>,
@@ -791,6 +836,7 @@ impl<'w> Pieces<'w> {
         let mut pieces = Pieces {
             store,
             signature,
+            refinements,
             global,
             target,
             kinds,
@@ -857,6 +903,76 @@ impl<'w> Pieces<'w> {
         }
     }
 
+    /// Reads what typing learned in the branch whose body is `body`, entered
+    /// at the depth `base`. A definition is an equation, so a variable the
+    /// branch made equal to the parameter or to a piece is one too, and so
+    /// is the variable on the other side: `le_refl` says that `m` and the
+    /// predecessor `n1` are one number, whichever of the two unification
+    /// defined (`lang.md` 2.6, 2.8). One equation may name what another made
+    /// a piece, so this repeats until nothing changes.
+    fn refine(&mut self, body: TermId, base: usize) {
+        let depth = Lvl(u32::try_from(base).unwrap_or(u32::MAX));
+        let Some(learned) = self.refinements.get(&(body, depth)) else {
+            return;
+        };
+        for _ in 0..=learned.len() {
+            let mut changed = false;
+            for (lvl, value) in learned {
+                let here = self.kinds.get(lvl.0 as usize).copied();
+                let there = self.value_kind(value);
+                if here == Some(Kind::Other) && matches!(there, Kind::Same | Kind::Piece) {
+                    changed |= self.set_kind(lvl.0 as usize, there);
+                }
+                if let (Some(here @ (Kind::Same | Kind::Piece)), ValueKind::Var(other, spine)) =
+                    (here, value.kind())
+                    && spine.is_empty()
+                {
+                    changed |= self.set_kind(other.0 as usize, here);
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+    }
+
+    /// Gives a variable with no kind the kind `kind`. True when that changed
+    /// something.
+    fn set_kind(&mut self, at: usize, kind: Kind) -> bool {
+        match self.kinds.get_mut(at) {
+            Some(slot) if *slot == Kind::Other => {
+                *slot = kind;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// What a value is to the parameter, by the rules `is_piece` reads a term
+    /// with: a variable, a field of the parameter or of a piece, or a piece of
+    /// function type applied. Anything built is nothing to it.
+    fn value_kind(&self, value: &Value) -> Kind {
+        let ValueKind::Var(lvl, spine) = value.kind() else {
+            return Kind::Other;
+        };
+        let mut kind = self
+            .kinds
+            .get(lvl.0 as usize)
+            .copied()
+            .unwrap_or(Kind::Other);
+        if kind == Kind::SelfFix {
+            return Kind::Other;
+        }
+        for elim in spine {
+            kind = match elim {
+                Elim::Proj(_) if matches!(kind, Kind::Same | Kind::Piece) => Kind::Piece,
+                Elim::App(_) if kind == Kind::Piece => Kind::Piece,
+                _ => Kind::Other,
+            };
+        }
+        kind
+    }
+
     fn walk(&mut self, term: TermId) -> Result<(), Refusal> {
         self.depth = self.depth.saturating_add(1);
         if self.depth > DEPTH {
@@ -896,7 +1012,9 @@ impl<'w> Pieces<'w> {
                     None => self.walk(head)?,
                 }
                 for arg in args {
-                    self.walk(*arg)?;
+                    if !in_scope_of_hole(self.store, head, *arg) {
+                        self.walk(*arg)?;
+                    }
                 }
                 Ok(())
             }
@@ -933,6 +1051,7 @@ impl<'w> Pieces<'w> {
                         branch_fields(self.store, self.signature, branch).ok_or(malformed)?;
                     let base = self.kinds.len();
                     self.kinds.extend((0..count).map(|_| field));
+                    self.refine(branch.body, base);
                     let walked = self.walk(branch.body);
                     self.kinds.truncate(base);
                     walked?;
@@ -976,6 +1095,7 @@ impl<'w> Pieces<'w> {
 fn structural_cycle(
     store: &TermStore,
     signature: &Signature,
+    refinements: &Refinements,
     id: GlobalId,
     cycle: &[(GlobalId, u32)],
 ) -> Result<(), Refusal> {
@@ -990,6 +1110,7 @@ fn structural_cycle(
                 mine.push(Pieces::run(
                     store,
                     signature,
+                    refinements,
                     id,
                     Target::Cycle(cycle),
                     kinds,

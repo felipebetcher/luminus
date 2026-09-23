@@ -58,13 +58,11 @@ fn argument(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel does not type terms yet"]
 fn an_argument_of_the_wrong_type_is_refused() {
     argument(true).refused(Why::Mismatch);
 }
 
 #[test]
-#[ignore = "the kernel does not type terms yet"]
 fn an_argument_of_its_binders_type_passes() {
     argument(false).accepted();
 }
@@ -86,13 +84,11 @@ fn count(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel does not type terms yet"]
 fn a_call_with_one_argument_too_many_is_refused() {
     count(true).refused(Why::Arity);
 }
 
 #[test]
-#[ignore = "the kernel does not type terms yet"]
 fn a_call_with_one_argument_for_each_binder_passes() {
     count(false).accepted();
 }
@@ -115,13 +111,11 @@ fn meta(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel does not type terms yet"]
 fn an_unknown_of_the_elaborator_is_refused() {
     meta(true).refused(Why::Meta);
 }
 
 #[test]
-#[ignore = "the kernel does not type terms yet"]
 fn the_term_that_solves_it_passes() {
     meta(false).accepted();
 }
@@ -146,13 +140,11 @@ fn no_body(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel does not type terms yet"]
 fn a_definition_with_no_body_used_is_refused() {
     no_body(true).refused(Why::NoBody);
 }
 
 #[test]
-#[ignore = "the kernel does not type terms yet"]
 fn a_definition_with_its_body_used_passes() {
     no_body(false).accepted();
 }
@@ -181,13 +173,11 @@ fn past_the_end(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel does not type terms yet"]
 fn a_projection_past_the_last_field_is_refused() {
     past_the_end(true).refused(Why::Malformed);
 }
 
 #[test]
-#[ignore = "the kernel does not type terms yet"]
 fn a_projection_of_the_last_field_passes() {
     past_the_end(false).accepted();
 }
@@ -212,13 +202,11 @@ fn tuple_field(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel does not type terms yet"]
 fn a_tuple_with_a_field_of_the_wrong_type_is_refused() {
     tuple_field(true).refused(Why::Mismatch);
 }
 
 #[test]
-#[ignore = "the kernel does not type terms yet"]
 fn a_tuple_whose_fields_have_their_types_passes() {
     tuple_field(false).accepted();
 }
@@ -243,13 +231,11 @@ fn let_value(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel does not type terms yet"]
 fn a_binding_whose_value_has_not_its_type_is_refused() {
     let_value(true).refused(Why::Mismatch);
 }
 
 #[test]
-#[ignore = "the kernel does not type terms yet"]
 fn a_binding_whose_value_has_its_type_passes() {
     let_value(false).accepted();
 }
@@ -273,13 +259,11 @@ fn lam_body(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel does not type terms yet"]
 fn a_function_whose_body_has_not_its_result_is_refused() {
     lam_body(true).refused(Why::Mismatch);
 }
 
 #[test]
-#[ignore = "the kernel does not type terms yet"]
 fn a_function_whose_body_has_its_result_passes() {
     lam_body(false).accepted();
 }
@@ -304,13 +288,11 @@ fn loop_body(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel does not type terms yet"]
 fn a_loop_whose_body_has_not_its_result_is_refused() {
     loop_body(true).refused(Why::Mismatch);
 }
 
 #[test]
-#[ignore = "the kernel does not type terms yet"]
 fn a_loop_whose_body_has_its_result_passes() {
     loop_body(false).accepted();
 }
@@ -342,13 +324,11 @@ fn memory_path(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel does not type terms yet"]
 fn the_address_of_an_erased_field_is_refused() {
     memory_path(true).refused(Why::Malformed);
 }
 
 #[test]
-#[ignore = "the kernel does not type terms yet"]
 fn the_address_of_a_field_with_a_path_passes() {
     memory_path(false).accepted();
 }
@@ -371,13 +351,11 @@ fn global_type(broken: bool) -> Case {
 }
 
 #[test]
-#[ignore = "the kernel does not type terms yet"]
 fn a_global_whose_type_is_not_a_type_is_refused() {
     global_type(true).refused(Why::Mismatch);
 }
 
 #[test]
-#[ignore = "the kernel does not type terms yet"]
 fn a_global_whose_type_is_a_type_passes() {
     global_type(false).accepted();
 }

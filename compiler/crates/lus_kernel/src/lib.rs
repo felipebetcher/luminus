@@ -22,10 +22,11 @@ pub mod size;
 pub mod typing;
 pub mod value;
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use lus_core::check::CheckInfo;
-use lus_core::ids::{CtorId, GlobalId, Origin, TermId};
+use lus_core::ids::{CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
 use lus_core::signature::Signature;
 use lus_core::store::TermStore;
 
@@ -97,8 +98,9 @@ pub enum Why {
     Ending(GlobalId),
     /// The uses of a binder do not fit its mark (`lang.md` 1.1, 2.10).
     Marks,
-    /// An erased definition, an erased binder or an axiom that runtime code
-    /// may not call is used in a runtime position (`lang.md` 1.3, 2.2).
+    /// An erased definition, or an axiom that runtime code may not call, is
+    /// mentioned in a runtime position (`lang.md` 1.3, 2.2). A `0` binder used
+    /// at runtime is `Why::Marks`.
     ErasedUse,
     /// A `match` at runtime takes apart an erased value, and rule 5 of
     /// `lang.md` 1.3 does not allow it.
@@ -155,7 +157,17 @@ pub struct Kernel<'a> {
     pub cache: eval::Cache,
     /// The global being checked, which every refusal names.
     pub global: GlobalId,
+    /// What typing learned in each branch of a `match`: the locals the
+    /// branch defines, by the body of the branch and the depth of the context
+    /// it stands in. The rules of recursion read it, since an equation of
+    /// indices can make a variable a piece (`lang.md` 2.6, 2.8).
+    pub refinements: Refinements,
 }
+
+/// The locals each branch of a `match` defines, as typing found them: by the
+/// body of the branch and the depth of its context, each local by level with
+/// the value it is defined to.
+pub type Refinements = BTreeMap<(TermId, Lvl), Vec<(Lvl, value::Value)>>;
 
 impl<'a> Kernel<'a> {
     /// A kernel over this program, before any global is checked.
@@ -167,6 +179,7 @@ impl<'a> Kernel<'a> {
             levels: level::Graph::new(),
             cache: eval::Cache::new(),
             global: GlobalId::new(0),
+            refinements: BTreeMap::new(),
         }
     }
 
@@ -189,18 +202,137 @@ impl<'a> Kernel<'a> {
 
 /// Checks the globals of a program, in the order the elaborator checked them,
 /// against the core and the answers of the checker. It gives every refusal,
-/// or nothing when the kernel says yes.
+/// at most one for each global and in the order of `globals`, or nothing when
+/// the kernel says yes.
 ///
-/// Typing, matching, levels, ending and marks are `NotBuilt` and are skipped,
-/// so today it reads nothing and says yes.
+/// Each global goes through typing (with its `match`es, holes and joins, and
+/// the type former it is bound to), then positivity and ending, then marks,
+/// and stops at its first refusal. Typing runs over every global before the
+/// rest, since the rules of recursion of a cycle read what typing learned in
+/// the branches of each of its members. The levels of the whole program are
+/// checked once, after every global, since a cycle of levels may pass
+/// through several definitions (`lang.md` 1.4).
 pub fn check(
     store: &TermStore,
     signature: &Signature,
     info: &CheckInfo,
     globals: &[GlobalId],
 ) -> Result<(), Vec<Refusal>> {
-    let _ = (store, signature, info, globals);
+    let mut kernel = Kernel::new(store, signature, info);
+    let mut refusals: Vec<Refusal> = Vec::new();
+    let refused = |refusals: &[Refusal], id: GlobalId| refusals.iter().any(|r| r.global == id);
+    // Typing comes first for every global: the rules of recursion of a cycle
+    // read what typing learned in the branches of every member of it.
+    for &id in globals {
+        if refused(&refusals, id) {
+            continue;
+        }
+        if let Err(refusal) = check_types(&mut kernel, id) {
+            refusals.push(refusal);
+        }
+    }
+    let cycles = cycles_of(&kernel, globals, &mut refusals);
+    for &id in globals {
+        if refused(&refusals, id) {
+            continue;
+        }
+        if let Err(refusal) = check_rest(&mut kernel, &cycles, id) {
+            refusals.push(refusal);
+        }
+    }
+    kernel.cache.clear();
+    if let Err(refusal) = level::check_levels(&kernel)
+        && !refused(&refusals, refusal.global)
+    {
+        refusals.push(refusal);
+    }
+    if refusals.is_empty() {
+        return Ok(());
+    }
+    // A refusal of the levels is found last, so the list is put back in the
+    // order of `globals`; the sort is stable, and a global given twice
+    // counts at its first place.
+    let place = |id: GlobalId| globals.iter().position(|g| *g == id).unwrap_or(usize::MAX);
+    refusals.sort_by_key(|refusal| place(refusal.global));
+    Err(refusals)
+}
+
+/// The cycles of the globals, found once. A global whose body the store does
+/// not hold is refused here and left out, so that the others are still
+/// checked.
+fn cycles_of(kernel: &Kernel, globals: &[GlobalId], refusals: &mut Vec<Refusal>) -> ending::Cycles {
+    let mut kept: Vec<GlobalId> = globals.to_vec();
+    loop {
+        match ending::Cycles::of(kernel, &kept) {
+            Ok(cycles) => return cycles,
+            Err(refusal) => {
+                let before = kept.len();
+                kept.retain(|id| *id != refusal.global);
+                refusals.push(refusal);
+                if kept.len() == before {
+                    // The refusal named no global of the list: nothing more
+                    // can be left out, and no cycle is known.
+                    return ending::Cycles::default();
+                }
+            }
+        }
+    }
+}
+
+/// Typing of one global (its `match`es, holes and joins included), and of the type
+/// former it is bound to with its constructors.
+fn check_types(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
+    typing::check_global(kernel, id)?;
+    let Some(type_con) = bound_type_con(kernel, id) else {
+        return Ok(());
+    };
+    kernel.global = id;
+    typing::check_type_con(kernel, type_con)?;
+    let ctors = kernel
+        .signature
+        .type_con(type_con)
+        .map(|decl| decl.ctors.clone())
+        .unwrap_or_default();
+    for ctor in ctors {
+        typing::check_ctor(kernel, ctor)?;
+    }
     Ok(())
+}
+
+/// Positivity, recursion and ending, then marks, of one global that typing
+/// accepted. It stops at the first refusal.
+fn check_rest(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Result<(), Refusal> {
+    kernel.global = id;
+    kernel.cache.clear();
+    if let Some(type_con) = bound_type_con(kernel, id) {
+        let checked = positivity::check_positivity(kernel, type_con);
+        kernel.cache.clear();
+        checked?;
+    }
+    let ended = ending::check_ending(kernel, cycles, id);
+    kernel.cache.clear();
+    ended?;
+    marks::check_marks(kernel, id)
+}
+
+/// The type former a global is bound to: its body is the former itself, or a
+/// function over the former's parameters that gives the former applied to
+/// them, as a `type` expression elaborates (`lang.md` 2.4).
+fn bound_type_con(kernel: &Kernel, id: GlobalId) -> Option<TypeConId> {
+    use lus_core::term::Term;
+    let store = kernel.store;
+    let body = kernel.signature.global(id)?.body?;
+    let head = match store.term(body)? {
+        Term::Lam(_, inner) => match store.term(inner)? {
+            Term::App(head, _) => head,
+            _ => return None,
+        },
+        _ => body,
+    };
+    match store.term(head)? {
+        Term::TypeCon(type_con) => Some(type_con),
+        _ => None,
+    }
 }
 
 /// What the unit tests build a kernel over.
