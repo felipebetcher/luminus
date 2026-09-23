@@ -1,0 +1,43 @@
+// A block used in an erased position after free_array consumed it: an
+// erased occurrence is a shadow (lang.md 1.3), so `look` may not read
+// through `p` on the strength of `block` alone.
+import memory (Ptr, CellPerm, ArrayPerm, Block, CellState, Fraction, alloc_array, free_array, alloc_cell, free_cell, write, read, clear_cell, eq_ptr);
+import effects (World, puts, open_heap, close_heap);
+
+look = function (
+    * p: Ptr(u64),
+    block: Block(u64, p, 1048576),
+    * q: Ptr(u64),
+    v: u64,
+    1 perm: CellPerm(u64, q, init(v), whole),
+) -> tuple (* got: u64, 1 perm: CellPerm(u64, q, init(v), whole)) {
+    match eq_ptr(q, p) {
+        yes(same) => {
+            moved = cast(perm, same, Family: function (at) { CellPerm(u64, at, init(v), whole); });
+            (x, x_is, moved) = read(p, moved, copy_u64);
+            (x, cast(moved, sym(same), Family: function (at) { CellPerm(u64, at, init(v), whole); }));
+        },
+        no(_) => (0, perm),
+    };
+};
+
+main = function (1 world: World) -> World {
+    (world, heap) = open_heap(world);
+    (heap, array) = alloc_array(heap, T: u64, 1048576);
+    some((p, block, big)) = array else {
+        none => close_heap(puts(world, "out of memory"), heap),
+    };
+    heap = free_array(heap, p, block, big);
+    (heap, cell) = alloc_cell(heap, T: u64);
+    some((q, qblock, perm)) = cell else {
+        none => close_heap(puts(world, "out of memory"), heap),
+    };
+    perm = write(q, perm, 5);
+    (got, perm) = look(p, block, q, perm);
+    heap = free_cell(heap, q, qblock, clear_cell(perm, copy_u64));
+    world = match got == 0 {
+        yes(_) => puts(world, "zero"),
+        no(_) => puts(world, "not zero"),
+    };
+    close_heap(world, heap);
+};

@@ -1,0 +1,134 @@
+variant Option_ptr { none; some(ptr); }
+variant ptr_test { equal; differ; }
+variant u64_checked { value(i64); overflow; }
+variant Dec { yes; no; }
+symbol malloc(i64) -> ptr
+symbol puts(ptr) -> int
+string s0 = "out of memory"
+string s1 = "seven"
+string s2 = "not seven"
+string s3 = "eight"
+string s4 = "not eight"
+string s5 = "a"
+string s6 = "b"
+string s7 = "c"
+string s8 = "d"
+string s9 = "e"
+string s10 = "f"
+string s11 = "g"
+string s12 = "h"
+string s13 = "i"
+string s14 = "j"
+string s15 = "k"
+string s16 = "l"
+
+function main_dmain() -> () total {
+b0():
+    v0 = const 2
+    v1 = sizeof i64
+    v2 = mul checked v1, v0 : u64_checked
+    switch v2 { value => b1, overflow => b2 }
+b1(v3: i64):
+    v5 = callsymbol malloc(v3)
+    v6 = null
+    v7 = equal v5, v6 : ptr_test
+    switch v7 { equal => b2, differ => b3 }
+b2():
+    v8 = make Option_ptr.none()
+    jump b4(v8)
+b3():
+    v9 = make Option_ptr.some(v5)
+    jump b4(v9)
+b4(v4: Option_ptr):
+    switch v4 { none => b5, some => b6 }
+b5():
+    v11 = string s0
+    v12 = callsymbol puts(v11)
+    return
+b6(v10: ptr):
+    call main_dhalves(v10)
+    v13 = const 3
+    store v10, v13
+    v14 = const 1
+    v15 = elemaddr v10, i64, v14
+    v16 = const 1
+    store v15, v16
+    v17 = const 7
+    call main_dpoke(v10, v17)
+    v18 = const 1
+    v19 = elemaddr v10, i64, v18
+    v20 = load v19 : i64
+    v21 = const 7
+    v22 = equal v20, v21 : Dec
+    switch v22 { yes => b7, no => b8 }
+b7():
+    v23 = string s1
+    v24 = callsymbol puts(v23)
+    jump b9()
+b8():
+    v25 = string s2
+    v26 = callsymbol puts(v25)
+    jump b9()
+b9():
+    v27 = const 1
+    v28 = elemaddr v10, i64, v27
+    v29 = const 1
+    store v28, v29
+    v30 = const 8
+    call main_dpoke(v10, v30)
+    v31 = const 1
+    v32 = elemaddr v10, i64, v31
+    v33 = load v32 : i64
+    v34 = const 8
+    v35 = equal v33, v34 : Dec
+    switch v35 { yes => b10, no => b11 }
+b10():
+    v36 = string s3
+    v37 = callsymbol puts(v36)
+    jump b12()
+b11():
+    v38 = string s4
+    v39 = callsymbol puts(v38)
+    jump b12()
+b12():
+    return
+}
+
+function main_dhalves(v0: ptr nonnull deref 16) -> () total {
+b0(v0: ptr):
+    return
+}
+
+function main_dpoke(v0: ptr nonnull deref 8, v1: i64) -> () total {
+b0(v0: ptr, v1: i64):
+    v2 = string s5
+    v3 = callsymbol puts(v2)
+    v4 = string s6
+    v5 = callsymbol puts(v4)
+    v6 = string s7
+    v7 = callsymbol puts(v6)
+    v8 = string s8
+    v9 = callsymbol puts(v8)
+    v10 = string s9
+    v11 = callsymbol puts(v10)
+    v12 = string s10
+    v13 = callsymbol puts(v12)
+    v14 = string s11
+    v15 = callsymbol puts(v14)
+    v16 = string s12
+    v17 = callsymbol puts(v16)
+    v18 = string s13
+    v19 = callsymbol puts(v18)
+    v20 = string s14
+    v21 = callsymbol puts(v20)
+    v22 = string s15
+    v23 = callsymbol puts(v22)
+    v24 = string s16
+    v25 = callsymbol puts(v24)
+    v26 = const 1
+    v27 = elemaddr v0, i64, v26
+    store v27, v1
+    return
+}
+
+main = main_dmain

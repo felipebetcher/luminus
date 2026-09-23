@@ -1,10 +1,13 @@
 //! The facts the lowering reads from the types of an instance: `total` from
 //! what the checker found may not end (`lang.md` 2.8) and from what each
 //! function calls, and on a runtime `Ptr` parameter what the permissions and
-//! blocks over it give (`lang.md` 4): not null, how many bytes may be read
-//! when the function frees nothing, and no write under a `frozen` part.
-//! `noalias` is never written: a permission follows the value of an address,
-//! and `eq_ptr` with `cast` gives it to another name of the same address.
+//! blocks over it give (`lang.md` 4): not null from a binder at any mark,
+//! and how many bytes may be read when the function frees nothing and the
+//! binder is at `1` or `*`, since a binder at `0` may name what was freed
+//! (`lang.md` 1.3). `noalias` is never written: a permission follows the
+//! value of an address, and `eq_ptr` with `cast` gives it to another name of
+//! the same address. Nor is `readonly`: another permission may be over an
+//! address computed from the parameter, and write through it.
 //!
 //! Each program is checked as `lus check` does and lowered for one target.
 //! A function is reached from `main` as a value handed to `keep`, which
@@ -159,11 +162,12 @@ fn params(function: &Function) -> Vec<ParamFacts> {
     function.facts.params.clone()
 }
 
-/// The facts of an address, spelled out. `noalias` is never one of them.
-fn facts(readonly: bool, nonnull: bool, dereferenceable: u64) -> ParamFacts {
+/// The facts of an address, spelled out. `noalias` and `readonly` are never
+/// among them.
+fn facts(nonnull: bool, dereferenceable: u64) -> ParamFacts {
     ParamFacts {
         noalias: false,
-        readonly,
+        readonly: false,
         nonnull,
         dereferenceable,
     }
@@ -246,6 +250,31 @@ erased_permission = function (* p: Ptr(u64), v: u64, perm: CellPerm(u64, p, init
     0;
 };
 
+erased_block = function (* p: Ptr(u64), block: Block(u64, p, 2)) -> u64 {
+    0;
+};
+
+large_erased_block = function (
+    * p: Ptr(u64),
+    v: u64,
+    block: Block(u64, p, 64),
+    1 perm: CellPerm(u64, p, init(v), whole),
+) -> CellPerm(u64, p, init(v), whole) {
+    perm;
+};
+
+erased_field = function (
+    1 r: tuple r (* base: Ptr(u64), v: u64, perm: CellPerm(u64, r.base, init(r.v), whole)),
+) -> tuple r (* base: Ptr(u64), v: u64, perm: CellPerm(u64, r.base, init(r.v), whole)) {
+    r;
+};
+
+owned_field = function (
+    1 r: tuple r (* base: Ptr(u64), v: u64, 1 perm: CellPerm(u64, r.base, init(r.v), whole)),
+) -> tuple r (* base: Ptr(u64), v: u64, 1 perm: CellPerm(u64, r.base, init(r.v), whole)) {
+    r;
+};
+
 path_of_a_record = function (
     * r: tuple (* base: Ptr(u64), * n: u64),
     v: u64,
@@ -288,7 +317,11 @@ main = function (1 world: World) -> World {
     k = keep(probe);
     l = keep(calls_spin);
     m = keep(pair_cell);
-    sum = a + b + c + d + e + f + g + h + i + j + k + l + m;
+    n = keep(erased_block);
+    o = keep(large_erased_block);
+    q = keep(erased_field);
+    r = keep(owned_field);
+    sum = a + b + c + d + e + f + g + h + i + j + k + l + m + n + o + q + r;
     match sum == 0 {
         yes(_) => puts(world, "zero"),
         no(_) => puts(world, "not zero"),
@@ -300,35 +333,36 @@ main = function (1 world: World) -> World {
 fn an_owned_whole_cell_is_nonnull_and_dereferenceable_and_nothing_more() {
     let program = lowered(ROWS);
     let cell = function(&program, "main_dcell__owned");
-    assert_eq!(params(cell), vec![facts(false, true, 8)]);
+    assert_eq!(params(cell), vec![facts(true, 8)]);
 }
 
 #[test]
 fn an_array_of_three_cells_is_twenty_four_bytes() {
     let program = lowered(ROWS);
     let array = function(&program, "main_darray__owned");
-    assert_eq!(params(array), vec![facts(false, true, 24)]);
+    assert_eq!(params(array), vec![facts(true, 24)]);
 }
 
 #[test]
-fn a_frozen_permission_only_reads() {
+fn a_frozen_permission_is_not_readonly() {
     let program = lowered(ROWS);
     let frozen = function(&program, "main_dfrozen__read");
-    assert_eq!(params(frozen), vec![facts(true, true, 8)]);
+    assert_eq!(params(frozen), vec![facts(true, 8)]);
+    assert!(!print_program(&program).contains("readonly"));
 }
 
 #[test]
 fn a_permission_of_a_part_that_is_a_variable_may_write() {
     let program = lowered(ROWS);
     let any = function(&program, "main_dany__part");
-    assert_eq!(params(any), vec![facts(false, true, 8)]);
+    assert_eq!(params(any), vec![facts(true, 8)]);
 }
 
 #[test]
 fn only_the_address_under_the_permission_has_facts() {
     let program = lowered(ROWS);
     let two = function(&program, "main_dtwo__addresses");
-    assert_eq!(params(two), vec![facts(false, true, 8), NONE]);
+    assert_eq!(params(two), vec![facts(true, 8), NONE]);
 }
 
 #[test]
@@ -343,28 +377,53 @@ fn an_address_with_no_permission_has_no_fact() {
 fn a_block_alone_is_nonnull_and_dereferenceable_and_nothing_more() {
     let program = lowered(ROWS);
     let block = function(&program, "main_dblock__only");
-    assert_eq!(params(block), vec![facts(false, true, 16)]);
+    assert_eq!(params(block), vec![facts(true, 16)]);
 }
 
 #[test]
-fn a_block_over_a_frozen_cell_takes_readonly_away_and_the_largest_count_wins() {
+fn a_block_over_a_frozen_cell_the_largest_count_wins() {
     let program = lowered(ROWS);
     let shared = function(&program, "main_dshared__block");
-    assert_eq!(params(shared), vec![facts(false, true, 32)]);
+    assert_eq!(params(shared), vec![facts(true, 32)]);
 }
 
 #[test]
 fn a_cell_of_a_record_is_as_large_as_its_struct() {
     let program = lowered(ROWS);
     let pair = function(&program, "main_dpair__cell");
-    assert_eq!(params(pair), vec![facts(false, true, 16)]);
+    assert_eq!(params(pair), vec![facts(true, 16)]);
 }
 
 #[test]
-fn an_erased_permission_is_not_owned() {
+fn an_erased_permission_is_nonnull_and_not_dereferenceable() {
     let program = lowered(ROWS);
     let erased = function(&program, "main_derased__permission");
-    assert_eq!(params(erased), vec![facts(false, true, 8)]);
+    assert_eq!(params(erased), vec![facts(true, 0)]);
+}
+
+#[test]
+fn a_block_at_zero_is_nonnull_and_the_same_block_at_one_is_dereferenceable() {
+    let program = lowered(ROWS);
+    let erased = function(&program, "main_derased__block");
+    assert_eq!(params(erased), vec![facts(true, 0)]);
+    let owned = function(&program, "main_dblock__only");
+    assert_eq!(params(owned), vec![facts(true, 16)]);
+}
+
+#[test]
+fn a_live_binder_gives_its_count_and_one_at_zero_does_not() {
+    let program = lowered(ROWS);
+    let mixed = function(&program, "main_dlarge__erased__block");
+    assert_eq!(params(mixed), vec![facts(true, 8)]);
+}
+
+#[test]
+fn an_erased_field_of_a_record_at_one_is_nonnull_and_not_dereferenceable() {
+    let program = lowered(ROWS);
+    let erased = function(&program, "main_derased__field");
+    assert_eq!(params(erased), vec![facts(true, 0)]);
+    let owned = function(&program, "main_downed__field");
+    assert_eq!(params(owned), vec![facts(true, 8)]);
 }
 
 #[test]
@@ -373,7 +432,7 @@ fn a_permission_over_a_field_of_a_record_parameter_gives_that_leaf_its_facts() {
     let path = function(&program, "main_dpath__of__a__record");
     let tys: Vec<Ty> = path.params().iter().map(|(_, ty)| *ty).collect();
     assert_eq!(tys, vec![Ty::Ptr, Ty::I64]);
-    assert_eq!(params(path), vec![facts(false, true, 8), NONE]);
+    assert_eq!(params(path), vec![facts(true, 8), NONE]);
 }
 
 #[test]
@@ -390,7 +449,7 @@ fn the_base_of_a_vec_is_nonnull_and_nothing_more() {
         assert_eq!(tys, vec![Ty::Ptr, Ty::I64, Ty::I64, Ty::I64]);
         assert_eq!(
             params(function),
-            vec![facts(false, true, 0), NONE, NONE, NONE],
+            vec![facts(true, 0), NONE, NONE, NONE],
             "{}",
             function.name
         );
@@ -561,9 +620,9 @@ fn a_call_through_a_code_address_or_of_what_does_not_return_is_not_total() {
 fn a_function_that_may_free_has_no_dereferenceable() {
     let program = lowered(CALLS);
     let frees = function(&program, "main_dfrees");
-    assert_eq!(params(frees), vec![facts(false, true, 0)]);
+    assert_eq!(params(frees), vec![facts(true, 0)]);
     let calls = function(&program, "main_dcalls__frees");
-    assert_eq!(params(calls), vec![facts(false, true, 0)]);
+    assert_eq!(params(calls), vec![facts(true, 0)]);
     let keeps = function(&program, "main_dkeeps");
-    assert_eq!(params(keeps), vec![facts(false, true, 8)]);
+    assert_eq!(params(keeps), vec![facts(true, 8)]);
 }

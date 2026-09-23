@@ -1,0 +1,73 @@
+// `poke` holds a frozen permission over the cell at `p` and a whole one over
+// the cell after it, and writes that second cell through `at(p, 1)`, an
+// address computed from `p`. It prints enough and is called twice, so the
+// optimizer keeps it a call.
+import memory (Ptr, CellPerm, ArrayPerm, Block, CellState, Fraction, Heap, alloc_array, write, read, clear_cell, at, split, as_cell);
+import effects (World, puts, open_heap, close_heap);
+
+// A frozen permission, as static data is born with (lang.md 4.6).
+axiom freeze: function (T: Type, p: Ptr(T), s: CellState(T), 1 perm: CellPerm(T, p, s, whole))
+    -> CellPerm(T, p, s, frozen);
+// Leaks, so the program needs no free.
+axiom leak_block: function (T: Type, p: Ptr(T), n: Nat, 1 heap: Heap, 1 block: Block(T, p, n)) -> Heap;
+axiom leak_cell: function (T: Type, p: Ptr(T), s: CellState(T), part: Fraction, 1 heap: Heap, 1 perm: CellPerm(T, p, s, part)) -> Heap;
+
+poke = function (
+    1 world: World,
+    * p: Ptr(u64),
+    v: u64,
+    w: u64,
+    1 first: CellPerm(u64, p, init(v), frozen),
+    1 second: CellPerm(u64, at(p, 1), init(w), whole),
+    * k: u64,
+) -> tuple (1 world: World, 1 first: CellPerm(u64, p, init(v), frozen), 1 second: CellPerm(u64, at(p, 1), init(k), whole)) {
+    world = puts(world, "a");
+    world = puts(world, "b");
+    world = puts(world, "c");
+    world = puts(world, "d");
+    world = puts(world, "e");
+    world = puts(world, "f");
+    world = puts(world, "g");
+    world = puts(world, "h");
+    world = puts(world, "i");
+    world = puts(world, "j");
+    world = puts(world, "k");
+    world = puts(world, "l");
+    q = at(p, 1);
+    (world, first, write(q, clear_cell(second, copy_u64), k));
+};
+
+halves = function (* p: Ptr(u64), 1 perm: ArrayPerm(u64, p, replicate(2, uninit), whole))
+    -> tuple (1 a: CellPerm(u64, p, uninit, whole), 1 b: CellPerm(u64, at(p, 1), uninit, whole)) {
+    (l, r) = split(perm, refl, left: cons(uninit, nil), split_at: 1);
+    (as_cell(l), as_cell(r));
+};
+
+main = function (1 world: World) -> World {
+    (world, heap) = open_heap(world);
+    (heap, array) = alloc_array(heap, T: u64, 2);
+    some((base, block, perm)) = array else {
+        none => close_heap(puts(world, "out of memory"), heap),
+    };
+    (left, right) = halves(base, perm);
+    left = write(base, left, 3);
+    left = freeze(left);
+    right = write(at(base, 1), right, 1);
+    (world, left, right) = poke(world, base, left, right, 7);
+    (after, _, right) = read(at(base, 1), right, copy_u64);
+    world = match after == 7 {
+        yes(_) => puts(world, "seven"),
+        no(_) => puts(world, "not seven"),
+    };
+    right = write(at(base, 1), clear_cell(right, copy_u64), 1);
+    (world, left, right) = poke(world, base, left, right, 8);
+    (again, _, right) = read(at(base, 1), right, copy_u64);
+    world = match again == 8 {
+        yes(_) => puts(world, "eight"),
+        no(_) => puts(world, "not eight"),
+    };
+    heap = leak_block(heap, block);
+    heap = leak_cell(heap, left);
+    heap = leak_cell(heap, right);
+    close_heap(world, heap);
+};

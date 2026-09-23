@@ -19,16 +19,22 @@
 //! permission says how many cells it covers, and when that number is closed
 //! the bytes are there to read, as long as the function frees nothing:
 //! LLVM takes `dereferenceable` for the whole call, so a function that may
-//! free, by [`settle`], loses it. A permission whose part is `frozen` is
-//! never made whole again (`lang.md` 4.6), so nothing writes through the
-//! address while it is held.
+//! free, by [`settle`], loses it. The bytes are there at entry only when the
+//! binder that holds the permission or the block is at `1` or `*`. A binder
+//! at `0` is a shadow (`lang.md` 1.3, rule 1): the caller may name a block
+//! it freed already. So a binder at `0` gives `nonnull` and no
+//! `dereferenceable`, and a field counts only when the field and the record
+//! binder are both at `1` or `*`. Freeing a block does not make its address
+//! null, so `nonnull` holds from any mark.
 //!
 //! Two facts are never written. An owned `whole` permission does not make
 //! the address `noalias`: a permission follows the value of an address, and
 //! `eq_ptr` with `cast` moves it to another name of the same address, which
-//! LLVM takes for another object. A part that is a variable does not make it
-//! `readonly`: an equation in scope can make that part `whole`, and then the
-//! function writes.
+//! LLVM takes for another object. No permission makes it `readonly`: LLVM
+//! reads that as no write through any address computed from the parameter,
+//! and a permission speaks of its own cells only. Another binder may hold a
+//! `whole` permission over `at(p, 1)`, or over an address that `eq_ptr` and
+//! `cast` made equal to `p`, and write through it.
 //!
 //! The permissions looked at are those the function receives next to the
 //! address: an erased binder of the same telescope, or an erased field of
@@ -46,8 +52,8 @@ use lus_core::check::CheckInfo;
 use lus_core::check::memory::{Memory, memory_of};
 use lus_core::conv::{Conv, ConvAt, ConvMode, NoSolving, convert_at};
 use lus_core::error::CoreError;
-use lus_core::eval::{Cx, eval, force, project};
-use lus_core::ids::{CtorId, GlobalId, Lvl, Name, Origin, TypeConId};
+use lus_core::eval::{Cx, force, project};
+use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin};
 use lus_core::level::LevelGraph;
 use lus_core::signature::GlobalKind;
 use lus_core::value::{Elim, Env, Head, Value};
@@ -109,7 +115,7 @@ pub fn facts_of(
 ) -> Result<FunctionFacts, LowerError> {
     let origin = of.origin;
     let fail = |error| core_error(origin, error);
-    let known = Known::new(cx, names, global_name).map_err(fail)?;
+    let known = Known::new(cx, global_name);
     let mut ask = Ask {
         cx,
         levels,
@@ -147,11 +153,13 @@ pub fn facts_of(
         let Some(record) = record_fields(&mut ask, depth, &forced).map_err(fail)? else {
             continue;
         };
+        let record_live = is_live(of.scope.locals().mark(level));
         record_facts(
             &mut ask,
             &binders,
             depth,
             level,
+            record_live,
             &record,
             tys,
             at,
@@ -171,18 +179,11 @@ pub fn facts_of(
 struct Known {
     /// `Block`, the right to free a block.
     block: Option<GlobalId>,
-    /// `frozen`, the fraction that is never made whole again.
-    frozen: Option<CtorId>,
 }
 
 impl Known {
-    /// Finds `Block` by its qualified name, and `frozen` among the
-    /// constructors of the type of the last binder of `CellPerm`.
-    fn new(
-        cx: &Cx,
-        names: &dyn Fn(Name) -> String,
-        global_name: &dyn Fn(GlobalId) -> String,
-    ) -> Result<Known, CoreError> {
+    /// Finds `Block` by its qualified name.
+    fn new(cx: &Cx, global_name: &dyn Fn(GlobalId) -> String) -> Known {
         let signature = cx.signature();
         let block = (0..signature.global_count()).map(GlobalId::new).find(|id| {
             signature
@@ -190,48 +191,7 @@ impl Known {
                 .is_some_and(|decl| decl.kind == GlobalKind::Axiom)
                 && global_name(*id) == BLOCK
         });
-        let frozen = match fraction_of(cx)? {
-            Some(fraction) => signature.type_con(fraction).and_then(|decl| {
-                decl.ctors.iter().copied().find(|ctor| {
-                    signature
-                        .ctor(*ctor)
-                        .is_some_and(|decl| names(decl.name) == "frozen")
-                })
-            }),
-            None => None,
-        };
-        Ok(Known { block, frozen })
-    }
-}
-
-/// The type former of the part of a permission: the type of the last binder
-/// of `CellPerm`, which `lang.md` 4.6 calls a `Fraction`.
-fn fraction_of(cx: &Cx) -> Result<Option<TypeConId>, CoreError> {
-    let Some(id) = cx.signature().builtins().cell_perm else {
-        return Ok(None);
-    };
-    let Some(decl) = cx.signature().global(id) else {
-        return Ok(None);
-    };
-    let ty = force(cx, eval(cx, &Env::empty(), decl.ty)?)?;
-    let Value::Pi(closure) = ty else {
-        return Ok(None);
-    };
-    let Some(binders) = cx.store().telescope(closure.telescope) else {
-        return Ok(None);
-    };
-    let binders = binders.to_vec();
-    let Some(last) = binders.last() else {
-        return Ok(None);
-    };
-    // The binders before it stand for variables: a type former is closed.
-    let mut env = closure.env.clone();
-    for place in 0..binders.len().saturating_sub(1) {
-        env = env.push(Value::var(level_of(place)));
-    }
-    match force(cx, eval(cx, &env, last.ty)?)? {
-        Value::TypeCon(fraction, _) => Ok(Some(fraction)),
-        _ => Ok(None),
+        Known { block }
     }
 }
 
@@ -249,11 +209,16 @@ struct Ask<'a> {
 /// One binder of the telescope, as the search for permissions reads it.
 struct Bound {
     ty: Value,
+    /// True when its mark is `1` or `*`, so what it holds is there at entry.
+    live: bool,
 }
 
 /// A permission or a block over an address, as its type says it.
 struct Over {
     kind: Kind,
+    /// True when the binder that holds it is at `1` or `*`: a binder at `0`
+    /// may be a shadow of what was consumed (`lang.md` 1.3, rule 1).
+    live: bool,
     /// The type of a cell.
     cell: Value,
     /// How many binders the type stands under.
@@ -263,9 +228,9 @@ struct Over {
 /// What stands over an address.
 enum Kind {
     /// `CellPerm(T, p, state, part)`: one cell.
-    Cell { part: Value },
+    Cell,
     /// `ArrayPerm(T, p, cells, part)`: as many cells as `cells` has.
-    Array { cells: Value, part: Value },
+    Array { cells: Value },
     /// `Block(T, p, count)`: `count` cells, and the right to free them.
     Block { count: Value },
 }
@@ -283,7 +248,11 @@ fn binders_of(scope: &Scope, count: usize) -> Vec<Bound> {
         if scope.presence(level) == Some(Presence::Leaves) {
             continue;
         }
-        found.push(Bound { ty: ty.clone() });
+        let live = is_live(scope.locals().mark(level));
+        found.push(Bound {
+            ty: ty.clone(),
+            live,
+        });
     }
     found
 }
@@ -298,7 +267,7 @@ fn over_in_telescope(
 ) -> Result<Vec<Over>, CoreError> {
     let mut found = Vec::new();
     for bound in binders {
-        if let Some(over) = over_of(ask, depth, &bound.ty, address)? {
+        if let Some(over) = over_of(ask, depth, &bound.ty, bound.live, address)? {
             found.push(over);
         }
     }
@@ -306,15 +275,17 @@ fn over_in_telescope(
 }
 
 /// The permission or the block a type is, when it is one over `address`.
+/// `live` says whether the binder that holds it is at `1` or `*`.
 fn over_of(
     ask: &mut Ask<'_>,
     depth: Lvl,
     ty: &Value,
+    live: bool,
     address: &Value,
 ) -> Result<Option<Over>, CoreError> {
     let forced = force(ask.cx, ty.clone())?;
     let (cell, ptr, kind) = match memory_of(ask.cx, &forced) {
-        Some(Memory::Permission(perm)) => (perm.record, perm.ptr, Kind::Cell { part: perm.part }),
+        Some(Memory::Permission(perm)) => (perm.record, perm.ptr, Kind::Cell),
         Some(Memory::Pointer(_)) => return Ok(None),
         None => {
             let Value::Rigid(Head::Global(id), spine) = &forced else {
@@ -325,7 +296,7 @@ fn over_of(
             };
             let builtins = ask.cx.signature().builtins();
             if builtins.array_perm == Some(*id) {
-                let [cell, ptr, cells, part] = &args[..] else {
+                let [cell, ptr, cells, _] = &args[..] else {
                     return Ok(None);
                 };
                 (
@@ -333,7 +304,6 @@ fn over_of(
                     ptr.clone(),
                     Kind::Array {
                         cells: cells.clone(),
-                        part: part.clone(),
                     },
                 )
             } else if ask.known.block == Some(*id) {
@@ -355,7 +325,12 @@ fn over_of(
     if !same(ask, depth, &ptr, address)? {
         return Ok(None);
     }
-    Ok(Some(Over { kind, cell, depth }))
+    Ok(Some(Over {
+        kind,
+        live,
+        cell,
+        depth,
+    }))
 }
 
 /// Whether two values are convertible under `depth` binders. Nothing is
@@ -432,13 +407,15 @@ fn record_fields(
 /// The facts of each runtime `Ptr` field of a record parameter at `level`,
 /// whose leaves start at `at`. The permissions over a field are the erased
 /// fields of the same record over it, and the binders of the telescope over
-/// its path, `record.field`.
+/// its path, `record.field`. `record_live` says whether the record binder
+/// is at `1` or `*`.
 #[allow(clippy::too_many_arguments)]
 fn record_facts(
     ask: &mut Ask<'_>,
     binders: &[Bound],
     depth: Lvl,
     level: Lvl,
+    record_live: bool,
     record: &Record,
     tys: &[Ty],
     at: usize,
@@ -468,7 +445,8 @@ fn record_facts(
             if other.presence.exists() {
                 continue;
             }
-            if let Some(over) = over_of(ask, record.above, &other.ty, &variable)? {
+            let live = record_live && is_live(Some(other.mark));
+            if let Some(over) = over_of(ask, record.above, &other.ty, live, &variable)? {
                 found.push(over);
             }
         }
@@ -494,31 +472,16 @@ fn record_facts(
 
 /// What the permissions and blocks over one address give.
 fn decide(ask: &mut Ask<'_>, found: &[Over]) -> ParamFacts {
-    let frozen = ask.known.frozen;
-    let is_frozen = |ask: &mut Ask<'_>, part: &Value| -> bool {
-        match force(ask.cx, part.clone()) {
-            Ok(Value::Ctor(ctor, _)) => Some(ctor) == frozen,
-            _ => false,
-        }
-    };
-    let mut perms = 0usize;
-    let mut blocks = 0usize;
-    let mut all_frozen = true;
     let mut dereferenceable = 0u64;
     for over in found {
+        // A binder at `0` may name what was freed before the call.
+        if !over.live {
+            continue;
+        }
         let cells = match &over.kind {
-            Kind::Cell { part } | Kind::Array { part, .. } => {
-                perms = perms.saturating_add(1);
-                all_frozen &= is_frozen(ask, part);
-                match &over.kind {
-                    Kind::Array { cells, .. } => list_length(ask.cx, cells),
-                    _ => Some(1),
-                }
-            }
-            Kind::Block { count } => {
-                blocks = blocks.saturating_add(1);
-                closed_nat(ask.cx, count)
-            }
+            Kind::Cell => Some(1),
+            Kind::Array { cells } => list_length(ask.cx, cells),
+            Kind::Block { count } => closed_nat(ask.cx, count),
         };
         if let Some(bytes) = cells.and_then(|cells| bytes_of(ask, over, cells)) {
             dereferenceable = dereferenceable.max(bytes);
@@ -526,8 +489,9 @@ fn decide(ask: &mut Ask<'_>, found: &[Over]) -> ParamFacts {
     }
     ParamFacts {
         noalias: false,
-        // A block is the right to free, which is no read.
-        readonly: perms > 0 && all_frozen && blocks == 0,
+        // A write through `at(p, 1)` is a write through an address based on
+        // `p`, under a permission that is not over `p`.
+        readonly: false,
         nonnull: !found.is_empty(),
         dereferenceable,
     }
@@ -756,6 +720,12 @@ fn calls_of(program: &Program, function: &Function) -> Calls {
 /// the binders follow it.
 fn level_of(place: usize) -> Lvl {
     Lvl(u32::try_from(place).unwrap_or(u32::MAX).saturating_add(1))
+}
+
+/// True when a binder's mark is `1` or `*`. A binder with no mark is one a
+/// definition gave, which holds nothing at runtime.
+fn is_live(mark: Option<Mark>) -> bool {
+    matches!(mark, Some(Mark::One | Mark::Many))
 }
 
 fn internal(origin: Origin, what: &'static str) -> LowerError {

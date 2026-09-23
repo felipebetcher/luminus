@@ -1,0 +1,94 @@
+variant Option_ptr { none; some(ptr); }
+variant ptr_test { equal; differ; }
+variant u64_checked { value(i64); overflow; }
+variant Dec { yes; no; }
+symbol malloc(i64) -> ptr
+symbol puts(ptr) -> int
+symbol free(ptr)
+string s0 = "out of memory"
+string s1 = "out of memory"
+string s2 = "zero"
+string s3 = "not zero"
+
+function main_dmain() -> () total {
+b0():
+    v0 = const 1048576
+    v1 = sizeof i64
+    v2 = mul checked v1, v0 : u64_checked
+    switch v2 { value => b1, overflow => b2 }
+b1(v3: i64):
+    v5 = callsymbol malloc(v3)
+    v6 = null
+    v7 = equal v5, v6 : ptr_test
+    switch v7 { equal => b2, differ => b3 }
+b2():
+    v8 = make Option_ptr.none()
+    jump b4(v8)
+b3():
+    v9 = make Option_ptr.some(v5)
+    jump b4(v9)
+b4(v4: Option_ptr):
+    switch v4 { none => b5, some => b6 }
+b5():
+    v11 = string s0
+    v12 = callsymbol puts(v11)
+    return
+b6(v10: ptr):
+    callsymbol free(v10)
+    v13 = sizeof i64
+    v15 = callsymbol malloc(v13)
+    v16 = null
+    v17 = equal v15, v16 : ptr_test
+    switch v17 { equal => b7, differ => b8 }
+b7():
+    v18 = make Option_ptr.none()
+    jump b9(v18)
+b8():
+    v19 = make Option_ptr.some(v15)
+    jump b9(v19)
+b9(v14: Option_ptr):
+    switch v14 { none => b10, some => b11 }
+b10():
+    v21 = string s1
+    v22 = callsymbol puts(v21)
+    return
+b11(v20: ptr):
+    v23 = const 5
+    store v20, v23
+    v24 = call main_dlook(v10, v20)
+    callsymbol free(v20)
+    v25 = const 0
+    v26 = equal v24, v25 : Dec
+    switch v26 { yes => b12, no => b13 }
+b12():
+    v27 = string s2
+    v28 = callsymbol puts(v27)
+    jump b14()
+b13():
+    v29 = string s3
+    v30 = callsymbol puts(v29)
+    jump b14()
+b14():
+    return
+}
+
+function main_dlook(v0: ptr nonnull, v1: ptr nonnull deref 8) -> (i64) total {
+b0(v0: ptr, v1: ptr):
+    v2 = equal v1, v0 : Dec
+    switch v2 { yes => b1, no => b2 }
+b1():
+    call prelude_dcast_d2()
+    v3 = load v0 : i64
+    call prelude_dcast_d2()
+    return v3
+b2():
+    v4 = const 0
+    return v4
+}
+
+function prelude_dcast_d2() -> () total {
+b0():
+    return
+}
+
+main = main_dmain
