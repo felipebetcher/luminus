@@ -1690,7 +1690,9 @@ A definition is `not checked: MODULE.NAME (mentions NAME)`, with the first
 name it mentions that has no type, and the same object. Errors come in the order of the modules, a
 module after the ones it imports and ties by path, and inside a module by
 position. The same source gives the same bytes. The exit status is not zero
-when there is any error.
+when there is any error. The kernel (LUS7001) runs only on a run with no
+other error: it checks the program that would be compiled, and a run with an
+error compiles nothing.
 
 **Structured form.** `lus check --format json` writes one JSON object for
 each error, one on each line, with the same content as the text. Here it is
