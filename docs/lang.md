@@ -343,6 +343,12 @@ cast(perm, eq, Family: function (cells) { ArrayPerm(T, base, cells, whole); })
 A lambda lists the explicit parameters too, and binds an implicit one by
 name when it needs it: `function (smaller, y: pair) { ... }`.
 
+Two lambdas are the same function when their binders are the same, mark for
+mark, type for type, implicit for implicit, and their bodies are the same
+under the same variables. A binder carries its mark (1.1), so `function (1 x:
+Nat) { x }` and `function (* x: Nat) { x }` are two functions. A lambda and a
+value that is not one are compared applied to the same fresh variables.
+
 Type formers, meaning `type` expressions and functions whose result is `Type`,
 have no implicit parameters: `List(u64)`, `Eq(Nat, a, b)`, `Lt(a, b)`.
 

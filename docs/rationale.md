@@ -78,6 +78,8 @@ Each entry names the decision, then the reason.
 
 **A runtime unknown is solved only by what holds where it stands.** In the branch where `b` is `a`, `?m = succ(a)` and `?m = succ(b)` are the same equation, and outside it they are two programs. An erased unknown may take either: it is checked and never runs. A runtime one that takes either makes what runs depend on how an equation was spelled. So it waits, and "cannot infer" asks the writer for the value.
 
+**Two lambdas are the same when their binders are.** A lambda's binders are its type: `function (1 x: Nat) { x }` has the type `function (1 x: Nat) -> Nat` and nothing else, and the type `function (* x: Nat) -> Nat` is another type (1.1). Comparing the two lambdas by their bodies alone, under one fresh variable, would call them equal and let a type that mentions one stand for a type that mentions the other. So the binders are compared as those of two function types are, and then the bodies. Rejected: comparing lambdas by their bodies only, with the marks left to the types around them. The checker did that, and a second checker written from this text did not; the text now says which is right.
+
 ### 2.4 Inductive types
 
 **One `type` construct, constructor result type optional.** Record, variant and empty are the same thing with one, many or no constructors.
