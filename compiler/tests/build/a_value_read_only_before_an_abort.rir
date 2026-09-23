@@ -37,7 +37,7 @@ b5():
     unreachable
 }
 
-function main_dstart(v0: i64) -> (i64) {
+function main_dstart(v0: i64) -> (i64) total {
 b0(v0: i64):
     v1 = string s3
     v2 = callsymbol puts(v1)
