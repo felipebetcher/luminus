@@ -1,6 +1,8 @@
 //! The programs of `compiler/tests/build/`, through the command: each
 //! `NAME/main.lus` is built with `lus build`, with the facts of its proofs
 //! and without them (`--no-attributes`), on this machine's target, and run.
+//! Every program is given `std/` and `examples/` as roots, so it may import
+//! the library and the whole programs of the repository.
 //! What it prints and the status it ends with are its `NAME.expected`. What
 //! `lus dump rir` prints of it is its `NAME.rir`.
 //!
@@ -67,6 +69,12 @@ fn std_root() -> String {
     repo_root().join("std").to_string_lossy().into_owned()
 }
 
+/// The root of the whole programs of the repository, so that a program here
+/// may import one of them, as `binary_search` imports the search.
+fn examples_root() -> String {
+    repo_root().join("examples").to_string_lossy().into_owned()
+}
+
 /// Runs the command on these arguments and gives the status, the standard
 /// output and the standard error.
 fn call(args: &[&str]) -> (u8, String, String) {
@@ -128,9 +136,18 @@ fn build_and_run(dir: &Path, name: &str, attributes: bool) -> Result<String, Bui
     let variant = if attributes { "facts" } else { "no-facts" };
     let out = dir.join(format!("{name}-{variant}"));
     let out_arg = out.to_string_lossy().into_owned();
-    let root = std_root();
+    let std = std_root();
+    let examples = examples_root();
     let file = main_of(name);
-    let mut args = vec!["build", "--root", root.as_str(), "-o", out_arg.as_str()];
+    let mut args = vec![
+        "build",
+        "--root",
+        std.as_str(),
+        "--root",
+        examples.as_str(),
+        "-o",
+        out_arg.as_str(),
+    ];
     if !attributes {
         args.push("--no-attributes");
     }
@@ -198,11 +215,12 @@ fn every_program_builds_and_runs_as_expected_with_and_without_facts() {
 
 #[test]
 fn dump_rir_of_every_program_is_its_snapshot() {
-    let root = std_root();
+    let std = std_root();
+    let examples = examples_root();
     let mut failures: Vec<String> = Vec::new();
     for name in cases() {
         let file = main_of(&name);
-        let (status, out, err) = call(&["dump", "rir", "--root", &root, &file]);
+        let (status, out, err) = call(&["dump", "rir", "--root", &std, "--root", &examples, &file]);
         if status != 0 {
             if !WAITS.iter().any(|(wait, _)| *wait == name) {
                 failures.push(format!("{name}: status {status}\n{err}"));
@@ -302,7 +320,8 @@ fn markers_of(name: &str) -> BTreeSet<Found> {
 #[test]
 fn every_program_of_fail_is_refused_with_what_its_markers_say() {
     let dir = scratch("refused");
-    let root = std_root();
+    let std = std_root();
+    let examples = examples_root();
     let names = fail_cases();
     assert!(
         !names.is_empty(),
@@ -323,7 +342,9 @@ fn every_program_of_fail_is_refused_with_what_its_markers_say() {
             .into_owned();
         let out = dir.join(&name);
         let out_arg = out.to_string_lossy().into_owned();
-        let (status, stdout, err) = call(&["build", "--root", &root, "-o", &out_arg, &file]);
+        let (status, stdout, err) = call(&[
+            "build", "--root", &std, "--root", &examples, "-o", &out_arg, &file,
+        ]);
         let err = from_the_repository(&err);
         if status != 1 || !stdout.is_empty() || out.exists() {
             failures.push(format!(
@@ -345,27 +366,61 @@ fn every_program_of_fail_is_refused_with_what_its_markers_say() {
 }
 
 #[test]
-fn hello_and_rc_main_are_among_the_programs() {
+fn hello_rc_main_and_binary_search_are_among_the_programs() {
     let found = cases();
-    for name in ["hello", "rc_main"] {
+    for name in ["hello", "rc_main", "binary_search"] {
         assert!(found.iter().any(|case| case == name), "{name}");
     }
-    assert!(found.len() >= 14, "{found:?}");
+    assert!(found.len() >= 15, "{found:?}");
 }
 
 #[test]
 fn run_passes_the_output_and_the_status_of_the_program_on() {
     require_clang();
-    let root = std_root();
+    let std = std_root();
+    let examples = examples_root();
     let hello = main_of("hello");
-    let (status, out, err) = call(&["run", "--root", &root, &hello]);
+    let (status, out, err) = call(&["run", "--root", &std, "--root", &examples, &hello]);
     assert_eq!(status, 0, "{err}");
     assert_eq!(out, "hello\nworld\n");
     // A program that aborts ends with its own status, and `run` with it.
     let aborts = main_of("a_match_with_no_branch_after_abort");
-    let (status, out, err) = call(&["run", "--root", &root, &aborts]);
+    let (status, out, err) = call(&["run", "--root", &std, "--root", &examples, &aborts]);
     assert_eq!(status, 1, "{err}");
     assert_eq!(out, "before\n");
+    // The search imported from `examples/` finds 2 at index 2 of the nine
+    // numbers, and the program ends with that index.
+    let search = main_of("binary_search");
+    let (status, out, err) = call(&["run", "--root", &std, "--root", &examples, &search]);
+    assert_eq!(status, 2, "{err}");
+    assert_eq!(out, "2 is found\n5 is not found\n");
+}
+
+/// The modules a root holds: the stem of every `.lus` file at its top.
+fn modules_of(root: &str) -> BTreeSet<String> {
+    let listing = fs::read_dir(root).unwrap_or_else(|error| panic!("cannot read {root}: {error}"));
+    listing
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "lus"))
+        .filter_map(|path| {
+            path.file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+        })
+        .collect()
+}
+
+#[test]
+fn the_two_roots_name_no_module_twice_and_no_module_main() {
+    // A module is found in the first root that has it, so a name in both
+    // would make the examples root answer for nothing, and a `main` there
+    // would be what every program's own file is called.
+    let std = modules_of(&std_root());
+    let examples = modules_of(&examples_root());
+    assert!(examples.contains("binary_search"), "{examples:?}");
+    let both: Vec<&String> = std.intersection(&examples).collect();
+    assert!(both.is_empty(), "{both:?}");
+    assert!(!std.contains("main") && !examples.contains("main"));
 }
 
 #[test]

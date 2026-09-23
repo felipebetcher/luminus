@@ -58,12 +58,15 @@ fn lower_case(name: &str) -> Result<Program, Vec<LowerError>> {
     with_big_stack(move || {
         let root = repo_root();
         let std = root.join("std").to_string_lossy().into_owned();
+        // A program of the suite may import a whole program of `examples/`,
+        // as `binary_search` imports the search.
+        let examples = root.join("examples").to_string_lossy().into_owned();
         let path = cases_dir()
             .join(&name)
             .join("main.lus")
             .to_string_lossy()
             .into_owned();
-        let mut session = load(&DiskFiles, &[std], &[path]);
+        let mut session = load(&DiskFiles, &[std, examples], &[path]);
         collect(&mut session);
         assert!(
             session.diagnostics().is_empty(),

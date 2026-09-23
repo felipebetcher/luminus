@@ -1011,12 +1011,15 @@ struct Answers {
 fn check(text: &str, start: Option<u64>) -> Checked {
     let root = repo_root();
     let std = root.join("std").to_string_lossy().into_owned();
+    // A program of the suite may import a whole program of `examples/`, as
+    // `binary_search` imports the search.
+    let examples = root.join("examples").to_string_lossy().into_owned();
     let path = program_path();
     let files = WithProgram {
         path: path.clone(),
         text: text.to_string(),
     };
-    let mut session = load(&files, &[std], &[path]);
+    let mut session = load(&files, &[std, examples], &[path]);
     collect(&mut session);
     // The fields of a diagnostic are public, so they are read here without
     // naming the crate that declares them.

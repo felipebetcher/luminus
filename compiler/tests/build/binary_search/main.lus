@@ -1,0 +1,71 @@
+// The `main` of binary_search.c in Luminus: a Vec filled with the numbers of
+// its array, and the two searches, for 2 and for 5.
+//
+// The C array is {-31, 0, 1, 2, 2, 4, 65, 83, 99, 782}. A u64 cannot hold
+// -31, so the Vec holds the nine numbers from 0 to 782, in the same order.
+// Shifting all ten by 31 would keep the count, but then the keys would move
+// too, and the program would search for 33 and 36 and not for 2 and 5.
+//
+// Each `push` can fail (vec.lus): a full Vec that cannot grow gives `error`,
+// and the program prints `full` and aborts with 1. `put` does that once for
+// the nine pushes.
+//
+// The program ends in `abort` and not in `close_heap`: `free` in vec.lus takes
+// only an empty Vec, and nothing empties a filled one yet. A `match` with no
+// branch on what `abort` returns never returns, so the Vec still in scope is
+// not lost there (lang.md 2.6). Nothing here prints a number, so the status
+// carries one: the index at which the search found 2, or 9, which no index of
+// nine numbers is, when it did not. The search halves [0, 9) at 4, where 4 is
+// above 2, then [0, 4) at 2, where 2 is. It prints `2 is found` and
+// `5 is not found`, and exits with 2.
+
+import vec (Vec);
+import memory (Heap);
+import effects (World, puts, abort, open_heap, close_heap);
+import binary_search;
+
+// Pushes one number, or aborts with 1 when the Vec cannot take it.
+put = function (
+    items: List(u64),
+    1 world: World,
+    1 heap: Heap,
+    1 vector: Vec(u64, items),
+    * item: u64,
+) -> tuple (1 world: World, 1 heap: Heap, 1 vector: Vec(u64, append(items, cons(item, nil)))) {
+    (heap, pushed) = vec.push(heap, vector, item);
+    ok(vector) = pushed else {
+        error((kept, item, _)) => match abort(close_heap(puts(world, "full"), heap), 1) { },
+    };
+    (world, heap, vector);
+};
+
+main = function (1 world: World) -> World {
+    (world, heap) = open_heap(world);
+    (heap, made) = vec.new(heap, 16, T: u64);
+    some(vector) = made else {
+        none => close_heap(puts(world, "out of memory"), heap),
+    };
+    (world, heap, vector) = put(world, heap, vector, 0);
+    (world, heap, vector) = put(world, heap, vector, 1);
+    (world, heap, vector) = put(world, heap, vector, 2);
+    (world, heap, vector) = put(world, heap, vector, 2);
+    (world, heap, vector) = put(world, heap, vector, 4);
+    (world, heap, vector) = put(world, heap, vector, 65);
+    (world, heap, vector) = put(world, heap, vector, 83);
+    (world, heap, vector) = put(world, heap, vector, 99);
+    (world, heap, vector) = put(world, heap, vector, 782);
+    (two, vector) = binary_search.binary_search(vector, 2);
+    // A tuple takes its type from where it is used, so the one the `match`
+    // gives is written down.
+    said: tuple (1 world: World, * status: u64) = match two {
+        some((index, _)) => (puts(world, "2 is found"), index),
+        none => (puts(world, "2 is not found"), 9),
+    };
+    (world, status) = said;
+    (five, vector) = binary_search.binary_search(vector, 5);
+    world = match five {
+        some((index, _)) => puts(world, "5 is found"),
+        none => puts(world, "5 is not found"),
+    };
+    match abort(close_heap(world, heap), status) { };
+};
