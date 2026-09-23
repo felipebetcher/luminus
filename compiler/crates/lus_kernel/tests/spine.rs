@@ -1,0 +1,1443 @@
+//! Evaluation, conversion and typing of the kernel on core terms written by
+//! hand. Each rule of typing has a term it accepts and one it refuses.
+
+use lus_core::check::CheckInfo;
+use lus_core::ids::{GlobalId, Lvl, Mark, Origin, TermId};
+use lus_core::signature::GlobalKind;
+use lus_core::term::{FixKind, JoinData, Term, Unfold};
+use lus_core::testing::{Arm, Builder, Prelude};
+use lus_kernel::conv::conv;
+use lus_kernel::eval::{self, eval, whnf};
+use lus_kernel::typing::{
+    Context, Local, check, check_ctor, check_global, check_type_con, type_of,
+};
+use lus_kernel::value::{Env, Value, ValueKind};
+use lus_kernel::{Kernel, Refusal, Why};
+
+// ---- helpers -------------------------------------------------------------------
+
+/// The prelude of the tests, with `Nat` known in binary, and `sub`, `half`
+/// and `u64` known by name as well.
+struct Fixture {
+    p: Prelude,
+    sub: GlobalId,
+    half: GlobalId,
+}
+
+impl Fixture {
+    fn new() -> Fixture {
+        let mut p = Prelude::new(true);
+        let nat = p.nat_ty;
+        let a = p.b.binder(Mark::Many, "a", nat);
+        let b = p.b.binder(Mark::Many, "b", nat);
+        let two = p.b.pi(&[a, b], nat);
+        let sub = p.b.axiom("sub", two);
+        let n = p.b.binder(Mark::Many, "n", nat);
+        let one = p.b.pi(&[n], nat);
+        let half = p.b.axiom("half", one);
+        let sort = p.b.sort();
+        let machine =
+            p.b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
+        let builtins = p.b.signature.builtins_mut();
+        builtins.sub = Some(sub);
+        builtins.half = Some(half);
+        builtins.u64_type = Some(machine);
+        Fixture { p, sub, half }
+    }
+
+    fn b(&mut self) -> &mut Builder {
+        &mut self.p.b
+    }
+
+    fn nat(&self) -> TermId {
+        self.p.nat_ty
+    }
+
+    /// `Pair(Nat, Nat)`.
+    fn pair_of_nats(&mut self) -> TermId {
+        let (pair, nat) = (self.p.pair, self.p.nat_ty);
+        let head = self.b().type_con(pair);
+        self.b().app(head, &[nat, nat])
+    }
+
+    /// `pair(first, second)` of two numbers.
+    fn pair_value(&mut self, first: u64, second: u64) -> TermId {
+        let (pair_of, nat) = (self.p.pair_of, self.p.nat_ty);
+        let head = self.b().ctor(pair_of);
+        let first = self.b().nat_lit(first);
+        let second = self.b().nat_lit(second);
+        self.b().app(head, &[nat, nat, first, second])
+    }
+}
+
+fn kernel<'a>(b: &'a Builder, info: &'a CheckInfo) -> Kernel<'a> {
+    Kernel::new(&b.store, &b.signature, info)
+}
+
+/// The weak head normal form of a closed term.
+fn normal(kernel: &mut Kernel, term: TermId) -> Result<Value, Refusal> {
+    let value = eval(kernel, &Env::new(), term)?;
+    whnf(kernel, &value)
+}
+
+/// The number a value is, when it is a `Nat` literal.
+fn number(value: &Value) -> Option<u64> {
+    match value.kind() {
+        ValueKind::Nat(n) => u64::try_from(n).ok(),
+        _ => None,
+    }
+}
+
+fn why<T: std::fmt::Debug>(result: Result<T, Refusal>) -> Option<Why> {
+    result.err().map(|refusal| refusal.why)
+}
+
+/// True when two closed terms are convertible.
+fn convertible(kernel: &mut Kernel, one: TermId, other: TermId) -> bool {
+    let left = eval(kernel, &Env::new(), one);
+    let right = eval(kernel, &Env::new(), other);
+    match (left, right) {
+        (Ok(left), Ok(right)) => conv(kernel, Lvl(0), &left, &right) == Ok(true),
+        _ => false,
+    }
+}
+
+/// True when the type of a closed term converts with the closed type `ty`.
+fn has_type(kernel: &mut Kernel, term: TermId, ty: TermId) -> bool {
+    let expected = match eval(kernel, &Env::new(), ty) {
+        Ok(value) => value,
+        Err(_) => return false,
+    };
+    check(kernel, &Context::new(), term, &expected).is_ok()
+}
+
+// ---- evaluation ----------------------------------------------------------------
+
+#[test]
+fn a_function_called_substitutes_its_argument() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    let x = f.b().binder(Mark::Many, "x", nat);
+    let var = f.b().var(0);
+    let body = f.p.successor(var);
+    let lam = f.b().lam(&[x], body);
+    let two = f.b().nat_lit(2);
+    let call = f.b().app(lam, &[two]);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert_eq!(normal(&mut k, call).ok().as_ref().and_then(number), Some(3));
+}
+
+#[test]
+fn a_let_puts_its_value_in_the_body() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    let two = f.b().nat_lit(2);
+    let var = f.b().var(0);
+    let body = f.p.successor(var);
+    let term = f.b().let_in("x", nat, two, body);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert_eq!(normal(&mut k, term).ok().as_ref().and_then(number), Some(3));
+}
+
+#[test]
+fn a_projection_of_a_tuple_picks_the_field() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    let a = f.b().binder(Mark::Many, "a", nat);
+    let b = f.b().binder(Mark::Many, "b", nat);
+    let ty = f.b().tuple_ty(&[a, b]);
+    let one = f.b().nat_lit(1);
+    let two = f.b().nat_lit(2);
+    let tuple = f.b().tuple(ty, &[one, two]);
+    let second = f.b().proj(tuple, 1, "b");
+    let first = f.b().proj(tuple, 0, "a");
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert_eq!(
+        normal(&mut k, second).ok().as_ref().and_then(number),
+        Some(2)
+    );
+    assert_eq!(
+        normal(&mut k, first).ok().as_ref().and_then(number),
+        Some(1)
+    );
+}
+
+#[test]
+fn a_projection_of_a_record_picks_the_field_after_the_parameters() {
+    let mut f = Fixture::new();
+    let value = f.pair_value(4, 5);
+    let second = f.b().proj(value, 1, "second");
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert_eq!(
+        normal(&mut k, second).ok().as_ref().and_then(number),
+        Some(5)
+    );
+}
+
+#[test]
+fn a_match_on_a_constructor_takes_its_branch_with_the_fields() {
+    let mut f = Fixture::new();
+    let (pair, pair_of, nat) = (f.p.pair, f.p.pair_of, f.nat());
+    let value = f.pair_value(1, 2);
+    // Under the fields [first, second], `second` is index 0.
+    let second = f.b().var(0);
+    let term = f.b().match_on(value, pair, nat, &[(pair_of, second)]);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert_eq!(normal(&mut k, term).ok().as_ref().and_then(number), Some(2));
+}
+
+#[test]
+fn a_match_on_a_literal_sees_zero_and_succ() {
+    let mut f = Fixture::new();
+    let (nat_con, zero, succ, nat) = (f.p.nat, f.p.zero, f.p.succ, f.nat());
+    let three = f.b().nat_lit(3);
+    let zero_body = f.b().nat_lit(100);
+    let pred = f.b().var(0);
+    let term = f
+        .b()
+        .match_on(three, nat_con, nat, &[(zero, zero_body), (succ, pred)]);
+    let nothing = f.b().nat_lit(0);
+    let zero_body = f.b().nat_lit(100);
+    let pred = f.b().var(0);
+    let on_zero = f
+        .b()
+        .match_on(nothing, nat_con, nat, &[(zero, zero_body), (succ, pred)]);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert_eq!(normal(&mut k, term).ok().as_ref().and_then(number), Some(2));
+    assert_eq!(
+        normal(&mut k, on_zero).ok().as_ref().and_then(number),
+        Some(100)
+    );
+}
+
+#[test]
+fn a_match_with_no_branch_for_its_constructor_is_refused() {
+    let mut f = Fixture::new();
+    let (nat_con, succ, nat) = (f.p.nat, f.p.succ, f.nat());
+    let zero = f.b().nat_lit(0);
+    let pred = f.b().var(0);
+    let term = f.b().match_on(zero, nat_con, nat, &[(succ, pred)]);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert_eq!(why(normal(&mut k, term)), Some(Why::NoBranch));
+}
+
+#[test]
+fn a_catch_all_takes_the_constructors_with_no_branch() {
+    let mut f = Fixture::new();
+    let (nat_con, nat) = (f.p.nat, f.nat());
+    let scrutinee = f.b().nat_lit(7);
+    let default = f.b().nat_lit(1);
+    let term = f
+        .b()
+        .match_full(scrutinee, Some(nat_con), "n", nat, &[], Some(default));
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert_eq!(normal(&mut k, term).ok().as_ref().and_then(number), Some(1));
+}
+
+#[test]
+fn succ_of_a_literal_is_the_next_literal() {
+    let mut f = Fixture::new();
+    let two = f.b().nat_lit(2);
+    let term = f.p.successor(two);
+    let unary = f.p.unary(4);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert_eq!(normal(&mut k, term).ok().as_ref().and_then(number), Some(3));
+    assert_eq!(
+        normal(&mut k, unary).ok().as_ref().and_then(number),
+        Some(4)
+    );
+}
+
+#[test]
+fn add_sub_and_half_of_literals_compute_in_binary() {
+    let mut f = Fixture::new();
+    let (add, sub, half) = (f.p.add, f.sub, f.half);
+    let (two, three) = (f.b().nat_lit(2), f.b().nat_lit(3));
+    let sum = f.p.call(add, &[two, three]);
+    let (two, five) = (f.b().nat_lit(2), f.b().nat_lit(5));
+    let truncated = f.p.call(sub, &[two, five]);
+    let (nine, four) = (f.b().nat_lit(9), f.b().nat_lit(4));
+    let difference = f.p.call(sub, &[nine, four]);
+    let seven = f.b().nat_lit(7);
+    let halved = f.p.call(half, &[seven]);
+    let huge = f.b().big_nat_lit(num_bigint::BigUint::from(1u32) << 64u32);
+    let one = f.b().nat_lit(1);
+    let below = f.p.call(sub, &[huge, one]);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert_eq!(normal(&mut k, sum).ok().as_ref().and_then(number), Some(5));
+    assert_eq!(
+        normal(&mut k, truncated).ok().as_ref().and_then(number),
+        Some(0)
+    );
+    assert_eq!(
+        normal(&mut k, difference).ok().as_ref().and_then(number),
+        Some(5)
+    );
+    assert_eq!(
+        normal(&mut k, halved).ok().as_ref().and_then(number),
+        Some(3)
+    );
+    // One step, not 2^64 of them.
+    assert_eq!(
+        normal(&mut k, below).ok().as_ref().and_then(number),
+        Some(u64::MAX)
+    );
+}
+
+#[test]
+fn add_of_a_literal_and_a_variable_unfolds_in_unary() {
+    let mut f = Fixture::new();
+    let add = f.p.add;
+    let two = f.b().nat_lit(2);
+    let x = f.b().var(0);
+    let call = f.p.call(add, &[two, x]);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    let env = Env::new().push(Value::var(Lvl(0)));
+    let value = eval(&mut k, &env, call).and_then(|value| whnf(&mut k, &value));
+    // add(2, x) is succ(add(1, x)): a constructor with a call inside.
+    assert!(matches!(
+        value.map(|v| v.kind().to_owned_shape()),
+        Ok(Shape::Ctor)
+    ));
+}
+
+/// The shape of a value, for tests that need only its head.
+#[derive(Debug, PartialEq)]
+enum Shape {
+    Ctor,
+    Fix,
+    Other,
+}
+
+trait ShapeOf {
+    fn to_owned_shape(&self) -> Shape;
+}
+
+impl ShapeOf for ValueKind {
+    fn to_owned_shape(&self) -> Shape {
+        match self {
+            ValueKind::Ctor(..) => Shape::Ctor,
+            ValueKind::Fix(..) => Shape::Fix,
+            _ => Shape::Other,
+        }
+    }
+}
+
+#[test]
+fn a_transparent_global_unfolds() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    let two = f.b().nat_lit(2);
+    let global = f.b().define("two", nat, two);
+    let term = f.b().global(global);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert_eq!(normal(&mut k, term).ok().as_ref().and_then(number), Some(2));
+    // The body was computed once for this global and is kept.
+    assert!(!k.cache.is_empty());
+}
+
+#[test]
+fn an_opaque_global_is_stuck() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    let two = f.b().nat_lit(2);
+    let global = f
+        .b()
+        .declare_global("two", nat, Some(two), Unfold::Opaque, GlobalKind::Def);
+    let term = f.b().global(global);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    let value = normal(&mut k, term);
+    assert!(matches!(
+        value.as_ref().map(Value::kind),
+        Ok(ValueKind::Global(id, _)) if *id == global
+    ));
+}
+
+/// `f(x) = f(x)` as a local function, applied to `1`.
+fn spin(f: &mut Fixture, unfold: Unfold) -> TermId {
+    let nat = f.nat();
+    let x = f.b().binder(Mark::Many, "x", nat);
+    // The body stands under [x, spin]: `spin` is 0, `x` is 1.
+    let itself = f.b().var(0);
+    let arg = f.b().var(1);
+    let body = f.b().app(itself, &[arg]);
+    let fix = f
+        .b()
+        .fix_of_kind("spin", FixKind::Loop, &[x], nat, body, unfold);
+    let one = f.b().nat_lit(1);
+    f.b().app(fix, &[one])
+}
+
+#[test]
+fn an_opaque_fix_is_stuck() {
+    let mut f = Fixture::new();
+    let term = spin(&mut f, Unfold::Opaque);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    let value = normal(&mut k, term);
+    assert_eq!(
+        value.map(|v| v.kind().to_owned_shape()).ok(),
+        Some(Shape::Fix)
+    );
+}
+
+#[test]
+fn a_fix_of_no_binder_is_its_result() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    let three = f.b().nat_lit(3);
+    let fix = f
+        .b()
+        .fix_of_kind("once", FixKind::Loop, &[], nat, three, Unfold::Transparent);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert_eq!(normal(&mut k, fix).ok().as_ref().and_then(number), Some(3));
+}
+
+#[test]
+fn unfolding_past_the_limit_is_refused() {
+    let mut f = Fixture::new();
+    let term = spin(&mut f, Unfold::Transparent);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert_eq!(why(normal(&mut k, term)), Some(Why::Limit));
+}
+
+#[test]
+fn a_term_nested_past_the_depth_limit_is_refused() {
+    let mut f = Fixture::new();
+    let mut term = f.b().nat_lit(0);
+    for _ in 0..(eval::MAX_DEPTH + 10) {
+        term = f.p.successor(term);
+    }
+    let info = CheckInfo::default();
+    let refused = lus_testkit::with_big_stack(|| {
+        let mut k = kernel(&f.p.b, &info);
+        why(eval(&mut k, &Env::new(), term))
+    });
+    assert_eq!(refused, Some(Why::Limit));
+}
+
+// ---- conversion ----------------------------------------------------------------
+
+#[test]
+fn a_function_is_its_own_eta_expansion() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    let x = f.b().binder(Mark::Many, "x", nat);
+    let ty = f.b().pi(&[x], nat);
+    let fun = f.b().axiom("fun", ty);
+    let head = f.b().global(fun);
+    let var = f.b().var(0);
+    let body = f.b().app(head, &[var]);
+    let x = f.b().binder(Mark::Many, "x", nat);
+    let expanded = f.b().lam(&[x], body);
+    let bare = f.b().global(fun);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(convertible(&mut k, expanded, bare));
+    assert!(convertible(&mut k, bare, expanded));
+}
+
+#[test]
+fn a_tuple_is_its_own_eta_expansion() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    let a = f.b().binder(Mark::Many, "a", nat);
+    let b = f.b().binder(Mark::Many, "b", nat);
+    let ty = f.b().tuple_ty(&[a, b]);
+    let var = f.b().var(0);
+    let first = f.b().proj(var, 0, "a");
+    let second = f.b().proj(var, 1, "b");
+    let expanded = f.b().tuple(ty, &[first, second]);
+    let var = f.b().var(0);
+    let swapped = f.b().tuple(ty, &[second, first]);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    let env = Env::new().push(Value::var(Lvl(0)));
+    let (Ok(expanded), Ok(var), Ok(swapped)) = (
+        eval(&mut k, &env, expanded),
+        eval(&mut k, &env, var),
+        eval(&mut k, &env, swapped),
+    ) else {
+        panic!("the terms evaluate");
+    };
+    assert_eq!(conv(&mut k, Lvl(1), &expanded, &var), Ok(true));
+    assert_eq!(conv(&mut k, Lvl(1), &var, &expanded), Ok(true));
+    assert_eq!(conv(&mut k, Lvl(1), &swapped, &var), Ok(false));
+}
+
+#[test]
+fn a_literal_converts_with_its_succ_chain() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    let three = f.b().nat_lit(3);
+    let unary = f.p.unary(3);
+    let four = f.b().nat_lit(4);
+    let two = f.b().nat_lit(2);
+    let global = f.b().define("two", nat, two);
+    let head = f.b().global(global);
+    // succ(two) with `two` a global: the literal is peeled, then `two`
+    // unfolds.
+    let wrapped = f.p.successor(head);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(convertible(&mut k, three, unary));
+    assert!(convertible(&mut k, three, wrapped));
+    assert!(convertible(&mut k, wrapped, three));
+    assert!(!convertible(&mut k, four, wrapped));
+}
+
+#[test]
+fn two_decided_holes_with_convertible_goals_are_one() {
+    let mut f = Fixture::new();
+    let goal = f.pair_of_nats();
+    let same_goal = f.pair_of_nats();
+    let nat = f.nat();
+    let one = f.b().decided(goal);
+    let other = f.b().decided(same_goal);
+    let different = f.b().decided(nat);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(convertible(&mut k, one, other));
+    assert!(!convertible(&mut k, one, different));
+}
+
+#[test]
+fn a_stuck_match_converts_with_itself_and_not_with_another() {
+    let mut f = Fixture::new();
+    let (nat_con, zero, succ, nat) = (f.p.nat, f.p.zero, f.p.succ, f.nat());
+    let scrutinee = f.b().var(0);
+    let zero_body = f.b().nat_lit(0);
+    let pred = f.b().var(0);
+    let term = f
+        .b()
+        .match_on(scrutinee, nat_con, nat, &[(zero, zero_body), (succ, pred)]);
+    // The same text written twice, as a copy of the term would be.
+    let scrutinee = f.b().var(0);
+    let zero_body = f.b().nat_lit(0);
+    let pred = f.b().var(0);
+    let copy = f
+        .b()
+        .match_on(scrutinee, nat_con, nat, &[(zero, zero_body), (succ, pred)]);
+    let scrutinee = f.b().var(0);
+    let zero_body = f.b().nat_lit(1);
+    let pred = f.b().var(0);
+    let other = f
+        .b()
+        .match_on(scrutinee, nat_con, nat, &[(zero, zero_body), (succ, pred)]);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    let env = Env::new().push(Value::var(Lvl(0)));
+    let values: Vec<Value> = [term, term, copy, other]
+        .iter()
+        .map(|&term| eval(&mut k, &env, term))
+        .collect::<Result<_, _>>()
+        .unwrap_or_default();
+    let [one, again, copy, other] = values.as_slice() else {
+        panic!("the terms evaluate");
+    };
+    assert!(!one.same(again));
+    assert_eq!(conv(&mut k, Lvl(1), one, again), Ok(true));
+    assert_eq!(conv(&mut k, Lvl(1), one, copy), Ok(true));
+    assert_eq!(conv(&mut k, Lvl(1), one, other), Ok(false));
+}
+
+#[test]
+fn two_copies_of_one_local_function_are_equal_and_another_is_not() {
+    let mut f = Fixture::new();
+    let add = f.p.add;
+    // double(n) = add(n, n), written three times: twice alike, once not.
+    let make = |f: &mut Fixture, twice: bool| {
+        let n = f.b().var(1);
+        let again = if twice {
+            f.b().var(1)
+        } else {
+            f.b().nat_lit(1)
+        };
+        let body = f.p.call(add, &[n, again]);
+        local_function(f, body, Unfold::Transparent)
+    };
+    let one = make(&mut f, true);
+    let copy = make(&mut f, true);
+    let other = make(&mut f, false);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    // Unapplied, a local function can only be compared by what it holds.
+    assert!(convertible(&mut k, one, copy));
+    assert!(!convertible(&mut k, one, other));
+}
+
+#[test]
+fn a_difference_of_marks_on_a_binder_is_not_equal() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    let many = f.b().binder(Mark::Many, "x", nat);
+    let owned = f.b().binder(Mark::One, "x", nat);
+    let renamed = f.b().binder(Mark::Many, "y", nat);
+    let hidden = f.b().implicit(Mark::Many, "x", nat);
+    let with_many = f.b().pi(&[many], nat);
+    let with_owned = f.b().pi(&[owned], nat);
+    let with_renamed = f.b().pi(&[renamed], nat);
+    let with_hidden = f.b().pi(&[hidden], nat);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(!convertible(&mut k, with_many, with_owned));
+    assert!(!convertible(&mut k, with_many, with_hidden));
+    // Names do not count.
+    assert!(convertible(&mut k, with_many, with_renamed));
+}
+
+#[test]
+fn two_calls_of_one_function_compare_their_arguments_first() {
+    let mut f = Fixture::new();
+    let add = f.p.add;
+    let x = f.b().var(0);
+    let one = f.b().nat_lit(1);
+    let left = f.p.call(add, &[x, one]);
+    let x = f.b().var(0);
+    let one = f.b().nat_lit(1);
+    let right = f.p.call(add, &[x, one]);
+    let x = f.b().var(0);
+    let two = f.b().nat_lit(2);
+    let other = f.p.call(add, &[x, two]);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    let env = Env::new().push(Value::var(Lvl(0)));
+    let (Ok(left), Ok(right), Ok(other)) = (
+        eval(&mut k, &env, left),
+        eval(&mut k, &env, right),
+        eval(&mut k, &env, other),
+    ) else {
+        panic!("the terms evaluate");
+    };
+    assert_eq!(conv(&mut k, Lvl(1), &left, &right), Ok(true));
+    assert_eq!(conv(&mut k, Lvl(1), &left, &other), Ok(false));
+}
+
+// ---- typing ----------------------------------------------------------------------
+
+#[test]
+fn a_variable_has_its_type_and_one_out_of_scope_is_malformed() {
+    let mut f = Fixture::new();
+    let var = f.b().var(0);
+    let outside = f.b().var(1);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    let ty = Value::new(ValueKind::U64(7));
+    let cx = Context::new().push(Local {
+        ty,
+        mark: Mark::Many,
+        definition: None,
+    });
+    let found = type_of(&mut k, &cx, var);
+    assert!(matches!(
+        found.as_ref().map(Value::kind),
+        Ok(ValueKind::U64(7))
+    ));
+    assert_eq!(why(type_of(&mut k, &cx, outside)), Some(Why::Malformed));
+}
+
+#[test]
+fn a_global_has_its_declared_type_and_one_with_no_body_is_refused() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    let two = f.b().nat_lit(2);
+    let defined = f.b().define("two", nat, two);
+    let later = f
+        .b()
+        .declare_global("later", nat, None, Unfold::Transparent, GlobalKind::Def);
+    let assumed = f.b().axiom("assumed", nat);
+    let (defined, later, assumed) = (
+        f.b().global(defined),
+        f.b().global(later),
+        f.b().global(assumed),
+    );
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(has_type(&mut k, defined, nat));
+    assert!(has_type(&mut k, assumed, nat));
+    assert_eq!(
+        why(type_of(&mut k, &Context::new(), later)),
+        Some(Why::NoBody)
+    );
+}
+
+#[test]
+fn a_type_former_is_a_function_to_its_sort() {
+    let mut f = Fixture::new();
+    let (pair, nat) = (f.p.pair, f.nat());
+    let applied = f.pair_of_nats();
+    let head = f.b().type_con(pair);
+    let short = f.b().app(head, &[nat]);
+    let nat_con = f.p.nat;
+    let bare = f.b().type_con(nat_con);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    let ty = type_of(&mut k, &Context::new(), applied).and_then(|ty| whnf(&mut k, &ty));
+    assert!(matches!(
+        ty.as_ref().map(Value::kind),
+        Ok(ValueKind::Sort(_))
+    ));
+    let ty = type_of(&mut k, &Context::new(), bare);
+    assert!(matches!(
+        ty.as_ref().map(Value::kind),
+        Ok(ValueKind::Sort(_))
+    ));
+    assert_eq!(
+        why(type_of(&mut k, &Context::new(), short)),
+        Some(Why::Arity)
+    );
+}
+
+#[test]
+fn a_constructor_gives_its_type_at_the_parameters() {
+    let mut f = Fixture::new();
+    let (pair_of, nat) = (f.p.pair_of, f.nat());
+    let value = f.pair_value(1, 2);
+    let expected = f.pair_of_nats();
+    let head = f.b().ctor(pair_of);
+    let one = f.b().nat_lit(1);
+    let bad = f.pair_value(3, 4);
+    let wrong = f.b().app(head, &[nat, nat, one, bad]);
+    let zero_ctor = f.p.zero;
+    let zero = f.b().ctor(zero_ctor);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(has_type(&mut k, value, expected));
+    assert!(has_type(&mut k, zero, nat));
+    assert_eq!(
+        why(type_of(&mut k, &Context::new(), wrong)),
+        Some(Why::Mismatch)
+    );
+}
+
+#[test]
+fn a_meta_is_refused() {
+    let mut f = Fixture::new();
+    let meta = f.b().meta(0);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert_eq!(why(type_of(&mut k, &Context::new(), meta)), Some(Why::Meta));
+}
+
+#[test]
+fn a_sort_is_a_value_of_a_sort_above_it() {
+    let mut f = Fixture::new();
+    let sort = f.b().sort();
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    let ty = type_of(&mut k, &Context::new(), sort);
+    assert!(matches!(
+        ty.as_ref().map(Value::kind),
+        Ok(ValueKind::Sort(_))
+    ));
+    let strict: Vec<bool> = k
+        .levels
+        .constraints()
+        .iter()
+        .map(|constraint| constraint.strict)
+        .collect();
+    assert_eq!(strict, vec![true]);
+}
+
+#[test]
+fn a_function_type_is_a_type_over_types() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    let x = f.b().binder(Mark::Many, "x", nat);
+    let good = f.b().pi(&[x], nat);
+    let three = f.b().nat_lit(3);
+    let x = f.b().binder(Mark::Many, "x", three);
+    let bad = f.b().pi(&[x], nat);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    let ty = type_of(&mut k, &Context::new(), good).and_then(|ty| whnf(&mut k, &ty));
+    assert!(matches!(
+        ty.as_ref().map(Value::kind),
+        Ok(ValueKind::Sort(_))
+    ));
+    // The level of the `Pi` is above the level of each part.
+    assert!(k.levels.constraints().iter().all(|c| !c.strict));
+    assert_eq!(
+        why(type_of(&mut k, &Context::new(), bad)),
+        Some(Why::Mismatch)
+    );
+}
+
+#[test]
+fn a_function_has_the_type_of_its_body_under_its_binders() {
+    let mut f = Fixture::new();
+    let (pair, nat) = (f.p.pair, f.nat());
+    let x = f.b().binder(Mark::Many, "x", nat);
+    let var = f.b().var(0);
+    let body = f.p.successor(var);
+    let lam = f.b().lam(&[x], body);
+    let x = f.b().binder(Mark::Many, "x", nat);
+    let ty = f.b().pi(&[x], nat);
+    // A dependent result: function (T: Type) -> function (x: T) -> T, with
+    // the inner one a function whose type mentions the outer binder.
+    let sort = f.b().sort();
+    let t = f.b().erased("T", sort);
+    let t_var = f.b().var(0);
+    let x = f.b().binder(Mark::Many, "x", t_var);
+    let inner_body = f.b().var(0);
+    let inner = f.b().lam(&[x], inner_body);
+    let identity = f.b().lam(&[t], inner);
+    let pair_head = f.b().type_con(pair);
+    let sort = f.b().sort();
+    let t = f.b().erased("T", sort);
+    let t_var = f.b().var(0);
+    let x = f.b().binder(Mark::Many, "x", t_var);
+    let t_again = f.b().var(1);
+    let inner_ty = f.b().pi(&[x], t_again);
+    let identity_ty = f.b().pi(&[t], inner_ty);
+    // Called: identity(Pair(Nat, Nat)) has the type Pair(Nat, Nat) -> Pair(Nat, Nat).
+    let pair_ty = f.b().app(pair_head, &[nat, nat]);
+    let called = f.b().app(identity, &[pair_ty]);
+    let value = f.pair_value(1, 2);
+    let used = f.b().app(called, &[value]);
+    let three = f.b().nat_lit(3);
+    let x = f.b().binder(Mark::Many, "x", three);
+    let bad = f.b().lam(&[x], var);
+    let expected = f.pair_of_nats();
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(has_type(&mut k, lam, ty));
+    assert!(has_type(&mut k, identity, identity_ty));
+    assert!(has_type(&mut k, used, expected));
+    assert_eq!(
+        why(type_of(&mut k, &Context::new(), bad)),
+        Some(Why::Mismatch)
+    );
+}
+
+#[test]
+fn a_call_checks_its_count_and_each_argument() {
+    let mut f = Fixture::new();
+    let (add, nat) = (f.p.add, f.nat());
+    let (two, three) = (f.b().nat_lit(2), f.b().nat_lit(3));
+    let good = f.p.call(add, &[two, three]);
+    let two = f.b().nat_lit(2);
+    let short = f.p.call(add, &[two]);
+    let two = f.b().nat_lit(2);
+    let pair = f.pair_value(1, 2);
+    let wrong = f.p.call(add, &[two, pair]);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(has_type(&mut k, good, nat));
+    assert_eq!(
+        why(type_of(&mut k, &Context::new(), short)),
+        Some(Why::Arity)
+    );
+    let refused = type_of(&mut k, &Context::new(), wrong).err();
+    assert_eq!(refused.map(|refusal| refusal.why), Some(Why::Mismatch));
+}
+
+#[test]
+fn a_wrong_argument_is_refused_where_it_stands() {
+    let mut f = Fixture::new();
+    let (add, pair_of, nat) = (f.p.add, f.p.pair_of, f.nat());
+    let two = f.b().nat_lit(2);
+    let head = f.b().ctor(pair_of);
+    let (one, other) = (f.b().nat_lit(1), f.b().nat_lit(2));
+    let args = f.b().store.add_terms(&[nat, nat, one, other]);
+    let pair = f.b().add_at(Term::App(head, args), Origin(9));
+    let wrong = f.p.call(add, &[two, pair]);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    let refused = type_of(&mut k, &Context::new(), wrong).err();
+    assert_eq!(refused.map(|refusal| refusal.why), Some(Why::Mismatch));
+    assert_eq!(refused.map(|refusal| refusal.origin), Some(Origin(9)));
+}
+
+#[test]
+fn a_let_checks_its_value_and_defines_its_binder() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    let sort = f.b().sort();
+    // { T: Type = Nat; (3: T) }: the body sees that `T` is `Nat`.
+    let three = f.b().nat_lit(3);
+    let t_var = f.b().var(0);
+    let x = f.b().binder(Mark::Many, "x", t_var);
+    let identity_body = f.b().var(0);
+    let identity = f.b().lam(&[x], identity_body);
+    let body = f.b().app(identity, &[three]);
+    let good = f.b().let_in("T", sort, nat, body);
+    let pair = f.pair_value(1, 2);
+    let var = f.b().var(0);
+    let bad = f.b().let_in("x", nat, pair, var);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(has_type(&mut k, good, nat));
+    assert_eq!(
+        why(type_of(&mut k, &Context::new(), bad)),
+        Some(Why::Mismatch)
+    );
+}
+
+#[test]
+fn a_tuple_type_is_a_type_over_types() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    let a = f.b().binder(Mark::Many, "a", nat);
+    let b = f.b().binder(Mark::Many, "b", nat);
+    let good = f.b().tuple_ty(&[a, b]);
+    let three = f.b().nat_lit(3);
+    let a = f.b().binder(Mark::Many, "a", three);
+    let bad = f.b().tuple_ty_named("out", &[a]);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    let ty = type_of(&mut k, &Context::new(), good).and_then(|ty| whnf(&mut k, &ty));
+    assert!(matches!(
+        ty.as_ref().map(Value::kind),
+        Ok(ValueKind::Sort(_))
+    ));
+    assert_eq!(
+        why(type_of(&mut k, &Context::new(), bad)),
+        Some(Why::Mismatch)
+    );
+}
+
+/// `tuple out (T: Type, * value: out.T)`: the second field's type is the
+/// first field, which the core writes as its variable.
+fn dependent_tuple_type(f: &mut Fixture) -> TermId {
+    let sort = f.b().sort();
+    let t = f.b().erased("T", sort);
+    let t_var = f.b().var(0);
+    let value = f.b().binder(Mark::Many, "value", t_var);
+    f.b().tuple_ty_named("out", &[t, value])
+}
+
+#[test]
+fn a_tuple_checks_each_field_against_the_fields_before_it() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    let ty = dependent_tuple_type(&mut f);
+    let three = f.b().nat_lit(3);
+    let good = f.b().tuple(ty, &[nat, three]);
+    let pair = f.pair_value(1, 2);
+    let wrong = f.b().tuple(ty, &[nat, pair]);
+    let three = f.b().nat_lit(3);
+    let short = f.b().tuple(ty, &[three]);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(has_type(&mut k, good, ty));
+    assert_eq!(
+        why(type_of(&mut k, &Context::new(), wrong)),
+        Some(Why::Mismatch)
+    );
+    assert_eq!(
+        why(type_of(&mut k, &Context::new(), short)),
+        Some(Why::Malformed)
+    );
+}
+
+#[test]
+fn a_projection_has_the_field_type_at_the_earlier_fields() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    let ty = dependent_tuple_type(&mut f);
+    let three = f.b().nat_lit(3);
+    let tuple = f.b().tuple(ty, &[nat, three]);
+    let value = f.b().proj(tuple, 1, "value");
+    let past = f.b().proj(tuple, 2, "nothing");
+    let record = f.pair_value(1, 2);
+    let second = f.b().proj(record, 1, "second");
+    let number = f.b().nat_lit(1);
+    let of_number = f.b().proj(number, 0, "none");
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(has_type(&mut k, value, nat));
+    assert!(has_type(&mut k, second, nat));
+    assert_eq!(
+        why(type_of(&mut k, &Context::new(), past)),
+        Some(Why::Malformed)
+    );
+    assert_eq!(
+        why(type_of(&mut k, &Context::new(), of_number)),
+        Some(Why::Malformed)
+    );
+}
+
+#[test]
+fn a_match_has_its_motive_at_the_scrutinee() {
+    let mut f = Fixture::new();
+    let (nat_con, zero, succ, nat) = (f.p.nat, f.p.zero, f.p.succ, f.nat());
+    let three = f.b().nat_lit(3);
+    let zero_body = f.b().nat_lit(0);
+    let pred = f.b().var(0);
+    let good = f
+        .b()
+        .match_on(three, nat_con, nat, &[(zero, zero_body), (succ, pred)]);
+    let three = f.b().nat_lit(3);
+    let not_a_type = f.b().nat_lit(1);
+    let zero_body = f.b().nat_lit(0);
+    let pred = f.b().var(0);
+    let bad = f.b().match_on(
+        three,
+        nat_con,
+        not_a_type,
+        &[(zero, zero_body), (succ, pred)],
+    );
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(has_type(&mut k, good, nat));
+    assert_eq!(
+        why(type_of(&mut k, &Context::new(), bad)),
+        Some(Why::Mismatch)
+    );
+}
+
+/// A local function `double(* n: Nat) -> Nat` whose body is `body`, under
+/// [n, double].
+fn local_function(f: &mut Fixture, body: TermId, unfold: Unfold) -> TermId {
+    let nat = f.nat();
+    let n = f.b().binder(Mark::Many, "n", nat);
+    f.b().fix("double", &[n], nat, body, unfold)
+}
+
+#[test]
+fn a_local_function_has_its_function_type() {
+    let mut f = Fixture::new();
+    let (add, nat) = (f.p.add, f.nat());
+    let n = f.b().var(1);
+    let again = f.b().var(1);
+    let body = f.p.call(add, &[n, again]);
+    let good = local_function(&mut f, body, Unfold::Transparent);
+    let n = f.b().binder(Mark::Many, "n", nat);
+    let ty = f.b().pi(&[n], nat);
+    let pair = f.pair_value(1, 2);
+    let bad = local_function(&mut f, pair, Unfold::Transparent);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(has_type(&mut k, good, ty));
+    assert_eq!(
+        why(type_of(&mut k, &Context::new(), bad)),
+        Some(Why::Mismatch)
+    );
+}
+
+#[test]
+fn a_loop_with_no_binder_has_its_result_type() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    // loop spin() unbounded { spin(); }: the body calls the name with nothing.
+    let itself = f.b().var(0);
+    let body = f.b().app(itself, &[]);
+    let spin = f
+        .b()
+        .fix_of_kind("spin", FixKind::Loop, &[], nat, body, Unfold::Opaque);
+    let ends = CheckInfo {
+        may_not_end: vec![true],
+        ..CheckInfo::default()
+    };
+    let never = CheckInfo::default();
+    {
+        let mut k = kernel(&f.p.b, &ends);
+        k.global = GlobalId::new(0);
+        assert!(has_type(&mut k, spin, nat));
+    }
+    // An opaque loop in a definition the table says ends is refused.
+    let mut k = kernel(&f.p.b, &never);
+    let refused = type_of(&mut k, &Context::new(), spin).err();
+    assert_eq!(
+        refused.map(|refusal| refusal.why),
+        Some(Why::Ending(GlobalId::new(0)))
+    );
+}
+
+#[test]
+fn literals_have_their_builtin_types() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    let number = f.b().nat_lit(5);
+    let machine = f.b().u64_lit(5);
+    let machine_ty = f.b().global(GlobalId::new(3));
+    let text = f.b().str_lit("hello");
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(has_type(&mut k, number, nat));
+    assert!(has_type(&mut k, machine, machine_ty));
+    // `Str` is not known here, so a string has no type.
+    assert_eq!(
+        why(type_of(&mut k, &Context::new(), text)),
+        Some(Why::Malformed)
+    );
+}
+
+#[test]
+fn a_decided_hole_has_its_goal_and_the_goal_is_closed() {
+    let mut f = Fixture::new();
+    let goal = f.pair_of_nats();
+    let good = f.b().decided(goal);
+    let open_goal = f.b().var(0);
+    let bad = f.b().decided(open_goal);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(has_type(&mut k, good, goal));
+    // A goal is closed even under locals.
+    let cx = Context::new().push(Local {
+        ty: Value::new(ValueKind::U64(0)),
+        mark: Mark::Erased,
+        definition: None,
+    });
+    assert_eq!(why(type_of(&mut k, &cx, bad)), Some(Why::Malformed));
+}
+
+// ---- memory ----------------------------------------------------------------------
+
+/// `Ptr`, `CellState` with `uninit` and `init`, a `Fraction` with `whole`,
+/// and `CellPerm`, as `memory.lus` declares them, known by name.
+struct Memory {
+    ptr: GlobalId,
+    cell_perm: GlobalId,
+    whole: TermId,
+}
+
+fn memory(f: &mut Fixture) -> Memory {
+    let b = f.b();
+    let sort = b.sort();
+    let t = b.erased("T", sort);
+    let sort = b.sort();
+    let ptr_ty = b.pi(&[t], sort);
+    let ptr = b.declare_global("Ptr", ptr_ty, None, Unfold::Transparent, GlobalKind::Extern);
+
+    let sort = b.sort();
+    let t = b.erased("T", sort);
+    let cell_state = b.declare_type("CellState", &[t], &[]);
+    let uninit = b.declare_ctor(cell_state, "uninit", &[], &[]);
+    let t_var = b.var(0);
+    let value = b.binder(Mark::Many, "value", t_var);
+    let init = b.declare_ctor(cell_state, "init", &[value], &[]);
+
+    let fraction = b.declare_type("Fraction", &[], &[]);
+    let whole_ctor = b.declare_ctor(fraction, "whole", &[], &[]);
+    let whole = b.ctor(whole_ctor);
+
+    // CellPerm: function (T: Type, ptr: Ptr(T), state: CellState(T),
+    // part: Fraction) -> Type.
+    let sort = b.sort();
+    let t = b.erased("T", sort);
+    let ptr_head = b.global(ptr);
+    let t_var = b.var(0);
+    let ptr_of_t = b.app(ptr_head, &[t_var]);
+    let at = b.erased("ptr", ptr_of_t);
+    let state_head = b.type_con(cell_state);
+    let t_var = b.var(1);
+    let state_of_t = b.app(state_head, &[t_var]);
+    let state = b.erased("state", state_of_t);
+    let fraction_ty = b.type_con(fraction);
+    let part = b.erased("part", fraction_ty);
+    let sort = b.sort();
+    let perm_ty = b.pi(&[t, at, state, part], sort);
+    let cell_perm = b.axiom("CellPerm", perm_ty);
+
+    let builtins = b.signature.builtins_mut();
+    builtins.ptr = Some(ptr);
+    builtins.cell_perm = Some(cell_perm);
+    builtins.cell_state = Some(cell_state);
+    builtins.uninit = Some(uninit);
+    builtins.init = Some(init);
+    Memory {
+        ptr,
+        cell_perm,
+        whole,
+    }
+}
+
+impl Memory {
+    /// `Ptr(ty)`.
+    fn ptr_of(&self, f: &mut Fixture, ty: TermId) -> TermId {
+        let head = f.b().global(self.ptr);
+        f.b().app(head, &[ty])
+    }
+
+    /// `uninit` at `ty`.
+    fn uninit(&self, f: &mut Fixture, ty: TermId) -> TermId {
+        let uninit = f.b().signature.builtins().uninit.unwrap_or(f.p.zero);
+        let head = f.b().ctor(uninit);
+        f.b().app(head, &[ty])
+    }
+
+    /// `CellPerm(ty, ptr, state, whole)`.
+    fn perm(&self, f: &mut Fixture, ty: TermId, ptr: TermId, state: TermId) -> TermId {
+        let head = f.b().global(self.cell_perm);
+        f.b().app(head, &[ty, ptr, state, self.whole])
+    }
+}
+
+/// `function (* p: Ptr(Pair(Nat, Nat)), 1 perm: CellPerm(Pair(Nat, Nat), p,
+/// uninit, whole)) -> result`, declared as a global with `body`.
+fn over_a_cell(
+    f: &mut Fixture,
+    m: &Memory,
+    body: impl FnOnce(&mut Fixture, &Memory) -> (TermId, TermId),
+) -> GlobalId {
+    let record = f.pair_of_nats();
+    let ptr_ty = m.ptr_of(f, record);
+    let p = f.b().binder(Mark::Many, "p", ptr_ty);
+    let record = f.pair_of_nats();
+    let p_var = f.b().var(0);
+    let state = m.uninit(f, record);
+    let record = f.pair_of_nats();
+    let perm_ty = m.perm(f, record, p_var, state);
+    let perm = f.b().binder(Mark::One, "perm", perm_ty);
+    let (body, result) = body(f, m);
+    let lam = f.b().lam(&[p, perm], body);
+    let ty = f.b().pi(&[p, perm], result);
+    f.b().define("over_a_cell", ty, lam)
+}
+
+#[test]
+fn a_path_on_a_permission_is_the_permission_over_the_field() {
+    let mut f = Fixture::new();
+    let m = memory(&mut f);
+    // Under [p, perm]: perm.first : CellPerm(Nat, p.first, uninit, whole).
+    let global = over_a_cell(&mut f, &m, |f, m| {
+        let perm = f.b().var(0);
+        let body = f.b().proj(perm, 0, "first");
+        let nat = f.nat();
+        let p = f.b().var(1);
+        let field_ptr = f.b().proj(p, 0, "first");
+        let state = m.uninit(f, nat);
+        let nat = f.nat();
+        let result = m.perm(f, nat, field_ptr, state);
+        (body, result)
+    });
+    let wrong = over_a_cell(&mut f, &m, |f, m| {
+        let perm = f.b().var(0);
+        let body = f.b().proj(perm, 0, "first");
+        let nat = f.nat();
+        let p = f.b().var(1);
+        let field_ptr = f.b().proj(p, 1, "second");
+        let state = m.uninit(f, nat);
+        let nat = f.nat();
+        let result = m.perm(f, nat, field_ptr, state);
+        (body, result)
+    });
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert_eq!(check_global(&mut k, global), Ok(()));
+    assert_eq!(why(check_global(&mut k, wrong)), Some(Why::Mismatch));
+}
+
+/// The `Join` of the permissions over the two fields of `perm`, which stand
+/// for the cells 0 and 1: in that order, or swapped.
+fn join_of_fields(f: &mut Fixture, m: &Memory, swapped: bool) -> TermId {
+    let record = f.pair_of_nats();
+    let p = f.b().var(1);
+    let record_again = f.pair_of_nats();
+    let state = m.uninit(f, record_again);
+    let perm = f.b().var(0);
+    let first = f.b().proj(perm, 0, "first");
+    let second = f.b().proj(perm, 1, "second");
+    let order = if swapped {
+        [second, first]
+    } else {
+        [first, second]
+    };
+    let perms = f.b().store.add_terms(&order);
+    let cells = f.b().store.add_numbers(&[0, 1]);
+    let id = f.b().store.add_join(JoinData {
+        record,
+        ptr: p,
+        state,
+        perms,
+        cells,
+    });
+    f.b().add(Term::Join(id))
+}
+
+#[test]
+fn a_join_is_the_permission_over_the_record() {
+    let mut f = Fixture::new();
+    let m = memory(&mut f);
+    let result = |f: &mut Fixture, m: &Memory| {
+        let record = f.pair_of_nats();
+        let p = f.b().var(1);
+        let record_again = f.pair_of_nats();
+        let state = m.uninit(f, record_again);
+        m.perm(f, record, p, state)
+    };
+    let global = over_a_cell(&mut f, &m, |f, m| {
+        let body = join_of_fields(f, m, false);
+        (body, result(f, m))
+    });
+    let swapped = over_a_cell(&mut f, &m, |f, m| {
+        let body = join_of_fields(f, m, true);
+        (body, result(f, m))
+    });
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert_eq!(check_global(&mut k, global), Ok(()));
+    assert_eq!(why(check_global(&mut k, swapped)), Some(Why::Mismatch));
+}
+
+// ---- the signature ---------------------------------------------------------------
+
+#[test]
+fn a_global_whose_body_does_not_have_its_type_is_refused() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    let pair = f.pair_value(1, 2);
+    let global = f.b().define("wrong", nat, pair);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert_eq!(why(check_global(&mut k, global)), Some(Why::Mismatch));
+    assert_eq!(k.global, global);
+}
+
+#[test]
+fn a_global_whose_type_is_not_a_type_is_refused() {
+    let mut f = Fixture::new();
+    let three = f.b().nat_lit(3);
+    let four = f.b().nat_lit(4);
+    let global = f.b().define("strange", three, four);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert_eq!(why(check_global(&mut k, global)), Some(Why::Mismatch));
+}
+
+#[test]
+fn the_globals_and_types_of_the_prelude_pass() {
+    let f = Fixture::new();
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert_eq!(check_global(&mut k, f.p.add), Ok(()));
+    assert_eq!(check_global(&mut k, f.sub), Ok(()));
+    for id in [f.p.nat, f.p.pair] {
+        assert_eq!(check_type_con(&mut k, id), Ok(()));
+    }
+    for id in [f.p.zero, f.p.succ, f.p.pair_of] {
+        assert_eq!(check_ctor(&mut k, id), Ok(()));
+    }
+    // The cache lives for one global only.
+    assert!(k.cache.is_empty());
+}
+
+#[test]
+fn a_type_former_is_above_the_level_of_its_fields() {
+    let f = Fixture::new();
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert_eq!(check_type_con(&mut k, f.p.pair), Ok(()));
+    let top = k.levels.of_core(
+        f.p.b
+            .signature
+            .type_con(f.p.pair)
+            .map(|decl| decl.level)
+            .unwrap_or_else(|| lus_core::ids::LevelId::new(0)),
+    );
+    // Two fields, each at most the level of `Pair`.
+    let below: Vec<_> = k
+        .levels
+        .constraints()
+        .iter()
+        .filter(|c| c.upper == top && !c.strict)
+        .collect();
+    assert_eq!(below.len(), 2);
+}
+
+#[test]
+fn a_constructor_whose_result_index_has_the_wrong_type_is_refused() {
+    let mut b = Builder::new();
+    let nat = b.declare_type("Nat", &[], &[]);
+    let nat_ty = b.type_con(nat);
+    let zero = b.declare_ctor(nat, "zero", &[], &[]);
+    let n = b.binder(Mark::Erased, "n", nat_ty);
+    let vec = b.declare_type("Vec", &[], &[n]);
+    let zero_term = b.ctor(zero);
+    let nil = b.declare_ctor(vec, "nil", &[], &[zero_term]);
+    let sort = b.sort();
+    let odd = b.declare_ctor(vec, "odd", &[], &[sort]);
+    let short = b.declare_ctor(vec, "short", &[], &[]);
+    let info = CheckInfo::default();
+    let mut k = Kernel::new(&b.store, &b.signature, &info);
+    assert_eq!(check_ctor(&mut k, nil), Ok(()));
+    assert_eq!(check_type_con(&mut k, vec), Ok(()));
+    assert_eq!(why(check_ctor(&mut k, odd)), Some(Why::Mismatch));
+    assert_eq!(why(check_ctor(&mut k, short)), Some(Why::Malformed));
+}
+
+#[test]
+fn a_type_at_one_level_fits_where_a_higher_one_is_asked() {
+    let mut b = Builder::new();
+    let sort = b.sort();
+    let small = b.sort();
+    let global = b.define("small", sort, small);
+    let info = CheckInfo::default();
+    let mut k = Kernel::new(&b.store, &b.signature, &info);
+    assert_eq!(check_global(&mut k, global), Ok(()));
+    // `Type_small < above <= Type_declared`: one strict step, then `<=`.
+    let strict: Vec<bool> = k.levels.constraints().iter().map(|c| c.strict).collect();
+    assert!(strict.contains(&true));
+    assert!(strict.contains(&false));
+}
+
+#[test]
+fn type_in_type_leaves_a_cycle_through_a_strict_step() {
+    let mut b = Builder::new();
+    // `bad: Type = Type` with one level for both: `l < above <= l`.
+    let level = b.level();
+    let sort = b.add(Term::Sort(level));
+    let same = b.add(Term::Sort(level));
+    let global = b.define("bad", sort, same);
+    let info = CheckInfo::default();
+    let mut k = Kernel::new(&b.store, &b.signature, &info);
+    // Typing does not check the graph; it only states the constraints.
+    assert_eq!(check_global(&mut k, global), Ok(()));
+    let node = k.levels.of_core(level);
+    let found = k.levels.constraints();
+    // The type of the body is a level above `l`, and it has to fit in `l`.
+    let cycle = found
+        .iter()
+        .filter(|c| c.strict && c.lower == node)
+        .any(|up| {
+            found
+                .iter()
+                .any(|c| !c.strict && c.lower == up.upper && c.upper == node)
+        });
+    assert!(cycle);
+}
+
+#[test]
+fn a_catch_all_on_a_tuple_match_and_a_tuple_branch_evaluate() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    let a = f.b().binder(Mark::Many, "a", nat);
+    let b = f.b().binder(Mark::Many, "b", nat);
+    let ty = f.b().tuple_ty(&[a, b]);
+    let one = f.b().nat_lit(1);
+    let two = f.b().nat_lit(2);
+    let tuple = f.b().tuple(ty, &[one, two]);
+    let first = f.b().var(1);
+    let term = f.b().match_full(
+        tuple,
+        None,
+        "t",
+        nat,
+        &[Arm {
+            ctor: None,
+            names: &["a", "b"],
+            body: first,
+        }],
+        None,
+    );
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert_eq!(normal(&mut k, term).ok().as_ref().and_then(number), Some(1));
+}

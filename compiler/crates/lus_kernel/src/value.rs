@@ -24,7 +24,28 @@ impl Value {
     pub fn kind(&self) -> &ValueKind {
         &self.0
     }
+
+    /// The variable at level `lvl`, with nothing waiting on it.
+    pub fn var(lvl: Lvl) -> Self {
+        Value::new(ValueKind::Var(lvl, Vec::new()))
+    }
+
+    /// True when the two are one value, not two equal ones.
+    pub fn same(&self, other: &Value) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// A number that is the same for two clones of one value and differs
+    /// between two values alive at once.
+    pub fn address(&self) -> usize {
+        Rc::as_ptr(&self.0).addr()
+    }
 }
+
+/// The level of the first variable that stands for a binder inside a
+/// `Closure::Value`. No context is that deep, so such a variable never meets
+/// a variable of a context.
+pub const FIRST_PLACEHOLDER: u32 = 1 << 31;
 
 /// The shapes a value takes. Functions and tuples are n-ary, as the terms
 /// are (`lang.md` 2.3).
@@ -83,23 +104,61 @@ pub enum Elim {
     Match(MatchId, Env),
 }
 
-/// A term under an environment: the body of a function or a function type.
+/// What stands under the binders of a function or a function type: a term
+/// under an environment, or a value that typing computed.
+///
+/// The kernel adds no term to the store, so the type of a `Lam` (the type of
+/// its body under its binders) and the types of a type former and of a
+/// constructor (made of several telescopes) are values. In such a value each
+/// binder is a variable of its own, at a level no context reaches, so
+/// opening the closure substitutes the arguments for them without capture.
 #[derive(Clone, Debug)]
-pub struct Closure {
-    /// The values of the variables the term mentions from outside.
-    pub env: Env,
-    /// The term.
-    pub term: TermId,
+pub enum Closure {
+    /// A term, and the values of the variables it mentions from outside.
+    Term {
+        /// The values of the variables the term mentions from outside.
+        env: Env,
+        /// The term, under the environment and then the binders.
+        term: TermId,
+    },
+    /// A value whose binders are the variables `first`, `first + 1`, and so
+    /// on, `count` of them, in the order of the binders.
+    Value {
+        /// The variable of the first binder.
+        first: Lvl,
+        /// How many binders there are.
+        count: u32,
+        /// The value, in which those variables stand for the binders.
+        value: Value,
+    },
 }
 
 /// A telescope under an environment: the binders of a function, a function
 /// type or a tuple type, each type under the ones before it.
+///
+/// The type of a type former runs over its parameters and then its indices,
+/// and the type of a constructor over the parameters of its type and then
+/// its fields: two telescopes of the store, the second under the first. So
+/// a telescope has a second part, which the terms never need.
 #[derive(Clone, Debug)]
 pub struct Telescope {
     /// The values of the variables the binders mention from outside.
     pub env: Env,
     /// The binders.
     pub id: TelescopeId,
+    /// More binders, after those and under them.
+    pub rest: Option<TelescopeId>,
+}
+
+impl Telescope {
+    /// The binders of a term's telescope, under `env`.
+    pub fn of_term(env: Env, id: TelescopeId) -> Self {
+        Telescope {
+            env,
+            id,
+            rest: None,
+        }
+    }
 }
 
 /// The parts of a `Join` as values.
@@ -165,6 +224,38 @@ impl Env {
             at = at.rest.0.as_deref()?;
         }
         Some(&at.value)
+    }
+
+    /// This environment with `values` bound after it, the first one first.
+    pub fn extend(&self, values: &[Value]) -> Self {
+        let mut env = self.clone();
+        for value in values {
+            env = env.push(value.clone());
+        }
+        env
+    }
+
+    /// The variable bound last and the environment before it, or `None` when
+    /// no variable is in scope.
+    pub fn split(&self) -> Option<(&Value, &Env)> {
+        self.0.as_deref().map(|cell| (&cell.value, &cell.rest))
+    }
+
+    /// The value of every variable, the last bound first.
+    pub fn values(&self) -> Vec<Value> {
+        let mut out = Vec::with_capacity(self.len() as usize);
+        let mut at = self;
+        while let Some((value, rest)) = at.split() {
+            out.push(value.clone());
+            at = rest;
+        }
+        out
+    }
+
+    /// A number that is the same for two clones of one environment and
+    /// differs between two environments alive at once. The empty one is zero.
+    pub fn address(&self) -> usize {
+        self.0.as_ref().map_or(0, |cell| Rc::as_ptr(cell).addr())
     }
 
     /// True when the two are the same environment, not two equal ones. This is
@@ -237,6 +328,31 @@ mod tests {
         assert!(!one.same(&other));
         assert!(Env::new().same(&Env::new()));
         assert!(!one.same(&Env::new()));
+    }
+
+    #[test]
+    fn an_environment_extends_and_reads_back_in_order() {
+        let base = Env::new().push(number(1));
+        let env = base.extend(&[number(2), number(3)]);
+        let found: Vec<Option<u64>> = env.values().iter().map(|v| read(Some(v))).collect();
+        assert_eq!(found, vec![Some(3), Some(2), Some(1)]);
+        let (last, rest) = env
+            .split()
+            .map_or((None, 0), |(v, r)| (read(Some(v)), r.len()));
+        assert_eq!((last, rest), (Some(3), 2));
+        assert!(Env::new().split().is_none());
+        assert_eq!(env.address(), env.clone().address());
+        assert_ne!(env.address(), base.address());
+        assert_eq!(Env::new().address(), 0);
+    }
+
+    #[test]
+    fn a_value_is_the_same_only_as_its_clones() {
+        let one = number(4);
+        let other = number(4);
+        assert!(one.same(&one.clone()));
+        assert!(!one.same(&other));
+        assert_eq!(one.address(), one.clone().address());
     }
 
     #[test]
