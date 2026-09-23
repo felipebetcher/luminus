@@ -213,7 +213,10 @@ package after M7.5 (with the ones `agree.rs` and the mutants find):
   on a level and on `Nat` against `u64` (three cases of
   `tests/holes/ok`), and the `Lex` hole of `two_measures_under_wf_lex`
   stores each of its three hypotheses twice while the certificate
-  numbers three. Found by M7.3; the kernel refuses them.
+  numbers three. Found by M7.3; the kernel refuses them. A hole
+  `NoSize(U(x, y))` over a family whose constructors leave an index
+  equation open fails with LUS9003 "an id that this store does not
+  hold" (review of M7.3).
 - A local `Fix` of kind `Function` with no binder is typed as its
   result and evaluated as already called (`check/typing.rs` `Term::Fix`,
   `eval.rs` `is_call_already`), which is the rule of a loop (2.14);
@@ -249,6 +252,7 @@ list is kept so that nothing is forgotten, not as work to schedule.
   inside it passes. `lang.md` 2.6 has the rule: such a branch is a path
   like any other up to that point.
 - Where the error of a binding forced to `*` stands (1.2 says it names the binding): today it stands at the first owned name inside the binding's value, with notes "the binding" and "the field". For `match found { some(_) => .. }` that is `world` in `(world, heap) = open_heap(world)`, forty lines above the `match`. It should stand at what asked for `*` (the second use, or the `match` that left a field unused) and name the owned name and the binding. A diagnostics change in `usage.rs`, after M5.C13.
+- A question for 3.3, found by the review of M7.3: the text says the size judgment unifies "with the fields of both constructors as variables"; `lus_core` also solves a local of the context (`x := succ(k)`) and reads a later clash on it, which is sound (the local must have both forms) and decides more `NoSize` goals; the kernel follows the text. Either 3.3 says so, or `lus_core` is narrowed. Not decided.
 - A question for 2.10, found by M7.4: a path on a permission, `perm.field`, is counted at the field's own mark ("exactly as above"), so the permission over a `*` field is copyable, which 4.2 does not intend. Either 2.10 says a path on a permission is counted at `1` whatever the field's mark, or the permission of a `*` field is meant to be shared. Not decided.
 - The same question seen from a loop (M5.C13): `held = puts(world, "a"); loop turn(.., w: World = held) { .. turn(i + 1, puts(w, "x")) }` infers `0 w` and `0 held`, and the `puts` never run.
 - A question for 1.2 and 2.7, found by M5.C9: `world2 = puts(world, "x");
@@ -396,7 +400,8 @@ list is kept so that nothing is forgotten, not as work to schedule.
 | M7.4 | done (merged from eb14cbc): the marks check; 19 of 20 refusing tests pass through a driver, the twentieth expects `ErasedUse` for a `0` binder used at runtime and the rule says `Marks` (M7.5 fixes the test) |
 | M7.3 | done (merged from 0043b4a): `match`, evidence at the site, `Lex`, `NoSize`, `Join`; the corpus refuses only the elaborator's bugs listed for M7.6; kernel lap 8.1 ms |
 | M7.1R | done (2058225): closed numbers in binary, calls compared without unfolding first, one step limit that fires, no tuple eta, implicit constructor parameters |
-| M7.5, Review of M7.3 | in flight |
+| Review of M7.3 | done: one acceptance too many (a type stuck on a `match` of an axiom value judged to have no size), five refusals too many (unification past an open equation, hypotheses of a function-typed hole read at the wrong depth, the `nat` bound not on every atom, a `half`/`sub` numbered before its arguments), a catch-all nobody reaches let through; the numbering of facts confirmed against `translate.rs`. Its round is M7.3R, after M7.5 |
+| M7.5 | in flight (resumed after an API limit) |
 | M6.C3 | done (f19af79): `binary_search` over the nine numbers that fit a `u64` prints `2 is found`, `5 is not found` and exits with the index 2; every harness of `tests/build/` passes `--root examples` too. The rule-3 stop was right: two `lus_backend` tests load the programs as well |
 | Review of M5.C9 | done: `?m()` is solved as `?m` in `unify.rs` (an ill-typed core passes `lus check`, older than C9); a `Lam` of no binder is refused by the core's typing (LUS9003 at `lus run`); the loop-state trial keeps `*` by comparing whole error sets, which refuses a data loop 1.2 accepts and hides a path error; one printed motive got less reduced; six seeds of the differential test agree. Its round is in two parts: the first is merged (6ef2583: `?m()` is solved as a function of no parameter, `[App([])]` and `[App(vars), App([])]` are patterns; a `Lam` of no binder is typed as a `Pi` of no binder; `a_function_of_no_parameter` builds and prints `fourteen`), the state rule comes after M5.C11 (both edit `usage.rs`) |
 | The rest of G6 (`m6.md` part C): the parity method, measured by hand on 8464eab (arm64: 10 instructions in the hot loop of `search` against 11 in `bsearch`, one load each, no call and no check), the facts the lowering reads from the types, `at` without `inbounds`, the program with data | written |
