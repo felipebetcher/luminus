@@ -203,25 +203,12 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 
 ### Found by the kernel in `lus_core`
 
-Bugs of the checker the kernel or its review found, to be fixed by a
-package after M7.5 (with the ones `agree.rs` and the mutants find):
-
-- The elaborator stores, as hypotheses of a decided hole, proof terms
-  of the congruence closure that hold a metavariable (`vec.grow_push`,
-  `vec.free`, `binary_search`: not zonked) and the proof term of
-  `differ: Not(Eq(u64, n, 0))` whose found and expected types disagree
-  on a level and on `Nat` against `u64` (three cases of
-  `tests/holes/ok`), and the `Lex` hole of `two_measures_under_wf_lex`
-  stores each of its three hypotheses twice while the certificate
-  numbers three. Found by M7.3; the kernel refuses them. A hole
-  `NoSize(U(x, y))` over a family whose constructors leave an index
-  equation open fails with LUS9003 "an id that this store does not
-  hold" (review of M7.3).
-- A local `Fix` of kind `Function` with no binder is typed as its
-  result and evaluated as already called (`check/typing.rs` `Term::Fix`,
-  `eval.rs` `is_call_already`), which is the rule of a loop (2.14);
-  `lang.md` 2.3 and the elaborator give it `Pi() -> T`, called with
-  `()`.
+Every bug of the checker the kernel or its review found is fixed: the
+hypotheses of a decided hole (M7.6), the `differ` proof term (M7.6), the
+`Lex` hole's doubled facts (M7.6), the local function of no parameter
+(M7.6), the `NoSize` note over an open index equation (M7.6), and the
+conversion of two lambdas whose binders differ (M7.7). The list they
+came from is in git before 7118148.
 
 ### What the language still lacks
 
@@ -403,6 +390,8 @@ list is kept so that nothing is forgotten, not as work to schedule.
 | Review of M7.3 | done: one acceptance too many (a type stuck on a `match` of an axiom value judged to have no size), five refusals too many (unification past an open equation, hypotheses of a function-typed hole read at the wrong depth, the `nat` bound not on every atom, a `half`/`sub` numbered before its arguments), a catch-all nobody reaches let through; the numbering of facts confirmed against `translate.rs`. Its round is M7.3R, after M7.5 |
 | M7.5 | done (096a196 and 6636da0): the kernel wired, every refusing term refused, the corpus test, `agree.rs`, the mutants (no must-refuse mutant accepted). Landed together with M7.6 |
 | M7.6 | done (baf12e6, seam 9001128): the five faults of the elaborator fixed (hypotheses zonked; `differ` quoted at the right depth; `Lex` facts merged once; a local function of no parameter is a function; the `NoSize` note printed under the fields, LUS3003 instead of LUS9003); the corpus reports no LUS7001; and the kernel runs only on a run with no other error (`lang.md` 8, decided here: M7.5 had written a transitive filter by mentions for the same fixture, M7.6 the rule). `lus check --root std std examples` 99 ms in release, kernel 17 ms; `a_function_of_no_parameter` prints `fourteen`. Six disagreements left in `agree.rs`, all the checker's or by design |
+| M7.3R | done (7118148): rule 1 of 3.3 only on a global applied to arguments, so a type stuck on a `match` has a size; unification stops at the first open equation; a function-typed hole's hypotheses typed under the locals alone; every atom whose normal form is `nat(x)` bounded; `half` and `sub` number their arguments first; a catch-all no constructor reaches is `Coverage` (the elaborator refuses it first with LUS2003, for a two-constructor type and for an empty type). The six probes of the review report nothing |
+| M7 | closed at 7118148: the corpus passes the kernel with no LUS7001; every refusing term is refused with its `Why`; no must-refuse mutant is accepted; `agree.rs` has five disagreements left, all on hand-built ill-typed terms where the checker's `type_of` trusts the elaboration (by design, the elaborator never makes them); `lus check --root std std examples` 114 ms in release, kernel 22 ms |
 | M7.7 | done (2a4e2c0): the checker's conversion compares the binders of two lambdas, marks, implicit flags and types, then the bodies (`lang.md` 2.3); one walk over telescopes shared by `Pi` and `Lam`; `agree.rs` keeps five disagreements, all by design (the checker's `type_of` infers where the kernel checks) |
 | M6.C3 | done (f19af79): `binary_search` over the nine numbers that fit a `u64` prints `2 is found`, `5 is not found` and exits with the index 2; every harness of `tests/build/` passes `--root examples` too. The rule-3 stop was right: two `lus_backend` tests load the programs as well |
 | Review of M5.C9 | done: `?m()` is solved as `?m` in `unify.rs` (an ill-typed core passes `lus check`, older than C9); a `Lam` of no binder is refused by the core's typing (LUS9003 at `lus run`); the loop-state trial keeps `*` by comparing whole error sets, which refuses a data loop 1.2 accepts and hides a path error; one printed motive got less reduced; six seeds of the differential test agree. Its round is in two parts: the first is merged (6ef2583: `?m()` is solved as a function of no parameter, `[App([])]` and `[App(vars), App([])]` are patterns; a `Lam` of no binder is typed as a `Pi` of no binder; `a_function_of_no_parameter` builds and prints `fourteen`), the state rule comes after M5.C11 (both edit `usage.rs`) |
