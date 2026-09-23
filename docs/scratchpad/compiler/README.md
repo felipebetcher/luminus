@@ -120,6 +120,7 @@ starts a milestone whose gate is not closed.
 | G4 | M4 | `m4.md`: the constraint language of 3.1, the certificate format as Rust types, the engine, the closure with its proof forest, 3.3, 3.4, `decreases _`, memory paths. The integer layer of `lang.md` section 8 comes after M4, when its proofs can be checked | done |
 | G5 | M5 | `m5.md`: erasure, monomorphization, layout, the runtime IR as Rust types, the LLVM IR shape for each IR node, the instruction table | after M4 passes on the whole library |
 | G6 | M6 | `m6.md`: the attribute table as code-level rules, the two C ABIs (track B); the parity method and its golden files, the facts from the types (part C) | done |
+| G7 | M7 | `m7.md`: the kernel as a checker of the core and the checker's answers: its values and evaluator, one typing rule per `Term`, what fits a `match`, the evidence of a hole, levels, positivity, ending, marks; the refusing terms, the mutants, the corpus | written |
 
 Each gate also writes the worked examples its milestone needs, so that no
 feature is built without a program that uses it. None exists yet for
@@ -141,9 +142,9 @@ rule 3 questions its milestone produces. The target is zero.
 | M4 | 3.1 with certificates, 3.2, 3.3, 3.4, `decreases _` | `lus_decide`, `lus_core` | The whole library and `examples/` check. `lus check` on the tree runs in under a second |
 | M5 | Erasure, monomorphization, layout, runtime IR, LLVM IR, `clang` | `lus_backend` | `hello.lus` and `rc_main.lus` run and print what they should |
 | M6 | Attributes from proofs, C ABI, `--no-attributes`, parity | `lus_backend` | The hot loop of `binary_search.lus` matches or beats the C file. The suite passes with and without attributes |
+| M7 | The kernel: a second checker over the core that infers nothing | `lus_kernel` | The corpus passes it, every refusing term and every mutant is refused, `agree.rs` finds no disagreement with `lus_core`, `lus check` on the tree stays under a second |
 
-After M6: the independent kernel over the core, Cranelift for debug builds,
-an LSP. Each milestone writes the failing files of its own phase first,
+After M7: Cranelift for debug builds, an LSP. Each milestone writes the failing files of its own phase first,
 before the code that makes them fail.
 
 ### Two tracks after M1
@@ -357,6 +358,8 @@ Decided in `lang.md` and `rationale.md`, not written yet. No rule is open.
 | M6.C2 | built (550f173, not merged): its implementer found `total`, `noalias` and `readonly` unsound as the table read them, with two miscompiles run (`apply` of a function that never returns under `willreturn`; a permission moved to another name by `eq_ptr` and `cast` under `noalias`). `compiler.md` 4 and `m6.md` C3 now have the rules: no `noalias`; `readonly` for `frozen` written; `total` and "may free" as fixpoints over the runtime IR. Its round is merged (c2b80ed, the two commits squashed): the three programs that decided the rules run with and without attributes; `vec.free` and `rc.new` get `v0: ptr nonnull`; `total` is off for `apply`, `abort` and their callers. Its review found two more wrong facts, both run by the orchestrator: `readonly` from `frozen` (LLVM's `readonly` covers every address computed from the parameter; a write through `at(p, 1)` next to a `frozen` cell at `p` was miscompiled) and `dereferenceable` from a binder at `0` (a `Block` passed erased after `free_array`). `m6.md` C3 has the rules; M6.C4 is their round |
 | M6.C4 | done (998760b): `readonly` is never written; `dereferenceable` only from a binder at `1` or `*` (a field: with its record binder); the two programs of the review are under `tests/build/` and print the same with and without attributes; no `.ll` has `readonly` |
 | M6 | closed: the parity test passes on both targets (arm64 10 instructions against 11, x86-64 12 against 12), the 29 programs of `tests/build/` run the same with and without attributes, and the two facts the review found are gone. M5 closes when M5.C13 lands |
+| G7 | written: `m7.md` |
+| M7.0 | in flight: the crate, its types and signatures, `LUS7001`, the call from `lus check` |
 | M6.C3 | done (f19af79): `binary_search` over the nine numbers that fit a `u64` prints `2 is found`, `5 is not found` and exits with the index 2; every harness of `tests/build/` passes `--root examples` too. The rule-3 stop was right: two `lus_backend` tests load the programs as well |
 | Review of M5.C9 | done: `?m()` is solved as `?m` in `unify.rs` (an ill-typed core passes `lus check`, older than C9); a `Lam` of no binder is refused by the core's typing (LUS9003 at `lus run`); the loop-state trial keeps `*` by comparing whole error sets, which refuses a data loop 1.2 accepts and hides a path error; one printed motive got less reduced; six seeds of the differential test agree. Its round is in two parts: the first is merged (6ef2583: `?m()` is solved as a function of no parameter, `[App([])]` and `[App(vars), App([])]` are patterns; a `Lam` of no binder is typed as a `Pi` of no binder; `a_function_of_no_parameter` builds and prints `fourteen`), the state rule comes after M5.C11 (both edit `usage.rs`) |
 | The rest of G6 (`m6.md` part C): the parity method, measured by hand on 8464eab (arm64: 10 instructions in the hot loop of `search` against 11 in `bsearch`, one load each, no call and no check), the facts the lowering reads from the types, `at` without `inbounds`, the program with data | written |

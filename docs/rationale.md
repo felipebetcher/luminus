@@ -300,4 +300,6 @@ Each entry names the decision, then the reason.
 
 **Three codes for "this only works erased".** A model has to tell "I forgot a mark" (LUS4001 at `0`) from "this lemma cannot run" (LUS4002) and from "this value is not there to look at" (LUS4003). The repairs differ: add a mark, move the call into a type or a proof argument, or pass a runtime test.
 
+**One code for the kernel.** A second checker runs over the core after the checker, and infers nothing: it takes the core and the checker's answers and says yes or no (`compiler.md` 1). When it says no to a definition the checker accepted, one of the two is wrong, and the program is not: no repair by the writer is right. So the refusal is one code of a phase of its own, and its message says it is a bug in the compiler. Rejected: reporting the kernel's refusal under the code of the pass that disagreed, which would send the writer to repair a program that has no error.
+
 **Codes that start with 9 are limits of the compiler.** A model that reads LUS2001 repairs its program. One that reads "too deep" or "not built yet" must not: nothing in the program is wrong, and a repair would make it worse. A family of its own says so in the first digit.

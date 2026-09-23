@@ -1611,7 +1611,7 @@ can repair its code. So what each error carries is part of the reference.
 
 Every error has a code that never changes and is never used again. The first
 digit is the phase: 0 syntax, 1 names and modules, 2 types, 3 holes, 4 usage,
-5 recursion, 6 layout. A code that starts with 9 says nothing about the
+5 recursion, 6 layout, 7 the kernel. A code that starts with 9 says nothing about the
 program: it is a limit of the compiler. The table lists every code. It grows with the compiler,
 and the compiler has a test that reads it.
 
@@ -1667,6 +1667,7 @@ and the compiler has a test that reads it.
 | LUS6005 | `main` has the wrong type | Its type, and the one it has to have. |
 | LUS6006 | an `extern` symbol has two C types | The two declarations, or the two instances of one generic `extern`, and the C types each gives the symbol. |
 | LUS6007 | a function value with captures is stored or returned | The lambda or the parameter, its captures, and the field, result or state it was put in. |
+| LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
 | LUS9001 | this compiler cannot check this yet | What is not built. The row goes away when the compiler is complete. |
 | LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. |
 | LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data. It is a defect of the compiler. |
