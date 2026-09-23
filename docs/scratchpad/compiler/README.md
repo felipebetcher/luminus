@@ -201,6 +201,17 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 - **M5 and M6.** `clang` 21 is what this machine has. The supported range is
   fixed at G5 by testing, not now.
 
+### Found by the kernel in `lus_core`
+
+Bugs of the checker the kernel or its review found, to be fixed by a
+package after M7.5 (with the ones `agree.rs` and the mutants find):
+
+- A local `Fix` of kind `Function` with no binder is typed as its
+  result and evaluated as already called (`check/typing.rs` `Term::Fix`,
+  `eval.rs` `is_call_already`), which is the rule of a loop (2.14);
+  `lang.md` 2.3 and the elaborator give it `Pi() -> T`, called with
+  `()`.
+
 ### What the language still lacks
 
 Decided in `lang.md` and `rationale.md`, not written yet. No rule is open.
@@ -372,7 +383,8 @@ list is kept so that nothing is forgotten, not as work to schedule.
 | M7.2 | done (b7fbf4a): levels, positivity, recursion and the ending table; the cycles found once; the 18 refusing terms of its sections pass through a throwaway driver |
 | M7.1 | done (22100c4): values, `eval`, `whnf`, `conv`, typing of every `Term`; the corpus passes with branches not yet checked. Review open |
 | Seam of M7.1 and M7.2 | done (2e18bab): positivity opens a `Closure::Value` under fresh variables and reads both parts of a telescope |
-| M7.3, M7.4, Review of M7.1 | in flight |
+| Review of M7.1 | done: tuple eta accepted (2.10 says none); closed numbers not computed in binary through `succ` and constants (2.11), so a sum of millions is `Limit`; conversion of nested calls exponential with no limit firing (22 s on twenty `s`); constructor parameters not implicit; and `lus_core` types a local function of no binder as its result (2.3 says `Pi()`). Its round is M7.1R |
+| M7.3, M7.4, M7.1R | in flight |
 | M6.C3 | done (f19af79): `binary_search` over the nine numbers that fit a `u64` prints `2 is found`, `5 is not found` and exits with the index 2; every harness of `tests/build/` passes `--root examples` too. The rule-3 stop was right: two `lus_backend` tests load the programs as well |
 | Review of M5.C9 | done: `?m()` is solved as `?m` in `unify.rs` (an ill-typed core passes `lus check`, older than C9); a `Lam` of no binder is refused by the core's typing (LUS9003 at `lus run`); the loop-state trial keeps `*` by comparing whole error sets, which refuses a data loop 1.2 accepts and hides a path error; one printed motive got less reduced; six seeds of the differential test agree. Its round is in two parts: the first is merged (6ef2583: `?m()` is solved as a function of no parameter, `[App([])]` and `[App(vars), App([])]` are patterns; a `Lam` of no binder is typed as a `Pi` of no binder; `a_function_of_no_parameter` builds and prints `fourteen`), the state rule comes after M5.C11 (both edit `usage.rs`) |
 | The rest of G6 (`m6.md` part C): the parity method, measured by hand on 8464eab (arm64: 10 instructions in the hot loop of `search` against 11 in `bsearch`, one load each, no call and no check), the facts the lowering reads from the types, `at` without `inbounds`, the program with data | written |
