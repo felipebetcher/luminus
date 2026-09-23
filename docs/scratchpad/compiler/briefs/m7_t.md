@@ -52,6 +52,15 @@ disagreement is worth finding. Do not open `lus_kernel/src/**` beyond
 `arith/**`. You may read `lus_core/src/{term,store,signature,ids,error,
 testing}.rs`. Say in the report that you did not open the others.
 
+## The crate as it is
+
+M7.0 built the crate: `m7.md` section 8 has a paragraph "As built by
+M7.0" that says where the crate's spellings differ from sections 2 to 6
+(every function returns `Result<_, Refusal>`; `Telescope {env, id}`;
+the level graph's `less` and `at_most`; twenty `Why` variants). The
+crate is what you build against; where this brief or `m7.md` spells a
+signature otherwise, the crate wins, and a change you need is reported.
+
 ## What to read first
 
 - `CLAUDE.md`; `docs/lang.md` 1 whole, 2.4, 2.5, 2.6, 2.8, 2.10, 2.13,
