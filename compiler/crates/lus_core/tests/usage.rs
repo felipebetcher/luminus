@@ -935,13 +935,61 @@ fn a_match_on_a_binding_takes_it_apart_at_the_scale_it_stands_at() {
     let body = s.b.lam(&[h], body);
     let mut run = Run::of(s);
     // A binding has no mark of its own yet, so nothing here is a `match` on an
-    // erased value, and the owned field arrives owned.
+    // erased value. Its owned field is used once and its `*` field is not
+    // used, so it is `1` and the owned field arrives owned (`lang.md` 2.6).
     assert_eq!(run.errors(body), Vec::new());
     assert_eq!(run.let_mark(0), Some(Mark::One));
 }
 
+/// The owned field of a binding with no mark yet, read in a `*` position, is
+/// a path of the binding read more than once: the binding is `*`, and the
+/// owned `h` in its value is what fails. The error names the binding and the
+/// use of the field that asked for `*` (`lang.md` 1.2 and 2.6).
 #[test]
-fn a_match_on_a_binding_that_drops_an_owned_field_is_refused() {
+fn a_match_on_a_binding_whose_owned_field_is_read_many_times_makes_it_many() {
+    let mut s = Setup::new();
+    // held = box_up(h); match held { box(f, t) => twice(f) };
+    let h = s.b.binder(Mark::One, "h", s.heap);
+    let taken = var(&mut s.b, 0, 2);
+    let value = call(&mut s.b, s.box_up, &[taken]);
+    let scrutinee = var(&mut s.b, 0, 3);
+    let field = var(&mut s.b, 1, 4);
+    let used = call(&mut s.b, s.twice, &[field]);
+    let inner = match_at(
+        &mut s.b,
+        30,
+        scrutinee,
+        Some(s.boxed),
+        s.heap,
+        &[Case {
+            ctor: Some(s.box_of),
+            names: &["f", "t"],
+            body: used,
+        }],
+        None,
+    );
+    let body = let_at(&mut s.b, 50, "held", s.box_ty, value, inner);
+    let body = s.b.lam(&[h], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 2, None);
+    let path = run.path("h", &[]);
+    assert_eq!(shows(error, "path"), &path);
+    assert_eq!(
+        error.error.related,
+        vec![(Origin(50), "the binding"), (Origin(4), "the field")]
+    );
+    assert_eq!(run.let_mark(0), Some(Mark::Many));
+}
+
+/// `held` has no mark yet, so the fields its pattern binds are paths of it
+/// (`lang.md` 2.6). The owned field `f` is left unused, which makes `held`
+/// `*`, and its value is then needed many times: the owned `h` inside it is
+/// what fails, and the error names the binding and the `match` that dropped
+/// the field (`lang.md` 1.2).
+#[test]
+fn a_match_on_a_binding_that_drops_an_owned_field_needs_its_value_many_times() {
     let mut s = Setup::new();
     let h = s.b.binder(Mark::One, "h", s.heap);
     let x = s.b.binder(Mark::Many, "x", s.num);
@@ -971,10 +1019,15 @@ fn a_match_on_a_binding_that_drops_an_owned_field_is_refused() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 30, None);
-    let path = run.path("f", &[]);
+    refused(error, CheckCode::Usage, 2, None);
+    let path = run.path("h", &[]);
     assert_eq!(shows(only(&errors), "path"), &path);
-    assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
+    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
+    assert_eq!(
+        error.error.related,
+        vec![(Origin(50), "the binding"), (Origin(30), "the field")]
+    );
+    assert_eq!(run.let_mark(0), Some(Mark::Many));
 }
 
 #[test]

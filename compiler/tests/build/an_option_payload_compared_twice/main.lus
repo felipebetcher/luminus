@@ -1,0 +1,36 @@
+// An `Option(u64)` taken apart and its payload compared twice.
+//
+// `made` is a binding, so it carries no mark (lang.md 1.2). The field that
+// `some(value)` binds is a path of it, and its uses are what infer its mark
+// (lang.md 2.6). `value` is read twice, and `==` reads it in a `*` position,
+// so `made` is `*`, and `value` is bound at `1` times `*`. Before that rule
+// the payload arrived at `1` and the second comparison was refused.
+//
+// `pick(3)` is `some(3)`, so it prints `three` then `not four`, and exits
+// with 0.
+
+import effects (World, puts);
+
+pick = function (* n: u64) -> Option(u64) {
+    match n < 10 {
+        yes(_) => some(n),
+        no(_) => none,
+    };
+};
+
+main = function (1 world: World) -> World {
+    made = pick(3);
+    match made {
+        some(value) => {
+            world = match value == 3 {
+                yes(_) => puts(world, "three"),
+                no(_) => puts(world, "not three"),
+            };
+            match value == 4 {
+                yes(_) => puts(world, "four"),
+                no(_) => puts(world, "not four"),
+            };
+        },
+        none => puts(world, "none"),
+    };
+};

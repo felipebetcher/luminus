@@ -83,6 +83,11 @@ const DEFINITION: &str = "definition";
 /// (`lang.md` 1.2).
 const THE_BINDING: &str = "the binding";
 
+/// What an error calls the field of a pattern that asked for that mark: where
+/// it was used more than once, or the `match` that left it unused
+/// (`lang.md` 2.6).
+const THE_FIELD: &str = "the field";
+
 /// Counts the body of one definition, under no binder, at scale `Many`.
 ///
 /// It reads `erased` and `may_not_end` as they stand and writes `let_marks`
@@ -176,6 +181,14 @@ struct Slot {
     origin: Origin,
     /// Uses that the first value of a loop would make (`lang.md` 2.14).
     pending: Vec<Pending>,
+    /// The mark its constructor declares, when this binder is a field of a
+    /// value whose mark is not inferred yet. The field is then a path of that
+    /// value, its uses decide the mark of the value, and it is not checked on
+    /// its own (`lang.md` 2.6).
+    part_of: Option<Mark>,
+    /// Where a field that a `match` took out of this value asked for it to be
+    /// `*`, which an error about a name inside its value names (`lang.md` 2.6).
+    asked: Option<Origin>,
 }
 
 /// The uses the first value of a state variable that is only passed on would
@@ -292,6 +305,8 @@ struct Walk<'a> {
     /// The binding whose value is counted at `Many`, which an error about a
     /// name inside that value names (`lang.md` 1.2).
     binding_origin: Option<Origin>,
+    /// Where a field of that binding asked for `Many`, when one did.
+    binding_field: Option<Origin>,
     /// Where the uses of a binding whose value is a path stand, so that the
     /// error about the path stands at the use of the name (`lang.md` 1.2).
     alias_blame: Option<Blame>,
@@ -329,6 +344,7 @@ impl<'a> Walk<'a> {
             standing: Origin::CHECKER,
             joining: Joining::Join,
             binding_origin: None,
+            binding_field: None,
             alias_blame: None,
             forced: tried.forced.clone(),
             recount: None,
@@ -350,6 +366,8 @@ impl<'a> Walk<'a> {
             name,
             origin,
             pending: Vec::new(),
+            part_of: None,
+            asked: None,
         });
         level
     }
@@ -363,6 +381,8 @@ impl<'a> Walk<'a> {
             name,
             origin,
             pending: Vec::new(),
+            part_of: None,
+            asked: None,
         });
         level
     }
@@ -393,9 +413,9 @@ impl<'a> Walk<'a> {
     /// Adds what a body used of the binders around it, times the scale of the
     /// position the body stands in.
     fn merge(&mut self, delta: Vec<Tree>, factor: Mark, rec: u32) -> Result<(), CoreError> {
-        let note = self.binding_origin.map(|at| (at, THE_BINDING));
+        let notes = self.notes();
         for (slot, tree) in self.slots.iter_mut().zip(delta) {
-            let scaled = tree.times(factor, note, rec)?;
+            let scaled = tree.times(factor, &notes, rec)?;
             slot.tree = slot.tree.combine(&scaled, How::Add, rec)?;
         }
         Ok(())
@@ -625,6 +645,34 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// Adds uses already counted at the node of the tree the path names.
+    fn add_uses(&mut self, path: &Path, uses: &Uses, rec: u32) -> Result<(), CoreError> {
+        let Base::Var(level) = path.base else {
+            return Ok(());
+        };
+        let fields: Vec<u32> = path.fields.iter().map(|(number, _)| *number).collect();
+        match self.slots.get_mut(level.0 as usize) {
+            Some(slot) => slot.tree.add_at(&fields, uses, rec),
+            None => Err(CoreError::BadId),
+        }
+    }
+
+    /// The places an error about a name inside the value of a binding counted
+    /// at `Many` names: the binding, and the field that asked for that mark
+    /// when one did (`lang.md` 1.2 and 2.6).
+    fn notes(&self) -> Vec<(Origin, &'static str)> {
+        let mut notes = Vec::new();
+        if let Some(at) = self.binding_origin {
+            notes.push((at, THE_BINDING));
+            if let Some(field) = self.binding_field
+                && field != at
+            {
+                notes.push((field, THE_FIELD));
+            }
+        }
+        notes
+    }
+
     /// One use of a path, with where an error about it stands.
     ///
     /// The value of a binding whose value is a path is read exactly as often
@@ -632,21 +680,20 @@ impl<'a> Walk<'a> {
     /// (`lang.md` 2.6). So the error stands at the use of the name, which is
     /// what the source has, and not at the value the elaborator wrote.
     fn one_use(&self, path: &Path, count: Count) -> Uses {
-        let note = self.binding_origin.map(|at| (at, THE_BINDING));
+        let notes = self.notes();
         let Some(alias) = self.alias_blame.as_ref().filter(|_| count == Count::Many) else {
-            return Uses::once(count, path.origin, note);
+            return Uses::once(count, path.origin, &notes);
         };
-        let related = alias.related.clone();
+        let mut related = alias.related.clone();
         // One binding is named, the innermost: it is the one whose name was
         // used too often, and the aliases around it only pass that on.
         let named = related.iter().any(|(_, what)| *what == THE_BINDING);
-        let mut related = related;
-        if let Some(note) = note
-            && !named
-            && note.0 != alias.at
-            && !related.iter().any(|(had, _)| *had == note.0)
-        {
-            related.push(note);
+        if !named {
+            for note in notes {
+                if note.0 != alias.at && !related.iter().any(|(had, _)| *had == note.0) {
+                    related.push(note);
+                }
+            }
         }
         Uses {
             count,
@@ -892,9 +939,11 @@ impl<'a> Walk<'a> {
         set_let_mark(self.info, id, mark);
 
         let before = self.binding_origin;
+        let before_field = self.binding_field;
         let before_alias = self.alias_blame.clone();
         if mark == Mark::Many {
             self.binding_origin = Some(origin);
+            self.binding_field = slot.asked;
             // A value that is a path is read where the name is read, so the
             // error about the path stands at the use of the name. This is
             // where the catch-all name of a `match` is read (`lang.md` 2.6).
@@ -905,6 +954,7 @@ impl<'a> Walk<'a> {
         }
         self.count(data.value, mark_times(scale, mark), rec)?;
         self.binding_origin = before;
+        self.binding_field = before_field;
         self.alias_blame = before_alias;
         Ok(flow)
     }
@@ -1593,6 +1643,11 @@ impl<'a> Walk<'a> {
     /// scrutinee, unless the type is a subsingleton and there is nothing to
     /// read; its fields come into scope at the mark of the scrutinee times
     /// their own, and each is checked on the way out.
+    ///
+    /// A scrutinee whose mark is not inferred yet is taken apart at the mark
+    /// its fields ask for (`lang.md` 2.6): each field is a path of it, and
+    /// what the branch does with the fields is what this branch adds to the
+    /// scrutinee, in place of the one use.
     #[allow(clippy::too_many_arguments)]
     fn branch(
         &mut self,
@@ -1609,29 +1664,119 @@ impl<'a> Walk<'a> {
         let names = self.branch_names(branch)?;
         let saved = self.take_trees(width);
         let entered = enter_branch_at(self.cx, self.levels, &mut self.locals, *data, *branch, rec)?;
-        self.open_fields(&entered, &names, mark, origin);
+        let unmarked = self.unmarked(path);
+        self.open_fields(&entered, &names, mark, origin, unmarked);
         // A state of a loop starts erased and is raised by what the body uses
         // of it (`lang.md` 1.2), and a `match` that reads its tag is one of
         // those uses. It counts while the marks are being raised, so that the
         // mark rises; once they are fixed, an erased scrutinee is the one
         // error above and not a use as well.
-        if reads && (mark != Mark::Erased || self.state_being_raised(path)) {
+        let takes = reads && (mark != Mark::Erased || self.state_being_raised(path));
+        if takes && !unmarked {
             self.add_use(path, scale, rec)?;
         }
         let flow = self.count(branch.body, scale, rec)?;
+        let mut parts = Vec::new();
         for at in width..self.slots.len() {
-            let field_mark = self
-                .slots
-                .get(at)
-                .map(|slot| slot.mark)
-                .unwrap_or(Mark::Many);
-            self.check_binder(at, field_mark, flow, rec)?;
+            let slot = self.slots.get(at).ok_or(CoreError::BadId)?;
+            match slot.part_of {
+                Some(own) => {
+                    let found = self.part_uses(at, own, flow, rec)?;
+                    parts.extend(found);
+                }
+                None => {
+                    let field_mark = slot.mark;
+                    self.check_binder(at, field_mark, flow, rec)?;
+                }
+            }
+        }
+        if takes && unmarked {
+            let take = self.one_use(path, Count::of(scale));
+            let asked = match take.count {
+                Count::Many => None,
+                _ => asked_by(&parts, self.joining),
+            };
+            let uses = demand(take, &parts, self.joining, origin);
+            self.add_uses(path, &uses, rec)?;
+            if let Base::Var(level) = path.base
+                && let Some(slot) = self.slots.get_mut(level.0 as usize)
+                && slot.asked.is_none()
+            {
+                slot.asked = asked;
+            }
         }
         self.slots.truncate(width);
         leave_branch(self.cx, &mut self.locals, entered);
         let delta = self.take_trees(width);
         self.put_trees(saved);
         Ok((delta, flow))
+    }
+
+    /// Whether a path stands on a value whose mark is not inferred yet: a
+    /// binding, or a field that a `match` took out of one (`lang.md` 1.2 and
+    /// 2.6).
+    fn unmarked(&self, path: &Path) -> bool {
+        let Base::Var(level) = path.base else {
+            return false;
+        };
+        self.locals.mark(level).is_none()
+            || self
+                .slots
+                .get(level.0 as usize)
+                .is_some_and(|slot| slot.part_of.is_some())
+    }
+
+    /// What a field of a value whose mark is not inferred yet asks of that
+    /// mark, one entry for each leaf of the field: a count that fits the mark
+    /// of the value exactly when the leaf fits the mark of its path, with
+    /// where a count of `Zero` stands (`lang.md` 1.1 and 2.6).
+    ///
+    /// A leaf whose own path is erased asks nothing of the value, since
+    /// nothing times `0` is more than `0`, so it is checked here against its
+    /// binder, as any field is.
+    fn part_uses(
+        &mut self,
+        at: usize,
+        own: Mark,
+        flow: Flow,
+        rec: u32,
+    ) -> Result<Vec<(Uses, Origin)>, CoreError> {
+        let slot = self.slots.get(at).cloned().ok_or(CoreError::BadId)?;
+        let level = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
+        let ty = self.locals.ty(level).cloned().ok_or(CoreError::BadId)?;
+        let leaves = self.leaves_of(&slot.tree, level, &ty, rec)?;
+        let leaves = keep_of(leaves, flow);
+        let mut parts = Vec::new();
+        let mut erased = Vec::new();
+        for leaf in leaves {
+            match mark_times(own, leaf.fields_mark) {
+                Mark::Erased => erased.push(leaf),
+                // A `*` path takes any count, once the value is there at all:
+                // a use of it asks the value for `1` or more.
+                Mark::Many => {
+                    if !matches!(leaf.uses.count, Count::Zero | Count::Excused) {
+                        parts.push((
+                            Uses {
+                                count: Count::One,
+                                first: leaf.uses.first,
+                                blame: None,
+                            },
+                            slot.origin,
+                        ));
+                    }
+                }
+                // The first value of a loop may be what consumes this path
+                // (`lang.md` 2.14), and then the count is taken again.
+                Mark::One => {
+                    if leaf.uses.count == Count::Zero && self.ask_again(&slot, &leaf) {
+                        continue;
+                    }
+                    parts.push((leaf.uses, slot.origin));
+                }
+            }
+        }
+        self.report_leaves(&slot, &erased, slot.mark);
+        Ok(parts)
     }
 
     /// Whether the base of a path is a state variable of a loop whose marks
@@ -1651,15 +1796,27 @@ impl<'a> Walk<'a> {
     /// Gives a slot to each field a branch brought into scope. A field stands
     /// at the mark of the scrutinee times its own (`lang.md` 2.4), and the
     /// error of one that nothing uses points at the `match`, since the type it
-    /// is declared with is written somewhere else.
-    fn open_fields(&mut self, entered: &Entered, names: &[Name], mark: Mark, origin: Origin) {
+    /// is declared with is written somewhere else. When the mark of the
+    /// scrutinee is not inferred yet, a field that is not erased is a path of
+    /// it and waits for that mark (`lang.md` 2.6).
+    fn open_fields(
+        &mut self,
+        entered: &Entered,
+        names: &[Name],
+        mark: Mark,
+        origin: Origin,
+        unmarked: bool,
+    ) {
         for (at, (_, field_mark)) in entered.fields.iter().enumerate() {
+            let here = mark_times(mark, *field_mark);
             self.slots.push(Slot {
                 tree: Tree::new(),
-                mark: mark_times(mark, *field_mark),
+                mark: here,
                 name: names.get(at).copied().unwrap_or(Name(0)),
                 origin,
                 pending: Vec::new(),
+                part_of: (unmarked && here != Mark::Erased).then_some(*field_mark),
+                asked: None,
             });
         }
     }
@@ -1794,6 +1951,54 @@ fn keep_of(leaves: Vec<Leaf>, flow: Flow) -> Vec<Leaf> {
             .filter(|leaf| leaf.uses.count != Count::Zero)
             .collect(),
     }
+}
+
+/// What one branch that takes apart a value whose mark is not inferred yet
+/// adds to it (`lang.md` 2.6). `take` is the one use of taking it apart, and
+/// each part is a count a field asks of the value's mark, with where the field
+/// stands. The value fits a mark when every one of them does, and that is the
+/// join of `lang.md` 1.1: `1` when each is used exactly once, `*` otherwise.
+/// A disagreement stands at the field that was left unused, and a count of
+/// more than once keeps the place its own uses gave it.
+///
+/// While the marks of a loop are raised, a field its state has not reached
+/// yet is left unused only for now, so the greater count is taken instead,
+/// as for the branches (`lang.md` 2.14).
+fn demand(take: Uses, parts: &[(Uses, Origin)], joining: Joining, origin: Origin) -> Uses {
+    parts.iter().fold(take, |joined, (part, at)| match joining {
+        Joining::Join => joined.join(part, origin, *at),
+        Joining::Greater => joined.greater(part),
+    })
+}
+
+/// Where the first field that asks a value for `*` stands: its use past the
+/// first when it is used more than once, else the `match` that left it unused.
+/// While the marks of a loop are raised, a field left unused asks nothing yet
+/// (`lang.md` 2.14).
+///
+/// A use that is too many because a binding around it is `*` names the field
+/// that asked for that, and that field is the one named here too: it is where
+/// the program would change, however many bindings stand in between.
+fn asked_by(parts: &[(Uses, Origin)], joining: Joining) -> Option<Origin> {
+    let many = parts
+        .iter()
+        .find(|(part, _)| part.count == Count::Many)
+        .map(|(part, at)| match &part.blame {
+            Some(blame) => blame
+                .related
+                .iter()
+                .find(|(_, what)| *what == THE_FIELD)
+                .map_or(blame.at, |(field, _)| *field),
+            None => part.first.unwrap_or(*at),
+        });
+    let unused = || {
+        parts
+            .iter()
+            .find(|(part, _)| part.count == Count::Zero)
+            .map(|(_, at)| *at)
+            .filter(|_| joining == Joining::Join)
+    };
+    many.or_else(unused)
 }
 
 /// The smallest of `Erased`, `One` and `Many` under which every leaf fits, the
@@ -1956,7 +2161,7 @@ mod tests {
             path: Vec::new(),
             names: Vec::new(),
             fields_mark,
-            uses: Uses::once(count, Origin(1), None),
+            uses: Uses::once(count, Origin(1), &[]),
         };
         assert_eq!(smallest_mark(&[leaf(Count::Zero, Mark::One)]), Mark::Erased);
         assert_eq!(smallest_mark(&[leaf(Count::One, Mark::One)]), Mark::One);
@@ -1972,6 +2177,79 @@ mod tests {
         assert_eq!(smallest_mark(&[leaf(Count::One, Mark::Erased)]), Mark::Many);
     }
 
+    /// What one branch adds to a value whose mark is not inferred yet: `1`
+    /// when every owned field is used once, `*` when one is used more or not
+    /// at all (`lang.md` 2.6), and while the marks of a loop are raised a
+    /// field left unused asks nothing yet (`lang.md` 2.14).
+    #[test]
+    fn a_field_asks_its_value_for_one_when_used_once_and_for_many_otherwise() {
+        let take = Uses::once(Count::One, Origin(1), &[]);
+        let part = |count: Count, at: u32| (Uses::once(count, Origin(at), &[]), Origin(9));
+        let excused = Uses {
+            count: Count::Excused,
+            first: None,
+            blame: None,
+        };
+        let asked = |parts: &[(Uses, Origin)], joining: Joining| {
+            demand(take.clone(), parts, joining, Origin(8)).count
+        };
+        assert_eq!(asked(&[], Joining::Join), Count::One);
+        assert_eq!(asked(&[part(Count::One, 5)], Joining::Join), Count::One);
+        assert_eq!(asked(&[part(Count::Zero, 5)], Joining::Join), Count::Many);
+        assert_eq!(asked(&[part(Count::Many, 5)], Joining::Join), Count::Many);
+        assert_eq!(asked(&[(excused, Origin(9))], Joining::Join), Count::One);
+        assert_eq!(asked(&[part(Count::Zero, 5)], Joining::Greater), Count::One);
+        assert_eq!(
+            asked(&[part(Count::Many, 5)], Joining::Greater),
+            Count::Many
+        );
+        // A field left unused stands at the `match` that binds it, and one
+        // used too often keeps the place its own uses gave it.
+        let dropped = demand(
+            take.clone(),
+            &[part(Count::One, 5), part(Count::Zero, 6)],
+            Joining::Join,
+            Origin(8),
+        );
+        assert_eq!(
+            dropped.blame.map(|blame| (blame.at, blame.made)),
+            Some((Origin(9), Made::Join))
+        );
+        let heavy = demand(
+            take.clone(),
+            &[part(Count::Many, 5)],
+            Joining::Join,
+            Origin(8),
+        );
+        assert_eq!(
+            heavy.blame.map(|blame| (blame.at, blame.made)),
+            Some((Origin(5), Made::Use))
+        );
+    }
+
+    /// The field an error names is the first that asked for `*`, and through
+    /// a binding in between, the field that asked that binding for it.
+    #[test]
+    fn the_field_named_is_the_first_that_asked_for_many() {
+        let zero = (Uses::none(), Origin(9));
+        let many = (Uses::once(Count::Many, Origin(5), &[]), Origin(9));
+        let through = (
+            Uses::once(Count::Many, Origin(5), &[(Origin(7), THE_FIELD)]),
+            Origin(9),
+        );
+        assert_eq!(asked_by(&[], Joining::Join), None);
+        assert_eq!(
+            asked_by(std::slice::from_ref(&zero), Joining::Join),
+            Some(Origin(9))
+        );
+        assert_eq!(
+            asked_by(std::slice::from_ref(&zero), Joining::Greater),
+            None
+        );
+        assert_eq!(asked_by(&[zero, many], Joining::Join), Some(Origin(5)));
+        assert_eq!(asked_by(&[through], Joining::Join), Some(Origin(7)));
+    }
+
     #[test]
     fn control_gets_past_a_match_when_it_gets_past_one_branch() {
         assert_eq!(either(Flow::Neutral, Flow::Neutral), Flow::Neutral);
@@ -1983,7 +2261,7 @@ mod tests {
     #[test]
     fn only_a_branch_that_never_returns_is_excused_what_it_left_unused() {
         let mut used = Tree::new();
-        let once = Uses::once(Count::One, Origin(1), None);
+        let once = Uses::once(Count::One, Origin(1), &[]);
         assert!(used.add_at(&[], &once, 0).is_ok());
         let delta = vec![used.clone(), Tree::new()];
         assert_eq!(excuse(delta.clone(), Flow::Normal, 0), Ok(delta.clone()));

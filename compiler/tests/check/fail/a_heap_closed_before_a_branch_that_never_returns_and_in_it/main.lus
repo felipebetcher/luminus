@@ -3,16 +3,20 @@
 // on that path before `abort` (lang.md 2.6). A branch that never returns is
 // excused only what it leaves unused.
 //
-// The error stands at the second use, and the marker is on that line.
+// `heap` is a field that a pattern took out of the value of `open_heap`, a
+// binding with no mark yet, so it is a path of that binding and its two uses
+// make the binding `*` (lang.md 2.6). The value is then needed many times, and
+// `world` inside it is owned (lang.md 1.2). The error stands at `world`, names
+// the binding and the second use of `heap`, and the marker is on that line.
 
 import effects (World, open_heap, close_heap, abort);
 
 main = function (1 world: World) -> World {
-    (world, heap) = open_heap(world);
+    (world, heap) = open_heap(world);   //~ ERROR LUS4001
     closed = close_heap(world, heap);
     yes(_) = 1 < 2 else {
         no(_) => {
-            again = close_heap(closed, heap);   //~ ERROR LUS4001
+            again = close_heap(closed, heap);
             match abort(again, 1) {};
         },
     };

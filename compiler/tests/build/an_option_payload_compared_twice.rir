@@ -1,0 +1,58 @@
+variant Option_i64 { none; some(i64); }
+variant Dec { yes; no; }
+symbol puts(ptr) -> int
+string s0 = "none"
+string s1 = "three"
+string s2 = "not three"
+string s3 = "four"
+string s4 = "not four"
+
+function main_dmain() -> () total {
+b0():
+    v0 = const 3
+    v1 = call main_dpick(v0)
+    switch v1 { none => b1, some => b2 }
+b1():
+    v3 = string s0
+    v4 = callsymbol puts(v3)
+    return
+b2(v2: i64):
+    v5 = const 3
+    v6 = equal v2, v5 : Dec
+    switch v6 { yes => b3, no => b4 }
+b3():
+    v7 = string s1
+    v8 = callsymbol puts(v7)
+    jump b5()
+b4():
+    v9 = string s2
+    v10 = callsymbol puts(v9)
+    jump b5()
+b5():
+    v11 = const 4
+    v12 = equal v2, v11 : Dec
+    switch v12 { yes => b6, no => b7 }
+b6():
+    v13 = string s3
+    v14 = callsymbol puts(v13)
+    return
+b7():
+    v15 = string s4
+    v16 = callsymbol puts(v15)
+    return
+}
+
+function main_dpick(v0: i64) -> (Option_i64) total {
+b0(v0: i64):
+    v1 = const 10
+    v2 = less v0, v1 : Dec
+    switch v2 { yes => b1, no => b2 }
+b1():
+    v3 = make Option_i64.some(v0)
+    return v3
+b2():
+    v4 = make Option_i64.none()
+    return v4
+}
+
+main = main_dmain

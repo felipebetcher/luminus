@@ -165,17 +165,18 @@ impl Uses {
         Uses::default()
     }
 
-    /// One use at `at`, counted at `count`. `note` is a place the error names
-    /// when this one use is already too many, which is the binding whose mark
-    /// usage inference must report (`lang.md` 1.2).
-    pub fn once(count: Count, at: Origin, note: Option<(Origin, &'static str)>) -> Uses {
+    /// One use at `at`, counted at `count`. `notes` are the places the error
+    /// names when this one use is already too many: the binding whose mark
+    /// usage inference must report, and what asked for that mark
+    /// (`lang.md` 1.2).
+    pub fn once(count: Count, at: Origin, notes: &[(Origin, &'static str)]) -> Uses {
         Uses {
             count,
             first: (count != Count::Zero).then_some(at),
             blame: (count == Count::Many).then(|| Blame {
                 at,
                 made: Made::Use,
-                related: note.into_iter().collect(),
+                related: notes.to_vec(),
             }),
         }
     }
@@ -307,9 +308,10 @@ impl Uses {
         }
     }
 
-    /// This count inside a position of that multiplicity. `note` is a place the
-    /// error names when the scaling is what made the count too many.
-    pub fn times(&self, mark: Mark, note: Option<(Origin, &'static str)>) -> Uses {
+    /// This count inside a position of that multiplicity. `notes` are the
+    /// places the error names when the scaling is what made the count too
+    /// many.
+    pub fn times(&self, mark: Mark, notes: &[(Origin, &'static str)]) -> Uses {
         let count = self.count.times(mark);
         if matches!(count, Count::Zero | Count::Excused) {
             return Uses {
@@ -326,7 +328,7 @@ impl Uses {
             self.first.map(|at| Blame {
                 at,
                 made: Made::Use,
-                related: note.into_iter().collect(),
+                related: notes.to_vec(),
             })
         };
         Uses {
@@ -555,7 +557,7 @@ impl Tree {
     pub fn times(
         &self,
         mark: Mark,
-        note: Option<(Origin, &'static str)>,
+        notes: &[(Origin, &'static str)],
         rec: u32,
     ) -> Result<Tree, CoreError> {
         if rec >= MAX_DEPTH {
@@ -564,10 +566,10 @@ impl Tree {
         let next = rec.saturating_add(1);
         let mut fields = Vec::with_capacity(self.fields.len());
         for (number, tree) in &self.fields {
-            fields.push((*number, tree.times(mark, note, next)?));
+            fields.push((*number, tree.times(mark, notes, next)?));
         }
         Ok(Tree {
-            rest: self.rest.times(mark, note),
+            rest: self.rest.times(mark, notes),
             fields,
         })
     }
@@ -771,7 +773,7 @@ mod tests {
             first: None,
             blame: None,
         };
-        let once = Uses::once(Count::One, Origin(4), None);
+        let once = Uses::once(Count::One, Origin(4), &[]);
         for other in [&once, &Uses::none(), &excused] {
             assert_eq!(&excused.add(other), other);
             assert_eq!(&other.add(&excused), other);
@@ -780,7 +782,7 @@ mod tests {
             assert_eq!(&excused.greater(other), other);
             assert_eq!(&other.greater(&excused), other);
         }
-        assert_eq!(excused.times(Mark::Many, None), excused);
+        assert_eq!(excused.times(Mark::Many, &[]), excused);
     }
 
     /// A path that never returns excuses what it left unused and keeps what
@@ -819,7 +821,7 @@ mod tests {
     // ---- the tree ----------------------------------------------------------
 
     fn use_at(count: Count, at: u32) -> Uses {
-        Uses::once(count, Origin(at), None)
+        Uses::once(count, Origin(at), &[])
     }
 
     /// The walk does not count in source order, so the two uses are told apart
@@ -847,7 +849,7 @@ mod tests {
     /// use keeps it.
     #[test]
     fn a_use_that_is_already_too_many_keeps_what_it_names() {
-        let heavy = Uses::once(Count::Many, Origin(3), Some((Origin(9), "the binding")));
+        let heavy = Uses::once(Count::Many, Origin(3), &[(Origin(9), "the binding")]);
         let late = use_at(Count::One, 7);
         assert_eq!(
             late.add(&heavy).blame,
@@ -864,7 +866,7 @@ mod tests {
 
     #[test]
     fn a_use_beside_nothing_at_all_stands_where_it_is() {
-        let heavy = Uses::once(Count::Many, Origin(3), None);
+        let heavy = Uses::once(Count::Many, Origin(3), &[]);
         let none = Uses::none();
         assert_eq!(
             none.add(&heavy).blame,
@@ -994,11 +996,11 @@ mod tests {
         let mut tree = Tree::new();
         assert!(tree.add_at(&[0], &use_at(Count::One, 1), 0).is_ok());
         assert!(tree.add_at(&[], &use_at(Count::One, 2), 0).is_ok());
-        let erased = tree.times(Mark::Erased, None, 0);
+        let erased = tree.times(Mark::Erased, &[], 0);
         assert_eq!(erased.map(|tree| tree.total_at(&[0])), Ok(Count::Zero));
         let mut once = Tree::new();
         assert!(once.add_at(&[0], &use_at(Count::One, 1), 0).is_ok());
-        let many = once.times(Mark::Many, Some((Origin(9), "the binding")), 0);
+        let many = once.times(Mark::Many, &[(Origin(9), "the binding")], 0);
         let many = many.expect("a tree that shallow is not too deep");
         assert_eq!(many.total_at(&[0]), Count::Many);
         assert_eq!(
@@ -1067,7 +1069,7 @@ mod tests {
     fn every_tree_operation_stops_at_the_depth_limit() {
         let tree = Tree::new();
         assert_eq!(
-            tree.times(Mark::One, None, MAX_DEPTH),
+            tree.times(Mark::One, &[], MAX_DEPTH),
             Err(CoreError::TooDeep)
         );
         assert_eq!(

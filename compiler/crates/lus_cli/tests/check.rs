@@ -726,3 +726,238 @@ main = function (1 world: World) -> World {
     );
     assert!(!dump.contains(": 0 tuple"), "{dump}");
 }
+
+// ---- the fields a pattern binds ------------------------------------------------
+
+#[test]
+fn a_payload_read_in_a_copyable_position_makes_its_binding_many() {
+    // `x` is a binding with no mark yet, so the field `some(v)` binds is a
+    // path of it (`lang.md` 2.6). `==` reads `v` in a `*` position, which is
+    // more than once, so `x` is `*` and `v` is bound at `1` times `*`.
+    let text = "\
+check = function (* n: u64) -> u64 {
+    x: Option(u64) = some(3);
+    match x {
+        some(v) => match v == 3 {
+            yes(_) => 1,
+            no(_) => n,
+        },
+        none => 0,
+    };
+};
+";
+    let (status, out, dump) = check_on_the_library("pattern_payload_compared", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert!(dump.contains("x: * Option(u64) = some(u64, 3)"), "{dump}");
+}
+
+#[test]
+fn a_payload_that_a_pattern_drops_makes_its_binding_many() {
+    // `_` drops the `1` payload, which is a field left unused: the binding is
+    // `*`, and at `*` the payload may be dropped (`lang.md` 2.6).
+    let text = "\
+check = function (* n: u64) -> u64 {
+    x: Option(u64) = some(n);
+    match x {
+        some(_) => 1,
+        none => 0,
+    };
+};
+";
+    let (status, out, dump) = check_on_the_library("pattern_payload_dropped", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert!(dump.contains("x: * Option(u64) = some(u64, n)"), "{dump}");
+}
+
+#[test]
+fn a_field_used_once_in_every_branch_leaves_its_binding_one() {
+    // The payload is consumed once in `some`, and `none` has no field: taking
+    // the value apart is its one use there. So the binding is `1`
+    // (`lang.md` 2.6).
+    let text = format!(
+        "{FLAG}pick = function (* n: u64) -> Option(Flag) {{
+    some(make(n));
+}};
+main = function (1 world: World) -> World {{
+    held = pick(3);
+    match held {{
+        some(flag) => spend(world, flag),
+        none => world,
+    }};
+}};
+"
+    );
+    let (status, out, dump) = check_on_the_library("pattern_field_once", &text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert!(dump.contains("held: 1 Option(Flag) = pick(3)"), "{dump}");
+}
+
+#[test]
+fn a_payload_of_an_owned_parameter_read_twice_is_refused_at_the_field() {
+    // A parameter has its mark, so it is taken apart at `1` and the payload
+    // arrives at `1` (`lang.md` 2.6). `==` reads it in a `*` position, and the
+    // error stands on the field.
+    let text = "\
+check = function (1 x: Option(u64)) -> u64 {
+    match x {
+        some(v) => match v == 3 {
+            yes(_) => 1,
+            no(_) => 0,
+        },
+        none => 0,
+    };
+};
+";
+    let (status, out, _) = check_on_the_library("pattern_parameter_payload", text);
+    assert_eq!(status, 1, "{out}");
+    assert!(
+        out.contains("`v` is used more than once, and its binder says `1`"),
+        "{out}"
+    );
+    assert!(out.contains("main.lus:3:26"), "{out}");
+    assert!(out.ends_with("1 error\n"), "{out}");
+}
+
+#[test]
+fn a_tuple_field_used_twice_makes_the_binding_many() {
+    // `(a, b) = pair(4)` takes apart a binding with no name and no mark yet
+    // (`lang.md` 2.6 and 2.7). `a` is read twice, so that binding is `*`;
+    // `b` is used once on each path.
+    let text = "\
+pair = function (* n: u64) -> tuple (1 a: u64, 1 b: u64) {
+    (n, n);
+};
+keep = function (1 value: u64) -> u64 {
+    value;
+};
+check = function (* n: u64) -> u64 {
+    (a, b) = pair(4);
+    match a == a {
+        yes(_) => keep(b),
+        no(_) => keep(b),
+    };
+};
+once = function (* n: u64) -> tuple (1 a: u64, 1 b: u64) {
+    (a, b) = pair(5);
+    (keep(a), keep(b));
+};
+";
+    let (status, out, dump) = check_on_the_library("pattern_tuple_field_twice", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert!(
+        dump.contains(": * tuple (1 a: u64, 1 b: u64) = pair(4)"),
+        "{dump}"
+    );
+    assert!(
+        dump.contains(": 1 tuple (1 a: u64, 1 b: u64) = pair(5)"),
+        "{dump}"
+    );
+}
+
+#[test]
+fn a_nested_pattern_reaches_the_binding_through_its_inner_match() {
+    // `some((index, _))` is a `match` on the payload inside the branch of
+    // `some` (`lang.md` 2.6). The payload is a field of `found`, so its own
+    // fields are paths of `found` too: `index` read twice makes `found` `*`,
+    // and read once leaves `kept` at `1`.
+    let text = "\
+make = function (* n: u64) -> Option(tuple (1 index: u64, * other: u64)) {
+    some((n, n));
+};
+keep = function (1 value: u64) -> u64 {
+    value;
+};
+twice = function (* n: u64) -> u64 {
+    found = make(n);
+    match found {
+        some((index, _)) => match index == index {
+            yes(_) => 1,
+            no(_) => 0,
+        },
+        none => 0,
+    };
+};
+once = function (* n: u64) -> u64 {
+    kept = make(n);
+    match kept {
+        some((index, _)) => keep(index),
+        none => 0,
+    };
+};
+";
+    let (status, out, dump) = check_on_the_library("pattern_nested", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert!(
+        dump.contains("found: * Option(tuple (1 index: u64, * other: u64)) = make(n)"),
+        "{dump}"
+    );
+    assert!(
+        dump.contains("kept: 1 Option(tuple (1 index: u64, * other: u64)) = make(n)"),
+        "{dump}"
+    );
+}
+
+#[test]
+fn a_binding_taken_apart_inside_a_loop_body_is_inferred_there() {
+    // The binding and its `match` both stand in the body of the loop, so the
+    // payload read twice makes it `*` on each turn (`lang.md` 2.6 and 2.14).
+    let text = "\
+count = function (* n: u64) -> u64 {
+    loop walk(i: u64 = 0, found: u64 = 0) decreases _ {
+        yes(below) = i < n else {
+            no(_) => found,
+        };
+        x: Option(u64) = some(i);
+        match x {
+            some(v) => match v == 3 {
+                yes(_) => walk(i + 1, v),
+                no(_) => walk(i + 1, found),
+            },
+            none => walk(i + 1, found),
+        };
+    };
+};
+";
+    let (status, out, dump) = check_on_the_library("pattern_in_a_loop", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert!(dump.contains("x: * Option(u64) = some(u64, i)"), "{dump}");
+}
+
+#[test]
+fn an_owned_name_inside_a_binding_a_dropped_field_made_many_names_both() {
+    // `some(_)` drops the payload, so `held` is `*` (`lang.md` 2.6), and its
+    // value is then needed many times: the owned `flag` inside it fails. The
+    // error names the binding and the `match` that dropped the field
+    // (`lang.md` 1.2).
+    let text = format!(
+        "{FLAG}wrap = function (1 flag: Flag) -> Option(Flag) {{
+    some(flag);
+}};
+bad = function (1 world: World, 1 flag: Flag) -> World {{
+    held = wrap(flag);
+    match held {{
+        some(_) => world,
+        none => world,
+    }};
+}};
+"
+    );
+    let (status, out, _) = check_on_the_library("pattern_dropped_owned", &text);
+    assert_eq!(status, 1, "{out}");
+    assert!(
+        out.contains("`flag` is used more than once, and its binder says `1`"),
+        "{out}"
+    );
+    assert!(out.contains("main.lus:19:17"), "{out}");
+    assert!(out.contains("note: the binding"), "{out}");
+    assert!(out.contains("main.lus:19:5"), "{out}");
+    assert!(out.contains("note: the field"), "{out}");
+    assert!(out.contains("main.lus:20:5"), "{out}");
+    assert!(out.ends_with("1 error\n"), "{out}");
+}
