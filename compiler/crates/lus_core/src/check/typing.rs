@@ -25,7 +25,7 @@ use crate::ids::{TermId, TypeConId};
 use crate::index_unify::{Indices, unify_indices_at};
 use crate::level::LevelGraph;
 use crate::quote::{QuoteMode, quote_at};
-use crate::term::{Binder, BranchData, MatchData, Term};
+use crate::term::{Binder, BranchData, FixKind, MatchData, Term};
 use crate::value::{Args, Env, Head, Lazy, Value};
 
 // ---- the context ------------------------------------------------------------
@@ -255,10 +255,11 @@ pub fn type_of_at(
         Term::Fix(id) => {
             let data = cx.store().fix_data(id).ok_or(CoreError::BadId)?;
             let env = locals.env().clone();
-            // A local function of no binder is called where it is written
-            // (`lang.md` 2.5), so it is a value of its result type and no
-            // function.
-            if cx.store().telescope_len(data.telescope) == 0 {
+            // A `loop` of no state is called where it is written
+            // (`lang.md` 2.14), so it is a value of its result type. A local
+            // function of no parameter is a function like any other, called
+            // with `()` (`lang.md` 2.3).
+            if data.kind == FixKind::Loop && cx.store().telescope_len(data.telescope) == 0 {
                 return eval_at(cx, &env, data.result, next);
             }
             let pi = cx

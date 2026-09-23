@@ -33,7 +33,7 @@
 //! locals peeled off and nothing else. A `_` of a function type to a
 //! proposition keeps its own parameters there, since the goal speaks of them.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use lus_core::arith::certificate::{Certificate, check};
 use lus_core::arith::translate::{Kind, NotInFragment, Translated, translate};
@@ -53,7 +53,7 @@ use lus_core::signature::Builtins;
 use lus_core::store::{Evidence, LexCase};
 use lus_core::term::{Binder, DecidedData, Term};
 use lus_core::value::{Args, Elim, Env, Head, UnfoldHead, Value};
-use lus_core::zonk::has_unsolved_meta;
+use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_decide::closure::{Closure, Node, Reason};
 use lus_decide::omega::{Decision, decide};
 use lus_decide::proof::{Reasons, Terms, curry, proof};
@@ -357,6 +357,15 @@ struct Scope {
     /// counterexample found under a limit may satisfy fewer hypotheses than
     /// the scope really has. So the error of the hole says which limit bit.
     notes: RefCell<Vec<String>>,
+    /// What every `Not(Eq(u64, a, b))` in scope says about numbers, read once
+    /// so that every goal of the hole names the same proof terms.
+    differ: RefCell<Option<Facts>>,
+    /// The facts every goal of a `Lex` is refuted under, once its cases asked
+    /// for different ones. A decided hole stores one list of hypotheses, and
+    /// each certificate of its cases numbers that list (`lang.md` 2.8, 3.1).
+    fixed: RefCell<Option<Facts>>,
+    /// Whether two cases of a `Lex` were refuted under different facts.
+    mixed: Cell<bool>,
 }
 
 impl Scope {
@@ -464,6 +473,9 @@ impl Decide<'_> {
             // What the scope of the `_` could not be read whole is a limit of
             // this hole like any other.
             notes: RefCell::new(site.map(|site| site.limits.clone()).unwrap_or_default()),
+            differ: RefCell::new(None),
+            fixed: RefCell::new(None),
+            mixed: Cell::new(false),
         };
         // The type of binder `i` stands under the binders before it.
         for (at, ty) in parts.types.iter().enumerate() {
@@ -481,9 +493,18 @@ impl Decide<'_> {
                     ) else {
                         continue;
                     };
+                    // The term was written where the `_` stood, before the
+                    // unknowns in it were solved. It is stored with the
+                    // decision and the core that stores it is fully explicit,
+                    // so it is written again with every unknown solved, and a
+                    // fact whose proof still holds one is not read at all.
+                    let term = zonk(cx, arity, hypothesis.term)?;
+                    if has_unsolved_meta(cx, term).is_some() {
+                        continue;
+                    }
                     scope.facts.push(Fact {
                         text: hypothesis.text.clone(),
-                        term: hypothesis.term,
+                        term,
                         value,
                         ty,
                     });
@@ -579,10 +600,43 @@ impl Decide<'_> {
         closed: TermId,
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
         let goal = scope.goal.clone();
-        match self.prove(cx, levels, scope, &goal, 0)? {
-            Ok((evidence, terms)) => Ok(Ok(decided_value(cx, closed, &terms, evidence)?)),
+        match self.prove_once(cx, levels, scope, |this, cx, levels| {
+            this.prove(cx, levels, scope, &goal, 0)
+        })? {
+            Ok((evidence, facts)) => {
+                Ok(Ok(decided_value(cx, closed, &terms_of(&facts), evidence)?))
+            }
             Err(error) => Ok(Err(error)),
         }
+    }
+
+    /// Runs a decision, and runs it again under one list of facts when the
+    /// cases of a `Lex` in it were refuted under different ones.
+    ///
+    /// A decided hole stores one list of hypotheses, and every certificate of
+    /// its evidence numbers the facts of that list (`lang.md` 3.1). The cases
+    /// of a `Lex` each read the scope, and a case may add the equalities the
+    /// closure finds for its own atoms. When those differ, the facts of every
+    /// case together are the list, and each case is refuted again under all
+    /// of them: more facts refute whatever fewer did.
+    fn prove_once(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        decision: impl Fn(&Self, &mut Cx, &mut LevelGraph) -> Result<Proved, CoreError>,
+    ) -> Result<Proved, CoreError> {
+        scope.mixed.set(false);
+        let made = decision(self, cx, levels)?;
+        let facts = match &made {
+            Ok((_, facts)) if scope.mixed.get() => facts.clone(),
+            _ => return Ok(made),
+        };
+        *scope.fixed.borrow_mut() = Some(facts);
+        let again = decision(self, cx, levels);
+        *scope.fixed.borrow_mut() = None;
+        scope.mixed.set(false);
+        again
     }
 
     /// One goal of `lang.md` 3.1 or 2.8, with the evidence it leaves and the
@@ -605,7 +659,7 @@ impl Decide<'_> {
             return self.lex(cx, levels, scope, &args, rec);
         }
         Ok(match self.refute(cx, levels, scope, goal)? {
-            Refuted::Proved(certificate, terms) => Ok((Evidence::Arithmetic(certificate), terms)),
+            Refuted::Proved(certificate, facts) => Ok((Evidence::Arithmetic(certificate), facts)),
             Refuted::Failed(error) => Err(error),
         })
     }
@@ -758,8 +812,12 @@ impl Decide<'_> {
         args: &[Value; 6],
         closed: TermId,
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
-        match self.lex(cx, levels, scope, args, 0)? {
-            Ok((evidence, terms)) => Ok(Ok(decided_value(cx, closed, &terms, evidence)?)),
+        match self.prove_once(cx, levels, scope, |this, cx, levels| {
+            this.lex(cx, levels, scope, args, 0)
+        })? {
+            Ok((evidence, facts)) => {
+                Ok(Ok(decided_value(cx, closed, &terms_of(&facts), evidence)?))
+            }
             Err(error) => Ok(Err(error)),
         }
     }
@@ -793,7 +851,7 @@ impl Decide<'_> {
         let same = equation(cx, a, &small_first, &big_first);
         let smaller = applied(cx, less_b, &[small_second.clone(), big_second.clone()])?;
         let stays = self.refute(cx, levels, scope, &same)?;
-        let Refuted::Proved(same, mut terms) = stays else {
+        let Refuted::Proved(same, facts) = stays else {
             let Refuted::Failed(error) = stays else {
                 return Err(CoreError::BadId);
             };
@@ -802,9 +860,11 @@ impl Decide<'_> {
         };
         match self.prove(cx, levels, scope, &smaller, next)? {
             Ok((smaller, rest)) => {
-                terms.extend(rest);
+                // Both certificates number the one list the hole stores, so a
+                // fact read by both cases is stored once.
+                let facts = union(scope, facts, rest);
                 let case = Box::new(LexCase::Second { same, smaller });
-                Ok(Ok((Evidence::Lex(case), terms)))
+                Ok(Ok((Evidence::Lex(case), facts)))
             }
             Err(error) => {
                 why.push(*error);
@@ -824,24 +884,30 @@ impl Decide<'_> {
         scope: &Scope,
         goal: &Value,
     ) -> Result<Refuted, CoreError> {
-        let mut facts: Vec<(TermId, Value)> = Vec::new();
+        let fixed = scope.fixed.borrow().clone();
+        if let Some(facts) = fixed {
+            return self.refute_under(cx, levels, scope, goal, facts);
+        }
+        let mut facts: Facts = Vec::new();
         for fact in &scope.facts {
             facts.push((fact.term, fact.ty.clone()));
         }
-        facts.extend(self.numbers_that_differ(cx, scope)?);
+        let differ = scope.differ.borrow().clone();
+        let differ = match differ {
+            Some(differ) => differ,
+            None => {
+                let found = self.numbers_that_differ(cx, scope)?;
+                *scope.differ.borrow_mut() = Some(found.clone());
+                found
+            }
+        };
+        facts.extend(differ);
         let first = match translate(cx, levels, scope.depth, goal, &facts)? {
             Ok(found) => found,
             Err(NotInFragment::Goal(reason)) => {
-                let shown = self.show(cx, scope, goal)?;
-                return Ok(Refuted::Failed(Box::new(HoleError {
-                    code: codes::ARITHMETIC_HOLE_FAILS,
-                    message: format!(
-                        "this hole has to prove `{shown}`, which is \
-                                      not read as arithmetic: {reason}"
-                    ),
-                    data: vec![("goal", Data::str(shown)), ("reason", Data::str(reason))],
-                    notes: Vec::new(),
-                })));
+                return Ok(Refuted::Failed(
+                    self.not_arithmetic(cx, scope, goal, reason)?,
+                ));
             }
         };
         // `lang.md` 3.1: an `Eq` between terms that are not `Nat` identifies
@@ -865,7 +931,59 @@ impl Decide<'_> {
                 }
             }
         };
-        let hint = goal_facts(&translated);
+        self.settle(cx, scope, goal, &translated, facts)
+    }
+
+    /// Refutes the negation of one goal under exactly these facts, adding
+    /// none: every case of a `Lex` is refuted under the one list the hole
+    /// stores.
+    fn refute_under(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        goal: &Value,
+        facts: Facts,
+    ) -> Result<Refuted, CoreError> {
+        match translate(cx, levels, scope.depth, goal, &facts)? {
+            Ok(translated) => self.settle(cx, scope, goal, &translated, facts),
+            Err(NotInFragment::Goal(reason)) => Ok(Refuted::Failed(
+                self.not_arithmetic(cx, scope, goal, reason)?,
+            )),
+        }
+    }
+
+    /// LUS3001 for a goal that is not read as arithmetic.
+    fn not_arithmetic(
+        &self,
+        cx: &mut Cx,
+        scope: &Scope,
+        goal: &Value,
+        reason: String,
+    ) -> Result<Box<HoleError>, CoreError> {
+        let shown = self.show(cx, scope, goal)?;
+        Ok(Box::new(HoleError {
+            code: codes::ARITHMETIC_HOLE_FAILS,
+            message: format!(
+                "this hole has to prove `{shown}`, which is \
+                 not read as arithmetic: {reason}"
+            ),
+            data: vec![("goal", Data::str(shown)), ("reason", Data::str(reason))],
+            notes: Vec::new(),
+        }))
+    }
+
+    /// Decides a translated problem, and gives its certificate with the facts
+    /// it was built from, or the counterexample.
+    fn settle(
+        &self,
+        cx: &mut Cx,
+        scope: &Scope,
+        goal: &Value,
+        translated: &Translated,
+        facts: Facts,
+    ) -> Result<Refuted, CoreError> {
+        let hint = goal_facts(translated);
         match decide(&translated.problem, &hint) {
             Decision::Proved(certificate) => {
                 // The checker of a certificate is the trusted side, so what is
@@ -875,16 +993,11 @@ impl Decide<'_> {
                         "the checker refused a certificate of a decided hole: {wrong:?}"
                     )))));
                 }
-                let terms: Vec<TermId> = facts.iter().map(|(term, _)| *term).collect();
-                Ok(Refuted::Proved(certificate, terms))
+                Ok(Refuted::Proved(certificate, facts))
             }
-            Decision::Counterexample(values) => Ok(Refuted::Failed(self.counterexample(
-                cx,
-                scope,
-                goal,
-                &translated,
-                &values,
-            )?)),
+            Decision::Counterexample(values) => Ok(Refuted::Failed(
+                self.counterexample(cx, scope, goal, translated, &values)?,
+            )),
             Decision::Fault(what) => Ok(Refuted::Failed(Box::new(self.fault(what)))),
         }
     }
@@ -913,8 +1026,9 @@ impl Decide<'_> {
             return Ok(Vec::new());
         };
         let depth = scope.depth;
-        // The proof stands under one more binder, the refutation's own
-        // parameter, so the two sides are written again there.
+        // The body of the proof stands under one more binder, the
+        // refutation's own parameter, so the two sides are written again
+        // there. The type of that parameter stands outside it, at `depth`.
         let under = Lvl(depth.0.saturating_add(1));
         let mut found = Vec::new();
         for at in 0..scope.facts.len() {
@@ -929,7 +1043,7 @@ impl Decide<'_> {
                 continue;
             }
             let goal = numbers_differ(cx, (nat_of_u64, nat, eq, not), depth, (&left, &right))?;
-            let inner = numbers_equal(cx, (nat_of_u64, nat, eq), under, (&left, &right))?;
+            let inner = numbers_equal(cx, (nat_of_u64, nat, eq), depth, (&left, &right))?;
             let a = quote(cx, under, &left, QuoteMode::Folded)?;
             let b = quote(cx, under, &right, QuoteMode::Folded)?;
             let refutation = quote(cx, under, &proof, QuoteMode::Folded)?;
@@ -1173,10 +1287,11 @@ impl Decide<'_> {
                     continue;
                 }
                 let goal = equation(cx, &nat, a, b);
-                let Refuted::Proved(certificate, terms) = self.refute(cx, levels, scope, &goal)?
+                let Refuted::Proved(certificate, facts) = self.refute(cx, levels, scope, &goal)?
                 else {
                     continue;
                 };
+                let terms = terms_of(&facts);
                 let closed = closed_goal(cx, scope, &goal)?;
                 let evidence = Evidence::Arithmetic(certificate);
                 let term = decided_term(cx, closed, &terms, evidence, scope.depth)?;
@@ -1562,6 +1677,14 @@ impl Decide<'_> {
 
     /// The further sentences LUS3003 shows: the equation that two constructors
     /// left open, when that is the reason.
+    ///
+    /// The two sides of that equation speak of the fields of both
+    /// constructors, which stand above the scope of the hole (`lang.md` 3.3:
+    /// "with the fields of both constructors as variables"), and a field of a
+    /// constructor is judged under the fields before it. So the equation is
+    /// shown under all of those, each with its name. A field of a tuple type
+    /// stands above a depth the reason does not say, so an equation under one
+    /// is not shown.
     fn size_notes(
         &self,
         cx: &mut Cx,
@@ -1569,15 +1692,26 @@ impl Decide<'_> {
         reason: &SizeReason,
     ) -> Result<Vec<String>, CoreError> {
         let mut at = reason;
+        let mut names = scope.names.clone();
         for _ in 0..MAX_TELESCOPES {
             match at {
-                SizeReason::Field(field) => at = &field.why,
+                SizeReason::Field(field) => {
+                    let Some(ctor) = field.ctor else {
+                        return Ok(Vec::new());
+                    };
+                    let before = field_names(cx, ctor)?;
+                    names.extend(before.into_iter().take(field.field as usize));
+                    at = &field.why;
+                }
                 SizeReason::TwoCtors(two) => {
                     let Some((left, right)) = &two.equation else {
                         return Ok(Vec::new());
                     };
-                    let one = self.show(cx, scope, left)?;
-                    let other = self.show(cx, scope, right)?;
+                    names.extend(field_names(cx, two.first)?);
+                    names.extend(field_names(cx, two.second)?);
+                    let depth = Lvl(u32::try_from(names.len()).unwrap_or(u32::MAX));
+                    let one = self.show_at(cx, depth, &names, left)?;
+                    let other = self.show_at(cx, depth, &names, right)?;
                     return Ok(vec![format!(
                         "the equation `{one}` = `{other}` was left open, which counts \
                          as \"may unify\" (`lang.md` 3.3)"
@@ -1588,6 +1722,13 @@ impl Decide<'_> {
         }
         Ok(Vec::new())
     }
+}
+
+/// The names of the fields of a constructor, in order.
+fn field_names(cx: &Cx, ctor: CtorId) -> Result<Vec<Name>, CoreError> {
+    let fields = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?.fields;
+    let binders = cx.store().telescope(fields).ok_or(CoreError::BadId)?;
+    Ok(binders.iter().map(|binder| binder.name).collect())
 }
 
 /// Why a type has a size, as one sentence (`lang.md` 3.3). LUS3003 and
@@ -1634,13 +1775,39 @@ pub(crate) fn why_it_has_a_size(
 
 /// What one goal of `lang.md` 3.1 or 2.8 left: the evidence and the
 /// hypotheses it read, or why it was not proved.
-type Proved = Result<(Evidence, Vec<TermId>), Box<HoleError>>;
+type Proved = Result<(Evidence, Facts), Box<HoleError>>;
+
+/// Hypotheses as a refutation reads them: each proof term with the type it
+/// proves, in the order the translation numbers them.
+type Facts = Vec<(TermId, Value)>;
+
+/// The proof terms of some facts, in order.
+fn terms_of(facts: &Facts) -> Vec<TermId> {
+    facts.iter().map(|(term, _)| *term).collect()
+}
+
+/// The facts of two cases of a `Lex` as one list: the first, then what the
+/// second read that the first did not. It notes on the scope when the two
+/// differ, since then neither certificate numbers the list.
+fn union(scope: &Scope, first: Facts, second: Facts) -> Facts {
+    if terms_of(&first) == terms_of(&second) {
+        return first;
+    }
+    scope.mixed.set(true);
+    let mut all = first;
+    for (term, ty) in second {
+        if !all.iter().any(|(known, _)| *known == term) {
+            all.push((term, ty));
+        }
+    }
+    all
+}
 
 /// What refuting one goal of linear arithmetic left.
 enum Refuted {
     /// The certificate, and the hypotheses the problem was built from, in the
     /// order the translation numbered them.
-    Proved(Certificate, Vec<TermId>),
+    Proved(Certificate, Facts),
     /// Why it was not refuted.
     Failed(Box<HoleError>),
 }

@@ -346,37 +346,47 @@ pub flip = function (* b: Bit) -> Bit {
     }
 
     #[test]
-    fn only_a_definition_with_no_error_goes_to_the_kernel() {
-        // `wrong` fails in phase 2, `unused` is refused by the count of the
-        // uses, and `flip` has no error.
+    fn the_kernel_runs_only_on_a_run_with_no_error_and_then_on_every_global() {
+        // `wrong` fails in phase 2 and `unused` is refused by the count of the
+        // uses, so the run compiles nothing and the kernel says nothing
+        // (`lang.md` section 8), whatever `flip` is.
         let text = format!(
             "{BIT}pub wrong = function (* b: Bit) -> Bit {{ flip; }};\n\
              pub unused = function (1 b: Bit) -> Bit {{ off; }};\n"
         );
-        let dir = written("kernel-clean", &text);
+        let dir = written("kernel-with-errors", &text);
         let session = crate::session_of(&[], &[dir.to_string_lossy().into_owned()]);
         let mut run = lus_elab::elaborate(&session);
         let passes = lus_elab::passes::run(&mut run);
-        let earlier: Vec<&Diagnostic> = session
+        let codes: Vec<u16> = session
             .diagnostics()
             .iter()
             .chain(run.diagnostics())
             .chain(&passes)
+            .map(|diag| diag.code.0)
             .collect();
-        let codes: Vec<u16> = earlier.iter().map(|diag| diag.code.0).collect();
-        assert_eq!(codes, [2001, 4001], "{earlier:?}");
-        let clean =
-            |name: &str| crate::had_no_error(&session, &run, &earlier, global_named(&run, name));
-        assert!(clean("flip"));
-        assert!(!clean("wrong"));
-        assert!(!clean("unused"));
-        // With no error in the run, every global goes to the kernel.
-        assert!(crate::had_no_error(
-            &session,
-            &run,
-            &[],
-            global_named(&run, "wrong")
-        ));
+        assert_eq!(codes, [2001, 4001]);
+        assert!(crate::kernel(&session, &run, &passes).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // With no error, every global of the run goes to the kernel, which
+        // accepts them.
+        let text = format!("{BIT}pub twice = function (* b: Bit) -> Bit {{ flip(flip(b)); }};\n");
+        let dir = written("kernel-clean", &text);
+        let session = crate::session_of(&[], &[dir.to_string_lossy().into_owned()]);
+        let mut run = lus_elab::elaborate(&session);
+        let passes = lus_elab::passes::run(&mut run);
+        assert!(
+            session.diagnostics().is_empty(),
+            "{:?}",
+            session.diagnostics()
+        );
+        assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
+        assert!(passes.is_empty(), "{passes:?}");
+        let globals = crate::kernel_globals(&run);
+        for name in ["flip", "twice"] {
+            assert!(globals.contains(&global_named(&run, name)), "{name}");
+        }
         assert!(crate::kernel(&session, &run, &passes).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }

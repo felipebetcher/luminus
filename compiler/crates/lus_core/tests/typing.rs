@@ -584,13 +584,19 @@ fn a_function_of_no_parameter_has_a_function_type_and_its_call_the_result() {
     // `(function () { 1; })()` is a call of it.
     let lam = p.b.lam(&[], body);
     let call = p.b.app(lam, &[]);
-    // A `Fix` of no binder is another thing: it is called where it is
-    // written, so it is a value of its result type.
+    // A local function of no parameter is a function too, and `()` calls it.
     let fix = p.b.fix("now", &[], nat_ty, body, Unfold::Transparent);
+    let fix_call = p.b.app(fix, &[]);
+    // A `loop` of no state is another thing: it is called where it is
+    // written (`lang.md` 2.14), so it is a value of its result type.
+    let looped =
+        p.b.fix_of_kind("now", FixKind::Loop, &[], nat_ty, body, Unfold::Transparent);
     let mut run = Run::of(p);
     assert_eq!(run.type_text(lam), "function () -> Nat");
     assert_eq!(run.type_text(call), "Nat");
-    assert_eq!(run.type_text(fix), "Nat");
+    assert_eq!(run.type_text(fix), "function () -> Nat");
+    assert_eq!(run.type_text(fix_call), "Nat");
+    assert_eq!(run.type_text(looped), "Nat");
 }
 
 #[test]

@@ -8,8 +8,13 @@
 
 mod elab_lib;
 
-use lus_core::ids::{DecidedId, Name};
+use lus_core::check::typing::{Locals, type_of};
+use lus_core::eval::{eval, open_telescope};
+use lus_core::ids::{DecidedId, Lvl, Name, TermId};
+use lus_core::level::LevelGraph;
 use lus_core::print::{PrintOptions, print_open_term};
+use lus_core::quote::{QuoteMode, quote};
+use lus_core::value::{Env, Value};
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{ReportedHole, collect, dump, holes, load, top};
@@ -55,6 +60,15 @@ struct Out {
     holes: Vec<ReportedHole>,
     decided: Vec<String>,
     rests_on: Vec<usize>,
+    stored: Vec<Stored>,
+}
+
+/// One decided hole as the store keeps it, written under the binders of its
+/// goal: each hypothesis term, and the type the core finds for it.
+#[derive(Debug)]
+struct Stored {
+    hypotheses: Vec<String>,
+    types: Vec<Option<String>>,
 }
 
 impl Out {
@@ -152,12 +166,14 @@ fn run(text: &str) -> Out {
         };
         let holes = holes::reported(elaboration.ctx_mut());
         let (decided, rests_on) = decided_goals(&elaboration);
+        let stored = stored_hypotheses(&mut elaboration);
         Out {
             diagnostics,
             dump,
             holes,
             decided,
             rests_on,
+            stored,
         }
     })
 }
@@ -188,6 +204,70 @@ fn decided_goals(run: &top::Elaboration) -> (Vec<String>, Vec<usize>) {
         rests_on.push(cx.store().terms(data.hypotheses).len());
     }
     (goals, rests_on)
+}
+
+/// The hypotheses every decided hole of the store rests on, each with the type
+/// the core finds for it.
+///
+/// The goal of a decided hole is a `Pi` over the binders the hole stood under,
+/// and its hypotheses stand under those binders (`lang.md` 3.1), so they are
+/// read and typed there.
+fn stored_hypotheses(run: &mut top::Elaboration) -> Vec<Stored> {
+    // For each hole: the names of its binders, its hypotheses, their types.
+    type Read = (Vec<Name>, Vec<TermId>, Vec<Option<TermId>>);
+    let mut found: Vec<Read> = Vec::new();
+    {
+        let cx = run.ctx_mut().cx_mut();
+        let mut levels = LevelGraph::new();
+        for number in 0.. {
+            let Some(data) = cx.store().decided(DecidedId::new(number)) else {
+                break;
+            };
+            let hypotheses = cx.store().terms(data.hypotheses).to_vec();
+            let mut locals = Locals::new();
+            let mut names = Vec::new();
+            if let Ok(Value::Pi(closure)) = eval(cx, &Env::empty(), data.goal) {
+                let count = cx.store().telescope_len(closure.telescope);
+                let fresh: Vec<Value> = (0..count).map(|at| Value::var(Lvl(at))).collect();
+                for binder in open_telescope(cx, &closure, &fresh, 0).unwrap_or_default() {
+                    names.push(binder.name);
+                    locals.push_bound(binder.ty, binder.mark);
+                }
+            }
+            let depth = locals.depth();
+            let mut types = Vec::new();
+            for hypothesis in &hypotheses {
+                let ty = type_of(cx, &mut levels, &mut locals, *hypothesis)
+                    .ok()
+                    .and_then(|ty| quote(cx, depth, &ty, QuoteMode::Folded).ok());
+                types.push(ty);
+            }
+            found.push((names, hypotheses, types));
+        }
+    }
+    let ctx = run.ctx();
+    let cx = ctx.cx();
+    let text = |name: Name| ctx.text_of(name);
+    let print = |names: &[Name], term: TermId| {
+        print_open_term(
+            cx.store(),
+            cx.signature(),
+            &text,
+            names,
+            term,
+            PrintOptions::default(),
+        )
+    };
+    found
+        .iter()
+        .map(|(names, hypotheses, types)| Stored {
+            hypotheses: hypotheses.iter().map(|term| print(names, *term)).collect(),
+            types: types
+                .iter()
+                .map(|ty| ty.map(|term| print(names, term)))
+                .collect(),
+        })
+        .collect()
 }
 
 /// The body of one definition as the dump writes it.
@@ -933,4 +1013,136 @@ fn every_hole_of_the_binary_search_loop_is_decided() {
     // the `+` of the midpoint owe, the index, and for each branch the bound
     // of its own sum and the decrease of its call (`lang.md` 2.14 and 3.1).
     assert_eq!(out.len(), 8, "{:?}", out.len());
+}
+
+// ---- what a decided hole stores ---------------------------------------------
+
+#[test]
+fn a_hypothesis_bound_to_a_decided_hole_is_stored_with_that_hole_solved() {
+    // `fits` is bound to a hole, and the second hole reads it. What the
+    // second hole stores is a term of the core, which is fully explicit, so
+    // the unknown `fits` was made of is written as the decision it became.
+    let out = run("\
+pub axiom lemma: function (* a: Nat, * b: Nat, proof: Lt(a, b)) -> Nat;
+pub use_it = function (* a: Nat, * b: Nat, known: Lt(a, b)) -> Nat {
+    fits: Le(a, b) = _;
+    lemma(a, b, _);
+};
+");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+    assert_eq!(out.hypotheses(1), vec!["known: Lt(a, b)", "fits: Le(a, b)"]);
+    let with_meta: Vec<&Stored> = out
+        .stored
+        .iter()
+        .filter(|stored| stored.hypotheses.iter().any(|term| term.contains('?')))
+        .collect();
+    assert!(with_meta.is_empty(), "{with_meta:#?}");
+    let last = out.stored.last().map(|stored| stored.hypotheses.clone());
+    assert_eq!(last, Some(vec!["known".to_string(), "_".to_string()]));
+}
+
+#[test]
+fn the_proof_that_two_numbers_differ_has_the_type_it_states() {
+    // `differ: Not(Eq(u64, n, 0))` is read as "nat(n) is not nat(0)", and the
+    // fact carries a proof of that through `nat_inj` (`lang.md` 3.1). The
+    // parameter of that proof stands where the goal's binders do, and its
+    // type is an equation at `Nat`.
+    let out = run("\
+pub use_it = function (n: u64, differ: Not(Eq(u64, n, 0))) -> Nat {
+    small: Le(1, nat(n)) = _;
+    zero;
+};
+");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+    let found: Vec<(String, Option<String>)> = out
+        .stored
+        .iter()
+        .flat_map(|stored| {
+            stored
+                .hypotheses
+                .iter()
+                .cloned()
+                .zip(stored.types.iter().cloned())
+        })
+        .filter(|(term, _)| term.contains("nat_inj"))
+        .collect();
+    assert_eq!(
+        found,
+        vec![(
+            "function (_: Eq(Nat, nat(n), nat(0))) { differ(nat_inj(_)); }".to_string(),
+            Some("function (_: Eq(Nat, nat(n), 0)) -> Empty".to_string()),
+        )]
+    );
+}
+
+#[test]
+fn a_lex_hole_stores_each_hypothesis_once() {
+    // Both cases of a `Lex` read the same scope, and the certificate of each
+    // numbers the one list the hole stores (`lang.md` 2.8 and 3.1).
+    let out = run("\
+pub use_it = function (* a: Nat, * b: Nat, * c: Nat, * d: Nat, same: Eq(Nat, a, c), less: Lt(b, d)) -> Nat {
+    goes_down: Lex(Nat, Nat, Lt, Lt, (a, b), (c, d)) = _;
+    a;
+};
+");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+    let last = out.stored.last().map(|stored| stored.hypotheses.clone());
+    assert_eq!(last, Some(vec!["same".to_string(), "less".to_string()]));
+}
+
+#[test]
+fn a_lex_hole_whose_cases_read_different_facts_stores_them_all_once() {
+    // The case that the first measure stays needs `nat(x)` and `nat(y)` to be
+    // one, which the closure finds from `same` (`lang.md` 3.2); the case that
+    // the second goes down needs `less` alone. Both certificates number the
+    // one list the hole stores, which holds each fact once.
+    let out = run("\
+pub use_it = function (* x: u64, * y: u64, * a: Nat, * b: Nat, same: Eq(u64, x, y), less: Lt(a, b)) -> Nat {
+    goes_down: Lex(Nat, Nat, Lt, Lt, (nat(y), a), (nat(x), b)) = _;
+    a;
+};
+");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+    let Some(last) = out.stored.last() else {
+        panic!("no hole was decided");
+    };
+    let mut unique = last.hypotheses.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), last.hypotheses.len(), "{last:#?}");
+    assert_eq!(last.hypotheses.first().map(String::as_str), Some("same"));
+    assert!(
+        last.hypotheses.iter().any(|term| term == "less"),
+        "{last:#?}"
+    );
+}
+
+#[test]
+fn no_size_over_an_open_index_equation_shows_the_equation_and_fails() {
+    // `f(a)` against `succ(c)` stays open, since `f` is an axiom, so the two
+    // constructors may unify and `U(x, y)` has a size (`lang.md` 3.3). The
+    // equation speaks of the fields of both constructors, and is shown with
+    // their names.
+    let out = run("\
+axiom f: function (n: Nat) -> Nat;
+U = type U(i: Nat, j: Nat) {
+    d1(a: Nat): U(f(a), zero);
+    d2(c: Nat): U(succ(c), 1);
+};
+claim = function (x: Nat, y: Nat) -> NoSize(U(x, y)) {
+    _;
+};
+");
+    assert_eq!(out.only().code.to_string(), "LUS3003", "{:#?}", out.shown());
+    assert_eq!(
+        out.notes(),
+        vec![
+            "the equation `f(a)` = `succ(c)` was left open, which counts as \"may unify\" \
+             (`lang.md` 3.3)"
+        ]
+    );
 }

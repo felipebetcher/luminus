@@ -1,0 +1,10 @@
+error[LUS3003]: `NoSize` fails: `U(x, y)` has a size: `d1` and `d2` have result types that unify, so a tag tells them apart
+  --> compiler/tests/holes/fail/no_size_of_a_family_with_an_open_index_equation/main.lus:16:5
+   |
+16 |     _;   //~ ERROR LUS3003
+   |     ^
+   = type: U(x, y)
+   = reason: `d1` and `d2` have result types that unify, so a tag tells them apart
+note: the equation `f(a)` = `succ(c)` was left open, which counts as "may unify" (`lang.md` 3.3)
+  --> compiler/tests/holes/fail/no_size_of_a_family_with_an_open_index_equation/main.lus:16:5
+1 error

@@ -20,7 +20,6 @@ use std::io::Write;
 use lus_core::ids::GlobalId;
 use lus_diag::diagnostic::{Diagnostic, sort};
 use lus_diag::source::SourceMap;
-use lus_diag::span::Span;
 use lus_elab::top::{Elaboration, elaborate};
 use lus_elab::{DiskFiles, ModuleState, Session, collect, load};
 use lus_syntax::intern::Interner;
@@ -265,60 +264,24 @@ impl Clock {
     }
 }
 
-/// Runs the kernel after the passes, on every global of the run that had no
-/// error, and gives one LUS7001 for each refusal. `passes` are the errors of
-/// the passes; with those of the earlier phases they say which globals had
-/// an error.
+/// Runs the kernel after the passes, on every global of the run, and gives one
+/// LUS7001 for each refusal. `passes` are the errors of the passes.
+///
+/// The kernel runs only on a run with no other error (`lang.md` section 8):
+/// it checks the program that would be compiled, and a run with an error
+/// compiles nothing. A definition that mentions a declaration that failed is
+/// still checked against the type that declaration claims, so that the run
+/// reports more errors, and that reads a refused declaration as if it held.
+/// The kernel has no notion of a failed declaration, since reading it as
+/// declared is exactly what it would refuse.
 fn kernel(session: &Session, run: &Elaboration, passes: &[Diagnostic]) -> Vec<Diagnostic> {
-    let earlier: Vec<&Diagnostic> = session
-        .diagnostics()
-        .iter()
-        .chain(run.diagnostics())
-        .chain(passes)
-        .collect();
-    let declared: Vec<GlobalId> = run
-        .declared()
-        .iter()
-        .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
-        .collect();
-    let mut globals: Vec<GlobalId> = declared
-        .iter()
-        .copied()
-        .filter(|global| had_no_error(session, run, &earlier, *global))
-        .collect();
-    let cx = run.ctx().cx();
-    // A definition that mentions one with an error is checked against what
-    // that one declares, and reports only its own errors (`lang.md` 2.2,
-    // section 8). The kernel would read the definition with the error, so
-    // neither goes to it.
-    let mut left_out: std::collections::BTreeSet<GlobalId> = declared
-        .iter()
-        .copied()
-        .filter(|global| !globals.contains(global))
-        .collect();
-    if !left_out.is_empty() {
-        let mentioned: Vec<(GlobalId, std::collections::BTreeSet<GlobalId>)> = globals
-            .iter()
-            .map(|id| {
-                let found = lus_kernel::mentions(cx.store(), cx.signature(), *id);
-                (*id, found.globals)
-            })
-            .collect();
-        loop {
-            let reached: Vec<GlobalId> = mentioned
-                .iter()
-                .filter(|(id, found)| {
-                    !left_out.contains(id) && found.iter().any(|other| left_out.contains(other))
-                })
-                .map(|(id, _)| *id)
-                .collect();
-            if reached.is_empty() {
-                break;
-            }
-            left_out.extend(reached);
-        }
-        globals.retain(|global| !left_out.contains(global));
+    let clean =
+        session.diagnostics().is_empty() && run.diagnostics().is_empty() && passes.is_empty();
+    if !clean {
+        return Vec::new();
     }
+    let globals = kernel_globals(run);
+    let cx = run.ctx().cx();
     match lus_kernel::check(cx.store(), cx.signature(), run.check_info(), &globals) {
         Ok(()) => Vec::new(),
         Err(refusals) => {
@@ -331,44 +294,13 @@ fn kernel(session: &Session, run: &Elaboration, passes: &[Diagnostic]) -> Vec<Di
     }
 }
 
-/// True when no error of the run is about the definition a global belongs
-/// to: it did not fail in phase 2, and no error stands inside its statements.
-/// One definition gives one error (`lang.md` section 8), so a definition with
-/// an error is not given to the kernel. A global whose definition cannot be
-/// found is checked only when the run had no error at all.
-fn had_no_error(
-    session: &Session,
-    run: &Elaboration,
-    earlier: &[&Diagnostic],
-    global: GlobalId,
-) -> bool {
-    if earlier.is_empty() {
-        return true;
-    }
-    let Some(item) = lowering::item_of(run, global) else {
-        return false;
-    };
-    if run.failed(item) {
-        return false;
-    }
-    let (Some(module), Some(found)) = (
-        session.module(item.module),
-        session.items(item.module).get(item.index as usize),
-    ) else {
-        return false;
-    };
-    let spans: Vec<Span> = found
-        .declaration
-        .into_iter()
-        .chain([found.definition])
-        .map(|stmt| module.ast.stmt_span(stmt))
-        .collect();
-    !earlier.iter().any(|diag| {
-        diag.loc.file == module.file
-            && spans
-                .iter()
-                .any(|span| span.start <= diag.loc.span.start && diag.loc.span.end <= span.end)
-    })
+/// Every global the run declared, in the order the elaborator checked them,
+/// which is the order the kernel checks them in.
+fn kernel_globals(run: &Elaboration) -> Vec<GlobalId> {
+    run.declared()
+        .iter()
+        .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
+        .collect()
 }
 
 /// The errors of every phase in the one order a run reports them: the modules

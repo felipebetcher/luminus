@@ -13,7 +13,7 @@ use lus_core::meta::MetaMode;
 use lus_core::nat::BigUint;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
-use lus_core::term::Unfold;
+use lus_core::term::{FixKind, Unfold};
 use lus_core::testing::{Arm, Builder};
 use lus_core::value::{Args, Elim, Env, Head, Value};
 
@@ -645,6 +645,55 @@ fn an_unapplied_local_function_is_a_value() {
 
     let zero = Value::Ctor(p.zero, Args::from(Vec::new()));
     let called = ok(apply(&cx, forced, Args::from(vec![zero])));
+    assert_eq!(p.number(&cx, called), Some(big(1)));
+}
+
+#[test]
+fn a_local_function_of_no_parameter_waits_for_its_call() {
+    // `function now() -> Nat { succ(zero); }` is a function (`lang.md` 2.3):
+    // forcing it gives it back, and `now()` runs its body.
+    let mut p = Prelude::new(false);
+    let head = p.b.ctor(p.succ);
+    let zero = p.b.ctor(p.zero);
+    let body = p.b.app(head, &[zero]);
+    let fix = p.b.fix("now", &[], p.nat_ty, body, Unfold::Transparent);
+    let call = p.b.app(fix, &[]);
+    let mut cx = p.b.take_cx();
+    let value = ok(eval(&cx, &Env::empty(), fix));
+    let forced = ok(force(&cx, value.clone()));
+    assert!(matches!(forced, Value::Unfold(..)), "{forced:?}");
+    assert_eq!(p.number(&cx, value.clone()), None);
+    assert_eq!(
+        p.show(&mut cx, &forced, QuoteMode::Unfolded),
+        "function now() -> Nat { succ(zero); }"
+    );
+    let called = ok(eval(&cx, &Env::empty(), call));
+    assert_eq!(p.number(&cx, called), Some(big(1)));
+    let applied = ok(apply(&cx, forced, Args::from(Vec::new())));
+    assert_eq!(p.number(&cx, applied), Some(big(1)));
+}
+
+#[test]
+fn a_loop_of_no_state_is_its_call_already() {
+    // A `loop` of no state is called where it is written (`lang.md` 2.14):
+    // its value is what its body gives, and one more `()` adds nothing.
+    let mut p = Prelude::new(false);
+    let head = p.b.ctor(p.succ);
+    let zero = p.b.ctor(p.zero);
+    let body = p.b.app(head, &[zero]);
+    let looped = p.b.fix_of_kind(
+        "now",
+        FixKind::Loop,
+        &[],
+        p.nat_ty,
+        body,
+        Unfold::Transparent,
+    );
+    let call = p.b.app(looped, &[]);
+    let cx = p.b.take_cx();
+    let value = ok(eval(&cx, &Env::empty(), looped));
+    assert_eq!(p.number(&cx, value), Some(big(1)));
+    let called = ok(eval(&cx, &Env::empty(), call));
     assert_eq!(p.number(&cx, called), Some(big(1)));
 }
 

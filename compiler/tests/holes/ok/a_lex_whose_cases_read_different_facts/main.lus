@@ -1,0 +1,12 @@
+// A hole of `Lex` is decided as its two cases (lang.md 2.8 and 3.1). Here the
+// first measure goes from `nat(x)` to `nat(y)`, which `same` makes equal: the
+// case that it stays needs the equality the closure finds between the atoms
+// `nat(x)` and `nat(y)` (lang.md 3.2), and the case that the second measure
+// goes down needs only `less`. A decided hole keeps one list of hypotheses,
+// and the certificate of each case numbers that list.
+// The one hole has the goal `Lex(Nat, Nat, Lt, Lt, (nat(y), a), (nat(x), b))`.
+
+pub use_it = function (* x: u64, * y: u64, * a: Nat, * b: Nat, same: Eq(u64, x, y), less: Lt(a, b)) -> Nat {
+    goes_down: Lex(Nat, Nat, Lt, Lt, (nat(y), a), (nat(x), b)) = _;
+    a;
+};

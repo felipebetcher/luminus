@@ -20,7 +20,7 @@ use crate::meta::MetaStore;
 use crate::nat::{self, BigUint};
 use crate::signature::Signature;
 use crate::store::TermStore;
-use crate::term::{BranchData, MatchData, Term, Unfold};
+use crate::term::{BranchData, FixKind, MatchData, Term, Unfold};
 use crate::value::{Args, Closure, Elim, Env, Head, Joined, Lazy, Spine, UnfoldHead, Value};
 
 /// A variable that a `match` gave a definition.
@@ -393,8 +393,9 @@ fn fix_value(cx: &Cx, id: FixId, env: &Env, depth: u32) -> Result<Value, CoreErr
         return Ok(Value::Rigid(Head::Fix(id, env.clone()), Spine::new()));
     }
     let made_in = env.clone();
-    // A function of no binders is called as soon as it is written, so its work
-    // is its body. One with binders waits for `apply`, and `force` leaves it.
+    // A loop of no state is called as soon as it is written (`lang.md` 2.14),
+    // so its work is its body. A function waits for `apply`, even one of no
+    // parameter (`lang.md` 2.3), and `force` leaves it.
     let work =
         Lazy::new(move |cx: &Cx, depth: u32| apply_fix(cx, id, &made_in, no_values(), depth));
     Ok(Value::Unfold(
@@ -428,12 +429,15 @@ fn apply_fix(
 }
 
 /// True while a glued local function is waiting for its arguments. Forcing it
-/// would be calling a function that has none.
+/// would be calling a function that was not called. Only a loop of no state
+/// is called where it is written (`lang.md` 2.14); a function of no parameter
+/// waits for its `()` (`lang.md` 2.3).
 fn fix_is_waiting(cx: &Cx, id: FixId, spine: &Spine) -> bool {
     let Some(data) = cx.store.fix_data(id) else {
         return false;
     };
-    spine.is_empty() && cx.store.telescope_len(data.telescope) > 0
+    spine.is_empty()
+        && (data.kind == FixKind::Function || cx.store.telescope_len(data.telescope) > 0)
 }
 
 /// A constructor applied to what it holds. `zero` and `succ` of the builtins
@@ -627,20 +631,19 @@ fn head_fix(head: &Head) -> Option<FixId> {
     }
 }
 
-/// True when a local function of no binder stands with nothing applied: it
-/// is called where it is written (`lang.md` 2.14), so the value is already
-/// the call and one more `()` adds nothing. Every other head applied to no
-/// argument is a call of a function of no parameter (`lang.md` 2.3), and its
-/// body runs.
+/// True when a loop of no state stands with nothing applied: it is called
+/// where it is written (`lang.md` 2.14), so the value is already the call and
+/// one more `()` adds nothing. Every other head applied to no argument,
+/// a local function of no parameter among them, is a call of a function of no
+/// parameter (`lang.md` 2.3), and its body runs.
 fn is_call_already(cx: &Cx, fix: &Option<FixId>, spine: &Spine) -> bool {
     let Some(id) = fix else {
         return false;
     };
     spine.is_empty()
-        && cx
-            .store
-            .fix_data(*id)
-            .is_some_and(|data| cx.store.telescope_len(data.telescope) == 0)
+        && cx.store.fix_data(*id).is_some_and(|data| {
+            data.kind == FixKind::Loop && cx.store.telescope_len(data.telescope) == 0
+        })
 }
 
 /// The value of a stuck call of one of those globals, when its arguments are

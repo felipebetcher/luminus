@@ -3,54 +3,12 @@
 //! and the steps of the elaboration ladder. `lus check` runs the kernel on
 //! every definition with no error, so a refusal is a LUS7001 in its output.
 //!
-//! A refusal here is a bug in the compiler (`lang.md` section 8, LUS7001).
-//! The ones known today are listed in `KNOWN`, each with the fault of the
-//! elaborator it comes from; the list is to become empty as they are fixed.
+//! A refusal here is a bug in the compiler (`lang.md` section 8, LUS7001),
+//! so the kernel is to refuse nothing of it.
 
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-
-/// The definitions the kernel refuses today, each with the file it is in and
-/// why. Each one is a term the elaborator wrote wrong, not a fault of the
-/// kernel.
-const KNOWN: &[(&str, &str, &str)] = &[
-    (
-        "std/vec.lus",
-        "vec.grow_push",
-        "a hypothesis term of a hole still holds an unknown of the elaborator",
-    ),
-    (
-        "std/vec.lus",
-        "vec.free",
-        "a hypothesis term of a hole still holds an unknown of the elaborator",
-    ),
-    (
-        "examples/binary_search.lus",
-        "binary_search.binary_search",
-        "a hypothesis term of a hole still holds an unknown of the elaborator",
-    ),
-    (
-        "compiler/tests/holes/ok/a_loop_that_ends_because_two_numbers_differ/main.lus",
-        "main.to_zero",
-        "the proof term of `Not(Eq(u64, n, 0))` given as a hypothesis does not have that type",
-    ),
-    (
-        "compiler/tests/holes/ok/a_measure_after_a_test_that_does_not_go_down/main.lus",
-        "main.shrink",
-        "the proof term of `Not(Eq(u64, n, 0))` given as a hypothesis does not have that type",
-    ),
-    (
-        "compiler/tests/holes/ok/a_measure_from_a_u64_state/main.lus",
-        "main.halve_down",
-        "the proof term of `Not(Eq(u64, n, 0))` given as a hypothesis does not have that type",
-    ),
-    (
-        "compiler/tests/holes/ok/two_measures_under_wf_lex/main.lus",
-        "main.scan",
-        "the `Lex` hole stores each hypothesis twice while its certificate numbers them once",
-    ),
-];
 
 /// One refusal of the kernel: the file it stands in, relative to the root of
 /// the repository, and the definition it names.
@@ -161,31 +119,14 @@ fn corpus() -> Vec<Vec<PathBuf>> {
 }
 
 #[test]
-fn the_kernel_refuses_nothing_the_checker_accepts_but_the_known_faults() {
+fn the_kernel_refuses_nothing_the_checker_accepts() {
     let runs = corpus();
     assert!(runs.len() > 60, "the corpus is {} runs", runs.len());
     let mut all: Vec<Refused> =
         lus_testkit::with_big_stack(|| runs.iter().flat_map(|paths| refusals(paths)).collect());
     all.sort();
     all.dedup();
-    let known = |refused: &Refused| {
-        KNOWN
-            .iter()
-            .any(|(file, definition, _)| refused.file == *file && refused.definition == *definition)
-    };
-    let unknown: Vec<&Refused> = all.iter().filter(|refused| !known(refused)).collect();
-    assert!(unknown.is_empty(), "the kernel refuses {unknown:?}");
-    // A fault that is fixed leaves the list, so that the list says what is
-    // still wrong.
-    for (file, definition, why) in KNOWN {
-        let still = all
-            .iter()
-            .any(|refused| refused.file == *file && refused.definition == *definition);
-        assert!(
-            still,
-            "{definition} in {file} passes now ({why}): take it off the list"
-        );
-    }
+    assert!(all.is_empty(), "the kernel refuses {all:?}");
 }
 
 /// The milliseconds of one lap of `--timings`.
