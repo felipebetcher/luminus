@@ -1,0 +1,613 @@
+//! The program every test starts from: the pieces of the prelude, of
+//! `machine.lus` and of `memory.lus` that the rules of the kernel speak of,
+//! declared with the builtins set, and the table of answers a test fills by
+//! hand.
+//!
+//! Every term the fixture makes stands at no place in the source. A test puts
+//! the one term that breaks a rule at `HERE`, so that a refusal can be read as
+//! the line it stands on.
+
+use lus_core::check::CheckInfo;
+use lus_core::ids::{CtorId, FixId, GlobalId, LetId, LevelId, Mark, Origin, TermId, TypeConId};
+use lus_core::signature::GlobalKind;
+use lus_core::store::Evidence;
+use lus_core::term::{Binder, DecidedData, FixKind, JoinData, Term, Unfold};
+use lus_core::testing::Builder;
+use lus_kernel::{Refusal, Why, check};
+
+/// The place of the one term a test breaks a rule with.
+pub const HERE: u32 = 1;
+
+/// The fixture program, and the order its globals were declared in, which is
+/// the order the kernel checks them in.
+pub struct Fx {
+    /// What makes the terms.
+    pub b: Builder,
+    /// `Nat`, with `zero` and `succ(* pred: Nat)`.
+    pub nat: TypeConId,
+    /// `zero`.
+    pub zero: CtorId,
+    /// `succ`.
+    pub succ: CtorId,
+    /// `unit` of `Unit`: a value of another type than `Nat`.
+    pub unit: CtorId,
+    /// `Empty`, with no constructor.
+    pub empty: TypeConId,
+    /// `Le(m: Nat, n: Nat)`: `m` is a parameter and `n` an index.
+    pub le: TypeConId,
+    /// `le_refl: Le(m, m)`.
+    pub le_refl: CtorId,
+    /// `Lt(m, n)`, the function that gives `Le(succ(m), n)`.
+    pub lt: GlobalId,
+    /// `Lex` of the prelude, over two tuples.
+    pub lex: TypeConId,
+    /// `NoSize`, an axiom.
+    pub no_size: GlobalId,
+    /// `Token`, a type declared with `axiom`: it has no size.
+    pub token: GlobalId,
+    /// `u64`, a type declared with `extern`: it has a size.
+    pub u64: GlobalId,
+    /// `Ptr`, an extern.
+    pub ptr: GlobalId,
+    /// `uninit` of `CellState(T)`.
+    pub uninit: CtorId,
+    /// `whole` of `Fraction`.
+    pub whole: CtorId,
+    /// `CellPerm(T, ptr, state, part)`, an axiom.
+    pub cell_perm: GlobalId,
+    order: Vec<GlobalId>,
+    erased: Vec<bool>,
+}
+
+impl Fx {
+    /// The fixture, with nothing of a test in it yet.
+    pub fn new() -> Fx {
+        let mut b = Builder::new();
+        let mut order = Vec::new();
+        let mut erased = Vec::new();
+
+        // Nat = type Nat { zero; succ(* pred: Nat); };
+        let nat = b.declare_type("Nat", &[], &[]);
+        let zero = b.declare_ctor(nat, "zero", &[], &[]);
+        let nat_ty = b.type_con(nat);
+        let pred = b.binder(Mark::Many, "pred", nat_ty);
+        let succ = b.declare_ctor(nat, "succ", &[pred], &[]);
+
+        // Unit = type { unit; }; Empty = type { };
+        let unit_ty = b.declare_type("Unit", &[], &[]);
+        let unit = b.declare_ctor(unit_ty, "unit", &[], &[]);
+        let empty = b.declare_type("Empty", &[], &[]);
+
+        // Le = type Le(m: Nat, n: Nat) {
+        //     le_refl: Le(m, m);
+        //     le_step(k: Nat, rest: Le(m, k)): Le(m, succ(k));
+        // };
+        let m = b.erased("m", nat_ty);
+        let n = b.erased("n", nat_ty);
+        let le = b.declare_type("Le", &[m], &[n]);
+        let m_in_refl = b.var(0);
+        let le_refl = b.declare_ctor(le, "le_refl", &[], &[m_in_refl]);
+        let k = b.erased("k", nat_ty);
+        // `rest` stands under [m, k].
+        let le_head = b.type_con(le);
+        let m_in_rest = b.var(1);
+        let k_in_rest = b.var(0);
+        let rest_ty = b.app(le_head, &[m_in_rest, k_in_rest]);
+        let rest = b.erased("rest", rest_ty);
+        // The result index stands under [m, k, rest].
+        let succ_head = b.ctor(succ);
+        let k_in_result = b.var(1);
+        let succ_k = b.app(succ_head, &[k_in_result]);
+        let _ = b.declare_ctor(le, "le_step", &[k, rest], &[succ_k]);
+
+        // Lt = function (m: Nat, n: Nat) -> Type { Le(succ(m), n); };
+        let sort = b.sort();
+        let lt_ty = b.pi(&[m, n], sort);
+        let succ_head = b.ctor(succ);
+        let m_in_lt = b.var(1);
+        let succ_m = b.app(succ_head, &[m_in_lt]);
+        let n_in_lt = b.var(0);
+        let le_head = b.type_con(le);
+        let lt_body = b.app(le_head, &[succ_m, n_in_lt]);
+        let lt_value = b.lam(&[m, n], lt_body);
+        let lt = b.define("Lt", lt_ty, lt_value);
+        order.push(lt);
+        // A function to `Type` is erased (`lang.md` 1.3, rule 3).
+        erased.push(true);
+
+        // Eq = type Eq(T: Type, left: T, right: T) { refl: Eq(T, left, left); };
+        let sort = b.sort();
+        let t = b.erased("T", sort);
+        let t_in_left = b.var(0);
+        let left = b.erased("left", t_in_left);
+        let t_in_right = b.var(1);
+        let right = b.erased("right", t_in_right);
+        let eq = b.declare_type("Eq", &[t, left], &[right]);
+        let left_in_refl = b.var(0);
+        let _ = b.declare_ctor(eq, "refl", &[], &[left_in_refl]);
+
+        // Lex = type (
+        //     A: Type, B: Type,
+        //     less_a: function (small: A, big: A) -> Type,
+        //     less_b: function (small: B, big: B) -> Type,
+        //     small: tuple (* first: A, * second: B),
+        //     big: tuple (* first: A, * second: B),
+        // ) {
+        //     lex_first(smaller: less_a(small.first, big.first));
+        //     lex_second(same: Eq(A, small.first, big.first),
+        //                smaller: less_b(small.second, big.second));
+        // };
+        let sort = b.sort();
+        let a_param = b.erased("A", sort);
+        let sort = b.sort();
+        let b_param = b.erased("B", sort);
+        let less_a = {
+            let a_small = b.var(1);
+            let small = b.erased("small", a_small);
+            let a_big = b.var(2);
+            let big = b.erased("big", a_big);
+            let sort = b.sort();
+            let ty = b.pi(&[small, big], sort);
+            b.erased("less_a", ty)
+        };
+        let less_b = {
+            let b_small = b.var(1);
+            let small = b.erased("small", b_small);
+            let b_big = b.var(2);
+            let big = b.erased("big", b_big);
+            let sort = b.sort();
+            let ty = b.pi(&[small, big], sort);
+            b.erased("less_b", ty)
+        };
+        // Under [A, B, less_a, less_b].
+        let small_param = {
+            let a = b.var(3);
+            let first = b.binder(Mark::Many, "first", a);
+            let b_ty = b.var(3);
+            let second = b.binder(Mark::Many, "second", b_ty);
+            let ty = b.tuple_ty(&[first, second]);
+            b.erased("small", ty)
+        };
+        // Under [A, B, less_a, less_b, small].
+        let big_param = {
+            let a = b.var(4);
+            let first = b.binder(Mark::Many, "first", a);
+            let b_ty = b.var(4);
+            let second = b.binder(Mark::Many, "second", b_ty);
+            let ty = b.tuple_ty(&[first, second]);
+            b.erased("big", ty)
+        };
+        let lex = b.declare_type(
+            "Lex",
+            &[a_param, b_param, less_a, less_b, small_param, big_param],
+            &[],
+        );
+        // Under [A, B, less_a, less_b, small, big].
+        let first_smaller = {
+            let less_a = b.var(3);
+            let small = b.var(1);
+            let small_first = b.proj(small, 0, "first");
+            let big = b.var(0);
+            let big_first = b.proj(big, 0, "first");
+            let ty = b.app(less_a, &[small_first, big_first]);
+            b.erased("smaller", ty)
+        };
+        let _ = b.declare_ctor(lex, "lex_first", &[first_smaller], &[]);
+        let same = {
+            let eq_head = b.type_con(eq);
+            let a = b.var(5);
+            let small = b.var(1);
+            let small_first = b.proj(small, 0, "first");
+            let big = b.var(0);
+            let big_first = b.proj(big, 0, "first");
+            let ty = b.app(eq_head, &[a, small_first, big_first]);
+            b.erased("same", ty)
+        };
+        // Under [A, B, less_a, less_b, small, big, same].
+        let second_smaller = {
+            let less_b = b.var(3);
+            let small = b.var(2);
+            let small_second = b.proj(small, 1, "second");
+            let big = b.var(1);
+            let big_second = b.proj(big, 1, "second");
+            let ty = b.app(less_b, &[small_second, big_second]);
+            b.erased("smaller", ty)
+        };
+        let _ = b.declare_ctor(lex, "lex_second", &[same, second_smaller], &[]);
+
+        // axiom NoSize: function (T: Type) -> Type;
+        let sort = b.sort();
+        let t = b.erased("T", sort);
+        let sort = b.sort();
+        let no_size_ty = b.pi(&[t], sort);
+        let no_size = b.axiom("NoSize", no_size_ty);
+        order.push(no_size);
+        // No runtime binder and a result with no size: runtime code may name
+        // it (`lang.md` 2.2).
+        erased.push(false);
+
+        // axiom Token: Type;
+        let sort = b.sort();
+        let token = b.axiom("Token", sort);
+        order.push(token);
+        erased.push(false);
+
+        // extern u64: Type;
+        let sort = b.sort();
+        let u64 = b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
+        order.push(u64);
+        erased.push(false);
+
+        // extern Ptr: function (T: Type) -> Type;
+        let sort = b.sort();
+        let t = b.erased("T", sort);
+        let sort = b.sort();
+        let ptr_ty = b.pi(&[t], sort);
+        let ptr = b.declare_global("Ptr", ptr_ty, None, Unfold::Transparent, GlobalKind::Extern);
+        order.push(ptr);
+        erased.push(false);
+
+        // CellState = type (T: Type) { uninit; init(value: T); };
+        let sort = b.sort();
+        let t = b.erased("T", sort);
+        let cell_state = b.declare_type("CellState", &[t], &[]);
+        let uninit = b.declare_ctor(cell_state, "uninit", &[], &[]);
+        let t_in_value = b.var(0);
+        let value = b.erased("value", t_in_value);
+        let init = b.declare_ctor(cell_state, "init", &[value], &[]);
+
+        // Fraction = type { whole; };
+        let fraction = b.declare_type("Fraction", &[], &[]);
+        let whole = b.declare_ctor(fraction, "whole", &[], &[]);
+
+        // axiom CellPerm: function (T: Type, ptr: Ptr(T), state: CellState(T),
+        //     part: Fraction) -> Type;
+        let sort = b.sort();
+        let t = b.erased("T", sort);
+        let ptr_head = b.global(ptr);
+        let t_in_ptr = b.var(0);
+        let ptr_of_t = b.app(ptr_head, &[t_in_ptr]);
+        let ptr_binder = b.erased("ptr", ptr_of_t);
+        let state_head = b.type_con(cell_state);
+        let t_in_state = b.var(1);
+        let state_of_t = b.app(state_head, &[t_in_state]);
+        let state = b.erased("state", state_of_t);
+        let fraction_ty = b.type_con(fraction);
+        let part = b.erased("part", fraction_ty);
+        let sort = b.sort();
+        let cell_perm_ty = b.pi(&[t, ptr_binder, state, part], sort);
+        let cell_perm = b.axiom("CellPerm", cell_perm_ty);
+        order.push(cell_perm);
+        erased.push(false);
+
+        let builtins = b.signature.builtins_mut();
+        builtins.nat = Some(nat);
+        builtins.zero = Some(zero);
+        builtins.succ = Some(succ);
+        builtins.le = Some(le);
+        builtins.lt = Some(lt);
+        builtins.eq = Some(eq);
+        builtins.lex = Some(lex);
+        builtins.no_size = Some(no_size);
+        builtins.u64_type = Some(u64);
+        builtins.ptr = Some(ptr);
+        builtins.cell_state = Some(cell_state);
+        builtins.uninit = Some(uninit);
+        builtins.init = Some(init);
+        builtins.cell_perm = Some(cell_perm);
+
+        Fx {
+            b,
+            nat,
+            zero,
+            succ,
+            unit,
+            empty,
+            le,
+            le_refl,
+            lt,
+            lex,
+            no_size,
+            token,
+            u64,
+            ptr,
+            uninit,
+            whole,
+            cell_perm,
+            order,
+            erased,
+        }
+    }
+
+    // ---- declarations ------------------------------------------------------
+
+    /// Declares a definition with a body, runtime or erased as `erased` says.
+    pub fn define(&mut self, name: &str, ty: TermId, body: TermId, erased: bool) -> GlobalId {
+        self.declare(name, ty, Some(body), GlobalKind::Def, erased)
+    }
+
+    /// Declares a global of any kind, in the order the kernel checks them.
+    pub fn declare(
+        &mut self,
+        name: &str,
+        ty: TermId,
+        body: Option<TermId>,
+        kind: GlobalKind,
+        erased: bool,
+    ) -> GlobalId {
+        let id = self
+            .b
+            .declare_global(name, ty, body, Unfold::Transparent, kind);
+        self.order.push(id);
+        self.erased.push(erased);
+        id
+    }
+
+    // ---- terms -------------------------------------------------------------
+
+    /// The same node again, at `HERE`. The node is copied, so the term it
+    /// stands for is the same, and only its place differs.
+    pub fn here(&mut self, term: TermId) -> TermId {
+        let Some(node) = self.b.store.term(term) else {
+            panic!("the store does not hold that term");
+        };
+        self.b.add_at(node, Origin(HERE))
+    }
+
+    /// A local variable, by de Bruijn index.
+    pub fn var(&mut self, ix: u32) -> TermId {
+        self.b.var(ix)
+    }
+
+    /// `Type`, at a level of its own.
+    pub fn sort(&mut self) -> TermId {
+        self.b.sort()
+    }
+
+    /// `Type` at a level the test chose.
+    pub fn sort_at(&mut self, level: LevelId) -> TermId {
+        self.b.add(Term::Sort(level))
+    }
+
+    /// The type `Nat`.
+    pub fn nat_ty(&mut self) -> TermId {
+        self.b.type_con(self.nat)
+    }
+
+    /// The type `u64`.
+    pub fn u64_ty(&mut self) -> TermId {
+        self.b.global(self.u64)
+    }
+
+    /// A closed `Nat` literal.
+    pub fn lit(&mut self, value: u64) -> TermId {
+        self.b.nat_lit(value)
+    }
+
+    /// A constructor with no argument.
+    pub fn ctor(&mut self, ctor: CtorId) -> TermId {
+        self.b.ctor(ctor)
+    }
+
+    /// A constructor applied to its type's parameters, then its fields.
+    pub fn ctor_app(&mut self, ctor: CtorId, args: &[TermId]) -> TermId {
+        let head = self.b.ctor(ctor);
+        self.b.app(head, args)
+    }
+
+    /// A type former applied to its parameters and indices.
+    pub fn type_app(&mut self, type_con: TypeConId, args: &[TermId]) -> TermId {
+        let head = self.b.type_con(type_con);
+        self.b.app(head, args)
+    }
+
+    /// A call of a global.
+    pub fn call(&mut self, global: GlobalId, args: &[TermId]) -> TermId {
+        let head = self.b.global(global);
+        self.b.app(head, args)
+    }
+
+    /// `succ(term)`.
+    pub fn succ_of(&mut self, term: TermId) -> TermId {
+        self.ctor_app(self.succ, &[term])
+    }
+
+    /// `Le(a, b)`.
+    pub fn le_of(&mut self, a: TermId, b: TermId) -> TermId {
+        self.type_app(self.le, &[a, b])
+    }
+
+    /// `Lt(a, b)`.
+    pub fn lt_of(&mut self, a: TermId, b: TermId) -> TermId {
+        self.call(self.lt, &[a, b])
+    }
+
+    /// `Ptr(t)`.
+    pub fn ptr_of(&mut self, t: TermId) -> TermId {
+        self.call(self.ptr, &[t])
+    }
+
+    /// `uninit`, as the state of a cell that holds a `t`.
+    pub fn uninit_of(&mut self, t: TermId) -> TermId {
+        self.ctor_app(self.uninit, &[t])
+    }
+
+    /// `CellPerm(t, ptr, state, whole)`.
+    pub fn whole_perm(&mut self, t: TermId, ptr: TermId, state: TermId) -> TermId {
+        let whole = self.b.ctor(self.whole);
+        self.call(self.cell_perm, &[t, ptr, state, whole])
+    }
+
+    /// A binder at `*`.
+    pub fn many(&mut self, name: &str, ty: TermId) -> Binder {
+        self.b.binder(Mark::Many, name, ty)
+    }
+
+    /// A binder at `1`.
+    pub fn one(&mut self, name: &str, ty: TermId) -> Binder {
+        self.b.binder(Mark::One, name, ty)
+    }
+
+    /// A binder at `0`.
+    pub fn erased(&mut self, name: &str, ty: TermId) -> Binder {
+        self.b.erased(name, ty)
+    }
+
+    /// A binder at the mark a test chose.
+    pub fn marked(&mut self, mark: Mark, name: &str, ty: TermId) -> Binder {
+        self.b.binder(mark, name, ty)
+    }
+
+    /// A `loop`: a `Fix` of kind `Loop`. It is applied to its first values
+    /// where it is written, which the caller does.
+    pub fn loop_fix(
+        &mut self,
+        name: &str,
+        state: &[Binder],
+        result: TermId,
+        body: TermId,
+        unfold: Unfold,
+    ) -> TermId {
+        self.b
+            .fix_of_kind(name, FixKind::Loop, state, result, body, unfold)
+    }
+
+    /// A decided hole, with the hypotheses it read and its evidence.
+    pub fn decided(
+        &mut self,
+        goal: TermId,
+        hypotheses: &[TermId],
+        evidence: Option<Evidence>,
+    ) -> TermId {
+        let hypotheses = self.b.store.add_terms(hypotheses);
+        let certificate = evidence.map(|evidence| self.b.store.add_evidence(evidence));
+        let id = self.b.store.add_decided(DecidedData {
+            goal,
+            hypotheses,
+            certificate,
+        });
+        self.b.add(Term::Decided(id))
+    }
+
+    /// The permission over a record in a cell, put together from the
+    /// permissions over its fields.
+    pub fn join(
+        &mut self,
+        record: TermId,
+        ptr: TermId,
+        state: TermId,
+        perms: &[TermId],
+        cells: &[u32],
+    ) -> TermId {
+        let perms = self.b.store.add_terms(perms);
+        let cells = self.b.store.add_numbers(cells);
+        let id = self.b.store.add_join(JoinData {
+            record,
+            ptr,
+            state,
+            perms,
+            cells,
+        });
+        self.b.add(Term::Join(id))
+    }
+
+    // ---- the answers of the checker ----------------------------------------
+
+    /// The answers a checker that is right about this program gives, as far
+    /// as the fixture can tell them: every binding at `*`, every loop state at
+    /// the mark its binder carries, the erased entries as each global was
+    /// declared, nothing that may not end, and no parameter marked positive.
+    /// A test changes what its program needs.
+    pub fn info(&self) -> CheckInfo {
+        let store = &self.b.store;
+        let mut let_marks = Vec::new();
+        while store.let_data(LetId::new(count(let_marks.len()))).is_some() {
+            let_marks.push(Mark::Many);
+        }
+        let mut loop_marks = Vec::new();
+        while let Some(fix) = store.fix_data(FixId::new(count(loop_marks.len()))) {
+            let marks = match fix.kind {
+                FixKind::Function => Vec::new(),
+                FixKind::Loop => store
+                    .telescope(fix.telescope)
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|binder| binder.mark)
+                    .collect(),
+            };
+            loop_marks.push(marks);
+        }
+        let signature = &self.b.signature;
+        let positive_params = (0..signature.type_con_count())
+            .map(|index| {
+                let params = signature
+                    .type_con(TypeConId::new(index))
+                    .map_or(0, |decl| store.telescope_len(decl.params));
+                vec![false; params as usize]
+            })
+            .collect();
+        CheckInfo {
+            let_marks,
+            loop_marks,
+            erased: self.erased.clone(),
+            may_not_end: vec![false; self.erased.len()],
+            positive_params,
+        }
+    }
+
+    /// What the kernel says of the whole program, globals in the order they
+    /// were declared.
+    pub fn run(&self, info: &CheckInfo) -> Result<(), Vec<Refusal>> {
+        check(&self.b.store, &self.b.signature, info, &self.order)
+    }
+
+    /// The program with the answers a test gives, and the global the rule is
+    /// broken in.
+    pub fn case(self, info: CheckInfo, global: GlobalId) -> Case {
+        Case {
+            fx: self,
+            info,
+            global,
+        }
+    }
+}
+
+/// A program a test built, the answers it gives with it, and the global that
+/// breaks the rule when one does.
+pub struct Case {
+    /// The program.
+    pub fx: Fx,
+    /// The answers of the checker, filled by hand.
+    pub info: CheckInfo,
+    /// The global the rule is broken in.
+    pub global: GlobalId,
+}
+
+impl Case {
+    /// The kernel refuses the program at `HERE` in the case's global, for
+    /// that reason.
+    pub fn refused(&self, why: Why) {
+        let expected = Refusal {
+            origin: Origin(HERE),
+            global: self.global,
+            why,
+        };
+        match self.fx.run(&self.info) {
+            Ok(()) => panic!("the kernel said yes, and should refuse with {expected:?}"),
+            Err(refusals) => assert!(
+                refusals.contains(&expected),
+                "the kernel should refuse with {expected:?}, and said {refusals:?}"
+            ),
+        }
+    }
+
+    /// The kernel says yes.
+    pub fn accepted(&self) {
+        assert_eq!(self.fx.run(&self.info), Ok(()));
+    }
+}
+
+/// A length as a `u32`, which is what an id is made from.
+fn count(length: usize) -> u32 {
+    u32::try_from(length).unwrap_or(u32::MAX)
+}

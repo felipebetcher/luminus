@@ -1,0 +1,249 @@
+//! Recursion and ending (`lang.md` 2.8, 2.14): a recursive call passes a
+//! piece of a parameter, a self name is never a value, a loop calls its name
+//! in tail position only, and the table of what may not end is closed under
+//! the rule of 2.8.
+
+use lus_core::ids::GlobalId;
+use lus_core::term::{FixKind, Unfold};
+use lus_kernel::Why;
+
+use crate::fixture::{Case, Fx};
+
+/// `function f(* n: Nat) -> Nat { match n { zero => zero, succ(p) => tail } }`
+/// with the `succ` branch a test writes, under [n, f, p].
+fn recursive(fx: &mut Fx, succ_body: impl FnOnce(&mut Fx) -> lus_core::ids::TermId) -> GlobalId {
+    let nat = fx.nat_ty();
+    let n = fx.many("n", nat);
+    let ty = fx.b.pi(&[n], nat);
+    let zero_body = fx.ctor(fx.zero);
+    let succ_body = succ_body(fx);
+    // The body of the `Fix` stands under [n, f].
+    let scrutinee = fx.var(1);
+    let motive = fx.nat_ty();
+    let body = fx.b.match_on(
+        scrutinee,
+        fx.nat,
+        motive,
+        &[(fx.zero, zero_body), (fx.succ, succ_body)],
+    );
+    let value =
+        fx.b.fix_of_kind("f", FixKind::Function, &[n], nat, body, Unfold::Transparent);
+    fx.define("f", ty, value, false)
+}
+
+// ---- a recursive call passes a piece -----------------------------------------
+
+/// `succ(p) => f(n)` against `succ(p) => f(p)`.
+fn on_itself(broken: bool) -> Case {
+    let mut fx = Fx::new();
+    let f = recursive(&mut fx, |fx| {
+        let itself = fx.var(1);
+        let arg = if broken { fx.var(2) } else { fx.var(0) };
+        let call = fx.b.app(itself, &[arg]);
+        fx.here(call)
+    });
+    let info = fx.info();
+    fx.case(info, f)
+}
+
+#[test]
+#[ignore = "the kernel does not check recursion yet"]
+fn a_call_on_the_parameter_itself_is_refused() {
+    on_itself(true).refused(Why::Recursion);
+}
+
+#[test]
+#[ignore = "the kernel does not check recursion yet"]
+fn a_call_on_a_piece_of_the_parameter_passes() {
+    on_itself(false).accepted();
+}
+
+// ---- a self name is not a value ----------------------------------------------
+
+/// `const_zero = function (* g: function (* x: Nat) -> Nat) -> Nat { zero; };`
+/// and `id = function (* x: Nat) -> Nat { x; };`, then `succ(p) =>
+/// const_zero(f)` against `succ(p) => const_zero(id)`.
+fn as_value(broken: bool) -> Case {
+    let mut fx = Fx::new();
+    let nat = fx.nat_ty();
+    let x = fx.many("x", nat);
+    let fun_ty = fx.b.pi(&[x], nat);
+    let g = fx.many("g", fun_ty);
+    let const_ty = fx.b.pi(&[g], nat);
+    let zero = fx.ctor(fx.zero);
+    let const_value = fx.b.lam(&[g], zero);
+    let const_zero = fx.define("const_zero", const_ty, const_value, false);
+    let x_use = fx.var(0);
+    let id_value = fx.b.lam(&[x], x_use);
+    let id = fx.define("id", fun_ty, id_value, false);
+    let f = recursive(&mut fx, |fx| {
+        let arg = if broken { fx.var(1) } else { fx.b.global(id) };
+        let arg = fx.here(arg);
+        fx.call(const_zero, &[arg])
+    });
+    let info = fx.info();
+    fx.case(info, f)
+}
+
+#[test]
+#[ignore = "the kernel does not check recursion yet"]
+fn a_self_name_passed_as_a_value_is_refused() {
+    as_value(true).refused(Why::Recursion);
+}
+
+#[test]
+#[ignore = "the kernel does not check recursion yet"]
+fn another_function_passed_as_a_value_passes() {
+    as_value(false).accepted();
+}
+
+// ---- a loop calls its name in tail position only -----------------------------
+
+/// `g: Nat = loop l(* i: Nat = zero) -> Nat unbounded { body };`, and the
+/// global that holds it. The body stands under [i, l]. The loop is at `HERE`
+/// when `mark_loop` asks for it.
+fn unbounded(
+    fx: &mut Fx,
+    mark_loop: bool,
+    body: impl FnOnce(&mut Fx) -> lus_core::ids::TermId,
+) -> GlobalId {
+    let nat = fx.nat_ty();
+    let i = fx.many("i", nat);
+    let body = body(fx);
+    let fix = fx.loop_fix("l", &[i], nat, body, Unfold::Opaque);
+    let fix = if mark_loop { fx.here(fix) } else { fix };
+    let zero = fx.ctor(fx.zero);
+    let value = fx.b.app(fix, &[zero]);
+    fx.define("g", nat, value, false)
+}
+
+/// `succ(l(i))` against `l(succ(i))`.
+fn tail(broken: bool) -> Case {
+    let mut fx = Fx::new();
+    let g = unbounded(&mut fx, false, |fx| {
+        let itself = fx.var(0);
+        let i = fx.var(1);
+        if broken {
+            let call = fx.b.app(itself, &[i]);
+            let call = fx.here(call);
+            fx.succ_of(call)
+        } else {
+            let next = fx.succ_of(i);
+            let call = fx.b.app(itself, &[next]);
+            fx.here(call)
+        }
+    });
+    let mut info = fx.info();
+    set(&mut info.may_not_end, g, true);
+    fx.case(info, g)
+}
+
+#[test]
+#[ignore = "the kernel does not check recursion yet"]
+fn a_loop_call_under_an_argument_is_refused() {
+    tail(true).refused(Why::Recursion);
+}
+
+#[test]
+#[ignore = "the kernel does not check recursion yet"]
+fn a_loop_call_in_tail_position_passes() {
+    tail(false).accepted();
+}
+
+// ---- the table of what may not end -------------------------------------------
+
+/// `g` holds an `unbounded` loop, and the table says `g` ends, against the
+/// table that says it may not. The loop is what the table has to see.
+fn loop_not_in_table(broken: bool) -> Case {
+    let mut fx = Fx::new();
+    let g = unbounded(&mut fx, true, |fx| {
+        let itself = fx.var(0);
+        let i = fx.var(1);
+        fx.b.app(itself, &[i])
+    });
+    let mut info = fx.info();
+    set(&mut info.may_not_end, g, !broken);
+    fx.case(info, g)
+}
+
+#[test]
+#[ignore = "the kernel does not check the table of what may not end yet"]
+fn a_definition_with_an_unbounded_loop_said_to_end_is_refused() {
+    let case = loop_not_in_table(true);
+    let g = case.global;
+    case.refused(Why::Ending(g));
+}
+
+#[test]
+#[ignore = "the kernel does not check the table of what may not end yet"]
+fn a_definition_with_an_unbounded_loop_said_not_to_end_passes() {
+    loop_not_in_table(false).accepted();
+}
+
+/// `z: Nat = zero;` with the table saying `z` may not end, against the table
+/// saying it ends. `z` has no loop and mentions nothing.
+fn needless_entry(broken: bool) -> Case {
+    let mut fx = Fx::new();
+    let nat = fx.nat_ty();
+    let zero = fx.ctor(fx.zero);
+    let zero = fx.here(zero);
+    let z = fx.define("z", nat, zero, false);
+    let mut info = fx.info();
+    set(&mut info.may_not_end, z, broken);
+    fx.case(info, z)
+}
+
+#[test]
+#[ignore = "the kernel does not check the table of what may not end yet"]
+fn a_definition_that_ends_said_not_to_is_refused() {
+    let case = needless_entry(true);
+    let z = case.global;
+    case.refused(Why::Ending(z));
+}
+
+#[test]
+#[ignore = "the kernel does not check the table of what may not end yet"]
+fn a_definition_that_ends_said_to_end_passes() {
+    needless_entry(false).accepted();
+}
+
+/// `g` holds an `unbounded` loop, the table says it may not end, and the
+/// table says it is erased, against the table that says it runs. What may
+/// not end is never erased (`lang.md` 2.8).
+fn erased_entry(broken: bool) -> Case {
+    let mut fx = Fx::new();
+    let nat = fx.nat_ty();
+    let i = fx.many("i", nat);
+    let itself = fx.var(0);
+    let i_use = fx.var(1);
+    let body = fx.b.app(itself, &[i_use]);
+    let fix = fx.loop_fix("l", &[i], nat, body, Unfold::Opaque);
+    let zero = fx.ctor(fx.zero);
+    let value = fx.b.app(fix, &[zero]);
+    let value = fx.here(value);
+    let g = fx.define("g", nat, value, broken);
+    let mut info = fx.info();
+    set(&mut info.may_not_end, g, true);
+    fx.case(info, g)
+}
+
+#[test]
+#[ignore = "the kernel does not check the table of what may not end yet"]
+fn an_erased_definition_that_may_not_end_is_refused() {
+    let case = erased_entry(true);
+    let g = case.global;
+    case.refused(Why::Ending(g));
+}
+
+#[test]
+#[ignore = "the kernel does not check the table of what may not end yet"]
+fn a_runtime_definition_that_may_not_end_passes() {
+    erased_entry(false).accepted();
+}
+
+/// Sets the entry of a global in a table by global.
+fn set(table: &mut [bool], global: GlobalId, value: bool) {
+    if let Some(entry) = table.get_mut(global.index() as usize) {
+        *entry = value;
+    }
+}
