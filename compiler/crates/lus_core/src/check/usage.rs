@@ -176,10 +176,6 @@ struct Slot {
     origin: Origin,
     /// Uses that the first value of a loop would make (`lang.md` 2.14).
     pending: Vec<Pending>,
-    /// What the neutral branches inside the body of a binding used of it. They
-    /// are no part of the join that gives the binding its mark (`lang.md` 1.2),
-    /// so they are read once usage inference has determined that mark.
-    excess: Vec<Tree>,
 }
 
 /// The uses the first value of a state variable that is only passed on would
@@ -212,7 +208,8 @@ struct ActiveLoop {
 enum Flow {
     /// The value of the term is a value.
     Normal,
-    /// Control never gets past the term: the neutral element of the join.
+    /// Control never gets past the term. What the path read up to there
+    /// counts, and what it left unused is excused (`lang.md` 2.6).
     Neutral,
 }
 
@@ -353,7 +350,6 @@ impl<'a> Walk<'a> {
             name,
             origin,
             pending: Vec::new(),
-            excess: Vec::new(),
         });
         level
     }
@@ -367,7 +363,6 @@ impl<'a> Walk<'a> {
             name,
             origin,
             pending: Vec::new(),
-            excess: Vec::new(),
         });
         level
     }
@@ -894,7 +889,6 @@ impl<'a> Walk<'a> {
         // control never gets past, which `lang.md` 2.6 excuses.
         let reported = keep_of(leaves, flow);
         self.report_leaves(&slot, &reported, mark);
-        self.report_kept_excess(&slot, level, &ty, mark, rec)?;
         set_let_mark(self.info, id, mark);
 
         let before = self.binding_origin;
@@ -1076,57 +1070,6 @@ impl<'a> Walk<'a> {
         let leaves = self.leaves_of(&slot.tree, level, &ty, rec)?;
         let leaves = keep_of(leaves, flow);
         self.report_leaves(&slot, &leaves, mark);
-        Ok(())
-    }
-
-    /// The same for the binders around a branch that control never gets past.
-    /// Its counts are no part of the join (`lang.md` 1.2), so what it used is
-    /// read out of them here, where the branch stands.
-    fn report_excess(&mut self, delta: &[Tree], rec: u32) -> Result<(), CoreError> {
-        if !self.report {
-            return Ok(());
-        }
-        for (at, tree) in delta.iter().enumerate() {
-            if tree.is_empty() {
-                continue;
-            }
-            let level = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
-            // A binding has no mark yet. Usage inference gets it from the join
-            // (`lang.md` 1.2),
-            // which these uses are no part of, so they wait for that mark
-            // instead of being read against one the binding does not have.
-            if self.locals.mark(level).is_none() {
-                match self.slots.get_mut(at) {
-                    Some(slot) => slot.excess.push(tree.clone()),
-                    None => return Err(CoreError::BadId),
-                }
-                continue;
-            }
-            let slot = self.slots.get(at).cloned().ok_or(CoreError::BadId)?;
-            let ty = self.locals.ty(level).cloned().ok_or(CoreError::BadId)?;
-            let leaves = self.leaves_of(tree, level, &ty, rec)?;
-            let leaves = keep_of(leaves, Flow::Neutral);
-            let mark = slot.mark;
-            self.report_leaves(&slot, &leaves, mark);
-        }
-        Ok(())
-    }
-
-    /// Reports what the neutral branches inside the body of a binding used of
-    /// it, once usage inference has given the binding its mark (`lang.md` 1.2).
-    fn report_kept_excess(
-        &mut self,
-        slot: &Slot,
-        level: Lvl,
-        ty: &Value,
-        mark: Mark,
-        rec: u32,
-    ) -> Result<(), CoreError> {
-        for tree in &slot.excess {
-            let leaves = self.leaves_of(tree, level, ty, rec)?;
-            let leaves = keep_of(leaves, Flow::Neutral);
-            self.report_leaves(slot, &leaves, mark);
-        }
         Ok(())
     }
 
@@ -1528,9 +1471,10 @@ impl<'a> Walk<'a> {
 
     // ---- `match` -----------------------------------------------------------
 
-    /// A `match` (`lang.md` 1.2 and 2.6). Each branch is counted apart and the branches
-    /// are joined leaf by leaf; a branch that control never gets past is the
-    /// neutral element of that join.
+    /// A `match` (`lang.md` 1.2 and 2.6). Each branch is counted apart and the
+    /// branches are joined leaf by leaf; a branch that control never gets past
+    /// joins what it used, and what it left unused is the identity of the
+    /// join.
     fn match_on(
         &mut self,
         id: MatchId,
@@ -1592,14 +1536,14 @@ impl<'a> Walk<'a> {
         }
         let width = self.slots.len();
         let mut joined: Option<(Vec<Tree>, Origin)> = None;
+        // Control gets past the `match` when it gets past one branch of it.
+        let mut flows = Flow::Neutral;
         for branch in &written {
             let stands = self.origin_of(branch.body);
             let (delta, flow) = self.branch(data, branch, path, mark, reads, origin, scale, rec)?;
-            if flow == Flow::Neutral {
-                self.report_excess(&delta, rec)?;
-                continue;
-            }
+            let delta = excuse(delta, flow, rec)?;
             joined = Some(self.fold(joined, delta, stands, rec)?);
+            flows = either(flows, flow);
         }
         if let Some(default) = data.default {
             // A catch-all does not take the value apart: the elaborator wrote
@@ -1610,20 +1554,20 @@ impl<'a> Walk<'a> {
             let flow = self.count(default, scale, rec)?;
             let delta = self.take_trees(width);
             self.put_trees(saved);
-            if flow == Flow::Normal {
-                joined = Some(self.fold(joined, delta, stands, rec)?);
-            } else {
-                self.report_excess(&delta, rec)?;
+            let delta = excuse(delta, flow, rec)?;
+            joined = Some(self.fold(joined, delta, stands, rec)?);
+            flows = either(flows, flow);
+        }
+        // A branch that never returns is a path like any other up to where
+        // control stops (`lang.md` 2.6), so what the join gives is added to
+        // the path before the `match` whether or not control gets past it.
+        // A `match` with no branch has nothing to add.
+        if let Some((trees, _)) = joined {
+            for (slot, tree) in self.slots.iter_mut().zip(trees) {
+                slot.tree = slot.tree.combine(&tree, How::Add, rec)?;
             }
         }
-        let Some((trees, _)) = joined else {
-            // Control never gets past a `match` that has nothing to run.
-            return Ok(Flow::Neutral);
-        };
-        for (slot, tree) in self.slots.iter_mut().zip(trees) {
-            slot.tree = slot.tree.combine(&tree, How::Add, rec)?;
-        }
-        Ok(Flow::Normal)
+        Ok(flows)
     }
 
     /// Joins one more branch into what the branches before it gave.
@@ -1716,7 +1660,6 @@ impl<'a> Walk<'a> {
                 name: names.get(at).copied().unwrap_or(Name(0)),
                 origin,
                 pending: Vec::new(),
-                excess: Vec::new(),
             });
         }
     }
@@ -1817,6 +1760,24 @@ fn set_loop_marks(info: &mut CheckInfo, id: FixId, marks: Vec<Mark>) {
     }
     if let Some(slot) = info.loop_marks.get_mut(at) {
         *slot = marks;
+    }
+}
+
+/// What a branch used of the binders around it, as the join reads it. A
+/// branch that control never gets past is excused what it left unused, and
+/// only that (`lang.md` 2.6).
+fn excuse(delta: Vec<Tree>, flow: Flow, rec: u32) -> Result<Vec<Tree>, CoreError> {
+    match flow {
+        Flow::Normal => Ok(delta),
+        Flow::Neutral => delta.iter().map(|tree| tree.excused(rec)).collect(),
+    }
+}
+
+/// Whether control gets past one of two branches.
+fn either(left: Flow, right: Flow) -> Flow {
+    match (left, right) {
+        (Flow::Neutral, Flow::Neutral) => Flow::Neutral,
+        _ => Flow::Normal,
     }
 }
 
@@ -2009,6 +1970,30 @@ mod tests {
         // A leaf whose fields are erased and that is used anyway: no mark
         // fits, and `Many` is what reports it.
         assert_eq!(smallest_mark(&[leaf(Count::One, Mark::Erased)]), Mark::Many);
+    }
+
+    #[test]
+    fn control_gets_past_a_match_when_it_gets_past_one_branch() {
+        assert_eq!(either(Flow::Neutral, Flow::Neutral), Flow::Neutral);
+        assert_eq!(either(Flow::Neutral, Flow::Normal), Flow::Normal);
+        assert_eq!(either(Flow::Normal, Flow::Neutral), Flow::Normal);
+        assert_eq!(either(Flow::Normal, Flow::Normal), Flow::Normal);
+    }
+
+    #[test]
+    fn only_a_branch_that_never_returns_is_excused_what_it_left_unused() {
+        let mut used = Tree::new();
+        let once = Uses::once(Count::One, Origin(1), None);
+        assert!(used.add_at(&[], &once, 0).is_ok());
+        let delta = vec![used.clone(), Tree::new()];
+        assert_eq!(excuse(delta.clone(), Flow::Normal, 0), Ok(delta.clone()));
+        let excused = excuse(delta, Flow::Neutral, 0).unwrap_or_default();
+        let totals: Vec<Count> = excused.iter().map(|tree| tree.total_at(&[])).collect();
+        assert_eq!(totals, vec![Count::One, Count::Excused]);
+        assert_eq!(
+            excuse(vec![used], Flow::Neutral, MAX_DEPTH),
+            Err(CoreError::TooDeep)
+        );
     }
 
     #[test]

@@ -30,6 +30,11 @@ pub enum Count {
     One,
     /// More than once, or a number the checker cannot pin down.
     Many,
+    /// Never, on a path that control never gets past. Such a path does not
+    /// have to consume what it leaves unused (`lang.md` 2.6), so this is the
+    /// identity of the join, of the sum and of the greater, and it fits every
+    /// mark.
+    Excused,
 }
 
 impl Count {
@@ -39,9 +44,11 @@ impl Count {
     }
 
     /// The `x` table of `lang.md` 1.1: this count inside a position of that
-    /// multiplicity.
+    /// multiplicity. An excused count stays excused, since the path it stands
+    /// on still never returns, whatever position it stands in.
     pub fn times(self, mark: Mark) -> Count {
         match (self, mark) {
+            (Count::Excused, _) => Count::Excused,
             (Count::Zero, _) | (_, Mark::Erased) => Count::Zero,
             (Count::One, Mark::One) => Count::One,
             _ => Count::Many,
@@ -51,18 +58,29 @@ impl Count {
     /// Two branches of a `match`, leaf by leaf: the same count stays, two that
     /// differ give `Many` (`lang.md` 1.1 and 2.6).
     pub fn join(self, other: Count) -> Count {
-        if self == other { self } else { Count::Many }
+        match (self, other) {
+            (Count::Excused, any) | (any, Count::Excused) => any,
+            _ if self == other => self,
+            _ => Count::Many,
+        }
     }
 
     /// The greater of two counts, which is what "on every path" asks for when
     /// the marks of a loop are raised (`lang.md` 2.14).
     pub fn greater(self, other: Count) -> Count {
-        if self >= other { self } else { other }
+        match (self, other) {
+            (Count::Excused, any) | (any, Count::Excused) => any,
+            _ if self >= other => self,
+            _ => other,
+        }
     }
 
     /// Whether a binder of that mark takes this count: `0` needs `Zero`, `1`
     /// needs `One`, `*` takes any (`lang.md` 1.1).
     pub fn fits(self, mark: Mark) -> bool {
+        if self == Count::Excused {
+            return true;
+        }
         match mark {
             Mark::Erased => self == Count::Zero,
             Mark::One => self == Count::One,
@@ -76,6 +94,7 @@ impl Count {
             Count::Zero => "0 times",
             Count::One => "once",
             Count::Many => "more than once",
+            Count::Excused => "0 times, on a path that never returns",
         }
     }
 }
@@ -87,6 +106,7 @@ impl std::ops::Add for Count {
 
     fn add(self, other: Count) -> Count {
         match (self, other) {
+            (Count::Excused, any) | (any, Count::Excused) => any,
             (Count::Zero, any) | (any, Count::Zero) => any,
             _ => Count::Many,
         }
@@ -169,10 +189,16 @@ impl Uses {
     /// inside one body, while the walk counts the body of a `Let` before its
     /// value and the body of a loop before its first values.
     pub fn add(&self, other: &Uses) -> Uses {
+        if let Some(kept) = self.beside_excused(other) {
+            return kept;
+        }
         let count = self.count + other.count;
         let first = earlier(self.first, other.first);
+        let twice = twice_on_one_path(self, other).or_else(|| twice_on_one_path(other, self));
         let blame = if count != Count::Many {
             None
+        } else if twice.is_some() {
+            twice
         } else {
             let (late, early) = if self.stands() >= other.stands() {
                 (self, other)
@@ -196,6 +222,19 @@ impl Uses {
         }
     }
 
+    /// The other side, as it is, when one of two counts is excused: an
+    /// excused count is the identity of every way two counts are put together,
+    /// and it carries no place of its own.
+    fn beside_excused(&self, other: &Uses) -> Option<Uses> {
+        if self.count == Count::Excused {
+            Some(other.clone())
+        } else if other.count == Count::Excused {
+            Some(self.clone())
+        } else {
+            None
+        }
+    }
+
     /// Where an error about this count stands, when there is one to stand at.
     fn stands(&self) -> Option<Origin> {
         self.blame.as_ref().map(|blame| blame.at).or(self.first)
@@ -205,6 +244,9 @@ impl Uses {
     /// a disagreement stands where the value is not used, and names a place
     /// where it is, so the diagnostic can name the path.
     pub fn join(&self, other: &Uses, left: Origin, right: Origin) -> Uses {
+        if let Some(kept) = self.beside_excused(other) {
+            return kept;
+        }
         let first = earlier(self.first, other.first);
         if self.count == other.count {
             return Uses {
@@ -215,7 +257,7 @@ impl Uses {
         }
         let used_here = |uses: &Uses| {
             uses.first
-                .map(|at| vec![(at, "used here")])
+                .map(|at| vec![(at, USED_HERE)])
                 .unwrap_or_default()
         };
         let blame = if self.count == Count::Zero {
@@ -255,6 +297,9 @@ impl Uses {
     /// `lang.md` 2.14. No error is reported out of those iterations, so the trace
     /// of the greater side is enough.
     pub fn greater(&self, other: &Uses) -> Uses {
+        if let Some(kept) = self.beside_excused(other) {
+            return kept;
+        }
         if self.count >= other.count {
             self.clone()
         } else {
@@ -266,8 +311,12 @@ impl Uses {
     /// error names when the scaling is what made the count too many.
     pub fn times(&self, mark: Mark, note: Option<(Origin, &'static str)>) -> Uses {
         let count = self.count.times(mark);
-        if count == Count::Zero {
-            return Uses::none();
+        if matches!(count, Count::Zero | Count::Excused) {
+            return Uses {
+                count,
+                first: None,
+                blame: None,
+            };
         }
         let blame = if count != Count::Many {
             None
@@ -286,6 +335,42 @@ impl Uses {
             blame,
         }
     }
+}
+
+/// What a place is to the error that names it.
+const USED_HERE: &str = "used here";
+const FIRST_USE: &str = "first use";
+
+/// The error of a count that two branches disagree on, one of them not using
+/// the value and the other using it once, beside one more use on the same
+/// path. The branch that did not use it now uses it once, which is no error;
+/// the other uses it twice. So the error stands at the later of the two uses
+/// on that path, and names the earlier one, as for any two uses side by side
+/// (`lang.md` 1.1).
+fn twice_on_one_path(joined: &Uses, single: &Uses) -> Option<Blame> {
+    let blame = joined
+        .blame
+        .as_ref()
+        .filter(|blame| blame.made == Made::Join)?;
+    if single.count != Count::One || single.blame.is_some() {
+        return None;
+    }
+    let there = single.first?;
+    let used = blame
+        .related
+        .iter()
+        .find(|(_, what)| *what == USED_HERE)
+        .map(|(at, _)| *at)?;
+    let (at, before) = if used >= there {
+        (used, there)
+    } else {
+        (there, used)
+    };
+    Some(Blame {
+        at,
+        made: Made::Use,
+        related: vec![(before, FIRST_USE)],
+    })
 }
 
 /// The earlier of two places, which is the first use. Origins are made in
@@ -307,7 +392,7 @@ fn related_of(late: &Uses, early: &Uses, at: Origin) -> Vec<(Origin, &'static st
         }
     };
     if let Some(earliest) = early.first {
-        name(earliest, "first use");
+        name(earliest, FIRST_USE);
     }
     for blame in late.blame.iter().chain(early.blame.iter()) {
         for (origin, what) in &blame.related {
@@ -373,7 +458,30 @@ impl Tree {
 
     /// True when nothing has been counted anywhere in the tree.
     pub fn is_empty(&self) -> bool {
-        self.rest.count == Count::Zero && self.fields.is_empty()
+        matches!(self.rest.count, Count::Zero | Count::Excused) && self.fields.is_empty()
+    }
+
+    /// The uses of a path that control never gets past (`lang.md` 2.6): every
+    /// node it left at `Zero` is excused, and every node it did use stands as
+    /// it is.
+    pub fn excused(&self, rec: u32) -> Result<Tree, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        let mut fields = Vec::with_capacity(self.fields.len());
+        for (number, tree) in &self.fields {
+            fields.push((*number, tree.excused(next)?));
+        }
+        let rest = match self.rest.count {
+            Count::Zero => Uses {
+                count: Count::Excused,
+                first: None,
+                blame: None,
+            },
+            _ => self.rest.clone(),
+        };
+        Ok(Tree { rest, fields })
     }
 
     /// The count of a path, the fields it does not reach standing for the
@@ -515,35 +623,49 @@ fn combine_uses(left: &Uses, right: &Uses, how: How) -> Uses {
 mod tests {
     use super::*;
 
-    const COUNTS: [Count; 3] = [Count::Zero, Count::One, Count::Many];
+    /// The three counts of `lang.md` 1.1, then the count of a path that never
+    /// returns (`lang.md` 2.6). Every table below has a row and a column for
+    /// each, and its first three rows and columns are those of `lang.md` 1.1.
+    const COUNTS: [Count; 4] = [Count::Zero, Count::One, Count::Many, Count::Excused];
     const MARKS: [Mark; 3] = [Mark::Erased, Mark::One, Mark::Many];
 
-    /// The `+` table of `lang.md` 1.1, every pair.
-    #[test]
-    fn counts_add_by_the_table() {
-        let table = [
-            [Count::Zero, Count::One, Count::Many],
-            [Count::One, Count::Many, Count::Many],
-            [Count::Many, Count::Many, Count::Many],
-        ];
+    /// Reads a table of counts over every pair of counts.
+    fn check_table(table: [[Count; 4]; 4], put: fn(Count, Count) -> Count, what: &str) {
         for (row, left) in COUNTS.iter().enumerate() {
             for (column, right) in COUNTS.iter().enumerate() {
                 assert_eq!(
-                    Some(*left + *right),
+                    Some(put(*left, *right)),
                     table.get(row).and_then(|row| row.get(column)).copied(),
-                    "{left:?} + {right:?}"
+                    "{left:?} {what} {right:?}"
                 );
             }
         }
     }
 
-    /// The `x` table of `lang.md` 1.1, every pair.
+    /// The `+` table of `lang.md` 1.1, every pair, and an excused count
+    /// that adds nothing to what stands beside it.
+    #[test]
+    fn counts_add_by_the_table() {
+        use Count::{Excused, Many, One, Zero};
+        let table = [
+            [Zero, One, Many, Zero],
+            [One, Many, Many, One],
+            [Many, Many, Many, Many],
+            [Zero, One, Many, Excused],
+        ];
+        check_table(table, |left, right| left + right, "+");
+    }
+
+    /// The `x` table of `lang.md` 1.1, every pair. An excused count stays
+    /// excused in any position.
     #[test]
     fn a_count_in_a_position_multiplies_by_the_table() {
+        use Count::{Excused, Many, One, Zero};
         let table = [
-            [Count::Zero, Count::Zero, Count::Zero],
-            [Count::Zero, Count::One, Count::Many],
-            [Count::Zero, Count::Many, Count::Many],
+            [Zero, Zero, Zero],
+            [Zero, One, Many],
+            [Zero, Many, Many],
+            [Excused, Excused, Excused],
         ];
         for (row, count) in COUNTS.iter().enumerate() {
             for (column, mark) in MARKS.iter().enumerate() {
@@ -582,12 +704,13 @@ mod tests {
         assert_eq!(Count::of(Mark::Many), Count::Many);
     }
 
+    /// What each mark takes, and an excused count that every mark takes.
     #[test]
     fn a_binder_takes_the_counts_of_its_mark_and_no_other() {
         let fitting = [
-            (Mark::Erased, [true, false, false]),
-            (Mark::One, [false, true, false]),
-            (Mark::Many, [true, true, true]),
+            (Mark::Erased, [true, false, false, true]),
+            (Mark::One, [false, true, false, true]),
+            (Mark::Many, [true, true, true, true]),
         ];
         for (mark, row) in fitting {
             for (at, count) in COUNTS.iter().enumerate() {
@@ -600,29 +723,32 @@ mod tests {
         }
     }
 
+    /// The join of `lang.md` 1.1 and 2.6: the same count stays, two that
+    /// differ give `Many`, and an excused count is the other one.
     #[test]
     fn branches_that_agree_keep_their_count_and_others_give_many() {
-        for left in COUNTS {
-            for right in COUNTS {
-                let joined = left.join(right);
-                if left == right {
-                    assert_eq!(joined, left);
-                } else {
-                    assert_eq!(joined, Count::Many);
-                }
-            }
-        }
+        use Count::{Excused, Many, One, Zero};
+        let table = [
+            [Zero, Many, Many, Zero],
+            [Many, One, Many, One],
+            [Many, Many, Many, Many],
+            [Zero, One, Many, Excused],
+        ];
+        check_table(table, Count::join, "join");
     }
 
+    /// The greater of two counts (`lang.md` 2.14), with an excused count
+    /// below every other.
     #[test]
     fn the_greater_count_is_the_one_further_from_zero() {
-        for left in COUNTS {
-            for right in COUNTS {
-                let greater = left.greater(right);
-                assert!(greater >= left && greater >= right);
-                assert!(greater == left || greater == right);
-            }
-        }
+        use Count::{Excused, Many, One, Zero};
+        let table = [
+            [Zero, One, Many, Zero],
+            [One, One, Many, One],
+            [Many, Many, Many, Many],
+            [Zero, One, Many, Excused],
+        ];
+        check_table(table, Count::greater, "greater");
     }
 
     #[test]
@@ -630,6 +756,64 @@ mod tests {
         assert_eq!(Count::Zero.text(), "0 times");
         assert_eq!(Count::One.text(), "once");
         assert_eq!(Count::Many.text(), "more than once");
+        assert_eq!(
+            Count::Excused.text(),
+            "0 times, on a path that never returns"
+        );
+    }
+
+    /// An excused count joined, added or compared with a use gives that use,
+    /// with its place, and never a place of its own.
+    #[test]
+    fn an_excused_count_is_never_a_blame() {
+        let excused = Uses {
+            count: Count::Excused,
+            first: None,
+            blame: None,
+        };
+        let once = Uses::once(Count::One, Origin(4), None);
+        for other in [&once, &Uses::none(), &excused] {
+            assert_eq!(&excused.add(other), other);
+            assert_eq!(&other.add(&excused), other);
+            assert_eq!(&excused.join(other, Origin(1), Origin(2)), other);
+            assert_eq!(&other.join(&excused, Origin(1), Origin(2)), other);
+            assert_eq!(&excused.greater(other), other);
+            assert_eq!(&other.greater(&excused), other);
+        }
+        assert_eq!(excused.times(Mark::Many, None), excused);
+    }
+
+    /// A path that never returns excuses what it left unused and keeps what
+    /// it used, at every node of the tree.
+    #[test]
+    fn excusing_a_tree_keeps_its_uses_and_excuses_the_rest() {
+        let mut tree = Tree::new();
+        assert!(tree.add_at(&[1], &use_at(Count::One, 3), 0).is_ok());
+        let excused = tree
+            .excused(0)
+            .expect("a tree that shallow is not too deep");
+        assert_eq!(excused.total_at(&[1]), Count::One);
+        assert_eq!(excused.total_at(&[0]), Count::Excused);
+        assert_eq!(excused.total_at(&[]), Count::Excused);
+        assert!(Tree::new().excused(0).is_ok_and(|tree| tree.is_empty()));
+        assert_eq!(Tree::new().excused(MAX_DEPTH), Err(CoreError::TooDeep));
+        // Joined with a branch that returns, the excused tree gives way where
+        // it used nothing and disagrees where it did.
+        let mut other = Tree::new();
+        assert!(other.add_at(&[0], &use_at(Count::One, 5), 0).is_ok());
+        let joined = excused
+            .combine(
+                &other,
+                How::Join {
+                    left: Origin(10),
+                    right: Origin(20),
+                },
+                0,
+            )
+            .expect("a tree that shallow is not too deep");
+        assert_eq!(joined.total_at(&[0]), Count::One);
+        assert_eq!(joined.total_at(&[1]), Count::Many);
+        assert_eq!(joined.total_at(&[2]), Count::Zero);
     }
 
     // ---- the tree ----------------------------------------------------------
@@ -709,6 +893,37 @@ mod tests {
         assert_eq!(beside.blame.map(|blame| blame.made), Some(Made::Join));
         let twice = use_at(Count::One, 1).add(&use_at(Count::One, 2));
         assert_eq!(twice.blame.map(|blame| blame.made), Some(Made::Use));
+    }
+
+    /// A branch that uses the value once beside one that does not, with one
+    /// more use before the `match`: the path of the first branch uses it twice,
+    /// so the error stands at the later of those two uses, whichever side of
+    /// the sum the `match` is on (`lang.md` 1.1).
+    #[test]
+    fn a_disagreement_beside_one_more_use_is_two_uses_on_the_path_that_used_it() {
+        let joined = use_at(Count::One, 5).join(&Uses::none(), Origin(10), Origin(20));
+        let before = use_at(Count::One, 3);
+        for both in [joined.add(&before), before.add(&joined)] {
+            assert_eq!(both.count, Count::Many);
+            assert_eq!(
+                both.blame,
+                Some(Blame {
+                    at: Origin(5),
+                    made: Made::Use,
+                    related: vec![(Origin(3), "first use")],
+                })
+            );
+        }
+        // A use after the branch is the later one.
+        let after = use_at(Count::One, 7);
+        assert_eq!(
+            joined.add(&after).blame,
+            Some(Blame {
+                at: Origin(7),
+                made: Made::Use,
+                related: vec![(Origin(5), "first use")],
+            })
+        );
     }
 
     #[test]

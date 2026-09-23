@@ -1173,7 +1173,9 @@ fn two_branches(s: &mut Setup, d_ix: u32, lost: TermId, kept: TermId, motive: Te
 
 /// A neutral branch reads an erased binder, and
 /// that is the third erased kind: a branch control never gets past excuses a
-/// value it did not use and nothing else.
+/// value it did not use and nothing else. Its read is joined with the branch
+/// that does not read the binder, as two branches of any `match` are, so the
+/// count is the one of two branches that disagree.
 #[test]
 fn a_neutral_branch_that_reads_an_erased_binder_is_the_third_kind() {
     let mut s = Setup::new();
@@ -1194,7 +1196,7 @@ fn a_neutral_branch_that_reads_an_erased_binder_is_the_third_kind() {
     let path = run.path("x", &[]);
     assert_eq!(shows(only(&errors), "path"), &path);
     assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Erased));
-    assert_eq!(shows(error, "count"), &Datum::Text("once"));
+    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
 }
 
 #[test]
@@ -1346,36 +1348,12 @@ fn drained_twice(s: &mut Setup, d_ix: u32, y_ix: u32, i_ix: u32) -> TermId {
     two_branches(s, d_ix, lost, kept, motive)
 }
 
-/// What an error says, with every name spelled out, so that two runs can be
-/// read against each other.
-fn readable(run: &Run, error: &UsageError) -> String {
-    let data: Vec<String> = error
-        .error
-        .data
-        .iter()
-        .map(|(key, datum)| match datum {
-            Datum::Path(base, fields) => {
-                let mut out = format!("{key}: {}", run.s.b.text(*base));
-                for field in fields {
-                    out.push('.');
-                    out.push_str(&run.s.b.text(*field));
-                }
-                out
-            }
-            other => format!("{key}: {other:?}"),
-        })
-        .collect();
-    format!(
-        "{:?} at {:?} {:?} {data:?} {:?}",
-        error.error.code, error.error.origin, error.kind, error.error.related
-    )
-}
-
-/// A path of a binding that a neutral branch uses twice is refused like any
-/// other: the mark inferred for it was read off the join, which those uses
-/// are no part of.
+/// A branch control never gets past is a path like any other up to where
+/// control stops (`lang.md` 2.6), so a path of a binding that such a branch
+/// uses twice makes the binding `*` (`lang.md` 1.2). Its value is then needed
+/// many times, and the owned name in it is the error, which names the binding.
 #[test]
-fn a_binding_a_neutral_branch_uses_twice_is_refused_like_a_binder() {
+fn a_binding_a_neutral_branch_uses_twice_is_many() {
     // y = box_up(h); match d { one => { gone = drain(y.heap, y.heap, spin(i));
     // match gone {} }, two(n) => keep(y.heap) }
     let mut s = Setup::new();
@@ -1391,29 +1369,34 @@ fn a_binding_a_neutral_branch_uses_twice_is_refused_like_a_binder() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 61, None);
-    let path = run.path("y", &["heap"]);
-    assert_eq!(shows(only(&errors), "path"), &path);
+    let path = run.path("h", &[]);
+    assert_eq!(shows(error, "path"), &path);
     assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::One));
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
-    assert_eq!(error.error.related, vec![(Origin(60), "first use")]);
-    // The binding is still owned: the join that gave it that mark holds only
-    // the branch that runs. The `gone` of the neutral block is the first `Let`.
-    assert_eq!(run.let_mark(1), Some(Mark::One));
+    assert_eq!(error.error.related, vec![(Origin(50), "the binding")]);
+    // The `gone` of the neutral block is the first `Let`.
+    assert_eq!(run.let_mark(1), Some(Mark::Many));
+}
 
-    // The same program with `y` as a parameter says the same thing.
+/// A parameter at `1` that a neutral branch uses twice is refused at the
+/// second use, as on any path (`lang.md` 1.1).
+#[test]
+fn a_parameter_a_neutral_branch_uses_twice_is_refused_at_the_second_use() {
     let mut s = Setup::new();
     let y = s.b.binder(Mark::One, "y", s.box_ty);
     let d = s.b.binder(Mark::Many, "d", s.two_ty);
     let i = s.b.binder(Mark::Many, "i", s.num);
     let body = drained_twice(&mut s, 1, 2, 0);
     let body = s.b.lam(&[y, d, i], body);
-    let mut other = Run::of(s);
-    let found = other.errors(body);
-    assert_eq!(
-        readable(&other, only(&found)),
-        readable(&run, only(&errors))
-    );
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 61, None);
+    let path = run.path("y", &["heap"]);
+    assert_eq!(shows(error, "path"), &path);
+    assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::One));
+    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
+    assert_eq!(error.error.related, vec![(Origin(60), "first use")]);
 }
 
 /// In a neutral block a binding nothing reads is erased, so what

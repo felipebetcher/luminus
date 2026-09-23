@@ -1,0 +1,20 @@
+// The same with a real resource. The heap is closed once before the `match`
+// and once more in the branch that never returns, which would free it twice
+// on that path before `abort` (lang.md 2.6). A branch that never returns is
+// excused only what it leaves unused.
+//
+// The error stands at the second use, and the marker is on that line.
+
+import effects (World, open_heap, close_heap, abort);
+
+main = function (1 world: World) -> World {
+    (world, heap) = open_heap(world);
+    closed = close_heap(world, heap);
+    yes(_) = 1 < 2 else {
+        no(_) => {
+            again = close_heap(closed, heap);   //~ ERROR LUS4001
+            match abort(again, 1) {};
+        },
+    };
+    closed;
+};

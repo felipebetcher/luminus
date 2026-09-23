@@ -587,3 +587,142 @@ fn the_real_prelude_and_machine_leave_no_hole_open() {
         assert!(out.is_empty(), "{name} has an open hole: {out}");
     }
 }
+
+// ---- a branch that never returns --------------------------------------------
+
+/// Checks one file against the real library, and gives the status, what
+/// `lus check` wrote and what `lus dump core` wrote of it.
+fn check_on_the_library(name: &str, text: &str) -> (u8, String, String) {
+    let dir = scratch(name);
+    let file = dir.join("main.lus");
+    write(&file, text);
+    let library = lus_testkit::repo_root()
+        .join("std")
+        .to_string_lossy()
+        .into_owned();
+    let file = file.to_string_lossy().into_owned();
+    let (status, out, err) = call(&["check", "--root", &library, &file]);
+    let (_, dump, _) = call(&["dump", "core", "--root", &library, &file]);
+    (status, format!("{out}{err}"), dump)
+}
+
+/// A type with two constructors and a function that consumes one of its
+/// values, so that a use of it is one use at `1` (`lang.md` 1.1).
+const FLAG: &str = "\
+import effects (World, puts, abort);
+Flag = type { up; down; };
+make = function (* n: u64) -> Flag {
+    match n == 3 {
+        yes(_) => up,
+        no(_) => down,
+    };
+};
+spend = function (1 world: World, 1 flag: Flag) -> World {
+    match flag {
+        up => puts(world, \"up\"),
+        down => puts(world, \"down\"),
+    };
+};
+";
+
+#[test]
+fn a_value_read_only_on_the_branch_that_never_returns_is_many() {
+    // `flag` is read once on the `no` path, which ends in `abort`, and not
+    // on the `yes` path, which returns. What a branch that never returns reads
+    // is a use on its path (`lang.md` 2.6), so the paths disagree and the
+    // binding is `*` (`lang.md` 1.2), not `0`.
+    let text = format!(
+        "{FLAG}main = function (1 world: World) -> World {{
+    flag = make(3);
+    yes(_) = 1 < 2 else {{
+        no(_) => match abort(spend(world, flag), 1) {{}},
+    }};
+    world;
+}};
+"
+    );
+    let (status, out, dump) = check_on_the_library("never_returns_read_only_there", &text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert!(dump.contains("flag: * Flag = make(3)"), "{dump}");
+}
+
+#[test]
+fn a_value_read_once_on_each_path_is_one() {
+    // Once on the path that returns and once on the one that ends in
+    // `abort`: exactly one use on every path is `1` (`lang.md` 1.2).
+    let text = format!(
+        "{FLAG}main = function (1 world: World) -> World {{
+    flag = make(3);
+    yes(_) = 1 < 2 else {{
+        no(_) => match abort(spend(world, flag), 1) {{}},
+    }};
+    spend(world, flag);
+}};
+"
+    );
+    let (status, out, dump) = check_on_the_library("never_returns_read_on_both", &text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert!(dump.contains("flag: 1 Flag = make(3)"), "{dump}");
+}
+
+#[test]
+fn a_value_the_branch_that_never_returns_leaves_unused_stays_one() {
+    // The `no` path ends in `abort` and does not read `flag`: that is the one
+    // thing such a branch is excused (`lang.md` 2.6), so the join is the
+    // `yes` path alone, and `flag` is `1`. This is the shape of
+    // `some(v) = found else { none => match abort(world, 1) {} };`.
+    let text = format!(
+        "{FLAG}main = function (1 world: World) -> World {{
+    flag = make(3);
+    yes(_) = 1 < 2 else {{
+        no(_) => match abort(world, 1) {{}},
+    }};
+    spend(world, flag);
+}};
+"
+    );
+    let (status, out, dump) = check_on_the_library("never_returns_leaves_unused", &text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert!(dump.contains("flag: 1 Flag = make(3)"), "{dump}");
+}
+
+#[test]
+fn a_tuple_taken_apart_on_the_way_to_abort_is_one() {
+    // Each destructuring binding is a `match` whose one branch is the rest of
+    // the block (`lang.md` 2.7), and here the rest ends in `abort`. The tuple
+    // is taken apart once on that path, so its binding is `1` and its value
+    // is computed: `push` really runs.
+    let text = "\
+import effects (World, puts, open_heap, abort);
+import vec (Vec);
+
+main = function (1 world: World) -> World {
+    (world, heap) = open_heap(world);
+    (heap, made) = vec.new(heap, 4, T: u64);
+    some(vector) = made else {
+        none => match abort(puts(world, \"out of memory\"), 1) {},
+    };
+    (heap, pushed) = vec.push(heap, vector, 7);
+    ok(vector) = pushed else {
+        error((vector, item, same)) => match abort(puts(world, \"full\"), 1) {},
+    };
+    (count, count_ok, vector) = vec.size(vector);
+    world = match count == 1 {
+        yes(_) => puts(world, \"one\"),
+        no(_) => puts(world, \"not one\"),
+    };
+    match abort(world, 0) {};
+};
+";
+    let (status, out, dump) = check_on_the_library("never_returns_push", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert!(
+        dump.contains("_'2: 1 tuple (1 heap: Heap, 1 pushed: Pushed("),
+        "{dump}"
+    );
+    assert!(!dump.contains(": 0 tuple"), "{dump}");
+}

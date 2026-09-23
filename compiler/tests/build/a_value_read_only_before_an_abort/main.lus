@@ -1,0 +1,33 @@
+// Values read only on the way to `abort`.
+//
+// The program ends in a `match` with no branch on what `abort` returns, so
+// control never gets past it. Up to there it is a path like any other
+// (lang.md 2.6): what it reads is a use, and counts in the marks that
+// lang.md 1.2 infers.
+//
+// `found + 7` gives the sum and a fact about it as a tuple (lang.md 3.1), and
+// `limit` takes that tuple apart. Everything after it is the one branch of
+// that `match`, and that branch never returns. The tuple is read once on its
+// path, so it is `1` and it is computed; the `no` branch above leaves early
+// and never reaches it.
+//
+// It prints `start` and `three`, and exits with 0.
+
+import effects (World, puts, abort);
+
+start = function (1 world: World, * n: u64) -> tuple (1 world: World, * found: u64) {
+    (puts(world, "start"), n);
+};
+
+main = function (1 world: World) -> World {
+    (world, found) = start(world, 3);
+    yes(small) = found < 5 else {
+        no(_) => puts(world, "large"),
+    };
+    limit = found + 7;
+    world = match limit == 10 {
+        yes(_) => puts(world, "three"),
+        no(_) => puts(world, "other"),
+    };
+    match abort(world, 0) { };
+};

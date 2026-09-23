@@ -1,0 +1,11 @@
+error[LUS4001]: usage of `name` does not match its binder: `world` is used more than once, and its binder says `1`
+  --> compiler/tests/check/fail/a_value_consumed_before_a_branch_that_never_returns_and_in_it/main.lus:14:35
+   |
+14 |         no(_) => match abort(puts(world, "b"), 1) {},   //~ ERROR LUS4001
+   |                                   ^^^^^
+   = path: world
+   = mark: 1
+   = count: more than once
+note: first use
+  --> compiler/tests/check/fail/a_value_consumed_before_a_branch_that_never_returns_and_in_it/main.lus:12:17
+1 error
