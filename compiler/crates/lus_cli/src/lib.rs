@@ -17,8 +17,10 @@ mod output;
 
 use std::io::Write;
 
+use lus_core::ids::GlobalId;
 use lus_diag::diagnostic::{Diagnostic, sort};
 use lus_diag::source::SourceMap;
+use lus_diag::span::Span;
 use lus_elab::top::{Elaboration, elaborate};
 use lus_elab::{DiskFiles, ModuleState, Session, collect, load};
 use lus_syntax::intern::Interner;
@@ -189,8 +191,8 @@ enum OneFile {
 }
 
 /// `lus check`: finds the modules of the run, names their top level, checks
-/// the types of every definition, and prints the diagnostics to standard
-/// output in the order of the modules.
+/// the types of every definition, runs the kernel on those with no error,
+/// and prints the diagnostics to standard output in the order of the modules.
 fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let mut clock = Clock::new();
     let session = session_of(&check.roots, &check.paths);
@@ -203,8 +205,11 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
     // A hole the checker could not decide is the error of the definition it
     // stands in (`lang.md` section 3), so it is already among the errors of
     // the run.
-    let passes = lus_elab::passes::run(&mut run);
+    let mut passes = lus_elab::passes::run(&mut run);
     clock.lap("passes over the core");
+    let refused = kernel(&session, &run, &passes);
+    passes.extend(refused);
+    clock.lap("kernel");
     let diags = all_diagnostics(&session, &run, passes);
     output::write_diagnostics(out, &diags, &session.sources, check.format);
     clock.lap("output");
@@ -258,6 +263,76 @@ impl Clock {
         }
         let _ = writeln!(err, "time total: {:.1} ms", total.as_secs_f64() * 1000.0);
     }
+}
+
+/// Runs the kernel after the passes, on every global of the run that had no
+/// error, and gives one LUS7001 for each refusal. `passes` are the errors of
+/// the passes; with those of the earlier phases they say which globals had
+/// an error.
+fn kernel(session: &Session, run: &Elaboration, passes: &[Diagnostic]) -> Vec<Diagnostic> {
+    let earlier: Vec<&Diagnostic> = session
+        .diagnostics()
+        .iter()
+        .chain(run.diagnostics())
+        .chain(passes)
+        .collect();
+    let globals: Vec<GlobalId> = run
+        .declared()
+        .iter()
+        .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
+        .filter(|global| had_no_error(session, run, &earlier, *global))
+        .collect();
+    let cx = run.ctx().cx();
+    match lus_kernel::check(cx.store(), cx.signature(), run.check_info(), &globals) {
+        Ok(()) => Vec::new(),
+        Err(refusals) => {
+            let global_name = build::qualified_names(session, run);
+            refusals
+                .iter()
+                .map(|refusal| lowering::kernel_refusal(session, run, &global_name, refusal))
+                .collect()
+        }
+    }
+}
+
+/// True when no error of the run is about the definition a global belongs
+/// to: it did not fail in phase 2, and no error stands inside its statements.
+/// One definition gives one error (`lang.md` section 8), so a definition with
+/// an error is not given to the kernel. A global whose definition cannot be
+/// found is checked only when the run had no error at all.
+fn had_no_error(
+    session: &Session,
+    run: &Elaboration,
+    earlier: &[&Diagnostic],
+    global: GlobalId,
+) -> bool {
+    if earlier.is_empty() {
+        return true;
+    }
+    let Some(item) = lowering::item_of(run, global) else {
+        return false;
+    };
+    if run.failed(item) {
+        return false;
+    }
+    let (Some(module), Some(found)) = (
+        session.module(item.module),
+        session.items(item.module).get(item.index as usize),
+    ) else {
+        return false;
+    };
+    let spans: Vec<Span> = found
+        .declaration
+        .into_iter()
+        .chain([found.definition])
+        .map(|stmt| module.ast.stmt_span(stmt))
+        .collect();
+    !earlier.iter().any(|diag| {
+        diag.loc.file == module.file
+            && spans
+                .iter()
+                .any(|span| span.start <= diag.loc.span.start && diag.loc.span.end <= span.end)
+    })
 }
 
 /// The errors of every phase in the one order a run reports them: the modules

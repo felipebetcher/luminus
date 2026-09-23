@@ -1,8 +1,8 @@
 //! `lus build`, `lus run` and `lus dump rir`: a checked program lowered to the
 //! runtime IR, and from there through LLVM IR and `clang` to an executable.
 //!
-//! The three share one path up to the runtime IR: every error of `check`
-//! stops it, then `main` is found among the definitions of the file, then
+//! The three share one path up to the runtime IR: every error of `check`,
+//! a refusal of the kernel among them, stops it, then `main` is found among the definitions of the file, then
 //! the lowering runs from it (`lang.md` 5). Every diagnostic goes to standard
 //! error, since standard output is the program's under `run` and the text of
 //! the IR under `dump rir`.
@@ -26,7 +26,9 @@ use lus_diag::span::Loc;
 use lus_elab::{Elaboration, Session, elaborate};
 
 use crate::args::{Build, Entry, Format};
-use crate::{Clock, Settings, all_diagnostics, files, not_checked, output, session_of, status};
+use crate::{
+    Clock, Settings, all_diagnostics, files, kernel, not_checked, output, session_of, status,
+};
 
 /// How long `lus run` lets a program run. The driver needs a limit; this one
 /// is a year, which no program run by hand reaches.
@@ -181,8 +183,13 @@ fn lowered(
     }
     let mut run = elaborate(&session);
     clock.lap("types and holes");
-    let passes = lus_elab::passes::run(&mut run);
+    let mut passes = lus_elab::passes::run(&mut run);
     clock.lap("passes over the core");
+    // Only what the kernel accepted is compiled: a refusal is an error of the
+    // run like any other, and stops the build below.
+    let refused = kernel(&session, &run, &passes);
+    passes.extend(refused);
+    clock.lap("kernel");
     let diags = all_diagnostics(&session, &run, passes);
     let skipped = not_checked(&session, &run);
     let trouble = !session.input_errors().is_empty();
@@ -262,7 +269,10 @@ fn main_of(
 
 /// The qualified name of every global, `module.name`, by its number. The
 /// lowering names the functions of the program from these.
-fn qualified_names(session: &Session, run: &Elaboration) -> impl Fn(GlobalId) -> String + use<> {
+pub(crate) fn qualified_names(
+    session: &Session,
+    run: &Elaboration,
+) -> impl Fn(GlobalId) -> String + use<> {
     let signature = run.ctx().cx().signature();
     let mut qualified = vec![String::new(); signature.global_count() as usize];
     for declared in run.declared() {

@@ -339,6 +339,7 @@ fn timings_prints_the_time_of_each_phase_to_standard_error() {
             "modules and names",
             "types and holes",
             "passes over the core",
+            "kernel",
             "output",
             "total"
         ],
@@ -779,6 +780,7 @@ fn timings_on_build_prints_the_phases_of_check_and_then_the_back_end() {
             "modules and names",
             "types and holes",
             "passes over the core",
+            "kernel",
             "lower",
             "emit",
             "clang",

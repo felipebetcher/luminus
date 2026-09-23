@@ -2,8 +2,8 @@
 //!
 //! A code never changes and is never used again. The first digit is the phase:
 //! 0 syntax, 1 names and modules, 2 types, 3 holes, 4 usage, 5 recursion,
-//! 6 layout. The test at the end of this file reads the table of `lang.md` and
-//! is how the reference and the compiler stay in sync.
+//! 6 layout, 7 the kernel. The test at the end of this file reads the table of
+//! `lang.md` and is how the reference and the compiler stay in sync.
 
 use std::fmt;
 
@@ -133,6 +133,9 @@ codes! {
     /// A lambda with runtime captures, or a parameter of function type, put
     /// in a field, a result or a loop state, where only a code address fits.
     FUNCTION_VALUE_WITH_CAPTURES_STORED = 6007, "a function value with captures is stored or returned";
+    /// A definition the checker accepted and the kernel, the second checker
+    /// over the core, refused. It is a bug in the compiler.
+    KERNEL_REFUSES_A_DEFINITION = 7001, "the kernel refuses a definition the checker accepted";
     /// Something of the language that this compiler does not check yet.
     NOT_BUILT_YET = 9001, "this compiler cannot check this yet";
     /// A term deeper than the checker goes.
@@ -199,6 +202,7 @@ mod tests {
         assert_eq!(MAIN_HAS_THE_WRONG_TYPE.to_string(), "LUS6005");
         assert_eq!(EXTERN_SYMBOL_HAS_TWO_C_TYPES.to_string(), "LUS6006");
         assert_eq!(FUNCTION_VALUE_WITH_CAPTURES_STORED.to_string(), "LUS6007");
+        assert_eq!(KERNEL_REFUSES_A_DEFINITION.to_string(), "LUS7001");
     }
 
     #[test]

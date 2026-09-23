@@ -1,0 +1,251 @@
+//! The kernel's values: what a term evaluates to, with de Bruijn levels and
+//! closures. They are simpler than the checker's: no glued forms, no
+//! metavariables, and a stuck `match` is an elimination waiting in a spine.
+
+use std::rc::Rc;
+
+use lus_core::ids::{CtorId, DecidedId, FixId, GlobalId, Ix, Lvl, MatchId, Name, StrId};
+use lus_core::ids::{TelescopeId, TermId, TypeConId};
+use num_bigint::BigUint;
+
+use crate::level::Level;
+
+/// A value, shared. Cloning one copies a pointer.
+#[derive(Clone, Debug)]
+pub struct Value(Rc<ValueKind>);
+
+impl Value {
+    /// A value of this shape.
+    pub fn new(kind: ValueKind) -> Self {
+        Value(Rc::new(kind))
+    }
+
+    /// The shape of the value.
+    pub fn kind(&self) -> &ValueKind {
+        &self.0
+    }
+}
+
+/// The shapes a value takes. Functions and tuples are n-ary, as the terms
+/// are (`lang.md` 2.3).
+#[derive(Debug)]
+pub enum ValueKind {
+    /// A variable, with the eliminations waiting on it.
+    Var(Lvl, Spine),
+    /// A global with no body, an opaque one, or a transparent one not unfolded
+    /// yet, with the eliminations waiting on it.
+    Global(GlobalId, Spine),
+    /// `Type` at a node of the kernel's level graph.
+    Sort(Level),
+    /// A function type: its binders, and the result under all of them.
+    Pi(Telescope, Closure),
+    /// A function: its binders, and the body under all of them.
+    Lam(Telescope, Closure),
+    /// A tuple type, with its self name when it has one (`lang.md` 2.13).
+    TupleTy(Telescope, Option<Name>),
+    /// A tuple, every field, the erased ones too. Its type is not kept: the
+    /// kernel typed it already.
+    Tuple(Vec<Value>),
+    /// A type former applied to its parameters and then its indices.
+    TypeCon(TypeConId, Vec<Value>),
+    /// A constructor applied to the parameters of its type and then its
+    /// fields.
+    Ctor(CtorId, Vec<Value>),
+    /// A closed natural number, in binary (`lang.md` 2.12).
+    Nat(BigUint),
+    /// A machine integer.
+    U64(u64),
+    /// A string literal.
+    Str(StrId),
+    /// A local function or loop that is opaque or not unfolded yet, in the
+    /// environment it was made in, with the eliminations waiting on it.
+    Fix(FixId, Env, Spine),
+    /// A decided hole, with the eliminations waiting on it. Its goal is
+    /// closed, so it needs no environment.
+    Decided(DecidedId, Spine),
+    /// A permission over a record in a cell, put together from the
+    /// permissions over its fields (`lang.md` 2.10).
+    Join(Rc<Joined>),
+}
+
+/// The eliminations waiting on a stuck head, first one first.
+pub type Spine = Vec<Elim>;
+
+/// One elimination of a spine.
+#[derive(Clone, Debug)]
+pub enum Elim {
+    /// A call with every argument.
+    App(Vec<Value>),
+    /// The field of that number.
+    Proj(u32),
+    /// A `match` that waits on its scrutinee, with the environment its motive
+    /// and branches are under.
+    Match(MatchId, Env),
+}
+
+/// A term under an environment: the body of a function or a function type.
+#[derive(Clone, Debug)]
+pub struct Closure {
+    /// The values of the variables the term mentions from outside.
+    pub env: Env,
+    /// The term.
+    pub term: TermId,
+}
+
+/// A telescope under an environment: the binders of a function, a function
+/// type or a tuple type, each type under the ones before it.
+#[derive(Clone, Debug)]
+pub struct Telescope {
+    /// The values of the variables the binders mention from outside.
+    pub env: Env,
+    /// The binders.
+    pub id: TelescopeId,
+}
+
+/// The parts of a `Join` as values.
+#[derive(Debug)]
+pub struct Joined {
+    /// The type of the record the cell holds.
+    pub record: Value,
+    /// The address of the cell.
+    pub ptr: Value,
+    /// The state of the cell.
+    pub state: Value,
+    /// One permission for each field that occupies a cell, in field order.
+    pub perms: Vec<Value>,
+    /// The number of the field each permission stands for.
+    pub cells: Vec<u32>,
+}
+
+/// An environment: the value of each variable in scope, the last bound first.
+/// It is a shared list, so extending one keeps the other and two closures
+/// made in one scope share it.
+#[derive(Clone, Debug, Default)]
+pub struct Env(Option<Rc<EnvCell>>);
+
+/// One variable of an environment and the ones bound before it.
+#[derive(Debug)]
+struct EnvCell {
+    value: Value,
+    rest: Env,
+    len: u32,
+}
+
+impl Env {
+    /// The environment with no variable.
+    pub fn new() -> Self {
+        Env(None)
+    }
+
+    /// This environment with one more variable, bound last.
+    pub fn push(&self, value: Value) -> Self {
+        let len = self.len().saturating_add(1);
+        Env(Some(Rc::new(EnvCell {
+            value,
+            rest: self.clone(),
+            len,
+        })))
+    }
+
+    /// How many variables are in scope.
+    pub fn len(&self) -> u32 {
+        self.0.as_ref().map_or(0, |cell| cell.len)
+    }
+
+    /// True when no variable is in scope.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
+    /// The value of the variable that the index `ix` means, or `None` when it
+    /// reaches past the environment.
+    pub fn get(&self, ix: Ix) -> Option<&Value> {
+        let mut at = self.0.as_deref()?;
+        for _ in 0..ix.0 {
+            at = at.rest.0.as_deref()?;
+        }
+        Some(&at.value)
+    }
+
+    /// True when the two are the same environment, not two equal ones. This is
+    /// the identity the cache of `whnf` keys on.
+    pub fn same(&self, other: &Env) -> bool {
+        match (&self.0, &other.0) {
+            (None, None) => true,
+            (Some(one), Some(two)) => Rc::ptr_eq(one, two),
+            _ => false,
+        }
+    }
+}
+
+// A long environment dropped by the default recursive `Drop` would use one
+// frame of stack for each variable, so the list is taken apart in a loop.
+impl Drop for Env {
+    fn drop(&mut self) {
+        let mut next = self.0.take();
+        while let Some(cell) = next {
+            match Rc::try_unwrap(cell) {
+                Ok(mut cell) => next = cell.rest.0.take(),
+                Err(_) => break,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn number(n: u64) -> Value {
+        Value::new(ValueKind::U64(n))
+    }
+
+    fn read(value: Option<&Value>) -> Option<u64> {
+        match value?.kind() {
+            ValueKind::U64(n) => Some(*n),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn an_index_counts_from_the_last_variable_bound() {
+        let env = Env::new().push(number(0)).push(number(1)).push(number(2));
+        assert_eq!(env.len(), 3);
+        assert_eq!(read(env.get(Ix(0))), Some(2));
+        assert_eq!(read(env.get(Ix(2))), Some(0));
+        assert!(env.get(Ix(3)).is_none());
+        assert!(Env::new().get(Ix(0)).is_none());
+        assert!(Env::new().is_empty());
+    }
+
+    #[test]
+    fn pushing_keeps_the_environment_it_extends() {
+        let base = Env::new().push(number(5));
+        let longer = base.push(number(6));
+        assert_eq!(base.len(), 1);
+        assert_eq!(longer.len(), 2);
+        assert_eq!(read(base.get(Ix(0))), Some(5));
+        assert_eq!(read(longer.get(Ix(1))), Some(5));
+    }
+
+    #[test]
+    fn two_environments_are_the_same_only_when_shared() {
+        let one = Env::new().push(number(1));
+        let copy = one.clone();
+        let other = Env::new().push(number(1));
+        assert!(one.same(&copy));
+        assert!(!one.same(&other));
+        assert!(Env::new().same(&Env::new()));
+        assert!(!one.same(&Env::new()));
+    }
+
+    #[test]
+    fn a_long_environment_is_dropped_without_a_deep_stack() {
+        let mut env = Env::new();
+        for n in 0..200_000 {
+            env = env.push(number(n));
+        }
+        assert_eq!(env.len(), 200_000);
+        drop(env);
+    }
+}
