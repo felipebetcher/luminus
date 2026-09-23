@@ -3,7 +3,7 @@
 //! in tail position only, and the table of what may not end is closed under
 //! the rule of 2.8.
 
-use lus_core::ids::GlobalId;
+use lus_core::ids::{CtorId, GlobalId, TypeConId};
 use lus_core::term::{FixKind, Unfold};
 use lus_kernel::Why;
 
@@ -148,6 +148,133 @@ fn a_loop_call_under_an_argument_is_refused() {
 #[ignore = "the kernel does not check recursion yet"]
 fn a_loop_call_in_tail_position_passes() {
     tail(false).accepted();
+}
+
+// ---- a `decreases` loop recurses on its fuel ---------------------------------
+
+/// `View = type View(n: Nat) { at_zero: View(zero); at_succ(* k: Nat):
+/// View(succ(k)); };` and `view = function (* n: Nat) -> View(n)`. Taking a
+/// `View(i)` apart teaches the branch that `i` is `succ(k)` (`lang.md` 2.6).
+fn view(fx: &mut Fx) -> (TypeConId, CtorId, CtorId, GlobalId) {
+    let nat = fx.nat_ty();
+    let index = fx.erased("n", nat);
+    let view = fx.b.declare_type("View", &[], &[index]);
+    let zero = fx.ctor(fx.zero);
+    let at_zero = fx.b.declare_ctor(view, "at_zero", &[], &[zero]);
+    let k = fx.many("k", nat);
+    let k_in_result = fx.var(0);
+    let succ_k = fx.succ_of(k_in_result);
+    let at_succ = fx.b.declare_ctor(view, "at_succ", &[k], &[succ_k]);
+
+    // function (* n: Nat) -> View(n) {
+    //     match n as s return View(s) { zero => at_zero, succ(k) => at_succ(k) };
+    // }
+    let n = fx.many("n", nat);
+    let n_in_result = fx.var(0);
+    let result = fx.type_app(view, &[n_in_result]);
+    let ty = fx.b.pi(&[n], result);
+    let s = fx.var(0);
+    let motive = fx.type_app(view, &[s]);
+    let zero_body = fx.ctor(at_zero);
+    let k_use = fx.var(0);
+    let succ_body = fx.ctor_app(at_succ, &[k_use]);
+    let scrutinee = fx.var(0);
+    let body = fx.b.match_on(
+        scrutinee,
+        fx.nat,
+        motive,
+        &[(fx.zero, zero_body), (fx.succ, succ_body)],
+    );
+    let value = fx.b.lam(&[n], body);
+    let global = fx.define("view", ty, value, false);
+    (view, at_zero, at_succ, global)
+}
+
+/// `g = function (* n: Nat, f0: Acc(Nat, Lt, n)) -> Nat { loop l(* i: Nat =
+/// n, fuel: Acc(Nat, Lt, i) = f0) -> Nat { acc(below) = fuel; v = view(i);
+/// match v { at_zero => zero, at_succ(k) => l(i, fuel) } } }`, the loop a
+/// `decreases i` is sugar for (`lang.md` 2.14), against the call
+/// `l(k, below(k, le_refl(succ(k))))`. The fuel itself is no piece of the
+/// fuel; `below(..)` is.
+fn on_fuel(broken: bool) -> Case {
+    let mut fx = Fx::new();
+    let (view_ty, at_zero, at_succ, view) = view(&mut fx);
+    let nat = fx.nat_ty();
+    let less = fx.b.global(fx.lt);
+
+    // The binders of `g`: [n, f0].
+    let n = fx.many("n", nat);
+    let n_in_f0 = fx.var(0);
+    let f0_ty = fx.type_app(fx.acc_type, &[nat, less, n_in_f0]);
+    let f0 = fx.erased("f0", f0_ty);
+    let ty = fx.b.pi(&[n, f0], nat);
+
+    // The state of the loop: [i, fuel].
+    let i = fx.many("i", nat);
+    let i_in_fuel = fx.var(0);
+    let fuel_ty = fx.type_app(fx.acc_type, &[nat, less, i_in_fuel]);
+    let fuel = fx.erased("fuel", fuel_ty);
+
+    // The call, under [i, fuel, l, below, v, k].
+    let itself = fx.var(3);
+    let call = if broken {
+        let i_use = fx.var(5);
+        let fuel_use = fx.var(4);
+        fx.b.app(itself, &[i_use, fuel_use])
+    } else {
+        let k = fx.var(0);
+        let succ_k = fx.succ_of(k);
+        let proof = fx.ctor_app(fx.le_refl, &[succ_k]);
+        let below = fx.var(2);
+        let next_fuel = fx.b.app(below, &[k, proof]);
+        fx.b.app(itself, &[k, next_fuel])
+    };
+    let call = fx.here(call);
+
+    // match v { at_zero => zero, at_succ(k) => call }, under [i, fuel, l,
+    // below, v].
+    let zero_body = fx.ctor(fx.zero);
+    let v_use = fx.var(0);
+    let motive = fx.nat_ty();
+    let on_view = fx.b.match_on(
+        v_use,
+        view_ty,
+        motive,
+        &[(at_zero, zero_body), (at_succ, call)],
+    );
+    // v: View(i) = view(i), under [i, fuel, l, below].
+    let i_in_v = fx.var(3);
+    let v_ty = fx.type_app(view_ty, &[i_in_v]);
+    let i_arg = fx.var(3);
+    let v_value = fx.call(view, &[i_arg]);
+    let with_v = fx.b.let_in("v", v_ty, v_value, on_view);
+    // acc(below) = fuel, under [i, fuel, l].
+    let fuel_use = fx.var(1);
+    let motive = fx.nat_ty();
+    let body =
+        fx.b.match_on(fuel_use, fx.acc_type, motive, &[(fx.acc, with_v)]);
+
+    let fix = fx.loop_fix("l", &[i, fuel], nat, body, Unfold::Transparent);
+    // The first values, under [n, f0].
+    let n_use = fx.var(1);
+    let f0_use = fx.var(0);
+    let looped = fx.b.app(fix, &[n_use, f0_use]);
+    let value = fx.b.lam(&[n, f0], looped);
+    let g = fx.define("g", ty, value, false);
+    let info = fx.info();
+    fx.case(info, g)
+}
+
+#[test]
+#[ignore = "the kernel does not check recursion yet"]
+fn a_decreases_loop_that_passes_its_fuel_itself_is_refused() {
+    on_fuel(true).refused(Why::Recursion);
+}
+
+#[test]
+#[ignore = "the kernel does not check recursion yet"]
+fn a_decreases_loop_that_passes_a_piece_of_its_fuel_passes() {
+    on_fuel(false).accepted();
 }
 
 // ---- the table of what may not end -------------------------------------------

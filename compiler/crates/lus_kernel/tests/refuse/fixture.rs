@@ -55,6 +55,10 @@ pub struct Fx {
     pub whole: CtorId,
     /// `CellPerm(T, ptr, state, part)`, an axiom.
     pub cell_perm: GlobalId,
+    /// `Acc(T, less, x)`, the fuel of a `decreases` (`lang.md` 2.8).
+    pub acc_type: TypeConId,
+    /// `acc(below)`, its one constructor.
+    pub acc: CtorId,
     order: Vec<GlobalId>,
     erased: Vec<bool>,
 }
@@ -256,6 +260,43 @@ impl Fx {
         let value = b.erased("value", t_in_value);
         let init = b.declare_ctor(cell_state, "init", &[value], &[]);
 
+        // Acc = type Acc(T: Type, less: function (small: T, big: T) -> Type,
+        //     x: T) {
+        //     acc(below: function (y: T, smaller: less(y, x)) -> Acc(T, less, y));
+        // };
+        let sort = b.sort();
+        let t = b.erased("T", sort);
+        // `less` stands under [T].
+        let t_in_small = b.var(0);
+        let small = b.erased("small", t_in_small);
+        let t_in_big = b.var(1);
+        let big = b.erased("big", t_in_big);
+        let sort = b.sort();
+        let less_ty = b.pi(&[small, big], sort);
+        let less = b.erased("less", less_ty);
+        // `x` stands under [T, less].
+        let t_in_x = b.var(1);
+        let x = b.erased("x", t_in_x);
+        let acc_type = b.declare_type("Acc", &[t, less, x], &[]);
+        // `below` stands under [T, less, x].
+        let t_in_y = b.var(2);
+        let y = b.erased("y", t_in_y);
+        // `smaller` stands under [T, less, x, y].
+        let less_in_smaller = b.var(2);
+        let y_in_smaller = b.var(0);
+        let x_in_smaller = b.var(1);
+        let smaller_ty = b.app(less_in_smaller, &[y_in_smaller, x_in_smaller]);
+        let smaller = b.erased("smaller", smaller_ty);
+        // The result stands under [T, less, x, y, smaller].
+        let acc_head = b.type_con(acc_type);
+        let t_in_result = b.var(4);
+        let less_in_result = b.var(3);
+        let y_in_result = b.var(1);
+        let below_result = b.app(acc_head, &[t_in_result, less_in_result, y_in_result]);
+        let below_ty = b.pi(&[y, smaller], below_result);
+        let below = b.erased("below", below_ty);
+        let acc = b.declare_ctor(acc_type, "acc", &[below], &[]);
+
         // Fraction = type { whole; };
         let fraction = b.declare_type("Fraction", &[], &[]);
         let whole = b.declare_ctor(fraction, "whole", &[], &[]);
@@ -295,6 +336,8 @@ impl Fx {
         builtins.uninit = Some(uninit);
         builtins.init = Some(init);
         builtins.cell_perm = Some(cell_perm);
+        builtins.acc_type = Some(acc_type);
+        builtins.acc = Some(acc);
 
         Fx {
             b,
@@ -314,6 +357,8 @@ impl Fx {
             uninit,
             whole,
             cell_perm,
+            acc_type,
+            acc,
             order,
             erased,
         }
