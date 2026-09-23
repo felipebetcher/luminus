@@ -376,7 +376,7 @@ pub(crate) fn unify(
     let mut steps: u64 = 0;
     while let Some((left, right)) = work.pop() {
         steps += 1;
-        if steps > eval::MAX_UNFOLDINGS {
+        if steps > eval::MAX_STEPS {
             return Err(kernel.refuse(Origin::CHECKER, Why::Limit));
         }
         let left = eval::substitute(kernel, &left, &map)?;
