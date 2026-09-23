@@ -1,36 +1,1119 @@
 //! Recursion and ending (`lang.md` 2.8, 2.14). A recursive call passes a
-//! piece of a parameter, a loop calls its name in tail position only, and a
-//! `decreases` loop proves its measure goes down at each call. The table of
-//! what may not end is closed under 2.8: an entry is true exactly when its
-//! definition holds an `unbounded` loop, mentions a true entry or calls a
-//! function value, and an erased definition's entry is never true.
+//! piece of a parameter, a self name is never a value, a loop calls its name
+//! in tail position only, and a `decreases` loop recurses on a piece of its
+//! fuel. The table of what may not end is the least one closed under 2.8: an
+//! entry is true when its definition holds an `unbounded` loop or mentions a
+//! true entry, and an erased definition's entry is never true.
+//!
+//! The cycles of globals are the strongly connected components of "the body
+//! of `a` mentions `b`". They are found once for the program, by `Cycles::of`,
+//! and each global is then checked against them.
 
-use lus_core::ids::{GlobalId, Origin};
+use std::collections::{BTreeMap, HashSet};
 
+use lus_core::ids::{GlobalId, Ix, Origin, TermId};
+use lus_core::signature::Signature;
+use lus_core::store::TermStore;
+use lus_core::term::{FixKind, Term, Unfold};
+
+use crate::level::strong_components;
 use crate::{Kernel, Refusal, Why};
 
-/// Checks the recursion of the global `id` (`Why::Recursion`) and its entry
-/// in the table of what may not end (`Why::Ending`). It is not built yet and
-/// refuses with `Why::NotBuilt`.
-pub fn check_ending(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
-    let _ = id;
-    Err(kernel.refuse(Origin::CHECKER, Why::NotBuilt))
+/// How deep a walk of one term goes before it refuses with `Why::Limit`. It
+/// is the depth the core itself allows.
+const DEPTH: u32 = 10_000;
+
+/// How many choices of parameters a cycle of globals is tried with before the
+/// kernel refuses it with `Why::Limit`.
+const CHOICES: u32 = 100_000;
+
+// ---- the parts of a term ----------------------------------------------------
+
+/// How a part of a term stands to the term that holds it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Edge {
+    /// An ordinary part: an argument, a type, a scrutinee.
+    Other,
+    /// A part in tail position when its term is (`lang.md` 2.14): the body of
+    /// a `Let`, a branch of a `match`, its catch-all.
+    Tail,
+    /// The body of a `Fix`, under its binders and then the `Fix` itself.
+    FixBody,
+    /// A part closed on its own: the goal of a decided hole, and its
+    /// hypotheses under the goal's binders. No variable of the scope around
+    /// reaches it.
+    Closed,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// One part of a term: the term, how many binders the holder puts around it,
+/// and how it stands to the holder.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Part {
+    /// The part.
+    pub(crate) term: TermId,
+    /// How many binders of the holder it stands under.
+    pub(crate) under: u32,
+    /// How it stands to the holder.
+    pub(crate) edge: Edge,
+}
 
-    use crate::testing::Program;
+/// The parts of a term in the order they are written, each with the number of
+/// binders it stands under. `None` when an id of the term is not in the store
+/// or the signature.
+pub(crate) fn parts(store: &TermStore, signature: &Signature, term: Term) -> Option<Vec<Part>> {
+    let plain = |term: TermId, under: u32| Part {
+        term,
+        under,
+        edge: Edge::Other,
+    };
+    let telescope = |id, out: &mut Vec<Part>| -> Option<u32> {
+        let binders = store.telescope(id)?;
+        let mut under = 0u32;
+        for binder in binders {
+            out.push(plain(binder.ty, under));
+            under = under.saturating_add(1);
+        }
+        Some(under)
+    };
+    let mut out = Vec::new();
+    match term {
+        Term::Var(_)
+        | Term::Global(_)
+        | Term::TypeCon(_)
+        | Term::Ctor(_)
+        | Term::Meta(_)
+        | Term::Sort(_)
+        | Term::Nat(_)
+        | Term::U64(_)
+        | Term::Str(_) => {}
+        Term::Pi(id, body) | Term::Lam(id, body) => {
+            let under = telescope(id, &mut out)?;
+            out.push(plain(body, under));
+        }
+        Term::TupleTy(id, _) => {
+            telescope(id, &mut out)?;
+        }
+        Term::App(head, args) => {
+            out.push(plain(head, 0));
+            out.extend(store.terms(args).iter().map(|arg| plain(*arg, 0)));
+        }
+        Term::Let(id) => {
+            let data = store.let_data(id)?;
+            out.push(plain(data.ty, 0));
+            out.push(plain(data.value, 0));
+            out.push(Part {
+                term: data.body,
+                under: 1,
+                edge: Edge::Tail,
+            });
+        }
+        Term::Tuple(ty, fields) => {
+            out.push(plain(ty, 0));
+            out.extend(store.terms(fields).iter().map(|field| plain(*field, 0)));
+        }
+        Term::Proj(base, _, _) => out.push(plain(base, 0)),
+        Term::Match(id) => {
+            let data = store.match_data(id)?;
+            out.push(plain(data.scrutinee, 0));
+            out.push(plain(data.motive, 1));
+            for branch in store.branches(data.branches) {
+                out.push(Part {
+                    term: branch.body,
+                    under: branch_fields(store, signature, branch)?,
+                    edge: Edge::Tail,
+                });
+            }
+            if let Some(default) = data.default {
+                out.push(Part {
+                    term: default,
+                    under: 0,
+                    edge: Edge::Tail,
+                });
+            }
+        }
+        Term::Fix(id) => {
+            let data = store.fix_data(id)?;
+            let under = telescope(data.telescope, &mut out)?;
+            out.push(plain(data.result, under));
+            out.push(Part {
+                term: data.body,
+                under: under.saturating_add(1),
+                edge: Edge::FixBody,
+            });
+        }
+        Term::Decided(id) => {
+            let data = store.decided(id)?;
+            out.push(Part {
+                term: data.goal,
+                under: 0,
+                edge: Edge::Closed,
+            });
+            // The hypotheses stand under the binders of the goal when the
+            // goal is a function of the locals of the hole.
+            let under = match store.term(data.goal)? {
+                Term::Pi(binders, _) => store.telescope_len(binders),
+                _ => 0,
+            };
+            out.extend(store.terms(data.hypotheses).iter().map(|hypothesis| Part {
+                term: *hypothesis,
+                under,
+                edge: Edge::Closed,
+            }));
+        }
+        Term::Join(id) => {
+            let data = store.join_data(id)?;
+            out.push(plain(data.record, 0));
+            out.push(plain(data.ptr, 0));
+            out.push(plain(data.state, 0));
+            out.extend(store.terms(data.perms).iter().map(|perm| plain(*perm, 0)));
+        }
+    }
+    Some(out)
+}
 
-    #[test]
-    fn the_ending_check_is_not_built_yet() {
-        let program = Program::new();
-        let mut kernel = program.kernel();
-        let refused = check_ending(&mut kernel, GlobalId::new(0));
-        assert_eq!(
-            refused.err().map(|refusal| refusal.why),
-            Some(Why::NotBuilt)
-        );
+/// How many variables a branch binds: the fields of its constructor, or for
+/// the one branch of a tuple, one for each name it gives, since the core
+/// keeps the tuple's type only in the scrutinee's type.
+pub(crate) fn branch_fields(
+    store: &TermStore,
+    signature: &Signature,
+    branch: &lus_core::term::BranchData,
+) -> Option<u32> {
+    match branch.ctor {
+        Some(ctor) => Some(store.telescope_len(signature.ctor(ctor)?.fields)),
+        None => Some(store.names(branch.names).len() as u32),
+    }
+}
+
+// ---- what a definition mentions --------------------------------------------
+
+/// What the walk of one definition's body finds for the table of what may
+/// not end.
+#[derive(Clone, Debug, Default)]
+struct Facts {
+    /// Every global the body mentions, once, with the place of its first
+    /// mention, in the order they are met.
+    mentions: Vec<(GlobalId, Origin)>,
+    /// The first opaque `Fix` of the body: an `unbounded` loop.
+    opaque: Option<Origin>,
+    /// The place of the body, or the checker's place when there is none.
+    origin: Origin,
+    /// The body.
+    body: Option<TermId>,
+}
+
+/// Walks a body in pre-order, parts in the order they are written. A term met
+/// twice (the store may share one) is read once, which changes nothing of
+/// what is found.
+fn facts_of(store: &TermStore, signature: &Signature, body: TermId) -> Option<Facts> {
+    let mut facts = Facts {
+        origin: store.origin(body)?,
+        body: Some(body),
+        ..Facts::default()
+    };
+    let mut seen_globals: HashSet<GlobalId> = HashSet::new();
+    let mut seen_terms: HashSet<TermId> = HashSet::new();
+    let mut stack = vec![body];
+    while let Some(at) = stack.pop() {
+        if !seen_terms.insert(at) {
+            continue;
+        }
+        let term = store.term(at)?;
+        let origin = store.origin(at)?;
+        match term {
+            Term::Global(id) => {
+                if seen_globals.insert(id) {
+                    facts.mentions.push((id, origin));
+                }
+            }
+            Term::Fix(id) => {
+                let data = store.fix_data(id)?;
+                if data.unfold == Unfold::Opaque && facts.opaque.is_none() {
+                    facts.opaque = Some(origin);
+                }
+            }
+            _ => {}
+        }
+        let parts = parts(store, signature, term)?;
+        stack.extend(parts.iter().rev().map(|part| part.term));
+    }
+    Some(facts)
+}
+
+/// The number of parameters of a global, for its recursive calls: the binders
+/// of the `Lam` or `Fix` its body is. A body of any other shape takes none.
+fn params_of(store: &TermStore, body: Option<TermId>) -> u32 {
+    let Some(body) = body else { return 0 };
+    match store.term(body) {
+        Some(Term::Lam(binders, _)) => store.telescope_len(binders),
+        Some(Term::Fix(id)) => store
+            .fix_data(id)
+            .map_or(0, |data| store.telescope_len(data.telescope)),
+        _ => 0,
+    }
+}
+
+// ---- the cycles of globals ---------------------------------------------------
+
+/// The cycles of the globals of a program and what the table of what may not
+/// end has to say about each. It is found once, before the globals are
+/// checked, and read by `check_ending` for each.
+#[derive(Clone, Debug, Default)]
+pub struct Cycles {
+    /// Where each global given stands in `facts`.
+    position: BTreeMap<GlobalId, usize>,
+    /// The globals given, each once, in the order given.
+    order: Vec<GlobalId>,
+    /// What the body of each one mentions.
+    facts: Vec<Facts>,
+    /// The component of each one.
+    component: Vec<u32>,
+    /// The members of each component, in the order given.
+    members: Vec<Vec<GlobalId>>,
+    /// True for a global whose body mentions a global of its component,
+    /// itself included: its calls there are recursive.
+    recursive: Vec<bool>,
+}
+
+impl Cycles {
+    /// The cycles of `globals`, the globals to check in the order the
+    /// elaborator checked them. A global may be given twice; it counts once.
+    /// A term the store does not hold refuses with `Why::Malformed`.
+    pub fn of(kernel: &Kernel, globals: &[GlobalId]) -> Result<Cycles, Refusal> {
+        let (store, signature) = (kernel.store, kernel.signature);
+        let mut cycles = Cycles::default();
+        for id in globals {
+            if cycles.position.contains_key(id) {
+                continue;
+            }
+            let malformed = Refusal {
+                origin: Origin::CHECKER,
+                global: *id,
+                why: Why::Malformed,
+            };
+            let decl = signature.global(*id).ok_or(malformed)?;
+            let facts = match decl.body {
+                Some(body) => facts_of(store, signature, body).ok_or(malformed)?,
+                None => Facts::default(),
+            };
+            cycles.position.insert(*id, cycles.order.len());
+            cycles.order.push(*id);
+            cycles.facts.push(facts);
+        }
+        let successors: Vec<Vec<u32>> = cycles
+            .facts
+            .iter()
+            .map(|facts| {
+                facts
+                    .mentions
+                    .iter()
+                    .filter_map(|(id, _)| cycles.position.get(id))
+                    .map(|at| u32::try_from(*at).unwrap_or(u32::MAX))
+                    .collect()
+            })
+            .collect();
+        cycles.component = strong_components(&successors);
+        let count = cycles.component.iter().map(|c| c.saturating_add(1)).max();
+        cycles.members = vec![Vec::new(); count.unwrap_or(0) as usize];
+        for (at, component) in cycles.component.iter().enumerate() {
+            if let (Some(members), Some(id)) = (
+                cycles.members.get_mut(*component as usize),
+                cycles.order.get(at),
+            ) {
+                members.push(*id);
+            }
+        }
+        cycles.recursive = (0..cycles.order.len())
+            .map(|at| {
+                let mine = cycles.component.get(at);
+                successors
+                    .get(at)
+                    .into_iter()
+                    .flatten()
+                    .any(|to| cycles.component.get(*to as usize) == mine)
+            })
+            .collect();
+        Ok(cycles)
+    }
+
+    /// The globals of the cycle of `id`, in the order they were given; `id`
+    /// alone when it is in no cycle, and nothing when it was not given.
+    pub fn cycle(&self, id: GlobalId) -> &[GlobalId] {
+        self.position
+            .get(&id)
+            .and_then(|at| self.component.get(*at))
+            .and_then(|component| self.members.get(*component as usize))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// True when the body of `id` mentions a global of its own cycle, itself
+    /// included, so that the rules of recursion apply to those calls.
+    pub fn is_recursive(&self, id: GlobalId) -> bool {
+        self.position
+            .get(&id)
+            .and_then(|at| self.recursive.get(*at))
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// The facts of a global given.
+    fn facts(&self, id: GlobalId) -> Option<&Facts> {
+        self.facts.get(*self.position.get(&id)?)
+    }
+}
+
+// ---- the check of one global -----------------------------------------------
+
+/// Checks the recursion of the global `id` (`Why::Recursion`) and its entry
+/// in the table of what may not end (`Why::Ending`), against the cycles of
+/// the program. A global that is not in `cycles` refuses with
+/// `Why::Malformed`.
+pub fn check_ending(kernel: &mut Kernel, cycles: &Cycles, id: GlobalId) -> Result<(), Refusal> {
+    let refuse = |origin: Origin, why: Why| Refusal {
+        origin,
+        global: id,
+        why,
+    };
+    let facts = cycles
+        .facts(id)
+        .ok_or_else(|| refuse(Origin::CHECKER, Why::Malformed))?;
+    if let Some(body) = facts.body {
+        check_recursion(kernel, cycles, id, body)?;
+    }
+    check_entry(kernel, cycles, id, facts)
+}
+
+/// The entry of `id` in a table by global, false past its end.
+fn entry(table: &[bool], id: GlobalId) -> bool {
+    table.get(id.index() as usize).copied().unwrap_or(false)
+}
+
+/// The entry of `id` in the table of what may not end. The table is the least
+/// one closed under `lang.md` 2.8: a mention is enough and a call is not, so
+/// a call of a function value adds nothing. The entry is checked against the
+/// entries of the globals the cycle of `id` mentions outside itself; each of
+/// those is checked in its own turn, and the whole table is then the least.
+fn check_entry(
+    kernel: &Kernel,
+    cycles: &Cycles,
+    id: GlobalId,
+    facts: &Facts,
+) -> Result<(), Refusal> {
+    let refuse = |origin: Origin| Refusal {
+        origin,
+        global: id,
+        why: Why::Ending(id),
+    };
+    let info = kernel.info;
+    let given = entry(&info.may_not_end, id);
+    if given && entry(&info.erased, id) {
+        // An erased definition never runs, so nothing of it may be a loop
+        // that runs (`lang.md` 2.8: never erased).
+        return Err(refuse(facts.origin));
+    }
+    let cycle = cycles.cycle(id);
+    // A global of the cycle mentions every other, so they are all true as soon
+    // as one has a reason; the reason of `id` itself is named first.
+    let mut reason = own_reason(info, cycle, facts);
+    if reason.is_none() {
+        let theirs = cycle
+            .iter()
+            .filter_map(|member| cycles.facts(*member))
+            .any(|theirs| own_reason(info, cycle, theirs).is_some());
+        if theirs {
+            reason = Some(
+                facts
+                    .mentions
+                    .iter()
+                    .find(|(mentioned, _)| cycle.contains(mentioned))
+                    .map_or(facts.origin, |(_, origin)| *origin),
+            );
+        }
+    }
+    match (reason, given) {
+        (Some(origin), false) => Err(refuse(origin)),
+        (None, true) => Err(refuse(facts.origin)),
+        _ => Ok(()),
+    }
+}
+
+/// Why a body makes its entry true on its own: an opaque loop in it, or a
+/// mention of a true entry outside its cycle. The place of the first one.
+fn own_reason(
+    info: &lus_core::check::CheckInfo,
+    cycle: &[GlobalId],
+    facts: &Facts,
+) -> Option<Origin> {
+    if let Some(origin) = facts.opaque {
+        return Some(origin);
+    }
+    facts
+        .mentions
+        .iter()
+        .find(|(mentioned, _)| !cycle.contains(mentioned) && entry(&info.may_not_end, *mentioned))
+        .map(|(_, origin)| *origin)
+}
+
+/// The rules of recursion on the body of `id`: every occurrence of a self
+/// name is a call with every argument, a loop's calls are in tail position,
+/// every local function or loop that is not opaque recurses on a piece of a
+/// parameter, and so does the cycle of `id` when `id` is recursive.
+fn check_recursion(
+    kernel: &Kernel,
+    cycles: &Cycles,
+    id: GlobalId,
+    body: TermId,
+) -> Result<(), Refusal> {
+    let (store, signature) = (kernel.store, kernel.signature);
+    let cycle: Vec<(GlobalId, u32)> = if cycles.is_recursive(id) {
+        cycles
+            .cycle(id)
+            .iter()
+            .map(|member| {
+                let body = signature.global(*member).and_then(|decl| decl.body);
+                (*member, params_of(store, body))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut rules = Rules {
+        store,
+        signature,
+        global: id,
+        cycle: &cycle,
+        scope: Vec::new(),
+        fixes: Vec::new(),
+        depth: 0,
+    };
+    rules.walk(body, None)?;
+    if !cycle.is_empty() {
+        structural_cycle(store, signature, id, &cycle)?;
+    }
+    Ok(())
+}
+
+/// What a variable of the scope is to the walk of the rules.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Bound {
+    /// A variable with no rule of its own.
+    Plain,
+    /// The self name of the local function or loop of that number.
+    Fix(usize),
+}
+
+/// A local function or loop whose body the walk is in.
+#[derive(Clone, Copy, Debug)]
+struct FixFrame {
+    /// How many parameters it takes.
+    arity: u32,
+    /// Whether a `function` or a `loop` made it.
+    kind: FixKind,
+    /// How many times its body calls it.
+    calls: u32,
+}
+
+/// The walk that checks every occurrence of a self name and the tail
+/// position of every loop call, and runs the structural check of each local
+/// function or loop that is not opaque.
+struct Rules<'w> {
+    store: &'w TermStore,
+    signature: &'w Signature,
+    /// The global being checked, which every refusal names.
+    global: GlobalId,
+    /// The globals of its cycle and how many parameters each takes; empty
+    /// when it does not recurse.
+    cycle: &'w [(GlobalId, u32)],
+    /// The variables in scope, the first bound first.
+    scope: Vec<Bound>,
+    /// The local functions and loops met so far.
+    fixes: Vec<FixFrame>,
+    /// How deep the walk is.
+    depth: u32,
+}
+
+impl Rules<'_> {
+    fn refuse(&self, term: TermId, why: Why) -> Refusal {
+        Refusal {
+            origin: self.store.origin(term).unwrap_or(Origin::CHECKER),
+            global: self.global,
+            why,
+        }
+    }
+
+    /// What the variable `ix` means in the scope, or `None` when it is out of
+    /// it.
+    fn bound(&self, ix: Ix) -> Option<Bound> {
+        let at = self
+            .scope
+            .len()
+            .checked_sub(ix.0 as usize)?
+            .checked_sub(1)?;
+        self.scope.get(at).copied()
+    }
+
+    /// The number of parameters of `id` when it is a global of the cycle.
+    fn in_cycle(&self, id: GlobalId) -> Option<u32> {
+        self.cycle
+            .iter()
+            .find(|(member, _)| *member == id)
+            .map(|(_, params)| *params)
+    }
+
+    /// A call of the local function or loop `fix` with `args` arguments at
+    /// `term`. `tail` is the loop for which the call stands in tail position.
+    fn call(
+        &mut self,
+        fix: usize,
+        args: u32,
+        term: TermId,
+        tail: Option<usize>,
+    ) -> Result<(), Refusal> {
+        let frame = *self
+            .fixes
+            .get(fix)
+            .ok_or_else(|| self.refuse(term, Why::Malformed))?;
+        // A self name is not a value (`lang.md` 2.8, 2.14): it is called with
+        // every argument, and a bare name is a call only of a loop with no
+        // state, whose `Fix` is its value.
+        if args != frame.arity {
+            return Err(self.refuse(term, Why::Recursion));
+        }
+        if frame.kind == FixKind::Loop && tail != Some(fix) {
+            return Err(self.refuse(term, Why::Recursion));
+        }
+        if let Some(frame) = self.fixes.get_mut(fix) {
+            frame.calls = frame.calls.saturating_add(1);
+        }
+        Ok(())
+    }
+
+    fn walk(&mut self, term: TermId, tail: Option<usize>) -> Result<(), Refusal> {
+        self.depth = self.depth.saturating_add(1);
+        if self.depth > DEPTH {
+            return Err(self.refuse(term, Why::Limit));
+        }
+        let walked = self.walk_term(term, tail);
+        self.depth = self.depth.saturating_sub(1);
+        walked
+    }
+
+    fn walk_term(&mut self, term: TermId, tail: Option<usize>) -> Result<(), Refusal> {
+        let malformed = self.refuse(term, Why::Malformed);
+        let node = self.store.term(term).ok_or(malformed)?;
+        match node {
+            Term::Var(ix) => match self.bound(ix).ok_or(malformed)? {
+                Bound::Fix(fix) => self.call(fix, 0, term, tail),
+                Bound::Plain => Ok(()),
+            },
+            Term::Global(id) => match self.in_cycle(id) {
+                Some(params) if params != 0 => Err(self.refuse(term, Why::Recursion)),
+                _ => Ok(()),
+            },
+            Term::App(head, args) => {
+                let args = self.store.terms(args);
+                let count = args.len() as u32;
+                match self.store.term(head).ok_or(malformed)? {
+                    Term::Var(ix) => {
+                        if let Bound::Fix(fix) = self.bound(ix).ok_or(malformed)? {
+                            self.call(fix, count, term, tail)?;
+                        }
+                    }
+                    Term::Global(id) => {
+                        if self.in_cycle(id).is_some_and(|params| params != count) {
+                            return Err(self.refuse(term, Why::Recursion));
+                        }
+                    }
+                    _ => self.walk(head, None)?,
+                }
+                for arg in args {
+                    self.walk(*arg, None)?;
+                }
+                Ok(())
+            }
+            Term::Fix(id) => self.walk_fix(term, id),
+            _ => {
+                let parts = parts(self.store, self.signature, node).ok_or(malformed)?;
+                self.walk_parts(&parts, tail)
+            }
+        }
+    }
+
+    /// The parts of a term, each under its binders. A part in tail position
+    /// keeps the loop it is a tail of; any other part is a tail of none.
+    fn walk_parts(&mut self, parts: &[Part], tail: Option<usize>) -> Result<(), Refusal> {
+        let base = self.scope.len();
+        let mut saved = None;
+        for part in parts {
+            self.scope.truncate(base);
+            if part.edge == Edge::Closed && saved.is_none() {
+                saved = Some(std::mem::take(&mut self.scope));
+            }
+            if part.edge == Edge::Closed {
+                self.scope.clear();
+            }
+            for _ in 0..part.under {
+                self.scope.push(Bound::Plain);
+            }
+            let here = if part.edge == Edge::Tail { tail } else { None };
+            self.walk(part.term, here)?;
+        }
+        if let Some(saved) = saved {
+            self.scope = saved;
+        }
+        self.scope.truncate(base);
+        Ok(())
+    }
+
+    /// A local function or loop: its binders and result, then its body with
+    /// its self name bound last, and then, when it is not opaque and calls
+    /// itself, the structural check of `lang.md` 2.8.
+    fn walk_fix(&mut self, term: TermId, id: lus_core::ids::FixId) -> Result<(), Refusal> {
+        let malformed = self.refuse(term, Why::Malformed);
+        let data = self.store.fix_data(id).ok_or(malformed)?;
+        let binders = self.store.telescope(data.telescope).ok_or(malformed)?;
+        let base = self.scope.len();
+        for binder in binders {
+            self.walk(binder.ty, None)?;
+            self.scope.push(Bound::Plain);
+        }
+        self.walk(data.result, None)?;
+        let fix = self.fixes.len();
+        self.fixes.push(FixFrame {
+            arity: binders.len() as u32,
+            kind: data.kind,
+            calls: 0,
+        });
+        self.scope.push(Bound::Fix(fix));
+        let walked = self.walk(data.body, Some(fix));
+        self.scope.truncate(base);
+        walked?;
+        let calls = self.fixes.get(fix).map_or(0, |frame| frame.calls);
+        // An `unbounded` loop owes no measure (`lang.md` 2.14); every other
+        // recursion is structural, a `decreases` loop on its fuel.
+        if data.unfold == Unfold::Opaque || calls == 0 {
+            return Ok(());
+        }
+        let arity = binders.len() as u32;
+        let mut failed = term;
+        for param in 0..arity {
+            let mut kinds = vec![Kind::Other; base];
+            kinds.extend((0..arity).map(|at| if at == param { Kind::Same } else { Kind::Other }));
+            kinds.push(Kind::SelfFix);
+            let sites = Pieces::run(
+                self.store,
+                self.signature,
+                self.global,
+                Target::Fix,
+                kinds,
+                data.body,
+            )?;
+            match sites.iter().find(|site| !site.passes(param)) {
+                None => return Ok(()),
+                Some(site) => failed = site.term,
+            }
+        }
+        Err(self.refuse(failed, Why::Recursion))
+    }
+}
+
+// ---- pieces -----------------------------------------------------------------
+
+/// What a variable is to the parameter a recursion is tried on (`lang.md`
+/// 2.8).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    /// Nothing to it.
+    Other,
+    /// The parameter itself, or a binding of it.
+    Same,
+    /// A piece of it: a variable a pattern bound while taking it apart, or a
+    /// binding of such a piece.
+    Piece,
+    /// The self name of the local function or loop being checked.
+    SelfFix,
+}
+
+/// Which calls are recursive.
+#[derive(Clone, Copy, Debug)]
+enum Target<'c> {
+    /// Calls of the variable of kind `SelfFix`.
+    Fix,
+    /// Calls of these globals, each with its number of parameters.
+    Cycle(&'c [(GlobalId, u32)]),
+}
+
+/// One recursive call: which of the callees it calls, and for each argument
+/// whether it is a piece.
+#[derive(Clone, Debug)]
+struct Site {
+    /// The number of the callee in the cycle, `0` for a local function.
+    callee: usize,
+    /// For each argument, true when it is a piece.
+    pieces: Vec<bool>,
+    /// The call.
+    term: TermId,
+}
+
+impl Site {
+    /// True when the argument at `param` is a piece.
+    fn passes(&self, param: u32) -> bool {
+        self.pieces.get(param as usize).copied().unwrap_or(false)
+    }
+}
+
+/// The walk that finds the recursive calls of a body and, for each, which
+/// arguments are pieces of the parameter the recursion is tried on (the
+/// table of `lang.md` 2.8: a binding, a pattern, a field, a call of a piece of
+/// function type).
+struct Pieces<'w> {
+    store: &'w TermStore,
+    signature: &'w Signature,
+    global: GlobalId,
+    target: Target<'w>,
+    /// What each variable in scope is, the first bound first.
+    kinds: Vec<Kind>,
+    /// The recursive calls found, in the order they are met.
+    sites: Vec<Site>,
+    depth: u32,
+}
+
+impl<'w> Pieces<'w> {
+    /// The recursive calls of `body`, with `kinds` the variables in scope.
+    fn run(
+        store: &'w TermStore,
+        signature: &'w Signature,
+        global: GlobalId,
+        target: Target<'w>,
+        kinds: Vec<Kind>,
+        body: TermId,
+    ) -> Result<Vec<Site>, Refusal> {
+        let mut pieces = Pieces {
+            store,
+            signature,
+            global,
+            target,
+            kinds,
+            sites: Vec::new(),
+            depth: 0,
+        };
+        pieces.walk(body)?;
+        Ok(pieces.sites)
+    }
+
+    fn refuse(&self, term: TermId, why: Why) -> Refusal {
+        Refusal {
+            origin: self.store.origin(term).unwrap_or(Origin::CHECKER),
+            global: self.global,
+            why,
+        }
+    }
+
+    fn kind(&self, ix: Ix) -> Kind {
+        self.kinds
+            .len()
+            .checked_sub(ix.0 as usize)
+            .and_then(|at| at.checked_sub(1))
+            .and_then(|at| self.kinds.get(at))
+            .copied()
+            .unwrap_or(Kind::Other)
+    }
+
+    /// The callee when `head` is a recursive name.
+    fn callee(&self, head: Term) -> Option<usize> {
+        match (head, self.target) {
+            (Term::Var(ix), Target::Fix) if self.kind(ix) == Kind::SelfFix => Some(0),
+            (Term::Global(id), Target::Cycle(cycle)) => {
+                cycle.iter().position(|(member, _)| *member == id)
+            }
+            _ => None,
+        }
+    }
+
+    /// The kind of the variable of a path: a variable under projections.
+    fn path_kind(&self, mut term: TermId) -> Option<Kind> {
+        loop {
+            match self.store.term(term)? {
+                Term::Var(ix) => return Some(self.kind(ix)),
+                Term::Proj(base, _, _) => term = base,
+                _ => return None,
+            }
+        }
+    }
+
+    /// True when `term` is a piece: a piece variable, a field of the
+    /// parameter or of a piece, or a piece of function type applied to
+    /// anything. The parameter itself is not one, nor anything built.
+    fn is_piece(&self, mut term: TermId) -> bool {
+        loop {
+            match self.store.term(term) {
+                Some(Term::Var(ix)) => return self.kind(ix) == Kind::Piece,
+                Some(Term::Proj(base, _, _)) => {
+                    return matches!(self.path_kind(base), Some(Kind::Same | Kind::Piece));
+                }
+                Some(Term::App(head, _)) => term = head,
+                _ => return false,
+            }
+        }
+    }
+
+    fn walk(&mut self, term: TermId) -> Result<(), Refusal> {
+        self.depth = self.depth.saturating_add(1);
+        if self.depth > DEPTH {
+            return Err(self.refuse(term, Why::Limit));
+        }
+        let walked = self.walk_term(term);
+        self.depth = self.depth.saturating_sub(1);
+        walked
+    }
+
+    fn walk_term(&mut self, term: TermId) -> Result<(), Refusal> {
+        let malformed = self.refuse(term, Why::Malformed);
+        let node = self.store.term(term).ok_or(malformed)?;
+        match node {
+            Term::Var(_) | Term::Global(_) => {
+                if let Some(callee) = self.callee(node) {
+                    self.sites.push(Site {
+                        callee,
+                        pieces: Vec::new(),
+                        term,
+                    });
+                }
+                Ok(())
+            }
+            Term::App(head, args) => {
+                let head_node = self.store.term(head).ok_or(malformed)?;
+                let args = self.store.terms(args);
+                match self.callee(head_node) {
+                    Some(callee) => {
+                        let pieces = args.iter().map(|arg| self.is_piece(*arg)).collect();
+                        self.sites.push(Site {
+                            callee,
+                            pieces,
+                            term,
+                        });
+                    }
+                    None => self.walk(head)?,
+                }
+                for arg in args {
+                    self.walk(*arg)?;
+                }
+                Ok(())
+            }
+            Term::Let(id) => {
+                let data = self.store.let_data(id).ok_or(malformed)?;
+                self.walk(data.ty)?;
+                self.walk(data.value)?;
+                let kind = if self.path_kind(data.value) == Some(Kind::Same) {
+                    Kind::Same
+                } else if self.is_piece(data.value) {
+                    Kind::Piece
+                } else {
+                    Kind::Other
+                };
+                self.kinds.push(kind);
+                let walked = self.walk(data.body);
+                self.kinds.pop();
+                walked
+            }
+            Term::Match(id) => {
+                let data = self.store.match_data(id).ok_or(malformed)?;
+                self.walk(data.scrutinee)?;
+                let taken = matches!(
+                    self.path_kind(data.scrutinee),
+                    Some(Kind::Same | Kind::Piece)
+                );
+                let field = if taken { Kind::Piece } else { Kind::Other };
+                self.kinds.push(Kind::Other);
+                let walked = self.walk(data.motive);
+                self.kinds.pop();
+                walked?;
+                for branch in self.store.branches(data.branches) {
+                    let count =
+                        branch_fields(self.store, self.signature, branch).ok_or(malformed)?;
+                    let base = self.kinds.len();
+                    self.kinds.extend((0..count).map(|_| field));
+                    let walked = self.walk(branch.body);
+                    self.kinds.truncate(base);
+                    walked?;
+                }
+                if let Some(default) = data.default {
+                    self.walk(default)?;
+                }
+                Ok(())
+            }
+            _ => {
+                let parts = parts(self.store, self.signature, node).ok_or(malformed)?;
+                let base = self.kinds.len();
+                let mut saved = None;
+                for part in &parts {
+                    self.kinds.truncate(base);
+                    if part.edge == Edge::Closed {
+                        if saved.is_none() {
+                            saved = Some(std::mem::take(&mut self.kinds));
+                        }
+                        self.kinds.clear();
+                    }
+                    // The binders a term makes, an inner function's self
+                    // name among them, are nothing to the parameter.
+                    self.kinds.extend((0..part.under).map(|_| Kind::Other));
+                    self.walk(part.term)?;
+                }
+                if let Some(saved) = saved {
+                    self.kinds = saved;
+                }
+                self.kinds.truncate(base);
+                Ok(())
+            }
+        }
+    }
+}
+
+/// The structural check of a cycle of globals (`lang.md` 2.8): one parameter
+/// for each global, such that every call inside the cycle passes, at the
+/// callee's parameter, a piece of the caller's. The choices are tried with
+/// the first global's parameter changing slowest.
+fn structural_cycle(
+    store: &TermStore,
+    signature: &Signature,
+    id: GlobalId,
+    cycle: &[(GlobalId, u32)],
+) -> Result<(), Refusal> {
+    // The calls of each global for each choice of its parameter.
+    let mut sites: Vec<Vec<Vec<Site>>> = Vec::new();
+    for (member, params) in cycle {
+        let body = signature.global(*member).and_then(|decl| decl.body);
+        let mut mine = Vec::new();
+        if let Some(body) = body {
+            for param in 0..*params {
+                let (kinds, inner) = parameters(store, body, *params, param);
+                mine.push(Pieces::run(
+                    store,
+                    signature,
+                    id,
+                    Target::Cycle(cycle),
+                    kinds,
+                    inner,
+                )?);
+            }
+        }
+        sites.push(mine);
+    }
+    let mut search = Search {
+        sites: &sites,
+        chosen: Vec::new(),
+        tried: 0,
+        failed: None,
+    };
+    let origin_of = |term: Option<TermId>| {
+        term.and_then(|term| store.origin(term))
+            .unwrap_or(Origin::CHECKER)
+    };
+    match search.find() {
+        Some(true) => Ok(()),
+        Some(false) => Err(Refusal {
+            origin: origin_of(search.failed.or_else(|| first_site(&sites))),
+            global: id,
+            why: Why::Recursion,
+        }),
+        None => Err(Refusal {
+            origin: origin_of(first_site(&sites)),
+            global: id,
+            why: Why::Limit,
+        }),
+    }
+}
+
+/// The first recursive call found, for a refusal that has no other place.
+fn first_site(sites: &[Vec<Vec<Site>>]) -> Option<TermId> {
+    sites
+        .iter()
+        .flatten()
+        .flatten()
+        .next()
+        .map(|site| site.term)
+}
+
+/// The kinds of the parameters of a global's body when the recursion is tried
+/// on `param`, and the term under them. The body is a `Lam` or a `Fix`; the
+/// self name of a `Fix` is nothing to this cycle.
+fn parameters(store: &TermStore, body: TermId, params: u32, param: u32) -> (Vec<Kind>, TermId) {
+    let mut kinds: Vec<Kind> = (0..params)
+        .map(|at| if at == param { Kind::Same } else { Kind::Other })
+        .collect();
+    match store.term(body) {
+        Some(Term::Lam(_, inner)) => (kinds, inner),
+        Some(Term::Fix(id)) => match store.fix_data(id) {
+            Some(data) => {
+                kinds.push(Kind::Other);
+                (kinds, data.body)
+            }
+            None => (Vec::new(), body),
+        },
+        _ => (Vec::new(), body),
+    }
+}
+
+/// The search for one parameter for each global of a cycle.
+struct Search<'s> {
+    /// The calls of each global for each choice of its parameter.
+    sites: &'s [Vec<Vec<Site>>],
+    /// The parameter chosen for each global so far.
+    chosen: Vec<u32>,
+    /// How many choices were tried.
+    tried: u32,
+    /// A call that failed under the last choice tried.
+    failed: Option<TermId>,
+}
+
+impl Search<'_> {
+    /// `Some(true)` when a choice passes, `Some(false)` when none does,
+    /// `None` when there were too many to try.
+    fn find(&mut self) -> Option<bool> {
+        let next = self.chosen.len();
+        let Some(choices) = self.sites.get(next) else {
+            return Some(true);
+        };
+        for param in 0..choices.len() as u32 {
+            self.tried = self.tried.saturating_add(1);
+            if self.tried > CHOICES {
+                return None;
+            }
+            self.chosen.push(param);
+            if self.fits() && self.find()? {
+                return Some(true);
+            }
+            self.chosen.pop();
+        }
+        Some(false)
+    }
+
+    /// True when every call between the globals chosen so far passes a piece
+    /// at the callee's parameter. Only the calls that involve the last one
+    /// chosen are new.
+    fn fits(&mut self) -> bool {
+        let last = self.chosen.len().saturating_sub(1);
+        for (caller, param) in self.chosen.iter().enumerate() {
+            let Some(calls) = self
+                .sites
+                .get(caller)
+                .and_then(|of| of.get(*param as usize))
+            else {
+                continue;
+            };
+            for site in calls {
+                if caller != last && site.callee != last {
+                    continue;
+                }
+                let Some(theirs) = self.chosen.get(site.callee) else {
+                    continue;
+                };
+                if !site.passes(*theirs) {
+                    self.failed = Some(site.term);
+                    return false;
+                }
+            }
+        }
+        true
     }
 }
