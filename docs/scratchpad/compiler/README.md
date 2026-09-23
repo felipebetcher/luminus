@@ -144,8 +144,13 @@ rule 3 questions its milestone produces. The target is zero.
 | M6 | Attributes from proofs, C ABI, `--no-attributes`, parity | `lus_backend` | The hot loop of `binary_search.lus` matches or beats the C file. The suite passes with and without attributes |
 | M7 | The kernel: a second checker over the core that infers nothing | `lus_kernel` | The corpus passes it, every refusing term and every mutant is refused, `agree.rs` finds no disagreement with `lus_core`, `lus check` on the tree stays under a second |
 
-After M7: Cranelift for debug builds, an LSP. Each milestone writes the failing files of its own phase first,
-before the code that makes them fail.
+After M7 nothing is scheduled. The owner decided (2026-09-22) that what
+was listed to come after the kernel is not to be done for now: not
+Cranelift for debug builds, not an LSP, not the items under "What the
+language still lacks" below, and no new programs under `examples/`. The
+orchestrator does not open any of them, and does not write a gate for
+them, until the owner says so. Each milestone writes the failing files
+of its own phase first, before the code that makes them fail.
 
 ### Two tracks after M1
 
@@ -199,6 +204,8 @@ Enough is fixed to keep M0 and M1 from painting them into a corner.
 ### What the language still lacks
 
 Decided in `lang.md` and `rationale.md`, not written yet. No rule is open.
+None of this is to be done for now, by the owner's decision above: the
+list is kept so that nothing is forgotten, not as work to schedule.
 
 - `pop` for `Vec`, and a way to empty a `Vec` of copyable elements. Until
   then only an empty `Vec` can be freed, and a program that filled one ends
