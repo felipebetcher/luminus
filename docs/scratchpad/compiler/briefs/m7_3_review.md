@@ -4,7 +4,7 @@ You are the reviewer of one work package of the Luminus compiler. You did not
 write it and you have no contact with whoever did. You work in a git
 worktree. FIRST: run `git reset --hard refs/heads/compiler` in your
 worktree; the commit under review is `3572757`, and the diff to read is
-`git show 22100c4`. Then `cd compiler && cargo build --release`.
+`git show 3572757`. Then `cd compiler && cargo build --release`.
 
 You write no file in the repository. Probes go in your scratchpad. You
 edit nothing; you report.
