@@ -33,14 +33,6 @@ use lus_kernel::{Kernel, Refusal};
 /// one is right. Each entry is the name of the case and what differs.
 const KNOWN: &[(&str, &str)] = &[
     (
-        "a_local_function_of_no_binder",
-        // `lang.md` 2.3: a `function` of no parameter is a function, and its
-        // call is `f()`; only a `loop` of no state is its value (2.14). The
-        // checker types a local function of no binder as its result, the
-        // kernel as the function type of no binder: the checker is wrong.
-        "the checker types it, the kernel says the types differ",
-    ),
-    (
         "a_binder_that_differs_in_its_mark",
         // A binder carries its mark (`lang.md` 1.1): `function (1 x: Nat)`
         // and `function (* x: Nat)` are two types, so the lambdas of those
