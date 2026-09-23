@@ -15,12 +15,12 @@ use lus_core::check::CheckInfo;
 use lus_core::ids::{GlobalId, Ix, Lvl, Origin, TermId, TypeConId};
 use lus_core::signature::Signature;
 use lus_core::store::TermStore;
-use lus_core::term::Term;
+use lus_core::term::{Binder, Term};
 
 use crate::ending::{Edge, branch_fields, parts};
-use crate::eval::{eval, whnf};
+use crate::eval::{binders, eval, open, whnf};
 use crate::level::strong_components;
-use crate::value::{Elim, Env, Value, ValueKind};
+use crate::value::{Closure, Elim, Env, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
 /// How deep the walk of one field goes before it refuses with `Why::Limit`.
@@ -340,11 +340,22 @@ impl Walker<'_, '_> {
                 Ok(false)
             }
             ValueKind::Pi(telescope, closure) | ValueKind::Lam(telescope, closure) => {
-                let count = store.telescope_len(telescope.id);
-                Ok(self.occurs_telescope(&telescope.env, telescope.id)?
-                    || self.occurs_term(&closure.env, count, closure.term)?)
+                let binders = binders(self.kernel, telescope, Origin::CHECKER)?;
+                if self.occurs_telescope(&telescope.env, &binders)? {
+                    return Ok(true);
+                }
+                match closure {
+                    Closure::Term { env, term } => self.occurs_term(env, count(&binders), *term),
+                    Closure::Value { .. } => {
+                        let body = self.open_fresh(closure, binders.len())?;
+                        self.occurs_value(&body)
+                    }
+                }
             }
-            ValueKind::TupleTy(telescope, _) => self.occurs_telescope(&telescope.env, telescope.id),
+            ValueKind::TupleTy(telescope, _) => {
+                let binders = binders(self.kernel, telescope, Origin::CHECKER)?;
+                self.occurs_telescope(&telescope.env, &binders)
+            }
             ValueKind::Tuple(fields) => self.occurs_values(fields),
             ValueKind::TypeCon(id, args) => Ok(self.is_self(*id) || self.occurs_values(args)?),
             ValueKind::Ctor(_, args) => self.occurs_values(args),
@@ -352,7 +363,8 @@ impl Walker<'_, '_> {
                 let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
                 let data = store.fix_data(*id).ok_or(malformed)?;
                 let count = store.telescope_len(data.telescope);
-                Ok(self.occurs_telescope(env, data.telescope)?
+                let binders = store.telescope(data.telescope).ok_or(malformed)?;
+                Ok(self.occurs_telescope(env, binders)?
                     || self.occurs_term(env, count, data.result)?
                     || self.occurs_term(env, count.saturating_add(1), data.body)?
                     || self.occurs_spine(spine)?)
@@ -384,14 +396,7 @@ impl Walker<'_, '_> {
     }
 
     /// The binders of a telescope, each type under the ones before it.
-    fn occurs_telescope(
-        &mut self,
-        env: &Env,
-        id: lus_core::ids::TelescopeId,
-    ) -> Result<bool, Refusal> {
-        let store = self.kernel.store;
-        let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
-        let binders = store.telescope(id).ok_or(malformed)?;
+    fn occurs_telescope(&mut self, env: &Env, binders: &[Binder]) -> Result<bool, Refusal> {
         for (at, binder) in binders.iter().enumerate() {
             let local = u32::try_from(at).unwrap_or(u32::MAX);
             if self.occurs_term(env, local, binder.ty)? {
@@ -513,8 +518,22 @@ impl Walker<'_, '_> {
                 self.positive_value(value)
             }
             Term::TypeCon(id) => self.former(id, Vec::new()),
-            Term::Pi(binders, body) => self.function(&env, binders, &env, body),
-            Term::TupleTy(binders, _) => self.tuple(&env, binders),
+            Term::Pi(binders, body) => {
+                let binders = store
+                    .telescope(binders)
+                    .ok_or_else(|| self.malformed(term))?;
+                let closure = Closure::Term {
+                    env: env.clone(),
+                    term: body,
+                };
+                self.function(&env, binders, &closure)
+            }
+            Term::TupleTy(binders, _) => {
+                let binders = store
+                    .telescope(binders)
+                    .ok_or_else(|| self.malformed(term))?;
+                self.tuple(&env, binders)
+            }
             Term::App(head, args) => {
                 let items: Vec<Item> = store
                     .terms(args)
@@ -573,9 +592,13 @@ impl Walker<'_, '_> {
                 self.former(*id, items)
             }
             ValueKind::Pi(telescope, closure) => {
-                self.function(&telescope.env, telescope.id, &closure.env, closure.term)
+                let binders = binders(self.kernel, telescope, Origin::CHECKER)?;
+                self.function(&telescope.env, &binders, closure)
             }
-            ValueKind::TupleTy(telescope, _) => self.tuple(&telescope.env, telescope.id),
+            ValueKind::TupleTy(telescope, _) => {
+                let binders = binders(self.kernel, telescope, Origin::CHECKER)?;
+                self.tuple(&telescope.env, &binders)
+            }
             ValueKind::Var(level, spine) => match applied(spine) {
                 Some(args) => self.head_variable(*level, args),
                 None => Ok(false),
@@ -658,35 +681,35 @@ impl Walker<'_, '_> {
     }
 
     /// A function type: no occurrence to the left of an arrow, and a
-    /// positive result.
-    fn function(
-        &mut self,
-        env: &Env,
-        binders: lus_core::ids::TelescopeId,
-        body_env: &Env,
-        body: TermId,
-    ) -> Result<bool, Refusal> {
-        let store = self.kernel.store;
-        let binders = store
-            .telescope(binders)
-            .ok_or_else(|| self.malformed(body))?;
-        let (mut env, mut body_env) = (env.clone(), body_env.clone());
+    /// positive result. The result is read under one fresh variable for each
+    /// binder, as a term when the closure is one and as a value when the
+    /// closure holds its body already evaluated.
+    fn function(&mut self, env: &Env, binders: &[Binder], body: &Closure) -> Result<bool, Refusal> {
+        let mut env = env.clone();
+        let mut args = Vec::with_capacity(binders.len());
         for binder in binders {
             if self.occurs_term(&env, 0, binder.ty)? {
                 return Ok(false);
             }
             let fresh = self.fresh();
             env = env.push(fresh.clone());
-            body_env = body_env.push(fresh);
+            args.push(fresh);
         }
-        self.positive(Item::Term(body_env, body))
+        let body = match body {
+            Closure::Term { env, term } => Item::Term(env.extend(&args), *term),
+            Closure::Value { .. } => Item::Value(open(self.kernel, body, &args, Origin::CHECKER)?),
+        };
+        self.positive(body)
+    }
+
+    /// A closure opened under `count` fresh variables.
+    fn open_fresh(&mut self, closure: &Closure, count: usize) -> Result<Value, Refusal> {
+        let args: Vec<Value> = (0..count).map(|_| self.fresh()).collect();
+        open(self.kernel, closure, &args, Origin::CHECKER)
     }
 
     /// A tuple type: every field positive.
-    fn tuple(&mut self, env: &Env, binders: lus_core::ids::TelescopeId) -> Result<bool, Refusal> {
-        let store = self.kernel.store;
-        let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
-        let binders = store.telescope(binders).ok_or(malformed)?;
+    fn tuple(&mut self, env: &Env, binders: &[Binder]) -> Result<bool, Refusal> {
         let mut env = env.clone();
         for binder in binders {
             if !self.positive(Item::Term(env.clone(), binder.ty))? {
@@ -706,6 +729,11 @@ impl Walker<'_, '_> {
         }
         Ok(true)
     }
+}
+
+/// How many binders a list holds, as a number of variables.
+fn count(binders: &[Binder]) -> u32 {
+    u32::try_from(binders.len()).unwrap_or(u32::MAX)
 }
 
 /// The arguments of a spine that is one call, or of an empty spine. Any other

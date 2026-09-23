@@ -284,7 +284,6 @@ fn a_former_the_signature_does_not_hold_is_malformed() {
 }
 
 #[test]
-#[ignore = "a field whose type is a definition to unfold needs `eval` and `whnf`, which are not built"]
 fn a_type_under_a_definition_that_unfolds_to_an_arrow_is_refused() {
     // Not = function (T: Type) -> Type { function (x: T) -> Nat };
     // type Bad { bad(n: Not(Bad)) } is refused once `Not` is unfolded.
