@@ -1,18 +1,25 @@
 //! Conversion: whether two values are equal by the rules of the core. It
-//! compares weak head normal forms, with eta for functions and tuples, and
-//! unfolds when the heads differ. It keeps no cache.
+//! compares weak head normal forms, with eta for functions and none for
+//! tuples (`lang.md` 2.10: no rule makes a value equal to its projections),
+//! and unfolds when the heads differ. It keeps no cache.
 //!
-//! Two calls of one transparent global or one `Fix` are first compared by
-//! their arguments, and unfolded only when that fails. It is an order of work
-//! and not a rule: the answer is the same either way. The equalities of
-//! levels found on the way reach the level graph only when the whole
-//! comparison says yes, so a first try that failed leaves nothing behind.
+//! Two calls of one transparent global or of one `Fix` are first compared by
+//! their arguments in a mode that unfolds nothing, and unfolded only when
+//! that does not show them equal. The mode is an order of work and not a
+//! rule: the answer is the same either way, and a comparison that unfolds
+//! nothing is cheap where a full one could unfold at every level. The
+//! equalities of levels found on the way reach the level graph only when the
+//! whole comparison says yes, so a first try that failed leaves nothing
+//! behind.
+//!
+//! Every comparison is a step, counted with the reductions against the one
+//! limit of an outermost `conv` (`eval::MAX_STEPS`).
 
-use lus_core::ids::{Lvl, MatchId, Origin};
-use lus_core::signature::GlobalKind;
+use lus_core::ids::{CtorId, DecidedId, FixId, Lvl, MatchId, Origin};
 use lus_core::term::Unfold;
+use num_bigint::BigUint;
 
-use crate::eval::{self, binder_type, binders, enter, fresh, leave, open, whnf};
+use crate::eval::{self, begin, binder_type, binders, end, enter, fresh, leave, open, whnf};
 use crate::value::{Closure, Elim, Env, Joined, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
@@ -23,7 +30,9 @@ pub fn conv(kernel: &mut Kernel, depth: Lvl, left: &Value, right: &Value) -> Res
     let outermost = kernel.cache.conv_nesting == 0;
     let mark = kernel.cache.levels.len();
     kernel.cache.conv_nesting += 1;
+    begin(kernel);
     let answer = same(kernel, depth, left, right);
+    end(kernel);
     kernel.cache.conv_nesting = kernel.cache.conv_nesting.saturating_sub(1);
     let keep = matches!(answer, Ok(true));
     if !keep {
@@ -41,138 +50,247 @@ pub fn conv(kernel: &mut Kernel, depth: Lvl, left: &Value, right: &Value) -> Res
     answer
 }
 
-/// The comparison itself, inside one `conv`.
+/// How a comparison may go about its work.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Mode {
+    /// Unfold globals and `Fix`es where the heads ask for it. The answer is
+    /// `Equal` or `Different`.
+    Unfold,
+    /// Unfold nothing. Two heads that differ where one could unfold may still
+    /// be equal, so the answer is then `Unknown`.
+    Rigid,
+}
+
+/// What a comparison found.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Answer {
+    Equal,
+    Different,
+    /// Only unfolding could tell. A comparison that unfolds does not give it.
+    Unknown,
+}
+
+impl Answer {
+    fn of(equal: bool) -> Answer {
+        if equal {
+            Answer::Equal
+        } else {
+            Answer::Different
+        }
+    }
+}
+
+/// The full comparison, inside one `conv`.
 fn same(kernel: &mut Kernel, depth: Lvl, left: &Value, right: &Value) -> Result<bool, Refusal> {
-    enter(kernel, Origin::CHECKER)?;
-    let answer = compare(kernel, depth, left, right);
-    leave(kernel);
-    answer
+    Ok(compare(kernel, depth, left, right, Mode::Unfold)? == Answer::Equal)
 }
 
-fn compare(kernel: &mut Kernel, depth: Lvl, left: &Value, right: &Value) -> Result<bool, Refusal> {
-    if left.same(right) {
-        return Ok(true);
-    }
-    if let Some(answer) = same_call(kernel, depth, left, right)? {
-        return Ok(answer);
-    }
-    let left = whnf(kernel, left)?;
-    let right = whnf(kernel, right)?;
-    if left.same(&right) {
-        return Ok(true);
-    }
-    structural(kernel, depth, &left, &right)
-}
-
-/// Two calls of one transparent global or of one transparent `Fix`, compared
-/// by their arguments before either is unfolded. `Some(true)` when that
-/// settles it; `None` when the heads differ or the arguments do not match,
-/// and then the caller unfolds both.
-fn same_call(
+/// One comparison: one step and one level deeper.
+fn compare(
     kernel: &mut Kernel,
     depth: Lvl,
     left: &Value,
     right: &Value,
-) -> Result<Option<bool>, Refusal> {
-    let mark = kernel.cache.levels.len();
-    let answer = match (left.kind(), right.kind()) {
-        (ValueKind::Global(one, s), ValueKind::Global(other, t))
-            if one == other && unfolds(kernel, *one) =>
-        {
-            spines(kernel, depth, s, t)?
-        }
-        (ValueKind::Fix(one, e, s), ValueKind::Fix(other, f, t))
-            if fix_unfolds(kernel, *one) && fix_unfolds(kernel, *other) =>
-        {
-            fixes(kernel, depth, (*one, e), (*other, f))? && spines(kernel, depth, s, t)?
-        }
-        _ => return Ok(None),
+    mode: Mode,
+) -> Result<Answer, Refusal> {
+    enter(kernel, Origin::CHECKER)?;
+    let answer = match eval::step(kernel, Origin::CHECKER) {
+        Ok(()) => compare_values(kernel, depth, left, right, mode),
+        Err(refusal) => Err(refusal),
     };
-    if answer {
-        return Ok(Some(true));
-    }
-    kernel.cache.levels.truncate(mark);
-    Ok(None)
+    leave(kernel);
+    answer
 }
 
-/// True when `whnf` would unfold a call of this global.
-fn unfolds(kernel: &Kernel, id: lus_core::ids::GlobalId) -> bool {
-    kernel.signature.global(id).is_some_and(|decl| {
-        decl.kind == GlobalKind::Def && decl.unfold == Unfold::Transparent && decl.body.is_some()
-    })
+fn compare_values(
+    kernel: &mut Kernel,
+    depth: Lvl,
+    left: &Value,
+    right: &Value,
+    mode: Mode,
+) -> Result<Answer, Refusal> {
+    if left.same(right) {
+        return Ok(Answer::Equal);
+    }
+    let one_call = same_call(kernel, left, right);
+    match mode {
+        Mode::Rigid => {
+            // A builtin that a literal rule computes, `nat` among them, does
+            // not unfold, but two calls of it are still equal by their
+            // arguments.
+            let one_global = matches!(
+                (left.kind(), right.kind()),
+                (ValueKind::Global(one, _), ValueKind::Global(other, _)) if one == other
+            );
+            if one_call || one_global {
+                // The arguments differ, or could only be told apart by
+                // unfolding; the call itself could still unfold or compute to
+                // one value.
+                return Ok(match call_args(kernel, depth, left, right)? {
+                    Answer::Equal => Answer::Equal,
+                    Answer::Different | Answer::Unknown => Answer::Unknown,
+                });
+            }
+            if eval::reducible(kernel, left) || eval::reducible(kernel, right) {
+                return Ok(Answer::Unknown);
+            }
+            structural(kernel, depth, left, right, Mode::Rigid)
+        }
+        Mode::Unfold => {
+            if one_call {
+                let mark = kernel.cache.levels.len();
+                if call_args(kernel, depth, left, right)? == Answer::Equal {
+                    return Ok(Answer::Equal);
+                }
+                kernel.cache.levels.truncate(mark);
+            }
+            let left = whnf(kernel, left)?;
+            let right = whnf(kernel, right)?;
+            if left.same(&right) {
+                return Ok(Answer::Equal);
+            }
+            let answer = structural(kernel, depth, &left, &right, Mode::Unfold)?;
+            // Both sides are in weak head normal form, so nothing is left
+            // that only unfolding could tell.
+            Ok(match answer {
+                Answer::Unknown => Answer::Different,
+                known => known,
+            })
+        }
+    }
+}
+
+/// True when both values are calls of one transparent global, or of `Fix`es
+/// that unfold, so their arguments are worth comparing before either is
+/// unfolded.
+fn same_call(kernel: &Kernel, left: &Value, right: &Value) -> bool {
+    match (left.kind(), right.kind()) {
+        (ValueKind::Global(one, _), ValueKind::Global(other, _)) => {
+            one == other && eval::unfoldable(kernel, *one)
+        }
+        (ValueKind::Fix(one, ..), ValueKind::Fix(other, ..)) => {
+            fix_unfolds(kernel, *one) && fix_unfolds(kernel, *other)
+        }
+        _ => false,
+    }
+}
+
+/// The heads and arguments of two calls, compared without unfolding
+/// anything.
+fn call_args(
+    kernel: &mut Kernel,
+    depth: Lvl,
+    left: &Value,
+    right: &Value,
+) -> Result<Answer, Refusal> {
+    let rigid = Mode::Rigid;
+    match (left.kind(), right.kind()) {
+        (ValueKind::Global(_, s), ValueKind::Global(_, t)) => spines(kernel, depth, s, t, rigid),
+        (ValueKind::Fix(one, e, s), ValueKind::Fix(other, f, t)) => {
+            let heads = fixes(kernel, depth, (*one, e), (*other, f), rigid)?;
+            if heads != Answer::Equal {
+                return Ok(heads);
+            }
+            spines(kernel, depth, s, t, rigid)
+        }
+        _ => Ok(Answer::Unknown),
+    }
 }
 
 /// True when `whnf` would unfold a call of this `Fix`.
-fn fix_unfolds(kernel: &Kernel, id: lus_core::ids::FixId) -> bool {
+fn fix_unfolds(kernel: &Kernel, id: FixId) -> bool {
     kernel
         .store
         .fix_data(id)
         .is_some_and(|data| data.unfold == Unfold::Transparent)
 }
 
-/// Two values in weak head normal form.
+/// Two values whose heads are as far unfolded as `mode` goes.
 fn structural(
     kernel: &mut Kernel,
     depth: Lvl,
     left: &Value,
     right: &Value,
-) -> Result<bool, Refusal> {
+    mode: Mode,
+) -> Result<Answer, Refusal> {
     use ValueKind as V;
     match (left.kind(), right.kind()) {
         (V::Lam(one, c), V::Lam(other, d)) => {
-            let Some(vars) = telescopes(kernel, depth, one, other)? else {
-                return Ok(false);
-            };
+            let (found, vars) = telescopes(kernel, depth, one, other, mode)?;
+            if found != Answer::Equal {
+                return Ok(found);
+            }
             let inner = deeper(depth, vars.len());
             let body = open(kernel, c, &vars, Origin::CHECKER)?;
             let other_body = open(kernel, d, &vars, Origin::CHECKER)?;
-            same(kernel, inner, &body, &other_body)
+            compare(kernel, inner, &body, &other_body, mode)
         }
-        (V::Lam(telescope, closure), _) => eta(kernel, depth, telescope, closure, right),
-        (_, V::Lam(telescope, closure)) => eta(kernel, depth, telescope, closure, left),
-        (V::Tuple(one), V::Tuple(other)) => values(kernel, depth, one, other),
-        (V::Tuple(fields), _) => tuple_eta(kernel, depth, fields, right),
-        (_, V::Tuple(fields)) => tuple_eta(kernel, depth, fields, left),
+        (V::Lam(telescope, closure), _) => eta(kernel, depth, telescope, closure, right, mode),
+        (_, V::Lam(telescope, closure)) => eta(kernel, depth, telescope, closure, left, mode),
+        (V::Tuple(one), V::Tuple(other)) => values(kernel, depth, one, other, mode),
         (V::Pi(one, c), V::Pi(other, d)) => {
-            let Some(vars) = telescopes(kernel, depth, one, other)? else {
-                return Ok(false);
-            };
+            let (found, vars) = telescopes(kernel, depth, one, other, mode)?;
+            if found != Answer::Equal {
+                return Ok(found);
+            }
             let inner = deeper(depth, vars.len());
             let result = open(kernel, c, &vars, Origin::CHECKER)?;
             let other_result = open(kernel, d, &vars, Origin::CHECKER)?;
-            same(kernel, inner, &result, &other_result)
+            compare(kernel, inner, &result, &other_result, mode)
         }
         (V::TupleTy(one, _), V::TupleTy(other, _)) => {
-            Ok(telescopes(kernel, depth, one, other)?.is_some())
+            Ok(telescopes(kernel, depth, one, other, mode)?.0)
         }
         (V::Sort(one), V::Sort(other)) => {
             if one != other {
                 kernel.cache.levels.push((*one, *other));
             }
-            Ok(true)
+            Ok(Answer::Equal)
         }
         (V::TypeCon(one, a), V::TypeCon(other, b)) => {
-            Ok(one == other && values(kernel, depth, a, b)?)
+            if one != other {
+                return Ok(Answer::Different);
+            }
+            values(kernel, depth, a, b, mode)
         }
-        (V::Ctor(one, a), V::Ctor(other, b)) => Ok(one == other && values(kernel, depth, a, b)?),
-        (V::Nat(one), V::Nat(other)) => Ok(one == other),
+        (V::Ctor(one, a), V::Ctor(other, b)) if one == other => values(kernel, depth, a, b, mode),
+        (V::Nat(one), V::Nat(other)) => Ok(Answer::of(one == other)),
         (V::Nat(number), V::Ctor(id, args)) | (V::Ctor(id, args), V::Nat(number)) => {
-            peel(kernel, depth, number, *id, args)
+            peel(kernel, depth, number, *id, args, mode)
         }
-        (V::U64(one), V::U64(other)) => Ok(one == other),
-        (V::Str(one), V::Str(other)) => Ok(one == other),
-        (V::Var(one, s), V::Var(other, t)) => Ok(one == other && spines(kernel, depth, s, t)?),
+        (V::Ctor(..), V::Ctor(..)) => Ok(Answer::Different),
+        (V::U64(one), V::U64(other)) => Ok(Answer::of(one == other)),
+        (V::Str(one), V::Str(other)) => Ok(Answer::of(one == other)),
+        (V::Var(one, s), V::Var(other, t)) => {
+            if one != other {
+                return Ok(Answer::Different);
+            }
+            spines(kernel, depth, s, t, mode)
+        }
         (V::Global(one, s), V::Global(other, t)) => {
-            Ok(one == other && spines(kernel, depth, s, t)?)
+            if one != other {
+                return Ok(Answer::Different);
+            }
+            spines(kernel, depth, s, t, mode)
         }
         (V::Fix(one, e, s), V::Fix(other, f, t)) => {
-            Ok(fixes(kernel, depth, (*one, e), (*other, f))? && spines(kernel, depth, s, t)?)
+            let heads = fixes(kernel, depth, (*one, e), (*other, f), mode)?;
+            if heads != Answer::Equal {
+                return Ok(heads);
+            }
+            spines(kernel, depth, s, t, mode)
         }
         (V::Decided(one, s), V::Decided(other, t)) => {
-            Ok(decided_goals(kernel, depth, *one, *other)? && spines(kernel, depth, s, t)?)
+            let goals = decided_goals(kernel, depth, *one, *other, mode)?;
+            if goals != Answer::Equal {
+                return Ok(goals);
+            }
+            spines(kernel, depth, s, t, mode)
         }
-        (V::Join(one), V::Join(other)) => joins(kernel, depth, one, other),
-        _ => Ok(false),
+        (V::Join(one), V::Join(other)) => joins(kernel, depth, one, other, mode),
+        // A tuple against anything but a tuple is not equal: there is no eta
+        // for tuples (`lang.md` 2.10).
+        _ => Ok(Answer::Different),
     }
 }
 
@@ -186,31 +304,34 @@ fn deeper(depth: Lvl, count: usize) -> Lvl {
 /// Two telescopes, binder by binder: the same number of binders, the same
 /// mark and the same `implicit` on each, and convertible types, each under
 /// fresh variables for the binders before it. The names do not count. The
-/// fresh variables are returned, for what stands under the binders.
+/// fresh variables are returned with the answer, for what stands under the
+/// binders.
 fn telescopes(
     kernel: &mut Kernel,
     depth: Lvl,
     one: &Telescope,
     other: &Telescope,
-) -> Result<Option<Vec<Value>>, Refusal> {
+    mode: Mode,
+) -> Result<(Answer, Vec<Value>), Refusal> {
     let left = binders(kernel, one, Origin::CHECKER)?;
     let right = binders(kernel, other, Origin::CHECKER)?;
     if left.len() != right.len() {
-        return Ok(None);
+        return Ok((Answer::Different, Vec::new()));
     }
     let vars = fresh(depth, left.len());
     for (at, (a, b)) in left.iter().zip(&right).enumerate() {
         if a.mark != b.mark || a.implicit != b.implicit {
-            return Ok(None);
+            return Ok((Answer::Different, vars));
         }
         let earlier = vars.get(..at).unwrap_or(&[]);
         let a_ty = binder_type(kernel, one, a, earlier)?;
         let b_ty = binder_type(kernel, other, b, earlier)?;
-        if !same(kernel, deeper(depth, at), &a_ty, &b_ty)? {
-            return Ok(None);
+        let found = compare(kernel, deeper(depth, at), &a_ty, &b_ty, mode)?;
+        if found != Answer::Equal {
+            return Ok((found, vars));
         }
     }
-    Ok(Some(vars))
+    Ok((Answer::Equal, vars))
 }
 
 /// Eta for functions: a function against a value that is not one compares
@@ -221,15 +342,16 @@ fn eta(
     telescope: &Telescope,
     closure: &Closure,
     other: &Value,
-) -> Result<bool, Refusal> {
+    mode: Mode,
+) -> Result<Answer, Refusal> {
     if !callable(kernel, other) {
-        return Ok(false);
+        return Ok(Answer::Different);
     }
     let count = binders(kernel, telescope, Origin::CHECKER)?.len();
     let vars = fresh(depth, count);
     let body = open(kernel, closure, &vars, Origin::CHECKER)?;
     let called = eval::apply(kernel, other, vars, Origin::CHECKER)?;
-    same(kernel, deeper(depth, count), &body, &called)
+    compare(kernel, deeper(depth, count), &body, &called, mode)
 }
 
 /// True when a value in weak head normal form can be called: a stuck head,
@@ -250,102 +372,95 @@ fn callable(kernel: &Kernel, value: &Value) -> bool {
     }
 }
 
-/// Eta for tuples: a tuple against a stuck value compares each field with
-/// the projection of the value.
-fn tuple_eta(
-    kernel: &mut Kernel,
-    depth: Lvl,
-    fields: &[Value],
-    other: &Value,
-) -> Result<bool, Refusal> {
-    let stuck = matches!(
-        other.kind(),
-        ValueKind::Var(..) | ValueKind::Global(..) | ValueKind::Fix(..) | ValueKind::Decided(..)
-    );
-    if !stuck {
-        return Ok(false);
-    }
-    for (at, field) in fields.iter().enumerate() {
-        let number = u32::try_from(at).unwrap_or(u32::MAX);
-        let projected = eval::project(kernel, other, number, Origin::CHECKER)?;
-        if !same(kernel, depth, field, &projected)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
 /// A literal against a constructor of `Nat`: `zero` is `0`, and `succ(x)` is
 /// `n` when `x` is `n - 1` (`lang.md` 2.11). The literal is peeled, never the
 /// other side counted.
 fn peel(
     kernel: &mut Kernel,
     depth: Lvl,
-    number: &num_bigint::BigUint,
-    id: lus_core::ids::CtorId,
+    number: &BigUint,
+    id: CtorId,
     args: &[Value],
-) -> Result<bool, Refusal> {
+    mode: Mode,
+) -> Result<Answer, Refusal> {
     let builtins = kernel.signature.builtins();
     if builtins.zero == Some(id) {
-        return Ok(args.is_empty() && *number == num_bigint::BigUint::ZERO);
+        return Ok(Answer::of(args.is_empty() && *number == BigUint::ZERO));
     }
-    if builtins.succ != Some(id) || *number == num_bigint::BigUint::ZERO {
-        return Ok(false);
+    if builtins.succ != Some(id) || *number == BigUint::ZERO {
+        return Ok(Answer::Different);
     }
     let [pred] = args else {
-        return Ok(false);
+        return Ok(Answer::Different);
     };
     let less = Value::new(ValueKind::Nat(number - 1u32));
-    same(kernel, depth, &less, pred)
+    compare(kernel, depth, &less, pred, mode)
 }
 
-/// Two lists of values, pairwise.
+/// Two lists of values, pairwise. The first pair that is not equal gives the
+/// answer.
 fn values(
     kernel: &mut Kernel,
     depth: Lvl,
     one: &[Value],
     other: &[Value],
-) -> Result<bool, Refusal> {
+    mode: Mode,
+) -> Result<Answer, Refusal> {
     if one.len() != other.len() {
-        return Ok(false);
+        return Ok(Answer::Different);
     }
     for (a, b) in one.iter().zip(other) {
-        if !same(kernel, depth, a, b)? {
-            return Ok(false);
+        let found = compare(kernel, depth, a, b, mode)?;
+        if found != Answer::Equal {
+            return Ok(found);
         }
     }
-    Ok(true)
+    Ok(Answer::Equal)
 }
 
 /// Two environments, variable by variable.
-fn envs(kernel: &mut Kernel, depth: Lvl, one: &Env, other: &Env) -> Result<bool, Refusal> {
+fn envs(
+    kernel: &mut Kernel,
+    depth: Lvl,
+    one: &Env,
+    other: &Env,
+    mode: Mode,
+) -> Result<Answer, Refusal> {
     if one.same(other) {
-        return Ok(true);
+        return Ok(Answer::Equal);
     }
     if one.len() != other.len() {
-        return Ok(false);
+        return Ok(Answer::Different);
     }
-    values(kernel, depth, &one.values(), &other.values())
+    values(kernel, depth, &one.values(), &other.values(), mode)
 }
 
 /// Two spines, elimination by elimination.
-fn spines(kernel: &mut Kernel, depth: Lvl, one: &[Elim], other: &[Elim]) -> Result<bool, Refusal> {
+fn spines(
+    kernel: &mut Kernel,
+    depth: Lvl,
+    one: &[Elim],
+    other: &[Elim],
+    mode: Mode,
+) -> Result<Answer, Refusal> {
     if one.len() != other.len() {
-        return Ok(false);
+        return Ok(Answer::Different);
     }
     for (a, b) in one.iter().zip(other) {
-        let equal = match (a, b) {
-            (Elim::App(x), Elim::App(y)) => values(kernel, depth, x, y)?,
-            (Elim::Proj(x), Elim::Proj(y)) => x == y,
-            (Elim::Match(x, e), Elim::Match(y, f)) if x == y => envs(kernel, depth, e, f)?,
-            (Elim::Match(x, e), Elim::Match(y, f)) => matches(kernel, depth, (*x, e), (*y, f))?,
-            _ => false,
+        let found = match (a, b) {
+            (Elim::App(x), Elim::App(y)) => values(kernel, depth, x, y, mode)?,
+            (Elim::Proj(x), Elim::Proj(y)) => Answer::of(x == y),
+            (Elim::Match(x, e), Elim::Match(y, f)) if x == y => envs(kernel, depth, e, f, mode)?,
+            (Elim::Match(x, e), Elim::Match(y, f)) => {
+                matches(kernel, depth, (*x, e), (*y, f), mode)?
+            }
+            _ => Answer::Different,
         };
-        if !equal {
-            return Ok(false);
+        if found != Answer::Equal {
+            return Ok(found);
         }
     }
-    Ok(true)
+    Ok(Answer::Equal)
 }
 
 /// Two local functions: the same `Fix` in convertible environments, or two
@@ -358,34 +473,37 @@ fn spines(kernel: &mut Kernel, depth: Lvl, one: &[Elim], other: &[Elim]) -> Resu
 fn fixes(
     kernel: &mut Kernel,
     depth: Lvl,
-    (one, e): (lus_core::ids::FixId, &Env),
-    (other, f): (lus_core::ids::FixId, &Env),
-) -> Result<bool, Refusal> {
+    (one, e): (FixId, &Env),
+    (other, f): (FixId, &Env),
+    mode: Mode,
+) -> Result<Answer, Refusal> {
     if one == other {
-        return envs(kernel, depth, e, f);
+        return envs(kernel, depth, e, f, mode);
     }
     let store = kernel.store;
     let (Some(a), Some(b)) = (store.fix_data(one), store.fix_data(other)) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
     if a.kind != b.kind || a.unfold != b.unfold {
-        return Ok(false);
+        return Ok(Answer::Different);
     }
     let left = Telescope::of_term(e.clone(), a.telescope);
     let right = Telescope::of_term(f.clone(), b.telescope);
-    let Some(vars) = telescopes(kernel, depth, &left, &right)? else {
-        return Ok(false);
-    };
+    let (found, vars) = telescopes(kernel, depth, &left, &right, mode)?;
+    if found != Answer::Equal {
+        return Ok(found);
+    }
     let inner = deeper(depth, vars.len());
     let result = eval::eval(kernel, &e.extend(&vars), a.result)?;
     let other_result = eval::eval(kernel, &f.extend(&vars), b.result)?;
-    if !same(kernel, inner, &result, &other_result)? {
-        return Ok(false);
+    let found = compare(kernel, inner, &result, &other_result, mode)?;
+    if found != Answer::Equal {
+        return Ok(found);
     }
     let itself = Value::var(inner);
     let body = eval::eval(kernel, &e.extend(&vars).push(itself.clone()), a.body)?;
     let other_body = eval::eval(kernel, &f.extend(&vars).push(itself), b.body)?;
-    same(kernel, deeper(inner, 1), &body, &other_body)
+    compare(kernel, deeper(inner, 1), &body, &other_body, mode)
 }
 
 /// Two stuck `match`es of different ids on the same scrutinee: one term
@@ -396,27 +514,29 @@ fn matches(
     depth: Lvl,
     (one, e): (MatchId, &Env),
     (other, f): (MatchId, &Env),
-) -> Result<bool, Refusal> {
+    mode: Mode,
+) -> Result<Answer, Refusal> {
     let store = kernel.store;
     let (Some(a), Some(b)) = (store.match_data(one), store.match_data(other)) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
     if a.type_con != b.type_con {
-        return Ok(false);
+        return Ok(Answer::Different);
     }
     let var = fresh(depth, 1);
     let motive = eval::eval(kernel, &e.extend(&var), a.motive)?;
     let other_motive = eval::eval(kernel, &f.extend(&var), b.motive)?;
-    if !same(kernel, deeper(depth, 1), &motive, &other_motive)? {
-        return Ok(false);
+    let found = compare(kernel, deeper(depth, 1), &motive, &other_motive, mode)?;
+    if found != Answer::Equal {
+        return Ok(found);
     }
     let (left, right) = (store.branches(a.branches), store.branches(b.branches));
     if left.len() != right.len() {
-        return Ok(false);
+        return Ok(Answer::Different);
     }
     for (x, y) in left.iter().zip(right) {
         if x.ctor != y.ctor {
-            return Ok(false);
+            return Ok(Answer::Different);
         }
         // A constructor's branch binds its fields; the branch of a tuple
         // binds one variable for each name it gives.
@@ -427,7 +547,7 @@ fn matches(
             },
             None => {
                 if x.names.len() != y.names.len() {
-                    return Ok(false);
+                    return Ok(Answer::Different);
                 }
                 x.names.len() as usize
             }
@@ -435,18 +555,19 @@ fn matches(
         let vars = fresh(depth, count);
         let body = eval::eval(kernel, &e.extend(&vars), x.body)?;
         let other_body = eval::eval(kernel, &f.extend(&vars), y.body)?;
-        if !same(kernel, deeper(depth, count), &body, &other_body)? {
-            return Ok(false);
+        let found = compare(kernel, deeper(depth, count), &body, &other_body, mode)?;
+        if found != Answer::Equal {
+            return Ok(found);
         }
     }
     match (a.default, b.default) {
-        (None, None) => Ok(true),
+        (None, None) => Ok(Answer::Equal),
         (Some(x), Some(y)) => {
             let body = eval::eval(kernel, e, x)?;
             let other_body = eval::eval(kernel, f, y)?;
-            same(kernel, depth, &body, &other_body)
+            compare(kernel, depth, &body, &other_body, mode)
         }
-        _ => Ok(false),
+        _ => Ok(Answer::Different),
     }
 }
 
@@ -455,11 +576,12 @@ fn matches(
 fn decided_goals(
     kernel: &mut Kernel,
     depth: Lvl,
-    one: lus_core::ids::DecidedId,
-    other: lus_core::ids::DecidedId,
-) -> Result<bool, Refusal> {
+    one: DecidedId,
+    other: DecidedId,
+    mode: Mode,
+) -> Result<Answer, Refusal> {
     if one == other {
-        return Ok(true);
+        return Ok(Answer::Equal);
     }
     let store = kernel.store;
     let (Some(a), Some(b)) = (store.decided(one), store.decided(other)) else {
@@ -467,19 +589,33 @@ fn decided_goals(
     };
     let goal = eval::eval(kernel, &Env::new(), a.goal)?;
     let other_goal = eval::eval(kernel, &Env::new(), b.goal)?;
-    same(kernel, depth, &goal, &other_goal)
+    compare(kernel, depth, &goal, &other_goal, mode)
 }
 
 /// Two `Join`s are equal when their record, address, state and permissions
 /// are, over the same cells.
-fn joins(kernel: &mut Kernel, depth: Lvl, one: &Joined, other: &Joined) -> Result<bool, Refusal> {
-    Ok(one.cells == other.cells
-        && same(kernel, depth, &one.record, &other.record)?
-        && same(kernel, depth, &one.ptr, &other.ptr)?
-        && same(kernel, depth, &one.state, &other.state)?
-        && values(kernel, depth, &one.perms, &other.perms)?)
+fn joins(
+    kernel: &mut Kernel,
+    depth: Lvl,
+    one: &Joined,
+    other: &Joined,
+    mode: Mode,
+) -> Result<Answer, Refusal> {
+    if one.cells != other.cells {
+        return Ok(Answer::Different);
+    }
+    for (a, b) in [
+        (&one.record, &other.record),
+        (&one.ptr, &other.ptr),
+        (&one.state, &other.state),
+    ] {
+        let found = compare(kernel, depth, a, b, mode)?;
+        if found != Answer::Equal {
+            return Ok(found);
+        }
+    }
+    values(kernel, depth, &one.perms, &other.perms, mode)
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

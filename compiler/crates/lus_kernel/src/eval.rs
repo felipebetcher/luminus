@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use lus_core::ids::{CtorId, FixId, GlobalId, Lvl, MatchId, Origin, TermId, TypeConId};
+use lus_core::ids::{CtorId, FixId, GlobalId, Lvl, Mark, MatchId, Origin, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, FixKind, Term, Unfold};
 use num_bigint::BigUint;
@@ -19,9 +19,10 @@ use crate::value::{Closure, Elim, Env, FIRST_PLACEHOLDER, Joined, Spine, Telesco
 use crate::value::{Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
-/// How many globals and `Fix`es one `whnf` may unfold, the ones it unfolds
-/// for the arguments of a literal rule included.
-pub const MAX_UNFOLDINGS: u64 = 1_000_000;
+/// How many steps one outermost `eval`, `whnf` or `conv` may take. A step is
+/// a reduction (an unfolding of a global or a `Fix`, a beta step, a `match`
+/// taken, a projection, a literal rule) or one comparison of `conv`.
+pub const MAX_STEPS: u64 = 1_000_000;
 
 /// How deep evaluation, conversion and typing may recurse into each other. It
 /// is the core's own limit on the depth of a term.
@@ -39,13 +40,20 @@ pub struct Cache {
     whnf: BTreeMap<(u32, usize), (Env, Value)>,
     /// How deep the kernel has recursed.
     depth: u32,
-    /// How many unfoldings the outermost `whnf` running has made.
-    unfoldings: u64,
-    /// How many `whnf` are running, one inside the other.
-    whnf_nesting: u32,
+    /// How many steps the outermost `eval`, `whnf` or `conv` running has
+    /// taken.
+    steps: u64,
+    /// How many `eval`, `whnf`, `conv` and substitutions are running, one
+    /// inside the other. The steps are counted from zero when the first one
+    /// starts.
+    busy: u32,
     /// How many variables of closures have been handed out. It is never
     /// reset, so two closures never share one.
     placeholders: u32,
+    /// True once the variables of closures ran out. Every step of the kernel
+    /// then refuses with `Why::Limit`, since a closure could share a variable
+    /// with another.
+    exhausted: bool,
     /// The equalities of levels that the conversion running has found. They
     /// reach the level graph only when the conversion says yes.
     pub(crate) levels: Vec<(Level, Level)>,
@@ -66,8 +74,8 @@ impl Cache {
     pub fn clear(&mut self) {
         self.whnf.clear();
         self.depth = 0;
-        self.unfoldings = 0;
-        self.whnf_nesting = 0;
+        self.steps = 0;
+        self.busy = 0;
         self.levels.clear();
         self.conv_nesting = 0;
         self.place = Origin::CHECKER;
@@ -84,19 +92,43 @@ impl Cache {
     }
 
     /// `count` variables that stand for binders inside a `Closure::Value`,
-    /// the first of which is returned. They are the kernel's alone.
+    /// the first of which is returned. They are the kernel's alone. When
+    /// they run out, the next step of the kernel refuses with `Why::Limit`;
+    /// `placeholders` refuses at once.
     pub fn placeholders(&mut self, count: u32) -> Lvl {
-        let first = FIRST_PLACEHOLDER.saturating_add(self.placeholders);
-        self.placeholders = self.placeholders.saturating_add(count);
-        Lvl(first)
+        let first = FIRST_PLACEHOLDER.checked_add(self.placeholders);
+        let next = self.placeholders.checked_add(count);
+        // The last variable handed out is `first + count - 1`, and it has to
+        // be a level.
+        let last = first.and_then(|first| first.checked_add(count.saturating_sub(1)));
+        match (first, next, last) {
+            (Some(first), Some(next), Some(_)) => {
+                self.placeholders = next;
+                Lvl(first)
+            }
+            _ => {
+                self.exhausted = true;
+                Lvl(u32::MAX)
+            }
+        }
     }
+}
+
+/// `count` variables that stand for binders inside a `Closure::Value`, the
+/// first of which is returned, or `Why::Limit` when they ran out.
+pub fn placeholders(kernel: &mut Kernel, count: u32, at: Origin) -> Result<Lvl, Refusal> {
+    let first = kernel.cache.placeholders(count);
+    if kernel.cache.exhausted {
+        return Err(kernel.refuse(at, Why::Limit));
+    }
+    Ok(first)
 }
 
 /// One step deeper, or `Why::Limit` past `MAX_DEPTH`. Every recursive
 /// function of the kernel goes through this and `leave`, so no input can
 /// exhaust the stack below that depth.
 pub(crate) fn enter(kernel: &mut Kernel, at: Origin) -> Result<(), Refusal> {
-    if kernel.cache.depth >= MAX_DEPTH {
+    if kernel.cache.depth >= MAX_DEPTH || kernel.cache.exhausted {
         return Err(kernel.refuse(at, Why::Limit));
     }
     kernel.cache.depth += 1;
@@ -106,6 +138,31 @@ pub(crate) fn enter(kernel: &mut Kernel, at: Origin) -> Result<(), Refusal> {
 /// One step back up.
 pub(crate) fn leave(kernel: &mut Kernel) {
     kernel.cache.depth = kernel.cache.depth.saturating_sub(1);
+}
+
+/// The start of an `eval`, a `whnf`, a `conv` or a substitution. The first
+/// one to start counts its steps from zero, and the ones it runs count
+/// against the same limit.
+pub(crate) fn begin(kernel: &mut Kernel) {
+    if kernel.cache.busy == 0 {
+        kernel.cache.steps = 0;
+    }
+    kernel.cache.busy = kernel.cache.busy.saturating_add(1);
+}
+
+/// The end of what `begin` started.
+pub(crate) fn end(kernel: &mut Kernel) {
+    kernel.cache.busy = kernel.cache.busy.saturating_sub(1);
+}
+
+/// Counts one step against `MAX_STEPS`, or refuses with `Why::Limit` past
+/// it. A program the kernel cannot finish is not one it said yes to.
+pub(crate) fn step(kernel: &mut Kernel, at: Origin) -> Result<(), Refusal> {
+    kernel.cache.steps = kernel.cache.steps.saturating_add(1);
+    if kernel.cache.steps > MAX_STEPS {
+        return Err(kernel.refuse(at, Why::Limit));
+    }
+    Ok(())
 }
 
 /// The place of a term, for a refusal.
@@ -121,7 +178,9 @@ fn place(kernel: &Kernel, term: TermId) -> Origin {
 pub fn eval(kernel: &mut Kernel, env: &Env, term: TermId) -> Result<Value, Refusal> {
     let at = place(kernel, term);
     enter(kernel, at)?;
+    begin(kernel);
     let value = eval_term(kernel, env, term, at);
+    end(kernel);
     leave(kernel);
     value
 }
@@ -138,7 +197,7 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
         },
         Term::Global(id) => Value::new(ValueKind::Global(id, Vec::new())),
         Term::TypeCon(id) => Value::new(ValueKind::TypeCon(id, Vec::new())),
-        Term::Ctor(id) => make_ctor(kernel, id, Vec::new()),
+        Term::Ctor(id) => make_ctor(kernel, id, Vec::new(), at)?,
         Term::Meta(_) => return Err(kernel.refuse(at, Why::Meta)),
         Term::Sort(level) => Value::new(ValueKind::Sort(kernel.levels.of_core(level))),
         Term::Pi(telescope, body) => Value::new(ValueKind::Pi(
@@ -225,19 +284,27 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
 }
 
 /// A constructor applied to `args`, with `zero` read as `Nat(0)` and `succ`
-/// of a literal as the next literal (`lang.md` 2.11).
-fn make_ctor(kernel: &Kernel, id: CtorId, args: Vec<Value>) -> Value {
+/// of a literal as the next literal (`lang.md` 2.11). Each of those is a step.
+fn make_ctor(
+    kernel: &mut Kernel,
+    id: CtorId,
+    args: Vec<Value>,
+    at: Origin,
+) -> Result<Value, Refusal> {
     let builtins = kernel.signature.builtins();
     if builtins.zero == Some(id) && args.is_empty() {
-        return Value::new(ValueKind::Nat(BigUint::ZERO));
+        step(kernel, at)?;
+        return Ok(Value::new(ValueKind::Nat(BigUint::ZERO)));
     }
     if builtins.succ == Some(id)
         && let [pred] = args.as_slice()
         && let ValueKind::Nat(number) = pred.kind()
     {
-        return Value::new(ValueKind::Nat(number + 1u32));
+        let next = number + 1u32;
+        step(kernel, at)?;
+        return Ok(Value::new(ValueKind::Nat(next)));
     }
-    Value::new(ValueKind::Ctor(id, args))
+    Ok(Value::new(ValueKind::Ctor(id, args)))
 }
 
 /// How many parameters the type of a constructor has, and how many fields
@@ -291,6 +358,7 @@ pub fn apply(
             if count != args.len() {
                 return Err(kernel.refuse(at, Why::Arity));
             }
+            step(kernel, at)?;
             open(kernel, closure, &args, at)
         }
         ValueKind::Ctor(id, taken) => {
@@ -302,7 +370,7 @@ pub fn apply(
             }
             let mut all = taken.clone();
             all.extend(args);
-            Ok(make_ctor(kernel, *id, all))
+            make_ctor(kernel, *id, all, at)
         }
         ValueKind::TypeCon(id, taken) => {
             let Some(arity) = type_con_arity(kernel, *id) else {
@@ -359,10 +427,18 @@ pub fn project(
             .iter()
             .position(|&cell| cell == field)
             .and_then(|at| joined.perms.get(at).cloned()),
-        _ => push_elim(value, Elim::Proj(field)),
+        _ => {
+            return match push_elim(value, Elim::Proj(field)) {
+                Some(value) => Ok(value),
+                None => Err(kernel.refuse(at, Why::Malformed)),
+            };
+        }
     };
     match picked {
-        Some(value) => Ok(value),
+        Some(value) => {
+            step(kernel, at)?;
+            Ok(value)
+        }
         None => Err(kernel.refuse(at, Why::Malformed)),
     }
 }
@@ -419,8 +495,14 @@ pub fn take_apart(
         }
     };
     match (taken, data.default) {
-        (Some((body, fields)), _) => eval(kernel, &env.extend(&fields), body),
-        (None, Some(default)) => eval(kernel, env, default),
+        (Some((body, fields)), _) => {
+            step(kernel, at)?;
+            eval(kernel, &env.extend(&fields), body)
+        }
+        (None, Some(default)) => {
+            step(kernel, at)?;
+            eval(kernel, env, default)
+        }
         (None, None) => Err(kernel.refuse_at(data.scrutinee, Why::NoBranch)),
     }
 }
@@ -445,13 +527,20 @@ pub fn replay(
 
 // ---- telescopes and closures --------------------------------------------------
 
-/// The binders of a telescope, its second part included.
+/// The binders of a telescope, its second part included. A constructor's
+/// copies of its type's parameters are erased and implicit (`lang.md` 2.3).
 pub fn binders(kernel: &Kernel, telescope: &Telescope, at: Origin) -> Result<Vec<Binder>, Refusal> {
     let store = kernel.store;
     let Some(first) = store.telescope(telescope.id) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
     let mut all = first.to_vec();
+    if telescope.implicit_first {
+        for binder in &mut all {
+            binder.mark = Mark::Erased;
+            binder.implicit = true;
+        }
+    }
     if let Some(rest) = telescope.rest {
         let Some(rest) = store.telescope(rest) else {
             return Err(kernel.refuse(at, Why::Malformed));
@@ -542,7 +631,12 @@ pub fn substitute(
         values: HashMap::new(),
         envs: HashMap::new(),
     };
-    subst_value(kernel, &mut work, value)
+    // Running the eliminations on a replacement reduces, so a substitution
+    // counts its steps as an evaluation does.
+    begin(kernel);
+    let done = subst_value(kernel, &mut work, value);
+    end(kernel);
+    done
 }
 
 fn subst_value(
@@ -594,7 +688,7 @@ fn subst_kind(
         ValueKind::TypeCon(id, args) => ValueKind::TypeCon(*id, subst_values(kernel, work, args)?),
         ValueKind::Ctor(id, args) => {
             let args = subst_values(kernel, work, args)?;
-            return Ok(make_ctor(kernel, *id, args));
+            return make_ctor(kernel, *id, args, Origin::CHECKER);
         }
         ValueKind::Fix(id, env, spine) => ValueKind::Fix(
             *id,
@@ -650,6 +744,7 @@ fn subst_telescope(
         env: subst_env(kernel, work, &telescope.env)?,
         id: telescope.id,
         rest: telescope.rest,
+        implicit_first: telescope.implicit_first,
     })
 }
 
@@ -709,17 +804,44 @@ fn subst_env(kernel: &mut Kernel, work: &mut Substitution<'_>, env: &Env) -> Res
 
 /// The weak head normal form of `value`: its head unfolded and its waiting
 /// eliminations run as far as the rules of evaluation go. More than
-/// `MAX_UNFOLDINGS` unfoldings refuse with `Why::Limit`.
+/// `MAX_STEPS` steps refuse with `Why::Limit`.
 pub fn whnf(kernel: &mut Kernel, value: &Value) -> Result<Value, Refusal> {
     enter(kernel, Origin::CHECKER)?;
-    if kernel.cache.whnf_nesting == 0 {
-        kernel.cache.unfoldings = 0;
-    }
-    kernel.cache.whnf_nesting += 1;
+    begin(kernel);
     let found = unfold_head(kernel, value.clone());
-    kernel.cache.whnf_nesting = kernel.cache.whnf_nesting.saturating_sub(1);
+    end(kernel);
     leave(kernel);
     found
+}
+
+/// True when `whnf` could change the head of `value`: a call of a transparent
+/// global with a body, a call of a builtin that a literal rule computes, or a
+/// transparent `Fix` that is called or is a loop with no binder. Conversion
+/// never calls two such values different without unfolding them.
+pub fn reducible(kernel: &Kernel, value: &Value) -> bool {
+    match value.kind() {
+        ValueKind::Global(id, spine) => {
+            unfoldable(kernel, *id)
+                || (literal_arity(kernel, *id).is_some()
+                    && matches!(spine.first(), Some(Elim::App(_))))
+        }
+        ValueKind::Fix(id, _, spine) => {
+            kernel
+                .store
+                .fix_data(*id)
+                .is_some_and(|data| data.unfold == Unfold::Transparent)
+                && (is_stateless_loop(kernel, *id) || matches!(spine.first(), Some(Elim::App(_))))
+        }
+        _ => false,
+    }
+}
+
+/// True when a call of this global unfolds to its body: a transparent
+/// definition that has one.
+pub fn unfoldable(kernel: &Kernel, id: GlobalId) -> bool {
+    kernel.signature.global(id).is_some_and(|decl| {
+        decl.kind == GlobalKind::Def && decl.unfold == Unfold::Transparent && decl.body.is_some()
+    })
 }
 
 /// The weak head normal form of `term` under `env`, from the cache when this
@@ -735,15 +857,6 @@ pub fn whnf_term(kernel: &mut Kernel, env: &Env, term: TermId) -> Result<Value, 
     let value = whnf(kernel, &value)?;
     kernel.cache.whnf.insert(key, (env.clone(), value.clone()));
     Ok(value)
-}
-
-/// Counts one unfolding against the limit.
-fn count_unfolding(kernel: &mut Kernel) -> Result<(), Refusal> {
-    kernel.cache.unfoldings += 1;
-    if kernel.cache.unfoldings > MAX_UNFOLDINGS {
-        return Err(kernel.refuse(Origin::CHECKER, Why::Limit));
-    }
-    Ok(())
 }
 
 fn unfold_head(kernel: &mut Kernel, value: Value) -> Result<Value, Refusal> {
@@ -785,8 +898,8 @@ fn unfold_global(
     else {
         return Ok(None);
     };
-    count_unfolding(kernel)?;
     let at = place(kernel, body);
+    step(kernel, at)?;
     let body = whnf_term(kernel, &Env::new(), body)?;
     replay(kernel, body, spine, at).map(Some)
 }
@@ -809,7 +922,7 @@ fn unfold_fix(
     let at = place(kernel, data.body);
     let itself = Value::new(ValueKind::Fix(id, env.clone(), Vec::new()));
     if is_stateless_loop(kernel, id) {
-        count_unfolding(kernel)?;
+        step(kernel, at)?;
         let body = eval(kernel, &env.push(itself), data.body)?;
         return replay(kernel, body, spine, at).map(Some);
     }
@@ -819,65 +932,185 @@ fn unfold_fix(
     if args.len() != kernel.store.telescope_len(data.telescope) as usize {
         return Err(kernel.refuse(at, Why::Arity));
     }
-    count_unfolding(kernel)?;
+    step(kernel, at)?;
     let body = eval(kernel, &env.extend(args).push(itself), data.body)?;
     replay(kernel, body, rest, at).map(Some)
 }
 
-/// `add`, `sub` and `half` of `Nat` literals, and `nat` of a `u64` literal,
-/// computed in binary (`lang.md` 2.11, 2.12); `None` when the global is none
-/// of those builtins or an argument is not a literal. `sub` truncates at zero.
+// ---- closed numbers -----------------------------------------------------------
+
+/// The builtins a literal rule computes (`lang.md` 2.11).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Builtin {
+    Add,
+    Sub,
+    Half,
+    Nat,
+}
+
+/// Which literal rule computes a call of this global, if one does.
+fn builtin(kernel: &Kernel, id: GlobalId) -> Option<Builtin> {
+    let builtins = kernel.signature.builtins();
+    let known = [
+        (builtins.add, Builtin::Add),
+        (builtins.sub, Builtin::Sub),
+        (builtins.half, Builtin::Half),
+        (builtins.nat_of_u64, Builtin::Nat),
+    ];
+    known
+        .iter()
+        .find(|(global, _)| *global == Some(id))
+        .map(|&(_, which)| which)
+}
+
+/// How many arguments the builtin a literal rule computes takes, when this
+/// global is one.
+fn literal_arity(kernel: &Kernel, id: GlobalId) -> Option<usize> {
+    builtin(kernel, id).map(|which| match which {
+        Builtin::Add | Builtin::Sub => 2,
+        Builtin::Half | Builtin::Nat => 1,
+    })
+}
+
+/// A call of `add`, `sub`, `half` or `nat` whose arguments read as closed
+/// numbers, computed in binary (`lang.md` 2.11, 2.12), with the rest of the
+/// spine run on the result. `None` when the global is none of those builtins
+/// or an argument is not closed: the call then unfolds through its body.
 fn literal_rule(
     kernel: &mut Kernel,
     id: GlobalId,
     spine: &[Elim],
 ) -> Result<Option<Value>, Refusal> {
-    let builtins = *kernel.signature.builtins();
-    let which = [
-        (builtins.add, 2),
-        (builtins.sub, 2),
-        (builtins.half, 1),
-        (builtins.nat_of_u64, 1),
-    ];
-    let Some(&(_, arity)) = which.iter().find(|(global, _)| *global == Some(id)) else {
+    let Some(which) = builtin(kernel, id) else {
         return Ok(None);
     };
     let Some((Elim::App(args), rest)) = spine.split_first() else {
         return Ok(None);
     };
-    if args.len() != arity {
-        return Ok(None);
-    }
-    let mut forced = Vec::with_capacity(arity);
-    for arg in args {
-        forced.push(whnf(kernel, arg)?);
-    }
-    let number = |value: &Value| match value.kind() {
-        ValueKind::Nat(number) => Some(number.clone()),
-        _ => None,
-    };
-    let computed = if Some(id) == builtins.nat_of_u64 {
-        match forced.first().map(Value::kind) {
-            Some(ValueKind::U64(machine)) => Some(BigUint::from(*machine)),
-            _ => None,
-        }
-    } else if Some(id) == builtins.half {
-        forced.first().and_then(number).map(|n| n >> 1u32)
-    } else {
-        match (
-            forced.first().and_then(number),
-            forced.get(1).and_then(number),
-        ) {
-            (Some(a), Some(b)) if Some(id) == builtins.add => Some(a + b),
-            (Some(a), Some(b)) => Some(if a >= b { a - b } else { BigUint::ZERO }),
-            _ => None,
-        }
-    };
-    let Some(computed) = computed else {
+    let Some(computed) = compute(kernel, which, args)? else {
         return Ok(None);
     };
     let value = Value::new(ValueKind::Nat(computed));
     replay(kernel, value, rest, Origin::CHECKER).map(Some)
+}
+
+/// A builtin on its arguments, when each reads as a closed number (a `u64`
+/// literal for `nat`). `sub` truncates at zero. The rule is one step.
+fn compute(
+    kernel: &mut Kernel,
+    which: Builtin,
+    args: &[Value],
+) -> Result<Option<BigUint>, Refusal> {
+    let computed = match (which, args) {
+        (Builtin::Nat, [machine]) => closed_u64(kernel, machine)?.map(BigUint::from),
+        (Builtin::Half, [number]) => closed_number(kernel, number)?.map(|n| n >> 1u32),
+        (Builtin::Add | Builtin::Sub, [a, b]) => {
+            let Some(a) = closed_number(kernel, a)? else {
+                return Ok(None);
+            };
+            let Some(b) = closed_number(kernel, b)? else {
+                return Ok(None);
+            };
+            Some(match which {
+                Builtin::Add => a + b,
+                _ if a >= b => a - b,
+                _ => BigUint::ZERO,
+            })
+        }
+        _ => None,
+    };
+    if computed.is_some() {
+        step(kernel, Origin::CHECKER)?;
+    }
+    Ok(computed)
+}
+
+/// The number `value` stands for when it reads as a closed number: a `Nat`
+/// literal, `zero`, `succ` of a closed number, a transparent global of no
+/// parameter (named bare, or called with `()`, `lang.md` 2.3) whose weak head
+/// normal form is a closed number, a call of `add`, `sub` or `half` on
+/// closed numbers, or `nat` of what `closed_u64` reads. Anything else is
+/// `None`.
+///
+/// The walk peels and computes. It never unfolds `add`, `sub` or `half`
+/// through their bodies, which count in unary: that is what keeps a sum of a
+/// big literal and a constant one step (`lang.md` 2.11).
+fn closed_number(kernel: &mut Kernel, value: &Value) -> Result<Option<BigUint>, Refusal> {
+    enter(kernel, Origin::CHECKER)?;
+    let found = read_closed(kernel, value);
+    leave(kernel);
+    found
+}
+
+fn read_closed(kernel: &mut Kernel, value: &Value) -> Result<Option<BigUint>, Refusal> {
+    let builtins = *kernel.signature.builtins();
+    // The `succ`s peeled so far. They are counted in a loop, so a long chain
+    // costs no stack.
+    let mut peeled = BigUint::ZERO;
+    let mut at = value.clone();
+    loop {
+        let next = match at.kind() {
+            ValueKind::Nat(number) => return Ok(Some(number + peeled)),
+            ValueKind::Ctor(id, args) if builtins.zero == Some(*id) && args.is_empty() => {
+                return Ok(Some(peeled));
+            }
+            ValueKind::Ctor(id, args) if builtins.succ == Some(*id) => match args.as_slice() {
+                [pred] => {
+                    peeled += 1u32;
+                    pred.clone()
+                }
+                _ => return Ok(None),
+            },
+            ValueKind::Global(id, spine) => {
+                if let Some(which) = builtin(kernel, *id) {
+                    let [Elim::App(args)] = spine.as_slice() else {
+                        return Ok(None);
+                    };
+                    return Ok(compute(kernel, which, args)?.map(|n| n + peeled));
+                }
+                if !constant(kernel, *id, spine) {
+                    return Ok(None);
+                }
+                let unfolded = whnf(kernel, &at)?;
+                // A global left by `whnf` is stuck: an axiom, an opaque
+                // definition, or a builtin on what is not closed. So the walk
+                // never reads the same constant twice.
+                if matches!(unfolded.kind(), ValueKind::Global(..)) {
+                    return Ok(None);
+                }
+                unfolded
+            }
+            _ => return Ok(None),
+        };
+        at = next;
+    }
+}
+
+/// The machine number `value` stands for when its weak head normal form is a
+/// `u64` literal (`lang.md` 2.11: `nat` of a literal is that literal).
+///
+/// Unlike the arguments of `add`, `sub` and `half`, this one is unfolded as
+/// far as it goes: `nat` is an axiom, so a call of it that no rule computes
+/// has no body to fall back on, and `nat(pick(5, 5, refl))` has to be `5`.
+/// No `Nat` is counted in unary here, since a `u64` is a machine number.
+fn closed_u64(kernel: &mut Kernel, value: &Value) -> Result<Option<u64>, Refusal> {
+    let value = whnf(kernel, value)?;
+    Ok(match value.kind() {
+        ValueKind::U64(machine) => Some(*machine),
+        _ => None,
+    })
+}
+
+/// True when this global with this spine is a transparent global of no
+/// parameter: named bare, or a function of no parameter called with `()`
+/// (`lang.md` 2.3).
+fn constant(kernel: &Kernel, id: GlobalId, spine: &[Elim]) -> bool {
+    let bare = match spine {
+        [] => true,
+        [Elim::App(args)] => args.is_empty(),
+        _ => false,
+    };
+    bare && unfoldable(kernel, id)
 }
 
 #[cfg(test)]
@@ -913,6 +1146,21 @@ mod tests {
         assert_eq!(next, Lvl(FIRST_PLACEHOLDER + 3));
         cache.clear();
         assert_eq!(cache.placeholders(1), Lvl(FIRST_PLACEHOLDER + 4));
+    }
+
+    #[test]
+    fn placeholders_that_run_out_refuse_instead_of_repeating() {
+        let program = Program::new();
+        let mut kernel = program.kernel();
+        // Two variables are left: `u32::MAX - 1` and `u32::MAX`.
+        kernel.cache.placeholders = (1 << 31) - 2;
+        let last = placeholders(&mut kernel, 2, Origin(1));
+        assert_eq!(last, Ok(Lvl(u32::MAX - 1)));
+        let refused = placeholders(&mut kernel, 1, Origin(1)).err();
+        assert_eq!(refused.map(|refusal| refusal.why), Some(Why::Limit));
+        // From there on every step refuses, whoever asked for the variables.
+        let refused = whnf(&mut kernel, &Value::new(ValueKind::U64(1))).err();
+        assert_eq!(refused.map(|refusal| refusal.why), Some(Why::Limit));
     }
 
     #[test]

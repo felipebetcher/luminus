@@ -325,6 +325,7 @@ fn type_con_type(kernel: &mut Kernel, id: TypeConId, at: Origin) -> Result<Value
             env: Env::new(),
             id: params,
             rest: Some(indices),
+            implicit_first: false,
         },
         Closure::Value {
             first,
@@ -336,7 +337,9 @@ fn type_con_type(kernel: &mut Kernel, id: TypeConId, at: Origin) -> Result<Value
 
 /// The `Pi` of the parameters of a constructor's type and of its fields, to
 /// the type applied to the parameters and the constructor's result indices;
-/// or that type itself when there is nothing to take.
+/// or that type itself when there is nothing to take. The parameters are
+/// erased and implicit, since a constructor never writes them (`lang.md`
+/// 2.3).
 fn ctor_type(kernel: &mut Kernel, id: CtorId, at: Origin) -> Result<Value, Refusal> {
     let store = kernel.store;
     let Some(decl) = kernel.signature.ctor(id).copied() else {
@@ -348,7 +351,7 @@ fn ctor_type(kernel: &mut Kernel, id: CtorId, at: Origin) -> Result<Value, Refus
     let params = store.telescope_len(owner.params);
     let owner_params = owner.params;
     let count = params + store.telescope_len(decl.fields);
-    let first = kernel.cache.placeholders(count);
+    let first = eval::placeholders(kernel, count, at)?;
     let vars: Vec<Value> = (0..count)
         .map(|at| Value::var(Lvl(first.0.saturating_add(at))))
         .collect();
@@ -366,6 +369,7 @@ fn ctor_type(kernel: &mut Kernel, id: CtorId, at: Origin) -> Result<Value, Refus
             env: Env::new(),
             id: owner_params,
             rest: Some(decl.fields),
+            implicit_first: true,
         },
         Closure::Value {
             first,
@@ -458,22 +462,21 @@ fn app_type(
 
 /// A `let`: its type is a type, its value checks against it, and the body is
 /// typed with the binder defined to the value. The type of the body cannot
-/// mention the binder, since the binder always stands for its value.
+/// mention the binder, since the binder always stands for its value. A
+/// binding the table of marks does not list is `Why::Malformed`.
 fn let_type(kernel: &mut Kernel, cx: &Context, id: LetId, at: Origin) -> Result<Value, Refusal> {
     let Some(data) = kernel.store.let_data(id) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
+    // Typing reads no mark, but the position of the value is erased when the
+    // binding is. The table gives the mark of every `let`, so a binding it
+    // does not list is not one the checker saw; reading it as `*` would
+    // trust a mark nobody gave.
+    let Some(&mark) = kernel.info.let_marks.get(id.index() as usize) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
     is_type(kernel, &cx.erased(), data.ty)?;
     let ty = eval(kernel, cx.env(), data.ty)?;
-    // Typing reads no mark, but the position of the value is erased when the
-    // binding is; the table gives the mark of every `let`, and a binding it
-    // does not list is taken to run.
-    let mark = kernel
-        .info
-        .let_marks
-        .get(id.index() as usize)
-        .copied()
-        .unwrap_or(Mark::Many);
     check(kernel, &cx.under(mark), data.value, &ty)?;
     let value = eval(kernel, cx.env(), data.value)?;
     let inner = cx.push(Local {

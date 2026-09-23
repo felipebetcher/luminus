@@ -140,6 +140,11 @@ pub enum Closure {
 /// and the type of a constructor over the parameters of its type and then
 /// its fields: two telescopes of the store, the second under the first. So
 /// a telescope has a second part, which the terms never need.
+///
+/// A constructor never writes its type's parameters (`lang.md` 2.3), so in
+/// the type of a constructor they are erased and implicit, whatever the
+/// binders of the type former say. The kernel adds no telescope to the
+/// store, so the value says it instead.
 #[derive(Clone, Debug)]
 pub struct Telescope {
     /// The values of the variables the binders mention from outside.
@@ -148,6 +153,9 @@ pub struct Telescope {
     pub id: TelescopeId,
     /// More binders, after those and under them.
     pub rest: Option<TelescopeId>,
+    /// True when every binder of the first part is read as erased and
+    /// implicit: the parameters of a type in the type of its constructor.
+    pub implicit_first: bool,
 }
 
 impl Telescope {
@@ -157,6 +165,7 @@ impl Telescope {
             env,
             id,
             rest: None,
+            implicit_first: false,
         }
     }
 }

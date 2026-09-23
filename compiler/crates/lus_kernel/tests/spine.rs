@@ -11,8 +11,9 @@ use lus_kernel::eval::{self, eval, whnf};
 use lus_kernel::typing::{
     Context, Local, check, check_ctor, check_global, check_type_con, type_of,
 };
-use lus_kernel::value::{Env, Value, ValueKind};
+use lus_kernel::value::{Elim, Env, Value, ValueKind};
 use lus_kernel::{Kernel, Refusal, Why};
+use num_bigint::BigUint;
 
 // ---- helpers -------------------------------------------------------------------
 
@@ -452,8 +453,10 @@ fn a_function_is_its_own_eta_expansion() {
     assert!(convertible(&mut k, bare, expanded));
 }
 
+/// No rule makes a value equal to its projections (`lang.md` 2.10), so
+/// `(p.0, p.1)` is not `p`.
 #[test]
-fn a_tuple_is_its_own_eta_expansion() {
+fn a_tuple_is_not_its_own_eta_expansion() {
     let mut f = Fixture::new();
     let nat = f.nat();
     let a = f.b().binder(Mark::Many, "a", nat);
@@ -475,9 +478,11 @@ fn a_tuple_is_its_own_eta_expansion() {
     ) else {
         panic!("the terms evaluate");
     };
-    assert_eq!(conv(&mut k, Lvl(1), &expanded, &var), Ok(true));
-    assert_eq!(conv(&mut k, Lvl(1), &var, &expanded), Ok(true));
+    assert_eq!(conv(&mut k, Lvl(1), &expanded, &var), Ok(false));
+    assert_eq!(conv(&mut k, Lvl(1), &var, &expanded), Ok(false));
     assert_eq!(conv(&mut k, Lvl(1), &swapped, &var), Ok(false));
+    // A tuple is still equal to a tuple of the same fields.
+    assert_eq!(conv(&mut k, Lvl(1), &expanded, &expanded.clone()), Ok(true));
 }
 
 #[test]
@@ -880,12 +885,39 @@ fn a_let_checks_its_value_and_defines_its_binder() {
     let pair = f.pair_value(1, 2);
     let var = f.b().var(0);
     let bad = f.b().let_in("x", nat, pair, var);
-    let info = CheckInfo::default();
+    // The table gives the mark of each binding: `T` is erased, `x` runs.
+    let info = CheckInfo {
+        let_marks: vec![Mark::Erased, Mark::Many],
+        ..CheckInfo::default()
+    };
     let mut k = kernel(&f.p.b, &info);
     assert!(has_type(&mut k, good, nat));
     assert_eq!(
         why(type_of(&mut k, &Context::new(), bad)),
         Some(Why::Mismatch)
+    );
+}
+
+#[test]
+fn a_let_the_table_of_marks_does_not_list_is_malformed() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    let two = f.b().nat_lit(2);
+    let var = f.b().var(0);
+    let listed = f.b().let_in("x", nat, two, var);
+    let three = f.b().nat_lit(3);
+    let var = f.b().var(0);
+    let unlisted = f.b().let_in("y", nat, three, var);
+    // Only the first binding has an entry.
+    let info = CheckInfo {
+        let_marks: vec![Mark::Many],
+        ..CheckInfo::default()
+    };
+    let mut k = kernel(&f.p.b, &info);
+    assert!(has_type(&mut k, listed, nat));
+    assert_eq!(
+        why(type_of(&mut k, &Context::new(), unlisted)),
+        Some(Why::Malformed)
     );
 }
 
@@ -1445,4 +1477,309 @@ fn a_catch_all_on_a_tuple_match_and_a_tuple_branch_evaluate() {
     let info = CheckInfo::default();
     let mut k = kernel(&f.p.b, &info);
     assert_eq!(normal(&mut k, term).ok().as_ref().and_then(number), Some(1));
+}
+
+// ---- a constructor's parameters --------------------------------------------------
+
+#[test]
+fn a_constructor_takes_the_parameters_of_its_type_as_implicit() {
+    let mut f = Fixture::new();
+    let pair_of = f.p.pair_of;
+    let head = f.b().ctor(pair_of);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    let ty = type_of(&mut k, &Context::new(), head).and_then(|ty| whnf(&mut k, &ty));
+    let Ok(ty) = ty else {
+        panic!("the constructor has a type");
+    };
+    let ValueKind::Pi(telescope, _) = ty.kind() else {
+        panic!("the type of `pair` is a function type");
+    };
+    let found: Vec<(Mark, bool)> = eval::binders(&k, telescope, Origin::CHECKER)
+        .unwrap_or_default()
+        .iter()
+        .map(|binder| (binder.mark, binder.implicit))
+        .collect();
+    // `A` and `B` are never written (`lang.md` 2.3); the fields are.
+    assert_eq!(
+        found,
+        vec![
+            (Mark::Erased, true),
+            (Mark::Erased, true),
+            (Mark::Many, false),
+            (Mark::Many, false),
+        ]
+    );
+}
+
+// ---- closed numbers --------------------------------------------------------------
+
+/// `name: Nat = value`, a constant.
+fn constant(f: &mut Fixture, name: &str, value: TermId) -> GlobalId {
+    let nat = f.nat();
+    f.b().define(name, nat, value)
+}
+
+#[test]
+fn a_sum_of_a_literal_and_succ_of_a_constant_is_one_step() {
+    let mut f = Fixture::new();
+    let add = f.p.add;
+    let five = f.b().nat_lit(5);
+    let five = constant(&mut f, "five", five);
+    let big = f.b().nat_lit(3_000_000);
+    let named = f.b().global(five);
+    let next = f.p.successor(named);
+    let sum = f.p.call(add, &[big, next]);
+    let expected = f.b().nat_lit(3_000_006);
+    let wrong = f.b().nat_lit(3_000_005);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    let started = std::time::Instant::now();
+    assert!(convertible(&mut k, sum, expected));
+    assert!(convertible(&mut k, expected, sum));
+    assert!(!convertible(&mut k, sum, wrong));
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    assert_eq!(
+        normal(&mut k, sum).ok().as_ref().and_then(number),
+        Some(3_000_006)
+    );
+}
+
+#[test]
+fn half_of_succ_of_a_constant_past_a_machine_word_is_computed() {
+    let mut f = Fixture::new();
+    let half = f.half;
+    let pow2_64 = f.b().big_nat_lit(BigUint::from(1u32) << 64u32);
+    let pow2_64 = constant(&mut f, "pow2_64", pow2_64);
+    let named = f.b().global(pow2_64);
+    let next = f.p.successor(named);
+    let halved = f.p.call(half, &[next]);
+    let expected = f.b().big_nat_lit(BigUint::from(1u32) << 63u32);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(convertible(&mut k, halved, expected));
+}
+
+#[test]
+fn nested_builtins_and_a_function_of_no_parameter_are_closed() {
+    let mut f = Fixture::new();
+    let (add, sub, nat) = (f.p.add, f.sub, f.nat());
+    // five() = 5, a function of no parameter called with `()` (`lang.md` 2.3).
+    let five = f.b().nat_lit(5);
+    let body = f.b().lam(&[], five);
+    let ty = f.b().pi(&[], nat);
+    let five = f.b().define("five", ty, body);
+    let head = f.b().global(five);
+    let called = f.b().app(head, &[]);
+    let huge = f.b().big_nat_lit(BigUint::from(1u32) << 64u32);
+    let sum = f.p.call(add, &[huge, called]);
+    let one = f.b().nat_lit(1);
+    let below = f.p.call(sub, &[sum, one]);
+    let expected = f.b().big_nat_lit((BigUint::from(1u32) << 64u32) + 4u32);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(convertible(&mut k, below, expected));
+}
+
+#[test]
+fn add_of_a_variable_and_a_literal_unfolds_through_its_body() {
+    let mut f = Fixture::new();
+    let add = f.p.add;
+    let x = f.b().var(0);
+    let one = f.b().nat_lit(1);
+    let call = f.p.call(add, &[x, one]);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    let env = Env::new().push(Value::var(Lvl(0)));
+    let value = eval(&mut k, &env, call).and_then(|value| whnf(&mut k, &value));
+    let Ok(value) = value else {
+        panic!("the call unfolds");
+    };
+    // `x` is not closed, so no rule computes: `add` unfolds and its `match`
+    // waits on `x`.
+    assert!(matches!(
+        value.kind(),
+        ValueKind::Var(Lvl(0), spine) if matches!(spine.last(), Some(Elim::Match(..)))
+    ));
+}
+
+// ---- calls compared before they unfold -------------------------------------------
+
+/// `s(x) = succ(x)` and `k2(x, y) = y`.
+fn s_and_k2(f: &mut Fixture) -> (GlobalId, GlobalId) {
+    let nat = f.nat();
+    let x = f.b().binder(Mark::Many, "x", nat);
+    let ty = f.b().pi(&[x], nat);
+    let x = f.b().binder(Mark::Many, "x", nat);
+    let var = f.b().var(0);
+    let body = f.p.successor(var);
+    let body = f.b().lam(&[x], body);
+    let s = f.b().define("s", ty, body);
+    let x = f.b().binder(Mark::Many, "x", nat);
+    let y = f.b().binder(Mark::Many, "y", nat);
+    let ty = f.b().pi(&[x, y], nat);
+    let x = f.b().binder(Mark::Many, "x", nat);
+    let y = f.b().binder(Mark::Many, "y", nat);
+    let var = f.b().var(0);
+    let body = f.b().lam(&[x, y], var);
+    let k2 = f.b().define("k2", ty, body);
+    (s, k2)
+}
+
+/// `s` applied `times` times to the literal `start`.
+fn s_times(f: &mut Fixture, s: GlobalId, times: u32, start: u64) -> TermId {
+    let mut term = f.b().nat_lit(start);
+    for _ in 0..times {
+        term = f.p.call(s, &[term]);
+    }
+    term
+}
+
+#[test]
+fn two_calls_that_differ_only_where_the_function_ignores_are_equal_at_once() {
+    let mut f = Fixture::new();
+    let (s, k2) = s_and_k2(&mut f);
+    let zero_side = s_times(&mut f, s, 20, 0);
+    let five = f.b().nat_lit(5);
+    let left = f.p.call(k2, &[zero_side, five]);
+    let one_side = s_times(&mut f, s, 20, 1);
+    let five = f.b().nat_lit(5);
+    let right = f.p.call(k2, &[one_side, five]);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    let started = std::time::Instant::now();
+    assert!(convertible(&mut k, left, right));
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+}
+
+#[test]
+fn two_chains_of_calls_that_differ_at_the_bottom_are_different_at_once() {
+    let mut f = Fixture::new();
+    let (s, _) = s_and_k2(&mut f);
+    let left = s_times(&mut f, s, 22, 0);
+    let right = s_times(&mut f, s, 22, 1);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    let started = std::time::Instant::now();
+    let (Ok(one), Ok(other)) = (
+        eval(&mut k, &Env::new(), left),
+        eval(&mut k, &Env::new(), right),
+    ) else {
+        panic!("the terms evaluate");
+    };
+    assert_eq!(conv(&mut k, Lvl(0), &one, &other), Ok(false));
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+}
+
+// ---- the limit of steps --------------------------------------------------------
+
+#[test]
+fn more_than_a_million_beta_steps_are_refused() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    // twice = function (g: function (x: Nat) -> Nat) { function (x: Nat) { g(g(x)) } }
+    let x = f.b().binder(Mark::Many, "x", nat);
+    let fun_ty = f.b().pi(&[x], nat);
+    let g = f.b().binder(Mark::Many, "g", fun_ty);
+    let x = f.b().binder(Mark::Many, "x", nat);
+    let x_var = f.b().var(0);
+    let g_var = f.b().var(1);
+    let inner = f.b().app(g_var, &[x_var]);
+    let g_var = f.b().var(1);
+    let outer = f.b().app(g_var, &[inner]);
+    let body = f.b().lam(&[x], outer);
+    let twice = f.b().lam(&[g], body);
+    // next = function (x: Nat) { succ(x) }
+    let x = f.b().binder(Mark::Many, "x", nat);
+    let x_var = f.b().var(0);
+    let next = f.p.successor(x_var);
+    let next = f.b().lam(&[x], next);
+    let mut small = next;
+    for _ in 0..3 {
+        small = f.b().app(twice, &[small]);
+    }
+    let mut big = next;
+    for _ in 0..21 {
+        big = f.b().app(twice, &[big]);
+    }
+    let zero = f.b().nat_lit(0);
+    let small = f.b().app(small, &[zero]);
+    let zero = f.b().nat_lit(0);
+    let big = f.b().app(big, &[zero]);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    // Three times over is `succ` eight times.
+    assert_eq!(
+        normal(&mut k, small).ok().as_ref().and_then(number),
+        Some(8)
+    );
+    // Twenty-one times over is `2^21` calls of `next`, and as many of the
+    // functions `twice` makes: past a million steps.
+    assert_eq!(why(normal(&mut k, big)), Some(Why::Limit));
+}
+
+/// `spin(x) = spin(x)` as a local function, applied to `start`.
+fn spin_from(f: &mut Fixture, start: u64) -> TermId {
+    let nat = f.nat();
+    let x = f.b().binder(Mark::Many, "x", nat);
+    let itself = f.b().var(0);
+    let arg = f.b().var(1);
+    let body = f.b().app(itself, &[arg]);
+    let fix = f.b().fix("spin", &[x], nat, body, Unfold::Transparent);
+    let start = f.b().nat_lit(start);
+    f.b().app(fix, &[start])
+}
+
+#[test]
+fn a_comparison_that_unfolds_forever_is_refused() {
+    let mut f = Fixture::new();
+    let one = spin_from(&mut f, 1);
+    let two = spin_from(&mut f, 2);
+    let also_one = spin_from(&mut f, 1);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    let values: Vec<Value> = [one, two, also_one]
+        .iter()
+        .map(|&term| eval(&mut k, &Env::new(), term))
+        .collect::<Result<_, _>>()
+        .unwrap_or_default();
+    let [one, two, also_one] = values.as_slice() else {
+        panic!("the terms evaluate");
+    };
+    // Two copies of one call are equal by their arguments, with no unfolding.
+    assert_eq!(conv(&mut k, Lvl(0), one, also_one), Ok(true));
+    // Different arguments send both sides to unfold, and they never stop.
+    assert_eq!(why(conv(&mut k, Lvl(0), one, two)), Some(Why::Limit));
+}
+
+#[test]
+fn nat_of_a_call_whose_value_is_a_machine_literal_is_that_literal() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    let machine = f.b().signature.builtins().u64_type;
+    let Some(machine) = machine else {
+        panic!("the fixture knows `u64`");
+    };
+    let machine_ty = f.b().global(machine);
+    let x = f.b().binder(Mark::Many, "x", machine_ty);
+    let ty = f.b().pi(&[x], nat);
+    let nat_of = f.b().axiom("nat", ty);
+    f.b().signature.builtins_mut().nat_of_u64 = Some(nat_of);
+    // same(x) = x, a function with a parameter: not a constant.
+    let machine_ty = f.b().global(machine);
+    let x = f.b().binder(Mark::Many, "x", machine_ty);
+    let machine_ty = f.b().global(machine);
+    let ty = f.b().pi(&[x], machine_ty);
+    let machine_ty = f.b().global(machine);
+    let x = f.b().binder(Mark::Many, "x", machine_ty);
+    let var = f.b().var(0);
+    let body = f.b().lam(&[x], var);
+    let same = f.b().define("same", ty, body);
+    let five = f.b().u64_lit(5);
+    let called = f.p.call(same, &[five]);
+    let term = f.p.call(nat_of, &[called]);
+    let expected = f.b().nat_lit(5);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(convertible(&mut k, term, expected));
 }
