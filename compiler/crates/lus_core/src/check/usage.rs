@@ -94,9 +94,11 @@ const THE_FIELD: &str = "the field";
 /// and `loop_marks`, growing both to the ids it meets. The errors come in the
 /// order of the walk; the driver sorts them by span.
 ///
-/// A definition is counted again when a state variable of a loop in it turns
-/// out to be `One` (`lang.md` 2.14), at most once for each state variable,
-/// and the second count writes over the marks of the first.
+/// A definition is counted again when a state variable of a loop in it that
+/// is only passed on turns out to be `One` (`lang.md` 1.2), at most once for
+/// each state variable, and the second count writes over the marks of the
+/// first. Every other mark of a state is decided inside the loop, in one
+/// count.
 pub fn check_body(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -104,63 +106,24 @@ pub fn check_body(
     body: TermId,
 ) -> Result<Vec<UsageError>, CoreError> {
     let states = loop_states(cx.store(), body, 0)?;
-    let mut tried = Tried::default();
+    // The state variables that are only passed on and start at `One`,
+    // since their first value would be left unconsumed otherwise.
+    let mut forced: Vec<(FixId, u32)> = Vec::new();
     let mut errors = Vec::new();
-    // Each iteration past the first forces one more state variable to `One`,
-    // or settles whether one more is `Many`. No state variable is forced
-    // twice or settled twice, so `2 * states` iterations past the first is
-    // the whole of it, and the last one is a count with nothing to try.
-    for _ in 0..=states.saturating_mul(2) {
-        let mut walk = Walk::new(cx, levels, info, &tried);
+    // Each count past the first forces one more state variable to `One`, and
+    // none is forced twice, so `states` counts past the first is the whole of
+    // it.
+    for _ in 0..=states {
+        let mut walk = Walk::new(cx, levels, info, &forced);
         walk.count(body, Mark::Many, 0)?;
-        let again = walk.recount.filter(|which| !tried.forced.contains(which));
-        let misfit = walk.misfit.take();
+        let again = walk.recount.filter(|which| !forced.contains(which));
         errors = walk.errors;
-        if let Some(which) = again {
-            tried.forced.push(which);
-            continue;
-        }
-        let Some((which, own)) = misfit else {
-            return Ok(errors);
-        };
-        // A state variable used once on some paths and not on others is
-        // `Many` by `lang.md` 1.2, when `Many` works: when counting it so
-        // adds no error, and its own error is the only one that goes. An
-        // owned value does not work at `Many`, since what it was made from is
-        // then needed many times, so it stays `One` and its error names the
-        // path (`lang.md` 1.2). The count that settles it is thrown away, and
-        // the next iteration counts again with the answer.
-        let mut relaxed = tried.clone();
-        relaxed.relaxed.push(which);
-        let mut trial = Walk::new(cx, levels, info, &relaxed);
-        trial.count(body, Mark::Many, 0)?;
-        let without: Vec<UsageError> = errors
-            .iter()
-            .filter(|error| !own.contains(error))
-            .cloned()
-            .collect();
-        if trial.recount.is_none() && trial.errors == without {
-            tried.relaxed.push(which);
-        } else {
-            tried.kept.push(which);
+        match again {
+            Some(which) => forced.push(which),
+            None => return Ok(errors),
         }
     }
     Ok(errors)
-}
-
-/// The state variables whose mark one count of a definition takes from the
-/// counts before it (`lang.md` 1.2).
-#[derive(Clone, Default)]
-struct Tried {
-    /// Those that start at `One`: only passed on, and their first value
-    /// would be left unconsumed otherwise.
-    forced: Vec<(FixId, u32)>,
-    /// Those that start at `Many`: used once on some paths and not on
-    /// others, and nothing is needed twice when they are `Many`.
-    relaxed: Vec<(FixId, u32)>,
-    /// Those that stay at `One` although they do not fit it, since `Many`
-    /// does not work either.
-    kept: Vec<(FixId, u32)>,
 }
 
 // ---- what the walk carries ---------------------------------------------------
@@ -189,6 +152,12 @@ struct Slot {
     /// Where a field that a `match` took out of this value asked for it to be
     /// `*`, which an error about a name inside its value names (`lang.md` 2.6).
     asked: Option<Origin>,
+    /// The value of a binding, which is counted at the mark the binding gets
+    /// (`lang.md` 1.2).
+    value: Option<TermId>,
+    /// The value this field is a path of, when `part_of` says it is one: the
+    /// level of its base and the fields on the way (`lang.md` 2.6).
+    whole: Option<(Lvl, Vec<u32>)>,
 }
 
 /// The uses the first value of a state variable that is only passed on would
@@ -213,6 +182,32 @@ struct ActiveLoop {
     marks: Vec<Mark>,
     /// Whether this iteration still raises the marks, or checks them.
     joining: Joining,
+    /// Whether the marks of this iteration are the ones decided, so that what
+    /// is counted inside it is what the program does.
+    settled: bool,
+    /// The state variables whose values this iteration counts at `Many`, to
+    /// learn whether they may be `*` (`lang.md` 1.2).
+    probed: Vec<bool>,
+    /// Those of them whose values, counted so, need something that is not
+    /// there any number of times.
+    failed: Vec<bool>,
+}
+
+/// What one iteration over the body of a loop is for (`lang.md` 1.2 and
+/// 2.14).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Pass<'p> {
+    /// Raises each mark until it covers the uses on every path.
+    Raise,
+    /// Finds the state variables at `One` that are not used exactly once on
+    /// every path.
+    Find,
+    /// Counts the values of the state variables it marks at `Many`, with
+    /// those at `Many`, and says which of them do not fit.
+    Probe(&'p [bool]),
+    /// Checks every state variable against the mark decided for it, and is
+    /// the one iteration whose errors are reported.
+    Settle,
 }
 
 /// Whether a term can be reached past. A `match` with no branch never lets
@@ -279,6 +274,12 @@ struct Round {
     raised: bool,
     /// What the body used of the binders outside it: its captures.
     delta: Vec<Tree>,
+    /// In `Pass::Find`, the state variables at `One` that are not used
+    /// exactly once on every path.
+    misfits: Vec<bool>,
+    /// In `Pass::Probe`, the state variables whose values at `Many` do not
+    /// fit.
+    failed: Vec<bool>,
 }
 
 /// One walk over the body of one definition.
@@ -314,14 +315,6 @@ struct Walk<'a> {
     forced: Vec<(FixId, u32)>,
     /// The state variable that asks for the definition to be counted again.
     recount: Option<(FixId, u32)>,
-    /// The state variables that start at `Many` (`lang.md` 1.2).
-    relaxed: Vec<(FixId, u32)>,
-    /// The state variables that stay at `One` whatever their count says.
-    kept: Vec<(FixId, u32)>,
-    /// The first state variable at `One` that is not used exactly once on
-    /// every path, with the errors that says, when `Many` has not been tried
-    /// for it yet.
-    misfit: Option<((FixId, u32), Vec<UsageError>)>,
 }
 
 impl<'a> Walk<'a> {
@@ -330,7 +323,7 @@ impl<'a> Walk<'a> {
         cx: &'a mut Cx,
         levels: &'a mut LevelGraph,
         info: &'a mut CheckInfo,
-        tried: &Tried,
+        forced: &[(FixId, u32)],
     ) -> Walk<'a> {
         Walk {
             cx,
@@ -346,11 +339,8 @@ impl<'a> Walk<'a> {
             binding_origin: None,
             binding_field: None,
             alias_blame: None,
-            forced: tried.forced.clone(),
+            forced: forced.to_vec(),
             recount: None,
-            relaxed: tried.relaxed.clone(),
-            kept: tried.kept.clone(),
-            misfit: None,
         }
     }
 
@@ -368,12 +358,22 @@ impl<'a> Walk<'a> {
             pending: Vec::new(),
             part_of: None,
             asked: None,
+            value: None,
+            whole: None,
         });
         level
     }
 
-    /// Brings a transparent binding into scope, with no mark yet.
-    fn push_binding(&mut self, ty: Value, value: Value, name: Name, origin: Origin) -> Lvl {
+    /// Brings a transparent binding into scope, with no mark yet. `written`
+    /// is its value as a term, counted once its mark is known.
+    fn push_binding(
+        &mut self,
+        ty: Value,
+        value: Value,
+        written: TermId,
+        name: Name,
+        origin: Origin,
+    ) -> Lvl {
         let level = self.locals.push_defined(ty, value);
         self.slots.push(Slot {
             tree: Tree::new(),
@@ -383,6 +383,8 @@ impl<'a> Walk<'a> {
             pending: Vec::new(),
             part_of: None,
             asked: None,
+            value: Some(written),
+            whole: None,
         });
         level
     }
@@ -798,10 +800,16 @@ impl<'a> Walk<'a> {
             }
         }
         // A call of the name of a loop that is being counted.
-        if let Some(marks) = self.loop_call(fun)? {
+        if let Some(which) = self.loop_call(fun)? {
+            let marks = self
+                .loops
+                .get(which)
+                .map(|active| active.marks.clone())
+                .ok_or(CoreError::BadId)?;
             if marks.len() != args.len() {
                 return Err(CoreError::Arity);
             }
+            self.probe_values(which, &args, rec)?;
             for (at, arg) in args.iter().enumerate() {
                 let mark = marks.get(at).copied().ok_or(CoreError::Arity)?;
                 self.count(*arg, mark_times(scale, mark), rec)?;
@@ -823,19 +831,149 @@ impl<'a> Walk<'a> {
         Ok(Flow::Normal)
     }
 
-    /// The marks of the state of the loop a term is the name of, when it is
-    /// one.
-    fn loop_call(&self, fun: TermId) -> Result<Option<Vec<Mark>>, CoreError> {
+    /// Where in `loops` stands the loop a term is the name of, when it is one.
+    fn loop_call(&self, fun: TermId) -> Result<Option<usize>, CoreError> {
         let Some(Term::Var(ix)) = self.cx.store().term(fun) else {
             return Ok(None);
         };
         let level = Lvl::of_index(self.locals.depth(), ix).ok_or(CoreError::BadId)?;
-        Ok(self
-            .loops
+        Ok(self.loops.iter().rposition(|one| one.self_level == level))
+    }
+
+    /// Counts at `Many` each argument of a call of a loop that stands at the
+    /// position of a state variable whose values are being tried at `*`, and
+    /// notes the ones that do not fit (`lang.md` 1.2: an argument counts at
+    /// the mark of the state variable that receives it).
+    ///
+    /// Only a call counted at the marks decided for every loop between it and
+    /// the loop it calls says what the program does, so a call inside a loop
+    /// whose marks are still being found is left to the last iteration of
+    /// that loop.
+    fn probe_values(&mut self, which: usize, args: &[TermId], rec: u32) -> Result<(), CoreError> {
+        let active = self.loops.get(which).ok_or(CoreError::BadId)?;
+        let inside = which.saturating_add(1);
+        if !self.loops.iter().skip(inside).all(|inner| inner.settled) {
+            return Ok(());
+        }
+        let asked: Vec<usize> = active
+            .probed
             .iter()
-            .rev()
-            .find(|one| one.self_level == level)
-            .map(|one| one.marks.clone()))
+            .zip(&active.failed)
+            .enumerate()
+            .filter(|(_, (probed, failed))| **probed && !**failed)
+            .map(|(at, _)| at)
+            .collect();
+        for at in asked {
+            let arg = *args.get(at).ok_or(CoreError::Arity)?;
+            let delta = self.count_apart(arg, Mark::Many, rec)?;
+            if self.fit_many(delta, rec)? {
+                continue;
+            }
+            if let Some(failed) = self
+                .loops
+                .get_mut(which)
+                .and_then(|active| active.failed.get_mut(at))
+            {
+                *failed = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether what a value counted at `Many` used of the binders in scope
+    /// fits: each of them is there any number of times (`lang.md` 1.2: at
+    /// `*` an owned name inside the value fails).
+    fn fit_many(&mut self, delta: Vec<Tree>, rec: u32) -> Result<bool, CoreError> {
+        for (at, tree) in delta.iter().enumerate() {
+            if tree.is_empty() {
+                continue;
+            }
+            if !self.slot_fits_many(at, tree, rec)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Whether the uses of one binder that a value counted at `Many` made fit
+    /// that binder.
+    ///
+    /// A binder with a mark fits when every path used is `*`. A binding has no
+    /// mark yet: a path of it that is `1` asks it to be `*`, and then its own
+    /// value is counted at `Many` too (`lang.md` 1.2). A field of a value
+    /// whose mark is not inferred yet asks the same of that value, unless the
+    /// field is `*` by its constructor (`lang.md` 2.6).
+    fn slot_fits_many(&mut self, at: usize, tree: &Tree, rec: u32) -> Result<bool, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        let slot = self.slots.get(at).cloned().ok_or(CoreError::BadId)?;
+        let level = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
+        let ty = self.locals.ty(level).cloned().ok_or(CoreError::BadId)?;
+        let leaves = self.leaves_of(tree, level, &ty, next)?;
+        let used: Vec<Mark> = leaves
+            .iter()
+            .filter(|leaf| !leaf.uses.count.is_none())
+            .map(|leaf| leaf.fields_mark)
+            .collect();
+        if used.is_empty() {
+            return Ok(true);
+        }
+        let unmarked = self.locals.mark(level).is_none();
+        let (own, asks_whole) = match (slot.part_of, &slot.whole) {
+            (Some(own), Some(_)) => (own, true),
+            _ if unmarked => (Mark::One, false),
+            _ => {
+                let fits = used
+                    .iter()
+                    .all(|fields| mark_times(slot.mark, *fields) == Mark::Many);
+                return Ok(fits);
+            }
+        };
+        let mut asks = false;
+        for fields in used {
+            match mark_times(own, fields) {
+                Mark::Erased => return Ok(false),
+                Mark::One => asks = true,
+                Mark::Many => {}
+            }
+        }
+        if !asks {
+            return Ok(true);
+        }
+        if asks_whole {
+            let Some((base, path)) = slot.whole else {
+                return Ok(false);
+            };
+            let mut whole = Tree::new();
+            whole.add_at(&path, &Uses::once(Count::Many, slot.origin, &[]), next)?;
+            return self.slot_fits_many(base.0 as usize, &whole, next);
+        }
+        match slot.value {
+            Some(value) => self.value_fits_many(at, value, next),
+            None => Ok(false),
+        }
+    }
+
+    /// Whether the value of the binding at a level fits when it is counted at
+    /// `Many`. It is counted where it stands, with only the binders before it
+    /// in scope, and everything is put back after.
+    fn value_fits_many(&mut self, at: usize, value: TermId, rec: u32) -> Result<bool, CoreError> {
+        let locals = self.locals.clone();
+        let slots = self.slots.clone();
+        let loops = self.loops.clone();
+        self.shrink(at);
+        self.loops
+            .retain(|active| (active.self_level.0 as usize) < at);
+        let answer = match self.count_apart(value, Mark::Many, rec) {
+            Ok(delta) => self.fit_many(delta, rec),
+            Err(error) => Err(error),
+        };
+        self.locals = locals;
+        self.slots = slots;
+        self.loops = loops;
+        answer
     }
 
     /// A tuple value: its type term is a type, and field `i` stands at the
@@ -906,7 +1044,7 @@ impl<'a> Walk<'a> {
         let ty = eval_at(self.cx, &env, data.ty, rec)?;
         let value = eval_at(self.cx, &env, data.value, rec)?;
         let here = self.locals.len();
-        let level = self.push_binding(ty.clone(), value, data.name, origin);
+        let level = self.push_binding(ty.clone(), value, data.value, data.name, origin);
         let flow = self.count(data.body, scale, rec)?;
         let slot = self.slots.get(here).cloned().ok_or(CoreError::BadId)?;
         self.shrink(here);
@@ -1136,20 +1274,26 @@ impl<'a> Walk<'a> {
                 continue;
             }
             let erased_path = want == Mark::Erased && leaf.uses.count != Count::Zero;
-            let (at, related) = if leaf.uses.count == Count::Zero {
-                (slot.origin, Vec::new())
+            // The count shown is the one where the error stands: on a path
+            // that does not use the value, that is `Zero` (`lang.md` 1.2).
+            let (at, related, count) = if leaf.uses.count == Count::Zero {
+                (slot.origin, Vec::new(), leaf.uses.count)
             } else if erased_path {
-                (leaf.uses.first.unwrap_or(slot.origin), Vec::new())
+                let at = leaf.uses.first.unwrap_or(slot.origin);
+                (at, Vec::new(), leaf.uses.count)
             } else {
                 match &leaf.uses.blame {
-                    Some(blame) => (blame.at, blame.related.clone()),
-                    None => (leaf.uses.first.unwrap_or(slot.origin), Vec::new()),
+                    Some(blame) => (blame.at, blame.related.clone(), leaf.uses.shown()),
+                    None => {
+                        let at = leaf.uses.first.unwrap_or(slot.origin);
+                        (at, Vec::new(), leaf.uses.count)
+                    }
                 }
             };
             let mut error = CheckError::new(at, CheckCode::Usage)
                 .with("path", Datum::Path(slot.name, leaf.names.clone()))
                 .with("mark", Datum::Mark(want))
-                .with("count", Datum::Text(leaf.uses.count.text()));
+                .with("count", Datum::Text(count.text()));
             for (origin, what) in related {
                 error = error.at(origin, what);
             }
@@ -1311,9 +1455,11 @@ impl<'a> Walk<'a> {
     }
 
     /// A loop (`lang.md` 2.14). The marks of its state start at `Erased` and are
-    /// raised until each covers the uses on every path; then the body is
-    /// counted once more with the branches joined as they really are, which is
-    /// what says whether a state variable at `One` is used on every path.
+    /// raised until each covers the uses on every path; then the state
+    /// variables at `One` that are not used exactly once on every path are
+    /// decided (`lang.md` 1.2), and the body is counted once more at the marks
+    /// decided, with the branches joined as they really are. Only that count
+    /// reports.
     fn fix_loop(
         &mut self,
         id: FixId,
@@ -1341,26 +1487,18 @@ impl<'a> Walk<'a> {
                 *mark = Mark::One;
             }
         }
-        // A state variable an earlier count found to be `Many`.
-        for (fix, index) in self.relaxed.clone() {
-            if fix == id
-                && let Some(mark) = marks.get_mut(index as usize)
-            {
-                *mark = Mark::Many;
-            }
-        }
         // Each iteration raises at least one mark, and a mark rises at most
         // twice, so two iterations for each state variable and one that raises
-        // nothing is
-        // the whole of the fixed point.
+        // nothing is the whole of the fixed point.
         let rounds = arity.saturating_mul(2).saturating_add(1);
         for _ in 0..rounds {
-            let round = self.round(id, data, &mut marks, origin, Joining::Greater, rec)?;
+            let round = self.round(data, &mut marks, origin, Pass::Raise, rec)?;
             if !round.raised {
                 break;
             }
         }
-        let round = self.round(id, data, &mut marks.clone(), origin, Joining::Join, rec)?;
+        let marks = self.decide(data, marks, firsts, origin, rec)?;
+        let round = self.round(data, &mut marks.clone(), origin, Pass::Settle, rec)?;
         // The body runs many times, so its captures do too.
         self.merge(round.delta, mark_times(Mark::Many, scale), rec)?;
 
@@ -1373,6 +1511,66 @@ impl<'a> Walk<'a> {
         }
         set_loop_marks(self.info, id, marks);
         Ok(())
+    }
+
+    /// Decides the state variables that the raised marks leave at `One` and
+    /// that are not used exactly once on every path (`lang.md` 1.2).
+    ///
+    /// Such a state is counted like a binding: anything but one use on every
+    /// path gives `*`, and at `*` a name inside its value that is not there
+    /// any number of times fails. Its values are its first value and every
+    /// argument at its position in a call of the loop, and an argument that
+    /// is another state variable is counted at the mark of that one. So they
+    /// are decided together, by a greatest fixed point: every one starts at
+    /// `Many`, one whose values do not fit `Many` goes back to `One`, and the
+    /// others are tried again with it there. A mark only goes from `Many` to
+    /// `One`, so there is at most one iteration for each of them and one that
+    /// changes nothing. Those left at `One` keep the error that names the
+    /// path.
+    fn decide(
+        &mut self,
+        data: &FixData,
+        marks: Vec<Mark>,
+        firsts: Option<&[TermId]>,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<Vec<Mark>, CoreError> {
+        if !marks.contains(&Mark::One) {
+            return Ok(marks);
+        }
+        let found = self.round(data, &mut marks.clone(), origin, Pass::Find, rec)?;
+        let mut probed = found.misfits;
+        // A first value stands outside the loop, so no mark of the state
+        // changes what it needs, and it is counted once.
+        if let Some(firsts) = firsts {
+            for (asked, first) in probed.iter_mut().zip(firsts) {
+                if !*asked {
+                    continue;
+                }
+                let delta = self.count_apart(*first, Mark::Many, rec)?;
+                if !self.fit_many(delta, rec)? {
+                    *asked = false;
+                }
+            }
+        }
+        while probed.contains(&true) {
+            let mut trial = marks.clone();
+            for (mark, asked) in trial.iter_mut().zip(&probed) {
+                if *asked {
+                    *mark = Mark::Many;
+                }
+            }
+            let tried = self.round(data, &mut trial.clone(), origin, Pass::Probe(&probed), rec)?;
+            if !tried.failed.contains(&true) {
+                return Ok(trial);
+            }
+            for (asked, failed) in probed.iter_mut().zip(&tried.failed) {
+                if *failed {
+                    *asked = false;
+                }
+            }
+        }
+        Ok(marks)
     }
 
     /// Brings the state of a loop and its own name into scope, and gives where
@@ -1393,24 +1591,29 @@ impl<'a> Walk<'a> {
         Ok((here, arity, self_level))
     }
 
-    /// One iteration over the body of a loop, with the state at the marks it has
-    /// so far. In `Greater` a mark that the uses do not fit is raised; in
-    /// `Join` every state variable is checked against its inferred mark.
+    /// One iteration over the body of a loop, with the state at the marks it
+    /// has so far. `Pass::Raise` raises a mark that the uses do not fit;
+    /// `Pass::Find` and `Pass::Probe` read the body with the branches joined as
+    /// they are, and `Pass::Settle` checks every state variable against the
+    /// mark decided for it.
     fn round(
         &mut self,
-        id: FixId,
         data: &FixData,
         marks: &mut [Mark],
         origin: Origin,
-        joining: Joining,
+        pass: Pass<'_>,
         rec: u32,
     ) -> Result<Round, CoreError> {
-        // Iterations that only raise marks say nothing a reader should see:
-        // the iteration after them walks the same body and reports it once.
+        let joining = match pass {
+            Pass::Raise => Joining::Greater,
+            _ => Joining::Join,
+        };
+        // Only the iteration at the decided marks says something a reader
+        // should see: the others walk the same body with other marks.
         let before_join = self.joining;
         let before_report = self.report;
         self.joining = joining;
-        self.report = self.report && joining == Joining::Join;
+        self.report = self.report && pass == Pass::Settle;
         let opened = self.open_loop(data, marks, origin, rec);
         let (here, arity, self_level) = match opened {
             Ok(opened) => opened,
@@ -1420,35 +1623,50 @@ impl<'a> Walk<'a> {
                 return Err(error);
             }
         };
+        let probed = match pass {
+            Pass::Probe(probed) => probed.to_vec(),
+            _ => Vec::new(),
+        };
         self.loops.push(ActiveLoop {
             self_level,
             marks: marks.to_vec(),
             joining,
+            settled: pass == Pass::Settle,
+            probed,
+            failed: vec![false; arity],
         });
         let saved = self.take_trees(here);
         let flow = self.count(data.body, Mark::One, rec);
         self.joining = before_join;
         self.report = before_report;
-        self.loops.pop();
+        let failed = self
+            .loops
+            .pop()
+            .map(|active| active.failed)
+            .unwrap_or_default();
         let flow = flow?;
 
         let mut raised = false;
+        let mut misfits = vec![false; arity];
         for at in 0..arity {
             let slot_at = here.saturating_add(at);
             let mark = marks.get(at).copied().unwrap_or(Mark::Erased);
-            if joining == Joining::Join {
-                let before = self.errors.len();
-                self.check_binder(slot_at, mark, flow, rec)?;
-                let which = (id, u32::try_from(at).unwrap_or(u32::MAX));
-                if mark == Mark::One
-                    && self.misfit.is_none()
-                    && !self.kept.contains(&which)
-                    && let Some(own) = self.errors.get(before..)
-                    && !own.is_empty()
-                {
-                    self.misfit = Some((which, own.to_vec()));
+            match pass {
+                Pass::Settle => {
+                    self.check_binder(slot_at, mark, flow, rec)?;
+                    continue;
                 }
-                continue;
+                Pass::Find => {
+                    if mark == Mark::One
+                        && !self.used_once(slot_at, flow, rec)?
+                        && let Some(misfit) = misfits.get_mut(at)
+                    {
+                        *misfit = true;
+                    }
+                    continue;
+                }
+                Pass::Probe(_) => continue,
+                Pass::Raise => {}
             }
             let slot = self.slots.get(slot_at).cloned().ok_or(CoreError::BadId)?;
             let level = Lvl(u32::try_from(slot_at).unwrap_or(u32::MAX));
@@ -1478,7 +1696,34 @@ impl<'a> Walk<'a> {
         self.shrink(here);
         let delta = self.take_trees(here);
         self.put_trees(saved);
-        Ok(Round { raised, delta })
+        Ok(Round {
+            raised,
+            delta,
+            misfits,
+            failed,
+        })
+    }
+
+    /// Whether a state variable at `One` is used exactly once on every path.
+    /// A path of it that nothing used but that the first value of an inner
+    /// loop would consume is left to that loop (`lang.md` 1.2), as the check
+    /// of the binder does.
+    fn used_once(&mut self, at: usize, flow: Flow, rec: u32) -> Result<bool, CoreError> {
+        let slot = self.slots.get(at).cloned().ok_or(CoreError::BadId)?;
+        let level = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
+        let ty = self.locals.ty(level).cloned().ok_or(CoreError::BadId)?;
+        let leaves = self.leaves_of(&slot.tree, level, &ty, rec)?;
+        let leaves = keep_of(leaves, flow);
+        Ok(leaves.iter().all(|leaf| {
+            let pending = leaf.uses.count == Count::Zero
+                && slot
+                    .pending
+                    .iter()
+                    .any(|pending| pending.tree.total_at(&leaf.path) != Count::Zero);
+            mark_times(Mark::One, leaf.fields_mark) != Mark::One
+                || leaf.uses.count.fits(Mark::One)
+                || pending
+        }))
     }
 
     /// Keeps the uses the first value of each state variable that is only
@@ -1665,7 +1910,14 @@ impl<'a> Walk<'a> {
         let saved = self.take_trees(width);
         let entered = enter_branch_at(self.cx, self.levels, &mut self.locals, *data, *branch, rec)?;
         let unmarked = self.unmarked(path);
-        self.open_fields(&entered, &names, mark, origin, unmarked);
+        let whole = match path.base {
+            Base::Var(level) if unmarked => Some((
+                level,
+                path.fields.iter().map(|(number, _)| *number).collect(),
+            )),
+            _ => None,
+        };
+        self.open_fields(&entered, &names, mark, origin, whole);
         // A state of a loop starts erased and is raised by what the body uses
         // of it (`lang.md` 1.2), and a `match` that reads its tag is one of
         // those uses. It counts while the marks are being raised, so that the
@@ -1798,25 +2050,29 @@ impl<'a> Walk<'a> {
     /// error of one that nothing uses points at the `match`, since the type it
     /// is declared with is written somewhere else. When the mark of the
     /// scrutinee is not inferred yet, a field that is not erased is a path of
-    /// it and waits for that mark (`lang.md` 2.6).
+    /// it and waits for that mark (`lang.md` 2.6); `whole` is then that
+    /// scrutinee, as a level and the fields on the way.
     fn open_fields(
         &mut self,
         entered: &Entered,
         names: &[Name],
         mark: Mark,
         origin: Origin,
-        unmarked: bool,
+        whole: Option<(Lvl, Vec<u32>)>,
     ) {
         for (at, (_, field_mark)) in entered.fields.iter().enumerate() {
             let here = mark_times(mark, *field_mark);
+            let part = whole.as_ref().filter(|_| here != Mark::Erased);
             self.slots.push(Slot {
                 tree: Tree::new(),
                 mark: here,
                 name: names.get(at).copied().unwrap_or(Name(0)),
                 origin,
                 pending: Vec::new(),
-                part_of: (unmarked && here != Mark::Erased).then_some(*field_mark),
+                part_of: part.map(|_| *field_mark),
                 asked: None,
+                value: None,
+                whole: part.cloned(),
             });
         }
     }

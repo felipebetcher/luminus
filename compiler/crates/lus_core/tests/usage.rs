@@ -732,7 +732,7 @@ fn branches_that_disagree_on_an_owned_name_are_refused_where_it_is_not_used() {
     refused(error, CheckCode::Usage, 21, None);
     let path = run.path("h", &[]);
     assert_eq!(shows(only(&errors), "path"), &path);
-    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
+    assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
     assert_eq!(error.error.related, vec![(Origin(2), "used here")]);
 }
 
@@ -1958,7 +1958,7 @@ fn a_loop_that_drops_an_owned_state_on_an_exit_names_the_exit() {
     refused(error, CheckCode::Usage, 20, None);
     let path = run.path("s", &[]);
     assert_eq!(shows(only(&errors), "path"), &path);
-    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
+    assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
     assert_eq!(run.loop_marks(fix), vec![Mark::One]);
 }
 
@@ -2210,6 +2210,288 @@ fn a_use_in_the_first_value_of_a_loop_is_the_first_of_the_two() {
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
     assert_eq!(error.error.related, vec![(Origin(60), "first use")]);
     assert_eq!(run.loop_marks(fix), vec![Mark::One]);
+}
+
+/// `loop go(s = h) { match d { one => s, two(n) => go(keep(h)) } }`: `s` is
+/// dropped on the way around, and both its values need the owned `h`, so it
+/// stays `1` with the error of that path. The body runs many times and
+/// uses `h`, which is an error of its own, and both are reported.
+#[test]
+fn an_owned_state_dropped_on_the_way_around_keeps_its_error_beside_the_one_on_its_value() {
+    let mut s = Setup::new();
+    let h = s.b.binder(Mark::One, "h", s.heap);
+    let d = s.b.binder(Mark::Many, "d", s.two_ty);
+    let state = s.b.binder(Mark::Many, "s", s.heap);
+    let leaves = var(&mut s.b, 1, 20);
+    // Under `n`: `go` 1, `s` 2, `d` 3, `h` 4.
+    let owned = var(&mut s.b, 4, 23);
+    let kept = call(&mut s.b, s.keep, &[owned]);
+    let itself = s.b.var(1);
+    let again = app_at(&mut s.b, 22, itself, &[kept]);
+    let scrutinee = s.b.var(2);
+    let inner = match_at(
+        &mut s.b,
+        30,
+        scrutinee,
+        Some(s.two),
+        s.heap,
+        &[
+            Case {
+                ctor: Some(s.one_of),
+                names: &[],
+                body: leaves,
+            },
+            Case {
+                ctor: Some(s.two_of),
+                names: &["n"],
+                body: again,
+            },
+        ],
+        None,
+    );
+    let go = fix_at(
+        &mut s.b,
+        40,
+        "go",
+        (FixKind::Loop, Unfold::Transparent),
+        &[state],
+        s.heap,
+        inner,
+    );
+    let start = var(&mut s.b, 1, 5);
+    let body = s.b.app(go, &[start]);
+    let body = s.b.lam(&[h, d], body);
+    let fix = Builder::fix_id(0);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    assert_eq!(errors.len(), 2, "{errors:#?}");
+    let state_path = run.path("s", &[]);
+    let held_path = run.path("h", &[]);
+    let of = |path: &Datum| {
+        errors
+            .iter()
+            .find(|error| shows(error, "path") == path)
+            .unwrap_or_else(|| panic!("no error on {path:?}: {errors:#?}"))
+    };
+    refused(of(&state_path), CheckCode::Usage, 22, None);
+    assert_eq!(shows(of(&state_path), "count"), &Datum::Text("0 times"));
+    assert_eq!(
+        shows(of(&held_path), "count"),
+        &Datum::Text("more than once")
+    );
+    assert_eq!(run.loop_marks(fix), vec![Mark::One]);
+}
+
+/// `y = keep(h); loop go(s = y) { match d { one => s, two(n) => go(spare) } }`:
+/// `s` is read on the way out only, and its first value is a binding whose
+/// mark is not known yet. At `*` the binding would be needed many times, and
+/// its value holds the owned `h`, so `s` stays `1` and keeps the error of the
+/// way around (`lang.md` 1.2).
+#[test]
+fn a_state_whose_first_value_is_a_binding_of_an_owned_value_stays_one() {
+    let mut s = Setup::new();
+    let h = s.b.binder(Mark::One, "h", s.heap);
+    let spare = s.b.binder(Mark::Many, "spare", s.heap);
+    let d = s.b.binder(Mark::Many, "d", s.two_ty);
+    let state = s.b.binder(Mark::Many, "s", s.heap);
+    // Inside `one`: `go` 0, `s` 1, `y` 2, `d` 3.
+    let leaves = var(&mut s.b, 1, 20);
+    // Inside `two(n)`: `n` 0, `go` 1, `s` 2, `y` 3, `d` 4, `spare` 5.
+    let itself = s.b.var(1);
+    let other = s.b.var(5);
+    let again = app_at(&mut s.b, 22, itself, &[other]);
+    let scrutinee = s.b.var(3);
+    let inner = match_at(
+        &mut s.b,
+        30,
+        scrutinee,
+        Some(s.two),
+        s.heap,
+        &[
+            Case {
+                ctor: Some(s.one_of),
+                names: &[],
+                body: leaves,
+            },
+            Case {
+                ctor: Some(s.two_of),
+                names: &["n"],
+                body: again,
+            },
+        ],
+        None,
+    );
+    let go = fix_at(
+        &mut s.b,
+        40,
+        "go",
+        (FixKind::Loop, Unfold::Transparent),
+        &[state],
+        s.heap,
+        inner,
+    );
+    let start = var(&mut s.b, 0, 5);
+    let rest = s.b.app(go, &[start]);
+    let owned = var(&mut s.b, 2, 6);
+    let value = call(&mut s.b, s.keep, &[owned]);
+    let ty = s.heap;
+    let body = let_at(&mut s.b, 50, "y", ty, value, rest);
+    let body = s.b.lam(&[h, spare, d], body);
+    let fix = Builder::fix_id(0);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 22, None);
+    let path = run.path("s", &[]);
+    assert_eq!(shows(error, "path"), &path);
+    assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
+    assert_eq!(run.loop_marks(fix), vec![Mark::One]);
+    assert_eq!(run.let_mark(0), Some(Mark::One));
+}
+
+/// `loop go(a = firsts[0], b = firsts[1]) { match d { one => exit, two(n) =>
+/// around } }` under `function (x, start, d)`: the exit stands at 20 and the
+/// way around at 22.
+///
+/// Inside `one` the scope is `go` 0, `b` 1, `a` 2, `d` 3, `start` 4 and `x`
+/// 5; inside `two(n)` everything is one further, under `n` 0. The first
+/// values stand under `d` 0, `start` 1 and `x` 2.
+fn crossing(s: &mut Setup, ty: TermId, exit: TermId, around: TermId, firsts: &[TermId]) -> TermId {
+    let first = s.b.binder(Mark::Many, "a", ty);
+    let second = s.b.binder(Mark::Many, "b", ty);
+    let scrutinee = s.b.var(3);
+    let inner = match_at(
+        &mut s.b,
+        30,
+        scrutinee,
+        Some(s.two),
+        ty,
+        &[
+            Case {
+                ctor: Some(s.one_of),
+                names: &[],
+                body: exit,
+            },
+            Case {
+                ctor: Some(s.two_of),
+                names: &["n"],
+                body: around,
+            },
+        ],
+        None,
+    );
+    let go = fix_at(
+        &mut s.b,
+        40,
+        "go",
+        (FixKind::Loop, Unfold::Transparent),
+        &[first, second],
+        ty,
+        inner,
+    );
+    s.b.app(go, firsts)
+}
+
+/// `a` is read on the way out only, and `b` goes around into the place of
+/// `a`: neither is used once on every path, so each is `*` when its values
+/// fit `*` (`lang.md` 1.2). The values of `a` are `start` and `b`, those of
+/// `b` are `x` and `n`, and with both at `*` all of them fit.
+#[test]
+fn two_states_that_pass_values_to_each_other_are_both_many() {
+    let mut s = Setup::new();
+    let x = s.b.binder(Mark::Many, "x", s.num);
+    let start = s.b.binder(Mark::Many, "start", s.num);
+    let d = s.b.binder(Mark::Many, "d", s.two_ty);
+    // go(b, n) under `n`.
+    let exit = var(&mut s.b, 2, 20);
+    let itself = s.b.var(1);
+    let moved = s.b.var(2);
+    let fresh = s.b.var(0);
+    let around = app_at(&mut s.b, 22, itself, &[moved, fresh]);
+    let from = s.b.var(1);
+    let other = s.b.var(2);
+    let num = s.num;
+    let body = crossing(&mut s, num, exit, around, &[from, other]);
+    let body = s.b.lam(&[x, start, d], body);
+    let fix = Builder::fix_id(0);
+    let mut run = Run::of(s);
+    assert_eq!(run.errors(body), Vec::new());
+    assert_eq!(run.loop_marks(fix), vec![Mark::Many, Mark::Many]);
+}
+
+/// The same loop with `x` owned: at `*` the first value of `b` would be
+/// needed many times, so `b` stays `1`; then `a` gets `b`, a state at `1`, in
+/// a place that would be `*`, so `a` stays `1` too. Each keeps the error that
+/// names the path it is not used on (`lang.md` 1.2).
+#[test]
+fn a_state_whose_value_is_an_owned_parameter_stays_one_and_so_does_the_state_it_feeds() {
+    let mut s = Setup::new();
+    let x = s.b.binder(Mark::One, "x", s.num);
+    let start = s.b.binder(Mark::Many, "start", s.num);
+    let d = s.b.binder(Mark::Many, "d", s.two_ty);
+    let exit = var(&mut s.b, 2, 20);
+    let itself = s.b.var(1);
+    let moved = s.b.var(2);
+    let fresh = s.b.var(0);
+    let around = app_at(&mut s.b, 22, itself, &[moved, fresh]);
+    let from = s.b.var(1);
+    let other = s.b.var(2);
+    let num = s.num;
+    let body = crossing(&mut s, num, exit, around, &[from, other]);
+    let body = s.b.lam(&[x, start, d], body);
+    let fix = Builder::fix_id(0);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    assert_eq!(errors.len(), 2, "{errors:#?}");
+    let a_path = run.path("a", &[]);
+    let b_path = run.path("b", &[]);
+    let of = |path: &Datum| {
+        errors
+            .iter()
+            .find(|error| shows(error, "path") == path)
+            .unwrap_or_else(|| panic!("no error on {path:?}: {errors:#?}"))
+    };
+    // `a` is not used on the way around, and `b` is not used on the way out.
+    refused(of(&a_path), CheckCode::Usage, 22, None);
+    assert_eq!(shows(of(&a_path), "count"), &Datum::Text("0 times"));
+    refused(of(&b_path), CheckCode::Usage, 20, None);
+    assert_eq!(shows(of(&b_path), "count"), &Datum::Text("0 times"));
+    assert_eq!(run.loop_marks(fix), vec![Mark::One, Mark::One]);
+}
+
+/// `a` is read on the way out only and gets `b` on the way around, and `b`
+/// is used once on every path, so it is `1` and not in question. At `*` the
+/// value `b` of `a` would be needed many times, so `a` stays `1` with the
+/// error of its path.
+#[test]
+fn a_state_whose_value_is_a_state_at_one_stays_one() {
+    let mut s = Setup::new();
+    let x = s.b.binder(Mark::One, "x", s.heap);
+    let start = s.b.binder(Mark::Many, "start", s.heap);
+    let d = s.b.binder(Mark::Many, "d", s.two_ty);
+    // one => join(a, b); two(n) => go(b, start)
+    let left = s.b.var(2);
+    let right = s.b.var(1);
+    let head = s.b.global(s.join);
+    let exit = app_at(&mut s.b, 20, head, &[left, right]);
+    let itself = s.b.var(1);
+    let moved = s.b.var(2);
+    let spare = s.b.var(5);
+    let around = app_at(&mut s.b, 22, itself, &[moved, spare]);
+    let from = s.b.var(1);
+    let other = s.b.var(2);
+    let heap = s.heap;
+    let body = crossing(&mut s, heap, exit, around, &[from, other]);
+    let body = s.b.lam(&[x, start, d], body);
+    let fix = Builder::fix_id(0);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 22, None);
+    let path = run.path("a", &[]);
+    assert_eq!(shows(error, "path"), &path);
+    assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
+    assert_eq!(run.loop_marks(fix), vec![Mark::One, Mark::One]);
 }
 
 /// `loop go(i, j) { go(i, j) }`, applied to `firsts`.

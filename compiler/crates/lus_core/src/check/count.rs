@@ -88,6 +88,12 @@ impl Count {
         }
     }
 
+    /// True when nothing was used: never, or never on a path that never
+    /// returns.
+    pub fn is_none(self) -> bool {
+        matches!(self, Count::Zero | Count::Excused)
+    }
+
     /// The words an error writes for a count.
     pub fn text(self) -> &'static str {
         match self {
@@ -132,7 +138,8 @@ pub enum Made {
     /// Uses side by side on one path: the place is a use.
     Use,
     /// Branches that disagree: the place is the branch that does not use the
-    /// value, which says nothing about how often it is read.
+    /// value, which says nothing about how often it is read. On the path of
+    /// that branch the value is not used at all.
     Join,
 }
 
@@ -208,8 +215,14 @@ impl Uses {
             };
             // The place is the one the late side already stood at, so what
             // made that place stands too: a count that two branches disagree
-            // on does not become a use by standing beside one.
-            let made = late.blame.as_ref().map_or(Made::Use, |blame| blame.made);
+            // on does not become a use by standing beside one. Once the early
+            // side used the value on the path of that branch too, the count
+            // there is no longer zero, and the place says so.
+            let made = match late.blame.as_ref().map(|blame| blame.made) {
+                Some(Made::Join) if !early.count.is_none() => Made::Use,
+                Some(made) => made,
+                None => Made::Use,
+            };
             late.stands().map(|at| Blame {
                 at,
                 made,
@@ -233,6 +246,17 @@ impl Uses {
             Some(self.clone())
         } else {
             None
+        }
+    }
+
+    /// The count an error about these uses shows: the count on the path where
+    /// the error stands. Two paths that disagree give `Many`, but the error
+    /// then stands on the path that does not use the value, and there the
+    /// count is `Zero` (`lang.md` 1.2: the error names the path).
+    pub fn shown(&self) -> Count {
+        match &self.blame {
+            Some(blame) if blame.made == Made::Join => Count::Zero,
+            _ => self.count,
         }
     }
 
@@ -283,7 +307,7 @@ impl Uses {
             };
             heavy.clone().unwrap_or(Blame {
                 at: fallback,
-                made: Made::Join,
+                made: Made::Use,
                 related: Vec::new(),
             })
         };
@@ -926,6 +950,24 @@ mod tests {
                 related: vec![(Origin(5), "first use")],
             })
         );
+    }
+
+    /// The count an error shows is the one on the path where it stands: the
+    /// branch that does not use the value shows `Zero`, until that path uses
+    /// it too.
+    #[test]
+    fn the_count_shown_is_the_one_where_the_error_stands() {
+        let joined = use_at(Count::One, 5).join(&Uses::none(), Origin(10), Origin(20));
+        assert_eq!(joined.count, Count::Many);
+        assert_eq!(joined.shown(), Count::Zero);
+        assert_eq!(Uses::none().add(&joined).shown(), Count::Zero);
+        let heavy = use_at(Count::Many, 1);
+        let beside = heavy.add(&joined);
+        assert_eq!(beside.shown(), Count::Many);
+        let twice = use_at(Count::One, 1).add(&use_at(Count::One, 2));
+        assert_eq!(twice.shown(), Count::Many);
+        let one_and_many = use_at(Count::One, 1).join(&heavy, Origin(10), Origin(20));
+        assert_eq!(one_and_many.shown(), Count::Many);
     }
 
     #[test]
