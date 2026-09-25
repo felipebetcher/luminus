@@ -1,0 +1,16 @@
+error[LUS0005]: a statement that is not allowed here: an expression is not allowed at the top level
+ --> compiler/tests/syntax/fail/import_and_axiom.lus:7:1
+  |
+7 | import memory;   //~ ERROR LUS0005 an expression is not allowed at the top level
+  | ^^^^^^
+  = statement: an expression
+  = place: the top level
+
+error[LUS0001]: syntax error: found `x`, expected `=`
+ --> compiler/tests/syntax/fail/import_and_axiom.lus:8:7
+  |
+8 | axiom x: T;      //~ ERROR LUS0001 found `x`, expected `=`
+  |       ^
+  = found: `x`
+  = expected: `=`
+2 errors

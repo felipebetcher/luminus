@@ -28,11 +28,11 @@ use lus_testkit::memory_files::{self, MemoryFiles as Map};
 pub const SOLVES: bool = true;
 
 /// The `prelude` a test gets when it asks for none.
-pub const PRELUDE: &str = "pub axiom Nat: Type;\npub axiom Unit: Type;\n";
+pub const PRELUDE: &str = "pub extern Nat: Type;\npub extern Unit: Type;\n";
 
 /// The `machine` a test gets when it asks for none. `u64` is an `extern`, so
 /// the builtin is set by the run itself.
-pub const MACHINE: &str = "pub extern u64: Type;\n";
+pub const MACHINE: &str = "pub extern u64: * Type;\n";
 
 /// What one run left: the errors, what was not checked, and the dump of the
 /// file that was given.
@@ -152,7 +152,7 @@ pub fn files(files: &[(&str, &str)]) -> Out {
         map.insert(path, text);
     }
     let memory = Memory { map };
-    let roots = vec![".".to_string(), "lib".to_string()];
+    let roots = vec![("std".to_string(), "lib".to_string())];
     let inputs = vec!["main.lus".to_string()];
     let mut session = load(&memory, &roots, &inputs);
     collect(&mut session);
@@ -240,7 +240,7 @@ pub fn session(files: &[(&str, &str)]) -> Session {
         map.insert(path, text);
     }
     let memory = Memory { map };
-    let roots = vec![".".to_string(), "lib".to_string()];
+    let roots = vec![("std".to_string(), "lib".to_string())];
     let inputs = vec!["main.lus".to_string()];
     let mut session = load(&memory, &roots, &inputs);
     collect(&mut session);
@@ -251,7 +251,7 @@ pub fn session(files: &[(&str, &str)]) -> Session {
 /// the prelude, and makes it the builtin. It is what the library builds from
 /// `type Nat { zero; succ(* pred: Nat); }`.
 pub fn with_nat(ctx: &mut Ctx, zero: Symbol, succ: Symbol) {
-    let Some(module) = ctx.session().module_by_name("prelude") else {
+    let Some(module) = ctx.session().module_by_name("std.prelude") else {
         return;
     };
     let Some(item) = item_named(ctx, "Nat") else {
@@ -322,7 +322,7 @@ pub fn with_nat(ctx: &mut Ctx, zero: Symbol, succ: Symbol) {
 /// Puts an inductive `Unit` with one constructor behind the `axiom Unit` of
 /// the prelude, so that a test has two types with constructors.
 pub fn with_unit(ctx: &mut Ctx, unit: Symbol) {
-    let Some(module) = ctx.session().module_by_name("prelude") else {
+    let Some(module) = ctx.session().module_by_name("std.prelude") else {
         return;
     };
     let Some(item) = item_named(ctx, "Unit") else {
@@ -401,7 +401,7 @@ fn nat_fields(ctx: &mut Ctx, text: &str, type_con: TypeConId) -> TelescopeId {
 /// The item of that name in the `prelude` of a test.
 fn item_named(ctx: &Ctx, text: &str) -> Option<ItemRef> {
     let session = ctx.session();
-    let module = session.module_by_name("prelude")?;
+    let module = session.module_by_name("std.prelude")?;
     let index = session
         .items(module)
         .iter()

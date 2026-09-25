@@ -1,0 +1,8 @@
+error[LUS0001]: syntax error: found `}`, expected `;`
+ --> compiler/tests/syntax/fail/binding_without_a_semicolon.lus:6:45
+  |
+6 | value = function (y: u64) -> u64 { x = f(y) };   //~ ERROR LUS0001 found `}`, expected `;`
+  |                                             ^
+  = found: `}`
+  = expected: `;`
+1 error

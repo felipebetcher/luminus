@@ -1,10 +1,11 @@
 (extern (pub) u64
   (type
-    (type)))
-(axiom (pub) nat
+    (mark *
+      (type))))
+(extern (pub) nat
   (type
     (function
-      (binder 0 x
+      (binder x
         (type
           (name u64)))
       (result
@@ -13,10 +14,10 @@
   (type
     (name Nat))
   (number 18446744073709551616))
-(axiom (pub) u64_bound
+(extern (pub) u64_bound
   (type
     (function
-      (binder 0 x
+      (binder x
         (type
           (name u64)))
       (result
@@ -29,27 +30,19 @@
                 (name x))))
           (arg
             (name pow2_64)))))))
-(axiom (pub) copy_u64
-  (type
-    (call
-      (name Copy)
-      (arg
-        (name u64)))))
-(axiom (pub) nat_inj
+(extern (pub) nat_inj
   (type
     (function
-      (binder 0 a
+      (binder a
         (type
           (name u64)))
-      (binder 0 b
+      (binder b
         (type
           (name u64)))
-      (binder 0 same
+      (binder same
         (type
           (call
             (name Eq)
-            (arg
-              (name Nat))
             (arg
               (call
                 (name nat)
@@ -64,18 +57,16 @@
         (call
           (name Eq)
           (arg
-            (name u64))
-          (arg
             (name a))
           (arg
             (name b)))))))
 (extern (pub) lt_u64
   (type
     (function
-      (binder * a
+      (binder a
         (type
           (name u64)))
-      (binder * b
+      (binder b
         (type
           (name u64)))
       (result
@@ -97,10 +88,10 @@
 (extern (pub) eq_u64
   (type
     (function
-      (binder * a
+      (binder a
         (type
           (name u64)))
-      (binder * b
+      (binder b
         (type
           (name u64)))
       (result
@@ -110,24 +101,22 @@
             (call
               (name Eq)
               (arg
-                (name u64))
-              (arg
                 (name a))
               (arg
                 (name b)))))))))
 (extern (pub) succ_u64
   (type
     (function
-      (binder * x
+      (binder x
         (type
           (name u64)))
-      (binder 0 no_overflow
+      (binder no_overflow
         (type
           (call
             (name Lt)
             (arg
               (call
-                (name succ)
+                (ctor Succ)
                 (arg
                   (call
                     (name nat)
@@ -137,26 +126,21 @@
               (name pow2_64)))))
       (result
         (tuple_type
-          (self out)
-          (binder * y
+          (binder y
             (type
               (name u64)))
-          (binder 0 eq
+          (binder eq
             (type
               (call
                 (name Eq)
                 (arg
-                  (name Nat))
-                (arg
                   (call
                     (name nat)
                     (arg
-                      (path
-                        (name out)
-                        y))))
+                      (name y))))
                 (arg
                   (call
-                    (name succ)
+                    (ctor Succ)
                     (arg
                       (call
                         (name nat)
@@ -165,13 +149,13 @@
 (extern (pub) sub_u64
   (type
     (function
-      (binder * a
+      (binder a
         (type
           (name u64)))
-      (binder * b
+      (binder b
         (type
           (name u64)))
-      (binder 0 no_underflow
+      (binder no_underflow
         (type
           (call
             (name Le)
@@ -187,23 +171,18 @@
                   (name a)))))))
       (result
         (tuple_type
-          (self out)
-          (binder * diff
+          (binder diff
             (type
               (name u64)))
-          (binder 0 eq
+          (binder eq
             (type
               (call
                 (name Eq)
                 (arg
-                  (name Nat))
-                (arg
                   (call
                     (name nat)
                     (arg
-                      (path
-                        (name out)
-                        diff))))
+                      (name diff))))
                 (arg
                   (call
                     (name sub)
@@ -220,28 +199,23 @@
 (extern (pub) half_u64
   (type
     (function
-      (binder * x
+      (binder x
         (type
           (name u64)))
       (result
         (tuple_type
-          (self out)
-          (binder * h
+          (binder h
             (type
               (name u64)))
-          (binder 0 eq
+          (binder eq
             (type
               (call
                 (name Eq)
                 (arg
-                  (name Nat))
-                (arg
                   (call
                     (name nat)
                     (arg
-                      (path
-                        (name out)
-                        h))))
+                      (name h))))
                 (arg
                   (call
                     (name half)
@@ -253,13 +227,13 @@
 (extern (pub) add_u64
   (type
     (function
-      (binder * a
+      (binder a
         (type
           (name u64)))
-      (binder * b
+      (binder b
         (type
           (name u64)))
-      (binder 0 no_overflow
+      (binder no_overflow
         (type
           (call
             (name Lt)
@@ -280,23 +254,18 @@
               (name pow2_64)))))
       (result
         (tuple_type
-          (self out)
-          (binder * sum
+          (binder sum
             (type
               (name u64)))
-          (binder 0 eq
+          (binder eq
             (type
               (call
                 (name Eq)
                 (arg
-                  (name Nat))
-                (arg
                   (call
                     (name nat)
                     (arg
-                      (path
-                        (name out)
-                        sum))))
+                      (name sum))))
                 (arg
                   (call
                     (name add)
@@ -313,34 +282,29 @@
 (extern (pub) add_u64_checked
   (type
     (function
-      (binder * a
+      (binder a
         (type
           (name u64)))
-      (binder * b
+      (binder b
         (type
           (name u64)))
       (result
         (call
-          (name Option)
+          (name Result)
           (arg
             (tuple_type
-              (self out)
-              (binder * sum
+              (binder sum
                 (type
                   (name u64)))
-              (binder 0 eq
+              (binder same
                 (type
                   (call
                     (name Eq)
                     (arg
-                      (name Nat))
-                    (arg
                       (call
                         (name nat)
                         (arg
-                          (path
-                            (name out)
-                            sum))))
+                          (name sum))))
                     (arg
                       (call
                         (name add)
@@ -353,4 +317,25 @@
                           (call
                             (name nat)
                             (arg
-                              (name b))))))))))))))))
+                              (name b)))))))))))
+          (arg
+            (call
+              (name Not)
+              (arg
+                (call
+                  (name Lt)
+                  (arg
+                    (call
+                      (name add)
+                      (arg
+                        (call
+                          (name nat)
+                          (arg
+                            (name a))))
+                      (arg
+                        (call
+                          (name nat)
+                          (arg
+                            (name b))))))
+                  (arg
+                    (name pow2_64)))))))))))

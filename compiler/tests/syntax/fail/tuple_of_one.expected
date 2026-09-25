@@ -1,4 +1,4 @@
-error[LUS0001]: syntax error: there is no tuple of one
+error[LUS0001]: syntax error: a list of one entry is not a value: write `{ x }`
  --> compiler/tests/syntax/fail/tuple_of_one.lus:6:10
   |
 6 | single = (a,);   //~ ERROR LUS0001

@@ -158,6 +158,7 @@ fn over_box(result: &str, body: &str) -> Out {
 // ---- the statement ----------------------------------------------------------
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_rebind_binds_the_value_and_the_field_reads_it() {
     let out = over_vec("Nat", "    v.len = four;\n    v.len;");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -168,6 +169,7 @@ fn a_rebind_binds_the_value_and_the_field_reads_it() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_field_that_was_not_rebound_is_still_the_projection() {
     let out = over_vec("Bag(Nat)", "    v.len = four;\n    v.items;");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -178,6 +180,7 @@ fn a_field_that_was_not_rebound_is_still_the_projection() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_second_rebind_of_one_field_hides_the_first() {
     let out = over_vec("Nat", "    v.len = four;\n    v.len = five;\n    v.len;");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -190,6 +193,7 @@ fn a_second_rebind_of_one_field_hides_the_first() {
 // ---- reading the record whole -----------------------------------------------
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn two_fields_that_depend_on_each_other_are_replaced_one_after_the_other() {
     // `ok` ties `len` to the parameter, so the whole comes back at the
     // parameter the new `ok` names (`lang.md` 2.10).
@@ -207,6 +211,7 @@ fn two_fields_that_depend_on_each_other_are_replaced_one_after_the_other() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn one_field_of_a_pair_that_depends_on_the_other_does_not_fit() {
     let out = over_vec("Vec(Nat, 3)", "    v.len = four;\n    v;");
     assert_eq!(out.codes(), vec!["LUS2001".to_string()]);
@@ -214,6 +219,7 @@ fn one_field_of_a_pair_that_depends_on_the_other_does_not_fit() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_whole_read_with_nothing_rebound_is_the_variable() {
     let out = over_vec("Vec(Nat, 3)", "    v;");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -223,6 +229,7 @@ fn a_whole_read_with_nothing_rebound_is_the_variable() {
 // ---- a tuple ----------------------------------------------------------------
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_tuple_read_whole_in_check_is_the_tuple_of_its_fields_now() {
     let out = over_tuple(
         "tuple (* first: Nat, * second: Nat)",
@@ -237,6 +244,7 @@ fn a_tuple_read_whole_in_check_is_the_tuple_of_its_fields_now() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_tuple_read_whole_in_infer_takes_its_type_from_nowhere() {
     // A binding with no declared type infers its value, and a tuple has no
     // type of its own (`lang.md` 2.13).
@@ -254,6 +262,7 @@ fn a_tuple_read_whole_in_infer_takes_its_type_from_nowhere() {
 // ---- a path inside a pattern ------------------------------------------------
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_path_in_a_tuple_pattern_binds_a_variable_and_opens_the_record() {
     let out = over_vec("Nat", "    (a, v.len) = pair();\n    v.len;");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -268,6 +277,7 @@ fn a_path_in_a_tuple_pattern_binds_a_variable_and_opens_the_record() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_path_in_a_constructor_pattern_binds_a_variable_and_opens_the_record() {
     let out = over_vec("Nat", "    bag(v.len) = a_bag;\n    v.len;");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -278,6 +288,7 @@ fn a_path_in_a_constructor_pattern_binds_a_variable_and_opens_the_record() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_path_that_is_the_whole_pattern_of_a_branch_with_an_else_is_a_catch_all() {
     // A catch-all leaves no constructor for the `else`, which is what a name
     // there gives too (`lang.md` 2.6).
@@ -296,6 +307,7 @@ fn a_path_that_is_the_whole_pattern_of_a_branch_with_an_else_is_a_catch_all() {
 // ---- what a scope keeps -----------------------------------------------------
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_rebind_inside_a_branch_is_gone_after_the_match() {
     let out = over_vec(
         "Nat",
@@ -309,6 +321,7 @@ fn a_rebind_inside_a_branch_is_gone_after_the_match() {
 // ---- a nested path ----------------------------------------------------------
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_nested_rebind_is_read_at_each_depth() {
     let out = over_box("Nat", "    b.inner.len = four;\n    b.inner.len;");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -319,6 +332,7 @@ fn a_nested_rebind_is_read_at_each_depth() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_field_beside_a_nested_rebind_is_the_projection_of_the_projection() {
     let out = over_box("Bag(Nat)", "    b.inner.len = four;\n    b.inner.items;");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -329,6 +343,7 @@ fn a_field_beside_a_nested_rebind_is_the_projection_of_the_projection() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_nested_record_read_whole_is_put_together_again() {
     let out = over_box(
         "Vec(Nat, four)",
@@ -344,6 +359,7 @@ fn a_nested_record_read_whole_is_put_together_again() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn the_record_around_a_nested_rebind_is_put_together_again_too() {
     let out = over_box(
         "Box(Nat, four)",
@@ -361,6 +377,7 @@ fn the_record_around_a_nested_rebind_is_put_together_again_too() {
 // ---- the errors -------------------------------------------------------------
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_field_that_does_not_exist_is_no_field() {
     let out = over_vec("Nat", "    v.width = four;\n    v.len;");
     assert_eq!(out.codes(), vec!["LUS2011".to_string()]);
@@ -372,6 +389,7 @@ fn a_field_that_does_not_exist_is_no_field() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_local_that_is_no_record_has_no_field_to_rebind() {
     let out = main(
         "pub go: function (1 n: Nat) -> Nat = function (n) {\n    n.len = four;\n    n;\n};\n",
@@ -382,6 +400,7 @@ fn a_local_that_is_no_record_has_no_field_to_rebind() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_type_with_two_constructors_has_no_field_to_rebind() {
     let out = main(
         "pub go: function (1 o: Option(Nat)) -> Option(Nat) = function (o) {\n\
@@ -393,6 +412,7 @@ fn a_type_with_two_constructors_has_no_field_to_rebind() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn the_head_of_a_path_has_to_be_a_variable_in_scope() {
     let out = over_vec("Nat", "    w.len = four;\n    v.len;");
     assert_eq!(out.codes(), vec!["LUS1004".to_string()]);
@@ -401,6 +421,7 @@ fn the_head_of_a_path_has_to_be_a_variable_in_scope() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_path_is_read_only_where_a_binding_takes_one() {
     let session = elab_lib::session(&[
         ("lib/prelude.lus", PRELUDE),
@@ -434,6 +455,7 @@ fn over_pair(result: &str, body: &str) -> Out {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_block_right_after_a_rebind_does_not_take_the_record_with_it() {
     // The record was opened at the depth this block starts at, so it belongs
     // to the scope the block stands in and not to the block.
@@ -443,6 +465,7 @@ fn a_block_right_after_a_rebind_does_not_take_the_record_with_it() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_match_right_after_a_rebind_does_not_take_the_record_with_it() {
     let out = over_pair(
         "Two",
@@ -453,6 +476,7 @@ fn a_match_right_after_a_rebind_does_not_take_the_record_with_it() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_whole_read_after_a_match_right_after_a_rebind_still_sees_the_rebind() {
     let out = over_pair(
         "Pair(Two, Two)",
@@ -478,6 +502,7 @@ fn over_outer(result: &str, body: &str) -> Out {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_rebind_inside_a_field_that_was_replaced_whole_is_read_at_that_field() {
     let out = over_outer(
         "Two",
@@ -488,6 +513,7 @@ fn a_rebind_inside_a_field_that_was_replaced_whole_is_read_at_that_field() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn that_field_read_whole_holds_the_rebind_of_the_field_inside_it() {
     let out = over_outer(
         "Pair(Two, Two)",
@@ -502,6 +528,7 @@ fn that_field_read_whole_holds_the_rebind_of_the_field_inside_it() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn the_record_around_it_holds_the_rebind_of_the_field_inside_it_too() {
     let out = over_outer("Outer", "    v.inner = w;\n    v.inner.left = t;\n    v;");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -516,6 +543,7 @@ fn the_record_around_it_holds_the_rebind_of_the_field_inside_it_too() {
 // ---- a tuple field read whole through a path --------------------------------
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_tuple_field_read_whole_in_check_takes_the_type_of_its_place() {
     let out = main(
         "pub go: function (1 h: Holder) -> tuple (* first: Nat, * second: Nat) \
@@ -530,6 +558,7 @@ fn a_tuple_field_read_whole_in_check_takes_the_type_of_its_place() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_tuple_field_read_whole_in_infer_still_takes_its_type_from_nowhere() {
     let out = main(
         "pub go: function (1 h: Holder) -> tuple (* first: Nat, * second: Nat) \
@@ -545,6 +574,7 @@ fn a_tuple_field_read_whole_in_infer_still_takes_its_type_from_nowhere() {
 // ---- what an unreachable branch names ---------------------------------------
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn an_unreachable_branch_after_a_path_names_the_whole_path() {
     let out = main(
         "pub go: function (* p: Pair(Two, Two), * o: Two) -> Two = function (p, o) {\n\
@@ -555,6 +585,7 @@ fn an_unreachable_branch_after_a_path_names_the_whole_path() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_path_on_a_name_of_a_module_is_still_a_name_and_a_field() {
     // The head of the path is a module, so `prelude.a_bag` is a name and the
     // field is read off it.

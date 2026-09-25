@@ -1,0 +1,7 @@
+error[LUS0001]: syntax error: a type has no label
+ --> compiler/tests/syntax/fail/function_type_with_a_label.lus:6:18
+  |
+6 | Unary = function f(a: u64) -> u64;   //~ ERROR LUS0001 a type has no label
+  |                  ^
+  = found: `f`
+1 error

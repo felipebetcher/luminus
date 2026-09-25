@@ -26,7 +26,7 @@ use crate::inductive;
 use crate::lambda;
 use crate::loops;
 use crate::matching;
-use crate::names::{self, PathHead, Resolved};
+use crate::names::{self, Resolved, constructor_of};
 use crate::opened;
 use crate::operator;
 use crate::path;
@@ -44,11 +44,15 @@ pub fn check(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
         Expr::Number(digits) => check_number(ctx, expr, digits, expected),
         Expr::Name(name) => check_name(ctx, expr, name, expected),
         Expr::Path { base, field } => check_path(ctx, expr, base, field, expected),
-        Expr::Call { callee, args } => call::check_call(ctx, expr, callee, args, expected),
-        Expr::Block { stmts } => block::check_block(ctx, expr, stmts, expected),
+        Expr::Ctor(name) => check_ctor(ctx, expr, name, expected),
+        Expr::Call { head, args } => call::check_call(ctx, expr, head, args, expected),
+        Expr::Block { stmts, tail } => block::check_block(ctx, expr, stmts, tail, expected),
         Expr::Lambda { params, body } => lambda::check_lambda(ctx, expr, params, body, expected),
-        Expr::Tuple { elems } => tuple::check_tuple(ctx, expr, elems, expected),
-        Expr::Match(id) => matching::check_match(ctx, expr, id, expected),
+        Expr::Tuple(elems) => tuple::check_tuple(ctx, expr, elems, expected),
+        Expr::Match {
+            scrutinee,
+            branches,
+        } => matching::check_match(ctx, expr, scrutinee, branches, expected),
         // Each form knows the expected type, because an
         // operator against `u64` and a `loop` whose result type comes from
         // its place both need it (`lang.md` 2.8 and 2.11).
@@ -248,12 +252,49 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
         }
         Expr::Name(name) => infer_name(ctx, expr, name),
         Expr::Path { base, field } => infer_path(ctx, expr, base, field),
-        Expr::Call { callee, args } => call::infer_call(ctx, expr, callee, args),
-        Expr::Block { stmts } => block::infer_block(ctx, expr, stmts),
+        Expr::SelfFn => infer_self(ctx, expr, false),
+        Expr::SelfType => infer_self(ctx, expr, true),
+        Expr::Call { head, args } => call::infer_call(ctx, expr, head, args),
+        Expr::Block { stmts, tail } => block::infer_block(ctx, expr, stmts, tail),
         Expr::Function(id) => function::infer_function(ctx, expr, id, SelfAs::Local),
-        Expr::TupleType(id) => tuple::infer_tuple_type(ctx, expr, id),
+        Expr::TupleType(binders) => tuple::infer_tuple_type(ctx, expr, binders),
         Expr::TypeDef(id) => inductive::infer_type_def(ctx, expr, id),
-        Expr::Match(id) => matching::infer_match(ctx, expr, id),
+        Expr::Match {
+            scrutinee,
+            branches,
+        } => matching::infer_match(ctx, expr, scrutinee, branches),
+        Expr::Ctor(_) => Err(ElabError::cannot_infer(
+            ctx.expr_loc(expr),
+            "a constructor takes its type from where it is used",
+        )),
+        // The forms of classes, lends, keys and arrays have no rule in the
+        // checker yet, so each one says which part of it is missing
+        // (`lang.md` 1.2, 2.10, 2.15 and 4.6).
+        Expr::Marked { .. } => Err(ElabError::not_implemented(
+            ctx.expr_loc(expr),
+            "a mark on a type",
+            "E1a",
+        )),
+        Expr::Ref(_) | Expr::Mut { .. } => Err(ElabError::not_implemented(
+            ctx.expr_loc(expr),
+            "a lend",
+            "ME1b",
+        )),
+        Expr::Const(_) => Err(ElabError::not_implemented(
+            ctx.expr_loc(expr),
+            "`const`",
+            "E5",
+        )),
+        Expr::Index { .. } => Err(ElabError::not_implemented(
+            ctx.expr_loc(expr),
+            "an index",
+            "ME1a",
+        )),
+        Expr::List(_) | Expr::Repeat { .. } => Err(ElabError::not_implemented(
+            ctx.expr_loc(expr),
+            "a list or an array",
+            "ME1a",
+        )),
         // A literal, a lambda and a tuple take their type from where they are
         // used (`lang.md` 2.3 and 2.13).
         Expr::Number(_) => Err(ElabError::cannot_infer(
@@ -264,7 +305,7 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
             ctx.expr_loc(expr),
             "a lambda takes its type from where it is used",
         )),
-        Expr::Tuple { .. } => Err(ElabError::cannot_infer(
+        Expr::Tuple(_) => Err(ElabError::cannot_infer(
             ctx.expr_loc(expr),
             "a tuple takes its type from where it is used",
         )),
@@ -344,6 +385,45 @@ fn check_name(ctx: &mut Ctx, expr: ExprId, name: Ident, expected: &Value) -> Ela
     check_against(ctx, term, &found, expected, origin)
 }
 
+/// `.Name` in `check`: a constructor of the type the place asks for, and
+/// nothing else (`lang.md` 2.3).
+fn check_ctor(ctx: &mut Ctx, expr: ExprId, name: Ident, expected: &Value) -> Elab<TermId> {
+    match constructor_of(ctx, expected, name.sym)? {
+        Some(ctor) => {
+            inductive::check_constructor(ctx, expr, ctor, lus_syntax::ast::Range::EMPTY, expected)
+        }
+        None => Err(names::no_constructor(ctx, name, expected)),
+    }
+}
+
+/// `self` or `Self`: the innermost function or `loop`, or the innermost
+/// `type`, whatever its label (`lang.md` 2.1).
+fn infer_self(ctx: &mut Ctx, expr: ExprId, of_type: bool) -> Elab<(TermId, Value)> {
+    let found = if of_type {
+        ctx.lookup_self_type()
+    } else {
+        ctx.lookup_self()
+    };
+    let Some(at) = found else {
+        let loc = ctx.expr_loc(expr);
+        let (word, what) = if of_type {
+            ("Self", "a `type`")
+        } else {
+            ("self", "a function or a `loop`")
+        };
+        return Err(ElabError::of(
+            Diagnostic::new(
+                codes::UNKNOWN_NAME,
+                loc,
+                format!("`{word}` is written outside {what}"),
+            )
+            .with_data("name", Data::str(word)),
+        ));
+    };
+    let origin = ctx.origin_of_expr(expr);
+    local_value(ctx, origin, at, None, None)
+}
+
 /// A name in `infer`.
 fn infer_name(ctx: &mut Ctx, expr: ExprId, name: Ident) -> Elab<(TermId, Value)> {
     let resolved = names::resolve(ctx, name, None)?;
@@ -380,33 +460,7 @@ fn value_of(
     expected: Option<&Value>,
 ) -> Elab<(TermId, Value)> {
     match resolved {
-        Resolved::Local(at) => {
-            let Some(local) = ctx.local(at) else {
-                return Err(ElabError::Core(CoreError::BadId));
-            };
-            // A field of a tuple type is never written bare (`lang.md` 2.13).
-            if let LocalKind::TupleSelf(_) = local.kind {
-                let text = ctx.text(name.sym).to_string();
-                let loc = ctx.loc_of_span(name.span);
-                return Err(ElabError::of(
-                    Diagnostic::new(
-                        codes::NO_SUCH_FIELD,
-                        loc,
-                        format!("`{text}` is the name of a tuple type: write a field of it"),
-                    )
-                    .with_data("name", Data::str(text)),
-                ));
-            }
-            let ty = local.ty.clone();
-            let level = local.level;
-            let (term, _) = ctx.local_use(at, origin)?;
-            // A record something rebound is no variable any more: it is the
-            // fields as they are now, put together again (`lang.md` 2.10).
-            if let Some(made) = opened::read_whole(ctx, origin, level, expected)? {
-                return Ok(made);
-            }
-            Ok((term, ty))
-        }
+        Resolved::Local(at) => local_value(ctx, origin, at, Some(name), expected),
         Resolved::Global(global) => {
             let term = ctx.add(Term::Global(global), origin);
             let ty = global_type(ctx, global)?;
@@ -425,11 +479,48 @@ fn value_of(
     }
 }
 
+/// The term and the type of a local, by its place in the scope. `name` is
+/// how the source wrote it, when it wrote a name.
+fn local_value(
+    ctx: &mut Ctx,
+    origin: Origin,
+    at: usize,
+    name: Option<Ident>,
+    expected: Option<&Value>,
+) -> Elab<(TermId, Value)> {
+    let Some(local) = ctx.local(at) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    // A field of a tuple type is never written bare (`lang.md` 2.13).
+    if let LocalKind::TupleSelf(_) = local.kind
+        && let Some(name) = name
+    {
+        let text = ctx.text(name.sym).to_string();
+        let loc = ctx.loc_of_span(name.span);
+        return Err(ElabError::of(
+            Diagnostic::new(
+                codes::NO_SUCH_FIELD,
+                loc,
+                format!("`{text}` is the name of a tuple type: write a field of it"),
+            )
+            .with_data("name", Data::str(text)),
+        ));
+    }
+    let ty = local.ty.clone();
+    let level = local.level;
+    let (term, _) = ctx.local_use(at, origin)?;
+    // A record something rebound is no variable any more: it is the
+    // fields as they are now, put together again (`lang.md` 2.10).
+    if let Some(made) = opened::read_whole(ctx, origin, level, expected)? {
+        return Ok(made);
+    }
+    Ok((term, ty))
+}
+
 /// `base.field` where the base is a module; anything else is a field path.
 fn infer_path(ctx: &mut Ctx, expr: ExprId, base: ExprId, field: Ident) -> Elab<(TermId, Value)> {
-    if let Expr::Name(name) = ctx.expr(base)
-        && let PathHead::Module(target) = names::resolve_head(ctx, name)?
-    {
+    module_as_value(ctx, expr)?;
+    if let Some(target) = names::module_of(ctx, base)? {
         let resolved = names::member(ctx, target, field)?;
         // A name of a module is a global, which no rebind reaches.
         let origin = ctx.origin_of_expr(expr);
@@ -449,9 +540,8 @@ fn check_path(
     field: Ident,
     expected: &Value,
 ) -> Elab<TermId> {
-    let (term, found) = if let Expr::Name(name) = ctx.expr(base)
-        && let PathHead::Module(target) = names::resolve_head(ctx, name)?
-    {
+    module_as_value(ctx, expr)?;
+    let (term, found) = if let Some(target) = names::module_of(ctx, base)? {
         let resolved = names::member(ctx, target, field)?;
         let origin = ctx.origin_of_expr(expr);
         value_of(ctx, origin, field, resolved, Some(expected))?
@@ -460,6 +550,19 @@ fn check_path(
     };
     let origin = ctx.origin_of_expr(expr);
     check_against(ctx, term, &found, expected, origin)
+}
+
+/// LUS9001 when a path names a whole module, `std.vec`, which is a value
+/// the checker does not read yet.
+fn module_as_value(ctx: &mut Ctx, expr: ExprId) -> Elab<()> {
+    if names::module_of(ctx, expr)?.is_none() {
+        return Ok(());
+    }
+    Err(ElabError::not_implemented(
+        ctx.expr_loc(expr),
+        "a module as a value",
+        "M1",
+    ))
 }
 
 /// The type of a global, as a value. It is closed, so it is read in no

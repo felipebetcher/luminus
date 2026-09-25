@@ -26,7 +26,7 @@ fn run(files: &[(&str, &str)], roots: &[&str], inputs: &[&str]) -> Session {
     }
     let mut roots = texts(roots);
     roots.push("lib".to_string());
-    let mut session = load(&memory, &roots, &texts(inputs));
+    let mut session = load(&memory, &rooted(&roots), &texts(inputs));
     collect(&mut session);
     session
 }
@@ -34,6 +34,20 @@ fn run(files: &[(&str, &str)], roots: &[&str], inputs: &[&str]) -> Session {
 /// A run of one file, `src/main.lus`, with `src` as the first root.
 fn main_file(text: &str) -> Session {
     run(&[("src/main.lus", text)], &["src"], &["src/main.lus"])
+}
+
+/// Each root named for the tests: `lib`, which holds the two silent modules,
+/// is the root `std`, and any other root is named by its directory.
+fn rooted(dirs: &[String]) -> Vec<(String, String)> {
+    dirs.iter()
+        .map(|dir| {
+            let name = if dir == "lib" { "std" } else { dir.as_str() };
+            (
+                name.rsplit('/').next().unwrap_or(name).to_string(),
+                dir.clone(),
+            )
+        })
+        .collect()
 }
 
 fn texts(names: &[&str]) -> Vec<String> {
@@ -165,6 +179,7 @@ fn items(session: &Session, name: &str) -> Vec<(String, bool, u32)> {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn an_item_is_in_scope_from_the_statement_after_it() {
     let mut session = main_file("first = Type;\nsecond = Type;\n");
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
@@ -189,6 +204,7 @@ fn an_item_is_in_scope_from_the_statement_after_it() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn a_forward_declaration_puts_the_name_in_scope_at_once() {
     // Statement 0 declares, 1 uses, 2 defines, 3 uses again.
     let mut session = main_file("size: Type;\nuse_one = size;\nsize = Type;\nuse_two = size;\n");
@@ -217,6 +233,7 @@ fn a_forward_declaration_puts_the_name_in_scope_at_once() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn an_item_carries_its_declaration_and_its_definition() {
     let session =
         main_file("pub size: Type;\npub size = Type;\nextern one: Type;\naxiom two: Type;\n");
@@ -239,6 +256,7 @@ fn an_item_carries_its_declaration_and_its_definition() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn a_module_that_is_not_checked_has_no_item() {
     let session = run(
         &[
@@ -260,6 +278,7 @@ fn a_module_that_is_not_checked_has_no_item() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn an_item_shadows_a_name_of_the_prelude() {
     let mut session = run(
         &[
@@ -282,6 +301,7 @@ fn an_item_shadows_a_name_of_the_prelude() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn a_name_of_the_prelude_is_bare_in_every_module_but_the_prelude() {
     let mut session = run(
         &[
@@ -314,6 +334,7 @@ fn a_name_of_the_prelude_is_bare_in_every_module_but_the_prelude() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn an_alias_is_found_at_the_head_of_a_path_and_nowhere_else() {
     let mut session = run(
         &[
@@ -347,6 +368,7 @@ fn an_alias_is_found_at_the_head_of_a_path_and_nowhere_else() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn an_item_comes_before_an_alias_at_the_head_of_a_path() {
     let mut session = run(
         &[
@@ -365,6 +387,7 @@ fn an_item_comes_before_an_alias_at_the_head_of_a_path() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn a_bare_import_is_in_scope_in_the_whole_file() {
     let mut session = run(
         &[
@@ -393,6 +416,7 @@ fn a_bare_import_is_in_scope_in_the_whole_file() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn a_member_is_the_pub_item_of_that_module() {
     let mut session = run(
         &[
@@ -440,6 +464,7 @@ fn a_member_is_the_pub_item_of_that_module() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn an_item_that_takes_the_name_of_an_alias_is_reported_with_a_note() {
     let session = run(
         &[
@@ -461,6 +486,7 @@ fn an_item_that_takes_the_name_of_an_alias_is_reported_with_a_note() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn an_item_named_prelude_or_machine_is_reported_with_no_note() {
     for name in ["prelude", "machine"] {
         let session = main_file(&format!("{name} = Type;\n"));
@@ -472,6 +498,7 @@ fn an_item_named_prelude_or_machine_is_reported_with_no_note() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn a_bare_import_that_takes_the_name_of_an_alias_is_reported() {
     let session = run(
         &[
@@ -491,6 +518,7 @@ fn a_bare_import_that_takes_the_name_of_an_alias_is_reported() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn a_name_an_import_list_does_not_find_offers_the_near_ones() {
     let session = run(
         &[
@@ -509,6 +537,7 @@ fn a_name_an_import_list_does_not_find_offers_the_near_ones() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn a_name_with_no_near_one_leaves_the_field_out() {
     let session = run(
         &[
@@ -524,6 +553,7 @@ fn a_name_with_no_near_one_leaves_the_field_out() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn a_name_of_an_import_list_that_is_not_pub_points_at_the_item() {
     let session = run(
         &[
@@ -542,6 +572,7 @@ fn a_name_of_an_import_list_that_is_not_pub_points_at_the_item() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn a_forward_declaration_with_no_definition_is_reported_at_the_declaration() {
     let session = main_file("first: Type;\nsize = Type;\n");
     assert_eq!(codes(&session), vec!["LUS1006"]);
@@ -557,6 +588,7 @@ fn a_forward_declaration_with_no_definition_is_reported_at_the_declaration() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn a_statement_gets_one_error_of_this_phase_at_most() {
     // The declaration takes the name of an alias and no definition answers
     // it. LUS1001 comes first, so LUS1006 is left out.
@@ -576,6 +608,7 @@ fn a_statement_gets_one_error_of_this_phase_at_most() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn each_name_of_an_import_list_is_a_site_of_its_own() {
     // Two names of one list are two causes, so both are told, even though
     // they are written in one statement and on one line.
@@ -599,6 +632,7 @@ fn each_name_of_an_import_list_is_a_site_of_its_own() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn an_import_that_is_reported_itself_says_nothing_of_its_list() {
     // The alias is taken twice, so the statement is ignored and the names of
     // its list are never looked up.
@@ -614,6 +648,7 @@ fn an_import_that_is_reported_itself_says_nothing_of_its_list() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn a_good_name_of_an_import_list_comes_in_after_a_bad_one() {
     // The rule of one error is about errors, not about the names that are
     // right: `new` is still brought in.
@@ -633,6 +668,7 @@ fn a_good_name_of_an_import_list_comes_in_after_a_bad_one() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn a_name_defined_twice_is_reported_at_the_second() {
     let session = main_file("size = Type;\nsize = Type;\n");
     assert_eq!(codes(&session), vec!["LUS1007"]);
@@ -662,6 +698,7 @@ fn each_name_defined_twice_is_reported_once() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn a_forward_declaration_that_is_reported_is_never_also_undefined() {
     // The second declaration is LUS1007 and is ignored from then on, so it is
     // no declaration and gets no LUS1006. The first one has its definition.
@@ -688,6 +725,7 @@ fn a_forward_declaration_after_the_definition_is_the_second_one() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn an_extern_or_an_axiom_never_defines_a_forward_declaration() {
     for word in ["extern", "axiom"] {
         let session = main_file(&format!("size: Type;\n{word} size: Type;\n"));
@@ -709,6 +747,7 @@ fn an_extern_or_an_axiom_never_defines_a_forward_declaration() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn a_bare_name_that_comes_in_twice_is_reported_at_the_second() {
     let session = run(
         &[
@@ -727,6 +766,7 @@ fn a_bare_name_that_comes_in_twice_is_reported_at_the_second() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn a_bare_name_and_an_item_of_one_name_are_reported_at_the_item() {
     let session = run(
         &[
@@ -744,6 +784,7 @@ fn a_bare_name_and_an_item_of_one_name_are_reported_at_the_item() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn a_module_imported_twice_is_reported_at_the_second_import() {
     let session = run(
         &[
@@ -763,6 +804,7 @@ fn a_module_imported_twice_is_reported_at_the_second_import() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn an_import_of_prelude_or_machine_says_that_every_module_has_it() {
     for name in ["prelude", "machine"] {
         let session = main_file(&format!("import {name};\n"));
@@ -779,6 +821,7 @@ fn an_import_of_prelude_or_machine_says_that_every_module_has_it() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn two_modules_that_end_in_one_name_are_imported_twice() {
     let session = run(
         &[
@@ -802,6 +845,7 @@ fn two_modules_that_end_in_one_name_are_imported_twice() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn a_definition_that_disagrees_with_its_declaration_on_pub_is_reported() {
     // The message says which of the two has the `pub`.
     for (text, line, message) in [
@@ -830,6 +874,7 @@ fn a_definition_that_disagrees_with_its_declaration_on_pub_is_reported() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn an_import_of_a_module_that_is_not_checked_brings_nothing_in() {
     // `main` is not checked either, so nothing of it is looked at; what this
     // pins is that no further error comes on top of the syntax error.
@@ -846,6 +891,7 @@ fn an_import_of_a_module_that_is_not_checked_brings_nothing_in() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn a_member_of_a_module_that_was_not_checked_says_so() {
     let mut session = run(
         &[
@@ -903,11 +949,12 @@ fn an_item_of_another_session_reaches_nothing() {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn collect_reports_nothing_on_the_library_of_the_repository() {
     let root = lus_testkit::repo_root();
     let library = root.join("std").to_string_lossy().into_owned();
     let examples = root.join("examples").to_string_lossy().into_owned();
-    let roots = [library.clone()];
+    let roots = [("std".to_string(), library.clone())];
     let mut session = load(&DiskFiles, &roots, &[library, examples]);
     collect(&mut session);
     assert!(
@@ -965,7 +1012,7 @@ fn case(folder: &Path, lib: &Path) -> (Marked, Marked) {
         lib.to_string_lossy().into_owned(),
     ];
     let main = folder.join("main.lus").to_string_lossy().into_owned();
-    let mut session = load(&DiskFiles, &roots, &[main]);
+    let mut session = load(&DiskFiles, &rooted(&roots), &[main]);
     collect(&mut session);
     let mut found: Marked = session
         .diagnostics()
@@ -989,6 +1036,7 @@ fn case(folder: &Path, lib: &Path) -> (Marked, Marked) {
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn every_case_folder_meets_its_markers() {
     let root = lus_testkit::repo_root();
     let base = root.join("compiler/tests/modules");

@@ -1,16 +1,17 @@
-//! Expressions: the Pratt loop of P7, the postfix forms of P8, and the forms
-//! of P11 that start with a keyword.
+//! Expressions: the Pratt loop of the operators, the prefixes, the postfix
+//! forms, and the primaries of `lang.md` 2.1.
 
 use lus_diag::span::Span;
 
 use crate::ast::{
-    Arg, BinOp, Binder, Branch, CtorDecl, Ends, Expr, ExprId, FunctionData, Ident, LoopData,
-    LoopState, Mark, MatchData, Range, TupleTypeData, TypeDefData,
+    Arg, BinOp, Binder, Branch, CtorDecl, Expr, ExprId, FunctionData, Ident, LoopData, LoopState,
+    Mark, Range, TypeDefData,
 };
-use crate::parser::{A_BINDER, A_CONSTRUCTOR, AN_EXPRESSION, Bail, Parsed, Parser};
+use crate::parser::pat::PatPlace;
+use crate::parser::{A_CONSTRUCTOR, AN_EXPRESSION, Bail, Parsed, Parser};
 use crate::token::TokenKind;
 
-/// How tightly an operator holds its two sides (P7). The left power decides
+/// How tightly an operator holds its two sides. The left power decides
 /// whether the loop takes the operator, and the right one what its right side
 /// may hold, so a left associative operator has the higher power on its right.
 fn power(op: BinOp) -> (u8, u8) {
@@ -38,41 +39,96 @@ fn compares(op: BinOp) -> bool {
     matches!(op, BinOp::Lt | BinOp::EqEq)
 }
 
+/// True when a mark written before a token of this kind is a mark, and not a
+/// number or an operator (`lang.md` 2.1).
+fn a_mark_goes_before(kind: TokenKind) -> bool {
+    matches!(
+        kind,
+        TokenKind::Name
+            | TokenKind::KwType
+            | TokenKind::KwTypeDef
+            | TokenKind::KwFunction
+            | TokenKind::LParen
+            | TokenKind::LBracket
+            | TokenKind::KwRef
+            | TokenKind::KwMut
+            | TokenKind::KwConst
+            | TokenKind::KwSelfType
+    )
+}
+
+/// One prefix of an operand.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Prefix {
+    /// `0`, `1` or `*`.
+    Mark(Mark),
+    /// `ref`
+    Ref,
+    /// `mut`
+    Mut,
+    /// `const`
+    Const,
+}
+
+impl Prefix {
+    /// Where the prefix stands among the others: a mark, then `ref` or `mut`,
+    /// then `const` (`lang.md` 2.1).
+    fn rank(self) -> u8 {
+        match self {
+            Prefix::Mark(_) => 0,
+            Prefix::Ref | Prefix::Mut => 1,
+            Prefix::Const => 2,
+        }
+    }
+
+    /// How the prefix is written.
+    fn spelling(self) -> &'static str {
+        match self {
+            Prefix::Mark(Mark::Zero) => "0",
+            Prefix::Mark(Mark::One) => "1",
+            Prefix::Mark(Mark::Many) => "*",
+            Prefix::Ref => "ref",
+            Prefix::Mut => "mut",
+            Prefix::Const => "const",
+        }
+    }
+
+    /// What may still come after this prefix, for the ordinary message.
+    fn what_may_follow(self) -> &'static [&'static str] {
+        match self {
+            Prefix::Mark(_) => &["`ref`", "`mut`", "`const`", AN_EXPRESSION],
+            Prefix::Ref | Prefix::Mut => &["`const`", AN_EXPRESSION],
+            Prefix::Const => &[AN_EXPRESSION],
+        }
+    }
+}
+
 impl Parser<'_> {
     /// One expression.
     pub(crate) fn expression(&mut self) -> Parsed<ExprId> {
-        self.operators(0, false)
-    }
-
-    /// One expression in a place where the `{` that follows belongs to the form
-    /// around it (P3): the result of a function, a measure, the scrutinee of a
-    /// `match`. Only a bare block is refused; a form that starts with a keyword
-    /// still owns its braces.
-    pub(crate) fn expression_no_block(&mut self) -> Parsed<ExprId> {
-        self.operators(0, true)
+        self.operators(0)
     }
 
     /// The Pratt loop: it takes every operator that holds at least as tightly
     /// as `least`, and builds the tree left to right.
-    fn operators(&mut self, least: u8, no_block: bool) -> Parsed<ExprId> {
+    fn operators(&mut self, least: u8) -> Parsed<ExprId> {
         self.nested(|parser| {
-            let mut lhs = parser.postfix(no_block)?;
+            let mut lhs = parser.prefixed(None)?;
             // `<` and `==` have no associativity, so a second one in the same
             // loop is an error and not a nested tree.
             let mut compared = false;
+            let mut steps = 0;
             while let Some(op) = operator(parser.peek()) {
                 let (left, right) = power(op);
                 if left < least {
                     break;
                 }
                 if compared && compares(op) {
-                    let span = parser.here();
-                    let found = parser.peek().describe();
-                    let message = "`<` and `==` do not chain";
-                    return Err(parser.syntax_message(span, found, message));
+                    return Err(parser.syntax_message_here("`<` and `==` do not chain"));
                 }
+                parser.chain_step(&mut steps)?;
                 parser.bump();
-                let rhs = parser.operators(right, no_block)?;
+                let rhs = parser.operators(right)?;
                 let span = parser
                     .builder
                     .expr_span(lhs)
@@ -84,43 +140,144 @@ impl Parser<'_> {
         })
     }
 
-    /// A primary expression and every `( args )` and `. name` after it (P8).
-    fn postfix(&mut self, no_block: bool) -> Parsed<ExprId> {
-        let mut expr = self.primary(no_block)?;
+    /// The prefix the parser is on, when it is on one. A number is a mark
+    /// only when it is `0` or `1` and the next token may carry a mark, and so
+    /// is `*`.
+    fn prefix_here(&self) -> Option<Prefix> {
+        match self.peek() {
+            TokenKind::KwRef => Some(Prefix::Ref),
+            TokenKind::KwMut => Some(Prefix::Mut),
+            TokenKind::KwConst => Some(Prefix::Const),
+            TokenKind::Star if a_mark_goes_before(self.peek_ahead(1)) => {
+                Some(Prefix::Mark(Mark::Many))
+            }
+            TokenKind::Number if a_mark_goes_before(self.peek_ahead(1)) => {
+                match self.text_of(self.here()) {
+                    "0" => Some(Prefix::Mark(Mark::Zero)),
+                    "1" => Some(Prefix::Mark(Mark::One)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The prefixes of an operand and the operand. `last` is the prefix just
+    /// taken, which the next one has to come after. A prefix binds looser
+    /// than a postfix, so it is written on the whole operand with its calls,
+    /// fields and indexes.
+    fn prefixed(&mut self, last: Option<Prefix>) -> Parsed<ExprId> {
+        let Some(prefix) = self.prefix_here() else {
+            return self.operand();
+        };
+        if let Some(last) = last
+            && prefix.rank() <= last.rank()
+        {
+            if prefix.rank() == last.rank() {
+                return Err(self.syntax_error(last.what_may_follow()));
+            }
+            let message = format!("write `{} {} e`", prefix.spelling(), last.spelling());
+            return Err(self.syntax_message_here(&message));
+        }
+        self.nested(|parser| {
+            let start = parser.bump().span;
+            let inner = parser.prefixed(Some(prefix))?;
+            let span = start.join(parser.builder.expr_span(inner));
+            let expr = match prefix {
+                Prefix::Mark(mark) => Expr::Marked { mark, inner },
+                Prefix::Ref => Expr::Ref(inner),
+                Prefix::Const => Expr::Const(inner),
+                Prefix::Mut => return parser.writer(start, inner),
+            };
+            Ok(parser.builder.add_expr(expr, span))
+        })
+    }
+
+    /// `mut e` and `mut e -> U`: after `mut` and its operand, a `->` belongs to
+    /// the `mut` (`lang.md` 2.1). The `->` of a function type follows its
+    /// `)`, so the two never meet.
+    fn writer(&mut self, start: Span, inner: ExprId) -> Parsed<ExprId> {
+        if !self.at_kind(TokenKind::Arrow) {
+            let span = start.join(self.builder.expr_span(inner));
+            return Ok(self.builder.add_expr(Expr::Mut { inner, to: None }, span));
+        }
+        self.nested(|parser| {
+            parser.bump();
+            let to = parser.operand()?;
+            let span = start.join(parser.builder.expr_span(to));
+            let expr = Expr::Mut {
+                inner,
+                to: Some(to),
+            };
+            Ok(parser.builder.add_expr(expr, span))
+        })
+    }
+
+    /// A primary and every `( args )`, `. name` and `[ index ]` after it. No
+    /// postfix follows a primary that ends in `}`, so that a `.` after a
+    /// block starts what comes next.
+    fn operand(&mut self) -> Parsed<ExprId> {
+        let mut expr = self.primary()?;
+        if self.last_kind() == TokenKind::RBrace {
+            return Ok(expr);
+        }
+        let mut steps = 0;
         loop {
+            if matches!(
+                self.peek(),
+                TokenKind::LParen | TokenKind::Dot | TokenKind::LBracket
+            ) {
+                self.chain_step(&mut steps)?;
+            }
             match self.peek() {
                 TokenKind::LParen => {
-                    self.bump();
-                    let args = self.comma_list(TokenKind::RParen, Self::argument)?;
+                    let args = self.nested(|parser| {
+                        parser.bump();
+                        parser.comma_list(TokenKind::RParen, Self::argument)
+                    })?;
                     let end = self.last_span();
                     let args = self.builder.add_args(&args);
                     let span = self.builder.expr_span(expr).join(end);
-                    let call = Expr::Call { callee: expr, args };
-                    expr = self.builder.add_expr(call, span);
+                    expr = self.builder.add_expr(Expr::Call { head: expr, args }, span);
                 }
                 TokenKind::Dot => {
                     self.bump();
                     let field = self.name()?;
                     let span = self.builder.expr_span(expr).join(field.span);
-                    let path = Expr::Path { base: expr, field };
-                    expr = self.builder.add_expr(path, span);
+                    expr = self
+                        .builder
+                        .add_expr(Expr::Path { base: expr, field }, span);
+                }
+                TokenKind::LBracket => {
+                    let index = self.nested(|parser| {
+                        parser.bump();
+                        let index = parser.expression()?;
+                        parser.expect_only(TokenKind::RBracket)?;
+                        Ok(index)
+                    })?;
+                    let span = self.builder.expr_span(expr).join(self.last_span());
+                    let index = Expr::Index { base: expr, index };
+                    expr = self.builder.add_expr(index, span);
                 }
                 _ => return Ok(expr),
             }
         }
     }
 
-    /// One primary expression (P11).
-    fn primary(&mut self, no_block: bool) -> Parsed<ExprId> {
+    /// One primary.
+    fn primary(&mut self) -> Parsed<ExprId> {
+        let leaf = match self.peek() {
+            TokenKind::KwType => Some(Expr::Type),
+            TokenKind::KwSelf => Some(Expr::SelfFn),
+            TokenKind::KwSelfType => Some(Expr::SelfType),
+            TokenKind::Underscore => Some(Expr::Hole),
+            _ => None,
+        };
+        if let Some(leaf) = leaf {
+            let span = self.bump().span;
+            return Ok(self.builder.add_expr(leaf, span));
+        }
         match self.peek() {
-            TokenKind::KwType => {
-                let span = self.bump().span;
-                Ok(self.builder.add_expr(Expr::Type, span))
-            }
-            TokenKind::Underscore => {
-                let span = self.bump().span;
-                Ok(self.builder.add_expr(Expr::Hole, span))
-            }
             TokenKind::Name => {
                 let span = self.bump().span;
                 let name = self.ident(span);
@@ -136,68 +293,74 @@ impl Parser<'_> {
                 let span = self.bump().span;
                 Ok(self.builder.add_expr(Expr::Str(span), span))
             }
+            TokenKind::Dot => {
+                // Where an operand is expected, a dot starts a constructor.
+                let start = self.bump().span;
+                let name = self.name()?;
+                Ok(self
+                    .builder
+                    .add_expr(Expr::Ctor(name), start.join(name.span)))
+            }
             TokenKind::LParen => self.parentheses(),
-            TokenKind::LBrace if !no_block => self.block(),
+            TokenKind::LBracket => self.list(),
+            TokenKind::LBrace => self.block(),
             TokenKind::KwTypeDef => self.type_def(),
-            TokenKind::KwFunction => self.function_or_lambda(),
-            TokenKind::KwTuple => self.tuple_type(),
+            TokenKind::KwFunction => self.function(),
             TokenKind::KwMatch => self.match_expr(),
             TokenKind::KwLoop => self.loop_expr(),
             _ => Err(self.syntax_error(&[AN_EXPRESSION])),
         }
     }
 
-    /// `( expr )` is grouping and has no node of its own. Two elements or more
-    /// are a tuple, and an element may pass a field by name (P6).
+    /// `(` as a primary. The first entry decides: `name :` starts a tuple type,
+    /// anything else a tuple value. Parentheses never group: `{ e }` does.
     fn parentheses(&mut self) -> Parsed<ExprId> {
-        let open = self.bump().span;
-        if self.at_kind(TokenKind::RParen) {
-            // P14: the span of these three is the pair of parentheses.
-            let span = open.join(self.here());
-            let found = self.peek().describe();
-            return Err(self.syntax_message(span, found, "there is no empty tuple"));
-        }
-        let mut elems = Vec::new();
-        let mut comma = false;
-        loop {
-            if self.at_kind(TokenKind::RParen) {
-                break;
+        self.nested(|parser| {
+            let open = parser.bump().span;
+            if parser.at_kind(TokenKind::RParen) {
+                let span = open.join(parser.here());
+                let found = parser.found();
+                return Err(parser.syntax_message(span, &found, "there is no empty tuple"));
             }
-            if self.at_kind(TokenKind::Eof) {
-                return Err(self.syntax_error(&[TokenKind::RParen.describe()]));
+            if parser.at_name_before(TokenKind::Colon) {
+                let binders = parser.comma_list(TokenKind::RParen, Self::tuple_binder)?;
+                let span = open.join(parser.last_span());
+                if binders.len() == 1 {
+                    let found = TokenKind::RParen.describe();
+                    return Err(parser.syntax_message(span, found, "no tuple of one"));
+                }
+                let binders = parser.builder.add_binders(&binders);
+                return Ok(parser.builder.add_expr(Expr::TupleType(binders), span));
             }
-            elems.push(self.argument()?);
-            comma = self.eat(TokenKind::Comma).is_some();
-            if !comma {
-                break;
+            let args = parser.comma_list(TokenKind::RParen, Self::argument)?;
+            let span = open.join(parser.last_span());
+            if let [only] = args.as_slice()
+                && only.name.is_none()
+            {
+                let found = TokenKind::RParen.describe();
+                let message = "a list of one entry is not a value: write `{ x }`";
+                return Err(parser.syntax_message(span, found, message));
             }
-        }
-        let close = self.expect(
-            TokenKind::RParen,
-            &[TokenKind::Comma.describe(), TokenKind::RParen.describe()],
-        )?;
-        if let [only] = elems.as_slice() {
-            if !comma && only.name.is_none() {
-                // Grouping: the expression keeps its own span.
-                return Ok(only.value);
-            }
-            let found = TokenKind::RParen.describe();
-            let span = open.join(close);
-            return Err(self.syntax_message(span, found, "there is no tuple of one"));
-        }
-        let elems = self.builder.add_args(&elems);
-        Ok(self
-            .builder
-            .add_expr(Expr::Tuple { elems }, open.join(close)))
+            let args = parser.builder.add_args(&args);
+            Ok(parser.builder.add_expr(Expr::Tuple(args), span))
+        })
     }
 
-    /// One argument of a call, or one element of a tuple. A name and a `:` in
-    /// front pass an implicit field by name, and `decreases` is a name there
-    /// (P5).
+    /// One entry of a tuple type, which has to be a binder like the first.
+    fn tuple_binder(&mut self) -> Parsed<Binder> {
+        if !self.at_name_before(TokenKind::Colon) {
+            return Err(self.syntax_message_here("`:` and `=` in one list"));
+        }
+        self.binder()
+    }
+
+    /// One argument of a call, or one element of a tuple value: `expr` or
+    /// `name = expr`.
     fn argument(&mut self) -> Parsed<Arg> {
-        let named = matches!(self.peek(), TokenKind::Name | TokenKind::KwDecreases)
-            && self.peek_ahead(1) == TokenKind::Colon;
-        let name = if named {
+        if self.at_name_before(TokenKind::Colon) {
+            return Err(self.syntax_message_here("an argument by name is `name = e`"));
+        }
+        let name = if self.at_name_before(TokenKind::Eq) {
             let span = self.bump().span;
             let name = self.ident(span);
             self.bump();
@@ -209,41 +372,84 @@ impl Parser<'_> {
         Ok(Arg { name, value })
     }
 
-    /// One binder: `[1|*] name : type`. No mark is erased, and a number that is
-    /// not the mark `1` is an error (P4).
+    /// One binder: `name : type [= default]`.
     fn binder(&mut self) -> Parsed<Binder> {
-        let mark = match self.peek() {
-            TokenKind::Star => {
-                self.bump();
-                Mark::Many
-            }
-            TokenKind::Number => {
-                let one = self.text_of(self.here()) == "1";
-                if !one || self.peek_ahead(1) != TokenKind::Name {
-                    return Err(self.syntax_error(&[A_BINDER]));
-                }
-                self.bump();
-                Mark::One
-            }
-            _ => Mark::Erased,
-        };
         let name = self.name()?;
         self.expect_only(TokenKind::Colon)?;
         let ty = self.expression()?;
-        Ok(Binder { mark, name, ty })
-    }
-
-    /// `type [Self] [(binders)] { ctor; ... }`. With no parentheses the type has
-    /// no parameters at all, which is not an empty list.
-    fn type_def(&mut self) -> Parsed<ExprId> {
-        let start = self.bump().span;
-        let self_name = self.optional_name();
-        let params = if self.eat(TokenKind::LParen).is_some() {
-            let binders = self.comma_list(TokenKind::RParen, Self::binder)?;
-            Some(self.builder.add_binders(&binders))
+        let default = if self.eat(TokenKind::Eq).is_some() {
+            Some(self.expression()?)
         } else {
             None
         };
+        Ok(Binder { name, ty, default })
+    }
+
+    /// The binders of a list whose `(` the parser is on.
+    fn binder_list(&mut self) -> Parsed<Range<Binder>> {
+        let binders = self.nested(|parser| {
+            parser.bump();
+            parser.comma_list(TokenKind::RParen, Self::binder)
+        })?;
+        Ok(self.builder.add_binders(&binders))
+    }
+
+    /// `[` as a primary: `[]`, `[e, ...]` or `[e; n]`, one node each.
+    fn list(&mut self) -> Parsed<ExprId> {
+        self.nested(|parser| {
+            let open = parser.bump().span;
+            if let Some(close) = parser.eat(TokenKind::RBracket) {
+                let elems = parser.builder.add_expr_list(&[]);
+                return Ok(parser.builder.add_expr(Expr::List(elems), open.join(close)));
+            }
+            let first = parser.expression()?;
+            if parser.eat(TokenKind::Semi).is_some() {
+                let count = parser.expression()?;
+                let close = parser.expect_only(TokenKind::RBracket)?;
+                let repeat = Expr::Repeat {
+                    value: first,
+                    count,
+                };
+                return Ok(parser.builder.add_expr(repeat, open.join(close)));
+            }
+            let mut elems = vec![first];
+            let mut expected: &[&str] = &["`,`", "`;`", "`]`"];
+            while parser.eat(TokenKind::Comma).is_some() {
+                expected = &["`,`", "`]`"];
+                if parser.at_kind(TokenKind::RBracket) {
+                    break;
+                }
+                elems.push(parser.expression()?);
+            }
+            let close = parser.expect(TokenKind::RBracket, expected)?;
+            let elems = parser.builder.add_expr_list(&elems);
+            Ok(parser.builder.add_expr(Expr::List(elems), open.join(close)))
+        })
+    }
+
+    /// `type [label] [(binders)] { ctor, ... }`.
+    fn type_def(&mut self) -> Parsed<ExprId> {
+        let start = self.bump().span;
+        let label = self.optional_name();
+        let params = if self.at_kind(TokenKind::LParen) {
+            self.binder_list()?
+        } else {
+            Range::EMPTY
+        };
+        let (ctors, close) = self.nested(Self::ctor_list)?;
+        let data = TypeDefData {
+            label,
+            params,
+            ctors,
+        };
+        let id = self.builder.add_type_def(data);
+        Ok(self.builder.add_expr(Expr::TypeDef(id), start.join(close)))
+    }
+
+    /// `{ ctor, ... }`, the body of a `type`, and the span of its `}`. A bad
+    /// constructor costs that constructor only: the parser skips to the next
+    /// `,` outside every bracket, or to the `}`.
+    fn ctor_list(&mut self) -> Parsed<(Range<CtorDecl>, Span)> {
         self.expect_only(TokenKind::LBrace)?;
         let mut ctors = Vec::new();
         loop {
@@ -254,14 +460,32 @@ impl Parser<'_> {
                 return Err(self.syntax_error(&[TokenKind::RBrace.describe()]));
             }
             let before = self.mark();
-            // P13 again: one constructor is what a constructor's error costs.
             match self.ctor_decl() {
-                Ok(ctor) => ctors.push(ctor),
+                Ok(ctor) => {
+                    ctors.push(ctor);
+                    match self.peek() {
+                        TokenKind::Comma => {
+                            self.bump();
+                        }
+                        TokenKind::RBrace => {}
+                        TokenKind::Semi => {
+                            let _ = self.syntax_message_here("constructors are separated by `,`");
+                            self.recover_ctor(self.mark());
+                        }
+                        _ => {
+                            let _ = self.syntax_error(&[
+                                TokenKind::Comma.describe(),
+                                TokenKind::RBrace.describe(),
+                            ]);
+                            self.recover_ctor(self.mark());
+                        }
+                    }
+                }
                 Err(Bail) => {
                     if self.depth_error {
                         return Err(Bail);
                     }
-                    self.recover(before, true);
+                    self.recover_ctor(before);
                 }
             }
             if self.mark() == before {
@@ -269,208 +493,202 @@ impl Parser<'_> {
             }
         }
         let close = self.bump().span;
-        let ctors = self.builder.add_ctors(&ctors);
-        let data = TypeDefData {
-            self_name,
-            params,
-            ctors,
-        };
-        let id = self.builder.add_type_def(data);
-        Ok(self.builder.add_expr(Expr::TypeDef(id), start.join(close)))
+        Ok((self.builder.add_ctors(&ctors), close))
     }
 
-    /// One constructor of a `type` body, and the `;` that ends it. The span of
-    /// the constructor stops before that `;`.
+    /// Skips from `first` to the next `,` outside every bracket, which it
+    /// takes, or to the `}` that closes the `type`, which it leaves.
+    fn recover_ctor(&mut self, first: usize) {
+        self.at = first;
+        let mut depth = 0u32;
+        loop {
+            match self.peek() {
+                TokenKind::Eof => return,
+                TokenKind::Comma if depth == 0 => {
+                    self.bump();
+                    return;
+                }
+                TokenKind::RBrace if depth == 0 => return,
+                TokenKind::LParen | TokenKind::LBrace | TokenKind::LBracket => depth += 1,
+                TokenKind::RParen | TokenKind::RBrace | TokenKind::RBracket => {
+                    depth = depth.saturating_sub(1);
+                }
+                _ => {}
+            }
+            self.bump();
+        }
+    }
+
+    /// One constructor of a `type` body: `[pub] Name [(binders)] [: type]`.
     fn ctor_decl(&mut self) -> Parsed<CtorDecl> {
         let first = self.mark();
         let start = self.here();
         let is_pub = self.eat(TokenKind::KwPub).is_some();
-        // P13: a constructor is what belongs here, so that is what is expected.
         let name_span = self.expect(TokenKind::Name, &[A_CONSTRUCTOR])?;
         let name = self.ident(name_span);
-        let fields = if self.eat(TokenKind::LParen).is_some() {
-            let binders = self.comma_list(TokenKind::RParen, Self::binder)?;
-            Some(self.builder.add_binders(&binders))
+        let fields = if self.at_kind(TokenKind::LParen) {
+            self.binder_list()?
         } else {
-            None
+            Range::EMPTY
         };
-        let result = if self.eat(TokenKind::Colon).is_some() {
+        let ty = if self.eat(TokenKind::Colon).is_some() {
             Some(self.expression()?)
         } else {
             None
         };
         let span = self.span_since(first, start);
-        self.expect_only(TokenKind::Semi)?;
         Ok(CtorDecl {
             is_pub,
             name,
             fields,
-            result,
+            ty,
             span,
         })
     }
 
-    /// `function [self] (binders) -> result [decreases m] [{ body }]`, or the
-    /// lambda `function (fields) { body }`. The `)` that closes the list says
-    /// which: an `->` after it makes it a function (P2).
-    fn function_or_lambda(&mut self) -> Parsed<ExprId> {
+    /// `function [label] ( ... )`. The first entry of the list decides
+    /// (`lang.md` 2.1): `name :` is a function or a function type, `)` is read
+    /// from what follows it, and anything else is a lambda.
+    fn function(&mut self) -> Parsed<ExprId> {
         let start = self.bump().span;
-        let has_name = self.at_kind(TokenKind::Name);
-        let ahead = usize::from(has_name);
-        if self.peek_ahead(ahead) != TokenKind::LParen {
-            if has_name {
-                self.bump();
-            }
+        let label = self.optional_name();
+        if !self.at_kind(TokenKind::LParen) {
             return Err(self.syntax_error(&[TokenKind::LParen.describe()]));
         }
-        let arrow = self.after_closing_paren(self.mark().saturating_add(ahead)) == TokenKind::Arrow;
-        if !arrow {
-            if has_name {
-                // A lambda takes its types from the context and has no name to
-                // recurse by, so the name says the writer meant a function.
-                let span = self.here();
-                let found = self.peek().describe();
-                let message = "a function with a name declares its result: \
-                    write `-> T` after the `)`, or drop the name";
-                return Err(self.syntax_message(span, found, message));
+        let binders =
+            self.peek_ahead(1) == TokenKind::Name && self.peek_ahead(2) == TokenKind::Colon;
+        if binders {
+            return self.function_with_params(start, label);
+        }
+        if self.peek_ahead(1) != TokenKind::RParen {
+            if let Some(label) = label {
+                let found = format!("`{}`", self.text_of(label.span));
+                return Err(self.syntax_message(label.span, &found, "a lambda has no name"));
             }
             return self.lambda(start);
         }
-        let self_name = self.optional_name();
-        self.bump();
-        let binders = self.comma_list(TokenKind::RParen, Self::binder)?;
-        self.expect_only(TokenKind::Arrow)?;
-        let result = self.expression_no_block()?;
-        let decreases = if self.eat(TokenKind::KwDecreases).is_some() {
-            Some(self.expression_no_block()?)
+        match self.peek_ahead(2) {
+            TokenKind::LBrace if label.is_none() => self.lambda(start),
+            _ => self.function_with_params(start, label),
+        }
+    }
+
+    /// A function or a function type: `( binders ) [-> result] [block]`. With
+    /// no block it is a type, which has no label.
+    fn function_with_params(&mut self, start: Span, label: Option<Ident>) -> Parsed<ExprId> {
+        let params = self.binder_list()?;
+        let result = if self.eat(TokenKind::Arrow).is_some() {
+            Some(self.expression()?)
         } else {
             None
         };
-        // P3: the `{` here is the body of this function, and of no other.
         let body = if self.at_kind(TokenKind::LBrace) {
-            Some(self.block()?)
+            Some(self.body()?)
         } else {
             None
         };
-        let end = self.last_span();
-        let binders = self.builder.add_binders(&binders);
+        if body.is_none()
+            && let Some(label) = label
+        {
+            let found = format!("`{}`", self.text_of(label.span));
+            return Err(self.syntax_message(label.span, &found, "a type has no label"));
+        }
         let data = FunctionData {
-            self_name,
-            binders,
+            label,
+            params,
             result,
-            decreases,
             body,
         };
         let id = self.builder.add_function(data);
-        Ok(self.builder.add_expr(Expr::Function(id), start.join(end)))
+        let span = start.join(self.last_span());
+        Ok(self.builder.add_expr(Expr::Function(id), span))
     }
 
     /// `function (fields) { body }`, whose parameter types come from the
-    /// context. A path is not a pattern here (P9).
+    /// context. A path is not a pattern here.
     fn lambda(&mut self, start: Span) -> Parsed<ExprId> {
-        self.bump();
-        let params = self.comma_list(TokenKind::RParen, |parser| parser.field_pat(false))?;
+        let params = self.nested(|parser| {
+            parser.bump();
+            parser.comma_list(TokenKind::RParen, |parser| parser.field_pat(false))
+        })?;
         let params = self.builder.add_field_pats(&params);
-        let body = self.block()?;
+        let body = self.body()?;
         let span = start.join(self.builder.expr_span(body));
         Ok(self.builder.add_expr(Expr::Lambda { params, body }, span))
     }
 
-    /// `tuple [self] (binders)`.
-    fn tuple_type(&mut self) -> Parsed<ExprId> {
-        let start = self.bump().span;
-        let self_name = self.optional_name();
-        self.expect_only(TokenKind::LParen)?;
-        let binders = self.comma_list(TokenKind::RParen, Self::binder)?;
-        let end = self.last_span();
-        let binders = self.builder.add_binders(&binders);
-        let data = TupleTypeData { self_name, binders };
-        let id = self.builder.add_tuple_type(data);
-        Ok(self.builder.add_expr(Expr::TupleType(id), start.join(end)))
-    }
-
-    /// `match e [as x return T] { branch, ... }`.
+    /// `match e { branch* }`. The scrutinee is an expression with its
+    /// prefixes, so `match ref v` lends it.
     fn match_expr(&mut self) -> Parsed<ExprId> {
         let start = self.bump().span;
-        let scrutinee = self.expression_no_block()?;
-        let motive = if self.eat(TokenKind::KwAs).is_some() {
-            let name = self.name()?;
-            self.expect_only(TokenKind::KwReturn)?;
-            Some((name, self.expression_no_block()?))
-        } else {
-            None
-        };
+        let scrutinee = self.expression()?;
+        if self.at_kind(TokenKind::KwAs) {
+            return Err(self.syntax_message_here("put `as` on the branch"));
+        }
         self.expect_only(TokenKind::LBrace)?;
         let (branches, close) = self.branches()?;
-        let data = MatchData {
+        let expr = Expr::Match {
             scrutinee,
-            motive,
             branches,
         };
-        let id = self.builder.add_match(data);
-        Ok(self.builder.add_expr(Expr::Match(id), start.join(close)))
+        Ok(self.builder.add_expr(expr, start.join(close)))
     }
 
-    /// The branches of a `match` or of an `else`, and the `}` that closes them.
-    /// The `{` is taken by the caller.
+    /// The branches of a `match` or of an `else`, and the `}` that closes
+    /// them. The `{` is taken by the caller. A branch is a pattern and a
+    /// block, with nothing between two branches.
     pub(crate) fn branches(&mut self) -> Parsed<(Range<Branch>, Span)> {
-        let branches = self.comma_list(TokenKind::RBrace, Self::branch)?;
-        let close = self.last_span();
+        let branches = self.nested(|parser| {
+            let mut branches = Vec::new();
+            loop {
+                if parser.at_kind(TokenKind::RBrace) {
+                    break;
+                }
+                if parser.at_kind(TokenKind::Eof) {
+                    return Err(parser.syntax_error(&[TokenKind::RBrace.describe()]));
+                }
+                let pat = parser.pattern(PatPlace::Nested)?;
+                if !parser.at_kind(TokenKind::LBrace) {
+                    return Err(parser.syntax_error(&[TokenKind::LBrace.describe()]));
+                }
+                let body = parser.body()?;
+                branches.push(Branch { pat, body });
+            }
+            Ok(branches)
+        })?;
+        let close = self.bump().span;
         Ok((self.builder.add_branches(&branches), close))
     }
 
-    /// One branch: `pattern => expr`. A path is not a pattern here (P9).
-    fn branch(&mut self) -> Parsed<Branch> {
-        let pat = self.pattern(false)?;
-        self.expect_only(TokenKind::FatArrow)?;
-        let body = self.expression()?;
-        Ok(Branch { pat, body })
-    }
-
-    /// `loop name (state, ...) [-> R] (decreases m | unbounded) { body }`.
+    /// `loop [label] ( state, ... ) [unbounded] { body }`.
     fn loop_expr(&mut self) -> Parsed<ExprId> {
         let start = self.bump().span;
-        let name = self.name()?;
-        self.expect_only(TokenKind::LParen)?;
-        let state = self.comma_list(TokenKind::RParen, Self::loop_state)?;
-        let result = if self.eat(TokenKind::Arrow).is_some() {
-            Some(self.expression_no_block()?)
-        } else {
-            None
-        };
-        let ends = match self.peek() {
-            TokenKind::KwDecreases => {
-                self.bump();
-                Ends::Decreases(self.expression_no_block()?)
-            }
-            TokenKind::KwUnbounded => {
-                self.bump();
-                Ends::Unbounded
-            }
-            // A loop that says nothing about how it ends is an error, so a
-            // missing proof of termination is never silent.
-            _ => {
-                return Err(self.syntax_error(&[
-                    TokenKind::KwDecreases.describe(),
-                    TokenKind::KwUnbounded.describe(),
-                ]));
-            }
-        };
-        let body = self.block()?;
+        let label = self.optional_name();
+        if !self.at_kind(TokenKind::LParen) {
+            return Err(self.syntax_error(&[TokenKind::LParen.describe()]));
+        }
+        let states = self.nested(|parser| {
+            parser.bump();
+            parser.comma_list(TokenKind::RParen, Self::loop_state)
+        })?;
+        if self.at_kind(TokenKind::Arrow) {
+            return Err(self.syntax_message_here("a loop has no result type: the binding does"));
+        }
+        let unbounded = self.eat(TokenKind::KwUnbounded).is_some();
+        let body = self.body()?;
         let span = start.join(self.builder.expr_span(body));
-        let state = self.builder.add_loop_states(&state);
+        let states = self.builder.add_loop_states(&states);
         let data = LoopData {
-            name,
-            state,
-            result,
-            ends,
+            label,
+            states,
+            unbounded,
             body,
         };
         let id = self.builder.add_loop(data);
         Ok(self.builder.add_expr(Expr::Loop(id), span))
     }
 
-    /// One state variable of a loop: `name [: type] [= init]`.
+    /// One state of a loop: `name [: type] [= start]`.
     fn loop_state(&mut self) -> Parsed<LoopState> {
         let name = self.name()?;
         let ty = if self.eat(TokenKind::Colon).is_some() {
@@ -478,22 +696,11 @@ impl Parser<'_> {
         } else {
             None
         };
-        let init = if self.eat(TokenKind::Eq).is_some() {
+        let start = if self.eat(TokenKind::Eq).is_some() {
             Some(self.expression()?)
         } else {
             None
         };
-        Ok(LoopState { name, ty, init })
-    }
-
-    /// The self name of a `function`, a `tuple` or a `type`, when one is
-    /// written.
-    fn optional_name(&mut self) -> Option<Ident> {
-        if self.at_kind(TokenKind::Name) {
-            let span = self.bump().span;
-            Some(self.ident(span))
-        } else {
-            None
-        }
+        Ok(LoopState { name, ty, start })
     }
 }

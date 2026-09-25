@@ -1,0 +1,101 @@
+(def (pub) mid
+  (function
+    (binder lower
+      (type
+        (name u64)))
+    (binder upper
+      (type
+        (name u64)))
+    (result
+      (name u64))
+    (body
+      (block
+        (tail
+          (binary +
+            (name lower)
+            (binary /
+              (binary -
+                (name upper)
+                (name lower))
+              (number 2))))))))
+(def (pub) clamp
+  (function
+    (binder x
+      (type
+        (name u64)))
+    (binder top
+      (type
+        (name u64)))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (name limit)
+          (type
+            (name u64))
+          (name top))
+        (let
+          (ctor Yes
+            (fields
+              (field_pat
+                (wildcard))))
+          (binary <
+            (name x)
+            (name limit))
+          (else
+            (branch
+              (ctor No
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (name limit))))))
+        (let
+          (name inner)
+          (block
+            (let
+              (name t)
+              (binary +
+                (name x)
+                (number 1)))
+            (tail
+              (binary -
+                (name t)
+                (number 1)))))
+        (let
+          (name same)
+          (binary ==
+            (name inner)
+            (name x)))
+        (tail
+          (name x))))))
+(def (pub) log
+  (function
+    (binder host
+      (type
+        (ref
+          (name Host))))
+    (body
+      (block
+        (expr
+          (call
+            (name puts)
+            (arg
+              (ref
+                (name host)))
+            (arg text
+              (str "a"))))
+        (expr
+          (block
+            (expr
+              (call
+                (name puts)
+                (arg
+                  (ref
+                    (name host)))
+                (arg text
+                  (str "b"))))))))))
+(def (pub) two
+  (number 2))

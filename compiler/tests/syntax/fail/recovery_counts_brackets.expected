@@ -1,0 +1,16 @@
+error[LUS0001]: syntax error: found `a`, expected `,` or `)`
+ --> compiler/tests/syntax/fail/recovery_counts_brackets.lus:9:17
+  |
+9 |     table = f(a a, [0; 4]);   //~ ERROR LUS0001
+  |                 ^
+  = found: `a`
+  = expected: `,`, `)`
+
+error[LUS0001]: syntax error: found `a`, expected `,`, `;` or `]`
+  --> compiler/tests/syntax/fail/recovery_counts_brackets.lus:14:14
+   |
+14 |     row = [a a;   //~ ERROR LUS0001
+   |              ^
+   = found: `a`
+   = expected: `,`, `;`, `]`
+2 errors

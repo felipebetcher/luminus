@@ -1,8 +1,0 @@
-(def x
-  (tuple
-    (arg
-      (name found))
-    (arg
-      (name same))
-    (arg
-      (name perm))))

@@ -1,0 +1,109 @@
+(def (pub) Option
+  (type_def
+    (params
+      (binder T
+        (type
+          (type))))
+    (ctor_decl (pub) None)
+    (ctor_decl (pub) Some
+      (fields
+        (binder value
+          (type
+            (name T)))))))
+(def (pub) Eq
+  (mark 0
+    (type_def
+      (params
+        (binder T
+          (type
+            (type)))
+        (binder a
+          (type
+            (name T)))
+        (binder b
+          (type
+            (name T))))
+      (ctor_decl Refl
+        (type
+          (call
+            (self_type)
+            (arg
+              (name T))
+            (arg
+              (name a))
+            (arg
+              (name a))))))))
+(def (pub) none
+  (type
+    (call
+      (name Option)
+      (arg
+        (name u64))))
+  (ctor None))
+(def (pub) three
+  (call
+    (path
+      (name Option)
+      Some)
+    (arg value
+      (number 3))))
+(def (pub) or_zero
+  (function
+    (binder x
+      (type
+        (call
+          (name Option)
+          (arg
+            (name u64)))))
+    (result
+      (name u64))
+    (body
+      (block
+        (tail
+          (match
+            (name x)
+            (branch
+              (ctor Some
+                (fields
+                  (field_pat value
+                    (name v))))
+              (block
+                (tail
+                  (name v))))
+            (branch
+              (ctor None)
+              (block
+                (tail
+                  (number 0))))))))))
+(def (pub) nothing
+  (function
+    (binder x
+      (type
+        (name u64)))
+    (result
+      (call
+        (name Option)
+        (arg
+          (name u64))))
+    (body
+      (block
+        (tail
+          (ctor None))))))
+(def (pub) same
+  (function
+    (binder x
+      (type
+        (name u64)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (name u64))
+        (arg
+          (name x))
+        (arg
+          (name x))))
+    (body
+      (block
+        (tail
+          (ctor Refl))))))

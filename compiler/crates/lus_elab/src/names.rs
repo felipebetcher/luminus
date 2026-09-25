@@ -10,7 +10,7 @@ use lus_core::value::Value;
 use lus_diag::codes::{self};
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
-use lus_syntax::ast::Ident;
+use lus_syntax::ast::{Expr, ExprId, Ident};
 use lus_syntax::intern::Symbol;
 
 use crate::closest::closest;
@@ -109,6 +109,77 @@ pub fn resolve_head(ctx: &mut Ctx, name: Ident) -> Elab<PathHead> {
         Some(Head::Item(item)) => Ok(PathHead::Value(global_of(ctx, item)?)),
         None => Err(unknown(ctx, name)),
     }
+}
+
+/// The module an expression of a path names, when it names one: an alias, or
+/// a path whose head is the name of a root and no name in scope, such as
+/// `std.vec` (`lang.md` 2.2). Anything else is a value, and `None`.
+pub fn module_of(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<ModuleId>> {
+    match ctx.expr(expr) {
+        Expr::Name(name) => match resolve_head(ctx, name)? {
+            PathHead::Module(target) => Ok(Some(target)),
+            PathHead::Value(_) => Ok(None),
+        },
+        Expr::Path { .. } => {
+            let mut parts = Vec::new();
+            let mut at = expr;
+            let head = loop {
+                match ctx.expr(at) {
+                    Expr::Path { base, field } => {
+                        parts.push(field.sym);
+                        at = base;
+                    }
+                    Expr::Name(name) => break name,
+                    _ => return Ok(None),
+                }
+            };
+            if ctx.lookup_local(head.sym).is_some()
+                || ctx
+                    .session()
+                    .lookup(ctx.module(), ctx.statement(), head.sym)
+                    .is_some()
+            {
+                return Ok(None);
+            }
+            let mut written = ctx.text(head.sym).to_string();
+            for part in parts.iter().rev() {
+                written.push('.');
+                written.push_str(ctx.text(*part));
+            }
+            let Some(module) = ctx.session().module(ctx.module()) else {
+                return Ok(None);
+            };
+            Ok(module
+                .imports
+                .iter()
+                .find(|import| import.stmt.is_some() && import.module == written)
+                .and_then(|import| import.target))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// The error of `.Name` where the type the place asks for has no constructor
+/// of that name: LUS2001 when that type is known, and LUS2002 when nothing
+/// says which type it is (`lang.md` 2.3).
+pub fn no_constructor(ctx: &mut Ctx, name: Ident, expected: &Value) -> ElabError {
+    let known = matches!(ctx.force(expected), Ok(Value::TypeCon(..)));
+    let loc = ctx.loc_of_span(name.span);
+    if !known {
+        return ElabError::cannot_infer(loc, "a constructor takes its type from where it is used");
+    }
+    let text = ctx.text(name.sym).to_string();
+    let names = ctx.names();
+    let shown = ctx.show(expected, &names);
+    ElabError::of(
+        Diagnostic::new(
+            codes::TYPE_MISMATCH,
+            loc,
+            format!("`.{text}` is no constructor of `{shown}`"),
+        )
+        .with_data("expected", Data::str(shown))
+        .with_data("name", Data::str(text)),
+    )
 }
 
 /// `module.name`: the `pub` item of that module.

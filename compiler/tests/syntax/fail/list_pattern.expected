@@ -1,0 +1,14 @@
+error[LUS0001]: syntax error: `[a, ..rest]` is not a pattern: write `.Cons(a, rest)`
+ --> compiler/tests/syntax/fail/list_pattern.lus:7:5
+  |
+7 |     [a, b] = items;   //~ ERROR LUS0001 `[a, ..rest]` is not a pattern: write `.Cons(a, rest)`
+  |     ^
+  = found: `[`
+
+error[LUS0001]: syntax error: `[a, ..rest]` is not a pattern: write `.Cons(a, rest)`
+ --> compiler/tests/syntax/fail/list_pattern.lus:9:9
+  |
+9 |         [a] { a }     //~ ERROR LUS0001 `[a, ..rest]` is not a pattern: write `.Cons(a, rest)`
+  |         ^
+  = found: `[`
+2 errors

@@ -1,0 +1,7 @@
+error[LUS0001]: syntax error: a path is not a pattern
+ --> compiler/tests/syntax/fail/path_in_a_branch_pattern.lus:8:10
+  |
+8 |         a.b { 1 }   //~ ERROR LUS0001 a path is not a pattern
+  |          ^
+  = found: `.`
+1 error

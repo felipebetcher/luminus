@@ -1,0 +1,108 @@
+(def (pub) peek
+  (function
+    (binder cell
+      (type
+        (call
+          (name Option)
+          (arg
+            (call
+              (name Ptr)
+              (arg
+                (name u64)))))))
+    (result
+      (tuple_type
+        (binder value
+          (type
+            (name u64)))
+        (binder cell
+          (type
+            (call
+              (name Option)
+              (arg
+                (call
+                  (name Ptr)
+                  (arg
+                    (name u64)))))))))
+    (body
+      (block
+        (let
+          (name value)
+          (match
+            (ref
+              (name cell))
+            (branch
+              (ctor Some
+                (fields
+                  (field_pat value
+                    (name p))))
+              (block
+                (tail
+                  (path
+                    (name p)
+                    val))))
+            (branch
+              (ctor None)
+              (block
+                (tail
+                  (number 0))))))
+        (tail
+          (tuple
+            (arg
+              (name value))
+            (arg
+              (name cell))))))))
+(def (pub) reset
+  (function
+    (binder cell
+      (type
+        (mut
+          (call
+            (name Option)
+            (arg
+              (name u64))))))
+    (body
+      (block
+        (expr
+          (match
+            (mut
+              (name cell))
+            (branch
+              (ctor Some
+                (fields
+                  (field_pat
+                    (name value))))
+              (block
+                (let
+                  (name value)
+                  (number 0))))
+            (branch
+              (ctor None)
+              (block))))))))
+(def (pub) look
+  (function
+    (binder cell
+      (type
+        (ref
+          (call
+            (name Option)
+            (arg
+              (name u64))))))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (ctor Some
+            (fields
+              (field_pat value
+                (name v))))
+          (ref
+            (name cell))
+          (else
+            (branch
+              (ctor None)
+              (block
+                (tail
+                  (number 0))))))
+        (tail
+          (name v))))))

@@ -1,83 +1,85 @@
-(import memory
-  (names Heap))
-(axiom (pub) World
+(def Heap
+  (path
+    (path
+      (name std)
+      memory)
+    Heap))
+(extern (pub) Host
   (type
-    (type)))
+    (mark 1
+      (type))))
 (extern (pub) Str
   (type
-    (type)))
+    (mark *
+      (type))))
 (extern (pub) puts
   (type
     (function
-      (binder 1 world
+      (binder host
         (type
-          (name World)))
-      (binder * text
+          (ref
+            (name Host))))
+      (binder text
         (type
-          (name Str)))
-      (result
-        (name World)))))
-(axiom (pub) open_heap
+          (ref
+            (name Str)))))))
+(extern (pub) open_heap
   (type
-    (function
-      (binder 1 world
-        (type
-          (name World)))
-      (result
-        (tuple_type
-          (binder 1 world
-            (type
-              (name World)))
-          (binder 1 heap
-            (type
-              (name Heap))))))))
-(axiom (pub) close_heap
+    (mark 0
+      (function
+        (binder host
+          (type
+            (ref
+              (name Host))))
+        (result
+          (name Heap))))))
+(extern (pub) close_heap
   (type
-    (function
-      (binder 1 world
-        (type
-          (name World)))
-      (binder 1 heap
-        (type
-          (name Heap)))
-      (result
-        (name World)))))
+    (mark 0
+      (function
+        (binder host
+          (type
+            (ref
+              (name Host))))
+        (binder heap
+          (type
+            (name Heap)))))))
 (extern (pub) exit
   (type
     (function
-      (binder 1 world
+      (binder host
         (type
-          (name World)))
-      (binder * status
+          (ref
+            (name Host))))
+      (binder status
         (type
-          (name u64)))
-      (result
-        (name World)))))
+          (name u64))))))
 (def (pub) abort
   (function
-    (binder 1 world
+    (binder host
       (type
-        (name World)))
-    (binder * status
+        (ref
+          (name Host))))
+    (binder status
       (type
         (name u64)))
     (result
       (name Empty))
     (body
       (block
-        (expr
-          (loop spin
-            (loop_state world)
+        (tail
+          (loop
             (unbounded)
             (body
               (block
                 (expr
                   (call
-                    (name spin)
+                    (name exit)
                     (arg
-                      (call
-                        (name exit)
-                        (arg
-                          (name world))
-                        (arg
-                          (name status))))))))))))))
+                      (ref
+                        (name host)))
+                    (arg
+                      (name status))))
+                (tail
+                  (call
+                    (self_fn)))))))))))

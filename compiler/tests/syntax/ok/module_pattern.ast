@@ -1,0 +1,59 @@
+(let
+  (tuple
+    (field_pat
+      (name Ptr))
+    (field_pat
+      (name Heap))
+    (field_pat
+      (name alloc)))
+  (path
+    (name std)
+    memory))
+(let
+  (tuple
+    (field_pat (pub)
+      (name Vec))
+    (field_pat (pub)
+      (name new))
+    (field_pat size
+      (name vec_size)))
+  (path
+    (name std)
+    vec))
+(let
+  (tuple
+    (field_pat (pub) read
+      (name rd))
+    (field_pat
+      (name write)))
+  (path
+    (name std)
+    memory))
+(def vec
+  (path
+    (name std)
+    vec))
+(def (pub) memory
+  (path
+    (name std)
+    memory))
+(def (pub) use
+  (function
+    (binder x
+      (type
+        (name u64)))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name get))
+            (field_pat set
+              (name put)))
+          (path
+            (name std)
+            vec))
+        (tail
+          (name x))))))

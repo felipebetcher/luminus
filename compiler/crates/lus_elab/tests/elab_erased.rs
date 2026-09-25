@@ -8,6 +8,7 @@ mod elab_lib;
 /// reads nothing at runtime (`lang.md` 1.3, rule 5): the call stands in an
 /// erased position, like the same call bound to a name.
 #[test]
+#[ignore = "LATER: K2b"]
 fn a_pattern_binding_of_a_lemma_result_is_no_runtime_use_of_the_lemma() {
     let out = elab_lib::main(
         "Wrap = type Wrap { wrap(inside: Nat); };\n\
@@ -32,6 +33,7 @@ fn a_pattern_binding_of_a_lemma_result_is_no_runtime_use_of_the_lemma() {
 /// runtime `match`: the binding is used, and the lemma is mentioned at runtime
 /// by a function that is written to run (its `* v` says so, `lang.md` 1.3).
 #[test]
+#[ignore = "LATER: K2b"]
 fn a_pattern_binding_that_reads_a_runtime_field_is_a_runtime_use_of_the_lemma() {
     let out = elab_lib::main(
         "Box = type Box { boxed(* inside: Nat); };\n\

@@ -1,0 +1,8 @@
+error[LUS0001]: syntax error: found `;`, expected `]`
+ --> compiler/tests/syntax/fail/array_with_two_semicolons.lus:6:13
+  |
+6 | grid = [0; 4; 4];   //~ ERROR LUS0001
+  |             ^
+  = found: `;`
+  = expected: `]`
+1 error

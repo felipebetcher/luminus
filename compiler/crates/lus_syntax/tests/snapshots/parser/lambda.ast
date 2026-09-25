@@ -1,12 +1,37 @@
 (def f
   (lambda
     (field_pat
-      (name heap))
+      (tuple
+        (field_pat
+          (name a))
+        (field_pat
+          (name b))))
     (field_pat
-      (name item))
-    (field_pat y
-      (name pair))
+      (name c))
+    (field_pat state
+      (name total))
+    (field_pat
+      (ctor Some
+        (fields
+          (field_pat value
+            (name v)))))
+    (field_pat
+      (wildcard))
     (body
       (block
-        (expr
-          (name item))))))
+        (tail
+          (name a))))))
+(def g
+  (lambda
+    (body
+      (block
+        (tail
+          (name x))))))
+(def h
+  (lambda
+    (field_pat
+      (name x))
+    (body
+      (block
+        (tail
+          (name x))))))

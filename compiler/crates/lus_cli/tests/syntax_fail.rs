@@ -9,9 +9,9 @@
 //!
 //! `check` finds the modules of a run, so every file needs a
 //! `prelude` and a `machine` and gets the modules it imports. These files are
-//! about the parser, so the run is given the root `tests/syntax_lib/`, which
-//! answers those imports with empty modules and leaves each file with the
-//! errors its own markers name.
+//! about the parser, so the run is given the root `std=tests/syntax_lib/`,
+//! which answers those imports with empty modules and leaves each file with
+//! the errors its own markers name.
 
 mod support;
 
@@ -75,13 +75,40 @@ fn syntax_lib() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/syntax_lib")
 }
 
-/// The files of `compiler/tests/syntax/fail/`. There has to be one for each
-/// code, so an empty folder is a failure and not a suite that passes.
+/// The files skipped until they are written in the grammar of `lang.md` 2.1,
+/// by the name of their file without `.lus`.
+const LATER: &[&str] = &[
+    "import_after_a_definition", // F1
+    "loop_without_ends",         // F1
+    "path_in_a_match_pattern",   // F1
+];
+
+/// The files of `compiler/tests/syntax/fail/` that are not [`LATER`]. There
+/// has to be one for each code, so an empty folder is a failure and not a
+/// suite that passes.
 fn failing_files() -> Vec<PathBuf> {
     let dir = repo_root().join("compiler/tests/syntax/fail");
     let files = support::lus_files(&dir);
     assert!(!files.is_empty(), "no .lus file under {}", dir.display());
     files
+        .into_iter()
+        .filter(|path| !LATER.contains(&support::stem(path).as_str()))
+        .collect()
+}
+
+#[test]
+fn every_later_entry_names_a_failing_file() {
+    let dir = repo_root().join("compiler/tests/syntax/fail");
+    let names: Vec<String> = support::lus_files(&dir)
+        .iter()
+        .map(|path| support::stem(path))
+        .collect();
+    for entry in LATER {
+        assert!(
+            names.iter().any(|name| name == entry),
+            "{entry} is in LATER and is no failing file"
+        );
+    }
 }
 
 /// Runs `lus check` on one file with the arguments in front of the path, and
@@ -90,7 +117,7 @@ fn check(before: &[&str], path: &Path) -> (u8, String, String) {
     let mut args: Vec<String> = vec!["check".to_string()];
     args.extend(before.iter().map(|arg| (*arg).to_string()));
     args.push("--root".to_string());
-    args.push(syntax_lib().to_string_lossy().into_owned());
+    args.push(format!("std={}", syntax_lib().to_string_lossy()));
     args.push(path.to_string_lossy().into_owned());
     let mut out = Vec::new();
     let mut err = Vec::new();

@@ -1,0 +1,109 @@
+(extern (pub) u64
+  (type
+    (mark *
+      (type))))
+(extern (pub) Heap
+  (type
+    (mark 1
+      (type))))
+(extern (pub) nth
+  (type
+    (mark 0
+      (function
+        (binder T
+          (type
+            (type)))
+        (binder items
+          (type
+            (call
+              (name List)
+              (arg
+                (name T)))))
+        (binder i
+          (type
+            (name Nat)))
+        (result
+          (name T))))))
+(def (pub) Unit
+  (mark *
+    (type_def
+      (ctor_decl (pub) Unit))))
+(def (pub) List
+  (mark 0
+    (type_def
+      (params
+        (binder T
+          (type
+            (type))))
+      (ctor_decl Nil)
+      (ctor_decl Cons
+        (fields
+          (binder head
+            (type
+              (name T)))
+          (binder tail
+            (type
+              (call
+                (self_type)
+                (arg
+                  (name T))))))))))
+(def (pub) Pair
+  (mark 0
+    (tuple_type
+      (binder low
+        (type
+          (name Nat)))
+      (binder high
+        (type
+          (name Nat))))))
+(def (pub) Block
+  (mark 0
+    (repeat
+      (name u64)
+      (number 4))))
+(def (pub) keep
+  (function
+    (binder T
+      (type
+        (mark *
+          (type))))
+    (binder x
+      (type
+        (name T)))
+    (binder seen
+      (type
+        (mark 0
+          (name u64))))
+    (binder token
+      (type
+        (mark 1
+          (name u64))))
+    (result
+      (name u64))
+    (body
+      (block
+        (tail
+          (name token))))))
+(def (pub) count
+  (function
+    (binder a
+      (type
+        (name u64)))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (name zero)
+          (number 0))
+        (let
+          (name pair)
+          (tuple
+            (arg low
+              (number 1))
+            (arg high
+              (name a))))
+        (tail
+          (binary +
+            (number 1)
+            (name a)))))))

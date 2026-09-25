@@ -1,0 +1,187 @@
+(def (pub) Ord
+  (mark *
+    (type_def
+      (params
+        (binder T
+          (type
+            (type))))
+      (ctor_decl (pub) Ord
+        (fields
+          (binder less
+            (type
+              (function
+                (binder a
+                  (type
+                    (name T)))
+                (binder b
+                  (type
+                    (name T)))
+                (result
+                  (mark 0
+                    (type))))))
+          (binder lt
+            (type
+              (function
+                (binder a
+                  (type
+                    (name T)))
+                (binder b
+                  (type
+                    (name T)))
+                (result
+                  (call
+                    (name Dec)
+                    (arg
+                      (call
+                        (name less)
+                        (arg
+                          (name a))
+                        (arg
+                          (name b)))))))))
+          (binder eq
+            (type
+              (function
+                (binder a
+                  (type
+                    (name T)))
+                (binder b
+                  (type
+                    (name T)))
+                (result
+                  (call
+                    (name Dec)
+                    (arg
+                      (call
+                        (name Eq)
+                        (arg
+                          (name a))
+                        (arg
+                          (name b)))))))))
+          (binder trans
+            (type
+              (function
+                (binder a
+                  (type
+                    (name T)))
+                (binder b
+                  (type
+                    (name T)))
+                (binder c
+                  (type
+                    (name T)))
+                (binder ab
+                  (type
+                    (call
+                      (name less)
+                      (arg
+                        (name a))
+                      (arg
+                        (name b)))))
+                (binder bc
+                  (type
+                    (call
+                      (name less)
+                      (arg
+                        (name b))
+                      (arg
+                        (name c)))))
+                (result
+                  (call
+                    (name less)
+                    (arg
+                      (name a))
+                    (arg
+                      (name c)))))))
+          (binder total
+            (type
+              (function
+                (binder a
+                  (type
+                    (name T)))
+                (binder b
+                  (type
+                    (name T)))
+                (binder no_lt
+                  (type
+                    (call
+                      (name Not)
+                      (arg
+                        (call
+                          (name less)
+                          (arg
+                            (name a))
+                          (arg
+                            (name b)))))))
+                (binder no_eq
+                  (type
+                    (call
+                      (name Not)
+                      (arg
+                        (call
+                          (name Eq)
+                          (arg
+                            (name a))
+                          (arg
+                            (name b)))))))
+                (result
+                  (call
+                    (name less)
+                    (arg
+                      (name b))
+                    (arg
+                      (name a))))))))))))
+(def (pub) of_u64
+  (type
+    (call
+      (name Ord)
+      (arg
+        (name u64))))
+  (call
+    (ctor Ord)
+    (arg lt
+      (name lt_u64))
+    (arg eq
+      (name eq_u64))))
+(def (pub) max
+  (function
+    (binder T
+      (type
+        (mark *
+          (type))))
+    (binder ord
+      (type
+        (const
+          (call
+            (name Ord)
+            (arg
+              (name T))))))
+    (binder a
+      (type
+        (name T)))
+    (binder b
+      (type
+        (name T)))
+    (result
+      (name T))
+    (body
+      (block
+        (tail
+          (match
+            (call
+              (path
+                (name ord)
+                lt)
+              (arg
+                (name a))
+              (arg
+                (name b)))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (name b))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (name a))))))))))

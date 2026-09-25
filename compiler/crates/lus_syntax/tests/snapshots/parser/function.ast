@@ -1,17 +1,22 @@
 (def add
   (function
-    (self add)
-    (binder * a
+    (label add)
+    (binder a
       (type
         (name Nat)))
-    (binder 1 b
+    (binder b
       (type
-        (name Nat)))
+        (name Nat))
+      (default
+        (name zero)))
     (result
       (name Nat))
-    (decreases
-      (name a))
     (body
       (block
-        (expr
-          (name b))))))
+        (let
+          (name c)
+          (binary +
+            (name a)
+            (name b)))
+        (tail
+          (name c))))))

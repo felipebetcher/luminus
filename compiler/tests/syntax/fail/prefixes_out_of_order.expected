@@ -1,0 +1,30 @@
+error[LUS0001]: syntax error: write `ref const e`
+ --> compiler/tests/syntax/fail/prefixes_out_of_order.lus:8:15
+  |
+8 |     a = const ref buf;   //~ ERROR LUS0001 write `ref const e`
+  |               ^^^
+  = found: `ref`
+
+error[LUS0001]: syntax error: found `ref`, expected `const` or an expression
+ --> compiler/tests/syntax/fail/prefixes_out_of_order.lus:9:13
+  |
+9 |     b = ref ref buf;     //~ ERROR LUS0001
+  |             ^^^
+  = found: `ref`
+  = expected: `const`, an expression
+
+error[LUS0001]: syntax error: found `ref`, expected `const` or an expression
+  --> compiler/tests/syntax/fail/prefixes_out_of_order.lus:10:13
+   |
+10 |     c = mut ref buf;     //~ ERROR LUS0001
+   |             ^^^
+   = found: `ref`
+   = expected: `const`, an expression
+
+error[LUS0001]: syntax error: write `1 ref e`
+  --> compiler/tests/syntax/fail/prefixes_out_of_order.lus:11:13
+   |
+11 |     d = ref 1 buf;       //~ ERROR LUS0001
+   |             ^
+   = found: `1`
+4 errors

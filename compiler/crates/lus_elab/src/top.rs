@@ -16,7 +16,7 @@ use lus_core::value::Value;
 use lus_core::zonk::{zonk, zonk_type_con};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic, sort};
-use lus_syntax::ast::{Expr, ExprId, Stmt, StmtId};
+use lus_syntax::ast::{Ast, Expr, ExprId, Mark, Stmt, StmtId};
 
 use crate::ctx::{Ctx, Definition, Position};
 use crate::error::{Elab, ElabError, NotCheckedBecause};
@@ -196,8 +196,13 @@ fn module_items(run: &mut Elaboration, module: ModuleId) {
 /// One top-level statement that declares an item.
 fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
     let (name, made) = match run.ctx.stmt(stmt) {
-        Stmt::Extern { name, ty, .. } => (name, Made::Declared(ty, GlobalKind::Extern)),
-        Stmt::Axiom { name, ty, .. } => (name, Made::Declared(ty, GlobalKind::Axiom)),
+        Stmt::Extern { name, ty, .. } => {
+            let (kind, ty) = run
+                .ctx
+                .ast()
+                .map_or((GlobalKind::Axiom, ty), |ast| extern_kind(ast, ty));
+            (name, Made::Declared(ty, kind))
+        }
         Stmt::Def {
             name,
             ty: Some(ty),
@@ -246,6 +251,27 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
         });
     }
     run.ctx.end_definition();
+}
+
+/// How an `extern` is read, and the type to elaborate for it. One whose type
+/// is `* Type` or a function type is a runtime declaration; any other one,
+/// `0 function` included, is a fact only the checker sees. The class of the
+/// type decides this in `lang.md` 5, which the checker does not compute yet,
+/// so the written head stands in for it, and a mark that says which of the
+/// two it is has been read.
+pub fn extern_kind(ast: &Ast, ty: ExprId) -> (GlobalKind, ExprId) {
+    match *ast.expr(ty) {
+        Expr::Marked {
+            mark: Mark::Many,
+            inner,
+        } if matches!(ast.expr(inner), Expr::Type) => (GlobalKind::Extern, inner),
+        Expr::Marked {
+            mark: Mark::Zero,
+            inner,
+        } if matches!(ast.expr(inner), Expr::Function(_)) => (GlobalKind::Axiom, inner),
+        Expr::Function(_) => (GlobalKind::Extern, ty),
+        _ => (GlobalKind::Axiom, ty),
+    }
 }
 
 /// Which of the two forms a statement is.
@@ -479,8 +505,8 @@ pub enum Builtin {
 }
 
 /// Fills `Builtins` when the definition being elaborated is one of the names
-/// the checker knows, in `prelude`, `machine` or `effects` and in no other
-/// module.
+/// the checker knows, in `std.prelude`, `std.machine`, `std.effects` or
+/// `std.memory` and in no other module.
 pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
     let Some(definition) = ctx.definition().copied() else {
         return;
@@ -489,50 +515,50 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
     let name = ctx.text(definition.sym).to_string();
     let builtins = ctx.cx_mut().signature_mut().builtins_mut();
     match (module.as_str(), name.as_str(), what) {
-        ("prelude", "Nat", Builtin::Type(id)) => builtins.nat = Some(id),
-        ("prelude", "zero", Builtin::Ctor(id)) => builtins.zero = Some(id),
-        ("prelude", "succ", Builtin::Ctor(id)) => builtins.succ = Some(id),
-        ("prelude", "add", Builtin::Global(id)) => builtins.add = Some(id),
-        ("prelude", "sub", Builtin::Global(id)) => builtins.sub = Some(id),
-        ("prelude", "half", Builtin::Global(id)) => builtins.half = Some(id),
+        ("std.prelude", "Nat", Builtin::Type(id)) => builtins.nat = Some(id),
+        ("std.prelude", "zero", Builtin::Ctor(id)) => builtins.zero = Some(id),
+        ("std.prelude", "succ", Builtin::Ctor(id)) => builtins.succ = Some(id),
+        ("std.prelude", "add", Builtin::Global(id)) => builtins.add = Some(id),
+        ("std.prelude", "sub", Builtin::Global(id)) => builtins.sub = Some(id),
+        ("std.prelude", "half", Builtin::Global(id)) => builtins.half = Some(id),
         // The goal forms a hole may be decided against.
-        ("prelude", "Le", Builtin::Type(id)) => builtins.le = Some(id),
-        ("prelude", "Lt", Builtin::Global(id)) => builtins.lt = Some(id),
-        ("prelude", "Eq", Builtin::Type(id)) => builtins.eq = Some(id),
+        ("std.prelude", "Le", Builtin::Type(id)) => builtins.le = Some(id),
+        ("std.prelude", "Lt", Builtin::Global(id)) => builtins.lt = Some(id),
+        ("std.prelude", "Eq", Builtin::Type(id)) => builtins.eq = Some(id),
         // The lemmas a decided equality is written with (`lang.md` 3.2), and
         // the transport a decided cast is written with (`lang.md` 3.4).
-        ("prelude", "sym", Builtin::Global(id)) => builtins.sym = Some(id),
-        ("prelude", "trans", Builtin::Global(id)) => builtins.trans = Some(id),
-        ("prelude", "cong", Builtin::Global(id)) => builtins.cong = Some(id),
-        ("prelude", "cast", Builtin::Global(id)) => builtins.cast = Some(id),
-        ("prelude", "Not", Builtin::Global(id)) => builtins.not = Some(id),
-        ("prelude", "Lex", Builtin::Type(id)) => builtins.lex = Some(id),
-        ("prelude", "NoSize", Builtin::Global(id)) => builtins.no_size = Some(id),
+        ("std.prelude", "sym", Builtin::Global(id)) => builtins.sym = Some(id),
+        ("std.prelude", "trans", Builtin::Global(id)) => builtins.trans = Some(id),
+        ("std.prelude", "cong", Builtin::Global(id)) => builtins.cong = Some(id),
+        ("std.prelude", "cast", Builtin::Global(id)) => builtins.cast = Some(id),
+        ("std.prelude", "Not", Builtin::Global(id)) => builtins.not = Some(id),
+        ("std.prelude", "Lex", Builtin::Type(id)) => builtins.lex = Some(id),
+        ("std.prelude", "NoSize", Builtin::Global(id)) => builtins.no_size = Some(id),
         // What a `decreases` clause is sugar for (`lang.md` 2.8).
-        ("prelude", "Acc", Builtin::Type(id)) => builtins.acc_type = Some(id),
-        ("prelude", "wf_nat", Builtin::Global(id)) => builtins.wf_nat = Some(id),
-        ("prelude", "wf_lex", Builtin::Global(id)) => builtins.wf_lex = Some(id),
-        ("machine", "u64", Builtin::Global(id)) => builtins.u64_type = Some(id),
-        ("machine", "nat", Builtin::Global(id)) => builtins.nat_of_u64 = Some(id),
-        ("machine", "nat_inj", Builtin::Global(id)) => builtins.nat_inj = Some(id),
+        ("std.prelude", "Acc", Builtin::Type(id)) => builtins.acc_type = Some(id),
+        ("std.prelude", "wf_nat", Builtin::Global(id)) => builtins.wf_nat = Some(id),
+        ("std.prelude", "wf_lex", Builtin::Global(id)) => builtins.wf_lex = Some(id),
+        ("std.machine", "u64", Builtin::Global(id)) => builtins.u64_type = Some(id),
+        ("std.machine", "nat", Builtin::Global(id)) => builtins.nat_of_u64 = Some(id),
+        ("std.machine", "nat_inj", Builtin::Global(id)) => builtins.nat_inj = Some(id),
         // What the five operators are sugar for (`lang.md` 2.12).
-        ("machine", "add_u64", Builtin::Global(id)) => builtins.add_u64 = Some(id),
-        ("machine", "sub_u64", Builtin::Global(id)) => builtins.sub_u64 = Some(id),
-        ("machine", "half_u64", Builtin::Global(id)) => builtins.half_u64 = Some(id),
-        ("machine", "lt_u64", Builtin::Global(id)) => builtins.lt_u64 = Some(id),
-        ("machine", "eq_u64", Builtin::Global(id)) => builtins.eq_u64 = Some(id),
+        ("std.machine", "add_u64", Builtin::Global(id)) => builtins.add_u64 = Some(id),
+        ("std.machine", "sub_u64", Builtin::Global(id)) => builtins.sub_u64 = Some(id),
+        ("std.machine", "half_u64", Builtin::Global(id)) => builtins.half_u64 = Some(id),
+        ("std.machine", "lt_u64", Builtin::Global(id)) => builtins.lt_u64 = Some(id),
+        ("std.machine", "eq_u64", Builtin::Global(id)) => builtins.eq_u64 = Some(id),
         // The type of a string literal (`lang.md` 2.11).
-        ("effects", "Str", Builtin::Global(id)) => builtins.str_type = Some(id),
+        ("std.effects", "Str", Builtin::Global(id)) => builtins.str_type = Some(id),
         // The token `main` takes and gives back (`lang.md` 5).
-        ("effects", "World", Builtin::Global(id)) => builtins.host = Some(id),
+        ("std.effects", "World", Builtin::Global(id)) => builtins.host = Some(id),
         // The type of what gives no value.
-        ("prelude", "Unit", Builtin::Type(id)) => builtins.unit = Some(id),
+        ("std.prelude", "Unit", Builtin::Type(id)) => builtins.unit = Some(id),
         // A record in memory is its fields in memory, and these are the two
         // names the checker knows that by (`lang.md` 2.10).
-        ("memory", "Ptr", Builtin::Global(id)) => builtins.ptr = Some(id),
-        ("memory", "CellPerm", Builtin::Global(id)) => builtins.cell_perm = Some(id),
-        ("memory", "CellState", Builtin::Type(id)) => builtins.cell_state = Some(id),
-        ("memory", "ArrayPerm", Builtin::Global(id)) => builtins.array_perm = Some(id),
+        ("std.memory", "Ptr", Builtin::Global(id)) => builtins.ptr = Some(id),
+        ("std.memory", "CellPerm", Builtin::Global(id)) => builtins.cell_perm = Some(id),
+        ("std.memory", "CellState", Builtin::Type(id)) => builtins.cell_state = Some(id),
+        ("std.memory", "ArrayPerm", Builtin::Global(id)) => builtins.array_perm = Some(id),
         _ => {}
     }
 }

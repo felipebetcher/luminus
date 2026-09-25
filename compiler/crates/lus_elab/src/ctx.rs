@@ -80,6 +80,9 @@ pub enum SelfFunction {
     /// A local function: the name is the variable at the local's own level,
     /// which is what a `Fix` binds (`fix.rs`).
     Local,
+    /// The `type` being defined, which `Self` and its label stand for: the
+    /// name is that global, as for a top-level definition.
+    Type(GlobalId),
 }
 
 /// What a name in scope is bound to.
@@ -979,13 +982,37 @@ impl<'s> Ctx<'s> {
         self.locals.iter().rposition(|local| local.sym == Some(sym))
     }
 
+    /// The local `self` stands for: the innermost function or `loop` in scope,
+    /// whatever its label (`lang.md` 2.1). A `type` is what `Self` stands
+    /// for, never `self`.
+    pub fn lookup_self(&self) -> Option<usize> {
+        self.locals.iter().rposition(|local| {
+            matches!(
+                local.kind,
+                LocalKind::SelfFunction(SelfFunction::Definition(_) | SelfFunction::Local)
+                    | LocalKind::SelfLoop(_)
+            )
+        })
+    }
+
+    /// The local `Self` stands for: the innermost `type` in scope, whatever
+    /// its label (`lang.md` 2.1).
+    pub fn lookup_self_type(&self) -> Option<usize> {
+        self.locals
+            .iter()
+            .rposition(|local| matches!(local.kind, LocalKind::SelfFunction(SelfFunction::Type(_))))
+    }
+
     /// The term and the value of a use of a local. A binder is a variable, and
     /// the self name of a top-level definition is that global.
     pub fn local_use(&mut self, at: usize, origin: Origin) -> Elab<(TermId, Value)> {
         let Some(local) = self.locals.get(at).cloned() else {
             return Err(ElabError::Core(CoreError::BadId));
         };
-        if let LocalKind::SelfFunction(SelfFunction::Definition(global)) = local.kind {
+        if let LocalKind::SelfFunction(
+            SelfFunction::Definition(global) | SelfFunction::Type(global),
+        ) = local.kind
+        {
             let term = self.add(Term::Global(global), origin);
             let value = self.eval(term)?;
             return Ok((term, value));

@@ -1,8 +1,0 @@
-(def x
-  (match
-    (name e)
-    (motive n
-      (call
-        (name Family)
-        (arg
-          (name n))))))

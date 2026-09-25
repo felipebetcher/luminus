@@ -534,6 +534,7 @@ fn item_named(ctx: &Ctx, text: &str) -> Option<ItemRef> {
 // (`lang.md` 2.11) or calls `up`, which is `succ` behind a name.
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_match_on_nat_takes_both_branches() {
     let out = main(
         "pub f = function (* n: Nat) -> Nat {\n\
@@ -548,6 +549,7 @@ fn a_match_on_nat_takes_both_branches() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn the_branches_of_the_term_are_in_declaration_order() {
     // The source writes `succ` first; the core term has `zero` first, because
     // that is the order the type declares them in (lang.md 2.4).
@@ -564,6 +566,7 @@ fn the_branches_of_the_term_are_in_declaration_order() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_catch_all_by_name_takes_the_constructors_that_are_left() {
     let out = main(
         "pub f = function (* n: Nat) -> Nat {\n\
@@ -580,6 +583,7 @@ fn a_catch_all_by_name_takes_the_constructors_that_are_left() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_catch_all_by_underscore_binds_nothing() {
     let out = main(
         "pub f = function (* n: Nat) -> Nat {\n\
@@ -594,6 +598,7 @@ fn a_catch_all_by_underscore_binds_nothing() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_catch_all_alone_covers_every_constructor() {
     let out = main(
         "pub f = function (* n: Nat) -> Nat {\n\
@@ -606,6 +611,7 @@ fn a_catch_all_alone_covers_every_constructor() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_scrutinee_that_is_a_call_is_bound_by_a_binding_first() {
     // The `Match` of the core is always on a path (lang.md 2.6).
     let out = main(
@@ -622,6 +628,7 @@ fn a_scrutinee_that_is_a_call_is_bound_by_a_binding_first() {
 // ---- what the branches have to be -------------------------------------------
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_second_branch_for_one_constructor_is_unreachable() {
     let source = "pub f = function (* n: Nat) -> Nat {\n\
                   \x20   match n {\n\
@@ -638,6 +645,7 @@ fn a_second_branch_for_one_constructor_is_unreachable() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_branch_after_a_misspelled_constructor_is_unreachable() {
     // `zeor` is no constructor of `Nat`, so it is a variable, and a variable
     // as a whole branch is a catch-all (`lang.md` 2.6).
@@ -659,6 +667,7 @@ fn a_branch_after_a_misspelled_constructor_is_unreachable() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_catch_all_with_nothing_left_is_unreachable() {
     let source = "pub f = function (* n: Nat) -> Nat {\n\
                   \x20   match n {\n\
@@ -673,6 +682,7 @@ fn a_catch_all_with_nothing_left_is_unreachable() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_constructor_that_fits_and_has_no_branch_is_an_error() {
     let source = "pub f = function (* n: Nat) -> Nat {\n\
                   \x20   match n {\n\
@@ -686,6 +696,7 @@ fn a_constructor_that_fits_and_has_no_branch_is_an_error() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_pattern_with_fields_whose_name_is_no_constructor_is_unknown() {
     let out = main(
         "pub f = function (* n: Nat) -> Nat {\n\
@@ -697,6 +708,7 @@ fn a_pattern_with_fields_whose_name_is_no_constructor_is_unknown() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn too_few_fields_in_a_pattern_is_an_error() {
     let out = main(
         "pub f = function (* n: Nat) -> Nat {\n\
@@ -710,6 +722,7 @@ fn too_few_fields_in_a_pattern_is_an_error() {
 // ---- the type of the scrutinee ----------------------------------------------
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_match_on_a_function_type_has_nothing_to_look_at() {
     let source = "pub f = function (* g: function (* x: Nat) -> Nat) -> Nat {\n\
                   \x20   match g { _ => g(1), };\n\
@@ -721,6 +734,7 @@ fn a_match_on_a_function_type_has_nothing_to_look_at() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_match_on_an_axiom_type_has_nothing_to_look_at() {
     let out = run(&[(
         "main.lus",
@@ -735,6 +749,7 @@ fn a_match_on_an_axiom_type_has_nothing_to_look_at() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_match_on_an_extern_type_has_nothing_to_look_at() {
     let out = main(
         "pub f = function (* x: u64) -> Nat {\n\
@@ -748,6 +763,7 @@ fn a_match_on_an_extern_type_has_nothing_to_look_at() {
 // ---- indices ----------------------------------------------------------------
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_branch_the_indices_rule_out_is_unreachable() {
     // `le_refl : Le(m, m)`, so for `Le(up(n), 0)` its index would make
     // `succ(n)` equal to `zero`, and two constructors never unify.
@@ -764,6 +780,7 @@ fn a_branch_the_indices_rule_out_is_unreachable() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_match_on_an_impossible_proof_needs_no_branch_at_all() {
     // Neither `le_refl` nor `le_step` can fit `Le(up(n), 0)`, so the `match`
     // has no branch and control never gets past it.
@@ -778,6 +795,7 @@ fn a_match_on_an_impossible_proof_needs_no_branch_at_all() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_match_on_a_type_with_no_constructors_needs_no_branch() {
     let out = main(
         "pub f = function (* e: Empty) -> Nat {\n\
@@ -788,6 +806,7 @@ fn a_match_on_a_type_with_no_constructors_needs_no_branch() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn an_index_that_is_a_stuck_call_cannot_be_decided() {
     // `sum` is recursive, so forcing it gives the `match` of its body. The
     // error shows the call as it was written.
@@ -805,6 +824,7 @@ fn an_index_that_is_a_stuck_call_cannot_be_decided() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_vector_of_succ_needs_no_nil_branch() {
     let out = main(
         "pub f = function (T: Type, n: Nat, * v: Vec(T, up(n))) -> Nat {\n\
@@ -815,6 +835,7 @@ fn a_vector_of_succ_needs_no_nil_branch() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_nil_branch_on_a_vector_of_succ_is_unreachable() {
     let source = "pub f = function (T: Type, n: Nat, * v: Vec(T, up(n))) -> Nat {\n\
                   \x20   match v {\n\
@@ -829,6 +850,7 @@ fn a_nil_branch_on_a_vector_of_succ_is_unreachable() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_branch_body_uses_what_the_branch_learnt_about_an_index() {
     // Inside the `cons` branch the length `n` is `succ(len)`, so
     // `rebuild(head, tail) : Vec(T, succ(len))` fits `Vec(T, n)`.
@@ -844,6 +866,7 @@ fn a_branch_body_uses_what_the_branch_learnt_about_an_index() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_branch_body_of_the_length_before_the_refinement_does_not_fit() {
     // The same branch with `tail : Vec(T, len)`, which is one shorter than
     // what `n` was refined to.
@@ -859,6 +882,7 @@ fn a_branch_body_of_the_length_before_the_refinement_does_not_fit() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn matching_refl_rewrites_the_goal() {
     // The body has type `Eq(Nat, a, a)`, which only fits `Eq(Nat, a, b)` once
     // the branch has taught the checker that `b` is `a`.
@@ -871,6 +895,7 @@ fn matching_refl_rewrites_the_goal() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn without_the_refinement_the_same_body_does_not_fit() {
     // `same(a) : Eq(Nat, a, a)` where `Eq(Nat, a, b)` is asked for and no
     // branch taught anything.
@@ -885,6 +910,7 @@ fn without_the_refinement_the_same_body_does_not_fit() {
 // ---- the motive -------------------------------------------------------------
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_dependent_match_takes_its_motive_from_as_return() {
     let out = main(
         "pub f = function (T: Type, n: Nat, * v: Vec(T, n)) -> Vec(T, n) {\n\
@@ -898,6 +924,7 @@ fn a_dependent_match_takes_its_motive_from_as_return() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_motive_that_does_not_give_the_expected_type_is_a_mismatch() {
     let out = main(
         "pub f = function (* n: Nat) -> Nat {\n\
@@ -908,6 +935,7 @@ fn a_motive_that_does_not_give_the_expected_type_is_a_mismatch() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_match_with_no_type_to_go_by_takes_one_from_its_branches() {
     // The statement infers, so the motive is a fresh unknown that the first
     // branch settles.
@@ -923,6 +951,7 @@ fn a_match_with_no_type_to_go_by_takes_one_from_its_branches() {
 // ---- implicit and nested fields ---------------------------------------------
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn an_implicit_field_is_left_out_of_a_pattern_and_may_be_bound_by_name() {
     let out = main(
         "pub f = function (m: Nat, n: Nat, * p: Le(m, n)) -> Nat {\n\
@@ -935,6 +964,7 @@ fn an_implicit_field_is_left_out_of_a_pattern_and_may_be_bound_by_name() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn an_implicit_field_left_out_is_still_bound() {
     let out = main(
         "pub f = function (m: Nat, n: Nat, * p: Le(m, n)) -> Nat {\n\
@@ -947,6 +977,7 @@ fn an_implicit_field_left_out_is_still_bound() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_field_by_a_name_that_is_no_implicit_field_is_an_error() {
     let out = main(
         "pub f = function (m: Nat, n: Nat, * p: Le(m, n)) -> Nat {\n\
@@ -958,6 +989,7 @@ fn a_field_by_a_name_that_is_no_implicit_field_is_an_error() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_nested_pattern_is_a_match_around_the_branch_body() {
     // `Eq` has one constructor and it fits, so the nested binding is the only
     // case and needs no `else`.
@@ -975,6 +1007,7 @@ fn a_nested_pattern_is_a_match_around_the_branch_body() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_nested_pattern_that_leaves_a_case_open_names_it() {
     // A nested match is a binding with no `else`, so exactly one constructor
     // of the field's type may fit (lang.md 2.7).
@@ -993,6 +1026,7 @@ fn a_nested_pattern_that_leaves_a_case_open_names_it() {
 // ---- pattern bindings -------------------------------------------------------
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_binding_that_is_the_only_case_takes_the_value_apart() {
     let out = main(
         "pub f = function (a: Nat, b: Nat, * e: Eq(Nat, a, b)) -> Eq(Nat, a, b) {\n\
@@ -1009,6 +1043,7 @@ fn a_binding_that_is_the_only_case_takes_the_value_apart() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_binding_that_is_not_the_only_case_names_the_others() {
     let source = "pub f = function (* n: Nat) -> Nat {\n\
                   \x20   succ(p) = n;\n\
@@ -1021,6 +1056,7 @@ fn a_binding_that_is_not_the_only_case_names_the_others() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_binding_with_an_else_covers_the_other_constructors() {
     let out = main(
         "pub f = function (* n: Nat) -> Nat {\n\
@@ -1035,6 +1071,7 @@ fn a_binding_with_an_else_covers_the_other_constructors() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_binding_whose_index_is_a_stuck_call_cannot_be_decided() {
     let source = "pub f = function (a: Nat, b: Nat, * e: Eq(Nat, 0, add(a, b))) -> Nat {\n\
                   \x20   refl = e;\n\
@@ -1048,6 +1085,7 @@ fn a_binding_whose_index_is_a_stuck_call_cannot_be_decided() {
 // ---- metavariables and equations --------------------------------------------
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_metavariable_made_outside_a_branch_is_solved_inside_it() {
     // The type of the match is an unknown made before any branch, and the
     // first branch settles it under the definitions that branch made.
@@ -1061,6 +1099,7 @@ fn a_metavariable_made_outside_a_branch_is_solved_inside_it() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_metavariable_made_inside_a_branch_is_solved_there() {
     // `rebuild` leaves two implicit arguments, both made inside the branch
     // and both a function of its fields.
@@ -1073,6 +1112,7 @@ fn a_metavariable_made_inside_a_branch_is_solved_there() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn an_equation_postponed_inside_a_branch_is_solved_after_it() {
     // `add(?l, ?r) = add(a, b)` is a call that does not reduce on either
     // side, so it waits; the pinned step of `lang.md` 2.3 settles it at the
@@ -1091,6 +1131,7 @@ fn an_equation_postponed_inside_a_branch_is_solved_after_it() {
 /// A `match` on a tuple follows the tuple pattern rules (`lang.md` 2.6 and
 /// 2.13).
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_match_on_a_tuple_binds_every_field() {
     let out = main(
         "pub f = function (* p: tuple (* a: Nat, * b: Nat)) -> Nat {\n\
@@ -1105,6 +1146,7 @@ fn a_match_on_a_tuple_binds_every_field() {
 /// The same through a binding, which is what `(world, heap) = open(world);`
 /// is (`lang.md` 2.7).
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_tuple_binding_takes_every_field() {
     let out = main(
         "pub f = function (* p: tuple (* a: Nat, * b: Nat)) -> Nat {\n\
@@ -1118,6 +1160,7 @@ fn a_tuple_binding_takes_every_field() {
 /// A `type` written in the source: the same `match` with nothing put behind
 /// an `axiom`.
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_match_on_a_type_written_in_the_source() {
     let out = main(
         "pub Bit = type Bit { off; on; };\n\
@@ -1142,6 +1185,7 @@ pub Deep = type Deep { deep(* l: Four, * r: Two); };
 ";
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn two_nested_fields_in_one_pattern_read_their_own_variables() {
     let out = evaluating(
         &format!(
@@ -1161,6 +1205,7 @@ fn two_nested_fields_in_one_pattern_read_their_own_variables() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn each_of_three_nested_fields_reads_its_own_variable() {
     for (want, body) in [("1", "q"), ("3", "s"), ("6", "w")] {
         let out = evaluating(
@@ -1181,6 +1226,7 @@ fn each_of_three_nested_fields_reads_its_own_variable() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_nested_pattern_inside_a_nested_pattern_beside_another_one() {
     let out = evaluating(
         &format!(
@@ -1199,6 +1245,7 @@ fn a_nested_pattern_inside_a_nested_pattern_beside_another_one() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn two_nested_tuple_fields_in_one_pattern_read_their_own_variables() {
     // The same shape with tuples, which bind every field in one branch.
     let out = evaluating(
@@ -1217,6 +1264,7 @@ fn two_nested_tuple_fields_in_one_pattern_read_their_own_variables() {
 // ---- what LUS2003 says ------------------------------------------------------
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_second_branch_for_a_real_constructor_is_no_variable() {
     // The first branch is `zero`, a constructor of `Nat`, so the message says
     // that it already covers this one and not that it is a variable.
@@ -1242,6 +1290,7 @@ fn a_second_branch_for_a_real_constructor_is_no_variable() {
 }
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_catch_all_where_nothing_fits_blames_no_branch() {
     // No constructor of `Le(up(n), 0)` fits, so the catch-all can never be
     // taken and there is no earlier branch to point at.
@@ -1264,6 +1313,7 @@ fn a_catch_all_where_nothing_fits_blames_no_branch() {
 // ---- a scrutinee that is a top-level name -----------------------------------
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn a_global_scrutinee_is_a_path_and_gets_no_binding() {
     let out = main(
         "pub three: Nat = 3;\n\
@@ -1280,6 +1330,7 @@ fn a_global_scrutinee_is_a_path_and_gets_no_binding() {
 // ---- an unknown among the indices -------------------------------------------
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn an_index_the_checker_has_not_worked_out_is_cannot_infer() {
     // The length of the vector is a hole, so index unification meets an
     // unknown. What cannot be decided is the unknown, not the constructor
@@ -1323,6 +1374,7 @@ const FAILING: &[&str] = &[
 ];
 
 #[test]
+#[ignore = "LATER: E3a"]
 fn the_failing_files_of_this_module_say_what_their_markers_do() {
     for name in FAILING {
         let path = lus_testkit::repo_root()

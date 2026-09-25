@@ -1,0 +1,16 @@
+error[LUS0001]: syntax error: found `=>`, expected `{`
+ --> compiler/tests/syntax/fail/branch_with_an_arrow_or_a_comma.lus:9:22
+  |
+9 |         .Some(value) => value,   //~ ERROR LUS0001
+  |                      ^^
+  = found: `=>`
+  = expected: `{`
+
+error[LUS0001]: syntax error: found `,`, expected a pattern
+  --> compiler/tests/syntax/fail/branch_with_an_arrow_or_a_comma.lus:13:31
+   |
+13 |         .Some(value) { value },   //~ ERROR LUS0001
+   |                               ^
+   = found: `,`
+   = expected: a pattern
+2 errors

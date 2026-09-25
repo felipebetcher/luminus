@@ -7,16 +7,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use lus_core::signature::GlobalKind;
 use lus_diag::codes::{
     BINDING_TAKES_MODULE_NAME, FORWARD_DECLARATION_HAS_NO_DEFINITION, NAME_DEFINED_TWICE,
-    NAME_NOT_PUB, PUB_DISAGREES, UNKNOWN_NAME,
+    NOT_BUILT_YET, PUB_DISAGREES,
 };
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::{Loc, Span};
-use lus_syntax::ast::{Ast, Ident, Range, Stmt, StmtId};
+use lus_syntax::ast::{Ast, Ident, Stmt, StmtId};
 use lus_syntax::intern::Symbol;
 
-use crate::lookup::MemberError;
 use crate::session::{Module, ModuleId, ModuleState, Session};
 
 /// Which of the three top-level forms declares an item.
@@ -180,7 +180,6 @@ impl<'a> Collector<'a> {
     /// `Error` a broken file leaves, declares nothing.
     fn statement(&mut self, stmt: StmtId, at: u32) {
         match *self.me.ast.stmt(stmt) {
-            Stmt::Import { names, .. } => self.import(stmt, names),
             Stmt::Def {
                 is_pub,
                 name,
@@ -193,70 +192,30 @@ impl<'a> Collector<'a> {
                 value: Some(_),
                 ..
             } => self.definition(stmt, name, is_pub, at),
-            Stmt::Extern { is_pub, name, .. } => {
-                self.declared_name(stmt, name, is_pub, at, ItemKind::Extern);
+            Stmt::Extern { is_pub, name, ty } => {
+                let kind = match crate::top::extern_kind(&self.me.ast, ty).0 {
+                    GlobalKind::Axiom => ItemKind::Axiom,
+                    _ => ItemKind::Extern,
+                };
+                self.declared_name(stmt, name, is_pub, at, kind);
             }
-            Stmt::Axiom { is_pub, name, .. } => {
-                self.declared_name(stmt, name, is_pub, at, ItemKind::Axiom);
+            // The names a module gives by a pattern are not read yet.
+            Stmt::Let { pat, .. } => {
+                let loc = self.loc(self.me.ast.pat_span(pat));
+                let diag = Diagnostic::new(
+                    NOT_BUILT_YET,
+                    loc,
+                    "not implemented yet: the names of a module bound by a pattern (M1)",
+                )
+                .with_data(
+                    "what",
+                    Data::str("the names of a module bound by a pattern"),
+                )
+                .with_data("owed_by", Data::str("M1"));
+                self.report((stmt, None), diag);
             }
             _ => {}
         }
-    }
-
-    /// One `import`: the second one of an alias is LUS1007 and brings nothing
-    /// in, and the names of a list are looked up in the module they come from.
-    fn import(&mut self, stmt: StmtId, names: Option<Range<Ident>>) {
-        let Some(import) = self
-            .me
-            .imports
-            .iter()
-            .find(|import| import.stmt == Some(stmt))
-            .cloned()
-        else {
-            return;
-        };
-        let first = self.aliases.get(&import.alias).copied();
-        if first != Some(Some(stmt)) {
-            // Two `import` statements of one alias name the module twice,
-            // whether they write the same path or two that end in one name.
-            self.imported_twice(stmt, &import.module, import.alias, first.flatten());
-            return;
-        }
-        let (Some(names), Some(target)) = (names, import.target) else {
-            return;
-        };
-        let list: Vec<Ident> = self.me.ast.idents(names).to_vec();
-        for (index, name) in list.into_iter().enumerate() {
-            let site = (stmt, Some(u32::try_from(index).unwrap_or(u32::MAX)));
-            match self.session.member(target, name.sym) {
-                Ok(item) => self.bare_name(site, name, item),
-                Err(MemberError::Unknown { closest }) => {
-                    self.unknown_name(site, name, &import.module, closest);
-                }
-                Err(MemberError::NotPub { item }) => {
-                    self.not_pub(site, name, &import.module, item);
-                }
-                // A target that is not checked has no name to give, and why
-                // it is not checked was reported already.
-                Err(MemberError::NotChecked) => {}
-            }
-        }
-    }
-
-    /// One name of an import list that the module has and exports.
-    fn bare_name(&mut self, site: Site, name: Ident, item: ItemRef) {
-        if self.defined_twice(site, name) {
-            return;
-        }
-        self.takes_an_alias(site, name);
-        self.out.bare.push((name, item));
-        self.slots.insert(
-            name.sym,
-            Slot {
-                first: name,
-                state: State::Taken,
-            },
-        );
     }
 
     /// `name: ty;`, a forward declaration, which puts the name in scope from
@@ -406,87 +365,6 @@ impl<'a> Collector<'a> {
         self.report(site, diag);
     }
 
-    /// Reports LUS1007 at the second `import` of one alias, with a note at the
-    /// first. The three ways to take an alias twice read differently: the same
-    /// module twice, two modules whose paths end in one name, and an `import`
-    /// of `prelude` or `machine`, which every module has without saying so.
-    fn imported_twice(
-        &mut self,
-        stmt: StmtId,
-        written: &str,
-        alias: Symbol,
-        first: Option<StmtId>,
-    ) {
-        let text = self.text(alias);
-        // `me` is held for the whole module, so what is read from it here is
-        // not borrowed from the error that is built below.
-        let me = self.me;
-        let before = first.and_then(|stmt| {
-            me.imports
-                .iter()
-                .find(|import| import.stmt == Some(stmt))
-                .map(|import| import.module.as_str())
-        });
-        let message = match before {
-            None => {
-                format!("`{text}` is imported already: every module imports it without saying so")
-            }
-            Some(module) if module == written => format!("`{text}` is imported twice"),
-            Some(_) => format!("`{text}` is the name of two imports"),
-        };
-        let mut diag = Diagnostic::new(
-            NAME_DEFINED_TWICE,
-            self.loc(path_span(&me.ast, stmt)),
-            message,
-        )
-        .with_data("name", Data::str(text))
-        .with_data("module", Data::str(written));
-        // The silent `prelude` and `machine` have no `import` to point at.
-        if let Some(first) = first {
-            diag = diag.with_note(
-                self.loc(path_span(&self.me.ast, first)),
-                "the first is here",
-            );
-        }
-        self.report((stmt, None), diag);
-    }
-
-    /// Reports LUS1004 at a name of an import list that the module has not.
-    fn unknown_name(&mut self, site: Site, name: Ident, module: &str, closest: Vec<String>) {
-        let text = self.text(name.sym);
-        let mut diag = Diagnostic::new(
-            UNKNOWN_NAME,
-            self.at(name),
-            format!("`{text}` is not a name of `{module}`"),
-        )
-        .with_data("name", Data::str(text))
-        .with_data("module", Data::str(module));
-        if !closest.is_empty() {
-            diag = diag.with_data(
-                "closest",
-                Data::List(closest.into_iter().map(Data::Str).collect()),
-            );
-        }
-        self.report(site, diag);
-    }
-
-    /// Reports LUS1005 at a name of an import list that the module has and
-    /// does not export, with a note at the item.
-    fn not_pub(&mut self, site: Site, name: Ident, module: &str, item: ItemRef) {
-        let text = self.text(name.sym);
-        let mut diag = Diagnostic::new(
-            NAME_NOT_PUB,
-            self.at(name),
-            format!("`{text}` is not `pub` in `{module}`"),
-        )
-        .with_data("name", Data::str(text.clone()))
-        .with_data("module", Data::str(module));
-        if let Some(loc) = self.item_loc(item) {
-            diag = diag.with_note(loc, format!("`{text}` is defined here without `pub`"));
-        }
-        self.report(site, diag);
-    }
-
     /// Reports LUS1009 at the definition, with a note at its forward
     /// declaration. `is_pub` is what the definition says, so the message says
     /// which of the two has the `pub`.
@@ -549,30 +427,12 @@ impl<'a> Collector<'a> {
     fn at(&self, name: Ident) -> Loc {
         self.loc(name.span)
     }
-
-    /// Where the name of an item of another module is written.
-    fn item_loc(&self, item: ItemRef) -> Option<Loc> {
-        let found = self.session.module(item.module)?;
-        let name = self
-            .session
-            .items(item.module)
-            .get(item.index as usize)?
-            .name;
-        Some(Loc::new(found.file, name.span))
-    }
 }
 
-/// Where the module path of an `import` is written, which is what LUS1002 and
-/// LUS1007 point at.
+/// Where the statement that reaches a module is written, which is what a note
+/// about the name of that module points at.
 fn path_span(ast: &Ast, stmt: StmtId) -> Span {
-    let Stmt::Import { module, .. } = ast.stmt(stmt) else {
-        return ast.stmt_span(stmt);
-    };
-    let parts = ast.idents(*module);
-    match (parts.first(), parts.last()) {
-        (Some(first), Some(last)) => first.span.join(last.span),
-        _ => ast.stmt_span(stmt),
-    }
+    ast.stmt_span(stmt)
 }
 
 #[cfg(test)]

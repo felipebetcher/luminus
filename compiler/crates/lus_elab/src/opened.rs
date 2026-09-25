@@ -25,7 +25,7 @@ use lus_core::term::{Binder, LetData, Term, Written};
 use lus_core::value::{Args, Env, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
-use lus_syntax::ast::{Ident, Pat, PatId, StmtId};
+use lus_syntax::ast::{Ident, Pat, PatId, Range, Step, StmtId};
 
 use crate::closest::closest;
 use crate::ctx::{Ctx, Opened, OpenedField, Position};
@@ -269,6 +269,19 @@ fn path_text(ctx: &Ctx, term: TermId, depth: u32) -> String {
 
 // ---- the record a rebind opens ----------------------------------------------
 
+/// The names of the steps of a path pattern, or `None` when a step is an
+/// index, which writes a cell of an array and not a field (`lang.md` 2.10).
+pub fn step_names(ctx: &Ctx, steps: Range<Step>) -> Option<Vec<Ident>> {
+    let ast = ctx.ast()?;
+    ast.steps(steps)
+        .iter()
+        .map(|step| match step {
+            Step::Field(name) => Some(*name),
+            Step::Index(_) => None,
+        })
+        .collect()
+}
+
 /// Which field of which record a rebind changes.
 struct Place {
     /// The local at the head of the path.
@@ -282,12 +295,17 @@ struct Place {
 /// its head. A path whose head is no local is LUS1004 and a field that is no
 /// field is LUS2011, as a read of the same path reports it.
 fn place_of(ctx: &mut Ctx, pat: PatId, origin: Origin) -> Elab<Place> {
-    let Pat::Path { base, fields } = ctx.pat(pat) else {
+    let Pat::Path { base, steps } = ctx.pat(pat) else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
-    let written = ctx
-        .ast()
-        .map_or(Vec::new(), |ast| ast.idents(fields).to_vec());
+    let Some(written) = step_names(ctx, steps) else {
+        let loc = ctx.loc(origin);
+        return Err(ElabError::not_implemented(
+            loc,
+            "a write through an index",
+            "ME1a",
+        ));
+    };
     let (mut term, mut value, mut ty) = head_of(ctx, base, origin)?;
     let mut place = Place {
         root: root_of(ctx, term)?,

@@ -32,14 +32,13 @@ use lus_core::value::{Closure, Env, Head, Lazy, Value};
 use lus_core::zonk::has_unsolved_meta;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
-use lus_syntax::ast::{Branch, ExprId, FieldPat, Ident, MatchId, Pat, PatId, Range};
+use lus_syntax::ast::{Branch, ExprId, FieldPat, Ident, Pat, PatId, Range, Step};
 
 use crate::closest::closest;
 use crate::ctx::{Ctx, Position};
 use crate::error::{Elab, ElabError};
 use crate::expr::check;
 use crate::hoist;
-use crate::names::constructor_of;
 use crate::opened;
 use crate::pattern;
 
@@ -77,22 +76,34 @@ pub(crate) struct Subject {
 
 /// `match e { branches }` against the type its place asks for, which is the
 /// motive when the source wrote none.
-pub fn check_match(ctx: &mut Ctx, expr: ExprId, id: MatchId, expected: &Value) -> Elab<TermId> {
-    let (term, _) = elaborate_match(ctx, expr, id, Some(expected))?;
+pub fn check_match(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    scrutinee: ExprId,
+    branches: Range<Branch>,
+    expected: &Value,
+) -> Elab<TermId> {
+    let (term, _) = elaborate_match(ctx, expr, scrutinee, branches, Some(expected))?;
     Ok(term)
 }
 
-/// `match e { branches }` with no type to go by: the motive is `as x return T`
-/// when the source wrote one, and a fresh unknown otherwise.
-pub fn infer_match(ctx: &mut Ctx, expr: ExprId, id: MatchId) -> Elab<(TermId, Value)> {
-    elaborate_match(ctx, expr, id, None)
+/// `match e { branches }` with no type to go by: the motive is a fresh
+/// unknown.
+pub fn infer_match(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    scrutinee: ExprId,
+    branches: Range<Branch>,
+) -> Elab<(TermId, Value)> {
+    elaborate_match(ctx, expr, scrutinee, branches, None)
 }
 
 /// The two entry points are one walk; only the motive differs.
 fn elaborate_match(
     ctx: &mut Ctx,
     expr: ExprId,
-    id: MatchId,
+    scrutinee: ExprId,
+    branches: Range<Branch>,
     expected: Option<&Value>,
 ) -> Elab<(TermId, Value)> {
     // `Ctx::ast` borrows the session and not the context, so the tree stays
@@ -100,11 +111,8 @@ fn elaborate_match(
     let Some(ast) = ctx.ast() else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let Some(data) = ast.match_data(id).copied() else {
-        return Err(ElabError::Core(CoreError::BadId));
-    };
     let cases: Vec<Case> = ast
-        .branches(data.branches)
+        .branches(branches)
         .iter()
         .map(|branch| Case {
             pat: branch.pat,
@@ -112,10 +120,10 @@ fn elaborate_match(
         })
         .collect();
     let at = ctx.origin_of_expr(expr);
-    let origin = ctx.origin_of_expr(data.scrutinee);
-    let (term, ty) = crate::expr::infer(ctx, data.scrutinee)?;
+    let origin = ctx.origin_of_expr(scrutinee);
+    let (term, ty) = crate::expr::infer(ctx, scrutinee)?;
     let subject = Subject { term, ty, origin };
-    run(ctx, subject, &cases, at, expected, data.motive, &mut None)
+    run(ctx, subject, &cases, at, expected, None, &mut None)
 }
 
 /// The walk from the scrutinee to the term. `expected` is the type the
@@ -809,13 +817,14 @@ fn tuple(
         Pat::Wildcard | Pat::Name(_) | Pat::Path { .. } => {
             (Vec::new(), Some(catch_all(ctx, shape, case, &mut *rest)?))
         }
-        Pat::Tuple { fields } => {
+        Pat::Tuple(fields) => {
             let made = tuple_branch(ctx, shape, closure, &binders, case, fields, &mut *rest)?;
             (vec![made], None)
         }
         Pat::Ctor { .. } => {
             return Err(not_this_pattern(ctx, case.pat, "a constructor pattern"));
         }
+        Pat::As { .. } => return Err(as_pattern(ctx, case.pat)),
         Pat::Error => {
             let origin = ctx.origin_of_pat(case.pat);
             let loc = ctx.loc(origin);
@@ -900,19 +909,16 @@ enum Kind {
 fn kind(ctx: &mut Ctx, pat: PatId, type_con: TypeConId) -> Elab<Kind> {
     match ctx.pat(pat) {
         Pat::Wildcard => Ok(Kind::CatchAll),
-        Pat::Name(name) => match visible_ctor(ctx, type_con, name) {
-            Some(ctor) => Ok(Kind::Ctor(ctor)),
-            // A bare name that is no constructor is a variable, and a
-            // variable as a whole branch is a catch-all (`lang.md` 2.6).
-            None => Ok(Kind::CatchAll),
-        },
+        // A bare name is a variable and never a constructor, which is
+        // written `.Name`; a variable as a whole branch is a catch-all
+        // (`lang.md` 2.6).
+        Pat::Name(_) => Ok(Kind::CatchAll),
         Pat::Ctor { name, .. } => match visible_ctor(ctx, type_con, name) {
             Some(ctor) => Ok(Kind::Ctor(ctor)),
-            // With fields, a name that is no constructor is an error and no
-            // variable (`lang.md` 2.6).
             None => Err(no_such_constructor(ctx, type_con, name)),
         },
-        Pat::Tuple { .. } => Ok(Kind::Tuple),
+        Pat::Tuple(_) => Ok(Kind::Tuple),
+        Pat::As { .. } => Err(as_pattern(ctx, pat)),
         // A path takes the whole value, as a variable does, and rebinds a
         // field of another record with it (`lang.md` 2.10).
         Pat::Path { .. } => Ok(Kind::CatchAll),
@@ -925,6 +931,13 @@ fn kind(ctx: &mut Ctx, pat: PatId, type_con: TypeConId) -> Elab<Kind> {
             ))
         }
     }
+}
+
+/// LUS9001 for `pattern as name`, which the checker does not bind yet.
+pub(crate) fn as_pattern(ctx: &mut Ctx, pat: PatId) -> ElabError {
+    let origin = ctx.origin_of_pat(pat);
+    let loc = ctx.loc(origin);
+    ElabError::not_implemented(loc, "`as` on a pattern", "E3a")
 }
 
 /// The constructor of that name of that type, when it is visible here
@@ -941,7 +954,7 @@ fn visible_ctor(ctx: &Ctx, type_con: TypeConId, name: Ident) -> Option<CtorId> {
 /// The field patterns of a branch, which a bare constructor name has none of.
 fn fields_of(ctx: &Ctx, pat: PatId) -> Vec<FieldPat> {
     let range = match ctx.pat(pat) {
-        Pat::Ctor { fields, .. } | Pat::Tuple { fields } => fields,
+        Pat::Ctor { fields, .. } | Pat::Tuple(fields) => fields,
         _ => Range::EMPTY,
     };
     ctx.ast()
@@ -981,7 +994,7 @@ fn open_fields(
         let ty = ctx.eval_in(&env, binder.ty)?;
         let found = slots.get(at).copied().flatten();
         let bound = match found {
-            Some(field) => field_name(ctx, field, &ty)?,
+            Some(field) => field_name(ctx, field)?,
             // An implicit field the pattern leaves out is still bound,
             // without a surface name.
             None => BoundAs::Variable(None, binder.name),
@@ -1033,18 +1046,16 @@ enum BoundAs {
     Nested(PatId),
 }
 
-/// What a field pattern does: a bare name that is a constructor of the field's
-/// type takes the field apart, as any pattern does (`lang.md` 2.6).
-fn field_name(ctx: &mut Ctx, field: FieldPat, ty: &Value) -> Elab<BoundAs> {
+/// What a field pattern does: a bare name binds the field, and any other
+/// pattern but a path takes it apart (`lang.md` 2.6).
+fn field_name(ctx: &mut Ctx, field: FieldPat) -> Elab<BoundAs> {
     match ctx.pat(field.pat) {
         Pat::Wildcard => Ok(BoundAs::Variable(None, ctx.no_name())),
-        Pat::Name(name) => match constructor_of(ctx, ty, name.sym)? {
-            Some(_) => Ok(BoundAs::Nested(field.pat)),
-            None => {
-                let text = ctx.name(name.sym);
-                Ok(BoundAs::Variable(Some(name.sym), text))
-            }
-        },
+        // A bare name is a variable, never a constructor (`lang.md` 2.1).
+        Pat::Name(name) => {
+            let text = ctx.name(name.sym);
+            Ok(BoundAs::Variable(Some(name.sym), text))
+        }
         Pat::Path { .. } => Ok(BoundAs::Rebind(field.pat)),
         _ => Ok(BoundAs::Nested(field.pat)),
     }
@@ -1366,17 +1377,22 @@ fn pattern_text(ctx: &Ctx, pat: PatId, type_con: Option<TypeConId>) -> (String, 
             let variable = if is_ctor { None } else { Some(text.clone()) };
             (text, variable)
         }
-        Pat::Ctor { name, .. } => (ctx.text(name.sym).to_string(), None),
-        Pat::Tuple { .. } => ("a tuple pattern".to_string(), None),
+        Pat::Ctor { name, .. } => (format!(".{}", ctx.text(name.sym)), None),
+        Pat::Tuple(_) => ("a tuple pattern".to_string(), None),
+        Pat::As { name, .. } => (format!("a pattern `as {}`", ctx.text(name.sym)), None),
         // A path names the field it rebinds, so the whole path is the pattern
         // and its head alone would name another value (`lang.md` 2.10).
-        // A path names the field it rebinds, so the whole path is the pattern
-        // and its head alone would name another value (`lang.md` 2.10).
-        Pat::Path { base, fields } => {
+        Pat::Path { base, steps } => {
             let mut text = ctx.text(base.sym).to_string();
-            for name in ctx.ast().map_or(&[][..], |ast| ast.idents(fields)) {
-                text.push('.');
-                text.push_str(ctx.text(name.sym));
+            let written = ctx.ast().map_or(&[][..], |ast| ast.steps(steps));
+            for step in written {
+                match step {
+                    Step::Field(name) => {
+                        text.push('.');
+                        text.push_str(ctx.text(name.sym));
+                    }
+                    Step::Index(_) => text.push_str("[..]"),
+                }
             }
             (text, None)
         }

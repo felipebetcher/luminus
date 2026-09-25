@@ -1,17 +1,19 @@
 //! `load`: it finds the modules of a run, reads them, orders them, and reports
 //! the two errors of the graph, LUS1002 and LUS1003.
 //!
-//! It is `lang.md` 2.2 and 2.9 read as an algorithm. The walk is depth first:
-//! a file is read when it is first needed, the imports of a file in source
-//! order, the two silent ones first. A module that is reached again while it
-//! is still on the stack closes a cycle.
+//! It is `lang.md` 2.2 and 2.9 read as an algorithm. A root has a name, and a
+//! module is reached by a path whose head is the name of a root: `std.vec`
+//! is the file `vec.lus` of the root `std`. The walk is depth first: a file is
+//! read when it is first needed, the modules a file reaches in source order,
+//! the two silent ones first. A module that is reached again while it is still
+//! on the stack closes a cycle.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use lus_diag::codes::{IMPORT_CYCLE, MODULE_NOT_FOUND};
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::{FileId, Loc, Span};
-use lus_syntax::ast::{Ast, Stmt, StmtId};
+use lus_syntax::ast::{Ast, Expr, ExprId, NodeId, StmtId};
 use lus_syntax::intern::{Interner, Symbol};
 use lus_syntax::parser::parse;
 
@@ -20,19 +22,19 @@ use crate::session::{Because, Import, InputError, Module, ModuleId, ModuleState,
 
 /// The module that every other module imports without saying so, and that
 /// imports nothing itself.
-const PRELUDE: &str = "prelude";
+const PRELUDE: &str = "std.prelude";
 /// The module that every other module imports without saying so, and that
-/// imports `prelude` only.
-const MACHINE: &str = "machine";
+/// imports `std.prelude` only.
+const MACHINE: &str = "std.machine";
 
 /// Reads the modules of a run and gives the session: every module in the order
 /// of `lang.md` section 8, with its tree, its imports and its state, and the
 /// errors of the graph.
 ///
-/// `roots` are the `--root` directories, in the order they were given, and
-/// `inputs` the paths of the command line: a file, or a directory that stands
-/// for every `*.lus` file under it.
-pub fn load(files: &dyn Files, roots: &[String], inputs: &[String]) -> Session {
+/// `roots` are the `--root` names and directories, in the order they were
+/// given, and `inputs` the paths of the command line: a file, or a directory
+/// that stands for every `*.lus` file under it.
+pub fn load(files: &dyn Files, roots: &[(String, String)], inputs: &[String]) -> Session {
     let mut loader = Loader::new(files);
     let found = loader.take_inputs(roots, inputs);
     for path in &found {
@@ -46,10 +48,17 @@ pub fn load(files: &dyn Files, roots: &[String], inputs: &[String]) -> Session {
 /// One import before it is resolved: what it names and where it is written.
 #[derive(Clone)]
 struct Spec {
-    /// The module it names, as it is written.
+    /// The module it names, as it is written, and the one reported when no
+    /// root has it.
     name: String,
-    /// The statement, or `None` for the silent `prelude` and `machine`.
+    /// The modules the path may name, the longest first: `std.vec.push` may
+    /// be the module `std.vec.push` or the name `push` of `std.vec`.
+    candidates: Vec<String>,
+    /// The top-level statement the path is written in, or `None` for the
+    /// silent `prelude` and `machine`.
     stmt: Option<StmtId>,
+    /// Where the path is written.
+    span: Option<Span>,
     /// The name the module goes by here.
     alias: Symbol,
     /// True for the two imports that every module has without saying so.
@@ -86,6 +95,8 @@ enum Silent {
 /// One directory a module is looked for in, in both forms a path comes in.
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct Root {
+    /// The name the root goes by, which is the head of every path into it.
+    name: String,
     /// The root as it was given, which a file found below it is printed with.
     given: String,
     /// The root made plain, which a path is compared with.
@@ -131,27 +142,23 @@ impl<'a> Loader<'a> {
     }
 
     /// Works out the roots and the files of the command line: the `--root`
-    /// directories first, then the directory of each file argument and each
-    /// directory argument itself, doubles dropped. The files come out sorted
-    /// by their printed path.
-    fn take_inputs(&mut self, roots: &[String], inputs: &[String]) -> Vec<String> {
-        for root in roots {
-            add_root(&mut self.roots, printed(root));
+    /// directories, each with its name, doubles dropped. A file or a directory
+    /// of the command line is no root. The files come out sorted by their
+    /// printed path.
+    fn take_inputs(&mut self, roots: &[(String, String)], inputs: &[String]) -> Vec<String> {
+        for (name, root) in roots {
+            add_root(&mut self.roots, name.clone(), printed(root));
         }
         let mut found = Vec::new();
         for arg in inputs {
             let base = printed(arg);
             match self.files.list(&base) {
                 Some(below) => {
-                    add_root(&mut self.roots, base.clone());
                     for name in below {
                         found.push(join(&base, &name));
                     }
                 }
-                None => {
-                    add_root(&mut self.roots, parent(&base));
-                    found.push(base);
-                }
+                None => found.push(base),
             }
         }
         found.sort_by(|left, right| left.as_bytes().cmp(right.as_bytes()));
@@ -203,7 +210,8 @@ impl<'a> Loader<'a> {
         let index = u32::try_from(self.session.modules.len()).unwrap_or(u32::MAX);
         let id = ModuleId::new(index);
         let alias = self.session.interner.intern(last_name(&name));
-        let specs = specs_of(&name, &ast, &mut self.session.interner);
+        let root_names: Vec<String> = self.roots.iter().map(|root| root.name.clone()).collect();
+        let specs = specs_of(&name, &ast, &root_names, &mut self.session.interner);
         let imports = specs
             .iter()
             .map(|spec| Import {
@@ -294,14 +302,43 @@ impl<'a> Loader<'a> {
         if spec.silent {
             return self.silent_target(&spec.name);
         }
+        for candidate in &spec.candidates {
+            if let Some(id) = self.probe(candidate) {
+                self.set_module_name(module, at, candidate);
+                return Some(id);
+            }
+        }
         match self.find(&spec.name) {
             Ok(id) => Some(id),
             Err(tried) => {
-                let loc = self.path_loc(module, spec.stmt);
+                let loc = self.path_loc(module, spec.span);
                 self.report_not_found(loc, &spec.name, tried);
                 None
             }
         }
+    }
+
+    /// The module of that name when its file is there and can be read, and
+    /// `None` otherwise, with nothing reported: a path tries its longer
+    /// readings first, and only the one [`Loader::find`] makes is an error.
+    fn probe(&mut self, name: &str) -> Option<ModuleId> {
+        let path = self.path_of(name)?;
+        if let Some(id) = self.known(&path) {
+            return Some(id);
+        }
+        let text = self.files.read(&path).ok()?;
+        Some(self.add_module(name.to_string(), &path, text))
+    }
+
+    /// The file a module name stands for: `ROOT/a/b.lus` for `root.a.b`,
+    /// where `ROOT` is the directory of the root of that name.
+    fn path_of(&self, name: &str) -> Option<String> {
+        let (head, rest) = name.split_once('.')?;
+        let root = self.roots.iter().find(|root| root.name == head)?;
+        Some(join(
+            &root.given,
+            &format!("{}.lus", rest.replace('.', "/")),
+        ))
     }
 
     /// Where `prelude` or `machine` is. Every module imports both without
@@ -332,37 +369,22 @@ impl<'a> Loader<'a> {
         found
     }
 
-    /// The module of that name: the file `ROOT/a/b/c.lus` in the first root
-    /// that has it. A root that is a plain file, or that is not there, has no
-    /// file and the next root is asked. It gives back the paths it tried when
-    /// it found none, and a file that is there and cannot be read ends the
-    /// search with its reason as one more entry.
+    /// The module of that name: the file `ROOT/b/c.lus` of the root named
+    /// `a` for `a.b.c`. It gives back the path it tried when there is no such
+    /// file, and a file that is there and cannot be read gives its reason as
+    /// one more entry. A name whose head is no root has no path to try.
     fn find(&mut self, name: &str) -> Result<ModuleId, Vec<String>> {
-        let relative = format!("{}.lus", name.replace('.', "/"));
-        let mut tried = Vec::new();
-        for index in 0..self.roots.len() {
-            let root = self
-                .roots
-                .get(index)
-                .map(|root| root.given.clone())
-                .unwrap_or_default();
-            let path = join(&root, &relative);
-            if let Some(id) = self.known(&path) {
-                return Ok(id);
-            }
-            match self.files.read(&path) {
-                Ok(text) => return Ok(self.add_module(name.to_string(), &path, text)),
-                Err(ReadError::NotFound) => tried.push(path),
-                Err(error) => {
-                    // The root has the file; it just cannot be read. A later
-                    // root must not answer for a name this one holds.
-                    tried.push(path);
-                    tried.push(error.reason());
-                    return Err(tried);
-                }
-            }
+        let Some(path) = self.path_of(name) else {
+            return Err(Vec::new());
+        };
+        if let Some(id) = self.known(&path) {
+            return Ok(id);
         }
-        Err(tried)
+        match self.files.read(&path) {
+            Ok(text) => Ok(self.add_module(name.to_string(), &path, text)),
+            Err(ReadError::NotFound) => Err(vec![path]),
+            Err(error) => Err(vec![path, error.reason()]),
+        }
     }
 
     /// Reports LUS1002 with the module and every path that was tried, in root
@@ -417,23 +439,13 @@ impl<'a> Loader<'a> {
         self.session.report(diag);
     }
 
-    /// Where the module path of an import is written. A silent import has no
-    /// statement, so it points at the start of the file.
-    fn path_loc(&self, module: ModuleId, stmt: Option<StmtId>) -> Loc {
+    /// Where the path that reaches a module is written. A silent import has
+    /// no path, so it points at the start of the file.
+    fn path_loc(&self, module: ModuleId, span: Option<Span>) -> Loc {
         let Some(found) = self.session.module(module) else {
             return Loc::new(FileId::new(0), Span::empty(0));
         };
-        let span = stmt
-            .and_then(|stmt| match found.ast.stmt(stmt) {
-                Stmt::Import { module, .. } => {
-                    let parts = found.ast.idents(*module);
-                    let first = parts.first()?.span;
-                    Some(parts.last().map_or(first, |last| first.join(last.span)))
-                }
-                _ => None,
-            })
-            .unwrap_or(Span::empty(0));
-        Loc::new(found.file, span)
+        Loc::new(found.file, span.unwrap_or(Span::empty(0)))
     }
 
     /// Where the whole `import` statement is written.
@@ -455,6 +467,19 @@ impl<'a> Loader<'a> {
     fn set_color(&mut self, module: ModuleId, color: Color) {
         if let Some(slot) = self.colors.get_mut(module.index() as usize) {
             *slot = color;
+        }
+    }
+
+    /// Records which of the readings of a path named the module, so that the
+    /// checker finds the module by the path that is written.
+    fn set_module_name(&mut self, module: ModuleId, at: usize, name: &str) {
+        if let Some(import) = self
+            .session
+            .modules
+            .get_mut(module.index() as usize)
+            .and_then(|found| found.imports.get_mut(at))
+        {
+            import.module = name.to_string();
         }
     }
 
@@ -619,10 +644,10 @@ impl<'a> Loader<'a> {
     }
 }
 
-/// What a module imports: the two silent ones, and then every `import` of the
-/// file in source order. `prelude` imports nothing and `machine` imports
-/// `prelude` only.
-fn specs_of(name: &str, ast: &Ast, interner: &mut Interner) -> Vec<Spec> {
+/// What a module imports: the two silent ones, and then every module a path
+/// of the file reaches, in source order and once each. `std.prelude` imports
+/// nothing and `std.machine` imports `std.prelude` only.
+fn specs_of(name: &str, ast: &Ast, roots: &[String], interner: &mut Interner) -> Vec<Spec> {
     let mut specs = Vec::new();
     if name != PRELUDE {
         specs.push(silent(PRELUDE, interner));
@@ -630,38 +655,92 @@ fn specs_of(name: &str, ast: &Ast, interner: &mut Interner) -> Vec<Spec> {
             specs.push(silent(MACHINE, interner));
         }
     }
-    for id in ast.stmt_list(ast.top) {
-        // An `import` after a definition is an error of the parser, LUS0006,
-        // and is still an import of the module.
-        let Stmt::Import { module, .. } = ast.stmt(*id) else {
-            continue;
-        };
-        let parts = ast.idents(*module);
-        let Some(last) = parts.last() else {
-            continue;
-        };
-        let mut written = String::new();
-        for part in parts {
-            if !written.is_empty() {
-                written.push('.');
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for stmt in ast.stmt_list(ast.top) {
+        for (parts, span) in paths_of(ast, *stmt, roots, interner) {
+            let written = parts.join(".");
+            if !seen.insert(written.clone()) {
+                continue;
             }
-            written.push_str(interner.get(part.sym));
+            // The last name of a path of three names or more may be a name of
+            // the module before it, and is the one left out when no root has
+            // the whole path.
+            let reported = if parts.len() > 2 {
+                parts.get(..parts.len() - 1).unwrap_or(&parts).join(".")
+            } else {
+                written.clone()
+            };
+            let candidates = (2..=parts.len())
+                .rev()
+                .filter_map(|len| parts.get(..len).map(|some| some.join(".")))
+                .collect();
+            specs.push(Spec {
+                alias: interner.intern(&written),
+                name: reported,
+                candidates,
+                stmt: Some(*stmt),
+                span: Some(span),
+                silent: false,
+            });
         }
-        specs.push(Spec {
-            name: written,
-            stmt: Some(*id),
-            alias: last.sym,
-            silent: false,
-        });
     }
     specs
+}
+
+/// Every path of one top-level statement whose head is the name of a root,
+/// as its names and where it is written, in source order. A path is taken
+/// whole: `std.vec.push` gives one entry and not a second for `std.vec`.
+fn paths_of(
+    ast: &Ast,
+    stmt: StmtId,
+    roots: &[String],
+    interner: &Interner,
+) -> Vec<(Vec<String>, Span)> {
+    let mut found = Vec::new();
+    let mut stack = vec![NodeId::Stmt(stmt)];
+    while let Some(node) = stack.pop() {
+        if let NodeId::Expr(expr) = node
+            && let Some(parts) = path_names(ast, expr, interner)
+        {
+            if parts.first().is_some_and(|head| roots.contains(head)) && parts.len() > 1 {
+                found.push((parts, ast.expr_span(expr)));
+            }
+            continue;
+        }
+        let children: Vec<NodeId> = ast.children(node).collect();
+        stack.extend(children.into_iter().rev());
+    }
+    found
+}
+
+/// The names of a path of names only, `a.b.c`, or `None` for any other
+/// expression.
+fn path_names(ast: &Ast, expr: ExprId, interner: &Interner) -> Option<Vec<String>> {
+    let mut parts = Vec::new();
+    let mut at = expr;
+    loop {
+        match *ast.expr(at) {
+            Expr::Path { base, field } => {
+                parts.push(interner.get(field.sym).to_string());
+                at = base;
+            }
+            Expr::Name(head) if !parts.is_empty() => {
+                parts.push(interner.get(head.sym).to_string());
+                parts.reverse();
+                return Some(parts);
+            }
+            _ => return None,
+        }
+    }
 }
 
 /// One of the two imports that a module has without saying so.
 fn silent(name: &str, interner: &mut Interner) -> Spec {
     Spec {
         name: name.to_string(),
+        candidates: Vec::new(),
         stmt: None,
+        span: None,
         alias: interner.intern(name),
         silent: true,
     }
@@ -670,8 +749,9 @@ fn silent(name: &str, interner: &mut Interner) -> Spec {
 /// Adds a root, if a root of the same plain form is not there already. The
 /// first spelling is the one that is kept, and it is the one a path below it
 /// is printed with.
-fn add_root(roots: &mut Vec<Root>, given: String) {
+fn add_root(roots: &mut Vec<Root>, name: String, given: String) {
     let root = Root {
+        name,
         plain: plain(&given),
         given,
     };
@@ -735,16 +815,6 @@ fn plain(path: &str) -> String {
     if rooted { format!("/{joined}") } else { joined }
 }
 
-/// The directory that holds a file, as a root: the empty text when the path
-/// has no directory in it. It keeps the form it was given.
-fn parent(path: &str) -> String {
-    match path.rfind('/') {
-        Some(0) => "/".to_string(),
-        Some(at) => path.get(..at).unwrap_or("").to_string(),
-        None => String::new(),
-    }
-}
-
 /// A path below a root, written the way the run prints it.
 fn join(root: &str, below: &str) -> String {
     if root.is_empty() {
@@ -756,30 +826,29 @@ fn join(root: &str, below: &str) -> String {
     }
 }
 
-/// The module a file of the command line is: its path below the root that
-/// holds it most closely, without `.lus`, with `.` for `/`.
+/// The module a file of the command line is: the name of the root that holds
+/// it most closely, then its path below that root, without `.lus`, with `.`
+/// for `/`.
 ///
-/// The closest root and not the first: the directory of a file argument is a
-/// root, so with `--root . std` the file `std/prelude.lus` has to be
-/// `prelude`, the name every silent import reaches it by, and not
-/// `std.prelude`, which would make it import itself. The closest root is
-/// one root, so the name does not turn on the order the roots came in or on
-/// which file of the run was read first.
+/// The closest root and not the first, so that a file under two roots is one
+/// module whatever order the roots came in. A file that no root holds is
+/// named by its own name, and no path of another file reaches it.
 fn module_name(roots: &[Root], path: &str) -> String {
     let path = plain(path);
-    let mut closest: Option<&str> = None;
+    let mut closest: Option<(&str, &str)> = None;
     for root in roots {
         let Some(below) = below_root(&root.plain, &path) else {
             continue;
         };
         // The longest root leaves the shortest path below it.
-        if closest.is_none_or(|found| below.len() < found.len()) {
-            closest = Some(below);
+        if closest.is_none_or(|(_, found)| below.len() < found.len()) {
+            closest = Some((root.name.as_str(), below));
         }
     }
-    // No root holds it, which the caller does not let happen: the directory of
-    // a file argument is a root of its own.
-    as_module(closest.unwrap_or_else(|| path.rsplit('/').next().unwrap_or(&path)))
+    match closest {
+        Some((root, below)) => format!("{root}.{}", as_module(below)),
+        None => as_module(path.rsplit('/').next().unwrap_or(&path)),
+    }
 }
 
 /// The part of a plain path below a plain root, or `None` when the root does
@@ -817,10 +886,10 @@ fn last_name(name: &str) -> &str {
 mod tests {
     use super::*;
 
-    fn roots(names: &[&str]) -> Vec<Root> {
+    fn roots(names: &[(&str, &str)]) -> Vec<Root> {
         let mut found = Vec::new();
-        for name in names {
-            add_root(&mut found, (*name).to_string());
+        for (name, dir) in names {
+            add_root(&mut found, (*name).to_string(), (*dir).to_string());
         }
         found
     }
@@ -862,14 +931,6 @@ mod tests {
     }
 
     #[test]
-    fn the_parent_of_a_file_is_its_directory() {
-        assert_eq!(parent("examples/hello.lus"), "examples");
-        assert_eq!(parent("a/b/c.lus"), "a/b");
-        assert_eq!(parent("hello.lus"), "");
-        assert_eq!(parent("/hello.lus"), "/");
-    }
-
-    #[test]
     fn a_path_below_a_root_keeps_one_separator() {
         assert_eq!(join("std", "vec.lus"), "std/vec.lus");
         assert_eq!(join("", "vec.lus"), "vec.lus");
@@ -878,57 +939,60 @@ mod tests {
     }
 
     #[test]
-    fn a_module_is_its_path_below_a_root() {
-        let roots = roots(&["std", "examples"]);
-        assert_eq!(module_name(&roots, "std/vec.lus"), "vec");
-        assert_eq!(module_name(&roots, "std/std/vec.lus"), "std.vec");
+    fn a_module_is_its_root_and_its_path_below_the_root() {
+        let roots = roots(&[("std", "std"), ("examples", "examples")]);
+        assert_eq!(module_name(&roots, "std/vec.lus"), "std.vec");
+        assert_eq!(module_name(&roots, "std/std/vec.lus"), "std.std.vec");
         assert_eq!(
             module_name(&roots, "examples/binary_search.lus"),
-            "binary_search"
+            "examples.binary_search"
         );
     }
 
     #[test]
     fn a_module_is_named_by_the_root_that_holds_it_most_closely() {
-        // `.` holds `std/prelude.lus` as well, and would name it
-        // `std.prelude`, which is the name of no silent import.
-        let here_first = roots(&[".", "std"]);
-        assert_eq!(module_name(&here_first, "std/prelude.lus"), "prelude");
-        assert_eq!(module_name(&here_first, "std/machine.lus"), "machine");
+        let here_first = roots(&[("here", "."), ("std", "std")]);
+        assert_eq!(module_name(&here_first, "std/prelude.lus"), "std.prelude");
         // The order the roots came in does not change the answer.
-        let library_first = roots(&["std", "."]);
-        assert_eq!(module_name(&library_first, "std/prelude.lus"), "prelude");
+        let library_first = roots(&[("std", "std"), ("here", ".")]);
+        assert_eq!(
+            module_name(&library_first, "std/prelude.lus"),
+            "std.prelude"
+        );
         // A file the closest root does not hold keeps the longer name.
-        assert_eq!(module_name(&here_first, "other/a.lus"), "other.a");
+        assert_eq!(module_name(&here_first, "other/a.lus"), "here.other.a");
     }
 
     #[test]
     fn a_module_is_named_by_the_plain_path() {
-        let src = roots(&["src/"]);
-        assert_eq!(module_name(&src, "src//main.lus"), "main");
-        assert_eq!(module_name(&src, "src/./main.lus"), "main");
-        assert_eq!(module_name(&src, "src/deep/../main.lus"), "main");
-        assert_eq!(module_name(&roots(&[""]), "dir/../x.lus"), "x");
+        let src = roots(&[("src", "src/")]);
+        assert_eq!(module_name(&src, "src//main.lus"), "src.main");
+        assert_eq!(module_name(&src, "src/./main.lus"), "src.main");
+        assert_eq!(module_name(&src, "src/deep/../main.lus"), "src.main");
+        assert_eq!(module_name(&roots(&[("all", "")]), "dir/../x.lus"), "all.x");
     }
 
     #[test]
     fn a_root_that_only_begins_the_path_does_not_have_it() {
         // `ex` is not the root of `example/a.lus`, so the next root answers.
-        let roots = roots(&["ex", "example"]);
-        assert_eq!(module_name(&roots, "example/a.lus"), "a");
+        let roots = roots(&[("ex", "ex"), ("example", "example")]);
+        assert_eq!(module_name(&roots, "example/a.lus"), "example.a");
     }
 
     #[test]
     fn the_directory_that_holds_everything_is_a_root() {
-        assert_eq!(module_name(&roots(&[""]), "a/b.lus"), "a.b");
-        assert_eq!(module_name(&roots(&["/"]), "/a/b.lus"), "a.b");
+        assert_eq!(module_name(&roots(&[("all", "")]), "a/b.lus"), "all.a.b");
+        assert_eq!(module_name(&roots(&[("top", "/")]), "/a/b.lus"), "top.a.b");
         // It holds no path that starts at the root of the file system.
-        assert_eq!(module_name(&roots(&["", "/a"]), "/a/b.lus"), "b");
+        assert_eq!(
+            module_name(&roots(&[("all", ""), ("a", "/a")]), "/a/b.lus"),
+            "a.b"
+        );
     }
 
     #[test]
     fn a_file_that_no_root_has_is_its_own_name() {
-        assert_eq!(module_name(&roots(&["other"]), "a/b.lus"), "b");
+        assert_eq!(module_name(&roots(&[("other", "other")]), "a/b.lus"), "b");
     }
 
     #[test]
@@ -941,19 +1005,19 @@ mod tests {
     #[test]
     fn a_root_is_kept_once_and_in_the_order_it_came() {
         let mut found = Vec::new();
-        add_root(&mut found, "one".to_string());
-        add_root(&mut found, "two".to_string());
-        add_root(&mut found, "one".to_string());
+        add_root(&mut found, "a".to_string(), "one".to_string());
+        add_root(&mut found, "b".to_string(), "two".to_string());
+        add_root(&mut found, "c".to_string(), "one".to_string());
         assert_eq!(given(&found), vec!["one", "two"]);
     }
 
     #[test]
     fn two_spellings_of_one_root_are_one_root() {
         let mut found = Vec::new();
-        add_root(&mut found, "src".to_string());
-        add_root(&mut found, "src/".to_string());
-        add_root(&mut found, "./src".to_string());
-        add_root(&mut found, "src/deep/..".to_string());
+        add_root(&mut found, "a".to_string(), "src".to_string());
+        add_root(&mut found, "b".to_string(), "src/".to_string());
+        add_root(&mut found, "c".to_string(), "./src".to_string());
+        add_root(&mut found, "d".to_string(), "src/deep/..".to_string());
         // The first spelling is the one a file below it is printed with.
         assert_eq!(given(&found), vec!["src"]);
     }

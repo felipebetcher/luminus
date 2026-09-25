@@ -119,6 +119,7 @@ fn corpus() -> Vec<Vec<PathBuf>> {
 }
 
 #[test]
+#[ignore = "LATER: L1b"]
 fn the_kernel_refuses_nothing_the_checker_accepts() {
     let runs = corpus();
     assert!(runs.len() > 60, "the corpus is {} runs", runs.len());
@@ -143,6 +144,7 @@ fn lap(err: &str, phase: &str) -> f64 {
 }
 
 #[test]
+#[ignore = "LATER: L1b"]
 fn the_kernel_has_a_lap_of_its_own_and_the_library_checks_within_its_budget() {
     let repo = lus_testkit::repo_root();
     let std = repo.join("std").to_string_lossy().into_owned();

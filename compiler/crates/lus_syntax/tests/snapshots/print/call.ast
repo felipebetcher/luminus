@@ -1,9 +1,0 @@
-(def x
-  (call
-    (name walk)
-    (arg
-      (name next))
-    (arg
-      (name tail))
-    (arg decreases
-      (name shorter))))

@@ -1,31 +1,14 @@
-(def x
-  (function
-    (result
-      (name R))
-    (body
-      (block
-        (let
-          (name a)
-          (type))
-        (let
-          (name b)
-          (hole))
-        (let
-          (name c)
-          (name name))
-        (let
-          (name d)
-          (number 12))
-        (let
-          (name e)
-          (str "text"))
-        (let
-          (name f)
-          (name one))
-        (let
-          (name g)
-          (block
-            (expr
-              (name inner))))
-        (expr
-          (name h))))))
+(def a
+  (type))
+(def b
+  (hole))
+(def c
+  (self_fn))
+(def d
+  (self_type))
+(def e
+  (str "text"))
+(def f
+  (number 12))
+(def g
+  (name name))

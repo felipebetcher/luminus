@@ -1,0 +1,63 @@
+(def (pub) Grid
+  (repeat
+    (repeat
+      (name u64)
+      (number 4))
+    (number 4)))
+(def (pub) Table
+  (tuple_type
+    (binder entries
+      (type
+        (repeat
+          (call
+            (name Ptr)
+            (arg
+              (name u64)))
+          (number 8))))
+    (binder count
+      (type
+        (name u64)))))
+(def (pub) zeros
+  (type
+    (repeat
+      (name u64)
+      (number 4)))
+  (repeat
+    (number 0)
+    (number 4)))
+(def (pub) primes
+  (type
+    (repeat
+      (name u64)
+      (number 4)))
+  (list
+    (number 2)
+    (number 3)
+    (number 5)
+    (number 7)))
+(def (pub) more
+  (type
+    (repeat
+      (name u64)
+      (number 3)))
+  (list
+    (number 11)
+    (number 13)
+    (number 17)))
+(def (pub) nothing
+  (list))
+(def (pub) fresh
+  (function
+    (result
+      (repeat
+        (call
+          (name Option)
+          (arg
+            (name u64)))
+        (number 8)))
+    (body
+      (block
+        (tail
+          (repeat
+            (ctor None)
+            (number 8)))))))

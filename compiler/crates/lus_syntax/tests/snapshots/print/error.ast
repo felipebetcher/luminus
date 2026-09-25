@@ -1,6 +1,0 @@
-(def x
-  (block
-    (error)
-    (let
-      (error)
-      (error))))

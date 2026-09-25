@@ -1,7 +1,0 @@
-(def Not
-  (function
-    (binder 0 proof
-      (type
-        (name P)))
-    (result
-      (name Empty))))

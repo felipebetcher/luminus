@@ -1,856 +1,619 @@
-(import memory
-  (names Ptr Heap Block CellPerm block_not_null null eq_ptr copy_ptr alloc_cell free_cell read write clear_cell))
+(let
+  (tuple
+    (field_pat
+      (name Region))
+    (field_pat
+      (name Ptr))
+    (field_pat
+      (name Allocator))
+    (field_pat
+      (name heap)))
+  (path
+    (name std)
+    memory))
 (def Node
   (type_def
-    (self Node)
-    (ctor_decl node
+    (params
+      (binder id
+        (type
+          (name Region))
+        (default
+          (name heap))))
+    (ctor_decl Node
       (fields
-        (binder * item
+        (binder item
           (type
             (name u64)))
-        (binder * next
+        (binder next
           (type
             (call
-              (name Ptr)
-              (arg
-                (name Node)))))))))
-(def Chain
-  (type_def
-    (self Chain)
-    (params
-      (binder 0 head
-        (type
-          (call
-            (name Ptr)
-            (arg
-              (name Node)))))
-      (binder 0 items
-        (type
-          (call
-            (name List)
-            (arg
-              (name u64))))))
-    (ctor_decl chain_end
-      (fields
-        (binder 0 at_end
-          (type
-            (call
-              (name Eq)
+              (name Option)
               (arg
                 (call
                   (name Ptr)
-                  (arg
-                    (name Node))))
-              (arg
-                (name head))
-              (arg
-                (call
-                  (name null)))))))
-      (result
-        (call
-          (name Chain)
-          (arg
-            (name head))
-          (arg
-            (name nil)))))
-    (ctor_decl chain_node
-      (fields
-        (binder 0 item
-          (type
-            (name u64)))
-        (binder 0 next
-          (type
-            (call
-              (name Ptr)
-              (arg
-                (name Node)))))
-        (binder 0 tail
-          (type
-            (call
-              (name List)
-              (arg
-                (name u64)))))
-        (binder 1 block
-          (type
-            (call
-              (name Block)
-              (arg
-                (name Node))
-              (arg
-                (name head))
-              (arg
-                (number 1)))))
-        (binder 1 perm
-          (type
-            (call
-              (name CellPerm)
-              (arg
-                (name Node))
-              (arg
-                (name head))
-              (arg
-                (call
-                  (name init)
                   (arg
                     (call
-                      (name node)
+                      (self_type)
                       (arg
-                        (name item))
-                      (arg
-                        (name next))))))
-              (arg
-                (name whole)))))
-        (binder 1 rest
+                        (name id))))
+                  (arg
+                    (name id)))))))))))
+(def Holds
+  (mark 0
+    (type_def
+      (params
+        (binder id
+          (type
+            (name Region)))
+        (binder head
           (type
             (call
-              (name Chain)
-              (arg
-                (name next))
-              (arg
-                (name tail))))))
-      (result
-        (call
-          (name Chain)
-          (arg
-            (name head))
-          (arg
-            (call
-              (name cons)
-              (arg
-                (name item))
-              (arg
-                (name tail)))))))))
-(def chain_nil
-  (function
-    (binder 0 head
-      (type
-        (call
-          (name Ptr)
-          (arg
-            (name Node)))))
-    (binder 0 items
-      (type
-        (call
-          (name List)
-          (arg
-            (name u64)))))
-    (binder 0 chain
-      (type
-        (call
-          (name Chain)
-          (arg
-            (name head))
-          (arg
-            (name items)))))
-    (binder 0 at_end
-      (type
-        (call
-          (name Eq)
-          (arg
-            (call
-              (name Ptr)
-              (arg
-                (name Node))))
-          (arg
-            (name head))
-          (arg
-            (call
-              (name null))))))
-    (result
-      (call
-        (name Eq)
-        (arg
-          (call
-            (name List)
-            (arg
-              (name u64))))
-        (arg
-          (name items))
-        (arg
-          (name nil))))
-    (body
-      (block
-        (expr
-          (match
-            (name chain)
-            (branch
-              (ctor chain_end
-                (field_pat
-                  (wildcard)))
-              (name refl))
-            (branch
-              (ctor chain_node
-                (field_pat
-                  (name block))
-                (field_pat
-                  (name perm))
-                (field_pat
-                  (name rest)))
-              (match
-                (call
-                  (call
-                    (name block_not_null)
-                    (arg
-                      (name block)))
-                  (arg
-                    (name at_end)))))))))))
-(def IsCons
-  (type_def
-    (params
-      (binder 0 items
-        (type
-          (call
-            (name List)
-            (arg
-              (name u64))))))
-    (ctor_decl is_cons
-      (fields
-        (binder 0 item
-          (type
-            (name u64)))
-        (binder 0 tail
-          (type
-            (call
-              (name List)
-              (arg
-                (name u64)))))
-        (binder 0 same
-          (type
-            (call
-              (name Eq)
-              (arg
-                (call
-                  (name List)
-                  (arg
-                    (name u64))))
-              (arg
-                (name items))
-              (arg
-                (call
-                  (name cons)
-                  (arg
-                    (name item))
-                  (arg
-                    (name tail)))))))))))
-(def chain_cons
-  (function
-    (binder 0 head
-      (type
-        (call
-          (name Ptr)
-          (arg
-            (name Node)))))
-    (binder 0 items
-      (type
-        (call
-          (name List)
-          (arg
-            (name u64)))))
-    (binder 0 chain
-      (type
-        (call
-          (name Chain)
-          (arg
-            (name head))
-          (arg
-            (name items)))))
-    (binder 0 has_node
-      (type
-        (call
-          (name Not)
-          (arg
-            (call
-              (name Eq)
+              (name Option)
               (arg
                 (call
                   (name Ptr)
                   (arg
-                    (name Node))))
-              (arg
-                (name head))
-              (arg
-                (call
-                  (name null))))))))
-    (result
-      (call
-        (name IsCons)
-        (arg
-          (name items))))
-    (body
-      (block
-        (expr
-          (match
-            (name chain)
-            (branch
-              (ctor chain_end
-                (field_pat
-                  (name at_end)))
-              (match
-                (call
-                  (name has_node)
+                    (call
+                      (name Node)
+                      (arg
+                        (name id))))
                   (arg
-                    (name at_end)))))
-            (branch
-              (ctor chain_node
-                (field_pat
-                  (name block))
-                (field_pat
-                  (name perm))
-                (field_pat
-                  (name rest)))
+                    (name id)))))))
+        (binder items
+          (type
+            (call
+              (name List)
+              (arg
+                (name u64))))))
+      (ctor_decl Nil
+        (type
+          (call
+            (self_type)
+            (arg
+              (ctor None))
+            (arg
+              (ctor Nil))
+            (arg id
+              (name id)))))
+      (ctor_decl Cons
+        (fields
+          (binder p
+            (type
               (call
-                (name is_cons)
+                (name Ptr)
                 (arg
-                  (name refl))))))))))
+                  (call
+                    (name Node)
+                    (arg
+                      (name id))))
+                (arg
+                  (name id)))))
+          (binder item
+            (type
+              (name u64)))
+          (binder next
+            (type
+              (call
+                (name Option)
+                (arg
+                  (call
+                    (name Ptr)
+                    (arg
+                      (call
+                        (name Node)
+                        (arg
+                          (name id))))
+                    (arg
+                      (name id)))))))
+          (binder tail
+            (type
+              (call
+                (name List)
+                (arg
+                  (name u64)))))
+          (binder is
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (path
+                    (name p)
+                    val))
+                (arg
+                  (call
+                    (ctor Node)
+                    (arg
+                      (name item))
+                    (arg
+                      (name next)))))))
+          (binder rest
+            (type
+              (call
+                (self_type)
+                (arg
+                  (name next))
+                (arg
+                  (name tail))))))
+        (type
+          (call
+            (self_type)
+            (arg
+              (call
+                (ctor Some)
+                (arg value
+                  (name p))))
+            (arg
+              (call
+                (ctor Cons)
+                (arg
+                  (name item))
+                (arg
+                  (name tail))))))))))
 (def (pub) Stack
   (type_def
     (params
-      (binder 0 items
+      (binder items
         (type
           (call
             (name List)
             (arg
-              (name u64))))))
-    (ctor_decl stack
+              (name u64)))))
+      (binder id
+        (type
+          (name Region))
+        (default
+          (name heap))))
+    (ctor_decl Stack
       (fields
-        (binder * head
+        (binder head
           (type
             (call
-              (name Ptr)
+              (name Option)
               (arg
-                (name Node)))))
-        (binder 1 chain
+                (call
+                  (name Ptr)
+                  (arg
+                    (call
+                      (name Node)
+                      (arg
+                        (name id))))
+                  (arg
+                    (name id)))))))
+        (binder head_ok
           (type
             (call
-              (name Chain)
+              (name Holds)
               (arg
                 (name head))
               (arg
                 (name items)))))))))
 (def (pub) empty
   (function
+    (binder id
+      (type
+        (name Region)))
     (result
       (call
         (name Stack)
         (arg
-          (name nil))))
+          (ctor Nil))
+        (arg
+          (name id))))
     (body
       (block
-        (expr
+        (tail
           (call
-            (name stack)
-            (arg
-              (call
-                (name null)))
-            (arg
-              (call
-                (name chain_end)
-                (arg
-                  (name refl))))))))))
+            (ctor Stack)
+            (arg head
+              (ctor None))
+            (arg head_ok
+              (ctor Nil))))))))
 (def (pub) push
   (function
-    (binder 0 items
+    (binder items
       (type
         (call
           (name List)
           (arg
             (name u64)))))
-    (binder 1 heap
+    (binder id
       (type
-        (name Heap)))
-    (binder 1 pile
+        (name Region)))
+    (binder A
+      (type
+        (const
+          (call
+            (name Allocator)
+            (arg
+              (name id))))))
+    (binder state
+      (type
+        (mut
+          (path
+            (name A)
+            State))))
+    (binder stack
       (type
         (call
           (name Stack)
           (arg
-            (name items)))))
-    (binder * item
+            (name items))
+          (arg
+            (name id)))))
+    (binder item
       (type
         (name u64)))
     (result
-      (tuple_type
-        (binder 1 heap
-          (type
-            (name Heap)))
-        (binder 1 pushed
-          (type
-            (call
-              (name Result)
-              (arg
-                (call
-                  (name Stack)
-                  (arg
-                    (call
-                      (name cons)
-                      (arg
-                        (name item))
-                      (arg
-                        (name items))))))
-              (arg
-                (call
-                  (name Stack)
-                  (arg
-                    (name items)))))))))
-    (body
-      (block
-        (let
-          (tuple
-            (field_pat
-              (name heap))
-            (field_pat
-              (name cell)))
+      (call
+        (name Result)
+        (arg
           (call
-            (name alloc_cell)
-            (arg
-              (name heap))
-            (arg T
-              (name Node))))
-        (let
-          (ctor some
-            (field_pat
-              (tuple
-                (field_pat
-                  (name ptr))
-                (field_pat
-                  (name block))
-                (field_pat
-                  (name perm)))))
-          (name cell)
-          (else
-            (branch
-              (name none)
-              (tuple
-                (arg
-                  (name heap))
-                (arg
-                  (call
-                    (name error)
-                    (arg
-                      (name pile))))))))
-        (let
-          (name perm)
-          (call
-            (name write)
-            (arg
-              (name ptr))
-            (arg
-              (name perm))
+            (name Stack)
             (arg
               (call
-                (name node)
+                (ctor Cons)
                 (arg
                   (name item))
                 (arg
-                  (path
-                    (name pile)
-                    head))))))
-        (expr
-          (tuple
+                  (name items))))
             (arg
-              (name heap))
-            (arg
-              (call
-                (name ok)
-                (arg
-                  (call
-                    (name stack)
-                    (arg
-                      (name ptr))
-                    (arg
-                      (call
-                        (name chain_node)
-                        (arg
-                          (name block))
-                        (arg
-                          (name perm))
-                        (arg
-                          (path
-                            (name pile)
-                            chain))))))))))))))
-(def (pub) Popped
-  (function
-    (binder 0 items
-      (type
-        (call
-          (name List)
-          (arg
-            (name u64)))))
-    (result
-      (type))
-    (body
-      (block
-        (expr
-          (call
-            (name Result)
-            (arg
-              (tuple_type
-                (self out)
-                (binder * item
-                  (type
-                    (name u64)))
-                (binder 0 tail
-                  (type
-                    (call
-                      (name List)
-                      (arg
-                        (name u64)))))
-                (binder 0 same
-                  (type
-                    (call
-                      (name Eq)
-                      (arg
-                        (call
-                          (name List)
-                          (arg
-                            (name u64))))
-                      (arg
-                        (name items))
-                      (arg
-                        (call
-                          (name cons)
-                          (arg
-                            (path
-                              (name out)
-                              item))
-                          (arg
-                            (path
-                              (name out)
-                              tail)))))))
-                (binder 1 pile
-                  (type
-                    (call
-                      (name Stack)
-                      (arg
-                        (path
-                          (name out)
-                          tail)))))))
-            (arg
-              (tuple_type
-                (binder 1 pile
-                  (type
-                    (call
-                      (name Stack)
-                      (arg
-                        (name items)))))
-                (binder 0 empty
-                  (type
-                    (call
-                      (name Eq)
-                      (arg
-                        (call
-                          (name List)
-                          (arg
-                            (name u64))))
-                      (arg
-                        (name items))
-                      (arg
-                        (name nil)))))))))))))
-(def (pub) pop
-  (function
-    (binder 0 items
-      (type
-        (call
-          (name List)
-          (arg
-            (name u64)))))
-    (binder 1 heap
-      (type
-        (name Heap)))
-    (binder 1 pile
-      (type
-        (call
-          (name Stack)
-          (arg
-            (name items)))))
-    (result
-      (tuple_type
-        (binder 1 heap
-          (type
-            (name Heap)))
-        (binder 1 popped
-          (type
-            (call
-              (name Popped)
-              (arg
-                (name items)))))))
-    (body
-      (block
-        (let
-          (ctor no
-            (field_pat
-              (name has_node)))
-          (call
-            (name eq_ptr)
-            (arg
-              (path
-                (name pile)
-                head))
-            (arg
-              (call
-                (name null))))
-          (else
-            (branch
-              (ctor yes
-                (field_pat
-                  (name at_end)))
-              (tuple
-                (arg
-                  (name heap))
-                (arg
-                  (call
-                    (name error)
-                    (arg
-                      (tuple
-                        (arg
-                          (name pile))
-                        (arg
-                          (call
-                            (name chain_nil)
-                            (arg
-                              (path
-                                (name pile)
-                                chain))
-                            (arg
-                              (name at_end))))))))))))
-        (let
-          (ctor is_cons
-            (field_pat
-              (name same))
-            (field_pat item
-              (name first))
-            (field_pat tail
-              (name tail)))
-          (call
-            (name chain_cons)
-            (arg
-              (path
-                (name pile)
-                chain))
-            (arg
-              (name has_node))))
-        (let
-          (name refl)
-          (name same))
-        (let
-          (ctor chain_node
-            (field_pat
-              (name block))
-            (field_pat
-              (name perm))
-            (field_pat
-              (name rest))
-            (field_pat next
-              (name next)))
-          (path
-            (name pile)
-            chain))
-        (let
-          (tuple
-            (field_pat
-              (name item))
-            (field_pat
-              (name item_same))
-            (field_pat
-              (path perm item)))
-          (call
-            (name read)
-            (arg
-              (path
-                (path
-                  (name pile)
-                  head)
-                item))
-            (arg
-              (path
-                (name perm)
-                item))
-            (arg
-              (name copy_u64))))
-        (let
-          (tuple
-            (field_pat
-              (name after))
-            (field_pat
-              (name after_same))
-            (field_pat
-              (path perm next)))
-          (call
-            (name read)
-            (arg
-              (path
-                (path
-                  (name pile)
-                  head)
-                next))
-            (arg
-              (path
-                (name perm)
-                next))
-            (arg
-              (call
-                (name copy_ptr)))))
-        (let
-          (path perm item)
-          (call
-            (name clear_cell)
-            (arg
-              (path
-                (name perm)
-                item))
-            (arg
-              (name copy_u64))))
-        (let
-          (path perm next)
-          (call
-            (name clear_cell)
-            (arg
-              (path
-                (name perm)
-                next))
-            (arg
-              (call
-                (name copy_ptr)))))
-        (let
-          (name heap)
-          (call
-            (name free_cell)
-            (arg
-              (name heap))
-            (arg
-              (path
-                (name pile)
-                head))
-            (arg
-              (name block))
-            (arg
-              (name perm))))
-        (let
-          (name rest)
-          (type
-            (call
-              (name Chain)
-              (arg
-                (name after))
-              (arg
-                (name tail))))
-          (name rest))
-        (expr
-          (tuple
-            (arg
-              (name heap))
-            (arg
-              (call
-                (name ok)
-                (arg
-                  (tuple
-                    (arg
-                      (name item))
-                    (arg
-                      (hole))
-                    (arg
-                      (call
-                        (name stack)
-                        (arg
-                          (name after))
-                        (arg
-                          (name rest))))))))))))))
-(def (pub) free
-  (function
-    (binder 0 items
-      (type
-        (call
-          (name List)
-          (arg
-            (name u64)))))
-    (binder 1 heap
-      (type
-        (name Heap)))
-    (binder 1 pile
-      (type
-        (call
-          (name Stack)
-          (arg
-            (name items)))))
-    (result
-      (name Heap))
-    (body
-      (block
-        (expr
-          (loop drain
-            (loop_state heap)
-            (loop_state items)
-            (loop_state pile
+              (name id))))
+        (arg
+          (tuple_type
+            (binder stack
               (type
                 (call
                   (name Stack)
                   (arg
-                    (name items))))
-              (name pile))
-            (decreases
+                    (name items))
+                  (arg
+                    (name id)))))
+            (binder item
+              (type
+                (name u64)))))))
+    (body
+      (block
+        (let
+          (ctor Some
+            (fields
+              (field_pat value
+                (tuple
+                  (field_pat
+                    (name p))
+                  (field_pat empty
+                    (name fresh))))))
+          (call
+            (path
+              (name A)
+              alloc)
+            (arg
+              (mut
+                (name state)))
+            (arg X
               (call
-                (name length)
+                (name Node)
                 (arg
-                  (name items))))
+                  (name id)))))
+          (else
+            (branch
+              (ctor None)
+              (block
+                (tail
+                  (call
+                    (ctor Error)
+                    (arg reason
+                      (tuple
+                        (arg
+                          (name stack))
+                        (arg
+                          (name item))))))))))
+        (let
+          (ctor Stack
+            (fields
+              (field_pat
+                (name head))
+              (field_pat head_ok
+                (name held))))
+          (name stack))
+        (let
+          (path p val)
+          (call
+            (ctor Node)
+            (arg
+              (name item))
+            (arg next
+              (name head))))
+        (tail
+          (call
+            (ctor Ok)
+            (arg value
+              (call
+                (ctor Stack)
+                (arg head
+                  (call
+                    (ctor Some)
+                    (arg value
+                      (name p))))
+                (arg head_ok
+                  (call
+                    (ctor Cons)
+                    (arg
+                      (hole))
+                    (arg
+                      (name held))))))))))))
+(def (pub) pop
+  (function
+    (binder item
+      (type
+        (mark 0
+          (name u64))))
+    (binder rest
+      (type
+        (call
+          (name List)
+          (arg
+            (name u64)))))
+    (binder id
+      (type
+        (name Region)))
+    (binder A
+      (type
+        (const
+          (call
+            (name Allocator)
+            (arg
+              (name id))))))
+    (binder state
+      (type
+        (mut
+          (path
+            (name A)
+            State))))
+    (binder stack
+      (type
+        (call
+          (name Stack)
+          (arg
+            (call
+              (ctor Cons)
+              (arg
+                (name item))
+              (arg
+                (name rest))))
+          (arg
+            (name id)))))
+    (result
+      (tuple_type
+        (binder got
+          (type
+            (name u64)))
+        (binder same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (name got))
+              (arg
+                (name item)))))
+        (binder stack
+          (type
+            (call
+              (name Stack)
+              (arg
+                (name rest))
+              (arg
+                (name id)))))))
+    (body
+      (block
+        (let
+          (ctor Stack
+            (fields
+              (field_pat
+                (name head))
+              (field_pat head_ok
+                (name held))))
+          (name stack))
+        (let
+          (ctor Some
+            (fields
+              (field_pat value
+                (name p))))
+          (name head)
+          (else
+            (branch
+              (ctor None)
+              (block
+                (tail
+                  (match
+                    (name held)))))))
+        (let
+          (ctor Cons
+            (fields
+              (field_pat
+                (name is))
+              (field_pat
+                (name below))))
+          (name held))
+        (let
+          (name got)
+          (path
+            (name p)
+            item))
+        (let
+          (name after)
+          (path
+            (name p)
+            next))
+        (expr
+          (call
+            (path
+              (name A)
+              free)
+            (arg
+              (mut
+                (name state)))
+            (arg ptr
+              (name p))))
+        (tail
+          (tuple
+            (arg
+              (name got))
+            (arg stack
+              (call
+                (ctor Stack)
+                (arg head
+                  (name after))
+                (arg head_ok
+                  (name below))))))))))
+(def (pub) drain
+  (function
+    (binder items
+      (type
+        (call
+          (name List)
+          (arg
+            (name u64)))))
+    (binder id
+      (type
+        (name Region)))
+    (binder A
+      (type
+        (const
+          (call
+            (name Allocator)
+            (arg
+              (name id))))))
+    (binder state
+      (type
+        (mut
+          (path
+            (name A)
+            State))))
+    (binder stack
+      (type
+        (call
+          (name Stack)
+          (arg
+            (name items))
+          (arg
+            (name id)))))
+    (result
+      (call
+        (name Stack)
+        (arg
+          (ctor Nil))
+        (arg
+          (name id))))
+    (body
+      (block
+        (tail
+          (loop
+            (loop_state items)
+            (loop_state stack
+              (type
+                (call
+                  (name Stack)
+                  (arg
+                    (name items))
+                  (arg
+                    (name id)))))
             (body
               (block
                 (let
+                  (ctor Stack
+                    (fields
+                      (field_pat
+                        (name head))
+                      (field_pat head_ok
+                        (name held))))
+                  (name stack))
+                (let
+                  (ctor Some
+                    (fields
+                      (field_pat value
+                        (name p))))
+                  (name head)
+                  (else
+                    (branch
+                      (ctor None)
+                      (block
+                        (let
+                          (ctor Nil)
+                          (name held))
+                        (tail
+                          (call
+                            (ctor Stack)
+                            (arg head
+                              (ctor None))
+                            (arg head_ok
+                              (ctor Nil))))))))
+                (let
+                  (ctor Cons
+                    (fields
+                      (field_pat
+                        (wildcard))
+                      (field_pat
+                        (wildcard))))
+                  (name held))
+                (let
                   (tuple
-                    (field_pat
-                      (name heap))
-                    (field_pat
-                      (name popped)))
+                    (field_pat stack
+                      (name left)))
                   (call
                     (name pop)
                     (arg
-                      (name heap))
-                    (arg
-                      (name pile))))
-                (let
-                  (ctor ok
-                    (field_pat
-                      (tuple
-                        (field_pat
-                          (wildcard))
-                        (field_pat
-                          (name same))
-                        (field_pat
-                          (name rest))
-                        (field_pat tail
-                          (name tail)))))
-                  (name popped)
-                  (else
-                    (branch
-                      (ctor error
-                        (field_pat
-                          (tuple
-                            (field_pat
-                              (name pile))
-                            (field_pat
-                              (name empty)))))
-                      (block
-                        (let
-                          (name refl)
-                          (name empty))
-                        (let
-                          (ctor stack
-                            (field_pat
-                              (wildcard))
-                            (field_pat
-                              (ctor chain_end
-                                (field_pat
-                                  (wildcard)))))
-                          (name pile))
-                        (expr
-                          (name heap))))))
-                (let
-                  (name refl)
-                  (name same))
-                (expr
+                      (mut
+                        (name state)))
+                    (arg stack
+                      (call
+                        (ctor Stack)
+                        (arg head
+                          (call
+                            (ctor Some)
+                            (arg value
+                              (name p))))
+                        (arg head_ok
+                          (name held))))
+                    (arg A
+                      (name A))))
+                (tail
                   (call
-                    (name drain)
-                    (arg
-                      (name heap))
-                    (arg
-                      (name tail))
-                    (arg
-                      (name rest))))))))))))
+                    (self_fn)
+                    (arg stack
+                      (name left))))))))))))
+(def (pub) free
+  (function
+    (binder id
+      (type
+        (name Region)))
+    (binder stack
+      (type
+        (call
+          (name Stack)
+          (arg
+            (ctor Nil))
+          (arg
+            (name id)))))
+    (body
+      (block
+        (let
+          (ctor Stack
+            (fields
+              (field_pat
+                (name head))
+              (field_pat head_ok
+                (name held))))
+          (name stack))
+        (let
+          (ctor None)
+          (name head)
+          (else
+            (branch
+              (ctor Some
+                (fields
+                  (field_pat value
+                    (name p))))
+              (block
+                (tail
+                  (match
+                    (name held)))))))))))

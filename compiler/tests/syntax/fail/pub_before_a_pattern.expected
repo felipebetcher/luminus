@@ -1,0 +1,7 @@
+error[LUS0001]: syntax error: `pub` goes before each name
+ --> compiler/tests/syntax/fail/pub_before_a_pattern.lus:6:1
+  |
+6 | pub (Ptr, Heap) = std.memory;   //~ ERROR LUS0001 `pub` goes before each name
+  | ^^^
+  = found: `pub`
+1 error

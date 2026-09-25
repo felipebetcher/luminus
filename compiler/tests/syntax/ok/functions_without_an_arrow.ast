@@ -1,0 +1,71 @@
+(def (pub) report
+  (function
+    (binder host
+      (type
+        (ref
+          (name Host))))
+    (binder code
+      (type
+        (name u64)))
+    (body
+      (block
+        (expr
+          (call
+            (name puts)
+            (arg
+              (ref
+                (name host)))
+            (arg text
+              (str "done"))))
+        (expr
+          (call
+            (name exit)
+            (arg
+              (ref
+                (name host)))
+            (arg status
+              (name code))))))))
+(def (pub) start
+  (function
+    (label begin)
+    (body
+      (block
+        (let
+          (name again)
+          (function
+            (binder host
+              (type
+                (ref
+                  (name Host))))
+            (body
+              (block
+                (expr
+                  (call
+                    (name begin)))))))))))
+(def (pub) one
+  (function
+    (result
+      (name u64))
+    (body
+      (block
+        (tail
+          (number 1))))))
+(def (pub) Unary
+  (function
+    (binder a
+      (type
+        (name u64)))
+    (result
+      (name u64))))
+(def (pub) Action
+  (function
+    (binder host
+      (type
+        (ref
+          (name Host))))))
+(def (pub) Thunk
+  (function))
+(def (pub) Make
+  (function
+    (result
+      (name u64))))

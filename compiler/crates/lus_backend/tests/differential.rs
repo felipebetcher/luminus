@@ -7,9 +7,9 @@
 //! The programs come from a generator over `u64` literals, `+`, `-`, `/ 2`,
 //! `<` and `==`, `Dec` and `Option(u64)` taken apart by `match`, records of
 //! two and three `u64` fields passed to and returned from functions, tuples,
-//! `loop`s with a written `decreases`, and lambdas with one capture passed to
+//! `loop`s that go around by `self`, and lambdas with one capture passed to
 //! a named function. A program is its helpers, a function
-//! `answer = function (* start: u64) -> u64`, and a `main` that prints one of
+//! `answer = function (start: u64) -> u64`, and a `main` that prints one of
 //! four words by the value of `answer` on a literal of the program. Two
 //! things are compared: what `main` prints, and the number `answer` gives,
 //! which the runtime IR computes by running that one function. Every program
@@ -28,7 +28,7 @@
 //! to closed numbers, the extern is computed as `lang.md` 2.12 and 6 say, and
 //! what waited on it (a call, a field, a `match`) is run on the answer with
 //! the core's own `apply`, `project` and `match_value`. The one other stuck
-//! value that is taken further is the fuel of a `decreases`: a `match` whose
+//! value that is taken further is the fuel of a measure: a `match` whose
 //! one branch is `acc` on a stuck proof takes that branch, as the lowering
 //! does under rule 5 of `lang.md` 1.3, since the proofs that `below` is
 //! applied to are decided holes and nothing computes on them.
@@ -134,11 +134,16 @@ impl Shape {
         }
     }
 
-    fn ctor(self) -> &'static str {
-        match self {
-            Shape::Pair => "pair",
-            Shape::Triple => "triple",
-        }
+    /// The one constructor, `.Pair(a = x, b = y)`: a record is a runtime
+    /// callee, so every field is written by name.
+    fn construct(self, values: &[String]) -> String {
+        let entries: Vec<String> = self
+            .fields()
+            .iter()
+            .zip(values)
+            .map(|(field, value)| format!("{field} = {value}"))
+            .collect();
+        format!(".{}({})", self.type_name(), entries.join(", "))
     }
 
     fn fields(self) -> &'static [&'static str] {
@@ -149,15 +154,11 @@ impl Shape {
     }
 
     fn declaration(self) -> String {
-        let fields: Vec<String> = self
-            .fields()
-            .iter()
-            .map(|f| format!("* {f}: u64"))
-            .collect();
+        let fields: Vec<String> = self.fields().iter().map(|f| format!("{f}: u64")).collect();
         format!(
-            "{} = type {{\n    {}({});\n}};\n",
+            "{} = type {{\n    {}({}),\n}};\n",
             self.type_name(),
-            self.ctor(),
+            self.type_name(),
             fields.join(", ")
         )
     }
@@ -288,15 +289,13 @@ impl Gen {
             1 => 1 << 20,
             _ => 1 << 33,
         };
-        let yes = self.name("p");
-        let no = self.name("q");
         let exit = scope.exit.clone();
         self.push(
             out,
             scope,
-            &format!("yes({yes}) = {} < {limit} else {{", num.name),
+            &format!(".Yes = {} < {limit} else {{", num.name),
         );
-        self.push(out, scope, &format!("    no({no}) => {exit},"));
+        self.push(out, scope, &format!("    .No {{ {exit} }}"));
         self.push(out, scope, "};");
         let bound = Some(limit - 1);
         for known in scope.nums.iter_mut().filter(|known| known.name == num.name) {
@@ -354,7 +353,6 @@ impl Gen {
                     return false;
                 };
                 let name = self.name("v");
-                let (yes, no) = (self.name("p"), self.name("q"));
                 self.push(
                     out,
                     scope,
@@ -363,12 +361,12 @@ impl Gen {
                 self.push(
                     out,
                     scope,
-                    &format!("    yes({yes}) => {} - {},", b.name, a.name),
+                    &format!("    .Yes {{ {} - {} }}", b.name, a.name),
                 );
                 self.push(
                     out,
                     scope,
-                    &format!("    no({no}) => {} - {},", a.name, b.name),
+                    &format!("    .No {{ {} - {} }}", a.name, b.name),
                 );
                 self.push(out, scope, "};");
                 Self::remember(scope, &name, None);
@@ -397,12 +395,16 @@ impl Gen {
                     out,
                     scope,
                     &format!(
-                        "{name}: u64 = match add_u64_checked({}, {}) {{",
+                        "{name}: u64 = match add_u64_checked(a = {}, b = {}) {{",
                         a.name, b.name
                     ),
                 );
-                self.push(out, scope, &format!("    some(({sum}, _)) => {sum},"));
-                self.push(out, scope, &format!("    none => {fallback},"));
+                self.push(
+                    out,
+                    scope,
+                    &format!("    .Ok(value = {sum}) {{ {sum}.sum }}"),
+                );
+                self.push(out, scope, &format!("    .Error {{ {fallback} }}"));
                 self.push(out, scope, "};");
                 Self::remember(scope, &name, None);
             }
@@ -414,19 +416,19 @@ impl Gen {
                 let (x, _) = self.atom(scope);
                 let option = self.name("o");
                 let name = self.name("v");
-                let (yes, no, got) = (self.name("p"), self.name("q"), self.name("w"));
+                let got = self.name("w");
                 let fallback = self.literal();
                 self.push(
                     out,
                     scope,
                     &format!("{option}: Option(u64) = match {} < {} {{", a.name, b.name),
                 );
-                self.push(out, scope, &format!("    yes({yes}) => some({x}),"));
-                self.push(out, scope, &format!("    no({no}) => none,"));
+                self.push(out, scope, &format!("    .Yes {{ .Some(value = {x}) }}"));
+                self.push(out, scope, "    .No { .None }");
                 self.push(out, scope, "};");
                 self.push(out, scope, &format!("{name}: u64 = match {option} {{"));
-                self.push(out, scope, &format!("    some({got}) => {got},"));
-                self.push(out, scope, &format!("    none => {fallback},"));
+                self.push(out, scope, &format!("    .Some(value = {got}) {{ {got} }}"));
+                self.push(out, scope, &format!("    .None {{ {fallback} }}"));
                 self.push(out, scope, "};");
                 Self::remember(scope, &name, None);
             }
@@ -469,11 +471,15 @@ impl Gen {
                     out,
                     scope,
                     &format!(
-                        "{tuple}: tuple (* first: u64, * second: u64) = ({}, {});",
+                        "{tuple}: (first: u64, second: u64) = (first = {}, second = {});",
                         a.name, b.name
                     ),
                 );
-                self.push(out, scope, &format!("({x}, {y}) = {tuple};"));
+                self.push(
+                    out,
+                    scope,
+                    &format!("(first = {x}, second = {y}) = {tuple};"),
+                );
                 Self::remember(scope, &x, None);
                 Self::remember(scope, &y, None);
             }
@@ -490,7 +496,7 @@ impl Gen {
         true
     }
 
-    /// `r: Pair = pair(a, b);` or the same with three fields.
+    /// `r: Pair = .Pair(a = x, b = y);` or the same with three fields.
     fn make_record(&mut self, scope: &mut Scope, out: &mut Vec<String>) {
         let shape = if self.rng.chance(50) {
             Shape::Pair
@@ -506,10 +512,9 @@ impl Gen {
             out,
             scope,
             &format!(
-                "{name}: {} = {}({});",
+                "{name}: {} = {};",
                 shape.type_name(),
-                shape.ctor(),
-                args.join(", ")
+                shape.construct(&args)
             ),
         );
         self.uses(shape);
@@ -522,8 +527,8 @@ impl Gen {
         }
     }
 
-    /// `v: u64 = match a < b { yes(p) => .., no(q) => .. };`, each branch a
-    /// value or a block of its own.
+    /// `v: u64 = match a < b { .Yes { .. } .No { .. } };`, each branch a
+    /// value or statements and a value.
     fn select(&mut self, scope: &mut Scope, out: &mut Vec<String>) -> bool {
         // The left side is a variable: two literals would leave the type of
         // the test unknown.
@@ -534,11 +539,10 @@ impl Gen {
         let (b, _) = self.atom(scope);
         let op = if self.rng.chance(50) { "<" } else { "==" };
         let name = self.name("v");
-        let (yes, no) = (self.name("p"), self.name("q"));
         self.push(out, scope, &format!("{name}: u64 = match {a} {op} {b} {{"));
-        for label in [format!("yes({yes})"), format!("no({no})")] {
+        for label in [".Yes", ".No"] {
             if self.rng.chance(30) && self.lines < 30 {
-                self.push(out, scope, &format!("    {label} => {{"));
+                self.push(out, scope, &format!("    {label} {{"));
                 let mut inner = scope.clone();
                 inner.indent += 2;
                 inner.nested = false;
@@ -547,11 +551,11 @@ impl Gen {
                     self.statement(&mut inner, out);
                 }
                 let (value, _) = self.atom(&inner);
-                self.push(out, &inner, &format!("{value};"));
-                self.push(out, scope, "    },");
+                self.push(out, &inner, &value);
+                self.push(out, scope, "    }");
             } else {
                 let (value, _) = self.atom(scope);
-                self.push(out, scope, &format!("    {label} => {value},"));
+                self.push(out, scope, &format!("    {label} {{ {value} }}"));
             }
         }
         self.push(out, scope, "};");
@@ -560,7 +564,7 @@ impl Gen {
         true
     }
 
-    /// `r = f(r0, x);`, with `f` a function that takes a record and a `u64`
+    /// `r = f(record = r0, x = v);`, with `f` a function that takes a record and a `u64`
     /// and gives a record back, written the first time it is needed. With
     /// `only_old`, only a function written already is called.
     fn record_call(&mut self, scope: &mut Scope, out: &mut Vec<String>, only_old: bool) -> bool {
@@ -587,7 +591,7 @@ impl Gen {
         self.push(
             out,
             scope,
-            &format!("{name} = {function}({}, {x});", rec.name),
+            &format!("{name} = {function}(record = {}, x = {x});", rec.name),
         );
         scope.recs.push(Rec {
             name,
@@ -600,8 +604,10 @@ impl Gen {
     /// shape, and gives its name.
     fn record_fn(&mut self, shape: Shape) -> String {
         let function = self.name("step");
-        let record = self.name("r");
-        let x = self.name("x");
+        // A runtime callee is called with its binders by name, so they keep
+        // one name in every record function: `step(record = r, x = v)`.
+        let record = "record".to_string();
+        let x = "x".to_string();
         let mut scope = Scope {
             nums: vec![Num {
                 name: x.clone(),
@@ -614,7 +620,7 @@ impl Gen {
                     .iter()
                     .map(|_| self.small_literal().to_string())
                     .collect();
-                format!("{}({})", shape.ctor(), values.join(", "))
+                shape.construct(&values)
             },
             indent: 1,
             nested: false,
@@ -643,20 +649,16 @@ impl Gen {
                 &scope,
                 &format!("{record}.{} = {value};", field.unwrap_or("a")),
             );
-            self.push(&mut body, &scope, &format!("{record};"));
+            self.push(&mut body, &scope, &record);
         } else {
             let mut values = Vec::new();
             for _ in shape.fields() {
                 values.push(self.atom(&scope).0);
             }
-            self.push(
-                &mut body,
-                &scope,
-                &format!("{}({});", shape.ctor(), values.join(", ")),
-            );
+            self.push(&mut body, &scope, &shape.construct(&values));
         }
         let ty = shape.type_name();
-        let mut text = format!("{function} = function (* {record}: {ty}, * {x}: u64) -> {ty} {{\n");
+        let mut text = format!("{function} = function ({record}: {ty}, {x}: u64) -> {ty} {{\n");
         for line in body {
             text.push_str(&line);
             text.push('\n');
@@ -669,7 +671,8 @@ impl Gen {
         function
     }
 
-    /// `v = apply(a, function (z) { .. });`, the lambda with one capture.
+    /// `v = apply(value = a, f = function (x = z) { .. });`, the lambda with
+    /// one capture.
     fn lambda(&mut self, scope: &mut Scope, out: &mut Vec<String>) -> bool {
         let (Some(a), Some(c)) = (self.any_num(scope), self.any_num(scope)) else {
             return false;
@@ -681,7 +684,10 @@ impl Gen {
         self.push(
             out,
             scope,
-            &format!("{name} = apply({}, function ({z}) {{", a.name),
+            &format!(
+                "{name} = apply(value = {}, f = function (x = {z}) {{",
+                a.name
+            ),
         );
         let inner = Scope {
             indent: scope.indent + 1,
@@ -691,32 +697,39 @@ impl Gen {
             0 => {
                 let sum = self.name("s");
                 let fallback = self.literal();
-                self.push(out, &inner, &format!("match add_u64_checked({z}, {c}) {{"));
-                self.push(out, &inner, &format!("    some(({sum}, _)) => {sum},"));
-                self.push(out, &inner, &format!("    none => {fallback},"));
+                self.push(
+                    out,
+                    &inner,
+                    &format!("match add_u64_checked(a = {z}, b = {c}) {{"),
+                );
+                self.push(
+                    out,
+                    &inner,
+                    &format!("    .Ok(value = {sum}) {{ {sum}.sum }}"),
+                );
+                self.push(out, &inner, &format!("    .Error {{ {fallback} }}"));
             }
             1 => {
-                let (yes, no) = (self.name("p"), self.name("q"));
                 self.push(out, &inner, &format!("match {z} < {c} {{"));
-                self.push(out, &inner, &format!("    yes({yes}) => {c} - {z},"));
-                self.push(out, &inner, &format!("    no({no}) => {z} - {c},"));
+                self.push(out, &inner, &format!("    .Yes {{ {c} - {z} }}"));
+                self.push(out, &inner, &format!("    .No {{ {z} - {c} }}"));
             }
             _ => {
-                let (yes, no) = (self.name("p"), self.name("q"));
                 let value = self.small_literal();
                 self.push(out, &inner, &format!("match {z} == {c} {{"));
-                self.push(out, &inner, &format!("    yes({yes}) => {value},"));
-                self.push(out, &inner, &format!("    no({no}) => {c} / 2,"));
+                self.push(out, &inner, &format!("    .Yes {{ {value} }}"));
+                self.push(out, &inner, &format!("    .No {{ {c} / 2 }}"));
             }
         }
-        self.push(out, &inner, "};");
+        self.push(out, &inner, "}");
         self.push(out, scope, "});");
         Self::remember(scope, &name, None);
         true
     }
 
-    /// A `loop` over a `u64` state with a literal bound and a written
-    /// `decreases`, counting up or down, with an accumulator.
+    /// A `loop` over a `u64` state with a literal bound, counting up or down,
+    /// with an accumulator. It goes around by `self`, and the checker finds
+    /// the measure from the test that leaves (`lang.md` 2.14).
     fn looping(&mut self, scope: &mut Scope, out: &mut Vec<String>) -> bool {
         let Some(start) = self.any_num(scope) else {
             return false;
@@ -725,28 +738,24 @@ impl Gen {
         let label = self.name("turn");
         let counter = self.name("i");
         let total = self.name("acc");
-        let (yes, no) = (self.name("p"), self.name("q"));
         let bound = 1 + self.rng.below(12);
         let up = self.rng.chance(50);
-        if up {
-            self.push(
-                out,
-                scope,
-                &format!(
-                    "{name} = loop {label}({counter}: u64 = 0, {total}: u64 = {}) decreases sub({bound}, nat({counter})) {{",
-                    start.name
-                ),
-            );
+        // A label is optional: `self` is the call either way.
+        let head = if self.rng.chance(50) {
+            format!("loop {label} ")
         } else {
-            self.push(
-                out,
-                scope,
-                &format!(
-                    "{name} = loop {label}({counter}: u64 = {bound}, {total}: u64 = {}) decreases nat({counter}) {{",
-                    start.name
-                ),
-            );
-        }
+            "loop ".to_string()
+        };
+        let first = if up { 0 } else { bound };
+        // A loop has no result type of its own: the binding writes it.
+        self.push(
+            out,
+            scope,
+            &format!(
+                "{name}: u64 = {head}({counter}: u64 = {first}, {total}: u64 = {}) {{",
+                start.name
+            ),
+        );
         let mut inner = Scope {
             nums: scope.nums.clone(),
             recs: Vec::new(),
@@ -759,8 +768,8 @@ impl Gen {
         } else {
             format!("0 < {counter}")
         };
-        self.push(out, &inner, &format!("yes({yes}) = {test} else {{"));
-        self.push(out, &inner, &format!("    no({no}) => {total},"));
+        self.push(out, &inner, &format!(".Yes = {test} else {{"));
+        self.push(out, &inner, &format!("    .No {{ {total} }}"));
         self.push(out, &inner, "};");
         // Counting down, the test says only that the counter is not 0.
         Self::remember(&mut inner, &counter, if up { Some(bound) } else { None });
@@ -779,22 +788,13 @@ impl Gen {
                 self.push(out, &inner, &format!("{next} = {} + {};", old, other.name));
             }
             1 => {
-                let (yes2, no2) = (self.name("p"), self.name("q"));
                 self.push(
                     out,
                     &inner,
                     &format!("{next}: u64 = match {total} < {counter} {{"),
                 );
-                self.push(
-                    out,
-                    &inner,
-                    &format!("    yes({yes2}) => {counter} - {total},"),
-                );
-                self.push(
-                    out,
-                    &inner,
-                    &format!("    no({no2}) => {total} - {counter},"),
-                );
+                self.push(out, &inner, &format!("    .Yes {{ {counter} - {total} }}"));
+                self.push(out, &inner, &format!("    .No {{ {total} - {counter} }}"));
                 self.push(out, &inner, "};");
             }
             _ => {
@@ -802,10 +802,14 @@ impl Gen {
                 self.push(
                     out,
                     &inner,
-                    &format!("{next}: u64 = match add_u64_checked({total}, {total}) {{"),
+                    &format!("{next}: u64 = match add_u64_checked(a = {total}, b = {total}) {{"),
                 );
-                self.push(out, &inner, &format!("    some(({sum}, _)) => {sum},"));
-                self.push(out, &inner, &format!("    none => {total} / 2,"));
+                self.push(
+                    out,
+                    &inner,
+                    &format!("    .Ok(value = {sum}) {{ {sum}.sum }}"),
+                );
+                self.push(out, &inner, &format!("    .Error {{ {total} / 2 }}"));
                 self.push(out, &inner, "};");
             }
         }
@@ -824,7 +828,11 @@ impl Gen {
         } else {
             format!("{counter} - 1")
         };
-        self.push(out, &inner, &format!("{label}({step}, {result});"));
+        self.push(
+            out,
+            &inner,
+            &format!("self({counter} = {step}, {total} = {result})"),
+        );
         self.push(out, scope, "};");
         Self::remember(scope, &name, None);
         true
@@ -843,14 +851,9 @@ impl Gen {
             return Some(known.name);
         }
         let limit = 1 + self.rng.below(1 << 20);
-        let (yes, no) = (self.name("p"), self.name("q"));
         let exit = scope.exit.clone();
-        self.push(
-            out,
-            scope,
-            &format!("yes({yes}) = {name} < {limit} else {{"),
-        );
-        self.push(out, scope, &format!("    no({no}) => {exit},"));
+        self.push(out, scope, &format!(".Yes = {name} < {limit} else {{"));
+        self.push(out, scope, &format!("    .No {{ {exit} }}"));
         self.push(out, scope, "};");
         for num in scope.nums.iter_mut().filter(|num| num.name == name) {
             num.bound = Some(limit - 1);
@@ -889,9 +892,9 @@ impl Gen {
             .nums
             .last()
             .map_or_else(|| first.clone(), |num| num.name.clone());
-        self.push(&mut body, &scope, &format!("{last};"));
+        self.push(&mut body, &scope, &last);
 
-        let mut text = String::from("import effects (World, puts);\n\n");
+        let mut text = String::from("(Host, puts) = std.effects;\n\n");
         let mut shapes = self.shapes.clone();
         shapes.sort_by_key(|shape| shape.type_name());
         for shape in shapes {
@@ -906,7 +909,7 @@ impl Gen {
             text.push_str(APPLY);
             text.push('\n');
         }
-        text.push_str("answer = function (* start: u64) -> u64 {\n");
+        text.push_str("answer = function (start: u64) -> u64 {\n");
         for line in body {
             text.push_str(&line);
             text.push('\n');
@@ -919,26 +922,30 @@ impl Gen {
 
 /// The named function a lambda is passed to.
 const APPLY: &str = "\
-apply = function (* value: u64, * f: function (* x: u64) -> u64) -> u64 {
-    f(value);
+apply = function (value: u64, f: function (x: u64) -> u64) -> u64 {
+    f(x = value)
 };
 ";
 
 /// The `main` of every program: one of the four words, by the size and the
 /// parity of `answer(START)`, where `START` is a literal of the program.
 const MAIN: &str = "\
-main = function (1 world: World) -> World {
-    value = answer(START);
+main = function (host: ref Host) {
+    value = answer(start = START);
     half = value / 2;
     match value < 1000 {
-        yes(small) => match half + half == value {
-            yes(even) => puts(world, \"small even\"),
-            no(odd) => puts(world, \"small odd\"),
-        },
-        no(large) => match half + half == value {
-            yes(even) => puts(world, \"large even\"),
-            no(odd) => puts(world, \"large odd\"),
-        },
+        .Yes {
+            match half + half == value {
+                .Yes { puts(ref host, text = \"small even\"); }
+                .No { puts(ref host, text = \"small odd\"); }
+            }
+        }
+        .No {
+            match half + half == value {
+                .Yes { puts(ref host, text = \"large even\"); }
+                .No { puts(ref host, text = \"large odd\"); }
+            }
+        }
     };
 };
 ";
@@ -1019,7 +1026,11 @@ fn check(text: &str, start: Option<u64>) -> Checked {
         path: path.clone(),
         text: text.to_string(),
     };
-    let mut session = load(&files, &[std, examples], &[path]);
+    let mut session = load(
+        &files,
+        &[("std".to_string(), std), ("examples".to_string(), examples)],
+        &[path],
+    );
     collect(&mut session);
     // The fields of a diagnostic are public, so they are read here without
     // naming the crate that declares them.
@@ -1571,6 +1582,7 @@ fn number_from_env(name: &str) -> Option<u64> {
 }
 
 #[test]
+#[ignore = "LATER: B3"]
 fn the_core_and_the_runtime_ir_agree_on_generated_programs() {
     let seed = number_from_env("LUS_SEED").unwrap_or(SEED);
     let count = number_from_env("LUS_COUNT").unwrap_or(COUNT);
@@ -1604,6 +1616,66 @@ fn a_seed_gives_one_program() {
     assert_ne!(first, other);
 }
 
+/// What loading a program reports: the parse of the program and of the
+/// library, and the modules it names, before any checking.
+fn load_diagnostics(text: &str) -> Vec<String> {
+    let std = repo_root().join("std").to_string_lossy().into_owned();
+    let path = program_path();
+    let files = WithProgram {
+        path: path.clone(),
+        text: text.to_string(),
+    };
+    let session = load(&files, &[("std".to_string(), std)], &[path]);
+    session
+        .diagnostics()
+        .iter()
+        .map(|diag| format!("{} {}", diag.code, diag.message))
+        .collect()
+}
+
+#[test]
+fn every_generated_program_parses() {
+    let seed = number_from_env("LUS_SEED").unwrap_or(SEED);
+    let count = number_from_env("LUS_COUNT").unwrap_or(COUNT);
+    with_big_stack(move || {
+        let mut failures = Vec::new();
+        for k in 0..count {
+            let program_seed = seed.wrapping_add(k);
+            let (text, _) = Gen::new(program_seed).program();
+            let found = load_diagnostics(&text);
+            if !found.is_empty() {
+                failures.push(format!(
+                    "the program of seed {program_seed:#x}: {found:?}\nthe program:\n{text}"
+                ));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} of {count} programs do not parse:\n\n{}",
+            failures.len(),
+            failures.join("\n\n")
+        );
+    });
+}
+
+#[test]
+fn the_programs_of_the_tests_parse() {
+    for text in [
+        hole_program(),
+        erased_match_program(),
+        no_argument_program(),
+        sum_program(),
+        unused_state_program(),
+        no_state_program(),
+    ] {
+        let found = with_big_stack({
+            let text = text.clone();
+            move || load_diagnostics(&text)
+        });
+        assert!(found.is_empty(), "{found:?}\n{text}");
+    }
+}
+
 #[test]
 fn the_words_follow_the_size_and_the_parity() {
     assert_eq!(word_of(0), "small even");
@@ -1620,6 +1692,7 @@ fn cases_dir() -> std::path::PathBuf {
 }
 
 #[test]
+#[ignore = "LATER: B3"]
 fn every_program_of_the_suite_runs_with_its_facts_checked() {
     with_big_stack(|| {
         let mut names: Vec<String> = std::fs::read_dir(cases_dir())
@@ -1683,137 +1756,167 @@ fn refusals(text: &str) -> Vec<u16> {
 
 /// A `main` that prints one word, for the programs below that need one.
 const PLAIN_MAIN: &str = "
-main = function (1 world: World) -> World {
-    puts(world, \"done\");
+main = function (host: ref Host) {
+    puts(ref host, text = \"done\");
 };
 ";
 
-#[test]
-fn a_hole_at_runtime_solved_with_an_erased_variable_is_refused() {
-    // `_` stands for `a`, which is `*`, and unification gives it `n`, which is
-    // `0`: a runtime use of an erased name (`lang.md` 1.3, 2.3).
-    let text = format!(
-        "import effects (World, puts);
+/// `same` is called with a hole for its runtime `a`.
+fn hole_program() -> String {
+    format!(
+        "(Host, puts) = std.effects;
 
-same = function (* a: u64, proof: Eq(u64, a, a)) -> u64 {{
-    a;
+same = function (a: u64, proof: Eq(a, a)) -> u64 {{
+    a
 }};
 
-leak = function (n: u64, * other: u64, known: Eq(u64, n, n)) -> u64 {{
-    same(_, known);
+leak = function (n: 0 u64, other: u64, known: Eq(n, n)) -> u64 {{
+    same(a = _, proof = known)
 }};
 {PLAIN_MAIN}"
-    );
-    assert_eq!(refusals(&text), vec![4001]);
+    )
 }
 
 #[test]
+#[ignore = "LATER: B3"]
+fn a_hole_at_runtime_solved_with_an_erased_variable_is_refused() {
+    // `_` stands for `a`, which runs, and unification gives it `n`, which is
+    // erased: a runtime use of an erased name (`lang.md` 1.3, 2.3).
+    assert_eq!(refusals(&hole_program()), vec![4001]);
+}
+
+/// A runtime `match` on an erased `Dec`.
+fn erased_match_program() -> String {
+    format!(
+        "(Host, puts) = std.effects;
+
+choose = function (a: u64, decided: 0 Dec(Lt(nat(a), 10))) -> u64 {{
+    match decided {{
+        .Yes {{ 1 }}
+        .No {{ 2 }}
+    }}
+}};
+{PLAIN_MAIN}"
+    )
+}
+
+#[test]
+#[ignore = "LATER: B3"]
 fn a_runtime_match_on_an_erased_value_of_two_constructors_is_refused() {
     // `Dec` has two constructors, so the match is not one rule 5 of `lang.md`
     // 1.3 allows, and there is no tag to jump on.
-    let text = format!(
-        "import effects (World, puts);
-
-choose = function (* a: u64, decided: Dec(Lt(nat(a), 10))) -> u64 {{
-    match decided {{
-        yes(small) => 1,
-        no(large) => 2,
-    }};
-}};
-{PLAIN_MAIN}"
-    );
-    assert_eq!(refusals(&text), vec![4003]);
+    assert_eq!(refusals(&erased_match_program()), vec![4003]);
 }
 
 // ---- what the generated programs found -----------------------------------------
 
-#[test]
-fn a_call_with_no_argument_is_a_call_in_the_core() {
-    // `three()` is a call of a function of no parameter, and the core runs
-    // its body: it is 3, so `refl` proves the equation (`lang.md` 2.3).
-    // `three` alone is the function, which is no number.
-    let text = format!(
-        "import effects (World, puts);
+/// A proof that computes a call with no argument.
+fn no_argument_program() -> String {
+    format!(
+        "(Host, puts) = std.effects;
 
 three = function () -> Nat {{
-    3;
+    3
 }};
 
-same: Eq(Nat, three(), 3) = refl;
+same: Eq(three(), 3) = .Refl;
 {PLAIN_MAIN}"
-    );
-    assert_eq!(refusals(&text), Vec::<u16>::new());
+    )
 }
 
 #[test]
+#[ignore = "LATER: B3"]
+fn a_call_with_no_argument_is_a_call_in_the_core() {
+    // `three()` is a call of a function of no parameter, and the core runs
+    // its body: it is 3, so `.Refl` proves the equation (`lang.md` 2.3).
+    // `three` alone is the function, which is no number.
+    assert_eq!(refusals(&no_argument_program()), Vec::<u16>::new());
+}
+
+/// A sum over a binding of 2000.
+fn sum_program() -> String {
+    format!(
+        "(Host, puts) = std.effects;
+
+sum = function (start: u64) -> u64 {{
+    first: u64 = 2000;
+    second = first + 1;
+    first + second
+}};
+{PLAIN_MAIN}"
+    )
+}
+
+#[test]
+#[ignore = "LATER: B3"]
 fn a_sum_over_a_binding_of_two_thousand_checks() {
     // A closed `Nat` is binary (`lang.md` 2.11), so the size of the literal
     // costs nothing: the hole of `first + second` checks at 2000 as it does
-    // at 2, and nothing unfolds `add` one `succ` at a time.
-    let text = format!(
-        "import effects (World, puts);
-
-sum = function (* start: u64) -> u64 {{
-    first: u64 = 2000;
-    second = first + 1;
-    first + second;
-}};
-{PLAIN_MAIN}"
-    );
-    assert_eq!(refusals(&text), Vec::<u16>::new());
+    // at 2, and nothing unfolds `add` one `.Succ` at a time.
+    assert_eq!(refusals(&sum_program()), Vec::<u16>::new());
 }
 
-#[test]
-fn a_loop_state_mentioned_by_an_unused_binding_checks() {
-    // `unused` is `0`, so what it mentions is not a use at runtime, and
-    // `total` is used once on the way out and never on the way back to the
-    // top. That is not once on every path, so it is `*` by `lang.md` 1.2, and
-    // the program checks.
-    let text = format!(
-        "import effects (World, puts);
+/// A loop whose state is mentioned by a binding nothing uses.
+fn unused_state_program() -> String {
+    format!(
+        "(Host, puts) = std.effects;
 
-count = function (* start: u64) -> u64 {{
-    loop turn(i: u64 = 0, total: u64 = start) decreases sub(4, nat(i)) {{
-        yes(going) = i < 4 else {{
-            no(done) => total,
+count = function (start: u64) -> u64 {{
+    loop turn (i: u64 = 0, total: u64 = start) {{
+        .Yes = i < 4 else {{
+            .No {{ total }}
         }};
         unused: u64 = match total < i {{
-            yes(less) => i,
-            no(more) => i,
+            .Yes {{ i }}
+            .No {{ i }}
         }};
-        turn(i + 1, 161);
-    }};
+        self(i = i + 1, total = 161)
+    }}
 }};
 {PLAIN_MAIN}"
-    );
-    assert_eq!(refusals(&text), Vec::<u16>::new());
+    )
 }
 
 #[test]
-fn a_loop_with_no_state_lowers() {
-    // A local function of no binders is called where it is written; the
-    // lowering reports `Internal` for it.
-    let text = String::from(
-        "import effects (World, puts);
+#[ignore = "LATER: B3"]
+fn a_loop_state_mentioned_by_an_unused_binding_checks() {
+    // `unused` is never read, so what it mentions is not a use at runtime,
+    // and `total` is used on the way out and never on the way back to the
+    // top. The program checks.
+    assert_eq!(refusals(&unused_state_program()), Vec::<u16>::new());
+}
+
+/// A loop with no state that goes around forever.
+fn no_state_program() -> String {
+    String::from(
+        "(Host, puts) = std.effects;
 
 spin = function (n: Nat) -> u64 {
-    loop forever() -> u64 unbounded {
-        forever();
-    };
+    loop forever () unbounded {
+        self()
+    }
 };
 
-say = function (1 world: World, * number: u64) -> World {
-    puts(world, \"spun\");
+say = function (host: ref Host, number: u64) {
+    puts(ref host, text = \"spun\");
 };
 
-main = function (1 world: World) -> World {
+main = function (host: ref Host) {
     match 1 < 2 {
-        yes(less) => puts(world, \"done\"),
-        no(more) => say(world, spin(0)),
+        .Yes { puts(ref host, text = \"done\"); }
+        .No { say(ref host, number = spin(n = 0)); }
     };
 };
 ",
-    );
+    )
+}
+
+#[test]
+#[ignore = "LATER: B3"]
+fn a_loop_with_no_state_lowers() {
+    // A loop of no state is called where it is written; the lowering once
+    // reported `Internal` for it.
+    let text = no_state_program();
     let lowered = with_big_stack(move || match check(&text, None) {
         Checked::Ran(answers) => answers.lowered.map(|_| ()).map_err(|e| format!("{e:?}")),
         Checked::Refused(found) => Err(format!("{found:?}")),

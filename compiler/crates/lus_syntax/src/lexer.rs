@@ -118,6 +118,8 @@ impl Lexer<'_> {
                 b')' => self.punctuation(TokenKind::RParen, 1),
                 b'{' => self.punctuation(TokenKind::LBrace, 1),
                 b'}' => self.punctuation(TokenKind::RBrace, 1),
+                b'[' => self.punctuation(TokenKind::LBracket, 1),
+                b']' => self.punctuation(TokenKind::RBracket, 1),
                 b',' => self.punctuation(TokenKind::Comma, 1),
                 b':' => self.punctuation(TokenKind::Colon, 1),
                 b';' => self.punctuation(TokenKind::Semi, 1),
@@ -172,8 +174,8 @@ impl Lexer<'_> {
         self.push(kind, start);
     }
 
-    /// Takes a run of decimal digits. `12ab` is a number and then a name; the
-    /// parser is the one that reports it.
+    /// Takes a run of decimal digits. `12ab` is a number and then a name, and
+    /// the parser decides what the two mean together.
     fn number(&mut self) {
         let start = self.at;
         while let Some(byte) = self.byte(self.at) {
@@ -347,6 +349,8 @@ fn starts_a_token(c: char) -> bool {
             | ')'
             | '{'
             | '}'
+            | '['
+            | ']'
             | ','
             | ':'
             | ';'
@@ -426,12 +430,14 @@ mod tests {
     #[test]
     fn every_punctuation_has_its_kind() {
         assert_eq!(
-            clean("( ) { } , : ; . = == -> => * < + - /"),
+            clean("( ) { } [ ] , : ; . = == -> => * < + - /"),
             vec![
                 TokenKind::LParen,
                 TokenKind::RParen,
                 TokenKind::LBrace,
                 TokenKind::RBrace,
+                TokenKind::LBracket,
+                TokenKind::RBracket,
                 TokenKind::Comma,
                 TokenKind::Colon,
                 TokenKind::Semi,
@@ -513,21 +519,28 @@ mod tests {
             ("Type", TokenKind::KwType),
             ("type", TokenKind::KwTypeDef),
             ("function", TokenKind::KwFunction),
-            ("tuple", TokenKind::KwTuple),
             ("match", TokenKind::KwMatch),
             ("as", TokenKind::KwAs),
-            ("return", TokenKind::KwReturn),
             ("else", TokenKind::KwElse),
             ("loop", TokenKind::KwLoop),
-            ("decreases", TokenKind::KwDecreases),
             ("unbounded", TokenKind::KwUnbounded),
-            ("import", TokenKind::KwImport),
             ("pub", TokenKind::KwPub),
             ("extern", TokenKind::KwExtern),
-            ("axiom", TokenKind::KwAxiom),
+            ("self", TokenKind::KwSelf),
+            ("Self", TokenKind::KwSelfType),
+            ("const", TokenKind::KwConst),
+            ("ref", TokenKind::KwRef),
+            ("mut", TokenKind::KwMut),
         ];
         for (word, kind) in words {
             assert_eq!(clean(word), vec![kind], "{word}");
+        }
+    }
+
+    #[test]
+    fn a_word_that_is_no_longer_reserved_is_a_name() {
+        for word in ["tuple", "return", "decreases", "import", "axiom"] {
+            assert_eq!(clean(word), vec![TokenKind::Name], "{word}");
         }
     }
 
@@ -537,22 +550,69 @@ mod tests {
             "Typo",
             "typo",
             "junction",
-            "tupde",
             "batch",
             "is",
-            "retorn",
             "elso",
             "loot",
-            "decreasee",
             "unbounded_",
-            "impost",
             "pun",
             "extern_",
-            "axiom2",
+            "sel",
+            "Selff",
+            "konst",
+            "reff",
+            "mutt",
+            "Mut",
+            "Ref",
+            "Const",
         ];
         for word in near {
             assert_eq!(clean(word), vec![TokenKind::Name], "{word}");
         }
+    }
+
+    #[test]
+    fn case_tells_self_from_self_type() {
+        assert_eq!(
+            clean("self Self"),
+            vec![TokenKind::KwSelf, TokenKind::KwSelfType]
+        );
+    }
+
+    #[test]
+    fn brackets_are_tokens_of_their_own() {
+        assert_eq!(
+            clean("xs[i]"),
+            vec![
+                TokenKind::Name,
+                TokenKind::LBracket,
+                TokenKind::Name,
+                TokenKind::RBracket,
+            ]
+        );
+        assert_eq!(texts("[a;3]"), vec!["[", "a", ";", "3", "]"]);
+        assert_eq!(clean("[]"), vec![TokenKind::LBracket, TokenKind::RBracket]);
+        // A bracket ends a bad run, as every other punctuation does.
+        assert_eq!(
+            kinds("@[@]"),
+            vec![
+                TokenKind::Error,
+                TokenKind::LBracket,
+                TokenKind::Error,
+                TokenKind::RBracket,
+            ]
+        );
+    }
+
+    #[test]
+    fn an_ampersand_and_a_greater_than_start_no_token() {
+        assert_eq!(kinds("&x"), vec![TokenKind::Error, TokenKind::Name]);
+        assert_eq!(errors("&x"), vec![(2, Span::new(0, 1))]);
+        assert_eq!(
+            kinds("a > b"),
+            vec![TokenKind::Name, TokenKind::Error, TokenKind::Name,]
+        );
+        assert_eq!(errors("a > b"), vec![(2, Span::new(2, 3))]);
     }
 
     #[test]
@@ -567,7 +627,7 @@ mod tests {
 
     #[test]
     fn a_number_stops_at_a_letter() {
-        // `12ab` is a number and then a name. The parser reports it.
+        // `12ab` is a number and then a name, which the parser reads.
         assert_eq!(clean("12ab"), vec![TokenKind::Number, TokenKind::Name]);
         assert_eq!(texts("12ab"), vec!["12", "ab"]);
         assert_eq!(clean("0"), vec![TokenKind::Number]);
@@ -826,32 +886,79 @@ mod tests {
     }
 
     #[test]
-    fn a_binder_mark_is_a_number_and_a_star() {
+    fn a_mark_is_a_number_or_a_star_before_a_type() {
+        use TokenKind::*;
         assert_eq!(
-            clean("(1 x: A, * y: B, z: C)"),
+            clean("(x: 1 A, y: * B, n: 0 u64)"),
             vec![
-                TokenKind::LParen,
-                TokenKind::Number,
-                TokenKind::Name,
-                TokenKind::Colon,
-                TokenKind::Name,
-                TokenKind::Comma,
-                TokenKind::Star,
-                TokenKind::Name,
-                TokenKind::Colon,
-                TokenKind::Name,
-                TokenKind::Comma,
-                TokenKind::Name,
-                TokenKind::Colon,
-                TokenKind::Name,
-                TokenKind::RParen,
+                LParen, Name, Colon, Number, Name, Comma, Name, Colon, Star, Name, Comma, Name,
+                Colon, Number, Name, RParen,
+            ]
+        );
+        // `1ab` is a number and a name. What that means is the parser's.
+        assert_eq!(clean("1ab"), vec![Number, Name]);
+        assert_eq!(texts("1ab"), vec!["1", "ab"]);
+    }
+
+    #[test]
+    fn prefixes_lex_in_the_order_they_are_written() {
+        use TokenKind::*;
+        assert_eq!(
+            clean("* ref const f(x)"),
+            vec![Star, KwRef, KwConst, Name, LParen, Name, RParen]
+        );
+        assert_eq!(
+            clean("x: mut Vec(T) -> Vec(U)"),
+            vec![
+                Name, Colon, KwMut, Name, LParen, Name, RParen, Arrow, Name, LParen, Name, RParen,
             ]
         );
     }
 
     #[test]
+    fn every_new_spelling_lexes_with_no_error() {
+        use TokenKind::*;
+        let cases: [(&str, &[TokenKind]); 12] = [
+            (".Some(x)", &[Dot, Name, LParen, Name, RParen]),
+            ("Option.None", &[Name, Dot, Name]),
+            (
+                "(a: u64, b: u64 = 0)",
+                &[
+                    LParen, Name, Colon, Name, Comma, Name, Colon, Name, Eq, Number, RParen,
+                ],
+            ),
+            ("f(to = x)", &[Name, LParen, Name, Eq, Name, RParen]),
+            (
+                "[1, 2,]",
+                &[LBracket, Number, Comma, Number, Comma, RBracket],
+            ),
+            ("[0; n]", &[LBracket, Number, Semi, Name, RBracket]),
+            ("self(n) Self", &[KwSelf, LParen, Name, RParen, KwSelfType]),
+            ("match ref v {", &[KwMatch, KwRef, Name, LBrace]),
+            ("p as q", &[Name, KwAs, Name]),
+            (
+                "loop go () unbounded {",
+                &[KwLoop, Name, LParen, RParen, KwUnbounded, LBrace],
+            ),
+            (
+                "pub (a, pub b = c) = m;",
+                &[
+                    KwPub, LParen, Name, Comma, KwPub, Name, Eq, Name, RParen, Eq, Name, Semi,
+                ],
+            ),
+            (
+                "xs[i].f = v;",
+                &[Name, LBracket, Name, RBracket, Dot, Name, Eq, Name, Semi],
+            ),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(clean(text), expected.to_vec(), "{text:?}");
+        }
+    }
+
+    #[test]
     fn every_prefix_of_a_hard_text_ends_and_stays_inside_it() {
-        let text = "f(a, \"s\\q\\x4\") @\u{2014} // c\r\n 12 -> _ \"open\\";
+        let text = "f(a, \"s\\q\\x4\") @\u{2014} xs[1] &y // c\r\n 12 -> _ \"open\\";
         for cut in 0..=text.len() {
             let Some(head) = text.get(..cut) else {
                 // Not a character boundary, so there is no text to lex.

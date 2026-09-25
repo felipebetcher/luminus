@@ -24,7 +24,7 @@ use lus_core::value::{Env, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
-use lus_syntax::ast::{Arg, Ends, Expr, ExprId, FunctionId, Ident};
+use lus_syntax::ast::{Arg, Expr, ExprId, FunctionId, Ident};
 use lus_syntax::ast::{LoopData, LoopId, LoopState, Range};
 use lus_syntax::intern::Symbol;
 
@@ -119,7 +119,7 @@ fn loop_term(
     let level = ctx.fresh_level();
     let states = ctx
         .ast()
-        .map_or(Vec::new(), |ast| ast.loop_states(data.state).to_vec());
+        .map_or(Vec::new(), |ast| ast.loop_states(data.states).to_vec());
 
     // 1. The state, left to right: each type with the state before it in
     // scope, each first value in the scope outside the loop.
@@ -166,43 +166,42 @@ fn loop_term(
     // 2. The result type, with the state in scope.
     ctx.truncate_locals(outer);
     open_binders(ctx, &base, &declared)?;
-    let result = match data.result {
-        Some(written) => a_type(ctx, written, level, origin)?,
-        None => match expected {
-            // The expected type is no function of the state, so it is written
-            // out under the binders as it stands.
-            Some(expected) => ctx.quote(expected)?,
-            None => {
-                // A loop with no exit and no type leaves this unsolved, which
-                // is LUS2002 at the end of the definition (`lang.md` 2.14).
-                ctx.truncate_locals(outer);
-                let (_, ty) = ctx.fresh_type_meta(origin)?;
-                open_binders(ctx, &base, &declared)?;
-                ctx.quote(&ty)?
-            }
-        },
-    };
-
-    // 3. How it ends.
-    let (fuel, search) = match data.ends {
-        Ends::Unbounded => (None, None),
-        Ends::Decreases(written) => {
-            let head = Head {
-                self_name: Some(data.name.sym),
-                states: states.iter().map(|state| state.name.sym).collect(),
-                body: data.body,
-            };
-            let (built, search) = a_measure(ctx, written, &head, origin)?;
-            (Some(built), search)
+    // A loop writes no result type: it is the one its place asks for.
+    let result = match expected {
+        // The expected type is no function of the state, so it is written
+        // out under the binders as it stands.
+        Some(expected) => ctx.quote(expected)?,
+        None => {
+            // A loop with no exit and no type leaves this unsolved, which
+            // is LUS2002 at the end of the definition (`lang.md` 2.14).
+            ctx.truncate_locals(outer);
+            let (_, ty) = ctx.fresh_type_meta(origin)?;
+            open_binders(ctx, &base, &declared)?;
+            ctx.quote(&ty)?
         }
     };
+
+    // 3. How it ends. A loop that is not `unbounded` ends by a measure the
+    // checker finds, which it does not do yet.
+    if !data.unbounded {
+        ctx.truncate_locals(outer);
+        return Err(ElabError::not_implemented(
+            loc,
+            "a loop whose measure the checker finds",
+            "E4",
+        ));
+    }
+    let (fuel, search) = (None, None);
     ctx.truncate_locals(outer);
 
     let plan = Plan {
         origin,
         loc,
-        name: ctx.name(data.name.sym),
-        sym: Some(data.name.sym),
+        name: match data.label {
+            Some(label) => ctx.name(label.sym),
+            None => ctx.no_name(),
+        },
+        sym: data.label.map(|label| label.sym),
         kind: FixKind::Loop,
         declared,
         result,
@@ -217,12 +216,13 @@ fn loop_term(
     applied_fix(ctx, &plan, &base, &at_fix, &made, &firsts, &first_values)
 }
 
-/// A `function` with a `decreases` clause (`lang.md` 2.8): the declared
+/// A `function` with a measure `decreases` (`lang.md` 2.8): the declared
 /// function over an inner `Fix` that takes one more binder, the fuel.
 pub fn function_with_decreases(
     ctx: &mut Ctx,
     expr: ExprId,
     id: FunctionId,
+    decreases: ExprId,
 ) -> Elab<(TermId, Value)> {
     let Some(data) = ctx.function(id) else {
         return Err(ElabError::Core(CoreError::BadId));
@@ -259,25 +259,21 @@ pub fn function_with_decreases(
     // does.
     function::open_signature(ctx, &signature);
     let head = Head {
-        self_name: data.self_name.map(|name| name.sym),
+        self_name: data.label.map(|name| name.sym),
         states: declared.iter().filter_map(|one| one.sym).collect(),
         body,
     };
-    let measure = match data.decreases {
-        Some(written) => a_measure(ctx, written, &head, origin),
-        // `function.rs` sends a function here only when it has a measure.
-        None => Err(ElabError::Core(CoreError::BadId)),
-    };
+    let measure = a_measure(ctx, decreases, &head, origin);
     ctx.truncate_locals(outer);
     let measure = measure?;
     let plan = Plan {
         origin,
         loc,
-        name: match data.self_name {
+        name: match data.label {
             Some(name) => ctx.name(name.sym),
             None => ctx.no_name(),
         },
-        sym: data.self_name.map(|name| name.sym),
+        sym: data.label.map(|name| name.sym),
         kind: FixKind::Function,
         declared,
         result: signature.result,
@@ -315,11 +311,13 @@ pub fn call_of_self(
     expected: Option<&Value>,
 ) -> Elab<(TermId, Value)> {
     let origin = ctx.origin_of_expr(expr);
-    let Expr::Name(written) = ctx.expr(callee) else {
-        // `call.rs` sends only a bare name that is the name of a loop here.
-        return Err(ElabError::Core(CoreError::BadId));
+    // `call.rs` sends only `self` or a bare name of a loop here.
+    let found = match ctx.expr(callee) {
+        Expr::Name(written) => ctx.lookup_local(written.sym),
+        Expr::SelfFn => ctx.lookup_self(),
+        _ => None,
     };
-    let Some(at) = ctx.lookup_local(written.sym) else {
+    let Some(at) = found else {
         return Err(ElabError::Core(CoreError::BadId));
     };
     let Some(local) = ctx.local(at).cloned() else {
@@ -781,7 +779,7 @@ fn first_value(ctx: &mut Ctx, state: &LoopState, ty: Option<&Value>) -> Elab<Ter
 /// value is the variable of the same name outside the loop
 /// (`lang.md` 2.14).
 fn first_value_of(ctx: &mut Ctx, state: &LoopState, ty: Option<&Value>) -> Elab<(TermId, Value)> {
-    if let Some(written) = state.init {
+    if let Some(written) = state.start {
         return match ty {
             Some(ty) => Ok((check(ctx, written, ty)?, ty.clone())),
             None => infer(ctx, written),

@@ -1,6 +1,6 @@
 //! Local functions.
 //!
-//! A `function` with a body and a self name that is not the top-level
+//! A `function` with a body that calls itself and that is not the top-level
 //! definition being elaborated is a `Fix`; `function.rs` settles which it is
 //! and calls this.
 //!
@@ -20,14 +20,14 @@ use crate::error::{Elab, ElabError};
 use crate::expr::check;
 use crate::function::{open_signature, signature};
 
-/// `function f(binders) -> T { body }` inside a definition: a `Fix` that may
-/// call itself.
+/// `function [label] (binders) -> T { body }` inside a definition, whose body
+/// calls itself: a `Fix`.
 pub fn infer_fix(ctx: &mut Ctx, expr: ExprId, id: FunctionId) -> Elab<(TermId, Value)> {
     let Some(data) = ctx.function(id) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let (Some(body), Some(written)) = (data.body, data.self_name) else {
-        // `function.rs` calls this only for a function with both.
+    let Some(body) = data.body else {
+        // `function.rs` calls this only for a function with a body.
         return Err(ElabError::Core(CoreError::BadId));
     };
     let origin = ctx.origin_of_expr(expr);
@@ -38,11 +38,20 @@ pub fn infer_fix(ctx: &mut Ctx, expr: ExprId, id: FunctionId) -> Elab<(TermId, V
     ctx.truncate_locals(outer);
     let pi = ctx.eval(signature.pi)?;
     open_signature(ctx, &signature);
-    let name = ctx.name(written.sym);
+    let name = match data.label {
+        Some(label) => ctx.name(label.sym),
+        None => ctx.no_name(),
+    };
     // The self name comes after the binders, which is the order the body of a
     // `Fix` is read with the self name after the binders. So a parameter of the
-    // same name is hidden by it, and not in reverse as at the top level.
-    ctx.push_self_function(Some(written.sym), name, pi.clone(), SelfFunction::Local);
+    // same name is hidden by it, and not in reverse as at the top level. With
+    // no label, `self` is the one name of it (`lang.md` 2.1).
+    ctx.push_self_function(
+        data.label.map(|label| label.sym),
+        name,
+        pi.clone(),
+        SelfFunction::Local,
+    );
     let result_ty = signature.result_ty.clone();
     let made = check(ctx, body, &result_ty);
     ctx.truncate_locals(outer);

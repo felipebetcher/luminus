@@ -1,0 +1,7 @@
+error[LUS0001]: syntax error: a lambda has no name
+ --> compiler/tests/syntax/fail/lambda_with_a_name.lus:6:18
+  |
+6 | named = function f(a) { a };   //~ ERROR LUS0001 a lambda has no name
+  |                  ^
+  = found: `f`
+1 error

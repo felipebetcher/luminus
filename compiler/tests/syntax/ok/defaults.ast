@@ -1,0 +1,207 @@
+(extern (pub) Region
+  (type
+    (mark 0
+      (type))))
+(extern (pub) heap
+  (type
+    (name Region)))
+(extern (pub) Whole
+  (type
+    (mark 0
+      (type))))
+(extern (pub) Ptr
+  (type
+    (function
+      (binder T
+        (type
+          (mark 1
+            (type))))
+      (binder id
+        (type
+          (name Region))
+        (default
+          (name heap)))
+      (binder whole
+        (type
+          (name Whole))
+        (default
+          (ctor Whole)))
+      (result
+        (mark 1
+          (type))))))
+(extern (pub) malloc
+  (type
+    (call
+      (name Allocator)
+      (arg
+        (name heap)))))
+(def (pub) Bounded
+  (tuple_type
+    (binder len
+      (type
+        (name u64)))
+    (binder bound
+      (type
+        (name Nat))
+      (default
+        (name pow2_64)))
+    (binder fits
+      (type
+        (call
+          (name Lt)
+          (arg
+            (call
+              (name nat)
+              (arg
+                (name len))))
+          (arg
+            (name bound)))))))
+(def (pub) Tagged
+  (type_def
+    (params
+      (binder T
+        (type
+          (mark *
+            (type)))))
+    (ctor_decl Tagged
+      (fields
+        (binder value
+          (type
+            (name T)))
+        (binder same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (name T))
+              (arg
+                (name value))
+              (arg
+                (name value))))
+          (default
+            (ctor Refl)))))))
+(def (pub) walk
+  (function
+    (binder node
+      (type
+        (name u64)))
+    (binder rest
+      (type
+        (call
+          (name List)
+          (arg
+            (name u64)))))
+    (binder fuel
+      (type
+        (call
+          (name Acc)
+          (arg
+            (name Nat))
+          (arg
+            (name Lt))
+          (arg
+            (call
+              (name length)
+              (arg
+                (name rest))))))
+      (default
+        (call
+          (name wf_nat))))
+    (result
+      (name u64))
+    (body
+      (block
+        (tail
+          (match
+            (name rest)
+            (branch
+              (ctor Nil)
+              (block
+                (tail
+                  (name node))))
+            (branch
+              (ctor Cons
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (name tail))))
+              (block
+                (tail
+                  (call
+                    (self_fn)
+                    (arg
+                      (name node))
+                    (arg rest
+                      (name tail))
+                    (arg fuel
+                      (call
+                        (path
+                          (name fuel)
+                          below)
+                        (arg
+                          (call
+                            (name shorter)
+                            (arg
+                              (name tail))))))))))))))))
+(def (pub) reserve
+  (function
+    (binder cap
+      (type
+        (name u64)))
+    (binder id
+      (type
+        (name Region))
+      (default
+        (name heap)))
+    (binder A
+      (type
+        (const
+          (call
+            (name Allocator)
+            (arg
+              (name id)))))
+      (default
+        (name malloc)))
+    (result
+      (name u64))
+    (body
+      (block
+        (tail
+          (name cap))))))
+(def (pub) twice
+  (function
+    (binder cap
+      (type
+        (name u64)))
+    (binder items
+      (type
+        (call
+          (name List)
+          (arg
+            (name u64)))))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (name once)
+          (call
+            (name reserve)
+            (arg
+              (name cap))))
+        (let
+          (name again)
+          (call
+            (name reserve)
+            (arg cap
+              (name once))
+            (arg A
+              (name malloc))))
+        (tail
+          (call
+            (name walk)
+            (arg node
+              (name again))
+            (arg rest
+              (name items))))))))

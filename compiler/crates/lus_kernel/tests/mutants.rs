@@ -204,8 +204,14 @@ struct Program {
 fn load_program(paths: &[PathBuf], seen: &mut BTreeSet<String>) -> Program {
     let repo = lus_testkit::repo_root();
     let roots = vec![
-        repo.join("std").to_string_lossy().into_owned(),
-        repo.join("examples").to_string_lossy().into_owned(),
+        (
+            "std".to_string(),
+            repo.join("std").to_string_lossy().into_owned(),
+        ),
+        (
+            "examples".to_string(),
+            repo.join("examples").to_string_lossy().into_owned(),
+        ),
     ];
     let inputs: Vec<String> = paths
         .iter()

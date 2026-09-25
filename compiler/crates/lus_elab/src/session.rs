@@ -59,15 +59,17 @@ pub enum Because {
     NotFound(String),
 }
 
-/// One `import` of a module, or one of the two that every module has without
-/// saying so.
+/// One module a module reaches by a path whose head is the name of a root,
+/// or one of the two that every module imports without saying so.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Import {
-    /// The statement, or `None` for the silent `prelude` and `machine`.
+    /// The top-level statement the path is written in, or `None` for the
+    /// silent `std.prelude` and `std.machine`.
     pub stmt: Option<StmtId>,
-    /// The name the module goes by here: the last name of its path.
+    /// The whole path as one name, such as `std.vec`, which no name of the
+    /// source can be, so that it binds nothing bare.
     pub alias: Symbol,
-    /// The module as the import writes it, such as `std.vec`.
+    /// The module the path names, such as `std.vec`.
     pub module: String,
     /// The module it names, or `None` when no root has it.
     pub target: Option<ModuleId>,

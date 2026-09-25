@@ -105,30 +105,26 @@ fn operators(ast: &Ast, expr: ExprId, found: &mut Vec<ExprId>) {
             operators(ast, rhs, found);
             found.push(expr);
         }
-        Expr::Call { callee, args } => {
-            operators(ast, callee, found);
+        Expr::Call { head, args } => {
+            operators(ast, head, found);
             for arg in ast.args(args) {
                 operators(ast, arg.value, found);
             }
         }
-        Expr::Tuple { elems } => {
+        Expr::Tuple(elems) => {
             for elem in ast.args(elems) {
                 operators(ast, elem.value, found);
             }
         }
         Expr::Path { base, .. } => operators(ast, base, found),
-        Expr::Match(id) => {
-            if let Some(data) = ast.match_data(id) {
-                operators(ast, data.scrutinee, found);
-            }
-        }
+        Expr::Match { scrutinee, .. } => operators(ast, scrutinee, found),
         Expr::Loop(id) => {
             // The first values of the state stand outside the loop, so they
             // belong to the statement the loop stands in (`lang.md` 2.14).
             if let Some(data) = ast.loop_data(id) {
-                for state in ast.loop_states(data.state) {
-                    if let Some(init) = state.init {
-                        operators(ast, init, found);
+                for state in ast.loop_states(data.states) {
+                    if let Some(start) = state.start {
+                        operators(ast, start, found);
                     }
                 }
             }

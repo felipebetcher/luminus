@@ -378,22 +378,25 @@ impl Walk<'_, '_> {
         }
         let next = depth.saturating_add(1);
         match self.ctx.expr(expr) {
-            Expr::Block { stmts } => {
+            Expr::Block { stmts, tail } => {
                 let mark = self.bound.len();
                 let list = self.ctx.stmt_list(stmts);
                 for (at, stmt) in list.iter().enumerate() {
                     let rest = list.get(at.saturating_add(1)..).unwrap_or_default();
                     self.stmt(*stmt, rest, next);
                 }
+                if let Some(tail) = tail {
+                    self.expr(tail, next);
+                }
                 self.bound.truncate(mark);
             }
-            Expr::Match(id) => {
-                let Some(data) = self.ctx.ast().and_then(|ast| ast.match_data(id)).copied() else {
-                    return;
-                };
-                self.expr(data.scrutinee, next);
-                let branches = self.branches(data.branches);
-                if let Some((lower, upper)) = self.less(data.scrutinee) {
+            Expr::Match {
+                scrutinee,
+                branches,
+            } => {
+                self.expr(scrutinee, next);
+                let branches = self.branches(branches);
+                if let Some((lower, upper)) = self.less(scrutinee) {
                     let leaves = branches
                         .iter()
                         .any(|branch| !self.calls_in_expr(branch.body, 0));
@@ -401,13 +404,13 @@ impl Walk<'_, '_> {
                 }
                 self.walk_branches(&branches, next);
             }
-            Expr::Call { callee, args } => {
-                self.expr(callee, next);
+            Expr::Call { head, args } => {
+                self.expr(head, next);
                 for arg in self.ctx.args(args) {
                     self.expr(arg.value, next);
                 }
             }
-            Expr::Tuple { elems } => {
+            Expr::Tuple(elems) => {
                 for arg in self.ctx.args(elems) {
                     self.expr(arg.value, next);
                 }
@@ -429,7 +432,19 @@ impl Walk<'_, '_> {
             | Expr::Hole
             | Expr::Name(_)
             | Expr::Number(_)
-            | Expr::Str(_) => {}
+            | Expr::Str(_)
+            // The forms of classes, lends, keys and arrays hold no test the
+            // search reads.
+            | Expr::SelfFn
+            | Expr::SelfType
+            | Expr::Ctor(_)
+            | Expr::Marked { .. }
+            | Expr::Ref(_)
+            | Expr::Mut { .. }
+            | Expr::Const(_)
+            | Expr::Index { .. }
+            | Expr::List(_)
+            | Expr::Repeat { .. } => {}
         }
     }
 
@@ -437,13 +452,10 @@ impl Walk<'_, '_> {
         let next = depth.saturating_add(1);
         match self.ctx.stmt(stmt) {
             Stmt::Let {
-                pat,
-                value,
-                else_branches,
-                ..
+                pat, value, exits, ..
             } => {
                 self.expr(value, next);
-                if let Some(range) = else_branches {
+                if let Some(range) = exits {
                     let branches = self.branches(range);
                     if let Some((lower, upper)) = self.less(value) {
                         // The two sides of a binding with exits: the
@@ -465,7 +477,7 @@ impl Walk<'_, '_> {
                 self.bound.push(name.sym);
             }
             Stmt::Expr(expr) => self.expr(expr, next),
-            Stmt::Error | Stmt::Import { .. } | Stmt::Extern { .. } | Stmt::Axiom { .. } => {}
+            Stmt::Error | Stmt::Extern { .. } => {}
         }
     }
 
@@ -494,7 +506,11 @@ impl Walk<'_, '_> {
         let next = depth.saturating_add(1);
         match self.ctx.pat(pat) {
             Pat::Name(name) => self.bound.push(name.sym),
-            Pat::Ctor { fields, .. } | Pat::Tuple { fields } => {
+            Pat::As { pat, name } => {
+                self.bound.push(name.sym);
+                self.bind(pat, next);
+            }
+            Pat::Ctor { fields, .. } | Pat::Tuple(fields) => {
                 let fields = self
                     .ctx
                     .ast()
@@ -555,17 +571,19 @@ impl Walk<'_, '_> {
         let next = depth.saturating_add(1);
         let ctx = self.ctx;
         match ctx.expr(expr) {
-            Expr::Call { callee, args } => {
-                if matches!(ctx.expr(callee), Expr::Name(name) if name.sym == me) {
+            Expr::Call { head, args } => {
+                if matches!(ctx.expr(head), Expr::Name(name) if name.sym == me)
+                    || matches!(ctx.expr(head), Expr::SelfFn)
+                {
                     return true;
                 }
-                self.calls_in_expr(callee, next)
+                self.calls_in_expr(head, next)
                     || ctx
                         .args(args)
                         .iter()
                         .any(|arg| self.calls_in_expr(arg.value, next))
             }
-            Expr::Tuple { elems } => ctx
+            Expr::Tuple(elems) => ctx
                 .args(elems)
                 .iter()
                 .any(|arg| self.calls_in_expr(arg.value, next)),
@@ -573,18 +591,20 @@ impl Walk<'_, '_> {
                 self.calls_in_expr(lhs, next) || self.calls_in_expr(rhs, next)
             }
             Expr::Path { base, .. } => self.calls_in_expr(base, next),
-            Expr::Block { stmts } => ctx
-                .stmt_list(stmts)
-                .iter()
-                .any(|stmt| self.calls_in_stmt(*stmt, next)),
+            Expr::Block { stmts, tail } => {
+                ctx.stmt_list(stmts)
+                    .iter()
+                    .any(|stmt| self.calls_in_stmt(*stmt, next))
+                    || tail.is_some_and(|tail| self.calls_in_expr(tail, next))
+            }
             Expr::Lambda { body, .. } => self.calls_in_expr(body, next),
-            Expr::Match(id) => {
-                let Some(data) = ctx.ast().and_then(|ast| ast.match_data(id)).copied() else {
-                    return false;
-                };
-                self.calls_in_expr(data.scrutinee, next)
+            Expr::Match {
+                scrutinee,
+                branches,
+            } => {
+                self.calls_in_expr(scrutinee, next)
                     || self
-                        .branches(data.branches)
+                        .branches(branches)
                         .iter()
                         .any(|branch| self.calls_in_expr(branch.body, next))
             }
@@ -594,23 +614,41 @@ impl Walk<'_, '_> {
                 };
                 let states = ctx
                     .ast()
-                    .map_or(Vec::new(), |ast| ast.loop_states(data.state).to_vec());
+                    .map_or(Vec::new(), |ast| ast.loop_states(data.states).to_vec());
                 states
                     .iter()
-                    .filter_map(|state| state.init)
-                    .any(|init| self.calls_in_expr(init, next))
+                    .filter_map(|state| state.start)
+                    .any(|start| self.calls_in_expr(start, next))
                     || self.calls_in_expr(data.body, next)
             }
             Expr::Function(id) => ctx
                 .function(id)
                 .and_then(|data| data.body)
                 .is_some_and(|body| self.calls_in_expr(body, next)),
+            Expr::Marked { inner, .. } | Expr::Ref(inner) | Expr::Const(inner) => {
+                self.calls_in_expr(inner, next)
+            }
+            Expr::Mut { inner, .. } => self.calls_in_expr(inner, next),
+            Expr::Index { base, index } => {
+                self.calls_in_expr(base, next) || self.calls_in_expr(index, next)
+            }
+            Expr::List(elems) => ctx
+                .ast()
+                .map_or(Vec::new(), |ast| ast.expr_list(elems).to_vec())
+                .iter()
+                .any(|elem| self.calls_in_expr(*elem, next)),
+            Expr::Repeat { value, count } => {
+                self.calls_in_expr(value, next) || self.calls_in_expr(count, next)
+            }
             Expr::TypeDef(_)
             | Expr::TupleType(_)
             | Expr::Error
             | Expr::Type
+            | Expr::SelfFn
+            | Expr::SelfType
             | Expr::Hole
             | Expr::Name(_)
+            | Expr::Ctor(_)
             | Expr::Number(_)
             | Expr::Str(_) => false,
         }
@@ -619,13 +657,9 @@ impl Walk<'_, '_> {
     fn calls_in_stmt(&self, stmt: StmtId, depth: u32) -> bool {
         let next = depth.saturating_add(1);
         match self.ctx.stmt(stmt) {
-            Stmt::Let {
-                value,
-                else_branches,
-                ..
-            } => {
+            Stmt::Let { value, exits, .. } => {
                 self.calls_in_expr(value, next)
-                    || else_branches.is_some_and(|range| {
+                    || exits.is_some_and(|range| {
                         self.branches(range)
                             .iter()
                             .any(|branch| self.calls_in_expr(branch.body, next))
@@ -633,7 +667,7 @@ impl Walk<'_, '_> {
             }
             Stmt::Def { value, .. } => value.is_some_and(|value| self.calls_in_expr(value, next)),
             Stmt::Expr(expr) => self.calls_in_expr(expr, next),
-            Stmt::Error | Stmt::Import { .. } | Stmt::Extern { .. } | Stmt::Axiom { .. } => false,
+            Stmt::Error | Stmt::Extern { .. } => false,
         }
     }
 }

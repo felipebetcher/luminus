@@ -1,18 +1,24 @@
 (extern (pub) u64
   (type
-    (type)))
-(axiom nat
+    (mark *
+      (type))))
+(extern exit
   (type
     (function
-      (binder 0 x
+      (binder host
         (type
-          (name u64)))
-      (result
-        (name Nat)))))
+          (ref
+            (name Host))))
+      (binder status
+        (type
+          (name u64))))))
 (def (pub) pow2
   (type
     (name Nat))
   (number 18446744073709551616))
 (def g
   (type
-    (name T)))
+    (mark 0
+      (type))))
+(def x
+  (str "text"))

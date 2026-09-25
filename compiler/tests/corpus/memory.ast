@@ -1,1204 +1,1123 @@
+(extern (pub) Region
+  (type
+    (mark 0
+      (type))))
+(extern (pub) heap
+  (type
+    (name Region)))
+(extern (pub) Heap
+  (type
+    (mark 1
+      (type))))
+(def (pub) Whole
+  (mark 0
+    (type_def
+      (ctor_decl (pub) Whole)
+      (ctor_decl (pub) Part
+        (fields
+          (binder of
+            (type
+              (name Nat)))
+          (binder from
+            (type
+              (name Nat))))))))
+(def (pub) part_of
+  (function
+    (binder w
+      (type
+        (name Whole)))
+    (binder n
+      (type
+        (name Nat)))
+    (binder o
+      (type
+        (name Nat)))
+    (result
+      (name Whole))
+    (body
+      (block
+        (tail
+          (match
+            (name w)
+            (branch
+              (ctor Whole)
+              (block
+                (tail
+                  (call
+                    (ctor Part)
+                    (arg
+                      (name n))
+                    (arg
+                      (name o))))))
+            (branch
+              (ctor Part
+                (fields
+                  (field_pat
+                    (name of))
+                  (field_pat
+                    (name from))))
+              (block
+                (tail
+                  (call
+                    (ctor Part)
+                    (arg
+                      (name of))
+                    (arg
+                      (call
+                        (name add)
+                        (arg
+                          (name from))
+                        (arg
+                          (name o))))))))))))))
 (extern (pub) Ptr
   (type
     (function
-      (binder 0 T
+      (binder T
         (type
-          (type)))
+          (mark 1
+            (type))))
+      (binder id
+        (type
+          (name Region))
+        (default
+          (name heap)))
+      (binder whole
+        (type
+          (name Whole))
+        (default
+          (ctor Whole)))
       (result
-        (type)))))
-(extern (pub) null
+        (mark 1
+          (type))))))
+(extern (pub) array_len
   (type
-    (function
-      (binder 0 T
-        (type
-          (type)))
-      (result
-        (call
-          (name Ptr)
-          (arg
-            (name T)))))))
-(extern (pub) eq_ptr
-  (type
-    (function
-      (binder 0 T
-        (type
-          (type)))
-      (binder * a
-        (type
-          (call
-            (name Ptr)
-            (arg
-              (name T)))))
-      (binder * b
-        (type
-          (call
-            (name Ptr)
-            (arg
-              (name T)))))
-      (result
-        (call
-          (name Dec)
-          (arg
-            (call
-              (name Eq)
-              (arg
-                (call
-                  (name Ptr)
-                  (arg
-                    (name T))))
-              (arg
-                (name a))
-              (arg
-                (name b)))))))))
-(axiom (pub) copy_ptr
-  (type
-    (function
-      (binder 0 T
-        (type
-          (type)))
-      (result
-        (call
-          (name Copy)
-          (arg
-            (call
-              (name Ptr)
-              (arg
-                (name T)))))))))
-(extern (pub) cast_ptr
-  (type
-    (function
-      (binder 0 A
-        (type
-          (type)))
-      (binder 0 B
-        (type
-          (type)))
-      (binder * ptr
-        (type
-          (call
-            (name Ptr)
-            (arg
-              (name A)))))
-      (result
-        (call
-          (name Ptr)
-          (arg
-            (name B)))))))
-(axiom (pub) Heap
-  (type
-    (type)))
-(def (pub) CellState
-  (type_def
-    (params
-      (binder 0 T
-        (type
-          (type))))
-    (ctor_decl (pub) uninit)
-    (ctor_decl (pub) init
-      (fields
-        (binder 0 value
+    (mark 0
+      (function
+        (binder T
           (type
-            (name T)))))))
-(def (pub) Fraction
-  (type_def
-    (self Fraction)
-    (ctor_decl (pub) whole)
-    (ctor_decl (pub) half
-      (fields
-        (binder 0 of
+            (type)))
+        (binder n
           (type
-            (name Fraction)))))
-    (ctor_decl (pub) frozen)))
-(axiom (pub) Block
-  (type
-    (function
-      (binder 0 T
-        (type
-          (type)))
-      (binder 0 base
-        (type
+            (name Nat)))
+        (binder a
+          (type
+            (mark 0
+              (repeat
+                (name T)
+                (name n)))))
+        (result
           (call
-            (name Ptr)
-            (arg
-              (name T)))))
-      (binder 0 count
-        (type
-          (name Nat)))
-      (result
-        (type)))))
-(axiom (pub) block_not_null
-  (type
-    (function
-      (binder 0 T
-        (type
-          (type)))
-      (binder 0 base
-        (type
-          (call
-            (name Ptr)
-            (arg
-              (name T)))))
-      (binder 0 count
-        (type
-          (name Nat)))
-      (binder 0 block
-        (type
-          (call
-            (name Block)
-            (arg
-              (name T))
-            (arg
-              (name base))
-            (arg
-              (name count)))))
-      (result
-        (call
-          (name Not)
-          (arg
-            (call
-              (name Eq)
-              (arg
-                (call
-                  (name Ptr)
-                  (arg
-                    (name T))))
-              (arg
-                (name base))
-              (arg
-                (call
-                  (name null))))))))))
-(axiom (pub) CellPerm
-  (type
-    (function
-      (binder 0 T
-        (type
-          (type)))
-      (binder 0 ptr
-        (type
-          (call
-            (name Ptr)
-            (arg
-              (name T)))))
-      (binder 0 state
-        (type
-          (call
-            (name CellState)
-            (arg
-              (name T)))))
-      (binder 0 part
-        (type
-          (name Fraction)))
-      (result
-        (type)))))
-(extern (pub) alloc_cell
-  (type
-    (function
-      (binder 0 T
-        (type
-          (type)))
-      (binder 1 heap
-        (type
-          (name Heap)))
-      (result
-        (tuple_type
-          (binder 1 heap
-            (type
-              (name Heap)))
-          (binder 1 cell
-            (type
-              (call
-                (name Option)
-                (arg
-                  (tuple_type
-                    (self out)
-                    (binder * ptr
-                      (type
-                        (call
-                          (name Ptr)
-                          (arg
-                            (name T)))))
-                    (binder 1 block
-                      (type
-                        (call
-                          (name Block)
-                          (arg
-                            (name T))
-                          (arg
-                            (path
-                              (name out)
-                              ptr))
-                          (arg
-                            (number 1)))))
-                    (binder 1 perm
-                      (type
-                        (call
-                          (name CellPerm)
-                          (arg
-                            (name T))
-                          (arg
-                            (path
-                              (name out)
-                              ptr))
-                          (arg
-                            (name uninit))
-                          (arg
-                            (name whole)))))))))))))))
-(extern (pub) free_cell
-  (type
-    (function
-      (binder 0 T
-        (type
-          (type)))
-      (binder 1 heap
-        (type
-          (name Heap)))
-      (binder * ptr
-        (type
-          (call
-            (name Ptr)
-            (arg
-              (name T)))))
-      (binder 1 block
-        (type
-          (call
-            (name Block)
-            (arg
-              (name T))
-            (arg
-              (name ptr))
-            (arg
-              (number 1)))))
-      (binder 1 perm
-        (type
-          (call
-            (name CellPerm)
-            (arg
-              (name T))
-            (arg
-              (name ptr))
-            (arg
-              (name uninit))
-            (arg
-              (name whole)))))
-      (result
-        (name Heap)))))
-(extern (pub) write
-  (type
-    (function
-      (binder 0 T
-        (type
-          (type)))
-      (binder * ptr
-        (type
-          (call
-            (name Ptr)
-            (arg
-              (name T)))))
-      (binder 1 perm
-        (type
-          (call
-            (name CellPerm)
-            (arg
-              (name T))
-            (arg
-              (name ptr))
-            (arg
-              (name uninit))
-            (arg
-              (name whole)))))
-      (binder 1 value
-        (type
-          (name T)))
-      (result
-        (call
-          (name CellPerm)
-          (arg
-            (name T))
-          (arg
-            (name ptr))
-          (arg
-            (call
-              (name init)
-              (arg
-                (name value))))
-          (arg
-            (name whole)))))))
-(extern (pub) read
-  (type
-    (function
-      (binder 0 T
-        (type
-          (type)))
-      (binder * ptr
-        (type
-          (call
-            (name Ptr)
-            (arg
-              (name T)))))
-      (binder 0 stored
-        (type
-          (name T)))
-      (binder 0 part
-        (type
-          (name Fraction)))
-      (binder 1 perm
-        (type
-          (call
-            (name CellPerm)
-            (arg
-              (name T))
-            (arg
-              (name ptr))
+            (name Eq)
             (arg
               (call
-                (name init)
+                (name length)
                 (arg
-                  (name stored))))
+                  (name a))))
             (arg
-              (name part)))))
-      (binder 0 copy
-        (type
-          (call
-            (name Copy)
-            (arg
-              (name T)))))
-      (result
-        (tuple_type
-          (self out)
-          (binder * got
+              (name n))))))))
+(def (pub) Allocator
+  (mark *
+    (type_def
+      (params
+        (binder id
+          (type
+            (name Region))))
+      (ctor_decl (pub) Allocator
+        (fields
+          (binder State
             (type
-              (name T)))
-          (binder 0 same
+              (type)))
+          (binder alloc
             (type
-              (call
-                (name Eq)
-                (arg
-                  (name T))
-                (arg
-                  (path
-                    (name out)
-                    got))
-                (arg
-                  (name stored)))))
-          (binder 1 perm
-            (type
-              (call
-                (name CellPerm)
-                (arg
-                  (name T))
-                (arg
-                  (name ptr))
-                (arg
+              (function
+                (binder X
+                  (type
+                    (mark 1
+                      (type))))
+                (binder state
+                  (type
+                    (mut
+                      (name State))))
+                (result
                   (call
-                    (name init)
+                    (name Option)
                     (arg
-                      (name stored))))
-                (arg
-                  (name part))))))))))
-(extern (pub) take_cell
-  (type
-    (function
-      (binder 0 T
-        (type
-          (type)))
-      (binder * ptr
-        (type
-          (call
-            (name Ptr)
-            (arg
-              (name T)))))
-      (binder 0 stored
-        (type
-          (name T)))
-      (binder 1 perm
-        (type
-          (call
-            (name CellPerm)
-            (arg
-              (name T))
-            (arg
-              (name ptr))
-            (arg
-              (call
-                (name init)
-                (arg
-                  (name stored))))
-            (arg
-              (name whole)))))
-      (result
-        (tuple_type
-          (self out)
-          (binder 1 got
+                      (tuple_type
+                        (binder p
+                          (type
+                            (call
+                              (name Ptr)
+                              (arg
+                                (name X))
+                              (arg
+                                (name id)))))
+                        (binder empty
+                          (type
+                            (call
+                              (name Eq)
+                              (arg
+                                (path
+                                  (name p)
+                                  val))
+                              (arg
+                                (ctor Uninit))))))))))))
+          (binder alloc_array
             (type
-              (name T)))
-          (binder 0 same
+              (function
+                (binder T
+                  (type
+                    (mark 1
+                      (type))))
+                (binder state
+                  (type
+                    (mut
+                      (name State))))
+                (binder count
+                  (type
+                    (name u64)))
+                (result
+                  (call
+                    (name Option)
+                    (arg
+                      (tuple_type
+                        (binder p
+                          (type
+                            (call
+                              (name Ptr)
+                              (arg
+                                (repeat
+                                  (name T)
+                                  (call
+                                    (name nat)
+                                    (arg
+                                      (name count)))))
+                              (arg
+                                (name id)))))
+                        (binder fresh
+                          (type
+                            (call
+                              (name Eq)
+                              (arg
+                                (path
+                                  (name p)
+                                  val))
+                              (arg
+                                (repeat
+                                  (ctor Uninit)
+                                  (call
+                                    (name nat)
+                                    (arg
+                                      (name count)))))))))))))))
+          (binder resize
             (type
-              (call
-                (name Eq)
-                (arg
-                  (name T))
-                (arg
-                  (path
-                    (name out)
-                    got))
-                (arg
-                  (name stored)))))
-          (binder 1 perm
-            (type
-              (call
-                (name CellPerm)
-                (arg
-                  (name T))
-                (arg
-                  (name ptr))
-                (arg
-                  (name uninit))
-                (arg
-                  (name whole))))))))))
-(axiom (pub) clear_cell
-  (type
-    (function
-      (binder 0 T
-        (type
-          (type)))
-      (binder 0 ptr
-        (type
-          (call
-            (name Ptr)
-            (arg
-              (name T)))))
-      (binder 0 stored
-        (type
-          (name T)))
-      (binder 1 perm
-        (type
-          (call
-            (name CellPerm)
-            (arg
-              (name T))
-            (arg
-              (name ptr))
-            (arg
-              (call
-                (name init)
-                (arg
-                  (name stored))))
-            (arg
-              (name whole)))))
-      (binder 0 copy
-        (type
-          (call
-            (name Copy)
-            (arg
-              (name T)))))
-      (result
-        (call
-          (name CellPerm)
-          (arg
-            (name T))
-          (arg
-            (name ptr))
-          (arg
-            (name uninit))
-          (arg
-            (name whole)))))))
-(extern (pub) at
-  (type
-    (function
-      (binder 0 T
-        (type
-          (type)))
-      (binder * base
-        (type
-          (call
-            (name Ptr)
-            (arg
-              (name T)))))
-      (binder * index
-        (type
-          (name u64)))
-      (result
-        (call
-          (name Ptr)
-          (arg
-            (name T)))))))
-(axiom (pub) ArrayPerm
-  (type
-    (function
-      (binder 0 T
-        (type
-          (type)))
-      (binder 0 base
-        (type
-          (call
-            (name Ptr)
-            (arg
-              (name T)))))
-      (binder 0 cells
-        (type
-          (call
-            (name List)
-            (arg
-              (call
-                (name CellState)
-                (arg
-                  (name T)))))))
-      (binder 0 part
-        (type
-          (name Fraction)))
-      (result
-        (type)))))
-(extern (pub) alloc_array
-  (type
-    (function
-      (binder 0 T
-        (type
-          (type)))
-      (binder 1 heap
-        (type
-          (name Heap)))
-      (binder * count
-        (type
-          (name u64)))
-      (result
-        (tuple_type
-          (binder 1 heap
-            (type
-              (name Heap)))
-          (binder 1 array
-            (type
-              (call
-                (name Option)
-                (arg
-                  (tuple_type
-                    (self out)
-                    (binder * base
-                      (type
+              (function
+                (binder T
+                  (type
+                    (mark 1
+                      (type))))
+                (binder n
+                  (type
+                    (name Nat)))
+                (binder state
+                  (type
+                    (mut
+                      (name State))))
+                (binder buf
+                  (type
+                    (call
+                      (name Ptr)
+                      (arg
+                        (repeat
+                          (name T)
+                          (name n)))
+                      (arg
+                        (name id)))))
+                (binder count
+                  (type
+                    (name u64)))
+                (binder spare
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
                         (call
-                          (name Ptr)
-                          (arg
-                            (name T)))))
-                    (binder 1 block
-                      (type
-                        (call
-                          (name Block)
-                          (arg
-                            (name T))
-                          (arg
-                            (path
-                              (name out)
-                              base))
+                          (name drop)
                           (arg
                             (call
                               (name nat)
                               (arg
-                                (name count)))))))
-                    (binder 1 perm
-                      (type
-                        (call
-                          (name ArrayPerm)
-                          (arg
-                            (name T))
+                                (name count))))
                           (arg
                             (path
-                              (name out)
-                              base))
-                          (arg
+                              (name buf)
+                              val))))
+                      (arg
+                        (repeat
+                          (ctor Uninit)
+                          (call
+                            (name sub)
+                            (arg
+                              (name n))
+                            (arg
+                              (call
+                                (name nat)
+                                (arg
+                                  (name count))))))))))
+                (result
+                  (call
+                    (name Result)
+                    (arg
+                      (tuple_type
+                        (binder p
+                          (type
                             (call
-                              (name replicate)
+                              (name Ptr)
+                              (arg
+                                (repeat
+                                  (name T)
+                                  (call
+                                    (name nat)
+                                    (arg
+                                      (name count)))))
+                              (arg
+                                (name id)))))
+                        (binder kept
+                          (type
+                            (call
+                              (name Eq)
+                              (arg
+                                (path
+                                  (name p)
+                                  val))
+                              (arg
+                                (call
+                                  (name append)
+                                  (arg
+                                    (call
+                                      (name take)
+                                      (arg
+                                        (call
+                                          (name nat)
+                                          (arg
+                                            (name count))))
+                                      (arg
+                                        (path
+                                          (name buf)
+                                          val))))
+                                  (arg
+                                    (repeat
+                                      (ctor Uninit)
+                                      (call
+                                        (name sub)
+                                        (arg
+                                          (call
+                                            (name nat)
+                                            (arg
+                                              (name count))))
+                                        (arg
+                                          (name n))))))))))))
+                    (arg
+                      (tuple_type
+                        (binder p
+                          (type
+                            (call
+                              (name Ptr)
+                              (arg
+                                (repeat
+                                  (name T)
+                                  (name n)))
+                              (arg
+                                (name id)))))
+                        (binder same
+                          (type
+                            (call
+                              (name Eq)
+                              (arg
+                                (path
+                                  (name p)
+                                  val))
+                              (arg
+                                (path
+                                  (name buf)
+                                  val))))))))))))
+          (binder free
+            (type
+              (function
+                (binder X
+                  (type
+                    (mark 1
+                      (type))))
+                (binder state
+                  (type
+                    (mut
+                      (name State))))
+                (binder ptr
+                  (type
+                    (call
+                      (name Ptr)
+                      (arg
+                        (name X))
+                      (arg
+                        (name id)))))
+                (binder empty
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (path
+                          (name ptr)
+                          val))
+                      (arg
+                        (ctor Uninit))))))))
+          (binder free_array
+            (type
+              (function
+                (binder T
+                  (type
+                    (mark 1
+                      (type))))
+                (binder n
+                  (type
+                    (name Nat)))
+                (binder state
+                  (type
+                    (mut
+                      (name State))))
+                (binder ptr
+                  (type
+                    (call
+                      (name Ptr)
+                      (arg
+                        (repeat
+                          (name T)
+                          (name n)))
+                      (arg
+                        (name id)))))
+                (binder empty
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (path
+                          (name ptr)
+                          val))
+                      (arg
+                        (repeat
+                          (ctor Uninit)
+                          (name n))))))))))))))
+(extern (pub) alloc
+  (type
+    (function
+      (binder X
+        (type
+          (mark 1
+            (type))))
+      (binder state
+        (type
+          (mut
+            (name Heap))))
+      (result
+        (call
+          (name Option)
+          (arg
+            (tuple_type
+              (binder p
+                (type
+                  (call
+                    (name Ptr)
+                    (arg
+                      (name X)))))
+              (binder empty
+                (type
+                  (call
+                    (name Eq)
+                    (arg
+                      (path
+                        (name p)
+                        val))
+                    (arg
+                      (ctor Uninit))))))))))))
+(extern (pub) alloc_array
+  (type
+    (function
+      (binder T
+        (type
+          (mark 1
+            (type))))
+      (binder state
+        (type
+          (mut
+            (name Heap))))
+      (binder count
+        (type
+          (name u64)))
+      (result
+        (call
+          (name Option)
+          (arg
+            (tuple_type
+              (binder p
+                (type
+                  (call
+                    (name Ptr)
+                    (arg
+                      (repeat
+                        (name T)
+                        (call
+                          (name nat)
+                          (arg
+                            (name count))))))))
+              (binder fresh
+                (type
+                  (call
+                    (name Eq)
+                    (arg
+                      (path
+                        (name p)
+                        val))
+                    (arg
+                      (repeat
+                        (ctor Uninit)
+                        (call
+                          (name nat)
+                          (arg
+                            (name count)))))))))))))))
+(extern (pub) resize_array
+  (type
+    (function
+      (binder T
+        (type
+          (mark 1
+            (type))))
+      (binder n
+        (type
+          (name Nat)))
+      (binder state
+        (type
+          (mut
+            (name Heap))))
+      (binder buf
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (repeat
+                (name T)
+                (name n))))))
+      (binder count
+        (type
+          (name u64)))
+      (binder spare
+        (type
+          (call
+            (name Eq)
+            (arg
+              (call
+                (name drop)
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (name count))))
+                (arg
+                  (path
+                    (name buf)
+                    val))))
+            (arg
+              (repeat
+                (ctor Uninit)
+                (call
+                  (name sub)
+                  (arg
+                    (name n))
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name count))))))))))
+      (result
+        (call
+          (name Result)
+          (arg
+            (tuple_type
+              (binder p
+                (type
+                  (call
+                    (name Ptr)
+                    (arg
+                      (repeat
+                        (name T)
+                        (call
+                          (name nat)
+                          (arg
+                            (name count))))))))
+              (binder kept
+                (type
+                  (call
+                    (name Eq)
+                    (arg
+                      (path
+                        (name p)
+                        val))
+                    (arg
+                      (call
+                        (name append)
+                        (arg
+                          (call
+                            (name take)
+                            (arg
+                              (call
+                                (name nat)
+                                (arg
+                                  (name count))))
+                            (arg
+                              (path
+                                (name buf)
+                                val))))
+                        (arg
+                          (repeat
+                            (ctor Uninit)
+                            (call
+                              (name sub)
                               (arg
                                 (call
                                   (name nat)
                                   (arg
                                     (name count))))
                               (arg
-                                (name uninit))))
-                          (arg
-                            (name whole)))))))))))))))
-(extern (pub) free_array
-  (type
-    (function
-      (binder 0 T
-        (type
-          (type)))
-      (binder 1 heap
-        (type
-          (name Heap)))
-      (binder * base
-        (type
-          (call
-            (name Ptr)
-            (arg
-              (name T)))))
-      (binder 0 count
-        (type
-          (name Nat)))
-      (binder 1 block
-        (type
-          (call
-            (name Block)
-            (arg
-              (name T))
-            (arg
-              (name base))
-            (arg
-              (name count)))))
-      (binder 1 perm
-        (type
-          (call
-            (name ArrayPerm)
-            (arg
-              (name T))
-            (arg
-              (name base))
-            (arg
-              (call
-                (name replicate)
-                (arg
-                  (name count))
-                (arg
-                  (name uninit))))
-            (arg
-              (name whole)))))
-      (result
-        (name Heap)))))
-(extern (pub) move_array
-  (type
-    (function
-      (binder 0 T
-        (type
-          (type)))
-      (binder 0 cells
-        (type
-          (call
-            (name List)
-            (arg
-              (call
-                (name CellState)
-                (arg
-                  (name T)))))))
-      (binder * src
-        (type
-          (call
-            (name Ptr)
-            (arg
-              (name T)))))
-      (binder * dst
-        (type
-          (call
-            (name Ptr)
-            (arg
-              (name T)))))
-      (binder 1 src_perm
-        (type
-          (call
-            (name ArrayPerm)
-            (arg
-              (name T))
-            (arg
-              (name src))
-            (arg
-              (name cells))
-            (arg
-              (name whole)))))
-      (binder 1 dst_perm
-        (type
-          (call
-            (name ArrayPerm)
-            (arg
-              (name T))
-            (arg
-              (name dst))
-            (arg
-              (call
-                (name replicate)
-                (arg
+                                (name n))))))))))))
+          (arg
+            (tuple_type
+              (binder p
+                (type
                   (call
-                    (name length)
+                    (name Ptr)
                     (arg
-                      (name cells))))
-                (arg
-                  (name uninit))))
-            (arg
-              (name whole)))))
-      (binder * count
+                      (repeat
+                        (name T)
+                        (name n))))))
+              (binder same
+                (type
+                  (call
+                    (name Eq)
+                    (arg
+                      (path
+                        (name p)
+                        val))
+                    (arg
+                      (path
+                        (name buf)
+                        val))))))))))))
+(extern (pub) free
+  (type
+    (function
+      (binder X
         (type
-          (name u64)))
-      (binder 0 count_ok
+          (mark 1
+            (type))))
+      (binder state
+        (type
+          (mut
+            (name Heap))))
+      (binder ptr
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (name X)))))
+      (binder empty
         (type
           (call
             (name Eq)
             (arg
-              (name Nat))
+              (path
+                (name ptr)
+                val))
+            (arg
+              (ctor Uninit))))))))
+(extern (pub) free_array
+  (type
+    (function
+      (binder T
+        (type
+          (mark 1
+            (type))))
+      (binder n
+        (type
+          (name Nat)))
+      (binder state
+        (type
+          (mut
+            (name Heap))))
+      (binder ptr
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (repeat
+                (name T)
+                (name n))))))
+      (binder empty
+        (type
+          (call
+            (name Eq)
+            (arg
+              (path
+                (name ptr)
+                val))
+            (arg
+              (repeat
+                (ctor Uninit)
+                (name n)))))))))
+(def (pub) malloc
+  (type
+    (call
+      (name Allocator)
+      (arg
+        (name heap))))
+  (call
+    (ctor Allocator)
+    (arg
+      (name alloc))
+    (arg
+      (name alloc_array))
+    (arg resize
+      (name resize_array))
+    (arg
+      (name free))
+    (arg
+      (name free_array))))
+(extern (pub) split
+  (type
+    (function
+      (binder T
+        (type
+          (mark 1
+            (type))))
+      (binder n
+        (type
+          (name Nat)))
+      (binder id
+        (type
+          (name Region)))
+      (binder w
+        (type
+          (name Whole)))
+      (binder buf
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (repeat
+                (name T)
+                (name n)))
+            (arg
+              (name id))
+            (arg
+              (name w)))))
+      (binder at
+        (type
+          (name u64)))
+      (binder fits
+        (type
+          (call
+            (name Le)
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name at))))
+            (arg
+              (name n)))))
+      (result
+        (tuple_type
+          (binder left
+            (type
+              (call
+                (name Ptr)
+                (arg
+                  (repeat
+                    (name T)
+                    (call
+                      (name nat)
+                      (arg
+                        (name at)))))
+                (arg
+                  (name id))
+                (arg
+                  (call
+                    (name part_of)
+                    (arg
+                      (name w))
+                    (arg
+                      (name n))
+                    (arg
+                      (number 0)))))))
+          (binder right
+            (type
+              (call
+                (name Ptr)
+                (arg
+                  (repeat
+                    (name T)
+                    (call
+                      (name sub)
+                      (arg
+                        (name n))
+                      (arg
+                        (call
+                          (name nat)
+                          (arg
+                            (name at)))))))
+                (arg
+                  (name id))
+                (arg
+                  (call
+                    (name part_of)
+                    (arg
+                      (name w))
+                    (arg
+                      (name n))
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name at)))))))))
+          (binder cut
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (path
+                    (name left)
+                    val))
+                (arg
+                  (call
+                    (name take)
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name at))))
+                    (arg
+                      (path
+                        (name buf)
+                        val)))))))
+          (binder rest
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (path
+                    (name right)
+                    val))
+                (arg
+                  (call
+                    (name drop)
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name at))))
+                    (arg
+                      (path
+                        (name buf)
+                        val))))))))))))
+(extern (pub) join
+  (type
+    (function
+      (binder T
+        (type
+          (mark 1
+            (type))))
+      (binder m
+        (type
+          (name Nat)))
+      (binder n
+        (type
+          (name Nat)))
+      (binder id
+        (type
+          (name Region)))
+      (binder k
+        (type
+          (name Nat)))
+      (binder o
+        (type
+          (name Nat)))
+      (binder left
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (repeat
+                (name T)
+                (name m)))
+            (arg
+              (name id))
+            (arg
+              (call
+                (ctor Part)
+                (arg
+                  (name k))
+                (arg
+                  (name o)))))))
+      (binder right
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (repeat
+                (name T)
+                (name n)))
+            (arg
+              (name id))
+            (arg
+              (call
+                (ctor Part)
+                (arg
+                  (name k))
+                (arg
+                  (call
+                    (name add)
+                    (arg
+                      (name o))
+                    (arg
+                      (name m)))))))))
+      (result
+        (tuple_type
+          (binder p
+            (type
+              (call
+                (name Ptr)
+                (arg
+                  (repeat
+                    (name T)
+                    (call
+                      (name add)
+                      (arg
+                        (name m))
+                      (arg
+                        (name n)))))
+                (arg
+                  (name id))
+                (arg
+                  (call
+                    (ctor Part)
+                    (arg
+                      (name k))
+                    (arg
+                      (name o)))))))
+          (binder mended
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (path
+                    (name p)
+                    val))
+                (arg
+                  (call
+                    (name append)
+                    (arg
+                      (path
+                        (name left)
+                        val))
+                    (arg
+                      (path
+                        (name right)
+                        val))))))))))))
+(extern (pub) whole
+  (type
+    (function
+      (binder T
+        (type
+          (mark 1
+            (type))))
+      (binder k
+        (type
+          (name Nat)))
+      (binder id
+        (type
+          (name Region)))
+      (binder p
+        (type
+          (call
+            (name Ptr)
+            (arg
+              (repeat
+                (name T)
+                (name k)))
+            (arg
+              (name id))
+            (arg
+              (call
+                (ctor Part)
+                (arg
+                  (name k))
+                (arg
+                  (number 0)))))))
+      (result
+        (tuple_type
+          (binder q
+            (type
+              (call
+                (name Ptr)
+                (arg
+                  (repeat
+                    (name T)
+                    (name k)))
+                (arg
+                  (name id)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (path
+                    (name q)
+                    val))
+                (arg
+                  (path
+                    (name p)
+                    val))))))))))
+(extern (pub) move_array
+  (type
+    (function
+      (binder T
+        (type
+          (mark 1
+            (type))))
+      (binder n
+        (type
+          (name Nat)))
+      (binder count
+        (type
+          (name u64)))
+      (binder same
+        (type
+          (call
+            (name Eq)
             (arg
               (call
                 (name nat)
                 (arg
                   (name count))))
             (arg
-              (call
-                (name length)
-                (arg
-                  (name cells)))))))
+              (name n)))))
+      (binder src
+        (type
+          (mut
+            (repeat
+              (name T)
+              (name n)))))
+      (binder dst
+        (type
+          (mut
+            (repeat
+              (name T)
+              (name n)))))
+      (binder room
+        (type
+          (call
+            (name Eq)
+            (arg
+              (name dst))
+            (arg
+              (repeat
+                (ctor Uninit)
+                (name n))))))
       (result
         (tuple_type
-          (binder 1 src_perm
+          (binder moved
             (type
               (call
-                (name ArrayPerm)
-                (arg
-                  (name T))
-                (arg
-                  (name src))
-                (arg
-                  (call
-                    (name replicate)
-                    (arg
-                      (call
-                        (name length)
-                        (arg
-                          (name cells))))
-                    (arg
-                      (name uninit))))
-                (arg
-                  (name whole)))))
-          (binder 1 dst_perm
-            (type
-              (call
-                (name ArrayPerm)
-                (arg
-                  (name T))
+                (name Eq)
                 (arg
                   (name dst))
                 (arg
-                  (name cells))
+                  (name src)))))
+          (binder emptied
+            (type
+              (call
+                (name Eq)
                 (arg
-                  (name whole))))))))))
-(axiom (pub) split
+                  (name src))
+                (arg
+                  (repeat
+                    (ctor Uninit)
+                    (name n)))))))))))
+(extern (pub) stack
+  (type
+    (name Region)))
+(extern (pub) alloca
   (type
     (function
-      (binder 0 T
+      (binder T
         (type
-          (type)))
-      (binder 0 base
+          (mark 1
+            (type))))
+      (binder count
+        (type
+          (name u64)))
+      (result
+        (tuple_type
+          (binder p
+            (type
+              (call
+                (name Ptr)
+                (arg
+                  (repeat
+                    (name T)
+                    (call
+                      (name nat)
+                      (arg
+                        (name count)))))
+                (arg
+                  (name stack)))))
+          (binder fresh
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (path
+                    (name p)
+                    val))
+                (arg
+                  (repeat
+                    (ctor Uninit)
+                    (call
+                      (name nat)
+                      (arg
+                        (name count)))))))))))))
+(extern (pub) libc
+  (type
+    (name Region)))
+(extern (pub) free_libc
+  (type
+    (function
+      (binder X
+        (type
+          (mark 1
+            (type))))
+      (binder ptr
         (type
           (call
             (name Ptr)
             (arg
-              (name T)))))
-      (binder 0 left
-        (type
-          (call
-            (name List)
+              (name X))
             (arg
-              (call
-                (name CellState)
-                (arg
-                  (name T)))))))
-      (binder 0 right
-        (type
-          (call
-            (name List)
-            (arg
-              (call
-                (name CellState)
-                (arg
-                  (name T)))))))
-      (binder 0 part
-        (type
-          (name Fraction)))
-      (binder 1 perm
-        (type
-          (call
-            (name ArrayPerm)
-            (arg
-              (name T))
-            (arg
-              (name base))
-            (arg
-              (call
-                (name append)
-                (arg
-                  (name left))
-                (arg
-                  (name right))))
-            (arg
-              (name part)))))
-      (binder 0 split_at
-        (type
-          (name u64)))
-      (binder 0 split_ok
+              (name libc)))))
+      (binder empty
         (type
           (call
             (name Eq)
             (arg
-              (name Nat))
+              (path
+                (name ptr)
+                val))
             (arg
-              (call
-                (name nat)
-                (arg
-                  (name split_at))))
-            (arg
-              (call
-                (name length)
-                (arg
-                  (name left)))))))
-      (result
-        (tuple_type
-          (binder 1 left_perm
-            (type
-              (call
-                (name ArrayPerm)
-                (arg
-                  (name T))
-                (arg
-                  (name base))
-                (arg
-                  (name left))
-                (arg
-                  (name part)))))
-          (binder 1 right_perm
-            (type
-              (call
-                (name ArrayPerm)
-                (arg
-                  (name T))
-                (arg
-                  (call
-                    (name at)
-                    (arg
-                      (name base))
-                    (arg
-                      (name split_at))))
-                (arg
-                  (name right))
-                (arg
-                  (name part))))))))))
-(axiom (pub) join
+              (ctor Uninit))))))))
+(extern (pub) static
   (type
-    (function
-      (binder 0 T
-        (type
-          (type)))
-      (binder 0 base
-        (type
-          (call
-            (name Ptr)
-            (arg
-              (name T)))))
-      (binder 0 left
-        (type
-          (call
-            (name List)
-            (arg
-              (call
-                (name CellState)
-                (arg
-                  (name T)))))))
-      (binder 0 right
-        (type
-          (call
-            (name List)
-            (arg
-              (call
-                (name CellState)
-                (arg
-                  (name T)))))))
-      (binder 0 part
-        (type
-          (name Fraction)))
-      (binder 0 split_at
-        (type
-          (name u64)))
-      (binder 1 left_perm
-        (type
-          (call
-            (name ArrayPerm)
-            (arg
-              (name T))
-            (arg
-              (name base))
-            (arg
-              (name left))
-            (arg
-              (name part)))))
-      (binder 1 right_perm
-        (type
-          (call
-            (name ArrayPerm)
-            (arg
-              (name T))
-            (arg
-              (call
-                (name at)
-                (arg
-                  (name base))
-                (arg
-                  (name split_at))))
-            (arg
-              (name right))
-            (arg
-              (name part)))))
-      (binder 0 split_ok
-        (type
-          (call
-            (name Eq)
-            (arg
-              (name Nat))
-            (arg
-              (call
-                (name nat)
-                (arg
-                  (name split_at))))
-            (arg
-              (call
-                (name length)
-                (arg
-                  (name left)))))))
-      (result
-        (call
-          (name ArrayPerm)
-          (arg
-            (name T))
-          (arg
-            (name base))
-          (arg
-            (call
-              (name append)
-              (arg
-                (name left))
-              (arg
-                (name right))))
-          (arg
-            (name part)))))))
-(axiom (pub) as_cell
-  (type
-    (function
-      (binder 0 T
-        (type
-          (type)))
-      (binder 0 ptr
-        (type
-          (call
-            (name Ptr)
-            (arg
-              (name T)))))
-      (binder 0 state
-        (type
-          (call
-            (name CellState)
-            (arg
-              (name T)))))
-      (binder 0 part
-        (type
-          (name Fraction)))
-      (binder 1 perm
-        (type
-          (call
-            (name ArrayPerm)
-            (arg
-              (name T))
-            (arg
-              (name ptr))
-            (arg
-              (call
-                (name cons)
-                (arg
-                  (name state))
-                (arg
-                  (name nil))))
-            (arg
-              (name part)))))
-      (result
-        (call
-          (name CellPerm)
-          (arg
-            (name T))
-          (arg
-            (name ptr))
-          (arg
-            (name state))
-          (arg
-            (name part)))))))
-(axiom (pub) as_array
-  (type
-    (function
-      (binder 0 T
-        (type
-          (type)))
-      (binder 0 ptr
-        (type
-          (call
-            (name Ptr)
-            (arg
-              (name T)))))
-      (binder 0 state
-        (type
-          (call
-            (name CellState)
-            (arg
-              (name T)))))
-      (binder 0 part
-        (type
-          (name Fraction)))
-      (binder 1 perm
-        (type
-          (call
-            (name CellPerm)
-            (arg
-              (name T))
-            (arg
-              (name ptr))
-            (arg
-              (name state))
-            (arg
-              (name part)))))
-      (result
-        (call
-          (name ArrayPerm)
-          (arg
-            (name T))
-          (arg
-            (name ptr))
-          (arg
-            (call
-              (name cons)
-              (arg
-                (name state))
-              (arg
-                (name nil))))
-          (arg
-            (name part)))))))
-(axiom (pub) halve
-  (type
-    (function
-      (binder 0 T
-        (type
-          (type)))
-      (binder 0 base
-        (type
-          (call
-            (name Ptr)
-            (arg
-              (name T)))))
-      (binder 0 cells
-        (type
-          (call
-            (name List)
-            (arg
-              (call
-                (name CellState)
-                (arg
-                  (name T)))))))
-      (binder 0 part
-        (type
-          (name Fraction)))
-      (binder 1 perm
-        (type
-          (call
-            (name ArrayPerm)
-            (arg
-              (name T))
-            (arg
-              (name base))
-            (arg
-              (name cells))
-            (arg
-              (name part)))))
-      (result
-        (tuple_type
-          (binder 1 first
-            (type
-              (call
-                (name ArrayPerm)
-                (arg
-                  (name T))
-                (arg
-                  (name base))
-                (arg
-                  (name cells))
-                (arg
-                  (call
-                    (name half)
-                    (arg
-                      (name part)))))))
-          (binder 1 second
-            (type
-              (call
-                (name ArrayPerm)
-                (arg
-                  (name T))
-                (arg
-                  (name base))
-                (arg
-                  (name cells))
-                (arg
-                  (call
-                    (name half)
-                    (arg
-                      (name part))))))))))))
-(axiom (pub) rejoin
-  (type
-    (function
-      (binder 0 T
-        (type
-          (type)))
-      (binder 0 base
-        (type
-          (call
-            (name Ptr)
-            (arg
-              (name T)))))
-      (binder 0 cells
-        (type
-          (call
-            (name List)
-            (arg
-              (call
-                (name CellState)
-                (arg
-                  (name T)))))))
-      (binder 0 part
-        (type
-          (name Fraction)))
-      (binder 1 first
-        (type
-          (call
-            (name ArrayPerm)
-            (arg
-              (name T))
-            (arg
-              (name base))
-            (arg
-              (name cells))
-            (arg
-              (call
-                (name half)
-                (arg
-                  (name part)))))))
-      (binder 1 second
-        (type
-          (call
-            (name ArrayPerm)
-            (arg
-              (name T))
-            (arg
-              (name base))
-            (arg
-              (name cells))
-            (arg
-              (call
-                (name half)
-                (arg
-                  (name part)))))))
-      (result
-        (call
-          (name ArrayPerm)
-          (arg
-            (name T))
-          (arg
-            (name base))
-          (arg
-            (name cells))
-          (arg
-            (name part)))))))
+    (name Region)))

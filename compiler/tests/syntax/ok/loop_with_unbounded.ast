@@ -1,0 +1,112 @@
+(def (pub) spin
+  (function
+    (binder host
+      (type
+        (ref
+          (name Host))))
+    (body
+      (block
+        (tail
+          (loop
+            (unbounded)
+            (body
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg
+                      (ref
+                        (name host)))
+                    (arg text
+                      (str "tick"))))
+                (tail
+                  (call
+                    (self_fn)))))))))))
+(def (pub) serve
+  (function
+    (binder host
+      (type
+        (ref
+          (name Host))))
+    (body
+      (block
+        (tail
+          (loop
+            (loop_state host)
+            (unbounded)
+            (body
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg
+                      (ref
+                        (name host)))
+                    (arg text
+                      (str "ready"))))
+                (tail
+                  (call
+                    (self_fn)
+                    (arg
+                      (name host))))))))))))
+(def (pub) count_to
+  (function
+    (binder n
+      (type
+        (name u64)))
+    (result
+      (name u64))
+    (body
+      (block
+        (tail
+          (loop
+            (loop_state i
+              (type
+                (name u64))
+              (number 0))
+            (loop_state total
+              (type
+                (name u64))
+              (number 0))
+            (loop_state seen
+              (number 0))
+            (body
+              (block
+                (let
+                  (ctor Yes
+                    (fields
+                      (field_pat
+                        (wildcard))))
+                  (binary <
+                    (name i)
+                    (name n))
+                  (else
+                    (branch
+                      (ctor No
+                        (fields
+                          (field_pat
+                            (wildcard))))
+                      (block
+                        (tail
+                          (name total))))))
+                (tail
+                  (call
+                    (self_fn)
+                    (arg i
+                      (binary +
+                        (name i)
+                        (number 1)))
+                    (arg total
+                      (binary +
+                        (name total)
+                        (name i)))
+                    (arg
+                      (name seen))))))))))))
+(def (pub) nothing
+  (lambda
+    (body
+      (block
+        (tail
+          (loop
+            (body
+              (block))))))))

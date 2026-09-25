@@ -1,0 +1,122 @@
+(def (pub) Range
+  (tuple_type
+    (binder low
+      (type
+        (name u64)))
+    (binder high
+      (type
+        (name u64)))))
+(def (pub) Sized
+  (tuple_type
+    (binder n
+      (type
+        (name Nat)))
+    (binder items
+      (type
+        (repeat
+          (name u64)
+          (name n))))))
+(def (pub) make
+  (function
+    (binder a
+      (type
+        (name u64)))
+    (binder b
+      (type
+        (name u64)))
+    (result
+      (name Range))
+    (body
+      (block
+        (tail
+          (tuple
+            (arg low
+              (name a))
+            (arg high
+              (name b))))))))
+(def (pub) swap
+  (function
+    (binder p
+      (type
+        (tuple_type
+          (binder x
+            (type
+              (name u64)))
+          (binder y
+            (type
+              (name u64))))))
+    (result
+      (tuple_type
+        (binder x
+          (type
+            (name u64)))
+        (binder y
+          (type
+            (name u64)))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name x))
+            (field_pat
+              (name y)))
+          (name p))
+        (tail
+          (tuple
+            (arg x
+              (name y))
+            (arg y
+              (name x))))))))
+(def (pub) nested
+  (function
+    (binder a
+      (type
+        (name u64)))
+    (binder b
+      (type
+        (name u64)))
+    (binder c
+      (type
+        (name u64)))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (tuple
+                (field_pat
+                  (name first))
+                (field_pat
+                  (name second))))
+            (field_pat
+              (name third)))
+          (tuple
+            (arg
+              (tuple
+                (arg
+                  (name a))
+                (arg
+                  (name b))))
+            (arg
+              (name c))))
+        (let
+          (tuple
+            (field_pat low
+              (name lower))
+            (field_pat
+              (name high)))
+          (call
+            (name make)
+            (arg a
+              (name first))
+            (arg b
+              (name second))))
+        (tail
+          (binary +
+            (binary +
+              (name lower)
+              (name high))
+            (name third)))))))

@@ -1,0 +1,7 @@
+error[LUS0001]: syntax error: `:` and `=` in one list
+ --> compiler/tests/syntax/fail/colon_and_equals_in_one_list.lus:6:19
+  |
+6 | Pair = (low: u64, high = 4);   //~ ERROR LUS0001 `:` and `=` in one list
+  |                   ^^^^
+  = found: `high`
+1 error

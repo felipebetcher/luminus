@@ -1,10 +1,12 @@
-//! Statements and blocks: the forms of P1, and the recovery of P13.
+//! Statements and blocks: the statements of the top level and of a block,
+//! and the recovery of `lang.md` 2.1.
 
 use lus_diag::span::Span;
 
-use crate::ast::{Expr, ExprId, Ident, Pat, Range, Stmt, StmtId};
+use crate::ast::{Expr, ExprId, Pat, Range, Stmt, StmtId};
 use crate::parser::cursor::Shape;
-use crate::parser::{A_NAME, A_STATEMENT, Bail, Parsed, Parser, Place};
+use crate::parser::pat::PatPlace;
+use crate::parser::{A_STATEMENT, Bail, NO_LIST_PATTERN, Parsed, Parser, Place};
 use crate::token::TokenKind;
 
 impl Parser<'_> {
@@ -12,17 +14,10 @@ impl Parser<'_> {
     /// `Error` node, and the parser goes on with the next one.
     pub(crate) fn file_statements(&mut self) -> Range<StmtId> {
         let mut stmts = Vec::new();
-        // Where the first statement that is not an import is, for LUS0006.
-        let mut first_other: Option<Span> = None;
         while !self.at_kind(TokenKind::Eof) {
             let before = self.mark();
-            let is_import = self.at_kind(TokenKind::KwImport);
-            let id = self.top_statement(first_other);
-            if !is_import && first_other.is_none() {
-                first_other = Some(self.builder.stmt_span(id));
-            }
-            stmts.push(id);
-            // Nothing above can leave the parser where it was, but a statement
+            stmts.push(self.top_statement());
+            // Nothing below can leave the parser where it was, but a statement
             // that took no token would loop for ever, so the cursor moves.
             if self.mark() == before {
                 self.bump();
@@ -32,10 +27,10 @@ impl Parser<'_> {
     }
 
     /// One statement of the top level, with its recovery.
-    fn top_statement(&mut self, first_other: Option<Span>) -> StmtId {
+    fn top_statement(&mut self) -> StmtId {
         let first = self.mark();
         let start = self.here();
-        match self.top_statement_kind(start, first_other) {
+        match self.top_statement_kind(start) {
             Ok(id) => id,
             Err(Bail) => {
                 self.recover(first, false);
@@ -47,148 +42,152 @@ impl Parser<'_> {
         }
     }
 
-    /// One statement of the top level: an import, an `extern`, an `axiom`, a
-    /// definition or a forward declaration. Anything else is LUS0005.
-    fn top_statement_kind(&mut self, start: Span, first_other: Option<Span>) -> Parsed<StmtId> {
-        if self.at_kind(TokenKind::KwImport) {
-            return self.import_statement(start, first_other);
-        }
+    /// One statement of the top level: an `extern`, a definition, a forward
+    /// declaration, or the tuple pattern that takes names from a module.
+    /// Anything else is LUS0005, or LUS0001 when it is no statement at all.
+    fn top_statement_kind(&mut self, start: Span) -> Parsed<StmtId> {
         let is_pub = self.eat(TokenKind::KwPub).is_some();
         match self.peek() {
             TokenKind::KwExtern => {
                 self.bump();
-                let (name, ty, end) = self.declared_name()?;
+                let name = self.name()?;
+                self.expect_only(TokenKind::Colon)?;
+                let ty = self.expression()?;
+                let end = self.expect_only(TokenKind::Semi)?;
                 let stmt = Stmt::Extern { is_pub, name, ty };
                 Ok(self.builder.add_stmt(stmt, start.join(end)))
             }
-            TokenKind::KwAxiom => {
-                self.bump();
-                let (name, ty, end) = self.declared_name()?;
-                let stmt = Stmt::Axiom { is_pub, name, ty };
-                Ok(self.builder.add_stmt(stmt, start.join(end)))
+            TokenKind::LParen if is_pub => {
+                // `pub` exports one name, so it stands inside the pattern,
+                // before each entry it exports.
+                Err(self.syntax_message(start, "`pub`", "`pub` goes before each name"))
             }
-            _ => self.definition(start, is_pub),
+            TokenKind::Name => self.definition(start, is_pub),
+            _ if is_pub => Err(self.syntax_error(&[TokenKind::KwExtern.describe(), "a name"])),
+            _ => self.other_top_statement(start),
         }
     }
 
-    /// `import module [ ( name, ... ) ] ;`. An import that comes after a
-    /// definition is LUS0006 and is parsed all the same.
-    fn import_statement(&mut self, start: Span, first_other: Option<Span>) -> Parsed<StmtId> {
-        self.bump();
-        let mut module = vec![self.name()?];
-        while self.eat(TokenKind::Dot).is_some() {
-            module.push(self.name()?);
+    /// `name = expr ;`, `name : expr = expr ;` or `name : expr ;`. A statement
+    /// of the top level that starts with a name is one of these, but for an
+    /// expression with no `:` in it, which is LUS0005.
+    fn definition(&mut self, start: Span, is_pub: bool) -> Parsed<StmtId> {
+        let name_before_colon = self.at_name_before(TokenKind::Colon);
+        let name_before_eq = self.at_name_before(TokenKind::Eq);
+        if !is_pub
+            && !name_before_colon
+            && !name_before_eq
+            && self.shape() != Shape::Binding
+            && !self.colon_ahead()
+        {
+            return Err(self.not_allowed(start, "an expression", Place::TopLevel));
         }
-        let names = if self.eat(TokenKind::LParen).is_some() {
-            let names = self.comma_list(TokenKind::RParen, Self::import_name)?;
-            Some(self.builder.add_idents(&names))
+        let name = self.name()?;
+        let ty = if self.eat(TokenKind::Colon).is_some() {
+            Some(self.expression()?)
         } else {
             None
         };
-        let end = self.expect_only(TokenKind::Semi)?;
-        let module = self.builder.add_idents(&module);
-        let span = start.join(end);
-        let id = self.builder.add_stmt(Stmt::Import { module, names }, span);
-        if let Some(first_other) = first_other {
-            // P14: the error is on the `import` word, not on the whole
-            // statement, which may name a long list.
-            self.import_after_definition(start, first_other);
+        if ty.is_some()
+            && let Some(end) = self.eat(TokenKind::Semi)
+        {
+            let stmt = Stmt::Def {
+                is_pub,
+                name,
+                ty,
+                value: None,
+            };
+            return Ok(self.builder.add_stmt(stmt, start.join(end)));
         }
-        Ok(id)
-    }
-
-    /// One name of the list of an import.
-    fn import_name(&mut self) -> Parsed<Ident> {
-        self.name()
-    }
-
-    /// `name : expr ;`, which is what `extern` and `axiom` declare.
-    fn declared_name(&mut self) -> Parsed<(Ident, ExprId, Span)> {
-        let name = self.name()?;
-        self.expect_only(TokenKind::Colon)?;
-        let ty = self.expression()?;
+        if ty.is_some() {
+            self.expect(
+                TokenKind::Eq,
+                &[TokenKind::Eq.describe(), TokenKind::Semi.describe()],
+            )?;
+        } else {
+            self.expect_only(TokenKind::Eq)?;
+        }
+        let value = self.expression()?;
         let end = self.expect_only(TokenKind::Semi)?;
-        Ok((name, ty, end))
+        let stmt = Stmt::Def {
+            is_pub,
+            name,
+            ty,
+            value: Some(value),
+        };
+        Ok(self.builder.add_stmt(stmt, start.join(end)))
     }
 
-    /// `[pub] name [: expr] = expr ;` or `[pub] name : expr ;`. The scan of P1
-    /// says which, and anything that is not one of them is LUS0005 or a name
-    /// that is missing.
-    fn definition(&mut self, start: Span, is_pub: bool) -> Parsed<StmtId> {
+    /// A statement of the top level that starts with neither `pub`, `extern`
+    /// nor a name: the tuple pattern of a module, or an error.
+    fn other_top_statement(&mut self, start: Span) -> Parsed<StmtId> {
         match self.shape() {
-            Shape::Binding => {
-                if !self.at_name_before(&[TokenKind::Colon, TokenKind::Eq]) {
-                    return Err(self.not_a_definition(start, Shape::Binding));
-                }
-                let name = self.name()?;
-                let ty = if self.eat(TokenKind::Colon).is_some() {
-                    Some(self.expression()?)
-                } else {
-                    None
-                };
+            Shape::Binding if self.at_kind(TokenKind::LParen) => {
+                let pat = self.pattern(PatPlace::Module)?;
                 self.expect_only(TokenKind::Eq)?;
                 let value = self.expression()?;
                 let end = self.expect_only(TokenKind::Semi)?;
-                let stmt = Stmt::Def {
-                    is_pub,
-                    name,
-                    ty,
-                    value: Some(value),
+                let stmt = Stmt::Let {
+                    pat,
+                    ty: None,
+                    value,
+                    exits: None,
                 };
                 Ok(self.builder.add_stmt(stmt, start.join(end)))
             }
-            Shape::Plain => {
-                if !self.at_name_before(&[TokenKind::Colon]) {
-                    return Err(self.not_a_definition(start, Shape::Plain));
-                }
-                let name = self.name()?;
-                self.bump();
-                let ty = self.expression()?;
-                let end = self.expect_only(TokenKind::Semi)?;
-                let stmt = Stmt::Def {
-                    is_pub,
-                    name,
-                    ty: Some(ty),
-                    value: None,
-                };
-                Ok(self.builder.add_stmt(stmt, start.join(end)))
+            Shape::Binding if self.at_kind(TokenKind::LBracket) => {
+                // The message of a list pattern, as everywhere else.
+                Err(self.syntax_message_here(NO_LIST_PATTERN))
             }
-        }
-    }
-
-    /// True when a name is here and one of `after` follows it.
-    fn at_name_before(&self, after: &[TokenKind]) -> bool {
-        self.at_kind(TokenKind::Name) && after.contains(&self.peek_ahead(1))
-    }
-
-    /// What to say about a top-level statement that is neither a definition
-    /// nor a declaration: LUS0005 when it is a statement of a block, and
-    /// LUS0001 when it is not a statement at all.
-    fn not_a_definition(&mut self, start: Span, shape: Shape) -> Bail {
-        match shape {
             Shape::Binding if starts_a_pattern(self.peek()) => {
-                self.not_allowed(start, "a pattern binding", Place::TopLevel)
+                Err(self.not_allowed(start, "a pattern binding", Place::TopLevel))
             }
-            Shape::Binding => self.syntax_error(&[A_NAME]),
-            Shape::Plain if starts_an_expression(self.peek()) => {
-                self.not_allowed(start, "an expression", Place::TopLevel)
+            Shape::Plain | Shape::Tail if starts_an_expression(self.peek()) => {
+                Err(self.not_allowed(start, "an expression", Place::TopLevel))
             }
-            Shape::Plain => self.syntax_error(&[A_STATEMENT]),
+            _ => Err(self.syntax_error(&[A_STATEMENT])),
         }
     }
 
-    /// `{ stmt* }`, which is a block expression, a function body or a lambda
-    /// body. A missing `}` at the end of the file is one LUS0001 there.
+    /// `{ stmt* [expr] }`, where it stands as an operand. A block with no
+    /// statement and one expression is that expression, and builds no node.
     pub(crate) fn block(&mut self) -> Parsed<ExprId> {
+        self.block_of(false)
+    }
+
+    /// `{ stmt* [expr] }` as the body of a function, a lambda, a branch or a
+    /// loop, which always keeps its node.
+    pub(crate) fn body(&mut self) -> Parsed<ExprId> {
+        self.block_of(true)
+    }
+
+    /// A block. `keep` says whether a block of one expression keeps its node.
+    /// A missing `}` at the end of the file is one LUS0001 there.
+    fn block_of(&mut self, keep: bool) -> Parsed<ExprId> {
         self.nested(|parser| {
             let open = parser.expect_only(TokenKind::LBrace)?;
             let mut stmts = Vec::new();
+            let mut tail = None;
             loop {
                 if parser.at_kind(TokenKind::RBrace) {
                     break;
                 }
                 if parser.at_kind(TokenKind::Eof) {
                     return Err(parser.syntax_error(&[TokenKind::RBrace.describe()]));
+                }
+                if parser.shape() == Shape::Tail {
+                    // What is left before the `}` is the value of the block,
+                    // which a statement of the top level is not either.
+                    parser.top_level_only(parser.here())?;
+                    let value = parser.expression()?;
+                    if !parser.at_kind(TokenKind::RBrace) {
+                        return Err(parser.syntax_error(&[
+                            TokenKind::Semi.describe(),
+                            TokenKind::RBrace.describe(),
+                        ]));
+                    }
+                    tail = Some(value);
+                    break;
                 }
                 let before = parser.mark();
                 let id = parser.block_statement();
@@ -201,10 +200,15 @@ impl Parser<'_> {
                 }
             }
             let close = parser.bump().span;
+            if !keep
+                && stmts.is_empty()
+                && let Some(value) = tail
+            {
+                return Ok(value);
+            }
             let stmts = parser.builder.add_stmt_list(&stmts);
-            Ok(parser
-                .builder
-                .add_expr(Expr::Block { stmts }, open.join(close)))
+            let block = Expr::Block { stmts, tail };
+            Ok(parser.builder.add_expr(block, open.join(close)))
         })
     }
 
@@ -226,26 +230,16 @@ impl Parser<'_> {
         }
     }
 
-    /// One statement of a block: a binding or an expression. A statement of the
-    /// top level is LUS0005 here.
+    /// One statement of a block: a binding or an expression with its `;`. A
+    /// statement of the top level is LUS0005 here.
     fn block_statement_kind(&mut self, start: Span) -> Parsed<StmtId> {
-        let word = match self.peek() {
-            TokenKind::KwPub => Some("`pub`"),
-            TokenKind::KwExtern => Some("`extern`"),
-            TokenKind::KwAxiom => Some("`axiom`"),
-            TokenKind::KwImport => Some("`import`"),
-            _ => None,
-        };
-        if let Some(word) = word {
-            return Err(self.not_allowed(start, word, Place::Block));
-        }
         match self.shape() {
-            Shape::Binding => self.binding(start),
-            Shape::Plain => {
-                if self.at_name_before(&[TokenKind::Colon]) {
-                    let statement = "a declaration with no value";
-                    return Err(self.not_allowed(start, statement, Place::Block));
-                }
+            Shape::Binding => {
+                self.top_level_only(start)?;
+                self.binding(start)
+            }
+            Shape::Plain | Shape::Tail => {
+                self.top_level_only(start)?;
                 let value = self.expression()?;
                 let end = self.expect_only(TokenKind::Semi)?;
                 Ok(self.builder.add_stmt(Stmt::Expr(value), start.join(end)))
@@ -253,23 +247,49 @@ impl Parser<'_> {
         }
     }
 
-    /// `pattern [: expr] = expr [else { branch, ... }] ;`. With a declared type
-    /// the pattern has to be a name, so the form is read from the two tokens in
-    /// front.
+    /// Reports LUS0005 for what only the top level takes, where a statement
+    /// of a block or its last expression starts: `pub`, `extern`, and a
+    /// declaration with no value.
+    fn top_level_only(&mut self, start: Span) -> Parsed<()> {
+        let word = match self.peek() {
+            TokenKind::KwPub => Some("`pub`"),
+            TokenKind::KwExtern => Some("`extern`"),
+            _ => None,
+        };
+        if let Some(word) = word {
+            return Err(self.not_allowed(start, word, Place::Block));
+        }
+        if self.shape() != Shape::Binding && self.at_name_before(TokenKind::Colon) {
+            let statement = "a declaration with no value";
+            return Err(self.not_allowed(start, statement, Place::Block));
+        }
+        Ok(())
+    }
+
+    /// `name : expr = expr ;` or `pattern = expr [else { branch* }] ;`. With a
+    /// declared type the pattern is a name, so the form is read from the two
+    /// tokens in front.
     fn binding(&mut self, start: Span) -> Parsed<StmtId> {
-        let (pat, ty) = if self.at_name_before(&[TokenKind::Colon]) {
+        if self.at_name_before(TokenKind::Colon) {
             let name = self.name()?;
             let pat = self.builder.add_pat(Pat::Name(name), name.span);
             self.bump();
-            (pat, Some(self.expression()?))
-        } else {
-            // A path or a constructor may not take a type: the `=` has to come
-            // right after the pattern.
-            (self.pattern(true)?, None)
-        };
+            let ty = self.expression()?;
+            self.expect_only(TokenKind::Eq)?;
+            let value = self.expression()?;
+            let end = self.expect_only(TokenKind::Semi)?;
+            let stmt = Stmt::Let {
+                pat,
+                ty: Some(ty),
+                value,
+                exits: None,
+            };
+            return Ok(self.builder.add_stmt(stmt, start.join(end)));
+        }
+        let pat = self.pattern(PatPlace::Binding)?;
         self.expect_only(TokenKind::Eq)?;
         let value = self.expression()?;
-        let else_branches = if self.eat(TokenKind::KwElse).is_some() {
+        let exits = if self.eat(TokenKind::KwElse).is_some() {
             self.expect_only(TokenKind::LBrace)?;
             let (branches, _) = self.branches()?;
             Some(branches)
@@ -279,37 +299,48 @@ impl Parser<'_> {
         let end = self.expect_only(TokenKind::Semi)?;
         let stmt = Stmt::Let {
             pat,
-            ty,
+            ty: None,
             value,
-            else_branches,
+            exits,
         };
         Ok(self.builder.add_stmt(stmt, start.join(end)))
     }
 }
 
-/// True when a pattern can start with this token (P9).
+/// True when a pattern can start with this token.
 fn starts_a_pattern(kind: TokenKind) -> bool {
     matches!(
         kind,
-        TokenKind::Name | TokenKind::Underscore | TokenKind::LParen
+        TokenKind::Name
+            | TokenKind::Underscore
+            | TokenKind::LParen
+            | TokenKind::Dot
+            | TokenKind::LBracket
     )
 }
 
-/// True when an expression can start with this token (P11).
+/// True when an expression can start with this token.
 fn starts_an_expression(kind: TokenKind) -> bool {
     matches!(
         kind,
         TokenKind::KwType
             | TokenKind::KwTypeDef
             | TokenKind::KwFunction
-            | TokenKind::KwTuple
             | TokenKind::KwMatch
             | TokenKind::KwLoop
+            | TokenKind::KwSelf
+            | TokenKind::KwSelfType
+            | TokenKind::KwRef
+            | TokenKind::KwMut
+            | TokenKind::KwConst
             | TokenKind::Name
             | TokenKind::Underscore
             | TokenKind::Number
             | TokenKind::Str
+            | TokenKind::Star
+            | TokenKind::Dot
             | TokenKind::LParen
+            | TokenKind::LBracket
             | TokenKind::LBrace
     )
 }

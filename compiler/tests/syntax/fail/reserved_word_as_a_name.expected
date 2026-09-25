@@ -1,8 +1,8 @@
-error[LUS0001]: syntax error: found `else`, expected a name
+error[LUS0001]: syntax error: found `else`, expected a pattern
  --> compiler/tests/syntax/fail/reserved_word_as_a_name.lus:6:19
   |
 6 | named = function (else: u64) -> u64 { 1; };   //~ ERROR LUS0001
   |                   ^^^^
   = found: `else`
-  = expected: a name
+  = expected: a pattern
 1 error

@@ -1,0 +1,14 @@
+error[LUS0001]: syntax error: a constructor is written `.name`
+ --> compiler/tests/syntax/fail/constructor_without_a_dot.lus:8:9
+  |
+8 |         Some(value) { value }   //~ ERROR LUS0001 a constructor is written `.name`
+  |         ^^^^
+  = found: `Some`
+
+error[LUS0001]: syntax error: a constructor is written `.name`
+  --> compiler/tests/syntax/fail/constructor_without_a_dot.lus:11:5
+   |
+11 |     Some(value) = v else { .None { 0 } };   //~ ERROR LUS0001 a constructor is written `.name`
+   |     ^^^^
+   = found: `Some`
+2 errors

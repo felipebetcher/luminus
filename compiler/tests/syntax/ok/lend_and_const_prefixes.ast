@@ -1,0 +1,180 @@
+(extern (pub) sum
+  (type
+    (function
+      (binder items
+        (type
+          (ref
+            (repeat
+              (name u64)
+              (number 4)))))
+      (binder count
+        (type
+          (name u64)))
+      (result
+        (name u64)))))
+(extern (pub) fill
+  (type
+    (function
+      (binder n
+        (type
+          (name u64)))
+      (binder buf
+        (type
+          (mut
+            (repeat
+              (name u64)
+              (call
+                (name nat)
+                (arg
+                  (name n)))))))
+      (binder value
+        (type
+          (name u64)))
+      (result
+        (call
+          (name Eq)
+          (arg
+            (name buf))
+          (arg
+            (repeat
+              (name value)
+              (call
+                (name nat)
+                (arg
+                  (name n))))))))))
+(extern (pub) crc_step
+  (type
+    (function
+      (binder crc
+        (type
+          (name u64)))
+      (result
+        (name u64)))))
+(extern (pub) crc_table
+  (type
+    (function
+      (result
+        (repeat
+          (name u64)
+          (number 256))))))
+(def (pub) total
+  (function
+    (binder buf
+      (type
+        (call
+          (name Ptr)
+          (arg
+            (repeat
+              (name u64)
+              (number 4))))))
+    (binder grid
+      (type
+        (ref
+          (tuple_type
+            (binder rows
+              (type
+                (repeat
+                  (name u64)
+                  (number 4))))
+            (binder count
+              (type
+                (name u64)))))))
+    (result
+      (name u64))
+    (body
+      (block
+        (expr
+          (call
+            (name fill)
+            (arg n
+              (number 4))
+            (arg buf
+              (mut
+                (path
+                  (name buf)
+                  val)))
+            (arg value
+              (number 0))))
+        (let
+          (name s)
+          (call
+            (name sum)
+            (arg items
+              (ref
+                (path
+                  (name buf)
+                  val)))
+            (arg count
+              (number 4))))
+        (let
+          (name first)
+          (ref
+            (index
+              (path
+                (name grid)
+                rows)
+              (number 0))))
+        (let
+          (name r)
+          (type
+            (ref
+              (repeat
+                (name u64)
+                (number 4))))
+          (ref
+            (path
+              (name buf)
+              val)))
+        (tail
+          (binary +
+            (name s)
+            (path
+              (name grid)
+              count)))))))
+(def (pub) scan
+  (function
+    (binder input
+      (type
+        (name u64)))
+    (binder n
+      (type
+        (const
+          (name u64))))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (name step)
+          (const
+            (call
+              (name crc_step)
+              (arg crc
+                (number 255)))))
+        (let
+          (name next)
+          (call
+            (name crc_step)
+            (arg crc
+              (name input))))
+        (let
+          (name table)
+          (ref
+            (const
+              (call
+                (name crc_table)))))
+        (let
+          (name once)
+          (mark 1
+            (ref
+              (const
+                (call
+                  (name crc_table))))))
+        (tail
+          (binary +
+            (name next)
+            (const
+              (call
+                (name crc_step)
+                (arg crc
+                  (number 1))))))))))

@@ -29,14 +29,14 @@ use lus_core::value::{Args, Env, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::{Arg, Ast, Binder as AstBinder, CtorDecl as AstCtor, Expr, ExprId};
-use lus_syntax::ast::{Range, Stmt, TypeDefData, TypeDefId};
+use lus_syntax::ast::{NodeId, Range, Stmt, TypeDefData, TypeDefId};
 use lus_syntax::intern::Symbol;
 
 use crate::call::{Binders, match_arguments};
 use crate::ctx::{CtorInfo, Ctx, Position, SelfFunction, TypeInfo};
 use crate::error::{Elab, ElabError};
 use crate::expr::{check, infer};
-use crate::function::{Mentions, implicit_binders, mark_of};
+use crate::function::{Mentions, binder_prefix, implicit_binders};
 use crate::items::ItemRef;
 use crate::top::{self, Builtin};
 
@@ -115,19 +115,25 @@ fn type_def(
 
     let item = definition_item(ctx, expr);
     let name = type_name(ctx, data, item);
-    let global = match data.self_name {
-        Some(self_name) => {
-            let global = self_global(ctx, item, name, self_ty);
-            let text = ctx.name(self_name.sym);
-            ctx.push_self_function(
-                Some(self_name.sym),
-                text,
-                self_value.clone(),
-                SelfFunction::Definition(global),
-            );
-            Some(global)
-        }
-        None => None,
+    // A `type` that names itself, by `Self` or by its label, has a self name
+    // (`lang.md` 2.1).
+    let names_itself =
+        data.label.is_some() || ctx.ast().is_some_and(|ast| mentions_self_type(ast, data));
+    let global = if names_itself {
+        let global = self_global(ctx, item, name, self_ty);
+        let text = match data.label {
+            Some(label) => ctx.name(label.sym),
+            None => ctx.no_name(),
+        };
+        ctx.push_self_function(
+            data.label.map(|label| label.sym),
+            text,
+            self_value.clone(),
+            SelfFunction::Type(global),
+        );
+        Some(global)
+    } else {
+        None
     };
     // Which of the declared parameters stay parameters, and which are indices
     // Only the parameters are in scope in a constructor, because
@@ -190,14 +196,14 @@ fn type_def(
 /// constructors and does not count its parameters (`lang.md` 1.4), so nothing
 /// here makes an edge.
 fn parameters(ctx: &mut Ctx, data: &TypeDefData) -> Elab<(Vec<Binder>, Vec<Param>)> {
-    let written = ctx.binders(data.params.unwrap_or(Range::EMPTY));
+    let written = ctx.binders(data.params);
     let mut binders = Vec::with_capacity(written.len());
     let mut params = Vec::with_capacity(written.len());
     for binder in &written {
+        let (mark, written_ty) = binder_prefix(ctx, binder)?;
         let of_param = ctx.fresh_level();
-        let ty = check(ctx, binder.ty, &Value::Sort(of_param, SortClass::Any))?;
+        let ty = check(ctx, written_ty, &Value::Sort(of_param, SortClass::Any))?;
         let value = ctx.eval(ty)?;
-        let mark = mark_of(binder.mark);
         let name = ctx.name(binder.name.sym);
         let level = ctx.push_bound(Some(binder.name.sym), name, value.clone(), Some(mark));
         // The parameters of a `type` are never implicit (`lang.md` 2.3).
@@ -223,22 +229,22 @@ fn constructor(
     global: Option<GlobalId>,
     level: LevelId,
 ) -> Elab<Made> {
-    let written = ctx.binders(ctor.fields.unwrap_or(Range::EMPTY));
+    let written = ctx.binders(ctor.fields);
     let flags = match ctx.ast() {
-        Some(ast) => implicit_binders(ast, &written, ctor.result, Mentions::Bare),
+        Some(ast) => implicit_binders(ast, &written, ctor.ty, Mentions::Bare),
         None => vec![false; written.len()],
     };
     let outer = ctx.locals_len();
     let mut fields = Vec::with_capacity(written.len());
     for (at, binder) in written.iter().enumerate() {
         let here = ctx.origin_of_expr(binder.ty);
+        let (mark, written_ty) = binder_prefix(ctx, binder)?;
         let of_field = ctx.fresh_level();
-        let ty = check(ctx, binder.ty, &Value::Sort(of_field, SortClass::Any))?;
+        let ty = check(ctx, written_ty, &Value::Sort(of_field, SortClass::Any))?;
         // The level of a type is at least the level of every field
         // (`lang.md` 1.4).
         ctx.level_le(of_field, level, here)?;
         let value = ctx.eval(ty)?;
-        let mark = mark_of(binder.mark);
         let name = ctx.name(binder.name.sym);
         ctx.push_bound(Some(binder.name.sym), name, value, Some(mark));
         fields.push(Binder::new(
@@ -274,7 +280,7 @@ fn result(
     declared: &[Binder],
     global: Option<GlobalId>,
 ) -> Elab<Vec<TermId>> {
-    let Some(written) = ctor.result else {
+    let Some(written) = ctor.ty else {
         if declared.len() != params.len() {
             // Some place of the type is an index, and only a written result
             // says what this constructor puts there.
@@ -325,28 +331,33 @@ fn parameter_count(ctx: &Ctx, data: &TypeDefData, params: &[Param]) -> usize {
     let Some(ast) = ctx.ast() else {
         return 0;
     };
-    let name = data.self_name.map(|name| name.sym);
+    let name = data.label.map(|name| name.sym);
     let mut kept = params.len();
     for ctor in ast.ctors(data.ctors) {
         if kept == 0 {
             break;
         }
-        let Some(result) = ctor.result else {
+        let Some(result) = ctor.ty else {
             // No result written: it is the type applied to its parameters, so
             // this constructor gives every one of them back.
             continue;
         };
         let (head, args) = match *ast.expr(result) {
-            Expr::Call { callee, args } => (*ast.expr(callee), ast.args(args)),
+            Expr::Call { head, args } => (*ast.expr(head), ast.args(args)),
             other => (other, &[] as &[Arg]),
         };
-        if !matches!(head, Expr::Name(found) if Some(found.sym) == name) {
+        let names_the_type = match head {
+            Expr::Name(found) => Some(found.sym) == name,
+            Expr::SelfType => true,
+            _ => false,
+        };
+        if !names_the_type {
             // The result names something else. The walk reports it when it
             // reads that constructor; here it says nothing about the
             // parameters, so that the error the writer sees is that one.
             continue;
         }
-        let fields = ast.binders(ctor.fields.unwrap_or(Range::EMPTY));
+        let fields = ast.binders(ctor.fields);
         for (at, param) in params.iter().enumerate().take(kept) {
             if !gives_back(ast, args.get(at), fields, param) {
                 kept = at;
@@ -467,10 +478,40 @@ fn type_name(ctx: &mut Ctx, data: &TypeDefData, item: Option<ItemRef>) -> Name {
     {
         return definition.name;
     }
-    match data.self_name {
-        Some(self_name) => ctx.name(self_name.sym),
+    match data.label {
+        Some(label) => ctx.name(label.sym),
         None => ctx.no_name(),
     }
+}
+
+/// Whether the constructors of a `type` write `Self` for it: a `type` nested
+/// in them has a `Self` of its own (`lang.md` 2.1).
+fn mentions_self_type(ast: &Ast, data: &TypeDefData) -> bool {
+    ast.ctors(data.ctors).iter().any(|ctor| {
+        ast.binders(ctor.fields)
+            .iter()
+            .any(|field| node_mentions_self_type(ast, NodeId::Expr(field.ty), 0))
+            || ctor
+                .ty
+                .is_some_and(|ty| node_mentions_self_type(ast, NodeId::Expr(ty), 0))
+    })
+}
+
+/// The walk of [`mentions_self_type`] on one node. The parser nests at most
+/// 256 levels, so the bound is never reached by a real file.
+fn node_mentions_self_type(ast: &Ast, node: NodeId, depth: u32) -> bool {
+    if depth >= 512 {
+        return false;
+    }
+    if let NodeId::Expr(expr) = node {
+        match ast.expr(expr) {
+            Expr::SelfType => return true,
+            Expr::TypeDef(_) => return false,
+            _ => {}
+        }
+    }
+    ast.children(node)
+        .any(|child| node_mentions_self_type(ast, child, depth.saturating_add(1)))
 }
 
 /// The global the self name stands for. A `type` that is the value of a

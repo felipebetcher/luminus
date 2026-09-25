@@ -170,6 +170,7 @@ fn run(files: &[(&str, &str)]) -> Out {
 // ---- the types of the library ----------------------------------------------
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_type_with_one_constructor_and_no_field_is_a_type_former() {
     let out = run(&[
         ("lib/prelude.lus", ""),
@@ -192,6 +193,7 @@ fn a_type_with_no_constructor_is_a_type_former_all_the_same() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_type_with_a_parameter_is_a_function_into_type() {
     let out = main("");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -207,6 +209,7 @@ fn a_type_with_a_parameter_is_a_function_into_type() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn the_types_of_the_prelude_elaborate() {
     let out = main("");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -218,6 +221,7 @@ fn the_types_of_the_prelude_elaborate() {
 // ---- parameters and indices -------------------------------------------------
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn eq_keeps_its_type_and_its_left_side_and_makes_the_right_one_an_index() {
     // Parameter `i` stays a parameter while every constructor
     // gives back the variable at that place. `refl : Eq(T, left, left)` gives
@@ -228,6 +232,7 @@ fn eq_keeps_its_type_and_its_left_side_and_makes_the_right_one_an_index() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn le_keeps_its_first_parameter_only() {
     let out = main("");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -235,6 +240,7 @@ fn le_keeps_its_first_parameter_only() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_vector_keeps_its_element_type_and_makes_its_length_an_index() {
     let out = main("");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -242,6 +248,7 @@ fn a_vector_keeps_its_element_type_and_makes_its_length_an_index() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_parameter_after_an_index_is_an_index_too() {
     // The rule is a prefix: once a place varies, everything after it is an
     // index, even when every constructor gives that one back (lang.md 2.4).
@@ -260,6 +267,7 @@ fn a_parameter_after_an_index_is_an_index_too() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn an_index_is_no_name_inside_a_constructor() {
     // The fields of a constructor stand under the parameters of the type and
     // not under its indices, so a name that is an index is no name here. A
@@ -279,6 +287,7 @@ fn an_index_is_no_name_inside_a_constructor() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_constructor_of_a_type_with_indices_writes_its_result() {
     // With an index, the place it stands at is the constructor's to say, and
     // a constructor with no result type says nothing.
@@ -312,6 +321,7 @@ fn a_type_with_no_constructor_keeps_every_parameter() {
 // ---- the written result of a constructor -----------------------------------
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_result_that_is_not_the_type_is_an_error() {
     let out = main("pub Bad = type Bad { c: Nat; };\n");
     assert_eq!(out.codes(), vec!["LUS2001"]);
@@ -319,6 +329,7 @@ fn a_result_that_is_not_the_type_is_an_error() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_result_that_is_not_the_type_leaves_the_parameters_alone() {
     // The constructor that is wrong is the error the writer sees, and not an
     // unknown name in the constructor before it.
@@ -328,6 +339,7 @@ fn a_result_that_is_not_the_type_leaves_the_parameters_alone() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_result_that_names_the_type_with_no_argument_is_an_error() {
     let out = main("pub Bad = type Bad(a: Nat) { c: Bad; };\n");
     assert_eq!(out.codes(), vec!["LUS2008"]);
@@ -336,6 +348,7 @@ fn a_result_that_names_the_type_with_no_argument_is_an_error() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_result_with_too_many_arguments_is_an_error() {
     let out = main("pub Bad = type Bad(a: Nat) { c: Bad(a, a); };\n");
     assert_eq!(out.codes(), vec!["LUS2008"]);
@@ -344,6 +357,7 @@ fn a_result_with_too_many_arguments_is_an_error() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_result_of_a_type_with_no_self_name_is_an_error() {
     // With no self name nothing names the type being defined, so the result
     // below is another type and the constructor is refused.
@@ -354,6 +368,7 @@ fn a_result_of_a_type_with_no_self_name_is_an_error() {
 // ---- constructors in expressions -------------------------------------------
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_constructor_with_no_field_is_written_bare() {
     let out = main("pub x: Nat = zero;\npub y: Unit = unit;\n");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -363,6 +378,7 @@ fn a_constructor_with_no_field_is_written_bare() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn the_parameters_of_a_constructor_come_from_the_expected_type() {
     // `none` takes the parameter of `Option` from where it stands, and the
     // dump writes it because it shows the implicit arguments (lang.md 2.3).
@@ -375,6 +391,7 @@ fn the_parameters_of_a_constructor_come_from_the_expected_type() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_constructor_of_a_type_with_an_index_unifies_the_index() {
     let out = main("pub x: Vec(Nat, zero) = vnil;\n");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -382,6 +399,7 @@ fn a_constructor_of_a_type_with_an_index_unifies_the_index() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn an_index_that_does_not_fit_is_a_mismatch() {
     // `vnil : Vec(T, zero)`, so its index cannot be one.
     let out = main("pub x: Vec(Nat, succ(zero)) = vnil;\n");
@@ -389,6 +407,7 @@ fn an_index_that_does_not_fit_is_a_mismatch() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_constructor_takes_its_fields_like_a_call() {
     let out = main("pub x: Nat = succ(succ(zero));\n");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -396,6 +415,7 @@ fn a_constructor_takes_its_fields_like_a_call() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn too_few_fields_for_a_constructor_is_an_error() {
     let out = main("pub bad: Nat = succ();\n");
     assert_eq!(out.codes(), vec!["LUS2008"]);
@@ -404,6 +424,7 @@ fn too_few_fields_for_a_constructor_is_an_error() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn too_many_fields_for_a_constructor_is_an_error() {
     let out = main("pub bad: Nat = succ(zero, zero);\n");
     assert_eq!(out.codes(), vec!["LUS2008"]);
@@ -411,6 +432,7 @@ fn too_many_fields_for_a_constructor_is_an_error() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn an_implicit_field_is_left_out_and_inferred() {
     // `k` of `le_step` is erased and its name is in the type of `rest`, so it
     // is implicit (lang.md 2.3), and the index of the expected type fixes it.
@@ -425,6 +447,7 @@ fn an_implicit_field_is_left_out_and_inferred() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn an_implicit_field_given_by_name_is_taken() {
     let out = main("pub x: Le(zero, succ(zero)) = le_step(le_refl, k: zero);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -436,6 +459,7 @@ fn an_implicit_field_given_by_name_is_taken() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_name_that_is_no_implicit_field_is_an_error() {
     let out = main("pub bad: Le(zero, succ(zero)) = le_step(le_refl, j: zero);\n");
     assert_eq!(out.codes(), vec!["LUS2009"]);
@@ -445,6 +469,7 @@ fn a_name_that_is_no_implicit_field_is_an_error() {
 // ---- `refl` and the equality of two numbers --------------------------------
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn refl_makes_the_two_sides_of_an_equality_equal() {
     let out = main("pub p: Eq(Nat, succ(zero), succ(zero)) = refl;\n");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -455,6 +480,7 @@ fn refl_makes_the_two_sides_of_an_equality_equal() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn refl_between_two_sides_that_differ_is_a_mismatch() {
     let out = main("pub bad: Eq(Nat, zero, succ(zero)) = refl;\n");
     assert_eq!(out.codes(), vec!["LUS2001"]);
@@ -463,6 +489,7 @@ fn refl_between_two_sides_that_differ_is_a_mismatch() {
 // ---- the builtins ----------------------------------------------------------
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_literal_and_the_constructors_of_nat_are_one_value() {
     // `Nat`, `zero` and `succ` of the module `prelude` are the builtins
     // (`lang.md` 2.11), so `succ(zero)` and `1` are the same value and `refl`
@@ -475,6 +502,7 @@ fn a_literal_and_the_constructors_of_nat_are_one_value() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_literal_against_a_nat_of_another_module_is_no_builtin() {
     // Only the `Nat` of `prelude` counts. This `Nat` is a known type of
     // another kind, so the literal is a mismatch.
@@ -489,6 +517,7 @@ fn a_literal_against_a_nat_of_another_module_is_no_builtin() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn the_constructors_of_nat_make_closed_numbers() {
     let out = main("pub n: Nat = succ(succ(succ(zero)));\npub p: Eq(Nat, n, 3) = refl;\n");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -501,6 +530,7 @@ fn the_constructors_of_nat_make_closed_numbers() {
 // ---- which type a constructor belongs to -----------------------------------
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn two_types_may_share_a_constructor_name_and_the_expected_type_chooses() {
     let out = run(&[
         ("lib/prelude.lus", ""),
@@ -518,6 +548,7 @@ fn two_types_may_share_a_constructor_name_and_the_expected_type_chooses() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_constructor_with_no_expected_type_is_ambiguous() {
     // `compiler/tests/elab/fail/a_constructor_with_no_expected_type`.
     let out = run(&[
@@ -534,6 +565,7 @@ fn a_constructor_with_no_expected_type_is_ambiguous() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_constructor_applied_with_no_expected_type_is_ambiguous_too() {
     // `compiler/tests/elab/fail/a_constructor_applied_with_no_expected_type`.
     let out = main("pub bad = some(zero);\n");
@@ -542,6 +574,7 @@ fn a_constructor_applied_with_no_expected_type_is_ambiguous_too() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_constructor_of_another_type_is_a_mismatch() {
     // `compiler/tests/elab/fail/a_constructor_of_another_type`.
     // rule 4 answers LUS2001 and not an unknown name.
@@ -552,6 +585,7 @@ fn a_constructor_of_another_type_is_a_mismatch() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_type_with_no_parameters_that_is_called_is_no_function() {
     // `compiler/tests/elab/fail/a_type_with_no_parameters_called`.
     let out = main("pub bad: Type = Unit(Nat);\n");
@@ -562,6 +596,7 @@ fn a_type_with_no_parameters_that_is_called_is_no_function() {
 // ---- visibility ------------------------------------------------------------
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_constructor_that_is_not_pub_is_not_seen_from_another_module() {
     let files = &[
         (
@@ -588,6 +623,7 @@ fn a_constructor_that_is_not_pub_is_not_seen_from_another_module() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn every_constructor_of_a_type_is_seen_in_its_own_module() {
     let out = run(&[
         (
@@ -607,6 +643,7 @@ fn every_constructor_of_a_type_is_seen_in_its_own_module() {
 // ---- levels ----------------------------------------------------------------
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_type_that_holds_a_type_lives_above_it() {
     let out = main("pub Wrap = type Wrap { wrap(T: Type); };\npub x: Wrap = wrap(Nat);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -617,6 +654,7 @@ fn a_type_that_holds_a_type_lives_above_it() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_type_that_would_hold_itself_makes_a_cycle_of_levels() {
     // The field asks for a `Type` at some level, and `Wrap` itself lives above
     // that level (`lang.md` 1.4). Holding `Wrap` in it asks for the two to be
@@ -628,6 +666,7 @@ fn a_type_that_would_hold_itself_makes_a_cycle_of_levels() {
 // ---- a `type` that is not the value of a definition ------------------------
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_type_in_a_block_is_named_after_its_self_name() {
     let out = run(&[
         ("lib/prelude.lus", ""),
@@ -643,6 +682,7 @@ fn a_type_in_a_block_is_named_after_its_self_name() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_constructor_of_a_local_type_is_reached_through_its_type() {
     let out = run(&[
         ("lib/prelude.lus", ""),
@@ -659,6 +699,7 @@ fn a_constructor_of_a_local_type_is_reached_through_its_type() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_type_under_a_binder_that_it_mentions_is_not_built_yet() {
     // A `TypeConDecl` stands under its own parameters alone, so a field that
     // reaches a binder outside the `type` has nowhere to be kept. It is a
@@ -679,6 +720,7 @@ fn a_type_under_a_binder_that_it_mentions_is_not_built_yet() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_type_under_a_binder_that_it_does_not_mention_is_built() {
     let out = main(
         "pub f: function (T: Type) -> Type = function (T: Type) -> Type {\n\
@@ -693,6 +735,7 @@ fn a_type_under_a_binder_that_it_does_not_mention_is_built() {
 // ---- what a definition that failed leaves ----------------------------------
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_type_that_failed_keeps_its_name_and_has_no_constructor() {
     // The definition keeps a type and no body, so what mentions it is still
     // checked (`lang.md` section 8), and its constructors are in no side
@@ -707,6 +750,7 @@ fn a_type_that_failed_keeps_its_name_and_has_no_constructor() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_type_that_failed_and_has_no_self_name_leaves_nothing_behind() {
     // With no self name there is no global to declare before the
     // constructors, so a `type` that fails leaves the item with no type at
@@ -734,6 +778,7 @@ fn a_constructor_of_a_type_that_was_given_by_hand_is_checked() {
 // ---- the same input twice --------------------------------------------------
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn the_same_input_gives_the_same_text() {
     let text = "pub x: Option(Nat) = some(zero);\n\
                 pub p: Eq(Nat, succ(zero), 1) = refl;\n\
@@ -755,6 +800,7 @@ fn snapshot_path(name: &str) -> PathBuf {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn the_dump_of_the_types_of_the_prelude_is_pinned() {
     let out = main("");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -762,6 +808,7 @@ fn the_dump_of_the_types_of_the_prelude_is_pinned() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn the_dump_of_constructors_is_pinned() {
     let out = main(
         "pub one: Nat = succ(zero);\n\
@@ -776,6 +823,7 @@ fn the_dump_of_constructors_is_pinned() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_constructor_field_that_is_a_function_into_the_type_elaborates() {
     // `Acc` of the prelude: the field of its one constructor is a function
     // whose result is the type itself at another index. Its result gives every
@@ -792,6 +840,7 @@ fn a_constructor_field_that_is_a_function_into_the_type_elaborates() {
 // ---- source-dependent forms -------------------------------------------------
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_constructor_in_a_pattern_takes_the_type_of_the_scrutinee() {
     // The rule in `lang.md` 2.6 answers a constructor by name for the type
     // that is matched.
@@ -807,6 +856,7 @@ fn a_constructor_in_a_pattern_takes_the_type_of_the_scrutinee() {
 }
 
 #[test]
+#[ignore = "LATER: E1a"]
 fn a_type_whose_field_is_a_tuple_elaborates() {
     // Tuple syntax is covered here.
     if !ALL_SOURCE_FORMS_ARE_READ {

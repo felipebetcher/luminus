@@ -1,0 +1,8 @@
+error[LUS0001]: syntax error: found `as`, expected `{`
+ --> compiler/tests/syntax/fail/two_as_on_one_pattern.lus:7:30
+  |
+7 |         .Cons(_, _) as whole as again { 1 }   //~ ERROR LUS0001
+  |                              ^^
+  = found: `as`
+  = expected: `{`
+1 error

@@ -1,0 +1,105 @@
+(def (pub) sum3
+  (function
+    (binder buf
+      (type
+        (ref
+          (repeat
+            (name u64)
+            (number 3)))))
+    (result
+      (name u64))
+    (body
+      (block
+        (tail
+          (binary +
+            (binary +
+              (index
+                (name buf)
+                (number 0))
+              (index
+                (name buf)
+                (number 1)))
+            (index
+              (name buf)
+              (number 2))))))))
+(def (pub) bump
+  (function
+    (binder buf
+      (type
+        (mut
+          (repeat
+            (name u64)
+            (number 4)))))
+    (binder i
+      (type
+        (name u64)))
+    (binder room
+      (type
+        (call
+          (name Lt)
+          (arg
+            (call
+              (name nat)
+              (arg
+                (name i))))
+          (arg
+            (number 4)))))
+    (body
+      (block
+        (let
+          (path buf
+            (index
+              (name i)))
+          (binary +
+            (index
+              (name buf)
+              (name i))
+            (number 1)))))))
+(def (pub) corner
+  (function
+    (binder grid
+      (type
+        (ref
+          (repeat
+            (repeat
+              (name u64)
+              (number 4))
+            (number 4)))))
+    (result
+      (name u64))
+    (body
+      (block
+        (tail
+          (index
+            (index
+              (name grid)
+              (number 0))
+            (number 3)))))))
+(def (pub) store
+  (function
+    (binder vector
+      (type
+        (mut
+          (call
+            (name Vec)
+            (arg
+              (name u64))))))
+    (binder item
+      (type
+        (name u64)))
+    (body
+      (block
+        (let
+          (path vector buf
+            (index
+              (path
+                (name vector)
+                len)))
+          (name item))
+        (let
+          (path vector len)
+          (binary +
+            (path
+              (name vector)
+              len)
+            (number 1)))))))

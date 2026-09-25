@@ -1,6 +1,6 @@
 (def typed
   (function
-    (binder 0 x
+    (binder x
       (type
         (name A)))
     (result
@@ -10,9 +10,10 @@
         (expr
           (name x))))))
 (def untyped
-  (lambda
-    (field_pat x
-      (name A))
+  (function
+    (binder x
+      (type
+        (name A)))
     (body
       (block
         (expr

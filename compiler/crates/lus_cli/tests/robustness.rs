@@ -100,54 +100,14 @@ impl Random {
     }
 }
 
-/// Every kind of token, so that the table below holds every spelling. A kind
-/// that is added and forgotten here only makes the test weaker, never wrong.
-const ALL: [TokenKind; 38] = [
-    TokenKind::LParen,
-    TokenKind::RParen,
-    TokenKind::LBrace,
-    TokenKind::RBrace,
-    TokenKind::Comma,
-    TokenKind::Colon,
-    TokenKind::Semi,
-    TokenKind::Dot,
-    TokenKind::Eq,
-    TokenKind::EqEq,
-    TokenKind::Arrow,
-    TokenKind::FatArrow,
-    TokenKind::Star,
-    TokenKind::Lt,
-    TokenKind::Plus,
-    TokenKind::Minus,
-    TokenKind::Slash,
-    TokenKind::KwType,
-    TokenKind::KwTypeDef,
-    TokenKind::KwFunction,
-    TokenKind::KwTuple,
-    TokenKind::KwMatch,
-    TokenKind::KwAs,
-    TokenKind::KwReturn,
-    TokenKind::KwElse,
-    TokenKind::KwLoop,
-    TokenKind::KwDecreases,
-    TokenKind::KwUnbounded,
-    TokenKind::KwImport,
-    TokenKind::KwPub,
-    TokenKind::KwExtern,
-    TokenKind::KwAxiom,
-    TokenKind::Name,
-    TokenKind::Underscore,
-    TokenKind::Number,
-    TokenKind::Str,
-    TokenKind::Error,
-    TokenKind::Eof,
-];
-
 /// The words a text is made of: every token that is written one way, and then
 /// names, numbers and strings, which are the kinds that are written many.
 fn table() -> Vec<&'static str> {
-    let mut words: Vec<&'static str> = ALL.iter().filter_map(|kind| kind.spelling()).collect();
-    words.extend(["x", "foo", "Nat", "World", "a1"]);
+    let mut words: Vec<&'static str> = TokenKind::ALL
+        .iter()
+        .filter_map(|kind| kind.spelling())
+        .collect();
+    words.extend(["x", "foo", "Nat", "Host", "a1"]);
     words.extend(["0", "1", "2", "256", "18446744073709551616"]);
     words.extend(["\"\"", "\"hi\"", "\"a\\n\""]);
     words
@@ -184,7 +144,7 @@ fn an_empty_text_has_one_boundary() {
 
 #[test]
 fn every_cut_of_a_text_is_inside_it() {
-    let text = "add = function add(* a: Nat) -> Nat { a; };";
+    let text = "add = function (a: Nat) -> Nat { a };";
     for at in boundaries(text) {
         assert!(text.get(..at).is_some(), "the cut at {at} splits a token");
     }
@@ -206,7 +166,7 @@ fn the_generator_gives_the_same_texts_for_its_seed() {
 #[test]
 fn the_table_holds_every_spelling_and_the_open_kinds() {
     let table = table();
-    for kind in ALL {
+    for kind in TokenKind::ALL {
         let Some(spelling) = kind.spelling() else {
             continue;
         };

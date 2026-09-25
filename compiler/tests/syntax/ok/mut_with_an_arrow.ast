@@ -1,0 +1,171 @@
+(extern (pub) clear
+  (type
+    (function
+      (binder T
+        (type
+          (mark *
+            (type))))
+      (binder items
+        (type
+          (call
+            (name List)
+            (arg
+              (name T)))))
+      (binder vector
+        (type
+          (mut
+            (call
+              (name Vec)
+              (arg
+                (name T))
+              (arg
+                (name items)))
+            (to
+              (call
+                (name Vec)
+                (arg
+                  (name T))
+                (arg
+                  (ctor Nil)))))))
+      (result
+        (name u64)))))
+(extern (pub) take_all
+  (type
+    (function
+      (binder buf
+        (type
+          (mut
+            (repeat
+              (name u64)
+              (number 4))
+            (to
+              (repeat
+                (name u64)
+                (number 4))))))
+      (result
+        (repeat
+          (name u64)
+          (number 4))))))
+(def (pub) Writer
+  (type_def
+    (params
+      (binder T
+        (type
+          (mark 1
+            (type))))
+      (binder n
+        (type
+          (name Nat))))
+    (ctor_decl Writer
+      (fields
+        (binder view
+          (type
+            (mut
+              (repeat
+                (name T)
+                (name n)))))
+        (binder index
+          (type
+            (name u64)))))))
+(def (pub) push
+  (function
+    (binder T
+      (type
+        (mark *
+          (type))))
+    (binder items
+      (type
+        (call
+          (name List)
+          (arg
+            (name T)))))
+    (binder item
+      (type
+        (name T)))
+    (binder vector
+      (type
+        (mut
+          (call
+            (name Vec)
+            (arg
+              (name T))
+            (arg
+              (name items)))
+          (to
+            (call
+              (name Vec)
+              (arg
+                (name T))
+              (arg
+                (call
+                  (name snoc)
+                  (arg
+                    (name items))
+                  (arg
+                    (name item)))))))))
+    (body
+      (block
+        (let
+          (path vector buf
+            (index
+              (path
+                (name vector)
+                len)))
+          (name item))
+        (let
+          (path vector len)
+          (binary +
+            (path
+              (name vector)
+              len)
+            (number 1)))))))
+(def (pub) drain
+  (function
+    (binder T
+      (type
+        (mark *
+          (type))))
+    (binder items
+      (type
+        (call
+          (name List)
+          (arg
+            (name T)))))
+    (binder vector
+      (type
+        (mut
+          (call
+            (name Vec)
+            (arg
+              (name T))
+            (arg
+              (name items))))))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (name w)
+          (type
+            (mut
+              (call
+                (name Vec)
+                (arg
+                  (name T))
+                (arg
+                  (name items)))
+              (to
+                (call
+                  (name Vec)
+                  (arg
+                    (name T))
+                  (arg
+                    (ctor Nil))))))
+          (mut
+            (name vector)))
+        (tail
+          (call
+            (name clear)
+            (arg vector
+              (mut
+                (name w)))))))))

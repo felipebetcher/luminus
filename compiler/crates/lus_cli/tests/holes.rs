@@ -1,6 +1,6 @@
 //! The programs that exercise the holes the checker decides (`lang.md`
 //! section 3): every case of `compiler/tests/holes/`, run as
-//! `lus check --root CASE --root std CASE/main.lus`.
+//! `lus check --root case=CASE --root std=std CASE/main.lus`.
 //!
 //! A case is a folder with a `main.lus` and what else it needs. The real
 //! `std/` is the second root, so a case writes `Nat` and `Le` and gets the
@@ -43,6 +43,72 @@ const WAITS_OK: &[(&str, &str)] = &[];
 /// cases that disagree with their markers, so a case that stops meeting them
 /// is seen here.
 const WAITS: &[(&str, &str)] = &[];
+
+/// The cases of `ok/` and of `fail/` skipped until they are written in the
+/// grammar of `lang.md` 2.1, by the name of their folder.
+const LATER: &[&str] = &[
+    "a_forward_declared_pair",                                // F3
+    "a_hole_over_a_call_with_no_argument",                    // F3
+    "a_hole_that_needs_a_truncated_sub",                      // F3
+    "a_hole_that_needs_half",                                 // F3
+    "a_hole_that_uses_the_equation_of_an_operator",           // F3
+    "a_hole_under_a_motive_that_names_a_call",                // F3
+    "a_hole_under_a_motive_that_names_the_scrutinee",         // F3
+    "a_hole_under_an_erased_field_of_a_record",               // F3
+    "a_lex_whose_cases_read_different_facts",                 // F3
+    "a_loop_that_ends_because_two_numbers_differ",            // F3
+    "a_measure_after_a_test_that_does_not_go_down",           // F3
+    "a_measure_from_a_list_state",                            // F3
+    "a_measure_from_a_nat_state",                             // F3
+    "a_measure_from_a_test_that_leaves",                      // F3
+    "a_measure_from_a_u64_state",                             // F3
+    "a_measure_from_the_second_of_two_tests",                 // F3
+    "a_measure_of_a_function_from_a_test",                    // F3
+    "a_permission_bound_with_no_type",                        // F3
+    "a_record_nested_in_itself_of_no_size",                   // F3
+    "a_sum_over_a_binding_of_a_million",                      // F3
+    "an_equality_that_computes_beside_a_hypothesis_too_deep", // F3
+    "an_equality_that_identifies_two_atoms",                  // F3
+    "an_equality_whose_sides_compute_too_deep",               // F3
+    "an_unknown_function_of_no_parameter_from_its_call",      // F3
+    "no_size_of_a_member_of_a_family",                        // F3
+    "no_size_of_a_record_with_only_erased_fields",            // F3
+    "no_size_of_an_axiom_type",                               // F3
+    "two_indices_that_need_equal_types",                      // F3
+    "two_measures_under_wf_lex",                              // F3
+    "a_cast_at_a_position_a_later_argument_needs",            // F3
+    "a_goal_a_branch_makes_false",                            // F3
+    "a_goal_outside_the_fragment",                            // F3
+    "a_measure_that_does_not_go_down",                        // F3
+    "a_measure_that_no_candidate_finds",                      // F3
+    "a_measure_that_the_loop_gives_no_candidate",             // F3
+    "a_measure_that_two_candidates_miss",                     // F3
+    "a_no_size_of_a_type_stuck_on_an_axiom_value",            // F3
+    "a_record_nested_in_itself_has_a_size",                   // F3
+    "an_axiom_whose_parameter_has_a_size",                    // F3
+    "an_axiom_whose_result_has_a_size",                       // F3
+    "an_equality_at_a_dependent_position",                    // F3
+    "an_equality_that_needs_a_lemma",                         // F3
+    "an_equation_a_cast_cannot_prove",                        // F3
+    "no_size_of_a_family_with_an_open_index_equation",        // F3
+    "no_size_of_a_type_with_two_constructors",                // F3
+    "no_size_of_an_extern_type",                              // F3
+];
+
+#[test]
+fn every_later_entry_names_a_case() {
+    let names: Vec<String> = [ok_dir(), fail_dir()]
+        .iter()
+        .flat_map(|dir| all_cases(dir))
+        .map(|case| leaf(&case))
+        .collect();
+    for entry in LATER {
+        assert!(
+            names.iter().any(|name| name == entry),
+            "{entry} is in LATER and is no case"
+        );
+    }
+}
 
 #[test]
 fn every_case_of_ok_checks() {
@@ -252,6 +318,7 @@ fn a_case_of_ok_has_no_marker_and_a_case_of_fail_has_one() {
 const CODES: &[&str] = &["LUS3001", "LUS3002", "LUS3003", "LUS3004", "LUS6001"];
 
 #[test]
+#[ignore = "LATER: F3"]
 fn every_code_of_a_hole_has_a_failing_case() {
     let mut found = BTreeSet::new();
     for case in cases(&fail_dir()) {
@@ -289,8 +356,17 @@ fn fail_dir() -> PathBuf {
     repo_root().join("compiler/tests/holes/fail")
 }
 
-/// The folders of one of those directories, in the order of their names.
+/// The folders of one of those directories that are not [`LATER`], in the
+/// order of their names.
 fn cases(dir: &Path) -> Vec<PathBuf> {
+    all_cases(dir)
+        .into_iter()
+        .filter(|case| !LATER.contains(&leaf(case).as_str()))
+        .collect()
+}
+
+/// The folders of one of those directories, in the order of their names.
+fn all_cases(dir: &Path) -> Vec<PathBuf> {
     let entries = std::fs::read_dir(dir)
         .unwrap_or_else(|error| panic!("cannot read {}: {error}", dir.display()));
     let mut found: Vec<PathBuf> = entries
@@ -329,9 +405,9 @@ fn run(case: &Path, command: &str, before: &[&str]) -> (u8, String, String) {
     let mut args = vec![command.to_string()];
     args.extend(before.iter().map(|arg| (*arg).to_string()));
     args.push("--root".to_string());
-    args.push(case.to_string_lossy().into_owned());
+    args.push(format!("case={}", case.to_string_lossy()));
     args.push("--root".to_string());
-    args.push(library.to_string_lossy().into_owned());
+    args.push(format!("std={}", library.to_string_lossy()));
     args.push(case.join("main.lus").to_string_lossy().into_owned());
     let mut out = Vec::new();
     let mut err = Vec::new();

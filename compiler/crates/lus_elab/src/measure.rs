@@ -71,7 +71,7 @@ fn shape_at(ctx: &Ctx, measure: ExprId, depth: u32) -> Elab<Shape> {
             "this measure nests deeper than the checker goes",
         ));
     }
-    let Expr::Tuple { elems } = ctx.expr(measure) else {
+    let Expr::Tuple(elems) = ctx.expr(measure) else {
         return Ok(Shape::One(measure));
     };
     let elems = ctx.args(elems);

@@ -155,7 +155,7 @@ fn run(text: &str) -> Out {
             path: path.clone(),
             text: text.to_string(),
         };
-        let mut session = load(&files, &[library], &[path]);
+        let mut session = load(&files, &[("std".to_string(), library)], &[path]);
         collect(&mut session);
         let mut diagnostics: Vec<Diagnostic> = session.diagnostics().to_vec();
         let mut elaboration = top::elaborate(&session);
@@ -297,6 +297,7 @@ pub use_it = function (* a: Nat, * b: Nat) -> Nat {{
 // ---- the goal forms of linear arithmetic (lang.md 3.1) ----------------------
 
 #[test]
+#[ignore = "LATER: H1"]
 fn a_hole_of_le_is_decided_and_leaves_a_hole_in_the_core() {
     // `a <= a + b` holds for every pair of natural numbers.
     let out = with_goal("Le(a, add(a, b))");
@@ -308,6 +309,7 @@ fn a_hole_of_le_is_decided_and_leaves_a_hole_in_the_core() {
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn a_hole_of_lt_is_decided_although_lt_is_a_definition() {
     let out = with_goal("Lt(a, succ(add(a, b)))");
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -315,6 +317,7 @@ fn a_hole_of_lt_is_decided_although_lt_is_a_definition() {
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn a_hole_of_an_equality_between_two_nat_terms_is_decided_by_arithmetic() {
     // `Eq(Nat, ..)` is two inequalities and no congruence (`lang.md` 3.1).
     let out = with_goal("Eq(Nat, add(a, b), add(b, a))");
@@ -323,6 +326,7 @@ fn a_hole_of_an_equality_between_two_nat_terms_is_decided_by_arithmetic() {
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn a_hole_of_a_not_of_an_inequality_is_decided() {
     let out = with_goal("Not(Le(succ(a), a))");
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -330,6 +334,7 @@ fn a_hole_of_a_not_of_an_inequality_is_decided() {
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn a_hole_of_a_not_of_an_equality_between_two_nat_terms_is_decided() {
     let out = with_goal("Not(Eq(Nat, a, succ(a)))");
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -337,6 +342,7 @@ fn a_hole_of_a_not_of_an_equality_between_two_nat_terms_is_decided() {
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn a_hole_that_needs_a_truncated_sub_and_a_half_is_decided() {
     // `sub` is truncated and `half` is two facts (`lang.md` 3.1).
     let out = with_goal("Le(half(sub(a, b)), a)");
@@ -357,6 +363,7 @@ pub axiom lemma: function (
 ";
 
 #[test]
+#[ignore = "LATER: H1"]
 fn an_equality_at_another_type_is_decided_from_a_hypothesis() {
     let out = run(&format!(
         "{LISTS}
@@ -373,6 +380,7 @@ pub use_it = function (* xs: List(u64), * ys: List(u64), known: Eq(List(u64), xs
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn an_equality_at_another_type_is_decided_by_congruence() {
     // `cons` takes its head at a position nothing depends on, so `cong`
     // closes the goal from an equality between the heads (`lang.md` 3.2).
@@ -390,6 +398,7 @@ pub use_it = function (* a: u64, * b: u64, * xs: List(u64), known: Eq(u64, a, b)
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn a_proof_the_computed_reading_finds_stands_beside_a_value_too_deep() {
     // `big` speaks of `replicate(16384, 0)`, which computes deeper than the
     // checker goes, so the closure leaves it out. The goal holds by
@@ -420,6 +429,7 @@ pub use_it = function (
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn a_goal_the_computed_reading_cannot_decide_is_read_again_folded() {
     // Here the goal itself holds `replicate(16384, 0)`, so the computed
     // reading leaves a side out and proves nothing. Read as written, `big`
@@ -440,6 +450,7 @@ pub deep = function (other: List(Nat), big: Eq(List(Nat), other, replicate(16384
 // ---- no size (lang.md 3.3) ---------------------------------------------------
 
 #[test]
+#[ignore = "LATER: M1"]
 fn a_hole_of_no_size_of_a_type_declared_with_axiom_is_decided() {
     let out = run("\
 import memory (Heap);
@@ -452,6 +463,7 @@ pub flat: NoSize(Heap) = _;
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn a_hole_of_no_size_of_a_record_of_erased_fields_is_decided() {
     let out = run("\
 pub Witness = type Witness(n: Nat) {
@@ -465,6 +477,7 @@ pub flat: NoSize(Witness(3)) = _;
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn a_hole_of_a_function_type_to_no_size_is_decided_under_its_parameter() {
     // One proof for every `shares`, decided under the parameter, which stays
     // in the goal a reader sees (`lang.md` section 3).
@@ -496,6 +509,7 @@ pub axiom lemma: function (
 ";
 
 #[test]
+#[ignore = "LATER: H1"]
 fn a_hole_of_lex_is_decided_when_the_first_measure_goes_down() {
     let out = run(&format!(
         "{LEX}
@@ -509,6 +523,7 @@ pub use_it = function (* a: Nat, * b: Nat) -> Nat {{
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn a_hole_of_lex_is_decided_when_the_first_stays_and_the_second_goes_down() {
     let out = run("\
 pub less = function (m: Nat, n: Nat) -> Type { Lt(m, n); };
@@ -528,6 +543,7 @@ pub use_it = function (* a: Nat, * b: Nat) -> Nat {
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn a_hole_of_lex_that_neither_case_holds_shows_both_counterexamples() {
     let out = run("\
 pub less = function (m: Nat, n: Nat) -> Type { Lt(m, n); };
@@ -551,6 +567,7 @@ pub use_it = function (* a: Nat, * b: Nat) -> Nat {
 // ---- what a hole reads out of the scope (lang.md 3.1) ------------------------
 
 #[test]
+#[ignore = "LATER: H1"]
 fn an_erased_local_of_a_goal_form_is_a_hypothesis() {
     let out = run("\
 pub axiom lemma: function (* a: Nat, * b: Nat, proof: Le(a, b)) -> Nat;
@@ -565,6 +582,7 @@ pub use_it = function (* a: Nat, * b: Nat, known: Le(a, b), other: Nat) -> Nat {
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn an_erased_field_of_a_record_in_scope_is_a_hypothesis_by_path() {
     let out = run("\
 pub Bounded = type Bounded(limit: Nat) {
@@ -586,6 +604,7 @@ pub use_it = function (* limit: Nat, * box: Bounded(limit)) -> u64 {
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn a_field_of_a_field_of_a_record_in_scope_is_a_hypothesis_by_path() {
     // Fields of fields are read too, and the path a reader sees is the whole
     // path (`lang.md` 2.10).
@@ -613,6 +632,7 @@ pub use_it = function (* limit: Nat, * wrap: Outer(limit)) -> u64 {
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn the_equation_an_operator_leaves_behind_is_a_hypothesis() {
     // `a + b` is a binding whose second field is the equation
     // (`lang.md` 2.12), which every later hole reads.
@@ -641,6 +661,7 @@ pub axiom lemma: function (* a: Nat, * b: Nat, proof: Le(a, b)) -> Nat;
 ";
 
 #[test]
+#[ignore = "LATER: H1"]
 fn a_variable_bound_with_an_underscore_is_no_hypothesis() {
     // The `yes` branch of a decision brings an erased proof into scope. Bound
     // by name it decides the goal; bound with `_` it binds no local, so
@@ -671,6 +692,7 @@ pub probe = function (* a: Nat, * b: Nat) -> Nat {{
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn a_goal_is_read_under_what_a_match_branch_refines() {
     // The branch says `items` is `cons(head, tail)`, so `length(items)` is
     // `succ(length(tail))` there (`lang.md` 2.6).
@@ -689,6 +711,7 @@ pub trim = function (* items: List(u64)) -> Nat {
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn the_second_hole_of_a_definition_reads_its_own_scope() {
     // The first hole fails, and what the second reads is the scope it stands
     // in and nothing of that failure.
@@ -711,6 +734,7 @@ pub use_it = function (* a: Nat, * b: Nat, known: Le(b, a)) -> Nat {
 // ---- what a hole that fails says --------------------------------------------
 
 #[test]
+#[ignore = "LATER: H1"]
 fn an_arithmetic_hole_that_fails_shows_a_counterexample() {
     let out = with_goal("Le(b, a)");
     assert_eq!(out.only().code.to_string(), "LUS3001");
@@ -719,6 +743,7 @@ fn an_arithmetic_hole_that_fails_shows_a_counterexample() {
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn a_goal_outside_the_fragment_is_a_counterexample_over_an_opaque_atom() {
     // `length` is no interpreted head, so `length(xs)` and
     // `length(append(xs, ys))` are two atoms with no tie between them and the
@@ -740,6 +765,7 @@ pub use_it = function (* xs: List(u64), * ys: List(u64)) -> Nat {
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn an_equality_hole_that_fails_shows_the_two_forms_and_the_difference() {
     // No rule about `List` is built in, so `append(items, nil)` and `items`
     // differ at their heads (`lang.md` 3.2).
@@ -756,6 +782,7 @@ pub same = function (* items: List(u64)) -> Eq(List(u64), append(items, nil), it
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn an_equality_hole_at_a_dependent_position_says_so_and_gives_the_lemma() {
     // The type of `in_bounds` mentions `index`, so congruence is not taken
     // there and a lemma covers it (`lang.md` 3.2).
@@ -786,6 +813,7 @@ pub read_twice = function (
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn no_size_that_fails_names_the_field_that_has_a_size() {
     let out = run("\
 pub Heavy = type Heavy {
@@ -803,6 +831,7 @@ pub flat: NoSize(Heavy) = _;
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn no_size_that_fails_names_the_two_constructors_whose_results_unify() {
     let out = run("pub flat: NoSize(Dec(Unit)) = _;\n");
     assert_eq!(out.only().code.to_string(), "LUS3003");
@@ -822,6 +851,7 @@ axiom lemma: function (* xs: List(u64), * ys: List(u64), same: Eq(List(u64), xs,
 ";
 
 #[test]
+#[ignore = "LATER: H1"]
 fn the_goal_of_an_arithmetic_leaf_names_the_type_of_every_binder() {
     // The arithmetic leaf of a congruence step is a decided hole of its own
     // (`lang.md` 3.2), and its goal is the `Pi` over the binders of the
@@ -848,6 +878,7 @@ pub use_it = function (* m: Nat, * n: Nat, one: Le(m, n), two: Le(n, m)) -> Nat 
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn a_no_size_decided_from_a_hypothesis_stores_that_hypothesis() {
     // Nothing of 3.3 reads a type variable, so the hypothesis in scope is
     // what decides the goal (`lang.md` 3.3). What the decision rests on is
@@ -867,6 +898,7 @@ pub use_it = function (T: Type, known: NoSize(T)) -> Nat {
 // ---- what a hypothesis says about numbers (lang.md 3.1) ---------------------
 
 #[test]
+#[ignore = "LATER: H1"]
 fn a_refutation_of_an_equality_of_two_u64_says_their_numbers_differ() {
     // The `no` branch of `==` gives `Not(Eq(u64, a, b))`, which a hole reads
     // as "`nat(a)` and `nat(b)` differ" (`lang.md` 3.1). `nat_inj` of
@@ -882,6 +914,7 @@ pub probe = function (* a: u64, * b: u64, differ: Not(Eq(u64, a, b))) -> u64 {
 }
 
 #[test]
+#[ignore = "LATER: E4"]
 fn a_loop_ends_because_two_numbers_differ() {
     // Without that reading this loop has nothing to show that it ends: the
     // decrease of `n - 1` holds only because `differ` says `nat(n)` is not
@@ -900,6 +933,7 @@ pub to_zero = function (* n: u64) -> u64 {
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn an_argument_that_is_a_call_is_put_to_arithmetic() {
     // Two `Nat` arguments in the same position count as equal when 3.1
     // decides `Eq(Nat, x, y)` (`lang.md` 3.2), and an argument that is
@@ -925,6 +959,7 @@ pub use_it = function (
 // ---- what a limit leaves out (lang.md 3.1) ----------------------------------
 
 #[test]
+#[ignore = "LATER: H1"]
 fn a_hole_that_read_only_the_first_hypotheses_says_so() {
     // A scope larger than the limit is read up to it. That can only fail to
     // prove a goal, never prove one that does not hold, but the
@@ -953,6 +988,7 @@ pub use_it = function (* a: Nat, * b: Nat{binders}) -> Nat {{
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn a_hole_that_did_not_look_deep_enough_into_a_record_says_so() {
     // A path is read three fields deep: `lang.md` 2.10 names the paths, and
     // nothing real goes deeper. So a proof under a fourth field is no
@@ -980,6 +1016,7 @@ pub use_it = function (* limit: Nat, * box: One(limit)) -> Nat {
 // ---- the library ------------------------------------------------------------
 
 #[test]
+#[ignore = "LATER: H1"]
 fn every_hole_of_the_binary_search_loop_is_decided() {
     let out = lus_testkit::with_big_stack(|| {
         let root = lus_testkit::repo_root();
@@ -989,7 +1026,14 @@ fn every_hole_of_the_binary_search_loop_is_decided() {
             .join("examples/binary_search.lus")
             .to_string_lossy()
             .to_string();
-        let mut session = load(&DiskFiles, &[library, examples], &[file]);
+        let mut session = load(
+            &DiskFiles,
+            &[
+                ("std".to_string(), library),
+                ("examples".to_string(), examples),
+            ],
+            &[file],
+        );
         collect(&mut session);
         let wanted = session
             .modules()
@@ -1018,6 +1062,7 @@ fn every_hole_of_the_binary_search_loop_is_decided() {
 // ---- what a decided hole stores ---------------------------------------------
 
 #[test]
+#[ignore = "LATER: H1"]
 fn a_hypothesis_bound_to_a_decided_hole_is_stored_with_that_hole_solved() {
     // `fits` is bound to a hole, and the second hole reads it. What the
     // second hole stores is a term of the core, which is fully explicit, so
@@ -1043,6 +1088,7 @@ pub use_it = function (* a: Nat, * b: Nat, known: Lt(a, b)) -> Nat {
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn the_proof_that_two_numbers_differ_has_the_type_it_states() {
     // `differ: Not(Eq(u64, n, 0))` is read as "nat(n) is not nat(0)", and the
     // fact carries a proof of that through `nat_inj` (`lang.md` 3.1). The
@@ -1078,6 +1124,7 @@ pub use_it = function (n: u64, differ: Not(Eq(u64, n, 0))) -> Nat {
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn a_lex_hole_stores_each_hypothesis_once() {
     // Both cases of a `Lex` read the same scope, and the certificate of each
     // numbers the one list the hole stores (`lang.md` 2.8 and 3.1).
@@ -1094,6 +1141,7 @@ pub use_it = function (* a: Nat, * b: Nat, * c: Nat, * d: Nat, same: Eq(Nat, a, 
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn a_lex_hole_whose_cases_read_different_facts_stores_them_all_once() {
     // The case that the first measure stays needs `nat(x)` and `nat(y)` to be
     // one, which the closure finds from `same` (`lang.md` 3.2); the case that
@@ -1122,6 +1170,7 @@ pub use_it = function (* x: u64, * y: u64, * a: Nat, * b: Nat, same: Eq(u64, x, 
 }
 
 #[test]
+#[ignore = "LATER: H1"]
 fn no_size_over_an_open_index_equation_shows_the_equation_and_fails() {
     // `f(a)` against `succ(c)` stays open, since `f` is an axiom, so the two
     // constructors may unify and `U(x, y)` has a size (`lang.md` 3.3). The

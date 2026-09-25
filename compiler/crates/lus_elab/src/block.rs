@@ -1,65 +1,103 @@
 //! Blocks and the bindings in them.
 //!
 //! The statements are elaborated in order, each in the context the ones before
-//! it left, and the term is the nesting of what they make. Only `x = e;` and
+//! it left, and the term is the nesting of what they make. The expression
+//! after the last statement is the value of the block; a block with none has
+//! no value, which is the `Unit` of the prelude (`lang.md` 2.1). Only `x = e;` and
 //! `x: T = e;` are here: any other pattern, and any binding with an `else`, is
 //! a `match`, which `pattern.rs` builds.
 
 use lus_core::ids::{Name, Origin, TermId};
 use lus_core::term::{LetData, SortClass, Term, Written};
 use lus_core::value::Value;
-use lus_diag::codes;
-use lus_diag::diagnostic::{Data, Diagnostic};
-use lus_syntax::ast::{BinOp, Expr, ExprId, Ident, Pat, PatId, Range, Stmt, StmtId};
+use lus_syntax::ast::{BinOp, Expr, ExprId, Ident, Pat, Range, Stmt, StmtId};
 
 use crate::ctx::{Ctx, Position};
 use crate::error::{Elab, ElabError};
-use crate::expr::{check, infer};
+use crate::expr::{check, check_against, infer};
 use crate::hoist;
-use crate::names::constructor_of;
 use crate::opened;
 use crate::pattern;
 
-/// `{ stmts }` against the type its place asks for. The expected type goes to
-/// the last statement.
+/// `{ stmts tail }` against the type its place asks for. The expected type
+/// goes to the tail, or to the `Unit` of a block with no tail.
 pub fn check_block(
     ctx: &mut Ctx,
     expr: ExprId,
     stmts: Range<StmtId>,
+    tail: Option<ExprId>,
     expected: &Value,
 ) -> Elab<TermId> {
     let list = ctx.stmt_list(stmts);
     let outer = ctx.locals_len();
-    let made = statements(ctx, expr, &list, expected);
+    let made = statements(ctx, expr, &list, tail, expected);
     ctx.truncate_locals(outer);
     made
 }
 
 /// `{ stmts }` with no type to go by: the block gets a fresh unknown for its
 /// type, and the statements are checked against it.
-pub fn infer_block(ctx: &mut Ctx, expr: ExprId, stmts: Range<StmtId>) -> Elab<(TermId, Value)> {
+pub fn infer_block(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    stmts: Range<StmtId>,
+    tail: Option<ExprId>,
+) -> Elab<(TermId, Value)> {
     let origin = ctx.origin_of_expr(expr);
     let (_, ty) = ctx.fresh_type_meta(origin)?;
-    let term = check_block(ctx, expr, stmts, &ty)?;
+    let term = check_block(ctx, expr, stmts, tail, &ty)?;
     Ok((term, ty))
 }
 
 /// The statements of a block, in order. Each one is a hoist point: the
 /// operators under it are bound in front of it and of everything that follows
 /// it, so the point wraps the statement and the rest together.
-fn statements(ctx: &mut Ctx, block: ExprId, stmts: &[StmtId], expected: &Value) -> Elab<TermId> {
+///
+/// The tail is a hoist point of its own, after the last statement.
+fn statements(
+    ctx: &mut Ctx,
+    block: ExprId,
+    stmts: &[StmtId],
+    tail: Option<ExprId>,
+    expected: &Value,
+) -> Elab<TermId> {
     let Some((&stmt, rest)) = stmts.split_first() else {
-        let loc = ctx.expr_loc(block);
-        return Err(ElabError::at(
-            codes::BLOCK_ENDS_WITH_BINDING,
-            loc,
-            "this block has no statement, so it has no value",
-        ));
+        let Some(tail) = tail else {
+            return no_value(ctx, block, expected);
+        };
+        let mut body = |ctx: &mut Ctx| check(ctx, tail, expected);
+        return hoist::point(ctx, &[tail], None, Some(expected), &mut body);
     };
     let roots = roots_of(ctx, stmt);
     let names = operator_binding(ctx, stmt);
-    let mut body = |ctx: &mut Ctx| one_statement(ctx, block, stmt, rest, expected);
+    let mut body = |ctx: &mut Ctx| one_statement(ctx, block, stmt, rest, tail, expected);
     hoist::point(ctx, &roots, names, Some(expected), &mut body)
+}
+
+/// The value of a block with no tail: the one value of the `Unit` of the
+/// prelude, against the type the place asks for (`lang.md` 2.1).
+fn no_value(ctx: &mut Ctx, block: ExprId, expected: &Value) -> Elab<TermId> {
+    let origin = ctx.origin_of_expr(block);
+    let unit = ctx.cx().signature().builtins().unit;
+    let ctor = unit.and_then(|unit| {
+        let decl = ctx.cx().signature().type_con(unit)?;
+        match decl.ctors.as_slice() {
+            [only] => Some(*only),
+            _ => None,
+        }
+    });
+    let (Some(unit), Some(ctor)) = (unit, ctor) else {
+        let loc = ctx.expr_loc(block);
+        return Err(ElabError::not_implemented(
+            loc,
+            "a block with no value where the prelude has no `Unit`",
+            "E1b",
+        ));
+    };
+    let term = ctx.add(Term::Ctor(ctor), origin);
+    let ty = ctx.add(Term::TypeCon(unit), origin);
+    let found = ctx.eval(ty)?;
+    check_against(ctx, term, &found, expected, origin)
 }
 
 /// The value of a binding and the name it binds, when the whole value is one
@@ -76,7 +114,7 @@ fn operator_binding(ctx: &Ctx, stmt: StmtId) -> Option<(ExprId, Ident)> {
         pat,
         ty: None,
         value,
-        else_branches: None,
+        exits: None,
     } = ctx.stmt(stmt)
     else {
         return None;
@@ -109,6 +147,7 @@ fn one_statement(
     block: ExprId,
     stmt: StmtId,
     rest: &[StmtId],
+    tail: Option<ExprId>,
     expected: &Value,
 ) -> Elab<TermId> {
     let origin = ctx.origin_of_stmt(stmt);
@@ -117,47 +156,39 @@ fn one_statement(
             pat,
             ty,
             value,
-            else_branches,
+            exits,
         } => {
-            if rest.is_empty() {
-                return Err(ends_with_binding(ctx, stmt, pat));
-            }
             // The whole value is one operator, whose own binding already binds
             // this name (`lang.md` 2.12), so nothing is left of the statement.
             if operator_binding(ctx, stmt).is_some() {
-                return statements(ctx, block, rest, expected);
+                return statements(ctx, block, rest, tail, expected);
             }
             let (scrutinee, scrutinee_ty) = binding(ctx, ty, value)?;
             // `v.f = e;` rebinds a field and opens the record (`lang.md` 2.10).
             // With an `else` it is a `match` like any other pattern, and the
             // path takes the whole value there.
             if let Pat::Path { .. } = ctx.pat(pat)
-                && else_branches.is_none()
+                && exits.is_none()
             {
-                let mut body = |ctx: &mut Ctx| statements(ctx, block, rest, expected);
+                let mut body = |ctx: &mut Ctx| statements(ctx, block, rest, tail, expected);
                 return opened::rebind(ctx, stmt, pat, scrutinee, &scrutinee_ty, &mut body);
             }
+            // A bare name is never a constructor: a constructor is written
+            // `.Name` (`lang.md` 2.1).
             let name = match ctx.pat(pat) {
-                Pat::Name(name) if else_branches.is_none() => {
-                    match constructor_of(ctx, &scrutinee_ty, name.sym)? {
-                        // A name that is a constructor of the type takes the
-                        // value apart, so it is a `match`.
-                        Some(_) => None,
-                        None => Some(name),
-                    }
-                }
+                Pat::Name(name) if exits.is_none() => Some(name),
                 _ => None,
             };
             let Some(bound) = name else {
                 // Any other pattern, and any `else`, is a `match` around the
                 // rest of the block.
-                let mut body = |ctx: &mut Ctx| statements(ctx, block, rest, expected);
+                let mut body = |ctx: &mut Ctx| statements(ctx, block, rest, tail, expected);
                 return pattern::bind_pattern(
                     ctx,
                     scrutinee,
                     &scrutinee_ty,
                     pat,
-                    else_branches,
+                    exits,
                     expected,
                     &mut body,
                 );
@@ -166,19 +197,18 @@ fn one_statement(
             let ty = ctx.quote(&scrutinee_ty)?;
             let made = ctx.eval(scrutinee)?;
             ctx.push_defined(Some(bound.sym), text, scrutinee_ty, made);
-            let body = statements(ctx, block, rest, expected)?;
+            let body = statements(ctx, block, rest, tail, expected)?;
             Ok(binding_term(ctx, text, ty, scrutinee, body, origin))
         }
+        // A statement is never the value of its block: that is the tail
+        // (`lang.md` 2.1).
         Stmt::Expr(value) => {
-            if rest.is_empty() {
-                return check(ctx, value, expected);
-            }
             let (term, ty) = infer(ctx, value)?;
             let ty_term = ctx.quote(&ty)?;
             let made = ctx.eval(term)?;
             let name = ctx.no_name();
             ctx.push_defined(None, name, ty, made);
-            let body = statements(ctx, block, rest, expected)?;
+            let body = statements(ctx, block, rest, tail, expected)?;
             Ok(binding_term(ctx, name, ty_term, term, body, origin))
         }
         // The parser leaves nothing else in a block, and a file it could not
@@ -226,22 +256,4 @@ fn binding(ctx: &mut Ctx, ty: Option<ExprId>, value: ExprId) -> Elab<(TermId, Va
     let ty = ctx.eval(ty?)?;
     let term = check(ctx, value, &ty)?;
     Ok((term, ty))
-}
-
-/// LUS2012: a block whose last statement is a binding has no value.
-fn ends_with_binding(ctx: &mut Ctx, stmt: StmtId, pat: PatId) -> ElabError {
-    let origin = ctx.origin_of_stmt(stmt);
-    let loc = ctx.loc(origin);
-    let bound = match ctx.pat(pat) {
-        Pat::Name(name) => ctx.text(name.sym).to_string(),
-        _ => "a pattern".to_string(),
-    };
-    ElabError::of(
-        Diagnostic::new(
-            codes::BLOCK_ENDS_WITH_BINDING,
-            loc,
-            "this block ends with a binding, so it has no value",
-        )
-        .with_data("binding", Data::str(bound)),
-    )
 }

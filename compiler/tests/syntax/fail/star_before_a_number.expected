@@ -1,0 +1,8 @@
+error[LUS0001]: syntax error: found `*`, expected an expression
+ --> compiler/tests/syntax/fail/star_before_a_number.lus:8:9
+  |
+8 |     b = * 4;   //~ ERROR LUS0001
+  |         ^
+  = found: `*`
+  = expected: an expression
+1 error

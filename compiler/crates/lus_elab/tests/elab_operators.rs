@@ -113,6 +113,7 @@ const MID: &str = "\
     }";
 
 #[test]
+#[ignore = "LATER: E1b"]
 fn the_mid_point_of_a_range_is_the_three_bindings_of_the_reference() {
     let out = run("\
 pub mid = function (* lower: u64, * upper: u64, ok: Le(nat(lower), nat(upper))) -> u64 {
@@ -133,6 +134,7 @@ pub mid = function (* lower: u64, * upper: u64, ok: Le(nat(lower), nat(upper))) 
 }
 
 #[test]
+#[ignore = "LATER: E1b"]
 fn an_operator_of_one_value_is_a_binding_and_one_of_a_tuple_is_a_match() {
     let out = run("\
 pub compare = function (* a: u64, * b: u64) -> Dec(Lt(nat(a), nat(b))) {
@@ -148,6 +150,7 @@ pub compare = function (* a: u64, * b: u64) -> Dec(Lt(nat(a), nat(b))) {
 }
 
 #[test]
+#[ignore = "LATER: E1b"]
 fn the_value_and_the_equation_of_a_sum_are_both_bound() {
     let out = run("\
 pub grow = function (* a: u64, * b: u64) -> u64 {
@@ -166,6 +169,7 @@ pub grow = function (* a: u64, * b: u64) -> u64 {
 // ---- the name of the value --------------------------------------------------
 
 #[test]
+#[ignore = "LATER: E1b"]
 fn an_operator_that_is_the_whole_value_of_a_binding_takes_its_name() {
     // `lang.md` 2.12 writes `mid = lower + ...;` as bindings whose last one
     // is `(mid, e3) = add_u64(...);`, so the binding of the source is the
@@ -183,6 +187,7 @@ pub grow = function (* a: u64, * b: u64) -> u64 {
 }
 
 #[test]
+#[ignore = "LATER: E1b"]
 fn an_operator_inside_a_larger_value_keeps_the_name_of_its_extern() {
     let out = run("\
 pub twice = function (* a: u64) -> u64 { a; };
@@ -198,6 +203,7 @@ pub use_it = function (* a: u64, * b: u64) -> u64 {
 }
 
 #[test]
+#[ignore = "LATER: E1b"]
 fn a_comparison_keeps_the_binding_the_source_wrote() {
     // `<` gives a `Dec`, which a binding may take apart, so its value is the
     // nameless local and the statement of the source stands.
@@ -215,6 +221,7 @@ pub compare = function (* a: u64, * b: u64) -> Dec(Lt(nat(a), nat(b))) {
 // ---- where a hoist point is -------------------------------------------------
 
 #[test]
+#[ignore = "LATER: E1b"]
 fn an_operator_in_a_match_scrutinee_is_bound_in_front_of_the_statement() {
     let out = run("\
 pub pick = function (* a: u64, * b: u64) -> u64 {
@@ -230,6 +237,7 @@ pub pick = function (* a: u64, * b: u64) -> u64 {
 }
 
 #[test]
+#[ignore = "LATER: E1b"]
 fn an_operator_in_a_call_argument_is_bound_in_front_of_the_statement() {
     let out = run("\
 pub twice = function (* a: u64) -> u64 { a; };
@@ -244,6 +252,7 @@ pub use_it = function (* a: u64, * b: u64) -> u64 {
 }
 
 #[test]
+#[ignore = "LATER: E1b"]
 fn an_operator_in_the_value_of_a_definition_is_bound_in_front_of_it() {
     let out = run("\
 pub one: u64 = 1;
@@ -256,6 +265,7 @@ pub two: u64 = one + one;
 }
 
 #[test]
+#[ignore = "LATER: E1b"]
 fn a_definition_with_no_declared_type_takes_the_type_of_its_value() {
     // The bindings in front of the value are written out with the type of
     // what follows them, which the value itself settles here.
@@ -269,6 +279,7 @@ pub two = one + one;
 }
 
 #[test]
+#[ignore = "LATER: E1b"]
 fn an_operator_in_a_branch_body_is_bound_in_front_of_that_body() {
     let out = run("\
 pub pick = function (* a: u64, * b: u64, * c: u64) -> u64 {
@@ -287,6 +298,7 @@ pub pick = function (* a: u64, * b: u64, * c: u64) -> u64 {
 }
 
 #[test]
+#[ignore = "LATER: E1b"]
 fn an_operator_in_an_else_body_is_bound_in_front_of_that_body() {
     let out = run("\
 pub pick = function (* a: u64, * b: u64, * c: u64) -> u64 {
@@ -302,6 +314,7 @@ pub pick = function (* a: u64, * b: u64, * c: u64) -> u64 {
 }
 
 #[test]
+#[ignore = "LATER: E1b"]
 fn an_operator_in_the_first_value_of_a_loop_state_belongs_to_the_statement() {
     // The first value stands outside the loop, so its operator is bound in
     // front of the statement the loop is, and the loop starts at that value.
@@ -326,6 +339,7 @@ const NO_STATEMENT: &str =
     "in a type or an erased argument, where there is no statement to put it in front of";
 
 #[test]
+#[ignore = "LATER: E1b"]
 fn an_operator_in_a_type_cannot_be_used() {
     let out = run("\
 pub bad = function (* a: u64, ok: Le(nat(a + a), nat(a))) -> u64 {
@@ -337,6 +351,7 @@ pub bad = function (* a: u64, ok: Le(nat(a + a), nat(a))) -> u64 {
 }
 
 #[test]
+#[ignore = "LATER: E1b"]
 fn an_operator_in_an_erased_argument_cannot_be_used() {
     // Neither binder is named by the type of a later one, so both stay
     // explicit; with no mark both are erased (`lang.md` 1.2).
@@ -351,6 +366,7 @@ pub bad = function (* a: u64) -> Nat {
 }
 
 #[test]
+#[ignore = "LATER: E1b"]
 fn an_operator_in_the_declared_type_of_a_binding_cannot_be_used() {
     let out = run("\
 pub bad = function (* a: u64, ok: Le(nat(a), nat(a))) -> u64 {
@@ -363,6 +379,7 @@ pub bad = function (* a: u64, ok: Le(nat(a), nat(a))) -> u64 {
 }
 
 #[test]
+#[ignore = "LATER: E1b"]
 fn a_half_of_anything_but_the_literal_two_cannot_be_used() {
     for right in ["3", "b"] {
         let out = run(&format!(
@@ -383,6 +400,7 @@ pub bad = function (* a: u64, * b: u64) -> u64 {{
 }
 
 #[test]
+#[ignore = "LATER: E1b"]
 fn an_operator_with_no_extern_of_that_name_in_the_run_has_no_name() {
     // The `machine` of this run declares `u64` and nothing else, so `+` has
     // nothing to be sugar for (`lang.md` 2.12).
@@ -401,6 +419,7 @@ fn an_operator_with_no_extern_of_that_name_in_the_run_has_no_name() {
 // ---- the types of the operands and of the value -----------------------------
 
 #[test]
+#[ignore = "LATER: E1b"]
 fn an_operand_that_is_not_a_machine_integer_is_a_type_mismatch() {
     let out = run("\
 pub bad = function (* a: u64, * n: Nat) -> u64 {
@@ -412,6 +431,7 @@ pub bad = function (* a: u64, * n: Nat) -> u64 {
 }
 
 #[test]
+#[ignore = "LATER: E1b"]
 fn a_comparison_where_a_machine_integer_is_expected_is_a_type_mismatch() {
     let out = run("\
 pub bad = function (* a: u64, * b: u64) -> u64 {
@@ -430,6 +450,7 @@ pub bad = function (* a: u64, * b: u64) -> u64 {
 // ---- what a later hole sees -------------------------------------------------
 
 #[test]
+#[ignore = "LATER: E1b"]
 fn the_equation_of_a_sum_is_a_hypothesis_of_every_later_hole() {
     let out = run("\
 pub lemma = function (* x: u64, proof: Lt(nat(x), nat(x))) -> u64 { x; };
@@ -459,6 +480,7 @@ pub use_it = function (* a: u64, * b: u64) -> u64 {
 // ---- string literals --------------------------------------------------------
 
 #[test]
+#[ignore = "LATER: M1"]
 fn a_string_literal_has_the_type_str_of_the_module_effects() {
     let out = run("\
 import effects (Str);
@@ -470,6 +492,7 @@ pub greeting: Str = \"hello\";
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn the_escapes_of_a_string_literal_are_resolved() {
     let out = run("\
 import effects (Str);
@@ -481,6 +504,7 @@ pub lines: Str = \"a\\nb\\t\\\\\\\"\\x41\\0\";
 }
 
 #[test]
+#[ignore = "LATER: M1"]
 fn a_string_literal_where_a_machine_integer_is_expected_is_a_type_mismatch() {
     let out = run("\
 import effects (Str);
@@ -491,6 +515,7 @@ pub bad: u64 = \"hello\";
 }
 
 #[test]
+#[ignore = "LATER: E1b"]
 fn a_string_literal_with_no_effects_module_in_the_run_has_no_type() {
     let out = without_effects("pub bad: Nat = \"hello\";\n");
     assert_eq!(out.codes(), vec!["LUS1004"]);

@@ -1,46 +1,38 @@
-(def Le
+(def Option
   (type_def
-    (self Le)
     (params
-      (binder 0 m
+      (binder T
         (type
-          (name Nat)))
-      (binder 0 n
-        (type
-          (name Nat))))
-    (ctor_decl (pub) le_refl
-      (result
-        (call
-          (name Le)
-          (arg
-            (name m))
-          (arg
-            (name m)))))
-    (ctor_decl le_step
+          (mark *
+            (type)))))
+    (ctor_decl (pub) None)
+    (ctor_decl (pub) Some
       (fields
-        (binder 0 k
+        (binder value
           (type
-            (name Nat)))
-        (binder 0 rest
+            (name T)))))))
+(def Eq
+  (mark 0
+    (type_def
+      (params
+        (binder T
           (type
-            (call
-              (name Le)
-              (arg
-                (name m))
-              (arg
-                (name k))))))
-      (result
-        (call
-          (name Le)
-          (arg
-            (name m))
-          (arg
-            (call
-              (name succ)
-              (arg
-                (name k)))))))))
-(def Unit
-  (type_def
-    (ctor_decl (pub) unit)))
+            (type)))
+        (binder a
+          (type
+            (name T)))
+        (binder b
+          (type
+            (name T))))
+      (ctor_decl Refl
+        (type
+          (call
+            (self_type)
+            (arg
+              (name T))
+            (arg
+              (name a))
+            (arg
+              (name a))))))))
 (def Empty
   (type_def))

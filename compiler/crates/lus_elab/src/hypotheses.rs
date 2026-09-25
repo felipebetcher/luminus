@@ -127,7 +127,8 @@ fn root_of(ctx: &mut Ctx, site: &HoleSite, local: &Local) -> Option<(TermId, Val
             let term = quote(ctx.cx_mut(), site.depth, &value, QuoteMode::Folded).ok()?;
             Some((term, value))
         }
-        LocalKind::SelfFunction(SelfFunction::Definition(_)) | LocalKind::TupleSelf(_) => None,
+        LocalKind::SelfFunction(SelfFunction::Definition(_) | SelfFunction::Type(_))
+        | LocalKind::TupleSelf(_) => None,
     }
 }
 

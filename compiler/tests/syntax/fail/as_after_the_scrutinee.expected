@@ -1,0 +1,7 @@
+error[LUS0001]: syntax error: put `as` on the branch
+ --> compiler/tests/syntax/fail/as_after_the_scrutinee.lus:7:17
+  |
+7 |     n = match v as whole {   //~ ERROR LUS0001 put `as` on the branch
+  |                 ^^
+  = found: `as`
+1 error

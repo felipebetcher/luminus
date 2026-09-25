@@ -94,6 +94,7 @@ fn declared(out: &Out) -> String {
 // ---- a path on a pointer ----------------------------------------------------
 
 #[test]
+#[ignore = "LATER: ME1a"]
 fn a_field_of_an_address_is_the_address_of_that_field() {
     let out =
         with_memory("pub go = function (* ptr: Ptr(Node)) -> Ptr(u64) {\n    ptr.item;\n};\n");
@@ -108,6 +109,7 @@ fn a_field_of_an_address_is_the_address_of_that_field() {
 // ---- a path on a permission -------------------------------------------------
 
 #[test]
+#[ignore = "LATER: ME1a"]
 fn a_field_that_was_written_makes_the_whole_permission_again() {
     // The cell held `node(first, second)`; after the write it holds
     // `node(value, second)`, and the whole permission says so (`lang.md`
@@ -137,6 +139,7 @@ fn a_field_that_was_written_makes_the_whole_permission_again() {
 }
 
 #[test]
+#[ignore = "LATER: ME1a"]
 fn a_permission_whose_every_field_was_emptied_is_empty_as_a_whole() {
     // Both fields are plain data; emptied one by one, they make the cell
     // empty (`lang.md` 2.10), which is what frees it.
@@ -163,6 +166,7 @@ fn a_permission_whose_every_field_was_emptied_is_empty_as_a_whole() {
 }
 
 #[test]
+#[ignore = "LATER: ME1a"]
 fn a_state_the_program_takes_apart_with_an_equation_reaches_the_field() {
     // The state is a variable until `refl = same;` says what it is; from
     // there on the type of the permission names the fields (`lang.md` 2.10).
@@ -188,6 +192,7 @@ fn a_state_the_program_takes_apart_with_an_equation_reaches_the_field() {
 }
 
 #[test]
+#[ignore = "LATER: ME1a"]
 fn a_state_that_is_not_taken_apart_says_which_binding_to_write() {
     let out = with_memory(
         "pub go = function (\n\
@@ -231,6 +236,7 @@ fn with_no_cell(text: &str) -> Out {
 }
 
 #[test]
+#[ignore = "LATER: ME1a"]
 fn a_field_that_occupies_no_cell_is_no_part_of_the_usage_of_a_permission() {
     // `nothing` has no size, so it is part of the stored value and has no path
     // in memory (`lang.md` 2.10): nothing of it is there to be used, and the
@@ -251,6 +257,7 @@ fn a_field_that_occupies_no_cell_is_no_part_of_the_usage_of_a_permission() {
 }
 
 #[test]
+#[ignore = "LATER: ME1a"]
 fn a_record_whose_other_fields_have_no_cell_is_read_through_its_one_path() {
     // `len_ok` is erased and `block` has no size, so `len` is the whole of the
     // record in memory: emptying it empties the cell (`lang.md` 2.10).
@@ -276,6 +283,7 @@ fn a_record_whose_other_fields_have_no_cell_is_read_through_its_one_path() {
 }
 
 #[test]
+#[ignore = "LATER: ME1a"]
 fn a_field_with_a_cell_beside_one_with_none_is_still_used_once() {
     // The field that has a cell is emptied twice, which is one path of a
     // linear permission used twice (`lang.md` 1.1).

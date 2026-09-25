@@ -1,0 +1,16 @@
+error[LUS0005]: a statement that is not allowed here: `pub` in a pattern is not allowed below the top level
+ --> compiler/tests/syntax/fail/pub_in_a_pattern_in_a_block.lus:7:6
+  |
+7 |     (pub Ptr, Heap) = std.memory;   //~ ERROR LUS0005
+  |      ^^^
+  = statement: `pub` in a pattern
+  = place: below the top level
+
+error[LUS0005]: a statement that is not allowed here: `pub` in a pattern is not allowed below the top level
+ --> compiler/tests/syntax/fail/pub_in_a_pattern_in_a_block.lus:9:15
+  |
+9 |         .Some(pub value) { value }  //~ ERROR LUS0005
+  |               ^^^
+  = statement: `pub` in a pattern
+  = place: below the top level
+2 errors

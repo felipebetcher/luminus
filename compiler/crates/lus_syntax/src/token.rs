@@ -31,6 +31,10 @@ pub enum TokenKind {
     LBrace,
     /// `}`
     RBrace,
+    /// `[`
+    LBracket,
+    /// `]`
+    RBracket,
     /// `,`
     Comma,
     /// `:`
@@ -45,7 +49,8 @@ pub enum TokenKind {
     EqEq,
     /// `->`
     Arrow,
-    /// `=>`
+    /// `=>`, which no rule of the grammar takes. It is a token so that `=>`
+    /// is an ordinary syntax error and not a bad character.
     FatArrow,
     /// `*`
     Star,
@@ -63,30 +68,30 @@ pub enum TokenKind {
     KwTypeDef,
     /// `function`
     KwFunction,
-    /// `tuple`
-    KwTuple,
     /// `match`
     KwMatch,
     /// `as`
     KwAs,
-    /// `return`
-    KwReturn,
     /// `else`
     KwElse,
     /// `loop`
     KwLoop,
-    /// `decreases`
-    KwDecreases,
     /// `unbounded`
     KwUnbounded,
-    /// `import`
-    KwImport,
     /// `pub`
     KwPub,
     /// `extern`
     KwExtern,
-    /// `axiom`
-    KwAxiom,
+    /// `self`, the innermost function or loop.
+    KwSelf,
+    /// `Self`, the innermost type.
+    KwSelfType,
+    /// `const`
+    KwConst,
+    /// `ref`
+    KwRef,
+    /// `mut`
+    KwMut,
     /// A name that is no reserved word.
     Name,
     /// `_`, the hole.
@@ -106,21 +111,67 @@ const RESERVED: [(&str, TokenKind); 15] = [
     ("Type", TokenKind::KwType),
     ("type", TokenKind::KwTypeDef),
     ("function", TokenKind::KwFunction),
-    ("tuple", TokenKind::KwTuple),
     ("match", TokenKind::KwMatch),
     ("as", TokenKind::KwAs),
-    ("return", TokenKind::KwReturn),
     ("else", TokenKind::KwElse),
     ("loop", TokenKind::KwLoop),
-    ("decreases", TokenKind::KwDecreases),
     ("unbounded", TokenKind::KwUnbounded),
-    ("import", TokenKind::KwImport),
     ("pub", TokenKind::KwPub),
     ("extern", TokenKind::KwExtern),
-    ("axiom", TokenKind::KwAxiom),
+    ("self", TokenKind::KwSelf),
+    ("Self", TokenKind::KwSelfType),
+    ("const", TokenKind::KwConst),
+    ("ref", TokenKind::KwRef),
+    ("mut", TokenKind::KwMut),
 ];
 
 impl TokenKind {
+    /// Every kind, in the order they are declared. The tests that must
+    /// cover every token (the lexer's, the robustness test's texts) read
+    /// this one table, so that a kind added here reaches all of them.
+    pub const ALL: [TokenKind; 40] = [
+        TokenKind::LParen,
+        TokenKind::RParen,
+        TokenKind::LBrace,
+        TokenKind::RBrace,
+        TokenKind::LBracket,
+        TokenKind::RBracket,
+        TokenKind::Comma,
+        TokenKind::Colon,
+        TokenKind::Semi,
+        TokenKind::Dot,
+        TokenKind::Eq,
+        TokenKind::EqEq,
+        TokenKind::Arrow,
+        TokenKind::FatArrow,
+        TokenKind::Star,
+        TokenKind::Lt,
+        TokenKind::Plus,
+        TokenKind::Minus,
+        TokenKind::Slash,
+        TokenKind::KwType,
+        TokenKind::KwTypeDef,
+        TokenKind::KwFunction,
+        TokenKind::KwMatch,
+        TokenKind::KwAs,
+        TokenKind::KwElse,
+        TokenKind::KwLoop,
+        TokenKind::KwUnbounded,
+        TokenKind::KwPub,
+        TokenKind::KwExtern,
+        TokenKind::KwSelf,
+        TokenKind::KwSelfType,
+        TokenKind::KwConst,
+        TokenKind::KwRef,
+        TokenKind::KwMut,
+        TokenKind::Name,
+        TokenKind::Underscore,
+        TokenKind::Number,
+        TokenKind::Str,
+        TokenKind::Error,
+        TokenKind::Eof,
+    ];
+
     /// The reserved word `text` makes, or nothing when `text` is a plain name.
     pub fn reserved(text: &str) -> Option<TokenKind> {
         RESERVED
@@ -138,6 +189,8 @@ impl TokenKind {
             TokenKind::RParen => ")",
             TokenKind::LBrace => "{",
             TokenKind::RBrace => "}",
+            TokenKind::LBracket => "[",
+            TokenKind::RBracket => "]",
             TokenKind::Comma => ",",
             TokenKind::Colon => ":",
             TokenKind::Semi => ";",
@@ -182,6 +235,8 @@ impl TokenKind {
             TokenKind::RParen => "`)`",
             TokenKind::LBrace => "`{`",
             TokenKind::RBrace => "`}`",
+            TokenKind::LBracket => "`[`",
+            TokenKind::RBracket => "`]`",
             TokenKind::Comma => "`,`",
             TokenKind::Colon => "`:`",
             TokenKind::Semi => "`;`",
@@ -199,18 +254,18 @@ impl TokenKind {
             TokenKind::KwType => "`Type`",
             TokenKind::KwTypeDef => "`type`",
             TokenKind::KwFunction => "`function`",
-            TokenKind::KwTuple => "`tuple`",
             TokenKind::KwMatch => "`match`",
             TokenKind::KwAs => "`as`",
-            TokenKind::KwReturn => "`return`",
             TokenKind::KwElse => "`else`",
             TokenKind::KwLoop => "`loop`",
-            TokenKind::KwDecreases => "`decreases`",
             TokenKind::KwUnbounded => "`unbounded`",
-            TokenKind::KwImport => "`import`",
             TokenKind::KwPub => "`pub`",
             TokenKind::KwExtern => "`extern`",
-            TokenKind::KwAxiom => "`axiom`",
+            TokenKind::KwSelf => "`self`",
+            TokenKind::KwSelfType => "`Self`",
+            TokenKind::KwConst => "`const`",
+            TokenKind::KwRef => "`ref`",
+            TokenKind::KwMut => "`mut`",
             TokenKind::Name
             | TokenKind::Number
             | TokenKind::Str
@@ -233,53 +288,13 @@ fn reserved_spelling(kind: TokenKind) -> Option<&'static str> {
 mod tests {
     use super::*;
 
-    /// Every kind, so that a new one cannot be forgotten by a test below.
-    const ALL: [TokenKind; 38] = [
-        TokenKind::LParen,
-        TokenKind::RParen,
-        TokenKind::LBrace,
-        TokenKind::RBrace,
-        TokenKind::Comma,
-        TokenKind::Colon,
-        TokenKind::Semi,
-        TokenKind::Dot,
-        TokenKind::Eq,
-        TokenKind::EqEq,
-        TokenKind::Arrow,
-        TokenKind::FatArrow,
-        TokenKind::Star,
-        TokenKind::Lt,
-        TokenKind::Plus,
-        TokenKind::Minus,
-        TokenKind::Slash,
-        TokenKind::KwType,
-        TokenKind::KwTypeDef,
-        TokenKind::KwFunction,
-        TokenKind::KwTuple,
-        TokenKind::KwMatch,
-        TokenKind::KwAs,
-        TokenKind::KwReturn,
-        TokenKind::KwElse,
-        TokenKind::KwLoop,
-        TokenKind::KwDecreases,
-        TokenKind::KwUnbounded,
-        TokenKind::KwImport,
-        TokenKind::KwPub,
-        TokenKind::KwExtern,
-        TokenKind::KwAxiom,
-        TokenKind::Name,
-        TokenKind::Underscore,
-        TokenKind::Number,
-        TokenKind::Str,
-        TokenKind::Error,
-        TokenKind::Eof,
-    ];
-
     #[test]
     fn a_reserved_word_is_its_keyword() {
         assert_eq!(TokenKind::reserved("Type"), Some(TokenKind::KwType));
         assert_eq!(TokenKind::reserved("type"), Some(TokenKind::KwTypeDef));
-        assert_eq!(TokenKind::reserved("axiom"), Some(TokenKind::KwAxiom));
+        assert_eq!(TokenKind::reserved("self"), Some(TokenKind::KwSelf));
+        assert_eq!(TokenKind::reserved("Self"), Some(TokenKind::KwSelfType));
+        assert_eq!(TokenKind::reserved("mut"), Some(TokenKind::KwMut));
     }
 
     #[test]
@@ -288,6 +303,14 @@ mod tests {
         assert_eq!(TokenKind::reserved("Types"), None);
         assert_eq!(TokenKind::reserved("_"), None);
         assert_eq!(TokenKind::reserved(""), None);
+        assert_eq!(TokenKind::reserved("SELF"), None);
+    }
+
+    #[test]
+    fn five_old_words_are_plain_names() {
+        for word in ["tuple", "return", "decreases", "import", "axiom"] {
+            assert_eq!(TokenKind::reserved(word), None, "{word}");
+        }
     }
 
     #[test]
@@ -299,11 +322,21 @@ mod tests {
     }
 
     #[test]
+    fn no_two_reserved_words_make_one_kind() {
+        for (index, (_, kind)) in RESERVED.iter().enumerate() {
+            let mut later = RESERVED.iter().skip(index + 1);
+            assert!(later.all(|(_, other)| other != kind), "{kind:?}");
+        }
+    }
+
+    #[test]
     fn a_token_with_one_spelling_is_described_in_backticks() {
         assert_eq!(TokenKind::Arrow.describe(), "`->`");
         assert_eq!(TokenKind::Semi.describe(), "`;`");
+        assert_eq!(TokenKind::LBracket.describe(), "`[`");
         assert_eq!(TokenKind::Underscore.describe(), "`_`");
         assert_eq!(TokenKind::KwFunction.describe(), "`function`");
+        assert_eq!(TokenKind::KwSelfType.describe(), "`Self`");
     }
 
     #[test]
@@ -316,7 +349,7 @@ mod tests {
 
     #[test]
     fn only_the_open_kinds_have_no_spelling() {
-        for kind in ALL {
+        for kind in TokenKind::ALL {
             let open = matches!(
                 kind,
                 TokenKind::Name
@@ -331,7 +364,7 @@ mod tests {
 
     #[test]
     fn every_kind_is_described_by_text_that_is_not_empty() {
-        for kind in ALL {
+        for kind in TokenKind::ALL {
             assert!(!kind.describe().is_empty(), "{kind:?}");
             assert_ne!(kind.describe(), "a token", "{kind:?}");
         }
@@ -339,7 +372,7 @@ mod tests {
 
     #[test]
     fn a_spelling_is_the_description_without_its_backticks() {
-        for kind in ALL {
+        for kind in TokenKind::ALL {
             let Some(spelling) = kind.spelling() else {
                 continue;
             };

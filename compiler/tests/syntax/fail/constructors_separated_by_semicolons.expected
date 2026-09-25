@@ -1,0 +1,14 @@
+error[LUS0001]: syntax error: constructors are separated by `,`
+ --> compiler/tests/syntax/fail/constructors_separated_by_semicolons.lus:8:8
+  |
+8 |     Red;     //~ ERROR LUS0001 constructors are separated by `,`
+  |        ^
+  = found: `;`
+
+error[LUS0001]: syntax error: constructors are separated by `,`
+  --> compiler/tests/syntax/fail/constructors_separated_by_semicolons.lus:10:9
+   |
+10 |     Blue;    //~ ERROR LUS0001 constructors are separated by `,`
+   |         ^
+   = found: `;`
+2 errors

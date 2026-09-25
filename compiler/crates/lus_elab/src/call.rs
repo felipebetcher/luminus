@@ -84,7 +84,22 @@ fn call(
     args: Range<Arg>,
     expected: Option<&Value>,
 ) -> Elab<(TermId, Value)> {
-    // 1. A bare name that the expected type makes a constructor.
+    // 1. `.Name(args)`: a constructor of the type the place asks for, and
+    // nothing else (`lang.md` 2.3).
+    if let Expr::Ctor(name) = ctx.expr(callee) {
+        let Some(expected) = expected else {
+            return Err(ElabError::cannot_infer(
+                ctx.expr_loc(callee),
+                "a constructor takes its type from where it is used",
+            ));
+        };
+        let Some(ctor) = constructor_of(ctx, expected, name.sym)? else {
+            return Err(crate::names::no_constructor(ctx, name, expected));
+        };
+        let term = inductive::check_constructor(ctx, expr, ctor, args, expected)?;
+        return Ok((term, expected.clone()));
+    }
+    // A bare name that the expected type makes a constructor.
     if let Expr::Name(name) = ctx.expr(callee)
         && let Some(expected) = expected
         && let Some(ctor) = constructor_of(ctx, expected, name.sym)?
@@ -179,10 +194,12 @@ fn drain_casts(ctx: &mut Ctx, from: usize) -> Elab<()> {
 /// True when the callee is the name of the enclosing `loop`, which is the one
 /// place that name may stand (`lang.md` 2.14).
 fn calls_a_loop(ctx: &Ctx, callee: ExprId) -> bool {
-    let Expr::Name(name) = ctx.expr(callee) else {
-        return false;
+    let found = match ctx.expr(callee) {
+        Expr::Name(name) => ctx.lookup_local(name.sym),
+        Expr::SelfFn => ctx.lookup_self(),
+        _ => None,
     };
-    let Some(at) = ctx.lookup_local(name.sym) else {
+    let Some(at) = found else {
         return false;
     };
     ctx.local(at)
@@ -381,7 +398,7 @@ fn waits(
 /// name that has both readings).
 fn takes_its_type(ctx: &Ctx, expr: ExprId) -> bool {
     match ctx.expr(expr) {
-        Expr::Number(_) | Expr::Lambda { .. } | Expr::Tuple { .. } => true,
+        Expr::Number(_) | Expr::Lambda { .. } | Expr::Tuple(_) | Expr::Ctor(_) => true,
         Expr::Name(name) => ctx
             .types_with_ctor(name.sym)
             .iter()

@@ -101,6 +101,21 @@ impl ElabError {
         )
     }
 
+    /// LUS9001 for a form of the grammar of `lang.md` 2.1 that the checker
+    /// does not elaborate yet, with the name of the part of the checker that
+    /// will, so that a reader of the error knows which one it waits for.
+    pub fn not_implemented(loc: Loc, what: &str, owed_by: &str) -> ElabError {
+        ElabError::of(
+            Diagnostic::new(
+                codes::NOT_BUILT_YET,
+                loc,
+                format!("not implemented yet: {what} ({owed_by})"),
+            )
+            .with_data("what", Data::str(what))
+            .with_data("owed_by", Data::str(owed_by)),
+        )
+    }
+
     /// LUS2002 with the reason a form takes its type from where it is used.
     pub fn cannot_infer(loc: Loc, reason: &str) -> ElabError {
         ElabError::of(

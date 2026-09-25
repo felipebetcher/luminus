@@ -1,23 +1,72 @@
-(import vec
-  (names Vec))
-(def Holds
+(def vec
+  (path
+    (name std)
+    vec))
+(def ord
+  (path
+    (name std)
+    ord))
+(def Vec
+  (path
+    (path
+      (name std)
+      vec)
+    Vec))
+(def Ord
+  (path
+    (path
+      (name std)
+      ord)
+    Ord))
+(let
+  (tuple
+    (field_pat
+      (name Region))
+    (field_pat
+      (name Allocator))
+    (field_pat
+      (name Heap)))
+  (path
+    (name std)
+    memory))
+(let
+  (tuple
+    (field_pat
+      (name Host))
+    (field_pat
+      (name puts))
+    (field_pat
+      (name open_heap))
+    (field_pat
+      (name close_heap))
+    (field_pat
+      (name exit))
+    (field_pat
+      (name abort)))
+  (path
+    (name std)
+    effects))
+(def (pub) Holds
   (type_def
     (params
-      (binder 0 items
+      (binder T
+        (type
+          (type)))
+      (binder items
         (type
           (call
             (name List)
             (arg
-              (name u64)))))
-      (binder 0 key
+              (name T)))))
+      (binder key
         (type
-          (name u64)))
-      (binder 0 index
+          (name T)))
+      (binder index
         (type
           (name u64))))
-    (ctor_decl holds
+    (ctor_decl (pub) Holds
       (fields
-        (binder 0 in_bounds
+        (binder in_bounds
           (type
             (call
               (name Lt)
@@ -31,12 +80,10 @@
                   (name length)
                   (arg
                     (name items)))))))
-        (binder 0 same
+        (binder same
           (type
             (call
               (name Eq)
-              (arg
-                (name u64))
               (arg
                 (call
                   (name nth)
@@ -51,31 +98,33 @@
                     (name in_bounds))))
               (arg
                 (name key)))))))))
-(def Found
+(def (pub) Found
   (function
-    (binder 0 items
+    (binder T
+      (type
+        (type)))
+    (binder items
       (type
         (call
           (name List)
           (arg
-            (name u64)))))
-    (binder 0 key
+            (name T)))))
+    (binder key
       (type
-        (name u64)))
+        (name T)))
     (result
       (type))
     (body
       (block
-        (expr
+        (tail
           (call
             (name Option)
             (arg
               (tuple_type
-                (self out)
-                (binder * index
+                (binder index
                   (type
                     (name u64)))
-                (binder 0 holds
+                (binder holds
                   (type
                     (call
                       (name Holds)
@@ -84,65 +133,187 @@
                       (arg
                         (name key))
                       (arg
-                        (path
-                          (name out)
-                          index)))))))))))))
+                        (name index)))))))))))))
+(def (pub) Sorted
+  (mark 0
+    (type_def
+      (params
+        (binder T
+          (type
+            (type)))
+        (binder less
+          (type
+            (function
+              (binder a
+                (type
+                  (name T)))
+              (binder b
+                (type
+                  (name T)))
+              (result
+                (mark 0
+                  (type))))))
+        (binder items
+          (type
+            (call
+              (name List)
+              (arg
+                (name T))))))
+      (ctor_decl (pub) Nil
+        (type
+          (call
+            (self_type)
+            (arg
+              (name less))
+            (arg
+              (ctor Nil)))))
+      (ctor_decl (pub) One
+        (fields
+          (binder item
+            (type
+              (name T))))
+        (type
+          (call
+            (self_type)
+            (arg
+              (name less))
+            (arg
+              (call
+                (ctor Cons)
+                (arg
+                  (name item))
+                (arg
+                  (ctor Nil)))))))
+      (ctor_decl (pub) Step
+        (fields
+          (binder first
+            (type
+              (name T)))
+          (binder second
+            (type
+              (name T)))
+          (binder rest
+            (type
+              (call
+                (name List)
+                (arg
+                  (name T)))))
+          (binder in_order
+            (type
+              (call
+                (name Not)
+                (arg
+                  (call
+                    (name less)
+                    (arg
+                      (name second))
+                    (arg
+                      (name first)))))))
+          (binder tail
+            (type
+              (call
+                (self_type)
+                (arg
+                  (name less))
+                (arg
+                  (call
+                    (ctor Cons)
+                    (arg
+                      (name second))
+                    (arg
+                      (name rest))))))))
+        (type
+          (call
+            (self_type)
+            (arg
+              (name less))
+            (arg
+              (call
+                (ctor Cons)
+                (arg
+                  (name first))
+                (arg
+                  (call
+                    (ctor Cons)
+                    (arg
+                      (name second))
+                    (arg
+                      (name rest))))))))))))
 (def (pub) binary_search
   (function
-    (binder 0 items
+    (binder T
+      (type
+        (mark *
+          (type))))
+    (binder items
       (type
         (call
           (name List)
           (arg
-            (name u64)))))
-    (binder 1 vector
+            (name T)))))
+    (binder id
+      (type
+        (name Region)))
+    (binder A
+      (type
+        (mark 0
+          (call
+            (name Allocator)
+            (arg
+              (name id))))))
+    (binder vector
+      (type
+        (ref
+          (call
+            (name Vec)
+            (arg
+              (name items))
+            (arg A
+              (name A))))))
+    (binder key
+      (type
+        (name T)))
+    (binder ord
+      (type
+        (const
+          (call
+            (name Ord)
+            (arg
+              (name T))))))
+    (binder sorted
       (type
         (call
-          (name Vec)
+          (name Sorted)
           (arg
-            (name u64))
+            (path
+              (name ord)
+              less))
           (arg
             (name items)))))
-    (binder * key
-      (type
-        (name u64)))
     (result
-      (tuple_type
-        (binder 1 found
-          (type
-            (call
-              (name Found)
-              (arg
-                (name items))
-              (arg
-                (name key)))))
-        (binder 1 vector
-          (type
-            (call
-              (name Vec)
-              (arg
-                (name u64))
-              (arg
-                (name items)))))))
+      (call
+        (name Found)
+        (arg
+          (name items))
+        (arg
+          (name key))))
     (body
       (block
         (let
           (tuple
             (field_pat
               (name count))
-            (field_pat
-              (name count_ok))
-            (field_pat
-              (name vector)))
+            (field_pat same
+              (name count_ok)))
           (call
             (path
               (name vec)
               size)
             (arg
-              (name vector))))
-        (expr
-          (loop search
-            (loop_state vector)
+              (ref
+                (name vector)))))
+        (tail
+          (loop
             (loop_state lower
               (type
                 (name u64))
@@ -162,40 +333,20 @@
                     (call
                       (name length)
                       (arg
-                        (name items))))))
-              (hole))
-            (decreases
-              (call
-                (name sub)
-                (arg
-                  (call
-                    (name nat)
-                    (arg
-                      (name upper))))
-                (arg
-                  (call
-                    (name nat)
-                    (arg
-                      (name lower))))))
+                        (name items)))))))
             (body
               (block
                 (let
-                  (ctor yes
-                    (field_pat
-                      (name nonempty)))
+                  (ctor Yes)
                   (binary <
                     (name lower)
                     (name upper))
                   (else
                     (branch
-                      (ctor no
-                        (field_pat
-                          (wildcard)))
-                      (tuple
-                        (arg
-                          (name none))
-                        (arg
-                          (name vector))))))
+                      (ctor No)
+                      (block
+                        (tail
+                          (ctor None))))))
                 (let
                   (name mid)
                   (binary +
@@ -206,61 +357,48 @@
                         (name lower))
                       (number 2))))
                 (let
-                  (name mid_ok)
-                  (type
-                    (call
-                      (name Lt)
-                      (arg
-                        (call
-                          (name nat)
-                          (arg
-                            (name mid))))
-                      (arg
-                        (call
-                          (name length)
-                          (arg
-                            (name items))))))
-                  (hole))
-                (let
                   (tuple
-                    (field_pat
+                    (field_pat got
                       (name found))
-                    (field_pat
-                      (name found_eq))
-                    (field_pat
-                      (name vector)))
+                    (field_pat same
+                      (name found_eq)))
                   (call
                     (path
                       (name vec)
                       get)
                     (arg
-                      (name vector))
-                    (arg
-                      (name mid))
-                    (arg
-                      (name copy_u64))
-                    (arg in_bounds
-                      (name mid_ok))))
-                (expr
+                      (ref
+                        (name vector)))
+                    (arg index
+                      (name mid))))
+                (tail
                   (match
-                    (binary ==
-                      (name found)
-                      (name key))
+                    (call
+                      (path
+                        (name ord)
+                        eq)
+                      (arg a
+                        (name found))
+                      (arg b
+                        (name key)))
                     (branch
-                      (ctor yes
-                        (field_pat
-                          (name same)))
-                      (tuple
-                        (arg
+                      (ctor Yes
+                        (fields
+                          (field_pat proof
+                            (name same))))
+                      (block
+                        (tail
                           (call
-                            (name some)
-                            (arg
+                            (ctor Some)
+                            (arg value
                               (tuple
-                                (arg
+                                (arg index
                                   (name mid))
-                                (arg
+                                (arg holds
                                   (call
-                                    (name holds)
+                                    (ctor Holds)
+                                    (arg
+                                      (hole))
                                     (arg
                                       (call
                                         (name trans)
@@ -270,44 +408,489 @@
                                             (arg
                                               (name found_eq))))
                                         (arg
-                                          (name same))))))))))
-                        (arg
-                          (name vector))))
+                                          (name same))))))))))))
                     (branch
-                      (ctor no
-                        (field_pat
-                          (wildcard)))
-                      (match
-                        (binary <
-                          (name key)
-                          (name found))
-                        (branch
-                          (ctor yes
-                            (field_pat
-                              (wildcard)))
+                      (ctor No)
+                      (block
+                        (tail
+                          (match
+                            (call
+                              (path
+                                (name ord)
+                                lt)
+                              (arg a
+                                (name key))
+                              (arg b
+                                (name found)))
+                            (branch
+                              (ctor Yes)
+                              (block
+                                (tail
+                                  (call
+                                    (self_fn)
+                                    (arg
+                                      (name lower))
+                                    (arg upper
+                                      (name mid))))))
+                            (branch
+                              (ctor No)
+                              (block
+                                (tail
+                                  (call
+                                    (self_fn)
+                                    (arg lower
+                                      (binary +
+                                        (name mid)
+                                        (number 1)))
+                                    (arg
+                                      (name upper))))))))))))))))))))
+(def put
+  (function
+    (binder items
+      (type
+        (call
+          (name List)
+          (arg
+            (name u64)))))
+    (binder host
+      (type
+        (ref
+          (name Host))))
+    (binder heap
+      (type
+        (mut
+          (name Heap))))
+    (binder vector
+      (type
+        (mut
+          (call
+            (name Vec)
+            (arg
+              (name items)))
+          (to
+            (call
+              (name Vec)
+              (arg
+                (call
+                  (name snoc)
+                  (arg
+                    (name items))
+                  (arg
+                    (name item)))))))))
+    (binder item
+      (type
+        (name u64)))
+    (body
+      (block
+        (let
+          (ctor Yes
+            (fields
+              (field_pat proof
+                (name room))))
+          (call
+            (path
+              (name vec)
+              grow)
+            (arg state
+              (mut
+                (name heap)))
+            (arg
+              (mut
+                (name vector))))
+          (else
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg
+                      (ref
+                        (name host)))
+                    (arg text
+                      (str "full"))))
+                (tail
+                  (match
+                    (call
+                      (name abort)
+                      (arg
+                        (ref
+                          (name host)))
+                      (arg status
+                        (number 1)))))))))
+        (expr
+          (call
+            (path
+              (name vec)
+              push)
+            (arg
+              (mut
+                (name vector)))
+            (arg
+              (name item))))))))
+(def main
+  (function
+    (binder host
+      (type
+        (ref
+          (name Host))))
+    (body
+      (block
+        (let
+          (name heap)
+          (call
+            (name open_heap)
+            (arg
+              (ref
+                (name host)))))
+        (let
+          (ctor Some
+            (fields
+              (field_pat value
+                (name vector))))
+          (call
+            (path
+              (name vec)
+              new)
+            (arg state
+              (mut
+                (name heap)))
+            (arg cap
+              (number 16))
+            (arg T
+              (name u64)))
+          (else
+            (branch
+              (ctor None)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg
+                      (ref
+                        (name host)))
+                    (arg text
+                      (str "out of memory"))))
+                (expr
+                  (call
+                    (name close_heap)
+                    (arg
+                      (ref
+                        (name host)))
+                    (arg
+                      (name heap))))))))
+        (expr
+          (call
+            (name put)
+            (arg
+              (ref
+                (name host)))
+            (arg
+              (mut
+                (name heap)))
+            (arg
+              (mut
+                (name vector)))
+            (arg item
+              (number 0))))
+        (expr
+          (call
+            (name put)
+            (arg
+              (ref
+                (name host)))
+            (arg
+              (mut
+                (name heap)))
+            (arg
+              (mut
+                (name vector)))
+            (arg item
+              (number 1))))
+        (expr
+          (call
+            (name put)
+            (arg
+              (ref
+                (name host)))
+            (arg
+              (mut
+                (name heap)))
+            (arg
+              (mut
+                (name vector)))
+            (arg item
+              (number 2))))
+        (expr
+          (call
+            (name put)
+            (arg
+              (ref
+                (name host)))
+            (arg
+              (mut
+                (name heap)))
+            (arg
+              (mut
+                (name vector)))
+            (arg item
+              (number 2))))
+        (expr
+          (call
+            (name put)
+            (arg
+              (ref
+                (name host)))
+            (arg
+              (mut
+                (name heap)))
+            (arg
+              (mut
+                (name vector)))
+            (arg item
+              (number 4))))
+        (expr
+          (call
+            (name put)
+            (arg
+              (ref
+                (name host)))
+            (arg
+              (mut
+                (name heap)))
+            (arg
+              (mut
+                (name vector)))
+            (arg item
+              (number 65))))
+        (expr
+          (call
+            (name put)
+            (arg
+              (ref
+                (name host)))
+            (arg
+              (mut
+                (name heap)))
+            (arg
+              (mut
+                (name vector)))
+            (arg item
+              (number 83))))
+        (expr
+          (call
+            (name put)
+            (arg
+              (ref
+                (name host)))
+            (arg
+              (mut
+                (name heap)))
+            (arg
+              (mut
+                (name vector)))
+            (arg item
+              (number 99))))
+        (expr
+          (call
+            (name put)
+            (arg
+              (ref
+                (name host)))
+            (arg
+              (mut
+                (name heap)))
+            (arg
+              (mut
+                (name vector)))
+            (arg item
+              (number 782))))
+        (let
+          (name in_order)
+          (type
+            (call
+              (name Sorted)
+              (arg
+                (path
+                  (path
+                    (name ord)
+                    of_u64)
+                  less))
+              (arg
+                (list
+                  (number 0)
+                  (number 1)
+                  (number 2)
+                  (number 2)
+                  (number 4)
+                  (number 65)
+                  (number 83)
+                  (number 99)
+                  (number 782)))))
+          (call
+            (ctor Step)
+            (arg
+              (hole))
+            (arg
+              (call
+                (ctor Step)
+                (arg
+                  (hole))
+                (arg
+                  (call
+                    (ctor Step)
+                    (arg
+                      (hole))
+                    (arg
+                      (call
+                        (ctor Step)
+                        (arg
+                          (hole))
+                        (arg
                           (call
-                            (name search)
+                            (ctor Step)
                             (arg
-                              (name vector))
+                              (hole))
                             (arg
-                              (name lower))
-                            (arg
-                              (name mid))
-                            (arg
-                              (hole))))
-                        (branch
-                          (ctor no
-                            (field_pat
-                              (wildcard)))
-                          (call
-                            (name search)
-                            (arg
-                              (name vector))
-                            (arg
-                              (binary +
-                                (name mid)
-                                (number 1)))
-                            (arg
-                              (name upper))
-                            (arg
-                              (name upper_ok))))))))))))))))
+                              (call
+                                (ctor Step)
+                                (arg
+                                  (hole))
+                                (arg
+                                  (call
+                                    (ctor Step)
+                                    (arg
+                                      (hole))
+                                    (arg
+                                      (call
+                                        (ctor Step)
+                                        (arg
+                                          (hole))
+                                        (arg
+                                          (ctor One))))))))))))))))))
+        (let
+          (name two)
+          (call
+            (name binary_search)
+            (arg
+              (ref
+                (name vector)))
+            (arg key
+              (number 2))
+            (arg ord
+              (path
+                (name ord)
+                of_u64))
+            (arg sorted
+              (name in_order))))
+        (let
+          (name status)
+          (type
+            (name u64))
+          (match
+            (name two)
+            (branch
+              (ctor Some
+                (fields
+                  (field_pat value
+                    (name at))))
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg
+                      (ref
+                        (name host)))
+                    (arg text
+                      (str "2 is found"))))
+                (tail
+                  (path
+                    (name at)
+                    index))))
+            (branch
+              (ctor None)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg
+                      (ref
+                        (name host)))
+                    (arg text
+                      (str "2 is not found"))))
+                (tail
+                  (number 9))))))
+        (let
+          (name five)
+          (call
+            (name binary_search)
+            (arg
+              (ref
+                (name vector)))
+            (arg key
+              (number 5))
+            (arg ord
+              (path
+                (name ord)
+                of_u64))
+            (arg sorted
+              (name in_order))))
+        (expr
+          (match
+            (name five)
+            (branch
+              (ctor Some)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg
+                      (ref
+                        (name host)))
+                    (arg text
+                      (str "5 is found"))))))
+            (branch
+              (ctor None)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg
+                      (ref
+                        (name host)))
+                    (arg text
+                      (str "5 is not found"))))))))
+        (expr
+          (call
+            (path
+              (name vec)
+              clear)
+            (arg
+              (mut
+                (name vector)))))
+        (expr
+          (call
+            (path
+              (name vec)
+              free)
+            (arg state
+              (mut
+                (name heap)))
+            (arg
+              (name vector))))
+        (expr
+          (call
+            (name close_heap)
+            (arg
+              (ref
+                (name host)))
+            (arg
+              (name heap))))
+        (expr
+          (call
+            (name exit)
+            (arg
+              (ref
+                (name host)))
+            (arg
+              (name status))))))))

@@ -5,6 +5,10 @@
 //! four bytes. The index into the vector is the number minus one. A list of
 //! children is a `Range` into a side vector, so a node stays small and a whole
 //! tree is a handful of allocations.
+//!
+//! An entry of a side vector (a binder, an argument, a constructor, a loop
+//! state, a branch, a field of a pattern, a step of a path) has an id of its
+//! own too, so that [`Ast::children`] can hand it out as a node.
 
 use std::marker::PhantomData;
 use std::num::NonZeroU32;
@@ -16,8 +20,9 @@ use crate::intern::Symbol;
 /// Defines one identifier type for each name it is given. Each one is a
 /// `NonZeroU32` newtype whose number is the index into its vector plus one.
 macro_rules! define_id {
-    ($($name:ident),+ $(,)?) => {
+    ($($(#[$doc:meta])* $name:ident),+ $(,)?) => {
         $(
+            $(#[$doc])*
             #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
             pub struct $name(NonZeroU32);
 
@@ -41,14 +46,32 @@ macro_rules! define_id {
 }
 
 define_id!(
+    /// An expression of one tree.
     ExprId,
+    /// A pattern of one tree.
     PatId,
+    /// A statement of one tree.
     StmtId,
-    MatchId,
+    /// The parts of one function or function type.
     FunctionId,
-    TupleTypeId,
+    /// The parts of one `type`.
     TypeDefId,
-    LoopId
+    /// The parts of one loop.
+    LoopId,
+    /// One binder: a parameter, a field of a tuple type or of a constructor.
+    BinderId,
+    /// One argument of a call, or one element of a tuple value.
+    ArgId,
+    /// One constructor of a `type` body.
+    CtorId,
+    /// One state of a loop.
+    StateId,
+    /// One branch of a `match` or of an `else`.
+    BranchId,
+    /// One field of a pattern, or one parameter of a lambda.
+    FieldPatId,
+    /// One step of a path pattern.
+    StepId,
 );
 
 /// A run of neighbours in one of the side vectors of the tree. `T` says which
@@ -125,14 +148,14 @@ impl Ident {
     }
 }
 
-/// The multiplicity written in front of a binder: none is erased.
+/// A mark written in front of a type or a value: its class.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mark {
-    /// No mark: the binder exists for the checker only.
-    Erased,
-    /// `1`: used exactly once at runtime.
+    /// `0`
+    Zero,
+    /// `1`
     One,
-    /// `*`: used any number of times.
+    /// `*`
     Many,
 }
 
@@ -151,40 +174,66 @@ pub enum BinOp {
     EqEq,
 }
 
-/// An expression.
+/// An expression. A type is an expression too.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Expr {
     /// What the parser leaves where it could not read an expression.
     Error,
     /// The word `Type`.
     Type,
-    /// `_`, a hole the checker fills.
-    Hole,
-    /// A name, which may be a variable, a definition or a constructor.
+    /// `self`: the innermost function or loop.
+    SelfFn,
+    /// `Self`: the innermost type.
+    SelfType,
+    /// A name, which may be a variable or a definition.
     Name(Ident),
     /// A number, as its digits were written.
     Number(Symbol),
     /// A string, as its literal was written, quotes included.
     Str(Span),
-    /// `base.field`: a field path, or a name of a module.
+    /// `_`, a hole the checker fills.
+    Hole,
+    /// `.Name`, a constructor looked up in the type the context expects.
+    Ctor(Ident),
+    /// `0 e`, `1 e` or `* e`.
+    Marked {
+        /// The mark.
+        mark: Mark,
+        /// What it is written on.
+        inner: ExprId,
+    },
+    /// `ref e`.
+    Ref(ExprId),
+    /// `mut e`, and `mut e -> to` when the writer changes the type.
+    Mut {
+        /// What it is written on.
+        inner: ExprId,
+        /// The type the cell holds when the writer is done, when it was
+        /// written.
+        to: Option<ExprId>,
+    },
+    /// `const e`.
+    Const(ExprId),
+    /// `base.field`.
     Path {
         /// What the field is taken from.
         base: ExprId,
         /// The name after the dot.
         field: Ident,
     },
-    /// `callee(args)`.
+    /// `base[index]`.
+    Index {
+        /// What is indexed.
+        base: ExprId,
+        /// The index.
+        index: ExprId,
+    },
+    /// `head(args)`.
     Call {
         /// What is called.
-        callee: ExprId,
+        head: ExprId,
         /// The arguments, in the order they were written.
         args: Range<Arg>,
-    },
-    /// A tuple value of two elements or more. An element may pass an implicit
-    /// field by name, as an argument of a call does.
-    Tuple {
-        /// The elements, in the order they were written.
-        elems: Range<Arg>,
     },
     /// `lhs op rhs`.
     Binary {
@@ -195,11 +244,30 @@ pub enum Expr {
         /// The right side.
         rhs: ExprId,
     },
-    /// `{ stmts }`. Its value is its last statement.
+    /// `(name: T, ...)`, a tuple type of two fields or more.
+    TupleType(Range<Binder>),
+    /// `(e, ...)`, a tuple value of two elements or more.
+    Tuple(Range<Arg>),
+    /// `[e, ...]`, a list.
+    List(Range<ExprId>),
+    /// `[value; count]`, an array.
+    Repeat {
+        /// The value of every element.
+        value: ExprId,
+        /// How many elements.
+        count: ExprId,
+    },
+    /// `{ stmts tail }`. With no tail the block has no value.
     Block {
         /// The statements, in order.
         stmts: Range<StmtId>,
+        /// The expression after the last statement, which is the value.
+        tail: Option<ExprId>,
     },
+    /// `type ...`, an inductive type.
+    TypeDef(TypeDefId),
+    /// A function, or a function type when it has no body.
+    Function(FunctionId),
     /// `function (params) { body }`, whose types come from the context.
     Lambda {
         /// The parameters, each a pattern and an optional name to bind by.
@@ -207,137 +275,54 @@ pub enum Expr {
         /// The body, which is a `Block`.
         body: ExprId,
     },
-    /// `match ...`.
-    Match(MatchId),
-    /// A function, or a function type when it has no body.
-    Function(FunctionId),
-    /// `tuple ...`, a tuple type.
-    TupleType(TupleTypeId),
-    /// `type ...`, an inductive type.
-    TypeDef(TypeDefId),
+    /// `match scrutinee { branches }`.
+    Match {
+        /// What is matched.
+        scrutinee: ExprId,
+        /// The branches, in order.
+        branches: Range<Branch>,
+    },
     /// `loop ...`.
     Loop(LoopId),
 }
 
 /// One argument of a call, or one element of a tuple value. The name is there
-/// when the field is passed by name.
+/// when the entry is given by name.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Arg {
-    /// The name in front of the colon, when the field is passed by name.
+    /// The name in front of the `=`, when the entry is given by name.
     pub name: Option<Ident>,
     /// The value.
     pub value: ExprId,
 }
 
-/// One parameter or field declaration: `[1|*] name : type`.
+/// One parameter or field declaration: `name : type [= default]`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Binder {
-    /// The multiplicity in front of the name.
-    pub mark: Mark,
     /// The name it binds.
     pub name: Ident,
-    /// Its type.
+    /// Its type, with the prefixes written on it.
     pub ty: ExprId,
+    /// The value a call that leaves the entry out gives it.
+    pub default: Option<ExprId>,
 }
 
-/// One branch: `pat => body`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Branch {
-    /// What the branch matches.
-    pub pat: PatId,
-    /// What it gives.
-    pub body: ExprId,
-}
-
-/// One field of a pattern, or one parameter of a lambda. The name is there
-/// when the field is bound by name.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct FieldPat {
-    /// The name in front of the colon, when the field is bound by name.
-    pub name: Option<Ident>,
-    /// The pattern the field is matched against.
-    pub pat: PatId,
-}
-
-/// `match scrutinee [as name return motive] { branches }`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct MatchData {
-    /// What is matched.
-    pub scrutinee: ExprId,
-    /// The name the scrutinee takes in the result type, and that type.
-    pub motive: Option<(Ident, ExprId)>,
-    /// The branches, in order.
-    pub branches: Range<Branch>,
-}
-
-/// `function [self] (binders) -> result [decreases m] [{ body }]`. With no
-/// body it is a function type.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct FunctionData {
-    /// The name the function calls itself by.
-    pub self_name: Option<Ident>,
-    /// The parameters, in order.
-    pub binders: Range<Binder>,
-    /// The result type.
-    pub result: ExprId,
-    /// The measure it recurses on.
-    pub decreases: Option<ExprId>,
-    /// The body. With none, this is a function type.
-    pub body: Option<ExprId>,
-}
-
-/// `tuple [self] (binders)`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct TupleTypeData {
-    /// The name a field mentions another field through.
-    pub self_name: Option<Ident>,
-    /// The fields, in order.
-    pub binders: Range<Binder>,
-}
-
-/// `type [Self] [(params)] { ctors }`. With no parentheses the type has no
-/// parameters at all, which is not the same as an empty list.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct TypeDefData {
-    /// The name the constructors refer to the type by.
-    pub self_name: Option<Ident>,
-    /// The parameters, when parentheses were written.
-    pub params: Option<Range<Binder>>,
-    /// The constructors, in order.
-    pub ctors: Range<CtorDecl>,
-}
-
-/// One constructor of a `type` body: `[pub] Name [(fields)] [: result]`.
+/// One constructor of a `type` body: `[pub] Name [(fields)] [: type]`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CtorDecl {
     /// True when the constructor is exported.
     pub is_pub: bool,
     /// Its name.
     pub name: Ident,
-    /// Its fields, when parentheses were written.
-    pub fields: Option<Range<Binder>>,
-    /// Its result type, when it was written.
-    pub result: Option<ExprId>,
+    /// Its fields, in order.
+    pub fields: Range<Binder>,
+    /// The type it builds, when it was written.
+    pub ty: Option<ExprId>,
     /// All of the constructor, from its first token to its last.
     pub span: Span,
 }
 
-/// `loop name (state) [-> result] ends { body }`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct LoopData {
-    /// The name that goes around.
-    pub name: Ident,
-    /// The state variables, in order.
-    pub state: Range<LoopState>,
-    /// The type of the value the loop leaves with.
-    pub result: Option<ExprId>,
-    /// How the loop ends.
-    pub ends: Ends,
-    /// The body, which is a `Block`.
-    pub body: ExprId,
-}
-
-/// One state variable of a loop: `name [: type] [= init]`.
+/// One state of a loop: `name [: type] [= start]`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct LoopState {
     /// The name it binds.
@@ -345,16 +330,75 @@ pub struct LoopState {
     /// Its type, when it was written.
     pub ty: Option<ExprId>,
     /// Its first value, when it was written.
-    pub init: Option<ExprId>,
+    pub start: Option<ExprId>,
 }
 
-/// How a loop ends.
+/// One branch: `pattern { body }`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Ends {
-    /// `decreases m`: every call owes that `m` goes down.
-    Decreases(ExprId),
-    /// `unbounded`: no measure, and the definition around it may not end.
-    Unbounded,
+pub struct Branch {
+    /// What the branch matches.
+    pub pat: PatId,
+    /// What it runs, which is a `Block`.
+    pub body: ExprId,
+}
+
+/// One field of a pattern, or one parameter of a lambda. The name is there
+/// when the field is bound by name.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct FieldPat {
+    /// True when `pub` was written before the entry.
+    pub is_pub: bool,
+    /// The name in front of the `=`, when the field is bound by name.
+    pub name: Option<Ident>,
+    /// The pattern the field is matched against.
+    pub pat: PatId,
+}
+
+/// One step of a path pattern, after its head.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Step {
+    /// `.name`
+    Field(Ident),
+    /// `[index]`
+    Index(ExprId),
+}
+
+/// `function [label] (params) [-> result] [{ body }]`. With no body it is a
+/// function type.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct FunctionData {
+    /// The label written after `function`.
+    pub label: Option<Ident>,
+    /// The parameters, in order.
+    pub params: Range<Binder>,
+    /// The result type. With none, the function has no value.
+    pub result: Option<ExprId>,
+    /// The body. With none, this is a function type.
+    pub body: Option<ExprId>,
+}
+
+/// `type [label] [(params)] { ctors }`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct TypeDefData {
+    /// The label written after `type`.
+    pub label: Option<Ident>,
+    /// The parameters, in order.
+    pub params: Range<Binder>,
+    /// The constructors, in order.
+    pub ctors: Range<CtorDecl>,
+}
+
+/// `loop [label] (states) [unbounded] { body }`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LoopData {
+    /// The label written after `loop`.
+    pub label: Option<Ident>,
+    /// The states, in order.
+    pub states: Range<LoopState>,
+    /// True when `unbounded` was written: the loop needs no measure.
+    pub unbounded: bool,
+    /// The body, which is a `Block`.
+    pub body: ExprId,
 }
 
 /// A pattern.
@@ -364,26 +408,33 @@ pub enum Pat {
     Error,
     /// `_`.
     Wildcard,
-    /// A bare name: a constructor or a variable, which the elaborator decides.
+    /// A bare name, which binds a variable.
     Name(Ident),
-    /// `Name(fields)`, written with parentheses.
+    /// `.Name` or `.Name(fields)`.
     Ctor {
         /// The constructor.
         name: Ident,
         /// Its fields, in order.
         fields: Range<FieldPat>,
+        /// True when parentheses were written, so that `.Yes()` is told
+        /// from `.Yes`.
+        parens: bool,
     },
-    /// A tuple pattern of two fields or more.
-    Tuple {
-        /// The fields, in order.
-        fields: Range<FieldPat>,
+    /// `(field, field, ...)`, a tuple pattern of two fields or more.
+    Tuple(Range<FieldPat>),
+    /// `pat as name`.
+    As {
+        /// The pattern on the left.
+        pat: PatId,
+        /// The name the whole value takes.
+        name: Ident,
     },
-    /// `base.a.b`, which rebinds a field. One field or more.
+    /// `base.f[i]...`, which writes through a path. One step or more.
     Path {
         /// The name at the head of the path.
         base: Ident,
-        /// The names after the dots.
-        fields: Range<Ident>,
+        /// The steps after the head.
+        steps: Range<Step>,
     },
 }
 
@@ -392,13 +443,6 @@ pub enum Pat {
 pub enum Stmt {
     /// What the parser leaves where it could not read a statement.
     Error,
-    /// `import module [(names)] ;`.
-    Import {
-        /// The parts of the module path, from left to right.
-        module: Range<Ident>,
-        /// The names brought in bare, when a list was written.
-        names: Option<Range<Ident>>,
-    },
     /// `[pub] name [: ty] [= value] ;`. With no value it is a forward
     /// declaration and has a type.
     Def {
@@ -411,7 +455,7 @@ pub enum Stmt {
         /// The value, when it was written.
         value: Option<ExprId>,
     },
-    /// `[pub] extern name : ty ;`, which exists at runtime.
+    /// `[pub] extern name : ty ;`.
     Extern {
         /// True when the name is exported.
         is_pub: bool,
@@ -420,16 +464,8 @@ pub enum Stmt {
         /// Its type.
         ty: ExprId,
     },
-    /// `[pub] axiom name : ty ;`, which exists for the checker only.
-    Axiom {
-        /// True when the name is exported.
-        is_pub: bool,
-        /// The name it declares.
-        name: Ident,
-        /// Its type.
-        ty: ExprId,
-    },
-    /// `pat [: ty] = value [else { branches }] ;`, inside a block only.
+    /// `pat [: ty] = value [else { branches }] ;`: a binding, a write through
+    /// a path, or the names taken from a module.
     Let {
         /// What the value is matched against.
         pat: PatId,
@@ -438,10 +474,35 @@ pub enum Stmt {
         /// The value.
         value: ExprId,
         /// The branches that leave early, when `else` was written.
-        else_branches: Option<Range<Branch>>,
+        exits: Option<Range<Branch>>,
     },
     /// `expr ;`, inside a block only.
     Expr(ExprId),
+}
+
+/// Any node of a tree: what [`Ast::children`] hands out.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum NodeId {
+    /// A statement.
+    Stmt(StmtId),
+    /// An expression.
+    Expr(ExprId),
+    /// A pattern.
+    Pat(PatId),
+    /// A binder.
+    Binder(BinderId),
+    /// An argument of a call, or an element of a tuple value.
+    Arg(ArgId),
+    /// A constructor of a `type` body.
+    Ctor(CtorId),
+    /// A state of a loop.
+    State(StateId),
+    /// A branch.
+    Branch(BranchId),
+    /// A field of a pattern, or a parameter of a lambda.
+    FieldPat(FieldPatId),
+    /// A step of a path pattern.
+    Step(StepId),
 }
 
 /// One parsed file: its statements and every node they are made of.
@@ -465,12 +526,11 @@ pub struct Ast {
     field_pats: Vec<FieldPat>,
     ctors: Vec<CtorDecl>,
     loop_states: Vec<LoopState>,
-    idents: Vec<Ident>,
+    steps: Vec<Step>,
     stmt_lists: Vec<StmtId>,
+    expr_lists: Vec<ExprId>,
 
-    matches: Vec<MatchData>,
     functions: Vec<FunctionData>,
-    tuple_types: Vec<TupleTypeData>,
     type_defs: Vec<TypeDefData>,
     loops: Vec<LoopData>,
 }
@@ -524,19 +584,9 @@ impl Ast {
             .unwrap_or(Span::empty(0))
     }
 
-    /// The `match` that `id` stands for.
-    pub fn match_data(&self, id: MatchId) -> Option<&MatchData> {
-        self.matches.get(id.index())
-    }
-
     /// The function that `id` stands for.
     pub fn function(&self, id: FunctionId) -> Option<&FunctionData> {
         self.functions.get(id.index())
-    }
-
-    /// The tuple type that `id` stands for.
-    pub fn tuple_type(&self, id: TupleTypeId) -> Option<&TupleTypeData> {
-        self.tuple_types.get(id.index())
     }
 
     /// The `type` that `id` stands for.
@@ -547,6 +597,41 @@ impl Ast {
     /// The loop that `id` stands for.
     pub fn loop_data(&self, id: LoopId) -> Option<&LoopData> {
         self.loops.get(id.index())
+    }
+
+    /// The binder that `id` stands for.
+    pub fn binder(&self, id: BinderId) -> Option<&Binder> {
+        self.binders.get(id.index())
+    }
+
+    /// The argument that `id` stands for.
+    pub fn arg(&self, id: ArgId) -> Option<&Arg> {
+        self.args.get(id.index())
+    }
+
+    /// The constructor that `id` stands for.
+    pub fn ctor(&self, id: CtorId) -> Option<&CtorDecl> {
+        self.ctors.get(id.index())
+    }
+
+    /// The loop state that `id` stands for.
+    pub fn loop_state(&self, id: StateId) -> Option<&LoopState> {
+        self.loop_states.get(id.index())
+    }
+
+    /// The branch that `id` stands for.
+    pub fn branch(&self, id: BranchId) -> Option<&Branch> {
+        self.branches.get(id.index())
+    }
+
+    /// The field of a pattern that `id` stands for.
+    pub fn field_pat(&self, id: FieldPatId) -> Option<&FieldPat> {
+        self.field_pats.get(id.index())
+    }
+
+    /// The step of a path that `id` stands for.
+    pub fn step(&self, id: StepId) -> Option<&Step> {
+        self.steps.get(id.index())
     }
 
     /// The arguments of a call, or the elements of a tuple.
@@ -574,20 +659,252 @@ impl Ast {
         slice(&self.ctors, range)
     }
 
-    /// The state variables of a loop.
+    /// The states of a loop.
     pub fn loop_states(&self, range: Range<LoopState>) -> &[LoopState] {
         slice(&self.loop_states, range)
     }
 
-    /// The names of a module path, of an import list, or of a path pattern.
-    pub fn idents(&self, range: Range<Ident>) -> &[Ident] {
-        slice(&self.idents, range)
+    /// The steps of a path pattern.
+    pub fn steps(&self, range: Range<Step>) -> &[Step] {
+        slice(&self.steps, range)
     }
 
     /// The statements of a block, or of the file.
     pub fn stmt_list(&self, range: Range<StmtId>) -> &[StmtId] {
         slice(&self.stmt_lists, range)
     }
+
+    /// The elements of a list.
+    pub fn expr_list(&self, range: Range<ExprId>) -> &[ExprId] {
+        slice(&self.expr_lists, range)
+    }
+
+    /// The children of a node, in the order they were written. Every node of
+    /// a tree is the child of exactly one other, but the statements of the
+    /// file, which are in [`Ast::top`]. A name is no node, so a label, a
+    /// binder's name or a field name is not handed out: a walk that needs it
+    /// reads it on the node.
+    pub fn children(&self, node: NodeId) -> impl Iterator<Item = NodeId> + use<> {
+        let mut out = Children::default();
+        match node {
+            NodeId::Stmt(id) => self.stmt_children(id, &mut out),
+            NodeId::Expr(id) => self.expr_children(id, &mut out),
+            NodeId::Pat(id) => self.pat_children(id, &mut out),
+            NodeId::Binder(id) => {
+                if let Some(binder) = self.binder(id) {
+                    out.expr(binder.ty);
+                    out.opt_expr(binder.default);
+                }
+            }
+            NodeId::Arg(id) => {
+                if let Some(arg) = self.arg(id) {
+                    out.expr(arg.value);
+                }
+            }
+            NodeId::Ctor(id) => {
+                if let Some(ctor) = self.ctor(id) {
+                    self.push_binders(ctor.fields, &mut out);
+                    out.opt_expr(ctor.ty);
+                }
+            }
+            NodeId::State(id) => {
+                if let Some(state) = self.loop_state(id) {
+                    out.opt_expr(state.ty);
+                    out.opt_expr(state.start);
+                }
+            }
+            NodeId::Branch(id) => {
+                if let Some(branch) = self.branch(id) {
+                    out.nodes.push(NodeId::Pat(branch.pat));
+                    out.expr(branch.body);
+                }
+            }
+            NodeId::FieldPat(id) => {
+                if let Some(field) = self.field_pat(id) {
+                    out.nodes.push(NodeId::Pat(field.pat));
+                }
+            }
+            NodeId::Step(id) => {
+                if let Some(Step::Index(index)) = self.step(id) {
+                    out.expr(*index);
+                }
+            }
+        }
+        out.nodes.into_iter()
+    }
+
+    /// The children of a statement.
+    fn stmt_children(&self, id: StmtId, out: &mut Children) {
+        match *self.stmt(id) {
+            Stmt::Error => {}
+            Stmt::Def { ty, value, .. } => {
+                out.opt_expr(ty);
+                out.opt_expr(value);
+            }
+            Stmt::Extern { ty, .. } => out.expr(ty),
+            Stmt::Let {
+                pat,
+                ty,
+                value,
+                exits,
+            } => {
+                out.nodes.push(NodeId::Pat(pat));
+                out.opt_expr(ty);
+                out.expr(value);
+                if let Some(exits) = exits {
+                    self.push_branches(exits, out);
+                }
+            }
+            Stmt::Expr(value) => out.expr(value),
+        }
+    }
+
+    /// The children of an expression.
+    fn expr_children(&self, id: ExprId, out: &mut Children) {
+        match *self.expr(id) {
+            Expr::Error
+            | Expr::Type
+            | Expr::SelfFn
+            | Expr::SelfType
+            | Expr::Name(_)
+            | Expr::Number(_)
+            | Expr::Str(_)
+            | Expr::Hole
+            | Expr::Ctor(_) => {}
+            Expr::Marked { inner, .. } | Expr::Ref(inner) | Expr::Const(inner) => out.expr(inner),
+            Expr::Mut { inner, to } => {
+                out.expr(inner);
+                out.opt_expr(to);
+            }
+            Expr::Path { base, .. } => out.expr(base),
+            Expr::Index { base, index } => {
+                out.expr(base);
+                out.expr(index);
+            }
+            Expr::Call { head, args } => {
+                out.expr(head);
+                self.push_args(args, out);
+            }
+            Expr::Binary { lhs, rhs, .. } => {
+                out.expr(lhs);
+                out.expr(rhs);
+            }
+            Expr::TupleType(binders) => self.push_binders(binders, out),
+            Expr::Tuple(args) => self.push_args(args, out),
+            Expr::List(elems) => {
+                for &elem in self.expr_list(elems) {
+                    out.expr(elem);
+                }
+            }
+            Expr::Repeat { value, count } => {
+                out.expr(value);
+                out.expr(count);
+            }
+            Expr::Block { stmts, tail } => {
+                for &stmt in self.stmt_list(stmts) {
+                    out.nodes.push(NodeId::Stmt(stmt));
+                }
+                out.opt_expr(tail);
+            }
+            Expr::TypeDef(data) => {
+                if let Some(data) = self.type_def(data) {
+                    self.push_binders(data.params, out);
+                    let ids = ids(self.ctors.len(), data.ctors, CtorId::from_index);
+                    out.nodes.extend(ids.map(NodeId::Ctor));
+                }
+            }
+            Expr::Function(data) => {
+                if let Some(data) = self.function(data) {
+                    self.push_binders(data.params, out);
+                    out.opt_expr(data.result);
+                    out.opt_expr(data.body);
+                }
+            }
+            Expr::Lambda { params, body } => {
+                self.push_field_pats(params, out);
+                out.expr(body);
+            }
+            Expr::Match {
+                scrutinee,
+                branches,
+            } => {
+                out.expr(scrutinee);
+                self.push_branches(branches, out);
+            }
+            Expr::Loop(data) => {
+                if let Some(data) = self.loop_data(data) {
+                    let ids = ids(self.loop_states.len(), data.states, StateId::from_index);
+                    out.nodes.extend(ids.map(NodeId::State));
+                    out.expr(data.body);
+                }
+            }
+        }
+    }
+
+    /// The children of a pattern.
+    fn pat_children(&self, id: PatId, out: &mut Children) {
+        match *self.pat(id) {
+            Pat::Error | Pat::Wildcard | Pat::Name(_) => {}
+            Pat::Ctor { fields, .. } | Pat::Tuple(fields) => self.push_field_pats(fields, out),
+            Pat::As { pat, .. } => out.nodes.push(NodeId::Pat(pat)),
+            Pat::Path { steps, .. } => {
+                let ids = ids(self.steps.len(), steps, StepId::from_index);
+                out.nodes.extend(ids.map(NodeId::Step));
+            }
+        }
+    }
+
+    /// Hands out every binder of a list.
+    fn push_binders(&self, range: Range<Binder>, out: &mut Children) {
+        let ids = ids(self.binders.len(), range, BinderId::from_index);
+        out.nodes.extend(ids.map(NodeId::Binder));
+    }
+
+    /// Hands out every argument of a list.
+    fn push_args(&self, range: Range<Arg>, out: &mut Children) {
+        let ids = ids(self.args.len(), range, ArgId::from_index);
+        out.nodes.extend(ids.map(NodeId::Arg));
+    }
+
+    /// Hands out every branch of a list.
+    fn push_branches(&self, range: Range<Branch>, out: &mut Children) {
+        let ids = ids(self.branches.len(), range, BranchId::from_index);
+        out.nodes.extend(ids.map(NodeId::Branch));
+    }
+
+    /// Hands out every field of a pattern, or every parameter of a lambda.
+    fn push_field_pats(&self, range: Range<FieldPat>, out: &mut Children) {
+        let ids = ids(self.field_pats.len(), range, FieldPatId::from_index);
+        out.nodes.extend(ids.map(NodeId::FieldPat));
+    }
+}
+
+/// The children of one node, as [`Ast::children`] collects them.
+#[derive(Default)]
+struct Children {
+    nodes: Vec<NodeId>,
+}
+
+impl Children {
+    /// Adds an expression.
+    fn expr(&mut self, id: ExprId) {
+        self.nodes.push(NodeId::Expr(id));
+    }
+
+    /// Adds an expression when there is one.
+    fn opt_expr(&mut self, id: Option<ExprId>) {
+        if let Some(id) = id {
+            self.expr(id);
+        }
+    }
+}
+
+/// The ids of the entries of `range` in a side vector of `stored` entries.
+/// A range from another tree gives only the ids this tree holds.
+fn ids<T, I>(stored: usize, range: Range<T>, make: fn(usize) -> I) -> impl Iterator<Item = I> {
+    let start = range.start as usize;
+    let end = start.saturating_add(range.len as usize).min(stored);
+    (start..end).map(make)
 }
 
 /// The children a range points at. A range from another tree gives nothing.
@@ -627,11 +944,10 @@ impl AstBuilder {
                 field_pats: Vec::new(),
                 ctors: Vec::new(),
                 loop_states: Vec::new(),
-                idents: Vec::new(),
+                steps: Vec::new(),
                 stmt_lists: Vec::new(),
-                matches: Vec::new(),
+                expr_lists: Vec::new(),
                 functions: Vec::new(),
-                tuple_types: Vec::new(),
                 type_defs: Vec::new(),
                 loops: Vec::new(),
             },
@@ -659,25 +975,11 @@ impl AstBuilder {
         StmtId::from_index(self.ast.stmts.len() - 1)
     }
 
-    /// Adds the parts of a `match`. The span goes on the `Expr::Match` node
-    /// that holds the id this gives back.
-    pub fn add_match(&mut self, data: MatchData) -> MatchId {
-        self.ast.matches.push(data);
-        MatchId::from_index(self.ast.matches.len() - 1)
-    }
-
     /// Adds the parts of a function or of a function type. The span goes on
     /// the `Expr::Function` node that holds the id this gives back.
     pub fn add_function(&mut self, data: FunctionData) -> FunctionId {
         self.ast.functions.push(data);
         FunctionId::from_index(self.ast.functions.len() - 1)
-    }
-
-    /// Adds the parts of a tuple type. The span goes on the
-    /// `Expr::TupleType` node that holds the id this gives back.
-    pub fn add_tuple_type(&mut self, data: TupleTypeData) -> TupleTypeId {
-        self.ast.tuple_types.push(data);
-        TupleTypeId::from_index(self.ast.tuple_types.len() - 1)
     }
 
     /// Adds the parts of a `type`. The span goes on the `Expr::TypeDef` node
@@ -721,20 +1023,24 @@ impl AstBuilder {
         append(&mut self.ast.ctors, ctors)
     }
 
-    /// Appends the state variables of one loop as neighbours.
+    /// Appends the states of one loop as neighbours.
     pub fn add_loop_states(&mut self, states: &[LoopState]) -> Range<LoopState> {
         append(&mut self.ast.loop_states, states)
     }
 
-    /// Appends the names of one module path, one import list or one path
-    /// pattern as neighbours.
-    pub fn add_idents(&mut self, idents: &[Ident]) -> Range<Ident> {
-        append(&mut self.ast.idents, idents)
+    /// Appends the steps of one path pattern as neighbours.
+    pub fn add_steps(&mut self, steps: &[Step]) -> Range<Step> {
+        append(&mut self.ast.steps, steps)
     }
 
     /// Appends the statements of one block, or of the file, as neighbours.
     pub fn add_stmt_list(&mut self, stmts: &[StmtId]) -> Range<StmtId> {
         append(&mut self.ast.stmt_lists, stmts)
+    }
+
+    /// Appends the elements of one list as neighbours.
+    pub fn add_expr_list(&mut self, exprs: &[ExprId]) -> Range<ExprId> {
+        append(&mut self.ast.expr_lists, exprs)
     }
 
     /// All of the expression `id`, as it was given to [`Self::add_expr`]. It
@@ -770,9 +1076,10 @@ fn append<T: Copy>(vector: &mut Vec<T>, items: &[T]) -> Range<T> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
     use crate::intern::Interner;
-    use lus_diag::span::FileId;
 
     fn builder() -> AstBuilder {
         AstBuilder::new(FileId::new(0))
@@ -791,6 +1098,7 @@ mod tests {
         assert_eq!(size_of::<Option<ExprId>>(), 4);
         assert_eq!(size_of::<Option<PatId>>(), 4);
         assert_eq!(size_of::<Option<StmtId>>(), 4);
+        assert_eq!(size_of::<Option<BinderId>>(), 4);
     }
 
     #[test]
@@ -822,19 +1130,16 @@ mod tests {
 
     #[test]
     fn two_lists_of_one_vector_stay_apart() {
-        let mut interner = Interner::new();
         let mut builder = builder();
-        let span = Span::empty(0);
-        let a = Ident::new(interner.intern("a"), span);
-        let b = Ident::new(interner.intern("b"), span);
-        let c = Ident::new(interner.intern("c"), span);
-        let first = builder.add_idents(&[a, b]);
-        let second = builder.add_idents(&[c]);
-        let third = builder.add_idents(&[]);
+        let a = builder.add_expr(Expr::Hole, Span::empty(0));
+        let b = builder.add_expr(Expr::Type, Span::empty(0));
+        let first = builder.add_expr_list(&[a, b]);
+        let second = builder.add_expr_list(&[b]);
+        let third = builder.add_expr_list(&[]);
         let ast = builder.finish(Range::EMPTY);
-        assert_eq!(ast.idents(first), &[a, b]);
-        assert_eq!(ast.idents(second), &[c]);
-        assert!(ast.idents(third).is_empty());
+        assert_eq!(ast.expr_list(first), &[a, b]);
+        assert_eq!(ast.expr_list(second), &[b]);
+        assert!(ast.expr_list(third).is_empty());
         assert!(third.is_empty());
     }
 
@@ -843,18 +1148,18 @@ mod tests {
         let mut other = builder();
         let hole = other.add_expr(Expr::Hole, Span::new(1, 2));
         let missing = other.add_pat(Pat::Wildcard, Span::new(1, 2));
+        let function = other.add_function(FunctionData {
+            label: None,
+            params: Range::EMPTY,
+            result: None,
+            body: None,
+        });
         let ast = builder().finish(Range::EMPTY);
         assert_eq!(ast.expr(hole), &Expr::Error);
         assert_eq!(ast.expr_span(hole), Span::empty(0));
         assert_eq!(ast.pat(missing), &Pat::Error);
-        assert!(
-            ast.match_data(other.add_match(MatchData {
-                scrutinee: hole,
-                motive: None,
-                branches: Range::EMPTY,
-            }))
-            .is_none()
-        );
+        assert!(ast.function(function).is_none());
+        assert_eq!(ast.children(NodeId::Expr(hole)).count(), 0);
     }
 
     #[test]
@@ -866,8 +1171,42 @@ mod tests {
             value: hole,
         };
         let range = other.add_args(&[argument, argument]);
+        let call = other.add_expr(
+            Expr::Call {
+                head: hole,
+                args: range,
+            },
+            Span::empty(0),
+        );
         let ast = builder().finish(Range::EMPTY);
         assert!(ast.args(range).is_empty());
+        // The call is missing too, so nothing hands out ids past the vector.
+        assert_eq!(ast.children(NodeId::Expr(call)).count(), 0);
+    }
+
+    #[test]
+    fn a_range_that_runs_past_its_vector_hands_out_only_what_is_there() {
+        let mut builder = builder();
+        let hole = builder.add_expr(Expr::Hole, Span::empty(0));
+        let argument = Arg {
+            name: None,
+            value: hole,
+        };
+        let one = builder.add_args(&[argument]);
+        let long = Range::new(one.start, 5);
+        let call = builder.add_expr(
+            Expr::Call {
+                head: hole,
+                args: long,
+            },
+            Span::empty(0),
+        );
+        let ast = builder.finish(Range::EMPTY);
+        let children: Vec<NodeId> = ast.children(NodeId::Expr(call)).collect();
+        assert_eq!(
+            children,
+            vec![NodeId::Expr(hole), NodeId::Arg(ArgId::from_index(0))]
+        );
     }
 
     #[test]
@@ -877,5 +1216,494 @@ mod tests {
         let right = builder.add_expr(Expr::Hole, Span::new(4, 5));
         let span = builder.expr_span(left).join(builder.expr_span(right));
         assert_eq!(span, Span::new(0, 5));
+    }
+
+    // ---- children ------------------------------------------------------------
+
+    /// The name of the kind of a node. The matches are exhaustive, so a new
+    /// variant does not compile until the walk below builds one.
+    fn kind(ast: &Ast, node: NodeId) -> &'static str {
+        match node {
+            NodeId::Stmt(id) => match ast.stmt(id) {
+                Stmt::Error => "stmt error",
+                Stmt::Def { .. } => "def",
+                Stmt::Extern { .. } => "extern",
+                Stmt::Let { .. } => "let",
+                Stmt::Expr(_) => "stmt expr",
+            },
+            NodeId::Expr(id) => match ast.expr(id) {
+                Expr::Error => "expr error",
+                Expr::Type => "type",
+                Expr::SelfFn => "self",
+                Expr::SelfType => "Self",
+                Expr::Name(_) => "name",
+                Expr::Number(_) => "number",
+                Expr::Str(_) => "str",
+                Expr::Hole => "hole",
+                Expr::Ctor(_) => "ctor",
+                Expr::Marked { .. } => "marked",
+                Expr::Ref(_) => "ref",
+                Expr::Mut { .. } => "mut",
+                Expr::Const(_) => "const",
+                Expr::Path { .. } => "path",
+                Expr::Index { .. } => "index",
+                Expr::Call { .. } => "call",
+                Expr::Binary { .. } => "binary",
+                Expr::TupleType(_) => "tuple type",
+                Expr::Tuple(_) => "tuple",
+                Expr::List(_) => "list",
+                Expr::Repeat { .. } => "repeat",
+                Expr::Block { .. } => "block",
+                Expr::TypeDef(_) => "type def",
+                Expr::Function(_) => "function",
+                Expr::Lambda { .. } => "lambda",
+                Expr::Match { .. } => "match",
+                Expr::Loop(_) => "loop",
+            },
+            NodeId::Pat(id) => match ast.pat(id) {
+                Pat::Error => "pat error",
+                Pat::Wildcard => "wildcard",
+                Pat::Name(_) => "pat name",
+                Pat::Ctor { .. } => "pat ctor",
+                Pat::Tuple(_) => "pat tuple",
+                Pat::As { .. } => "as",
+                Pat::Path { .. } => "pat path",
+            },
+            NodeId::Binder(_) => "binder",
+            NodeId::Arg(_) => "arg",
+            NodeId::Ctor(_) => "ctor decl",
+            NodeId::State(_) => "state",
+            NodeId::Branch(_) => "branch",
+            NodeId::FieldPat(_) => "field pat",
+            NodeId::Step(id) => match ast.step(id) {
+                Some(Step::Field(_)) => "field step",
+                Some(Step::Index(_)) => "index step",
+                None => "missing step",
+            },
+        }
+    }
+
+    /// Every kind `kind` can give, but the missing step.
+    const KINDS: [&str; 47] = [
+        "stmt error",
+        "def",
+        "extern",
+        "let",
+        "stmt expr",
+        "expr error",
+        "type",
+        "self",
+        "Self",
+        "name",
+        "number",
+        "str",
+        "hole",
+        "ctor",
+        "marked",
+        "ref",
+        "mut",
+        "const",
+        "path",
+        "index",
+        "call",
+        "binary",
+        "tuple type",
+        "tuple",
+        "list",
+        "repeat",
+        "block",
+        "type def",
+        "function",
+        "lambda",
+        "match",
+        "loop",
+        "pat error",
+        "wildcard",
+        "pat name",
+        "pat ctor",
+        "pat tuple",
+        "as",
+        "pat path",
+        "binder",
+        "arg",
+        "ctor decl",
+        "state",
+        "branch",
+        "field pat",
+        "field step",
+        "index step",
+    ];
+
+    /// A tree that holds one node of every kind, each reachable from the top.
+    struct Every {
+        builder: AstBuilder,
+        interner: Interner,
+    }
+
+    impl Every {
+        fn ident(&mut self, text: &str) -> Ident {
+            Ident::new(self.interner.intern(text), Span::empty(0))
+        }
+
+        fn expr(&mut self, expr: Expr) -> ExprId {
+            self.builder.add_expr(expr, Span::empty(0))
+        }
+
+        fn pat(&mut self, pat: Pat) -> PatId {
+            self.builder.add_pat(pat, Span::empty(0))
+        }
+
+        fn stmt(&mut self, stmt: Stmt) -> StmtId {
+            self.builder.add_stmt(stmt, Span::empty(0))
+        }
+
+        fn name(&mut self, text: &str) -> ExprId {
+            let ident = self.ident(text);
+            self.expr(Expr::Name(ident))
+        }
+
+        fn binder(&mut self, text: &str, default: bool) -> Binder {
+            let name = self.ident(text);
+            let ty = self.expr(Expr::Type);
+            let default = default.then(|| self.expr(Expr::Hole));
+            Binder { name, ty, default }
+        }
+    }
+
+    /// Builds the tree: the statements of the file, and how many nodes of
+    /// each kind of id it added.
+    fn every_kind() -> (Ast, usize) {
+        let mut t = Every {
+            builder: builder(),
+            interner: Interner::new(),
+        };
+
+        // Leaves and prefixes.
+        let error = t.expr(Expr::Error);
+        let self_fn = t.expr(Expr::SelfFn);
+        let self_type = t.expr(Expr::SelfType);
+        let number = t.interner.intern("7");
+        let number = t.expr(Expr::Number(number));
+        let string = t.expr(Expr::Str(Span::new(0, 2)));
+        let some = t.ident("Some");
+        let ctor = t.expr(Expr::Ctor(some));
+        let marked = t.expr(Expr::Marked {
+            mark: Mark::One,
+            inner: self_type,
+        });
+        let referred = t.expr(Expr::Ref(self_fn));
+        let to = t.name("U");
+        let written = t.expr(Expr::Mut {
+            inner: number,
+            to: Some(to),
+        });
+        let constant = t.expr(Expr::Const(string));
+        let field = t.ident("f");
+        let path = t.expr(Expr::Path { base: ctor, field });
+        let at = t.name("i");
+        let index = t.expr(Expr::Index {
+            base: path,
+            index: at,
+        });
+
+        // A call with one argument by name.
+        let head = t.name("g");
+        let label = t.ident("to");
+        let args = t.builder.add_args(&[
+            Arg {
+                name: None,
+                value: marked,
+            },
+            Arg {
+                name: Some(label),
+                value: referred,
+            },
+        ]);
+        let call = t.expr(Expr::Call { head, args });
+        let binary = t.expr(Expr::Binary {
+            op: BinOp::Add,
+            lhs: written,
+            rhs: constant,
+        });
+
+        // Tuples, lists and arrays.
+        let a = t.binder("a", false);
+        let b = t.binder("b", true);
+        let fields = t.builder.add_binders(&[a, b]);
+        let tuple_type = t.expr(Expr::TupleType(fields));
+        let args = t.builder.add_args(&[
+            Arg {
+                name: None,
+                value: index,
+            },
+            Arg {
+                name: None,
+                value: call,
+            },
+        ]);
+        let tuple = t.expr(Expr::Tuple(args));
+        let elems = t.builder.add_expr_list(&[binary, tuple_type, tuple]);
+        let list = t.expr(Expr::List(elems));
+        let value = t.expr(Expr::Hole);
+        let count = t.name("n");
+        let repeat = t.expr(Expr::Repeat { value, count });
+
+        // A type with one constructor.
+        let p = t.binder("p", false);
+        let params = t.builder.add_binders(&[p]);
+        let x = t.binder("x", false);
+        let ctor_fields = t.builder.add_binders(&[x]);
+        let built = t.name("T");
+        let none = t.ident("None");
+        let ctors = t.builder.add_ctors(&[CtorDecl {
+            is_pub: true,
+            name: none,
+            fields: ctor_fields,
+            ty: Some(built),
+            span: Span::empty(0),
+        }]);
+        let type_label = t.ident("T");
+        let data = t.builder.add_type_def(TypeDefData {
+            label: Some(type_label),
+            params,
+            ctors,
+        });
+        let type_def = t.expr(Expr::TypeDef(data));
+
+        // Patterns, used by a match, a lambda and a binding.
+        let pat_error = t.pat(Pat::Error);
+        let wildcard = t.pat(Pat::Wildcard);
+        let bound = t.ident("y");
+        let pat_name = t.pat(Pat::Name(bound));
+        let whole = t.ident("whole");
+        let as_pat = t.pat(Pat::As {
+            pat: pat_name,
+            name: whole,
+        });
+        let field_pats = t.builder.add_field_pats(&[FieldPat {
+            is_pub: false,
+            name: None,
+            pat: as_pat,
+        }]);
+        let pat_ctor = t.pat(Pat::Ctor {
+            name: some,
+            fields: field_pats,
+            parens: true,
+        });
+        let first = t.ident("first");
+        let tuple_fields = t.builder.add_field_pats(&[
+            FieldPat {
+                is_pub: true,
+                name: Some(first),
+                pat: pat_error,
+            },
+            FieldPat {
+                is_pub: false,
+                name: None,
+                pat: wildcard,
+            },
+        ]);
+        let pat_tuple = t.pat(Pat::Tuple(tuple_fields));
+        let step_at = t.name("j");
+        let steps = t
+            .builder
+            .add_steps(&[Step::Field(field), Step::Index(step_at)]);
+        let xs = t.ident("xs");
+        let pat_path = t.pat(Pat::Path { base: xs, steps });
+
+        // A match with two branches.
+        let arm = t.expr(Expr::Hole);
+        let empty = t.builder.add_stmt_list(&[]);
+        let arm = t.expr(Expr::Block {
+            stmts: empty,
+            tail: Some(arm),
+        });
+        let other = t.expr(Expr::Type);
+        let other = t.expr(Expr::Block {
+            stmts: empty,
+            tail: Some(other),
+        });
+        let branches = t.builder.add_branches(&[
+            Branch {
+                pat: pat_ctor,
+                body: arm,
+            },
+            Branch {
+                pat: pat_tuple,
+                body: other,
+            },
+        ]);
+        let scrutinee = t.name("v");
+        let matched = t.expr(Expr::Match {
+            scrutinee,
+            branches,
+        });
+
+        // A lambda, a function and a loop.
+        let lambda_body = t.expr(Expr::Block {
+            stmts: empty,
+            tail: Some(matched),
+        });
+        let lambda_params = t.builder.add_field_pats(&[]);
+        let lambda = t.expr(Expr::Lambda {
+            params: lambda_params,
+            body: lambda_body,
+        });
+        let state_ty = t.name("u64");
+        let state_start = t.expr(Expr::Hole);
+        let state_name = t.ident("k");
+        let states = t.builder.add_loop_states(&[LoopState {
+            name: state_name,
+            ty: Some(state_ty),
+            start: Some(state_start),
+        }]);
+        let loop_body = t.expr(Expr::Block {
+            stmts: empty,
+            tail: Some(repeat),
+        });
+        let loop_label = t.ident("go");
+        let data = t.builder.add_loop(LoopData {
+            label: Some(loop_label),
+            states,
+            unbounded: true,
+            body: loop_body,
+        });
+        let looped = t.expr(Expr::Loop(data));
+
+        // The body of the function: every statement a block holds.
+        let used = t.stmt(Stmt::Expr(looped));
+        let exit_body = t.expr(Expr::Hole);
+        let exit_body = t.expr(Expr::Block {
+            stmts: empty,
+            tail: Some(exit_body),
+        });
+        let exit_pat = t.pat(Pat::Wildcard);
+        let exits = t.builder.add_branches(&[Branch {
+            pat: exit_pat,
+            body: exit_body,
+        }]);
+        let let_ty = t.expr(Expr::Type);
+        let bind = t.stmt(Stmt::Let {
+            pat: pat_path,
+            ty: Some(let_ty),
+            value: lambda,
+            exits: Some(exits),
+        });
+        let stmt_error = t.stmt(Stmt::Error);
+        let stmts = t.builder.add_stmt_list(&[used, bind, stmt_error]);
+        let body = t.expr(Expr::Block {
+            stmts,
+            tail: Some(list),
+        });
+        let q = t.binder("q", true);
+        let fn_params = t.builder.add_binders(&[q]);
+        let result = t.expr(Expr::Type);
+        let fn_label = t.ident("f");
+        let data = t.builder.add_function(FunctionData {
+            label: Some(fn_label),
+            params: fn_params,
+            result: Some(result),
+            body: Some(body),
+        });
+        let function = t.expr(Expr::Function(data));
+
+        // The file.
+        let main = t.ident("main");
+        let def = t.stmt(Stmt::Def {
+            is_pub: true,
+            name: main,
+            ty: Some(type_def),
+            value: Some(function),
+        });
+        let io = t.ident("io");
+        let extern_ty = t.expr(Expr::Type);
+        let declared = t.stmt(Stmt::Extern {
+            is_pub: false,
+            name: io,
+            ty: extern_ty,
+        });
+        let module = t.name("m");
+        let unused = t.stmt(Stmt::Expr(error));
+        let modules = t.pat(Pat::Wildcard);
+        let names = t.stmt(Stmt::Let {
+            pat: modules,
+            ty: None,
+            value: module,
+            exits: None,
+        });
+        let top = t.builder.add_stmt_list(&[def, declared, names, unused]);
+        let ast = t.builder.finish(top);
+        let added = ast.exprs.len()
+            + ast.pats.len()
+            + ast.stmts.len()
+            + ast.binders.len()
+            + ast.args.len()
+            + ast.ctors.len()
+            + ast.loop_states.len()
+            + ast.branches.len()
+            + ast.field_pats.len()
+            + ast.steps.len();
+        (ast, added)
+    }
+
+    #[test]
+    fn children_reach_every_node_once_and_cover_every_kind() {
+        let (ast, added) = every_kind();
+        let mut seen = Vec::new();
+        let mut kinds = BTreeSet::new();
+        let mut stack: Vec<NodeId> = ast
+            .stmt_list(ast.top)
+            .iter()
+            .rev()
+            .map(|&id| NodeId::Stmt(id))
+            .collect();
+        while let Some(node) = stack.pop() {
+            seen.push(node);
+            kinds.insert(kind(&ast, node));
+            let children: Vec<NodeId> = ast.children(node).collect();
+            stack.extend(children.into_iter().rev());
+        }
+        let unique: BTreeSet<NodeId> = seen.iter().copied().collect();
+        assert_eq!(unique.len(), seen.len(), "a node is the child of two");
+        assert_eq!(seen.len(), added, "a node is the child of none");
+        let expected: BTreeSet<&str> = KINDS.iter().copied().collect();
+        assert_eq!(kinds, expected);
+    }
+
+    #[test]
+    fn children_come_in_the_order_they_were_written() {
+        let (ast, _) = every_kind();
+        let Some(&def) = ast.stmt_list(ast.top).first() else {
+            panic!("the file has no statement");
+        };
+        let Stmt::Def {
+            ty: Some(ty),
+            value: Some(value),
+            ..
+        } = *ast.stmt(def)
+        else {
+            panic!("the first statement is not the definition");
+        };
+        let children: Vec<NodeId> = ast.children(NodeId::Stmt(def)).collect();
+        assert_eq!(children, vec![NodeId::Expr(ty), NodeId::Expr(value)]);
+        // A function: its parameters, then its result, then its body.
+        let children: Vec<&str> = ast
+            .children(NodeId::Expr(value))
+            .map(|node| kind(&ast, node))
+            .collect();
+        assert_eq!(children, vec!["binder", "type", "block"]);
+        // A binder: its type, then its default.
+        let Some(&NodeId::Binder(binder)) = ast
+            .children(NodeId::Expr(value))
+            .collect::<Vec<_>>()
+            .first()
+        else {
+            panic!("the function has no parameter");
+        };
+        let children: Vec<&str> = ast
+            .children(NodeId::Binder(binder))
+            .map(|node| kind(&ast, node))
+            .collect();
+        assert_eq!(children, vec!["type", "hole"]);
     }
 }

@@ -1,25 +1,40 @@
 //! The arguments of the command, read by hand.
 //!
 //! ```text
-//! lus check [--root DIR]... [--format text|json] [--timings] PATH...
-//! lus build [--root DIR]... [--target arm64-apple|x86_64-linux]
+//! lus check [--root NAME=DIR]... [--format text|json] [--timings] PATH...
+//! lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux]
 //!           [--no-attributes] [--emit-ir] [--timings] -o OUT FILE
-//! lus run [--root DIR]... FILE
+//! lus run [--root NAME=DIR]... FILE
 //! lus dump tokens FILE
 //! lus dump ast FILE
-//! lus dump modules [--root DIR]... PATH...
-//! lus dump core [--root DIR]... FILE
-//! lus dump holes [--root DIR]... FILE
-//! lus dump rir [--root DIR]... FILE
+//! lus dump modules [--root NAME=DIR]... PATH...
+//! lus dump core [--root NAME=DIR]... FILE
+//! lus dump holes [--root NAME=DIR]... FILE
+//! lus dump rir [--root NAME=DIR]... FILE
 //! lus --version
 //! ```
 //!
 //! An option may come before or after the paths. `--root`, `--format`,
 //! `--target` and `-o` take the next argument as their value; the flags take
-//! none. Anything else that starts with `-` is an unknown option, and every
+//! none. A root is a name and a directory, `std=std`: the name is the head of
+//! every path into it (`lang.md` 2.2), so a root without a name is a wrong
+//! use. Anything else that starts with `-` is an unknown option, and every
 //! wrong use gives `None`.
 
 use lus_backend::layout::Target;
+
+/// A root of the run: the name paths into it start with, and its directory.
+pub(crate) type Root = (String, String);
+
+/// The value of `--root`, `name=dir`. A root without a name, or with an empty
+/// one, is a wrong use.
+fn root_named(value: &str) -> Option<Root> {
+    let (name, dir) = value.split_once('=')?;
+    if name.is_empty() {
+        return None;
+    }
+    Some((name.to_string(), dir.to_string()))
+}
 
 /// What the run was asked to do.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -40,7 +55,7 @@ pub(crate) enum Command {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Check {
     /// The directories a module is looked for in, in the order they were given.
-    pub(crate) roots: Vec<String>,
+    pub(crate) roots: Vec<Root>,
     /// The form the diagnostics are printed in.
     pub(crate) format: Format,
     /// The files and directories to check, as they were given.
@@ -70,7 +85,7 @@ pub(crate) struct Build {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Entry {
     /// The directories a module is looked for in, in the order they were given.
-    pub(crate) roots: Vec<String>,
+    pub(crate) roots: Vec<Root>,
     /// The file that defines `main`.
     pub(crate) file: String,
 }
@@ -85,21 +100,21 @@ pub(crate) enum Dump {
     /// The modules of a run, in order.
     Modules {
         /// The directories a module is looked for in.
-        roots: Vec<String>,
+        roots: Vec<Root>,
         /// The files and directories of the run, as they were given.
         paths: Vec<String>,
     },
     /// The definitions of one file as core terms.
     Core {
         /// The directories a module is looked for in.
-        roots: Vec<String>,
+        roots: Vec<Root>,
         /// The one file whose definitions are printed.
         file: String,
     },
     /// The holes of one file with their goals and hypotheses.
     Holes {
         /// The directories a module is looked for in.
-        roots: Vec<String>,
+        roots: Vec<Root>,
         /// The one file whose holes are printed.
         file: String,
     },
@@ -160,7 +175,7 @@ fn check(args: &[String]) -> Option<Command> {
                 at += 1;
             }
             "--root" => {
-                roots.push(args.get(at + 1)?.clone());
+                roots.push(root_named(args.get(at + 1)?)?);
                 at += 2;
             }
             "--format" => {
@@ -202,7 +217,7 @@ fn build(args: &[String]) -> Option<Command> {
             "--emit-ir" => emit_ir = true,
             "--timings" => timings = true,
             "--root" => {
-                roots.push(args.get(at + 1)?.clone());
+                roots.push(root_named(args.get(at + 1)?)?);
                 at += 1;
             }
             "--target" => {
@@ -290,7 +305,7 @@ fn modules(args: &[String]) -> Option<Dump> {
 
 /// The roots and the one file of a command that reads a whole run for one
 /// module: `dump core`, `dump holes`, `dump rir` and `run`.
-fn with_roots_and_one_file(args: &[String]) -> Option<(Vec<String>, String)> {
+fn with_roots_and_one_file(args: &[String]) -> Option<(Vec<Root>, String)> {
     let (roots, paths) = with_roots(args)?;
     let [file] = paths.as_slice() else {
         return None;
@@ -300,14 +315,14 @@ fn with_roots_and_one_file(args: &[String]) -> Option<(Vec<String>, String)> {
 
 /// The roots and the paths of a dump that reads a whole run. It takes
 /// `--root` and nothing else, and it needs at least one path.
-fn with_roots(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
+fn with_roots(args: &[String]) -> Option<(Vec<Root>, Vec<String>)> {
     let mut roots = Vec::new();
     let mut paths = Vec::new();
     let mut at = 0;
     while let Some(arg) = args.get(at) {
         match arg.as_str() {
             "--root" => {
-                roots.push(args.get(at + 1)?.clone());
+                roots.push(root_named(args.get(at + 1)?)?);
                 at += 2;
             }
             option if option.starts_with('-') => return None,
@@ -326,6 +341,11 @@ fn with_roots(args: &[String]) -> Option<(Vec<String>, Vec<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A root whose name is its directory.
+    fn root(name: &str) -> Root {
+        (name.to_string(), name.to_string())
+    }
 
     fn read(args: &[&str]) -> Option<Command> {
         let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
@@ -374,10 +394,10 @@ mod tests {
 
     #[test]
     fn an_option_comes_before_or_after_the_paths() {
-        let before = checked(&["check", "--format", "json", "--root", "lib", "std"]);
-        let after = checked(&["check", "std", "--format", "json", "--root", "lib"]);
+        let before = checked(&["check", "--format", "json", "--root", "lib=lib", "std"]);
+        let after = checked(&["check", "std", "--format", "json", "--root", "lib=lib"]);
         assert_eq!(before, after);
-        let between = checked(&["check", "--root", "lib", "std", "--format", "json"]);
+        let between = checked(&["check", "--root", "lib=lib", "std", "--format", "json"]);
         assert_eq!(between, after);
     }
 
@@ -391,8 +411,29 @@ mod tests {
 
     #[test]
     fn root_may_repeat_and_keeps_its_order() {
-        let check = checked(&["check", "--root", "lib", "--root", "vendor", "std"]);
-        assert_eq!(check.roots, vec!["lib", "vendor"]);
+        let check = checked(&[
+            "check",
+            "--root",
+            "lib=lib",
+            "--root",
+            "vendor=vendor",
+            "std",
+        ]);
+        assert_eq!(check.roots, vec![root("lib"), root("vendor")]);
+    }
+
+    #[test]
+    fn a_root_has_a_name_and_a_directory() {
+        let check = checked(&["check", "--root", "std=lib/std", "a.lus"]);
+        assert_eq!(
+            check.roots,
+            vec![("std".to_string(), "lib/std".to_string())]
+        );
+        // A root without a name is refused, and so is an empty name.
+        assert_eq!(read(&["check", "--root", "lib", "a.lus"]), None);
+        assert_eq!(read(&["check", "--root", "=lib", "a.lus"]), None);
+        assert_eq!(read(&["dump", "modules", "--root", "lib", "a.lus"]), None);
+        assert_eq!(read(&["build", "--root", "lib", "-o", "o", "a.lus"]), None);
     }
 
     #[test]
@@ -445,19 +486,25 @@ mod tests {
     #[test]
     fn dump_modules_takes_the_roots_and_the_paths() {
         assert_eq!(
-            read(&["dump", "modules", "--root", "std", "std", "examples"]),
+            read(&["dump", "modules", "--root", "std=std", "std", "examples"]),
             Some(Command::Dump(Dump::Modules {
-                roots: vec!["std".to_string()],
+                roots: vec![root("std")],
                 paths: vec!["std".to_string(), "examples".to_string()],
             }))
         );
         // A root may come after the paths and may repeat, as for `check`.
         assert_eq!(
             read(&[
-                "dump", "modules", "a.lus", "--root", "lib", "--root", "vendor"
+                "dump",
+                "modules",
+                "a.lus",
+                "--root",
+                "lib=lib",
+                "--root",
+                "vendor=vendor"
             ]),
             Some(Command::Dump(Dump::Modules {
-                roots: vec!["lib".to_string(), "vendor".to_string()],
+                roots: vec![root("lib"), root("vendor")],
                 paths: vec!["a.lus".to_string()],
             }))
         );
@@ -466,16 +513,16 @@ mod tests {
     #[test]
     fn dump_core_takes_the_roots_and_one_file() {
         assert_eq!(
-            read(&["dump", "core", "--root", "std", "std/prelude.lus"]),
+            read(&["dump", "core", "--root", "std=std", "std/prelude.lus"]),
             Some(Command::Dump(Dump::Core {
-                roots: vec!["std".to_string()],
+                roots: vec![root("std")],
                 file: "std/prelude.lus".to_string(),
             }))
         );
         // One file and no more: the dump prints the definitions of one module.
         assert_eq!(read(&["dump", "core", "a.lus", "b.lus"]), None);
         assert_eq!(read(&["dump", "core"]), None);
-        assert_eq!(read(&["dump", "core", "--root", "lib"]), None);
+        assert_eq!(read(&["dump", "core", "--root", "lib=lib"]), None);
         assert_eq!(read(&["dump", "core", "a.lus", "--root"]), None);
         assert_eq!(read(&["dump", "core", "--format", "json", "a.lus"]), None);
     }
@@ -483,16 +530,16 @@ mod tests {
     #[test]
     fn dump_holes_takes_the_roots_and_one_file() {
         assert_eq!(
-            read(&["dump", "holes", "--root", "std", "std/vec.lus"]),
+            read(&["dump", "holes", "--root", "std=std", "std/vec.lus"]),
             Some(Command::Dump(Dump::Holes {
-                roots: vec!["std".to_string()],
+                roots: vec![root("std")],
                 file: "std/vec.lus".to_string(),
             }))
         );
         // One file and no more, as `dump core` takes.
         assert_eq!(read(&["dump", "holes", "a.lus", "b.lus"]), None);
         assert_eq!(read(&["dump", "holes"]), None);
-        assert_eq!(read(&["dump", "holes", "--root", "lib"]), None);
+        assert_eq!(read(&["dump", "holes", "--root", "lib=lib"]), None);
         assert_eq!(read(&["dump", "holes", "a.lus", "--root"]), None);
         assert_eq!(read(&["dump", "holes", "--format", "json", "a.lus"]), None);
     }
@@ -500,7 +547,7 @@ mod tests {
     #[test]
     fn dump_modules_needs_a_path_and_takes_no_other_option() {
         assert_eq!(read(&["dump", "modules"]), None);
-        assert_eq!(read(&["dump", "modules", "--root", "lib"]), None);
+        assert_eq!(read(&["dump", "modules", "--root", "lib=lib"]), None);
         assert_eq!(read(&["dump", "modules", "a.lus", "--root"]), None);
         assert_eq!(
             read(&["dump", "modules", "--format", "json", "a.lus"]),
@@ -518,7 +565,7 @@ mod tests {
 
     fn program(roots: &[&str], file: &str) -> Entry {
         Entry {
-            roots: roots.iter().map(|root| (*root).to_string()).collect(),
+            roots: roots.iter().map(|name| root(name)).collect(),
             file: file.to_string(),
         }
     }
@@ -539,7 +586,7 @@ mod tests {
         let before = built(&[
             "build",
             "--root",
-            "std",
+            "std=std",
             "--target",
             "x86_64-linux",
             "--no-attributes",
@@ -560,7 +607,7 @@ mod tests {
             "--target",
             "x86_64-linux",
             "--root",
-            "std",
+            "std=std",
         ]);
         assert_eq!(before, after);
         assert_eq!(before.program, program(&["std"], "a.lus"));
@@ -608,7 +655,7 @@ mod tests {
     #[test]
     fn run_takes_the_roots_and_one_file() {
         assert_eq!(
-            read(&["run", "--root", "std", "examples/hello.lus"]),
+            read(&["run", "--root", "std=std", "examples/hello.lus"]),
             Some(Command::Run(program(&["std"], "examples/hello.lus")))
         );
         assert_eq!(read(&["run"]), None);
@@ -620,7 +667,7 @@ mod tests {
     #[test]
     fn dump_rir_takes_the_roots_and_one_file() {
         assert_eq!(
-            read(&["dump", "rir", "a.lus", "--root", "std"]),
+            read(&["dump", "rir", "a.lus", "--root", "std=std"]),
             Some(Command::Dump(Dump::Rir(program(&["std"], "a.lus"))))
         );
         assert_eq!(read(&["dump", "rir"]), None);

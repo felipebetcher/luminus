@@ -1,16 +1,52 @@
 (def x
   (match
-    (name items)
+    (ref
+      (name cell))
     (branch
-      (name nil)
-      (name zero))
+      (ctor Some
+        (fields
+          (field_pat value
+            (name p))))
+      (block
+        (tail
+          (path
+            (name p)
+            val))))
     (branch
-      (ctor cons
+      (as whole
+        (ctor Cons
+          (fields
+            (field_pat
+              (wildcard))
+            (field_pat
+              (wildcard)))))
+      (block
+        (tail
+          (call
+            (name first)
+            (arg
+              (name whole))))))
+    (branch
+      (tuple
         (field_pat
-          (name head))
+          (name a))
         (field_pat
-          (name tail)))
-      (name head))))
+          (as c
+            (name b))))
+      (block
+        (tail
+          (name c))))
+    (branch
+      (ctor Yes
+        (fields))
+      (block
+        (tail
+          (number 1))))
+    (branch
+      (name other)
+      (block
+        (tail
+          (number 0))))))
 (def y
   (match
     (name absurd)))

@@ -1,5 +1,0 @@
-(import memory)
-(import std.vec
-  (names Vec new))
-(import pool
-  (names))

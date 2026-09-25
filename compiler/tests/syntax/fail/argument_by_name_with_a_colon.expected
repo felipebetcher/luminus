@@ -1,0 +1,7 @@
+error[LUS0001]: syntax error: an argument by name is `name = e`
+ --> compiler/tests/syntax/fail/argument_by_name_with_a_colon.lus:6:14
+  |
+6 |     b = grow(size: a);   //~ ERROR LUS0001 an argument by name is `name = e`
+  |              ^^^^
+  = found: `size`
+1 error

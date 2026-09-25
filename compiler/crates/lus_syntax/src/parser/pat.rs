@@ -1,108 +1,181 @@
-//! Patterns: the four forms of P9, and the parentheses of P6.
+//! Patterns: `.Ctor`, tuples, names, `_`, `as`, and the path a binding
+//! writes through (`lang.md` 2.1).
 
-use crate::ast::{FieldPat, Pat, PatId};
-use crate::parser::{A_PATTERN, Parsed, Parser};
+use lus_diag::span::Span;
+
+use crate::ast::{FieldPat, Ident, Pat, PatId, Range, Step};
+use crate::parser::{A_PATTERN, NO_LIST_PATTERN, Parsed, Parser, Place};
 use crate::token::TokenKind;
 
+/// Where a pattern stands, which says what it may hold.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum PatPlace {
+    /// The whole left side of a binding in a block: a path may stand here.
+    Binding,
+    /// The tuple pattern of a statement of the top level: `pub` may stand
+    /// before each of its entries.
+    Module,
+    /// Anywhere else: a branch, a parameter of a lambda, a field of a
+    /// pattern.
+    Nested,
+}
+
 impl Parser<'_> {
-    /// One pattern. `paths` is true where a path may rebind a field, which is
-    /// a binding and nothing else (P9).
-    pub(crate) fn pattern(&mut self, paths: bool) -> Parsed<PatId> {
-        self.nested(|parser| match parser.peek() {
-            TokenKind::Underscore => {
-                let span = parser.bump().span;
-                Ok(parser.builder.add_pat(Pat::Wildcard, span))
+    /// One pattern, with the `as name` after it. One `as` only: a second one
+    /// is left for the caller, which does not expect it.
+    pub(crate) fn pattern(&mut self, place: PatPlace) -> Parsed<PatId> {
+        self.nested(|parser| {
+            let start = parser.here();
+            let pat = parser.pattern_base(place)?;
+            if !parser.at_kind(TokenKind::KwAs) {
+                return Ok(pat);
             }
-            TokenKind::Name => parser.named_pattern(paths),
-            TokenKind::LParen => parser.pattern_parentheses(paths),
-            _ => Err(parser.syntax_error(&[A_PATTERN])),
+            parser.nested(|parser| {
+                parser.bump();
+                let name = parser.name()?;
+                let span = start.join(name.span);
+                Ok(parser.builder.add_pat(Pat::As { pat, name }, span))
+            })
         })
     }
 
-    /// A pattern that starts with a name: a constructor with its fields, a path
-    /// that rebinds a field, or a plain name.
-    fn named_pattern(&mut self, paths: bool) -> Parsed<PatId> {
+    /// One pattern with no `as` after it.
+    fn pattern_base(&mut self, place: PatPlace) -> Parsed<PatId> {
+        match self.peek() {
+            TokenKind::Underscore => {
+                let span = self.bump().span;
+                Ok(self.builder.add_pat(Pat::Wildcard, span))
+            }
+            TokenKind::Dot => self.ctor_pattern(),
+            TokenKind::Name => self.named_pattern(place),
+            TokenKind::LParen => self.tuple_pattern(place),
+            TokenKind::LBracket => Err(self.syntax_message_here(NO_LIST_PATTERN)),
+            _ => Err(self.syntax_error(&[A_PATTERN])),
+        }
+    }
+
+    /// `.Name` or `.Name(fields)`. The parentheses are kept even when empty,
+    /// so that `.Yes()` is told from `.Yes`.
+    fn ctor_pattern(&mut self) -> Parsed<PatId> {
         let start = self.bump().span;
-        let name = self.ident(start);
+        let name = self.name()?;
+        if !self.at_kind(TokenKind::LParen) {
+            let pat = Pat::Ctor {
+                name,
+                fields: Range::EMPTY,
+                parens: false,
+            };
+            return Ok(self.builder.add_pat(pat, start.join(name.span)));
+        }
+        let fields = self.nested(|parser| {
+            parser.bump();
+            parser.comma_list(TokenKind::RParen, |parser| parser.field_pat(false))
+        })?;
+        let close = self.last_span();
+        let fields = self.builder.add_field_pats(&fields);
+        let pat = Pat::Ctor {
+            name,
+            fields,
+            parens: true,
+        };
+        Ok(self.builder.add_pat(pat, start.join(close)))
+    }
+
+    /// A pattern that starts with a name: the name, or the path a binding
+    /// writes through.
+    fn named_pattern(&mut self, place: PatPlace) -> Parsed<PatId> {
+        let start = self.bump().span;
+        let base = self.ident(start);
         match self.peek() {
             TokenKind::LParen => {
-                self.bump();
-                let fields =
-                    self.comma_list(TokenKind::RParen, |parser| parser.field_pat(paths))?;
-                let close = self.last_span();
-                let fields = self.builder.add_field_pats(&fields);
-                let pat = Pat::Ctor { name, fields };
-                Ok(self.builder.add_pat(pat, start.join(close)))
+                // A bare name binds, so a constructor needs its dot.
+                let found = format!("`{}`", self.text_of(start));
+                Err(self.syntax_message(start, &found, "a constructor is written `.name`"))
             }
-            TokenKind::Dot => {
-                if !paths {
-                    let span = self.here();
-                    let found = self.peek().describe();
-                    let message = "a path rebinds a field, which only a binding does";
-                    return Err(self.syntax_message(span, found, message));
-                }
-                let mut fields = Vec::new();
-                while self.eat(TokenKind::Dot).is_some() {
-                    fields.push(self.name()?);
-                }
-                let end = self.last_span();
-                let fields = self.builder.add_idents(&fields);
-                let pat = Pat::Path { base: name, fields };
-                Ok(self.builder.add_pat(pat, start.join(end)))
+            TokenKind::Dot | TokenKind::LBracket if place == PatPlace::Binding => {
+                self.path_pattern(base, start)
             }
-            _ => Ok(self.builder.add_pat(Pat::Name(name), start)),
+            TokenKind::Dot | TokenKind::LBracket => {
+                // A write through a path is a binding of its own, so two
+                // paths written from one value are two statements.
+                Err(self.syntax_message_here("a path is not a pattern"))
+            }
+            _ => Ok(self.builder.add_pat(Pat::Name(base), start)),
         }
     }
 
-    /// `( pattern )` is grouping and has no node of its own. Two fields or more
-    /// are a tuple, and a field may be bound by name (P6).
-    fn pattern_parentheses(&mut self, paths: bool) -> Parsed<PatId> {
-        let open = self.bump().span;
-        if self.at_kind(TokenKind::RParen) {
-            // P14: the span of these three is the pair of parentheses.
-            let span = open.join(self.here());
-            let found = self.peek().describe();
-            return Err(self.syntax_message(span, found, "there is no empty tuple"));
-        }
-        let mut fields = Vec::new();
-        let mut comma = false;
+    /// `name step step*`, where a step is `.name` or `[expr]`.
+    fn path_pattern(&mut self, base: Ident, start: Span) -> Parsed<PatId> {
+        let mut steps = Vec::new();
         loop {
-            if self.at_kind(TokenKind::RParen) {
-                break;
-            }
-            if self.at_kind(TokenKind::Eof) {
-                return Err(self.syntax_error(&[TokenKind::RParen.describe()]));
-            }
-            fields.push(self.field_pat(paths)?);
-            comma = self.eat(TokenKind::Comma).is_some();
-            if !comma {
-                break;
+            match self.peek() {
+                TokenKind::Dot => {
+                    self.bump();
+                    steps.push(Step::Field(self.name()?));
+                }
+                TokenKind::LBracket => {
+                    let index = self.nested(|parser| {
+                        parser.bump();
+                        let index = parser.expression()?;
+                        parser.expect_only(TokenKind::RBracket)?;
+                        Ok(index)
+                    })?;
+                    steps.push(Step::Index(index));
+                }
+                _ => break,
             }
         }
-        let close = self.expect(
-            TokenKind::RParen,
-            &[TokenKind::Comma.describe(), TokenKind::RParen.describe()],
-        )?;
-        if let [only] = fields.as_slice() {
-            if !comma && only.name.is_none() {
-                // Grouping: the pattern keeps its own span.
-                return Ok(only.pat);
-            }
-            let found = TokenKind::RParen.describe();
-            let span = open.join(close);
-            return Err(self.syntax_message(span, found, "there is no tuple of one"));
-        }
-        let fields = self.builder.add_field_pats(&fields);
-        Ok(self
-            .builder
-            .add_pat(Pat::Tuple { fields }, open.join(close)))
+        let end = self.last_span();
+        let steps = self.builder.add_steps(&steps);
+        let pat = Pat::Path { base, steps };
+        Ok(self.builder.add_pat(pat, start.join(end)))
     }
 
-    /// One field of a pattern, or one parameter of a lambda. A name and a `:`
-    /// in front bind an implicit field by name (P5).
-    pub(crate) fn field_pat(&mut self, paths: bool) -> Parsed<FieldPat> {
-        let named = self.at_kind(TokenKind::Name) && self.peek_ahead(1) == TokenKind::Colon;
-        let name = if named {
+    /// `( field, field, ... )`, or one field bound by name. A bare field alone
+    /// is written without the parentheses, and there is no empty tuple.
+    fn tuple_pattern(&mut self, place: PatPlace) -> Parsed<PatId> {
+        self.nested(|parser| {
+            let open = parser.bump().span;
+            if parser.at_kind(TokenKind::RParen) {
+                let span = open.join(parser.here());
+                let found = parser.found();
+                return Err(parser.syntax_message(span, &found, "there is no empty tuple"));
+            }
+            let pub_ok = place == PatPlace::Module;
+            let fields = parser.comma_list(TokenKind::RParen, |parser| parser.field_pat(pub_ok))?;
+            let close = parser.last_span();
+            let span = open.join(close);
+            if let [only] = fields.as_slice()
+                && only.name.is_none()
+            {
+                let found = TokenKind::RParen.describe();
+                let message = "no pattern of one entry: write the pattern bare";
+                return Err(parser.syntax_message(span, found, message));
+            }
+            let fields = parser.builder.add_field_pats(&fields);
+            Ok(parser.builder.add_pat(Pat::Tuple(fields), span))
+        })
+    }
+
+    /// One field of a pattern, or one parameter of a lambda: `[pub] pattern`
+    /// or `[pub] name = pattern`. `pub_ok` is true in the tuple pattern of a
+    /// statement of the top level only; anywhere else `pub` is LUS0005.
+    pub(crate) fn field_pat(&mut self, pub_ok: bool) -> Parsed<FieldPat> {
+        let is_pub = match self.eat(TokenKind::KwPub) {
+            // `pub` exports one name, so a name follows it, bare or as the
+            // label of `name = pattern`. The entry is read on all the same,
+            // so that each misplaced `pub` of the pattern is reported.
+            Some(span) if pub_ok && !self.at_kind(TokenKind::Name) => {
+                let _ = self.syntax_message(span, "`pub`", "`pub` goes before each name");
+                false
+            }
+            Some(_) if pub_ok => true,
+            Some(span) => {
+                return Err(self.not_allowed(span, "`pub` in a pattern", Place::BelowTopLevel));
+            }
+            None => false,
+        };
+        let name = if self.at_name_before(TokenKind::Eq) {
             let span = self.bump().span;
             let name = self.ident(span);
             self.bump();
@@ -110,7 +183,7 @@ impl Parser<'_> {
         } else {
             None
         };
-        let pat = self.pattern(paths)?;
-        Ok(FieldPat { name, pat })
+        let pat = self.pattern(PatPlace::Nested)?;
+        Ok(FieldPat { is_pub, name, pat })
     }
 }

@@ -4,7 +4,7 @@ error[LUS0004]: an unknown escape in a string
 8 | greeting = "a\qb";   //~ ERROR LUS0004
   |              ^^
 
-error[LUS0001]: syntax error: there is no tuple of one
+error[LUS0001]: syntax error: a list of one entry is not a value: write `{ x }`
  --> compiler/tests/syntax/fail/unknown_escape_and_a_syntax_error.lus:9:10
   |
 9 | single = (a,);       //~ ERROR LUS0001

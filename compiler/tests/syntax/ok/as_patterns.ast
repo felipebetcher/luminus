@@ -1,0 +1,125 @@
+(def (pub) first_or
+  (function
+    (binder items
+      (type
+        (call
+          (name List)
+          (arg
+            (name u64)))))
+    (binder fallback
+      (type
+        (name u64)))
+    (result
+      (name u64))
+    (body
+      (block
+        (tail
+          (match
+            (name items)
+            (branch
+              (as whole
+                (ctor Cons
+                  (fields
+                    (field_pat
+                      (wildcard))
+                    (field_pat
+                      (wildcard)))))
+              (block
+                (tail
+                  (call
+                    (name first)
+                    (arg
+                      (name whole))))))
+            (branch
+              (ctor Nil)
+              (block
+                (tail
+                  (name fallback))))))))))
+(def (pub) parts
+  (function
+    (binder pair
+      (type
+        (tuple_type
+          (binder a
+            (type
+              (name u64)))
+          (binder b
+            (type
+              (name u64))))))
+    (binder cell
+      (type
+        (call
+          (name Option)
+          (arg
+            (tuple_type
+              (binder ptr
+                (type
+                  (name u64)))
+              (binder len
+                (type
+                  (name u64))))))))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name a))
+            (field_pat
+              (as c
+                (name b))))
+          (name pair))
+        (let
+          (ctor Some
+            (fields
+              (field_pat value
+                (as whole
+                  (tuple
+                    (field_pat
+                      (name ptr))
+                    (field_pat
+                      (wildcard)))))))
+          (name cell)
+          (else
+            (branch
+              (ctor None)
+              (block
+                (tail
+                  (name a))))))
+        (tail
+          (binary +
+            (name c)
+            (name ptr)))))))
+(def (pub) again
+  (function
+    (binder items
+      (type
+        (call
+          (name List)
+          (arg
+            (name u64)))))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (as whole
+            (ctor Cons
+              (fields
+                (field_pat
+                  (wildcard))
+                (field_pat
+                  (wildcard)))))
+          (name items)
+          (else
+            (branch
+              (ctor Nil)
+              (block
+                (tail
+                  (number 0))))))
+        (tail
+          (call
+            (name first)
+            (arg
+              (name whole))))))))

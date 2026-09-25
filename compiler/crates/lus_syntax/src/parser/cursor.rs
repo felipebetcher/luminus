@@ -1,5 +1,5 @@
-//! The token cursor: what the parser is on, and the two scans that answer what
-//! one token of lookahead cannot (P1 and P2).
+//! The token cursor: what the parser is on, the lists separated by `,`, and
+//! the scans that answer what one token of lookahead cannot.
 
 use lus_diag::span::Span;
 
@@ -7,14 +7,16 @@ use crate::ast::Ident;
 use crate::parser::{A_NAME, Parsed, Parser};
 use crate::token::{Token, TokenKind};
 
-/// What the scan of P1 met first at bracket depth 0.
+/// What the scan of a statement met first outside every bracket.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Shape {
     /// An `=`: the statement is a binding or a definition.
     Binding,
-    /// A `;`, or the end of what the scan may read: the statement is an
-    /// expression, or a declaration with no value.
+    /// A `;`: the statement is an expression, or a declaration with no value.
     Plain,
+    /// A `}` that closes a level the scan did not open, or the end of the
+    /// file: what is left of the block is its last expression.
+    Tail,
 }
 
 impl<'a> Parser<'a> {
@@ -88,6 +90,12 @@ impl<'a> Parser<'a> {
         Ok(self.ident(span))
     }
 
+    /// Takes a name when the parser is on one.
+    pub(crate) fn optional_name(&mut self) -> Option<Ident> {
+        let span = self.eat(TokenKind::Name)?;
+        Some(self.ident(span))
+    }
+
     /// The name written at `span`, interned.
     pub(crate) fn ident(&mut self, span: Span) -> Ident {
         let text = self.text_of(span);
@@ -120,46 +128,63 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// What kind of statement starts here (P1): the scan looks for the first
-    /// `=` or `;` at bracket depth 0, where `(` and `{` open a level. `==` and
-    /// `=>` are other tokens and do not count. It stops at the end of the file
-    /// and at a `}` that closes a level it did not open.
+    /// The kind of the last token that was taken, or the end of the file when
+    /// none was.
+    pub(crate) fn last_kind(&self) -> TokenKind {
+        match self.at.checked_sub(1) {
+            Some(index) => self.token(index).kind,
+            None => TokenKind::Eof,
+        }
+    }
+
+    /// True when a name is here and `after` follows it.
+    pub(crate) fn at_name_before(&self, after: TokenKind) -> bool {
+        self.at_kind(TokenKind::Name) && self.peek_ahead(1) == after
+    }
+
+    /// What kind of statement starts here (`lang.md` 2.1): the scan looks for
+    /// the first `=` or `;` outside every bracket, where `(`, `{` and `[`
+    /// open a level. `==` and `=>` are other tokens and do not count. It stops
+    /// at the end of the file and at a `}` that closes a level it did not
+    /// open.
     pub(crate) fn shape(&self) -> Shape {
         let mut depth = 0u32;
         let mut index = self.at;
         loop {
             match self.token(index).kind {
-                TokenKind::Eof => return Shape::Plain,
+                TokenKind::Eof => return Shape::Tail,
                 TokenKind::Eq if depth == 0 => return Shape::Binding,
                 TokenKind::Semi if depth == 0 => return Shape::Plain,
-                TokenKind::LParen | TokenKind::LBrace => depth += 1,
-                TokenKind::RBrace if depth == 0 => return Shape::Plain,
-                TokenKind::RParen | TokenKind::RBrace => depth = depth.saturating_sub(1),
+                TokenKind::LParen | TokenKind::LBrace | TokenKind::LBracket => depth += 1,
+                TokenKind::RBrace if depth == 0 => return Shape::Tail,
+                TokenKind::RParen | TokenKind::RBrace | TokenKind::RBracket => {
+                    depth = depth.saturating_sub(1);
+                }
                 _ => {}
             }
             index = index.saturating_add(1);
         }
     }
 
-    /// The kind of the token after the `)` that closes the `(` at `index`
-    /// (P2). Every bracket counts, so that a list holding a block is read
-    /// through. With no such `)` it is the end of the file.
-    pub(crate) fn after_closing_paren(&self, index: usize) -> TokenKind {
+    /// True when a `:` stands outside every bracket before the `;` or the `}`
+    /// that ends the statement that starts here. It tells a declaration that
+    /// went wrong from an expression.
+    pub(crate) fn colon_ahead(&self) -> bool {
         let mut depth = 0u32;
-        let mut at = index;
+        let mut index = self.at;
         loop {
-            match self.token(at).kind {
-                TokenKind::Eof => return TokenKind::Eof,
-                TokenKind::LParen | TokenKind::LBrace => depth += 1,
-                TokenKind::RParen | TokenKind::RBrace => {
+            match self.token(index).kind {
+                TokenKind::Eof => return false,
+                TokenKind::Colon if depth == 0 => return true,
+                TokenKind::Semi | TokenKind::Eq if depth == 0 => return false,
+                TokenKind::LParen | TokenKind::LBrace | TokenKind::LBracket => depth += 1,
+                TokenKind::RBrace if depth == 0 => return false,
+                TokenKind::RParen | TokenKind::RBrace | TokenKind::RBracket => {
                     depth = depth.saturating_sub(1);
-                    if depth == 0 {
-                        return self.token(at.saturating_add(1)).kind;
-                    }
                 }
                 _ => {}
             }
-            at = at.saturating_add(1);
+            index = index.saturating_add(1);
         }
     }
 
@@ -168,9 +193,9 @@ impl<'a> Parser<'a> {
         self.at
     }
 
-    /// Reads the items of one list, each separated by `,` with an optional
-    /// final one (P10), and takes the token that closes it. Every item takes a
-    /// token or stops, so the loop always ends.
+    /// Reads the items of one list, each separated by `,` with one optional
+    /// final `,` (`lang.md` 2.1), and takes the token that closes it. Every
+    /// item takes a token or stops, so the loop always ends.
     pub(crate) fn comma_list<T>(
         &mut self,
         close: TokenKind,

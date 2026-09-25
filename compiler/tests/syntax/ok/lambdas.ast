@@ -1,0 +1,127 @@
+(extern (pub) fold
+  (type
+    (function
+      (binder items
+        (type
+          (ref
+            (repeat
+              (name u64)
+              (number 4)))))
+      (binder state
+        (type
+          (name u64)))
+      (binder step
+        (type
+          (function
+            (binder state
+              (type
+                (name u64)))
+            (binder item
+              (type
+                (name u64)))
+            (result
+              (name u64)))))
+      (result
+        (name u64)))))
+(def (pub) sum
+  (function
+    (binder items
+      (type
+        (ref
+          (repeat
+            (name u64)
+            (number 4)))))
+    (result
+      (name u64))
+    (body
+      (block
+        (tail
+          (call
+            (name fold)
+            (arg
+              (name items))
+            (arg state
+              (number 0))
+            (arg step
+              (lambda
+                (field_pat
+                  (name total))
+                (field_pat
+                  (name item))
+                (body
+                  (block
+                    (tail
+                      (binary +
+                        (name total)
+                        (name item)))))))))))))
+(def (pub) shapes
+  (function
+    (binder x
+      (type
+        (name u64)))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (name pair)
+          (lambda
+            (field_pat
+              (tuple
+                (field_pat
+                  (name a))
+                (field_pat
+                  (name b))))
+            (field_pat
+              (name c))
+            (body
+              (block
+                (tail
+                  (binary +
+                    (binary +
+                      (name a)
+                      (name b))
+                    (name c)))))))
+        (let
+          (name open)
+          (lambda
+            (field_pat
+              (ctor Some
+                (fields
+                  (field_pat value
+                    (name v)))))
+            (body
+              (block
+                (tail
+                  (name v))))))
+        (let
+          (name ignore)
+          (lambda
+            (field_pat
+              (wildcard))
+            (body
+              (block
+                (tail
+                  (number 0))))))
+        (let
+          (name named)
+          (lambda
+            (field_pat state
+              (name total))
+            (field_pat
+              (name item))
+            (body
+              (block
+                (tail
+                  (binary +
+                    (name total)
+                    (name item)))))))
+        (let
+          (name none)
+          (lambda
+            (body
+              (block
+                (tail
+                  (name x))))))
+        (tail
+          (name x))))))

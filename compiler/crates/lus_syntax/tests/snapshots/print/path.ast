@@ -1,6 +1,0 @@
-(def x
-  (path
-    (path
-      (name vector)
-      perm)
-    base))

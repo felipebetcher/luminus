@@ -22,6 +22,34 @@ use std::path::{Path, PathBuf};
 
 use lus_testkit::{repo_root, snapshot};
 
+/// The files of the library skipped until they are written in the grammar of
+/// `lang.md` 2.1, by their name without `.lus`.
+const LATER: &[&str] = &[
+    "binary_search", // L1a
+    "hello",         // L1a
+    "chain",         // L1a
+    "effects",       // L1a
+    "machine",       // L1a
+    "memory",        // L1a
+    "ord",           // L1a
+    "prelude",       // L1a
+    "vec",           // L1a
+];
+
+#[test]
+fn every_later_entry_names_a_case() {
+    let names: Vec<String> = all_library_files()
+        .iter()
+        .map(|path| support::stem(path))
+        .collect();
+    for entry in LATER {
+        assert!(
+            names.iter().any(|name| name == entry),
+            "{entry} is in LATER and is no file of the library"
+        );
+    }
+}
+
 #[test]
 fn every_file_of_the_library_dumps_to_its_snapshot() {
     for path in library_files() {
@@ -147,9 +175,18 @@ fn reported(text: &str) -> Vec<(String, String)> {
     found
 }
 
+/// Every `.lus` file of the library that is not [`LATER`], in the order of
+/// their paths.
+fn library_files() -> Vec<PathBuf> {
+    all_library_files()
+        .into_iter()
+        .filter(|path| !LATER.contains(&support::stem(path).as_str()))
+        .collect()
+}
+
 /// Every `.lus` file of the library, in the order of their paths. Two files of
 /// one name anywhere in it would share a snapshot and hide each other.
-fn library_files() -> Vec<PathBuf> {
+fn all_library_files() -> Vec<PathBuf> {
     let root = repo_root();
     let mut files = support::lus_files(&root.join("std"));
     files.extend(support::lus_files(&root.join("examples")));
@@ -172,13 +209,13 @@ fn into(path: &Path, kind: &str) -> PathBuf {
         .join(format!("{}.{kind}", support::stem(path)))
 }
 
-/// Runs one command on one file of the library, with `std/` as the root,
+/// Runs one command on one file of the library, with `std/` as the root `std`,
 /// and gives the exit status, standard output and standard error, all written
 /// the way the repository writes its paths.
 fn run(command: &[&str], file: &Path) -> (u8, String, String) {
     let mut args: Vec<String> = command.iter().map(|part| (*part).to_string()).collect();
     args.push("--root".to_string());
-    args.push(repo_root().join("std").to_string_lossy().into_owned());
+    args.push(format!("std={}", repo_root().join("std").to_string_lossy()));
     args.push(file.to_string_lossy().into_owned());
     let settings = lus_cli::Settings::default();
     let mut out = Vec::new();

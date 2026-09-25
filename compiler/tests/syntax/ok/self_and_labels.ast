@@ -1,0 +1,246 @@
+(def (pub) Nat
+  (mark 0
+    (type_def
+      (ctor_decl Zero)
+      (ctor_decl Succ
+        (fields
+          (binder n
+            (type
+              (self_type))))))))
+(def (pub) add
+  (function
+    (binder a
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (match
+            (name a)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (name b))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name n))))
+              (block
+                (tail
+                  (call
+                    (ctor Succ)
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (name n))
+                        (arg
+                          (name b))))))))))))))
+(def (pub) Tree
+  (type_def
+    (label Tree)
+    (params
+      (binder T
+        (type
+          (mark *
+            (type)))))
+    (ctor_decl Node
+      (fields
+        (binder value
+          (type
+            (name T)))
+        (binder children
+          (type
+            (type_def
+              (ctor_decl Nil)
+              (ctor_decl Cons
+                (fields
+                  (binder first
+                    (type
+                      (call
+                        (name Tree)
+                        (arg
+                          (name T)))))
+                  (binder rest
+                    (type
+                      (self_type))))))))))))
+(def (pub) half
+  (function
+    (label outer)
+    (binder n
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (let
+          (name step)
+          (function
+            (binder m
+              (type
+                (name Nat)))
+            (result
+              (name Nat))
+            (body
+              (block
+                (tail
+                  (match
+                    (name m)
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (ctor Zero))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (name k))))
+                      (block
+                        (tail
+                          (call
+                            (name outer)
+                            (arg
+                              (name k))))))))))))
+        (tail
+          (match
+            (name n)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (ctor Zero))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name k))))
+              (block
+                (tail
+                  (call
+                    (name step)
+                    (arg
+                      (name k))))))))))))
+(def (pub) find
+  (function
+    (binder n
+      (type
+        (name u64)))
+    (binder m
+      (type
+        (name u64)))
+    (result
+      (call
+        (name Option)
+        (arg
+          (tuple_type
+            (binder row
+              (type
+                (name u64)))
+            (binder col
+              (type
+                (name u64)))))))
+    (body
+      (block
+        (tail
+          (loop
+            (label rows)
+            (loop_state i
+              (type
+                (name u64))
+              (number 0))
+            (body
+              (block
+                (let
+                  (ctor Yes
+                    (fields
+                      (field_pat
+                        (wildcard))))
+                  (binary <
+                    (name i)
+                    (name n))
+                  (else
+                    (branch
+                      (ctor No
+                        (fields
+                          (field_pat
+                            (wildcard))))
+                      (block
+                        (tail
+                          (ctor None))))))
+                (tail
+                  (loop
+                    (loop_state j
+                      (type
+                        (name u64))
+                      (number 0))
+                    (body
+                      (block
+                        (let
+                          (ctor Yes
+                            (fields
+                              (field_pat
+                                (wildcard))))
+                          (binary <
+                            (name j)
+                            (name m))
+                          (else
+                            (branch
+                              (ctor No
+                                (fields
+                                  (field_pat
+                                    (wildcard))))
+                              (block
+                                (tail
+                                  (call
+                                    (name rows)
+                                    (arg i
+                                      (binary +
+                                        (name i)
+                                        (number 1)))))))))
+                        (tail
+                          (match
+                            (binary ==
+                              (call
+                                (name cell)
+                                (arg
+                                  (name i))
+                                (arg
+                                  (name j)))
+                              (number 0))
+                            (branch
+                              (ctor Yes
+                                (fields
+                                  (field_pat
+                                    (wildcard))))
+                              (block
+                                (tail
+                                  (call
+                                    (ctor Some)
+                                    (arg value
+                                      (tuple
+                                        (arg row
+                                          (name i))
+                                        (arg col
+                                          (name j))))))))
+                            (branch
+                              (ctor No
+                                (fields
+                                  (field_pat
+                                    (wildcard))))
+                              (block
+                                (tail
+                                  (call
+                                    (self_fn)
+                                    (arg j
+                                      (binary +
+                                        (name j)
+                                        (number 1)))))))))))))))))))))
