@@ -419,7 +419,7 @@ records the WP's state in section 7 with its commit.
 | D6 | done, `CLAUDE.md` line waits in the working tree |
 | S3 | done |
 | S1 | done |
-| S2 | committed 5ee3773, in review |
+| S2 | done |
 | K1 | committed db71aac, in review; `GlobalKind::Axiom` stays until K2b; tuple classes convert like `PiClass` |
 | B1 | committed 9f499c4, in review; the alloca rule is strict dominance; a slot address may be stored |
 | D1 | draft done |
