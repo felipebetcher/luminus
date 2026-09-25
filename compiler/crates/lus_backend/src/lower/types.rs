@@ -447,7 +447,9 @@ fn same_term(store: &TermStore, one: TermId, other: TermId, rec: u32) -> Result<
     })
 }
 
-/// Whether two telescopes have the same binders, mark and type.
+/// Whether two telescopes have the same binders: the same written mark,
+/// the same key and implicit flags, and the same type, as conversion compares
+/// them.
 fn same_binders(
     store: &TermStore,
     one: lus_core::ids::TelescopeId,
@@ -460,7 +462,8 @@ fn same_binders(
         return Ok(false);
     }
     for (a, b) in left.iter().zip(right.iter()) {
-        if a.mark_shim() != b.mark_shim()
+        if a.written != b.written
+            || a.key != b.key
             || a.implicit != b.implicit
             || !same_term(store, a.ty, b.ty, rec)?
         {

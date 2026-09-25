@@ -11,17 +11,19 @@ use std::path::Path;
 
 use lus_backend::lower::erase::{
     Callee, MatchKind, Presence, Scope, binder_exists, binder_presence, call_presences,
-    ctor_fields, erased_scrutinee, global_exists, let_presence, match_kind, presence,
-    runtime_position_check, state_exists, state_presence,
+    ctor_fields, erased_scrutinee, global_exists, let_presence, mark_of, match_kind, presence,
+    runtime_position_check,
 };
 use lus_backend::lower::types::TypeKeys;
 use lus_backend::lower::{Instance, InstanceArg, LowerError};
 use lus_core::check::CheckInfo;
 use lus_core::eval::{Cx, eval, force};
-use lus_core::ids::{CtorId, GlobalId, Ix, LetId, Lvl, Mark, MetaId, Name, Origin, TermId};
+use lus_core::ids::{Class, CtorId, GlobalId, Ix, LetId, Lvl, Mark, MetaId, Name, Origin, TermId};
 use lus_core::ids::{FixId, TypeConId};
 use lus_core::level::LevelGraph;
-use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Written};
+use lus_core::signature::GlobalKind;
+use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
+use lus_core::testing::Prelude;
 use lus_core::value::{Closure, Value};
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, passes, top};
@@ -286,15 +288,12 @@ fn walk(lib: &mut Lib, scope: &mut Scope, term: TermId, found: &mut Found) {
             walk(lib, scope, data.value, found);
             let ty = value_in(lib, scope, data.ty);
             let value = value_in(lib, scope, data.value);
-            let mark = lib.info.let_marks.get(id.index() as usize).copied();
-            let presence = let_presence(lib.cx, lib.levels, &lib.info, scope.depth(), id, &ty);
+            let presence = let_presence(lib.cx, lib.levels, &lib.info, scope, id, &ty);
             if let Err(error) = &presence {
                 found.errors.push(error.clone());
             }
-            let presence = presence.unwrap_or(Presence::Erased);
-            if let Some(mark) = mark {
-                found.lets.push((id, mark, presence));
-            }
+            let (class, presence) = presence.unwrap_or((Class::Zero, Presence::Erased));
+            found.lets.push((id, mark_of(class), presence));
             let len = scope.len();
             scope.define(ty, value, presence);
             walk(lib, scope, data.body, found);
@@ -357,12 +356,7 @@ fn walk(lib: &mut Lib, scope: &mut Scope, term: TermId, found: &mut Found) {
             let fix_env = scope.env().clone();
             for (place, binder) in binders.iter().enumerate() {
                 let ty = value_in(lib, scope, binder.ty);
-                let presence = match data.kind {
-                    FixKind::Loop => {
-                        state_presence(lib.cx, lib.levels, &lib.info, id, place, scope.depth(), &ty)
-                    }
-                    FixKind::Function => binder_presence(lib.cx, lib.levels, scope, binder),
-                };
+                let presence = binder_presence(lib.cx, lib.levels, scope, binder);
                 let presence = match presence {
                     Ok(presence) => presence,
                     Err(error) => panic!("a state of a loop: {error:?}"),
@@ -371,7 +365,7 @@ fn walk(lib: &mut Lib, scope: &mut Scope, term: TermId, found: &mut Found) {
                     let forced = force(lib.cx, ty.clone()).unwrap_or(ty.clone());
                     found.states.push((id, place, forced, presence));
                 }
-                scope.bind(ty, binder.mark_shim(), presence);
+                scope.bind(ty, Mark::Many, presence);
             }
             let itself = Value::Pi(
                 Closure {
@@ -495,13 +489,15 @@ fn a_token_is_named_at_runtime_and_holds_nothing() {
             Vec::new(),
         );
         let u64_value = Value::Rigid(lus_core::value::Head::Global(lib.global("u64")), Vec::new());
-        let answer = |lib: &mut Lib, mark, ty: &Value| {
-            presence(lib.cx, lib.levels, Lvl(0), mark, ty).unwrap_or(Presence::Erased)
+        let answer = |lib: &mut Lib, written, ty: &Value| {
+            let none = Scope::new();
+            presence(lib.cx, lib.levels, none.locals(), &[], written, ty)
+                .map_or(Presence::Erased, |(_, presence)| presence)
         };
-        assert_eq!(answer(lib, Mark::One, &world), Presence::Empty);
-        assert_eq!(answer(lib, Mark::Erased, &world), Presence::Erased);
-        assert_eq!(answer(lib, Mark::Many, &u64_value), Presence::Leaves);
-        assert_eq!(answer(lib, Mark::Erased, &u64_value), Presence::Erased);
+        assert_eq!(answer(lib, Written::None, &world), Presence::Empty);
+        assert_eq!(answer(lib, Written::Ghost, &world), Presence::Erased);
+        assert_eq!(answer(lib, Written::None, &u64_value), Presence::Leaves);
+        assert_eq!(answer(lib, Written::Ghost, &u64_value), Presence::Erased);
     });
 }
 
@@ -604,8 +600,7 @@ fn the_fuel_of_a_loop_does_not_exist_and_a_number_does() {
         let vec = lib.type_con("Vec");
         assert!(!found.states.is_empty(), "no loop was found");
         let mut seen = (false, false, false);
-        for (fix, place, ty, presence) in &found.states {
-            let exists = state_exists(lib.cx, lib.levels, &lib.info, *fix, *place, Lvl(0), ty).ok();
+        for (_, _, ty, presence) in &found.states {
             match ty {
                 Value::TypeCon(id, _) if *id == acc => {
                     assert_eq!(*presence, Presence::Erased);
@@ -613,7 +608,6 @@ fn the_fuel_of_a_loop_does_not_exist_and_a_number_does() {
                 }
                 Value::Rigid(lus_core::value::Head::Global(id), _) if *id == u64_global => {
                     assert_eq!(*presence, Presence::Leaves);
-                    assert_eq!(exists, Some(true));
                     seen.1 = true;
                 }
                 Value::TypeCon(id, _) if *id == vec => {
@@ -976,4 +970,97 @@ fn match_on_var(
         default: Some(zero),
     };
     match_kind(lib.cx, lib.levels, scope, &data)
+}
+
+// ---- presence by class, on core terms from nothing ------------------------------
+
+/// The fixture of the core's tests, with a `u64` of class `*` that has a
+/// size and a token `World` of class `1` that has none.
+fn by_class() -> (Prelude, TermId, TermId) {
+    let mut p = Prelude::new(true);
+    let many = p.b.sort_of(SortClass::Many);
+    let word =
+        p.b.declare_global("u64", many, None, Unfold::Opaque, GlobalKind::Extern);
+    p.b.signature.builtins_mut().u64_type = Some(word);
+    let one = p.b.sort_of(SortClass::One);
+    let world = p.b.axiom("World", one);
+    let word = p.b.global(word);
+    let world = p.b.global(world);
+    (p, word, world)
+}
+
+#[test]
+fn a_binder_is_present_by_the_class_of_its_type() {
+    let (mut p, word, world) = by_class();
+    let nat = p.nat_ty;
+    let mut levels = p.b.level_graph();
+    let mut cx = p.b.take_cx();
+    let scope = Scope::new();
+    let mut ask = |written, term: TermId| {
+        let ty = match eval(&cx, scope.env(), term) {
+            Ok(ty) => ty,
+            Err(error) => panic!("{error}"),
+        };
+        match presence(&mut cx, &mut levels, scope.locals(), &[], written, &ty) {
+            Ok(found) => found,
+            Err(error) => panic!("{error:?}"),
+        }
+    };
+    // `Nat` holds nothing at runtime: its class is `0`, written or not.
+    assert_eq!(ask(Written::None, nat), (Class::Zero, Presence::Erased));
+    assert_eq!(ask(Written::None, word), (Class::Many, Presence::Leaves));
+    assert_eq!(ask(Written::Once, word), (Class::One, Presence::Leaves));
+    assert_eq!(ask(Written::Ghost, word), (Class::Zero, Presence::Erased));
+    // A token is named at runtime and holds nothing (`lang.md` 3.3).
+    assert_eq!(ask(Written::None, world), (Class::One, Presence::Empty));
+}
+
+#[test]
+fn a_binder_of_a_type_variable_is_present_by_the_class_of_the_instance() {
+    // same = function (T: Type, x: T) -> T { x }: `x` is erased at `Nat`,
+    // whose class is `0`, and has leaves at `u64` (`lang.md` 5).
+    let (mut p, word, _) = by_class();
+    let nat = p.nat_ty;
+    let sort = p.b.sort();
+    let t = p.b.erased("T", sort);
+    let t_var = p.b.var(0);
+    let x = p.b.written(Written::None, "x", t_var);
+    let result = p.b.var(1);
+    let ty = p.b.pi(&[t, x], result);
+    let sort = p.b.sort();
+    let t = p.b.erased("T", sort);
+    let t_var = p.b.var(0);
+    let x = p.b.written(Written::None, "x", t_var);
+    let body = p.b.var(0);
+    let body = p.b.lam(&[t, x], body);
+    let same = p.b.define("same", ty, body);
+    let mut levels = p.b.level_graph();
+    let mut cx = p.b.take_cx();
+    let mut keys = TypeKeys::new();
+    let at = |cx: &mut Cx, levels: &mut LevelGraph, keys: &mut TypeKeys, term: TermId| {
+        let value = match eval(cx, Scope::new().env(), term) {
+            Ok(value) => value,
+            Err(error) => panic!("{error}"),
+        };
+        let key = match keys.key(cx, levels, Lvl(0), &value) {
+            Ok(key) => key,
+            Err(error) => panic!("{error}"),
+        };
+        let instance = Instance {
+            global: same,
+            args: vec![InstanceArg::Type(key), InstanceArg::Plain],
+        };
+        match Scope::of_instance(cx, levels, keys, &instance) {
+            Ok((scope, _)) => scope.binder_presences(),
+            Err(error) => panic!("{error:?}"),
+        }
+    };
+    assert_eq!(
+        at(&mut cx, &mut levels, &mut keys, nat),
+        vec![Presence::Erased, Presence::Erased]
+    );
+    assert_eq!(
+        at(&mut cx, &mut levels, &mut keys, word),
+        vec![Presence::Erased, Presence::Leaves]
+    );
 }

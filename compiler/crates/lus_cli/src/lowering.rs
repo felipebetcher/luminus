@@ -128,21 +128,6 @@ pub(crate) fn diagnostic(
                 _ => made,
             }
         }
-        LowerError::LambdaOverAFunctionValue {
-            call,
-            lambda,
-            captured,
-        } => Diagnostic::new(
-            code,
-            at(*call),
-            "a function-typed argument of a recursive call is passed on as it is, \
-             is a named function, or is a lambda that captures no function value",
-        )
-        .with_note(at(*lambda), "the lambda is written here")
-        .with_note(
-            at(*captured),
-            "the function value it captures is bound here",
-        ),
         LowerError::PolymorphicRecursion {
             call,
             building_text,
@@ -183,38 +168,6 @@ pub(crate) fn diagnostic(
         } => Diagnostic::new(code, at(*origin), "")
             .with_data("type", Data::str(found_text.clone()))
             .with_data("expected", Data::str(MAIN_TYPE)),
-        LowerError::CapturesStored {
-            origin,
-            captures,
-            names,
-            place,
-        } => {
-            let listed: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
-            let made = Diagnostic::new(
-                code,
-                at(*origin),
-                format!(
-                    "this lambda captures {} at runtime, and it is put where a function \
-                     is a code address: only a named function or a lambda with no runtime \
-                     capture may go there",
-                    listed.join(", ")
-                ),
-            )
-            .with_data(
-                "captures",
-                Data::List(names.iter().map(|name| Data::str(name.clone())).collect()),
-            )
-            .with_note(
-                at(*place),
-                "it is put here: a field, a result, the value of a `match` or a state of a `loop`",
-            );
-            captures
-                .iter()
-                .zip(names.iter())
-                .fold(made, |made, (bound, name)| {
-                    made.with_note(at(*bound), format!("`{name}` is bound here"))
-                })
-        }
         LowerError::TooDeep { origin } => Diagnostic::new(
             code,
             at(*origin),

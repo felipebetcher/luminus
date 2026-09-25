@@ -24,7 +24,8 @@ use lus_core::signature::{GlobalDecl, GlobalKind};
 use lus_core::term::{
     Binder, BranchData, DecidedData, FixData, FixKind, LetData, MatchData, Range, Term, Unfold,
 };
-use lus_core::term::{PiClass, Written};
+use lus_core::term::{PiClass, SortClass, Written};
+use lus_core::testing::Builder;
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, passes, top};
 use lus_testkit::{repo_root, with_big_stack};
@@ -1181,5 +1182,281 @@ fn two_externs_of_one_c_name_with_two_c_types_are_refused() {
             panic!("{errors:?}");
         };
         assert_eq!(symbol, "puts");
+    });
+}
+
+// ---- core terms from nothing ------------------------------------------------------
+//
+// These programs are written in the core with no library under them: `u64`
+// and `World` are declared here, so each test reads the lowering alone.
+
+/// A program written from nothing: the builder, and the qualified name of
+/// each definition it declared.
+struct Bare {
+    b: Builder,
+    names: BTreeMap<GlobalId, String>,
+}
+
+impl Bare {
+    fn new() -> Bare {
+        let mut b = Builder::new();
+        let many = b.sort_of(SortClass::Many);
+        let word = b.declare_global("u64", many, None, Unfold::Opaque, GlobalKind::Extern);
+        let one = b.sort_of(SortClass::One);
+        // A token: a type with no size, so `world` is named at runtime and has
+        // no leaf (`lang.md` 3.3).
+        let world = b.axiom("World", one);
+        let builtins = b.signature.builtins_mut();
+        builtins.u64_type = Some(word);
+        builtins.host = Some(world);
+        Bare {
+            b,
+            names: BTreeMap::new(),
+        }
+    }
+
+    fn word(&mut self) -> TermId {
+        let id = self.b.signature.builtins().u64_type.expect("u64");
+        self.b.global(id)
+    }
+
+    fn world(&mut self) -> TermId {
+        let id = self.b.signature.builtins().host.expect("World");
+        self.b.global(id)
+    }
+
+    fn define(&mut self, name: &str, ty: TermId, body: TermId) -> GlobalId {
+        let id = self.b.define(name, ty, body);
+        self.names.insert(id, format!("hand.{name}"));
+        id
+    }
+
+    /// `function (state: u64, x: u64) -> u64`, the type of a function value
+    /// that takes its state explicitly.
+    fn stepper(&mut self) -> TermId {
+        let word = self.word();
+        let state = self.b.written(Written::None, "state", word);
+        let word = self.word();
+        let x = self.b.written(Written::None, "x", word);
+        let word = self.word();
+        self.b.pi(&[state, x], word)
+    }
+
+    /// `function (state, x) { body }` of the stepper's type.
+    fn step_lambda(&mut self, body: TermId) -> TermId {
+        let word = self.word();
+        let state = self.b.written(Written::None, "state", word);
+        let word = self.word();
+        let x = self.b.written(Written::None, "x", word);
+        self.b.lam(&[state, x], body)
+    }
+
+    /// `apply = function (f: function (state: u64, x: u64) -> u64, n: 0 u64,
+    /// state: u64, x: u64) -> u64 { f(state, x) }`.
+    fn apply(&mut self) -> GlobalId {
+        let binders = |bare: &mut Bare| {
+            let stepper = bare.stepper();
+            let f = bare.b.written(Written::None, "f", stepper);
+            let word = bare.word();
+            let n = bare.b.written(Written::Ghost, "n", word);
+            let word = bare.word();
+            let state = bare.b.written(Written::None, "state", word);
+            let word = bare.word();
+            let x = bare.b.written(Written::None, "x", word);
+            vec![f, n, state, x]
+        };
+        let signature = binders(self);
+        let word = self.word();
+        let ty = self.b.pi(&signature, word);
+        let own = binders(self);
+        let f = self.b.var(3);
+        let state = self.b.var(1);
+        let x = self.b.var(0);
+        let call = self.b.app(f, &[state, x]);
+        let body = self.b.lam(&own, call);
+        self.define("apply", ty, body)
+    }
+
+    /// `main = function (1 world: World) -> World { body }`, the body under
+    /// `world`.
+    fn main(&mut self, body: TermId) -> GlobalId {
+        let world = self.world();
+        let binder = self.b.written(Written::Once, "world", world);
+        let result = self.world();
+        let ty = self.b.pi(&[binder], result);
+        let world = self.world();
+        let binder = self.b.written(Written::Once, "world", world);
+        let lam = self.b.lam(&[binder], body);
+        self.define("main", ty, lam)
+    }
+
+    /// `main` of `offset = 10; r = apply(f, 7, offset, 5); world`.
+    fn main_applying(&mut self, apply: GlobalId, f: TermId) -> GlobalId {
+        let head = self.b.global(apply);
+        let ghost = self.b.u64_lit(7);
+        let offset = self.b.var(0);
+        let five = self.b.u64_lit(5);
+        let call = self.b.app(head, &[f, ghost, offset, five]);
+        let world = self.b.var(2);
+        let word = self.word();
+        let inner = self.b.let_in("r", word, call, world);
+        let ten = self.b.u64_lit(10);
+        let word = self.word();
+        let body = self.b.let_in("offset", word, ten, inner);
+        self.main(body)
+    }
+
+    fn lower(mut self, main: GlobalId) -> Result<Program, Vec<LowerError>> {
+        let mut levels = self.b.level_graph();
+        let mut cx = self.b.take_cx();
+        let info = CheckInfo::default();
+        let b = &self.b;
+        let names = |name: Name| b.text(name);
+        let qualified = self.names.clone();
+        let global_name = move |id: GlobalId| qualified.get(&id).cloned().unwrap_or_default();
+        lower(
+            &mut cx,
+            &mut levels,
+            &info,
+            &names,
+            &global_name,
+            main,
+            Target::Arm64Apple,
+        )
+    }
+}
+
+/// Every instruction of one function.
+fn ops_of(function: &Function) -> Vec<Op> {
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| block.insts.iter())
+        .map(|inst| inst.op.clone())
+        .collect()
+}
+
+#[test]
+fn a_lambda_with_explicit_state_is_a_function_of_its_own_parameters() {
+    // `r = apply(function (state, x) { state }, 7, offset, 5)`: the lambda
+    // takes what it needs as state, so it captures nothing, and its value is
+    // its address alone (`lang.md` 4.5 and 5).
+    with_big_stack(|| {
+        let mut bare = Bare::new();
+        let apply = bare.apply();
+        let body = bare.b.var(1);
+        let lambda = bare.step_lambda(body);
+        let main = bare.main_applying(apply, lambda);
+        let program = lowered(bare.lower(main));
+
+        let lambda = function(&program, "hand_dmain_dlambda_d0");
+        assert_eq!(param_types(lambda), vec![Ty::I64, Ty::I64]);
+        let own = function_index(&program, "hand_dmain_dlambda_d0");
+        // The ghost `n` has no parameter, and the function value is one code
+        // leaf.
+        let apply = function(&program, "hand_dapply");
+        assert_eq!(param_types(apply), vec![Ty::Code, Ty::I64, Ty::I64]);
+        assert!(ops_of(apply).iter().any(|op| matches!(
+            op,
+            Op::CallCode { args, params, .. }
+                if args.len() == 2 && params.as_slice() == [Ty::I64, Ty::I64]
+        )));
+        let main = function(&program, "hand_dmain");
+        assert!(
+            ops_of(main)
+                .iter()
+                .any(|op| matches!(op, Op::ConstCode(func) if func.index() == own))
+        );
+    });
+}
+
+#[test]
+fn a_lambda_that_reads_a_runtime_variable_around_it_is_a_defect() {
+    // The checker refuses a runtime capture (LUS4004), so one that reaches
+    // the lowering is an error of the compiler, never a closure.
+    with_big_stack(|| {
+        let mut bare = Bare::new();
+        let apply = bare.apply();
+        // Under [world, offset, state, x], `offset` is index 2.
+        let body = bare.b.var(2);
+        let lambda = bare.step_lambda(body);
+        let main = bare.main_applying(apply, lambda);
+        let Err(errors) = bare.lower(main) else {
+            panic!("a runtime capture was lowered");
+        };
+        assert!(
+            errors
+                .iter()
+                .all(|error| matches!(error, LowerError::Internal { .. })),
+            "{errors:?}"
+        );
+    });
+}
+
+#[test]
+fn a_definition_whose_value_is_another_global_is_that_global() {
+    // `step = function (state, x) { x }` and `again = step`, as a re-export
+    // is. A call of `again` calls `step`, and `again` as a value is the
+    // address of `step`: `again` has no function of its own (`lang.md` 5).
+    with_big_stack(|| {
+        let mut bare = Bare::new();
+        let apply = bare.apply();
+        let ty = bare.stepper();
+        let body = bare.b.var(0);
+        let lam = bare.step_lambda(body);
+        let step = bare.define("step", ty, lam);
+        let ty = bare.stepper();
+        let body = bare.b.global(step);
+        let again = bare.define("again", ty, body);
+        let ty = bare.stepper();
+        let body = bare.b.global(again);
+        let twice = bare.define("twice", ty, body);
+
+        // main: offset = 10; r = apply(again, 7, offset, 5), and in its body
+        // s = twice(r, 4).
+        let head = bare.b.global(twice);
+        let r = bare.b.var(0);
+        let four = bare.b.u64_lit(4);
+        let call = bare.b.app(head, &[r, four]);
+        let world = bare.b.var(3);
+        let word = bare.word();
+        let tail = bare.b.let_in("s", word, call, world);
+        let value = bare.b.global(again);
+        let ghost = bare.b.u64_lit(7);
+        let offset = bare.b.var(0);
+        let five = bare.b.u64_lit(5);
+        let head = bare.b.global(apply);
+        let first = bare.b.app(head, &[value, ghost, offset, five]);
+        let word = bare.word();
+        let inner = bare.b.let_in("r", word, first, tail);
+        let ten = bare.b.u64_lit(10);
+        let word = bare.word();
+        let body = bare.b.let_in("offset", word, ten, inner);
+        let main = bare.main(body);
+        let program = lowered(bare.lower(main));
+
+        let names: Vec<&str> = program
+            .functions
+            .iter()
+            .map(|function| function.name.as_str())
+            .collect();
+        for alias in ["hand_dagain", "hand_dtwice"] {
+            assert!(
+                !names.iter().any(|name| name.starts_with(alias)),
+                "{names:?}"
+            );
+        }
+        let step = function_index(&program, "hand_dstep");
+        let ops = ops_of(function(&program, "hand_dmain"));
+        assert!(
+            ops.iter()
+                .any(|op| matches!(op, Op::Call { func, .. } if func.index() == step)),
+            "{ops:?}"
+        );
+        assert!(
+            ops.iter()
+                .any(|op| matches!(op, Op::ConstCode(func) if func.index() == step)),
+            "{ops:?}"
+        );
     });
 }

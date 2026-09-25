@@ -1,8 +1,9 @@
 //! Erasure, asked as a judgment and never run as a pass: whether a binder, a
 //! binding, a field, a loop state or a definition exists at runtime, and what
-//! kind of `match` a `match` is. The answer rests on the marks (`lang.md` 1.2)
-//! and on the size of the type at the instance (`lang.md` 3.3), and on nothing
-//! else (`lang.md` 5).
+//! kind of `match` a `match` is. The answer rests on the class of the type at
+//! the instance and the mark written on the binder (`lang.md` 1.1 and 1.2),
+//! and on the size of the type (`lang.md` 3.3), and on nothing else
+//! (`lang.md` 5).
 //!
 //! **The scope.** Every judgment reads a type under the binders it stands
 //! in, so it takes a [`Scope`]: the typing context of the core with, for each
@@ -13,11 +14,12 @@
 //! in the scope is the type at that instance. Every other binder is a
 //! variable.
 //!
-//! **Three answers, not two.** A binder at mark `0` is nothing at runtime, and
-//! no runtime position may name it; neither is a binder of type `Type` or of
-//! a family type (`lang.md` 1.3 rule 3). A binder at `1` or `*` whose type has
-//! no size is named at runtime (`world` in `puts(world, text)`) but holds no
-//! leaf. Only the third kind exists: a runtime mark and a type with a size.
+//! **Three answers, not two.** A binder written `0`, or whose type is of class
+//! `0` at the instance, is nothing at runtime, and no runtime position may
+//! name it; a type and a family of types are of class `0` (`lang.md` 1.3 rule
+//! 3). A binder of class `1` or `*` whose type has no size is named at runtime
+//! (`host` in `puts(ref host, text)`) but holds no leaf. Only the third kind
+//! exists: a runtime class and a type with a size.
 //!
 //! **The size of a field is asked above every field.** The size judgment
 //! opens fresh variables from the depth it is given. The fields of a branch
@@ -27,31 +29,36 @@
 //! depth above all of them, and so is every binder of a signature.
 
 use lus_core::check::CheckInfo;
+use lus_core::check::ends::runtime_may_not_end_at;
 use lus_core::check::nosize::no_size;
-use lus_core::check::typing::{Entered, Locals, enter_branch_at, leave_branch, type_of_at};
+use lus_core::check::typing::{
+    Entered, Locals, class_above, class_at, enter_branch_at, leave_branch, type_of_at,
+};
+use lus_core::class::{self, class_of};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, close_body, eval, force};
-use lus_core::ids::{Class, CtorId, FixId, GlobalId, LetId, Lvl, Mark, Origin};
+use lus_core::ids::{Class, CtorId, GlobalId, LetId, Lvl, Mark, Origin};
 use lus_core::ids::{TelescopeId, TermId};
 use lus_core::index_unify::{Indices, unify_indices_at};
 use lus_core::level::LevelGraph;
 use lus_core::signature::{GlobalKind, Signature};
-use lus_core::term::{Binder, BranchData, MatchData, SortClass, Term};
+use lus_core::term::{Binder, BranchData, MatchData, SortClass, Term, Written};
 use lus_core::value::{Closure, Env, Value};
 
 use super::types::{PLACEHOLDER, TypeKeys};
-use super::{ClosureKey, Instance, InstanceArg, LowerError};
+use super::{Instance, InstanceArg, LowerError};
 
 /// What a binder is at runtime.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Presence {
-    /// Nothing: its mark is `0`, or its type is `Type` or a family of types
-    /// (`lang.md` 1.3 rule 3). No runtime position names it.
+    /// Nothing: it is written `0`, or its type is of class `0` at the
+    /// instance, which a type and a family of types are (`lang.md` 1.3 rule
+    /// 3). No runtime position names it.
     Erased,
-    /// Named at runtime, and nothing to hold: a runtime mark on a type with no
-    /// size (`lang.md` 3.3). It lowers to no leaf.
+    /// Named at runtime, and nothing to hold: a runtime class on a type with
+    /// no size (`lang.md` 3.3). It lowers to no leaf.
     Empty,
-    /// It exists: a runtime mark on a type with a size. It has the leaves of
+    /// It exists: a runtime class on a type with a size. It has the leaves of
     /// its type.
     Leaves,
 }
@@ -86,9 +93,8 @@ pub enum MatchKind {
 #[derive(Clone, Debug)]
 struct Slot {
     presence: Presence,
-    /// The closure a parameter of function type was given by the instance.
-    closure: Option<ClosureKey>,
-    /// How many times a variable may be used at runtime. A binding has none.
+    /// How many times a variable may be used at runtime, the class of its
+    /// type. A binding has none.
     mark: Option<Mark>,
 }
 
@@ -148,12 +154,6 @@ impl Scope {
         self.presence(level).is_some_and(Presence::exists)
     }
 
-    /// The closure the instance gave the parameter at a level, when it is a
-    /// parameter of function type.
-    pub fn closure(&self, level: Lvl) -> Option<&ClosureKey> {
-        self.slots.get(level.0 as usize)?.closure.as_ref()
-    }
-
     /// How many times the variable at a level may be used at runtime. A
     /// binding, and a level no binder holds, give `None`.
     pub fn mark(&self, level: Lvl) -> Option<Mark> {
@@ -165,24 +165,6 @@ impl Scope {
     pub fn bind(&mut self, ty: Value, mark: Mark, presence: Presence) -> Lvl {
         self.slots.push(Slot {
             presence,
-            closure: None,
-            mark: Some(mark),
-        });
-        self.locals.push_bound(ty)
-    }
-
-    /// Brings a parameter of function type into scope with the closure the
-    /// instance gave it (`lang.md` 5), and gives its level.
-    pub fn bind_closure(
-        &mut self,
-        ty: Value,
-        mark: Mark,
-        presence: Presence,
-        key: ClosureKey,
-    ) -> Lvl {
-        self.slots.push(Slot {
-            presence,
-            closure: Some(key),
             mark: Some(mark),
         });
         self.locals.push_bound(ty)
@@ -193,7 +175,6 @@ impl Scope {
     pub fn define(&mut self, ty: Value, value: Value, presence: Presence) -> Lvl {
         self.slots.push(Slot {
             presence,
-            closure: None,
             mark: None,
         });
         self.locals.push_defined(ty, value)
@@ -222,21 +203,15 @@ impl Scope {
         // defined by what the branch teaches (see the module's header).
         let above = self.locals.depth();
         for &(level, class) in &entered.fields {
-            let mark = match class {
-                Class::Zero => Mark::Erased,
-                Class::One => Mark::One,
-                Class::Many => Mark::Many,
-            };
             let ty = self.locals.ty(level).cloned();
             let presence = match ty {
-                Some(ty) => presence_at(cx, levels, above, mark, &ty),
+                Some(ty) => presence_of_class(cx, levels, above, class, &ty),
                 None => Err(CoreError::BadId),
             };
             match presence {
                 Ok(presence) => self.slots.push(Slot {
                     presence,
-                    closure: None,
-                    mark: Some(mark),
+                    mark: Some(mark_of(class)),
                 }),
                 Err(error) => {
                     self.leave_branch(cx, entered);
@@ -257,8 +232,9 @@ impl Scope {
     /// The scope of the body of an instance: the placeholder at level
     /// [`PLACEHOLDER`], then each binder of the definition's signature in
     /// order, a `Type` or family binder defined as the argument the instance
-    /// gives it, a parameter of function type with its closure, and the rest
-    /// as variables. Gives the result type under those binders.
+    /// gives it, and the rest as variables, each present by the class of its
+    /// type at the instance (`lang.md` 5). Gives the result type under those
+    /// binders.
     ///
     /// The placeholder is an erased variable: it stands for every variable of
     /// a caller that a type argument named (`types.rs`). Nothing of the
@@ -316,17 +292,8 @@ impl Scope {
                     scope.define(binder_ty, value.clone(), Presence::Erased);
                     value
                 }
-                InstanceArg::Closure(key) => {
-                    let level = scope.bind_closure(
-                        binder_ty,
-                        binder.mark_shim(),
-                        Presence::Erased,
-                        key.clone(),
-                    );
-                    Value::var(level)
-                }
                 InstanceArg::Plain => {
-                    Value::var(scope.bind(binder_ty, binder.mark_shim(), Presence::Erased))
+                    Value::var(scope.bind(binder_ty, Mark::Erased, Presence::Erased))
                 }
             };
             env = env.push(value);
@@ -343,9 +310,11 @@ impl Scope {
                 .ty(Lvl(count(at)))
                 .cloned()
                 .ok_or(internal(origin, "a binder past its scope"))?;
-            let presence = presence_at(cx, levels, above, binder.mark_shim(), &ty).map_err(fail)?;
+            let class = class_at(cx, &scope.locals, binder.written, &ty).map_err(fail)?;
+            let presence = presence_of_class(cx, levels, above, class, &ty).map_err(fail)?;
             if let Some(slot) = scope.slots.get_mut(at) {
                 slot.presence = presence;
+                slot.mark = Some(mark_of(class));
             }
         }
         let result = eval(cx, &env, closure.body).map_err(fail)?;
@@ -383,23 +352,41 @@ pub fn global_exists(info: &CheckInfo, signature: &Signature, id: GlobalId) -> b
     }
 }
 
-/// What a binder of this mark and this type is at runtime, with `depth`
-/// variables in scope and none defined at or above it: the rule every other
-/// judgment of this file is read from. The size is asked of `lang.md` 3.3
-/// with no hypothesis, since at an instance the rules decide it.
+/// The class and the presence of a binder written `written` whose type `ty`
+/// stands under the binders of `locals` and then under variables whose types
+/// are `above`: the rule every other judgment of this file is read from. A
+/// binder is erased when it is written `0` or its type is of class `0` at
+/// the instance, which a type and a family of types are; otherwise it is
+/// empty when its type has no size and has leaves when it has one. The size
+/// is asked of `lang.md` 3.3 with no hypothesis, since at an instance the
+/// rules decide it.
 pub fn presence(
     cx: &mut Cx,
     levels: &mut LevelGraph,
-    depth: Lvl,
-    mark: Mark,
+    locals: &Locals,
+    above: &[Value],
+    written: Written,
     ty: &Value,
-) -> Result<Presence, LowerError> {
-    presence_at(cx, levels, depth, mark, ty).map_err(|error| core_error(Origin::CHECKER, error))
+) -> Result<(Class, Presence), LowerError> {
+    let fail = |error| core_error(Origin::CHECKER, error);
+    let class = class_above(cx, locals, above, written, ty).map_err(fail)?;
+    let depth = Lvl(locals.depth().0.saturating_add(count(above.len())));
+    let presence = presence_of_class(cx, levels, depth, class, ty).map_err(fail)?;
+    Ok((class, presence))
 }
 
-/// Whether a binder of a telescope exists at runtime: its mark is `1` or `*`,
-/// its type is not `Type` or a family, and its type, evaluated in the scope,
-/// has a size.
+/// The mark a binder of this class counts at, which is how the scope keeps
+/// how many times a variable may be used.
+pub fn mark_of(class: Class) -> Mark {
+    match class {
+        Class::Zero => Mark::Erased,
+        Class::One => Mark::One,
+        Class::Many => Mark::Many,
+    }
+}
+
+/// Whether a binder of a telescope exists at runtime: its class at the
+/// instance is `1` or `*`, and its type, evaluated in the scope, has a size.
 pub fn binder_exists(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -419,7 +406,8 @@ pub fn binder_presence(
     let origin = origin_of(cx, binder.ty);
     let fail = |error| core_error(origin, error);
     let ty = eval(cx, scope.env(), binder.ty).map_err(fail)?;
-    presence_at(cx, levels, scope.depth(), binder.mark_shim(), &ty).map_err(fail)
+    let class = class_at(cx, scope.locals(), binder.written, &ty).map_err(fail)?;
+    presence_of_class(cx, levels, scope.depth(), class, &ty).map_err(fail)
 }
 
 /// One field of a constructor or of a tuple type, opened over fresh
@@ -429,7 +417,7 @@ pub struct Field {
     /// Its type, forced, with the parameters and the fields before it in
     /// force, the fields as variables.
     pub ty: Value,
-    /// Its mark as declared.
+    /// The mark its class at these parameters stands for.
     pub mark: Mark,
     /// The level of its variable: its type stands under this many.
     pub level: Lvl,
@@ -446,8 +434,10 @@ pub struct Field {
 /// The variables start at `depth` or at the length of `env`, whichever is
 /// larger, so they are above every variable the caller's scope and the
 /// environment may mention. Each field's presence is asked above every field
-/// (see the module's header). This is the one rule both erasure and layout
-/// read a field by.
+/// (see the module's header), from the class of its type there: a variable
+/// below the fields, whose type is not known here, is of unknown class, which
+/// counts as `1`. This is the one rule both erasure and layout read a field
+/// by.
 pub fn open_fields(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -466,17 +456,29 @@ pub fn open_fields(
     for (place, binder) in binders.iter().enumerate() {
         let level = Lvl(base.saturating_add(count(place)));
         let ty = force(cx, eval(cx, &env, binder.ty)?)?;
-        opened.push((ty, binder.mark_shim(), level));
+        opened.push((ty, binder.written, level));
         env = env.push(Value::var(level));
     }
     let above = Lvl(base.saturating_add(count(binders.len())));
+    let types: Vec<Value> = opened.iter().map(|(ty, _, _)| ty.clone()).collect();
+    let lookup = |level: Lvl| {
+        level
+            .0
+            .checked_sub(base)
+            .and_then(|at| types.get(at as usize).cloned())
+    };
     let mut fields = Vec::with_capacity(opened.len());
-    for (ty, mark, level) in opened {
+    for (ty, written, level) in opened {
         let binds_type = is_type_or_family(cx, above, &ty)?;
-        let presence = presence_at(cx, levels, above, mark, &ty)?;
+        let class = match written {
+            Written::Ghost => Class::Zero,
+            Written::Once => Class::One,
+            Written::None => class_of(cx, class::Locals::Lookup(above, &lookup), &ty)?.counts_as(),
+        };
+        let presence = presence_of_class(cx, levels, above, class, &ty)?;
         fields.push(Field {
             ty,
-            mark,
+            mark: mark_of(class),
             level,
             presence,
             binds_type,
@@ -562,76 +564,45 @@ pub fn call_presences(
     }
 }
 
-/// Whether a `Let` exists at runtime: its mark, as usage inferred it, is not
-/// `0`, and its type has a size. When it does not, its value is not lowered.
+/// Whether a `Let` exists at runtime, its type read in the scope: see
+/// [`let_presence`]. When it does not, its value is not lowered.
 pub fn let_exists(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     info: &CheckInfo,
-    depth: Lvl,
+    scope: &Scope,
     id: LetId,
     ty: &Value,
 ) -> Result<bool, LowerError> {
-    Ok(let_presence(cx, levels, info, depth, id, ty)?.exists())
+    Ok(let_presence(cx, levels, info, scope, id, ty)?.1.exists())
 }
 
-/// What a `Let` is at runtime, from its inferred mark and its type.
+/// The class of a `Let` and what it is at runtime, from the class of its
+/// type in the scope and the mark written on it. A binding of class `0`
+/// whose value may not end runs where it is written all the same (`lang.md`
+/// 2.8): it counts as `1`, and it is empty or has leaves by its size.
 pub fn let_presence(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     info: &CheckInfo,
-    depth: Lvl,
+    scope: &Scope,
     id: LetId,
     ty: &Value,
-) -> Result<Presence, LowerError> {
-    let origin = cx
-        .store()
-        .let_data(id)
-        .map_or(Origin::CHECKER, |data| origin_of(cx, data.value));
-    let mark = info
-        .let_marks
-        .get(id.index() as usize)
-        .copied()
-        .ok_or(internal(origin, "a binding usage gave no mark"))?;
-    presence_at(cx, levels, depth, mark, ty).map_err(|error| core_error(origin, error))
-}
-
-/// Whether the state at place `at` of a loop exists at runtime, from the mark
-/// usage inferred for it (`lang.md` 2.14) and its type. The fuel of a
-/// `decreases` is `0` and never exists.
-pub fn state_exists(
-    cx: &mut Cx,
-    levels: &mut LevelGraph,
-    info: &CheckInfo,
-    fix: FixId,
-    at: usize,
-    depth: Lvl,
-    ty: &Value,
-) -> Result<bool, LowerError> {
-    Ok(state_presence(cx, levels, info, fix, at, depth, ty)?.exists())
-}
-
-/// What the state at place `at` of a loop is at runtime.
-pub fn state_presence(
-    cx: &mut Cx,
-    levels: &mut LevelGraph,
-    info: &CheckInfo,
-    fix: FixId,
-    at: usize,
-    depth: Lvl,
-    ty: &Value,
-) -> Result<Presence, LowerError> {
-    let origin = cx
-        .store()
-        .fix_data(fix)
-        .map_or(Origin::CHECKER, |data| origin_of(cx, data.body));
-    let mark = info
-        .loop_marks
-        .get(fix.index() as usize)
-        .and_then(|marks| marks.get(at))
-        .copied()
-        .ok_or(internal(origin, "a loop state usage gave no mark"))?;
-    presence_at(cx, levels, depth, mark, ty).map_err(|error| core_error(origin, error))
+) -> Result<(Class, Presence), LowerError> {
+    let data = cx.store().let_data(id).ok_or(internal(
+        Origin::CHECKER,
+        "a binding the store does not hold",
+    ))?;
+    let origin = origin_of(cx, data.value);
+    let fail = |error| core_error(origin, error);
+    let class = class_at(cx, scope.locals(), data.written, ty).map_err(fail)?;
+    let runs = class == Class::Zero
+        && runtime_may_not_end_at(cx.store(), cx.signature(), info, data.value, 0)
+            .map_err(fail)?
+            .is_some();
+    let class = if runs { Class::One } else { class };
+    let presence = presence_of_class(cx, levels, scope.depth(), class, ty).map_err(fail)?;
+    Ok((class, presence))
 }
 
 /// How a `match` in a runtime position is lowered, its scrutinee's type read
@@ -767,15 +738,17 @@ pub fn runtime_position_check(cx: &Cx, scope: &Scope, term: TermId) -> Result<()
 
 // ---- helpers -----------------------------------------------------------------
 
-/// The rule itself, with the core's own error.
-fn presence_at(
+/// The rule itself, from the class the binder counts at, with the core's
+/// own error. A type or a family is of class `0` already; it is asked again
+/// so that no type ever reaches the table of leaves.
+fn presence_of_class(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     depth: Lvl,
-    mark: Mark,
+    class: Class,
     ty: &Value,
 ) -> Result<Presence, CoreError> {
-    if mark == Mark::Erased {
+    if class == Class::Zero {
         return Ok(Presence::Erased);
     }
     let forced = force(cx, ty.clone())?;

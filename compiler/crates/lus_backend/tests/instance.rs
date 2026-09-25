@@ -1,8 +1,8 @@
 //! The instances of a program (`lang.md` 5): one for each type a `Type` or
-//! family binder is called at, the caller's variables folded, and each
-//! closure a function parameter is given; a definition that calls itself at
-//! a larger type refused (LUS6004), and so is a lambda over a function value
-//! passed inside a cycle (LUS6003); `main` checked for its type (LUS6005).
+//! family binder is called at, the caller's variables folded, and nothing
+//! for a parameter of function type, whose value is a code address; a
+//! definition that calls itself at a larger type refused (LUS6004); `main`
+//! checked for its type (LUS6005).
 //!
 //! The library and the examples are elaborated and checked as `lus check`
 //! does. The definitions that recurse at a larger type are core terms written
@@ -13,7 +13,7 @@ use std::path::Path;
 
 use lus_backend::lower::erase::{Presence, Scope};
 use lus_backend::lower::instance::{Instances, MAX_CHAIN, Printer, main_of};
-use lus_backend::lower::{CaptureKey, ClosureKey, Instance, InstanceArg, LowerError};
+use lus_backend::lower::{Instance, InstanceArg, LowerError};
 use std::rc::Rc;
 
 use lus_core::check::CheckInfo;
@@ -22,7 +22,7 @@ use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::ids::{Ix, Mark};
 use lus_core::level::LevelGraph;
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, Term, Unfold, Written};
+use lus_core::term::{Binder, SortClass, Term, Unfold, Written};
 use lus_core::testing::Prelude;
 use lus_core::value::Head;
 use lus_core::value::{Env, Value};
@@ -261,7 +261,7 @@ fn a_definition_at_two_types_is_two_instances_and_at_one_type_one() {
         let scope = Scope::new();
         let mut instance_at = |lib: &mut Lib, ty: &Value| {
             let args = [ty.clone(), Value::var(Lvl(0)), Value::U64(16)];
-            ok(instances.instance_of(lib.cx, lib.levels, &scope, new, &args, &[]))
+            ok(instances.instance_of(lib.cx, lib.levels, &scope, new, &args))
         };
         let at_u64 = instance_at(lib, &u64_value);
         let at_ptr = instance_at(lib, &ptr_value);
@@ -277,7 +277,7 @@ fn a_definition_at_two_types_is_two_instances_and_at_one_type_one() {
         let enter = |instances: &mut Instances, lib: &mut Lib, ty: &Value| {
             let args = [ty.clone(), Value::var(Lvl(0)), Value::U64(16)];
             let scope = Scope::new();
-            let made = ok(instances.instance_of(lib.cx, lib.levels, &scope, new, &args, &[]));
+            let made = ok(instances.instance_of(lib.cx, lib.levels, &scope, new, &args));
             ok(instances.enter(lib.cx, PRINTER, made, Origin::CHECKER))
         };
         assert_eq!(enter(&mut instances, lib, &u64_value), 0);
@@ -306,105 +306,6 @@ fn a_definition_at_two_types_is_two_instances_and_at_one_type_one() {
     });
 }
 
-const CLOSURES: &str = "
-apply = function (* f: function (* x: u64) -> u64, * x: u64) -> u64 {
-    f(x);
-};
-
-same = function (* x: u64) -> u64 {
-    x;
-};
-
-captured = function (* y: u64) -> u64 {
-    apply(function (x) { y; }, 1);
-};
-
-named = function (* y: u64) -> u64 {
-    apply(same, y);
-};
-
-closed = function (* y: u64) -> u64 {
-    apply(function (x) { x; }, y);
-};
-";
-
-/// The instance the first call of `apply` in the body of `caller` asks for.
-fn call_of_apply(lib: &mut Lib, caller: GlobalId, apply: GlobalId) -> Instance {
-    let arity = match lib.cx.signature().global(caller).map(|decl| decl.ty) {
-        Some(ty) => match lib.cx.store().term(ty) {
-            Some(Term::Pi(telescope, _, _)) => lib.cx.store().telescope_len(telescope),
-            _ => 0,
-        },
-        None => 0,
-    };
-    let plain = Instance {
-        global: caller,
-        args: vec![InstanceArg::Plain; arity as usize],
-    };
-    let mut instances = ok(Instances::new(lib.cx));
-    let (mut scope, _) = ok(Scope::of_instance(
-        lib.cx,
-        lib.levels,
-        instances.keys(),
-        &plain,
-    ));
-    let Some(body) = lib.cx.signature().global(caller).and_then(|decl| decl.body) else {
-        panic!("no body");
-    };
-    let mut term = match lib.cx.store().term(body) {
-        Some(Term::Lam(_, inner)) => inner,
-        _ => body,
-    };
-    loop {
-        match lib.cx.store().term(term) {
-            Some(Term::Let(id)) => {
-                let Some(data) = lib.cx.store().let_data(id) else {
-                    panic!("a binding the store does not hold");
-                };
-                let ty = value_in(lib.cx, &scope, data.ty);
-                let value = value_in(lib.cx, &scope, data.value);
-                scope.define(ty, value, Presence::Leaves);
-                term = data.body;
-            }
-            Some(Term::App(fun, args)) if lib.cx.store().term(fun) == Some(Term::Global(apply)) => {
-                let terms = lib.cx.store().terms(args).to_vec();
-                let values: Vec<Value> = terms
-                    .iter()
-                    .map(|arg| value_in(lib.cx, &scope, *arg))
-                    .collect();
-                // The body walk finds a lambda's captures: here, the lambda
-                // of `captured` names `y`, the one parameter of the caller.
-                let mut closures = Vec::new();
-                for arg in &terms {
-                    closures.push(match lib.cx.store().term(*arg) {
-                        Some(Term::Lam(_, body)) => {
-                            let names_y = lib.cx.store().term(body) == Some(Term::Var(Ix(1)));
-                            let captured: Vec<(Lvl, Origin)> = if names_y {
-                                vec![(Lvl(1), Origin(11))]
-                            } else {
-                                Vec::new()
-                            };
-                            Some(ok(instances.lambda_key(
-                                lib.cx,
-                                lib.levels,
-                                &scope,
-                                body,
-                                Origin(10),
-                                &captured,
-                            )))
-                        }
-                        _ => None,
-                    });
-                }
-                return ok(
-                    instances.instance_of(lib.cx, lib.levels, &scope, apply, &values, &closures)
-                );
-            }
-            other => panic!("no call of apply: {other:?}"),
-        }
-    }
-}
-
 /// The value of a term of the scope.
 fn value_in(cx: &Cx, scope: &Scope, term: TermId) -> Value {
     match eval(cx, scope.env(), term) {
@@ -412,77 +313,6 @@ fn value_in(cx: &Cx, scope: &Scope, term: TermId) -> Value {
         Err(error) => panic!("the core said: {error}"),
     }
 }
-
-#[test]
-#[ignore = "LATER: B2"]
-fn a_lambda_with_a_capture_is_its_own_closure_and_a_named_function_is_a_name() {
-    with_run(
-        &["std/prelude.lus", "std/machine.lus"],
-        Some(CLOSURES),
-        |lib| {
-            let apply = lib.def("main", "apply");
-            let captured = lib.def("main", "captured");
-            let named = lib.def("main", "named");
-            let closed_lambda = lib.def("main", "closed");
-            let with_capture = call_of_apply(lib, captured, apply);
-            match with_capture.args.as_slice() {
-                [
-                    InstanceArg::Closure(ClosureKey::Lambda { captures, .. }),
-                    InstanceArg::Plain,
-                ] => {
-                    assert_eq!(captures.len(), 1);
-                }
-                other => panic!("{other:?}"),
-            }
-            let by_name = call_of_apply(lib, named, apply);
-            assert_eq!(
-                by_name.args,
-                vec![InstanceArg::Closure(ClosureKey::Named), InstanceArg::Plain]
-            );
-            let no_capture = call_of_apply(lib, closed_lambda, apply);
-            assert_eq!(
-                no_capture.args,
-                vec![InstanceArg::Closure(ClosureKey::Named), InstanceArg::Plain]
-            );
-        },
-    );
-}
-
-#[test]
-#[ignore = "LATER: B2"]
-fn a_parameter_passed_on_keeps_the_closure_of_its_instance() {
-    with_run(
-        &["std/prelude.lus", "std/machine.lus"],
-        Some(CLOSURES),
-        |lib| {
-            let apply = lib.def("main", "apply");
-            let key = ClosureKey::Lambda {
-                term: TermId::new(0),
-                origin: Origin(9),
-                captures: Vec::new(),
-            };
-            let instance = Instance {
-                global: apply,
-                args: vec![InstanceArg::Closure(key.clone()), InstanceArg::Plain],
-            };
-            let mut instances = ok(Instances::new(lib.cx));
-            let (scope, _) = ok(Scope::of_instance(
-                lib.cx,
-                lib.levels,
-                instances.keys(),
-                &instance,
-            ));
-            // Level 0 is the placeholder, and `f` the first binder after it.
-            assert_eq!(scope.closure(Lvl(1)), Some(&key));
-            // `apply(f, x)` inside `apply` passes `f` on as it is.
-            let values = [Value::var(Lvl(1)), Value::var(Lvl(2))];
-            let again = ok(instances.instance_of(lib.cx, lib.levels, &scope, apply, &values, &[]));
-            assert_eq!(again, instance);
-        },
-    );
-}
-
-// ---- main -------------------------------------------------------------------------
 
 #[test]
 #[ignore = "LATER: B2"]
@@ -623,7 +453,7 @@ fn lower_call_with(
         .iter()
         .map(|argument| value_in(cx, &scope, *argument))
         .collect();
-    let asked = ok(instances.instance_of(cx, levels, &scope, callee, &values, &[]));
+    let asked = ok(instances.instance_of(cx, levels, &scope, callee, &values));
     let entered = instances.enter(cx, PRINTER, asked, Origin(7));
     instances.pop_stack();
     entered
@@ -641,7 +471,7 @@ fn a_definition_that_calls_itself_at_a_larger_type_is_refused() {
     let mut instances = ok(Instances::new(&cx));
     let scope = Scope::new();
     let at_nat = closed(&cx, nat);
-    let first = ok(instances.instance_of(&mut cx, &mut levels, &scope, f, &[at_nat], &[]));
+    let first = ok(instances.instance_of(&mut cx, &mut levels, &scope, f, &[at_nat]));
     assert_eq!(
         instances.enter(&cx, PRINTER, first.clone(), Origin(1)),
         Ok(0)
@@ -686,7 +516,7 @@ fn a_cycle_of_forward_declarations_is_one_recursion() {
     let mut instances = ok(Instances::new(&cx));
     assert_eq!(instances.group_of(f), instances.group_of(g));
     let at_nat = closed(&cx, nat);
-    let first = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(), f, &[at_nat], &[]));
+    let first = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(), f, &[at_nat]));
     assert_eq!(
         instances.enter(&cx, PRINTER, first.clone(), Origin(1)),
         Ok(0)
@@ -724,7 +554,7 @@ fn a_call_at_the_same_type_or_a_smaller_one_is_no_recursion_at_a_larger_type() {
     let mut instances = ok(Instances::new(&cx));
     // f(List(Nat)) calls f(Nat), which is smaller, and f(Nat) calls itself.
     let at_list = closed(&cx, list_of_nat);
-    let first = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(), f, &[at_list], &[]));
+    let first = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(), f, &[at_list]));
     assert_eq!(
         instances.enter(&cx, PRINTER, first.clone(), Origin(1)),
         Ok(0)
@@ -734,7 +564,7 @@ fn a_call_at_the_same_type_or_a_smaller_one_is_no_recursion_at_a_larger_type() {
     };
     ok(instances.push_stack(&lowering));
     let at_nat = closed(&cx, nat);
-    let smaller = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(), f, &[at_nat], &[]));
+    let smaller = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(), f, &[at_nat]));
     assert_eq!(
         instances.enter(&cx, PRINTER, smaller.clone(), Origin(2)),
         Ok(1)
@@ -804,7 +634,7 @@ fn two_definitions_of_one_name_get_two_names() {
     assert_eq!(instances.name(&names, &generic), "f");
     let unknown = Instance {
         global: f,
-        args: vec![InstanceArg::Closure(ClosureKey::Named)],
+        args: vec![InstanceArg::Plain, InstanceArg::Plain],
     };
     assert_eq!(instances.name(&names, &unknown), "f_d_x3f_");
 }
@@ -833,7 +663,7 @@ fn a_type_argument_that_names_a_variable_of_the_caller_is_folded() {
         let mut instances = ok(Instances::new(lib.cx));
         let mut at = |lib: &mut Lib, ty: &Value| {
             let args = [ty.clone(), Value::var(Lvl(0)), Value::U64(16)];
-            ok(instances.instance_of(lib.cx, lib.levels, &scope, new, &args, &[]))
+            ok(instances.instance_of(lib.cx, lib.levels, &scope, new, &args))
         };
         let a = at(lib, &items);
         let b = at(lib, &other);
@@ -888,7 +718,7 @@ fn a_family_binder_is_keyed_like_a_type_binder() {
                 Value::var(Lvl(0)),
                 Value::var(Lvl(1)),
             ];
-            ok(instances.instance_of(lib.cx, lib.levels, &scope, cast, &args, &[]))
+            ok(instances.instance_of(lib.cx, lib.levels, &scope, cast, &args))
         };
         let a = at(lib, &over_items);
         let b = at(lib, &over_other);
@@ -954,7 +784,7 @@ fn run_calls(
     let mut cx = r.p.b.take_cx();
     let mut instances = ok(Instances::new(&cx));
     let args = [closed(&cx, start.0), closed(&cx, start.1)];
-    let first = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(), f, &args, &[]));
+    let first = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(), f, &args));
     ok(instances.enter(&cx, PRINTER, first, Origin(1)));
     for _ in 0..steps {
         let Some(lowering) = instances.next() else {
@@ -1028,7 +858,7 @@ fn a_chain_past_the_bound_is_refused() {
     let mut instances = ok(Instances::new(&cx));
     let mut instance_at = |cx: &mut Cx, instances: &mut Instances, term: TermId| {
         let value = closed(cx, term);
-        ok(instances.instance_of(cx, &mut levels, &Scope::new(), f, &[value], &[]))
+        ok(instances.instance_of(cx, &mut levels, &Scope::new(), f, &[value]))
     };
     let first = instance_at(&mut cx, &mut instances, tags[0]);
     assert_eq!(
@@ -1064,67 +894,70 @@ fn a_chain_past_the_bound_is_refused() {
     assert_eq!(instances.len(), MAX_CHAIN);
 }
 
-// ---- a lambda over a function value --------------------------------------------
+// ---- a function value ---------------------------------------------------------
 
 #[test]
-fn a_recursive_call_that_passes_a_lambda_over_a_function_value_is_refused() {
-    // h(* k: function (* x: Nat) -> Nat) calls h(k).
+fn a_parameter_of_function_type_fixes_nothing_in_an_instance() {
+    // h(k: function (x: Word) -> Word, T: Type) is called with a named
+    // function and with a lambda: both are one instance, keyed by `T` alone,
+    // since a function value is a code address (`lang.md` 5). `Word` is a
+    // declared type of class `*`, so the function type is of class `*`.
     let mut r = Recursive::new();
-    let nat = r.p.nat_ty;
-    let x = r.p.b.binder(Mark::Many, "x", nat);
-    let nat = r.p.nat_ty;
+    let many = r.p.b.sort_of(SortClass::Many);
+    let word =
+        r.p.b
+            .declare_global("Word", many, None, Unfold::Opaque, GlobalKind::Extern);
+    let nat = r.p.b.global(word);
+    let at_nat = r.p.nat_ty;
+    let x = r.p.b.written(Written::None, "x", nat);
     let fun = r.p.b.pi(&[x], nat);
-    let k = r.p.b.binder(Mark::Many, "k", fun);
-    let nat = r.p.nat_ty;
-    let ty = r.p.b.pi(&[k], nat);
+    let k = r.p.b.written(Written::None, "k", fun);
+    let sort = r.p.b.sort();
+    let t = r.p.b.erased("T", sort);
+    let ty = r.p.b.pi(&[k, t], nat);
     let h =
         r.p.b
             .declare_global("h", ty, None, Unfold::Transparent, GlobalKind::Def);
-    let k_var = r.p.b.var(0);
-    let call = r.p.call(h, &[k_var]);
-    let nat = r.p.nat_ty;
-    let x = r.p.b.binder(Mark::Many, "x", nat);
-    let fun = r.p.b.pi(&[x], nat);
-    let k = r.p.b.binder(Mark::Many, "k", fun);
-    let body = r.p.b.lam(&[k], call);
-    if let Err(error) = r.p.b.signature.set_global_body(h, body) {
-        panic!("{error}");
-    }
-    let cx = r.p.b.take_cx();
+    let x = r.p.b.written(Written::None, "x", nat);
+    let body = r.p.b.var(0);
+    let lambda = r.p.b.lam(&[x], body);
+    let x = r.p.b.written(Written::None, "x", nat);
+    let ty = r.p.b.pi(&[x], nat);
+    let x = r.p.b.written(Written::None, "x", nat);
+    let body = r.p.b.var(0);
+    let body = r.p.b.lam(&[x], body);
+    let same = r.p.b.define("same", ty, body);
+    let named = r.p.b.global(same);
+    let mut levels = r.p.b.level_graph();
+    let mut cx = r.p.b.take_cx();
     let mut instances = ok(Instances::new(&cx));
-    let over = |captures| Instance {
-        global: h,
-        args: vec![InstanceArg::Closure(ClosureKey::Lambda {
-            term: TermId::new(0),
-            origin: Origin(3),
-            captures,
-        })],
-    };
-    let over_function = over(vec![CaptureKey::Closure {
-        key: ClosureKey::Named,
-        origin: Origin(4),
-    }]);
-    // From outside the cycle it is an instance like any other.
+    let at_nat = closed(&cx, at_nat);
+    let mut made = Vec::new();
+    for function in [lambda, named] {
+        let value = closed(&cx, function);
+        let args = [value, at_nat.clone()];
+        made.push(ok(instances.instance_of(
+            &mut cx,
+            &mut levels,
+            &Scope::new(),
+            h,
+            &args,
+        )));
+    }
+    assert_eq!(made[0], made[1]);
+    assert_eq!(made[0].args.first(), Some(&InstanceArg::Plain));
+    assert!(matches!(made[0].args.get(1), Some(InstanceArg::Type(_))));
+    let (scope, _) = ok(Scope::of_instance(
+        &mut cx,
+        &mut levels,
+        instances.keys(),
+        &made[0],
+    ));
+    // The function parameter has one code leaf; the type binder has none.
     assert_eq!(
-        instances.enter(&cx, PRINTER, over_function.clone(), Origin(1)),
-        Ok(0)
+        scope.binder_presences(),
+        vec![Presence::Leaves, Presence::Erased]
     );
-    ok(instances.push_stack(&over_function));
-    // A lambda that captures no function value may be passed inside.
-    assert_eq!(
-        instances.enter(&cx, PRINTER, over(Vec::new()), Origin(2)),
-        Ok(1)
-    );
-    // One that captures a function value may not.
-    assert_eq!(
-        instances.enter(&cx, PRINTER, over_function.clone(), Origin(8)),
-        Err(LowerError::LambdaOverAFunctionValue {
-            call: Origin(8),
-            lambda: Origin(3),
-            captured: Origin(4),
-        })
-    );
-    instances.pop_stack();
 }
 
 // ---- names and main -----------------------------------------------------------
@@ -1152,7 +985,7 @@ fn an_instance_and_a_global_of_a_like_name_do_not_meet() {
     let mut instances = ok(Instances::new(&cx));
     for term in [nat, list_nat] {
         let value = closed(&cx, term);
-        let made = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(), f, &[value], &[]));
+        let made = ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(), f, &[value]));
         ok(instances.enter(&cx, PRINTER, made, Origin(1)));
     }
     let plain = Instance {

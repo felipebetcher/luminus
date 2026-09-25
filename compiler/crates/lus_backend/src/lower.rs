@@ -76,16 +76,6 @@ pub enum LowerError {
         /// Which of the shapes of `lang.md` 5 with no layout it is.
         why: NoLayout,
     },
-    /// LUS6003: a recursive call passes a lambda that captures a function
-    /// value, so each turn would need a new struct type (`lang.md` 5).
-    LambdaOverAFunctionValue {
-        /// The call.
-        call: Origin,
-        /// Where the lambda is written.
-        lambda: Origin,
-        /// Where the function value it captures is bound.
-        captured: Origin,
-    },
     /// LUS6004: a definition that calls itself at a larger type: larger at
     /// every position and strictly larger at one.
     PolymorphicRecursion {
@@ -137,20 +127,6 @@ pub enum LowerError {
         /// The type it has, in the surface syntax.
         found_text: String,
     },
-    /// LUS6007: a function value with runtime captures put where a function
-    /// is a code address: a field of a constructor or a tuple, the result of
-    /// a function, the value of a `match` or a state of a `loop` (`lang.md`
-    /// 5). Its captures would shift every leaf after it.
-    CapturesStored {
-        /// Where the lambda is written.
-        origin: Origin,
-        /// Where each of its runtime captures is bound, in order.
-        captures: Vec<Origin>,
-        /// The name of each capture, in the same order.
-        names: Vec<String>,
-        /// The field, the result, the `match` or the `loop` it was put in.
-        place: Origin,
-    },
     /// LUS9002: a term or a type is nested deeper than the lowering walks.
     /// It is a limit of the compiler, not a fault of the program.
     TooDeep {
@@ -172,11 +148,9 @@ impl LowerError {
     pub fn code(&self) -> u16 {
         match self {
             LowerError::NoLayout { .. } => 6002,
-            LowerError::LambdaOverAFunctionValue { .. } => 6003,
             LowerError::PolymorphicRecursion { .. } | LowerError::GrowingChain { .. } => 6004,
             LowerError::WrongMain { .. } => 6005,
             LowerError::SymbolHasTwoTypes { .. } => 6006,
-            LowerError::CapturesStored { .. } => 6007,
             LowerError::TooDeep { .. } => 9002,
             LowerError::Internal { .. } => 9003,
         }
@@ -204,7 +178,7 @@ pub enum NoLayout {
 }
 
 /// One closed instance of a definition: the global and a closed argument for
-/// each binder of its signature that a type or a closure decides.
+/// each binder of its signature that a type decides.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Instance {
     /// The definition.
@@ -220,10 +194,9 @@ pub enum InstanceArg {
     /// `cast`, bound to its argument with the variables of the caller folded
     /// (`lang.md` 5).
     Type(TypeKey),
-    /// A parameter of function type, bound to the closure passed for it
-    /// (`lang.md` 5: the receiving function is generic in its captures).
-    Closure(ClosureKey),
-    /// Any other binder: the instance does not depend on it.
+    /// Any other binder: the instance does not depend on it. A parameter of
+    /// function type is one: a function value is a code address whatever
+    /// function it is (`lang.md` 5).
     Plain,
 }
 
@@ -239,39 +212,6 @@ impl TypeKey {
     pub fn index(self) -> u32 {
         self.0
     }
-}
-
-/// The closure passed for a parameter of function type: what the function
-/// value is made of at runtime.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub enum ClosureKey {
-    /// A named function, or a lambda with no runtime capture: one code
-    /// address and nothing else.
-    Named,
-    /// A lambda with runtime captures: its body, then what each capture is
-    /// in order.
-    Lambda {
-        /// The body of the lambda: the function it becomes.
-        term: TermId,
-        /// Where the lambda is written, which names the function.
-        origin: Origin,
-        /// Each runtime capture, in order.
-        captures: Vec<CaptureKey>,
-    },
-}
-
-/// One runtime capture of a lambda, as the key of the closure holds it.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub enum CaptureKey {
-    /// A value that is not a function: the key of its type.
-    Type(TypeKey),
-    /// A function value: its own closure, since its leaves are the closure's.
-    Closure {
-        /// The closure the captured value is.
-        key: ClosureKey,
-        /// Where the captured value is bound.
-        origin: Origin,
-    },
 }
 
 #[cfg(test)]
@@ -312,11 +252,6 @@ mod tests {
             ty: term,
             why: NoLayout::TypeInAField,
         };
-        let lambda = LowerError::LambdaOverAFunctionValue {
-            call: Origin(1),
-            lambda: Origin(2),
-            captured: Origin(3),
-        };
         let recursion = LowerError::PolymorphicRecursion {
             call: Origin(1),
             building: instance.clone(),
@@ -330,12 +265,6 @@ mod tests {
             asked: instance,
             first_text: String::new(),
             asked_text: String::new(),
-        };
-        let stored = LowerError::CapturesStored {
-            origin: Origin(1),
-            captures: vec![Origin(2)],
-            names: vec!["offset".to_string()],
-            place: Origin(3),
         };
         let deep = LowerError::TooDeep { origin: Origin(1) };
         let main = LowerError::WrongMain {
@@ -355,42 +284,30 @@ mod tests {
             second: (vec![CType::Leaf(crate::rir::Ty::Ptr)], None),
         };
         assert_eq!(no_layout.code(), 6002);
-        assert_eq!(lambda.code(), 6003);
         assert_eq!(recursion.code(), 6004);
         assert_eq!(chain.code(), 6004);
         assert_eq!(deep.code(), 9002);
         assert_eq!(main.code(), 6005);
         assert_eq!(symbol.code(), 6006);
-        assert_eq!(stored.code(), 6007);
         assert_eq!(internal.code(), 9003);
     }
 
     #[test]
     fn instances_order_as_keys_of_a_map() {
-        let named = Instance {
+        let plain = Instance {
             global: GlobalId::new(1),
-            args: vec![InstanceArg::Closure(ClosureKey::Named)],
+            args: vec![InstanceArg::Plain],
         };
-        let lambda = Instance {
+        let typed = Instance {
             global: GlobalId::new(1),
-            args: vec![InstanceArg::Closure(ClosureKey::Lambda {
-                term: TermId::new(5),
-                origin: Origin(3),
-                captures: vec![
-                    CaptureKey::Type(TypeKey(0)),
-                    CaptureKey::Closure {
-                        key: ClosureKey::Named,
-                        origin: Origin(4),
-                    },
-                ],
-            })],
+            args: vec![InstanceArg::Type(TypeKey(0))],
         };
         let mut table = std::collections::BTreeMap::new();
-        table.insert(lambda.clone(), 1);
-        table.insert(named.clone(), 0);
-        table.insert(lambda.clone(), 2);
+        table.insert(plain.clone(), 1);
+        table.insert(typed.clone(), 0);
+        table.insert(plain.clone(), 2);
         assert_eq!(table.len(), 2);
-        assert_eq!(table.keys().next(), Some(&named));
+        assert_eq!(table.get(&plain), Some(&2));
         assert_eq!(TypeKey(4).index(), 4);
     }
 }

@@ -10,8 +10,9 @@
 //! get the key of their argument, with every variable of the caller folded
 //! into one placeholder (`types.rs`): the layout cannot depend on an erased
 //! value, so `Vec(u64, items)` and `Vec(u64, other)` are one instance. A
-//! parameter of function type at a runtime mark gets the closure of its
-//! argument (`lang.md` 5).
+//! parameter of function type fixes nothing: a function value is a code
+//! address whatever function it is, since a lambda captures erased variables
+//! only (`lang.md` 5).
 //!
 //! **Polymorphic recursion.** The lowering of one instance only asks for the
 //! instances it calls; it lowers none of them in place. So a recursion that
@@ -26,12 +27,6 @@
 //! caught by the length of the chain: more than [`MAX_CHAIN`] instances of
 //! one cycle is refused the same way.
 //!
-//! **A lambda over a function value** (LUS6003). Inside a recursion cycle a
-//! function-typed argument of a recursive call may be a parameter passed on,
-//! a named function, or a lambda that captures no function value
-//! (`lang.md` 5). A lambda that captures one would need a new struct type at
-//! every turn, so a call inside a cycle that passes one is refused.
-//!
 //! **Names.** An instance is named `NAME` when it fixes nothing and `NAME.N`
 //! otherwise, `N` its number in the order instances were first seen, and
 //! `NAME` the qualified name of the global (`vec.new`). The text is then
@@ -43,19 +38,19 @@ use std::collections::BTreeMap;
 use lus_core::check::CheckInfo;
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
-use lus_core::eval::{Cx, Unfolding, close_body, eval, force, force_at_with, open_telescope};
-use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId};
+use lus_core::eval::{Cx, close_body, eval, force, open_telescope};
+use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::print::print_term;
 use lus_core::signature::GlobalKind;
 use lus_core::store::TermStore;
-use lus_core::term::Term;
-use lus_core::value::{Env, Head, UnfoldHead, Value};
+use lus_core::term::{Term, Written};
+use lus_core::value::{Env, Head, Value};
 
 use super::erase::{Scope, core_error, global_exists, internal, is_type_or_family, origin_of};
 use super::names::rewrite;
 use super::types::{TypeKeys, children};
-use super::{CaptureKey, ClosureKey, Instance, InstanceArg, LowerError, TypeKey};
+use super::{Instance, InstanceArg, LowerError, TypeKey};
 
 /// How many instances of one cycle of forward declarations a chain may hold
 /// before monomorphization is taken not to end (`lang.md` 5, LUS6004).
@@ -145,14 +140,11 @@ impl Instances {
 
     /// The instance of `global` that a call with these arguments asks for.
     /// `args` are the call's arguments evaluated in the caller's scope, one
-    /// for each binder of the global's signature, and `closures` the closure
-    /// of each argument the caller knows one for: the body walk finds the
-    /// captures of a lambda (see [`Instances::lambda_key`]).
+    /// for each binder of the global's signature.
     ///
     /// A `Type` binder or a family binder gives the key of its argument,
-    /// with the caller's variables folded. A parameter of function type at a
-    /// runtime mark gives the closure the caller gave, or else the closure of
-    /// its argument (`lang.md` 5). Every other binder is `Plain`.
+    /// with the caller's variables folded (`lang.md` 5). Every other binder
+    /// is `Plain`.
     pub fn instance_of(
         &mut self,
         cx: &mut Cx,
@@ -160,7 +152,6 @@ impl Instances {
         scope: &Scope,
         global: GlobalId,
         args: &[Value],
-        closures: &[Option<ClosureKey>],
     ) -> Result<Instance, LowerError> {
         let decl = *cx.signature().global(global).ok_or(internal(
             Origin::CHECKER,
@@ -181,15 +172,10 @@ impl Instances {
         let binders = open_telescope(cx, &closure, args, 0).map_err(fail)?;
         let depth = scope.depth();
         let mut out = Vec::with_capacity(binders.len());
-        for (place, (binder, arg)) in binders.iter().zip(args.iter()).enumerate() {
+        for (binder, arg) in binders.iter().zip(args.iter()) {
             let binder_ty = force(cx, binder.ty.clone()).map_err(fail)?;
             let made = if is_type_or_family(cx, depth, &binder_ty).map_err(fail)? {
                 InstanceArg::Type(self.type_key(cx, levels, depth, arg, origin)?)
-            } else if matches!(binder_ty, Value::Pi(_, _)) && binder.mark != Mark::Erased {
-                match closures.get(place).cloned().flatten() {
-                    Some(key) => InstanceArg::Closure(key),
-                    None => InstanceArg::Closure(closure_key(cx, scope, arg)?),
-                }
             } else {
                 InstanceArg::Plain
             };
@@ -198,69 +184,13 @@ impl Instances {
         Ok(Instance { global, args: out })
     }
 
-    /// The closure of a lambda whose body is `term`, written at `origin`,
-    /// that captures the variables `captured` of the scope, each with where
-    /// it is bound: `Named` when it captures nothing, since it is then one
-    /// code address. A capture of function type is the closure the scope
-    /// gives it, or `Named` when the scope gives none, since a function held
-    /// anywhere else is a code address; any other is the key of its type.
-    pub fn lambda_key(
-        &mut self,
-        cx: &mut Cx,
-        levels: &mut LevelGraph,
-        scope: &Scope,
-        term: TermId,
-        origin: Origin,
-        captured: &[(Lvl, Origin)],
-    ) -> Result<ClosureKey, LowerError> {
-        if captured.is_empty() {
-            return Ok(ClosureKey::Named);
-        }
-        let depth = scope.depth();
-        let mut captures = Vec::with_capacity(captured.len());
-        for &(level, bound) in captured {
-            if let Some(key) = scope.closure(level) {
-                captures.push(CaptureKey::Closure {
-                    key: key.clone(),
-                    origin: bound,
-                });
-                continue;
-            }
-            let ty = scope
-                .locals()
-                .ty(level)
-                .cloned()
-                .ok_or(internal(origin, "a capture past its scope"))?;
-            let forced = force(cx, ty).map_err(|error| core_error(origin, error))?;
-            // A function value the scope gives no closure is a field of a
-            // branch, a state of a loop or a parameter of a lambda: in each of
-            // them a function is a code address (`lang.md` 5).
-            if let Value::Pi(_, _) = forced {
-                captures.push(CaptureKey::Closure {
-                    key: ClosureKey::Named,
-                    origin: bound,
-                });
-                continue;
-            }
-            captures.push(CaptureKey::Type(
-                self.type_key(cx, levels, depth, &forced, origin)?,
-            ));
-        }
-        Ok(ClosureKey::Lambda {
-            term,
-            origin,
-            captures,
-        })
-    }
-
     /// Takes an instance a call asks for: its number, new or known, and onto
     /// the worklist when it is new.
     ///
     /// Before that it is held against the instances being lowered and the
     /// chain of instances of their cycle that asked for them (`lang.md` 5):
-    /// a call inside a cycle that passes a lambda over a function value is
-    /// LUS6003; an instance of a definition on the chain that the new one is
-    /// larger than, or a chain that would grow past [`MAX_CHAIN`], is LUS6004.
+    /// an instance of a definition on the chain that the new one is larger
+    /// than, or a chain that would grow past [`MAX_CHAIN`], is LUS6004.
     /// The instances an error names are written with `printer`.
     pub fn enter(
         &mut self,
@@ -269,7 +199,6 @@ impl Instances {
         instance: Instance,
         call: Origin,
     ) -> Result<u32, LowerError> {
-        self.check_lambdas(&instance, call)?;
         self.check_recursion(cx, printer, &instance, call)?;
         if let Some(number) = self.table.get(&instance) {
             return Ok(*number);
@@ -347,7 +276,7 @@ impl Instances {
 
     /// An instance as a reader writes it: `name(arg, ..)` with the qualified
     /// name of its global, each type in the surface syntax, `_` for a binder
-    /// the instance does not depend on, and what each closure is. An
+    /// the instance does not depend on. An
     /// instance that fixes nothing is its name.
     pub fn text(&self, cx: &Cx, printer: Printer<'_>, instance: &Instance) -> String {
         let name = (printer.global_name)(instance.global);
@@ -360,31 +289,12 @@ impl Instances {
             .map(|arg| match arg {
                 InstanceArg::Plain => "_".to_string(),
                 InstanceArg::Type(key) => self.keys.text(cx, printer.names, *key),
-                InstanceArg::Closure(closure) => self.closure_text(cx, printer, closure),
             })
             .collect();
         format!("{name}({})", args.join(", "))
     }
 
-    /// A closure of an instance: a code address, or a lambda and the type of
-    /// each thing it captures.
-    fn closure_text(&self, cx: &Cx, printer: Printer<'_>, closure: &ClosureKey) -> String {
-        match closure {
-            ClosureKey::Named => "a named function".to_string(),
-            ClosureKey::Lambda { captures, .. } => {
-                let captures: Vec<String> = captures
-                    .iter()
-                    .map(|capture| match capture {
-                        CaptureKey::Type(key) => self.keys.text(cx, printer.names, *key),
-                        CaptureKey::Closure { key, .. } => self.closure_text(cx, printer, key),
-                    })
-                    .collect();
-                format!("a lambda capturing [{}]", captures.join(", "))
-            }
-        }
-    }
-
-    /// The key of a type argument or of a capture's type, standing under
+    /// The key of a type argument, standing under
     /// `depth` variables of the caller.
     fn type_key(
         &mut self,
@@ -435,32 +345,6 @@ impl Instances {
             at = entry.parent;
         }
         (length, self.instance(first).cloned())
-    }
-
-    /// LUS6003: a call inside a recursion cycle whose closure argument is a
-    /// lambda that captures a function value.
-    fn check_lambdas(&self, asked: &Instance, call: Origin) -> Result<(), LowerError> {
-        if self.caller_in_cycle(asked).is_none() {
-            return Ok(());
-        }
-        for arg in &asked.args {
-            let InstanceArg::Closure(ClosureKey::Lambda {
-                origin, captures, ..
-            }) = arg
-            else {
-                continue;
-            };
-            for capture in captures {
-                if let CaptureKey::Closure { origin: bound, .. } = capture {
-                    return Err(LowerError::LambdaOverAFunctionValue {
-                        call,
-                        lambda: *origin,
-                        captured: *bound,
-                    });
-                }
-            }
-        }
-        Ok(())
     }
 
     /// LUS6004: the new instance against every instance of its definition on
@@ -524,34 +408,6 @@ fn type_args(instance: &Instance) -> Vec<Option<TypeKey>> {
         .collect()
 }
 
-/// The closure a function value is at runtime when the caller gave none: a
-/// parameter passed on is the closure the instance gave it, and a named
-/// function is one code address. The value is not unfolded, so a named
-/// function stays a name. A lambda's captures are the body walk's to find,
-/// so a lambda here is an error of the compiler.
-pub fn closure_key(cx: &Cx, scope: &Scope, value: &Value) -> Result<ClosureKey, LowerError> {
-    let fail = |error| core_error(Origin::CHECKER, error);
-    let seen = force_at_with(cx, value.clone(), 0, Unfolding::No).map_err(fail)?;
-    match &seen {
-        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => {
-            Ok(scope.closure(*level).cloned().unwrap_or(ClosureKey::Named))
-        }
-        Value::Lam(_) => Err(internal(
-            Origin::CHECKER,
-            "a lambda is passed with no closure given for it",
-        )),
-        Value::Unfold(UnfoldHead::Fix(..), spine, _) | Value::Rigid(Head::Fix(..), spine)
-            if spine.is_empty() =>
-        {
-            Err(internal(
-                Origin::CHECKER,
-                "a local function is passed with no closure given for it",
-            ))
-        }
-        _ => Ok(ClosureKey::Named),
-    }
-}
-
 /// Checks that `main` is a definition of type `function (1 world: World) ->
 /// World` (`lang.md` 5), or gives LUS6005.
 ///
@@ -609,7 +465,7 @@ fn has_world_type(
     let [binder] = binders else {
         return Ok(false);
     };
-    if binder.mark_shim() != Mark::One || binder.implicit {
+    if binder.written != Written::Once || binder.implicit {
         return Ok(false);
     }
     let open = open_telescope(cx, &closure, std::slice::from_ref(&param), 0)?;

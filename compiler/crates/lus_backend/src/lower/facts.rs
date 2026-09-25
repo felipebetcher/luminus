@@ -132,7 +132,7 @@ pub fn facts_of(
         let level = level_of(place);
         let at = offset;
         offset = offset.saturating_add(tys.len());
-        if of.scope.presence(level) != Some(Presence::Leaves) || of.scope.closure(level).is_some() {
+        if of.scope.presence(level) != Some(Presence::Leaves) {
             continue;
         }
         let Some(ty) = of.scope.locals().ty(level).cloned() else {
