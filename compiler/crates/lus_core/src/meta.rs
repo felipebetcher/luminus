@@ -32,6 +32,22 @@ struct Entry {
 #[derive(Default)]
 pub struct MetaStore {
     metas: Vec<Entry>,
+    /// The solution each meta older than the newest mark had before it was
+    /// solved or unsolved since, oldest change first. A meta made after a mark
+    /// needs none: going back to the mark drops it whole.
+    undo: Vec<(MetaId, Option<Value>)>,
+    /// How many metas there were at the newest mark. A change to a meta below
+    /// it goes into `undo`; with no mark taken it is zero and nothing does.
+    watch: u32,
+}
+
+/// A point in the history of a [`MetaStore`], which the store can be taken
+/// back to: how many metas it held, and how many changes to older metas it
+/// had written down.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct MetaMark {
+    count: u32,
+    undo: usize,
 }
 
 impl MetaStore {
@@ -63,6 +79,9 @@ impl MetaStore {
             return Err(CoreError::AlreadySolved);
         }
         entry.solution = Some(solution);
+        if meta.index() < self.watch {
+            self.undo.push((meta, None));
+        }
         Ok(())
     }
 
@@ -74,8 +93,38 @@ impl MetaStore {
             .metas
             .get_mut(meta.index() as usize)
             .ok_or(CoreError::BadId)?;
-        entry.solution = None;
+        let was = entry.solution.take();
+        if meta.index() < self.watch && was.is_some() {
+            self.undo.push((meta, was));
+        }
         Ok(())
+    }
+
+    /// The point the store stands at now, for [`MetaStore::rewind`]. From here
+    /// on a solution given to or taken from an older meta is written down, so
+    /// that the rewind can put back what it was.
+    pub fn mark(&mut self) -> MetaMark {
+        let count = self.count();
+        self.watch = self.watch.max(count);
+        MetaMark {
+            count,
+            undo: self.undo.len(),
+        }
+    }
+
+    /// Takes back every meta made since `mark` and every solution an older
+    /// meta was given or lost since, the newest first. A mark newer than the
+    /// store, which only a mark of another store can be, changes nothing.
+    pub fn rewind(&mut self, mark: MetaMark) {
+        while self.undo.len() > mark.undo {
+            let Some((meta, was)) = self.undo.pop() else {
+                break;
+            };
+            if let Some(entry) = self.metas.get_mut(meta.index() as usize) {
+                entry.solution = was;
+            }
+        }
+        self.metas.truncate(mark.count as usize);
     }
 
     /// The solution of a meta, or `None` when it has none or there is no such
@@ -191,6 +240,58 @@ mod tests {
         assert!(store.origin(unknown).is_none());
         assert!(!store.is_solved(unknown));
         assert_eq!(store.solve(unknown, a_type()), Err(CoreError::BadId));
+    }
+
+    #[test]
+    fn a_rewind_drops_the_metas_made_since_the_mark() {
+        let mut store = MetaStore::new();
+        let kept = store.fresh(a_type(), MetaMode::Erased, Origin(1));
+        let mark = store.mark();
+        let dropped = store.fresh(a_type(), MetaMode::Runtime, Origin(2));
+        assert_eq!(store.solve(dropped, Value::var(Lvl(0))), Ok(()));
+        store.rewind(mark);
+        assert_eq!(store.count(), 1);
+        assert!(store.ty(dropped).is_none());
+        assert!(!store.is_solved(kept));
+        // The id is handed out again, with no solution.
+        let again = store.fresh(a_type(), MetaMode::Erased, Origin(3));
+        assert_eq!(again, dropped);
+        assert!(!store.is_solved(again));
+        assert_eq!(store.origin(again), Some(Origin(3)));
+    }
+
+    #[test]
+    fn a_rewind_puts_back_the_solutions_of_older_metas() {
+        let mut store = MetaStore::new();
+        let open = store.fresh(a_type(), MetaMode::Erased, Origin(1));
+        let solved = store.fresh(a_type(), MetaMode::Erased, Origin(2));
+        assert_eq!(store.solve(solved, Value::var(Lvl(3))), Ok(()));
+        let mark = store.mark();
+        assert_eq!(store.solve(open, Value::var(Lvl(1))), Ok(()));
+        assert_eq!(store.unsolve(solved), Ok(()));
+        assert_eq!(store.solve(solved, Value::var(Lvl(4))), Ok(()));
+        store.rewind(mark);
+        assert!(!store.is_solved(open));
+        assert_eq!(level_of(store.lookup(solved)), Some(Lvl(3)));
+    }
+
+    #[test]
+    fn marks_rewind_in_turn() {
+        let mut store = MetaStore::new();
+        let first = store.fresh(a_type(), MetaMode::Erased, Origin(1));
+        let outer = store.mark();
+        let second = store.fresh(a_type(), MetaMode::Erased, Origin(2));
+        let inner = store.mark();
+        assert_eq!(store.solve(first, Value::var(Lvl(1))), Ok(()));
+        assert_eq!(store.solve(second, Value::var(Lvl(2))), Ok(()));
+        store.rewind(inner);
+        assert!(!store.is_solved(first));
+        assert!(!store.is_solved(second));
+        assert_eq!(store.count(), 2);
+        assert_eq!(store.solve(first, Value::var(Lvl(5))), Ok(()));
+        store.rewind(outer);
+        assert!(!store.is_solved(first));
+        assert_eq!(store.count(), 1);
     }
 
     #[test]

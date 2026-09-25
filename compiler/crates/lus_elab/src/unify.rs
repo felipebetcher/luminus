@@ -155,6 +155,7 @@ impl HoleSolver for NoHoles {
 }
 
 /// An equation that waits for a meta to be solved.
+#[derive(Clone)]
 struct Postponed {
     /// What the equation is called while it waits, so that a caller that
     /// covered it another way can take it back (`lang.md` 3.4).
@@ -233,7 +234,7 @@ impl From<Failed> for EndError {
 }
 
 /// The equations of one definition at a time.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Unifier {
     postponed: Vec<Postponed>,
     /// The mark the next equation that waits takes.

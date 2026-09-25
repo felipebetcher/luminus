@@ -14,10 +14,11 @@ use lus_core::error::CoreError;
 use lus_core::eval::{Cx, SavedDefs, close_body, eval, force};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TypeConId};
 use lus_core::ids::{LevelId, MetaId, Name, TelescopeId, TermId};
-use lus_core::level::LevelGraph;
-use lus_core::meta::MetaMode;
+use lus_core::level::{LevelGraph, LevelMark};
+use lus_core::meta::{MetaMark, MetaMode};
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::signature::{GlobalDecl, GlobalKind};
+use lus_core::signature::{GlobalDecl, GlobalKind, SignatureMark};
+use lus_core::store::StoreMark;
 use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
 use lus_core::value::{Args, Closure, Elim, Env, Value};
 use lus_diag::span::{Loc, Span};
@@ -208,6 +209,7 @@ pub struct Scope {
 /// value is an unknown from here on and the checker looks again once they are
 /// checked. Solving that unknown puts the value, or the cast around it, into
 /// every place the value went, so nothing has to be found in a term again.
+#[derive(Clone)]
 pub struct DeferredCast {
     /// The scope the value stands in. The cast is worked out at the end of the
     /// definition too, where that scope is gone, so it is kept here: the term
@@ -329,6 +331,59 @@ pub(crate) struct Abstraction {
     pub(crate) env: Env,
 }
 
+/// A point in the elaboration that the context can be taken back to with
+/// [`Ctx::rewind`], so that a definition can be elaborated again from there
+/// as if the first attempt had not happened.
+///
+/// Every store a definition writes into is here: what only grows as a length
+/// to cut back to, and what a definition also changes in place as a copy or
+/// as a log of the old values. Every id made after the checkpoint (a term, a
+/// metavariable, a level, an origin, a hole, a global) is gone after the
+/// rewind and is handed out again, so nothing made after it may be kept past
+/// the rewind.
+pub struct Checkpoint {
+    module: ModuleId,
+    statement: u32,
+    store: StoreMark,
+    signature: SignatureMark,
+    metas: MetaMark,
+    levels: LevelMark,
+    /// The equations that wait are dropped when they are solved and changed
+    /// when a cast holds them, so they are kept whole. A definition starts
+    /// with none, so the copy is of one definition's equations at most.
+    unifier: Unifier,
+    /// The locals, what a rebind opened, the environment, the local
+    /// definitions and the position.
+    scope: Scope,
+    origins: usize,
+    definitions: usize,
+    definition: Option<u32>,
+    /// The definition being elaborated as it stood, because it is given its
+    /// global in place once there is one.
+    current: Option<Definition>,
+    meta_base: u32,
+    hole_sites: usize,
+    first_hole_site: usize,
+    found_holes: usize,
+    holes_decided: bool,
+    casts: usize,
+    /// A call drains the casts its arguments made, so they are kept whole.
+    deferred: Vec<DeferredCast>,
+    /// A search gains the sites of its loop's calls, so they are kept whole.
+    searches: Vec<Search>,
+    operators: BTreeMap<ExprId, Lvl>,
+    absent: BTreeMap<ItemRef, ()>,
+    replaced: usize,
+}
+
+/// An entry of a side table that a later declaration put another value in
+/// place of, which a rewind to before that declaration puts back.
+enum Replaced {
+    Global(ItemRef, GlobalId),
+    TypeItem(ItemRef, TypeConId),
+    Type(TypeConId, TypeInfo),
+}
+
 /// Everything the elaborator carries while it works on one definition.
 pub struct Ctx<'s> {
     session: &'s Session,
@@ -378,6 +433,10 @@ pub struct Ctx<'s> {
     items: BTreeMap<GlobalId, ItemRef>,
     type_items: BTreeMap<ItemRef, TypeConId>,
     absent: BTreeMap<ItemRef, ()>,
+    /// Every entry of the side tables that a declaration replaced, oldest
+    /// first. A run declares an item once, so this stays empty unless a
+    /// caller that filled the context first declares one again.
+    replaced: Vec<Replaced>,
     texts: Vec<String>,
     by_text: BTreeMap<String, Name>,
 }
@@ -417,6 +476,7 @@ impl<'s> Ctx<'s> {
             items: BTreeMap::new(),
             type_items: BTreeMap::new(),
             absent: BTreeMap::new(),
+            replaced: Vec::new(),
             // The name zero is what a binding the checker made is written as.
             texts: vec!["_".to_string()],
             by_text: BTreeMap::new(),
@@ -1651,6 +1711,155 @@ impl<'s> Ctx<'s> {
         }
     }
 
+    // ---- going back --------------------------------------------------------
+
+    /// The point the elaboration stands at now, which [`Ctx::rewind`] takes
+    /// the context back to. It is what lets a definition be elaborated again
+    /// another way once the first attempt is known to be the wrong one.
+    pub fn checkpoint(&mut self) -> Checkpoint {
+        Checkpoint {
+            module: self.module,
+            statement: self.statement,
+            store: self.cx.store().mark(),
+            signature: self.cx.signature_mut().mark(),
+            metas: self.cx.metas_mut().mark(),
+            levels: self.levels.mark(),
+            unifier: self.unifier.clone(),
+            scope: self.scope(),
+            origins: self.origins.len(),
+            definitions: self.definitions.len(),
+            definition: self.definition,
+            current: self.definition().copied(),
+            meta_base: self.meta_base,
+            hole_sites: self.hole_sites.len(),
+            first_hole_site: self.first_hole_site,
+            found_holes: self.found_holes.len(),
+            holes_decided: self.holes_decided,
+            casts: self.casts.len(),
+            deferred: self.deferred.clone(),
+            searches: self.searches.clone(),
+            operators: self.operators.clone(),
+            absent: self.absent.clone(),
+            replaced: self.replaced.len(),
+        }
+    }
+
+    /// Takes the context back to a checkpoint: every term, metavariable,
+    /// solution, level, equation, hole, cast, search, origin, global and type
+    /// made or changed since is as it was there, and so are the locals.
+    ///
+    /// The names the run has made stay: a name is its text and nothing else,
+    /// so making it again gives the same one. The count of local definitions
+    /// stays too, because a cached value names a definition by it and a
+    /// number handed out again could name another.
+    pub fn rewind(&mut self, checkpoint: Checkpoint) {
+        let Checkpoint {
+            module,
+            statement,
+            store,
+            signature,
+            metas,
+            levels,
+            unifier,
+            scope,
+            origins,
+            definitions,
+            definition,
+            current,
+            meta_base,
+            hole_sites,
+            first_hole_site,
+            found_holes,
+            holes_decided,
+            casts,
+            deferred,
+            searches,
+            operators,
+            absent,
+            replaced,
+        } = checkpoint;
+        self.module = module;
+        self.statement = statement;
+        self.cx.store_mut().rewind(store);
+        self.cx.signature_mut().rewind(signature);
+        self.cx.metas_mut().rewind(metas);
+        self.levels.rewind(levels);
+        self.unifier = unifier;
+        let Scope {
+            locals,
+            opened,
+            env,
+            depth,
+            defs,
+            position,
+        } = scope;
+        self.locals = locals;
+        self.opened = opened;
+        self.env = env;
+        self.depth = depth;
+        self.position = position;
+        self.cx.swap_defs(defs);
+        self.names = None;
+        // Origin `n` is the site at `n - 1`, so the ones kept are those up to
+        // the number of sites there were.
+        self.origins.truncate(origins);
+        let kept = u32::try_from(origins).unwrap_or(u32::MAX);
+        self.origin_of.retain(|_, origin| origin.0 <= kept);
+        self.definitions.truncate(definitions);
+        self.definition = definition;
+        if let Some(at) = definition
+            && let Some(current) = current
+            && let Some(slot) = self.definitions.get_mut(at as usize)
+        {
+            *slot = current;
+        }
+        self.meta_base = meta_base;
+        self.hole_sites.truncate(hole_sites);
+        self.first_hole_site = first_hole_site;
+        self.found_holes.truncate(found_holes);
+        self.holes_decided = holes_decided;
+        self.casts.truncate(casts);
+        self.deferred = deferred;
+        self.searches = searches;
+        self.operators = operators;
+        self.absent = absent;
+        self.forget_side_tables(replaced);
+    }
+
+    /// Drops what the side tables say about a global or a type the signature
+    /// no longer holds, which is one declared after the checkpoint a rewind
+    /// went back to.
+    fn forget_side_tables(&mut self, replaced: usize) {
+        let globals = self.cx.signature().global_count();
+        let type_cons = self.cx.signature().type_con_count();
+        self.globals.retain(|_, global| global.index() < globals);
+        self.items.retain(|global, _| global.index() < globals);
+        self.types
+            .retain(|type_con, _| type_con.index() < type_cons);
+        self.type_items
+            .retain(|_, type_con| type_con.index() < type_cons);
+        for found in self.ctors_by_name.values_mut() {
+            found.retain(|(type_con, _)| type_con.index() < type_cons);
+        }
+        self.ctors_by_name.retain(|_, found| !found.is_empty());
+        // What an older entry held comes back last, the newest change first,
+        // over the new entry the retain above already dropped.
+        while self.replaced.len() > replaced {
+            match self.replaced.pop() {
+                Some(Replaced::Global(item, global)) => {
+                    self.globals.insert(item, global);
+                }
+                Some(Replaced::TypeItem(item, type_con)) => {
+                    self.type_items.insert(item, type_con);
+                }
+                Some(Replaced::Type(type_con, info)) => {
+                    self.types.insert(type_con, info);
+                }
+                None => break,
+            }
+        }
+    }
+
     // ---- the top level -----------------------------------------------------
 
     /// The definition being elaborated.
@@ -1713,7 +1922,9 @@ impl<'s> Ctx<'s> {
     pub fn declare_global(&mut self, item: Option<ItemRef>, decl: GlobalDecl) -> GlobalId {
         let global = self.cx.signature_mut().add_global(decl);
         if let Some(item) = item {
-            self.globals.insert(item, global);
+            if let Some(was) = self.globals.insert(item, global) {
+                self.replaced.push(Replaced::Global(item, was));
+            }
             self.items.insert(global, item);
         }
         global
@@ -1777,10 +1988,14 @@ impl<'s> Ctx<'s> {
                 .or_default()
                 .push((type_con, ctor.ctor));
         }
-        if let Some(item) = item {
-            self.type_items.insert(item, type_con);
+        if let Some(item) = item
+            && let Some(was) = self.type_items.insert(item, type_con)
+        {
+            self.replaced.push(Replaced::TypeItem(item, was));
         }
-        self.types.insert(type_con, info);
+        if let Some(was) = self.types.insert(type_con, info) {
+            self.replaced.push(Replaced::Type(type_con, was));
+        }
     }
 
     /// What is known about an inductive type.

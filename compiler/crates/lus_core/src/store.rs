@@ -52,6 +52,28 @@ pub enum LexCase {
     },
 }
 
+/// A point in the history of a [`TermStore`], which the store can be taken
+/// back to: how long each of its lists was.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct StoreMark {
+    terms: usize,
+    binders: usize,
+    telescopes: usize,
+    term_lists: usize,
+    branch_lists: usize,
+    name_lists: usize,
+    number_lists: usize,
+    lets: usize,
+    matches: usize,
+    fixes: usize,
+    joins: usize,
+    decided: usize,
+    evidence: usize,
+    places: usize,
+    nats: usize,
+    strings: usize,
+}
+
 /// Holds every term of a run and the side lists they point into.
 #[derive(Clone, Default)]
 pub struct TermStore {
@@ -311,6 +333,57 @@ impl TermStore {
     pub fn str_bytes(&self, id: StrId) -> Option<&[u8]> {
         self.strings.get(id.index() as usize).map(|bytes| &**bytes)
     }
+
+    // ---- going back --------------------------------------------------------
+
+    /// The point the store stands at now, for [`TermStore::rewind`].
+    pub fn mark(&self) -> StoreMark {
+        StoreMark {
+            terms: self.terms.len(),
+            binders: self.binders.len(),
+            telescopes: self.telescopes.len(),
+            term_lists: self.term_lists.len(),
+            branch_lists: self.branch_lists.len(),
+            name_lists: self.name_lists.len(),
+            number_lists: self.number_lists.len(),
+            lets: self.lets.len(),
+            matches: self.matches.len(),
+            fixes: self.fixes.len(),
+            joins: self.joins.len(),
+            decided: self.decided.len(),
+            evidence: self.evidence.len(),
+            places: self.places.len(),
+            nats: self.nats.len(),
+            strings: self.strings.len(),
+        }
+    }
+
+    /// Takes back everything added since `mark`. Every list only grows, so
+    /// cutting each one back to its length at the mark is the store as it was
+    /// there, and the ids handed out since are handed out again.
+    pub fn rewind(&mut self, mark: StoreMark) {
+        self.terms.truncate(mark.terms);
+        self.origins.truncate(mark.terms);
+        self.binders.truncate(mark.binders);
+        self.telescopes.truncate(mark.telescopes);
+        self.term_lists.truncate(mark.term_lists);
+        self.branch_lists.truncate(mark.branch_lists);
+        self.name_lists.truncate(mark.name_lists);
+        self.number_lists.truncate(mark.number_lists);
+        self.lets.truncate(mark.lets);
+        self.matches.truncate(mark.matches);
+        self.fixes.truncate(mark.fixes);
+        self.joins.truncate(mark.joins);
+        self.decided.truncate(mark.decided);
+        self.evidence.truncate(mark.evidence);
+        self.places.truncate(mark.places);
+        self.nats.truncate(mark.nats);
+        if self.strings.len() > mark.strings {
+            self.strings.truncate(mark.strings);
+            let kept = count(mark.strings);
+            self.string_ids.retain(|_, id| id.index() < kept);
+        }
+    }
 }
 
 /// A length as a `u32`. A run never makes more nodes than that.
@@ -408,6 +481,35 @@ mod tests {
         assert_eq!(store.terms(second), &[c]);
         assert_eq!(first.start, 0);
         assert_eq!(second.start, 2);
+    }
+
+    #[test]
+    fn a_rewind_takes_back_what_was_added_since_the_mark() {
+        let mut store = TermStore::new();
+        let kept = store.add(Term::U64(1), Origin(1));
+        let old_string = store.add_str(b"old");
+        let mark = store.mark();
+        let dropped = store.add(Term::U64(2), Origin(2));
+        let _ = store.add_terms(&[kept, dropped]);
+        let _ = store.add_telescope(&[binder(0, kept)]);
+        let data = DecidedData {
+            goal: dropped,
+            hypotheses: Range::empty(),
+            certificate: None,
+        };
+        let decided = store.add_decided(data);
+        let new_string = store.add_str(b"new");
+        store.rewind(mark);
+        assert_eq!(store.mark(), mark);
+        assert_eq!(store.term(dropped), None);
+        assert_eq!(store.decided(decided), None);
+        assert_eq!(store.str_bytes(new_string), None);
+        assert_eq!(store.term(kept), Some(Term::U64(1)));
+        // What was there before the mark is shared as it was, and what was
+        // added after it is made again under the same id.
+        assert_eq!(store.add_str(b"old"), old_string);
+        assert_eq!(store.add_str(b"new"), new_string);
+        assert_eq!(store.add(Term::U64(3), Origin(3)), dropped);
     }
 
     #[test]

@@ -53,6 +53,7 @@ const MAX_WALK: u32 = 512;
 /// One candidate measure: how a reader would write it, the term it is in the
 /// scope of the loop's head, and the value the unknown of the measure takes
 /// for it.
+#[derive(Clone)]
 pub struct Candidate {
     /// The measure as a reader would write it after `decreases`.
     pub text: String,
@@ -63,6 +64,7 @@ pub struct Candidate {
 }
 
 /// The search for the measure of one `decreases _`.
+#[derive(Clone)]
 pub struct Search {
     /// The unknown that stands for the measure, a function of the head's
     /// scope.

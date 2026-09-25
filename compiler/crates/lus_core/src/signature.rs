@@ -171,6 +171,36 @@ pub struct Builtins {
     pub array_perm: Option<GlobalId>,
 }
 
+/// What an entry older than the newest mark was before a change, which a
+/// rewind puts back.
+#[derive(Clone)]
+enum Undo {
+    Global(GlobalId, GlobalDecl),
+    TypeCon(TypeConId, TypeConDecl),
+    Ctor(CtorId, CtorDecl),
+}
+
+/// A point in the history of a [`Signature`], which it can be taken back to:
+/// how many globals, formers and constructors it held, the builtins, and how
+/// many changes to older entries it had written down.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct SignatureMark {
+    globals: usize,
+    type_cons: usize,
+    ctors: usize,
+    builtins: Builtins,
+    undo: usize,
+}
+
+/// How many entries of each kind there were at the newest mark. A change to
+/// an entry below it is written down; with no mark taken nothing is.
+#[derive(Clone, Copy, Default)]
+struct Watch {
+    globals: u32,
+    type_cons: u32,
+    ctors: u32,
+}
+
 /// Everything the core knows about the top level of a program.
 #[derive(Clone, Default)]
 pub struct Signature {
@@ -178,6 +208,10 @@ pub struct Signature {
     type_cons: Vec<TypeConDecl>,
     ctors: Vec<CtorDecl>,
     builtins: Builtins,
+    /// The entries older than the newest mark as they were before each change
+    /// since, oldest change first.
+    undo: Vec<Undo>,
+    watch: Watch,
     /// The class formula of each type former, one for each, computed the
     /// first time a class asks for it. Any change to a former, a constructor,
     /// the type or the body of a global, or the builtins empties every one: a
@@ -216,6 +250,9 @@ impl Signature {
         if decl.body.is_some() {
             return Err(CoreError::BodyAlreadySet);
         }
+        if id.index() < self.watch.globals {
+            self.undo.push(Undo::Global(id, *decl));
+        }
         decl.body = Some(body);
         // A field whose type names this global now has the class of the body.
         self.forget_class_formulas();
@@ -231,6 +268,9 @@ impl Signature {
             .globals
             .get_mut(id.index() as usize)
             .ok_or(CoreError::BadId)?;
+        if id.index() < self.watch.globals {
+            self.undo.push(Undo::Global(id, *decl));
+        }
         decl.ty = ty;
         // A declared former has the class of the sort that ends its type.
         self.forget_class_formulas();
@@ -278,6 +318,9 @@ impl Signature {
             .type_cons
             .get_mut(id.index() as usize)
             .ok_or(CoreError::BadId)?;
+        if id.index() < self.watch.type_cons {
+            self.undo.push(Undo::TypeCon(id, decl.clone()));
+        }
         decl.params = params;
         decl.indices = indices;
         self.forget_class_formulas();
@@ -298,6 +341,9 @@ impl Signature {
             .type_cons
             .get_mut(decl.type_con.index() as usize)
             .ok_or(CoreError::BadId)?;
+        if decl.type_con.index() < self.watch.type_cons {
+            self.undo.push(Undo::TypeCon(decl.type_con, owner.clone()));
+        }
         decl.number = count(owner.ctors.len());
         let id = CtorId::new(count(self.ctors.len()));
         owner.ctors.push(id);
@@ -325,6 +371,9 @@ impl Signature {
             .ctors
             .get_mut(id.index() as usize)
             .ok_or(CoreError::BadId)?;
+        if id.index() < self.watch.ctors {
+            self.undo.push(Undo::Ctor(id, *decl));
+        }
         decl.fields = fields;
         decl.result_indices = result_indices;
         self.forget_class_formulas();
@@ -373,6 +422,60 @@ impl Signature {
     pub fn builtins_mut(&mut self) -> &mut Builtins {
         self.forget_class_formulas();
         &mut self.builtins
+    }
+
+    // ---- going back --------------------------------------------------------
+
+    /// The point the signature stands at now, for [`Signature::rewind`]. From
+    /// here on a change to an entry that is already there is written down, so
+    /// that the rewind can put back what it was.
+    pub fn mark(&mut self) -> SignatureMark {
+        let mark = SignatureMark {
+            globals: self.globals.len(),
+            type_cons: self.type_cons.len(),
+            ctors: self.ctors.len(),
+            builtins: self.builtins,
+            undo: self.undo.len(),
+        };
+        self.watch = Watch {
+            globals: self.watch.globals.max(count(mark.globals)),
+            type_cons: self.watch.type_cons.max(count(mark.type_cons)),
+            ctors: self.watch.ctors.max(count(mark.ctors)),
+        };
+        mark
+    }
+
+    /// Takes back every entry added since `mark` and every change to an older
+    /// one, the newest first, and the builtins as they were. Every class
+    /// formula is computed again, as after any change.
+    pub fn rewind(&mut self, mark: SignatureMark) {
+        while self.undo.len() > mark.undo {
+            let Some(undo) = self.undo.pop() else {
+                break;
+            };
+            match undo {
+                Undo::Global(id, decl) => {
+                    if let Some(slot) = self.globals.get_mut(id.index() as usize) {
+                        *slot = decl;
+                    }
+                }
+                Undo::TypeCon(id, decl) => {
+                    if let Some(slot) = self.type_cons.get_mut(id.index() as usize) {
+                        *slot = decl;
+                    }
+                }
+                Undo::Ctor(id, decl) => {
+                    if let Some(slot) = self.ctors.get_mut(id.index() as usize) {
+                        *slot = decl;
+                    }
+                }
+            }
+        }
+        self.globals.truncate(mark.globals);
+        self.type_cons.truncate(mark.type_cons);
+        self.ctors.truncate(mark.ctors);
+        self.builtins = mark.builtins;
+        self.forget_class_formulas();
     }
 }
 
@@ -472,6 +575,42 @@ mod tests {
         );
         // The first body stays.
         assert_eq!(signature.global(id).and_then(|d| d.body), Some(body));
+    }
+
+    #[test]
+    fn a_rewind_takes_back_what_was_declared_and_changed_since_the_mark() {
+        let mut store = TermStore::new();
+        let mut signature = Signature::new();
+        let ty = a_term(&mut store);
+        let body = a_term(&mut store);
+        let older = signature.add_global(GlobalDecl {
+            name: Name(1),
+            ty,
+            body: None,
+            unfold: Unfold::Transparent,
+            kind: GlobalKind::Def,
+        });
+        let nat = a_type(&mut signature, &mut store, 2);
+        let zero = signature.add_ctor(a_ctor(nat, &mut store, 3)).ok();
+        let mark = signature.mark();
+        assert_eq!(signature.set_global_body(older, body), Ok(()));
+        assert_eq!(signature.set_global_ty(older, body), Ok(()));
+        let _ = signature.add_ctor(a_ctor(nat, &mut store, 4));
+        let _ = a_type(&mut signature, &mut store, 5);
+        signature.builtins_mut().nat = Some(nat);
+        signature.rewind(mark);
+        let decl = signature.global(older);
+        assert_eq!(decl.map(|d| (d.ty, d.body)), Some((ty, None)));
+        assert_eq!(
+            signature.type_con(nat).map(|d| d.ctors.clone()),
+            Some(zero.into_iter().collect())
+        );
+        assert_eq!(signature.type_con_count(), 1);
+        assert_eq!(signature.ctor_count(), 1);
+        assert_eq!(signature.global_count(), 1);
+        assert_eq!(signature.builtins().nat, None);
+        // The body can be given again, as if nothing had happened.
+        assert_eq!(signature.set_global_body(older, body), Ok(()));
     }
 
     #[test]
