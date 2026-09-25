@@ -420,7 +420,7 @@ records the WP's state in section 7 with its commit.
 | S3 | done |
 | S1 | done |
 | S2 | done |
-| K1 | committed db71aac, in review; `GlobalKind::Axiom` stays until K2b; tuple classes convert like `PiClass` |
+| K1 | done; `GlobalKind::Axiom` stays until K2b; tuple classes convert like `PiClass`; defaults are evaluated when a telescope opens (E1a to keep in mind); the kernel and the backend ignore `PiClass` until K3 and B2 |
 | B1 | committed 9f499c4, in review; the alloca rule is strict dominance; a slot address may be stored |
 | D1 | draft done |
 | D2 | draft done |
