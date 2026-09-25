@@ -1,7 +1,7 @@
 //! What a name of an expression reaches: a constructor of the
 //! expected type, a local, a global, or an error.
 //!
-//! The five rules are tried in order. The constructor comes first, so that
+//! The six rules are tried in order. The constructor comes first, so that
 //! `half(part)` where a `Fraction` is expected is the constructor and not the
 //! definition of the prelude (`lang.md` 2.3).
 
@@ -100,8 +100,27 @@ pub fn resolve(ctx: &mut Ctx, name: Ident, expected: Option<&Value>) -> Elab<Res
         }
         return Err(ambiguous(ctx, name, &found));
     }
-    // 5. Nothing.
+    // 5. A root, which nothing of the file hides here and which is no value.
+    if ctx.session().is_root(ctx.text(name.sym)) {
+        return Err(root_as_value(ctx, name));
+    }
+    // 6. Nothing.
     Err(unknown(ctx, name))
+}
+
+/// LUS1010: a root written where a value is asked. A root is a directory, the
+/// head of a path and never a value (`lang.md` 2.9).
+fn root_as_value(ctx: &Ctx, name: Ident) -> ElabError {
+    let text = ctx.text(name.sym).to_string();
+    let loc = ctx.loc_of_span(name.span);
+    ElabError::of(
+        Diagnostic::new(
+            codes::MODULE_WHERE_A_TYPE_IS_ASKED,
+            loc,
+            format!("`{text}` is a root: a root is the head of a path, not a value"),
+        )
+        .with_data("root", Data::str(text)),
+    )
 }
 
 /// What a local a block bound from a module stands for, when it is one.

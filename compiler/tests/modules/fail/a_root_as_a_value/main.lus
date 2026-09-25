@@ -1,0 +1,9 @@
+// A root is a directory: it is the head of a path and never a value, at
+// the top level or in a block.
+
+g = case;   //~ ERROR LUS1010
+
+f: Type = {
+    v = case;   //~ ERROR LUS1010
+    Type
+};

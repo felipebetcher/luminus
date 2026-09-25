@@ -263,6 +263,20 @@ impl Session {
         sort(&mut self.diagnostics, &order);
     }
 
+    /// Whether `name` is the name of a root of the run.
+    pub fn is_root(&self, name: &str) -> bool {
+        self.roots.iter().any(|(root, _)| root == name)
+    }
+
+    /// Drops the items and the bound names of every module and puts back the
+    /// diagnostics that were there before they were built, so that a trial
+    /// run of the items leaves the session as the loader made it.
+    pub(crate) fn forget_items(&mut self, diagnostics: Vec<Diagnostic>) {
+        self.items.clear();
+        self.bound.clear();
+        self.diagnostics = diagnostics;
+    }
+
     /// Adds one error to the run.
     pub(crate) fn report(&mut self, diag: Diagnostic) {
         self.diagnostics.push(diag);

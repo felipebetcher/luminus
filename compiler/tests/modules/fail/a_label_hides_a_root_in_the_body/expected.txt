@@ -1,0 +1,8 @@
+error[LUS2011]: a value has no such field: this value has no field `inner`: its type is `function (* n'1: Box) -> Type`
+ --> compiler/tests/modules/fail/a_label_hides_a_root_in_the_body/main.lus:7:10
+  |
+7 |     case.inner   //~ ERROR LUS2011
+  |          ^^^^^
+  = name: inner
+  = type: function (* n'1: Box) -> Type
+1 error

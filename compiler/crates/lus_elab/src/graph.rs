@@ -13,7 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use lus_diag::codes::{IMPORT_CYCLE, MODULE_NOT_FOUND};
+use lus_diag::codes::{IMPORT_CYCLE, MODULE_NOT_FOUND, ROOTS_CLASH};
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::{FileId, Loc, Span};
 use lus_syntax::ast::{Ast, ExprId, StmtId};
@@ -21,7 +21,7 @@ use lus_syntax::intern::{Interner, Symbol};
 use lus_syntax::parser::parse;
 
 use crate::files::{Files, ReadError};
-use crate::root_paths::root_paths;
+use crate::root_paths::{PatternName, root_paths};
 use crate::session::{Because, Import, InputError, Module, ModuleId, ModuleState, Session};
 
 /// The root whose `prelude` and `machine` every module has in scope.
@@ -43,14 +43,66 @@ const MACHINE: &str = "std.machine";
 /// one directory, are an error of the command line ([`root_clash`]); here the
 /// first of the two is kept.
 pub fn load(files: &dyn Files, roots: &[(String, String)], inputs: &[String]) -> Session {
-    let mut loader = Loader::new(files);
-    let found = loader.take_inputs(roots, inputs);
-    for path in &found {
-        if let Some(id) = loader.input_module(path) {
-            loader.visit(id);
+    // A name a pattern on a module binds at the top level hides a root, and
+    // whether the pattern binds it is known only once the module it takes
+    // names from is read. The graph is read with every such name bound; a
+    // name the pattern turns out not to bind, since the pattern or its entry
+    // is an error, hides nothing, and the graph is read again without it.
+    // Each turn adds a name, so it ends.
+    let mut unbound: BTreeSet<Unbound> = BTreeSet::new();
+    loop {
+        let mut loader = Loader::new(files, &unbound);
+        let found = loader.take_inputs(roots, inputs);
+        for path in &found {
+            if let Some(id) = loader.input_module(path) {
+                loader.visit(id);
+            }
+        }
+        let hiding = std::mem::take(&mut loader.hiding);
+        let mut session = loader.finish();
+        let more: Vec<Unbound> = unbound_names(&mut session, &hiding)
+            .into_iter()
+            .filter(|name| !unbound.contains(name))
+            .collect();
+        if more.is_empty() {
+            return session;
+        }
+        unbound.extend(more);
+    }
+}
+
+/// A name of a pattern on a module at the top level that the pattern does
+/// not bind: the module, the index of the top-level statement, and the name.
+type Unbound = (String, u32, String);
+
+/// The names among `hiding` that their pattern does not bind. It builds the
+/// items of the session to learn it, and then puts the session back as it
+/// was. With nothing hidden by a pattern it does nothing.
+fn unbound_names(session: &mut Session, hiding: &[(String, u32, Symbol)]) -> Vec<Unbound> {
+    if hiding.is_empty() {
+        return Vec::new();
+    }
+    let before = session.diagnostics.clone();
+    crate::items::collect(session);
+    let mut found = Vec::new();
+    for (name, at, sym) in hiding {
+        let Some(module) = session.module_by_name(name) else {
+            continue;
+        };
+        // A module that is not checked binds nothing and is read no further.
+        if session.module(module).map(|found| &found.state) != Some(&ModuleState::Ok) {
+            continue;
+        }
+        let binds = session
+            .bound(module)
+            .iter()
+            .any(|bound| bound.name.sym == *sym && bound.in_scope_after == *at);
+        if !binds {
+            found.push((name.clone(), *at, session.interner.get(*sym).to_string()));
         }
     }
-    loader.finish()
+    session.forget_items(before);
+    found
 }
 
 /// Two `--root` arguments that cannot both stand: they have one name, or they
@@ -158,6 +210,13 @@ enum Reached {
     Missing { at: usize, dir: String },
     /// Every name leads to a folder, and the last one is `dir`.
     Folder { dir: String },
+    /// Its first `len` names name a file `file` and a folder `dir` that holds
+    /// modules, and a name is one or the other.
+    Both {
+        len: usize,
+        file: String,
+        dir: String,
+    },
     /// Its first `len` names lead to a file that is there and cannot be read.
     Unreadable {
         len: usize,
@@ -197,10 +256,16 @@ struct Loader<'a> {
     by_identity: BTreeMap<String, ModuleId>,
     prelude: Silent,
     machine: Silent,
+    /// The names of patterns on modules that are known to bind nothing, by
+    /// module, which hide no root.
+    unbound: &'a BTreeSet<Unbound>,
+    /// The names of patterns on modules that hid a root in some module, with
+    /// that module's name.
+    hiding: Vec<(String, u32, Symbol)>,
 }
 
 impl<'a> Loader<'a> {
-    fn new(files: &'a dyn Files) -> Self {
+    fn new(files: &'a dyn Files, unbound: &'a BTreeSet<Unbound>) -> Self {
         Loader {
             files,
             roots: Vec::new(),
@@ -212,6 +277,8 @@ impl<'a> Loader<'a> {
             by_identity: BTreeMap::new(),
             prelude: Silent::NotYet,
             machine: Silent::NotYet,
+            unbound,
+            hiding: Vec::new(),
         }
     }
 
@@ -308,7 +375,16 @@ impl<'a> Loader<'a> {
         let index = u32::try_from(self.session.modules.len()).unwrap_or(u32::MAX);
         let id = ModuleId::new(index);
         let roots: Vec<String> = self.roots.iter().map(|root| root.name.clone()).collect();
-        let specs = specs_of(&name, &ast, &roots, &mut self.session.interner);
+        let interner = &mut self.session.interner;
+        let unbound: Vec<PatternName> = self
+            .unbound
+            .iter()
+            .filter(|(module, _, _)| *module == name)
+            .map(|(_, at, text)| (*at, interner.intern(text)))
+            .collect();
+        let (specs, hiding) = specs_of(&name, &ast, &roots, interner, &unbound);
+        self.hiding
+            .extend(hiding.into_iter().map(|(at, sym)| (name.clone(), at, sym)));
         let imports = specs
             .iter()
             .map(|spec| Import {
@@ -432,6 +508,14 @@ impl<'a> Loader<'a> {
                 self.report_folder(loc, &path, &dir);
                 None
             }
+            Reached::Both { len, file, dir } => {
+                let span = self.first_span(module, &spec, len);
+                let path = written(len);
+                self.set_import(module, at, path.clone(), Vec::new(), span, None);
+                let loc = self.path_loc(module, span);
+                self.report_both(loc, &path, &file, &dir);
+                None
+            }
             Reached::Unreadable { len, path, reason } => {
                 let span = self.first_span(module, &spec, len);
                 let module_path = written(len);
@@ -468,6 +552,18 @@ impl<'a> Loader<'a> {
         for len in (2..=parts.len()).rev() {
             let below = parts.get(1..len).unwrap_or_default().join("/");
             let path = join(&root.given, &format!("{below}.lus"));
+            // A directory named like a file is no file, so the path is tried
+            // with fewer names.
+            if self.files.list(&path).is_some() {
+                continue;
+            }
+            // A name that is a file and a folder is an error before the file
+            // is read, so that no module is made for it.
+            if self.files.identity(&path).is_some()
+                && let Some(both) = self.file_and_folder(&root.given, parts, len)
+            {
+                return both;
+            }
             match self.open(&path) {
                 Opened::Module(id) => return Reached::Module(id, len),
                 Opened::NotFound => {}
@@ -485,6 +581,38 @@ impl<'a> Loader<'a> {
             dir = below;
         }
         Reached::Folder { dir }
+    }
+
+    /// The first name of a path that is both a file and a folder, when the
+    /// first `len` names of the path reach a file (`lang.md` 2.9): a folder
+    /// the path goes through that is also a file beside it, or the file
+    /// itself when a folder of its name holds modules.
+    fn file_and_folder(&self, root: &str, parts: &[String], len: usize) -> Option<Reached> {
+        for end in 2..=len {
+            let below = parts.get(1..end).unwrap_or_default().join("/");
+            let file = join(root, &format!("{below}.lus"));
+            let dir = join(root, &below);
+            let both = if end < len {
+                // The path goes through the folder, which is there.
+                self.is_file(&file)
+            } else {
+                // The path ends in the file, which is there.
+                self.files.list(&dir).is_some_and(|found| !found.is_empty())
+            };
+            if both {
+                return Some(Reached::Both {
+                    len: end,
+                    file,
+                    dir,
+                });
+            }
+        }
+        None
+    }
+
+    /// Whether a file, and not a directory, is at `path`.
+    fn is_file(&self, path: &str) -> bool {
+        self.files.list(path).is_none() && self.files.identity(path).is_some()
     }
 
     /// Records what one path of a module reached.
@@ -537,6 +665,11 @@ impl<'a> Loader<'a> {
                 self.report_folder(loc, &whole, &dir);
                 None
             }
+            Reached::Both { len, file, dir } => {
+                let path = parts.get(..len).unwrap_or(parts).join(".");
+                self.report_both(loc, &path, &file, &dir);
+                None
+            }
             Reached::Unreadable { path, reason, .. } => {
                 self.report_unreadable(loc, &whole, &path, &reason);
                 None
@@ -570,6 +703,23 @@ impl<'a> Loader<'a> {
         )
         .with_data("path", Data::str(path))
         .with_data("directory", Data::str(shown_dir(dir)));
+        self.session.report(diag);
+    }
+
+    /// Reports LUS1013 for a name that is a file and a folder: a path could
+    /// mean either, so a name under a root is one or the other (`lang.md`
+    /// 2.9).
+    fn report_both(&mut self, loc: Loc, path: &str, file: &str, dir: &str) {
+        let diag = Diagnostic::new(
+            ROOTS_CLASH,
+            loc,
+            format!(
+                "a name is a file or a folder, not both: `{path}` is `{file}` and the folder `{dir}`"
+            ),
+        )
+        .with_data("path", Data::str(path))
+        .with_data("file", Data::str(file))
+        .with_data("directory", Data::str(dir));
         self.session.report(diag);
     }
 
@@ -824,7 +974,13 @@ fn merge_imports(session: &mut Session) {
 /// `std`, and then every path of the file from a root that nothing hides,
 /// one for each written path, in source order. `std.prelude` reaches nothing
 /// and `std.machine` reaches `std.prelude` only.
-fn specs_of(name: &str, ast: &Ast, roots: &[String], interner: &mut Interner) -> Vec<Spec> {
+fn specs_of(
+    name: &str,
+    ast: &Ast,
+    roots: &[String],
+    interner: &mut Interner,
+    unbound: &[PatternName],
+) -> (Vec<Spec>, Vec<PatternName>) {
     let mut specs = Vec::new();
     if roots.iter().any(|root| root == LIBRARY) && name != PRELUDE {
         specs.push(silent(PRELUDE));
@@ -834,7 +990,8 @@ fn specs_of(name: &str, ast: &Ast, roots: &[String], interner: &mut Interner) ->
     }
     let symbols: Vec<Symbol> = roots.iter().map(|root| interner.intern(root)).collect();
     let mut index_of: BTreeMap<Vec<Symbol>, usize> = BTreeMap::new();
-    for path in root_paths(ast, &symbols) {
+    let walked = root_paths(ast, &symbols, unbound);
+    for path in walked.paths {
         if let Some(at) = index_of.get(&path.parts).copied() {
             if let Some(spec) = specs.get_mut(at) {
                 spec.places.push(path.chain);
@@ -853,7 +1010,7 @@ fn specs_of(name: &str, ast: &Ast, roots: &[String], interner: &mut Interner) ->
             silent: false,
         });
     }
-    specs
+    (specs, walked.hiding)
 }
 
 /// One of the two modules that a module has without saying so.

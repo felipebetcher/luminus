@@ -1,0 +1,5 @@
+// A re-export of a re-export is still the type of `inner.lus`, so its
+// constructor is found through both aliases by the expected type.
+
+first: case.outer.Shown = .One;
+second: case.inner.Shown = first;

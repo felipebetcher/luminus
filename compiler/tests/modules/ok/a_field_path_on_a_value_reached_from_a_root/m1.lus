@@ -1,0 +1,4 @@
+// A module with a value whose type is a tuple, so that a path goes on
+// past the module into a field of the value.
+
+pub extern t: (x: Type, y: Type);

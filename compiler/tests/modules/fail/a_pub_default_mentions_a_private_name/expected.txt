@@ -1,0 +1,10 @@
+error[LUS1011]: a `pub` signature mentions a private name: `main.f` is `pub` and its type mentions `main.Secret`, which is not
+ --> compiler/tests/modules/fail/a_pub_default_mentions_a_private_name/main.lus:6:5
+  |
+6 | pub f = function (T: 0 Type = Secret) -> Type { Type };   //~ ERROR LUS1011
+  |     ^
+  = name: main.f
+  = mentions: main.Secret
+note: `main.Secret` is defined here without `pub`
+ --> compiler/tests/modules/fail/a_pub_default_mentions_a_private_name/main.lus:4:1
+1 error

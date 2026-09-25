@@ -49,11 +49,12 @@ fn every_later_entry_names_a_case() {
 }
 
 /// Every module and name error code of `lang.md` section 8 that a file can
-/// raise. LUS1012 is a label's, which `compiler/tests/elab/` covers, and
-/// LUS1013 is an error of the command line, which `cli.rs` covers.
+/// raise. LUS1012 is a label's, which `compiler/tests/elab/` covers. LUS1013
+/// is a file's for a name that is a file and a folder; its errors of the
+/// command line are `cli.rs`'s.
 const CODES: &[&str] = &[
     "LUS1002", "LUS1003", "LUS1004", "LUS1005", "LUS1006", "LUS1007", "LUS1009", "LUS1010",
-    "LUS1011",
+    "LUS1011", "LUS1013",
 ];
 
 #[test]

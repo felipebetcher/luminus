@@ -767,6 +767,129 @@ fn a_path_from_a_root_name_that_reaches_a_file_is_an_edge() {
 }
 
 #[test]
+fn a_name_that_is_a_file_and_a_folder_is_refused_at_the_path() {
+    let files = [
+        ("src/vec.lus", "pub inner = Type;\n"),
+        ("src/vec/inner.lus", ""),
+    ];
+    // Through the folder, and ending in the file: each path could mean the
+    // other, so each is the error, and no module is made for either file.
+    for main in ["b = src.vec.inner;\n", "v = src.vec;\n"] {
+        let mut all = files.to_vec();
+        all.push(("src/main.lus", main));
+        let session = src(&all, &["src/main.lus"]);
+        let diag = only(&session);
+        assert_eq!(diag.code.to_string(), "LUS1013", "{main}");
+        assert_eq!(
+            diag.message,
+            "a name is a file or a folder, not both: `src.vec` is `src/vec.lus` and the folder `src/vec`"
+        );
+        assert_eq!(pointed(&session, diag), "src.vec");
+        assert_eq!(field(diag, "file"), vec!["src/vec.lus"]);
+        assert_eq!(field(diag, "directory"), vec!["src/vec"]);
+        assert_eq!(because(&session, "src.main"), "src.vec");
+        assert_eq!(
+            names(&session),
+            vec!["std.prelude", "std.machine", "src.main"]
+        );
+    }
+}
+
+#[test]
+fn a_folder_that_holds_no_module_is_no_folder_beside_a_file() {
+    // `vec/push.lus` is a directory: it is no file, the path is tried with
+    // one name less, and `vec` holds no module, so `vec.lus` is the one
+    // thing `vec` names.
+    let session = src(
+        &[
+            ("src/vec.lus", "pub push = Type;\n"),
+            ("src/vec/push.lus/notes.txt", ""),
+            ("src/main.lus", "b = src.vec.push;\n"),
+        ],
+        &["src/main.lus"],
+    );
+    assert!(codes(&session).is_empty(), "{:?}", codes(&session));
+    assert_eq!(
+        imports(&session, "src.main"),
+        vec!["std.prelude", "std.machine", "src.vec"]
+    );
+}
+
+#[test]
+fn a_directory_named_like_a_file_is_no_file() {
+    let session = src(
+        &[
+            ("src/weird.lus/notes.txt", ""),
+            ("src/main.lus", "a = src.weird;\n"),
+        ],
+        &["src/main.lus"],
+    );
+    let diag = only(&session);
+    assert_eq!(diag.code.to_string(), "LUS1002");
+    assert_eq!(diag.message, "`src` has no `weird`");
+}
+
+#[test]
+fn a_root_name_that_is_also_a_name_of_the_prelude_heads_a_path() {
+    // As the head of a path the root wins, so `src.m.x` is an edge.
+    let session = src(
+        &[
+            ("lib/prelude.lus", "pub src = Type;\n"),
+            ("src/m.lus", "pub x = Type;\n"),
+            ("src/main.lus", "a = src.m.x;\nb = src;\n"),
+        ],
+        &["src/main.lus"],
+    );
+    assert!(codes(&session).is_empty(), "{:?}", codes(&session));
+    assert_eq!(
+        imports(&session, "src.main"),
+        vec!["std.prelude", "std.machine", "src.m"]
+    );
+}
+
+#[test]
+fn a_name_a_pattern_on_a_module_does_not_bind_hides_no_root() {
+    // `nothere` is no field of `std.m`, and `v` is no module, so neither
+    // pattern binds `src`, and `src.m.x` is a path from the root.
+    let mut session = src(
+        &[
+            ("lib/m.lus", "pub x = Type;\n"),
+            ("src/m.lus", "pub x = Type;\n"),
+            (
+                "src/main.lus",
+                "(nothere = src) = std.m;\nv = Type;\n(x = src) = v;\na = src.m.x;\n",
+            ),
+        ],
+        &["src/main.lus"],
+    );
+    // The graph has no error of its own, and the errors of the patterns are
+    // the items', once, when they are built.
+    assert!(codes(&session).is_empty(), "{:?}", codes(&session));
+    assert_eq!(
+        imports(&session, "src.main"),
+        vec!["std.prelude", "std.machine", "std.m", "src.m"]
+    );
+    crate::items::collect(&mut session);
+    assert_eq!(codes(&session), vec!["LUS1004", "LUS0005"]);
+}
+
+#[test]
+fn a_name_a_pattern_on_a_module_binds_hides_a_root() {
+    let session = src(
+        &[
+            ("lib/m.lus", "pub y = Type;\n"),
+            ("src/main.lus", "(y = src) = std.m;\na = src.ghost;\n"),
+        ],
+        &["src/main.lus"],
+    );
+    assert!(codes(&session).is_empty(), "{:?}", codes(&session));
+    assert_eq!(
+        imports(&session, "src.main"),
+        vec!["std.prelude", "std.machine", "std.m"]
+    );
+}
+
+#[test]
 fn the_roots_are_kept_by_name_in_the_order_they_were_given() {
     let session = run(&[], &[("app", "./src/")], &[]);
     assert_eq!(

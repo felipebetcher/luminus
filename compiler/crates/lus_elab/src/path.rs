@@ -28,7 +28,7 @@ use crate::ctx::{Ctx, LocalKind};
 use crate::error::{Elab, ElabError};
 use crate::expr::infer;
 use crate::memory_path;
-use crate::names::{self, PathHead};
+use crate::names;
 use crate::opened;
 
 /// How deep a chain of projections may go while it is read back. The parser
@@ -139,16 +139,12 @@ fn path_base(ctx: &mut Ctx, base: ExprId) -> Elab<(TermId, Value)> {
     infer(ctx, base)
 }
 
-/// Whether an expression is the name of a module. A path on one is a name and
-/// no field, which `expr.rs` settles.
+/// Whether an expression names a module: a name bound to one, a path from a
+/// root such as `std.vec`, or a field of a module that is itself a module
+/// (`lang.md` 2.9). A path on one is a name and no field, which `expr.rs`
+/// settles.
 fn names_a_module(ctx: &mut Ctx, base: ExprId) -> Elab<bool> {
-    let Expr::Name(name) = ctx.expr(base) else {
-        return Ok(false);
-    };
-    Ok(matches!(
-        names::resolve_head(ctx, name)?,
-        PathHead::Module(_)
-    ))
+    Ok(names::module_of(ctx, base)?.is_some())
 }
 
 /// The field of that name, or LUS2011 with the fields the type does have.

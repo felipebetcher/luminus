@@ -59,13 +59,13 @@ codes! {
     /// A definition that is `pub` where its declaration is not, or the reverse.
     PUB_DISAGREES = 1009, "a definition and its forward declaration disagree on pub";
     /// A module where a type is asked: a module has no type that can be written.
-    MODULE_WHERE_A_TYPE_IS_ASKED = 1010, "a module where a type is asked";
+    MODULE_WHERE_A_TYPE_IS_ASKED = 1010, "a module or a root where a type or a value is asked";
     /// The type of a `pub` definition or constructor that mentions a private one.
     PUB_SIGNATURE_MENTIONS_A_PRIVATE_NAME = 1011, "a `pub` signature mentions a private name";
     /// A label after `function`, `type` or `loop` that nothing nested mentions.
     LABEL_NEVER_MENTIONED = 1012, "a label is never mentioned";
     /// Two roots of the command line with one name, or one directory named twice.
-    ROOTS_CLASH = 1013, "two roots with one name, or one directory under two names";
+    ROOTS_CLASH = 1013, "a root that is not a directory, two roots with one name, one directory under two names, or a name that is a file and a folder";
     /// A term whose type is not the one its place asks for.
     TYPE_MISMATCH = 2001, "type mismatch";
     /// A term whose type the elaborator could not work out.

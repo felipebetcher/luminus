@@ -211,7 +211,7 @@ fn two_roots_of_one_name_are_refused_at_the_command_line() {
         assert_eq!(
             err,
             format!(
-                "error[LUS1013]: two roots with one name, or one directory under two names: \
+                "error[LUS1013]: a root that is not a directory, two roots with one name, one directory under two names, or a name that is a file and a folder: \
                  `--root {one}` and `--root {two}`\n"
             ),
             "{command:?}"
@@ -248,6 +248,72 @@ fn one_directory_under_two_names_is_refused_at_the_command_line() {
         &dir.join("lib").to_string_lossy(),
     ]);
     assert_eq!(status, 0, "{err}");
+}
+
+#[test]
+fn a_root_that_is_no_directory_is_refused_at_the_command_line() {
+    let dir = scratch("root_is_no_directory");
+    write_lib(&dir.join("lib"));
+    write(&dir.join("main.lus"), b"x = Type;\n");
+    let std = format!("std={}", dir.join("lib").display());
+    let main = dir.join("main.lus").to_string_lossy().into_owned();
+    let gone = dir.join("gone").to_string_lossy().into_owned();
+    // A root that is not there, and a root that is a file.
+    for (dir_of_root, what) in [(gone.as_str(), "missing"), (main.as_str(), "a file")] {
+        let root = format!("app={dir_of_root}");
+        let (status, out, err) = call(&["check", "--root", &std, "--root", &root, &main]);
+        assert_eq!(status, 2, "{what}: {err}");
+        assert!(out.is_empty(), "{what}: {out}");
+        assert_eq!(
+            err,
+            format!(
+                "error[LUS1013]: a root that is not a directory, two roots with one name, one directory under two names, or a name that is a file and a folder: \
+                 a root is a directory: `--root {root}` is not one\n"
+            ),
+            "{what}"
+        );
+    }
+}
+
+#[test]
+fn the_errors_of_the_roots_are_one_json_object_each() {
+    let dir = scratch("roots_in_json");
+    write_lib(&dir.join("lib"));
+    write(&dir.join("main.lus"), b"x = Type;\n");
+    let std = format!("std={}", dir.join("lib").display());
+    let again = format!("std={}", dir.join("lib").display());
+    let gone = format!("app={}", dir.join("gone").display());
+    let main = dir.join("main.lus").to_string_lossy().into_owned();
+    let (status, out, err) = call(&[
+        "check", "--format", "json", "--root", &std, "--root", &gone, "--root", &again, &main,
+    ]);
+    assert_eq!(status, 2, "{err}");
+    assert!(err.is_empty(), "{err}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 2, "{out}");
+    for line in &lines {
+        assert!(
+            line.starts_with("{\"code\": \"LUS1013\", \"error\": "),
+            "{line}"
+        );
+        assert!(line.ends_with(", \"notes\": []}"), "{line}");
+    }
+    let first = lines.first().copied().unwrap_or_default();
+    assert!(first.contains("a root is a directory"), "{first}");
+    assert!(
+        first.contains(&format!(
+            "\"directory\": \"{}\"",
+            dir.join("gone").display()
+        )),
+        "{first}"
+    );
+    let second = lines.get(1).copied().unwrap_or_default();
+    assert!(
+        second.contains(&format!(
+            "\"message\": \"`--root {std}` and `--root {again}`\""
+        )),
+        "{second}"
+    );
 }
 
 #[test]

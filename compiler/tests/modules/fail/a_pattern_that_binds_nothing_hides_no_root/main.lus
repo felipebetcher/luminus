@@ -1,0 +1,10 @@
+// A pattern binding at the top level that is an error binds nothing, so
+// `case` after it is still the root and `case.m.T` reaches `m.lus`.
+
+(nothere = case) = case.m;   //~ ERROR LUS1004
+
+v = Type;
+
+(T = case) = v;   //~ ERROR LUS0005
+
+x = case.m.T;

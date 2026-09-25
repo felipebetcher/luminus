@@ -1,0 +1,10 @@
+// A path goes through a module to a value and then to a field of that
+// value, whether the module is reached from the root, through a name bound
+// to a module, or through a module that is a field of another.
+
+q = case.m1.t.x;
+l = case.lib;
+r = l.m1.t.x;
+m = case.m1;
+s = m.t.x;
+u = case.lib.m1.t.x;

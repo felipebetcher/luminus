@@ -1,0 +1,3 @@
+// The module the patterns take names from.
+
+pub T = Type;

@@ -1,0 +1,6 @@
+// A default is part of the signature of a `pub` function, so it mentions
+// `pub` names only.
+
+Secret = type { Hidden };
+
+pub f = function (T: 0 Type = Secret) -> Type { Type };   //~ ERROR LUS1011

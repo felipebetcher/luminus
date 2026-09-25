@@ -1,0 +1,14 @@
+error[LUS1010]: a module where a type is asked: `case` is a root: a root is the head of a path, not a value
+ --> compiler/tests/modules/fail/a_root_as_a_value/main.lus:4:5
+  |
+4 | g = case;   //~ ERROR LUS1010
+  |     ^^^^
+  = root: case
+
+error[LUS1010]: a module where a type is asked: `case` is a root: a root is the head of a path, not a value
+ --> compiler/tests/modules/fail/a_root_as_a_value/main.lus:7:9
+  |
+7 |     v = case;   //~ ERROR LUS1010
+  |         ^^^^
+  = root: case
+2 errors

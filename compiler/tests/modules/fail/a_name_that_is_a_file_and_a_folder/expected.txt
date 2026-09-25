@@ -1,0 +1,10 @@
+error[LUS1013]: two roots with one name, or one directory under two names: a name is a file or a folder, not both: `case.vec` is `compiler/tests/modules/fail/a_name_that_is_a_file_and_a_folder/vec.lus` and the folder `compiler/tests/modules/fail/a_name_that_is_a_file_and_a_folder/vec`
+ --> compiler/tests/modules/fail/a_name_that_is_a_file_and_a_folder/main.lus:5:5
+  |
+5 | b = case.vec.inner;   //~ ERROR LUS1013
+  |     ^^^^^^^^
+  = path: case.vec
+  = file: compiler/tests/modules/fail/a_name_that_is_a_file_and_a_folder/vec.lus
+  = directory: compiler/tests/modules/fail/a_name_that_is_a_file_and_a_folder/vec
+not checked: case.main (imports case.vec)
+1 error

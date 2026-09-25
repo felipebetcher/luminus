@@ -1,0 +1,5 @@
+// `vec` is the file `vec.lus` and the folder `vec`, so `case.vec.inner`
+// could be a field of the one or a file of the other. A name under a root
+// is one or the other.
+
+b = case.vec.inner;   //~ ERROR LUS1013

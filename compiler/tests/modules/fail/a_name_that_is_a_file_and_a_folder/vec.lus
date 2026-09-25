@@ -1,0 +1,3 @@
+// A file whose name is also the name of a folder beside it.
+
+pub push = Type;

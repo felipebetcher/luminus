@@ -1,0 +1,3 @@
+// A module in the folder that has the name of the file `vec.lus`.
+
+pub inner = Type;

@@ -20,6 +20,7 @@ use std::io::Write;
 use lus_core::ids::GlobalId;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Diagnostic, sort};
+use lus_diag::json::quoted;
 use lus_diag::source::SourceMap;
 use lus_elab::top::{Elaboration, elaborate};
 use lus_elab::{DiskFiles, ModuleState, Session, collect, load, root_clash};
@@ -155,7 +156,11 @@ fn panic_reason(panic: &(dyn std::any::Any + Send)) -> String {
 
 /// One command, on the thread that has the stack for it.
 fn work(command: Command, settings: Settings, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
-    if let Some(status) = refuse_roots(roots_of(&command), err) {
+    let format = match &command {
+        Command::Check(check) => check.format,
+        _ => Format::Text,
+    };
+    if let Some(status) = refuse_roots(roots_of(&command), format, out, err) {
         return status;
     }
     match command {
@@ -190,25 +195,80 @@ fn roots_of(command: &Command) -> &[Root] {
     }
 }
 
-/// LUS1013 when two roots have one name or one directory: a path from a root
-/// has to say which directory it means (`lang.md` 2.9). It is an error of the
-/// command line, so the run ends there with the status of a wrong use.
-fn refuse_roots(roots: &[Root], err: &mut dyn Write) -> Option<u8> {
-    let clash = root_clash(&DiskFiles, roots)?;
-    let shown = |at: usize| {
-        roots
-            .get(at)
-            .map_or_else(String::new, |(name, dir)| format!("`--root {name}={dir}`"))
-    };
-    let _ = writeln!(
-        err,
-        "error[{}]: {}: {} and {}",
-        codes::ROOTS_CLASH,
-        codes::title(codes::ROOTS_CLASH),
-        shown(clash.first),
-        shown(clash.second)
-    );
+/// LUS1013 for each root that is not a directory, and for each root that has
+/// the name or the directory of an earlier one: a path from a root has to say
+/// which directory it means (`lang.md` 2.9). These are errors of the command
+/// line, so the run ends there with the status of a wrong use. The JSON form
+/// writes one object for each on standard output, where the errors of a run
+/// go, and the text form one line for each on standard error.
+fn refuse_roots(
+    roots: &[Root],
+    format: Format,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Option<u8> {
+    let found = root_errors(roots);
+    if found.is_empty() {
+        return None;
+    }
+    let title = codes::title(codes::ROOTS_CLASH);
+    for (message, data) in &found {
+        match format {
+            Format::Text => {
+                let _ = writeln!(err, "error[{}]: {title}: {message}", codes::ROOTS_CLASH);
+            }
+            Format::Json => {
+                let fields: Vec<String> = data
+                    .iter()
+                    .map(|(key, value)| format!("{}: {}", quoted(key), quoted(value)))
+                    .collect();
+                let _ = writeln!(
+                    out,
+                    "{{\"code\": {}, \"error\": {}, \"message\": {}, \"data\": {{{}}}, \"notes\": []}}",
+                    quoted(&codes::ROOTS_CLASH.to_string()),
+                    quoted(title),
+                    quoted(message),
+                    fields.join(", ")
+                );
+            }
+        }
+    }
     Some(2)
+}
+
+/// One error of the roots of the command line: its message and its data, in
+/// the order the data is printed.
+type RootError = (String, Vec<(&'static str, String)>);
+
+/// The errors of the roots, in the order they were given: a root that is not
+/// a directory, and a root that clashes with the first earlier one it
+/// clashes with.
+fn root_errors(roots: &[Root]) -> Vec<RootError> {
+    let shown = |(name, dir): &Root| format!("`--root {name}={dir}`");
+    let mut found = Vec::new();
+    for (at, root) in roots.iter().enumerate() {
+        let (name, dir) = root;
+        if !std::fs::metadata(dir).is_ok_and(|meta| meta.is_dir()) {
+            found.push((
+                format!("a root is a directory: {} is not one", shown(root)),
+                vec![("root", name.clone()), ("directory", dir.clone())],
+            ));
+        }
+        let earlier = roots.iter().take(at).find(|other| {
+            let pair = [(*other).clone(), root.clone()];
+            root_clash(&DiskFiles, &pair).is_some()
+        });
+        if let Some(other) = earlier {
+            found.push((
+                format!("{} and {}", shown(other), shown(root)),
+                vec![
+                    ("first", format!("{}={}", other.0, other.1)),
+                    ("second", format!("{name}={dir}")),
+                ],
+            ));
+        }
+    }
+    found
 }
 
 /// Prints the usage and gives the exit status of a wrong use.

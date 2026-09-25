@@ -1,0 +1,17 @@
+error[LUS1004]: unknown name: `m` has no `nothere`
+ --> compiler/tests/modules/fail/a_pattern_that_binds_nothing_hides_no_root/main.lus:4:2
+  |
+4 | (nothere = case) = case.m;   //~ ERROR LUS1004
+  |  ^^^^^^^
+  = name: nothere
+  = where: case.m
+
+error[LUS0005]: a statement that is not allowed here: a pattern binding at the top level takes names from a module
+ --> compiler/tests/modules/fail/a_pattern_that_binds_nothing_hides_no_root/main.lus:8:1
+  |
+8 | (T = case) = v;   //~ ERROR LUS0005
+  | ^^^^^^^^^^^^^^^
+  = what: a pattern binding on a value
+note: bind a module, or take the value apart inside a body
+ --> compiler/tests/modules/fail/a_pattern_that_binds_nothing_hides_no_root/main.lus:8:1
+2 errors

@@ -1,0 +1,5 @@
+// The label of a `type` is in scope in its constructors only, so `case`
+// in a parameter is the root and reaches `m.lus`, and `case` in a
+// constructor is the type itself.
+
+S = type case (p: case.m.T) { Leaf, Node(next: case(p)) };

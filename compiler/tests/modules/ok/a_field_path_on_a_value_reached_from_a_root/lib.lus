@@ -1,0 +1,3 @@
+// A module that gives `m1` as a field of its own.
+
+pub m1 = case.m1;

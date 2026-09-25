@@ -1,0 +1,9 @@
+// A parameter of a lambda and a parameter of a `type` named `case` hide the
+// root where they are in scope, so each `case.inner` is a field path on
+// that parameter, and no path into the root.
+
+Box = type { pub Pack(inner: Type) };
+
+a: function (x: Box) -> Type = function (case) { case.inner };
+
+T = type (case: Box) { Mk(x: case.inner) };

@@ -293,6 +293,24 @@ fn an_item_hides_a_name_of_the_prelude() {
 }
 
 #[test]
+fn a_bare_name_that_is_a_root_and_a_name_of_the_prelude_is_the_prelude_s() {
+    // As a bare name the prelude wins; as the head of a path the root does,
+    // which the graph covers.
+    let mut session = run(
+        &[
+            ("lib/prelude.lus", "pub src = Type;\n"),
+            ("src/main.lus", "b = src;\n"),
+        ],
+        &["src/main.lus"],
+    );
+    assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
+    assert_eq!(
+        find(&mut session, "src.main", 1, "src"),
+        Some("std.prelude.src".to_string())
+    );
+}
+
+#[test]
 fn a_name_bound_from_a_module_hides_a_name_of_the_prelude() {
     let mut session = run(
         &[
