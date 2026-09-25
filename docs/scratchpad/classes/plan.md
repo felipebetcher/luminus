@@ -429,7 +429,8 @@ records the WP's state in section 7 with its commit.
 | F2 | done (41702e9); two E3b programs wait in the orchestrator's scratchpad for `holes/ok` |
 | F3 | done |
 | R1 | done |
-| K2a K3 E1a M1 | running |
+| K2a | committed, in review; three check/fail expectations change (a_binding_that_is_needed_many_times, a_catch_all_name_used_twice, an_owned_name_passed_to_a_copyable_parameter) at the merge that un-LATERs them |
+| K3 E1a M1 | running |
 | D8 | running |
 | K1 | done; `GlobalKind::Axiom` stays until K2b; tuple classes convert like `PiClass`; defaults are evaluated when a telescope opens (E1a to keep in mind); the kernel and the backend ignore `PiClass` until K3 and B2 |
 | B1 | done; the alloca rule is strict dominance; a slot address may be stored; a slot address stored in heap memory is the checker's to refuse (LUS4013) |
