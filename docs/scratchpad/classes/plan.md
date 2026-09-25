@@ -421,7 +421,9 @@ records the WP's state in section 7 with its commit.
 | S1 | done |
 | S2 | done |
 | S4 | committed dc8ba11 and f20f457, in review; `lus check` on the tree: 51 LUS9001, 20 LUS2008 (E2), 4 LUS1004 (M1) |
-| F1 F2 F3 | running |
+| F1 | done (f26bf7c) |
+| F2 F3 | running |
+| K2a K3 | running |
 | K1 | done; `GlobalKind::Axiom` stays until K2b; tuple classes convert like `PiClass`; defaults are evaluated when a telescope opens (E1a to keep in mind); the kernel and the backend ignore `PiClass` until K3 and B2 |
 | B1 | done; the alloca rule is strict dominance; a slot address may be stored; a slot address stored in heap memory is the checker's to refuse (LUS4013) |
 | D1 | draft done |
