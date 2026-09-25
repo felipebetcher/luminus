@@ -1,10 +1,10 @@
 // `Rose` is the type being defined, and it stands in an argument of itself.
-// The positivity rule of lang.md 2.4 answers yes for `TypeCon(d, args)` with `d` in
-// `selves` only when no member occurs in `args`, since nothing is known yet
-// about how `d` uses that parameter. The reason is "in a parameter of `D`,
-// which is being defined". A field of type `Rose(T)` would be fine. The
-// marker is on the field's type.
+// The positivity rule of lang.md 2.4 answers yes for an application of a
+// member of the types being defined only when no member occurs in its
+// arguments, since nothing is known yet about how it uses that parameter. The
+// reason is "in a parameter of `Rose`, which is being defined". A field of
+// type `Self(T)` would be fine. The marker is on the field's type.
 
-Rose = type Rose(T: Type) {
-    node(* kids: Rose(Rose(T)));   //~ ERROR LUS5004
+Rose = type (T: Type) {
+    Node(kids: Self(Self(T))),   //~ ERROR LUS5004
 };

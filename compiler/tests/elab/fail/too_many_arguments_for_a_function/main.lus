@@ -1,5 +1,5 @@
-// `add` has two explicit parameters (prelude.lus) and this call gives three.
-// There is no partial application and no extra argument (lang.md 2.3), so
-// The checker reports LUS2008. The marker is on the call.
+// `add` has two positional binders (prelude.lus) and this call gives three.
+// There is no partial application and no extra argument (lang.md 2.3), so the
+// checker reports LUS2008. The marker is on the call.
 
-bad: Nat = add(zero, zero, zero);   //~ ERROR LUS2008
+bad: Nat = add(.Zero, .Zero, .Zero);   //~ ERROR LUS2008

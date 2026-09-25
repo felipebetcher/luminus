@@ -1,8 +1,0 @@
-error[LUS2005]: cannot decide whether a constructor fits: the checker cannot decide whether `le_refl` fits: no rule settles `0` = `add(a, b)`; move the `match` into a helper function that takes the index as a parameter
- --> compiler/tests/elab/fail/an_index_that_is_a_stuck_call/main.lus:8:11
-  |
-8 |     match proof {   //~ ERROR LUS2005
-  |           ^^^^^
-  = constructor: le_refl
-  = equation: `0` = `add(a, b)`
-1 error

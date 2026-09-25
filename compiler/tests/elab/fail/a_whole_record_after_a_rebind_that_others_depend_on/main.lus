@@ -1,18 +1,17 @@
-// A use of a record as a whole is its constructor applied to the fields as they
-// are now, checked in one go, so the error stands at that use (lang.md 2.10).
-// `tag` speaks of `width`, and the rebind gave `width` another value, so the
-// field that was kept no longer fits. The marker is on the whole use.
+// A write to a field has to leave the fields after it well typed (cells.md
+// C2). `tag` speaks of `width`, and the write gives `width` another value, so
+// the `tag` that was kept no longer fits, and the error says that `tag`
+// depends on `width` and that `s` is taken apart to change both. The marker is
+// on the write.
 
-Sized = type Sized(n: u64) {
-    sized;
-};
+Sized = type (n: u64) { Sized };
 
 Slot = type {
-    slot(* width: u64, tag: Sized(width));
+    Slot(width: u64, tag: Sized(width)),
 };
 
-bad = function (* n: u64, * m: u64) -> Slot {
-    s: Slot = slot(n, sized);
-    s.width = m;
-    s;   //~ ERROR LUS2001
+bad = function (n: u64, m: u64) -> Slot {
+    s: Slot = .Slot(width = n, tag = .Sized);
+    s.width = m;   //~ ERROR LUS4007
+    s
 };

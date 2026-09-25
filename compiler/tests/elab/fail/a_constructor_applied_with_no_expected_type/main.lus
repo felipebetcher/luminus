@@ -1,6 +1,6 @@
-// The head of a call is read as a constructor only when an expected type has
-// one of that name (lang.md 2.3). Here the definition
-// declares no type, so `some` is looked up as an ordinary name and the checker
-// reports LUS2004. The marker is on the call.
+// A constructor takes its type from where it is used (match.md M5). Here the
+// definition declares no type, so nothing gives `.Some` its type, and
+// LUS2025 says to write `Option.Some` or to declare the type of the
+// definition. The marker is on the constructor.
 
-bad = some(zero);   //~ ERROR LUS2004
+bad = .Some(value = .Zero);   //~ ERROR LUS2025

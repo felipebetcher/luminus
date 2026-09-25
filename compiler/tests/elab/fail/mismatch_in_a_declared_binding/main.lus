@@ -1,8 +1,8 @@
-// `x: T = e;` elaborates `T` first and checks `e` against it.
-// `Unit` is a type, so its type is `Type` and not `Nat` (lang.md 2.7). The
-// marker is on the binding, where the value stands.
+// `x: T = e;` elaborates `T` first and checks `e` against it. `Unit` is a type,
+// so its type is a sort and not `Nat` (lang.md 2.7). The marker is on the
+// binding, where the value stands.
 
-bad = function (* n: Nat) -> Nat {
+bad = function (n: Nat) -> Nat {
     x: Nat = Unit;   //~ ERROR LUS2001
-    n;
+    n
 };

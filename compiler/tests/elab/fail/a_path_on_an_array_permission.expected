@@ -1,8 +1,0 @@
-error[LUS2011]: a value has no such field: the field `first` has no path in memory: an `ArrayPerm` has no fields, and its cells are reached with `at`
-  --> compiler/tests/elab/fail/a_path_on_an_array_permission/main.lus:10:16
-   |
-10 |     one = perm.first;   //~ ERROR LUS2011
-   |                ^^^^^
-   = name: first
-   = reason: an `ArrayPerm` has no fields, and its cells are reached with `at`
-1 error

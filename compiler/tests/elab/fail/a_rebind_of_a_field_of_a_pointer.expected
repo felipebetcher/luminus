@@ -1,8 +1,0 @@
-error[LUS2011]: a value has no such field: a rebind never writes through an address, and `next` is one: what the cell holds is written through a permission over it
-  --> compiler/tests/elab/fail/a_rebind_of_a_field_of_a_pointer/main.lus:11:9
-   |
-11 |     ptr.next = null();   //~ ERROR LUS2011
-   |         ^^^^
-   = name: next
-   = reason: what the cell holds is written through a permission over it
-1 error

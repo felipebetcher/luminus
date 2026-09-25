@@ -1,15 +1,15 @@
-// An argument is counted at the scale times the mark of the binder it goes
-// to (lang.md 1.1), and `twice` takes its parameter at `*`. So one call
-// already counts `heap` at `*`, which does not fit `1`: a caller cannot
-// promise that a value it owns may be used any number of times. The marker
-// is on the use.
+// `T: * Type` is the set of types of class `*` (marks.md R3), and `twice` may
+// use its `x` any number of times. The call finds `T` from `heap`, and `Heap`
+// is of class `1`: a caller cannot promise that a value it owns may be used any
+// number of times, so the class argument does not fit and the call is LUS2019.
+// The marker is on the call.
 
-import memory (Heap);
+Heap = std.memory.Heap;
 
-twice = function (* heap: Heap) -> Heap {
-    heap;
+twice = function (T: * Type, x: T) -> T {
+    x
 };
 
-bad = function (1 heap: Heap) -> Heap {
-    twice(heap);   //~ ERROR LUS4001
+bad = function (heap: Heap) -> Heap {
+    twice(x = heap)   //~ ERROR LUS2019
 };

@@ -1,5 +1,6 @@
-// A tuple value is positional and its fields are matched to the telescope of
-// the tuple type as the arguments of a call are (lang.md 2.13). The
-// type has two fields and the value gives three. The marker is on the value.
+// A tuple value is matched to the telescope of the tuple type as the arguments
+// of a call are (lang.md 2.13). This tuple type is erased, so its entries are
+// positional. The type has two fields and the value gives three. The marker is
+// on the value.
 
-bad: tuple (* first: Nat, * second: Nat) = (zero, zero, zero);   //~ ERROR LUS2008
+bad: (first: Nat, second: Nat) = (.Zero, .Zero, .Zero);   //~ ERROR LUS2008

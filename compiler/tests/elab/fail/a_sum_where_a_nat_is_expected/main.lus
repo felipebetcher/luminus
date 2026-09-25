@@ -3,6 +3,6 @@
 // it through `nat`. The marker is on the operator, whose value is compared with
 // the declared result.
 
-bad = function (* a: u64, * b: u64) -> Nat {
-    a + b;   //~ ERROR LUS2001
+bad = function (a: u64, b: u64) -> Nat {
+    a + b   //~ ERROR LUS2001
 };

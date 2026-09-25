@@ -1,15 +1,18 @@
 // Each call goes down on one parameter and stands still on the other, so
-// neither choice works. The parameters are tried in order (lang.md 2.8), `a`
-// first and then `b`, and the error stands at the first call that fails for
-// the last choice tried, which is `b`: `bad(b1, b)` passes `b` itself at
-// `b`'s position. The second call fails for `b` as well, one line later.
+// neither is a parameter every call passes a piece of (lang.md 2.8), and
+// neither measure the checker tries, `a` then `b`, goes down at both calls
+// (recursion.md S5). The error stands at the first call that fails for the
+// last measure tried, which is `b`: `self(b1, b)` passes `b` itself at `b`'s
+// position.
 
-bad = function bad(* a: Nat, * b: Nat) -> Nat {
+bad = function (a: Nat, b: Nat) -> Nat {
     match a {
-        zero => match b {
-            zero => zero,
-            succ(b1) => bad(b1, b),   //~ ERROR LUS5001
-        },
-        succ(a1) => bad(a, a1),
-    };
+        .Zero {
+            match b {
+                .Zero { .Zero }
+                .Succ(b1) { self(b1, b) }   //~ ERROR LUS5005
+            }
+        }
+        .Succ(a1) { self(a, a1) }
+    }
 };

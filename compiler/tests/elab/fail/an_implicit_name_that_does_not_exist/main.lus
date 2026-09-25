@@ -1,8 +1,8 @@
-// Only an implicit parameter is passed by name (lang.md 2.3). `length` has
-// one, `T`, and `U` is no parameter of it, so the checker reports LUS2009 and
-// lists the implicit names. The positional arguments are right, so this is
+// A binder given by name has to be a binder of the callee (labels.md N4).
+// `length` has `T` and `items`, and `U` is neither, so LUS2009 says that `U`
+// is not a binder of `length`. The positional argument is right, so this is
 // the only mistake. The marker is on the call.
 
-empty: List(Nat) = nil;
+empty: List(Nat) = .Nil;
 
-bad: Nat = length(empty, U: Nat);   //~ ERROR LUS2009
+bad: Nat = length(empty, U = Nat);   //~ ERROR LUS2009

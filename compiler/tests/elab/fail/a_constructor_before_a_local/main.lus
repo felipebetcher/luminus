@@ -1,8 +1,9 @@
-// A name is looked up among the constructors of the expected type before the
-// locals (lang.md 2.3). `some` is a constructor of `Option`
-// and has one field, so a bare `some` is a missing field, even though the
-// parameter of that name would have fit. The marker is on the use.
+// The dot says that `.Some` is a constructor of the expected type, whatever
+// the locals are named (match.md M5): the parameter `Some` would have fit, and
+// the dot does not reach it. `.Some` has one runtime field, `value`, which a
+// call names and never leaves out, so the bare constructor is the error
+// "missing `value = ...`" (labels.md N3). The marker is on the use.
 
-bad = function (* some: Option(Nat)) -> Option(Nat) {
-    some;   //~ ERROR LUS2008
+bad = function (Some: Option(u64)) -> Option(u64) {
+    .Some   //~ ERROR LUS2020
 };

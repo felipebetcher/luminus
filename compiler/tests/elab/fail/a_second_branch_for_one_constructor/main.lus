@@ -1,12 +1,11 @@
 // A `match` gives one branch to each constructor (lang.md 2.6). The second
-// branch for `zero` can never be taken: the first one already covers it.
-// The marker is on the second branch, and LUS2003 points
-// back at the first.
+// branch for `.Zero` can never be taken: the first one already covers it. The
+// marker is on the second branch, and LUS2003 points back at the first.
 
-bad = function (* n: Nat) -> Nat {
+bad = function (n: Nat) -> Nat {
     match n {
-        zero => zero,
-        succ(p) => zero,
-        zero => zero,   //~ ERROR LUS2003
-    };
+        .Zero { .Zero }
+        .Succ(p) { .Zero }
+        .Zero { .Zero }   //~ ERROR LUS2003
+    }
 };

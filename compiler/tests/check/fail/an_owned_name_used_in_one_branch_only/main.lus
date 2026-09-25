@@ -1,14 +1,14 @@
-// The branches of a `match` are counted apart and joined leaf by leaf, and
-// two different counts give `Many` (lang.md 1.1). `heap` is used once under
-// `yes` and not at all under `no`, so it comes out `*` and does not fit `1`.
-// The error names the branch where it is not used (lang.md 2.6), so the
-// marker is on the `no` branch.
+// The branches of a `match` are counted apart and joined leaf by leaf, and two
+// different counts give `Many` (lang.md 1.1). `heap` is used once under `.Yes`
+// and not at all under `.No`, so it comes out `*` and does not fit `1`. The
+// error names the branch where it is not used (lang.md 2.6), so the marker is
+// on the `.No` branch.
 
-import memory (Heap);
+Heap = std.memory.Heap;
 
-bad = function (1 heap: Heap, * d: Dec(Eq(Nat, zero, zero))) -> Option(Heap) {
+bad = function (heap: Heap, d: Dec(Eq(.Zero, .Zero))) -> Option(Heap) {
     match d {
-        yes(_) => some(heap),
-        no(_) => none,   //~ ERROR LUS4001
-    };
+        .Yes { .Some(value = heap) }
+        .No { .None }   //~ ERROR LUS4001
+    }
 };

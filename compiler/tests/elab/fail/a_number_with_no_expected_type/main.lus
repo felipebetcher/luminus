@@ -1,7 +1,6 @@
 // A decimal literal is typed by the expected type (lang.md 2.11). This
-// definition declares no type, so the literal is in `infer` position and
-// there is nothing at all to take a type from, so it is LUS2002
-// and not a mismatch, because no type was written to compare it with. The
-// marker is on the literal.
+// definition declares no type, so there is nothing at all to take a type
+// from, and it is LUS2002 and not a mismatch, because no type was written to
+// compare it with. The marker is on the literal.
 
 bad = 3;   //~ ERROR LUS2002

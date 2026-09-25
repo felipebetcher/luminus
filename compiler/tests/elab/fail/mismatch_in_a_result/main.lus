@@ -1,8 +1,8 @@
 // The body of a function is checked against its result type (lang.md 2.5).
-// The value of a block is its last statement (lang.md 2.7), so
-// `Unit`, whose type is `Type`, is what is compared with `Nat`. The marker is
-// on that statement.
+// The value of a block is its last expression (blocks.md B2), so `Unit`, whose
+// type is a sort, is what is compared with `Nat`. The marker is on that
+// expression.
 
-bad = function (* n: Nat) -> Nat {
-    Unit;   //~ ERROR LUS2001
+bad = function (n: Nat) -> Nat {
+    Unit   //~ ERROR LUS2001
 };

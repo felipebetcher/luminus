@@ -1,10 +1,12 @@
-// `Copy` is declared with `axiom` (prelude.lus), so `Copy(Nat)` is a type the
-// checker knows nothing about and a `match` on one of its values is an error
-// (lang.md 2.2). LUS2013 says which of the two words
-// declared it. The marker is on the `match`.
+// `Proof` is a declared former, so `Proof(.Zero)` is a type the checker knows
+// nothing about beyond its declaration, and a `match` on one of its values is
+// an error (lang.md 2.2): a declared type is not an inductive type with no
+// constructors. The marker is on the `match`.
 
-bad = function (copy: Copy(Nat)) -> Nat {
-    match copy {   //~ ERROR LUS2013
-        _ => zero,
-    };
+extern Proof: function (n: Nat) -> 0 Type;
+
+bad = function (proof: Proof(.Zero)) -> Nat {
+    match proof {   //~ ERROR LUS2013
+        _ { .Zero }
+    }
 };

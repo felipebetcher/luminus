@@ -1,8 +1,0 @@
-error[LUS2009]: no implicit parameter of that name: `decreases` is no implicit parameter of a call of an `unbounded` loop
- --> compiler/tests/elab/fail/a_decrease_given_to_an_unbounded_loop/main.lus:8:17
-  |
-8 |         spin(n, decreases: less);   //~ ERROR LUS2009
-  |                 ^^^^^^^^^
-  = name: decreases
-  = implicit: 
-1 error

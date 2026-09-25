@@ -3,6 +3,6 @@
 // comparison does not fit: a `Dec` is taken apart with a binding with exits or
 // a `match`. The marker is on the operator, whose value is compared.
 
-bad = function (* a: u64, * b: u64) -> u64 {
-    a < b;   //~ ERROR LUS2001
+bad = function (a: u64, b: u64) -> u64 {
+    a < b   //~ ERROR LUS2001
 };

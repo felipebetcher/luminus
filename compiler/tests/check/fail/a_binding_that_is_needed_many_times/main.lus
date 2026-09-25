@@ -1,17 +1,15 @@
-// A binding carries no mark: the checker counts its uses and takes the
-// smallest mark that fits (lang.md 1.2). `held` is used twice, so
-// its mark is `*`, and its value is then counted at `*`. That makes `heap`
-// reach `*`, which does not fit `1`. A binding whose value is a path stands
-// for that path, so the error stands at the use that broke it, the second
-// `held`, and carries a note at the first use and one at the binding.
+// A binding has the class of its type (marks.md R6): `held` is a `Heap`, so it
+// is used exactly once. It is used twice here. A binding whose value is a path
+// stands for that path, so the error stands at the use that broke it, the
+// second `held`, and carries a note at the first use and one at the binding.
 
-import memory (Heap);
+Heap = std.memory.Heap;
 
-pair = function (1 first: Heap, 1 second: Heap) -> tuple (1 first: Heap, 1 second: Heap) {
-    (first, second);
+pair = function (first: Heap, second: Heap) -> (first: Heap, second: Heap) {
+    (first, second)
 };
 
-bad = function (1 heap: Heap) -> tuple (1 first: Heap, 1 second: Heap) {
+bad = function (heap: Heap) -> (first: Heap, second: Heap) {
     held = heap;
-    pair(held, held);   //~ ERROR LUS4001
+    pair(first = held, second = held)   //~ ERROR LUS4001
 };

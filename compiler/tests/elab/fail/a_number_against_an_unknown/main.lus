@@ -1,11 +1,11 @@
-// `T` of `to_many` is implicit (prelude.lus), and this definition declares no
-// type, so the type expected for the first argument is an unknown (lang.md 2.3).
-// A number waits for the other arguments, and here the second one is a hole, so
-// nothing ever says which type it will be. That is not a mismatch: the checker
-// reports LUS2002. The marker is on the
-// argument.
+// `T` of `same` is implicit: it occurs in the type of `x` (labels.md N4). This
+// definition declares no type, so the type expected for the argument is an
+// unknown (lang.md 2.3). A number waits for something else to fix the type,
+// and nothing here does. That is not a mismatch: the checker reports LUS2002.
+// The marker is on the argument.
 
-bad = to_many(
+same = 0 function (T: Type, x: T) -> T { x };
+
+bad = same(
     3,   //~ ERROR LUS2002
-    _,
 );

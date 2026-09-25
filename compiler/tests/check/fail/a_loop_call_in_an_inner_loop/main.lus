@@ -1,13 +1,13 @@
-// The body of an inner `Fix` is not a tail position of the outer loop
-// (lang.md 2.14). `outer(m)` is in tail position of `inner`, so it leaves
-// `inner` with that value, and the turn of `outer` would happen after
-// `inner` returned. The marker is on the call to `outer`; the call is in
-// tail position for `inner` and for nothing else.
+// An inner loop that is bound to a name is not in tail position: code after
+// it waits for its value (recursion.md S4). So a call of the outer loop's
+// label from inside it is no jump, and it is not in tail position of the
+// outer loop. The marker is on the call to `outer`.
 
-bad = function (* n: u64) -> u64 {
-    loop outer(n) unbounded {
-        loop inner(m: u64 = n) unbounded {
-            outer(m);   //~ ERROR LUS5002
+bad = function (n: u64) -> u64 {
+    loop outer (n) unbounded {
+        m = loop (m: u64 = n) unbounded {
+            outer(n = m)   //~ ERROR LUS5002
         };
-    };
+        m
+    }
 };

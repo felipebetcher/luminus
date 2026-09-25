@@ -1,7 +1,7 @@
 // `Big` is `Type` itself, so the type of `Big` lives one level above `Big`
 // (lang.md 1.4). Giving `same` the type `Big` and the value `Big` asks for
 // those two levels to be one, and the graph then has a cycle through a `<`.
-// LUS2006 stands at the origin of the first edge of the cycle, and every
-// edge of this one is made on the line below.
+// LUS2006 stands at the origin of the first edge of the cycle, and every edge
+// of this one is made on the line below.
 
-bad = { Big = Type; same: Big = Big; same; };   //~ ERROR LUS2006
+bad = { Big = Type; same: Big = Big; same };   //~ ERROR LUS2006

@@ -3,18 +3,15 @@
 // definition that may not end is never unfolded and never stands in a type).
 // A term in an erased position is only scanned for this, and the error names
 // the loop it comes from. The marker is on the binding whose type holds it.
-// The value of the binding mentions the loop only in an erased position, the
-// parameter of `wrap`, so nothing runs in it and the binding stays erased;
-// the `match` at the end reads nothing either (`Wrap` is a subsingleton). The
-// one thing this case reports is the loop in the type.
+// `Wrap` is of class `0`, so the binding is erased and the `match` at the end
+// reads nothing either (`Wrap` is a subsingleton). The one thing this case
+// reports is the loop in the type.
 
-Wrap = type Wrap(n: Nat) {
-    wrap;
-};
+Wrap = type (n: Nat) { Wrap };
 
-bad = function (* x: u64) -> u64 {
-    held: Wrap(loop spin() unbounded { spin(); }) = wrap;   //~ ERROR LUS5003
+bad = function (x: u64) -> u64 {
+    held: Wrap(loop () unbounded { self() }) = .Wrap;   //~ ERROR LUS5003
     match held {
-        wrap => x,
-    };
+        .Wrap { x }
+    }
 };

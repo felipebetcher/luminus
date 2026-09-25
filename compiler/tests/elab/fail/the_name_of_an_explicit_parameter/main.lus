@@ -1,6 +1,6 @@
-// `a` and `b` of `add` are explicit, and an explicit parameter has its
-// position: only an implicit one is passed by name (lang.md 2.3).
-// The two positional arguments are there, so `a:` is not a missing argument
-// but a name that may not be given. The marker is on the call.
+// `a` and `b` of `add` are positional: `add` is an erased callee, and neither
+// name occurs in a later binder or in the result (labels.md N4). A positional
+// binder is written by its value, never by name, so `a = .Zero` is LUS2020:
+// `add` takes its arguments by position. The marker is on the call.
 
-bad: Nat = add(zero, zero, a: zero);   //~ ERROR LUS2009
+bad: Nat = add(.Zero, .Zero, a = .Zero);   //~ ERROR LUS2020

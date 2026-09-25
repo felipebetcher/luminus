@@ -1,12 +1,12 @@
-// An argument by name is checked after the result
-// type and before the positional ones (lang.md 2.3). Both arguments of this
-// call are wrong: `T: n` gives a `Nat` where a `Type` is expected, and `Unit`
-// is a type where a `List` is expected. The named one is checked first, so
-// the marker is on it although it comes second in the source.
+// An argument by name is checked after the result type and before the
+// positional ones (lang.md 2.3). Both arguments of this call are wrong:
+// `T = n` gives a `Nat` where a `Type` is expected, and `Unit` is a type where
+// a `List` is expected. The one by name is checked first, so the marker is on
+// it although it comes second in the source.
 
-bad = function (* n: Nat) -> Nat {
+bad = function (n: Nat) -> Nat {
     length(
         Unit,
-        T: n,   //~ ERROR LUS2001
-    );
+        T = n,   //~ ERROR LUS2001
+    )
 };

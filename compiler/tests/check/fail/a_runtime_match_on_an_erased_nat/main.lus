@@ -1,13 +1,12 @@
-// `n` has no mark, so it is erased, and `Nat` has two constructors and a
-// field that is not `0`. Rule 5 of lang.md 1.3 allows a runtime `match` on
+// `Nat` is of class `0`, so `n` is erased, and `Nat` has two constructors and
+// a field that is not `0`. Rule 5 of lang.md 1.3 allows a runtime `match` on
 // an erased value only when its type has at most one constructor with every
-// field erased, so this is kind E1. `bad` marks `x` with `*`, so it was
-// written to run and is never inferred erased (lang.md 1.2), and the error
-// is reported. The marker is on the `match`.
+// field erased, so this is kind E1. `bad` answers a `u64`, so it runs and the
+// error is reported. The marker is on the `match`.
 
-bad = function (n: Nat, * x: u64) -> u64 {
+bad = function (n: Nat, x: u64) -> u64 {
     match n {   //~ ERROR LUS4003
-        zero => x,
-        succ(pred) => x,
-    };
+        .Zero { x }
+        .Succ(pred) { x }
+    }
 };

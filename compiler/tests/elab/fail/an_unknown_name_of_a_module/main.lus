@@ -1,7 +1,7 @@
-// `aux` is a module, so `aux.valu` reaches a `pub` name of it (lang.md 2.9).
-// `valu` is not one, and the checker reports LUS1004 at the field name, with
-// `value` as the closest. The marker is on the line of the path.
+// `case.aux` is a module, so `aux.valu` reaches a `pub` name of it (lang.md
+// 2.9). `valu` is not one, and the checker reports LUS1004 at the field name,
+// with `value` as the closest. The marker is on the line of the path.
 
-import aux;
+aux = case.aux;
 
 bad: Nat = aux.valu;   //~ ERROR LUS1004

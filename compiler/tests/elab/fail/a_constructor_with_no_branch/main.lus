@@ -1,9 +1,9 @@
-// `Nat` has `zero` and `succ`, and both fit the type of `n`, so both need a
-// branch (lang.md 2.6). `succ` has none. The marker is on
-// the `match`, which is what the missing branch belongs to.
+// `Nat` has `.Zero` and `.Succ`, and both fit the type of `n`, so both need a
+// branch (lang.md 2.6). `.Succ` has none. The marker is on the `match`, which
+// is what the missing branch belongs to.
 
-bad = function (* n: Nat) -> Nat {
+bad = function (n: Nat) -> Nat {
     match n {   //~ ERROR LUS2014
-        zero => zero,
-    };
+        .Zero { .Zero }
+    }
 };

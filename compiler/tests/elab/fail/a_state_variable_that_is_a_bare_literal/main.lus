@@ -1,11 +1,11 @@
-// A state variable with no `: T` takes the type of its first value as that
-// value stands (lang.md 2.14), and a literal takes its type from where it is
-// used (lang.md 2.11), so `index = 0` says nothing about which number it is:
-// such a state variable is written `index: u64 = 0`. The marker is on the first
-// value.
+// A state with no `: T` takes the type of its first value as that value
+// stands (calls.md C4), and a literal takes its type from where it is used
+// (lang.md 2.11), so `index = 0` says nothing about which number it is: such a
+// state is written `index: u64 = 0`. The marker is on the loop, where the
+// first value stands.
 
-bad = function (* n: u64) -> u64 {
-    loop spin(n, index = 0) unbounded {   //~ ERROR LUS2002
-        spin(n, index);
-    };
+bad = function (n: u64) -> u64 {
+    loop (n, index = 0) unbounded {   //~ ERROR LUS2002
+        self(n, index)
+    }
 };

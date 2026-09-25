@@ -1,7 +1,0 @@
-error[LUS2011]: a value has no such field: `out` is the name of a tuple type: write a field of it
- --> compiler/tests/elab/fail/a_bare_tuple_self_name/main.lus:6:40
-  |
-6 | bad = tuple out (* value: Nat, * copy: out);   //~ ERROR LUS2011
-  |                                        ^^^
-  = name: out
-1 error

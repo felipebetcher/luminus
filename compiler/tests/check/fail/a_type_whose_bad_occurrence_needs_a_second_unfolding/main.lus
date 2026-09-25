@@ -1,20 +1,23 @@
-// `neg(k, Bad(k), Nat)` stands on `k`, which is a parameter, so it is stuck and
-// rule 7 of lang.md 2.4 refuses it: the checker cannot see where `Bad` stands.
-// It really is negative. `neg(1, Bad(1), Nat)` computes to
-// `function (x: Bad(1)) -> Nat`, so `mk` below would put `Bad(1)` to the left of
-// an arrow inside `Bad(1)` itself, and that is what makes `Bad` a type no value
-// of which may be built. The branch that shows it is the second one, so a walk
-// that read the branches of `neg` only once would answer that nothing occurs.
-// The marker is on the field's type.
+// `neg(k, Self(k), Nat)` stands on `k`, which is a parameter, so it is stuck
+// and rule 7 of lang.md 2.4 refuses it: the checker cannot see where the type
+// stands. It really is negative. `neg(1, Bad(1), Nat)` computes to
+// `function (x: Bad(1)) -> Nat`, so `mk` below would put `Bad(1)` to the left
+// of an arrow inside `Bad(1)` itself, and that is what makes `Bad` a type no
+// value of which may be built. The branch that shows it is the second one, so
+// a walk that read the branches of `neg` only once would answer that nothing
+// occurs. The marker is on the field's type.
 
-neg = function neg(n: Nat, T: Type, U: Type) -> Type {
-    match n { zero => function (x: U) -> Nat, succ(m) => neg(m, T, T), };
+neg = function (n: Nat, T: Type, U: Type) -> Type {
+    match n {
+        .Zero { function (x: U) -> Nat }
+        .Succ(m) { self(m, T, T) }
+    }
 };
 
-Bad = type Bad(k: Nat) {
-    bad(f: neg(k, Bad(k), Nat));   //~ ERROR LUS5004
+Bad = 0 type (k: Nat) {
+    Bad(f: neg(k, Self(k), Nat)),   //~ ERROR LUS5004
 };
 
-mk = function (g: function (x: Bad(succ(zero))) -> Nat) -> Bad(succ(zero)) {
-    bad(g);
+mk = function (g: function (x: Bad(.Succ(.Zero))) -> Nat) -> Bad(.Succ(.Zero)) {
+    .Bad(g)
 };

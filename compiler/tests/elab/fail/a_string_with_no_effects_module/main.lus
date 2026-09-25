@@ -1,6 +1,7 @@
-// A string literal has the type `Str` of the module `effects` (lang.md 2.11).
-// Nothing here imports that module, so the name the literal needs is nowhere in
-// the run and LUS1004 names `Str`. A program that writes a string imports
-// `effects`. The marker is on the literal, which is what asks for the name.
+// A string literal is a `ref Str`, with `Str` of the module `effects`
+// (lang.md 2.11). Nothing here reaches that module, so the name the literal
+// needs is nowhere in the run and LUS1004 names `Str`. A program that writes a
+// string reaches `std.effects`. The marker is on the literal, which is what
+// asks for the name.
 
 greeting = "tick";   //~ ERROR LUS1004

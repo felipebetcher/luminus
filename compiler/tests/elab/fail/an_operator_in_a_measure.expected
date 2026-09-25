@@ -1,7 +1,0 @@
-error[LUS2016]: an operator cannot be used here: in a type or an erased argument, where there is no statement to put it in front of
- --> compiler/tests/elab/fail/an_operator_in_a_measure/main.lus:7:33
-  |
-7 |     loop halve(n) decreases nat(n / 2) {   //~ ERROR LUS2016
-  |                                 ^^^^^
-  = reason: in a type or an erased argument, where there is no statement to put it in front of
-1 error

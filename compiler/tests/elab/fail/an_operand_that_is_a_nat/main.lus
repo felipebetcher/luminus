@@ -3,6 +3,6 @@
 // `Nat`, the number the checker reasons with, and `half` is what divides one.
 // The marker is on the operand, where the two types are compared.
 
-bad = function (* n: Nat) -> u64 {
-    n / 2;   //~ ERROR LUS2001
+bad = function (n: Nat) -> u64 {
+    n / 2   //~ ERROR LUS2001
 };

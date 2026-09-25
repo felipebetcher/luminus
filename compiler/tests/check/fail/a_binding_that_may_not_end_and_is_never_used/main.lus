@@ -1,11 +1,12 @@
-// The value of `spun` has an `unbounded` loop in it, so the mark of the
-// binding is at least `1`: it runs where it is written, and a binding of one
-// is never inferred `0` (lang.md 2.8). Nothing ever mentions
-// `spun`, so its count is `Zero`, which does not fit `1`, like any owned
-// value that is dropped. The error stands at the binder, and the marker is
-// on that line.
+// The value of `spun` is an `unbounded` loop, so it runs where it is written,
+// whatever its class (lang.md 2.8), and the binding has the class of its type
+// (marks.md R6): a `Heap` is used exactly once. Nothing ever mentions `spun`,
+// so its count is `Zero`, which does not fit, like any owned value that is
+// dropped. The error stands at the binding, and the marker is on that line.
 
-bad = function (* x: u64) -> u64 {
-    spun: u64 = loop spin(x) unbounded { spin(x); };   //~ ERROR LUS4001
-    x;
+Heap = std.memory.Heap;
+
+bad = function (x: u64) -> u64 {
+    spun: Heap = loop () unbounded { self() };   //~ ERROR LUS4001
+    x
 };

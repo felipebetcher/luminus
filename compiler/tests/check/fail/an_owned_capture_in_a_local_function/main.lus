@@ -1,16 +1,11 @@
-// `make` is a lambda bound to a name, so it is counted like any binding: two
-// uses give it the mark `*`, and its value is counted at `*` (lang.md 1.2).
-// The captures of a lambda are added times the scale around it (lang.md 2.5),
-// so `heap` reaches `*` and does not fit `1`. The marker is on the lambda,
-// where the capture stands.
+// A lambda bound to a name is a lambda like any other: it captures erased
+// variables only (marks.md R1). `heap` is a runtime variable bound outside it,
+// so its mention in the body is LUS4004, which says to pass it as state. The
+// marker is on the lambda, where the capture stands.
 
-import memory (Heap);
+Heap = std.memory.Heap;
 
-pair = function (1 first: Heap, 1 second: Heap) -> tuple (1 first: Heap, 1 second: Heap) {
-    (first, second);
-};
-
-bad = function (1 heap: Heap, * x: u64) -> tuple (1 first: Heap, 1 second: Heap) {
-    make: function (* y: u64) -> Heap = function (y) { heap; };   //~ ERROR LUS4001
-    pair(make(x), make(x));
+bad = function (heap: Heap, x: u64) -> Heap {
+    make: function (y: u64) -> Heap = function (y) { heap };   //~ ERROR LUS4004
+    make(y = x)
 };

@@ -1,17 +1,19 @@
 // A branch that ends in a `match` with no branch never returns, but it is a
 // path like any other up to that point (lang.md 2.6): what it reads adds to
-// what its path read before it. `world` is consumed once by the first `puts`
-// and once more on the `no` path, before `abort`, so that path uses it twice,
-// and it is owned. Only what such a branch leaves unused is excused.
-//
-// The error stands at the second use, and the marker is on that line.
+// what its path read before it. `heap` is consumed once by `close_heap` and
+// once more on the `.No` path, in the argument of `abort`, so that path uses
+// it twice, and it is used exactly once. Only what such a branch leaves unused
+// is excused. The error stands at the second use, and the marker is on that
+// line.
 
-import effects (World, puts, abort);
+Heap = std.memory.Heap;
+(Host, close_heap, abort) = std.effects;
 
-main = function (1 world: World) -> World {
-    once = puts(world, "a");
-    yes(_) = 1 < 2 else {
-        no(_) => match abort(puts(world, "b"), 1) {},   //~ ERROR LUS4001
+extern spend: function (heap: Heap) -> u64;
+
+bad = function (host: ref Host, heap: Heap, a: u64, b: u64) {
+    close_heap(ref host, heap);
+    .Yes = a < b else {
+        .No { match abort(ref host, status = spend(heap)) { } }   //~ ERROR LUS4001
     };
-    once;
 };

@@ -1,7 +1,8 @@
-// An argument by name given twice is LUS2009 (lang.md 2.3). Both values here are
-// the one the checker would have inferred, so the repeated name is the only
-// mistake. The marker is on the call.
+// An implicit argument is written once, by name, after the positional ones
+// (labels.md N4). Both values here are the one the checker would have inferred,
+// so the repeated name is the only mistake, and LUS2020 says that `T` is
+// written twice. The marker is on the call.
 
-empty: List(Nat) = nil;
+empty: List(Nat) = .Nil;
 
-bad: Nat = length(empty, T: Nat, T: Nat);   //~ ERROR LUS2009
+bad: Nat = length(empty, T = Nat, T = Nat);   //~ ERROR LUS2020

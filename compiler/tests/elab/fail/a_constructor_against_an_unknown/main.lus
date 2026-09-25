@@ -1,10 +1,12 @@
-// `T` of `to_many` is implicit (prelude.lus), and this definition declares no
-// type, so nothing has fixed `T` when the first argument is checked (lang.md 2.3).
-// Against an unknown, and not against a type with constructors, the checker
-// reports LUS2004 and lists the types that have `unit`. The marker is on the
-// argument, where the name stands.
+// `T` of `same` is implicit: it occurs in the type of `x` (labels.md N4).
+// This definition declares no type, so nothing fixes `T` when the argument is
+// checked, and `.Unit` stands against an unknown. A constructor is looked up
+// in the type it is expected at, and an unknown has no constructors to look
+// in, so LUS2025 answers: nothing gives `.Unit` its type (match.md M5). The
+// marker is on the argument.
 
-bad = to_many(
-    unit,   //~ ERROR LUS2004
-    copy_u64,
+same = 0 function (T: Type, x: T) -> T { x };
+
+bad = same(
+    .Unit,   //~ ERROR LUS2025
 );

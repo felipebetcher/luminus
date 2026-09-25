@@ -1,12 +1,12 @@
-// A pattern binding is a `match` (lang.md 2.7), so it takes the tuple apart
-// and brings `first` and `second` into scope at the marks of the tuple type.
-// `second` is owned and the rest of the block never mentions it, so its
-// count is `Zero`, which does not fit `1` (lang.md 1.1). With no single use
-// to blame, the error stands at the binding that binds it.
+// A pattern binding is a `match` (lang.md 2.7), so it takes the tuple apart and
+// brings `first` and `second` into scope at the classes of their types.
+// `second` is a `Heap` and the rest of the block never mentions it, so its
+// count is `Zero`, which does not fit `1` (lang.md 1.1). With no single use to
+// blame, the error stands at the binding that binds it.
 
-import memory (Heap);
+Heap = std.memory.Heap;
 
-bad = function (1 held: tuple (1 first: Heap, 1 second: Heap)) -> Heap {
+bad = function (held: (first: Heap, second: Heap)) -> Heap {
     (first, second) = held;   //~ ERROR LUS4001
-    first;
+    first
 };

@@ -1,5 +1,5 @@
-// `succ(* pred: Nat)` has one explicit field (prelude.lus) and this call
+// `.Succ(pred: Nat)` has one positional field (prelude.lus) and this call
 // gives two. A constructor's fields are matched like the arguments of a call
-// (lang.md 2.3). The marker is on the call.
+// (labels.md N4). The marker is on the constructor.
 
-bad: Nat = succ(zero, zero);   //~ ERROR LUS2008
+bad: Nat = .Succ(.Zero, .Zero);   //~ ERROR LUS2008

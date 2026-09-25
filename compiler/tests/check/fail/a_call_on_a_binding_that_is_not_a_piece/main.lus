@@ -1,14 +1,16 @@
 // A binding of a piece is a piece, because bindings are transparent (lang.md
-// 2.8). `held` is bound to a constructor instead, so by that rule
-// it is neither the parameter nor a piece of it, and passing it is not
-// structural. The marker is on the recursive call.
+// 2.8). `held` is bound to a constructor instead, so it is neither the
+// parameter nor a piece of it, and the call is not structural. The one
+// measure the checker then tries, `n`, does not go down either: `held` is `n`
+// again. So it cannot prove that `bad` ends (recursion.md S5). The marker is
+// on the recursive call.
 
-bad = function bad(* n: Nat) -> Nat {
+bad = function (n: Nat) -> Nat {
     match n {
-        zero => zero,
-        succ(n1) => {
-            held: Nat = zero;
-            bad(held);   //~ ERROR LUS5001
-        },
-    };
+        .Zero { .Zero }
+        .Succ(n1) {
+            held: Nat = .Succ(n1);
+            self(held)   //~ ERROR LUS5005
+        }
+    }
 };

@@ -1,17 +1,16 @@
-// The other half of the rule. No parameter of `lost` carries a mark, so the
-// two erased kinds in it, the `match` on an erased `Nat` and the runtime use
-// of the erased `x`, only mean that it is erased, and they are dropped:
-// `lost` has no error of its own (lang.md 1.2).
-// `bad` marks `x` with `*`, so its mention of an erased definition is kind
-// E2 and is reported. The marker is on the use, not on `lost`.
+// `lost` is written `0 function`, so it is erased whatever its result
+// (marks.md R5): its `match` on an erased `Nat` and its use of `x` are no
+// errors in it. `bad` answers a `u64`, so it runs, and its mention of an erased
+// definition is kind E2 and is reported. The marker is on the use, not on
+// `lost`.
 
-lost = function (n: Nat, x: u64) -> u64 {
+lost = 0 function (n: Nat, x: u64) -> u64 {
     match n {
-        zero => x,
-        succ(pred) => x,
-    };
+        .Zero { x }
+        .Succ(pred) { x }
+    }
 };
 
-bad = function (* x: u64) -> u64 {
-    lost(zero, x);   //~ ERROR LUS4002
+bad = function (x: u64) -> u64 {
+    lost(.Zero, x)   //~ ERROR LUS4002
 };

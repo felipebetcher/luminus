@@ -1,7 +1,6 @@
-// A lambda takes the types and the marks of its parameters from the expected
-// type (lang.md 2.5). This definition declares no type, so the lambda is in
-// `infer` position and there is nothing at all to take them from, so it is
-// LUS2002 and not a mismatch, because no type was written to
-// compare it with. The marker is on the lambda.
+// A lambda takes the types of its parameters from the expected type
+// (lang.md 2.5). This definition declares no type, so there is nothing at all
+// to take them from, and it is LUS2002 and not a mismatch, because no type was
+// written to compare it with. The marker is on the lambda.
 
-bad = function (x) { x; };   //~ ERROR LUS2002
+bad = function (x) { x };   //~ ERROR LUS2002

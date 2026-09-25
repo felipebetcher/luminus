@@ -1,10 +1,10 @@
-// A call of the loop name gives a new value to every state variable, in order
-// (lang.md 2.14), so its arguments are counted as those of any call. This loop
-// carries two state variables and the call gives one. The marker is on the
-// call.
+// A loop is a runtime callee, and `self` gives every state that runs by its
+// name, and never leaves one out (labels.md N7). This loop carries two states
+// and the call gives one, so LUS2020 says "missing `b = ...`". The marker is
+// on the call.
 
-bad = function (* a: u64, * b: u64) -> u64 {
-    loop pair(a, b) unbounded {
-        pair(a);   //~ ERROR LUS2008
-    };
+bad = function (a: u64, b: u64) -> u64 {
+    loop (a, b) unbounded {
+        self(a)   //~ ERROR LUS2020
+    }
 };

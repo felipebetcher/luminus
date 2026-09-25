@@ -1,10 +1,10 @@
 // The field's type is `F` applied, with `F` a parameter of the type being
 // defined. Nothing is known of what `F` does with its argument, so
-// `F(Apply(F))` is not a trusted strictly positive occurrence of `Self`
+// `F(Self(F))` is not a trusted strictly positive occurrence of `Self`
 // (lang.md 2.4), just as a stuck `match` cannot decide. The marker is on the
 // field. Only a former whose body can be read, or a declared one at a `Type`
 // argument, is trusted.
 
-Apply = type Apply(F: function (T: Type) -> Type) {
-    inside(x: F(Apply(F)));   //~ ERROR LUS5004
+Apply = type (F: function (T: Type) -> Type) {
+    Inside(x: F(Self(F))),   //~ ERROR LUS5004
 };

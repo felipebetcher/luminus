@@ -2,6 +2,6 @@
 // a division by a number the program computes is neither one instruction nor
 // free of a proof that the divisor is not zero. The marker is on the operator.
 
-bad = function (* a: u64, * b: u64) -> u64 {
-    a / b;   //~ ERROR LUS2016
+bad = function (a: u64, b: u64) -> u64 {
+    a / b   //~ ERROR LUS2016
 };

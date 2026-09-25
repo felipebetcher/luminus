@@ -6,6 +6,6 @@
 // This case goes away when the rule is settled.
 
 wrapper = function (T: Type) -> Type {   //~ ERROR LUS9001
-    Box = type { box(* value: T); };
-    Box;
+    Box = type { Box(value: T) };
+    Box
 };

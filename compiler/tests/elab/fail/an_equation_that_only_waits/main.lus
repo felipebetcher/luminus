@@ -1,10 +1,11 @@
-// `cong` takes `f` implicitly and it is never inferable, so calls name it
-// (prelude.lus). Without the name the equation is `f(zero) = zero`, an
-// unknown applied to something that is not a variable, which pattern
-// unification can only leave waiting (lang.md 2.3). An equation that still
-// waits when the definition ends is not a mismatch: it is "cannot infer" for
-// the oldest unknown left, at the call that made it, with that equation.
+// `f` of `cong` occurs in the result only applied, where unification cannot
+// find it, so it is positional (labels.md N4), and this call leaves it to the
+// checker with `_`. The equation is then `f(.Zero) = .Zero`, an unknown applied
+// to something that is not a variable, which pattern unification can only
+// leave waiting (lang.md 2.3). An equation that still waits when the
+// definition ends is not a mismatch: it is "cannot infer" for the oldest
+// unknown left, at the call that made it, with that equation.
 
-same: Eq(Nat, zero, zero) = refl;
+same: Eq(.Zero, .Zero) = .Refl;
 
-bad: Eq(Nat, zero, zero) = cong(same);   //~ ERROR LUS2002
+bad: Eq(.Zero, .Zero) = cong(_, same);   //~ ERROR LUS2002

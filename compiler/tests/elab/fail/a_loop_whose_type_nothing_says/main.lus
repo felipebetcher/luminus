@@ -1,8 +1,10 @@
-// A loop with no exit has the type its place expects, or the one `-> R` gives,
-// whatever it is (lang.md 2.14). This definition declares no type, the loop
-// never leaves, and it has no `-> R`, so nothing at all says what the loop
-// answers. The marker is on the loop.
+// A loop writes no result type: its result is the type its place expects
+// (recursion.md S7). This binding declares no type and the loop never leaves,
+// so nothing at all says what the loop answers. The marker is on the loop.
 
-bad = loop spin(index: u64 = 0) unbounded {   //~ ERROR LUS2002
-    spin(index);
+bad = function (n: u64) -> u64 {
+    spun = loop (index: u64 = 0) unbounded {   //~ ERROR LUS2002
+        self(index)
+    };
+    n
 };

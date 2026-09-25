@@ -2,6 +2,6 @@
 // `aux` and is not `pub`, so the checker reports LUS1005 at the field name and
 // points at the item. The marker is on the line of the path.
 
-import aux;
+aux = case.aux;
 
 bad: Nat = aux.hidden;   //~ ERROR LUS1005

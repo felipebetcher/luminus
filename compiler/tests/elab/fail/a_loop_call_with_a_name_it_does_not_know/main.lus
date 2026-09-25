@@ -1,10 +1,9 @@
-// `decreases: p` is the one argument a call of a loop name takes by name
-// (lang.md 2.14): the state goes positionally and the fuel is the checker's,
-// never the program's. `fuel:` is no parameter of this call, so LUS2009 says
-// so. The marker is on the argument by name.
+// A loop is a runtime callee, and `self` gives each state that runs by its
+// name (labels.md N7). `fuel` is no state of this loop, so LUS2009 says that
+// `fuel` is not a binder of it. The marker is on the call.
 
-bad = function (* n: u64) -> u64 {
-    loop spin(n) unbounded {
-        spin(n, fuel: n);   //~ ERROR LUS2009
-    };
+bad = function (n: u64) -> u64 {
+    loop (n) unbounded {
+        self(n, fuel = n)   //~ ERROR LUS2009
+    }
 };

@@ -1,9 +1,0 @@
-error[LUS4001]: usage of `name` does not match its binder: `f` is used 0 times, and its binder says `1`
- --> compiler/tests/check/fail/an_owned_lambda_that_is_never_called/main.lus:8:10
-  |
-8 |     1 f: function (* x: u64) -> u64,   //~ ERROR LUS4001
-  |          ^^^^^^^^^^^^^^^^^^^^^^^^^^
-  = path: f
-  = mark: 1
-  = count: 0 times
-1 error

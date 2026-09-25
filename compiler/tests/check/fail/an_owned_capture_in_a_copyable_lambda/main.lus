@@ -1,15 +1,15 @@
-// `run` takes its lambda at `*`, so the body of the lambda is counted and
-// its captures are added times that mark (lang.md 2.5). `heap` is captured
-// once inside and comes out at `*`, which does not fit `1`. lang.md 2.5
-// gives the same table: a lambda bound by `*` may capture `*` and `0`
-// variables only. The marker is on the lambda that captures it.
+// A lambda captures erased variables only: a function value is a code address,
+// with no struct of captures, and what it needs at runtime is passed to it as
+// state (marks.md R1). `heap` is a runtime variable bound outside the lambda,
+// so its mention in the body is LUS4004, which says to pass it as state. The
+// marker is on the lambda that captures it.
 
-import memory (Heap);
+Heap = std.memory.Heap;
 
-run = function (* f: function (* x: u64) -> Heap, * x: u64) -> Heap {
-    f(x);
+run = function (f: function (x: u64) -> Heap, x: u64) -> Heap {
+    f(x)
 };
 
-bad = function (1 heap: Heap, * x: u64) -> Heap {
-    run(function (y) { heap; }, x);   //~ ERROR LUS4001
+bad = function (heap: Heap, x: u64) -> Heap {
+    run(f = function (y) { heap }, x)   //~ ERROR LUS4004
 };

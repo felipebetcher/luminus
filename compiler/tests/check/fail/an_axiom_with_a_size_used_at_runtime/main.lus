@@ -1,15 +1,13 @@
-// An axiom produces no code, so it runs only when every runtime binder and
-// the result have no size (lang.md 2.2). `double` takes a `u64` at `*` and
-// returns one, and a `u64` has eight bytes. The `*` says it was written to
-// run, so that is an error at the declaration, LUS6001, with the parameter
-// that has a size.
-// The axiom is then read as if it produced no code: it keeps its declared
-// type and is not erased. `bad` calls it at runtime and is checked against
-// that type, which it meets, so the call owes nothing and the declaration
-// holds the only error.
+// `double` is declared `0 function`, so it produces no code (extern.md E1).
+// Its result is a `u64`, of class `*`, so it was written to run, and a runtime
+// binder of it with a size is an error at the declaration: LUS6001, with the
+// binder that has a size (extern.md E5). The declaration is then read as if
+// it produced no code: it keeps its declared type. `bad` calls it at runtime
+// and is checked against that type, which it meets, so the call owes nothing
+// and the declaration holds the only error.
 
-axiom double: function (* x: u64) -> u64;   //~ ERROR LUS6001
+extern double: 0 function (x: u64) -> u64;   //~ ERROR LUS6001
 
-bad = function (* x: u64) -> u64 {
-    double(x);
+bad = function (x: u64) -> u64 {
+    double(x)
 };

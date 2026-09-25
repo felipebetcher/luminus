@@ -1,20 +1,17 @@
-// A catch-all branch does not take the value apart: its name is the
-// scrutinee itself, so a use of it is a use of the scrutinee (lang.md 2.6).
-// `other` is used twice here, so `opt` reaches `*` in that
-// branch and the join with the `none` branch keeps `*`, which does not fit
-// the `1` of `opt`. The marker is on the branch with the two uses.
+// A catch-all branch does not take the value apart: its name is the scrutinee
+// itself, so a use of it is a use of the scrutinee (lang.md 2.6). `other` is
+// used twice here, so `opt` reaches `*`, which does not fit the class `1` of
+// `Option(Heap)`. The marker is on the branch with the two uses.
 
-import memory (Heap);
+Heap = std.memory.Heap;
 
-pair = function (1 first: Option(Heap), 1 second: Option(Heap))
-    -> tuple (1 first: Option(Heap), 1 second: Option(Heap)) {
-    (first, second);
+pair = function (first: Option(Heap), second: Option(Heap))
+    -> (first: Option(Heap), second: Option(Heap)) {
+    (first, second)
 };
 
-bad = function (1 opt: Option(Heap))
-    -> tuple (1 first: Option(Heap), 1 second: Option(Heap)) {
+bad = function (opt: Option(Heap)) -> (first: Option(Heap), second: Option(Heap)) {
     match opt {
-        none => pair(none, none),
-        other => pair(other, other),   //~ ERROR LUS4001
-    };
+        other { pair(first = other, second = other) }   //~ ERROR LUS4001
+    }
 };

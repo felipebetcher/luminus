@@ -1,9 +1,0 @@
-error[LUS4001]: usage of `name` does not match its binder: `heap` is used once, and its binder says `0`
-  --> compiler/tests/check/fail/a_forgotten_mark/main.lus:19:17
-   |
-19 |     held = keep(heap);   //~ ERROR LUS4001
-   |                 ^^^^
-   = path: heap
-   = mark: 0
-   = count: once
-1 error

@@ -1,17 +1,15 @@
-// `heap` is loop state and its only occurrence is the argument of its own
-// position in a call, so it is only passed on (lang.md 1.2). Its first
-// value is the owned parameter, whose count would be `Zero` without it, so
-// the state variable comes out `1`. Step 2 then asks that a variable at `1`
-// be used on every path, and the branch that leaves does not use it. The
-// error names the exit, so the marker is on that branch.
+// `heap` is a state of the loop, and a state has the class of its type
+// (marks.md R6): a `Heap` is used exactly once. It has to be used on every path
+// that leaves, and the branch that leaves does not use it. The error names the
+// exit, so the marker is on that branch.
 
-import memory (Heap);
+Heap = std.memory.Heap;
 
-bad = function (1 heap: Heap, * d: Dec(Eq(Nat, zero, zero)), * n: u64) -> u64 {
-    loop go(heap, n) unbounded {
+bad = function (heap: Heap, d: Dec(Eq(.Zero, .Zero)), n: u64) -> u64 {
+    loop (heap, n) unbounded {
         match d {
-            yes(_) => n,   //~ ERROR LUS4001
-            no(_) => go(heap, n),
-        };
-    };
+            .Yes { n }   //~ ERROR LUS4001
+            .No { self(heap, n) }
+        }
+    }
 };

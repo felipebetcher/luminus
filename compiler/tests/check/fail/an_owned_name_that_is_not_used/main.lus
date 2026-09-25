@@ -1,14 +1,14 @@
-// `spare` is owned and the body never mentions it, so its count is `Zero`
-// and `Zero` does not fit `1` (lang.md 1.1). There are no implicit
-// destructors, so nothing consumes it. The error stands at the binder, which
-// is where the ownership check puts it when the count is `Zero`, and the marker is on
-// that line.
+// `spare` is a `Heap`, of class `1`, and the body never mentions it, so its
+// count is `Zero` and `Zero` does not fit `1` (lang.md 1.1). There are no
+// implicit destructors, so nothing consumes it. The error stands at the
+// binder, which is where the ownership check puts it when the count is `Zero`,
+// and the marker is on that line.
 
-import memory (Heap);
+Heap = std.memory.Heap;
 
 bad = function (
-    1 heap: Heap,
-    1 spare: Heap,   //~ ERROR LUS4001
+    heap: Heap,
+    spare: Heap,   //~ ERROR LUS4001
 ) -> Heap {
-    heap;
+    heap
 };

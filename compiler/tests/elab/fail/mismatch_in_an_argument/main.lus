@@ -1,9 +1,9 @@
-// `add` takes two `Nat` (prelude.lus). `Unit` is a type, so its type is `Type`
-// and not `Nat`. An argument is checked against the type of its parameter
-// (lang.md 2.3). The marker is on the argument, which is
-// where the two types are compared.
+// `add` takes two `Nat` (prelude.lus). `Unit` is a type, so its type is a sort
+// and not `Nat`. An argument is checked against the type of its binder
+// (lang.md 2.3). The marker is on the argument, which is where the two types
+// are compared.
 
 bad: Nat = add(
-    zero,
+    .Zero,
     Unit,   //~ ERROR LUS2001
 );

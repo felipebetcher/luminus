@@ -1,7 +1,6 @@
-// A tuple value takes its marks and its field types from the expected type,
-// so it appears only where one exists (lang.md 2.13). This definition
-// declares no type, so the tuple is in `infer` position and there is nothing
-// at all to take them from: the checker reports LUS2002, not a
-// mismatch, because no type was written. The marker is on the tuple.
+// A tuple value takes its field types from the expected type, so it appears
+// only where one exists (lang.md 2.13). This definition declares no type, so
+// there is nothing at all to take them from: the checker reports LUS2002, not
+// a mismatch, because no type was written. The marker is on the tuple.
 
-bad = (zero, zero);   //~ ERROR LUS2002
+bad = (.Zero, .Zero);   //~ ERROR LUS2002

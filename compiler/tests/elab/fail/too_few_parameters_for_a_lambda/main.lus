@@ -1,6 +1,5 @@
-// A lambda lists the explicit parameters of the type that is expected
-// (lang.md 2.3), and they are matched to the binders as the arguments of a
-// call are. The type has two and the lambda lists one. The marker
-// is on the lambda.
+// A lambda lists the binders of the type that is expected, by position
+// (labels.md N7), and they are matched as the arguments of a call are. The type
+// has two and the lambda lists one. The marker is on the lambda.
 
-bad: function (* a: Nat, * b: Nat) -> Nat = function (a) { a; };   //~ ERROR LUS2008
+bad: function (a: Nat, b: Nat) -> Nat = function (a) { a };   //~ ERROR LUS2008

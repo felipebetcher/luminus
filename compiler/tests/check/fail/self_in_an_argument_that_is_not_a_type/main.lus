@@ -1,12 +1,13 @@
-// `Share` is declared with `axiom`, so it is a former with no body. By
-// lang.md 2.4 such a former is positive only in the
-// arguments whose binder has the type `Type`, and `R` has the type
-// `function (shares: Nat) -> Type`. lang.md 2.4 gives this very shape as the
-// one it rejects: a pool that could hold its own last share would strand its
-// content. The marker is on the field.
+// `Share` is a declared former with no body. By lang.md 2.4 such a former is
+// positive only in the arguments whose binder has the type `Type`, and `R` has
+// the type `function (shares: Nat) -> Type`. lang.md 2.4 gives this very shape
+// as the one it rejects: a pool that could hold its own last share would
+// strand its content. The marker is on the field.
 
-import pool (Region, Share);
+Region = std.memory.Region;
 
-Bad = type Bad(region: Region) {
-    bad(1 share: Share(region, function (shares) { Bad(region); }));   //~ ERROR LUS5004
+extern Share: function (region: Region, R: function (shares: Nat) -> Type) -> 1 Type;
+
+Bad = type (region: Region) {
+    Bad(share: Share(region, function (shares) { Self(region) })),   //~ ERROR LUS5004
 };

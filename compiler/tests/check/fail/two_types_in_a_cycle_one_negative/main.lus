@@ -1,15 +1,15 @@
-// `Even` and `Odd` are a cycle of forward declarations, so positivity runs
-// on the two together, over every type of the cycle (lang.md
-// 2.4). `Odd` then stands to the left of an arrow in a field of `Even`,
-// which lang.md 2.4 rejects. The marker is on that field; `Odd` itself is
-// correct, since `Even` is the type of its field and nothing more.
+// `Even` and `Odd` are a cycle of forward declarations, so positivity runs on
+// the two together, over every type of the cycle (lang.md 2.4). `Odd` then
+// stands to the left of an arrow in a field of `Even`, which lang.md 2.4
+// rejects. The marker is on that field; `Odd` itself is correct, since `Even`
+// is the type of its field and nothing more.
 
 Odd: Type;
 
-Even = type Even {
-    even(f: function (x: Odd) -> Nat);   //~ ERROR LUS5004
+Even = type {
+    Even(f: function (x: Odd) -> Nat),   //~ ERROR LUS5004
 };
 
-Odd = type Odd {
-    odd(e: Even);
+Odd = type {
+    Odd(e: Even),
 };

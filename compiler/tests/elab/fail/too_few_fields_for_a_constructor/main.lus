@@ -1,6 +1,6 @@
-// `succ(* pred: Nat)` has one explicit field (prelude.lus). A constructor's
-// fields are matched like the arguments of a call (lang.md 2.3),
-// so `succ()` is a missing field and not a constructor written bare. The
-// marker is on the call.
+// `.Succ(pred: Nat)` has one positional field (prelude.lus). A constructor's
+// fields are matched like the arguments of a call (labels.md N4), so `.Succ()`
+// is a missing field and not a constructor written bare. The marker is on the
+// constructor.
 
-bad: Nat = succ();   //~ ERROR LUS2008
+bad: Nat = .Succ();   //~ ERROR LUS2008

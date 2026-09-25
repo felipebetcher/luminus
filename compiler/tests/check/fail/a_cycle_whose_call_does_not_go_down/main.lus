@@ -1,21 +1,21 @@
 // `even` and `odd` are a cycle of forward declarations, so each owes one
 // parameter and every call inside the cycle passes a piece of the caller's
-// (lang.md 2.8). `odd(n)` passes the parameter itself, so the one
-// choice of parameters fails and the error stands at the first call that
-// fails for it. The call in `odd` does pass a piece.
+// (lang.md 2.8). `odd(n)` passes the parameter itself, so the one choice of
+// parameters fails and the error stands at the first call that fails for it.
+// The call in `odd` does pass a piece.
 
-odd: function (* n: Nat) -> Nat;
+odd: function (n: Nat) -> Nat;
 
-even = function (* n: Nat) -> Nat {
+even = function (n: Nat) -> Nat {
     match n {
-        zero => zero,
-        succ(n1) => odd(n),   //~ ERROR LUS5001
-    };
+        .Zero { .Zero }
+        .Succ(n1) { odd(n) }   //~ ERROR LUS5001
+    }
 };
 
-odd = function (* n: Nat) -> Nat {
+odd = function (n: Nat) -> Nat {
     match n {
-        zero => zero,
-        succ(n1) => even(n1),
-    };
+        .Zero { .Zero }
+        .Succ(n1) { even(n1) }
+    }
 };

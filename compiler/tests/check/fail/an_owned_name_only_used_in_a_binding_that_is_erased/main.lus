@@ -1,19 +1,19 @@
-// `unused` is never mentioned, so its mark comes out `0` and its value is
-// counted at `Erased`, which counts nothing (lang.md 1.2, 1.1). So the only
-// mention of `heap` is not a use, and `heap` ends at `Zero`, which does not
-// fit `1`. A binding that goes away cannot consume a resource. The error
+// `unused` is written `0 Heap`, so the binding is erased and its value is
+// counted at `Erased`, which counts nothing (marks.md R4, lang.md 1.1). So the
+// only mention of `heap` is not a use, and `heap` ends at `Zero`, which does
+// not fit `1`. A binding that goes away cannot consume a resource. The error
 // stands at the binder, and the marker is on that line.
 
-import memory (Heap);
+Heap = std.memory.Heap;
 
-keep = function (1 heap: Heap) -> Heap {
-    heap;
+keep = function (heap: Heap) -> Heap {
+    heap
 };
 
 bad = function (
-    1 heap: Heap,   //~ ERROR LUS4001
-    * x: u64,
+    heap: Heap,   //~ ERROR LUS4001
+    x: u64,
 ) -> u64 {
-    unused = keep(heap);
-    x;
+    unused: 0 Heap = keep(heap);
+    x
 };

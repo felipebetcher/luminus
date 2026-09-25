@@ -1,18 +1,19 @@
 // `spin` calls itself on the argument it was given, so unfolding it never
-// ends. Nothing forces it while it is being defined, so the definition itself
-// passes: nothing here forces it to unfold, and only forcing can loop.
+// ends. Nothing forces it while it is being defined, so its own body passes
+// the elaborator: only forcing can loop.
 //
 // The second definition makes a comparison force it. The checker stops at a
 // depth of 10,000 and reports LUS9002 at the name of the definition it was
-// working on, and it never overflows its stack. This is the one
-// code of the 9000 range that a program can reach without asking for a form
-// that is not built.
+// working on, and it never overflows its stack. This is the one code of the
+// 9000 range that a program can reach without asking for a form that is not
+// built.
 //
-// `spin` passes the argument it was given, which is never a piece of it, so
-// recursion refuses it as well (lang.md 2.8). That error is the second marker.
+// `spin` passes the argument it was given, which is no piece of it, and the
+// one measure the checker can try, `n`, does not go down either, so it cannot
+// prove that `spin` ends (recursion.md S5). That error is the first marker.
 
-spin = function spin(* n: Nat) -> Nat {
-    spin(n);   //~ ERROR LUS5001
+spin = function (n: Nat) -> Nat {
+    self(n)   //~ ERROR LUS5005
 };
 
-forced: Eq(Nat, spin(zero), zero) = refl;   //~ ERROR LUS9002
+forced: Eq(spin(.Zero), .Zero) = .Refl;   //~ ERROR LUS9002

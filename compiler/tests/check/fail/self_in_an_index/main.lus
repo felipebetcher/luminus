@@ -1,13 +1,13 @@
 // `Holds` has one constructor whose result fixes the argument to `Unit`, so
-// that argument varies and is an index and not a parameter (lang.md 2.4).
-// The positivity rule of lang.md 2.4 allows no occurrence of a member of `selves` in
-// an index, whatever the type former does with it. The marker is on the
-// field of `Bad` whose type puts `Bad` there.
+// that argument varies and is an index and not a parameter (lang.md 2.4). The
+// positivity rule of lang.md 2.4 allows no occurrence of a member of the types
+// being defined in an index, whatever the type former does with it. The marker
+// is on the field of `Bad` whose type puts `Bad` there.
 
-Holds = type Holds(T: Type) {
-    holds: Holds(Unit);
+Holds = type (T: Type) {
+    Holds: Self(Unit),
 };
 
-Bad = type Bad {
-    bad(h: Holds(Bad));   //~ ERROR LUS5004
+Bad = type {
+    Bad(h: Holds(Self)),   //~ ERROR LUS5004
 };

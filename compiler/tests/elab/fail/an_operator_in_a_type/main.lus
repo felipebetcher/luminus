@@ -1,7 +1,7 @@
 // An operator is sugar for one of the externs of `machine.lus`, hoisted into a
 // binding in front of the statement it stands in (lang.md 2.12). A type has no
 // statement to put one in front of, so `a / 2` cannot stand in the type this
-// axiom declares: a type speaks of machine numbers through `nat` and the `Nat`
-// functions. The marker is on the operator.
+// declaration states: a type speaks of machine numbers through `nat` and the
+// `Nat` functions. The marker is on the operator.
 
-axiom half_eq: function (* a: u64) -> Eq(Nat, nat(a / 2), half(nat(a)));   //~ ERROR LUS2016
+extern half_eq: function (a: u64) -> Eq(nat(a / 2), half(nat(a)));   //~ ERROR LUS2016

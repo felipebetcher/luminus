@@ -1,7 +1,7 @@
-// The head of a call must have a function type (lang.md 2.3). `count` is
-// a `Nat`, and there is no overloading and no hidden call (lang.md 2.12). The
+// The head of a call must have a function type (lang.md 2.3). `count` is a
+// `Nat`, and there is no overloading and no hidden call (lang.md 2.12). The
 // marker is on the call.
 
-count: Nat = zero;
+count: Nat = .Zero;
 
-bad: Nat = count(zero);   //~ ERROR LUS2010
+bad: Nat = count(.Zero);   //~ ERROR LUS2010

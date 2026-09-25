@@ -3,6 +3,6 @@
 // no extern for `a / 3` to stand for, and LUS2016 carries that reason.
 // The marker is on the operator.
 
-bad = function (* a: u64) -> u64 {
-    a / 3;   //~ ERROR LUS2016
+bad = function (a: u64) -> u64 {
+    a / 3   //~ ERROR LUS2016
 };

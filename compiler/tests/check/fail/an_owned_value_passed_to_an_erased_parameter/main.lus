@@ -1,18 +1,18 @@
-// `ignore` takes its first parameter with no mark, so it is erased. An
-// argument is counted at the mark of the binder it goes to (lang.md 1.1), so
-// passing `heap` there counts nothing and the owned name ends at `Zero`.
-// Handing a resource to a proof is not consuming it. The error stands at the
-// binder, since the count is `Zero`, and the marker is on that line.
+// `ignore` takes `heap` as `0 Heap`, so it is erased. An argument is counted at
+// the class of the binder it goes to (lang.md 1.1), so passing `heap` there
+// counts nothing and the owned name ends at `Zero`. Handing a resource to a
+// proof is not consuming it. The error stands at the binder, since the count
+// is `Zero`, and the marker is on that line.
 
-import memory (Heap);
+Heap = std.memory.Heap;
 
-ignore = function (heap: Heap, * x: u64) -> u64 {
-    x;
+ignore = function (heap: 0 Heap, x: u64) -> u64 {
+    x
 };
 
 bad = function (
-    1 heap: Heap,   //~ ERROR LUS4001
-    * x: u64,
+    heap: Heap,   //~ ERROR LUS4001
+    x: u64,
 ) -> u64 {
-    ignore(heap, x);
+    ignore(x, heap = heap)
 };

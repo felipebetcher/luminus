@@ -1,19 +1,19 @@
-// `forever` has an `unbounded` loop in it, so `may_not_end` holds for it
-// (lang.md 2.8). A mention of such a definition in an erased position is
-// the same error as the loop itself, and the error points back to the loop
-// (lang.md 2.8: a mention is enough, a call is not needed). The marker is on
-// the erased argument that mentions it.
+// `forever` has an `unbounded` loop in it, so it may not end (lang.md 2.8). A
+// mention of such a definition in an erased position is the same error as the
+// loop itself, and the error points back to the loop (lang.md 2.8: a mention
+// is enough, a call is not needed). The marker is on the erased argument that
+// mentions it.
 
-ignore = function (n: Nat, * x: u64) -> u64 {
-    x;
+ignore = function (n: Nat, x: u64) -> u64 {
+    x
 };
 
-forever = function (* x: u64) -> Nat {
-    loop spin(x) unbounded {
-        spin(x);
-    };
+forever = function (x: u64) -> Nat {
+    loop (x) unbounded {
+        self(x)
+    }
 };
 
-bad = function (* x: u64) -> u64 {
-    ignore(forever(x), x);   //~ ERROR LUS5003
+bad = function (x: u64) -> u64 {
+    ignore(x, n = forever(x))   //~ ERROR LUS5003
 };

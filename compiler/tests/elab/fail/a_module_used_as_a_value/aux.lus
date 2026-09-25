@@ -1,3 +1,0 @@
-// One `pub` name, so that the import has something to reach.
-
-pub value: Nat = zero;

@@ -1,13 +1,13 @@
-// The state of a loop is a telescope: the type of a state variable may mention
-// the state variables before it and no other (lang.md 2.14). `lower_ok` speaks
-// of `lower`, which is declared after it, so that name is nowhere in scope
-// where it stands. The marker is on the state type that mentions it.
+// The state of a loop is a telescope: the type of a state may mention the
+// states before it and no other (lang.md 2.14). `lower_ok` speaks of `lower`,
+// which is declared after it, so that name is nowhere in scope where it
+// stands. The marker is on the state whose type mentions it.
 
-bad = function (* n: u64) -> u64 {
-    loop spin(
-        lower_ok: Le(nat(lower), nat(n)) = _,   //~ ERROR LUS1004
+bad = function (n: u64) -> u64 {
+    loop (
+        lower_ok: Le(nat(lower), nat(n)),   //~ ERROR LUS1004
         lower: u64 = 0,
     ) unbounded {
-        spin(lower_ok, lower);
-    };
+        self(lower)
+    }
 };

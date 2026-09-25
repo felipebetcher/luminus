@@ -1,9 +1,9 @@
-// `unit` is a constructor of `Unit` and not of `Nat`, which is the type
-// expected here. In `check`, constructors are taken from the expected type
-// (lang.md 2.3), so LUS2001 lists the types that have the name: this is a
-// mismatch and not an unknown name. The marker is on the argument.
+// `.Unit` is a constructor of `Unit` and not of `Nat`, which is the type
+// expected here. A constructor is looked up in the expected type only
+// (match.md M5), so LUS2024 answers and lists the constructors of `Nat`. The
+// marker is on the argument.
 
 bad: Nat = add(
-    zero,
-    unit,   //~ ERROR LUS2001
+    .Zero,
+    .Unit,   //~ ERROR LUS2024
 );

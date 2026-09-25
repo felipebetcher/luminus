@@ -1,9 +1,10 @@
-// A string literal has the type `Str` of the module `effects` (lang.md 2.11).
-// `puts` is what takes one; a `u64` is not, so the literal does not fit where
-// this function says it answers a number. The marker is on the literal.
+// A string literal is a `ref Str`, with `Str` of the module `effects`
+// (lang.md 2.11). `puts` is what takes one; a `u64` is not, so the literal
+// does not fit where this function says it answers a number. The marker is on
+// the literal.
 
-import effects;
+Str = std.effects.Str;
 
-bad = function (* n: u64) -> u64 {
-    "tick";   //~ ERROR LUS2001
+bad = function (n: u64) -> u64 {
+    "tick"   //~ ERROR LUS2001
 };

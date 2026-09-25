@@ -1,7 +1,7 @@
-// The value of a block is its last statement (lang.md 2.7), and a binding is
-// not a value, so LUS2012 answers at the binding, and the marker is on
-// it.
+// A block that ends with `;` or with a binding has no value (blocks.md B2),
+// and a `Nat` is expected here, so LUS2012 answers: the block has no value
+// and a value is expected. The marker is on the binding the block ends with.
 
 bad: Nat = {
-    x: Nat = zero;   //~ ERROR LUS2012
+    x: Nat = .Zero;   //~ ERROR LUS2012
 };

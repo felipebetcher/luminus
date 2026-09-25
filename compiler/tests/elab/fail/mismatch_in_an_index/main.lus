@@ -1,8 +1,8 @@
 // `Le(m, n)` has `m` for a parameter and `n` for an index (lang.md 2.4).
-// `step` proves `Le(zero, succ(zero))` and `bad` asks for `Le(zero, zero)`,
-// so the index does not fit. The marker is on the value of `bad`, which is
-// the expression whose type is compared with the declared one.
+// `step` proves `Le(.Zero, .Succ(.Zero))` and `bad` asks for `Le(.Zero, .Zero)`,
+// so the index does not fit. The marker is on the value of `bad`, which is the
+// expression whose type is compared with the declared one.
 
-step: Le(zero, succ(zero)) = le_step(le_refl);
+step: Le(.Zero, .Succ(.Zero)) = .LeStep(.LeRefl);
 
-bad: Le(zero, zero) = step;   //~ ERROR LUS2001
+bad: Le(.Zero, .Zero) = step;   //~ ERROR LUS2001

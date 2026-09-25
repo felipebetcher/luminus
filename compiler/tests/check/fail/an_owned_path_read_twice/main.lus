@@ -1,19 +1,19 @@
-// An owned field is moved out once (lang.md 2.10). `b.heap` is a use of
-// that path and of no other, and two of them add to `*`, which does not fit
-// the `1` of the field. `b.tag` is `*`, so reading it never or twice is
+// An owned field is moved out once (lang.md 2.10). `b.heap` is a use of that
+// path and of no other, and two of them add to `*`, which does not fit the
+// class `1` of the field. `b.tag` is a `u64`, so reading it never or twice is
 // fine. The marker is on the use that broke it, the second one.
 
-import memory (Heap);
+Heap = std.memory.Heap;
 
-Box = type { box(1 heap: Heap, * tag: u64); };
+Box = type { Box(heap: Heap, tag: u64) };
 
-pair = function (1 first: Heap, 1 second: Heap) -> tuple (1 first: Heap, 1 second: Heap) {
-    (first, second);
+pair = function (first: Heap, second: Heap) -> (first: Heap, second: Heap) {
+    (first, second)
 };
 
-bad = function (1 b: Box) -> tuple (1 first: Heap, 1 second: Heap) {
+bad = function (b: Box) -> (first: Heap, second: Heap) {
     pair(
-        b.heap,
-        b.heap,   //~ ERROR LUS4001
-    );
+        first = b.heap,
+        second = b.heap,   //~ ERROR LUS4001
+    )
 };

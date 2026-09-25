@@ -1,8 +1,8 @@
-// `Eq` has one constructor, but `refl : Eq(T, left, left)` refines an index,
+// `Eq` has one constructor, but `.Refl : Eq(left, left)` refines an index,
 // so a path is not allowed on it: such a value is taken apart with a binding
-// (lang.md 2.10). `left` is a parameter of the type and not a field
-// of the value. The marker is on the path.
+// (lang.md 2.10). `left` is a parameter of the type and not a field of the
+// value. The marker is on the path.
 
-same: Eq(Nat, zero, zero) = refl;
+same: Eq(.Zero, .Zero) = .Refl;
 
 bad: Nat = same.left;   //~ ERROR LUS2011

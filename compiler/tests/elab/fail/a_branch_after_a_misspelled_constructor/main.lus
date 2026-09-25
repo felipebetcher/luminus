@@ -1,11 +1,12 @@
-// `zeor` is not a constructor of `Nat`, so it is a variable, and a variable
-// as a whole branch is a catch-all that covers both constructors
-// (lang.md 2.6). The `succ` branch after it can never be taken, so the marker
-// is on that branch; LUS2003 says that `zeor` is a variable here.
+// A constructor is written `.name` and is looked up in the type being matched,
+// and nowhere else (match.md M5). `Nat` has `.Zero` and `.Succ`, and `.Zeor`
+// is neither, so LUS2024 answers and lists the constructors of `Nat`. A bare
+// name is never a constructor, so a misspelling can no longer turn into a
+// catch-all. The marker is on the branch with the misspelled name.
 
-bad = function (* n: Nat) -> Nat {
+bad = function (n: Nat) -> Nat {
     match n {
-        zeor => zero,
-        succ(p) => zero,   //~ ERROR LUS2003
-    };
+        .Zeor { .Zero }   //~ ERROR LUS2024
+        .Succ(p) { .Zero }
+    }
 };

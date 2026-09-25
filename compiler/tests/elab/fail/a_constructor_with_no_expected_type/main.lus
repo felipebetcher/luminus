@@ -1,10 +1,11 @@
-// A constructor's type comes from where it is used (lang.md 2.3). This
-// definition declares no type, so there is nothing to look `red` up in, and
-// two types in this file have a constructor of that name. The checker reports
-// LUS2004 (lang.md 2.3). The marker is on the name.
+// A constructor takes its type from where it is used (match.md M5). This
+// definition declares no type, so there is nothing to look `.Red` up in, and
+// two types in this file have a constructor of that name. LUS2025 says to
+// write `Color.Red` or `Fruit.Red`, or to declare the type. The marker is on
+// the constructor.
 
-Color = type { red; green; };
+Color = type { Red, Green };
 
-Fruit = type { red; pear; };
+Fruit = type { Red, Pear };
 
-bad = red;   //~ ERROR LUS2004
+bad = .Red;   //~ ERROR LUS2025
