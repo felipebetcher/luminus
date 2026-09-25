@@ -439,7 +439,7 @@ records the WP's state in section 7 with its commit.
 | F2 | done (41702e9); two E3b programs wait in the orchestrator's scratchpad for `holes/ok` |
 | F3 | done |
 | R1 | done |
-| K2a | committed, in review; three check/fail expectations change (a_binding_that_is_needed_many_times, a_catch_all_name_used_twice, an_owned_name_passed_to_a_copyable_parameter) at the merge that un-LATERs them |
+| K2a | done; three check/fail expectations change (a_binding_that_is_needed_many_times, a_catch_all_name_used_twice, an_owned_name_passed_to_a_copyable_parameter) at the merge that un-LATERs them |
 | K3 | committed, in review; a second cache of class formulas in the kernel is accepted; `Unknown` fits `1 Type` (a fix owed) |
 | M1 | committed, in review; the other `LATER: M1` tags went to E2 (old-syntax elab tests) and B3 (build tests) |
 | E1a | running |
