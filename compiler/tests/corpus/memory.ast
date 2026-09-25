@@ -1005,6 +1005,16 @@
                   (name count))))
             (arg
               (name n)))))
+      (binder items
+        (type
+          (mark 0
+            (call
+              (name List)
+              (arg
+                (call
+                  (name Cell)
+                  (arg
+                    (name T))))))))
       (binder src
         (type
           (mut
@@ -1017,6 +1027,14 @@
             (repeat
               (name T)
               (name n)))))
+      (binder was
+        (type
+          (call
+            (name Eq)
+            (arg
+              (name src))
+            (arg
+              (name items)))))
       (binder room
         (type
           (call
@@ -1036,7 +1054,7 @@
                 (arg
                   (name dst))
                 (arg
-                  (name src)))))
+                  (name items)))))
           (binder emptied
             (type
               (call

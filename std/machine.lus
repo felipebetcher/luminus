@@ -15,8 +15,8 @@
 // `nat`, `u64_bound` and `nat_inj` have results of class `0`, so they produce no
 // code and are only mentioned in erased positions.
 //
-// On literals the operations reduce: the checker computes `add_u64(4000, 96, p)`
-// as it computes `nat(4096)` (const.md K8).
+// On literals the operations reduce: the checker computes
+// `add_u64(a = 4000, b = 96)` as it computes `nat(4096)` (lang.md 2.15).
 //
 // The operators of lang.md 2.12 are these externs: `+` is add_u64, `-` is
 // sub_u64, `/ 2` is half_u64, `<` is lt_u64, `==` is eq_u64. An operator leaves

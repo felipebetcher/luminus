@@ -1045,7 +1045,12 @@
                       (mut
                         (path
                           (name dst)
-                          val)))))
+                          val)))
+                    (arg items
+                      (call
+                        (name cells)
+                        (arg
+                          (name items))))))
                 (let
                   (tuple
                     (field_pat p

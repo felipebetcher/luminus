@@ -2,11 +2,11 @@
 // Memory as a library. prelude.lus and machine.lus are in scope.
 //
 // A binder with a size is a cell, and the checker keeps its content: a value,
-// or .Uninit (cells.md C1). `Ptr(T, id)` is the address of a cell of T that
+// or .Uninit (lang.md 2.10). `Ptr(T, id)` is the address of a cell of T that
 // the allocator with identity `id` gave, with that cell as its one field,
 // `val`. It is of class `1`: it is the right to free, and it is freed once.
 // `ref` and `mut` lend a cell for a while and are of the language, not of this
-// file (lends.md).
+// file (lang.md 4.6).
 //
 // Everything here is `extern` but `Whole`, `part_of`, `Allocator` and `malloc`: the types
 // say what the checker assumes of each, and the contents an operation needs and
@@ -34,7 +34,7 @@ pub extern heap: Region;
 pub extern Heap: 1 Type;
 
 // ---- Pointers --------------------------------------------------------------
-// A piece from `split` is not freed: it is joined back (cells.md C7). So a Ptr
+// A piece from `split` is not freed: it is joined back (lang.md 2.10). So a Ptr
 // says whether it is the whole allocation, or the piece that starts at cell
 // `from` of an allocation of `of` cells.
 
@@ -56,14 +56,14 @@ pub part_of = function (w: Whole, n: Nat, o: Nat) -> Whole {
 pub extern Ptr: function (T: 1 Type, id: Region = heap, whole: Whole = .Whole) -> 1 Type;
 
 // The content of an array [T; n] is n cells long. It is the one equation of
-// an array the checker takes on trust (cells.md C3). `a` is erased, so it is
+// an array the checker takes on trust (lang.md 2.10). `a` is erased, so it is
 // the content of the array, a List(Cell(T)): array_len(buf.val) for the array
 // a Ptr([T; n]) points to, array_len(a) for a local array.
 pub extern array_len: 0 function (T: Type, n: Nat, a: 0 [T; n]) -> Eq(length(a), n);
 
 // ---- Allocators ------------------------------------------------------------
 // An allocator is a record of five functions over a state, indexed by the
-// identity its pieces carry (traits.md T5). A function that allocates takes the
+// identity its pieces carry (lang.md 4.7). A function that allocates takes the
 // instance as a key, `A: const Allocator(id)`, so every call through it is
 // direct, and its state lent, `state: mut A.State`.
 //
@@ -144,9 +144,9 @@ pub malloc: Allocator(heap) = .Allocator(alloc, alloc_array, resize = resize_arr
 // ---- Cutting and mending ---------------------------------------------------
 // split cuts an array in two at `at`; join takes back two pieces that are next
 // to each other in one allocation; whole gives back the right to free when the
-// piece is the whole allocation. These, alloc, free and the length of an array
-// are the trust boundary of memory: the iterated separating conjunction of
-// ATS's array_v, stated once.
+// piece is the whole allocation. These, the allocators above, alloca,
+// free_libc and the length of an array are the trust boundary of memory: the
+// iterated separating conjunction of ATS's array_v, stated once.
 
 pub extern split: function (
     T: 1 Type,
@@ -177,24 +177,27 @@ pub extern join: function (
 pub extern whole: function (T: 1 Type, k: Nat, id: Region, p: Ptr([T; k], id, .Part(k, 0)))
     -> (q: Ptr([T; k], id), same: Eq(q.val, p.val));
 
-// memmove of `count` cells. In the result `src` and `dst` name the contents the
-// two cells are left with, and `src` in `moved` the content it had (lends.md
-// L6). The destination has to be empty, so nothing in it is overwritten.
+// memmove of `count` cells. `items` is a ghost of what `src` holds on entry,
+// as `was` says. In the result `src` and `dst` name the contents the two cells
+// are left with (lang.md 2.3), so `moved` says that `dst` holds what `src`
+// held. The destination has to be empty, so nothing in it is overwritten.
 pub extern move_array: function (
     T: 1 Type,
     n: Nat,
     count: u64,
     same: Eq(nat(count), n),
+    items: 0 List(Cell(T)),
     src: mut [T; n],
     dst: mut [T; n],
+    was: Eq(src, items),
     room: Eq(dst, [.Uninit; n]),
-) -> (moved: Eq(dst, src), emptied: Eq(src, [.Uninit; n]));
+) -> (moved: Eq(dst, items), emptied: Eq(src, [.Uninit; n]));
 
 // ---- The stack and C's memory ----------------------------------------------
 // An array on the stack whose length arrives at runtime is C99's variable-length
 // array. Its Ptr is not freed and cannot be .None: it dies at the `}` of the
 // block that made it, as a local does, and it is never stored, returned or made
-// a loop state, so it never outlives its frame (cells.md C6).
+// a loop state, so it never outlives its frame (lang.md 4.2).
 
 pub extern stack: Region;
 
@@ -208,5 +211,5 @@ pub extern libc: Region;
 pub extern free_libc: function (X: 1 Type, ptr: Ptr(X, libc), empty: Eq(ptr.val, .Uninit));
 
 // Static data and device registers: nothing frees them. A Ptr(T, static) is of
-// class `*` over a `*` type, and its content is never known (cells.md C5).
+// class `*` over a `*` type, and its content is never known (lang.md 2.10).
 pub extern static: Region;

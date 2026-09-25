@@ -30,7 +30,7 @@ pub Not = function (P: Type) -> Type {
 };
 
 // An impossible branch: `absurd()`. The checker decides the `Empty` it needs
-// from the hypotheses in scope, which contradict each other (match.md M3). It
+// from the hypotheses in scope, which contradict each other (lang.md 2.6). It
 // runs, as a `match` with no branch does, and compiles to nothing.
 pub absurd = function (T: Type, e: Empty) -> T { match e { } };
 
@@ -263,7 +263,7 @@ pub sub_succ = function (len: Nat, cap: Nat, has_room: Lt(len, cap))
 // `fuel: Acc(less, measure)` and calls itself with `fuel.below(smaller)`
 // recurses structurally on `fuel`, which is the only recursion the core knows
 // (lang.md 2.8). When no parameter goes down structurally, the checker infers
-// the measure and adds such a fuel itself (recursion.md S5). Acc has one
+// the measure and adds such a fuel itself (lang.md 2.14). Acc has one
 // constructor and only erased fields, so runtime code may take it apart, and
 // nothing of it reaches the binary.
 
@@ -523,15 +523,15 @@ pub length_take = function (
     T: Type,
     items: List(T),
     count: Nat,
-    in_bounds: Lt(count, length(items)),
+    fits: Le(count, length(items)),
 ) -> Eq(length(take(count, items)), count) {
     match count {
         .Zero { .Refl }
         .Succ(count1) {
             match items {
-                .Nil { match in_bounds { } }
+                .Nil { match fits { } }
                 .Cons(_, tail) {
-                    cong(function (n) { .Succ(n) }, self(tail, lt_pred(_, _, in_bounds)))
+                    cong(function (n) { .Succ(n) }, self(tail, le_pred_both(fits)))
                 }
             }
         }
@@ -677,14 +677,14 @@ pub drop_past = function (T: Type, list: List(T), n: Nat, item: T, past: Le(leng
 
 // ---- Cells -----------------------------------------------------------------
 // Every binder with a size is a cell, and the checker keeps its content: a value
-// of Cell(T), .Uninit or .Init(value) (cells.md C1). The content of an array
+// of Cell(T), .Uninit or .Init(value) (lang.md 2.10). The content of an array
 // [T; n] is a List(Cell(T)) of length n. Programs write .Uninit, in facts and
 // in [.Uninit; n], and never .Init: a T where a Cell(T) is expected is its
 // .Init, and a List(T) where a List(Cell(T)) is expected is its `cells`.
 //
 // cell_at and update read and write one cell of a content. Both are total: out
 // of range cell_at is .Uninit and update changes nothing. The checker reduces
-// them in types and proofs with the steps of cells.md C4, and the lemmas after
+// them in types and proofs with the steps of lang.md 3.1, and the lemmas after
 // them are those steps, each with its conditions as hypotheses.
 
 // An abstract place: the hidden identity of an allocation or of a lent cell.

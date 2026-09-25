@@ -9,11 +9,11 @@
 // The allocator is in the type: `A` defaults to malloc, and a Vec of another
 // allocator is another type, by the identity `id` its block carries. The
 // functions that allocate or free take the instance as a key and its state
-// lent; the others only mention it in types and take it erased (traits.md T5).
+// lent; the others only mention it in types and take it erased (lang.md 4.7).
 //
 // The block is a Ptr([T; nat(cap)], id), and `buf_ok` says what it holds: the
 // items, full, then cap - len empty cells. A read is one load, checked against
-// that content by the steps of cells.md C4. A write takes the Vec apart,
+// that content by the steps of lang.md 3.1. A write takes the Vec apart,
 // because `buf_ok` speaks of `buf`, and puts it back with a lemma of the
 // prelude that gives the new content; taking apart and putting back is nothing
 // at runtime. Only this file can do that, because only this file sees the
@@ -208,7 +208,14 @@ pub grow = function (
                 split(buf = old, at = len);
             (left = dst, right = dst_rest, cut = dst_cut, rest = dst_spare) =
                 split(buf = p, at = len);
-            (moved, emptied) = move_array(count = len, src = mut src.val, dst = mut dst.val);
+            // What moves is the items: `was` is decided from what the cut of
+            // the old block holds.
+            (moved, emptied) = move_array(
+                count = len,
+                src = mut src.val,
+                dst = mut dst.val,
+                items = cells(items),
+            );
             (p = old_joined, mended = old_mended) = join(left = src, right = src_rest);
             (q = spent, same = spent_same) = whole(p = old_joined);
             A.free_array(mut state, ptr = spent);
@@ -249,7 +256,9 @@ pub push = function (
 
 // ---- clear and free --------------------------------------------------------
 // Only for copyable T: the elements need nothing to end, so their cells are
-// forgotten and count as empty (cells.md C3). One store, to `len`.
+// forgotten and count as empty (lang.md 2.10). The pattern moves out `cap` and
+// `buf` and leaves `len` in the cell, and the write-back gives it 0: one
+// store, to `len`.
 
 pub clear = function (
     T: * Type,

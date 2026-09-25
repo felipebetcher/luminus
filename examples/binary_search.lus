@@ -9,7 +9,7 @@
 // the jump of the C file's bsearch.
 //
 // The search is generic: any T with an order, which it takes as a key, so it is
-// compiled once per order and its comparisons are direct calls (traits.md T3).
+// compiled once per order and its comparisons are direct calls (lang.md 4.7).
 // At u64 it is the same code as a search written for u64.
 //
 // What the type says, that the other two do not:
@@ -63,7 +63,7 @@ pub Sorted = 0 type (T: Type, less: function (a: T, b: T) -> 0 Type, items: List
 // The state is the two ends of the range and one fact: upper <= length. Nothing
 // is needed about `lower`: lower < upper comes from the test at the top of each
 // turn. `vector`, `items` and `key` do not change, so the body reads them from
-// outside: `vector` is a reader, copied like a `*` value (lends.md L7). `lower`
+// outside: `vector` is a reader, copied like a `*` value (lang.md 4.6). `lower`
 // has its type written because `0` alone could be a Nat.
 //
 // There are no lemmas. The three operators in the midpoint leave their equations
@@ -74,7 +74,7 @@ pub Sorted = 0 type (T: Type, less: function (a: T, b: T) -> 0 Type, items: List
 //   mid + 1             mid < upper < 2^64
 //
 // The loop recurses on no parameter, so the checker finds the measure itself,
-// the width of the range, from the test that leaves (recursion.md S5). Each
+// the width of the range, from the test that leaves (lang.md 2.14). Each
 // turn owes "the new width is below this one", and the checker decides it:
 //   left    mid - lower is half the width, and the width is not zero
 //   right   mid + 1 is above lower and not above upper

@@ -2,7 +2,7 @@
 // A linked stack of u64.
 //
 // At runtime a Stack is one word: the address of its first node, or zero when
-// it is empty, since Option(Ptr(Node(id), id)) is one word (cells.md C5). A node
+// it is empty, since Option(Ptr(Node(id), id)) is one word (lang.md 2.10). A node
 // is two words in a cell of the heap. What says that the nodes form a list is
 // Holds, a proposition over what the cells hold, which is erased: it costs
 // nothing and it is taken apart only where one constructor fits.
@@ -94,14 +94,15 @@ pub pop = function (
     .Cons(is, below) = held;
     got = p.item;
     after = p.next;
-    // `item` is copyable, so its cell counts as empty; `next` was moved out.
+    // A node is forgotten field by field (lang.md 2.10): `next` was moved out,
+    // and `item` is copyable and is forgotten, so the cell is empty.
     A.free(mut state, ptr = p);
     (got, stack = .Stack(head = after, head_ok = below))
 };
 
 // ---- drain and free --------------------------------------------------------
 // drain pops until the Stack is empty. The list of what is left is an erased
-// state, and its length is the measure the checker finds (recursion.md S5).
+// state, and its length is the measure the checker finds (lang.md 2.14).
 
 pub drain = function (
     items: List(u64),

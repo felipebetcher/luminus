@@ -2,10 +2,10 @@
 // A total order, as a trait.
 //
 // A trait is a record over the type it constrains, and an instance is a value
-// of it (traits.md T1, T2). There is no instance search: a function that needs
+// of it (lang.md 4.7). There is no instance search: a function that needs
 // an order takes one as a key, `ord: const Ord(T)`, the call names it or it is
 // found from the other arguments, and the function is compiled once per
-// instance, so every call through a field is direct (const.md K6).
+// instance, so every call through a field is direct (lang.md 2.15).
 //
 // `less` and the two laws are erased fields. An instance leaves them out when
 // the checker can find them: `less` by unification with the type of `lt`, the

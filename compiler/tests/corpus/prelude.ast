@@ -2548,10 +2548,10 @@
     (binder count
       (type
         (name Nat)))
-    (binder in_bounds
+    (binder fits
       (type
         (call
-          (name Lt)
+          (name Le)
           (arg
             (name count))
           (arg
@@ -2598,7 +2598,7 @@
                       (block
                         (tail
                           (match
-                            (name in_bounds)))))
+                            (name fits)))))
                     (branch
                       (ctor Cons
                         (fields
@@ -2628,13 +2628,9 @@
                                   (name tail))
                                 (arg
                                   (call
-                                    (name lt_pred)
+                                    (name le_pred_both)
                                     (arg
-                                      (hole))
-                                    (arg
-                                      (hole))
-                                    (arg
-                                      (name in_bounds))))))))))))))))))))
+                                      (name fits))))))))))))))))))))
 (def (pub) length_drop
   (function
     (binder T
