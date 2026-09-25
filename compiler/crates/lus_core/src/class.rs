@@ -24,17 +24,21 @@
 //!
 //! The structural class of a type former is computed once, with the
 //! parameters as unknowns, and kept in the signature as a [`ClassFormula`]:
-//! a class, and the parameters whose classes it takes the largest of. The
-//! computation is a fixed point: every former being computed starts at `0`
-//! and is raised by its fields until nothing moves, so a recursive
-//! occurrence adds nothing a field does not add, and mutually recursive
-//! formers are computed together.
+//! a small expression over the classes of the arguments. The computation is
+//! a fixed point: every former being computed starts at `0` and is raised
+//! by its fields until nothing moves, so a recursive occurrence adds nothing
+//! a field does not add, and mutually recursive formers are computed
+//! together. A formula that read something that may still change without
+//! the signature knowing, an unknown of the elaborator, a global waiting
+//! for its body or a name the checker knows that is not set yet, is not
+//! kept.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, close_body, eval_at, force_at};
 use crate::ids::{Class, GlobalId, Lvl, TypeConId};
+use crate::signature::GlobalKind;
 use crate::term::{PiClass, SortClass, Written};
 use crate::value::{Closure, Elim, Env, Head, Spine, Value};
 
@@ -91,9 +95,13 @@ impl From<Class> for Class4 {
 pub enum ClassFormula {
     /// The same class at every instance.
     Constant(Class),
-    /// The largest of a class and of the classes of the arguments at these
-    /// parameters, in increasing order. `Option(T)` is `Max(Zero, [0])`.
-    Max(Class, Vec<u32>),
+    /// The class of the argument at this parameter. `Option(T)` is `Param(0)`.
+    Param(u32),
+    /// The largest of the classes of the formulas.
+    Max(Vec<ClassFormula>),
+    /// `0` when the inner formula is `0` and `*` otherwise: the class of a
+    /// function type whose result waits on a parameter.
+    Runs(Box<ClassFormula>),
     /// `*` when the argument at this parameter is the region `static`, and
     /// `1` otherwise: the class of `Ptr` (`lang.md` 2.10).
     ByRegion(u32),
@@ -203,10 +211,15 @@ pub fn structural(cx: &Cx, id: TypeConId) -> Result<ClassFormula, CoreError> {
             break;
         }
     }
-    for (former, guess) in &fixpoint.guesses {
-        let declared = cx.signature().type_con(*former).and_then(|decl| decl.class);
-        if declared.is_none() {
-            cx.signature().keep_class_formula(*former, guess.formula());
+    // A formula that read an unknown of the elaborator, a global with no
+    // body yet or an unset name may change with no change to the signature's
+    // formers, so it is given but not kept.
+    if !fixpoint.tainted {
+        for (former, guess) in &fixpoint.guesses {
+            let declared = cx.signature().type_con(*former).and_then(|decl| decl.class);
+            if declared.is_none() {
+                cx.signature().keep_class_formula(*former, guess.formula());
+            }
         }
     }
     Ok(fixpoint
@@ -221,6 +234,9 @@ struct Fixpoint {
     guesses: BTreeMap<TypeConId, Sym>,
     /// True when a pass over the formers raised a guess or met a former it had not seen.
     changed: bool,
+    /// True when a field read something that may still change without the
+    /// signature knowing: then no formula of this computation is kept.
+    tainted: bool,
 }
 
 /// The class of the fields of every constructor of a former, over fresh
@@ -257,12 +273,17 @@ fn fields_class(cx: &Cx, id: TypeConId, fixpoint: &mut Fixpoint) -> Result<Sym, 
     Ok(found)
 }
 
-/// A class that may still wait on the classes of some parameters: the
-/// largest of `base` and of theirs.
+/// A class that may still wait on the arguments of the former being
+/// computed: the largest of `base`, of the classes of the arguments at
+/// `params`, of `Runs` of those at `runs`, and of `ByRegion` of those at
+/// `regions`. It is kept in a normal form, so that two equal classes compare
+/// equal and the fixed point sees when nothing moves.
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct Sym {
     base: Class4,
     params: BTreeSet<u32>,
+    runs: BTreeSet<u32>,
+    regions: BTreeSet<u32>,
 }
 
 impl Sym {
@@ -274,33 +295,93 @@ impl Sym {
         Sym {
             base,
             params: BTreeSet::new(),
+            runs: BTreeSet::new(),
+            regions: BTreeSet::new(),
         }
     }
 
     fn param(index: u32) -> Sym {
-        Sym {
-            base: Class4::Zero,
-            params: BTreeSet::from([index]),
-        }
+        let mut sym = Sym::zero();
+        sym.params.insert(index);
+        sym
+    }
+
+    fn region(index: u32) -> Sym {
+        let mut sym = Sym::zero();
+        sym.regions.insert(index);
+        sym
     }
 
     fn join(mut self, other: Sym) -> Sym {
         self.base = self.base.join(other.base);
         self.params.extend(other.params);
-        // `1` is the largest class: no parameter can raise it.
-        if self.base == Class4::One {
-            self.params.clear();
+        self.runs.extend(other.runs);
+        self.regions.extend(other.regions);
+        self.normal()
+    }
+
+    /// The class of a function type whose result has this class: `0` when
+    /// the result is `0`, else `*`. What waits on a parameter waits on it
+    /// through `Runs`, which is `0` or `*` and so is below `*`.
+    fn runs(self) -> Sym {
+        if self == Sym::zero() {
+            return self;
         }
+        if self.base != Class4::Zero || !self.regions.is_empty() {
+            // `ByRegion` is never `0`.
+            return Sym::constant(Class4::Many);
+        }
+        let mut runs = self.runs;
+        runs.extend(self.params);
+        Sym {
+            base: Class4::Zero,
+            params: BTreeSet::new(),
+            runs,
+            regions: BTreeSet::new(),
+        }
+    }
+
+    /// Drops what cannot raise the class: everything under `1`, which is the
+    /// largest class; a `Runs` under `*` or under an unknown class, both at
+    /// least `*`; and a `Runs` of a parameter whose own class is there, since
+    /// `Runs` of a class is never above it.
+    fn normal(mut self) -> Sym {
+        if self.base == Class4::One {
+            return Sym::constant(Class4::One);
+        }
+        if matches!(self.base, Class4::Many | Class4::Unknown) {
+            self.runs.clear();
+        }
+        let params = &self.params;
+        self.runs.retain(|index| !params.contains(index));
         self
     }
 
     /// The formula this stands for. A field of unknown class counts as `1`.
     fn formula(&self) -> ClassFormula {
         let base = self.base.counts_as();
-        if base == Class::One || self.params.is_empty() {
-            return ClassFormula::Constant(base);
+        if base == Class::One {
+            return ClassFormula::Constant(Class::One);
         }
-        ClassFormula::Max(base, self.params.iter().copied().collect())
+        let mut parts = Vec::new();
+        if base != Class::Zero {
+            parts.push(ClassFormula::Constant(base));
+        }
+        parts.extend(self.params.iter().map(|&index| ClassFormula::Param(index)));
+        parts.extend(
+            self.runs
+                .iter()
+                .map(|&index| ClassFormula::Runs(Box::new(ClassFormula::Param(index)))),
+        );
+        parts.extend(
+            self.regions
+                .iter()
+                .map(|&index| ClassFormula::ByRegion(index)),
+        );
+        if parts.len() > 1 {
+            return ClassFormula::Max(parts);
+        }
+        parts.pop().unwrap_or(ClassFormula::Constant(Class::Zero))
     }
 }
 
@@ -340,6 +421,14 @@ impl<'a, 'f> Walk<'a, 'f> {
         self.outer.type_of(level)
     }
 
+    /// Marks the structural computation, when there is one, as having read
+    /// something that may change without the signature knowing.
+    fn taint(&mut self) {
+        if let Some(fixpoint) = self.fixpoint.as_deref_mut() {
+            fixpoint.tainted = true;
+        }
+    }
+
     /// The parameter a variable stands for, when the walk computes the
     /// structural class of a former and the variable is one of its
     /// parameters.
@@ -362,7 +451,10 @@ impl<'a, 'f> Walk<'a, 'f> {
             Value::TypeCon(id, args) => self.type_con(id, &args, next),
             Value::Rigid(head, spine) => self.stuck(head, &spine, next),
             // A type the elaborator has not found yet.
-            Value::Flex(..) => Ok(Sym::constant(Class4::Unknown)),
+            Value::Flex(..) => {
+                self.taint();
+                Ok(Sym::constant(Class4::Unknown))
+            }
             // What forcing leaves glued is a local function waiting for its
             // arguments, and nothing else here is a type: what is not known
             // is treated as owned.
@@ -378,7 +470,9 @@ impl<'a, 'f> Walk<'a, 'f> {
     }
 
     /// A function type: its written class, or `0` when its result is of
-    /// class `0` or a sort and `*` otherwise.
+    /// class `0` or a sort and `*` otherwise. A result that waits on a
+    /// parameter of the former gives `Runs` of it, so that the function type
+    /// is `0` at an instance where that parameter is `0`.
     fn function(&mut self, closure: &Closure, class: PiClass, rec: u32) -> Result<Sym, CoreError> {
         match class {
             PiClass::Zero => return Ok(Sym::zero()),
@@ -392,15 +486,7 @@ impl<'a, 'f> Walk<'a, 'f> {
             Err(error) => Err(error),
         };
         self.close(fresh.len());
-        let result = result?;
-        // A result that waits on a parameter may be `0` at one instance and
-        // not at another; the formula cannot say "`0` when that is", so the
-        // function type is taken to run.
-        if result.base == Class4::Zero && result.params.is_empty() {
-            Ok(Sym::zero())
-        } else {
-            Ok(Sym::constant(Class4::Many))
-        }
+        Ok(result?.runs())
     }
 
     /// A tuple type with no written class: the largest class of its fields.
@@ -475,30 +561,44 @@ impl<'a, 'f> Walk<'a, 'f> {
         args: &[Value],
         rec: u32,
     ) -> Result<Sym, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
         match formula {
             ClassFormula::Constant(class) => Ok(Sym::constant((*class).into())),
-            ClassFormula::Max(class, params) => {
-                let mut found = Sym::constant((*class).into());
-                for param in params {
-                    let class = match args.get(*param as usize) {
-                        Some(arg) => self.class(arg.clone(), rec)?,
-                        None => Sym::constant(Class4::One),
-                    };
-                    found = found.join(class);
+            ClassFormula::Param(param) => match args.get(*param as usize) {
+                Some(arg) => self.class(arg.clone(), next),
+                None => Ok(Sym::constant(Class4::One)),
+            },
+            ClassFormula::Max(parts) => {
+                let mut found = Sym::zero();
+                for part in parts {
+                    found = found.join(self.instance(part, args, next)?);
                 }
                 Ok(found)
             }
+            ClassFormula::Runs(inner) => Ok(self.instance(inner, args, next)?.runs()),
             ClassFormula::ByRegion(param) => {
                 let Some(region) = args.get(*param as usize) else {
                     return Ok(Sym::constant(Class4::One));
                 };
-                let region = force_at(self.cx, region.clone(), rec)?;
-                let is_static = match (&region, self.cx.signature().builtins().static_region) {
-                    (Value::Rigid(Head::Global(id), spine), Some(static_region)) => {
-                        *id == static_region && spine.is_empty()
-                    }
-                    _ => false,
+                let region = force_at(self.cx, region.clone(), next)?;
+                if let Value::Rigid(Head::Var(level), spine) = &region
+                    && spine.is_empty()
+                    && let Some(index) = self.param_of(*level)
+                {
+                    return Ok(Sym::region(index));
+                }
+                let Some(static_region) = self.cx.signature().builtins().static_region else {
+                    // Which region is `static` is not known yet.
+                    self.taint();
+                    return Ok(Sym::constant(Class4::One));
                 };
+                let is_static = matches!(
+                    &region,
+                    Value::Rigid(Head::Global(id), spine) if *id == static_region && spine.is_empty()
+                );
                 Ok(Sym::constant(if is_static {
                     Class4::Many
                 } else {
@@ -520,7 +620,7 @@ impl<'a, 'f> Walk<'a, 'f> {
                 if spine.is_empty()
                     && let Some(index) = self.param_of(level)
                 {
-                    return Ok(Sym::param(index));
+                    return self.parameter(level, index, rec);
                 }
                 match self.type_of(level) {
                     Some(ty) => self.ending_sort(ty, spine, rec),
@@ -529,6 +629,25 @@ impl<'a, 'f> Walk<'a, 'f> {
             }
             Head::Global(id) => self.global(id, spine, rec),
             Head::Fix(..) | Head::Decided(_) => Ok(Sym::constant(Class4::One)),
+        }
+    }
+
+    /// A parameter of the former being computed. Its sort may already say
+    /// its class: every argument of `0 Type` is `0` and every one of `* Type`
+    /// is `*` (`lang.md` 1.4). Under `1 Type` or bare `Type` the class is the
+    /// argument's.
+    fn parameter(&mut self, level: Lvl, index: u32, rec: u32) -> Result<Sym, CoreError> {
+        let Some(ty) = self.type_of(level) else {
+            return Ok(Sym::param(index));
+        };
+        match force_at(self.cx, ty, rec)? {
+            Value::Sort(_, SortClass::Zero) => Ok(Sym::zero()),
+            Value::Sort(_, SortClass::Many) => Ok(Sym::constant(Class4::Many)),
+            Value::Flex(..) => {
+                self.taint();
+                Ok(Sym::param(index))
+            }
+            _ => Ok(Sym::param(index)),
         }
     }
 
@@ -551,6 +670,11 @@ impl<'a, 'f> Walk<'a, 'f> {
         if decl.body.is_some() {
             return Ok(Sym::constant(Class4::One));
         }
+        if decl.kind == GlobalKind::Def {
+            // A definition declared ahead of its body: once the body comes it
+            // unfolds to a type of its own class.
+            self.taint();
+        }
         let ty = eval_at(self.cx, &Env::empty(), decl.ty, rec)?;
         self.ending_sort(ty, spine, rec)
     }
@@ -569,6 +693,9 @@ impl<'a, 'f> Walk<'a, 'f> {
             };
             let result = close_body(self.cx, closure, args, rec)?;
             current = force_at(self.cx, result, rec)?;
+        }
+        if matches!(current, Value::Flex(..)) {
+            self.taint();
         }
         Ok(Sym::constant(match current {
             Value::Sort(_, SortClass::Any) => Class4::Unknown,
@@ -665,7 +792,10 @@ mod tests {
     #[test]
     fn a_formula_waits_only_on_parameters_below_one() {
         let sym = Sym::param(1).join(Sym::param(0));
-        assert_eq!(sym.formula(), ClassFormula::Max(Class::Zero, vec![0, 1]));
+        assert_eq!(
+            sym.formula(),
+            ClassFormula::Max(vec![ClassFormula::Param(0), ClassFormula::Param(1)])
+        );
         let owned = sym.join(Sym::constant(Class4::One));
         assert_eq!(owned.formula(), ClassFormula::Constant(Class::One));
         assert_eq!(

@@ -7,11 +7,11 @@
 use lus_core::conv::{Conv, ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{Class, Lvl, Mark, Origin, TermId};
+use lus_core::ids::{Class, Lvl, Mark, Origin, PlaceId, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::term::{Binder, PiClass, Role, SortClass, Term, Written};
+use lus_core::term::{Binder, PiClass, Place, Role, SortClass, Term, Written};
 use lus_core::testing::{Builder, Prelude};
 use lus_core::value::{Env, Value};
 use lus_core::zonk::zonk;
@@ -150,6 +150,42 @@ fn a_key_is_compared_and_a_role_and_a_default_are_not() {
         let other = p.b.pi(&[variant(n, default)], p.nat_ty);
         assert_eq!(converts(p, plain, other), expected);
     }
+}
+
+#[test]
+fn a_binder_written_again_elsewhere_keeps_all_it_says() {
+    // A binder whose type is read again in another scope, as a lambda does
+    // with the binders of its expected type, is the same key, the same role,
+    // the same twin and the same mark.
+    let mut b = Builder::new();
+    let sort = b.sort_of(SortClass::One);
+    let default = b.u64_lit(8);
+    let n = b.written(Written::Once, "n", sort);
+    let n = Binder {
+        key: true,
+        implicit: true,
+        default: Some(default),
+        role: Role::Defaulted,
+        twin_of: Some(Place::Val(PlaceId::new(3))),
+        ..n
+    };
+    let other_ty = b.sort();
+    let other_default = b.u64_lit(9);
+    let name = b.name("m");
+    let moved = n
+        .with_name(name)
+        .with_ty(other_ty)
+        .with_default(Some(other_default));
+    assert_eq!(
+        moved,
+        Binder {
+            name,
+            ty: other_ty,
+            default: Some(other_default),
+            ..n
+        }
+    );
+    assert_eq!(n.with_ty(n.ty), n);
 }
 
 #[test]

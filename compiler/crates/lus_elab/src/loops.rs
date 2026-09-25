@@ -42,15 +42,10 @@ use crate::measure_search::{self, Head};
 struct Declared {
     /// Its name as the source wrote it, for a name in the body to find.
     sym: Option<Symbol>,
-    /// Its name, for printing.
-    name: Name,
-    /// Its mark. Loop state carries none, so it is `Erased` until the usage
-    /// pass infers it (`lang.md` 1.2).
-    mark: Mark,
-    /// True when a caller leaves it out.
-    implicit: bool,
-    /// Its type, under the binders before it.
-    ty: TermId,
+    /// The binder as it was declared, its type and its default under the
+    /// binders before it. Loop state carries no mark, so it is `0` until the
+    /// usage pass infers it (`lang.md` 1.2).
+    binder: Binder,
 }
 
 /// Everything the `Fix` of a `loop` or of a `decreases` is built from, as the
@@ -162,12 +157,9 @@ fn loop_term(
         first_values.push(value);
         declared.push(Declared {
             sym: Some(state.name.sym),
-            name,
             // State carries no mark: the usage pass infers it
             // (`lang.md` 1.2), and `FixKind::Loop` is what tells it so.
-            mark: Mark::Erased,
-            implicit: false,
-            ty,
+            binder: Binder::new(name, ty, Written::from_mark(Mark::Erased), false),
         });
     }
 
@@ -259,10 +251,7 @@ pub fn function_with_decreases(
     for (binder, local) in written.iter().zip(signature.locals.iter()) {
         declared.push(Declared {
             sym: local.sym,
-            name: binder.name,
-            mark: binder.mark_shim(),
-            implicit: binder.implicit,
-            ty: binder.ty,
+            binder: *binder,
         });
     }
 
@@ -524,16 +513,19 @@ fn open_binders(
     let mut values = Vec::with_capacity(declared.len());
     for one in declared {
         let env = base.extend(values.iter().cloned());
-        let ty = ctx.eval_in(&env, one.ty)?;
+        let binder = one.binder;
+        let ty = ctx.eval_in(&env, binder.ty)?;
         let written = ctx.quote(&ty)?;
-        let level = ctx.push_bound(one.sym, one.name, ty, Some(one.mark));
+        let default = match binder.default {
+            Some(default) => {
+                let value = ctx.eval_in(&env, default)?;
+                Some(ctx.quote(&value)?)
+            }
+            None => None,
+        };
+        let level = ctx.push_bound(one.sym, binder.name, ty, Some(binder.mark_shim()));
         values.push(Value::var(level));
-        binders.push(Binder::new(
-            one.name,
-            written,
-            Written::from_mark(one.mark),
-            one.implicit,
-        ));
+        binders.push(binder.with_ty(written).with_default(default));
     }
     Ok((binders, values))
 }

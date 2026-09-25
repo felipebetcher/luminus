@@ -9,7 +9,7 @@
 
 use lus_core::error::CoreError;
 use lus_core::ids::{Origin, TelescopeId, TermId};
-use lus_core::term::{Binder, Term, Written};
+use lus_core::term::{Binder, Term};
 use lus_core::value::{Closure, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -134,6 +134,13 @@ fn binders(
         // environment of its own closure; under the lambda they are written
         // again, so that the `Lam` is a term of the context it sits in.
         let written = ctx.quote(&ty)?;
+        let default = match binder.default {
+            Some(default) => {
+                let value = ctx.eval_in(&env, default)?;
+                Some(ctx.quote(&value)?)
+            }
+            None => None,
+        };
         let pat = match named.get(at).copied().flatten() {
             Some(pat) => Some(pat),
             None if binder.implicit => None,
@@ -154,12 +161,12 @@ fn binders(
         };
         let level = ctx.push_bound(sym, name, ty.clone(), Some(binder.mark_shim()));
         values.push(Value::var(level));
-        made.push(Binder::new(
-            name,
-            written,
-            Written::from_mark(binder.mark_shim()),
-            binder.implicit,
-        ));
+        made.push(
+            binder
+                .with_name(name)
+                .with_ty(written)
+                .with_default(default),
+        );
         if let Some(pat) = pat.filter(|_| takes_apart) {
             let place = ctx.locals_len().saturating_sub(1);
             let (scrutinee, _) = ctx.local_use(place, origin)?;

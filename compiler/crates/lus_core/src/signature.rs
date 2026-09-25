@@ -179,9 +179,9 @@ pub struct Signature {
     ctors: Vec<CtorDecl>,
     builtins: Builtins,
     /// The class formula of each type former, one for each, computed the
-    /// first time a class asks for it. Any change to a former or a
-    /// constructor empties every one: a formula reads the formers its fields
-    /// mention.
+    /// first time a class asks for it. Any change to a former, a constructor,
+    /// the type or the body of a global, or the builtins empties every one: a
+    /// formula reads all of those through the types of its fields.
     formulas: Vec<OnceLock<ClassFormula>>,
 }
 
@@ -217,6 +217,8 @@ impl Signature {
             return Err(CoreError::BodyAlreadySet);
         }
         decl.body = Some(body);
+        // A field whose type names this global now has the class of the body.
+        self.forget_class_formulas();
         Ok(())
     }
 
@@ -230,6 +232,8 @@ impl Signature {
             .get_mut(id.index() as usize)
             .ok_or(CoreError::BadId)?;
         decl.ty = ty;
+        // A declared former has the class of the sort that ends its type.
+        self.forget_class_formulas();
         Ok(())
     }
 
@@ -364,8 +368,10 @@ impl Signature {
     }
 
     /// The names the checker treats specially, to set them as the prelude and
-    /// `machine.lus` are read.
+    /// `machine.lus` are read. It empties every class formula: `Ptr`, `Str`
+    /// and `static` each decide a class.
     pub fn builtins_mut(&mut self) -> &mut Builtins {
+        self.forget_class_formulas();
         &mut self.builtins
     }
 }
@@ -644,6 +650,40 @@ mod tests {
             signature.class_formula(second),
             Some(&ClassFormula::Constant(Class::One))
         );
+    }
+
+    #[test]
+    fn a_body_a_type_or_the_builtins_forget_every_formula() {
+        let mut store = TermStore::new();
+        let mut signature = Signature::new();
+        let nat = a_type(&mut signature, &mut store, 1);
+        let ty = a_term(&mut store);
+        let id = signature.add_global(GlobalDecl {
+            name: Name(2),
+            ty,
+            body: None,
+            unfold: Unfold::Transparent,
+            kind: GlobalKind::Def,
+        });
+        let kept = ClassFormula::Constant(Class::One);
+        signature.keep_class_formula(nat, kept.clone());
+        let body = a_term(&mut store);
+        assert_eq!(signature.set_global_body(id, body), Ok(()));
+        assert_eq!(signature.class_formula(nat), None);
+        signature.keep_class_formula(nat, kept.clone());
+        let other = a_term(&mut store);
+        assert_eq!(signature.set_global_ty(id, other), Ok(()));
+        assert_eq!(signature.class_formula(nat), None);
+        signature.keep_class_formula(nat, kept.clone());
+        signature.builtins_mut().static_region = Some(id);
+        assert_eq!(signature.class_formula(nat), None);
+        // A body refused keeps what is there.
+        signature.keep_class_formula(nat, kept.clone());
+        assert_eq!(
+            signature.set_global_body(id, body),
+            Err(CoreError::BodyAlreadySet)
+        );
+        assert_eq!(signature.class_formula(nat), Some(&kept));
     }
 
     #[test]

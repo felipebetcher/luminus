@@ -5,11 +5,12 @@
 use lus_core::class::{Class4, ClassFormula, Locals, class_of, fits, formula, structural};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{Class, GlobalId, Lvl, Mark, TermId, TypeConId};
+use lus_core::ids::{Class, FixId, GlobalId, LevelId, Lvl, Mark, Origin, TermId, TypeConId};
+use lus_core::meta::MetaMode;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{PiClass, SortClass, Unfold, Written};
 use lus_core::testing::Builder;
-use lus_core::value::{Env, Value};
+use lus_core::value::{Env, Head, Spine, Value};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -238,6 +239,28 @@ fn a_tuple_type_is_the_largest_class_of_its_fields() {
 }
 
 #[test]
+fn a_tuple_type_takes_the_classes_of_unmarked_fields_from_their_types() {
+    // `(a: u64, h: Heap)` is `1` through `Heap`, `(a: u64, p: Lt(1, 2))` is
+    // `*` and `(p: Lt(1, 2))` is `0`: no field is written `0` or `1`.
+    let mut f = Fixture::new();
+    let a = f.b.binder(Mark::Many, "a", f.u64);
+    let h = f.b.binder(Mark::Many, "h", f.heap_ty);
+    let owned = f.b.tuple_ty(&[a, h]);
+    let a = f.b.binder(Mark::Many, "a", f.u64);
+    let fact = f.fact();
+    let p = f.b.binder(Mark::Many, "p", fact);
+    let data = f.b.tuple_ty(&[a, p]);
+    let fact = f.fact();
+    let p = f.b.binder(Mark::Many, "p", fact);
+    let proof = f.b.tuple_ty(&[p]);
+    let mut b = f.b;
+    let cx = b.take_cx();
+    assert_eq!(closed_class(&cx, owned), Class4::One);
+    assert_eq!(closed_class(&cx, data), Class4::Many);
+    assert_eq!(closed_class(&cx, proof), Class4::Zero);
+}
+
+#[test]
 fn a_tuple_type_is_the_class_written_in_front_of_it() {
     let mut f = Fixture::new();
     let a = f.b.binder(Mark::Many, "a", f.u64);
@@ -295,18 +318,181 @@ fn option_has_the_class_of_its_argument() {
     let of_fact = f.b.app(head, &[fact]);
     let mut b = f.b;
     let cx = b.take_cx();
-    assert_eq!(
-        ok(formula(&cx, option)),
-        ClassFormula::Max(Class::Zero, vec![0])
-    );
+    assert_eq!(ok(formula(&cx, option)), ClassFormula::Param(0));
     assert_eq!(closed_class(&cx, of_u64), Class4::Many);
     assert_eq!(closed_class(&cx, of_heap), Class4::One);
     assert_eq!(closed_class(&cx, of_fact), Class4::Zero);
     // The formula was computed once and is kept.
     assert_eq!(
         cx.signature().class_formula(option),
-        Some(&ClassFormula::Max(Class::Zero, vec![0]))
+        Some(&ClassFormula::Param(0))
     );
+}
+
+#[test]
+fn a_field_written_one_makes_the_former_one_whatever_its_type() {
+    // type W { w(1 x: u64, 0 h: Heap); }: `x` is written `1` and `h` adds
+    // nothing, so `W` is `1`, and so is `Option(W)`.
+    let mut f = Fixture::new();
+    let option = option(&mut f.b);
+    let w = f.b.declare_type("W", &[], &[]);
+    let x = f.b.written(Written::Once, "x", f.u64);
+    let h = f.b.written(Written::Ghost, "h", f.heap_ty);
+    f.b.declare_ctor(w, "w", &[x, h], &[]);
+    let head = f.b.type_con(option);
+    let w_ty = f.b.type_con(w);
+    let ty = f.b.app(head, &[w_ty]);
+    let mut b = f.b;
+    let cx = b.take_cx();
+    assert_eq!(ok(formula(&cx, w)), ClassFormula::Constant(Class::One));
+    assert_eq!(closed_class(&cx, ty), Class4::One);
+}
+
+#[test]
+fn a_field_written_zero_adds_nothing_even_of_an_owned_type() {
+    // type G { g(0 h: Heap); }: the only field is erased, so `G` is `0`,
+    // and so is `Option(G)`.
+    let mut f = Fixture::new();
+    let option = option(&mut f.b);
+    let g = f.b.declare_type("G", &[], &[]);
+    let h = f.b.written(Written::Ghost, "h", f.heap_ty);
+    f.b.declare_ctor(g, "g", &[h], &[]);
+    let head = f.b.type_con(option);
+    let g_ty = f.b.type_con(g);
+    let ty = f.b.app(head, &[g_ty]);
+    let mut b = f.b;
+    let cx = b.take_cx();
+    assert_eq!(ok(formula(&cx, g)), ClassFormula::Constant(Class::Zero));
+    assert_eq!(closed_class(&cx, ty), Class4::Zero);
+}
+
+/// `type Box(T: <sort>) { box(f: function (x: u64) -> T); }`.
+fn boxed(f: &mut Fixture, sort: SortClass) -> TypeConId {
+    let sort = f.b.sort_of(sort);
+    let t = f.b.erased("T", sort);
+    let boxed = f.b.declare_type("Box", &[t], &[]);
+    // Under [T]: the field; the result is under [T, x].
+    let x = f.b.binder(Mark::Many, "x", f.u64);
+    let t_var = f.b.var(1);
+    let function = f.b.pi(&[x], t_var);
+    let field = f.b.binder(Mark::Many, "f", function);
+    f.b.declare_ctor(boxed, "box", &[field], &[]);
+    boxed
+}
+
+#[test]
+fn a_function_field_whose_result_is_a_parameter_runs_only_when_the_argument_does() {
+    // `Box(R)` holds a function that returns an `R`: it is `0` when `R` is,
+    // and a code address, `*`, at any other argument.
+    let mut f = Fixture::new();
+    let boxed = boxed(&mut f, SortClass::Any);
+    let head = f.b.type_con(boxed);
+    let of_region = f.b.app(head, &[f.region]);
+    let head = f.b.type_con(boxed);
+    let of_u64 = f.b.app(head, &[f.u64]);
+    let head = f.b.type_con(boxed);
+    let of_heap = f.b.app(head, &[f.heap_ty]);
+    let head = f.b.type_con(boxed);
+    let r = f.b.var(0);
+    let of_var = f.b.app(head, &[r]);
+    let zero = f.b.sort_of(SortClass::Zero);
+    let many = f.b.sort_of(SortClass::Many);
+    let any = f.b.sort();
+    let mut b = f.b;
+    let cx = b.take_cx();
+    assert_eq!(
+        ok(formula(&cx, boxed)),
+        ClassFormula::Runs(Box::new(ClassFormula::Param(0)))
+    );
+    assert_eq!(closed_class(&cx, of_region), Class4::Zero);
+    assert_eq!(closed_class(&cx, of_u64), Class4::Many);
+    assert_eq!(closed_class(&cx, of_heap), Class4::Many);
+    // `R: 0 Type` is `0` and `R: * Type` is `*`. `R: Type` is not known,
+    // but a function that returns it is a function all the same.
+    assert_eq!(open_class(&cx, &[zero], of_var), Class4::Zero);
+    assert_eq!(open_class(&cx, &[many], of_var), Class4::Many);
+    assert_eq!(open_class(&cx, &[any], of_var), Class4::Many);
+}
+
+#[test]
+fn a_function_field_whose_result_is_a_parameter_of_zero_type_is_zero() {
+    // type P(T: 0 Type) { p(f: function (x: u64) -> T); }: every `T` is `0`,
+    // so the function returns a proof and is erased.
+    let mut f = Fixture::new();
+    let p = boxed(&mut f, SortClass::Zero);
+    let head = f.b.type_con(p);
+    let of_region = f.b.app(head, &[f.region]);
+    let mut b = f.b;
+    let cx = b.take_cx();
+    assert_eq!(ok(formula(&cx, p)), ClassFormula::Constant(Class::Zero));
+    assert_eq!(closed_class(&cx, of_region), Class4::Zero);
+}
+
+#[test]
+fn a_parameter_of_a_classed_sort_has_the_class_of_the_sort() {
+    // type Cell(T: * Type) { cell(value: T); } is `*` at every argument, and
+    // Cell(T: 1 Type) still waits on it: `1 Type` holds `*` types too.
+    for (sort, expected) in [
+        (SortClass::Many, ClassFormula::Constant(Class::Many)),
+        (SortClass::Zero, ClassFormula::Constant(Class::Zero)),
+        (SortClass::One, ClassFormula::Param(0)),
+    ] {
+        let mut f = Fixture::new();
+        let sort_ty = f.b.sort_of(sort);
+        let t = f.b.erased("T", sort_ty);
+        let cell = f.b.declare_type("Cell", &[t], &[]);
+        let t_var = f.b.var(0);
+        let value = f.b.binder(Mark::Many, "value", t_var);
+        f.b.declare_ctor(cell, "cell", &[value], &[]);
+        let mut b = f.b;
+        let cx = b.take_cx();
+        assert_eq!(ok(formula(&cx, cell)), expected, "{sort:?}");
+    }
+}
+
+#[test]
+fn a_formula_waits_on_a_parameter_through_another_former() {
+    // type Wrap(T: Type) { wrap(inner: Box(T)); } waits on `T` the way `Box`
+    // does, and type Pointer(R: Region) { pointer(at: Ptr(u64, R)); } waits
+    // on whether `R` is `static`.
+    let mut f = Fixture::new();
+    let boxed = boxed(&mut f, SortClass::Any);
+    let sort = f.b.sort();
+    let t = f.b.erased("T", sort);
+    let wrap = f.b.declare_type("Wrap", &[t], &[]);
+    let head = f.b.type_con(boxed);
+    let t_var = f.b.var(0);
+    let box_of = f.b.app(head, &[t_var]);
+    let inner = f.b.binder(Mark::Many, "inner", box_of);
+    f.b.declare_ctor(wrap, "wrap", &[inner], &[]);
+    let r = f.b.erased("R", f.region);
+    let pointer = f.b.declare_type("Pointer", &[r], &[]);
+    let head = f.b.global(f.ptr);
+    let r_var = f.b.var(0);
+    let ptr_of = f.b.app(head, &[f.u64, r_var]);
+    let at = f.b.binder(Mark::Many, "at", ptr_of);
+    f.b.declare_ctor(pointer, "pointer", &[at], &[]);
+    let head = f.b.type_con(wrap);
+    let wrap_region = f.b.app(head, &[f.region]);
+    let head = f.b.type_con(wrap);
+    let wrap_u64 = f.b.app(head, &[f.u64]);
+    let head = f.b.type_con(pointer);
+    let static_region = f.b.global(f.static_region);
+    let into_static = f.b.app(head, &[static_region]);
+    let head = f.b.type_con(pointer);
+    let heap = f.b.global(f.heap);
+    let into_heap = f.b.app(head, &[heap]);
+    let mut b = f.b;
+    let cx = b.take_cx();
+    assert_eq!(
+        ok(formula(&cx, wrap)),
+        ClassFormula::Runs(Box::new(ClassFormula::Param(0)))
+    );
+    assert_eq!(closed_class(&cx, wrap_region), Class4::Zero);
+    assert_eq!(closed_class(&cx, wrap_u64), Class4::Many);
+    assert_eq!(ok(formula(&cx, pointer)), ClassFormula::ByRegion(0));
+    assert_eq!(closed_class(&cx, into_static), Class4::Many);
+    assert_eq!(closed_class(&cx, into_heap), Class4::One);
 }
 
 #[test]
@@ -348,10 +534,7 @@ fn a_list_is_the_class_of_its_items_unless_it_declares_zero() {
         let of_heap = f.b.app(list_head, &[f.heap_ty]);
         let mut b = f.b;
         let cx = b.take_cx();
-        assert_eq!(
-            ok(structural(&cx, list)),
-            ClassFormula::Max(Class::Zero, vec![0])
-        );
+        assert_eq!(ok(structural(&cx, list)), ClassFormula::Param(0));
         let expected = match declared {
             None => Class4::One,
             Some(_) => Class4::Zero,
@@ -401,10 +584,7 @@ fn a_vector_indexed_by_its_length_is_the_class_of_its_items() {
     let of_region = f.b.app(vec_head, &[f.region, one]);
     let mut b = f.b;
     let cx = b.take_cx();
-    assert_eq!(
-        ok(formula(&cx, vec)),
-        ClassFormula::Max(Class::Zero, vec![0])
-    );
+    assert_eq!(ok(formula(&cx, vec)), ClassFormula::Param(0));
     assert_eq!(closed_class(&cx, of_u64), Class4::Many);
     assert_eq!(closed_class(&cx, of_region), Class4::Zero);
 }
@@ -447,11 +627,11 @@ fn mutually_recursive_formers_are_computed_together() {
     assert_eq!(closed_class(&cx, of_heap), Class4::One);
     assert_eq!(
         cx.signature().class_formula(forest),
-        Some(&ClassFormula::Max(Class::Zero, vec![0]))
+        Some(&ClassFormula::Param(0))
     );
     assert_eq!(
         cx.signature().class_formula(tree),
-        Some(&ClassFormula::Max(Class::Zero, vec![0]))
+        Some(&ClassFormula::Param(0))
     );
 }
 
@@ -482,7 +662,7 @@ fn a_recursive_occurrence_at_other_arguments_is_followed_to_the_fixed_point() {
     let cx = b.take_cx();
     assert_eq!(
         ok(formula(&cx, swap)),
-        ClassFormula::Max(Class::Zero, vec![0, 1])
+        ClassFormula::Max(vec![ClassFormula::Param(0), ClassFormula::Param(1)])
     );
     assert_eq!(closed_class(&cx, ty), Class4::One);
 }
@@ -629,6 +809,20 @@ fn a_stuck_match_or_projection_is_one() {
     assert_eq!(open_class(&cx, &[pair_ty], field), Class4::One);
 }
 
+#[test]
+fn a_stuck_loop_or_a_decided_hole_is_one() {
+    let mut f = Fixture::new();
+    let fact = f.fact();
+    let hole = f.b.decided(fact);
+    let mut b = f.b;
+    let cx = b.take_cx();
+    let fix = Value::Rigid(Head::Fix(FixId::new(0), Env::empty()), Spine::new());
+    assert_eq!(ok(class_of(&cx, Locals::closed(), &fix)), Class4::One);
+    let decided = ok(eval(&cx, &Env::empty(), hole));
+    assert!(matches!(decided, Value::Rigid(Head::Decided(_), _)));
+    assert_eq!(ok(class_of(&cx, Locals::closed(), &decided)), Class4::One);
+}
+
 // ---- what the checker knows by name ----------------------------------------------------
 
 #[test]
@@ -702,4 +896,140 @@ fn a_type_nested_past_the_limit_is_an_error_and_not_a_crash() {
         class_of(&cx, Locals::closed(), &value).err()
     });
     assert_eq!(text, Some(CoreError::TooDeep));
+}
+
+// ---- the cache of formulas ---------------------------------------------------------
+
+/// `type A { a(x: <ty>); }`, and the type `A`.
+fn holder(b: &mut Builder, ty: TermId) -> (TypeConId, TermId) {
+    let holder = b.declare_type("A", &[], &[]);
+    let x = b.binder(Mark::Many, "x", ty);
+    b.declare_ctor(holder, "a", &[x], &[]);
+    (holder, b.type_con(holder))
+}
+
+#[test]
+fn a_body_given_later_changes_the_class_of_a_former_that_names_it() {
+    // `F: Type` is declared ahead of its body, and `A` holds an `F`. Once
+    // `F = u64`, `A` is `*`.
+    let mut f = Fixture::new();
+    let sort = f.b.sort();
+    let later =
+        f.b.declare_global("F", sort, None, Unfold::Transparent, GlobalKind::Def);
+    let later_ty = f.b.global(later);
+    let (holder, ty) = holder(&mut f.b, later_ty);
+    let body = f.u64;
+    let mut b = f.b;
+    let mut cx = b.take_cx();
+    assert_eq!(closed_class(&cx, ty), Class4::One);
+    // A global waiting for its body may change: nothing is kept.
+    assert_eq!(cx.signature().class_formula(holder), None);
+    ok(cx.signature_mut().set_global_body(later, body));
+    assert_eq!(closed_class(&cx, ty), Class4::Many);
+    assert_eq!(
+        cx.signature().class_formula(holder),
+        Some(&ClassFormula::Constant(Class::Many))
+    );
+}
+
+#[test]
+fn a_body_given_to_a_global_forgets_a_kept_formula() {
+    // `F: Type` is an axiom, so the formula of `A` is kept; a body set on
+    // `F` all the same still reaches `A`.
+    let mut f = Fixture::new();
+    let sort = f.b.sort();
+    let later = f.b.axiom("F", sort);
+    let later_ty = f.b.global(later);
+    let (holder, ty) = holder(&mut f.b, later_ty);
+    let body = f.u64;
+    let mut b = f.b;
+    let mut cx = b.take_cx();
+    assert_eq!(closed_class(&cx, ty), Class4::One);
+    assert_eq!(
+        cx.signature().class_formula(holder),
+        Some(&ClassFormula::Constant(Class::One))
+    );
+    ok(cx.signature_mut().set_global_body(later, body));
+    assert_eq!(cx.signature().class_formula(holder), None);
+    assert_eq!(closed_class(&cx, ty), Class4::Many);
+}
+
+#[test]
+fn a_new_type_of_a_global_changes_the_class_of_a_former_that_names_it() {
+    // `G: Type` becomes `G: * Type`.
+    let mut f = Fixture::new();
+    let sort = f.b.sort();
+    let later = f.b.axiom("G", sort);
+    let later_ty = f.b.global(later);
+    let (holder, ty) = holder(&mut f.b, later_ty);
+    let many = f.b.sort_of(SortClass::Many);
+    let mut b = f.b;
+    let mut cx = b.take_cx();
+    assert_eq!(closed_class(&cx, ty), Class4::One);
+    assert!(cx.signature().class_formula(holder).is_some());
+    ok(cx.signature_mut().set_global_ty(later, many));
+    assert_eq!(cx.signature().class_formula(holder), None);
+    assert_eq!(closed_class(&cx, ty), Class4::Many);
+}
+
+#[test]
+fn a_pointer_field_asked_before_static_is_set_is_asked_again() {
+    // `A` holds a `Ptr(u64, static)` and is asked before the library sets
+    // `static`: it is `1` then and not kept, and `*` once `static` is set.
+    let mut f = Fixture::new();
+    f.b.signature.builtins_mut().static_region = None;
+    let head = f.b.global(f.ptr);
+    let static_region = f.b.global(f.static_region);
+    let field = f.b.app(head, &[f.u64, static_region]);
+    let (holder, ty) = holder(&mut f.b, field);
+    let static_id = f.static_region;
+    let mut b = f.b;
+    let mut cx = b.take_cx();
+    assert_eq!(closed_class(&cx, ty), Class4::One);
+    assert_eq!(cx.signature().class_formula(holder), None);
+    cx.signature_mut().builtins_mut().static_region = Some(static_id);
+    assert_eq!(closed_class(&cx, ty), Class4::Many);
+}
+
+#[test]
+fn a_change_to_the_builtins_forgets_a_kept_formula() {
+    // With `Ptr` not set yet, `Ptr(u64, static)` is a declared former of
+    // `1 Type`, and the formula `1` is kept. Setting `Ptr` forgets it.
+    let mut f = Fixture::new();
+    f.b.signature.builtins_mut().ptr = None;
+    let head = f.b.global(f.ptr);
+    let static_region = f.b.global(f.static_region);
+    let field = f.b.app(head, &[f.u64, static_region]);
+    let (holder, ty) = holder(&mut f.b, field);
+    let ptr = f.ptr;
+    let mut b = f.b;
+    let mut cx = b.take_cx();
+    assert_eq!(closed_class(&cx, ty), Class4::One);
+    assert!(cx.signature().class_formula(holder).is_some());
+    cx.signature_mut().builtins_mut().ptr = Some(ptr);
+    assert_eq!(cx.signature().class_formula(holder), None);
+    assert_eq!(closed_class(&cx, ty), Class4::Many);
+}
+
+#[test]
+fn a_field_of_an_unsolved_type_is_not_kept() {
+    // `A` holds a value of a type the elaborator has not found yet. Once it
+    // is found, `A` has its class.
+    let mut b = Builder::new();
+    let many = b.sort_of(SortClass::Many);
+    let word = b.axiom("u64", many);
+    let word_ty = b.global(word);
+    let unknown = b.meta(0);
+    let (holder, ty) = holder(&mut b, unknown);
+    let mut cx = b.take_cx();
+    let sort = Value::Sort(LevelId::new(0), SortClass::Any);
+    let meta = cx
+        .metas_mut()
+        .fresh(sort, MetaMode::Erased, Origin::CHECKER);
+    assert_eq!(meta.index(), 0);
+    assert_eq!(closed_class(&cx, ty), Class4::One);
+    assert_eq!(cx.signature().class_formula(holder), None);
+    let solution = ok(eval(&cx, &Env::empty(), word_ty));
+    ok(cx.metas_mut().solve(meta, solution));
+    assert_eq!(closed_class(&cx, ty), Class4::Many);
 }

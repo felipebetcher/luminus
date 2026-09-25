@@ -336,6 +336,24 @@ impl Binder {
         }
     }
 
+    /// The same binder with another type, everything else kept: what a binder
+    /// becomes when its type is written again in another scope.
+    pub fn with_ty(self, ty: TermId) -> Binder {
+        Binder { ty, ..self }
+    }
+
+    /// The same binder with another name, everything else kept.
+    pub fn with_name(self, name: Name) -> Binder {
+        Binder { name, ..self }
+    }
+
+    /// The same binder with another default. The default stands under the
+    /// same binders as the type, so a binder moved to another scope has both
+    /// written again.
+    pub fn with_default(self, default: Option<TermId>) -> Binder {
+        Binder { default, ..self }
+    }
+
     /// The mark the passes count this binder at, read off what is written.
     /// Every pass reads it here until each counts by the class of the type.
     pub fn mark_shim(&self) -> Mark {
