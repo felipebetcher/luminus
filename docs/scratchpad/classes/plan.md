@@ -109,6 +109,25 @@ A writer or implementer that finds one not answered stops (rule 3).
 | The `2.3` rules on runtime unknowns (`calls.md` C6, "check before they go") | They stay, reworded on the metavariables that stand for runtime arguments: such a meta never takes the extra step and is solved only by what holds where it stands. |
 | `const.md` K8's "a `const` that reaches `alloc` is stuck" | Stays: `alloc` and every function that takes a `mut` or a `Ptr` is stuck under `const`. |
 
+Decided while C0 was written, from the writers' questions:
+
+| Question | Decision |
+|---|---|
+| The spellings `Eq(Nat, a, b)`, `Vec(T, items, id, A)`, `Ptr(u64, static)`, `Acc(Nat, Lt, m)`, `Self(id)` of the proposals and of `c0.md` D7 against `labels.md` N4 and `calls.md` C1 | N4 as written: a binder that occurs later is implicit, so `Eq(a, b)`, `Vec(items)`, `Acc(Lt, m)`. A binder with a default of an **erased** callee is positional too: written by its value in order, by name, or left out, and once one is left out every later one is by name: `Ptr(u64, static)`, `Ptr(Self(id), id)`, `Vec(items, A = mine)`. Of a runtime callee a default is written by name (N3). The writers respell every example. |
+| A tuple value or pattern of one written entry, `(got = e)`, when the other entries are left out | Allowed when the one entry is `name = e` (or `name = pattern`); `name = name` is allowed there, since a bare `(name)` is the grouping error of rule 4. `(e)` and `(x)` stay errors. |
+| `puts(ref host, "hello")` (`host.md`, `blocks.md`) against N3 | `puts(ref host, text = "hello")`: N3. |
+| A pattern on the implicit fields of a runtime value: `(got, same, perm)` "three puns" (N5's example) against N5's bullet | The bullet: an implicit field is left out or takes `name = pattern`; the example is respelled `(got, same = same, perm)`. |
+| A mark before `type` equal to the structural class (`* type` on `Ord`) | Before `type` the mark declares the class: `0` and `1` are always accepted; `*` is accepted when the structural class is `*` and is LUS2018 when a field makes it `1`. |
+| `add_u64_checked`'s result (`const.md` K8 `Option`, D7 `Result`) | `Result`, as D7. |
+| The heading of `lang.md` 1.2 | "Where marks are written". |
+| A fifth trusted part in `lang.md` 0: the equations of `machine.lus` on literals | Yes: they are in both evaluators (3.2). |
+| `match mut path`: `match.md` M1 (fields bind as writers) against `lends.md` L4 (fields moved out, the cell `.Uninit`) | L4, as `c3.md` 1.1: the runtime fields are moved out one by one and the cell is `.Uninit` until `path = .Ctor(..)` writes it back. |
+| A write in a branch or a loop body, and the content after the statement | A local of scalar or record type: a rebind, scoped as today (it does not reach the enclosing block; a loop state carries it). A cell that memory can change: the write reaches memory; after a `match` or a `loop` statement the content is the one every falling-through branch leaves when they convert, and otherwise unknown (a fresh erased variable of `Cell(T)`, no fact), which a later write makes known again; an array filled by a loop carries its content as a `0` state. |
+| Roles of loop states (`calls.md` C4 "found and left out" against N4) | A loop is a runtime callee wherever it stands: runtime states are named, `0` states are implicit, found or given `name = e`. |
+| A trailing `self(...);` as a tail position | Yes: the tail position of a block is its last expression, or its last statement when it has no value. |
+| `rationale.md` 2.15 | Exists: the reasons of `const.md` K1 to K9 go there, under the same number as the rule. |
+| The eight-split limit (LUS9006) against 3.1's "no limit" | The eight splits are a limit of the compiler on contents alone, not a third outcome of 3.1. |
+
 ### 3.2 The core
 
 - **Marks live on types.** The core keeps no computed mark on a binder.
