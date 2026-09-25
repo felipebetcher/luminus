@@ -1,0 +1,17 @@
+// branch_with_an_arrow_or_a_comma.lus
+// A branch is a pattern and a block, and the next branch follows the `}`
+// with no separator (lang.md 2.1). `=>` after a pattern and `,` after a
+// branch are syntax errors, each on the line where it stands. Each `match`
+// is its own statement, so recovery from the first leaves the second.
+
+take = function (v: Option(u64)) -> u64 {
+    a = match v {
+        .Some(value) => value,   //~ ERROR LUS0001
+        .None { 0 }
+    };
+    b = match v {
+        .Some(value) { value },   //~ ERROR LUS0001
+        .None { 0 }
+    };
+    a + b
+};

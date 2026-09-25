@@ -1,0 +1,30 @@
+// constructors_by_dot.lus
+// `.` where an operand or a pattern is expected starts a constructor
+// (lang.md 2.1): `.Name` is a constructor of the type the place expects.
+// `Type.Name` is a name and a field, the full name where nothing gives the
+// type. After a branch's `}` the next `.` starts the next pattern.
+
+pub Option = type (T: Type) {
+    pub None,
+    pub Some(value: T),
+};
+
+pub Eq = 0 type (T: Type, a: T, b: T) { Refl: Self(T, a, a) };
+
+pub none: Option(u64) = .None;
+pub three = Option.Some(value = 3);
+
+pub or_zero = function (x: Option(u64)) -> u64 {
+    match x {
+        .Some(value = v) { v }
+        .None { 0 }
+    }
+};
+
+pub nothing = function (x: u64) -> Option(u64) {
+    { .None }
+};
+
+pub same = function (x: u64) -> Eq(u64, x, x) {
+    .Refl
+};

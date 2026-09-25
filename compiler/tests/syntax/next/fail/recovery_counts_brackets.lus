@@ -1,0 +1,18 @@
+// recovery_counts_brackets.lus
+// After a syntax error the parser skips to the `;` that ends the statement,
+// at depth 0, counting `{ }` and `[ ]` (lang.md 2.1). The `;` of `[0; 4]` is
+// inside brackets and does not end the statement, so the first function
+// gets one error. A brace resets the count of brackets, so the `[` that no
+// `]` closes in the second function does not swallow the rest of the file.
+
+first = function (a: u64) -> u64 {
+    table = f(a a, [0; 4]);   //~ ERROR LUS0001
+    a
+};
+
+second = function (a: u64) -> u64 {
+    row = [a a;   //~ ERROR LUS0001
+    a
+};
+
+third = 1;

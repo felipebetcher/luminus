@@ -1,0 +1,12 @@
+// as_after_the_scrutinee.lus
+// `as` names what a pattern takes apart, so it stands on a branch and never
+// after the scrutinee of a `match` (lang.md 2.1). The error is at the `as`,
+// on the line of the `match`.
+
+take = function (v: Option(u64)) -> u64 {
+    n = match v as whole {   //~ ERROR LUS0001 put `as` on the branch
+        .Some(value) { value }
+        .None { 0 }
+    };
+    n
+};

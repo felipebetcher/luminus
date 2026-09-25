@@ -1,0 +1,6 @@
+// binding_without_a_semicolon.lus
+// A binding ends with `;`, and only an expression stands last in a block
+// with no `;` (lang.md 2.1). After the value of the binding the parser
+// finds the `}` of the block, so the error is at that `}`, on this line.
+
+value = function (y: u64) -> u64 { x = f(y) };   //~ ERROR LUS0001 found `}`, expected `;`

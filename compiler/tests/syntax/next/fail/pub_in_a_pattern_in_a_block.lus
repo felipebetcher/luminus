@@ -1,0 +1,13 @@
+// pub_in_a_pattern_in_a_block.lus
+// `pub` exports a name of the file, so in a pattern it stands at the top
+// level only (lang.md 2.1). In a block, in a binding or in a branch, it is a
+// statement that is not allowed there, on the line where it stands.
+
+take = function (v: Option(u64)) -> u64 {
+    (pub Ptr, Heap) = std.memory;   //~ ERROR LUS0005
+    n = match v {
+        .Some(pub value) { value }  //~ ERROR LUS0005
+        .None { 0 }
+    };
+    n
+};

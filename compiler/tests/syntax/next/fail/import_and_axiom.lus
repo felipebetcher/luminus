@@ -1,0 +1,8 @@
+// import_and_axiom.lus
+// `import` and `axiom` are names like any other (lang.md 2.1), so these two
+// lines get the errors any such line gets. The first is an expression
+// statement, which the top level does not take. In the second, a name
+// follows a name where the top level wants `=`. Each is on one line.
+
+import memory;   //~ ERROR LUS0005 an expression is not allowed at the top level
+axiom x: T;      //~ ERROR LUS0001 found `x`, expected `=`

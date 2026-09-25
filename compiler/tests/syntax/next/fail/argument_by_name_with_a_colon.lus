@@ -1,0 +1,8 @@
+// argument_by_name_with_a_colon.lus
+// An argument by name is written `name = e` (lang.md 2.1). `name :` in the
+// argument list of a call is a syntax error on the line of the call.
+
+total = function (a: u64) -> u64 {
+    b = grow(size: a);   //~ ERROR LUS0001 an argument by name is `name = e`
+    b
+};

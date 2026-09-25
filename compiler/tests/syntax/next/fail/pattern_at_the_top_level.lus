@@ -1,0 +1,9 @@
+// pattern_at_the_top_level.lus
+// At the top level the one pattern on the left of `=` is a tuple pattern,
+// which takes names from a module (lang.md 2.1). Any other pattern there,
+// a constructor or `_`, is a statement that is not allowed at the top
+// level. Each statement is on one line.
+
+.Some(x) = found;   //~ ERROR LUS0005
+_ = found;          //~ ERROR LUS0005
+(Ptr, Heap) = std.memory;

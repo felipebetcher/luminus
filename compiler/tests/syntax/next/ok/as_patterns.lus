@@ -1,0 +1,22 @@
+// as_patterns.lus
+// `pattern as name` names the whole value the pattern on its left takes
+// apart (lang.md 2.1), inside one field: `(a, b as c)` names `b`. It works
+// in a branch, in a binding, in a binding with exits, and nested.
+
+pub first_or = function (items: List(u64), fallback: u64) -> u64 {
+    match items {
+        .Cons(_, _) as whole { first(whole) }
+        .Nil { fallback }
+    }
+};
+
+pub parts = function (pair: (a: u64, b: u64), cell: Option((ptr: u64, len: u64))) -> u64 {
+    (a, b as c) = pair;
+    .Some(value = (ptr, _) as whole) = cell else { .None { a } };
+    c + ptr
+};
+
+pub again = function (items: List(u64)) -> u64 {
+    .Cons(_, _) as whole = items else { .Nil { 0 } };
+    first(whole)
+};

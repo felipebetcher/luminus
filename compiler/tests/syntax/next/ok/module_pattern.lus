@@ -1,0 +1,16 @@
+// module_pattern.lus
+// At the top level a tuple pattern on the left of `=` takes names from a
+// module (lang.md 2.1). `pub` stands before a whole entry, its label
+// included. In a block the same pattern has no `pub`. One name from a
+// module is a definition.
+
+(Ptr, Heap, alloc) = std.memory;
+(pub Vec, pub new, size = vec_size) = std.vec;
+(pub read = rd, write) = std.memory;
+vec = std.vec;
+pub memory = std.memory;
+
+pub use = function (x: u64) -> u64 {
+    (get, set = put) = std.vec;
+    x
+};

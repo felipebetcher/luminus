@@ -1,0 +1,6 @@
+// function_type_with_a_label.lus
+// A `function` with no block is a type (lang.md 2.1), and a label names a
+// definition that a nested one calls, so a type has none. The error is on
+// the line of the type.
+
+Unary = function f(a: u64) -> u64;   //~ ERROR LUS0001 a type has no label

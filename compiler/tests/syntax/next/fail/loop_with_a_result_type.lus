@@ -1,0 +1,12 @@
+// loop_with_a_result_type.lus
+// A loop has no result type: the binding it stands in declares one, or the
+// function it ends (lang.md 2.1). A `->` after the `)` of the states is the
+// error, on the line of the loop.
+
+count = function (n: u64) -> u64 {
+    total = loop (i: u64 = 0) -> u64 {   //~ ERROR LUS0001 a loop has no result type: the binding does
+        .Yes(_) = i < n else { .No(_) { i } };
+        self(i = i + 1)
+    };
+    total
+};

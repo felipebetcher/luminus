@@ -1,0 +1,24 @@
+// functions_without_an_arrow.lus
+// After `function [name] (` the first entry decides (lang.md 2.1). A binder
+// list may be followed by `-> T` or not; a function with no `->` and a block
+// has no value. A function type has no block. `()` then `->` is a function
+// or its type, and `()` then anything but `->` or `{` is the type
+// `function ()`. A named `function name () {` has no value.
+
+pub report = function (host: ref Host, code: u64) {
+    puts(ref host, text = "done");
+    exit(ref host, status = code);
+};
+
+pub start = function begin () {
+    again = function (host: ref Host) { begin(); };
+};
+
+pub one = function () -> u64 {
+    1
+};
+
+pub Unary = function (a: u64) -> u64;
+pub Action = function (host: ref Host);
+pub Thunk = function ();
+pub Make = function () -> u64;

@@ -1,0 +1,12 @@
+// list_pattern.lus
+// No pattern starts with `[` (lang.md 2.1): a list is taken apart by its
+// constructors. The error is at the `[`, in a binding and in a branch
+// alike, each on its own line.
+
+first = function (items: List(u64)) -> u64 {
+    [a, b] = items;   //~ ERROR LUS0001 `[a, ..rest]` is not a pattern: write `.Cons(a, rest)`
+    n = match items {
+        [a] { a }     //~ ERROR LUS0001 `[a, ..rest]` is not a pattern: write `.Cons(a, rest)`
+    };
+    n
+};

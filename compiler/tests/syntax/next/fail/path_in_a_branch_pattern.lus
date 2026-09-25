@@ -1,0 +1,11 @@
+// path_in_a_branch_pattern.lus
+// A name followed by fields or indexes writes through a path, which only a
+// binding does (lang.md 2.1). In a branch of a `match` it is a syntax error
+// on the line of the branch.
+
+take = function (v: Option(u64)) -> u64 {
+    n = match v {
+        a.b { 1 }   //~ ERROR LUS0001 a path is not a pattern
+    };
+    n
+};

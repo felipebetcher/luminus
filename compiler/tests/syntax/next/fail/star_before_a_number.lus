@@ -1,0 +1,10 @@
+// star_before_a_number.lus
+// `*` is a mark only when a name, `Type`, `type`, `function`, `(`, `[`,
+// `ref`, `mut`, `const` or `Self` follows it (lang.md 2.1). Before a number
+// it is no mark, and no operator either, so it is the unexpected token and
+// the error is on its line.
+
+weight = function (a: u64) -> u64 {
+    b = * 4;   //~ ERROR LUS0001
+    a
+};

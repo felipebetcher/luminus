@@ -1,0 +1,13 @@
+// constructor_without_a_dot.lus
+// A bare name in a pattern is a variable, and a constructor is written
+// `.Name` (lang.md 2.1). A name followed by `(` in a pattern is a syntax
+// error, in a branch and in a binding with exits alike, each on its line.
+
+take = function (v: Option(u64)) -> u64 {
+    a = match v {
+        Some(value) { value }   //~ ERROR LUS0001 a constructor is written `.name`
+        .None { 0 }
+    };
+    Some(value) = v else { .None { 0 } };   //~ ERROR LUS0001 a constructor is written `.name`
+    a
+};

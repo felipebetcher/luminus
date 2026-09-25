@@ -1,0 +1,6 @@
+// lambda_with_a_name.lus
+// After `function name (` a first entry that is not `name :` starts a
+// lambda (lang.md 2.1), and a lambda has no name. The error is on the line
+// of the lambda.
+
+named = function f(a) { a };   //~ ERROR LUS0001 a lambda has no name

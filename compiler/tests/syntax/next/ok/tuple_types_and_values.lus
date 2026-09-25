@@ -1,0 +1,24 @@
+// tuple_types_and_values.lus
+// After `(` the first entry decides (lang.md 2.1). `name :` starts a tuple
+// type, whose entries are all binders, and a later binder may mention an
+// earlier one bare. Anything else starts a tuple value, whose entries are
+// arguments, bare or as `name = e`. A tuple pattern takes fields, bare or
+// as `name = pattern`.
+
+pub Range = (low: u64, high: u64);
+pub Sized = (n: Nat, items: [u64; n]);
+
+pub make = function (a: u64, b: u64) -> Range {
+    (low = a, high = b)
+};
+
+pub swap = function (p: (x: u64, y: u64)) -> (x: u64, y: u64) {
+    (x, y) = p;
+    (x = y, y = x)
+};
+
+pub nested = function (a: u64, b: u64, c: u64) -> u64 {
+    ((first, second), third) = ((a, b), c);
+    (low = lower, high) = make(a = first, b = second);
+    lower + high + third
+};

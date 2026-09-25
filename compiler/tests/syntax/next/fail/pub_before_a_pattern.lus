@@ -1,0 +1,7 @@
+// pub_before_a_pattern.lus
+// In a pattern on a module `pub` stands before each entry it exports
+// (lang.md 2.1), never before the whole pattern. The error is on the line
+// of the statement.
+
+pub (Ptr, Heap) = std.memory;   //~ ERROR LUS0001 `pub` goes before each name
+(pub Vec, new) = std.vec;

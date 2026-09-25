@@ -1,0 +1,6 @@
+// colon_and_equals_in_one_list.lus
+// After `(` the first entry decides (lang.md 2.1): `name :` starts a tuple
+// type, and then every entry is a binder. An entry without `:` beside it is
+// a syntax error, on the line of the list.
+
+Pair = (low: u64, high = 4);   //~ ERROR LUS0001 `:` and `=` in one list

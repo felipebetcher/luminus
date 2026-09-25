@@ -1,0 +1,20 @@
+// lists_and_arrays.lus
+// `[` where an operand is expected starts `[]`, `[e, ...]` or `[e; n]`
+// (lang.md 2.1), one node each, as a type or as a value. A list may end
+// with `,`.
+
+pub Grid = [[u64; 4]; 4];
+pub Table = (entries: [Ptr(u64); 8], count: u64);
+
+pub zeros: [u64; 4] = [0; 4];
+pub primes: [u64; 4] = [2, 3, 5, 7];
+pub more: [u64; 3] = [
+    11,
+    13,
+    17,
+];
+pub nothing = [];
+
+pub fresh = function () -> [Option(u64); 8] {
+    [.None; 8]
+};

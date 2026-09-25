@@ -1,0 +1,10 @@
+// pattern_of_one_or_none.lus
+// A tuple pattern has at least two fields (lang.md 2.1). A pattern of one
+// entry is written bare, and there is no empty tuple. Each binding is on one
+// line, so each error is on its own line.
+
+take = function (pair: (a: u64, b: u64)) -> u64 {
+    (a) = pair;   //~ ERROR LUS0001 no pattern of one entry: write the pattern bare
+    () = pair;    //~ ERROR LUS0001 there is no empty tuple
+    0
+};

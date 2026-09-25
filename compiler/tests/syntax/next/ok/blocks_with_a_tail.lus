@@ -1,0 +1,26 @@
+// blocks_with_a_tail.lus
+// A block is statements and an optional last expression with no `;`
+// (lang.md 2.1). With the expression the block has its value; without it
+// the block has none. `{ e }` groups, and a block of one expression is that
+// expression. A block may stand as a statement, with its `;`.
+
+pub mid = function (lower: u64, upper: u64) -> u64 {
+    lower + { upper - lower } / 2
+};
+
+pub clamp = function (x: u64, top: u64) -> u64 {
+    limit: u64 = top;
+    .Yes(_) = x < limit else { .No(_) { limit } };
+    inner = { t = x + 1; t - 1 };
+    same = inner == x;
+    x
+};
+
+pub log = function (host: ref Host) {
+    puts(ref host, text = "a");
+    {
+        puts(ref host, text = "b");
+    };
+};
+
+pub two = { 2 };

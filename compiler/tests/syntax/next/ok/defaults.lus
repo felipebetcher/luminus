@@ -1,0 +1,34 @@
+// defaults.lus
+// A binder may end with `= e`, its default (lang.md 2.1): in a parameter
+// list, in a tuple type and in the fields of a constructor. A call that
+// leaves the binder out gets `e`, and a call may still give it as
+// `name = e`.
+
+pub extern Region: 0 Type;
+pub extern heap: Region;
+pub extern Whole: 0 Type;
+pub extern Ptr: function (T: 1 Type, id: Region = heap, whole: Whole = .Whole) -> 1 Type;
+pub extern malloc: Allocator(heap);
+
+pub Bounded = (len: u64, bound: Nat = pow2_64, fits: Lt(nat(len), bound));
+
+pub Tagged = type (T: * Type) {
+    Tagged(value: T, same: Eq(T, value, value) = .Refl),
+};
+
+pub walk = function (node: u64, rest: List(u64), fuel: Acc(Nat, Lt, length(rest)) = wf_nat()) -> u64 {
+    match rest {
+        .Nil { node }
+        .Cons(_, tail) { self(node, rest = tail, fuel = fuel.below(shorter(tail))) }
+    }
+};
+
+pub reserve = function (cap: u64, id: Region = heap, A: const Allocator(id) = malloc) -> u64 {
+    cap
+};
+
+pub twice = function (cap: u64, items: List(u64)) -> u64 {
+    once = reserve(cap);
+    again = reserve(cap = once, A = malloc);
+    walk(node = again, rest = items)
+};

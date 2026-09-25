@@ -1,0 +1,26 @@
+// lend_and_const_prefixes.lus
+// The prefixes are a mark, then `ref` or `mut`, then `const`, each at most
+// once (lang.md 2.1). A prefix binds tighter than an operator and looser
+// than a postfix: `ref grid.rows[0]` lends the path, and
+// `next + const crc_step(crc = 1)` adds a constant to `next`.
+
+pub extern sum: function (items: ref [u64; 4], count: u64) -> u64;
+pub extern fill: function (n: u64, buf: mut [u64; nat(n)], value: u64) -> Eq(buf, [value; nat(n)]);
+pub extern crc_step: function (crc: u64) -> u64;
+pub extern crc_table: function () -> [u64; 256];
+
+pub total = function (buf: Ptr([u64; 4]), grid: ref (rows: [u64; 4], count: u64)) -> u64 {
+    fill(n = 4, buf = mut buf.val, value = 0);
+    s = sum(items = ref buf.val, count = 4);
+    first = ref grid.rows[0];
+    r: ref [u64; 4] = ref buf.val;
+    s + grid.count
+};
+
+pub scan = function (input: u64, n: const u64) -> u64 {
+    step = const crc_step(crc = 255);
+    next = crc_step(crc = input);
+    table = ref const crc_table();
+    once = 1 ref const crc_table();
+    next + const crc_step(crc = 1)
+};

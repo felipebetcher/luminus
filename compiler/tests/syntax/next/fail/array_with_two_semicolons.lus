@@ -1,0 +1,6 @@
+// array_with_two_semicolons.lus
+// An array is `[e; n]`, with one `;` (lang.md 2.1). A second `;` inside the
+// brackets is a syntax error, on the line of the array. An array of arrays
+// nests: `[[0; 4]; 4]`.
+
+grid = [0; 4; 4];   //~ ERROR LUS0001

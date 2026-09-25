@@ -1,0 +1,44 @@
+// self_and_labels.lus
+// `self` is the innermost enclosing function or loop, and `Self` the
+// innermost enclosing type (lang.md 2.1). A label after `function`, `type`
+// or `loop` names that definition for a nested one that needs the outer
+// one.
+
+pub Nat = 0 type { Zero, Succ(n: Self) };
+
+pub add = function (a: Nat, b: Nat) -> Nat {
+    match a {
+        .Zero { b }
+        .Succ(n) { .Succ(self(n, b)) }
+    }
+};
+
+pub Tree = type Tree (T: * Type) {
+    Node(value: T, children: type { Nil, Cons(first: Tree(T), rest: Self) }),
+};
+
+pub half = function outer (n: Nat) -> Nat {
+    step = function (m: Nat) -> Nat {
+        match m {
+            .Zero { .Zero }
+            .Succ(k) { outer(k) }
+        }
+    };
+    match n {
+        .Zero { .Zero }
+        .Succ(k) { step(k) }
+    }
+};
+
+pub find = function (n: u64, m: u64) -> Option((row: u64, col: u64)) {
+    loop rows (i: u64 = 0) {
+        .Yes(_) = i < n else { .No(_) { .None } };
+        loop (j: u64 = 0) {
+            .Yes(_) = j < m else { .No(_) { rows(i = i + 1) } };
+            match cell(i, j) == 0 {
+                .Yes(_) { .Some(value = (row = i, col = j)) }
+                .No(_) { self(j = j + 1) }
+            }
+        }
+    }
+};

@@ -1,0 +1,13 @@
+// prefixes_out_of_order.lus
+// The prefixes stand in the order mark, `ref` or `mut`, `const`, each at
+// most once (lang.md 2.1). Out of order or repeated is a syntax error. Each
+// bad statement is on one line, and recovery skips to its `;`, so each
+// error is on its own line.
+
+use = function (buf: [u64; 4]) -> u64 {
+    a = const ref buf;   //~ ERROR LUS0001 write `ref const e`
+    b = ref ref buf;     //~ ERROR LUS0001
+    c = mut ref buf;     //~ ERROR LUS0001
+    d = ref 1 buf;       //~ ERROR LUS0001
+    buf[0]
+};

@@ -1,0 +1,29 @@
+// loop_with_unbounded.lus
+// `loop [name] ( state, ... ) [unbounded] block` (lang.md 2.1). The state
+// list may be empty. A state may leave out its type, its start value, or
+// both. `unbounded` stands after the `)`.
+
+pub spin = function (host: ref Host) {
+    loop () unbounded {
+        puts(ref host, text = "tick");
+        self()
+    }
+};
+
+pub serve = function (host: ref Host) {
+    loop (host) unbounded {
+        puts(ref host, text = "ready");
+        self(host)
+    }
+};
+
+pub count_to = function (n: u64) -> u64 {
+    loop (i: u64 = 0, total: u64 = 0, seen = 0) {
+        .Yes(_) = i < n else { .No(_) { total } };
+        self(i = i + 1, total = total + i, seen)
+    }
+};
+
+pub nothing = function () {
+    loop () { }
+};

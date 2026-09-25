@@ -1,0 +1,11 @@
+// constructors_separated_by_semicolons.lus
+// The constructors of a `type` are a list, separated by `,` (lang.md 2.1).
+// A `;` after a constructor is an error at that `;`. Recovery inside a
+// `type` skips to the next `,` or to the `}`, so the constructor after the
+// first `;` is skipped with it, and the second `;` is an error of its own.
+
+Color = type {
+    Red;     //~ ERROR LUS0001 constructors are separated by `,`
+    Green,
+    Blue;    //~ ERROR LUS0001 constructors are separated by `,`
+};

@@ -1,0 +1,11 @@
+// two_as_on_one_pattern.lus
+// `as` binds to the pattern on its left, once (lang.md 2.1). A second `as`
+// on the same pattern is a syntax error on the line of the branch.
+
+take = function (items: List(u64)) -> u64 {
+    n = match items {
+        .Cons(_, _) as whole as again { 1 }   //~ ERROR LUS0001
+        .Nil { 0 }
+    };
+    n
+};

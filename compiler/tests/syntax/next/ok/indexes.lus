@@ -1,0 +1,20 @@
+// indexes.lus
+// After an operand `[` is an index (lang.md 2.1). A name followed by fields
+// and indexes on the left of `=` in a binding is a write through that path.
+
+pub sum3 = function (buf: ref [u64; 3]) -> u64 {
+    buf[0] + buf[1] + buf[2]
+};
+
+pub bump = function (buf: mut [u64; 4], i: u64, room: Lt(nat(i), 4)) {
+    buf[i] = buf[i] + 1;
+};
+
+pub corner = function (grid: ref [[u64; 4]; 4]) -> u64 {
+    grid[0][3]
+};
+
+pub store = function (vector: mut Vec(u64), item: u64) {
+    vector.buf[vector.len] = item;
+    vector.len = vector.len + 1;
+};
