@@ -406,3 +406,7 @@ records the WP's state in section 7 with its commit.
 |---|---|
 | plan written | done |
 | D6 | done, `CLAUDE.md` line waits in the working tree |
+| S3 | done |
+| S1 | done |
+| D1 | draft done |
+| D5 | done |
