@@ -131,7 +131,7 @@ Decided while C0 was written, from the writers' questions:
 | `resize`'s failure returns a bare `Ptr` and loses the content | The `.Error` side is `(p: Ptr([T; n], id), same: Eq(p.val, buf.val))`: the same pointer with the content it had. |
 | `free`'s fact `Eq(ptr.val, .Uninit)` does not type on an array | `free_array: function (T: 1 Type, n: Nat, state: mut Heap, ptr: Ptr([T; n]), empty: Eq(ptr.val, [.Uninit; n]))`; `Allocator` gains the field `free_array` after `free`; `malloc` fills it; the backend's `FreeArray` row stays and lowers to `free`. |
 | `array_len` over any list proves `Empty` | `pub extern array_len: 0 function (T: Type, n: Nat, a: 0 [T; n]) -> Eq(length(a), n);`. A ghost binder of type `[T; n]`, and a `[T; n]` cell in an erased position, is its content, a `List(Cell(T))`. |
-| A default checked at the declaration (`calls.md` C1): `A: Allocator(id) = memory.malloc` does not fit while `id` is a variable | A default is elaborated at the declaration under the earlier binders with its type inferred, not checked against the binder's type, and stored as a term; at each call, after the other entries are known, it is substituted and checked against the binder's instantiated type; one that does not fit there is LUS2022 at the call, naming the binder and its value. `Vec(items)` takes `heap` and `malloc`; `Vec(items, r)` must write `A`. |
+| A default checked at the declaration (`calls.md` C1): `A: Allocator(id) = memory.malloc` does not fit while `id` is a variable | A default is elaborated at the declaration under the earlier binders with its type inferred, not checked against the binder's type, and stored as a term; at each call, after the other entries are known, it is substituted and checked against the binder's instantiated type; one that does not fit there is LUS2022 at the call, naming the binder and its value. `Vec(items)` takes `heap` and `malloc`; `Vec(items, id = r)` must write `A` too (`id` is implicit, so it is given by name). |
 | `Eq(p.val, .Node(item, next))`: `.Node` is no constructor of `Cell` | The `.Init` coercion of `c3.md` 1.3 covers constructors: where `Cell(X)` is expected and `.C` is not `Uninit` or `Init`, it is read as `.Init(.C(..))` against `X`. |
 | Which functions of `chain.lus` take `A` and `state` | `push`, `pop`, `drain`: yes. `empty` and `free` take neither. `drain` takes the stack by value and returns `Stack(.Nil, id)`. |
 | A loop body mentions a `mut` from outside (`lends.md` L7 says `ref`) | Allowed: a loop body may mention a `ref` or a `mut` lend from outside; the uses of one iteration are sequential with the next, and the lends pass treats the loop as one statement. |
@@ -140,6 +140,16 @@ Decided while C0 was written, from the writers' questions:
 | 3.4 at an array length inside a `Ptr` (`vec.grow`'s `buf = moved_buf`) | 3.4 casts through `Ptr` and `[T; n]`, which are injective: the cast is the decided equation of the lengths. |
 | `1 ref T` (`lends.md` L8 says redundant) | Allowed, as `1 u64` is: `1` before a `*` type counts the value once. L8's row goes. |
 | The returned-lend rule and a value that holds a lend passed by move and returned (`Writer`) | The rule is about a result of lend type, `-> ref T` or `-> mut T`. A record that holds a lend passes by value with the cell it lends in its type. |
+| `move_array`'s result names `src` twice: its entry content in `moved` and its exit content in `emptied` (2.3 says a `mut` name in the result is the exit content) | The entry content is a ghost parameter: `move_array: function (T: 1 Type, n: Nat, count: u64, same: Eq(nat(count), n), items: 0 List(Cell(T)), src: mut [T; n], dst: mut [T; n], was: Eq(src, items), room: Eq(dst, [.Uninit; n])) -> (moved: Eq(dst, items), emptied: Eq(src, [.Uninit; n]))`. |
+| `chain.pop` frees a node whose `*` field is still full | A record cell is forgotten field by field: a `*` field is forgotten where `.Uninit` is asked, a `1` field must have been moved out; a cell is empty when every field is. |
+| A field left out of a pattern: 2.6 says "stays in the value", then "dropped" | Its fact is dropped from 3.1's hypotheses only; the field stays in the value, reachable by a path, and 3.2 reads it. A pattern on a writer moves out the runtime fields it names and leaves the others in the cell; the write-back keeps them. |
+| `length_take` asks `Lt(n, length(c))` | `Le(n, length(c))`, in the prelude and in 3.1's step. |
+| `mut T -> U` on a field, a binding or a result has no code | LUS2018. |
+| `ref r` with `r: ref T`, `mut m` with `m: mut T` (4.6 allows, LUS4015 lists) | Allowed: a lend of a lend is a lend of the same cell. LUS4015 covers the doubled prefix `ref ref e`, `mut mut e` only. |
+| A returned lend from a function with two lend parameters of its kind | LUS4009, stated in 4.6 as a rule about a result of lend type. |
+| `x = .Uninit;`, `[e; n]` with `e` of class `1`, `.None` where a tuple type is expected | LUS4002 (a value of an erased type at runtime), LUS4001 (`e` is used `n` times), LUS2024 (a tuple type has no constructors). |
+| "A call that gives the same arguments has one spelling" (2.3) against defaults by value or by name | The sentence goes: a default has two spellings. |
+| The `Integers` entry of `rationale.md` 2.12 | Stays: it is older than the round and says what was rejected. |
 | "The root module" of `extern.md` E2 | The file named on the command line of `lus build` or `lus run`, the one that holds `main`. |
 | `ord.max` with `T: * Type`; `Cell`'s constructors `pub`; `Sorted` non-strict; `hello.lus` keeps today's body; `binary_search`'s `main` ends with `clear`, `free`, `close_heap`, `exit` | All confirmed. |
 
@@ -431,7 +441,7 @@ records the WP's state in section 7 with its commit.
 | R1 | done |
 | K2a | committed, in review; three check/fail expectations change (a_binding_that_is_needed_many_times, a_catch_all_name_used_twice, an_owned_name_passed_to_a_copyable_parameter) at the merge that un-LATERs them |
 | K3 E1a M1 | running |
-| D8 | running |
+| D8 | 44 findings, fixed by D9 |
 | K1 | done; `GlobalKind::Axiom` stays until K2b; tuple classes convert like `PiClass`; defaults are evaluated when a telescope opens (E1a to keep in mind); the kernel and the backend ignore `PiClass` until K3 and B2 |
 | B1 | done; the alloca rule is strict dominance; a slot address may be stored; a slot address stored in heap memory is the checker's to refuse (LUS4013) |
 | D1 | draft done |
