@@ -1,6 +1,6 @@
 // main.lus
-// A program that calls binary_search.binary_search, so that the function is
-// built and its code can be read on its own.
+// A program that calls the search of examples/binary_search.lus, so that the
+// function is built and its code can be read on its own.
 //
 // The code of a function does not depend on the data it is given: a `loop` is
 // a label and registers, a `match` a jump, the operators instructions
@@ -9,22 +9,26 @@
 // so the optimizer folds this whole program to one `puts`: the function is
 // read from the IR, not from this `main`.
 
-import vec;
-import effects (World, puts, open_heap, close_heap);
-import binary_search;
+vec = std.vec;
+ord = std.ord;
+search = examples.binary_search;
+(Host, puts, open_heap, close_heap) = std.effects;
 
-main = function (1 world: World) -> World {
-    (world, heap) = open_heap(world);
-    (heap, made) = vec.new(heap, 16, T: u64);
-    some(vector) = made else {
-        none => close_heap(puts(world, "out of memory"), heap),
+main = function (host: ref Host) {
+    heap = open_heap(ref host);
+    .Some(value = vector) = vec.new(state = mut heap, cap = 16, T = u64) else {
+        .None {
+            puts(ref host, text = "out of memory");
+            close_heap(ref host, heap);
+        }
     };
-    (found, vector) = binary_search.binary_search(vector, 2);
-    world = match found {
-        some((index, _)) => puts(world, "found"),
-        none => puts(world, "not found"),
+    // An empty list is sorted by the first constructor of `Sorted`.
+    found = search.binary_search(ref vector, key = 2, ord = ord.of_u64, sorted = .Nil);
+    match found {
+        .Some { puts(ref host, text = "found"); }
+        .None { puts(ref host, text = "not found"); }
     };
-    // An empty Vec may be freed: length(nil) is zero by computation.
-    heap = vec.free(heap, vector, refl);
-    close_heap(world, heap);
+    // An empty Vec may be freed.
+    vec.free(state = mut heap, vector);
+    close_heap(ref host, heap);
 };

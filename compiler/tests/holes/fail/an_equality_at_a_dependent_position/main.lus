@@ -8,12 +8,12 @@
 // The marker is on the hole.
 
 pub read_twice = function (
-    * items: List(u64),
-    * i: Nat,
-    * j: Nat,
-    same: Eq(Nat, i, j),
+    items: List(u64),
+    i: Nat,
+    j: Nat,
+    same: Eq(i, j),
     fi: Lt(i, length(items)),
     fj: Lt(j, length(items)),
-) -> Eq(u64, nth(items, i, fi), nth(items, j, fj)) {
-    _;   //~ ERROR LUS3002
+) -> Eq(nth(items, i, fi), nth(items, j, fj)) {
+    _   //~ ERROR LUS3002
 };

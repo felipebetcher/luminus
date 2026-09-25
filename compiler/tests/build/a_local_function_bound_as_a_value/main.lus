@@ -1,30 +1,34 @@
 // A local recursive function bound to a name and called ten million turns.
 //
-// `count` is a `function` with a self name, written inside `main` and bound
-// to `f` as a value (lang.md 2.5). It recurses structurally on an erased
-// `fuel: Acc(Nat, Lt, nat(n))` and hands itself a piece of it, `below(_)`,
-// at n - 1 (lang.md 2.8). Taking `Acc` apart is no instruction (lang.md 1.3,
-// rule 5).
+// The `function` written inside `run` is bound to `f` as a value (lang.md
+// 2.5), and calls itself as `self` (recursion.md S1). It recurses
+// structurally on an erased `fuel: Acc(Lt, nat(n))` and hands itself a piece
+// of it, `fuel.below(_)`, at n - 1 (lang.md 2.8). Reaching the field of `Acc`
+// is no instruction (lang.md 1.3, rule 5).
 //
-// The call of its own name is in tail position, and a function that calls
-// itself is a recursion cycle of its own, so the call is a jump and the stack
-// does not grow (lang.md 5). `f` holds the address of `count`, and `main`
-// calls through it. Ten million turns run in constant stack.
+// The call of `self` is in tail position, and a function that calls itself is
+// a recursion cycle of its own, so the call is a jump and the stack does not
+// grow (lang.md 5). `f` holds the address of the function, and `run` calls
+// through it. Ten million turns run in constant stack. The count comes in as
+// an argument of `run`, so the call is the machine's (const.md K4).
 //
 // It counts down to 0, prints `zero` and exits with 0.
 
-import effects (World, puts);
+(Host, puts) = std.effects;
 
-main = function (1 world: World) -> World {
-    f = function count(* n: u64, fuel: Acc(Nat, Lt, nat(n))) -> u64 {
-        acc(below) = fuel;
-        yes(positive) = 0 < n else {
-            no(_) => n,
+run = function (host: ref Host, start: u64) {
+    f = function (n: u64, fuel: Acc(Lt, nat(n))) -> u64 {
+        .Yes(proof = positive) = 0 < n else {
+            .No { n }
         };
-        count(n - 1, below(_));
+        self(n = n - 1, fuel = fuel.below(_))
     };
-    match f(10000000, wf_nat()) == 0 {
-        yes(_) => puts(world, "zero"),
-        no(_) => puts(world, "not zero"),
+    match f(n = start, fuel = wf_nat()) == 0 {
+        .Yes { puts(ref host, text = "zero"); }
+        .No { puts(ref host, text = "not zero"); }
     };
+};
+
+main = function (host: ref Host) {
+    run(ref host, start = 10000000);
 };

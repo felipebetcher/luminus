@@ -1,12 +1,12 @@
 // An equality hole is congruence closure over the `Eq` hypotheses in scope,
 // and the closure computes nothing of its own (lang.md 3.2). No rule about
 // `List` is built in.
-// `append(items, nil)` and `items` are equal, but only by induction on the
+// `append(items, .Nil)` and `items` are equal, but only by induction on the
 // list, which `append_nil` of the prelude does. It is not brought into scope
 // here, so the two normal forms differ at their heads and the error shows
 // both. Bringing the instance in as a binding closes the hole.
 // The marker is on the hole.
 
-pub same = function (* items: List(u64)) -> Eq(List(u64), append(items, nil), items) {
-    _;   //~ ERROR LUS3002
+pub same = function (items: List(u64)) -> Eq(append(items, .Nil), items) {
+    _   //~ ERROR LUS3002
 };

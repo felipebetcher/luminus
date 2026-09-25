@@ -1,24 +1,30 @@
-// An `Option` made by `add_u64_checked` and taken apart by a `match`.
+// A `Result` made by `add_u64_checked` and taken apart by a `match`.
 //
 // The checked add decides at runtime whether the sum fits (lang.md 6) and
-// makes `some` of the sum, or `none`. The payload is a tuple whose equation is
-// erased (lang.md 2.13), so `some` holds one word and the `Option` is a
-// variant of two constructors (lang.md 5). The `match` jumps on its tag, and
-// the sum that comes out is compared with `==`, which is another jump.
+// makes `.Ok` of the sum, or `.Error`. The payload is a tuple whose equation
+// is erased (lang.md 2.13), so `.Ok` holds one word, the refutation in
+// `.Error` is erased, and the `Result` is a variant of two constructors
+// (lang.md 5). The `match` jumps on its tag, and the sum that comes out is
+// compared with `==`, which is another jump. The two numbers come in as
+// arguments of `run`, so the sum is the machine's (const.md K4).
 //
 // 2 + 3 fits, so it prints `some` then `five`, and exits with 0.
 
-import effects (World, puts);
+(Host, puts) = std.effects;
 
-main = function (1 world: World) -> World {
-    match add_u64_checked(2, 3) {
-        some((sum, _)) => {
-            world = puts(world, "some");
+run = function (host: ref Host, a: u64, b: u64) {
+    match add_u64_checked(a, b) {
+        .Ok(value = (sum = sum)) {
+            puts(ref host, text = "some");
             match sum == 5 {
-                yes(_) => puts(world, "five"),
-                no(_) => puts(world, "not five"),
+                .Yes { puts(ref host, text = "five"); }
+                .No { puts(ref host, text = "not five"); }
             };
-        },
-        none => puts(world, "none"),
+        }
+        .Error { puts(ref host, text = "none"); }
     };
+};
+
+main = function (host: ref Host) {
+    run(ref host, a = 2, b = 3);
 };

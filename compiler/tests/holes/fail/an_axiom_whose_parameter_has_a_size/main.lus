@@ -1,10 +1,14 @@
-// An `axiom` exists for the checker only. One whose runtime parameters and
-// result all have no size may be called in runtime code and produces no code,
-// and the checker verifies that, so "this is not an instruction" is checked
-// and not a comment (lang.md 2.2 and 3.3).
-// `* x` says this one was written to run, and `u64` is declared with `extern`,
-// so it has eight bytes: the axiom would have to move a value and there is no
-// instruction behind it. `extern` is the word for that.
+// A `0 function` declaration has no code (extern.md E1). One whose result is
+// of class `1` or `*` was written to run, and may be called in runtime code
+// only when its runtime parameters and its result all have no size: then it
+// produces nothing, and the checker verifies that, so "this is not an
+// instruction" is checked and not a comment (lang.md 2.2 and 3.3).
+// `weigh` gives back a `Heap`, which has no size, but `x` is a `u64`, which
+// the backend lays out in eight bytes: the declaration would have to move a
+// value and there is no instruction behind it. A `function` without the `0`
+// is the word for that.
 // The marker is on the declaration.
 
-pub axiom weigh: function (* x: u64) -> Nat;   //~ ERROR LUS6001
+Heap = std.memory.Heap;
+
+pub extern weigh: 0 function (heap: Heap, x: u64) -> Heap;   //~ ERROR LUS6001

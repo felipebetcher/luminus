@@ -2,24 +2,26 @@
 // proves each pair of differing arguments equal and inserts the `cast`, one
 // position at a time, left to right (lang.md 3.4).
 // Here both indices of `Span` differ, and `first` and `second` are the two
-// equations. Nothing runs either way: a `cast` compiles to its argument.
+// equations. `c` and `d` are named at the call, since unification would find
+// them from `s` and leave nothing to prove. Nothing runs either way: a `cast`
+// compiles to its argument.
 
-Span = type Span(from: Nat, to: Nat) {
-    span(* width: u64);
+pub Span = type (from: Nat, to: Nat) {
+    Span(width: u64),
 };
 
-width_of = function (* c: Nat, * d: Nat, * s: Span(c, d)) -> u64 {
-    s.width;
+width_of = function (c: Nat, d: Nat, s: Span(c, d)) -> u64 {
+    s.width
 };
 
 pub probe = function (
-    * a: Nat,
-    * b: Nat,
-    * c: Nat,
-    * d: Nat,
-    first: Eq(Nat, a, c),
-    second: Eq(Nat, b, d),
-    * s: Span(a, b),
+    a: Nat,
+    b: Nat,
+    c: Nat,
+    d: Nat,
+    first: Eq(a, c),
+    second: Eq(b, d),
+    s: Span(a, b),
 ) -> u64 {
-    width_of(c, d, s);
+    width_of(s, c = c, d = d)
 };

@@ -1,16 +1,18 @@
-// The `no` branch of `==` gives `Not(Eq(u64, a, b))`, which a hole reads as
+// The `.No` branch of `==` gives `Not(Eq(a, b))`, which a hole reads as
 // "nat(a) and nat(b) differ" (lang.md 3.1). `nat_inj` of machine.lus is the
 // assumption behind that reading, and without it this loop has nothing to show
 // that it ends.
+// The loop tests no `a < b`, so the measure the checker infers is `nat(n)`,
+// from the `u64` state (recursion.md S5).
 // The holes: `n - 1` owes `Le(1, nat(n))` and the call owes
 // `Lt(nat(diff), nat(n))`. Both hold only because `differ` says `nat(n)` is
 // not zero.
 
-pub to_zero = function (* n: u64) -> u64 {
-    loop step(n) decreases nat(n) {
-        no(differ) = n == 0 else {
-            yes(_) => n,
+pub to_zero = function (n: u64) -> u64 {
+    loop (n) {
+        .No(refutation = differ) = n == 0 else {
+            .Yes { n }
         };
-        step(n - 1);
-    };
+        self(n = n - 1)
+    }
 };

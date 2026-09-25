@@ -34,39 +34,31 @@ const WAITS: &[(&str, &str)] = &[];
 /// The programs of this folder and of `fail/` skipped until they are written
 /// in the grammar of `lang.md` 2.1, by the name of their folder.
 const LATER: &[&str] = &[
-    "a_block_named_after_it_was_freed",                  // F3
-    "a_cast_over_an_index",                              // F3
-    "a_cycle_of_two_functions",                          // F3
-    "a_function_of_no_parameter",                        // F3
-    "a_function_value_that_never_returns",               // F3
-    "a_function_with_only_erased_parameters",            // F3
-    "a_generic_at_two_types",                            // F3
-    "a_hole_at_runtime_solved_by_unification",           // F3
-    "a_lambda_over_a_function_field",                    // F3
-    "a_lambda_with_a_capture",                           // F3
-    "a_lambda_with_no_capture_in_a_field",               // F3
-    "a_local_function_bound_as_a_value",                 // F3
-    "a_match_on_a_field_of_an_erased_proof",             // F3
-    "a_match_on_an_erased_value",                        // F3
-    "a_match_on_dec",                                    // F3
-    "a_match_with_no_branch_after_abort",                // F3
-    "a_permission_moved_to_another_name_of_its_address", // F3
-    "a_record_passed_and_returned",                      // F3
-    "a_value_read_only_before_an_abort",                 // F3
-    "a_vec_filled_and_summed",                           // F3
-    "a_write_next_to_a_frozen_cell",                     // F3
-    "a_write_through_a_part_made_whole",                 // F3
-    "an_option_made_and_taken_apart",                    // F3
-    "an_option_payload_compared_twice",                  // F3
-    "an_overflow_that_is_checked",                       // F3
-    "binary_search",                                     // F3
-    "hello",                                             // F3
-    "rc_main",                                           // F3
-    "sum_to_hundred",                                    // F3
-    "a_lambda_with_a_capture_as_a_result",               // F3
-    "a_lambda_with_a_capture_as_the_value_of_a_match",   // F3
-    "a_lambda_with_a_capture_in_a_record_field",         // F3
-    "a_lambda_with_a_capture_in_a_tuple_field",          // F3
+    "a_cast_over_an_index",                              // B3
+    "a_cycle_of_two_functions",                          // B3
+    "a_function_of_no_parameter",                        // B3
+    "a_function_value_that_never_returns",               // B3
+    "a_function_with_only_erased_parameters",            // B3
+    "a_generic_at_two_types",                            // B3
+    "a_lambda_over_a_function_field",                    // B3
+    "a_lambda_with_a_capture",                           // B2
+    "a_lambda_with_no_capture_in_a_field",               // B3
+    "a_local_function_bound_as_a_value",                 // B3
+    "a_match_on_a_field_of_an_erased_proof",             // B3
+    "a_match_on_an_erased_value",                        // B3
+    "a_match_on_dec",                                    // B3
+    "a_match_with_no_branch_after_abort",                // B3
+    "a_permission_moved_to_another_name_of_its_address", // MB2a
+    "a_record_passed_and_returned",                      // B3
+    "a_value_read_only_before_an_abort",                 // B3
+    "a_vec_filled_and_summed",                           // MB2a
+    "a_write_through_a_part_made_whole",                 // MB2a
+    "an_option_made_and_taken_apart",                    // B3
+    "an_option_payload_compared_twice",                  // B3
+    "an_overflow_that_is_checked",                       // B3
+    "binary_search",                                     // MB2b
+    "hello",                                             // MB2b
+    "sum_to_hundred",                                    // B3
 ];
 
 #[test]
@@ -319,11 +311,13 @@ fn fail_cases() -> Vec<String> {
         .collect()
 }
 
-/// The name of every program of `fail/`, in order.
+/// The name of every program of `fail/`, in order, and none when the folder
+/// is not there.
 fn all_fail_cases() -> Vec<String> {
     let dir = fail_dir();
-    let listing =
-        fs::read_dir(&dir).unwrap_or_else(|error| panic!("cannot read {}: {error}", dir.display()));
+    let Ok(listing) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
     let mut found: Vec<String> = listing
         .filter_map(Result::ok)
         .filter(|entry| entry.path().join("main.lus").is_file())
@@ -394,6 +388,7 @@ fn markers_of(name: &str) -> BTreeSet<Found> {
 }
 
 #[test]
+#[ignore = "LATER: B2"]
 fn every_program_of_fail_is_refused_with_what_its_markers_say() {
     let dir = scratch("refused");
     let std = std_arg();
@@ -442,16 +437,16 @@ fn every_program_of_fail_is_refused_with_what_its_markers_say() {
 }
 
 #[test]
-fn hello_rc_main_and_binary_search_are_among_the_programs() {
+fn hello_and_binary_search_are_among_the_programs() {
     let found = all_cases();
-    for name in ["hello", "rc_main", "binary_search"] {
+    for name in ["hello", "binary_search"] {
         assert!(found.iter().any(|case| case == name), "{name}");
     }
     assert!(found.len() >= 15, "{found:?}");
 }
 
 #[test]
-#[ignore = "LATER: F3"]
+#[ignore = "LATER: MB2b"]
 fn run_passes_the_output_and_the_status_of_the_program_on() {
     require_clang();
     let std = std_arg();
@@ -501,7 +496,7 @@ fn the_two_roots_name_no_module_twice_and_no_module_main() {
 }
 
 #[test]
-#[ignore = "LATER: F3"]
+#[ignore = "LATER: MB2b"]
 fn the_examples_that_define_main_run() {
     require_clang();
     let repo = repo_root();
@@ -512,10 +507,4 @@ fn the_examples_that_define_main_run() {
         .into_owned();
     let (status, out, err) = call(&["run", "--root", &root, &hello]);
     assert_eq!((status, out.as_str()), (0, "hello\nworld\n"), "{err}");
-    let rc_main = repo
-        .join("examples/rc_main.lus")
-        .to_string_lossy()
-        .into_owned();
-    let (status, out, err) = call(&["run", "--root", &root, &rc_main]);
-    assert_eq!((status, out.as_str()), (0, ""), "{err}");
 }

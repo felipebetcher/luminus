@@ -1,36 +1,40 @@
 // An `Option(u64)` taken apart and its payload compared twice.
 //
-// `made` is a binding, so it carries no mark (lang.md 1.2). The field that
-// `some(value)` binds is a path of it, and its uses are what infer its mark
-// (lang.md 2.6). `value` is read twice, and `==` reads it in a `*` position,
-// so `made` is `*`, and `value` is bound at `1` times `*`. Before that rule
-// the payload arrived at `1` and the second comparison was refused.
+// `Option(u64)` has the class of `u64`, `*` (marks.md R1), so the field that
+// `.Some(value)` binds is copied, and `value` may be read twice: `==` reads
+// it once for 3 and once for 4. The class comes from the type, and nothing
+// about the uses has to be inferred. The number comes in as an argument of
+// `run`, so the calls are the machine's (const.md K4).
 //
-// `pick(3)` is `some(3)`, so it prints `three` then `not four`, and exits
-// with 0.
+// `pick(n = 3)` is `.Some(value = 3)`, so it prints `three` then `not four`,
+// and exits with 0.
 
-import effects (World, puts);
+(Host, puts) = std.effects;
 
-pick = function (* n: u64) -> Option(u64) {
+pick = function (n: u64) -> Option(u64) {
     match n < 10 {
-        yes(_) => some(n),
-        no(_) => none,
+        .Yes { .Some(value = n) }
+        .No { .None }
+    }
+};
+
+run = function (host: ref Host, n: u64) {
+    made = pick(n);
+    match made {
+        .Some(value) {
+            match value == 3 {
+                .Yes { puts(ref host, text = "three"); }
+                .No { puts(ref host, text = "not three"); }
+            };
+            match value == 4 {
+                .Yes { puts(ref host, text = "four"); }
+                .No { puts(ref host, text = "not four"); }
+            };
+        }
+        .None { puts(ref host, text = "none"); }
     };
 };
 
-main = function (1 world: World) -> World {
-    made = pick(3);
-    match made {
-        some(value) => {
-            world = match value == 3 {
-                yes(_) => puts(world, "three"),
-                no(_) => puts(world, "not three"),
-            };
-            match value == 4 {
-                yes(_) => puts(world, "four"),
-                no(_) => puts(world, "not four"),
-            };
-        },
-        none => puts(world, "none"),
-    };
+main = function (host: ref Host) {
+    run(ref host, n = 3);
 };

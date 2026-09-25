@@ -3,6 +3,6 @@
 // parameters is read by the rules and not taken as `Self` (lang.md 3.3).
 // The one hole is decided by the walk over the two boxes.
 
-Box = type (T: Type) { pub boxed(* value: T); };
+pub Box = type (T: Type) { pub Boxed(value: T) };
 
 pub right: NoSize(Box(Box(Unit))) = _;

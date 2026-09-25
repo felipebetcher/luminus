@@ -5,17 +5,18 @@
 // which mentions it. At runtime `apply` calls that lambda, and the lambda
 // never returns: `abort` calls `exit`. So whether a function returns depends
 // on what it calls, and `apply`, which calls through a code address, is not
-// known to.
+// known to. Neither has a result, so both run (marks.md R1). The lambda
+// captures nothing: the host comes in as its argument.
 //
 // It prints `before` and exits with 3.
 
-import effects (World, puts, abort);
+(Host, puts, abort) = std.effects;
 
-apply = function (* f: function (1 world: World) -> Empty, 1 world: World) -> Empty {
-    f(world);
+apply = function (f: function (host: ref Host), host: ref Host) {
+    f(ref host);
 };
 
-main = function (1 world: World) -> World {
-    world = puts(world, "before");
-    match apply(function (world) { abort(world, 3); }, world) { };
+main = function (host: ref Host) {
+    puts(ref host, text = "before");
+    apply(f = function (host) { match abort(ref host, status = 3) { }; }, ref host);
 };

@@ -1,14 +1,14 @@
-// The third entry of the list of lang.md 2.14 is `x` for a `Nat` state. There
-// is no test and no `u64` state here, so the first two entries give nothing
-// and the state `n` is the measure.
-// The one hole: the call owes `Lt(k, n)` in the branch where `n` is `succ(k)`,
-// which the refinement of the `match` alone decides.
+// The third entry of the list of recursion.md S5 is `x` for a `Nat` state.
+// There is no test and no `u64` state here, so the first two entries give
+// nothing and the state `n` is the measure.
+// The one hole: the call owes `Lt(k, n)` in the branch where `n` is
+// `.Succ(k)`, which the refinement of the `match` alone decides.
 
-pub count_down = function (* start: Nat) -> Nat {
-    loop step(n: Nat = start, seen: Nat = 0) decreases _ {
+pub count_down = function (start: Nat) -> Nat {
+    loop (n: Nat = start, seen: Nat = 0) {
         match n {
-            zero => seen,
-            succ(k) => step(k, succ(seen)),
-        };
-    };
+            .Zero { seen }
+            .Succ(k) { self(k, .Succ(seen)) }
+        }
+    }
 };

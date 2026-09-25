@@ -1,13 +1,14 @@
 // `sub` is truncated, and a hole reads it as an unknown with two guarded
 // facts: it is `a - b` when `b` is not above `a`, and `0` when it is
 // (lang.md 3.1).
-// The one hole has the goal `Le(sub(nat(a), nat(b)), nat(a))` and no
-// hypothesis: both cases of the `sub` close it on their own.
+// The one hole is `small`, which the call leaves out (labels.md N6). Its goal
+// is `Le(sub(nat(a), nat(b)), nat(a))`, with no hypothesis: both cases of the
+// `sub` close it on their own.
 
-keep = function (* a: u64, * b: u64, small: Le(sub(nat(a), nat(b)), nat(a))) -> u64 {
-    a;
+keep = function (a: u64, b: u64, small: Le(sub(nat(a), nat(b)), nat(a))) -> u64 {
+    a
 };
 
-pub probe = function (* a: u64, * b: u64) -> u64 {
-    keep(a, b, _);
+pub probe = function (a: u64, b: u64) -> u64 {
+    keep(a, b)
 };

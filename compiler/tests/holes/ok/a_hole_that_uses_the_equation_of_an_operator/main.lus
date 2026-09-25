@@ -4,8 +4,8 @@
 // gives; `grown` then needs the equation `nat(sum) = add(nat(a), nat(b))` and
 // nothing else, since without it `nat(sum)` is an atom of its own.
 
-pub above = function (* a: u64, * b: u64, fits: Lt(add(nat(a), nat(b)), pow2_64)) -> u64 {
+pub above = function (a: u64, b: u64, fits: Lt(add(nat(a), nat(b)), pow2_64)) -> u64 {
     sum = a + b;
     grown: Le(nat(a), nat(sum)) = _;
-    sum;
+    sum
 };

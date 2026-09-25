@@ -1,13 +1,13 @@
-// `decreases _` tries a fixed and finite list (lang.md 2.14): a test `a < b`
-// with a side that leaves, a `u64` state, a `Nat` state, a `List` state.
-// This loop has no test and one `u64` state that it passes on as it is, so the
-// only candidate is `nat(n)` and it stays where it was. Every candidate has a
-// counterexample, and the error lists each one with its own.
-// The program then writes the measure, or says `unbounded`.
-// The marker is on the `_` of the clause.
+// The checker tries a fixed and finite list of measures (recursion.md S5): a
+// test `a < b` with a side that leaves, a `u64` state, a `Nat` state, a
+// `List` state. This loop has no test and one `u64` state that it passes on
+// as it is, so the only candidate is `nat(n)` and it stays where it was. Every
+// candidate has a counterexample, and the error lists each one with its own.
+// The program then writes a fuel, or says `unbounded`.
+// The marker is on the loop.
 
-pub spin = function (* n: u64) -> u64 {
-    loop step(n) decreases _ {   //~ ERROR LUS3004
-        step(n);
-    };
+pub spin = function (n: u64) -> u64 {
+    loop (n) {   //~ ERROR LUS5005
+        self(n)
+    }
 };

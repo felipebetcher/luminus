@@ -1,22 +1,24 @@
 // A `match` on the `Dec` that `<` gives, once each way.
 //
 // `a < b` is `lt_u64` (lang.md 2.12), and its value is a `Dec`: the proof in
-// `yes` and the refutation in `no` are erased, so at runtime a `Dec` is one
-// tag (lang.md 5) and the `match` is a jump on it. The literals are `u64`
-// because that is what `lt_u64` expects (lang.md 2.11).
+// `.Yes` and the refutation in `.No` are erased, so at runtime a `Dec` is one
+// tag (lang.md 5) and the `match` is a jump on it. The two numbers come in as
+// arguments of `say`, so the test is the machine's and not the checker's
+// (const.md K4).
 //
 // 3 < 5 holds and 5 < 3 does not, so it prints `less` then `not less`, and
 // exits with 0.
 
-import effects (World, puts);
+(Host, puts) = std.effects;
 
-main = function (1 world: World) -> World {
-    world = match 3 < 5 {
-        yes(_) => puts(world, "less"),
-        no(_) => puts(world, "not less"),
+say = function (host: ref Host, a: u64, b: u64) {
+    match a < b {
+        .Yes { puts(ref host, text = "less"); }
+        .No { puts(ref host, text = "not less"); }
     };
-    match 5 < 3 {
-        yes(_) => puts(world, "less"),
-        no(_) => puts(world, "not less"),
-    };
+};
+
+main = function (host: ref Host) {
+    say(ref host, a = 3, b = 5);
+    say(ref host, a = 5, b = 3);
 };

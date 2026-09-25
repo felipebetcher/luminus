@@ -1,30 +1,36 @@
 // A runtime `match` on a field of an erased record of proofs.
 //
-// `pr` is unmarked, so it is erased (lang.md 1.1), and so is every field of
-// it. `Eq` has one constructor and no runtime field, so runtime code may take
-// `pr.same` apart: the `match` looks at nothing and compiles to its branch
-// (lang.md 1.3, rule 5). Nothing of `pr` exists at runtime, so `pick` takes
-// one u64 and gives it back.
+// `Both` has only proofs in its fields, so it is of class `0` and `pr` is
+// erased, and so is every field of it (marks.md R1). `Eq` has one constructor
+// and no runtime field, so runtime code may take `pr.same` apart: the `match`
+// looks at nothing and compiles to its branch (lang.md 1.3, rule 5). Nothing
+// of `pr` exists at runtime, so `pick` takes one u64 and gives it back. The
+// number comes in as an argument of `run`, so the call is the machine's
+// (const.md K4).
 //
 // It prints `picked` and exits with 0.
 
-import effects (World, puts);
+(Host, puts) = std.effects;
 
 Both = type (m: Nat, n: Nat) {
-    both(same: Eq(Nat, m, n), below: Le(m, n));
+    Both(same: Eq(m, n), below: Le(m, n)),
 };
 
-pick = function (m: Nat, n: Nat, * x: u64, pr: Both(m, n)) -> u64 {
+pick = function (m: Nat, n: Nat, x: u64, pr: Both(m, n)) -> u64 {
     match pr.same {
-        refl => x,
+        .Refl { x }
+    }
+};
+
+run = function (host: ref Host, x: u64) {
+    pr: Both(.Zero, .Zero) = .Both(.Refl, .LeRefl);
+    picked = pick(x, pr = pr);
+    match picked == x {
+        .Yes { puts(ref host, text = "picked"); }
+        .No { puts(ref host, text = "not picked"); }
     };
 };
 
-main = function (1 world: World) -> World {
-    pr: Both(zero, zero) = both(refl, le_refl);
-    picked = pick(7, pr);
-    match picked == 7 {
-        yes(_) => puts(world, "picked"),
-        no(_) => puts(world, "not picked"),
-    };
+main = function (host: ref Host) {
+    run(ref host, x = 7);
 };

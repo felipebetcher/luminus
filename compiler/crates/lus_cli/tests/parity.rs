@@ -46,7 +46,7 @@ const PROGRAM: &str = "binary_search";
 /// The programs of `compiler/tests/parity/` skipped until they are written in
 /// the grammar of `lang.md` 2.1, by the name of their folder.
 const LATER: &[&str] = &[
-    "binary_search", // F3
+    "binary_search", // L1b
 ];
 
 #[test]

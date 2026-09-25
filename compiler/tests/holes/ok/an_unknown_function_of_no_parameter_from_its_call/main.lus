@@ -1,20 +1,23 @@
 // `h()` is a call of a function of no parameter (lang.md 2.3), and not `h`.
-// In `call0(_, refl)` the `_` stands for `h`, and `refl` asks `h()` to be 5,
-// so `h` is the function of no parameter that gives 5, never the number 5.
+// In `call0(_, .Refl)` the `_` stands for `h`, and `.Refl` asks `h()` to be
+// 5, so `h` is the function of no parameter that gives 5, never the number 5.
+// `_` stands only where nothing runs (calls.md C5), so `call0` and `value` are
+// erased, and `h` is positional: it occurs in the type of `e` only as the head
+// of a call (labels.md N4).
 // The hole of `five() + 1` is decided with that function called.
 
-call0 = function (* h: function () -> u64, e: Eq(u64, h(), 5)) -> u64 {
-    h();
+call0 = 0 function (h: function () -> u64, e: Eq(h(), 5)) -> u64 {
+    h()
 };
 
-pub value = function () -> u64 {
-    call0(_, refl);
+pub value = 0 function () -> u64 {
+    call0(_, .Refl)
 };
 
 five = function () -> u64 {
-    5;
+    5
 };
 
 pub next = function () -> u64 {
-    five() + 1;
+    const { five() + 1 }
 };

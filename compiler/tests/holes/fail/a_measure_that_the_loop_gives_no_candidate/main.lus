@@ -1,15 +1,15 @@
-// The list of lang.md 2.14 can be empty: this loop has no test `a < b`, and
-// its one state is a `Switch`, which is none of `u64`, `Nat` and `List`. So
-// no candidate is tried, and LUS3004 says that the list is empty.
-// The marker is on the `_` of the clause.
+// The list of recursion.md S5 can be empty: this loop has no test `a < b`,
+// and its one state is a `Switch`, which is none of `u64`, `Nat` and `List`.
+// So no candidate is tried, and the error says that the list is empty.
+// The marker is on the loop.
 
-pub Switch = type { pub up; pub down; };
+pub Switch = type { pub Up, pub Down };
 
-pub settle = function (* start: Switch) -> Switch {
-    loop step(state: Switch = start) decreases _ {   //~ ERROR LUS3004
+pub settle = function (start: Switch) -> Switch {
+    loop (state: Switch = start) {   //~ ERROR LUS5005
         match state {
-            up => step(down),
-            down => state,
-        };
-    };
+            .Up { self(state = .Down) }
+            .Down { state }
+        }
+    }
 };

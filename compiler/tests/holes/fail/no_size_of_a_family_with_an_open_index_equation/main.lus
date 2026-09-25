@@ -1,17 +1,17 @@
 // Whether two result types unify is asked with the fields of both
 // constructors as variables, and an equation left open counts as "may unify"
-// (lang.md 3.3). `f(a)` against `succ(c)` is such an equation, since `f` is an
-// axiom that nothing computes, so `U(x, y)` takes a tag and has a size.
+// (lang.md 3.3). `f(a)` against `.Succ(c)` is such an equation, since `f` is
+// declared and nothing computes it, so `U(x, y)` takes a tag and has a size.
 // The error shows the equation, with the names of the fields.
 // The marker is on the hole.
 
-axiom f: function (n: Nat) -> Nat;
+extern f: 0 function (n: Nat) -> Nat;
 
-U = type U(i: Nat, j: Nat) {
-    d1(a: Nat): U(f(a), zero);
-    d2(c: Nat): U(succ(c), 1);
+U = type (i: Nat, j: Nat) {
+    D1(a: Nat): Self(f(a), .Zero),
+    D2(c: Nat): Self(.Succ(c), 1),
 };
 
 claim = function (x: Nat, y: Nat) -> NoSize(U(x, y)) {
-    _;   //~ ERROR LUS3003
+    _   //~ ERROR LUS3003
 };

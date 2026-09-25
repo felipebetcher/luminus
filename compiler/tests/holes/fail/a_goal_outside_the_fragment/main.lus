@@ -1,4 +1,4 @@
-// The interpreted heads are the literals, `zero`, `succ`, `add`, `sub` and
+// The interpreted heads are the literals, `.Zero`, `.Succ`, `add`, `sub` and
 // `half` (lang.md 3.1). `times` is none of them, so `times(a, b)` is an atom,
 // an opaque number with no tie to `a` and to `b`.
 // The goal is true, and a product of two unknowns is outside the fragment, so
@@ -7,17 +7,17 @@
 // hypothesis the hole closes.
 // The marker is on the hole.
 
-times = function times(* a: Nat, * b: Nat) -> Nat {
+times = function (a: Nat, b: Nat) -> Nat {
     match a {
-        zero => zero,
-        succ(a1) => add(b, times(a1, b)),
-    };
+        .Zero { .Zero }
+        .Succ(a1) { add(b, self(a1, b)) }
+    }
 };
 
-grows = function (* a: Nat, * b: Nat, big: Le(a, times(a, b))) -> Nat {
-    a;
+grows = function (a: Nat, b: Nat, big: Le(a, times(a, b))) -> Nat {
+    a
 };
 
-pub probe = function (* a: Nat, * b: Nat) -> Nat {
-    grows(a, b, _);   //~ ERROR LUS3001
+pub probe = function (a: Nat, b: Nat) -> Nat {
+    grows(b, _, a = a)   //~ ERROR LUS3001
 };

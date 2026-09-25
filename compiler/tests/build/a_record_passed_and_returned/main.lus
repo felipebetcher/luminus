@@ -2,36 +2,41 @@
 // one field changed.
 //
 // `Triple` has one constructor, so it is a record: no tag, and its runtime
-// fields in the order they are declared (lang.md 5). `with_second` takes it
-// owned, rebinds one path (lang.md 2.10) and returns it whole. A path is a
+// fields in the order they are declared (lang.md 5). `with_second` takes it by
+// value, writes one path (lang.md 2.10) and returns it whole. A path is a
 // register or a move, and taking the record apart and putting it back produce
-// nothing (lang.md 5). `main` then reads each field by path and tests it with
+// nothing (lang.md 5). `run` then reads each field by path and tests it with
 // `==`: the changed one holds the new value and the other two are as they
-// were.
+// were. The numbers come in as arguments of `run`, so the calls are the
+// machine's (const.md K4).
 //
 // It prints `changed` and exits with 0.
 
-import effects (World, puts);
+(Host, puts) = std.effects;
 
 Triple = type {
-    triple(* first: u64, * second: u64, * third: u64);
+    Triple(first: u64, second: u64, third: u64),
 };
 
-with_second = function (1 record: Triple, * second: u64) -> Triple {
+with_second = function (record: Triple, second: u64) -> Triple {
     record.second = second;
-    record;
+    record
 };
 
-main = function (1 world: World) -> World {
-    record = with_second(triple(1, 2, 3), 20);
-    yes(_) = record.first == 1 else {
-        no(_) => puts(world, "first is wrong"),
+run = function (host: ref Host, first: u64, second: u64, third: u64) {
+    record = with_second(record = .Triple(first, second, third), second = 20);
+    .Yes = record.first == first else {
+        .No { puts(ref host, text = "first is wrong"); }
     };
-    yes(_) = record.second == 20 else {
-        no(_) => puts(world, "second is wrong"),
+    .Yes = record.second == 20 else {
+        .No { puts(ref host, text = "second is wrong"); }
     };
-    yes(_) = record.third == 3 else {
-        no(_) => puts(world, "third is wrong"),
+    .Yes = record.third == third else {
+        .No { puts(ref host, text = "third is wrong"); }
     };
-    puts(world, "changed");
+    puts(ref host, text = "changed");
+};
+
+main = function (host: ref Host) {
+    run(ref host, first = 1, second = 2, third = 3);
 };

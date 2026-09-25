@@ -2,16 +2,22 @@
 //
 // `+` compiles only when the checker proves that the sum fits (lang.md 2.12).
 // Here it does not fit, so the program calls the checked extern by name and
-// handles the `Option`. 2^64 - 1 + 1 is 2^64, one past the largest u64, so the
-// runtime test gives `none` and nothing wraps.
+// handles the `Result`. 2^64 - 1 + 1 is 2^64, one past the largest u64, so the
+// runtime test gives `.Error` and nothing wraps. The two numbers come in as
+// arguments of `try_add`, so the sum is the machine's and not the checker's
+// (const.md K4).
 //
 // It prints `none` and exits with 0.
 
-import effects (World, puts);
+(Host, puts) = std.effects;
 
-main = function (1 world: World) -> World {
-    match add_u64_checked(18446744073709551615, 1) {
-        some((_, _)) => puts(world, "some"),
-        none => puts(world, "none"),
+try_add = function (host: ref Host, a: u64, b: u64) {
+    match add_u64_checked(a, b) {
+        .Ok { puts(ref host, text = "some"); }
+        .Error { puts(ref host, text = "none"); }
     };
+};
+
+main = function (host: ref Host) {
+    try_add(ref host, a = 18446744073709551615, b = 1);
 };

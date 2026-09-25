@@ -1,38 +1,40 @@
-// Two functions whose parameters are all erased, each still a function that
+// Two functions whose parameters have no size, each still a function that
 // runs when it is called and not before.
 //
-// `answer` and `spin` take one erased `Nat` and give a `u64`, which has a
-// size, so each stays a function of no parameter (lang.md 5): the call is a
-// `call`, and nothing is worked out ahead of it. `spin` never ends: its loop is
-// `unbounded` (lang.md 2.14), and `main` calls it only in the branch that is
-// not taken. Were the call worked out where it is written, or the function
-// run once in advance because it takes nothing, the program would never
-// print `forty two`.
+// `answer` and `spin` take the host lent and one erased `Nat`, and give a
+// `u64`, which has a size. A lend of the host has no size, so at runtime each
+// is a function of no parameter (lang.md 5): the call is a `call`, and nothing
+// is worked out ahead of it. The lend is what makes each call depend on
+// something, so the checker does not compute it (const.md K4). `spin` never
+// ends: its loop is `unbounded` (lang.md 2.14), and `main` calls it only in
+// the branch that is not taken. Were the call worked out where it is written,
+// or the function run once in advance because it takes nothing, the program
+// would never print `forty two`.
 //
 // It prints `before` then `forty two`, and exits with 0.
 
-import effects (World, puts);
+(Host, puts) = std.effects;
 
-answer = function (n: Nat) -> u64 {
-    42;
+answer = function (host: ref Host, n: Nat) -> u64 {
+    42
 };
 
-spin = function (n: Nat) -> u64 {
-    loop forever(turns: u64 = 0) -> u64 unbounded {
-        forever(turns);
-    };
+spin = function (host: ref Host, n: Nat) -> u64 {
+    loop (turns: u64 = 0) unbounded {
+        self(turns)
+    }
 };
 
-// `spin` gives a value that is `1` (lang.md 2.8), and this is where it goes.
-say = function (1 world: World, * number: u64) -> World {
-    puts(world, "spun");
+// `spin` gives a value, and this is where it goes.
+say = function (host: ref Host, number: u64) {
+    puts(ref host, text = "spun");
 };
 
-main = function (1 world: World) -> World {
-    world = puts(world, "before");
-    value = answer(7);
+main = function (host: ref Host) {
+    puts(ref host, text = "before");
+    value = answer(ref host, n = 7);
     match value == 42 {
-        yes(same) => puts(world, "forty two"),
-        no(other) => say(world, spin(0)),
+        .Yes { puts(ref host, text = "forty two"); }
+        .No { say(ref host, number = spin(ref host, n = 0)); }
     };
 };

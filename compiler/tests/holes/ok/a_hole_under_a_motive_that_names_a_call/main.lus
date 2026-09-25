@@ -1,16 +1,17 @@
 // The scrutinee of a `match` may be a call and not a name. It is bound first
-// to a variable with no name (lang.md 2.6), and the name of `as` is that
-// variable: each branch refines it to the constructor it takes, as it would
-// refine a name the program bound.
-// The two holes are one per branch, each read under the refined motive:
-// `Le(length(nil), length(nil))` in the first, `Le(length(tail),
-// length(cons(head, tail)))` in the second. Both come from computation alone.
-// The list `drop` gives is owned, so each branch hands back all of it.
+// to a variable with no name, and the type the binding writes is abstracted
+// over it (lang.md 2.6): each branch refines that variable to the constructor
+// it takes, as it would refine a name the program bound.
+// The two holes are one per branch, the field `ok` that each tuple leaves out,
+// read under the refined type: `Le(length(.Nil), length(.Nil))` in the first,
+// `Le(length(tail), length(.Cons(head, tail)))` in the second. Both come from
+// computation alone. A `List` is erased, so the function is too.
 
-pub behind = function (* count: Nat, * items: List(u64)) -> tuple (1 first: u64, 1 left: List(u64)) {
-    got = match drop(count, items) as seen return tuple out (1 first: u64, 1 left: List(u64), ok: Le(length(out.left), length(seen))) {
-        nil => (0, nil, _),
-        cons(head, tail) => (head, tail, _),
-    };
-    (got.first, got.left);
+pub behind = 0 function (count: Nat, items: List(u64)) -> (first: u64, left: List(u64)) {
+    got: (first: u64, left: List(u64), ok: Le(length(left), length(drop(count, items)))) =
+        match drop(count, items) {
+            .Nil { (first = 0, left = .Nil) }
+            .Cons(head, tail) { (first = head, left = tail) }
+        };
+    (first = got.first, left = got.left)
 };

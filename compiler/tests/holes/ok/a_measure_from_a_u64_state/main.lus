@@ -1,15 +1,15 @@
-// The second entry of the list of lang.md 2.14 is `nat(x)` for a `u64` state.
-// This loop has no test `a < b`, so the first entry gives nothing and the
-// measure is `nat(n)`.
+// The second entry of the list of recursion.md S5 is `nat(x)` for a `u64`
+// state. This loop has no test `a < b`, so the first entry gives nothing and
+// the measure is `nat(n)`.
 // The holes: the call owes `Lt(half(nat(n)), nat(n))`, which needs `nat(n)`
-// above zero, and that comes from `differ`, the `no` branch of `==`
+// above zero, and that comes from `differ`, the `.No` branch of `==`
 // (lang.md 3.1).
 
-pub halve_down = function (* n: u64) -> u64 {
-    loop step(n) decreases _ {
-        no(differ) = n == 0 else {
-            yes(_) => n,
+pub halve_down = function (n: u64) -> u64 {
+    loop (n) {
+        .No(refutation = differ) = n == 0 else {
+            .Yes { n }
         };
-        step(n / 2);
-    };
+        self(n = n / 2)
+    }
 };

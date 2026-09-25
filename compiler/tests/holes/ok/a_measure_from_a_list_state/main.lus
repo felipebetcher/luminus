@@ -1,17 +1,17 @@
-// The last entry of the list of lang.md 2.14 is `length(x)` for a `List`
+// The last entry of the list of recursion.md S5 is `length(x)` for a `List`
 // state. `seen` is a `Nat` state and comes before the `List` ones, but it
 // counts up, so its own counterexample rules it out. Of the two `List` states
-// `rest` is declared first, and `length(rest)` goes down. `kept` takes each
-// `head`, because `cons` owns its fields and nothing else may drop one
-// (lang.md 1.2).
-// The one hole: the call owes `Lt(length(tail), length(cons(head, tail)))`,
-// which computes to `Lt(length(tail), succ(length(tail)))`.
+// `rest` is declared first, and `length(rest)` goes down. A `List` is erased,
+// so the function and its loop are too, and the loop takes its states by
+// position (labels.md N2).
+// The one hole: the call owes `Lt(length(tail), length(.Cons(head, tail)))`,
+// which computes to `Lt(length(tail), .Succ(length(tail)))`.
 
-pub turn_counted = function (* items: List(u64)) -> tuple (1 kept: List(u64), 1 count: Nat) {
-    loop step(rest: List(u64) = items, kept: List(u64) = nil, seen: Nat = 0) decreases _ {
+pub turn_counted = function (items: List(u64)) -> (kept: List(u64), count: Nat) {
+    loop (rest: List(u64) = items, kept: List(u64) = .Nil, seen: Nat = 0) {
         match rest {
-            nil => (kept, seen),
-            cons(head, tail) => step(tail, cons(head, kept), succ(seen)),
-        };
-    };
+            .Nil { (kept, seen) }
+            .Cons(head, tail) { self(tail, .Cons(head, kept), .Succ(seen)) }
+        }
+    }
 };

@@ -1,34 +1,41 @@
 // A u64 loop that sums 1 to 100 and says whether it got 5050.
 //
-// The loop is a `loop` with a written `decreases` (lang.md 2.14): the measure
-// is the count of turns left, 101 - i, and every call to `sum` owes that it
-// goes down, which the test i < 101 gives. Both `+` compile with no check
-// (lang.md 2.12), so the state carries a bound on `total` that the holes can
-// read: total / 128 is at most i. The exact sum i * (i - 1) / 2 is a product
-// of two unknowns, which decided arithmetic does not read (lang.md 3.1), and
-// seven halvings say the same as a factor of 128 in its fragment.
+// The loop writes no measure: the checker infers the count of turns left,
+// last - i, from the test `i < last` whose `.No` side leaves (recursion.md
+// S5), and every call to `self` owes that it goes down, which the test gives.
+// `fits` says that `last` is 101, which the call decides. The bound comes in
+// as an argument of `run`, so the loop is the machine's (const.md K4). Both
+// `+` compile with no check (lang.md 2.12), so the loop carries an invariant
+// on `total` that the holes can read, a state with no start value: total / 128
+// is at most i. The exact sum i * (i - 1) / 2 is a product of two unknowns,
+// which decided arithmetic does not read (lang.md 3.1), and seven halvings say
+// the same as a factor of 128 in its fragment.
 //
-// Compiled (lang.md 5): the state is two registers, the bound and the measure
-// are gone, the loop is a label and a jump, and `==` is one compare on which
-// the `match` jumps. There is no print of a number, so a word says it.
+// Compiled (lang.md 5): the state is two registers, the invariant and the
+// measure are gone, the loop is a label and a jump, and `==` is one compare on
+// which the `match` jumps. There is no print of a number, so a word says it.
 //
 // It prints `5050` on a line and exits with 0.
 
-import effects (World, puts);
+(Host, puts) = std.effects;
 
-main = function (1 world: World) -> World {
-    total = loop sum(
+run = function (host: ref Host, last: u64, fits: Eq(nat(last), 101)) {
+    total: u64 = loop (
         i: u64 = 1,
         total: u64 = 0,
-        bound: Le(half(half(half(half(half(half(half(nat(total)))))))), nat(i)) = _,
-    ) decreases sub(101, nat(i)) {
-        yes(more) = i < 101 else {
-            no(_) => total,
+        bound: Le(half(half(half(half(half(half(half(nat(total)))))))), nat(i)),
+    ) {
+        .Yes(proof = more) = i < last else {
+            .No { total }
         };
-        sum(i + 1, total + i, _);
+        self(i = i + 1, total = total + i)
     };
     match total == 5050 {
-        yes(_) => puts(world, "5050"),
-        no(_) => puts(world, "not 5050"),
+        .Yes { puts(ref host, text = "5050"); }
+        .No { puts(ref host, text = "not 5050"); }
     };
+};
+
+main = function (host: ref Host) {
+    run(ref host, last = 101);
 };

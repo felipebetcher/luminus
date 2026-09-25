@@ -1,32 +1,37 @@
-// A lambda that captures a u64, passed to a named function that calls it.
+// A lambda that needs a u64 from outside, passed to a named function that
+// calls it.
 //
-// `apply` receives the lambda at `*`, so the lambda may capture `*` and `0`
-// variables (lang.md 2.5): here `offset`. The lambda becomes a function of its
-// own and a struct of its one runtime capture, passed by value, and `apply`
-// is compiled for that struct (lang.md 5). Nothing is allocated. The call
-// inside `apply` is a call through a function value.
+// A lambda captures nothing that runs (marks.md R1), so what it needs goes in
+// as explicit state: `apply` takes `offset` beside the lambda and hands it to
+// every call. The lambda is a function of its own and a code address, and
+// nothing is allocated. The call inside `apply` is a call through a function
+// value. The numbers come in as arguments of `run`, so the calls are the
+// machine's (const.md K4).
 //
 // The lambda adds `offset` with the checked add, since nothing tells the
 // checker that the sum fits, and gives 0 when it does not. 5 + 7 fits.
 //
 // It prints `twelve` and exits with 0.
 
-import effects (World, puts);
+(Host, puts) = std.effects;
 
-apply = function (* value: u64, * f: function (* x: u64) -> u64) -> u64 {
-    f(value);
+apply = function (value: u64, offset: u64, f: function (x: u64, offset: u64) -> u64) -> u64 {
+    f(x = value, offset)
 };
 
-main = function (1 world: World) -> World {
-    offset: u64 = 7;
-    result = apply(5, function (x) {
-        match add_u64_checked(x, offset) {
-            some((sum, _)) => sum,
-            none => 0,
-        };
+run = function (host: ref Host, value: u64, offset: u64) {
+    result = apply(value, offset, f = function (x, offset) {
+        match add_u64_checked(a = x, b = offset) {
+            .Ok(value = (sum = total)) { total }
+            .Error { 0 }
+        }
     });
     match result == 12 {
-        yes(_) => puts(world, "twelve"),
-        no(_) => puts(world, "not twelve"),
+        .Yes { puts(ref host, text = "twelve"); }
+        .No { puts(ref host, text = "not twelve"); }
     };
+};
+
+main = function (host: ref Host) {
+    run(ref host, value = 5, offset = 7);
 };

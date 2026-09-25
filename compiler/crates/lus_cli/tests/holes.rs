@@ -47,52 +47,54 @@ const WAITS: &[(&str, &str)] = &[];
 /// The cases of `ok/` and of `fail/` skipped until they are written in the
 /// grammar of `lang.md` 2.1, by the name of their folder.
 const LATER: &[&str] = &[
-    "a_forward_declared_pair",                                // F3
-    "a_hole_over_a_call_with_no_argument",                    // F3
-    "a_hole_that_needs_a_truncated_sub",                      // F3
-    "a_hole_that_needs_half",                                 // F3
-    "a_hole_that_uses_the_equation_of_an_operator",           // F3
-    "a_hole_under_a_motive_that_names_a_call",                // F3
-    "a_hole_under_a_motive_that_names_the_scrutinee",         // F3
-    "a_hole_under_an_erased_field_of_a_record",               // F3
-    "a_lex_whose_cases_read_different_facts",                 // F3
-    "a_loop_that_ends_because_two_numbers_differ",            // F3
-    "a_measure_after_a_test_that_does_not_go_down",           // F3
-    "a_measure_from_a_list_state",                            // F3
-    "a_measure_from_a_nat_state",                             // F3
-    "a_measure_from_a_test_that_leaves",                      // F3
-    "a_measure_from_a_u64_state",                             // F3
-    "a_measure_from_the_second_of_two_tests",                 // F3
-    "a_measure_of_a_function_from_a_test",                    // F3
-    "a_permission_bound_with_no_type",                        // F3
-    "a_record_nested_in_itself_of_no_size",                   // F3
-    "a_sum_over_a_binding_of_a_million",                      // F3
-    "an_equality_that_computes_beside_a_hypothesis_too_deep", // F3
-    "an_equality_that_identifies_two_atoms",                  // F3
-    "an_equality_whose_sides_compute_too_deep",               // F3
-    "an_unknown_function_of_no_parameter_from_its_call",      // F3
-    "no_size_of_a_member_of_a_family",                        // F3
-    "no_size_of_a_record_with_only_erased_fields",            // F3
-    "no_size_of_an_axiom_type",                               // F3
-    "two_indices_that_need_equal_types",                      // F3
-    "two_measures_under_wf_lex",                              // F3
-    "a_cast_at_a_position_a_later_argument_needs",            // F3
-    "a_goal_a_branch_makes_false",                            // F3
-    "a_goal_outside_the_fragment",                            // F3
-    "a_measure_that_does_not_go_down",                        // F3
-    "a_measure_that_no_candidate_finds",                      // F3
-    "a_measure_that_the_loop_gives_no_candidate",             // F3
-    "a_measure_that_two_candidates_miss",                     // F3
-    "a_no_size_of_a_type_stuck_on_an_axiom_value",            // F3
-    "a_record_nested_in_itself_has_a_size",                   // F3
-    "an_axiom_whose_parameter_has_a_size",                    // F3
-    "an_axiom_whose_result_has_a_size",                       // F3
-    "an_equality_at_a_dependent_position",                    // F3
-    "an_equality_that_needs_a_lemma",                         // F3
-    "an_equation_a_cast_cannot_prove",                        // F3
-    "no_size_of_a_family_with_an_open_index_equation",        // F3
-    "no_size_of_a_type_with_two_constructors",                // F3
-    "no_size_of_an_extern_type",                              // F3
+    "a_binding_whose_index_is_a_stuck_call",          // E3b
+    "an_index_that_is_a_stuck_call",                  // E3b
+    "a_forward_declared_pair",                        // E3a
+    "a_hole_over_a_call_with_no_argument",            // E3a
+    "a_hole_that_needs_a_truncated_sub",              // E3a
+    "a_hole_that_needs_half",                         // E3a
+    "a_hole_that_uses_the_equation_of_an_operator",   // E3a
+    "a_hole_under_a_motive_that_names_a_call",        // E3a
+    "a_hole_under_a_motive_that_names_the_scrutinee", // E3a
+    "a_hole_under_an_erased_field_of_a_record",       // E3a
+    "a_lex_whose_cases_read_different_facts",         // E3a
+    "a_loop_that_ends_because_two_numbers_differ",    // E4
+    "a_measure_after_a_test_that_does_not_go_down",   // E4
+    "a_measure_from_a_list_state",                    // E4
+    "a_measure_from_a_nat_state",                     // E4
+    "a_measure_from_a_test_that_leaves",              // E4
+    "a_measure_from_a_u64_state",                     // E4
+    "a_measure_from_the_second_of_two_tests",         // E4
+    "a_measure_of_a_function_from_a_test",            // E4
+    "a_permission_bound_with_no_type",                // ME1b
+    "a_record_nested_in_itself_of_no_size",           // E3a
+    "a_sum_over_a_binding_of_a_million",              // E5
+    "an_equality_that_computes_beside_a_hypothesis_too_deep", // E3a
+    "an_equality_that_identifies_two_atoms",          // E3a
+    "an_equality_whose_sides_compute_too_deep",       // E3a
+    "an_unknown_function_of_no_parameter_from_its_call", // E5
+    "no_size_of_a_member_of_a_family",                // E3a
+    "no_size_of_a_record_with_only_erased_fields",    // E3a
+    "no_size_of_an_axiom_type",                       // E3a
+    "two_indices_that_need_equal_types",              // E3a
+    "two_measures_under_wf_lex",                      // E4
+    "a_cast_at_a_position_a_later_argument_needs",    // E3a
+    "a_goal_a_branch_makes_false",                    // E3a
+    "a_goal_outside_the_fragment",                    // E3a
+    "a_measure_that_does_not_go_down",                // E4
+    "a_measure_that_no_candidate_finds",              // E4
+    "a_measure_that_the_loop_gives_no_candidate",     // E4
+    "a_measure_that_two_candidates_miss",             // E4
+    "a_no_size_of_a_type_stuck_on_an_axiom_value",    // E3a
+    "a_record_nested_in_itself_has_a_size",           // E3a
+    "an_axiom_whose_parameter_has_a_size",            // K2b
+    "an_axiom_whose_result_has_a_size",               // K2b
+    "an_equality_at_a_dependent_position",            // E3a
+    "an_equality_that_needs_a_lemma",                 // E3a
+    "an_equation_a_cast_cannot_prove",                // E3a
+    "no_size_of_a_family_with_an_open_index_equation", // E3a
+    "no_size_of_a_type_with_two_constructors",        // E3a
+    "no_size_of_an_extern_type",                      // E3a
 ];
 
 #[test]
@@ -318,7 +320,7 @@ fn a_case_of_ok_has_no_marker_and_a_case_of_fail_has_one() {
 const CODES: &[&str] = &["LUS3001", "LUS3002", "LUS3003", "LUS3004", "LUS6001"];
 
 #[test]
-#[ignore = "LATER: F3"]
+#[ignore = "LATER: E4"]
 fn every_code_of_a_hole_has_a_failing_case() {
     let mut found = BTreeSet::new();
     for case in cases(&fail_dir()) {

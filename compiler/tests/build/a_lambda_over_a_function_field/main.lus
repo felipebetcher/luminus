@@ -1,33 +1,43 @@
-// A lambda that captures a function taken out of a record field.
+// A lambda that calls a function taken out of a record field.
 //
-// `step(h) = named;` takes the record apart, and `h` is its field of
+// `.Step(apply = h) = named;` takes the record apart, and `h` is its field of
 // function type. In a field a function type is a code address (lang.md 5),
-// so `h` is one: the lambda captures that address and nothing else, and it
-// is passed to `apply`, which is compiled for the struct of that one capture
-// (lang.md 5). The lambda calls `h` through its address.
+// so `h` is one. A lambda captures nothing that runs (marks.md R1), so the
+// lambda takes `h` as its first argument, and `apply` passes it on as the
+// state it was given: the lambda is a code address too, and it calls `h`
+// through its address. The number comes in as an argument of `run`, so the
+// calls are the machine's (const.md K4).
 //
 // halve_it(40) / 2 is 10. It prints `ten` and exits with 0.
 
-import effects (World, puts);
+(Host, puts) = std.effects;
 
 Step = type {
-    step(* apply: function (* x: u64) -> u64);
+    Step(apply: function (x: u64) -> u64),
 };
 
-halve_it = function (* x: u64) -> u64 {
-    x / 2;
+halve_it = function (x: u64) -> u64 {
+    x / 2
 };
 
-apply = function (* f: function (* y: u64) -> u64, * value: u64) -> u64 {
-    f(value);
+apply = function (
+    f: function (h: function (x: u64) -> u64, y: u64) -> u64,
+    state: function (x: u64) -> u64,
+    value: u64,
+) -> u64 {
+    f(h = state, y = value)
 };
 
-main = function (1 world: World) -> World {
-    named: Step = step(halve_it);
-    step(h) = named;
-    result = apply(function (y) { h(y) / 2; }, 40);
+run = function (host: ref Host, value: u64) {
+    named: Step = .Step(apply = halve_it);
+    .Step(apply = h) = named;
+    result = apply(f = function (h, y) { h(x = y) / 2 }, state = h, value);
     match result == 10 {
-        yes(_) => puts(world, "ten"),
-        no(_) => puts(world, "not ten"),
+        .Yes { puts(ref host, text = "ten"); }
+        .No { puts(ref host, text = "not ten"); }
     };
+};
+
+main = function (host: ref Host) {
+    run(ref host, value = 40);
 };

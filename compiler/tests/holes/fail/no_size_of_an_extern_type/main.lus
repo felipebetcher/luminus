@@ -1,7 +1,7 @@
-// A type declared with `extern` gets its layout from the backend, so it has a
-// size, where a type declared with `axiom` has none (lang.md 3.3 and 2.2).
-// `u64` is eight bytes, and the two words look the same in a signature, which
-// is why the checker reads the word and not the shape.
+// A type declared with `extern` has a size when the backend lays it out, and
+// none otherwise (lang.md 3.3 and 2.2). `u64` is in the backend's table, eight
+// bytes, where `Heap` is not, and the two declarations look the same, which is
+// why the checker reads the table and not the shape.
 // The error names the declaration that gives `u64` its size.
 // The marker is on the hole.
 

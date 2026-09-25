@@ -1,33 +1,39 @@
 // Function values in a record field, called through the field.
 //
-// In a runtime field a function type is a code address, so only a named
-// function or a lambda with no runtime capture may go there (lang.md 5).
-// `Step` holds one. The first record holds the named function `halve_it`, the
-// second a lambda that captures nothing. `step.apply(x)` reads the field by
-// path and makes an indirect call through it (lang.md 5).
+// In a runtime field a function type is a code address, and a lambda
+// captures nothing that runs (marks.md R1), so a named function or any lambda
+// may go there (lang.md 5). `Step` holds one. The first record holds the named
+// function `halve_it`, the second a lambda. `step.apply(x = ..)` reads the
+// field by path and makes an indirect call through it (lang.md 5). The number
+// comes in as an argument of `run`, so the calls are the machine's
+// (const.md K4).
 //
 // 20 / 2 is 10 and 20 / 2 / 2 is 5. It prints `ten` then `five`, and exits
 // with 0.
 
-import effects (World, puts);
+(Host, puts) = std.effects;
 
 Step = type {
-    step(* apply: function (* x: u64) -> u64);
+    Step(apply: function (x: u64) -> u64),
 };
 
-halve_it = function (* x: u64) -> u64 {
-    x / 2;
+halve_it = function (x: u64) -> u64 {
+    x / 2
 };
 
-main = function (1 world: World) -> World {
-    named: Step = step(halve_it);
-    world = match named.apply(20) == 10 {
-        yes(_) => puts(world, "ten"),
-        no(_) => puts(world, "not ten"),
+run = function (host: ref Host, x: u64) {
+    named: Step = .Step(apply = halve_it);
+    match named.apply(x) == 10 {
+        .Yes { puts(ref host, text = "ten"); }
+        .No { puts(ref host, text = "not ten"); }
     };
-    quarter: Step = step(function (x) { x / 2 / 2; });
-    match quarter.apply(20) == 5 {
-        yes(_) => puts(world, "five"),
-        no(_) => puts(world, "not five"),
+    quarter: Step = .Step(apply = function (x) { x / 2 / 2 });
+    match quarter.apply(x) == 5 {
+        .Yes { puts(ref host, text = "five"); }
+        .No { puts(ref host, text = "not five"); }
     };
+};
+
+main = function (host: ref Host) {
+    run(ref host, x = 20);
 };

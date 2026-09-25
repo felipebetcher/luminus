@@ -1,6 +1,6 @@
 // Both sides of an equality and every hypothesis are brought to normal form
-// before the closure reads them (lang.md 3.2). `append(cons(x, nil), r)`
-// computes to `cons(x, append(nil, r))`, and the inner call to `r`, so the
+// before the closure reads them (lang.md 3.2). `append(.Cons(x, .Nil), r)`
+// computes to `.Cons(x, append(.Nil, r))`, and the inner call to `r`, so the
 // goal holds by computation alone. Read as written, the two sides have
 // different heads and nothing in scope joins them.
 // `big` speaks of `replicate(16384, 0)`, which computes to a list deeper than
@@ -12,7 +12,7 @@ pub beside = function (
     x: Nat,
     r: List(Nat),
     other: List(Nat),
-    big: Eq(List(Nat), other, replicate(16384, 0)),
-) -> Eq(List(Nat), append(cons(x, nil), r), cons(x, r)) {
-    _;
+    big: Eq(other, replicate(16384, 0)),
+) -> Eq(append(.Cons(x, .Nil), r), .Cons(x, r)) {
+    _
 };

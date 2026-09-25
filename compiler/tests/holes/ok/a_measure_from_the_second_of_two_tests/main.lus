@@ -1,19 +1,19 @@
-// The tests of the body come in the order they are written (lang.md 2.14).
-// Both `0 < upper` and `index < upper` leave on their `no` side. The first
+// The tests of the body come in the order they are written (recursion.md S5).
+// Both `0 < upper` and `index < upper` leave on their `.No` side. The first
 // gives `sub(nat(upper), 0)`, which stays where it is, so it is ruled out; the
 // second gives `sub(nat(upper), nat(index))`, the width of what is left, and
 // it goes down.
 // The holes: the sum `index + 1`, which `more` bounds, and the decrease, which
 // `more` gives.
 
-pub walk = function (* upper: u64) -> u64 {
-    loop step(index: u64 = 0) decreases _ {
-        yes(some) = 0 < upper else {
-            no(_) => index,
+pub walk = function (upper: u64) -> u64 {
+    loop (index: u64 = 0) {
+        .Yes(proof = some) = 0 < upper else {
+            .No { index }
         };
-        yes(more) = index < upper else {
-            no(_) => index,
+        .Yes(proof = more) = index < upper else {
+            .No { index }
         };
-        step(index + 1);
-    };
+        self(index = index + 1)
+    }
 };

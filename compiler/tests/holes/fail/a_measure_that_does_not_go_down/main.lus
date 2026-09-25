@@ -1,16 +1,18 @@
 // The classic way to hang a binary search: the half that keeps the midpoint
-// hands `mid` to the next turn where it owes `mid + 1` (lang.md 2.14).
-// The measure is the width of the range, and the call does not make it
-// smaller: with lower = 0 and upper = 1 the midpoint is 0 again and the width
-// stays 1. That assignment is the counterexample the error shows.
-// The marker is on the call, which is where the decrease is owed.
+// hands `mid` to the next turn where it owes `mid + 1` (recursion.md S5).
+// The width of the range is the first measure the checker tries, from the
+// test that leaves, and the call does not make it smaller: with lower = 0 and
+// upper = 1 the midpoint is 0 again and the width stays 1. That assignment is
+// the counterexample the error shows. The `u64` states come next, and neither
+// goes down either.
+// The marker is on the loop, which is what cannot be shown to end.
 
-pub hang = function (* count: u64) -> u64 {
-    loop step(lower: u64 = 0, upper = count) decreases sub(nat(upper), nat(lower)) {
-        yes(nonempty) = lower < upper else {
-            no(_) => lower,
+pub hang = function (count: u64) -> u64 {
+    loop (lower: u64 = 0, upper = count) {   //~ ERROR LUS5005
+        .Yes(proof = nonempty) = lower < upper else {
+            .No { lower }
         };
-        mid = lower + (upper - lower) / 2;
-        step(mid, upper);   //~ ERROR LUS3001
-    };
+        mid = lower + { upper - lower } / 2;
+        self(lower = mid, upper)
+    }
 };

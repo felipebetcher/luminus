@@ -1,42 +1,45 @@
-// A permission whose part is a variable may be whole.
+// A piece of an allocation, written through, joined back and made whole.
 //
-// `overwrite` takes a permission over `p` at any part, and an equation that
-// says the part is `whole`. Taking the equation apart makes the part `whole`
-// in the branch (lang.md 2.6), and there the function writes 2 through `p`,
-// which `write` allows (lang.md 4.6). So a part that is a variable says
-// nothing about writing: only `frozen` does, since it is never made whole
-// again. `main` writes 1, calls `overwrite`, and reads the cell back.
+// `split` cuts a block of two cells in two pieces, each a `Ptr` that says it
+// is a part of the allocation and where it starts (cells.md C7). `overwrite`
+// takes a piece whose part is a variable and writes 2 through it: a piece is
+// written as any `Ptr` is, and what it says it holds after the write is in its
+// result. `join` takes the two pieces back into one, and `whole` gives back
+// the right to free once the piece is the whole allocation. `split` is one
+// addition, `join` and `whole` are nothing (cells.md C9). `main` writes 1 in
+// both cells, lets `overwrite` write the second, and reads the cell back
+// through the whole block.
 //
 // It prints `two` and exits with 0.
 
-import memory (Ptr, CellPerm, CellState, Fraction, alloc_cell, free_cell, write, read, clear_cell);
-import effects (World, puts, open_heap, close_heap);
+(Region, Whole, Ptr, alloc_array, free_array, split, join, whole) = std.memory;
+(Host, puts, open_heap, close_heap) = std.effects;
 
-overwrite = function (
-    part: Fraction,
-    * p: Ptr(u64),
-    v: u64,
-    1 perm: CellPerm(u64, p, init(v), part),
-    is: Eq(Fraction, part, whole),
-) -> CellPerm(u64, p, init(2), part) {
-    match is {
-        refl => write(p, clear_cell(perm, copy_u64), 2),
-    };
+overwrite = function (id: Region, w: Whole, piece: Ptr([u64; 1], id, w))
+    -> (p: Ptr([u64; 1], id, w), wrote: Eq(p.val, [2])) {
+    piece[0] = 2;
+    (p = piece)
 };
 
-main = function (1 world: World) -> World {
-    (world, heap) = open_heap(world);
-    (heap, cell) = alloc_cell(heap, T: u64);
-    some((p, block, perm)) = cell else {
-        none => close_heap(puts(world, "out of memory"), heap),
+main = function (host: ref Host) {
+    heap = open_heap(ref host);
+    .Some(value = (p = buf, fresh = fresh)) = alloc_array(state = mut heap, count = 2, T = u64) else {
+        .None {
+            puts(ref host, text = "out of memory");
+            close_heap(ref host, heap);
+        }
     };
-    perm = write(p, perm, 1);
-    perm = overwrite(p, perm, refl);
-    (got, same, perm) = read(p, perm, copy_u64);
-    heap = free_cell(heap, p, block, clear_cell(perm, copy_u64));
-    world = match got == 2 {
-        yes(_) => puts(world, "two"),
-        no(_) => puts(world, "not two"),
+    buf[0] = 1;
+    buf[1] = 1;
+    (left, right, cut = cut, rest = rest) = split(buf, at = 1);
+    (p = right, wrote = wrote) = overwrite(piece = right);
+    (p = joined, mended = mended) = join(left, right);
+    (q = block, same = same) = whole(p = joined);
+    got = block[1];
+    free_array(state = mut heap, ptr = block);
+    match got == 2 {
+        .Yes { puts(ref host, text = "two"); }
+        .No { puts(ref host, text = "not two"); }
     };
-    close_heap(world, heap);
+    close_heap(ref host, heap);
 };

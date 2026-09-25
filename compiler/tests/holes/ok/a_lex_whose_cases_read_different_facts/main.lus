@@ -4,9 +4,9 @@
 // `nat(x)` and `nat(y)` (lang.md 3.2), and the case that the second measure
 // goes down needs only `less`. A decided hole keeps one list of hypotheses,
 // and the certificate of each case numbers that list.
-// The one hole has the goal `Lex(Nat, Nat, Lt, Lt, (nat(y), a), (nat(x), b))`.
+// The one hole has the goal `Lex(Lt, Lt, (nat(y), a), (nat(x), b))`.
 
-pub use_it = function (* x: u64, * y: u64, * a: Nat, * b: Nat, same: Eq(u64, x, y), less: Lt(a, b)) -> Nat {
-    goes_down: Lex(Nat, Nat, Lt, Lt, (nat(y), a), (nat(x), b)) = _;
-    a;
+pub use_it = function (x: u64, y: u64, a: Nat, b: Nat, same: Eq(x, y), less: Lt(a, b)) -> Nat {
+    goes_down: Lex(Lt, Lt, (nat(y), a), (nat(x), b)) = _;
+    a
 };

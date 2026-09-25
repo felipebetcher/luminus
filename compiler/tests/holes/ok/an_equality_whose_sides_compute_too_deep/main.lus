@@ -4,10 +4,10 @@
 // this goal that holds it has a normal form the checker can write.
 // The closure then reads the goal and the hypotheses as they were written,
 // all of them the same way: `big` says `other` is `replicate(16384, 0)`, and
-// `cons(1, _)` of both is congruence. A reading that computed the goal and
+// `.Cons(1, _)` of both is congruence. A reading that computed the goal and
 // kept the hypothesis as written would never meet the two.
 
-pub deep = function (other: List(Nat), big: Eq(List(Nat), other, replicate(16384, 0)))
-    -> Eq(List(Nat), cons(1, other), cons(1, replicate(16384, 0))) {
-    _;
+pub deep = function (other: List(Nat), big: Eq(other, replicate(16384, 0)))
+    -> Eq(.Cons(1, other), .Cons(1, replicate(16384, 0))) {
+    _
 };

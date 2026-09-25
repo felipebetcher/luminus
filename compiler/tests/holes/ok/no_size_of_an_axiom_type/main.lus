@@ -1,10 +1,10 @@
-// A type declared with `axiom` exists for the checker only and has no size,
-// where a type declared with `extern` has one (lang.md 3.3 and 2.2). `Heap` is
-// such a type: it is the right to allocate, and nothing of it is there when
-// the program runs.
+// A type declared with `extern` has a size only when the backend lays it out:
+// `u64`, `Ptr`, and `Str` behind a lend. Every other declared type exists for
+// the checker only and has no size (lang.md 3.3). `Heap` is such a type: it is
+// the right to allocate, and nothing of it is there when the program runs.
 // The one hole has the goal `NoSize(Heap)` and needs no hypothesis. Stating it
 // at the declaration is how a layout is pinned where it is written.
 
-import memory (Heap);
+Heap = std.memory.Heap;
 
 flat: NoSize(Heap) = _;

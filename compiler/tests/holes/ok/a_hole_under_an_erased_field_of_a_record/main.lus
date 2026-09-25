@@ -1,17 +1,18 @@
 // The hypotheses of a hole include the erased fields of every record in scope,
 // reached by path (lang.md 3.1 and 2.10). `Bounded` has one constructor, so
 // `box.value` and `box.value_ok` are paths, and the second is the fact.
-// The one hole has the goal `Lt(nat(box.value), succ(limit))` and reads
+// The one hole is `small`, which the call leaves out. Its goal is
+// `Lt(nat(box.value), .Succ(limit))` and it reads
 // `box.value_ok: Le(nat(box.value), limit)`. No local of that type is bound.
 
-Bounded = type Bounded(limit: Nat) {
-    bounded(* value: u64, value_ok: Le(nat(value), limit));
+pub Bounded = type (limit: Nat) {
+    Bounded(value: u64, value_ok: Le(nat(value), limit)),
 };
 
-keep = function (* n: u64, * limit: Nat, small: Lt(nat(n), succ(limit))) -> u64 {
-    n;
+keep = function (n: u64, limit: Nat, small: Lt(nat(n), .Succ(limit))) -> u64 {
+    n
 };
 
-pub probe = function (* limit: Nat, * box: Bounded(limit)) -> u64 {
-    keep(box.value, limit, _);
+pub probe = function (limit: Nat, box: Bounded(limit)) -> u64 {
+    keep(n = box.value, limit = limit)
 };

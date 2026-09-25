@@ -1,16 +1,16 @@
 // `three()` is a call of a function of no parameter (lang.md 2.3), so it
-// computes to 3: `refl` checks against the equation, and the hole reads the
+// computes to 3: `.Refl` checks against the equation, and the hole reads the
 // call as the number its body gives. `three` alone is the function and not
 // its result.
 
 three = function () -> Nat {
-    3;
+    3
 };
 
-pub same: Eq(Nat, three(), 3) = refl;
+pub same: Eq(three(), 3) = .Refl;
 
-pub decided: Eq(Nat, add(three(), 1), 4) = _;
+pub decided: Eq(add(three(), 1), 4) = _;
 
-pub shifted = function (n: Nat) -> Eq(Nat, add(n, three()), add(3, n)) {
-    _;
+pub shifted = function (n: Nat) -> Eq(add(n, three()), add(3, n)) {
+    _
 };

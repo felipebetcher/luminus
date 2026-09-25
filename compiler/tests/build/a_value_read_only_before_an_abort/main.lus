@@ -2,32 +2,31 @@
 //
 // The program ends in a `match` with no branch on what `abort` returns, so
 // control never gets past it. Up to there it is a path like any other
-// (lang.md 2.6): what it reads is a use, and counts in the marks that
-// lang.md 1.2 infers.
+// (lang.md 2.6): what it reads is a use, and is computed.
 //
-// `found + 7` gives the sum and a fact about it as a tuple (lang.md 3.1), and
-// `limit` takes that tuple apart. Everything after it is the one branch of
-// that `match`, and that branch never returns. The tuple is read once on its
-// path, so it is `1` and it is computed; the `no` branch above leaves early
-// and never reaches it.
+// `found + 7` gives the sum and a fact about it (lang.md 2.12), and `limit`
+// is the sum. Everything after the test is the one side of it that goes on,
+// and that side never returns; the `.No` side leaves early and never reaches
+// it.
 //
 // It prints `start` and `three`, and exits with 0.
 
-import effects (World, puts, abort);
+(Host, puts, abort) = std.effects;
 
-start = function (1 world: World, * n: u64) -> tuple (1 world: World, * found: u64) {
-    (puts(world, "start"), n);
+start = function (host: ref Host, n: u64) -> u64 {
+    puts(ref host, text = "start");
+    n
 };
 
-main = function (1 world: World) -> World {
-    (world, found) = start(world, 3);
-    yes(small) = found < 5 else {
-        no(_) => puts(world, "large"),
+main = function (host: ref Host) {
+    found = start(ref host, n = 3);
+    .Yes(proof = small) = found < 5 else {
+        .No { puts(ref host, text = "large"); }
     };
     limit = found + 7;
-    world = match limit == 10 {
-        yes(_) => puts(world, "three"),
-        no(_) => puts(world, "other"),
+    match limit == 10 {
+        .Yes { puts(ref host, text = "three"); }
+        .No { puts(ref host, text = "other"); }
     };
-    match abort(world, 0) { };
+    match abort(ref host, status = 0) { };
 };

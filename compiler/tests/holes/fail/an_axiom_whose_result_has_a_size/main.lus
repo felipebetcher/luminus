@@ -1,10 +1,11 @@
 // The same check reads the result as well as the parameters (lang.md 2.2).
-// `Heap` is declared with `axiom` and has no size, so taking it costs nothing,
-// but the result is a `u64`: this axiom would have to produce eight bytes out
-// of nothing, and no instruction stands behind it.
+// `Heap` is a declared type the backend does not lay out, and has no size, so
+// taking it costs nothing, but the result is a `u64`: this declaration would
+// have to produce eight bytes out of nothing, and no instruction stands behind
+// it.
 // The error names the result and says why its type has a size.
 // The marker is on the declaration.
 
-import memory (Heap);
+Heap = std.memory.Heap;
 
-pub axiom fresh: function (1 heap: Heap) -> u64;   //~ ERROR LUS6001
+pub extern fresh: 0 function (heap: Heap) -> u64;   //~ ERROR LUS6001

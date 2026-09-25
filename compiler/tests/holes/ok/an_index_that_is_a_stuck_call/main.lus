@@ -1,0 +1,10 @@
+// an_index_that_is_a_stuck_call.lus
+// A stuck index equation is a hypothesis of the branch (lang.md 2.6), so a
+// match whose index is a stuck call keeps both constructors and accepts.
+
+stuck = function (a: Nat, b: Nat, proof: Le(.Zero, add(a, b))) -> Nat {
+    match proof {
+        .LeRefl { .Zero }
+        .LeStep(rest) { .Zero }
+    }
+};

@@ -1,17 +1,17 @@
-// A value of type `Span(a, a)` used where `Span(succ(a), a)` is expected: the
+// A value of type `Span(a, a)` used where `Span(.Succ(a), a)` is expected: the
 // two types are one former at arguments that differ, so the checker owes
-// `Eq(Nat, a, succ(a))` (lang.md 3.4). No number is its own successor, so the
+// `Eq(a, .Succ(a))` (lang.md 3.4). No number is its own successor, so the
 // error is the ordinary type mismatch, with the equation it could not prove
 // and the counterexample under it.
 
-Span = type Span(from: Nat, to: Nat) {
-    span(* width: u64);
+pub Span = type (from: Nat, to: Nat) {
+    Span(width: u64),
 };
 
-width_of = function (* c: Nat, * d: Nat, * s: Span(c, d)) -> u64 {
-    s.width;
+width_of = function (c: Nat, d: Nat, s: Span(c, d)) -> u64 {
+    s.width
 };
 
-pub probe = function (* a: Nat, * s: Span(a, a)) -> u64 {
-    width_of(succ(a), a, s);   //~ ERROR LUS2001
+pub probe = function (a: Nat, s: Span(a, a)) -> u64 {
+    width_of(s, c = .Succ(a), d = a)   //~ ERROR LUS2001
 };
