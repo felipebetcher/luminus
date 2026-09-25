@@ -150,6 +150,11 @@ Decided while C0 was written, from the writers' questions:
 | `x = .Uninit;`, `[e; n]` with `e` of class `1`, `.None` where a tuple type is expected | LUS4002 (a value of an erased type at runtime), LUS4001 (`e` is used `n` times), LUS2024 (a tuple type has no constructors). |
 | "A call that gives the same arguments has one spelling" (2.3) against defaults by value or by name | The sentence goes: a default has two spellings. |
 | The `Integers` entry of `rationale.md` 2.12 | Stays: it is older than the round and says what was rejected. |
+| Where a label (and `self`, `Self`) is in scope | In the body only: the constructors of a `type`, the body of a `function`, the body of a `loop`; not in the parameters, the result type or the start values of the states. The graph's walk and the elaborator agree on it. |
+| `vec.lus` beside `vec/` under one root; a root that is not a directory | Both LUS1013 ("a name is a file or a folder, not both"; "a root is a directory"). A longer prefix that is not a readable file is skipped and the shorter prefix tried. |
+| A root name that is also a prelude name | As the head of a path the root wins; as a bare name the prelude wins. |
+| A bare root as a value (`g = case;`) | LUS1010: a root is the head of a path, not a value. |
+| A default in a `pub` signature (M6) | Part of the signature: it mentions `pub` names only, a private alias of a `pub` name included. |
 | "The root module" of `extern.md` E2 | The file named on the command line of `lus build` or `lus run`, the one that holds `main`. |
 | `ord.max` with `T: * Type`; `Cell`'s constructors `pub`; `Sorted` non-strict; `hello.lus` keeps today's body; `binary_search`'s `main` ends with `clear`, `free`, `close_heap`, `exit` | All confirmed. |
 
@@ -441,7 +446,7 @@ records the WP's state in section 7 with its commit.
 | R1 | done |
 | K2a | done; three check/fail expectations change (a_binding_that_is_needed_many_times, a_catch_all_name_used_twice, an_owned_name_passed_to_a_copyable_parameter) at the merge that un-LATERs them |
 | K3 | committed, in review; a second cache of class formulas in the kernel is accepted; `Unknown` fits `1 Type` (a fix owed) |
-| M1 | committed, in review; the other `LATER: M1` tags went to E2 (old-syntax elab tests) and B3 (build tests) |
+| M1 | reviewed, fixes owed by M1b; every message prints `vec.Vec` is E2's (print.rs); the other `LATER: M1` tags went to E2 (old-syntax elab tests) and B3 (build tests) |
 | E1a | committed, in review; the printer still prints the shim mark before the binder name (E1b moves it onto the type and re-blesses); `1 T` with `T: Type` is accepted as `Once`; `0` on a class-`0` type is accepted; a default that is a form with no type of its own is checked against the binder's type; `lus check` on the tree: 26 LUS9001 (15 ME1b, 7 E1b, 4 ME1a), 40 LUS4003, 13 LUS4001, 4 LUS2008, 2 LUS2009, 2 LUS2001, 1 LUS3001 |
 | D8 | 44 findings, fixed by D9 |
 | K1 | done; `GlobalKind::Axiom` stays until K2b; tuple classes convert like `PiClass`; defaults are evaluated when a telescope opens (E1a to keep in mind); the kernel and the backend ignore `PiClass` until K3 and B2 |
