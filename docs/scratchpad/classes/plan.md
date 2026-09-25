@@ -1,0 +1,387 @@
+# Execution plan of the round `classes`
+
+The sixteen proposal files of this folder are decided. This file says how
+they get built: who does what, in which order, what is decided that the
+proposals left open, and what "done" means. The milestone files `c0.md` to
+`c4.md` define every work package to the level an implementer needs.
+
+The protocol is the one of `docs/scratchpad/compiler/README.md` sections 1
+to 3, with the deltas of section 1 below. Read that file first.
+
+## 1. Roles and deltas to the protocol
+
+**The orchestrator** is the main session. It takes every decision, writes
+the milestone files, briefs the agents, runs `compiler/check.sh` and the
+acceptance commands, reads every diff, and commits.
+
+**An implementer** is an agent with one work package (WP). It is
+briefed with section 2 of the compiler protocol word for word, plus the
+delta below, the WP text, and the files to read. A WP is sized for one
+agent at 350k tokens or fewer. Past that, the round goes to a new agent
+with a full brief.
+
+**A writer** is an agent that writes prose or library text from the
+proposals under a WP of `c0.md`. Delta to rule 2 of the protocol: a writer
+owns the sections of `lang.md`, `rationale.md`, `compiler.md` or the `.lus`
+files its WP names, and edits nothing else. It decides nothing: where the
+proposals and this plan are silent, it stops and reports (rule 3).
+
+**A reviewer** is an agent with no context from the implementer, for
+the WPs marked *review*. Kernel implementers do not read the `lus_core`
+pass their WP twins (`m7.md`, "Why a second checker").
+
+**A fixture writer** is an agent for a WP of pure respelling of fixtures
+and tests, no decision.
+
+**Every agent of this round** is launched as the agent type
+`opus-medium` (`~/.claude/agents/opus-medium.md`: Opus, medium effort,
+no instructions of its own), by the orchestrator and by any agent that
+launches one.
+
+Every implementer also gets these rules, word for word:
+
+11. The names of the language and the code in this round: a "class" is
+    the multiplicity of a type; a "cell" is a binder with a size; a
+    "lend" is a `ref` or a `mut`; a "key" is a `const` binder; a
+    "twin" is the erased content of a cell. Use them in code and comments.
+12. A fixture that the WP cannot make pass yet goes into the `LATER`
+    list of its harness with the name of the WP that owes it. A `LATER`
+    list only shrinks after `c1.md` S4, and only the orchestrator edits
+    one, in the merge commit of the WP that owes the entries, from the
+    WP's report. No harness is deleted.
+13. Every rule cited in a comment is cited as `lang.md` section and, when
+    the text of `lang.md` is not written yet, as the rule of the
+    proposal file, `cells.md C4`, which the orchestrator replaces by the
+    section when it lands. Never both.
+
+## 2. Scope
+
+**In:** every rule of the sixteen files, with the decisions of section 3.
+
+**Out of this round, listed as owed in `README.md` when the round closes:**
+
+- Threads and runtimes: `Thread`, `spawn`, `join`, `Runtime`, `threads`,
+  `open_threads` (`host.md` A4, A5). The C ABI of a generic `spawn` is
+  not decided, and `Event`/`Step` are open. `lang.md` 4.2 states A4 and
+  A5 as rules and says the file is not written.
+- `rc.lus`, `pool.lus` and `examples/rc_main.lus`. Their shape,
+  `Ptr(T, id, out = k)` with `share`/`unshare`, adds a parameter to `Ptr`
+  that `cells.md` C5 does not have, and `pool.lus` relies on contents
+  with no size. The three files are deleted at `c1.md` S4 and their
+  shape is recorded in `README.md`.
+- `ref const e` on anything but a string literal: refused by the backend
+  as a limit, LUS9004, until constant data has an emitter.
+- `files`, `File`, `fopen`, `fclose`: `i32` does not exist. `lang.md` 6
+  keeps them as the example of a C identity; `memory.lus` declares
+  `libc` with `free_libc`, `static` and `stack`, and nothing for files.
+- Integers `Int(w)`, iterators, a runtime library, `fmt`, types from data,
+  the checker's memory, `[a, ..rest]`: as the README lists them.
+
+## 3. Decisions
+
+Every question the six exploration reports left open is answered here.
+A writer or implementer that finds one not answered stops (rule 3).
+
+### 3.1 Contradictions between proposal files
+
+| Question | Decision |
+|---|---|
+| The class of `Ptr` (`extern.md` E3 and `marks.md` say `*`, `cells.md` C5 says `1`) | `1`. `Ptr(T, static)` is `*` by a rule of the checker (C5), stated in `lang.md` 2.10. |
+| `1 function`, `* function` (`marks.md` R2 refuses, R5 and `lends.md` L8 mention them) | Both are errors, LUS2018. The L8 row and the R5 sentence go. |
+| `absurd(_)` (`match.md` M3) against `labels.md` N3 | `absurd()`: `absurd` is a runtime callee, `e: Empty` is class `0`, implicit, decided by 3.1 as an `Empty` goal (N6). |
+| A lend on a path: by name (`labels.md` N1) or bare (`lends.md`, `cells.md`, `host.md` examples) | By name: `fill(n = 4, buf = mut buf.val, value = 0)`. A bare `ref x` or `mut x` is the pun on a binder named `x`. `alloc(state = mut heap, X = u64)`. |
+| The error "a type written where `.name` resolves" (`match.md` line 415) | Dropped; M5 allows it. |
+| `Ord.less: function (a: T, b: T) -> Type` (`traits.md` T1) makes `less(a, b)` class `1` by R1 | Every relation-valued binder writes `-> 0 Type`: `Ord.less`, `Acc`'s `less`, `Lex`'s, `Sorted`'s. |
+| A default on `A: Allocator(id)` in `Vec`'s type (`calls.md` C1 allows class `0` or a key only) | C1's condition is "a binder the call leaves out": class `0`, a key, or any parameter of an erased callee. A `type` is an erased callee. |
+| `A: Allocator(id)` as a parameter of a runtime function (`Allocator` is `*`, so `A` would be a runtime argument) | A function that only mentions `A` in types writes `A: 0 Allocator(id)`; one that calls through `A` writes `A: const Allocator(id)`. `vec.get`, `set`, `push`, `size`: `0`. `vec.new`, `grow`, `free`: `const`. |
+| `allocator.malloc` (`traits.md`, `host.md`) | `memory.malloc`. There is no `allocator.lus`. |
+| The instance `pub u64: Ord(u64)` of `ord.lus` (`traits.md` T2) hides the prelude's `u64` in its own signature (`modules.md` M7) | Instances are named `of_<type>`: `ord.of_u64`. |
+| `mut T -> U` on a field, a binding or a result (`lends.md` L2) | Allowed on a parameter only. A field, a binding or a result of lend type is `ref T` or `mut T` and leaves what it found. Owed for a later round. |
+| `puts -> i32` (`cells.md` C9 example) | `puts` has no result (`host.md` A3). |
+| `join` and `whole` as `0 function` returning a sized `Ptr` (forbidden at runtime by `extern.md` E1) | Both are `function`, instructions of the backend's table that emit nothing. E1 stays. |
+| `move_array`'s `memmove` has no runtime count | `move_array: function (T: 1 Type, n: Nat, count: u64, same: Eq(Nat, nat(count), n), src: mut [T; n], dst: mut [T; n], room: Eq(dst, [.Uninit; n])) -> (moved: Eq(dst, src), emptied: Eq(src, [.Uninit; n]))`. |
+| `Str`'s size (`extern.md` lines 63 and 90) | Unsized, class `*`, held behind `ref` or `Ptr` only. |
+| `take(w)` in `lends.md`'s `Writer` example collides with the prelude's `take` | The example is respelled `finish(w)` in `lang.md`. |
+| `type [Self]` in `punctuation.md` P2 | `type [name]`: `Self` is reserved. |
+| `LUS2009` (`tuples.md` "as is", `labels.md` rewords) and `LUS6001` (two wordings) | `labels.md`'s and `extern.md` E5's wordings. |
+| `punctuation.md` says a block is never the head of a call or a path | Extended: no postfix after any primary that ends in `}`: a block, a `match`, a `loop`, a `type`, a `function` with a body, a lambda. |
+| The `2.3` rules on runtime unknowns (`calls.md` C6, "check before they go") | They stay, reworded on the metavariables that stand for runtime arguments: such a meta never takes the extra step and is solved only by what holds where it stands. |
+| `const.md` K8's "a `const` that reaches `alloc` is stuck" | Stays: `alloc` and every function that takes a `mut` or a `Ptr` is stuck under `const`. |
+
+### 3.2 The core
+
+- **Marks live on types.** The core keeps no computed mark on a binder.
+  A binder carries what is written and what the declaration decided:
+  `Binder { name, ty, written: Written, implicit: bool, role: Role, key: bool, default: Option<TermId> }`
+  with `Written { None, Ghost, Once }` for `0 T` and `1 T` and
+  `Role { Named, Implicit, Positional, Defaulted }` from `labels.md` N2
+  to N4, computed once at the declaration. Every pass that counts asks
+  `class_of` on the instantiated type at the use (`c2.md` K1). The
+  inference of marks for bindings, loop states and scrutinees of
+  `lang.md` 1.2 is removed; `CheckInfo.let_marks` and `loop_marks` go.
+  Erased-definition inference stays for a result of unknown class only.
+- **`class_of(type) -> {Zero, One, Many, Unknown}`** on a forced value,
+  in `lus_core`, in the kernel (an independent copy) and in the backend:
+  `Sort` is `Zero`; `Pi` is its override or `Zero` when the result is
+  `Zero` or a sort, else `Many`; a tuple type is its override or the
+  largest class of its fields; a `TypeCon` is its declared class or the
+  structural fixed point with the parameters substituted; a variable head
+  is the class of the sort that ends its type, `Unknown` for bare `Type`;
+  a declared former is the class of its result sort; a stuck definition,
+  `match` or projection is `One`; `[T; n]` is the class of `T`, `Many`
+  for `[T; 0]`; `Ptr(T, static)` is `Many`; `ref T` is `Many`; `mut T -> U`
+  is `One`; `Str` is `Many`. `Unknown` counts as `One` and `marks.md` R5
+  tries the definition in runtime mode. A cached class formula per former
+  keeps `lus check` under its budget.
+- **`X : c Type` is a refinement decided by `class_of`**, not by
+  conversion: `Option(u64)` has type `Type` and is a member of `* Type`.
+  `lang.md` 1.4 says so.
+- **Term changes:** `Sort(LevelId, SortClass)`; `Pi(tele, result, PiClass)`
+  with `PiClass { Computed, Zero }`; `TupleTy(tele, Option<Class>)` with
+  no self name; `TypeConDecl.class: Option<Class>`; `LetData.written`;
+  `BranchData.hypotheses: TelescopeId` (erased binders); `GlobalKind
+  { Def, Extern }`; `Term` stays 16 bytes.
+- **The `Eq` of a branch and a stuck index equation** are erased binders
+  of `BranchData.hypotheses`, pushed in scope in the branch body, walked
+  by every pass. Not the `Program` encoding of `match.md` M2, which
+  would turn runtime branches into capturing lambdas. Index unification
+  stops at the first open equation; that one and every later one become
+  hypotheses.
+- **A scrutinee that is not a path** is abstracted in the expected type
+  only, per entry of the context; the branch hypothesis covers the rest.
+- **"No value"** is the prelude's `Unit` through `Builtins.unit`. The
+  elaborator refuses binding the result of a function with no `->`
+  (LUS2027's message "has no value").
+- **`0` on a binding** is allowed (`x: 0 Option(Heap) = ...`), and refused
+  on a result: `0 function` says that.
+- **`0 (a: T, b: U)`** is part of the tuple type.
+- **A key of class `1`** is allowed (K3: a fresh value at each mention).
+- **`const`** is normalized by a strict evaluator for closed terms, in
+  `lus_core` and in the kernel, with a step limit (LUS9005); K8's
+  equations of the machine externs are in both evaluators. K4's "reaches
+  an extern with no equation or a definition that may not end" is a
+  table computed over mentions, like `may_not_end`.
+- **Termination:** the structural check runs first; when it fails, the
+  definition is elaborated again with the inferred fuel. That needs a
+  rollback of the definition-level state (metas, holes, deferred casts,
+  measure searches, levels), a WP of its own (`c2.md` R1). `calls.md`
+  C3's "cycle of forward declarations" is the syntactic strongly
+  connected component of mentions, computed before elaboration.
+- **What N6 finds:** an occurrence bare, or under a constructor, a
+  `type`, a declared former, a function type, a tuple type, `ref`, `mut`
+  or `[T; n]`; never under a defined function, a projection or an applied
+  variable.
+- **Conversion compares `written`, `implicit` and `key`** and ignores
+  defaults, roles and names. Two sorts convert by level alone; `X : c
+  Type` is `fits`, never conversion.
+- **A type stuck on a `match`** is class `One`.
+- **`PiClass { Computed, Zero, Runs }`**: `Runs` on a function type with a
+  `mut` parameter, so that `fill -> Eq(..)` runs (`marks.md` R1).
+- **The certificate of an `Empty` goal** is the certificate type of 3.1
+  with no goal component: a refutation of the hypotheses alone.
+- **An inferred fuel on a function** is an inner `Fix` with the fuel as
+  one more parameter, entered with `wf_nat()`; the declared `Fix` keeps
+  its telescope (`recursion.md` S6).
+- **The step limit of `const`** is 10,000,000 steps (LUS9005).
+
+### 3.3 Memory
+
+- **Contents are explicit erased twins in the core**, as `c3.md` section
+  1 lays them out: a cell that memory can change (the pointee of a `Ptr`
+  at any depth, every array) has an erased twin of type `Cell(T)` or
+  `List(Cell(T))` that the elaborator adds and the program cannot name;
+  `p.val` in an erased position is the twin; a signature's `Eq(p.val,
+  ..)` mentions the hidden `p_in` after the parameter, or the hidden
+  `p_out` at the head of the result tuple for a `mut` parameter; with no
+  fact a parameter's pointee is full of a hidden ghost value; every
+  write, move, call with `mut`, `split`, `join` and forget rebinds the
+  twin by an erased `Let` the kernel checks against the operation; the
+  printer prints `p.val`. A local of record or scalar type keeps today's
+  representation and has no twin; a local given as `mut x` is rebound
+  after the call. A field of a `0 type` has no twin: its `Val` is stuck
+  and facts equate it.
+- **Places** are a small structure, not terms: a cell variable, an
+  abstract place variable (of the prelude's `Place: 0 Type`), `Val`,
+  `Proj`, `Index`. **New core terms:** `Array(T, n)`, `Ref(T, place)`,
+  `Mut(T, place)`, `Lend(kind, place)`, `Read(place)`, `Write(place,
+  value)`, `Val(p)` (typed `Cell(T)`), `List`, `Repeat`. `.Init(v)` and
+  `cells(items)` are the prelude's, inserted as coercions and hidden by
+  the printer; there is no subtyping.
+- **`Ptr(T, id, whole)`** stays a declared extern former with three
+  written parameters; its hidden allocation identity is a fourth,
+  erased, never printed parameter of type `Place` that `alloc`,
+  `alloc_array`, `alloca` and the C externs make fresh and `split`,
+  `join`, `whole`, `resize` preserve. `join` asks that both pieces have
+  the same identity by unification.
+- **The identity of a lend** is its place. A `type` with a field of
+  lend type gets one hidden erased parameter of type `Place` per such
+  field, appended after its written parameters; unification finds it.
+- **A `*` cell is `.Uninit` where `.Uninit` is asked** by a ghost forget:
+  the elaborator rebinds the twin to `.Uninit` before the call and closes
+  the fact by `.Refl`. Deciding `Eq(.Init(v), .Uninit)` true would prove
+  `Empty`.
+- **C4** is a rewriting layer in `lus_decide` between 3.1 and 3.2, with
+  prelude lemmas as its proof terms, so the trusted base of the kernel
+  gains only the length equation of an array (`array_len`). The lemmas,
+  which `c0.md` D7 writes: `cell_at_update_same`, `cell_at_update_other`,
+  `cell_at_append_left`, `cell_at_append_right`, `cell_at_replicate`,
+  `cell_at_cells`, `cell_at_take`, `cell_at_drop`, `length_update`,
+  `length_append`, `length_take` (exists), `length_drop`, `length_cells`,
+  `length_replicate` (exists), `length_set_nth`, `set_nth_append`. A
+  `cell_at` step attaches its decided `Lt`; a split on an undecided
+  equality is limited to eight (LUS9006).
+- **Lends are checked by a pass** `lus_core/src/check/lends.rs` with a
+  kernel twin: free runtime variables per statement, memoized per term;
+  a lend mentioned by a statement is alive in every branch of it; a loop
+  is one statement; places overlap by prefix, `x[i]` and `x[j]` are one
+  cell unless the elaborator recorded a `Decided` term that decides them
+  apart. A `mut` is at most one whole use and any number of path uses.
+- **A returned lend** is allowed only from a function with exactly one
+  lend parameter of that kind, and the caller's content after the call
+  is the result's. A lend of a body-local stored in a loop state is
+  refused at the `self` that carries it. A `Ptr(T, stack)` or a lend of a
+  local passed to a tail call, stored, returned or made a state is
+  refused (LUS4013); `alloca` inside a loop body is LUS4014; the block
+  that contains `alloca` saves and restores the stack pointer, inserted
+  by the emitter.
+- **Writing a field of a record cell whose content is `.Uninit`** is
+  refused (LUS4005) until the library needs it.
+- **`Ptr(T, static)`** reads and writes are `volatile`; its content is
+  never known and never checked; no fact is read from it; `T: * Type` is
+  checked with LUS2019. An `extern` value with a size is a data symbol
+  and a value form; a constant offset on it is one too.
+- **A size-0 allocation** calls `malloc(0)` as today; a null is `.None`.
+- **`[e; n]` at runtime** is a loop of stores; `[.Uninit; n]` is nothing.
+- **`resize`** lowers to `realloc`. **`free_libc`** is the C symbol `free`.
+- **`vec.free`** takes an empty `Vec`; `vec.clear` empties a `Vec` of a
+  `*` type by the forget rule and writes only `len`.
+- **`noalias` and `readonly`** stay off (`compiler.md` 4).
+- **`Option(Ptr(T, id))`, `Option((p: Ptr, fact))`, `Option(ref T)`** are
+  one word: the niche is structural, on any variant whose one runtime
+  leaf is a pointer.
+
+### 3.4 Syntax
+
+The grammar of `c1.md` section 1. The decisions the syntax report asked:
+`function () {` with no name is a lambda, with a name a function with no
+value; the `=>` token stays lexed so that `>` is not LUS0002; the new
+syntax errors are LUS0001 messages and `pub` in a pattern below the top
+level is LUS0005; `codes.rs` gets a `RETIRED` list; a mark is a mark when
+the next token is `Name`, `Type`, `type`, `function`, `(`, `[`, `ref`,
+`mut`, `const` or `Self`; `const` at the head of a binder's type is
+`Expr::Const`; `{ e }` with no statement gets no node; `[e; n]` is one
+node; `.Yes()` is the elaborator's error; `NAME (` in a pattern is
+LUS0001 "a constructor is written `.name`"; recovery counts `[` and
+resets at braces; one `as` per pattern; LUS0007 counts prefixes,
+brackets and `as`; `import x;` and `axiom x: T;` get the ordinary error
+and no message about the old spelling; the P-numbers of `m0.md` leave the
+code comments, which cite `lang.md` 2.1, and the fixtures take
+descriptive names.
+
+### 3.5 Errors
+
+Codes retired, never reused: LUS0006, LUS1001, LUS1008, LUS2004, LUS2005,
+LUS2007, LUS3004, LUS6003, LUS6007. New codes:
+
+| Code | Meaning |
+|---|---|
+| LUS1010 | a module where a type is asked (`modules.md` M2) |
+| LUS1011 | a `pub` signature mentions a private name (M6) |
+| LUS1012 | a label never mentioned (`recursion.md` S2) |
+| LUS1013 | two roots with one name, or one directory under two names (M1) |
+| LUS2017 | a declaration writes bare `Type`: declare the class (`marks.md` R1) |
+| LUS2018 | a prefix that does not fit, says nothing, or stands inside a larger type (R2, `lends.md` L8, `const.md` K5) |
+| LUS2019 | a class argument does not fit `c Type`, or `Ptr(T, static)` over a type that is not `*` (R3, `cells.md` C5) |
+| LUS2020 | an entry of a call or a pattern is not written as the callee asks: missing `name = ...`, the order, `write name`, `leave it out`, `write .Yes`, by name, by position (`labels.md` N3 to N5) |
+| LUS2021 | a hole in a runtime position, with the value unification gives (`calls.md` C5) |
+| LUS2022 | a default on a binder the call cannot leave out (C1) |
+| LUS2023 | a tuple type where a value is expected (`tuples.md` T4) |
+| LUS2024 | an unknown constructor, with the type's constructors (`match.md` M5) |
+| LUS2025 | a constructor with nothing to give its type (M5) |
+| LUS2026 | a catch-all that covers one constructor (M6) |
+| LUS2027 | a block has a value, and none is expected here; a binding of a call that has no value (`blocks.md` B4) |
+| LUS2028 | a closed computation without `const` (K4) |
+| LUS2029 | a `const` that is stuck, naming the head (K2) |
+| LUS2030 | a key given a term that is not closed (K6) |
+| LUS2031 | a declared or top-level value of class `1` (`extern.md` E4, K7) |
+| LUS4004 | a lambda or a local function captures a runtime variable (R1) |
+| LUS4005 | a read of a cell that is not full (`cells.md` C10) |
+| LUS4006 | a cell that cannot die: it holds a `1` at `}` or at `free` (C1) |
+| LUS4007 | a write that breaks a later field: take the record apart (C2) |
+| LUS4008 | two indices neither equal nor apart, with the counterexample (C2, C4) |
+| LUS4009 | a lend at a call does not match the parameter, or two lends of one cell in one call (`lends.md` L3) |
+| LUS4010 | a reader written, moved out of, or consumed (L4) |
+| LUS4011 | a `mut` leaves with a `T` and promised a `U`, or its exit content is not known (L4, L5) |
+| LUS4012 | a cell lent while it is written, moved, consumed or freed, naming the lend and its next use (L4, L5) |
+| LUS4013 | a `Ptr(T, stack)` or a lend of a local that leaves its frame: stored, returned, a loop state, a tail call (C6) |
+| LUS4014 | `alloca` inside a loop body (C6) |
+| LUS4015 | a lend of something that is not a cell of the right kind: a call, a literal, an operator, a ghost, `ref ref`, `mut mut`, `mut` of a reader (`lends.md` L1) |
+| LUS4016 | the `U` of a `mut T -> U` does not fit the cell of `T` (L6) |
+| LUS5005 | cannot prove that it ends: what was tried, the counterexample, the two ways out (S5) |
+| LUS9004 | `ref const` of anything but a string literal has no emitter yet |
+| LUS9005 | the evaluation of a `const` was cut short |
+| LUS9006 | the normalization of a content split more than eight times (`cells.md` C4) |
+
+Message changes to existing codes: as the six reports list them (LUS1002,
+1003, 2001, 2002, 2003, 2009, 2011, 2012, 2013, 2014, 3001, 3002, 4001,
+4002, 4003, 5001, 5002, 6001, 6004, 6005, 6006). `c0.md` D4 writes the
+table; `codes.rs` changes in the same commit.
+
+### 3.6 `lang.md` layout
+
+Every existing section keeps its number. Two sections are added: 2.15
+"Constants and keys" (`const.md`) and 4.7 "Traits and instances"
+(`traits.md`). 2.10 becomes "Cells and paths" and holds the memory model;
+4.6 becomes "Lends"; 4.2 holds `Host` and allocation; 2.13 is "Tuple
+types"; 4.5 shrinks to one paragraph. `rationale.md` gains 4.1, 4.4, 4.5
+and 4.7 and keeps no section 7.
+
+## 4. Roadmap
+
+| | Scope | Done when |
+|---|---|---|
+| C0 | The documents and the library text: `lang.md`, `rationale.md`, `compiler.md`, `README.md`, `CLAUDE.md`, section 8 with `codes.rs`, the `.lus` files in `docs/scratchpad/classes/lib/` | Every rule of the sixteen files is in `lang.md` under its section, every "why" in `rationale.md`, the library reads in the new syntax, and a contradiction hunt by a reviewer finds nothing |
+| C1 | The syntax: tokens, AST, parser, printer beside the old ones; the swap; the fixtures respelled; the library moved into `std/` and `examples/` | Every `.lus` file of the tree parses to a snapshot; the robustness test passes; `lus_elab` compiles on the new AST; every harness has its `LATER` list |
+| C2 | The core and the elaborator: classes, extern, tuples, blocks, punctuation, holes, modules, labels and calls, `match`, recursion, `const`, traits; the kernel and the backend follow each | `prelude.lus`, `machine.lus`, `ord.lus` and every fixture that does not touch memory check; the kernel accepts them; the backend builds `sum_to_hundred` and its kin (after wave 5) |
+| C3 | Memory: cells, paths, `Ptr`, arrays, contents, C4, lends, allocation, `Host`; the kernel and the backend follow | The whole library and `examples/` check under the kernel; every `LATER` list is empty; the build programs run; the parity test holds at 10 and 12 instructions |
+| C4 | Close: `compiler.md`, `README.md`, the round's README with what is owed; the scratchpad round folder deleted | `compiler/check.sh` passes; `lus check --root std=std --root examples=examples std examples` under a second in release, kernel included |
+
+## 5. Waves
+
+A wave is a set of WPs that run at the same time, each in a worktree cut
+from the commit that closed the wave before. The files each WP owns are
+in the milestone files; no two WPs of a wave own one file.
+
+| Wave | WPs | Notes |
+|---|---|---|
+| 0 | C0: D7; C1: S1; C2: K1; C4: B1 | the library text first (the other writers and S2 read it); the new tokens and AST; the core's types with behaviour unchanged; runtime IR only |
+| 0b | C0: D1 D2 D3 D4 D5 D6; C1: S2 S3 | the documents, each into its draft file; the parser on S1's AST; the fixtures from the grammar |
+| 0R | C0: D8 | the contradiction hunt, after the orchestrator assembled `lang.md` from the drafts |
+| 1 | C1: S4 | the swap: one implementer; the tree goes from old to new in one commit |
+| 1F | C1: F1 F2 F3 | fixtures respelled, three agents, disjoint directories |
+| 2 | C2: E1a K2a K3 M1 R1 | prefixes and roles, usage by class, the kernel's class and marks, modules, the rollback |
+| 3 | C2: E1b K2b E2 E3a; C4: B2 | tuples and blocks, erasure by class and captures, calls and `self`, `match` and patterns; the backend deletes closures |
+| 4 | C2: E3b K5 E5 K7 H1 | branch hypotheses in the passes and `Empty`, the kernel's `match`, `const` in the core and in the kernel, holes |
+| 5 | C2: E4 K6; C4: B3; C3: MC1a MD1 | recursion with its kernel twin; `main`, keys and constants in the backend; the core's memory terms; C4 in `lus_decide` |
+| 6 | C3: MC1b; C4: MB1 | the core's memory checks; the backend's layouts |
+| 7 | C3: ME1a MK1a | places, literals, twins and allocation; the kernel's memory terms |
+| 8 | C3: ME1b MK1b | the content discipline and lend typing; the kernel's discipline |
+| 9 | C3: ML1 MK2; C4: MB2a MB2b | the lends pass and its twin; paths and lends lowered; the externs table and the facts |
+| 10 | C3: L1a | the library ladder, file by file |
+| 11 | C3: L1b | the corpus: every `LATER` list empty, mutants, differential, parity |
+| 12 | C4: X1 | close |
+
+What limits the speed is the orchestrator: every wave needs its diffs
+read. The milestone files are written now, so no gate waits on a wave.
+
+## 6. What every WP reports
+
+What it built, what it tested, the `LATER` names it removed, anything the
+milestone file got wrong, and every place it was unsure. The orchestrator
+records the WP's state in section 7 with its commit.
+
+## 7. Status
+
+| WP | State |
+|---|---|
+| plan written | done |

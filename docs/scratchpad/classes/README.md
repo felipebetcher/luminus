@@ -5,6 +5,12 @@ change and grows as more are decided.
 
 ## Files
 
+- `plan.md`: the execution plan of the round: roles, scope, every decision
+  the proposals left open, the roadmap and the waves. `c0.md` (the
+  documents and the library text), `c1.md` (the syntax and the swap),
+  `c2.md` (the core and the elaborator), `c3.md` (memory) and `c4.md`
+  (the backend and the close) define the work packages.
+
 - `marks.md`: the change to marks. Every rule, the grammar, what is removed,
   and what each document and library file has to do. A function type is
   `*`, a code address: a lambda captures erased variables only, runtime
