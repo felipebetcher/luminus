@@ -1,0 +1,58 @@
+// effects.lus
+// The host, and what opens from it.
+//
+// Host is the root capability: the right to do anything observable, and what
+// every other capability opens from. main receives it lent, and every effect
+// takes a capability: the root, as puts does, or one opened from it, as the
+// allocator's state is. A capability is lent and gives nothing back, so nothing
+// is threaded: the order of effects is the textual order of the statements
+// (lang.md 2.7). A function whose signature takes no capability is one the
+// checker may evaluate.
+//
+// The program defines main with this type; see hello.lus.
+//   main = function (host: ref Host) { ... };
+
+Heap = std.memory.Heap;
+
+pub extern Host: 1 Type;               // a token: no size
+
+// The bytes of a string, ending in a zero byte. It has no size of its own, so it
+// is held behind `ref` or a Ptr. A string literal is a `ref Str` that never
+// dies: `puts(ref host, text = "hello")`.
+pub extern Str: * Type;
+
+pub extern puts: function (host: ref Host, text: ref Str);
+
+// Memory is a capability opened from the host. There is one allocator behind
+// every Heap, so opening two is harmless, and neither function is code: both
+// only move tokens. close_heap does not have to count what is still allocated:
+// a Ptr is of class `1`, and only a `free` consumes one, so a main that returns
+// has freed every cell it allocated.
+pub extern open_heap: 0 function (host: ref Host) -> Heap;
+pub extern close_heap: 0 function (host: ref Host, heap: Heap);
+
+// ---- Stopping --------------------------------------------------------------
+// `exit` ends the process with a status. Its type says it returns, because a
+// declaration that returned Empty would be an assumption of falsehood: in an
+// erased position every count is 0, so a proof could call it on the shadow of a
+// Host and get its Empty for free.
+//
+// `abort` is the honest version. It is a definition, and its loop is unbounded,
+// so it may not end, and the checker never erases such a definition or lets it
+// stand for a proof (lang.md 2.8). It only gives an Empty where it really runs.
+// What runs is one call to exit. The loop is never taken twice.
+//
+//   .Some(value = cell) = found else { .None { match abort(ref host, status = 1) { } } };
+//
+// A match with no branches agrees with any usage (lang.md 2.6), so the owned
+// values in scope at that point are not an error. No cleanup runs: the process
+// is gone.
+
+pub extern exit: function (host: ref Host, status: u64);
+
+pub abort = function (host: ref Host, status: u64) -> Empty {
+    loop () unbounded {
+        exit(ref host, status);
+        self()
+    }
+};

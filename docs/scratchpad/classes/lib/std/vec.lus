@@ -1,0 +1,282 @@
+// vec.lus
+// A growable array.
+//
+// Vec(items) is indexed by the list of elements it holds, so push leaves a
+// Vec(snoc(items, item)) and get returns "the element at index, and a proof that
+// it is nth(items, index)". At runtime a Vec is three words: len, cap and the
+// address of its block. The index and the three facts are erased.
+//
+// The allocator is in the type: `A` defaults to malloc, and a Vec of another
+// allocator is another type, by the identity `id` its block carries. The
+// functions that allocate or free take the instance as a key and its state
+// lent; the others only mention it in types and take it erased (traits.md T5).
+//
+// The block is a Ptr([T; nat(cap)], id), and `buf_ok` says what it holds: the
+// items, full, then cap - len empty cells. A read is one load, checked against
+// that content by the steps of cells.md C4. A write takes the Vec apart,
+// because `buf_ok` speaks of `buf`, and puts it back with a lemma of the
+// prelude that gives the new content; taking apart and putting back is nothing
+// at runtime. Only this file can do that, because only this file sees the
+// constructor.
+
+memory = std.memory;
+(Region, Ptr, Allocator, split, join, whole, move_array) = std.memory;
+
+// ---- The type --------------------------------------------------------------
+// The type is exported, the constructor is not: outside this file a Vec is only
+// made by `new` and ended by `free`.
+
+pub Vec = type (T: 1 Type, items: List(T), id: Region, A: Allocator(id) = memory.malloc) {
+    Vec(
+        len: u64,
+        cap: u64,
+        buf: Ptr([T; nat(cap)], id),
+        len_ok: Eq(nat(len), length(items)),
+        cap_ok: Le(nat(len), nat(cap)),
+        buf_ok: Eq(buf.val, append(items, [.Uninit; sub(nat(cap), nat(len))])),
+    ),
+};
+
+// ---- new -------------------------------------------------------------------
+// Allocation can fail, so `new` can: `.None` means no memory.
+
+pub new = function (
+    T: 1 Type,
+    id: Region,
+    A: const Allocator(id) = memory.malloc,
+    state: mut A.State,
+    cap: u64,
+) -> Option(Vec(.Nil, T = T, A = A)) {
+    .Some(value = (p, fresh = fresh)) = A.alloc_array(mut state, count = cap, T = T) else {
+        .None { .None }
+    };
+    // `fresh` says the block is cap empty cells. The constructor wants .Nil
+    // followed by cap - 0 empty cells, which computes to the same list.
+    .Some(value = .Vec(len = 0, cap, buf = p))
+};
+
+// ---- size ------------------------------------------------------------------
+// The constructor is private, so the length leaves through a function. It comes
+// with the fact that it is the length of `items`.
+
+pub size = function (
+    T: 1 Type,
+    items: List(T),
+    id: Region,
+    A: 0 Allocator(id),
+    vector: ref Vec(items, A = A),
+) -> (count: u64, same: Eq(nat(count), length(items))) {
+    (count = vector.len, same = vector.len_ok)
+};
+
+// ---- get and set -----------------------------------------------------------
+// Only for copyable T: a read leaves the element in its cell. No bounds check
+// at runtime: it became the erased `in_bounds`, which the caller obtained from
+// an earlier comparison or from a hole.
+
+pub get = function (
+    T: * Type,
+    items: List(T),
+    id: Region,
+    A: 0 Allocator(id),
+    vector: ref Vec(items, A = A),
+    index: u64,
+    in_bounds: Lt(nat(index), length(items)),
+) -> (got: T, same: Eq(got, nth(items, nat(index), in_bounds))) {
+    // The cell at `index` is inside the items, so it holds their element there,
+    // under the bound the checker decided for it. nth does not depend on the
+    // bound, and this says so for `in_bounds`.
+    any_bound = nth_same(items, nat(index), in_bounds, _);
+    (got = vector.buf[index])
+};
+
+// One store. The new content is the old one with the cell written, and
+// set_nth_append says that is the new items followed by the same spare cells.
+pub set = function (
+    T: * Type,
+    items: List(T),
+    id: Region,
+    A: 0 Allocator(id),
+    vector: mut Vec(items, A = A) -> Vec(set_nth(items, nat(index), value), A = A),
+    index: u64,
+    value: T,
+    in_bounds: Lt(nat(index), length(items)),
+) {
+    .Vec(len, cap, buf, len_ok = len_ok, cap_ok = cap_ok, buf_ok = buf_ok) = vector;
+    buf[index] = value;
+    same_len = length_set_nth(items, nat(index), value);
+    stored = set_nth_append(
+        items,
+        [.Uninit; sub(nat(cap), nat(len))],
+        nat(index),
+        value,
+        in_bounds,
+    );
+    vector = .Vec(len, cap, buf);
+};
+
+// ---- grow and push ---------------------------------------------------------
+// `grow` makes room for one more element, and says so in its result; `push`
+// asks for that room and cannot fail. A caller that knows there is room gives
+// the proof to `push` directly.
+//
+// When the block is full, grow asks the allocator to resize it in place to
+// 2 * cap + 1 cells, so a Vec made with cap 0 grows too. When the allocator
+// cannot, it gives the block back, and grow allocates a new one, moves the
+// items over and frees the old one. Every way out before the move leaves
+// `vector` as it was.
+
+pub grow = function (
+    T: 1 Type,
+    items: List(T),
+    id: Region,
+    A: const Allocator(id),
+    state: mut A.State,
+    vector: mut Vec(items, A = A),
+) -> Option(Lt(nat(vector.len), nat(vector.cap))) {
+    .No = vector.len < vector.cap else {
+        .Yes {
+            room: Lt(nat(vector.len), nat(vector.cap)) = _;
+            .Some(value = room)
+        }
+    };
+    .Vec(len, cap, buf, len_ok = len_ok, cap_ok = cap_ok, buf_ok = buf_ok) = vector;
+    // The double is checked: nothing bounds cap. The one after it is not: an
+    // even number below 2^64 is at most 2^64 - 2.
+    .Ok(value = (sum = double, same = doubled)) = add_u64_checked(a = cap, b = cap) else {
+        .Error {
+            vector = .Vec(len, cap, buf);
+            .None
+        }
+    };
+    bigger = double + 1;
+    // The facts below are about lists, which arithmetic does not reach: each is
+    // an instance of a prelude lemma, and the checker chains them by equality.
+    // Resizing to more cells drops none: what lies past the end of the content
+    // is nothing, and the empty cells asked for are none.
+    nothing_dropped = drop_past(buf.val, .Uninit, _, n = nat(bigger));
+    // What resize keeps is the whole content, and the cells it adds join the
+    // empty ones the content already ends with.
+    all_kept = take_past(_, list = buf.val, n = nat(bigger));
+    regrouped = append_assoc(
+        cells(items),
+        [.Uninit; sub(nat(cap), nat(len))],
+        [.Uninit; sub(nat(bigger), nat(cap))],
+    );
+    spread = replicate_split(
+        .Uninit,
+        _,
+        T = Cell(T),
+        count = sub(nat(bigger), nat(len)),
+        first = sub(nat(cap), nat(len)),
+    );
+    match A.resize(mut state, buf, count = bigger) {
+        .Ok(value = (p, kept = kept)) {
+            vector = .Vec(len, cap = bigger, buf = p);
+            room: Lt(nat(vector.len), nat(vector.cap)) = _;
+            .Some(value = room)
+        }
+        .Error(reason = old) {
+            made = A.alloc_array(mut state, count = bigger, T = T);
+            .Some(value = (p, fresh = fresh)) = made else {
+                .None {
+                    vector = .Vec(len, cap, buf = old);
+                    .None
+                }
+            };
+            // Both blocks are cut at len: the items of the old one move into the
+            // front of the new one, which is empty, and leave it empty.
+            full_len = length_cells(items);
+            items_first = take_append([.Uninit; sub(nat(cap), nat(len))], left = cells(items));
+            spare_after = drop_append(cells(items), right = [.Uninit; sub(nat(cap), nat(len))]);
+            old_empty = replicate_split(
+                .Uninit,
+                _,
+                T = Cell(T),
+                count = nat(cap),
+                first = nat(len),
+            );
+            fresh_front = take_replicate(.Uninit, _, T = Cell(T), m = nat(len), n = nat(bigger));
+            fresh_back = drop_replicate(nat(len), nat(bigger), .Uninit, T = Cell(T));
+            (left = src, right = src_rest, cut = src_cut, rest = src_spare) =
+                split(buf = old, at = len);
+            (left = dst, right = dst_rest, cut = dst_cut, rest = dst_spare) =
+                split(buf = p, at = len);
+            (moved, emptied) = move_array(count = len, src = mut src.val, dst = mut dst.val);
+            (p = old_joined, mended = old_mended) = join(left = src, right = src_rest);
+            (q = spent, same = spent_same) = whole(p = old_joined);
+            A.free(mut state, ptr = spent);
+            (p = new_joined, mended = new_mended) = join(left = dst, right = dst_rest);
+            (q = moved_buf, same = moved_same) = whole(p = new_joined);
+            vector = .Vec(len, cap = bigger, buf = moved_buf);
+            room: Lt(nat(vector.len), nat(vector.cap)) = _;
+            .Some(value = room)
+        }
+    }
+};
+
+// There is room: one store and one increment. The increment has no overflow
+// check: len < cap and cap < 2^64 give len + 1 < 2^64, and the hole of `+` sees
+// both.
+pub push = function (
+    T: 1 Type,
+    items: List(T),
+    id: Region,
+    A: 0 Allocator(id),
+    vector: mut Vec(items, A = A) -> Vec(snoc(items, item), A = A),
+    item: T,
+    room: Lt(nat(vector.len), nat(vector.cap)),
+) {
+    .Vec(len, cap, buf, len_ok = len_ok, cap_ok = cap_ok, buf_ok = buf_ok) = vector;
+    buf[len] = item;
+    len1 = len + 1;
+    grown = length_append(items, .Cons(item, .Nil));
+    filled = snoc_spare(
+        items,
+        item,
+        _,
+        spare = sub(nat(cap), nat(len)),
+        rest = sub(nat(cap), nat(len1)),
+    );
+    vector = .Vec(len = len1, cap, buf);
+};
+
+// ---- clear and free --------------------------------------------------------
+// Only for copyable T: the elements need nothing to end, so their cells are
+// forgotten and count as empty (cells.md C3). One store, to `len`.
+
+pub clear = function (
+    T: * Type,
+    items: List(T),
+    id: Region,
+    A: 0 Allocator(id),
+    vector: mut Vec(items, A = A) -> Vec(.Nil, T = T, A = A),
+) {
+    .Vec(cap, buf) = vector;
+    vector = .Vec(len = 0, cap, buf);
+};
+
+// Only an empty Vec is freed: the elements might be resources themselves. Its
+// block is .Nil followed by cap empty cells, which is what `free` wants.
+pub free = function (
+    T: 1 Type,
+    id: Region,
+    A: const Allocator(id),
+    state: mut A.State,
+    vector: Vec(.Nil, T = T, A = A),
+) {
+    .Vec(buf) = vector;
+    A.free(mut state, ptr = buf);
+};
+
+// ---- What the backend sees -------------------------------------------------
+// Vec is { len, cap, buf }.
+// get(v, i) is one load at buf + i * size_of(T). size is one load.
+// set(v, i, x) is one store, and push(v, x) a store and an increment: taking
+// the Vec apart and putting it back is nothing.
+// grow(v) is a compare, then a checked add and a call to realloc, and when that
+// fails a malloc, a memmove and a free. split is one addition; join and whole
+// are nothing.
+// clear(v) is one store. free(v) is one call to free. A Vec cannot be forgotten
+// (it is of class `1`) and cannot be freed with elements inside: the type wants
+// .Nil.

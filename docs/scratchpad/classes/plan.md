@@ -127,6 +127,17 @@ Decided while C0 was written, from the writers' questions:
 | A trailing `self(...);` as a tail position | Yes: the tail position of a block is its last expression, or its last statement when it has no value. |
 | `rationale.md` 2.15 | Exists: the reasons of `const.md` K1 to K9 go there, under the same number as the rule. |
 | The eight-split limit (LUS9006) against 3.1's "no limit" | The eight splits are a limit of the compiler on contents alone, not a third outcome of 3.1. |
+| `grow -> Option(Lt(..))` is class `0` and cannot be matched at runtime | The prelude gains `pub Maybe = * type (P: 0 Type) { Yes(proof: P), No };` and `grow` returns `Maybe(Lt(nat(vector.len), nat(vector.cap)))`. |
+| `resize`'s failure returns a bare `Ptr` and loses the content | The `.Error` side is `(p: Ptr([T; n], id), same: Eq(p.val, buf.val))`: the same pointer with the content it had. |
+| `free`'s fact `Eq(ptr.val, .Uninit)` does not type on an array | `free_array: function (T: 1 Type, n: Nat, state: mut Heap, ptr: Ptr([T; n]), empty: Eq(ptr.val, [.Uninit; n]))`; `Allocator` gains the field `free_array` after `free`; `malloc` fills it; the backend's `FreeArray` row stays and lowers to `free`. |
+| `array_len` over any list proves `Empty` | `pub extern array_len: 0 function (T: Type, n: Nat, a: 0 [T; n]) -> Eq(length(a), n);`. A ghost binder of type `[T; n]`, and a `[T; n]` cell in an erased position, is its content, a `List(Cell(T))`. |
+| A default checked at the declaration (`calls.md` C1): `A: Allocator(id) = memory.malloc` does not fit while `id` is a variable | A default is elaborated at each call, after the other entries are known, under the values of the binders before it; a default that does not fit there is LUS2022 at the call, naming the binder and its value. `Vec(items)` takes `heap` and `malloc`; `Vec(items, r)` must write `A`. |
+| `Eq(p.val, .Node(item, next))`: `.Node` is no constructor of `Cell` | The `.Init` coercion of `c3.md` 1.3 covers constructors: where `Cell(X)` is expected and `.C` is not `Uninit` or `Init`, it is read as `.Init(.C(..))` against `X`. |
+| Which functions of `chain.lus` take `A` and `state` | `push`, `pop`, `drain`: yes. `empty` and `free` take neither. `drain` takes the stack by value and returns `Stack(.Nil, id)`. |
+| A loop body mentions a `mut` from outside (`lends.md` L7 says `ref`) | Allowed: a loop body may mention a `ref` or a `mut` lend from outside; the uses of one iteration are sequential with the next, and the lends pass treats the loop as one statement. |
+| A runtime `match` on an erased value of a two-constructor type where one constructor fits (`pop` on `Holds`) | Allowed: a runtime `match` on an erased value takes the constructors that fit by 2.6 when they are at most one; none is the refutation, one binds the fields. Rule 5 of 1.3 says so. |
+| A `pub` signature mentions a private alias of a `pub` name (`Heap = std.memory.Heap;`) | Allowed: M6 refuses a private definition, not a private name whose value is a `pub` name reachable from the root; the printer prints the `pub` path. |
+| `ord.max` with `T: * Type`; `Cell`'s constructors `pub`; `Sorted` non-strict; `hello.lus` keeps today's body; `binary_search`'s `main` ends with `clear`, `free`, `close_heap`, `exit` | All confirmed. |
 
 ### 3.2 The core
 
@@ -410,4 +421,5 @@ records the WP's state in section 7 with its commit.
 | S1 | done |
 | D1 | draft done |
 | D2 | draft done |
+| D7 | written, fixes owed by D7b |
 | D5 | done |
