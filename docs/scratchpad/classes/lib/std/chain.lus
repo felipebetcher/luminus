@@ -43,9 +43,9 @@ pub Stack = type (items: List(u64), id: Region = heap) {
     Stack(head: Option(Ptr(Node(id), id)), head_ok: Holds(head, items)),
 };
 
-// Nothing is allocated: an empty Stack is one zero word. It takes the allocator
-// and its state as every other function of this file does.
-pub empty = function (id: Region, A: const Allocator(id), state: mut A.State) -> Stack(.Nil, id) {
+// Nothing is allocated: an empty Stack is one zero word. So it takes no
+// allocator and no state.
+pub empty = function (id: Region) -> Stack(.Nil, id) {
     .Stack(head = .None, head_ok = .Nil)
 };
 
@@ -120,21 +120,22 @@ pub drain = function (
             }
         };
         // A chain that starts at a node holds an item: from here on `items` is
-        // a .Cons, and the Stack put back together is one pop can take.
+        // a .Cons, and the Stack put back together is one pop can take. A Stack
+        // does not name its allocator, and `A.State` does not name `A`, so the
+        // call gives `A`.
         .Cons(_, _) = held;
-        (stack = left) = pop(mut state, stack = .Stack(head = .Some(value = p), head_ok = held));
+        (stack = left) = pop(
+            mut state,
+            stack = .Stack(head = .Some(value = p), head_ok = held),
+            A = A,
+        );
         self(stack = left)
     }
 };
 
 // An empty Stack owns no memory: its head is .None. Taking it apart is all
-// there is to do.
-pub free = function (
-    id: Region,
-    A: const Allocator(id),
-    state: mut A.State,
-    stack: Stack(.Nil, id),
-) {
+// there is to do, so it takes no allocator and no state.
+pub free = function (id: Region, stack: Stack(.Nil, id)) {
     .Stack(head, head_ok = held) = stack;
     .None = head else {
         .Some(value = p) { match held { } }

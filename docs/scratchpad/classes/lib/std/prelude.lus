@@ -86,7 +86,8 @@ pub cast = function (
 
 // ---- Option and decisions --------------------------------------------------
 // Option and Result have the class of what they hold: Option(u64) is copied,
-// Option(Heap) is used once, Option(Lt(a, b)) is erased.
+// Option(Heap) is used once, Option(Lt(a, b)) is erased. Dec and Maybe are of
+// class `*` whatever they hold: their tag runs and their proofs are erased.
 
 pub Option = type (T: Type) {
     pub None,
@@ -106,6 +107,15 @@ pub Result = type (T: Type, E: Type) {
 pub Dec = * type (P: 0 Type) {
     pub Yes(proof: P),
     pub No(refutation: Not(P)),
+};
+
+// A proof that a runtime test may give, or not. An Option of a proof is erased
+// with the proof, so a runtime `match` cannot take it apart. `*` before `type`
+// says that the tag runs, as it does for Dec. `.No` carries nothing: the test
+// failed, and that refutes nothing.
+pub Maybe = * type (P: 0 Type) {
+    pub Yes(proof: P),
+    pub No,
 };
 
 // ---- No size ---------------------------------------------------------------

@@ -132,8 +132,8 @@ put = function (
     vector: mut Vec(items) -> Vec(snoc(items, item)),
     item: u64,
 ) {
-    .Some(value = room) = vec.grow(state = mut heap, mut vector) else {
-        .None {
+    .Yes(proof = room) = vec.grow(state = mut heap, mut vector) else {
+        .No {
             puts(ref host, text = "full");
             match abort(ref host, status = 1) { }
         }

@@ -8,7 +8,7 @@
 // `ref` and `mut` lend a cell for a while and are of the language, not of this
 // file (lends.md).
 //
-// Everything here is `extern` but `Whole`, `part_of` and `malloc`: the types
+// Everything here is `extern` but `Whole`, `part_of`, `Allocator` and `malloc`: the types
 // say what the checker assumes of each, and the contents an operation needs and
 // leaves are `Eq` facts on its paths.
 //
@@ -16,7 +16,7 @@
 //   instructions   split; join and whole emit nothing; alloca saves and
 //                  restores the stack at its block
 //   a call to C    alloc, alloc_array (malloc), resize_array (realloc),
-//                  free and free_libc (free), move_array (memmove)
+//                  free, free_array and free_libc (free), move_array (memmove)
 // alloc, alloc_array, resize_array and move_array need the size of T. The
 // backend fills it in after monomorphization.
 
@@ -56,19 +56,22 @@ pub part_of = function (w: Whole, n: Nat, o: Nat) -> Whole {
 pub extern Ptr: function (T: 1 Type, id: Region = heap, whole: Whole = .Whole) -> 1 Type;
 
 // The content of an array [T; n] is n cells long. It is the one equation of
-// an array the checker takes on trust (cells.md C3).
-extern array_len: 0 function (T: Type, n: Nat, cells: List(Cell(T))) -> Eq(length(cells), n);
+// an array the checker takes on trust (cells.md C3). `a` is erased, so it is
+// the content of the array, a List(Cell(T)): array_len(buf.val) for the array
+// a Ptr([T; n]) points to, array_len(a) for a local array.
+pub extern array_len: 0 function (T: Type, n: Nat, a: 0 [T; n]) -> Eq(length(a), n);
 
 // ---- Allocators ------------------------------------------------------------
-// An allocator is a record of four functions over a state, indexed by the
+// An allocator is a record of five functions over a state, indexed by the
 // identity its pieces carry (traits.md T5). A function that allocates takes the
 // instance as a key, `A: const Allocator(id)`, so every call through it is
 // direct, and its state lent, `state: mut A.State`.
 //
 // alloc and alloc_array give fresh cells, .Uninit. resize grows or shrinks in
 // place: it wants the cells it may drop empty and keeps the rest, or, when it
-// cannot, gives the same Ptr back and the caller decides. free wants the cell
-// empty, which a cell of a `*` type always may be.
+// cannot, gives the same Ptr back with the content it had, and the caller
+// decides. free wants the cell empty, and free_array every cell of the array,
+// which a cell of a `*` type always may be.
 
 pub Allocator = * type (id: Region) {
     pub Allocator(
@@ -89,9 +92,16 @@ pub Allocator = * type (id: Region) {
                 p: Ptr([T; nat(count)], id),
                 kept: Eq(p.val, append(take(nat(count), buf.val), [.Uninit; sub(nat(count), n)])),
             ),
-            Ptr([T; n], id),
+            (p: Ptr([T; n], id), same: Eq(p.val, buf.val)),
         ),
         free: function (X: 1 Type, state: mut State, ptr: Ptr(X, id), empty: Eq(ptr.val, .Uninit)),
+        free_array: function (
+            T: 1 Type,
+            n: Nat,
+            state: mut State,
+            ptr: Ptr([T; n], id),
+            empty: Eq(ptr.val, [.Uninit; n]),
+        ),
     ),
 };
 
@@ -115,13 +125,21 @@ pub extern resize_array: function (
         p: Ptr([T; nat(count)]),
         kept: Eq(p.val, append(take(nat(count), buf.val), [.Uninit; sub(nat(count), n)])),
     ),
-    Ptr([T; n]),
+    (p: Ptr([T; n]), same: Eq(p.val, buf.val)),
 );
 
 pub extern free: function (X: 1 Type, state: mut Heap, ptr: Ptr(X), empty: Eq(ptr.val, .Uninit));
 
+pub extern free_array: function (
+    T: 1 Type,
+    n: Nat,
+    state: mut Heap,
+    ptr: Ptr([T; n]),
+    empty: Eq(ptr.val, [.Uninit; n]),
+);
+
 // The one instance of the library. Its state is `Heap`, found from `alloc`.
-pub malloc: Allocator(heap) = .Allocator(alloc, alloc_array, resize = resize_array, free);
+pub malloc: Allocator(heap) = .Allocator(alloc, alloc_array, resize = resize_array, free, free_array);
 
 // ---- Cutting and mending ---------------------------------------------------
 // split cuts an array in two at `at`; join takes back two pieces that are next

@@ -421,5 +421,5 @@ records the WP's state in section 7 with its commit.
 | S1 | done |
 | D1 | draft done |
 | D2 | draft done |
-| D7 | written, fixes owed by D7b |
+| D7 | done |
 | D5 | done |

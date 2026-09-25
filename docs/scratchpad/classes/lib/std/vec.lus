@@ -122,9 +122,12 @@ pub set = function (
 //
 // When the block is full, grow asks the allocator to resize it in place to
 // 2 * cap + 1 cells, so a Vec made with cap 0 grows too. When the allocator
-// cannot, it gives the block back, and grow allocates a new one, moves the
-// items over and frees the old one. Every way out before the move leaves
-// `vector` as it was.
+// cannot, it gives the block back with the content it had, and grow allocates
+// a new one, moves the items over and frees the old one. Every way out before
+// the move leaves `vector` as it was.
+//
+// The result is a Maybe and not an Option: an Option of a proof is erased, and
+// the caller tests this one at runtime.
 
 pub grow = function (
     T: 1 Type,
@@ -133,11 +136,11 @@ pub grow = function (
     A: const Allocator(id),
     state: mut A.State,
     vector: mut Vec(items, A = A),
-) -> Option(Lt(nat(vector.len), nat(vector.cap))) {
+) -> Maybe(Lt(nat(vector.len), nat(vector.cap))) {
     .No = vector.len < vector.cap else {
         .Yes {
             room: Lt(nat(vector.len), nat(vector.cap)) = _;
-            .Some(value = room)
+            .Yes(proof = room)
         }
     };
     .Vec(len, cap, buf, len_ok = len_ok, cap_ok = cap_ok, buf_ok = buf_ok) = vector;
@@ -146,7 +149,7 @@ pub grow = function (
     .Ok(value = (sum = double, same = doubled)) = add_u64_checked(a = cap, b = cap) else {
         .Error {
             vector = .Vec(len, cap, buf);
-            .None
+            .No
         }
     };
     bigger = double + 1;
@@ -174,14 +177,17 @@ pub grow = function (
         .Ok(value = (p, kept = kept)) {
             vector = .Vec(len, cap = bigger, buf = p);
             room: Lt(nat(vector.len), nat(vector.cap)) = _;
-            .Some(value = room)
+            .Yes(proof = room)
         }
-        .Error(reason = old) {
+        .Error(reason = (p = old, same = old_same)) {
+            // `old` is `buf` given back, and `old_same` says it holds what `buf`
+            // held, so `buf_ok` speaks of it too: the facts of the Vec hold again
+            // for `old`, and the split below knows what it cuts.
             made = A.alloc_array(mut state, count = bigger, T = T);
             .Some(value = (p, fresh = fresh)) = made else {
                 .None {
                     vector = .Vec(len, cap, buf = old);
-                    .None
+                    .No
                 }
             };
             // Both blocks are cut at len: the items of the old one move into the
@@ -205,12 +211,12 @@ pub grow = function (
             (moved, emptied) = move_array(count = len, src = mut src.val, dst = mut dst.val);
             (p = old_joined, mended = old_mended) = join(left = src, right = src_rest);
             (q = spent, same = spent_same) = whole(p = old_joined);
-            A.free(mut state, ptr = spent);
+            A.free_array(mut state, ptr = spent);
             (p = new_joined, mended = new_mended) = join(left = dst, right = dst_rest);
             (q = moved_buf, same = moved_same) = whole(p = new_joined);
             vector = .Vec(len, cap = bigger, buf = moved_buf);
             room: Lt(nat(vector.len), nat(vector.cap)) = _;
-            .Some(value = room)
+            .Yes(proof = room)
         }
     }
 };
@@ -257,7 +263,7 @@ pub clear = function (
 };
 
 // Only an empty Vec is freed: the elements might be resources themselves. Its
-// block is .Nil followed by cap empty cells, which is what `free` wants.
+// block is .Nil followed by cap empty cells, which is what `free_array` wants.
 pub free = function (
     T: 1 Type,
     id: Region,
@@ -266,7 +272,7 @@ pub free = function (
     vector: Vec(.Nil, T = T, A = A),
 ) {
     .Vec(buf) = vector;
-    A.free(mut state, ptr = buf);
+    A.free_array(mut state, ptr = buf);
 };
 
 // ---- What the backend sees -------------------------------------------------
