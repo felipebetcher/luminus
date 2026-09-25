@@ -247,6 +247,27 @@ pub struct DeferredCast {
     pub waiting: Option<u32>,
 }
 
+/// An argument given to a binder of type `c Type`, or the type a
+/// `Ptr(T, static)` points to, whose class is checked once the holes of the
+/// definition are decided (`lang.md` 1.3 and 2.10).
+#[derive(Clone)]
+pub struct ClassCheck {
+    /// Where the argument stands.
+    pub loc: Loc,
+    /// The argument, under the variables of `types`. It may still hold an
+    /// unknown when it is noted.
+    pub arg: TermId,
+    /// The class the binder asks for.
+    pub sort: SortClass,
+    /// The types of the variables in scope there, by level.
+    pub types: Vec<Value>,
+    /// Their names, for the message.
+    pub names: Vec<Name>,
+    /// A region: the check holds only when it is `static`. `None` for a
+    /// binder of type `c Type`, whose check always holds.
+    pub when_static: Option<TermId>,
+}
+
 /// Where a `_` of the source was written and what was in scope there.
 pub struct HoleSite {
     /// The metavariable the hole made.
@@ -383,6 +404,7 @@ pub struct Checkpoint {
     deferred: Vec<DeferredCast>,
     /// A search gains the sites of its loop's calls, so they are kept whole.
     searches: Vec<Search>,
+    class_checks: usize,
     operators: BTreeMap<ExprId, Lvl>,
     absent: BTreeMap<ItemRef, ()>,
     replaced: usize,
@@ -435,6 +457,10 @@ pub struct Ctx<'s> {
     /// The searches for the measure of a `decreases _` of the definition
     /// being elaborated, in the order their loops were met (`lang.md` 2.14).
     searches: Vec<Search>,
+    /// The arguments given to a binder of type `c Type` in the definition
+    /// being elaborated, checked by class once its holes are decided
+    /// (`lang.md` 1.3).
+    class_checks: Vec<ClassCheck>,
     operators: BTreeMap<ExprId, Lvl>,
     /// Each opened record with the number of locals there were when it was
     /// opened, so that `truncate_locals` drops the ones a scope made.
@@ -480,6 +506,7 @@ impl<'s> Ctx<'s> {
             casts: Vec::new(),
             deferred: Vec::new(),
             searches: Vec::new(),
+            class_checks: Vec::new(),
             operators: BTreeMap::new(),
             opened: Vec::new(),
             types: BTreeMap::new(),
@@ -1512,6 +1539,16 @@ impl<'s> Ctx<'s> {
         self.decide_holes()
     }
 
+    /// Notes an argument whose class is checked at the end of the definition.
+    pub fn note_class_check(&mut self, check: ClassCheck) {
+        self.class_checks.push(check);
+    }
+
+    /// The class checks of the definition, taken off the context.
+    pub fn take_class_checks(&mut self) -> Vec<ClassCheck> {
+        std::mem::take(&mut self.class_checks)
+    }
+
     /// Registers the search for the measure of a `decreases _` and gives its
     /// place, which the calls of its loop name it by.
     pub fn register_search(&mut self, search: Search) -> u32 {
@@ -1765,6 +1802,7 @@ impl<'s> Ctx<'s> {
             casts: self.casts.len(),
             deferred: self.deferred.clone(),
             searches: self.searches.clone(),
+            class_checks: self.class_checks.len(),
             operators: self.operators.clone(),
             absent: self.absent.clone(),
             replaced: self.replaced.len(),
@@ -1801,6 +1839,7 @@ impl<'s> Ctx<'s> {
             casts,
             deferred,
             searches,
+            class_checks,
             operators,
             absent,
             replaced,
@@ -1848,6 +1887,7 @@ impl<'s> Ctx<'s> {
         self.casts.truncate(casts);
         self.deferred = deferred;
         self.searches = searches;
+        self.class_checks.truncate(class_checks);
         self.operators = operators;
         self.absent = absent;
         self.forget_side_tables(replaced);
@@ -1917,6 +1957,7 @@ impl<'s> Ctx<'s> {
         // So is a search for a measure: it belongs to the definition that met
         // its loop.
         self.searches.clear();
+        self.class_checks.clear();
         self.first_hole_site = self.hole_sites.len();
         self.holes_decided = false;
         let at = u32::try_from(self.definitions.len().saturating_sub(1)).unwrap_or(u32::MAX);

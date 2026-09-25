@@ -6,12 +6,15 @@
 //! Constructors and tuple types ask the same question, so [`implicit_binders`]
 //! is where it is answered once.
 
+use lus_core::class::Class4;
 use lus_core::error::CoreError;
-use lus_core::ids::{GlobalId, LevelId, Mark, Name, TelescopeId, TermId};
+use lus_core::ids::{GlobalId, LevelId, Mark, Name, TelescopeId, TermId, TypeConId};
 use lus_core::signature::{GlobalDecl, GlobalKind};
-use lus_core::term::{Binder, PiClass, SortClass, Term, Unfold, Written};
-use lus_core::value::Value;
+use lus_core::term::{Binder, PiClass, Role, SortClass, Term, Unfold, Written};
+use lus_core::value::{Env, Head, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
+use lus_diag::codes;
+use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::{Ast, Binder as AstBinder, Branch, CtorDecl, Expr, ExprId, FieldPat};
 use lus_syntax::ast::{FunctionData, FunctionId};
 use lus_syntax::ast::{Mark as AstMark, NodeId, Pat, PatId, Range, Stmt, StmtId};
@@ -21,6 +24,7 @@ use crate::ctx::{Ctx, Position, SelfFunction};
 use crate::error::{Elab, ElabError};
 use crate::expr::check;
 use crate::fix;
+use crate::roles::{self, Callee, Entry};
 
 /// How deep the walk over the text of a signature goes. The parser stops at a
 /// nesting of 256, so nothing real reaches this.
@@ -126,7 +130,7 @@ pub fn implicit_binders(
         return flags;
     }
     for (at, binder) in binders.iter().enumerate() {
-        if written_prefix(ast, binder.ty).0 != Mark::Erased {
+        if !erased_head(ast, binder.ty) {
             continue;
         }
         let looking = match how {
@@ -165,6 +169,18 @@ pub fn implicit_binders(
     flags
 }
 
+/// Whether the head of a binder's type makes it erased as the text reads:
+/// `0 T`, or a sort. Only [`implicit_binders`] reads the text this way.
+fn erased_head(ast: &Ast, ty: ExprId) -> bool {
+    match *ast.expr(ty) {
+        Expr::Type => true,
+        Expr::Marked { mark, inner } => {
+            mark == AstMark::Zero || matches!(ast.expr(inner), Expr::Type)
+        }
+        _ => false,
+    }
+}
+
 /// The type of the first field of a tuple type that names an earlier field
 /// by its bare name, if one does.
 pub fn mentions_an_earlier_field(ast: &Ast, binders: &[AstBinder]) -> Option<ExprId> {
@@ -185,11 +201,26 @@ pub fn infer_function(
     id: FunctionId,
     self_as: SelfAs,
 ) -> Elab<(TermId, Value)> {
+    infer_function_of_class(ctx, expr, id, self_as, PiClass::Computed)
+}
+
+/// The same, with the class written before `function`: `0 function` is
+/// `PiClass::Zero` (`lang.md` 2.5). `expr` is the whole expression, the mark
+/// included, which is what a top-level definition's value is.
+pub fn infer_function_of_class(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    id: FunctionId,
+    self_as: SelfAs,
+    written: PiClass,
+) -> Elab<(TermId, Value)> {
     let Some(data) = ctx.function(id) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
     let Some(body) = data.body else {
-        return function_type(ctx, expr, id);
+        let signature = signature_of_class(ctx, expr, id, written)?;
+        ctx.truncate_locals(signature.outer);
+        return Ok((signature.pi, Value::Sort(signature.level, SortClass::Any)));
     };
     // A function that calls itself, by `self` or by its label, has a self
     // name; one that is not the definition being elaborated makes a `Fix`.
@@ -198,7 +229,7 @@ pub fn infer_function(
         return fix::infer_fix(ctx, expr, id);
     }
     let origin = ctx.origin_of_expr(expr);
-    let signature = signature(ctx, expr, id)?;
+    let signature = signature_of_class(ctx, expr, id, written)?;
     let outer = signature.outer;
     // The type is closed at the top level, and the self name stands before the
     // binders, so they go away while the global is declared.
@@ -238,74 +269,42 @@ pub fn infer_function(
     Ok((term, pi_value))
 }
 
-/// `function (binders) -> result` with no body: a `Pi`, whose type is `Type`
-/// at the level of the whole.
-fn function_type(ctx: &mut Ctx, expr: ExprId, id: FunctionId) -> Elab<(TermId, Value)> {
-    let signature = signature(ctx, expr, id)?;
-    ctx.truncate_locals(signature.outer);
-    Ok((signature.pi, Value::Sort(signature.level, SortClass::Any)))
-}
-
 /// Elaborates the binders and the result of a `function`, and leaves the
 /// binders in scope. Every type is elaborated in an erased position, and each
 /// one is a type at a level of its own, at most the level of the whole
 /// (`lang.md` 1.4).
 pub fn signature(ctx: &mut Ctx, expr: ExprId, id: FunctionId) -> Elab<FunctionSignature> {
+    signature_of_class(ctx, expr, id, PiClass::Computed)
+}
+
+/// The same, with the class written before `function`. The roles of the
+/// binders follow the class of the function type (`lang.md` 2.3 and 2.5).
+pub fn signature_of_class(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    id: FunctionId,
+    written: PiClass,
+) -> Elab<FunctionSignature> {
     let Some(data) = ctx.function(id) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
     let origin = ctx.origin_of_expr(expr);
-    let written = ctx.binders(data.params);
-    let mut flags = match ctx.ast() {
-        Some(ast) => implicit_binders(ast, &written, data.result, Mentions::Bare),
-        None => vec![false; written.len()],
-    };
+    let list = ctx.binders(data.params);
     let outer = ctx.locals_len();
     let level = ctx.fresh_level();
     let was = ctx.set_position(Position::Erased);
-    let mut binders = Vec::with_capacity(written.len());
-    let mut locals = Vec::with_capacity(written.len());
-    for (at, binder) in written.iter().enumerate() {
-        let here = ctx.origin_of_expr(binder.ty);
-        let (mark, written_ty) = binder_prefix(ctx, binder)?;
-        let of_binder = ctx.fresh_level();
-        let ty = check(ctx, written_ty, &Value::Sort(of_binder, SortClass::Any))?;
-        ctx.level_le(of_binder, level, here)?;
-        let value = ctx.eval(ty)?;
-        let name = ctx.name(binder.name.sym);
-        ctx.push_bound(Some(binder.name.sym), name, value.clone(), Some(mark));
-        binders.push(Binder::new(
-            name,
-            ty,
-            Written::from_mark(mark),
-            flags.get(at).copied().unwrap_or(false),
-        ));
-        locals.push(SignatureLocal {
-            sym: Some(binder.name.sym),
-            name,
-            ty: value,
-            mark,
-        });
-    }
-    let of_result = ctx.fresh_level();
-    let result = match data.result {
-        Some(written) => check(ctx, written, &Value::Sort(of_result, SortClass::Any))?,
-        // A function with no `->` has no value: its result is `Unit`
-        // (`lang.md` 2.1).
-        None => unit_type(ctx, expr)?,
-    };
-    ctx.level_le(of_result, level, origin)?;
-    let result_ty = ctx.eval(result)?;
+    let made = binders_and_result(ctx, expr, &list, data.result, level, written);
     ctx.set_position(was);
-    // A type former has no implicit parameters (`lang.md` 2.3).
-    if matches!(ctx.force(&result_ty)?, Value::Sort(..)) {
-        for (binder, flag) in binders.iter_mut().zip(flags.iter_mut()) {
-            binder.implicit = false;
-            *flag = false;
-        }
-    }
+    let (mut binders, entries, locals, result, result_ty, class) = made?;
+    let callee = match class {
+        PiClass::Zero => Callee::Erased,
+        PiClass::Runs => Callee::Runtime,
+        PiClass::Computed => Callee::of_class(roles::class_here(ctx, &result_ty)?),
+    };
+    let found = roles::findable(ctx, &binders, &[result]);
+    roles::assign(ctx, callee, &mut binders, &entries, &found)?;
     let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
-    let pi = ctx.add(Term::Pi(telescope, result, PiClass::Computed), origin);
+    let pi = ctx.add(Term::Pi(telescope, result, class), origin);
     Ok(FunctionSignature {
         telescope,
         result,
@@ -317,6 +316,65 @@ pub fn signature(ctx: &mut Ctx, expr: ExprId, id: FunctionId) -> Elab<FunctionSi
     })
 }
 
+/// What [`binders_and_result`] gives: the binders, what their roles are read
+/// from, the binders as locals, the result and its value, and the class of
+/// the function type.
+type Signed = (
+    Vec<Binder>,
+    Vec<Entry>,
+    Vec<SignatureLocal>,
+    TermId,
+    Value,
+    PiClass,
+);
+
+/// The binders of a signature, each pushed as it is read, and the result.
+fn binders_and_result(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    list: &[AstBinder],
+    written_result: Option<ExprId>,
+    level: LevelId,
+    written: PiClass,
+) -> Elab<Signed> {
+    let origin = ctx.origin_of_expr(expr);
+    let mut binders = Vec::with_capacity(list.len());
+    let mut entries = Vec::with_capacity(list.len());
+    let mut locals = Vec::with_capacity(list.len());
+    let mut writes = false;
+    for binder in list {
+        let made = elab_binder(ctx, binder, Some(level))?;
+        writes = writes || made.writes;
+        let name = made.binder.name;
+        let mark = made.mark();
+        ctx.push_bound(Some(binder.name.sym), name, made.value.clone(), Some(mark));
+        locals.push(SignatureLocal {
+            sym: Some(binder.name.sym),
+            name,
+            ty: made.value.clone(),
+            mark,
+        });
+        binders.push(made.binder);
+        entries.push(made.entry);
+    }
+    let of_result = ctx.fresh_level();
+    let result = match written_result {
+        Some(written) => check(ctx, written, &Value::Sort(of_result, SortClass::Any))?,
+        // A function with no `->` has no value: its result is `Unit`
+        // (`lang.md` 2.5).
+        None => unit_type(ctx, expr)?,
+    };
+    ctx.level_le(of_result, level, origin)?;
+    let result_ty = ctx.eval(result)?;
+    // A function type with a `mut` parameter writes, so it runs even when
+    // its result is a fact about what it wrote (`lang.md` 2.5).
+    let class = match written {
+        PiClass::Computed if writes => PiClass::Runs,
+        other => other,
+    };
+    Ok((binders, entries, locals, result, result_ty, class))
+}
+
 /// Brings the binders of a signature back into scope, as they were.
 pub fn open_signature(ctx: &mut Ctx, signature: &FunctionSignature) {
     for local in &signature.locals {
@@ -324,65 +382,321 @@ pub fn open_signature(ctx: &mut Ctx, signature: &FunctionSignature) {
     }
 }
 
-/// The mark a binder's type writes at its head, and the type to elaborate.
-/// A mark before `Type` is the class of the sort (`lang.md` 1.2), so the
-/// type is the whole `1 Type` and the binder is erased, as `T: Type` is.
-/// Otherwise `0 T` is erased, `1 T` is used once, and `* T` is read as `T`;
-/// a type with no mark is read by its head: `Type` is erased and anything
-/// else is used any number of times. The class of a type decides this in
-/// `lang.md` 1.2, which the checker does not compute yet, so the head stands
-/// in for it.
-pub fn written_prefix(ast: &Ast, ty: ExprId) -> (Mark, ExprId) {
-    match *ast.expr(ty) {
-        Expr::Type => (Mark::Erased, ty),
-        Expr::Marked { inner, .. } if matches!(ast.expr(inner), Expr::Type) => (Mark::Erased, ty),
-        Expr::Marked {
-            mark: AstMark::Zero,
-            inner,
-        } => (Mark::Erased, inner),
-        Expr::Marked {
-            mark: AstMark::One,
-            inner,
-        } => (Mark::One, inner),
-        Expr::Marked {
-            mark: AstMark::Many,
-            inner,
-        } => (Mark::Many, inner),
-        _ => (Mark::Many, ty),
+// ---- the prefixes of a binder's type ----------------------------------------
+
+/// What the prefixes at the head of a binder's type say, in the order they
+/// stand: a mark, `ref` or `mut`, `const` (`lang.md` 2.1 and 4.6).
+#[derive(Clone, Copy, Debug)]
+pub struct Prefix {
+    /// The mark and the expression it heads, when one is written. A mark
+    /// before `Type`, `type`, `function` or a tuple type with `0` is part of
+    /// that type and no mark of the binder.
+    pub mark: Option<(AstMark, ExprId)>,
+    /// `ref` or `mut`, with the expression it heads. True for `mut`.
+    pub lend: Option<(bool, ExprId)>,
+    /// `const`, which makes the binder a key, with the expression it heads.
+    pub key: Option<ExprId>,
+    /// The type to elaborate.
+    pub ty: ExprId,
+}
+
+/// Reads the prefixes at the head of a binder's type. The parser keeps them
+/// in order, each at most once (`lang.md` 2.1).
+pub fn read_prefix(ast: &Ast, ty: ExprId) -> Prefix {
+    let mut prefix = Prefix {
+        mark: None,
+        lend: None,
+        key: None,
+        ty,
+    };
+    if let Expr::Marked { mark, inner } = *ast.expr(ty)
+        && !is_class_form(ast, mark, inner)
+    {
+        prefix.mark = Some((mark, ty));
+        prefix.ty = inner;
+    }
+    match *ast.expr(prefix.ty) {
+        // A lend is elaborated whole: its prefixes are the lend's.
+        Expr::Ref(_) => prefix.lend = Some((false, prefix.ty)),
+        Expr::Mut { .. } => prefix.lend = Some((true, prefix.ty)),
+        Expr::Const(inner) => {
+            prefix.key = Some(prefix.ty);
+            prefix.ty = inner;
+        }
+        _ => {}
+    }
+    prefix
+}
+
+/// Whether a mark stands on a form whose class it declares: `c Type`,
+/// `c type`, `c function` and `0 (a: T, ...)` (`lang.md` 4.6).
+pub fn is_class_form(ast: &Ast, mark: AstMark, inner: ExprId) -> bool {
+    match ast.expr(inner) {
+        Expr::Type | Expr::TypeDef(_) | Expr::Function(_) => true,
+        Expr::TupleType(_) => mark == AstMark::Zero,
+        _ => false,
     }
 }
 
-/// The mark of a binder and the type to elaborate, from its written prefix.
-/// A key (`const` at the head of the type), a default, and `*` on a type
-/// that is not `Type` are not read yet, and say so (LUS9001): `*` states the
-/// class of the type, which the checker does not compute yet (`lang.md` 1.2).
-pub fn binder_prefix(ctx: &Ctx, binder: &AstBinder) -> Elab<(Mark, ExprId)> {
+/// One binder elaborated: the core binder, with no role yet, and what its
+/// role is read from.
+pub struct MadeBinder {
+    /// The binder. Its role is given once the class of the callee is known.
+    pub binder: Binder,
+    /// Its type, as a value.
+    pub value: Value,
+    /// What its role is read from.
+    pub entry: Entry,
+    /// True when its type is a `mut` lend: the function writes, so it runs.
+    pub writes: bool,
+}
+
+impl MadeBinder {
+    /// The mark the context keeps for the binder: the class it counts at.
+    pub fn mark(&self) -> Mark {
+        match self.entry.class {
+            Class4::Zero => Mark::Erased,
+            Class4::Many => Mark::Many,
+            Class4::One | Class4::Unknown => Mark::One,
+        }
+    }
+}
+
+/// Elaborates one binder of a signature, a constructor, a `type` or a tuple
+/// type: its prefixes, its type, its default. The binders before it are in
+/// scope and it is not pushed. `within` is the level of the whole, which the
+/// binder's type is at most.
+pub fn elab_binder(
+    ctx: &mut Ctx,
+    written: &AstBinder,
+    within: Option<LevelId>,
+) -> Elab<MadeBinder> {
     let Some(ast) = ctx.ast() else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    if let Expr::Marked {
-        mark: AstMark::Many,
-        inner,
-    } = *ast.expr(binder.ty)
-        && !matches!(ast.expr(inner), Expr::Type)
+    let prefix = read_prefix(ast, written.ty);
+    before_the_type(ctx, &prefix)?;
+    let here = ctx.origin_of_expr(written.ty);
+    let of_binder = ctx.fresh_level();
+    let ty = check(ctx, prefix.ty, &Value::Sort(of_binder, SortClass::Any))?;
+    if let Some(level) = within {
+        ctx.level_le(of_binder, level, here)?;
+    }
+    let value = ctx.eval(ty)?;
+    let class = roles::class_here(ctx, &value)?;
+    let written_mark = mark_on(ctx, &prefix, &value, class)?;
+    if let Some(key) = prefix.key
+        && holds_a_cell(ctx, &value, 0, &mut Vec::new())?
     {
-        let loc = ctx.expr_loc(binder.ty);
-        return Err(ElabError::not_implemented(
-            loc,
-            "`*` on a type that is not `Type`",
-            "E1a",
+        return Err(prefix_error(
+            ctx,
+            key,
+            &value,
+            class,
+            "a cell is allocated, never known",
         ));
     }
-    let (mark, ty) = written_prefix(ast, binder.ty);
-    if let Expr::Const(_) = ast.expr(ty) {
-        let loc = ctx.expr_loc(ty);
-        return Err(ElabError::not_implemented(loc, "a key", "E1a"));
+    let (default, default_at) = match written.default {
+        Some(default) => (
+            Some(elab_default(ctx, default, &value)?),
+            Some(ctx.expr_loc(default)),
+        ),
+        None => (None, None),
+    };
+    let name = ctx.name(written.name.sym);
+    let binder = Binder {
+        name,
+        ty,
+        written: written_mark,
+        implicit: false,
+        role: Role::Positional,
+        key: prefix.key.is_some(),
+        default,
+        twin_of: None,
+    };
+    Ok(MadeBinder {
+        binder,
+        value: value.clone(),
+        entry: Entry {
+            class: roles::effective(written_mark, class),
+            default_at,
+            ty: value,
+        },
+        writes: matches!(prefix.lend, Some((true, _))),
+    })
+}
+
+/// The errors of the prefixes that the type itself has no part in
+/// (`lang.md` 4.6): a mark on a lend, a mark on a key, `mut const`.
+fn before_the_type(ctx: &mut Ctx, prefix: &Prefix) -> Elab<()> {
+    let Some(ast) = ctx.ast() else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    if let Some((true, lend)) = prefix.lend
+        && let Expr::Mut { inner, .. } = *ast.expr(lend)
+        && let Expr::Const(_) = ast.expr(inner)
+    {
+        return Err(plain_prefix_error(
+            ctx,
+            lend,
+            "`mut const` writes nothing computed: write `ref const e`",
+        ));
     }
-    if let Some(default) = binder.default {
-        let loc = ctx.expr_loc(default);
-        return Err(ElabError::not_implemented(loc, "a default", "E1a"));
+    let Some((mark, at)) = prefix.mark else {
+        return Ok(());
+    };
+    if prefix.lend.is_some() {
+        let why = match mark {
+            AstMark::Zero => return Ok(()),
+            AstMark::One => "a lend is used once already: the `1` says nothing",
+            AstMark::Many => "a lend is `*` by itself or cannot be",
+        };
+        return Err(plain_prefix_error(ctx, at, why));
     }
-    Ok((mark, ty))
+    if prefix.key.is_some() && mark == AstMark::Zero {
+        return Err(plain_prefix_error(
+            ctx,
+            at,
+            "a key is erased at the call already: the `0` says nothing",
+        ));
+    }
+    Ok(())
+}
+
+/// What the mark at the head of a binder's type writes, once the class of
+/// the type is known (`lang.md` 1.2 and 4.6): `0` fits every type, `1` fits a
+/// type of class `*`, and `*` fits no type but `Type` and `type`.
+fn mark_on(ctx: &mut Ctx, prefix: &Prefix, ty: &Value, class: Class4) -> Elab<Written> {
+    let Some((mark, at)) = prefix.mark else {
+        return Ok(Written::None);
+    };
+    match mark {
+        AstMark::Zero => Ok(Written::Ghost),
+        AstMark::One => match class {
+            // A type whose class is not known counts as `1`, and at an
+            // instance of class `*` the mark consumes it once.
+            Class4::Many | Class4::Unknown => Ok(Written::Once),
+            Class4::One => Err(prefix_error(ctx, at, ty, class, "the `1` says nothing")),
+            Class4::Zero => Err(prefix_error(
+                ctx,
+                at,
+                ty,
+                class,
+                "an erased value is never used once",
+            )),
+        },
+        AstMark::Many => {
+            let why = if class == Class4::Many {
+                "the `*` says nothing"
+            } else {
+                "a type is `*` by itself or cannot be"
+            };
+            Err(prefix_error(ctx, at, ty, class, why))
+        }
+    }
+}
+
+/// LUS2018 on a prefix and the type it stands on, with the class of that
+/// type (`lang.md` 4.6).
+fn prefix_error(ctx: &mut Ctx, at: ExprId, ty: &Value, class: Class4, why: &str) -> ElabError {
+    let names = ctx.names();
+    let text = ctx.show(ty, &names);
+    let loc = ctx.expr_loc(at);
+    let class = roles::class_text(class);
+    ElabError::of(
+        Diagnostic::new(
+            codes::PREFIX_DOES_NOT_FIT,
+            loc,
+            format!("this prefix does not fit `{text}`, of class `{class}`: {why}"),
+        )
+        .with_data("type", Data::str(text))
+        .with_data("class", Data::str(class)),
+    )
+}
+
+/// LUS2018 on a prefix whatever the type: the reason says it all.
+pub fn plain_prefix_error(ctx: &Ctx, at: ExprId, why: &str) -> ElabError {
+    let loc = ctx.expr_loc(at);
+    ElabError::of(
+        Diagnostic::new(codes::PREFIX_DOES_NOT_FIT, loc, why.to_string())
+            .with_data("reason", Data::str(why)),
+    )
+}
+
+/// Whether a type is a `Ptr` or holds one in a field, through its
+/// constructors and its tuple fields (`lang.md` 2.15): a cell is allocated,
+/// so no key names one.
+fn holds_a_cell(ctx: &mut Ctx, ty: &Value, rec: u32, seen: &mut Vec<TypeConId>) -> Elab<bool> {
+    if rec >= MAX_WALK {
+        return Ok(false);
+    }
+    let next = rec.saturating_add(1);
+    let ptr = ctx.cx().signature().builtins().ptr;
+    match ctx.force(ty)? {
+        Value::Rigid(Head::Global(global), _) => Ok(Some(global) == ptr),
+        Value::TupleTy(closure, _) => {
+            let (_, types) = roles::open(ctx, &closure.env, closure.telescope, &[])?;
+            for field in &types {
+                if holds_a_cell(ctx, field, next, seen)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        Value::TypeCon(type_con, args) => {
+            if seen.contains(&type_con) {
+                return Ok(false);
+            }
+            seen.push(type_con);
+            let Some(decl) = ctx.cx().signature().type_con(type_con) else {
+                return Ok(false);
+            };
+            let count = ctx.cx().store().telescope_len(decl.params) as usize;
+            let env = Env::empty().extend(args.iter().take(count).cloned());
+            for ctor in decl.ctors.clone() {
+                let Some(fields) = ctx.cx().signature().ctor(ctor).map(|found| found.fields) else {
+                    continue;
+                };
+                let (_, types) = roles::open(ctx, &env, fields, &[])?;
+                for field in &types {
+                    if holds_a_cell(ctx, field, next, seen)? {
+                        return Ok(true);
+                    }
+                }
+            }
+            Ok(false)
+        }
+        _ => Ok(false),
+    }
+}
+
+/// A default, elaborated under the binders before it (`lang.md` 2.3). Its
+/// type is inferred and not checked against the binder's: the binder's type
+/// may mention binders a call gives, and each call checks the default at its
+/// own instance. A form that takes its type from where it stands is checked
+/// against the binder's type, which is the only type there is for it; and an
+/// inferred type that an unknown still leaves open meets the binder's type,
+/// which is what fixes it.
+fn elab_default(ctx: &mut Ctx, default: ExprId, ty: &Value) -> Elab<TermId> {
+    if takes_its_type(ctx, default) {
+        return check(ctx, default, ty);
+    }
+    let (term, found) = crate::expr::infer(ctx, default)?;
+    let quoted = ctx.quote(&found)?;
+    if has_unsolved_meta(ctx.cx(), quoted).is_some() {
+        let origin = ctx.origin_of_expr(default);
+        ctx.unify(origin, &found, ty)?;
+    }
+    Ok(term)
+}
+
+/// Whether an expression has no type of its own (`lang.md` 2.3).
+fn takes_its_type(ctx: &Ctx, expr: ExprId) -> bool {
+    match ctx.expr(expr) {
+        Expr::Number(_) | Expr::Lambda { .. } | Expr::Tuple(_) | Expr::Ctor(_) => true,
+        Expr::Call { head, .. } => matches!(ctx.expr(head), Expr::Ctor(_)),
+        _ => false,
+    }
 }
 
 /// The `Unit` of the prelude, the result of a function with no value

@@ -19,15 +19,18 @@
 
 use std::cell::Cell;
 
+use lus_core::class::Class4;
 use lus_core::error::CoreError;
-use lus_core::ids::{CtorId, GlobalId, LevelId, Lvl, Mark, Name, Origin};
+use lus_core::ids::{Class, CtorId, GlobalId, LevelId, Lvl, Mark, Name, Origin};
 use lus_core::ids::{TelescopeId, TermId, TypeConId};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::{CtorDecl, GlobalDecl, GlobalKind, TypeConDecl};
-use lus_core::term::{Binder, PiClass, SortClass, Term, Unfold, Written};
+use lus_core::term::{Binder, PiClass, Role, SortClass, Term, Unfold};
 use lus_core::value::{Args, Env, Value};
+use lus_core::zonk::zonk;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
+use lus_diag::span::Loc;
 use lus_syntax::ast::{Arg, Ast, Binder as AstBinder, CtorDecl as AstCtor, Expr, ExprId};
 use lus_syntax::ast::{NodeId, Range, Stmt, TypeDefData, TypeDefId};
 use lus_syntax::intern::Symbol;
@@ -35,9 +38,10 @@ use lus_syntax::intern::Symbol;
 use crate::call::{Binders, match_arguments};
 use crate::ctx::{CtorInfo, Ctx, Position, SelfFunction, TypeInfo};
 use crate::error::{Elab, ElabError};
-use crate::expr::{check, infer};
-use crate::function::{Mentions, binder_prefix, implicit_binders};
+use crate::expr::infer;
+use crate::function::{elab_binder, plain_prefix_error};
 use crate::items::ItemRef;
+use crate::roles::{self, Callee, Entry};
 use crate::top::{self, Builtin};
 
 /// One parameter of a `type`, kept so that the walk can bring it back into
@@ -70,11 +74,25 @@ struct Made {
     /// The arguments of its result, one for each declared parameter, under the
     /// parameters of the type and the fields of the constructor.
     args: Vec<TermId>,
+    /// Where the default of each field is written, when it has one.
+    defaults: Vec<Option<Loc>>,
 }
 
 /// `type Self(params) { ctors }`: the type former, its constructors, and the
 /// `Lam` over the parameters that the expression stands for.
 pub fn infer_type_def(ctx: &mut Ctx, expr: ExprId, id: TypeDefId) -> Elab<(TermId, Value)> {
+    infer_type_def_of_class(ctx, expr, id, None)
+}
+
+/// The same, with the class written before `type`, which the type declares
+/// (`lang.md` 2.4). `expr` is the whole expression, the mark included, which
+/// is what a top-level definition's value is.
+pub fn infer_type_def_of_class(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    id: TypeDefId,
+    class: Option<Class>,
+) -> Elab<(TermId, Value)> {
     let Some(data) = ctx.ast().and_then(|ast| ast.type_def(id)).copied() else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -82,7 +100,7 @@ pub fn infer_type_def(ctx: &mut Ctx, expr: ExprId, id: TypeDefId) -> Elab<(TermI
     // Everything a `type` holds is a type, so all of it stands in an erased
     // position (`lang.md` 2.3).
     let was = ctx.set_position(Position::Erased);
-    let made = type_def(ctx, expr, &data, outer);
+    let made = type_def(ctx, expr, &data, outer, class);
     ctx.set_position(was);
     ctx.truncate_locals(outer);
     made
@@ -94,6 +112,7 @@ fn type_def(
     expr: ExprId,
     data: &TypeDefData,
     outer: usize,
+    class: Option<Class>,
 ) -> Elab<(TermId, Value)> {
     let origin = ctx.origin_of_expr(expr);
     let level = ctx.fresh_level();
@@ -139,11 +158,11 @@ fn type_def(
     // Only the parameters are in scope in a constructor, because
     // that is the context the core keeps its fields under, so the answer comes
     // before any constructor is read.
-    let kept = parameter_count(ctx, data, &params);
+    let kept = parameter_count(ctx, data, &params, &binders);
     for param in params.iter().take(kept) {
         ctx.push_bound(param.sym, param.name, param.ty.clone(), Some(param.mark));
     }
-    let type_con = declare(ctx, &binders, kept, level, name);
+    let type_con = declare(ctx, &binders, kept, level, name, class);
     let kept_params = params.get(..kept).unwrap_or(&params);
 
     let written = match ctx.ast() {
@@ -167,15 +186,20 @@ fn type_def(
 
     let ctors = add_constructors(ctx, type_con, &made, kept)?;
     let body = value_of(ctx, type_con, all, &binders, origin)?;
-    // A `type` that is the value of a top-level definition leaves the body of
-    // its global to `top.rs`, which sets it once, with every unknown written
-    // out.
-    if let Some(global) = global
-        && item.is_none()
-    {
-        ctx.cx_mut().signature_mut().set_global_body(global, body)?;
+    // The self name is a global, and the class of a field that names it is
+    // read through its body, so the body is set before the roles of the
+    // constructors are. `top.rs` keeps it for a top-level definition.
+    if let Some(global) = global {
+        let depth = ctx.depth();
+        let written = zonk(ctx.cx_mut(), depth, body)?;
+        ctx.cx_mut()
+            .signature_mut()
+            .set_global_body(global, written)?;
     }
     ctx.truncate_locals(outer);
+    declared_class(ctx, expr, type_con, class)?;
+    let defaults: Vec<Vec<Option<Loc>>> = made.iter().map(|one| one.defaults.clone()).collect();
+    roles::constructor_roles(ctx, type_con, &defaults)?;
     let is_pub = item.is_some_and(|item| item_is_pub(ctx, item));
     let module = ctx.module();
     builtins(ctx, type_con, &ctors);
@@ -191,31 +215,34 @@ fn type_def(
     Ok((body, self_value))
 }
 
-/// The parameters of a `type`: explicit binders, each a type at a level of its
-/// own. The level of the type is at least the level of every field of its
-/// constructors and does not count its parameters (`lang.md` 1.4), so nothing
-/// here makes an edge.
+/// The parameters of a `type`, each a type at a level of its own. The level
+/// of the type is at least the level of every field of its constructors and
+/// does not count its parameters (`lang.md` 1.4), so nothing here makes an
+/// edge. A `type` is an erased callee, so a parameter that a later one
+/// mentions where unification finds it is implicit, and any may have a
+/// default (`lang.md` 2.3 and 2.4).
 fn parameters(ctx: &mut Ctx, data: &TypeDefData) -> Elab<(Vec<Binder>, Vec<Param>)> {
     let written = ctx.binders(data.params);
     let mut binders = Vec::with_capacity(written.len());
+    let mut entries: Vec<Entry> = Vec::with_capacity(written.len());
     let mut params = Vec::with_capacity(written.len());
     for binder in &written {
-        let (mark, written_ty) = binder_prefix(ctx, binder)?;
-        let of_param = ctx.fresh_level();
-        let ty = check(ctx, written_ty, &Value::Sort(of_param, SortClass::Any))?;
-        let value = ctx.eval(ty)?;
-        let name = ctx.name(binder.name.sym);
-        let level = ctx.push_bound(Some(binder.name.sym), name, value.clone(), Some(mark));
-        // The parameters of a `type` are never implicit (`lang.md` 2.3).
-        binders.push(Binder::new(name, ty, Written::from_mark(mark), false));
+        let made = elab_binder(ctx, binder, None)?;
+        let mark = made.mark();
+        let name = made.binder.name;
+        let level = ctx.push_bound(Some(binder.name.sym), name, made.value.clone(), Some(mark));
         params.push(Param {
             sym: Some(binder.name.sym),
             name,
-            ty: value,
+            ty: made.value.clone(),
             mark,
             level,
         });
+        binders.push(made.binder);
+        entries.push(made.entry);
     }
+    let found = roles::findable(ctx, &binders, &[]);
+    roles::assign(ctx, Callee::Erased, &mut binders, &entries, &found)?;
     Ok((binders, params))
 }
 
@@ -230,29 +257,24 @@ fn constructor(
     level: LevelId,
 ) -> Elab<Made> {
     let written = ctx.binders(ctor.fields);
-    let flags = match ctx.ast() {
-        Some(ast) => implicit_binders(ast, &written, ctor.ty, Mentions::Bare),
-        None => vec![false; written.len()],
-    };
     let outer = ctx.locals_len();
     let mut fields = Vec::with_capacity(written.len());
-    for (at, binder) in written.iter().enumerate() {
-        let here = ctx.origin_of_expr(binder.ty);
-        let (mark, written_ty) = binder_prefix(ctx, binder)?;
-        let of_field = ctx.fresh_level();
-        let ty = check(ctx, written_ty, &Value::Sort(of_field, SortClass::Any))?;
+    let mut defaults = Vec::with_capacity(written.len());
+    for binder in &written {
         // The level of a type is at least the level of every field
         // (`lang.md` 1.4).
-        ctx.level_le(of_field, level, here)?;
-        let value = ctx.eval(ty)?;
-        let name = ctx.name(binder.name.sym);
-        ctx.push_bound(Some(binder.name.sym), name, value, Some(mark));
-        fields.push(Binder::new(
-            name,
-            ty,
-            Written::from_mark(mark),
-            flags.get(at).copied().unwrap_or(false),
-        ));
+        let made = elab_binder(ctx, binder, Some(level))?;
+        let mark = made.mark();
+        ctx.push_bound(
+            Some(binder.name.sym),
+            made.binder.name,
+            made.value,
+            Some(mark),
+        );
+        // The roles wait for the class of the type, which its constructors
+        // make (`lang.md` 2.4).
+        defaults.push(made.entry.default_at);
+        fields.push(made.binder);
     }
     let field_count = u32::try_from(fields.len()).unwrap_or(u32::MAX);
     let telescope = ctx.cx_mut().store_mut().add_telescope(&fields);
@@ -266,6 +288,7 @@ fn constructor(
         fields: telescope,
         field_count,
         args,
+        defaults,
     })
 }
 
@@ -327,7 +350,12 @@ fn result(
 /// binders is. It has to be: the fields of a constructor are kept under the
 /// parameters of the type and not under its indices, so which is which is
 /// known before a single field is read.
-fn parameter_count(ctx: &Ctx, data: &TypeDefData, params: &[Param]) -> usize {
+///
+/// The result is a call of the type, so its arguments follow the roles of the
+/// parameters (`lang.md` 2.3): an implicit parameter left out is found, and
+/// found from the others it is that parameter; one written is written by
+/// name.
+fn parameter_count(ctx: &Ctx, data: &TypeDefData, params: &[Param], binders: &[Binder]) -> usize {
     let Some(ast) = ctx.ast() else {
         return 0;
     };
@@ -358,8 +386,21 @@ fn parameter_count(ctx: &Ctx, data: &TypeDefData, params: &[Param]) -> usize {
             continue;
         }
         let fields = ast.binders(ctor.fields);
+        let mut positional = args.iter().filter(|arg| arg.name.is_none());
         for (at, param) in params.iter().enumerate().take(kept) {
-            if !gives_back(ast, args.get(at), fields, param) {
+            let role = binders
+                .get(at)
+                .map_or(Role::Positional, |binder| binder.role);
+            let by_name = args
+                .iter()
+                .find(|arg| arg.name.is_some_and(|name| Some(name.sym) == param.sym));
+            let given = match (role, by_name) {
+                (_, Some(arg)) => gives_back(ast, Some(arg), fields, param),
+                (Role::Implicit, None) => true,
+                (Role::Defaulted, None) => false,
+                _ => gives_back(ast, positional.next(), fields, param),
+            };
+            if !given {
                 kept = at;
                 break;
             }
@@ -377,9 +418,6 @@ fn gives_back(ast: &Ast, arg: Option<&Arg>, fields: &[AstBinder], param: &Param)
     let Some(arg) = arg else {
         return false;
     };
-    if arg.name.is_some() {
-        return false;
-    }
     if !matches!(*ast.expr(arg.value), Expr::Name(found) if found.sym == sym) {
         return false;
     }
@@ -397,6 +435,7 @@ fn declare(
     kept: usize,
     level: LevelId,
     name: Name,
+    class: Option<Class>,
 ) -> TypeConId {
     let (params, indices) = binders.split_at(kept.min(binders.len()));
     let params = ctx.cx_mut().store_mut().add_telescope(params);
@@ -406,7 +445,7 @@ fn declare(
         params,
         indices,
         level,
-        class: None,
+        class,
         ctors: Vec::new(),
     })
 }
@@ -438,6 +477,29 @@ fn add_constructors(
         });
     }
     Ok(ctors)
+}
+
+/// The class written before `type` against the structural one: `0` and `1`
+/// are always accepted, and `*` is LUS2018 when a field of class `1`, or of a
+/// class not known, makes the type `1` (`lang.md` 2.4).
+fn declared_class(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    type_con: TypeConId,
+    class: Option<Class>,
+) -> Elab<()> {
+    if class != Some(Class::Many) {
+        return Ok(());
+    }
+    let structural = roles::structural_class(ctx, type_con)?;
+    if matches!(structural, Class4::Zero | Class4::Many) {
+        return Ok(());
+    }
+    let why = format!(
+        "`* type` needs every runtime field of class `*`, and a field makes this type of class `{}`",
+        roles::class_text(structural)
+    );
+    Err(plain_prefix_error(ctx, expr, &why))
 }
 
 /// What the `type` expression stands for: the type former applied to the

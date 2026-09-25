@@ -31,8 +31,8 @@ fn a_lend_is_not_elaborated_yet() {
 }
 
 #[test]
-fn a_mark_that_is_not_the_prefix_of_a_binder_is_not_elaborated_yet() {
-    assert_eq!(owed("pub T = * type { pub A };\n"), one("LUS9001", "E1a"));
+fn a_mark_before_type_declares_its_class() {
+    assert_eq!(owed("pub T = * type { pub A };\n"), Vec::new());
 }
 
 #[test]
@@ -44,14 +44,14 @@ fn a_mark_at_the_head_of_a_binder_is_its_mark() {
 }
 
 #[test]
-fn a_key_and_a_default_are_not_elaborated_yet() {
+fn a_key_and_a_default_are_elaborated() {
     assert_eq!(
         owed("pub f = function (n: const Nat) -> Nat { n };\n"),
-        one("LUS9001", "E1a")
+        Vec::new()
     );
     assert_eq!(
-        owed("pub f = function (n: Nat = zero) -> Nat { n };\n"),
-        one("LUS9001", "E1a")
+        owed("pub f = function (n: Nat = .zero) -> Nat { n };\n"),
+        Vec::new()
     );
 }
 
@@ -180,19 +180,15 @@ fn a_path_from_a_root_that_reaches_no_file_is_an_error_of_the_graph() {
 fn a_mark_before_type_is_the_class_of_the_sort_and_the_binder_is_erased() {
     // `T` is erased whatever class it selects, so `x: 1 T` is the one use.
     for text in [
-        "pub f = function (T: 1 Type, x: 1 T) -> T { x };\n",
+        "pub f = function (T: * Type, x: 1 T) -> T { x };\n",
         "pub f = function (T: * Type, x: T) -> T { x };\n",
     ] {
         let out = main(text);
         assert!(out.diagnostics.is_empty(), "{text}: {:?}", out.messages());
         assert!(out.passes.is_empty(), "{text}: {:?}", out.pass_codes());
     }
-    let out = main("pub f = function (T: 1 Type, x: 1 T) -> T { x };\n");
-    assert!(
-        out.dump.contains("function (T: 1 Type, 1 x: T) -> T"),
-        "{}",
-        out.dump
-    );
+    let out = main("pub f = function (T: * Type, x: 1 T) -> T { x };\n");
+    assert!(out.dump.contains("T: * Type, 1 x: T) -> T"), "{}", out.dump);
 }
 
 /// `x: T` with `T: 0 Type` is of class `0`, and so is the result: the
@@ -207,28 +203,25 @@ fn a_function_of_a_zero_type_is_erased_by_its_result() {
 }
 
 #[test]
-fn star_on_a_type_that_is_not_type_is_not_elaborated_yet() {
+fn star_on_a_type_that_is_not_type_is_a_prefix_that_does_not_fit() {
     assert_eq!(
         owed("pub f = function (x: * u64) -> u64 { x };\n"),
-        one("LUS9001", "E1a")
+        one("LUS2018", "")
     );
     assert_eq!(
         owed("pub f = function (T: Type, x: * T) -> T { x };\n"),
-        one("LUS9001", "E1a")
+        one("LUS2018", "")
     );
     assert_eq!(
         owed("pub T = type { pub A(x: * Nat) };\n"),
-        one("LUS9001", "E1a")
+        one("LUS2018", "")
     );
 }
 
 #[test]
 fn a_not_implemented_error_says_what_it_is_once() {
-    let out = main("pub f = function (x: * u64) -> u64 { x };\n");
-    assert_eq!(
-        out.messages(),
-        vec!["`*` on a type that is not `Type` (E1a)"]
-    );
+    let out = main("pub f = function (x: Nat) -> Nat { ref x };\n");
+    assert_eq!(out.messages(), vec!["a lend (ME1b)"]);
 }
 
 /// The errors of a run whose prelude declares `Unit` as a `type`, so that a
@@ -316,11 +309,11 @@ fn self_type_outside_a_type_is_an_unknown_name() {
 }
 
 #[test]
-fn an_extern_is_read_by_the_head_of_its_type() {
-    // A runtime declaration is `* Type` or a function type with no `0`;
-    // anything else is a fact only the checker sees.
+fn an_extern_is_read_by_its_type() {
+    // A runtime declaration is `* Type`, a function type with no `0`, or a
+    // value of class `*`; anything else is a fact only the checker sees.
     let out = main(
-        "extern a: * Type;\nextern b: 0 Type;\nextern c: 1 Type;\nextern d: Type;\nextern e: u64;\nextern f: function (x: u64) -> u64;\nextern g: 0 function (x: u64) -> u64;\n",
+        "extern a: * Type;\nextern b: 0 Type;\nextern c: 1 Type;\nextern e: u64;\nextern f: function (x: u64) -> u64;\nextern g: 0 function (x: u64) -> u64;\n",
     );
     assert!(out.diagnostics.is_empty(), "{:?}", out.messages());
     let heads: Vec<&str> = out
@@ -331,7 +324,7 @@ fn an_extern_is_read_by_the_head_of_its_type() {
     assert_eq!(
         heads,
         vec![
-            "extern a", "axiom b", "axiom c", "axiom d", "axiom e", "extern f", "axiom g"
+            "extern a", "axiom b", "axiom c", "extern e", "extern f", "axiom g"
         ]
     );
 }

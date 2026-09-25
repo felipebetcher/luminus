@@ -6,7 +6,7 @@
 use std::cell::Cell;
 
 use lus_core::error::CoreError;
-use lus_core::ids::{Mark, Origin, TelescopeId, TermId};
+use lus_core::ids::{Origin, TelescopeId, TermId};
 use lus_core::term::{Binder, Term};
 use lus_core::value::{Closure, Env, Value};
 use lus_diag::codes;
@@ -14,7 +14,7 @@ use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
 use lus_syntax::ast::{Arg, Expr, ExprId, Range};
 
-use crate::ctx::{Ctx, LocalKind, Position};
+use crate::ctx::{ClassCheck, Ctx, LocalKind, Position};
 use crate::equal_types::{self, Settle, Settled};
 use crate::error::{Elab, ElabError};
 use crate::expr::{Owed, check, check_result, infer, owed_cast};
@@ -147,6 +147,7 @@ fn call(
         }
         None => match_arguments(ctx, &binders, &written, origin, "this call", None)?,
     };
+    static_pointer(ctx, fun, &matched, origin);
     let range = ctx.cx_mut().store_mut().add_terms(&matched.terms);
     let mut term = ctx.add(Term::App(fun, range), origin);
     let result = match expected {
@@ -239,6 +240,8 @@ pub fn match_arguments(
     // one goes to, and where each argument stands in the source, which is the
     // order the ones that wait are checked in.
     let mut by_name: Vec<(usize, Written)> = Vec::new();
+    // Where the argument of each binder is written, for the class check.
+    let mut given_at: Vec<Option<ExprId>> = vec![None; list.len()];
     let mut positional: Vec<Written> = Vec::new();
     for (place, arg) in args.iter().enumerate() {
         let written = Written {
@@ -268,6 +271,9 @@ pub fn match_arguments(
             return Err(given_twice(ctx, loc, ctx.text(name.sym), &list));
         }
         by_name.push((at, written));
+        if let Some(slot) = given_at.get_mut(at) {
+            *slot = Some(written.expr);
+        }
     }
     let explicit = list.iter().filter(|binder| !binder.implicit).count();
     if explicit != positional.len() {
@@ -291,7 +297,7 @@ pub fn match_arguments(
     for binder in &list {
         let env = binders.env.extend(values.iter().cloned());
         let ty = ctx.eval_in(&env, binder.ty)?;
-        let was = position_of(ctx, binder.mark_shim());
+        let was = position_of(ctx, *binder, &ty)?;
         let (term, value) = ctx.fresh_meta(&ty, origin)?;
         ctx.set_position(was);
         terms.push(Some(term));
@@ -330,6 +336,9 @@ pub fn match_arguments(
             break;
         };
         next += 1;
+        if let Some(slot) = given_at.get_mut(at) {
+            *slot = Some(written.expr);
+        }
         if waits(ctx, binders, &metas, at, written.expr, *binder)? {
             later.push((at, written));
             continue;
@@ -348,11 +357,88 @@ pub fn match_arguments(
         given(ctx, binders, &metas, at, written.expr, &mut terms, binder)?;
     }
     drain_casts(ctx, waiting)?;
+    note_class_checks(ctx, binders, &list, &metas, &terms, &given_at, origin)?;
     let terms = terms.into_iter().flatten().collect::<Vec<TermId>>();
     if terms.len() != list.len() {
         return Err(ElabError::Core(CoreError::Arity));
     }
     Ok(Matched { terms, values })
+}
+
+/// Notes every argument given to a binder of type `c Type` with a class, to
+/// be checked by class once the holes of the definition are decided
+/// (`lang.md` 1.3): until then the argument may be an unknown.
+fn note_class_checks(
+    ctx: &mut Ctx,
+    binders: &Binders,
+    list: &[Binder],
+    metas: &[Value],
+    terms: &[Option<TermId>],
+    given_at: &[Option<ExprId>],
+    origin: Origin,
+) -> Elab<()> {
+    for (at, binder) in list.iter().enumerate() {
+        let ty = binder_type(ctx, binders, metas, at, *binder)?;
+        let Value::Sort(_, sort) = ctx.force(&ty)? else {
+            continue;
+        };
+        if sort == lus_core::term::SortClass::Any {
+            continue;
+        }
+        let Some(arg) = terms.get(at).copied().flatten() else {
+            continue;
+        };
+        let loc = match given_at.get(at).copied().flatten() {
+            Some(expr) => ctx.expr_loc(expr),
+            None => ctx.loc(origin),
+        };
+        let types = scope_types(ctx);
+        let names = ctx.names().to_vec();
+        ctx.note_class_check(ClassCheck {
+            loc,
+            arg,
+            sort,
+            types,
+            names,
+            when_static: None,
+        });
+    }
+    Ok(())
+}
+
+/// `Ptr(T, static)` needs `T` of class `*`: a static cell is shared by every
+/// mention (`lang.md` 2.10). The region may still be an unknown here, so the
+/// check waits for the end of the definition with the rest.
+fn static_pointer(ctx: &mut Ctx, fun: TermId, matched: &Matched, origin: Origin) {
+    let ptr = ctx.cx().signature().builtins().ptr;
+    let is_ptr = matches!(ctx.cx().store().term(fun), Some(Term::Global(id)) if Some(id) == ptr);
+    if !is_ptr {
+        return;
+    }
+    let (Some(pointee), Some(region)) = (matched.terms.first(), matched.terms.get(1)) else {
+        return;
+    };
+    let loc = ctx.loc(origin);
+    let types = scope_types(ctx);
+    let names = ctx.names().to_vec();
+    ctx.note_class_check(ClassCheck {
+        loc,
+        arg: *pointee,
+        sort: lus_core::term::SortClass::Many,
+        types,
+        names,
+        when_static: Some(*region),
+    });
+}
+
+/// The types of the variables in scope, by level, as the class of a type
+/// reads them.
+fn scope_types(ctx: &Ctx) -> Vec<Value> {
+    ctx.locals()
+        .iter()
+        .filter(|local| local.kind.binds())
+        .map(|local| local.ty.clone())
+        .collect()
 }
 
 /// One argument as the source wrote it: what it is, and where it stands among
@@ -433,7 +519,7 @@ fn given(
     binder: Binder,
 ) -> Elab<()> {
     let ty = binder_type(ctx, binders, metas, at, binder)?;
-    let was = position_of(ctx, binder.mark_shim());
+    let was = position_of(ctx, binder, &ty)?;
     let term = check(ctx, arg, &ty)?;
     let value = ctx.eval(term)?;
     ctx.set_position(was);
@@ -450,13 +536,18 @@ fn given(
     Ok(())
 }
 
-/// An erased binder takes its argument in an erased position (`lang.md` 2.3). The
-/// caller puts back what this gives.
-fn position_of(ctx: &mut Ctx, mark: Mark) -> Position {
-    match mark {
-        Mark::Erased => ctx.set_position(Position::Erased),
-        _ => ctx.position(),
-    }
+/// An erased binder takes its argument in an erased position (`lang.md` 2.3):
+/// one written `0`, a key, and one whose type is of class `0` (`lang.md`
+/// 1.1). The caller puts back what this gives.
+fn position_of(ctx: &mut Ctx, binder: Binder, ty: &Value) -> Elab<Position> {
+    let erased = binder.written == lus_core::term::Written::Ghost
+        || binder.key
+        || crate::roles::class_here(ctx, ty)? == lus_core::class::Class4::Zero;
+    Ok(if erased {
+        ctx.set_position(Position::Erased)
+    } else {
+        ctx.position()
+    })
 }
 
 /// LUS2010: what is called is no function.

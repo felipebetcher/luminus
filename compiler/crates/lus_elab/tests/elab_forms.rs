@@ -11,9 +11,9 @@ mod elab_lib;
 use std::path::PathBuf;
 
 use elab_lib::{Out, files, main};
-use lus_core::ids::{Ix, Mark, Name, Origin, TelescopeId, TermId, TypeConId};
+use lus_core::ids::{Class, Ix, Mark, Name, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::signature::{CtorDecl, GlobalDecl, GlobalKind, TypeConDecl};
-use lus_core::term::{Binder, PiClass, Range as CoreRange, SortClass, Term, Unfold, Written};
+use lus_core::term::{Binder, PiClass, Range as CoreRange, Role, SortClass, Term, Unfold, Written};
 use lus_elab::ctx::{CtorInfo, Ctx, TypeInfo};
 use lus_elab::items::ItemRef;
 use lus_elab::{dump, top};
@@ -1031,4 +1031,307 @@ fn item_named(ctx: &Ctx, text: &str) -> Option<ItemRef> {
         module,
         index: u32::try_from(index).ok()?,
     })
+}
+
+// ---- prefixes, classes and roles --------------------------------------------
+
+/// A prelude in the grammar of classes on types: `Nat` and `Eq` are of class
+/// `0`, `Box` has the class of what it holds, `Heap` is a token.
+const CLASSES: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
+     pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };\n\
+     pub Box = type (T: Type) { pub Box(value: T) };\n\
+     pub extern Heap: 1 Type;\n\
+     pub extern Region: 0 Type;\n";
+
+/// The memory module of a test: a pointer and the static region.
+const MEMORY: &str = "pub extern Ptr: function (T: 1 Type, id: Region) -> 1 Type;\n\
+     pub extern static: Region;\n";
+
+/// What one run over [`CLASSES`] left: the code and the message of each
+/// error, the roles of `main.lus`, and its dump.
+struct Classes {
+    errors: Vec<(String, String)>,
+    roles: String,
+    dump: String,
+}
+
+impl Classes {
+    fn codes(&self) -> Vec<String> {
+        self.errors.iter().map(|(code, _)| code.clone()).collect()
+    }
+}
+
+/// Elaborates `main.lus` over [`CLASSES`] and the files given, with no
+/// stand-in behind any name.
+fn classes_with(extra: &[(&str, &str)], text: &str) -> Classes {
+    let mut all = vec![("lib/prelude.lus", CLASSES), ("main.lus", text)];
+    all.extend_from_slice(extra);
+    let session = elab_lib::session(&all);
+    assert!(session.diagnostics().is_empty(), "phase 1 failed");
+    let mut run = top::elaborate(&session);
+    let errors = run
+        .diagnostics()
+        .iter()
+        .map(|diag| (diag.code.to_string(), diag.message.clone()))
+        .collect();
+    let Some(module) = session.module_by_name("main") else {
+        panic!("no main module");
+    };
+    let roles = lus_elab::roles::print_roles(&run, module);
+    let dump = dump::print_module(&mut run, module);
+    Classes {
+        errors,
+        roles,
+        dump,
+    }
+}
+
+fn classes(text: &str) -> Classes {
+    classes_with(&[], text)
+}
+
+/// The one error code of a run, or `None` when it has none.
+fn code_of(text: &str) -> Option<String> {
+    let out = classes(text);
+    assert!(out.errors.len() <= 1, "{text}: {:?}", out.errors);
+    out.codes().into_iter().next()
+}
+
+/// The roles of the binders of the type of the first binder of each
+/// definition of `main.lus`, with the class a tuple type carries, for a
+/// binder whose type is a function type or a tuple type.
+fn inner_roles(text: &str) -> Vec<(Option<Class>, Vec<Role>)> {
+    let session = elab_lib::session(&[("lib/prelude.lus", CLASSES), ("main.lus", text)]);
+    let run = top::elaborate(&session);
+    let ctx = run.ctx();
+    run.definitions()
+        .iter()
+        .filter_map(|defined| {
+            let decl = ctx.cx().signature().global(defined.global)?;
+            let Some(Term::Pi(outer, _, _)) = ctx.cx().store().term(decl.ty) else {
+                return None;
+            };
+            let binder = ctx.cx().store().telescope(outer)?.first().copied()?;
+            let (inner, class) = match ctx.cx().store().term(binder.ty)? {
+                Term::Pi(inner, _, _) => (inner, None),
+                Term::TupleTy(inner, class) => (inner, class),
+                _ => return None,
+            };
+            let roles = ctx
+                .cx()
+                .store()
+                .telescope(inner)?
+                .iter()
+                .map(|one| one.role)
+                .collect();
+            Some((class, roles))
+        })
+        .collect()
+}
+
+#[test]
+fn a_runtime_function_names_its_runtime_binders_and_leaves_out_the_erased_ones() {
+    let out =
+        classes("extern f: function (T: Type, x: T, n: Nat, h: Heap, k: u64, g: 0 u64) -> u64;\n");
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert_eq!(
+        out.roles,
+        "f(T implicit, x named, n implicit, h named, k named, g implicit)\n"
+    );
+}
+
+#[test]
+fn an_erased_function_takes_its_binders_by_position_but_the_ones_found_later() {
+    let out = classes("extern sym: function (a: Nat, b: Nat, e: Eq(a, b)) -> Eq(b, a);\n");
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert_eq!(out.roles, "sym(a implicit, b implicit, e positional)\n");
+}
+
+#[test]
+fn an_occurrence_under_a_defined_function_is_not_found() {
+    let out = classes(
+        "Id = function (n: Nat) -> Nat { n };\n\
+         extern g: function (m: Nat, n: Nat, p: Eq(Id(n), m)) -> Eq(m, m);\n",
+    );
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert!(
+        out.roles
+            .ends_with("g(m implicit, n positional, p positional)\n"),
+        "{}",
+        out.roles
+    );
+}
+
+#[test]
+fn a_zero_function_is_an_erased_callee_whatever_its_result() {
+    let out = classes("extern h: 0 function (x: u64) -> u64;\n");
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert_eq!(out.roles, "h(x positional)\n");
+    assert!(out.dump.starts_with("axiom h : "), "{}", out.dump);
+}
+
+#[test]
+fn a_key_is_left_out_by_a_runtime_callee() {
+    let out = classes("extern f: function (n: const u64, x: u64) -> u64;\n");
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert_eq!(out.roles, "f(n implicit, x named)\n");
+    assert!(out.dump.contains("n: const u64"), "{}", out.dump);
+}
+
+#[test]
+fn a_function_type_written_as_a_parameter_has_roles_of_its_own() {
+    let text = "extern fold: function (f: function (acc: u64, n: Nat) -> u64) -> u64;\n";
+    let out = classes(text);
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert_eq!(out.roles, "fold(f named)\n");
+    assert_eq!(
+        inner_roles(text),
+        vec![(None, vec![Role::Named, Role::Implicit])]
+    );
+}
+
+#[test]
+fn a_default_on_a_binder_a_call_leaves_out_is_kept() {
+    let out = classes(
+        "extern f: function (n: Nat = .Zero, x: u64) -> u64;\n\
+         extern g: function (n: Nat = .Zero) -> Nat;\n",
+    );
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert_eq!(out.roles, "f(n defaulted, x named)\ng(n defaulted)\n");
+    assert!(out.dump.contains("n: Nat = Zero"), "{}", out.dump);
+}
+
+#[test]
+fn a_default_is_inferred_and_not_checked_against_the_binder() {
+    // The binder's type mentions `id`, which each call gives, so the default
+    // is checked at the call, at its instance.
+    let out = classes(
+        "extern heap: Region;\n\
+         extern Pool: function (id: Region) -> 0 Type;\n\
+         extern malloc: Pool(heap);\n\
+         extern f: function (id: Region, p: Pool(id) = malloc) -> Nat;\n",
+    );
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert!(
+        out.roles.ends_with("f(id implicit, p defaulted)\n"),
+        "{}",
+        out.roles
+    );
+}
+
+#[test]
+fn a_default_on_a_binder_a_call_writes_is_an_error() {
+    let out = classes("extern f: function (x: u64 = 3) -> u64;\n");
+    assert_eq!(out.codes(), vec!["LUS2022"]);
+    assert_eq!(
+        out.errors.first().map(|(_, message)| message.as_str()),
+        Some("`u64` runs; a value that runs is written at the call")
+    );
+}
+
+#[test]
+fn a_tuple_type_is_a_callee_by_its_class() {
+    let text = "extern t: function (p: (a: u64, n: Nat)) -> u64;\n\
+                extern z: function (p: 0 (a: u64, b: u64)) -> Nat;\n";
+    let out = classes(text);
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert_eq!(
+        inner_roles(text),
+        vec![
+            (None, vec![Role::Named, Role::Implicit]),
+            (Some(Class::Zero), vec![Role::Positional, Role::Positional]),
+        ]
+    );
+}
+
+#[test]
+fn a_mark_that_does_not_fit_its_type_is_an_error() {
+    for text in [
+        "extern f: function (h: 1 Heap) -> Nat;\n",
+        "extern f: function (x: * u64) -> Nat;\n",
+        "extern f: function (h: * Heap) -> Nat;\n",
+        "extern f: function (n: 1 Nat) -> Nat;\n",
+        "extern f: function (b: Box(0 u64)) -> Nat;\n",
+        "extern f: function (x: u64) -> 0 u64;\n",
+        "extern f: 1 function (x: u64) -> u64;\n",
+        "extern f: * function (x: u64) -> u64;\n",
+        "extern f: function (n: 0 const u64) -> Nat;\n",
+        "extern f: function (n: mut const u64) -> Nat;\n",
+        "extern f: function (n: 1 ref u64) -> Nat;\n",
+        "extern f: function (p: * (a: u64, b: u64)) -> Nat;\n",
+    ] {
+        assert_eq!(code_of(text), Some("LUS2018".to_string()), "{text}");
+    }
+}
+
+#[test]
+fn a_mark_that_fits_its_type_is_the_binders() {
+    let out = classes("extern f: function (x: 1 u64, y: 0 Heap, T: * Type, z: 1 T) -> Nat;\n");
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    // The function is erased, and a binder any call leaves out is implicit.
+    assert_eq!(
+        out.roles,
+        "f(x positional, y positional, T implicit, z positional)\n"
+    );
+    assert!(out.dump.contains("1 x: u64"), "{}", out.dump);
+}
+
+#[test]
+fn a_key_on_a_type_that_holds_a_pointer_is_an_error() {
+    for ty in [
+        "std.memory.Ptr(u64, heap)",
+        "Box(std.memory.Ptr(u64, heap))",
+    ] {
+        let source = format!("extern heap: Region;\nextern f: function (p: const {ty}) -> Nat;\n");
+        let out = classes_with(&[("lib/memory.lus", MEMORY)], &source);
+        assert_eq!(out.codes(), vec!["LUS2018"], "{ty}");
+    }
+}
+
+#[test]
+fn a_declaration_writes_the_class_of_what_it_declares() {
+    assert_eq!(code_of("extern X: Type;\n"), Some("LUS2017".to_string()));
+    assert_eq!(
+        code_of("extern F: function (T: Type) -> Type;\n"),
+        Some("LUS2017".to_string())
+    );
+    assert_eq!(code_of("extern F: function (T: Type) -> 0 Type;\n"), None);
+    assert_eq!(code_of("extern X: * Type;\n"), None);
+}
+
+#[test]
+fn a_declared_value_is_read_by_the_class_of_its_type() {
+    let out = classes("extern r: Region;\nextern k: u64;\n");
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert_eq!(out.dump, "axiom r : Region\nextern k : u64\n");
+    assert_eq!(code_of("extern h: Heap;\n"), Some("LUS2031".to_string()));
+}
+
+#[test]
+fn a_class_argument_is_checked_at_the_call() {
+    let text = "extern F: function (T: * Type) -> 0 Type;\n\
+                extern G: function (T: 0 Type) -> 0 Type;\n";
+    for (call, code) in [
+        ("F(u64)", None),
+        ("F(Heap)", Some("LUS2019")),
+        ("F(Nat)", Some("LUS2019")),
+        ("G(Nat)", None),
+        ("G(u64)", Some("LUS2019")),
+    ] {
+        let source = format!("{text}x: 0 Type = {call};\n");
+        assert_eq!(code_of(&source).as_deref(), code, "{call}");
+    }
+}
+
+#[test]
+fn a_static_pointer_holds_a_copyable_type() {
+    for (ty, code) in [
+        ("std.memory.Ptr(u64, std.memory.static)", None),
+        ("std.memory.Ptr(Heap, std.memory.static)", Some("LUS2019")),
+        ("std.memory.Ptr(Heap, heap)", None),
+    ] {
+        let source = format!("extern heap: Region;\nx: 0 Type = {ty};\n");
+        let out = classes_with(&[("lib/memory.lus", MEMORY)], &source);
+        assert_eq!(out.codes().first().map(String::as_str), code, "{ty}");
+    }
 }

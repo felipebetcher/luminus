@@ -9,13 +9,15 @@
 use std::collections::BTreeSet;
 
 use lus_core::check::CheckInfo;
-use lus_core::ids::{CtorId, GlobalId, Name, TermId, TypeConId};
+use lus_core::class::{Class4, Locals, class_of, fits};
+use lus_core::ids::{CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::SortClass;
-use lus_core::value::Value;
+use lus_core::term::{PiClass, SortClass};
+use lus_core::value::{Env, Head, Value};
 use lus_core::zonk::{zonk, zonk_type_con};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic, sort};
+use lus_diag::span::Loc;
 use lus_syntax::ast::{Ast, Expr, ExprId, Mark, Stmt, StmtId};
 
 use crate::ctx::{Ctx, Definition, Position};
@@ -23,6 +25,7 @@ use crate::error::{Elab, ElabError, NotCheckedBecause};
 use crate::expr::{check, infer};
 use crate::function::{self, SelfAs};
 use crate::items::ItemRef;
+use crate::roles;
 use crate::session::{ModuleId, ModuleState, Session};
 
 /// One definition that was not checked, and why (`lang.md` section 8).
@@ -260,25 +263,89 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
     run.ctx.end_definition();
 }
 
-/// How an `extern` is read, and the type to elaborate for it. One whose type
-/// is `* Type` or a function type is a runtime declaration; any other one,
-/// `0 function` included, is a fact only the checker sees. The class of the
-/// type decides this in `lang.md` 5, which the checker does not compute yet,
-/// so the written head stands in for it, and a mark that says which of the
-/// two it is has been read.
+/// How an `extern` is read, and the type to elaborate for it, which is the
+/// whole type as written: its class is part of it. A declared type of class
+/// `*` and a function type not written `0 function` exist when the program
+/// runs; a declared value is read by the class of its type once that type is
+/// elaborated (`lang.md` 2.2).
 pub fn extern_kind(ast: &Ast, ty: ExprId) -> (GlobalKind, ExprId) {
     match *ast.expr(ty) {
         Expr::Marked {
             mark: Mark::Many,
             inner,
-        } if matches!(ast.expr(inner), Expr::Type) => (GlobalKind::Extern, inner),
-        Expr::Marked {
-            mark: Mark::Zero,
-            inner,
-        } if matches!(ast.expr(inner), Expr::Function(_)) => (GlobalKind::Axiom, inner),
+        } if matches!(ast.expr(inner), Expr::Type) => (GlobalKind::Extern, ty),
         Expr::Function(_) => (GlobalKind::Extern, ty),
         _ => (GlobalKind::Axiom, ty),
     }
+}
+
+/// LUS2017: a declaration writes bare `Type` where its class goes, as the
+/// type it declares or as the result of the former it declares: a
+/// declaration has no body to read the class off (`lang.md` 2.2).
+fn bare_type(ctx: &Ctx, ty: ExprId) -> Elab<()> {
+    let Some(ast) = ctx.ast() else {
+        return Ok(());
+    };
+    let mut at = ty;
+    for _ in 0..MAX_RESULTS {
+        match *ast.expr(at) {
+            Expr::Type => {
+                let loc = ctx.expr_loc(at);
+                return Err(ElabError::of(Diagnostic::new(
+                    codes::DECLARATION_WRITES_BARE_TYPE,
+                    loc,
+                    "declare the class: `0 Type`, `1 Type` or `* Type`",
+                )));
+            }
+            Expr::Function(id) => match ast.function(id).and_then(|data| data.result) {
+                Some(result) => at = result,
+                None => return Ok(()),
+            },
+            Expr::Marked {
+                mark: Mark::Zero,
+                inner,
+            } if matches!(ast.expr(inner), Expr::Function(_)) => {
+                at = inner;
+            }
+            _ => return Ok(()),
+        }
+    }
+    Ok(())
+}
+
+/// How many results deep [`bare_type`] looks: a function type returning a
+/// function type, and so on. The parser nests at most 256 levels.
+const MAX_RESULTS: u32 = 512;
+
+/// The class of a declared value, which decides what it is (`lang.md` 2.2):
+/// a ghost constant for `0`, a symbol for `*`, and LUS2031 for `1`, a
+/// resource from nothing. A declared type or function keeps its kind.
+fn value_kind(ctx: &mut Ctx, ty: TermId, kind: GlobalKind, loc: Loc) -> Elab<GlobalKind> {
+    let value = ctx.eval(ty)?;
+    if matches!(ctx.force(&value)?, Value::Sort(..) | Value::Pi(..)) {
+        return Ok(kind);
+    }
+    match roles::class_here(ctx, &value)? {
+        Class4::One => Err(value_of_class_one(ctx, &value, loc)),
+        Class4::Many => Ok(GlobalKind::Extern),
+        Class4::Zero | Class4::Unknown => Ok(GlobalKind::Axiom),
+    }
+}
+
+/// LUS2031: a declared or top-level value of class `1` (`lang.md` 2.2).
+fn value_of_class_one(ctx: &mut Ctx, ty: &Value, loc: Loc) -> ElabError {
+    let names = ctx.names();
+    let text = ctx.show(ty, &names);
+    ElabError::of(
+        Diagnostic::new(
+            codes::TOP_LEVEL_VALUE_OF_CLASS_ONE,
+            loc,
+            format!(
+                "a top-level value of `{text}`, of class `1`, would be a fresh resource at each mention: write a function that gives it"
+            ),
+        )
+        .with_data("type", Data::str(text)),
+    )
 }
 
 /// Which of the two forms a statement is.
@@ -336,9 +403,21 @@ fn item_name(run: &Elaboration, item: ItemRef) -> String {
 /// `extern name: T;`, `axiom name: T;` and a forward declaration: the type is
 /// checked to be a type, and the global has no body.
 fn declare(ctx: &mut Ctx, item: ItemRef, name: Name, ty: ExprId, kind: GlobalKind) -> Elab<()> {
+    // A forward declaration is a `Def` with no body yet; an `extern` is not.
+    let is_extern = kind != GlobalKind::Def;
+    if is_extern {
+        bare_type(ctx, ty)?;
+    }
+    let loc = ctx.expr_loc(ty);
     let ty = a_type(ctx, ty)?;
     ctx.end_of_definition()?;
+    check_classes(ctx)?;
     let ty = zonked(ctx, ty)?;
+    let kind = if is_extern {
+        value_kind(ctx, ty, kind, loc)?
+    } else {
+        kind
+    };
     let global = match ctx.global_of_item(item) {
         // A global the caller declared before the run keeps the type it was
         // given; the type the source writes is checked all the same.
@@ -372,6 +451,7 @@ fn define(
     }
     let (term, ty) = value_of_definition(ctx, value, expected.as_ref())?;
     ctx.end_of_definition()?;
+    check_classes(ctx)?;
     let term = zonked(ctx, term)?;
     let global = match ctx.global_of_item(item) {
         Some(global) => global,
@@ -384,9 +464,77 @@ fn define(
             global
         }
     };
-    ctx.cx_mut().signature_mut().set_global_body(global, term)?;
+    // A `type` that names itself set the body of its global already, since
+    // the roles of its constructors read the class through it.
+    let has_body = ctx
+        .cx()
+        .signature()
+        .global(global)
+        .is_some_and(|decl| decl.body.is_some());
+    if !has_body {
+        ctx.cx_mut().signature_mut().set_global_body(global, term)?;
+    }
     zonk_global_ty(ctx, global)?;
+    // Every mention of a top-level name is its value, so a value of class
+    // `1` there would be a resource from nothing (`lang.md` 2.2).
+    let ty = crate::expr::global_type(ctx, global)?;
+    if roles::class_here(ctx, &ty)? == Class4::One {
+        let loc = ctx.definition_loc();
+        return Err(value_of_class_one(ctx, &ty, loc));
+    }
     note_builtin(ctx, Builtin::Global(global));
+    Ok(())
+}
+
+/// Checks by class every argument the definition gave to a binder of type
+/// `c Type`, now that its holes are decided: `T: * Type` takes a type of
+/// class `*`, `T: 1 Type` one of class `1` or `*`, `T: 0 Type` one of class
+/// `0` (`lang.md` 1.3). A `Ptr(T, static)` takes a `T` of class `*`
+/// (`lang.md` 2.10). A mismatch is LUS2019.
+fn check_classes(ctx: &mut Ctx) -> Elab<()> {
+    let static_region = ctx.cx().signature().builtins().static_region;
+    for check in ctx.take_class_checks() {
+        // The argument may have been an unknown where it was noted; it is
+        // read again with every solution written in, under the variables of
+        // that scope.
+        let depth = Lvl(u32::try_from(check.types.len()).unwrap_or(u32::MAX));
+        let env = Env::empty().extend((0..depth.0).map(|level| Value::var(Lvl(level))));
+        if let Some(region) = check.when_static {
+            let region = zonk(ctx.cx_mut(), depth, region)?;
+            let region = ctx.eval_in(&env, region)?;
+            let is_static = matches!(
+                ctx.force(&region)?,
+                Value::Rigid(Head::Global(id), ref spine) if Some(id) == static_region && spine.is_empty()
+            );
+            if !is_static {
+                continue;
+            }
+        }
+        let term = zonk(ctx.cx_mut(), depth, check.arg)?;
+        let arg = ctx.eval_in(&env, term)?;
+        let class = class_of(ctx.cx(), Locals::Types(&check.types), &arg)?;
+        if fits(class, check.sort) {
+            continue;
+        }
+        let text = ctx.show(&arg, &check.names);
+        let found = roles::class_text(class);
+        let wanted = check.sort.as_str();
+        let message = if check.when_static.is_some() {
+            format!(
+                "a static cell is shared by every mention, so `{text}` has to be of class `*`, and it is of class `{found}`"
+            )
+        } else {
+            format!(
+                "`{text}` is of class `{found}`, and this binder takes a type of `{wanted} Type`"
+            )
+        };
+        return Err(ElabError::of(
+            Diagnostic::new(codes::CLASS_ARGUMENT_DOES_NOT_FIT, check.loc, message)
+                .with_data("argument", Data::str(text))
+                .with_data("class", Data::str(found))
+                .with_data("wanted", Data::str(wanted)),
+        ));
+    }
     Ok(())
 }
 
@@ -468,8 +616,20 @@ fn elaborate_value(
     value: ExprId,
     expected: Option<&Value>,
 ) -> Elab<(TermId, Value)> {
-    if let Expr::Function(id) = ctx.expr(value) {
-        let (term, ty) = function::infer_function(ctx, value, id, SelfAs::Definition)?;
+    let function = match ctx.expr(value) {
+        Expr::Function(id) => Some((id, PiClass::Computed)),
+        Expr::Marked {
+            mark: Mark::Zero,
+            inner,
+        } => match ctx.expr(inner) {
+            Expr::Function(id) => Some((id, PiClass::Zero)),
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some((id, class)) = function {
+        let (term, ty) =
+            function::infer_function_of_class(ctx, value, id, SelfAs::Definition, class)?;
         if let Some(expected) = expected {
             let origin = ctx.origin_of_expr(value);
             ctx.unify(origin, &ty, expected)?;
@@ -563,6 +723,8 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         // A record in memory is its fields in memory, and these are the two
         // names the checker knows that by (`lang.md` 2.10).
         ("std.memory", "Ptr", Builtin::Global(id)) => builtins.ptr = Some(id),
+        // The region whose pointers are copyable (`lang.md` 2.10).
+        ("std.memory", "static", Builtin::Global(id)) => builtins.static_region = Some(id),
         ("std.memory", "CellPerm", Builtin::Global(id)) => builtins.cell_perm = Some(id),
         ("std.memory", "CellState", Builtin::Type(id)) => builtins.cell_state = Some(id),
         ("std.memory", "ArrayPerm", Builtin::Global(id)) => builtins.array_perm = Some(id),

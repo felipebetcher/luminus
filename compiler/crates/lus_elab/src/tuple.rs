@@ -6,22 +6,34 @@
 //! A tuple value has no type of its own: its marks and its field types come
 //! from the type its place asks for, so only `check` exists.
 
-use lus_core::ids::{LevelId, TermId};
-use lus_core::term::{Binder, SortClass, Term, Written};
+use lus_core::class::Class4;
+use lus_core::ids::{Class, LevelId, TermId};
+use lus_core::term::{Binder, SortClass, Term};
 use lus_core::value::Value;
 use lus_syntax::ast::{Arg, Binder as AstBinder, ExprId, Range};
 
 use crate::call::{Binders, match_arguments};
 use crate::ctx::{Ctx, Position};
 use crate::error::{Elab, ElabError};
-use crate::expr::check;
-use crate::function::{Mentions, binder_prefix, implicit_binders, mentions_an_earlier_field};
+use crate::function::{elab_binder, mentions_an_earlier_field};
+use crate::roles::{self, Callee, Entry};
 
 /// `(fields)`: a telescope.
 pub fn infer_tuple_type(
     ctx: &mut Ctx,
     expr: ExprId,
     binders: Range<AstBinder>,
+) -> Elab<(TermId, Value)> {
+    infer_tuple_type_of_class(ctx, expr, binders, None)
+}
+
+/// The same, with the class written in front of it: `0 (a: T, ...)` is
+/// erased whatever its fields are (`lang.md` 2.13).
+pub fn infer_tuple_type_of_class(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    binders: Range<AstBinder>,
+    class: Option<Class>,
 ) -> Elab<(TermId, Value)> {
     let origin = ctx.origin_of_expr(expr);
     let written = ctx.binders(binders);
@@ -35,56 +47,49 @@ pub fn infer_tuple_type(
             "E1b",
         ));
     }
-    // No field names another, so none is implicit.
-    let flags = match ctx.ast() {
-        Some(ast) => implicit_binders(ast, &written, None, Mentions::SelfName(None)),
-        None => vec![false; written.len()],
-    };
-
     let outer = ctx.locals_len();
     let level = ctx.fresh_level();
     // Everything inside a type is erased.
     let was = ctx.set_position(Position::Erased);
-    let made = fields(ctx, &written, &flags, level);
+    let made = fields(ctx, &written, level);
     ctx.set_position(was);
     ctx.truncate_locals(outer);
-    let binders = made?;
+    let (mut binders, entries) = made?;
+    // A tuple type is a callee for a tuple value and a tuple pattern: its
+    // class is the one written, or the largest of its fields (`lang.md` 2.3).
+    let callee = match class {
+        Some(written) => Callee::of_class(written.into()),
+        None => Callee::of_class(
+            entries
+                .iter()
+                .fold(Class4::Zero, |found, entry| found.join(entry.class)),
+        ),
+    };
+    let found = roles::findable(ctx, &binders, &[]);
+    roles::assign(ctx, callee, &mut binders, &entries, &found)?;
 
     let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
     // The self name is the source's way to reach a field and nothing of the
     // core reads it, so the tuple type does not keep it.
-    let term = ctx.add(Term::TupleTy(telescope, None), origin);
+    let term = ctx.add(Term::TupleTy(telescope, class), origin);
     Ok((term, Value::Sort(level, SortClass::Any)))
 }
 
 /// The fields of a tuple type, left to right. Every field's level is at most
 /// the level of the whole (`lang.md` 1.4).
-fn fields(
-    ctx: &mut Ctx,
-    written: &[AstBinder],
-    flags: &[bool],
-    level: LevelId,
-) -> Elab<Vec<Binder>> {
+fn fields(ctx: &mut Ctx, written: &[AstBinder], level: LevelId) -> Elab<(Vec<Binder>, Vec<Entry>)> {
     let mut binders: Vec<Binder> = Vec::with_capacity(written.len());
-    for (at, field) in written.iter().enumerate() {
-        let here = ctx.origin_of_expr(field.ty);
-        let (mark, written_ty) = binder_prefix(ctx, field)?;
-        let of_field = ctx.fresh_level();
-        let ty = check(ctx, written_ty, &Value::Sort(of_field, SortClass::Any))?;
-        ctx.level_le(of_field, level, here)?;
-        let value = ctx.eval(ty)?;
-        let name = ctx.name(field.name.sym);
+    let mut entries = Vec::with_capacity(written.len());
+    for field in written {
+        let made = elab_binder(ctx, field, Some(level))?;
+        let mark = made.mark();
         // The field binds no name of the source, since no later field names
         // it. The name rides along for printing.
-        ctx.push_bound(None, name, value, Some(mark));
-        binders.push(Binder::new(
-            name,
-            ty,
-            Written::from_mark(mark),
-            flags.get(at).copied().unwrap_or(false),
-        ));
+        ctx.push_bound(None, made.binder.name, made.value.clone(), Some(mark));
+        binders.push(made.binder);
+        entries.push(made.entry);
     }
-    Ok(binders)
+    Ok((binders, entries))
 }
 
 /// `(a, b)` against a tuple type: the fields are matched to the telescope as

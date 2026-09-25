@@ -1,0 +1,438 @@
+//! Roles: how a call gives the argument of each binder (`lang.md` 2.3).
+//!
+//! The role is decided once, where a telescope is written, from the class of
+//! the callee's type read at the declaration. A runtime callee names its
+//! binders of class `1` or `*` and leaves out its binders of class `0`, its
+//! ghosts and its keys. An erased callee takes its binders by position,
+//! except the ones that occur findably in a later binder's type or in the
+//! result, which it leaves out. A binder with a default is left out or
+//! written by name.
+
+use lus_core::class::{Class4, Locals, class_of};
+use lus_core::ids::{Class, Ix, TelescopeId, TermId, TypeConId};
+use lus_core::signature::GlobalDecl;
+use lus_core::term::{Binder, Role, Term, Written};
+use lus_core::value::{Env, Value};
+use lus_diag::codes;
+use lus_diag::diagnostic::{Data, Diagnostic};
+use lus_diag::span::Loc;
+
+use crate::ctx::Ctx;
+use crate::error::{Elab, ElabError};
+
+/// How deep the walks over terms go. The parser stops at a nesting of 256.
+const MAX_WALK: u32 = 512;
+
+/// Whether what a list of entries is applied to runs (`lang.md` 2.3).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Callee {
+    /// A callee of class `1` or `*`: its runtime binders are named.
+    Runtime,
+    /// A callee of class `0`: its binders are positional.
+    Erased,
+}
+
+impl Callee {
+    /// The callee a type of this class makes. A class that is not known
+    /// counts as `1`, which runs.
+    pub fn of_class(class: Class4) -> Callee {
+        match class {
+            Class4::Zero => Callee::Erased,
+            Class4::One | Class4::Many | Class4::Unknown => Callee::Runtime,
+        }
+    }
+}
+
+/// What a telescope's roles are read from, one entry for each binder.
+pub struct Entry {
+    /// The class of the binder's type, with a written `0` as `0`.
+    pub class: Class4,
+    /// Where its default is written, when it has one.
+    pub default_at: Option<Loc>,
+    /// Its type, for the message of a default that runs.
+    pub ty: Value,
+}
+
+/// The class of a type that stands in the scope of the context.
+pub fn class_here(ctx: &Ctx, ty: &Value) -> Elab<Class4> {
+    let types: Vec<Value> = ctx
+        .locals()
+        .iter()
+        .filter(|local| local.kind.binds())
+        .map(|local| local.ty.clone())
+        .collect();
+    Ok(class_of(ctx.cx(), Locals::Types(&types), ty)?)
+}
+
+/// The class a binder counts at: a written `0` is `0`, a written `1` is `1`,
+/// and otherwise the class of its type.
+pub fn effective(written: Written, class: Class4) -> Class4 {
+    match written {
+        Written::Ghost => Class4::Zero,
+        Written::Once => Class4::One,
+        Written::None => class,
+    }
+}
+
+/// Gives every binder its role and its implicit flag, by the class of the
+/// callee. A default on a binder that a call has to write is LUS2022.
+pub fn assign(
+    ctx: &mut Ctx,
+    callee: Callee,
+    binders: &mut [Binder],
+    entries: &[Entry],
+    findable: &[bool],
+) -> Elab<()> {
+    for (at, binder) in binders.iter_mut().enumerate() {
+        let Some(entry) = entries.get(at) else {
+            continue;
+        };
+        let found = findable.get(at).copied().unwrap_or(false);
+        let left_out = match callee {
+            Callee::Runtime => binder.key || entry.class == Class4::Zero,
+            Callee::Erased => found,
+        };
+        let role = match (callee, entry.default_at) {
+            (Callee::Runtime, Some(loc)) if !left_out => {
+                return Err(default_that_runs(ctx, loc, binder, &entry.ty));
+            }
+            (_, Some(_)) => Role::Defaulted,
+            (_, None) if left_out => Role::Implicit,
+            (Callee::Runtime, None) => Role::Named,
+            (Callee::Erased, None) => Role::Positional,
+        };
+        binder.role = role;
+        binder.implicit = role == Role::Implicit;
+    }
+    Ok(())
+}
+
+/// LUS2022: a default on a binder the call cannot leave out (`lang.md` 2.3).
+fn default_that_runs(ctx: &mut Ctx, loc: Loc, binder: &Binder, ty: &Value) -> ElabError {
+    let names = ctx.names();
+    let text = ctx.show(ty, &names);
+    let name = ctx.text_of(binder.name);
+    ElabError::of(
+        Diagnostic::new(
+            codes::DEFAULT_THE_CALL_CANNOT_LEAVE_OUT,
+            loc,
+            format!("`{text}` runs; a value that runs is written at the call"),
+        )
+        .with_data("binder", Data::str(name))
+        .with_data("type", Data::str(text)),
+    )
+}
+
+/// For each binder of a telescope, whether its variable occurs findably in
+/// the type of a later binder or in one of the results, which stand under
+/// every binder (`lang.md` 2.3). The walk reads the terms as they were
+/// written: an unknown the elaborator put in is never looked into.
+pub fn findable(ctx: &Ctx, binders: &[Binder], results: &[TermId]) -> Vec<bool> {
+    let count = binders.len();
+    let mut found = vec![false; count];
+    for (at, flag) in found.iter_mut().enumerate() {
+        let later = binders.iter().enumerate().skip(at.saturating_add(1));
+        let in_binder = later.into_iter().any(|(other, binder)| {
+            // The type of binder `other` stands under the binders before it.
+            let target = other.saturating_sub(at).saturating_sub(1);
+            occurs(ctx, binder.ty, to_u32(target), 0)
+        });
+        let target = count.saturating_sub(at).saturating_sub(1);
+        *flag = in_binder
+            || results
+                .iter()
+                .any(|result| occurs(ctx, *result, to_u32(target), 0));
+    }
+    found
+}
+
+/// Whether the variable of index `target`, counted outside `depth` binders
+/// the walk opened, occurs where unification can find it: bare, or as an
+/// argument of a constructor, a `type` or a declared former, or inside a
+/// function type or a tuple type, through any depth of those.
+fn occurs(ctx: &Ctx, term: TermId, target: u32, depth: u32) -> bool {
+    if depth >= MAX_WALK {
+        return false;
+    }
+    let store = ctx.cx().store();
+    let Some(found) = store.term(term) else {
+        return false;
+    };
+    match found {
+        Term::Var(Ix(index)) => index == target.saturating_add(depth),
+        Term::App(head, args) => {
+            let findable_head = match store.term(head) {
+                Some(Term::TypeCon(_) | Term::Ctor(_)) => true,
+                Some(Term::Global(global)) => is_former(ctx, global, 0),
+                _ => false,
+            };
+            findable_head
+                && store
+                    .terms(args)
+                    .iter()
+                    .any(|arg| occurs(ctx, *arg, target, depth))
+        }
+        Term::Pi(telescope, result, _) => {
+            telescope_occurs(ctx, telescope, target, depth)
+                || occurs(
+                    ctx,
+                    result,
+                    target,
+                    depth.saturating_add(store.telescope_len(telescope)),
+                )
+        }
+        Term::TupleTy(telescope, _) => telescope_occurs(ctx, telescope, target, depth),
+        _ => false,
+    }
+}
+
+/// The same walk over the binder types of a telescope, each under the ones
+/// before it.
+fn telescope_occurs(ctx: &Ctx, telescope: TelescopeId, target: u32, depth: u32) -> bool {
+    let Some(binders) = ctx.cx().store().telescope(telescope) else {
+        return false;
+    };
+    binders
+        .iter()
+        .enumerate()
+        .any(|(at, binder)| occurs(ctx, binder.ty, target, depth.saturating_add(to_u32(at))))
+}
+
+/// Whether a global is a type former unification sees through: a
+/// declaration with no body, or a definition whose body is a `type`.
+fn is_former(ctx: &Ctx, global: lus_core::ids::GlobalId, rec: u32) -> bool {
+    if rec >= MAX_WALK {
+        return false;
+    }
+    let signature = ctx.cx().signature();
+    let Some(GlobalDecl { body, .. }) = signature.global(global) else {
+        return false;
+    };
+    let Some(mut body) = *body else {
+        return true;
+    };
+    let store = ctx.cx().store();
+    if let Some(Term::Lam(_, inner)) = store.term(body) {
+        body = inner;
+    }
+    match store.term(body) {
+        Some(Term::TypeCon(_)) => true,
+        Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::TypeCon(_))),
+        Some(Term::Global(other)) => is_former(ctx, other, rec.saturating_add(1)),
+        _ => false,
+    }
+}
+
+/// The class of a type former at its own parameters: its declared class, or
+/// the structural one with each parameter standing for itself, so a
+/// parameter of `Type` is not known and counts as `1` (`lang.md` 2.4).
+pub fn former_class(ctx: &Ctx, type_con: TypeConId) -> Elab<Class4> {
+    let Some(decl) = ctx.cx().signature().type_con(type_con) else {
+        return Err(ElabError::Core(lus_core::error::CoreError::BadId));
+    };
+    if let Some(class) = decl.class {
+        return Ok(class.into());
+    }
+    structural_class(ctx, type_con)
+}
+
+/// The structural class of a type former at its own parameters, whatever
+/// class it declares.
+pub fn structural_class(ctx: &Ctx, type_con: TypeConId) -> Elab<Class4> {
+    let Some(decl) = ctx.cx().signature().type_con(type_con) else {
+        return Err(ElabError::Core(lus_core::error::CoreError::BadId));
+    };
+    let params = decl.params;
+    let formula = lus_core::class::structural(ctx.cx(), type_con)?;
+    let (_, types) = open(ctx, &Env::empty(), params, &[])?;
+    let args: Vec<Value> = (0..types.len())
+        .map(|level| Value::var(lus_core::ids::Lvl(to_u32(level))))
+        .collect();
+    formula_at(ctx, &formula, &args, &types, 0)
+}
+
+/// A class formula at the given arguments, which stand under `types`.
+fn formula_at(
+    ctx: &Ctx,
+    formula: &lus_core::class::ClassFormula,
+    args: &[Value],
+    types: &[Value],
+    rec: u32,
+) -> Elab<Class4> {
+    use lus_core::class::ClassFormula;
+    if rec >= MAX_WALK {
+        return Ok(Class4::Unknown);
+    }
+    let next = rec.saturating_add(1);
+    Ok(match formula {
+        ClassFormula::Constant(class) => (*class).into(),
+        ClassFormula::Param(at) => match args.get(*at as usize) {
+            Some(arg) => class_of(ctx.cx(), Locals::Types(types), arg)?,
+            None => Class4::One,
+        },
+        ClassFormula::Max(parts) => {
+            let mut found = Class4::Zero;
+            for part in parts {
+                found = found.join(formula_at(ctx, part, args, types, next)?);
+            }
+            found
+        }
+        ClassFormula::Runs(inner) => match formula_at(ctx, inner, args, types, next)? {
+            Class4::Zero => Class4::Zero,
+            _ => Class4::Many,
+        },
+        // A region parameter at its own variable is no `static`.
+        ClassFormula::ByRegion(_) => Class4::One,
+    })
+}
+
+/// Opens a telescope under `env`, each binder a fresh variable after the
+/// ones `types` holds, and gives the environment and the types by level.
+pub fn open(
+    ctx: &Ctx,
+    env: &Env,
+    telescope: TelescopeId,
+    types: &[Value],
+) -> Elab<(Env, Vec<Value>)> {
+    let binders = ctx
+        .cx()
+        .store()
+        .telescope(telescope)
+        .ok_or(lus_core::error::CoreError::BadId)?
+        .to_vec();
+    let mut env = env.clone();
+    let mut types = types.to_vec();
+    for binder in &binders {
+        let ty = ctx.eval_in(&env, binder.ty)?;
+        env = env.push(Value::var(lus_core::ids::Lvl(to_u32(types.len()))));
+        types.push(ty);
+    }
+    Ok((env, types))
+}
+
+/// The roles of the fields of every constructor of a type former, by the
+/// class of the type at its own parameters. The former and its constructors
+/// are closed, so each field is read over fresh variables.
+///
+/// `defaults` gives, for each constructor in order, where each field's
+/// default is written, so that a default on a field a constructor has to be
+/// given is reported there.
+pub fn constructor_roles(
+    ctx: &mut Ctx,
+    type_con: TypeConId,
+    defaults: &[Vec<Option<Loc>>],
+) -> Elab<()> {
+    let callee = Callee::of_class(former_class(ctx, type_con)?);
+    let Some(decl) = ctx.cx().signature().type_con(type_con) else {
+        return Err(ElabError::Core(lus_core::error::CoreError::BadId));
+    };
+    let params = decl.params;
+    let ctors = decl.ctors.clone();
+    let (env, types) = open(ctx, &Env::empty(), params, &[])?;
+    for (number, ctor) in ctors.into_iter().enumerate() {
+        let written = defaults.get(number);
+        let Some(ctor_decl) = ctx.cx().signature().ctor(ctor).copied() else {
+            continue;
+        };
+        let mut fields = ctx
+            .cx()
+            .store()
+            .telescope(ctor_decl.fields)
+            .ok_or(lus_core::error::CoreError::BadId)?
+            .to_vec();
+        let mut entries = Vec::with_capacity(fields.len());
+        let mut here_env = env.clone();
+        let mut here_types = types.clone();
+        for (at, field) in fields.iter().enumerate() {
+            let ty = ctx.eval_in(&here_env, field.ty)?;
+            let class = class_of(ctx.cx(), Locals::Types(&here_types), &ty)?;
+            entries.push(Entry {
+                class: effective(field.written, class),
+                default_at: written.and_then(|list| list.get(at).copied().flatten()),
+                ty: ty.clone(),
+            });
+            here_env = here_env.push(Value::var(lus_core::ids::Lvl(to_u32(here_types.len()))));
+            here_types.push(ty);
+        }
+        let results = ctx.cx().store().terms(ctor_decl.result_indices).to_vec();
+        let found = findable(ctx, &fields, &results);
+        assign(ctx, callee, &mut fields, &entries, &found)?;
+        let telescope = ctx.cx_mut().store_mut().add_telescope(&fields);
+        ctx.cx_mut().signature_mut().set_ctor_telescopes(
+            ctor,
+            telescope,
+            ctor_decl.result_indices,
+        )?;
+    }
+    Ok(())
+}
+
+/// A class as a message writes it.
+pub fn class_text(class: Class4) -> &'static str {
+    match class {
+        Class4::Zero => Class::Zero.as_str(),
+        Class4::One => Class::One.as_str(),
+        Class4::Many => Class::Many.as_str(),
+        Class4::Unknown => "not known",
+    }
+}
+
+fn to_u32(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+/// The roles of every telescope a module declares, one line each: the type
+/// of each definition that is a function type, and the fields of each
+/// constructor, as `name(binder role, ...)`. It shows what a call of each
+/// callee writes.
+pub fn print_roles(run: &crate::top::Elaboration, module: crate::session::ModuleId) -> String {
+    let ctx = run.ctx();
+    let mut out = String::new();
+    for defined in run.definitions().iter().filter(|one| one.module == module) {
+        let Some(decl) = ctx.cx().signature().global(defined.global) else {
+            continue;
+        };
+        if let Some(Term::Pi(telescope, _, _)) = ctx.cx().store().term(decl.ty) {
+            line(ctx, &mut out, &ctx.text_of(defined.name), telescope);
+        }
+    }
+    for declared in run.declared().iter().filter(|one| one.module == module) {
+        for index in declared.type_cons.0..declared.type_cons.1 {
+            let Some(decl) = ctx.cx().signature().type_con(TypeConId::new(index)) else {
+                continue;
+            };
+            let owner = ctx.text_of(decl.name);
+            for ctor in &decl.ctors {
+                let Some(ctor_decl) = ctx.cx().signature().ctor(*ctor) else {
+                    continue;
+                };
+                let name = format!("{owner}.{}", ctx.text_of(ctor_decl.name));
+                line(ctx, &mut out, &name, ctor_decl.fields);
+            }
+        }
+    }
+    out
+}
+
+/// One line of [`print_roles`].
+fn line(ctx: &Ctx, out: &mut String, name: &str, telescope: TelescopeId) {
+    let Some(binders) = ctx.cx().store().telescope(telescope) else {
+        return;
+    };
+    let entries: Vec<String> = binders
+        .iter()
+        .map(|binder| {
+            let role = match binder.role {
+                Role::Named => "named",
+                Role::Implicit => "implicit",
+                Role::Positional => "positional",
+                Role::Defaulted => "defaulted",
+            };
+            format!("{} {role}", ctx.text_of(binder.name))
+        })
+        .collect();
+    out.push_str(name);
+    out.push('(');
+    out.push_str(&entries.join(", "));
+    out.push_str(")\n");
+}

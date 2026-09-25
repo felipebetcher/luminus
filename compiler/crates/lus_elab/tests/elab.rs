@@ -1312,9 +1312,12 @@ fn an_implicit_argument_that_nothing_fixes_is_cannot_infer() {
 fn the_signature_of_a_test_is_read_from_the_parser() {
     let (ast, binders, result) = signature("(T: Type, 1 x: T) -> T");
     assert_eq!(binders.len(), 2);
-    assert_eq!(
-        lus_elab::function::written_prefix(&ast, binders[0].ty).0,
-        lus_core::ids::Mark::Erased
+    // A mark before `Type` is the class of the sort, never a mark of the
+    // binder.
+    assert!(
+        lus_elab::function::read_prefix(&ast, binders[0].ty)
+            .mark
+            .is_none()
     );
     assert!(matches!(ast.expr(result), Expr::Name(_)));
 }

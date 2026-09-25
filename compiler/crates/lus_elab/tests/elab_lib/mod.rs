@@ -28,7 +28,7 @@ use lus_testkit::memory_files::{self, MemoryFiles as Map};
 pub const SOLVES: bool = true;
 
 /// The `prelude` a test gets when it asks for none.
-pub const PRELUDE: &str = "pub extern Nat: Type;\npub extern Unit: Type;\n";
+pub const PRELUDE: &str = "pub extern Nat: 0 Type;\npub extern Unit: * Type;\n";
 
 /// The `machine` a test gets when it asks for none. `u64` is an `extern`, so
 /// the builtin is set by the run itself.

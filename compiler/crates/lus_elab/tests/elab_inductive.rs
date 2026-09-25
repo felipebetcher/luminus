@@ -866,3 +866,114 @@ fn a_type_whose_field_is_a_tuple_elaborates() {
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(out.type_of("Both"), Some((0, 0)));
 }
+
+// ---- classes and roles ------------------------------------------------------
+
+/// A prelude in the grammar of classes on types, with no stand-in behind any
+/// name.
+const CLASSES: &str = "pub extern Heap: 1 Type;\npub extern Region: 0 Type;\n";
+
+/// The errors and the roles of `main.lus` over [`CLASSES`].
+fn with_classes(text: &str) -> (Vec<String>, String) {
+    let session = elab_lib::session(&[("lib/prelude.lus", CLASSES), ("main.lus", text)]);
+    assert!(session.diagnostics().is_empty(), "phase 1 failed");
+    let run = top::elaborate(&session);
+    let codes = run
+        .diagnostics()
+        .iter()
+        .map(|diag| diag.code.to_string())
+        .collect();
+    let roles = match session.module_by_name("main") {
+        Some(module) => lus_elab::roles::print_roles(&run, module),
+        None => String::new(),
+    };
+    (codes, roles)
+}
+
+#[test]
+fn a_type_is_an_erased_callee_and_a_parameter_a_later_one_names_is_implicit() {
+    let (codes, roles) =
+        with_classes("Eq = type (T: Type, left: T, right: T) { Refl: Self(left, left) };\n");
+    assert!(codes.is_empty(), "{codes:?}");
+    assert_eq!(
+        roles,
+        "Eq(T implicit, left positional, right positional)\nEq.Refl()\n"
+    );
+}
+
+#[test]
+fn the_constructors_of_a_type_of_class_zero_are_positional() {
+    let (codes, roles) = with_classes(
+        "Nat = type { Zero, Succ(pred: Self) };\n\
+         Le = type (m: Nat, n: Nat) {\n    LeRefl: Self(m, m),\n    LeStep(k: Nat, rest: Self(m, k)): Self(m, .Succ(k)),\n};\n",
+    );
+    assert!(codes.is_empty(), "{codes:?}");
+    assert!(roles.contains("Nat.Succ(pred positional)\n"), "{roles}");
+    assert!(
+        roles.contains("Le.LeStep(k implicit, rest positional)\n"),
+        "{roles}"
+    );
+}
+
+#[test]
+fn the_constructors_of_a_runtime_type_name_their_runtime_fields() {
+    let (codes, roles) = with_classes(
+        "Nat = type { Zero, Succ(pred: Self) };\n\
+         Option = type (T: Type) { None, Some(value: T) };\n\
+         Pair = type { Pair(h: Heap, n: Nat, g: 0 Heap) };\n",
+    );
+    assert!(codes.is_empty(), "{codes:?}");
+    assert!(roles.contains("Option.Some(value named)\n"), "{roles}");
+    assert!(
+        roles.contains("Pair.Pair(h named, n implicit, g implicit)\n"),
+        "{roles}"
+    );
+}
+
+#[test]
+fn a_mark_before_type_declares_its_class() {
+    // `Dec` is structurally `0` and declared `*`; `List` holds runtime
+    // fields and is declared `0`, so its constructors are positional.
+    let (codes, roles) = with_classes(
+        "Dec = * type (P: 0 Type) { Yes(proof: P), No };\n\
+         List = 0 type (T: Type) { Nil, Cons(head: T, tail: Self(T)) };\n\
+         Fd = 1 type { Fd(raw: Region) };\n",
+    );
+    assert!(codes.is_empty(), "{codes:?}");
+    assert!(roles.contains("Dec.Yes(proof implicit)\n"), "{roles}");
+    assert!(
+        roles.contains("List.Cons(head positional, tail positional)\n"),
+        "{roles}"
+    );
+    assert!(roles.contains("Fd.Fd(raw implicit)\n"), "{roles}");
+}
+
+#[test]
+fn a_star_before_a_type_with_a_field_of_class_one_is_an_error() {
+    let (codes, _) = with_classes("Bad = * type { Bad(h: Heap) };\n");
+    assert_eq!(codes, vec!["LUS2018"]);
+    // A field of bare `Type` may be `1` at an instance.
+    let (codes, _) = with_classes("Bad = * type (T: Type) { Bad(value: T) };\n");
+    assert_eq!(codes, vec!["LUS2018"]);
+    let (codes, _) = with_classes("Good = * type (T: * Type) { Good(value: T) };\n");
+    assert!(codes.is_empty(), "{codes:?}");
+}
+
+#[test]
+fn a_default_on_a_runtime_field_is_an_error() {
+    let (codes, _) = with_classes(
+        "Nat = type { Zero, Succ(pred: Self) };\n\
+         Box = type { Box(h: Heap, n: Nat = .Zero) };\n",
+    );
+    assert!(codes.is_empty(), "{codes:?}");
+    let (codes, _) = with_classes("Box = type { Box(h: Heap, n: u64 = 3) };\n");
+    assert_eq!(codes, vec!["LUS2022"]);
+}
+
+#[test]
+fn a_top_level_value_of_class_one_is_an_error() {
+    let (codes, _) = with_classes("T = 1 type { A };\nx: T = .A;\n");
+    assert_eq!(codes, vec!["LUS2031"]);
+    let (codes, _) = with_classes("T = * type { A };\nx: T = .A;\n");
+    assert!(codes.is_empty(), "{codes:?}");
+}

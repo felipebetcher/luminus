@@ -43,6 +43,7 @@ pub mod passes;
 pub mod path;
 pub mod pattern;
 pub mod pub_signature;
+pub mod roles;
 mod root_paths;
 pub mod session;
 pub mod top;

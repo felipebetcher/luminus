@@ -5,11 +5,11 @@
 //! equal to the expected one, and a failure there is LUS2001.
 
 use lus_core::error::CoreError;
-use lus_core::ids::GlobalId;
 use lus_core::ids::Origin;
 use lus_core::ids::TermId;
+use lus_core::ids::{Class, GlobalId};
 use lus_core::nat::BigUint;
-use lus_core::term::{SortClass, Term};
+use lus_core::term::{PiClass, SortClass, Term};
 use lus_core::value::{Env, Head, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -253,6 +253,42 @@ fn sort_class(mark: AstMark) -> SortClass {
     }
 }
 
+/// A mark on an expression: the class of `Type`, `type`, `function` or a
+/// tuple type, or LUS2018 (`lang.md` 4.6).
+fn marked(ctx: &mut Ctx, expr: ExprId, mark: AstMark, inner: ExprId) -> Elab<(TermId, Value)> {
+    match (mark, ctx.expr(inner)) {
+        (_, Expr::Type) => sort_of_class(ctx, expr, sort_class(mark)),
+        (_, Expr::TypeDef(id)) => {
+            inductive::infer_type_def_of_class(ctx, expr, id, Some(class_of_mark(mark)))
+        }
+        (AstMark::Zero, Expr::Function(id)) => {
+            function::infer_function_of_class(ctx, expr, id, SelfAs::Local, PiClass::Zero)
+        }
+        (_, Expr::Function(_)) => Err(function::plain_prefix_error(
+            ctx,
+            expr,
+            "a function type is `*` already, and no function is used once: write `function` or `0 function`",
+        )),
+        (AstMark::Zero, Expr::TupleType(binders)) => {
+            tuple::infer_tuple_type_of_class(ctx, expr, binders, Some(Class::Zero))
+        }
+        _ => Err(function::plain_prefix_error(
+            ctx,
+            expr,
+            "a mark stands at the head of a binder's type, never inside a larger type or on a result",
+        )),
+    }
+}
+
+/// The class a mark before `type` declares.
+fn class_of_mark(mark: AstMark) -> Class {
+    match mark {
+        AstMark::Zero => Class::Zero,
+        AstMark::One => Class::One,
+        AstMark::Many => Class::Many,
+    }
+}
+
 /// Elaborates an expression and works out its type.
 pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
     match ctx.expr(expr) {
@@ -280,17 +316,13 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
             ctx.expr_loc(expr),
             "a constructor takes its type from where it is used",
         )),
-        // The forms of classes, lends, keys and arrays have no rule in the
-        // checker yet, so each one says which part of it is missing
-        // (`lang.md` 1.2, 2.10, 2.15 and 4.6).
-        Expr::Marked { mark, inner } if matches!(ctx.expr(inner), Expr::Type) => {
-            sort_of_class(ctx, expr, sort_class(mark))
-        }
-        Expr::Marked { .. } => Err(ElabError::not_implemented(
-            ctx.expr_loc(expr),
-            "a mark on a type",
-            "E1a",
-        )),
+        // A mark before `Type`, `type`, `function` or a tuple type is part of
+        // that type; anywhere else it stands inside a larger type, since the
+        // head of a binder's type reads its own (`lang.md` 1.2 and 4.6).
+        Expr::Marked { mark, inner } => marked(ctx, expr, mark, inner),
+        // The forms of lends, keys and arrays have no rule in the checker
+        // yet, so each one says which part of it is missing (`lang.md` 2.10,
+        // 2.15 and 4.6).
         Expr::Ref(_) | Expr::Mut { .. } => Err(ElabError::not_implemented(
             ctx.expr_loc(expr),
             "a lend",
