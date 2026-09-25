@@ -32,16 +32,21 @@ source files
   -> top-level names             items, imports, visibility
   -> elaborate                   bidirectional, surface -> core, metavariables.
                                  Local names and every rewrite of lang.md 2.7,
-                                 2.10, 2.12 and 2.14 happen here: they need types
+                                 2.10, 2.12 and 2.14 happen here: they need types.
+                                 The class of every type is computed here, and
+                                 the content of every cell is kept here (2.10)
   -> solve holes                 3.1 arithmetic, 3.2 equality, 3.3 NoSize,
-                                 3.4 casts, decreases _
+                                 3.4 casts, the measure of a recursion that is
+                                 not structural
   -> core passes                 universes, positivity, termination,
                                  may-not-end, usage per path, erased inference
+  -> lends                       what a live lend forbids, after usage (4.6)
   -> kernel                      a second checker over the core, only on a run
                                  with no error; infers nothing (section 3)
   ---------------------------------------------------------- `lus check` stops here
-  -> erase                       drop 0 binders and erased definitions
-  -> monomorphize + layout       Type binders and closure structs
+  -> erase                       drop binders of class 0 at the instance
+                                 and erased definitions
+  -> monomorphize + layout       Type binders and keys
   -> runtime IR                  CFG, blocks with parameters, tail-call cycles
   -> LLVM IR text -> clang       optimize, assemble, link
 ```
@@ -96,9 +101,10 @@ Three IRs and no more:
   dark shadow that is empty is refuted by the splits of its grey shadow.
   Hypotheses that share no atom with the goal are decided apart.
 - **Obligations.** Every hole the compiler creates carries a kind and a span:
-  operator overflow, bounds, measure goes down, inserted cast. The error says
-  which kind failed. ATS tags its constraints this way, and what it lacks is
-  the counterexample.
+  operator overflow, bounds, measure goes down, inserted cast, an implicit
+  binder whose type is a goal form (2.3), a side condition of a step on
+  contents (3.1). The error says which kind failed. ATS tags its constraints
+  this way, and what it lacks is the counterexample.
 - **Equality (3.2).** Congruence closure with a proof forest and `Explain`
   (Nieuwenhuis and Oliveras, 2005). The output is a `trans`/`sym`/`cong` term
   that the core checks. Not an e-graph library: that solves a harder problem
@@ -106,9 +112,36 @@ Three IRs and no more:
   (Stevens and Ghidini, 2025) is written first and kept as a test oracle for
   the fast one.
 - **Usage.** Counted on the core, per field path, with an interned
-  `(variable, field*)` key. Branch counts are joined and then compared with
-  the binder; 0 in one branch and 1 in another join to `*`, so an owned name
-  fails. Austral's checker is the model and is about 600 lines.
+  `(variable, field*)` key. The limit of a variable is the class of its type
+  at the instance, from `class_of`; nothing is inferred. Branch counts are
+  joined and then compared with that class; 0 in one branch and 1 in another
+  join to `*`, so an owned name fails. Austral's checker is the model and is
+  about 600 lines.
+- **Cells.** A cell that memory can change, the pointee of a `Ptr` at any
+  depth and every array, has an erased twin in the core: its content, of
+  type `Cell(T)` or `List(Cell(T))`, which the elaborator adds and the
+  program cannot name. `p.val` in an erased position is the twin, and the
+  printer prints `p.val`. Every write, move, call with `mut`, `split`,
+  `join`, `whole` and forget rebinds the twin by an erased binding right
+  after it. A local of record or scalar type has no twin. The elaborator
+  applies 2.10 with the twins, and the kernel checks it again: a read needs `.Init(v)` in the 3.2 closure of the
+  twin after the steps on contents of 3.1; a write needs `.Uninit` or a
+  type of class `*`; a cell dies `.Uninit` or of class `*`; `x[i]` and
+  `x[j]` are one cell unless the elaborator recorded a proof that the
+  indices differ. Every step on contents names the prelude lemma that
+  proves it, so the kernel trusts one equation more, the length of an
+  array.
+- **Lends.** A pass after usage over the free runtime variables of every
+  statement, memoized per term. A lend of a place is alive at a statement
+  when a later statement of the block mentions at runtime a variable whose
+  type mentions the place, or when the lend was stored or returned. A
+  statement mentions a lend in every branch of it, and a loop is one
+  statement. Places overlap by prefix; `x[i]` and `x[j]` are one cell unless
+  a recorded proof decides the indices apart. At a write, a move, a
+  consumption, a `free` or a `}`, no lend of an overlapping place is alive;
+  at a read, no `mut` is. A `mut` is at most one whole use and any number
+  of path uses. A lend is returned only from a function with exactly one
+  lend parameter of that kind.
 - **Diagnostics.** One typed `Diagnostic` enum with the fields of section 10.
   JSON is the primary form and the text is rendered from it. Every error has a
   stable code `LUSxxxx`, grouped by phase. Every failed hole lists the
@@ -117,11 +150,12 @@ Three IRs and no more:
 
 **The kernel.** A second checker runs over the core after the passes and
 infers nothing. It is given the type and body of every global, the telescopes,
-the marks of every binder, the erased and may-not-end tables, the branches of
-every `match`, the evidence of every decided hole and the cells of every
-`Join`, and it checks each against `lang.md`: the body has the type, the
-telescopes are well formed and positive, the uses of a binder fit its mark,
-the tables are closed under 2.8, the branches are exactly the constructors
+the written `0` and `1`, the keys, the roles, the erased and may-not-end
+tables, the branches of every `match`, the hypotheses of every branch, the
+evidence of every decided hole and the twins; every class it recomputes. It
+checks each against `lang.md`: the body has the type, the telescopes are well
+formed and positive, the uses of a binder fit the class of its type, the
+tables are closed under 2.8, the branches are exactly the constructors
 that fit by 2.6, a certificate refutes the negation of its goal, a `NoSize`
 holds by 3.3. Field counts, sizes and heads are read again from the
 telescopes, never from a cache. Its one answer is yes, or a list of refusals,
@@ -145,9 +179,11 @@ both ways. A difference in behaviour is a checker bug.
 | `x / 2` | `half_u64` | `lshr` by 1 |
 | index in bounds | the `in_bounds` proof | `getelementptr inbounds`, no check |
 | a field path on a `Ptr` | 2.10 | `getelementptr inbounds` on the struct type, never `ptrtoint` |
-| an owned `whole` permission | usage | nothing. `noalias` was the plan and is not written: a permission follows the value of a pointer, and `eq_ptr` with `cast` moves it to another name of the same address, while LLVM's `noalias` follows where a pointer came from. A program that reads through `p`, learns `p = q`, writes through `q` and reads `p` again was miscompiled with it |
-| a permission written `frozen` over a pointer parameter | 4.6 | nothing. `readonly` was written and is not any more: LLVM's `readonly` on a parameter speaks of every address computed from it, and a `frozen` permission speaks of its own cells only. A function that holds a `frozen` permission over `p` and a `whole` one over `at(p, 1)`, and writes through `at(p, 1)`, was miscompiled with it |
-| a permission or a `Block` over a pointer parameter | section 4 | `nonnull`, whatever the mark of the binder that holds it: an address that was allocated is not null, freed or not; `dereferenceable(n)` when it covers a closed number of cells, nothing the function calls may free, and the binder that holds it is not at `0`, since a binder at `0` is an erased shadow (1.3, rule 1): the caller may have consumed the permission or the block already, and only a binder at `1` or `*` is live at entry |
+| an owned `Ptr(T, id)` or a `mut` parameter | usage | nothing. `noalias` was the plan and is not written: the right to a cell follows the value of an address and can pass to another name of the same address, while LLVM's `noalias` follows where a pointer came from. A program that read through `p`, learned `p = q`, wrote through `q` and read `p` again was miscompiled with it, when the right was a permission apart from the address and `eq_ptr` with `cast` moved it |
+| a `ref` parameter | 4.6 | nothing. `readonly` was written and is not any more: LLVM's `readonly` on a parameter speaks of every address computed from it, and a `ref` speaks of its own cell only. A function that held a `frozen` permission over `p` and a `whole` one over `at(p, 1)`, and wrote through `at(p, 1)`, was miscompiled with it |
+| a `Ptr(T, id)`, a `ref` or a `mut` parameter | section 4 | `nonnull` on every one: an address that was allocated is not null, freed or not. `dereferenceable(n)` on a `ref` or a `mut` of a closed layout, always; on an owned `Ptr` of a closed layout when nothing the function calls may free |
+| a `Ptr(T, static)` | 2.10 | `load volatile` and `store volatile`: its content is never known |
+| a variant whose one runtime leaf is a pointer, in one constructor | section 5 | one word, zero for the constructor with no leaf: `Option(Ptr(T, id))`, `Option(ref T)` and `Option((p: Ptr(T, id), fact))` are one word, and the `switch` compares with zero |
 | no uninitialized value exists | the language | `noundef` |
 | no unwinding | 2.1 | `nounwind` |
 | a definition that ends, and calls only definitions that end | 2.8 and the calls of the runtime IR | `willreturn`, `mustprogress`. A call through a function value or of `exit` takes it away: 2.8 counts a loop that may not end against the caller who passes it, so the callee's answer alone is not enough for LLVM |
@@ -184,7 +220,9 @@ One crate per trust level:
   evaluation, conversion, typing, levels, positivity, ending, `match`,
   certificates, size and marks. It answers with data, not diagnostics.
 - `lus_elab`: module graph, top-level names, elaboration, unification.
-- `lus_decide`: arithmetic search, congruence closure, `NoSize`.
+- `lus_decide`: arithmetic search, congruence closure, `NoSize`, and the
+  steps on contents of 3.1, a layer between 3.1 and 3.2 whose proofs are
+  lemmas of the prelude.
 - `lus_backend`: erasure, monomorphization, layout, runtime IR, LLVM IR.
 - `lus_cli`: the command `lus`.
 - `lus_testkit`: snapshot files and `//~ ERROR` markers, for tests only.
