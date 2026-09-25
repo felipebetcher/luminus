@@ -450,7 +450,7 @@ pub deep = function (other: List(Nat), big: Eq(List(Nat), other, replicate(16384
 // ---- no size (lang.md 3.3) ---------------------------------------------------
 
 #[test]
-#[ignore = "LATER: M1"]
+#[ignore = "LATER: E2"]
 fn a_hole_of_no_size_of_a_type_declared_with_axiom_is_decided() {
     let out = run("\
 import memory (Heap);

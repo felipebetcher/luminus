@@ -1,0 +1,10 @@
+error[LUS1011]: a `pub` signature mentions a private name: `main.Box` is `pub` and its constructor `Full` mentions `main.Secret`, which is not
+ --> compiler/tests/modules/fail/a_pub_constructor_mentions_a_private_name/main.lus:7:5
+  |
+7 | pub Box = type { pub Full(inside: Secret) };   //~ ERROR LUS1011
+  |     ^^^
+  = name: main.Box
+  = mentions: main.Secret
+note: `main.Secret` is defined here without `pub`
+ --> compiler/tests/modules/fail/a_pub_constructor_mentions_a_private_name/main.lus:5:1
+1 error

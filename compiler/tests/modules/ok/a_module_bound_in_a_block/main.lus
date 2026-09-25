@@ -1,0 +1,12 @@
+// A block binds a module, and takes a name from one, as a definition does.
+// Both are for the names only: `vec.new` and `made` are `new` of `vec.lus`.
+
+size: Type = {
+    vec = case.vec;
+    vec.new
+};
+
+other: Type = {
+    (new = made) = case.vec;
+    made
+};

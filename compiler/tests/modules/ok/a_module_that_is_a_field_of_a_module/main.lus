@@ -1,0 +1,6 @@
+// `lib.lus` exports the module it binds, so `case.lib.vec` is a module and
+// `case.lib.vec.new` is a name of it.
+
+size = case.lib.vec.new;
+vec = case.lib.vec;
+other = vec.new;

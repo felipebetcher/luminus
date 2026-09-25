@@ -1,0 +1,4 @@
+// A path from a root reaches the `pub` names of the module only. `hidden`
+// is defined without `pub`, so the path is LUS1005, at the name.
+
+size = case.vec.hidden;   //~ ERROR LUS1005

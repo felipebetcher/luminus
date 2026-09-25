@@ -37,9 +37,9 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// Writes the two modules every module imports without saying so. A run that
-/// has no `prelude` and no `machine` reports LUS1002 twice, so a
-/// directory a test gives to `check` holds them both.
+/// Writes the two modules every module has without saying so. A run with the
+/// root `std` and no `prelude` or `machine` in it reports LUS1002 twice, so a
+/// directory a test gives as that root holds them both.
 fn write_lib(dir: &Path) {
     write(&dir.join("prelude.lus"), b"");
     write(&dir.join("machine.lus"), b"");
@@ -187,6 +187,119 @@ fn a_relative_input_under_an_absolute_root_is_named_by_that_root() {
     let (status, err) = binary(&dir, &["check", "--root", &root, "std"]);
     assert!(!err.contains("LUS1003"), "{err}");
     assert_eq!(status, Some(0), "{err}");
+}
+
+#[test]
+fn two_roots_of_one_name_are_refused_at_the_command_line() {
+    let dir = scratch("roots_of_one_name");
+    write_lib(&dir.join("one"));
+    write_lib(&dir.join("two"));
+    write(&dir.join("main.lus"), b"x = Type;\n");
+    let one = format!("std={}", dir.join("one").display());
+    let two = format!("std={}", dir.join("two").display());
+    let main = dir.join("main.lus").to_string_lossy().into_owned();
+    for command in [
+        &["check"][..],
+        &["dump", "modules"][..],
+        &["dump", "core"][..],
+    ] {
+        let mut args: Vec<&str> = command.to_vec();
+        args.extend(["--root", &one, "--root", &two, &main]);
+        let (status, out, err) = call(&args);
+        assert_eq!(status, 2, "{command:?}: {err}");
+        assert!(out.is_empty(), "{command:?}: {out}");
+        assert_eq!(
+            err,
+            format!(
+                "error[LUS1013]: two roots with one name, or one directory under two names: \
+                 `--root {one}` and `--root {two}`\n"
+            ),
+            "{command:?}"
+        );
+    }
+}
+
+#[test]
+fn one_directory_under_two_names_is_refused_at_the_command_line() {
+    let dir = scratch("one_directory_two_names");
+    write_lib(&dir.join("lib"));
+    let std = format!("std={}", dir.join("lib").display());
+    // The same directory, spelled with a trailing separator.
+    let other = format!("other={}/", dir.join("lib").display());
+    let (status, _, err) = call(&[
+        "check",
+        "--root",
+        &std,
+        "--root",
+        &other,
+        &dir.to_string_lossy(),
+    ]);
+    assert_eq!(status, 2, "{err}");
+    assert!(err.starts_with("error[LUS1013]: "), "{err}");
+    // A root inside another is no clash: the deepest names its files.
+    let inner = format!("inner={}", dir.join("lib").display());
+    let outer = format!("outer={}", dir.display());
+    let (status, _, err) = call(&[
+        "check",
+        "--root",
+        &inner,
+        "--root",
+        &outer,
+        &dir.join("lib").to_string_lossy(),
+    ]);
+    assert_eq!(status, 0, "{err}");
+}
+
+#[test]
+fn check_of_a_file_with_no_root_checks_the_file() {
+    // With no root there is no `std`, so no prelude either: the file is
+    // checked with its own names, and nothing can reach it.
+    let dir = scratch("no_root");
+    write(&dir.join("alone.lus"), b"size = Type;\nother = size;\n");
+    let (status, out, err) = call(&["check", &dir.join("alone.lus").to_string_lossy()]);
+    assert_eq!(status, 0, "{err}{out}");
+    assert!(out.is_empty(), "{out}");
+    assert!(err.is_empty(), "{err}");
+}
+
+#[test]
+fn dump_modules_prints_the_roots_by_name_and_the_deepest_names_a_file() {
+    let dir = scratch("dump_roots");
+    write_lib(&dir.join("lib"));
+    write(&dir.join("app/deep/vec.lus"), b"pub new = Type;\n");
+    write(&dir.join("app/main.lus"), b"vec = app.deep.vec;\n");
+    let std = format!("std={}", dir.join("lib").display());
+    let app = format!("app={}", dir.join("app").display());
+    let deep = format!("deep={}", dir.join("app/deep").display());
+    let (_, out, err) = call(&[
+        "dump",
+        "modules",
+        "--root",
+        &std,
+        "--root",
+        &app,
+        "--root",
+        &deep,
+        &dir.join("app/main.lus").to_string_lossy(),
+    ]);
+    let roots: Vec<&str> = out
+        .lines()
+        .filter(|line| line.starts_with("root "))
+        .collect();
+    assert_eq!(
+        roots,
+        vec![
+            format!("root std {}", dir.join("lib").display()),
+            format!("root app {}", dir.join("app").display()),
+            format!("root deep {}", dir.join("app/deep").display()),
+        ],
+        "{out}"
+    );
+    // `app/deep/vec.lus` is under `app` and under `deep`: the deepest root
+    // names it, whatever path reached it.
+    assert!(out.contains("module deep.vec\n"), "{out}");
+    assert!(out.contains("  reaches app.deep.vec\n"), "{out}");
+    assert!(out.contains("  bound vec = deep.vec\n"), "{out}{err}");
 }
 
 #[test]
@@ -887,7 +1000,7 @@ fn names_everything(err: &str) {
 }
 
 #[test]
-#[ignore = "LATER: M1"]
+#[ignore = "LATER: B3"]
 fn build_of_a_runtime_list_shows_its_type_by_name() {
     let err = refused_by_the_lowering(
         "build_runtime_list",
@@ -919,7 +1032,7 @@ main = function (1 world: World) -> World {
 }
 
 #[test]
-#[ignore = "LATER: M1"]
+#[ignore = "LATER: B3"]
 fn build_of_a_definition_that_calls_itself_at_a_larger_type_shows_both_instances() {
     let err = refused_by_the_lowering(
         "build_larger_type",
@@ -970,7 +1083,7 @@ fn build_of_a_main_that_takes_no_world_shows_its_type() {
 }
 
 #[test]
-#[ignore = "LATER: M1"]
+#[ignore = "LATER: B3"]
 fn build_of_two_externs_of_one_c_name_shows_both_c_types() {
     let err = refused_by_the_lowering(
         "build_one_c_name",

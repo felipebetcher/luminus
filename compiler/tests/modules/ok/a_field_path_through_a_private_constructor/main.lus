@@ -1,0 +1,7 @@
+// `Box` is `pub` and its constructor is not. The type of the `pub` `pick`
+// reaches a field through that constructor, `b.inside`, which is a path on a
+// value and mentions no private definition, so it is allowed.
+
+pub Box = type { Pack(inside: Type) };
+
+pub pick: function (b: Box, x: b.inside) -> b.inside = function (b: Box, x: b.inside) -> b.inside { x };

@@ -163,6 +163,15 @@ fn one_statement(
             if operator_binding(ctx, stmt).is_some() {
                 return statements(ctx, block, rest, tail, expected);
             }
+            // A binding of a module, or of names of a module, is for the
+            // resolver only: no term holds a module (`lang.md` 2.9).
+            if ty.is_none()
+                && exits.is_none()
+                && let Some(target) = crate::names::module_of(ctx, value)?
+            {
+                crate::names::bind_module(ctx, pat, value, target)?;
+                return statements(ctx, block, rest, tail, expected);
+            }
             let (scrutinee, scrutinee_ty) = binding(ctx, ty, value)?;
             // `v.f = e;` rebinds a field and opens the record (`lang.md` 2.10).
             // With an `else` it is a `match` like any other pattern, and the

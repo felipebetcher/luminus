@@ -1,0 +1,3 @@
+// The module `main` binds and then writes where a type is asked.
+
+pub new = Type;

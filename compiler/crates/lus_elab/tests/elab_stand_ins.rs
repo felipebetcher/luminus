@@ -131,18 +131,13 @@ fn a_path_whose_head_is_a_root_reaches_a_name_of_that_module() {
 }
 
 #[test]
-fn a_path_that_names_a_whole_module_waits_for_modules_as_values() {
+fn a_module_bound_in_a_block_is_for_the_names_only() {
+    // A binding of a module makes no term (`lang.md` 2.9).
     let out = elab_lib::files(&[
-        ("main.lus", "pub n: Nat = { m = std.extra; .zero };\n"),
+        ("main.lus", "pub n: Nat = { m = std.extra; m.one };\n"),
         ("lib/extra.lus", "pub one: Nat = .zero;\n"),
     ]);
-    let found: Vec<Vec<String>> = out
-        .diagnostics
-        .iter()
-        .map(|diag| elab_lib::field(diag, "owed_by"))
-        .collect();
-    assert_eq!(out.codes(), vec!["LUS9001"]);
-    assert_eq!(found, vec![vec!["M1".to_string()]]);
+    assert!(out.diagnostics.is_empty(), "{:?}", out.messages());
 }
 
 #[test]
@@ -168,10 +163,17 @@ fn a_parameter_named_like_a_root_hides_the_root() {
 }
 
 #[test]
-fn a_path_from_a_root_that_reaches_no_file_is_an_unknown_name() {
-    let out = main("x = std.vecc.push;\n");
-    assert_eq!(out.codes(), vec!["LUS1004"]);
-    assert_eq!(out.messages(), vec!["`std` is not a name in scope"]);
+fn a_path_from_a_root_that_reaches_no_file_is_an_error_of_the_graph() {
+    let session = elab_lib::session(&[("main.lus", "x = std.vecc.push;\n")]);
+    let found: Vec<(String, String)> = session
+        .diagnostics()
+        .iter()
+        .map(|diag| (diag.code.to_string(), diag.message.clone()))
+        .collect();
+    assert_eq!(
+        found,
+        vec![("LUS1002".to_string(), "`std` has no `vecc`".to_string())]
+    );
 }
 
 #[test]
@@ -335,20 +337,18 @@ fn an_extern_is_read_by_the_head_of_its_type() {
 }
 
 #[test]
-fn a_module_bound_by_a_pattern_at_the_top_level_is_not_read_yet() {
-    let session = elab_lib::session(&[
-        ("main.lus", "(one, two) = std.extra;\n"),
+fn a_module_bound_by_a_pattern_at_the_top_level_binds_its_names() {
+    let out = elab_lib::files(&[
+        (
+            "main.lus",
+            "(one, two = other) = std.extra;\npub n: Nat = other;\n",
+        ),
         (
             "lib/extra.lus",
             "pub one: Nat = .zero;\npub two: Nat = .zero;\n",
         ),
     ]);
-    let found: Vec<(String, Vec<String>)> = session
-        .diagnostics()
-        .iter()
-        .map(|diag| (diag.code.to_string(), elab_lib::field(diag, "owed_by")))
-        .collect();
-    assert_eq!(found, vec![("LUS9001".to_string(), vec!["M1".to_string()])]);
+    assert!(out.diagnostics.is_empty(), "{:?}", out.messages());
 }
 
 #[test]

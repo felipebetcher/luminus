@@ -168,6 +168,13 @@ pub fn elaborate_with(session: &Session, prepare: impl FnOnce(&mut Ctx)) -> Elab
         });
     }
     universe_cycle(&mut run);
+    // A `pub` signature names `pub` things, which only the whole run can say
+    // (`lang.md` 2.9).
+    let refused = crate::pub_signature::check(&run.ctx, &|item| run.failed.contains(&item));
+    for (item, diagnostic) in refused {
+        run.failed.insert(item);
+        run.diagnostics.push(diagnostic);
+    }
     let order = session.file_order();
     sort(&mut run.diagnostics, &order);
     run

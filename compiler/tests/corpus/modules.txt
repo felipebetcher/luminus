@@ -1,272 +1,231 @@
-module prelude
+root std std
+root examples examples
+module std.prelude
   path std/prelude.lus
   state ok
   item pub Unit def after 0
   item pub Empty def after 1
   item pub Not def after 2
-  item pub Eq def after 3
-  item pub sym def after 4
-  item pub trans def after 5
-  item pub cong def after 6
-  item pub cast def after 7
-  item pub Option def after 8
-  item pub Result def after 9
-  item pub Dec def after 10
-  item pub Copy axiom after 11
-  item pub Many def after 12
-  item pub to_many extern after 13
-  item pub NoSize axiom after 14
-  item pub Nat def after 15
-  item pub add def after 16
-  item pub sub def after 17
-  item pub half def after 18
-  item pub Le def after 19
-  item pub Lt def after 20
-  item pub le_zero def after 21
-  item pub le_succ_both def after 22
-  item pub le_trans def after 23
-  item pub le_of_succ_le def after 24
-  item pub le_pred_both def after 25
-  item pub lt_pred def after 26
-  item pub succ_lt_of_lt_lt def after 27
-  item pub le_of_lt def after 28
-  item pub sub_succ def after 29
-  item pub Acc def after 30
-  item pub acc_below def after 31
-  item pub wf_nat def after 32
-  item pub Lex def after 33
-  item pub lex_acc def after 34
-  item pub wf_lex def after 35
-  item pub List def after 36
-  item pub length def after 37
-  item pub append def after 38
-  item pub replicate def after 39
-  item pub take def after 40
-  item pub drop def after 41
-  item pub nth def after 42
-  item pub nth_same def after 43
-  item pub append_nil def after 44
-  item pub length_replicate def after 45
-  item pub replicate_split def after 46
-  item pub length_append_one def after 47
-  item pub length_take def after 48
-module machine
+  item pub absurd def after 3
+  item pub Eq def after 4
+  item pub sym def after 5
+  item pub trans def after 6
+  item pub cong def after 7
+  item pub cast def after 8
+  item pub Option def after 9
+  item pub Result def after 10
+  item pub Dec def after 11
+  item pub Maybe def after 12
+  item pub NoSize extern after 13
+  item pub Nat def after 14
+  item pub add def after 15
+  item pub sub def after 16
+  item pub half def after 17
+  item pub Le def after 18
+  item pub Lt def after 19
+  item pub le_zero def after 20
+  item pub le_succ_both def after 21
+  item pub le_trans def after 22
+  item pub le_of_succ_le def after 23
+  item pub le_pred_both def after 24
+  item pub lt_pred def after 25
+  item pub succ_lt_of_lt_lt def after 26
+  item pub le_of_lt def after 27
+  item pub sub_succ def after 28
+  item pub Acc def after 29
+  item pub acc_below def after 30
+  item pub wf_nat def after 31
+  item pub Lex def after 32
+  item pub lex_acc def after 33
+  item pub wf_lex def after 34
+  item pub List def after 35
+  item pub length def after 36
+  item pub append def after 37
+  item pub replicate def after 38
+  item pub take def after 39
+  item pub drop def after 40
+  item pub snoc def after 41
+  item pub set_nth def after 42
+  item pub nth def after 43
+  item pub nth_same def after 44
+  item pub append_nil def after 45
+  item pub append_assoc def after 46
+  item pub length_append def after 47
+  item pub length_append_one def after 48
+  item pub length_replicate def after 49
+  item pub length_take def after 50
+  item pub length_drop def after 51
+  item pub length_set_nth def after 52
+  item pub replicate_split def after 53
+  item pub take_append def after 54
+  item pub drop_append def after 55
+  item pub take_replicate def after 56
+  item pub drop_replicate def after 57
+  item pub take_past def after 58
+  item pub drop_past def after 59
+  item pub Place axiom after 60
+  item pub Cell def after 61
+  item pub cells def after 62
+  item pub cell_at def after 63
+  item pub update def after 64
+  item pub cell_at_update_same def after 65
+  item pub cell_at_update_other def after 66
+  item pub cell_at_append_left def after 67
+  item pub cell_at_append_right def after 68
+  item pub cell_at_replicate def after 69
+  item pub cell_at_cells def after 70
+  item pub cell_at_take def after 71
+  item pub cell_at_drop def after 72
+  item pub length_update def after 73
+  item pub length_cells def after 74
+  item pub set_nth_append def after 75
+  item pub update_snoc def after 76
+  item pub snoc_spare def after 77
+module std.machine
   path std/machine.lus
   state ok
-  import prelude prelude silent
+  reaches std.prelude silent
   item pub u64 extern after 0
-  item pub nat axiom after 1
+  item pub nat extern after 1
   item pub pow2_64 def after 2
-  item pub u64_bound axiom after 3
-  item pub copy_u64 axiom after 4
-  item pub nat_inj axiom after 5
-  item pub lt_u64 extern after 6
-  item pub eq_u64 extern after 7
-  item pub succ_u64 extern after 8
-  item pub sub_u64 extern after 9
-  item pub half_u64 extern after 10
-  item pub add_u64 extern after 11
-  item pub add_u64_checked extern after 12
-module memory
+  item pub u64_bound extern after 3
+  item pub nat_inj extern after 4
+  item pub lt_u64 extern after 5
+  item pub eq_u64 extern after 6
+  item pub succ_u64 extern after 7
+  item pub sub_u64 extern after 8
+  item pub half_u64 extern after 9
+  item pub add_u64 extern after 10
+  item pub add_u64_checked extern after 11
+module std.memory
   path std/memory.lus
   state ok
-  import prelude prelude silent
-  import machine machine silent
-  item pub Ptr extern after 0
-  item pub null extern after 1
-  item pub eq_ptr extern after 2
-  item pub copy_ptr axiom after 3
-  item pub cast_ptr extern after 4
-  item pub Heap axiom after 5
-  item pub CellState def after 6
-  item pub Fraction def after 7
-  item pub Block axiom after 8
-  item pub block_not_null axiom after 9
-  item pub CellPerm axiom after 10
-  item pub alloc_cell extern after 11
-  item pub free_cell extern after 12
-  item pub write extern after 13
-  item pub read extern after 14
-  item pub take_cell extern after 15
-  item pub clear_cell axiom after 16
-  item pub at extern after 17
-  item pub ArrayPerm axiom after 18
-  item pub alloc_array extern after 19
-  item pub free_array extern after 20
-  item pub move_array extern after 21
-  item pub split axiom after 22
-  item pub join axiom after 23
-  item pub as_cell axiom after 24
-  item pub as_array axiom after 25
-  item pub halve axiom after 26
-  item pub rejoin axiom after 27
-module chain
+  reaches std.prelude silent
+  reaches std.machine silent
+  item pub Region axiom after 0
+  item pub heap axiom after 1
+  item pub Heap axiom after 2
+  item pub Whole def after 3
+  item pub part_of def after 4
+  item pub Ptr extern after 5
+  item pub array_len axiom after 6
+  item pub Allocator def after 7
+  item pub alloc extern after 8
+  item pub alloc_array extern after 9
+  item pub resize_array extern after 10
+  item pub free extern after 11
+  item pub free_array extern after 12
+  item pub malloc def after 13
+  item pub split extern after 14
+  item pub join extern after 15
+  item pub whole extern after 16
+  item pub move_array extern after 17
+  item pub stack axiom after 18
+  item pub alloca extern after 19
+  item pub libc axiom after 20
+  item pub free_libc extern after 21
+  item pub static axiom after 22
+module std.chain
   path std/chain.lus
   state ok
-  import prelude prelude silent
-  import machine machine silent
-  import memory memory
-  bare Ptr from memory
-  bare Heap from memory
-  bare Block from memory
-  bare CellPerm from memory
-  bare block_not_null from memory
-  bare null from memory
-  bare eq_ptr from memory
-  bare copy_ptr from memory
-  bare alloc_cell from memory
-  bare free_cell from memory
-  bare read from memory
-  bare write from memory
-  bare clear_cell from memory
+  reaches std.prelude silent
+  reaches std.machine silent
+  reaches std.memory
+  bound Region = memory.Region
+  bound Ptr = memory.Ptr
+  bound Allocator = memory.Allocator
+  bound heap = memory.heap
   item Node def after 1
-  item Chain def after 2
-  item chain_nil def after 3
-  item IsCons def after 4
-  item chain_cons def after 5
-  item pub Stack def after 6
-  item pub empty def after 7
-  item pub push def after 8
-  item pub Popped def after 9
-  item pub pop def after 10
-  item pub free def after 11
-module effects
+  item Holds def after 2
+  item pub Stack def after 3
+  item pub empty def after 4
+  item pub push def after 5
+  item pub pop def after 6
+  item pub drain def after 7
+  item pub free def after 8
+module std.effects
   path std/effects.lus
   state ok
-  import prelude prelude silent
-  import machine machine silent
-  import memory memory
-  bare Heap from memory
-  item pub World axiom after 1
+  reaches std.prelude silent
+  reaches std.machine silent
+  reaches std.memory
+  item Heap def after 0
+  item pub Host axiom after 1
   item pub Str extern after 2
   item pub puts extern after 3
   item pub open_heap axiom after 4
   item pub close_heap axiom after 5
   item pub exit extern after 6
   item pub abort def after 7
-module pool
-  path std/pool.lus
+module std.ord
+  path std/ord.lus
   state ok
-  import prelude prelude silent
-  import machine machine silent
-  import memory memory
-  bare Heap from memory
-  item pub Region axiom after 1
-  item pub Pools axiom after 2
-  item pub open_pools axiom after 3
-  item pub close_pools axiom after 4
-  item pub Share axiom after 5
-  item pub Opened axiom after 6
-  item pub new axiom after 7
-  item pub open axiom after 8
-  item pub issue axiom after 9
-  item pub close axiom after 10
-  item pub dissolve axiom after 11
-module rc
-  path std/rc.lus
-  state ok
-  import prelude prelude silent
-  import machine machine silent
-  import memory memory
-  import pool pool
-  bare Ptr from memory
-  bare Heap from memory
-  bare Block from memory
-  bare CellPerm from memory
-  bare alloc_cell from memory
-  bare free_cell from memory
-  bare read from memory
-  bare write from memory
-  bare take_cell from memory
-  bare clear_cell from memory
-  bare Region from pool
-  bare Pools from pool
-  bare Share from pool
-  item Cells def after 2
-  item pub Rc def after 3
-  item pub new def after 4
-  item pub get def after 5
-  item pub clone def after 6
-  item pub release def after 7
-module vec
+  reaches std.prelude silent
+  reaches std.machine silent
+  item pub Ord def after 0
+  item pub of_u64 def after 1
+  item pub max def after 2
+module std.vec
   path std/vec.lus
   state ok
-  import prelude prelude silent
-  import machine machine silent
-  import memory memory
-  bare Ptr from memory
-  bare Heap from memory
-  bare CellState from memory
-  bare Block from memory
-  bare ArrayPerm from memory
-  bare alloc_array from memory
-  bare free_array from memory
-  bare move_array from memory
-  bare at from memory
-  bare read from memory
-  bare write from memory
-  bare split from memory
-  bare join from memory
-  bare as_cell from memory
-  bare as_array from memory
-  item contents def after 1
-  item shape def after 2
-  item len_contents def after 3
-  item shape_hole def after 4
-  item shape_snoc def after 5
-  item shape_at def after 6
-  item len_take def after 7
-  item shape_empty def after 8
-  item pub Vec def after 9
-  item pub new def after 10
-  item pub size def after 11
-  item pub get def after 12
-  item pub Pushed def after 13
-  item fill def after 14
-  item grow_push def after 15
-  item pub push def after 16
-  item pub free def after 17
-module binary_search
+  reaches std.prelude silent
+  reaches std.machine silent
+  reaches std.memory
+  bound memory = std.memory
+  bound Region = memory.Region
+  bound Ptr = memory.Ptr
+  bound Allocator = memory.Allocator
+  bound split = memory.split
+  bound join = memory.join
+  bound whole = memory.whole
+  bound move_array = memory.move_array
+  item pub Vec def after 2
+  item pub new def after 3
+  item pub size def after 4
+  item pub get def after 5
+  item pub set def after 6
+  item pub grow def after 7
+  item pub push def after 8
+  item pub clear def after 9
+  item pub free def after 10
+module examples.binary_search
   path examples/binary_search.lus
   state ok
-  import prelude prelude silent
-  import machine machine silent
-  import vec vec
-  bare Vec from vec
-  item Holds def after 1
-  item Found def after 2
-  item pub binary_search def after 3
-module hello
+  reaches std.prelude silent
+  reaches std.machine silent
+  reaches std.vec
+  reaches std.ord
+  reaches std.memory
+  reaches std.effects
+  bound vec = std.vec
+  bound ord = std.ord
+  bound Region = memory.Region
+  bound Allocator = memory.Allocator
+  bound Heap = memory.Heap
+  bound Host = effects.Host
+  bound puts = effects.puts
+  bound open_heap = effects.open_heap
+  bound close_heap = effects.close_heap
+  bound exit = effects.exit
+  bound abort = effects.abort
+  item Vec def after 2
+  item Ord def after 3
+  item pub Holds def after 6
+  item pub Found def after 7
+  item pub Sorted def after 8
+  item pub binary_search def after 9
+  item put def after 10
+  item main def after 11
+module examples.hello
   path examples/hello.lus
   state ok
-  import prelude prelude silent
-  import machine machine silent
-  import effects effects
-  import vec vec
-  bare World from effects
-  bare puts from effects
-  bare open_heap from effects
-  bare close_heap from effects
+  reaches std.prelude silent
+  reaches std.machine silent
+  reaches std.effects
+  reaches std.vec
+  bound Host = effects.Host
+  bound puts = effects.puts
+  bound open_heap = effects.open_heap
+  bound close_heap = effects.close_heap
+  bound vec = std.vec
   item main def after 2
-module rc_main
-  path examples/rc_main.lus
-  state ok
-  import prelude prelude silent
-  import machine machine silent
-  import memory memory
-  import effects effects
-  import vec vec
-  import pool pool
-  import rc rc
-  bare Heap from memory
-  bare World from effects
-  bare open_heap from effects
-  bare close_heap from effects
-  bare abort from effects
-  bare Vec from vec
-  bare Region from pool
-  bare Pools from pool
-  bare Rc from rc
-  item settle def after 5
-  item finish def after 6
-  item main def after 7

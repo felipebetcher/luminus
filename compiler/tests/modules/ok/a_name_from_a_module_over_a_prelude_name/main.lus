@@ -1,0 +1,7 @@
+// `size` is a `pub` name of the prelude. A name a pattern on a module
+// binds hides it as a definition of the file does, so this is no error and
+// `mine` is the `size` of `bag.lus`.
+
+(size, other) = case.bag;
+
+mine = size;

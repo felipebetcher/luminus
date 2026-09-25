@@ -1,0 +1,7 @@
+// `Shown` is a private name for the `pub` type of `inner.lus`. A `pub`
+// signature may mention it: what it names is `pub`, and a client reaches it
+// through `inner`.
+
+Shown = case.inner.Shown;
+
+pub make: Shown = case.inner.one;

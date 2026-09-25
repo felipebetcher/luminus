@@ -1,0 +1,5 @@
+// The module that defines what `facade` gives.
+
+pub Shown = type { pub One };
+pub one: Shown = .One;
+pub other = Type;

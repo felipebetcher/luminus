@@ -1,0 +1,8 @@
+// A module has no type that can be written, so it stands only where no
+// type is asked: the right side of a definition, the head of a path, the
+// right side of a pattern. A declared type is a place where one is asked,
+// so `vec` there is LUS1010, at the name.
+
+vec = case.vec;
+
+size: vec = Type;   //~ ERROR LUS1010

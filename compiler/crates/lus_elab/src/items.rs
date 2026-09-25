@@ -1,31 +1,36 @@
-//! The items of each module, the names its import lists bring in bare, and the
-//! errors of the top level.
+//! The items of each module, the names each module binds from other modules,
+//! and the errors of the top level.
 //!
-//! It is `lang.md` 2.2 and 2.9 read as an algorithm. [`collect`] walks the modules in
-//! the order of the session, so that the items an import list asks for are
-//! built before the list is read.
+//! It is `lang.md` 2.2 and 2.9 read as an algorithm. [`collect`] walks the
+//! modules in the order of the session, so the names a module takes from
+//! another are there before it is read. A definition whose value is a module,
+//! `vec = std.vec;`, binds that module and is no item; so does a name a
+//! pattern on a module takes, `(Ptr, read = rd) = std.memory;`. Every other
+//! definition, `extern` and forward declaration is an item.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::signature::GlobalKind;
 use lus_diag::codes::{
-    Code, FORWARD_DECLARATION_HAS_NO_DEFINITION, NAME_DEFINED_TWICE, NOT_BUILT_YET, PUB_DISAGREES,
+    ENTRY_NOT_WRITTEN_AS_ASKED, FORWARD_DECLARATION_HAS_NO_DEFINITION, NAME_DEFINED_TWICE,
+    NAME_NOT_PUB, PUB_DISAGREES, STATEMENT_NOT_ALLOWED, UNKNOWN_NAME,
 };
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::{Loc, Span};
-use lus_syntax::ast::{Ast, Ident, Stmt, StmtId};
+use lus_syntax::ast::{ExprId, FieldPat, Ident, Pat, PatId, Stmt, StmtId};
 use lus_syntax::intern::Symbol;
 
-use crate::session::{Module, ModuleId, ModuleState, Session};
+use crate::lookup::{Head, MemberError, Scoped, module_of_path};
+use crate::session::{Bound, Module, ModuleId, ModuleState, Session};
 
-/// Which of the three top-level forms declares an item.
+/// Which of the top-level forms declares an item.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ItemKind {
     /// `name = value;`, with or without a forward declaration.
     Def,
     /// `extern name: ty;`, which exists at runtime.
     Extern,
-    /// `axiom name: ty;`, which exists for the checker only.
+    /// An `extern` whose type says it exists for the checker only.
     Axiom,
 }
 
@@ -58,10 +63,10 @@ pub struct ItemRef {
     pub index: u32,
 }
 
-/// Builds the items and the bare imports of every module of the session and
-/// reports the errors of the top level: LUS1001, LUS1004 to LUS1007 and
-/// LUS1009, one for each statement at most. It runs once, on the session that
-/// [`crate::load`] gave.
+/// Builds the items and the bound names of every module of the session and
+/// reports the errors of the top level: LUS1004 to LUS1007, LUS1009, and the
+/// errors of a pattern on a module, one for each name at most. It runs once,
+/// on the session that [`crate::load`] gave.
 pub fn collect(session: &mut Session) {
     let count = session.modules().len();
     for index in 0..count {
@@ -69,10 +74,10 @@ pub fn collect(session: &mut Session) {
             continue;
         };
         let id = ModuleId::new(index);
-        // A module comes after every module it imports, so the items an import
-        // list asks for are in the session already.
+        // A module comes after every module it reaches, so the names it
+        // takes from them are in the session already.
         let found = Collector::run(session, id);
-        session.set_items(id, found.items, found.bare);
+        session.set_items(id, found.items, found.bound);
         for diag in found.diags {
             session.report(diag);
         }
@@ -80,16 +85,16 @@ pub fn collect(session: &mut Session) {
     session.sort_diagnostics();
 }
 
-/// Where an error of this phase sits: one top-level statement, and, for a
-/// name of the list of an `import`, its place in that list. Each name of a
-/// list is a cause of its own, so each one is told.
+/// Where an error of this phase sits: one top-level statement, and, for an
+/// entry of a pattern on a module, its place in the pattern. Each entry is a
+/// cause of its own, so each one is told.
 type Site = (StmtId, Option<u32>);
 
-/// What one module gives: its items, the names its imports bring in bare, and
+/// What one module gives: its items, the names it binds from modules, and
 /// its errors.
 struct Collected {
     items: Vec<Item>,
-    bare: Vec<(Ident, ItemRef)>,
+    bound: Vec<Bound>,
     diags: Vec<Diagnostic>,
 }
 
@@ -98,7 +103,7 @@ impl Collected {
     fn nothing() -> Self {
         Collected {
             items: Vec::new(),
-            bare: Vec::new(),
+            bound: Vec::new(),
             diags: Vec::new(),
         }
     }
@@ -124,18 +129,16 @@ enum State {
         /// The top-level statement it is in scope after.
         at: u32,
     },
-    /// A name that needs nothing more: an item, one an import list brought in
-    /// bare, or a declaration that an `extern` or an `axiom` took.
+    /// A name that needs nothing more: an item, a name bound from a module,
+    /// or a declaration that an `extern` took.
     Taken,
 }
 
 /// The walk over the top-level statements of one module.
 struct Collector<'a> {
     session: &'a Session,
+    id: ModuleId,
     me: &'a Module,
-    /// The aliases of the module, each with the `import` that binds it first.
-    /// `prelude` and `machine` have no statement.
-    aliases: BTreeMap<Symbol, Option<StmtId>>,
     slots: BTreeMap<Symbol, Slot>,
     /// The binding sites that have an error of this phase already.
     reported: BTreeSet<Site>,
@@ -143,8 +146,9 @@ struct Collector<'a> {
 }
 
 impl<'a> Collector<'a> {
-    /// The items, the bare names and the errors of one module. A module that
-    /// is not `Ok` gets none of the three: its file is not read this far.
+    /// The items, the bound names and the errors of one module. A module
+    /// that is not `Ok` gets none of the three: its file is not read this
+    /// far.
     fn run(session: &'a Session, id: ModuleId) -> Collected {
         let Some(me) = session.module(id) else {
             return Collected::nothing();
@@ -152,14 +156,10 @@ impl<'a> Collector<'a> {
         if me.state != ModuleState::Ok {
             return Collected::nothing();
         }
-        let mut aliases = BTreeMap::new();
-        for import in &me.imports {
-            aliases.entry(import.alias).or_insert(import.stmt);
-        }
         let mut collector = Collector {
             session,
+            id,
             me,
-            aliases,
             slots: BTreeMap::new(),
             reported: BTreeSet::new(),
             out: Collected::nothing(),
@@ -188,9 +188,22 @@ impl<'a> Collector<'a> {
             Stmt::Def {
                 is_pub,
                 name,
-                value: Some(_),
-                ..
-            } => self.definition(stmt, name, is_pub, at),
+                ty,
+                value: Some(value),
+            } => {
+                // A definition whose value is a module binds the module
+                // (`lang.md` 2.9). One with a declared type, or that answers
+                // a forward declaration, asks the module for a type, which is
+                // the elaborator's error.
+                if ty.is_none()
+                    && self.waiting(name.sym).is_none()
+                    && let Some(target) = self.module_expr(value)
+                {
+                    self.module_definition(stmt, name, is_pub, at, target);
+                } else {
+                    self.definition(stmt, name, is_pub, at);
+                }
+            }
             Stmt::Extern { is_pub, name, ty } => {
                 let kind = match crate::top::extern_kind(&self.me.ast, ty).0 {
                     GlobalKind::Axiom => ItemKind::Axiom,
@@ -198,23 +211,219 @@ impl<'a> Collector<'a> {
                 };
                 self.declared_name(stmt, name, is_pub, at, kind);
             }
-            // The names a module gives by a pattern are not read yet.
-            Stmt::Let { pat, .. } => {
-                let loc = self.loc(self.me.ast.pat_span(pat));
-                let diag = Diagnostic::new(
-                    NOT_BUILT_YET,
-                    loc,
-                    "the names of a module bound by a pattern (M1)",
-                )
-                .with_data(
-                    "what",
-                    Data::str("the names of a module bound by a pattern"),
-                )
-                .with_data("owed_by", Data::str("M1"));
-                self.report((stmt, None), diag);
+            Stmt::Let {
+                pat,
+                ty,
+                value,
+                exits,
+            } => {
+                let target = if ty.is_none() && exits.is_none() {
+                    self.module_expr(value)
+                } else {
+                    None
+                };
+                match (target, self.me.ast.pat(pat)) {
+                    (Some(target), Pat::Tuple(fields)) => {
+                        let fields = self.me.ast.field_pats(*fields).to_vec();
+                        self.pattern_on_module(stmt, at, target, &fields);
+                    }
+                    _ => self.not_a_module(stmt, pat),
+                }
             }
             _ => {}
         }
+    }
+
+    /// The module an expression of the top level names, when it names one.
+    fn module_expr(&self, expr: ExprId) -> Option<ModuleId> {
+        let bound = &self.out.bound;
+        let slots = &self.slots;
+        let mut scoped = |sym: Symbol| {
+            if let Some(found) = bound.iter().find(|found| found.name.sym == sym) {
+                return match found.target {
+                    Head::Module(target) => Scoped::Module(target),
+                    Head::Item(_) => Scoped::Value,
+                };
+            }
+            if slots.contains_key(&sym) {
+                Scoped::Value
+            } else {
+                Scoped::Outside
+            }
+        };
+        module_of_path(self.session, self.id, &self.me.ast, expr, &mut scoped)
+    }
+
+    /// `vec = std.vec;`: the name binds the module, and `pub` exports it.
+    fn module_definition(
+        &mut self,
+        stmt: StmtId,
+        name: Ident,
+        is_pub: bool,
+        at: u32,
+        target: ModuleId,
+    ) {
+        if self.defined_twice((stmt, None), name) {
+            return;
+        }
+        self.bind(stmt, at, name, is_pub, Head::Module(target));
+    }
+
+    /// `(a, b = c, pub d) = std.m;`: each entry takes the field it names and
+    /// binds it under the name the file writes (`lang.md` 2.9). The entries
+    /// go in any order, and a field not listed is not bound.
+    fn pattern_on_module(&mut self, stmt: StmtId, at: u32, target: ModuleId, fields: &[FieldPat]) {
+        for (index, field) in fields.iter().enumerate() {
+            let site = (stmt, Some(u32::try_from(index).unwrap_or(u32::MAX)));
+            let Some((field_name, bound)) = self.entry(site, field, fields.len() == 1) else {
+                continue;
+            };
+            match self.session.member(target, field_name.sym) {
+                Ok(head) => {
+                    if !self.defined_twice(site, bound) {
+                        self.bind(stmt, at, bound, field.is_pub, head);
+                    }
+                }
+                Err(MemberError::Unknown { closest }) => {
+                    self.no_such_field(site, target, field_name, closest);
+                }
+                Err(MemberError::NotPub { module, span }) => {
+                    self.not_pub(site, module, field_name, span);
+                }
+                // The module was not checked, and this one is not either.
+                Err(MemberError::NotChecked) => {}
+            }
+        }
+    }
+
+    /// The field an entry of a pattern on a module names and the name it
+    /// binds it as, or `None` after the error of an entry that is not written
+    /// as a module asks: every field is named, and bound to a name. `alone`
+    /// is true for the one entry of a pattern, which is written `(name =
+    /// name)`, since `(name)` would be a grouping.
+    fn entry(&mut self, site: Site, field: &FieldPat, alone: bool) -> Option<(Ident, Ident)> {
+        let pat = self.me.ast.pat(field.pat);
+        match (field.name, pat) {
+            (None, Pat::Name(name)) => Some((*name, *name)),
+            (Some(label), Pat::Name(name)) if label.sym == name.sym && !alone => {
+                // Written out, it says the same thing twice; the binding is
+                // kept, so the names after it are still found.
+                let text = self.text(name.sym);
+                let span = label.span.join(name.span);
+                let diag = Diagnostic::new(
+                    ENTRY_NOT_WRITTEN_AS_ASKED,
+                    self.loc(span),
+                    format!("`{text} = {text}` names the field twice: write `{text}`"),
+                )
+                .with_data("entry", Data::str(format!("{text} = {text}")))
+                .with_data("rule", Data::str(format!("write `{text}`")));
+                self.report(site, diag);
+                Some((label, *name))
+            }
+            (Some(label), Pat::Name(name)) => Some((label, *name)),
+            (Some(label), Pat::Wildcard) => {
+                let text = self.text(label.sym);
+                let span = label.span.join(self.me.ast.pat_span(field.pat));
+                let diag = Diagnostic::new(
+                    ENTRY_NOT_WRITTEN_AS_ASKED,
+                    self.loc(span),
+                    format!("`{text} = _` binds nothing: leave it out"),
+                )
+                .with_data("entry", Data::str(format!("{text} = _")))
+                .with_data("rule", Data::str("leave it out"));
+                self.report(site, diag);
+                None
+            }
+            _ => {
+                let span = self.me.ast.pat_span(field.pat);
+                let diag = Diagnostic::new(
+                    ENTRY_NOT_WRITTEN_AS_ASKED,
+                    self.loc(span),
+                    "a field of a module is taken by its name: write `name` or `name = other`",
+                )
+                .with_data("rule", Data::str("write `name` or `name = other`"));
+                self.report(site, diag);
+                None
+            }
+        }
+    }
+
+    /// LUS0005 for a pattern binding at the top level whose value is no
+    /// module: the top level takes a pattern on a module only (`lang.md`
+    /// 2.2 and 2.9).
+    fn not_a_module(&mut self, stmt: StmtId, pat: PatId) {
+        let span = self.me.ast.stmt_span(stmt);
+        let diag = Diagnostic::new(
+            STATEMENT_NOT_ALLOWED,
+            self.loc(span),
+            "a pattern binding at the top level takes names from a module",
+        )
+        .with_data("what", Data::str("a pattern binding on a value"))
+        .with_note(
+            self.loc(self.me.ast.pat_span(pat)),
+            "bind a module, or take the value apart inside a body",
+        );
+        self.report((stmt, None), diag);
+    }
+
+    /// LUS1004 for an entry that names no `pub` field of the module, with
+    /// the closest ones.
+    fn no_such_field(&mut self, site: Site, target: ModuleId, name: Ident, closest: Vec<String>) {
+        let text = self.text(name.sym);
+        let short = self.session.short_name(target).to_string();
+        let mut diag = Diagnostic::new(
+            UNKNOWN_NAME,
+            self.at(name),
+            format!("`{short}` has no `{text}`"),
+        )
+        .with_data("name", Data::str(text))
+        .with_data("where", Data::str(self.session.name_of(target)));
+        if !closest.is_empty() {
+            diag = diag.with_data(
+                "closest",
+                Data::List(closest.into_iter().map(Data::Str).collect()),
+            );
+        }
+        self.report(site, diag);
+    }
+
+    /// LUS1005 for an entry that names a field the module does not export,
+    /// with a note where the module defines it.
+    fn not_pub(&mut self, site: Site, module: ModuleId, name: Ident, defined: Span) {
+        let text = self.text(name.sym);
+        let owner = self.session.name_of(module).to_string();
+        let mut diag = Diagnostic::new(
+            NAME_NOT_PUB,
+            self.at(name),
+            format!("`{text}` is not `pub` in `{owner}`"),
+        )
+        .with_data("name", Data::str(text.clone()))
+        .with_data("module", Data::str(owner));
+        if let Some(file) = self.session.module(module).map(|found| found.file) {
+            diag = diag.with_note(
+                Loc::new(file, defined),
+                format!("`{text}` is defined here without `pub`"),
+            );
+        }
+        self.report(site, diag);
+    }
+
+    /// Binds a name of the file to an item of another module or to a module.
+    fn bind(&mut self, stmt: StmtId, at: u32, name: Ident, is_pub: bool, target: Head) {
+        self.out.bound.push(Bound {
+            name,
+            is_pub,
+            target,
+            definition: stmt,
+            in_scope_after: at,
+        });
+        self.slots.insert(
+            name.sym,
+            Slot {
+                first: name,
+                state: State::Taken,
+            },
+        );
     }
 
     /// `name: ty;`, a forward declaration, which puts the name in scope from
@@ -223,7 +432,6 @@ impl<'a> Collector<'a> {
         if self.defined_twice((stmt, None), name) {
             return;
         }
-        self.takes_an_alias((stmt, None), name);
         self.slots.insert(
             name.sym,
             Slot {
@@ -256,13 +464,12 @@ impl<'a> Collector<'a> {
         if self.defined_twice((stmt, None), name) {
             return;
         }
-        self.takes_an_alias((stmt, None), name);
         self.add_item(name, is_pub, ItemKind::Def, stmt, at);
     }
 
-    /// `extern name: ty;` or `axiom name: ty;`. Neither can be the definition
-    /// of a forward declaration, so one that follows a declaration of its name
-    /// takes it a second time.
+    /// `extern name: ty;`. It cannot be the definition of a forward
+    /// declaration, so one that follows a declaration of its name takes it a
+    /// second time.
     fn declared_name(&mut self, stmt: StmtId, name: Ident, is_pub: bool, at: u32, kind: ItemKind) {
         if let Some((first, ..)) = self.waiting(name.sym) {
             self.name_defined_twice((stmt, None), name, first);
@@ -274,7 +481,6 @@ impl<'a> Collector<'a> {
         if self.defined_twice((stmt, None), name) {
             return;
         }
-        self.takes_an_alias((stmt, None), name);
         self.add_item(name, is_pub, kind, stmt, at);
     }
 
@@ -317,37 +523,14 @@ impl<'a> Collector<'a> {
         }
     }
 
-    /// Reports LUS1007 when the name is taken already. A statement that is
-    /// LUS1007 is ignored from then on: it is no item and no import.
+    /// Reports LUS1007 when the name is taken already. A name that is
+    /// LUS1007 is bound to nothing from then on.
     fn defined_twice(&mut self, site: Site, name: Ident) -> bool {
         let Some(first) = self.slots.get(&name.sym).map(|slot| slot.first) else {
             return false;
         };
         self.name_defined_twice(site, name, first);
         true
-    }
-
-    /// Reports LUS1001 when the name is one of the aliases of the module. The
-    /// binding stays: it is the only one of that name the file has.
-    fn takes_an_alias(&mut self, site: Site, name: Ident) {
-        let Some(import) = self.aliases.get(&name.sym).copied() else {
-            return;
-        };
-        let text = self.text(name.sym);
-        let mut diag = Diagnostic::new(
-            Code(1001),
-            self.at(name),
-            format!("`{text}` is already the name of a module in this file"),
-        )
-        .with_data("name", Data::str(text.clone()));
-        // `prelude` and `machine` are modules with no `import` to point at.
-        if let Some(stmt) = import {
-            diag = diag.with_note(
-                self.loc(path_span(&self.me.ast, stmt)),
-                format!("the `import` that makes `{text}` a module"),
-            );
-        }
-        self.report(site, diag);
     }
 
     /// Reports LUS1007 at a name that is taken already, with a note at the
@@ -404,8 +587,7 @@ impl<'a> Collector<'a> {
     }
 
     /// Keeps one error of this phase for each binding site, the first the walk
-    /// finds. An error of a whole `import` returns before its list is read, so
-    /// a statement that has one tells nothing about its names.
+    /// finds.
     fn report(&mut self, site: Site, diag: Diagnostic) {
         if self.reported.insert(site) {
             self.out.diags.push(diag);
@@ -426,12 +608,6 @@ impl<'a> Collector<'a> {
     fn at(&self, name: Ident) -> Loc {
         self.loc(name.span)
     }
-}
-
-/// Where the statement that reaches a module is written, which is what a note
-/// about the name of that module points at.
-fn path_span(ast: &Ast, stmt: StmtId) -> Span {
-    ast.stmt_span(stmt)
 }
 
 #[cfg(test)]

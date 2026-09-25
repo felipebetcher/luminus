@@ -1,0 +1,9 @@
+error[LUS1004]: unknown name: `vec` has no `nw`
+ --> compiler/tests/modules/fail/a_name_a_block_takes_that_the_module_has_not/main.lus:6:6
+  |
+6 |     (nw = made) = case.vec;   //~ ERROR LUS1004
+  |      ^^
+  = name: nw
+  = where: case.vec
+  = closest: new
+1 error

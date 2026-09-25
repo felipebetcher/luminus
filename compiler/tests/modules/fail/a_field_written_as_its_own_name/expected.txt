@@ -1,0 +1,8 @@
+error[LUS2020]: an entry is not written as the callee asks: `grow = grow` names the field twice: write `grow`
+ --> compiler/tests/modules/fail/a_field_written_as_its_own_name/main.lus:4:7
+  |
+4 | (new, grow = grow) = case.vec;   //~ ERROR LUS2020
+  |       ^^^^^^^^^^^
+  = entry: grow = grow
+  = rule: write `grow`
+1 error

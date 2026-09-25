@@ -1,0 +1,4 @@
+// An entry that binds a field under its own name is written as the bare
+// name. `grow = grow` says it twice, and LUS2020 says to write `grow`.
+
+(new, grow = grow) = case.vec;   //~ ERROR LUS2020

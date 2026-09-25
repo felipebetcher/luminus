@@ -1,0 +1,3 @@
+// The module the block binds.
+
+pub new = Type;

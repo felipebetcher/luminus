@@ -1,0 +1,8 @@
+// A pattern on a module in a block takes names as one at the top level
+// does. `nw` is no field of `vec`, so the entry is LUS1004, with `new` as
+// the closest name.
+
+size: Type = {
+    (nw = made) = case.vec;   //~ ERROR LUS1004
+    made
+};

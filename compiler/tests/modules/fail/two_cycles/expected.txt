@@ -1,15 +1,15 @@
-error[LUS1003]: modules form a cycle: `case.left_back` imports `case.left`, which reaches it again
- --> compiler/tests/modules/fail/two_cycles/left_back.lus:3:1
+error[LUS1003]: modules form a cycle: `case.left_back` reaches `case.left`, which reaches it again
+ --> compiler/tests/modules/fail/two_cycles/left_back.lus:3:8
   |
 3 | left = case.left;   //~ ERROR LUS1003
-  | ^^^^^^^^^^^^^^^^^
+  |        ^^^^^^^^^
   = cycle: case.left, case.left_back, case.left
 
-error[LUS1003]: modules form a cycle: `case.right_back` imports `case.right`, which reaches it again
- --> compiler/tests/modules/fail/two_cycles/right_back.lus:3:1
+error[LUS1003]: modules form a cycle: `case.right_back` reaches `case.right`, which reaches it again
+ --> compiler/tests/modules/fail/two_cycles/right_back.lus:3:9
   |
 3 | right = case.right;   //~ ERROR LUS1003
-  | ^^^^^^^^^^^^^^^^^^^
+  |         ^^^^^^^^^^
   = cycle: case.right, case.right_back, case.right
 not checked: case.left (imports case.left_back)
 not checked: case.left_back (imports case.left)

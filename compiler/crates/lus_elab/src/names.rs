@@ -9,15 +9,15 @@ use lus_core::ids::{CtorId, GlobalId, TypeConId};
 use lus_core::value::Value;
 use lus_diag::codes::{self};
 use lus_diag::diagnostic::{Data, Diagnostic};
-use lus_diag::span::Loc;
-use lus_syntax::ast::{Expr, ExprId, Ident};
+use lus_diag::span::{Loc, Span};
+use lus_syntax::ast::{ExprId, FieldPat, Ident, Pat, PatId};
 use lus_syntax::intern::Symbol;
 
 use crate::closest::closest;
-use crate::ctx::Ctx;
+use crate::ctx::{Ctx, FromModule, LocalKind};
 use crate::error::{Elab, ElabError, NotCheckedBecause};
 use crate::items::ItemRef;
-use crate::lookup::{Head, MemberError};
+use crate::lookup::{Head, MemberError, Scoped, module_of_path};
 use crate::session::ModuleId;
 
 /// What a name stands for.
@@ -68,12 +68,19 @@ pub fn resolve(ctx: &mut Ctx, name: Ident, expected: Option<&Value>) -> Elab<Res
     }
     // 2. The locals, the innermost first.
     if let Some(at) = ctx.lookup_local(name.sym) {
-        return Ok(Resolved::Local(at));
+        return match local_module_name(ctx, at) {
+            Some(FromModule::Global(global)) => Ok(Resolved::Global(global)),
+            Some(FromModule::Module(target)) => Err(module_has_no_type(ctx, name.span, target)),
+            None => Ok(Resolved::Local(at)),
+        };
     }
-    // 3. The top level, after locals have been checked.
+    // 3. The top level, after locals have been checked: the names of the
+    // file, then those of the prelude (`lang.md` 2.9).
     let module = ctx.module();
-    if let Some(item) = ctx.session().lookup(module, ctx.statement(), name.sym) {
-        return global_of(ctx, item);
+    match ctx.session().lookup(module, ctx.statement(), name.sym) {
+        Some(Head::Item(item)) => return global_of(ctx, item),
+        Some(Head::Module(target)) => return Err(module_has_no_type(ctx, name.span, target)),
+        None => {}
     }
     // 4. A constructor of some type whose constructors are visible here. In
     // `check` against a type that has constructors and not this one, the name
@@ -97,66 +104,83 @@ pub fn resolve(ctx: &mut Ctx, name: Ident, expected: Option<&Value>) -> Elab<Res
     Err(unknown(ctx, name))
 }
 
-/// What the head of a path reaches. An alias of an `import` is a module here,
-/// and only here.
+/// What a local a block bound from a module stands for, when it is one.
+fn local_module_name(ctx: &Ctx, at: usize) -> Option<FromModule> {
+    match ctx.local(at)?.kind {
+        LocalKind::FromModule(target) => Some(target),
+        _ => None,
+    }
+}
+
+/// What the head of a path reaches: a module, or whatever a bare name
+/// reaches.
 pub fn resolve_head(ctx: &mut Ctx, name: Ident) -> Elab<PathHead> {
     if let Some(at) = ctx.lookup_local(name.sym) {
-        return Ok(PathHead::Value(Resolved::Local(at)));
+        return Ok(match local_module_name(ctx, at) {
+            Some(FromModule::Module(target)) => PathHead::Module(target),
+            Some(FromModule::Global(global)) => PathHead::Value(Resolved::Global(global)),
+            None => PathHead::Value(Resolved::Local(at)),
+        });
     }
     let module = ctx.module();
-    match ctx.session().lookup_head(module, ctx.statement(), name.sym) {
+    match ctx.session().lookup(module, ctx.statement(), name.sym) {
         Some(Head::Module(target)) => Ok(PathHead::Module(target)),
         Some(Head::Item(item)) => Ok(PathHead::Value(global_of(ctx, item)?)),
         None => Err(unknown(ctx, name)),
     }
 }
 
-/// The module an expression of a path names, when it names one: an alias, or
-/// a path whose head is the name of a root and no name in scope, such as
-/// `std.vec` (`lang.md` 2.2). Anything else is a value, and `None`.
+/// The module an expression names, when it names one: a name bound to a
+/// module, a path from a root that nothing in scope hides, such as `std.vec`,
+/// or a field of a module that is itself a module (`lang.md` 2.9). Anything
+/// else is a value, and `None`.
 pub fn module_of(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<ModuleId>> {
-    match ctx.expr(expr) {
-        Expr::Name(name) => match resolve_head(ctx, name)? {
-            PathHead::Module(target) => Ok(Some(target)),
-            PathHead::Value(_) => Ok(None),
-        },
-        Expr::Path { .. } => {
-            let mut parts = Vec::new();
-            let mut at = expr;
-            let head = loop {
-                match ctx.expr(at) {
-                    Expr::Path { base, field } => {
-                        parts.push(field.sym);
-                        at = base;
-                    }
-                    Expr::Name(name) => break name,
-                    _ => return Ok(None),
-                }
+    let Some(ast) = ctx.ast() else {
+        return Ok(None);
+    };
+    let session = ctx.session();
+    let module = ctx.module();
+    let at = ctx.statement();
+    let locals = &*ctx;
+    let mut scoped = |sym: Symbol| {
+        if let Some(found) = locals.lookup_local(sym) {
+            return match local_module_name(locals, found) {
+                Some(FromModule::Module(target)) => Scoped::Module(target),
+                _ => Scoped::Value,
             };
-            if ctx.lookup_local(head.sym).is_some()
-                || ctx
-                    .session()
-                    .lookup(ctx.module(), ctx.statement(), head.sym)
-                    .is_some()
-            {
-                return Ok(None);
-            }
-            let mut written = ctx.text(head.sym).to_string();
-            for part in parts.iter().rev() {
-                written.push('.');
-                written.push_str(ctx.text(*part));
-            }
-            let Some(module) = ctx.session().module(ctx.module()) else {
-                return Ok(None);
-            };
-            Ok(module
-                .imports
-                .iter()
-                .find(|import| import.stmt.is_some() && import.module == written)
-                .and_then(|import| import.target))
         }
-        _ => Ok(None),
-    }
+        match session.in_file(module, at, sym) {
+            Some(Head::Module(target)) => Scoped::Module(target),
+            Some(Head::Item(_)) => Scoped::Value,
+            None => Scoped::Outside,
+        }
+    };
+    Ok(module_of_path(session, module, ast, expr, &mut scoped))
+}
+
+/// LUS1010: a module where a type is asked. A module has no type that can be
+/// written, so it stands only where no type is asked: the right side of a
+/// definition, the head of a path, the right side of a pattern (`lang.md`
+/// 2.9).
+pub fn module_has_no_type(ctx: &Ctx, span: Span, target: ModuleId) -> ElabError {
+    let session = ctx.session();
+    let module = session.name_of(target).to_string();
+    let loc = ctx.loc_of_span(span);
+    let path = session
+        .sources
+        .text(loc.file)
+        .get(span.range())
+        .unwrap_or_default()
+        .to_string();
+    ElabError::of(
+        Diagnostic::new(
+            codes::MODULE_WHERE_A_TYPE_IS_ASKED,
+            loc,
+            "a module has no type: bind it, or reach a field",
+        )
+        .with_data("path", Data::str(path))
+        .with_data("module", Data::str(module)),
+    )
 }
 
 /// The error of `.Name` where the type the place asks for has no constructor
@@ -182,30 +206,36 @@ pub fn no_constructor(ctx: &mut Ctx, name: Ident, expected: &Value) -> ElabError
     )
 }
 
-/// `module.name`: the `pub` item of that module.
+/// `module.name`: the `pub` name of that module, which is a field of it
+/// (`lang.md` 2.9).
 pub fn member(ctx: &mut Ctx, target: ModuleId, field: Ident) -> Elab<Resolved> {
     match ctx.session().member(target, field.sym) {
-        Ok(item) => global_of(ctx, item),
+        Ok(Head::Item(item)) => global_of(ctx, item),
+        Ok(Head::Module(module)) => Err(module_has_no_type(ctx, field.span, module)),
         Err(MemberError::Unknown { closest }) => {
             let text = ctx.text(field.sym).to_string();
-            let module = ctx.session().name_of(target).to_string();
+            let session = ctx.session();
+            let message = format!("`{}` has no `{text}`", session.short_name(target));
+            let module = session.name_of(target).to_string();
             let loc = ctx.loc_of_span(field.span);
-            Err(not_found(loc, &text, &module, closest))
+            Err(not_found(loc, message, &text, &module, closest))
         }
-        Err(MemberError::NotPub { item }) => {
+        Err(MemberError::NotPub { module, span }) => {
             let text = ctx.text(field.sym).to_string();
-            let module = ctx.session().name_of(target).to_string();
+            let owner = ctx.session().name_of(module).to_string();
             let loc = ctx.loc_of_span(field.span);
             let mut diagnostic = Diagnostic::new(
                 codes::NAME_NOT_PUB,
                 loc,
-                format!("`{text}` is not `pub` in `{module}`"),
+                format!("`{text}` is not `pub` in `{owner}`"),
             )
             .with_data("name", Data::str(text.clone()))
-            .with_data("module", Data::str(module));
-            if let Some(at) = item_loc(ctx, item) {
-                diagnostic =
-                    diagnostic.with_note(at, format!("`{text}` is defined here without `pub`"));
+            .with_data("module", Data::str(owner));
+            if let Some(file) = ctx.session().module(module).map(|found| found.file) {
+                diagnostic = diagnostic.with_note(
+                    Loc::new(file, span),
+                    format!("`{text}` is defined here without `pub`"),
+                );
             }
             Err(ElabError::of(diagnostic))
         }
@@ -215,25 +245,6 @@ pub fn member(ctx: &mut Ctx, target: ModuleId, field: Ident) -> Elab<Resolved> {
             name: field.sym,
         })),
     }
-}
-
-/// LUS1008: a bare name that only an `import` binds, which is a module and no
-/// value.
-pub fn module_as_value(ctx: &mut Ctx, name: Ident, target: ModuleId) -> ElabError {
-    let text = ctx.text(name.sym).to_string();
-    let module = ctx.session().name_of(target).to_string();
-    let loc = ctx.loc_of_span(name.span);
-    let mut diagnostic = Diagnostic::new(
-        codes::Code(1008),
-        loc,
-        format!("`{text}` is a module, not a value"),
-    )
-    .with_data("name", Data::str(text.clone()))
-    .with_data("module", Data::str(module));
-    if let Some(at) = import_loc(ctx, name.sym) {
-        diagnostic = diagnostic.with_note(at, format!("the `import` that makes `{text}` a module"));
-    }
-    ElabError::of(diagnostic)
 }
 
 /// The global an item declares. An item whose definition failed and that
@@ -310,27 +321,21 @@ fn ambiguous(ctx: &mut Ctx, name: Ident, types: &[TypeConId]) -> ElabError {
     )
 }
 
-/// LUS1004 for a bare name, or LUS1008 when the name is only a module.
+/// LUS1004 for a bare name.
 fn unknown(ctx: &mut Ctx, name: Ident) -> ElabError {
-    if let Some(target) = alias_of(ctx, name.sym) {
-        return module_as_value(ctx, name, target);
-    }
     let text = ctx.text(name.sym).to_string();
     let module = ctx.session().name_of(ctx.module()).to_string();
     let loc = ctx.loc_of_span(name.span);
     let near = near_names(ctx, &text);
-    not_found(loc, &text, &module, near)
+    let message = format!("`{text}` is not a name in scope");
+    not_found(loc, message, &text, &module, near)
 }
 
 /// LUS1004 with the near names, if there are any.
-fn not_found(loc: Loc, text: &str, module: &str, near: Vec<String>) -> ElabError {
-    let mut diagnostic = Diagnostic::new(
-        codes::UNKNOWN_NAME,
-        loc,
-        format!("`{text}` is not a name in scope"),
-    )
-    .with_data("name", Data::str(text))
-    .with_data("where", Data::str(module));
+fn not_found(loc: Loc, message: String, text: &str, module: &str, near: Vec<String>) -> ElabError {
+    let mut diagnostic = Diagnostic::new(codes::UNKNOWN_NAME, loc, message)
+        .with_data("name", Data::str(text))
+        .with_data("where", Data::str(module));
     if !near.is_empty() {
         diagnostic = diagnostic.with_data(
             "closest",
@@ -340,37 +345,9 @@ fn not_found(loc: Loc, text: &str, module: &str, near: Vec<String>) -> ElabError
     ElabError::of(diagnostic)
 }
 
-/// The module an alias of this file names, when the name is one.
-fn alias_of(ctx: &Ctx, sym: Symbol) -> Option<ModuleId> {
-    let module = ctx.session().module(ctx.module())?;
-    module
-        .imports
-        .iter()
-        .find(|import| import.alias == sym && import.stmt.is_some())
-        .and_then(|import| import.target)
-}
-
-/// Where the `import` that binds an alias is written.
-fn import_loc(ctx: &Ctx, sym: Symbol) -> Option<Loc> {
-    let module = ctx.session().module(ctx.module())?;
-    let import = module
-        .imports
-        .iter()
-        .find(|import| import.alias == sym && import.stmt.is_some())?;
-    let stmt = import.stmt?;
-    Some(ctx.loc_of_span(module.ast.stmt_span(stmt)))
-}
-
-/// Where an item of any module writes its name.
-fn item_loc(ctx: &Ctx, item: ItemRef) -> Option<Loc> {
-    let module = ctx.session().module(item.module)?;
-    let found = ctx.session().items(item.module).get(item.index as usize)?;
-    Some(Loc::new(module.file, found.name.span))
-}
-
 /// The names that are worth offering for one that was not found: the locals,
-/// the items of this file that are in scope, the names its imports bring in
-/// bare, and the `pub` items of the modules it imports without saying so.
+/// the names of this file that are in scope, and the `pub` names of the
+/// prelude and of the machine module.
 fn near_names(ctx: &Ctx, text: &str) -> Vec<String> {
     let mut candidates: Vec<String> = Vec::new();
     for local in ctx.locals() {
@@ -385,27 +362,113 @@ fn near_names(ctx: &Ctx, text: &str) -> Vec<String> {
             candidates.push(session.interner.get(item.name.sym).to_string());
         }
     }
-    for (name, _) in session.bare_imports(ctx.module()) {
-        candidates.push(session.interner.get(name.sym).to_string());
+    for bound in session.bound(ctx.module()) {
+        if at > bound.in_scope_after {
+            candidates.push(session.interner.get(bound.name.sym).to_string());
+        }
     }
-    if let Some(module) = session.module(ctx.module()) {
-        for import in &module.imports {
-            // The two silent imports are the ones with no statement.
-            if import.stmt.is_some() {
-                continue;
-            }
-            let Some(target) = import.target else {
-                continue;
-            };
-            for item in session.items(target) {
-                if item.is_pub {
-                    candidates.push(session.interner.get(item.name.sym).to_string());
-                }
-            }
+    for target in session.silent_modules(ctx.module()) {
+        for name in session.pub_names(target) {
+            candidates.push(session.interner.get(name).to_string());
         }
     }
     candidates.sort();
     candidates.dedup();
     let borrowed: Vec<&str> = candidates.iter().map(String::as_str).collect();
     closest(text, &borrowed)
+}
+
+/// A binding in a block whose value is a module: a name binds the module,
+/// and a tuple pattern takes fields of it by name, in any order (`lang.md`
+/// 2.9). Any other pattern asks the module for a type.
+pub fn bind_module(ctx: &mut Ctx, pat: PatId, value: ExprId, target: ModuleId) -> Elab<()> {
+    match ctx.pat(pat) {
+        Pat::Name(name) => {
+            let text = ctx.name(name.sym);
+            ctx.push_from_module(name.sym, text, FromModule::Module(target));
+            Ok(())
+        }
+        Pat::Tuple(fields) => {
+            let fields = ctx
+                .ast()
+                .map_or_else(Vec::new, |ast| ast.field_pats(fields).to_vec());
+            let alone = fields.len() == 1;
+            for field in fields {
+                let (label, bound) = module_entry(ctx, &field, alone)?;
+                let taken = match ctx.session().member(target, label.sym) {
+                    Ok(Head::Module(module)) => FromModule::Module(module),
+                    Ok(Head::Item(item)) => match global_of(ctx, item)? {
+                        Resolved::Global(global) => FromModule::Global(global),
+                        _ => continue,
+                    },
+                    Err(_) => {
+                        // `member` says why, with the errors of a path.
+                        member(ctx, target, label)?;
+                        continue;
+                    }
+                };
+                let text = ctx.name(bound.sym);
+                ctx.push_from_module(bound.sym, text, taken);
+            }
+            Ok(())
+        }
+        _ => {
+            let span = ctx
+                .ast()
+                .map_or_else(|| Span::empty(0), |ast| ast.expr_span(value));
+            Err(module_has_no_type(ctx, span, target))
+        }
+    }
+}
+
+/// The field an entry of a pattern on a module names and the name it binds
+/// it as. Every field is named and bound to a name: `name`, or
+/// `name = other`; `name = name` written out is LUS2020 (`lang.md` 2.9), but
+/// for the one entry of a pattern, `alone`, where `(name)` would be a
+/// grouping.
+fn module_entry(ctx: &Ctx, field: &FieldPat, alone: bool) -> Elab<(Ident, Ident)> {
+    let pat = ctx.pat(field.pat);
+    let span = ctx
+        .ast()
+        .map_or_else(|| Span::empty(0), |ast| ast.pat_span(field.pat));
+    match (field.name, pat) {
+        (None, Pat::Name(name)) => Ok((name, name)),
+        (Some(label), Pat::Name(name)) if label.sym == name.sym && !alone => {
+            let text = ctx.text(name.sym).to_string();
+            Err(entry_error(
+                ctx,
+                label.span.join(name.span),
+                format!("`{text} = {text}` names the field twice: write `{text}`"),
+                format!("write `{text}`"),
+            ))
+        }
+        (Some(label), Pat::Name(name)) => Ok((label, name)),
+        (Some(label), Pat::Wildcard) => {
+            let text = ctx.text(label.sym).to_string();
+            Err(entry_error(
+                ctx,
+                label.span.join(span),
+                format!("`{text} = _` binds nothing: leave it out"),
+                "leave it out".to_string(),
+            ))
+        }
+        _ => Err(entry_error(
+            ctx,
+            span,
+            "a field of a module is taken by its name: write `name` or `name = other`".to_string(),
+            "write `name` or `name = other`".to_string(),
+        )),
+    }
+}
+
+/// LUS2020 at an entry of a pattern on a module.
+fn entry_error(ctx: &Ctx, span: Span, message: String, rule: String) -> ElabError {
+    ElabError::of(
+        Diagnostic::new(
+            codes::ENTRY_NOT_WRITTEN_AS_ASKED,
+            ctx.loc_of_span(span),
+            message,
+        )
+        .with_data("rule", Data::str(rule)),
+    )
 }

@@ -568,17 +568,16 @@ fn check_path(
     check_against(ctx, term, &found, expected, origin)
 }
 
-/// LUS9001 when a path names a whole module, `std.vec`, which is a value
-/// the checker does not read yet.
+/// LUS1010 when a path names a whole module, `std.vec`, where a type is
+/// asked: a module stands only where no type is asked (`lang.md` 2.9).
 fn module_as_value(ctx: &mut Ctx, expr: ExprId) -> Elab<()> {
-    if names::module_of(ctx, expr)?.is_none() {
+    let Some(target) = names::module_of(ctx, expr)? else {
         return Ok(());
-    }
-    Err(ElabError::not_implemented(
-        ctx.expr_loc(expr),
-        "a module as a value",
-        "M1",
-    ))
+    };
+    let span = ctx
+        .ast()
+        .map_or_else(|| lus_diag::span::Span::empty(0), |ast| ast.expr_span(expr));
+    Err(names::module_has_no_type(ctx, span, target))
 }
 
 /// The type of a global, as a value. It is closed, so it is read in no

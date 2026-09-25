@@ -1,0 +1,3 @@
+// The module `lib` exports.
+
+pub new = Type;

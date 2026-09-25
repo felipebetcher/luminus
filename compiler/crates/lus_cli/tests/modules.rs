@@ -29,22 +29,9 @@ type Found = (String, u32, String);
 /// empty `machine.lus`.
 const LIB: &str = "compiler/tests/modules/lib";
 
-/// The cases skipped until the checker takes a module as a value (`lang.md`
-/// 2.9), by their folder under `compiler/tests/modules/`.
-const LATER: &[&str] = &[
-    "fail/file_missing_in_a_folder",            // M1
-    "fail/module_not_found",                    // M1
-    "fail/name_from_a_module_and_a_definition", // M1
-    "fail/name_is_not_pub",                     // M1
-    "fail/one_name_from_two_modules",           // M1
-    "fail/two_modules_one_name",                // M1
-    "fail/unknown_name_with_a_close_one",       // M1
-    "fail/unknown_name_with_no_close_one",      // M1
-    "ok/diamond",                               // M1
-    "ok/module_bound_over_a_prelude_name",      // M1
-    "ok/module_path",                           // M1
-    "ok/names_from_a_module_used",              // M1
-];
+/// The cases skipped until the checker has what they need, by their folder
+/// under `compiler/tests/modules/`.
+const LATER: &[&str] = &[];
 
 #[test]
 fn every_later_entry_names_a_case() {
@@ -61,11 +48,12 @@ fn every_later_entry_names_a_case() {
     }
 }
 
-/// Every module and name error code (`lang.md` section 8) except LUS1008: a
-/// module used as a value needs the type checker, which this suite does not
-/// run.
+/// Every module and name error code of `lang.md` section 8 that a file can
+/// raise. LUS1012 is a label's, which `compiler/tests/elab/` covers, and
+/// LUS1013 is an error of the command line, which `cli.rs` covers.
 const CODES: &[&str] = &[
-    "LUS1001", "LUS1002", "LUS1003", "LUS1004", "LUS1005", "LUS1006", "LUS1007", "LUS1009",
+    "LUS1002", "LUS1003", "LUS1004", "LUS1005", "LUS1006", "LUS1007", "LUS1009", "LUS1010",
+    "LUS1011",
 ];
 
 #[test]
@@ -127,7 +115,6 @@ fn every_ok_case_prints_nothing_and_exits_with_zero() {
 }
 
 #[test]
-#[ignore = "LATER: M1"]
 fn every_module_and_name_error_code_has_a_failing_case() {
     let mut found = BTreeSet::new();
     for case in cases("fail") {
@@ -147,7 +134,6 @@ fn every_module_and_name_error_code_has_a_failing_case() {
 }
 
 #[test]
-#[ignore = "LATER: M1"]
 fn a_module_that_was_not_checked_is_reported_in_both_forms() {
     let case = repo_root().join("compiler/tests/modules/fail/syntax_error_two_imports_away");
 
@@ -162,8 +148,8 @@ fn a_module_that_was_not_checked_is_reported_in_both_forms() {
     assert_eq!(
         lines,
         vec![
-            "not checked: middle (imports broken)",
-            "not checked: main (imports middle)",
+            "not checked: case.middle (imports case.broken)",
+            "not checked: case.main (imports case.middle)",
         ],
         "{out}"
     );
@@ -187,17 +173,20 @@ fn a_module_that_was_not_checked_is_reported_in_both_forms() {
             value["because"].as_str().unwrap_or_default()
         ));
     }
-    assert_eq!(objects, vec!["middle broken", "main middle"], "{out}");
+    assert_eq!(
+        objects,
+        vec!["case.middle case.broken", "case.main case.middle"],
+        "{out}"
+    );
 }
 
 #[test]
-#[ignore = "LATER: M1"]
 fn a_file_that_imports_itself_says_so_in_the_text_form_only() {
     let case = repo_root().join("compiler/tests/modules/fail/cycle_of_one");
 
     let (_, out, _) = check(&case, &[]);
     assert!(
-        out.contains("not checked: main (imports itself)\n"),
+        out.contains("not checked: case.main (imports itself)\n"),
         "{out}"
     );
 
@@ -210,8 +199,8 @@ fn a_file_that_imports_itself_says_so_in_the_text_form_only() {
         .unwrap_or_default();
     let value: serde_json::Value =
         serde_json::from_str(object).unwrap_or_else(|error| panic!("{object}: {error}"));
-    assert_eq!(value["not_checked"].as_str(), Some("main"), "{object}");
-    assert_eq!(value["because"].as_str(), Some("main"), "{object}");
+    assert_eq!(value["not_checked"].as_str(), Some("case.main"), "{object}");
+    assert_eq!(value["because"].as_str(), Some("case.main"), "{object}");
 }
 
 #[test]
@@ -228,7 +217,6 @@ fn an_input_that_cannot_be_read_gives_one_line_and_status_two() {
 }
 
 #[test]
-#[ignore = "LATER: M1"]
 fn the_modules_of_the_library_are_the_corpus_snapshot() {
     let (status, out, err) = library(&["dump", "modules"]);
     assert_eq!(status, 0, "{err}");
@@ -238,9 +226,12 @@ fn the_modules_of_the_library_are_the_corpus_snapshot() {
         .lines()
         .filter_map(|line| line.strip_prefix("module "))
         .collect();
-    assert_eq!(heads.len(), 11, "{heads:?}");
-    assert_eq!(heads.first().copied(), Some("prelude"), "{heads:?}");
-    assert_eq!(heads.get(1).copied(), Some("machine"), "{heads:?}");
+    assert_eq!(heads.len(), 9, "{heads:?}");
+    assert_eq!(heads.first().copied(), Some("std.prelude"), "{heads:?}");
+    assert_eq!(heads.get(1).copied(), Some("std.machine"), "{heads:?}");
+    // The roots come first, by name.
+    let roots = out.lines().filter(|line| line.starts_with("root ")).count();
+    assert_eq!(roots, 2, "{out}");
 
     snapshot(&repo_root().join("compiler/tests/corpus/modules.txt"), &out);
 }
@@ -332,14 +323,19 @@ fn check(case: &Path, before: &[&str]) -> (u8, String, String) {
     call(&borrowed)
 }
 
-/// Runs a command over the library: `--root std=std std examples`,
-/// the run whose `dump modules` output the corpus snapshot holds, from the
-/// repository root.
+/// Runs a command over the library: `--root std=std --root
+/// examples=examples std examples`, the run whose `dump modules` output the
+/// corpus snapshot holds, from the repository root.
 fn library(before: &[&str]) -> (u8, String, String) {
     let root = repo_root();
     let mut args: Vec<String> = before.iter().map(|arg| (*arg).to_string()).collect();
     args.push("--root".to_string());
     args.push(format!("std={}", root.join("std").to_string_lossy()));
+    args.push("--root".to_string());
+    args.push(format!(
+        "examples={}",
+        root.join("examples").to_string_lossy()
+    ));
     args.push(root.join("std").to_string_lossy().into_owned());
     args.push(root.join("examples").to_string_lossy().into_owned());
     let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();

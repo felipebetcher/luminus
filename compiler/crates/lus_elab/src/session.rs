@@ -6,11 +6,12 @@ use std::num::NonZeroU32;
 
 use lus_diag::diagnostic::{Diagnostic, sort};
 use lus_diag::source::SourceMap;
-use lus_diag::span::FileId;
-use lus_syntax::ast::{Ast, Ident, StmtId};
-use lus_syntax::intern::{Interner, Symbol};
+use lus_diag::span::{FileId, Span};
+use lus_syntax::ast::{Ast, ExprId, Ident, StmtId};
+use lus_syntax::intern::Interner;
 
-use crate::items::{Item, ItemRef};
+use crate::items::Item;
+use crate::lookup::Head;
 
 /// One module of a run. The index into the modules of the session is the
 /// number minus one, so an `Option<ModuleId>` is still four bytes.
@@ -40,56 +41,75 @@ pub enum ModuleState {
     /// The file has a syntax error, so the module has no item and is not
     /// checked.
     SyntaxErrors,
-    /// The module is not checked because of something it imports.
+    /// The module is not checked because of a module it reaches.
     NotChecked {
-        /// The first import, in source order, that is the reason.
+        /// The first module it reaches, in source order, that is the reason.
         because: Because,
     },
 }
 
-/// Why a module is not checked: the import that is the reason, which is a
-/// module of the run or a module that no root has.
+/// Why a module is not checked: the module it reaches that is the reason,
+/// which is a module of the run or a path that reaches no file.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Because {
-    /// The import names a module of the run: it has a syntax error, it is not
-    /// checked itself, or it is on a cycle.
+    /// A module of the run: it has a syntax error, it is not checked itself,
+    /// or it is on a cycle.
     Module(ModuleId),
-    /// The import names a module that no root has, with the name as it was
-    /// written.
+    /// A path that reaches no file, as it was written up to the name that
+    /// was not found.
     NotFound(String),
 }
 
 /// One module a module reaches by a path whose head is the name of a root,
-/// or one of the two that every module imports without saying so.
+/// or one of the two that every module has in scope without saying so.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Import {
-    /// The top-level statement the path is written in, or `None` for the
-    /// silent `std.prelude` and `std.machine`.
+    /// The first top-level statement a path to the module is written in, or
+    /// `None` for the silent `std.prelude` and `std.machine`.
     pub stmt: Option<StmtId>,
-    /// The whole path as one name, such as `std.vec`, which no name of the
-    /// source can be, so that it binds nothing bare.
-    pub alias: Symbol,
-    /// The module the path names, such as `std.vec`.
+    /// Where that first path is written, or `None` for a silent one.
+    pub span: Option<Span>,
+    /// The module as the path writes it, such as `std.vec`. For a path that
+    /// reaches no file it is the path up to the name that was not found.
     pub module: String,
-    /// The module it names, or `None` when no root has it.
+    /// Every path of the file that names this module, as the expression of
+    /// its module part: `std.vec` in `std.vec.push`.
+    pub exprs: Vec<ExprId>,
+    /// The module it names, or `None` when the path reaches no file.
     pub target: Option<ModuleId>,
+}
+
+/// A name a module binds that is no item: a module bound by a definition,
+/// `vec = std.vec;`, or a name a pattern on a module takes,
+/// `(Ptr, read = rd) = std.memory;` (`lang.md` 2.9).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Bound {
+    /// The name the file binds, where it is written.
+    pub name: Ident,
+    /// True when the file exports it.
+    pub is_pub: bool,
+    /// What the name stands for: an item of another module, or a module.
+    pub target: Head,
+    /// The top-level statement that binds it.
+    pub definition: StmtId,
+    /// The index of that statement: the name is in scope after it.
+    pub in_scope_after: u32,
 }
 
 /// One module of a run: one file, its tree, and what it imports.
 pub struct Module {
     /// Its own id, which is its place in the session.
     pub id: ModuleId,
-    /// The name it is imported by, such as `std.vec`.
+    /// The name a path reaches it by, such as `std.vec`: the name of the
+    /// deepest root that holds its file, then its path below that root.
     pub name: String,
-    /// The last name of its path, which is what an import binds.
-    pub alias: Symbol,
     /// Its file in the source map, whose path is the one the run prints.
     pub file: FileId,
     /// Its tree, whatever the file held.
     pub ast: Ast,
     /// What the checker will do with it.
     pub state: ModuleState,
-    /// What it imports, in source order, the two silent ones first.
+    /// The modules it reaches, in source order, the two silent ones first.
     pub imports: Vec<Import>,
 }
 
@@ -116,11 +136,14 @@ pub struct Session {
     pub(crate) by_file: BTreeMap<FileId, ModuleId>,
     pub(crate) by_name: BTreeMap<String, ModuleId>,
     pub(crate) input_errors: Vec<InputError>,
+    /// The roots of the run, each as its name and its directory as it was
+    /// given, in the order they were given.
+    pub(crate) roots: Vec<(String, String)>,
     /// The items of each module, by the index of the module.
     items: Vec<Vec<Item>>,
-    /// The names the import lists of each module bring in bare, by the index
-    /// of the module.
-    bare_imports: Vec<Vec<(Ident, ItemRef)>>,
+    /// The names each module binds that are no item, by the index of the
+    /// module.
+    bound: Vec<Vec<Bound>>,
 }
 
 impl Session {
@@ -147,12 +170,10 @@ impl Session {
 
     /// The first module of that name, in the order of the modules.
     ///
-    /// A run may hold two modules of one name, because it may check two
-    /// programs at once: `--root r1 --root r2 r1/m.lus r2/a.lus` with an
-    /// `r1/a.lus` and an `r2/a.lus` has two modules `a`, one for each program.
-    /// That is no error. An import is never resolved by this: it goes through
-    /// the roots and the identity of the file it lands on, so each program
-    /// reaches its own.
+    /// Two files under no root may have one name, `a/x.lus` and `b/x.lus`;
+    /// no path reaches either, so that is no error. A path is never resolved
+    /// by this: it goes through the roots and the identity of the file it
+    /// lands on.
     pub fn module_by_name(&self, name: &str) -> Option<ModuleId> {
         self.by_name.get(name).copied()
     }
@@ -160,6 +181,14 @@ impl Session {
     /// The name of a module, or the empty text for an id of another session.
     pub fn name_of(&self, id: ModuleId) -> &str {
         self.module(id).map_or("", |module| module.name.as_str())
+    }
+
+    /// The last name of a module, which is what a message puts before the
+    /// name of one of its definitions: `vec.Vec` for `Vec` of `std.vec`
+    /// (`lang.md` 2.9).
+    pub fn short_name(&self, id: ModuleId) -> &str {
+        let name = self.name_of(id);
+        name.rsplit('.').next().unwrap_or(name)
     }
 
     /// The path the run prints for a module.
@@ -177,35 +206,36 @@ impl Session {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// The names the import lists of a module bring in bare, in source order,
-    /// each with the item of another module it stands for.
-    pub fn bare_imports(&self, module: ModuleId) -> &[(Ident, ItemRef)] {
-        self.bare_imports
+    /// The names a module binds that are no item, in source order: the
+    /// modules its definitions bind and the names its patterns take.
+    pub fn bound(&self, module: ModuleId) -> &[Bound] {
+        self.bound
             .get(module.index() as usize)
             .map_or(&[], Vec::as_slice)
     }
 
-    /// Gives a module its items and its bare names. A module that was given
-    /// them already keeps the new ones.
-    pub(crate) fn set_items(
-        &mut self,
-        module: ModuleId,
-        items: Vec<Item>,
-        bare: Vec<(Ident, ItemRef)>,
-    ) {
+    /// The roots of the run, each as its name and its directory, in the order
+    /// they were given.
+    pub fn roots(&self) -> &[(String, String)] {
+        &self.roots
+    }
+
+    /// Gives a module its items and the names it binds that are no item. A
+    /// module that was given them already keeps the new ones.
+    pub(crate) fn set_items(&mut self, module: ModuleId, items: Vec<Item>, bound: Vec<Bound>) {
         let at = module.index() as usize;
         let count = at.saturating_add(1);
         if self.items.len() < count {
             self.items.resize_with(count, Vec::new);
         }
-        if self.bare_imports.len() < count {
-            self.bare_imports.resize_with(count, Vec::new);
+        if self.bound.len() < count {
+            self.bound.resize_with(count, Vec::new);
         }
         if let Some(slot) = self.items.get_mut(at) {
             *slot = items;
         }
-        if let Some(slot) = self.bare_imports.get_mut(at) {
-            *slot = bare;
+        if let Some(slot) = self.bound.get_mut(at) {
+            *slot = bound;
         }
     }
 

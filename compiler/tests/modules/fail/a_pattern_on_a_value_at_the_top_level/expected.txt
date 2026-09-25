@@ -1,0 +1,9 @@
+error[LUS0005]: a statement that is not allowed here: a pattern binding at the top level takes names from a module
+ --> compiler/tests/modules/fail/a_pattern_on_a_value_at_the_top_level/main.lus:7:1
+  |
+7 | (first, second) = pair;   //~ ERROR LUS0005
+  | ^^^^^^^^^^^^^^^^^^^^^^^
+  = what: a pattern binding on a value
+note: bind a module, or take the value apart inside a body
+ --> compiler/tests/modules/fail/a_pattern_on_a_value_at_the_top_level/main.lus:7:1
+1 error

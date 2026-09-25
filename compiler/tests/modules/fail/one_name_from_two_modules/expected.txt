@@ -1,16 +1,9 @@
-error[LUS9001]: this compiler cannot check this yet: not implemented yet: the names of a module bound by a pattern (M1)
- --> compiler/tests/modules/fail/one_name_from_two_modules/main.lus:5:1
-  |
-5 | (size, first) = case.one;
-  | ^^^^^^^^^^^^^
-  = what: the names of a module bound by a pattern
-  = owed_by: M1
-
-error[LUS9001]: this compiler cannot check this yet: not implemented yet: the names of a module bound by a pattern (M1)
- --> compiler/tests/modules/fail/one_name_from_two_modules/main.lus:6:1
+error[LUS1007]: a name is defined twice: `size` is defined twice
+ --> compiler/tests/modules/fail/one_name_from_two_modules/main.lus:6:2
   |
 6 | (size, second) = case.two;   //~ ERROR LUS1007
-  | ^^^^^^^^^^^^^^
-  = what: the names of a module bound by a pattern
-  = owed_by: M1
-2 errors
+  |  ^^^^
+  = name: size
+note: the first is here
+ --> compiler/tests/modules/fail/one_name_from_two_modules/main.lus:5:2
+1 error

@@ -504,7 +504,7 @@ fn main_of_hello_is_total() {
 }
 
 #[test]
-#[ignore = "LATER: M1"]
+#[ignore = "LATER: B3"]
 fn a_lambda_and_a_local_function_take_the_answer_of_their_definition() {
     let text = r#"
 import effects (World, puts);

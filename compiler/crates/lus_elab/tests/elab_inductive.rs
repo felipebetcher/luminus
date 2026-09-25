@@ -596,7 +596,7 @@ fn a_type_with_no_parameters_that_is_called_is_no_function() {
 // ---- visibility ------------------------------------------------------------
 
 #[test]
-#[ignore = "LATER: M1"]
+#[ignore = "LATER: E2"]
 fn a_constructor_that_is_not_pub_is_not_seen_from_another_module() {
     let files = &[
         (

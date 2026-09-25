@@ -277,7 +277,7 @@ fn ops(program: &Program) -> Vec<Op> {
 }
 
 #[test]
-#[ignore = "LATER: M1"]
+#[ignore = "LATER: B3"]
 fn a_program_of_the_suite_counts_its_functions_by_name() {
     let Ok(program) = lower_case("a_generic_at_two_types") else {
         panic!("a_generic_at_two_types does not lower");

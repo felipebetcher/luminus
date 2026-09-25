@@ -1,0 +1,7 @@
+// `make` is `pub` and its type mentions `Secret`, which is not: a client
+// could hold a value whose type it can never name. LUS1011 is at the `pub`
+// definition, and its note at the private one.
+
+Secret = type { Hidden };
+
+pub make: Secret = .Hidden;   //~ ERROR LUS1011

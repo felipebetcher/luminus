@@ -654,7 +654,7 @@ fn a_binding_marked_erased_does_not_exist() {
 }
 
 #[test]
-#[ignore = "LATER: M1"]
+#[ignore = "LATER: B3"]
 fn the_matches_of_pop_are_a_switch_nothing_and_one_of() {
     with_run(EVERYTHING, None, |lib| {
         let found = found_in(lib, "chain", "pop");

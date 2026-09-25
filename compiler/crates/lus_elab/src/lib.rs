@@ -2,9 +2,9 @@
 //! orders them, and reports the errors of phase 1.
 //!
 //! [`graph::load`] reads the files and builds the [`session::Session`]: every
-//! module in the order of `lang.md` section 8, with its tree, what it imports
-//! and whether it will be checked. The bodies of definitions are not looked at
-//! here.
+//! module in the order of `lang.md` section 8, with its tree, the modules it
+//! reaches and whether it will be checked. The bodies of definitions are not
+//! looked at here.
 //!
 //! [`top::elaborate`] is phase 2: it walks those modules and turns every item
 //! into a core term, with every implicit argument and every conversion
@@ -42,6 +42,8 @@ pub mod operator;
 pub mod passes;
 pub mod path;
 pub mod pattern;
+pub mod pub_signature;
+mod root_paths;
 pub mod session;
 pub mod top;
 pub mod tuple;
@@ -51,10 +53,10 @@ pub use ctx::{Ctx, Local, LocalKind, Opened, OpenedField, Position, SelfFunction
 pub use error::{Elab, ElabError, NotCheckedBecause};
 pub use expr::{check, infer};
 pub use files::{DiskFiles, Files, ReadError};
-pub use graph::load;
+pub use graph::{RootClash, load, root_clash};
 pub use holes::{Decide, FoundHole, ReportedHole};
 pub use items::collect;
-pub use session::{Because, Import, Module, ModuleId, ModuleState, Session};
+pub use session::{Because, Bound, Import, Module, ModuleId, ModuleState, Session};
 pub use top::{Elaboration, NotChecked, elaborate};
 
 #[cfg(test)]

@@ -18,16 +18,17 @@ mod output;
 use std::io::Write;
 
 use lus_core::ids::GlobalId;
+use lus_diag::codes;
 use lus_diag::diagnostic::{Diagnostic, sort};
 use lus_diag::source::SourceMap;
 use lus_elab::top::{Elaboration, elaborate};
-use lus_elab::{DiskFiles, ModuleState, Session, collect, load};
+use lus_elab::{DiskFiles, ModuleState, Session, collect, load, root_clash};
 use lus_syntax::intern::Interner;
 use lus_syntax::lexer::lex;
 use lus_syntax::parser::parse;
 use lus_syntax::print::print_ast;
 
-use crate::args::{Check, Command, Dump, Format};
+use crate::args::{Check, Command, Dump, Format, Root};
 use crate::output::NotChecked;
 
 /// The ten lines of the usage, printed on a wrong use.
@@ -154,6 +155,9 @@ fn panic_reason(panic: &(dyn std::any::Any + Send)) -> String {
 
 /// One command, on the thread that has the stack for it.
 fn work(command: Command, settings: Settings, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    if let Some(status) = refuse_roots(roots_of(&command), err) {
+        return status;
+    }
     match command {
         Command::Check(check) => check_files(&check, settings, out, err),
         Command::Build(what) => build::build(&what, &settings, err),
@@ -171,6 +175,40 @@ fn work(command: Command, settings: Settings, out: &mut dyn Write, err: &mut dyn
         // The version needs no thread and `run` has printed it already.
         Command::Version => 0,
     }
+}
+
+/// The roots a command was given. The dumps of one file read no root.
+fn roots_of(command: &Command) -> &[Root] {
+    match command {
+        Command::Check(check) => &check.roots,
+        Command::Build(what) => &what.program.roots,
+        Command::Run(entry) | Command::Dump(Dump::Rir(entry)) => &entry.roots,
+        Command::Dump(
+            Dump::Modules { roots, .. } | Dump::Core { roots, .. } | Dump::Holes { roots, .. },
+        ) => roots,
+        Command::Dump(Dump::Tokens(_) | Dump::Ast(_)) | Command::Version => &[],
+    }
+}
+
+/// LUS1013 when two roots have one name or one directory: a path from a root
+/// has to say which directory it means (`lang.md` 2.9). It is an error of the
+/// command line, so the run ends there with the status of a wrong use.
+fn refuse_roots(roots: &[Root], err: &mut dyn Write) -> Option<u8> {
+    let clash = root_clash(&DiskFiles, roots)?;
+    let shown = |at: usize| {
+        roots
+            .get(at)
+            .map_or_else(String::new, |(name, dir)| format!("`--root {name}={dir}`"))
+    };
+    let _ = writeln!(
+        err,
+        "error[{}]: {}: {} and {}",
+        codes::ROOTS_CLASH,
+        codes::title(codes::ROOTS_CLASH),
+        shown(clash.first),
+        shown(clash.second)
+    );
+    Some(2)
 }
 
 /// Prints the usage and gives the exit status of a wrong use.

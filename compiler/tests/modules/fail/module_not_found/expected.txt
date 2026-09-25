@@ -1,9 +1,10 @@
-error[LUS1002]: a module is not found: no root has `case/missing.lus`
+error[LUS1002]: a path from a root reaches no file: `case` has no `missing`
  --> compiler/tests/modules/fail/module_not_found/main.lus:5:11
   |
 5 | missing = case.missing;   //~ ERROR LUS1002
   |           ^^^^^^^^^^^^
-  = module: case.missing
-  = tried: compiler/tests/modules/fail/module_not_found/missing.lus
+  = path: case.missing
+  = name: missing
+  = directory: compiler/tests/modules/fail/module_not_found
 not checked: case.main (imports case.missing)
 1 error

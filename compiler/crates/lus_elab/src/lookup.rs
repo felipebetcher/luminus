@@ -1,82 +1,100 @@
-//! What a name at the top level of a module reaches.
+//! What a name at the top level of a module reaches (`lang.md` 2.9).
 //!
-//! A bare name is looked for among the items of the module that are in scope,
-//! then among the names its imports bring in bare, then in `prelude` and
-//! `machine`. At the head of a path the aliases of the module come between the
-//! second step and the third, so `import add;` makes `add.x` the module while
-//! a bare `add` is still the name of the prelude.
+//! A name is looked for among the names of the file that are in scope, its
+//! items and the names it binds from modules, then among the `pub` names of
+//! `std.prelude` and `std.machine`. So a definition of the file, or a name
+//! bound from a module, hides a name of the prelude. The name of a root is
+//! outside every file too, and it is only ever the head of a path, which
+//! [`module_of_path`] reads.
 
+use lus_diag::span::Span;
+use lus_syntax::ast::{Ast, ExprId};
 use lus_syntax::intern::Symbol;
 
 use crate::closest::closest;
 use crate::items::ItemRef;
+use crate::root_paths::names_of_path;
 use crate::session::{ModuleId, ModuleState, Session};
 
-/// What the head `a` of a path `a.b` is.
+/// What a name stands for at the top level: an item, or a module.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Head {
-    /// A name of this run, which the field after the dot is taken from.
+    /// An item of this run, which is a value.
     Item(ItemRef),
-    /// A module, which the name after the dot is a `pub` item of.
+    /// A module, whose `pub` names are its fields.
     Module(ModuleId),
 }
 
-/// Why `alias.name` reaches no item.
+/// Why `module.name` reaches nothing.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum MemberError {
-    /// The module has no item of that name, with the near names it has.
+    /// The module has no name of that kind, with the near names it has.
     Unknown {
         /// At most three `pub` names within edit distance 2, by distance and
         /// then by bytes.
         closest: Vec<String>,
     },
-    /// The module has the item and does not export it.
+    /// The module has the name and does not export it.
     NotPub {
-        /// The item that is not `pub`.
-        item: ItemRef,
+        /// The module that has it.
+        module: ModuleId,
+        /// Where that module writes the name.
+        span: Span,
     },
-    /// The module has no item at all: its file has a syntax error, or it was
+    /// The module has no name at all: its file has a syntax error, or it was
     /// not checked. The elaborator reports nothing for it, since the cause
     /// was reported already, and the definition that asked is listed as not
     /// checked.
     NotChecked,
 }
 
+/// What a name of the file is at a place, as far as a path is concerned.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Scoped {
+    /// A name of the file, or a local, bound to a module.
+    Module(ModuleId),
+    /// A name of the file, or a local, bound to a value. It hides a root.
+    Value,
+    /// No name of the file or of the scope: a root or a name of the prelude.
+    Outside,
+}
+
 impl Session {
-    /// The item a bare name reaches at the top-level statement `at` of a
-    /// module: an item of the module that is in scope, a name an import
-    /// brought in bare, or a `pub` item of `prelude` or of `machine`.
+    /// What a name reaches at the top-level statement `at` of a module: a
+    /// name of the file that is in scope, or else a `pub` name of
+    /// `std.prelude` or of `std.machine`.
     ///
-    /// It needs no case for a module that was not checked: such a module
-    /// brings no name in bare, and a module that imports one is itself not
-    /// checked, so nothing asks.
-    pub fn lookup(&self, module: ModuleId, at: u32, name: Symbol) -> Option<ItemRef> {
-        self.top_or_bare(module, at, name)
+    /// It needs no case for a module that was not checked: such a module has
+    /// no name, and a module that reaches one is itself not checked, so
+    /// nothing asks.
+    pub fn lookup(&self, module: ModuleId, at: u32, name: Symbol) -> Option<Head> {
+        self.in_file(module, at, name)
             .or_else(|| self.silent(module, name))
     }
 
-    /// What the head of a path reaches: the same as [`Session::lookup`], with
-    /// the aliases of the module between the bare names and the prelude, and
-    /// with no case for a module that was not checked either.
-    pub fn lookup_head(&self, module: ModuleId, at: u32, name: Symbol) -> Option<Head> {
-        if let Some(item) = self.top_or_bare(module, at, name) {
-            return Some(Head::Item(item));
-        }
-        let found = self.module(module)?;
-        for import in &found.imports {
-            if import.alias == name
-                && let Some(target) = import.target
-            {
-                return Some(Head::Module(target));
+    /// The name of the file that is in scope at the top-level statement `at`:
+    /// an item, or a name the file binds from a module. Nothing at the top
+    /// level is in scope before it is written (`lang.md` 2.2).
+    pub fn in_file(&self, module: ModuleId, at: u32, name: Symbol) -> Option<Head> {
+        for (index, item) in self.items(module).iter().enumerate() {
+            if item.name.sym == name && at > item.in_scope_after {
+                return Some(Head::Item(ItemRef {
+                    module,
+                    index: u32::try_from(index).unwrap_or(u32::MAX),
+                }));
             }
         }
-        self.silent(module, name).map(Head::Item)
+        self.bound(module)
+            .iter()
+            .find(|bound| bound.name.sym == name && at > bound.in_scope_after)
+            .map(|bound| bound.target)
     }
 
-    /// The `pub` item of that name of another module, or why there is none.
-    /// A module that is not `Ok` has no item, so it answers `NotChecked` and
-    /// never that the name is unknown.
-    pub fn member(&self, target: ModuleId, name: Symbol) -> Result<ItemRef, MemberError> {
+    /// The `pub` name of that name of a module, which is a field of the
+    /// module (`lang.md` 2.9), or why there is none. A module that is not
+    /// `Ok` has no name, so it answers `NotChecked` and never that the name
+    /// is unknown.
+    pub fn member(&self, target: ModuleId, name: Symbol) -> Result<Head, MemberError> {
         if self.module(target).map(|found| &found.state) != Some(&ModuleState::Ok) {
             return Err(MemberError::NotChecked);
         }
@@ -85,65 +103,147 @@ impl Session {
             if item.name.sym != name {
                 continue;
             }
-            let found = ItemRef {
+            if !item.is_pub {
+                return Err(MemberError::NotPub {
+                    module: target,
+                    span: item.name.span,
+                });
+            }
+            return Ok(Head::Item(ItemRef {
                 module: target,
                 index: u32::try_from(index).unwrap_or(u32::MAX),
-            };
-            return if item.is_pub {
-                Ok(found)
-            } else {
-                Err(MemberError::NotPub { item: found })
-            };
+            }));
+        }
+        let bound = self.bound(target);
+        if let Some(found) = bound.iter().find(|found| found.name.sym == name) {
+            if !found.is_pub {
+                return Err(MemberError::NotPub {
+                    module: target,
+                    span: found.name.span,
+                });
+            }
+            return Ok(found.target);
         }
         let exported: Vec<&str> = items
             .iter()
             .filter(|item| item.is_pub)
-            .map(|item| self.interner.get(item.name.sym))
+            .map(|item| item.name.sym)
+            .chain(
+                bound
+                    .iter()
+                    .filter(|found| found.is_pub)
+                    .map(|found| found.name.sym),
+            )
+            .map(|sym| self.interner.get(sym))
             .collect();
         Err(MemberError::Unknown {
             closest: closest(self.interner.get(name), &exported),
         })
     }
 
-    /// The first two steps of a lookup: the items of the module that are in
-    /// scope, then the names its imports bring in bare.
-    fn top_or_bare(&self, module: ModuleId, at: u32, name: Symbol) -> Option<ItemRef> {
-        for (index, item) in self.items(module).iter().enumerate() {
-            // Nothing at the top level is in scope before it is written, so a
-            // name of the prelude still answers above its definition.
-            if item.name.sym == name && at > item.in_scope_after {
-                return Some(ItemRef {
-                    module,
-                    index: u32::try_from(index).unwrap_or(u32::MAX),
-                });
-            }
-        }
-        for (bare, item) in self.bare_imports(module) {
-            if bare.sym == name {
-                return Some(*item);
-            }
-        }
-        None
+    /// The `pub` names of a module, in source order, items first.
+    pub fn pub_names(&self, module: ModuleId) -> Vec<Symbol> {
+        let items = self
+            .items(module)
+            .iter()
+            .filter(|item| item.is_pub)
+            .map(|item| item.name.sym);
+        let bound = self
+            .bound(module)
+            .iter()
+            .filter(|found| found.is_pub)
+            .map(|found| found.name.sym);
+        items.chain(bound).collect()
     }
 
-    /// The last step of a lookup: the `pub` items of `prelude` and then of
-    /// `machine`, as far as the module imports them. `prelude` imports
-    /// neither and `machine` imports `prelude` only.
-    fn silent(&self, module: ModuleId, name: Symbol) -> Option<ItemRef> {
+    /// The last step of a lookup: the `pub` names of `std.prelude` and then
+    /// of `std.machine`, as far as the module has them. The prelude has
+    /// neither and the machine module has the prelude only.
+    fn silent(&self, module: ModuleId, name: Symbol) -> Option<Head> {
         let found = self.module(module)?;
         for import in &found.imports {
-            // The two silent imports are the ones with no statement, and they
-            // come first, `prelude` before `machine`.
+            // The two silent ones are the ones with no statement, and they
+            // come first, the prelude before the machine module.
             if import.stmt.is_some() {
                 continue;
             }
             let Some(target) = import.target else {
                 continue;
             };
-            if let Ok(item) = self.member(target, name) {
-                return Some(item);
+            if let Ok(head) = self.member(target, name) {
+                return Some(head);
             }
         }
         None
     }
+
+    /// The two modules whose `pub` names a module has bare, as far as it has
+    /// them: `std.prelude`, then `std.machine`.
+    pub fn silent_modules(&self, module: ModuleId) -> Vec<ModuleId> {
+        self.module(module)
+            .map(|found| {
+                found
+                    .imports
+                    .iter()
+                    .filter(|import| import.stmt.is_none())
+                    .filter_map(|import| import.target)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
+/// The module an expression of a module names, when it names one: a name
+/// bound to a module, a path from a root that nothing hides, such as
+/// `std.vec`, or a field of a module that is a module, such as
+/// `app.lib.vec` after `pub vec = std.vec;` in `lib.lus` (`lang.md` 2.9).
+/// Anything else is a value, and `None`.
+///
+/// `scoped` says what a name of the file is where the expression stands: the
+/// top-level names in scope and, in a body, the locals.
+pub(crate) fn module_of_path(
+    session: &Session,
+    module: ModuleId,
+    ast: &Ast,
+    expr: ExprId,
+    scoped: &mut dyn FnMut(Symbol) -> Scoped,
+) -> Option<ModuleId> {
+    let (parts, chain) = names_of_path(ast, expr)?;
+    let head = *parts.first()?;
+    // The module part of the path, and how many of its names it takes.
+    let (mut found, taken) = match scoped(head) {
+        Scoped::Module(target) => (target, 1),
+        Scoped::Value => return None,
+        Scoped::Outside => match root_part(session, module, &chain) {
+            Some(reached) => reached,
+            None => match session.silent(module, head)? {
+                Head::Module(target) => (target, 1),
+                Head::Item(_) => return None,
+            },
+        },
+    };
+    for field in parts.iter().skip(taken) {
+        match session.member(found, *field) {
+            Ok(Head::Module(target)) => found = target,
+            _ => return None,
+        }
+    }
+    Some(found)
+}
+
+/// The module a path from a root reaches, and how many names that takes, as
+/// the graph found it: the longest prefix of the path that is one of the
+/// paths the module reaches.
+fn root_part(session: &Session, module: ModuleId, chain: &[ExprId]) -> Option<(ModuleId, usize)> {
+    let found = session.module(module)?;
+    for (at, expr) in chain.iter().enumerate().rev() {
+        let import = found
+            .imports
+            .iter()
+            .find(|import| import.exprs.contains(expr));
+        if let Some(import) = import {
+            return Some((import.target?, at.saturating_add(1)));
+        }
+    }
+    None
 }

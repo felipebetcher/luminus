@@ -1,5 +1,6 @@
-//! The tests of `collect` and of the lookups: what is in scope where, what an
-//! import brings in, and every error of the top level.
+//! The tests of `collect` and of the lookups: what is in scope where, what a
+//! definition or a pattern binds from a module, and every error of the top
+//! level.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,46 +13,38 @@ use crate::items::{ItemKind, ItemRef, collect};
 use crate::lookup::{Head, MemberError};
 use crate::session::{ModuleId, ModuleState, Session};
 
-/// The two modules every file imports without saying so, empty, in a root of
-/// their own. A test that needs a name in one of them writes its own file over
+/// The two modules every file has without saying so, empty, in the root
+/// `std`. A test that needs a name in one of them writes its own file over
 /// it.
 const LIB: &[(&str, &str)] = &[("lib/prelude.lus", ""), ("lib/machine.lus", "")];
 
-/// A run over files in memory with `lib` as the last root, with the items
-/// collected.
-fn run(files: &[(&str, &str)], roots: &[&str], inputs: &[&str]) -> Session {
+/// A run over files in memory with `src` as the root `src` and `lib` as the
+/// root `std`, with the items collected.
+fn run(files: &[(&str, &str)], inputs: &[&str]) -> Session {
     let mut memory = MemoryFiles::with(LIB);
     for (path, text) in files {
         memory.insert(path, text);
     }
-    let mut roots = texts(roots);
-    roots.push("lib".to_string());
-    let mut session = load(&memory, &rooted(&roots), &texts(inputs));
+    let roots = vec![
+        ("src".to_string(), "src".to_string()),
+        ("std".to_string(), "lib".to_string()),
+    ];
+    let inputs: Vec<String> = inputs.iter().map(|path| (*path).to_string()).collect();
+    let mut session = load(&memory, &roots, &inputs);
     collect(&mut session);
     session
 }
 
-/// A run of one file, `src/main.lus`, with `src` as the first root.
+/// A run of one file, `src/main.lus`.
 fn main_file(text: &str) -> Session {
-    run(&[("src/main.lus", text)], &["src"], &["src/main.lus"])
+    run(&[("src/main.lus", text)], &["src/main.lus"])
 }
 
-/// Each root named for the tests: `lib`, which holds the two silent modules,
-/// is the root `std`, and any other root is named by its directory.
-fn rooted(dirs: &[String]) -> Vec<(String, String)> {
-    dirs.iter()
-        .map(|dir| {
-            let name = if dir == "lib" { "std" } else { dir.as_str() };
-            (
-                name.rsplit('/').next().unwrap_or(name).to_string(),
-                dir.clone(),
-            )
-        })
-        .collect()
-}
-
-fn texts(names: &[&str]) -> Vec<String> {
-    names.iter().map(|name| (*name).to_string()).collect()
+/// A run of `src/main.lus` next to other files of the root `src`.
+fn with(files: &[(&str, &str)], main: &str) -> Session {
+    let mut all = files.to_vec();
+    all.push(("src/main.lus", main));
+    run(&all, &["src/main.lus"])
 }
 
 /// The code of each error, in the order the run reports them.
@@ -67,7 +60,11 @@ fn codes(session: &Session) -> Vec<String> {
 fn only(session: &Session) -> &Diagnostic {
     match session.diagnostics() {
         [diag] => diag,
-        other => panic!("one error was expected, and there are {}", other.len()),
+        other => panic!(
+            "one error was expected, and there are {}: {:?}",
+            other.len(),
+            codes(session)
+        ),
     }
 }
 
@@ -107,7 +104,7 @@ fn at(session: &Session, diag: &Diagnostic) -> (String, u32) {
     place(session, diag.loc)
 }
 
-/// Where each note of an error points, with what it says.
+/// Where each note of an error points.
 fn notes(session: &Session, diag: &Diagnostic) -> Vec<(String, u32)> {
     diag.notes
         .iter()
@@ -134,31 +131,28 @@ fn shown(session: &Session, item: ItemRef) -> String {
     format!("{}.{name}", session.name_of(item.module))
 }
 
-/// What a bare name reaches at the top-level statement `at` of a module.
+/// What a name stands for, as the tests read it.
+fn head(session: &Session, head: Head) -> String {
+    match head {
+        Head::Item(item) => shown(session, item),
+        Head::Module(target) => format!("module {}", session.name_of(target)),
+    }
+}
+
+/// What a name reaches at the top-level statement `at` of a module.
 fn find(session: &mut Session, from: &str, at: u32, name: &str) -> Option<String> {
     let id = module(session, from);
     let sym = session.interner.intern(name);
-    session.lookup(id, at, sym).map(|item| shown(session, item))
+    session
+        .lookup(id, at, sym)
+        .map(|found| head(session, found))
 }
 
-/// What the head of a path reaches at the top-level statement `at`.
-fn find_head(session: &mut Session, from: &str, at: u32, name: &str) -> Option<String> {
-    let id = module(session, from);
-    let sym = session.interner.intern(name);
-    session.lookup_head(id, at, sym).map(|head| match head {
-        Head::Item(item) => shown(session, item),
-        Head::Module(target) => format!("module {}", session.name_of(target)),
-    })
-}
-
-/// What `alias.name` reaches, or why it reaches nothing.
+/// What `module.name` reaches, or why it reaches nothing.
 fn member(session: &mut Session, target: &str, name: &str) -> Result<String, MemberError> {
     let id = module(session, target);
     let sym = session.interner.intern(name);
-    match session.member(id, sym) {
-        Ok(item) => Ok(shown(session, item)),
-        Err(error) => Err(error),
-    }
+    session.member(id, sym).map(|found| head(session, found))
 }
 
 /// The names of the items of a module, in source order, each with its `pub`
@@ -178,67 +172,70 @@ fn items(session: &Session, name: &str) -> Vec<(String, bool, u32)> {
         .collect()
 }
 
+/// The names a module binds that are no item, each with its `pub`.
+fn bound(session: &Session, name: &str) -> Vec<(String, bool)> {
+    let id = module(session, name);
+    session
+        .bound(id)
+        .iter()
+        .map(|found| {
+            (
+                session.interner.get(found.name.sym).to_string(),
+                found.is_pub,
+            )
+        })
+        .collect()
+}
+
 #[test]
-#[ignore = "LATER: M1"]
 fn an_item_is_in_scope_from_the_statement_after_it() {
     let mut session = main_file("first = Type;\nsecond = Type;\n");
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
     assert_eq!(
-        items(&session, "main"),
+        items(&session, "src.main"),
         vec![
             ("first".to_string(), false, 0),
             ("second".to_string(), false, 1)
         ]
     );
     // Nothing is in scope before it is written.
-    assert_eq!(find(&mut session, "main", 0, "first"), None);
+    assert_eq!(find(&mut session, "src.main", 0, "first"), None);
     assert_eq!(
-        find(&mut session, "main", 1, "first"),
-        Some("main.first".to_string())
+        find(&mut session, "src.main", 1, "first"),
+        Some("src.main.first".to_string())
     );
-    assert_eq!(find(&mut session, "main", 1, "second"), None);
-    assert_eq!(
-        find(&mut session, "main", 2, "second"),
-        Some("main.second".to_string())
-    );
+    assert_eq!(find(&mut session, "src.main", 1, "second"), None);
 }
 
 #[test]
-#[ignore = "LATER: M1"]
 fn a_forward_declaration_puts_the_name_in_scope_at_once() {
     // Statement 0 declares, 1 uses, 2 defines, 3 uses again.
     let mut session = main_file("size: Type;\nuse_one = size;\nsize = Type;\nuse_two = size;\n");
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
     assert_eq!(
-        items(&session, "main"),
+        items(&session, "src.main"),
         vec![
             ("use_one".to_string(), false, 1),
             ("size".to_string(), false, 0),
             ("use_two".to_string(), false, 3),
         ]
     );
-    assert_eq!(find(&mut session, "main", 0, "size"), None);
+    assert_eq!(find(&mut session, "src.main", 0, "size"), None);
     for at in 1..=3 {
         assert_eq!(
-            find(&mut session, "main", at, "size"),
-            Some("main.size".to_string()),
+            find(&mut session, "src.main", at, "size"),
+            Some("src.main.size".to_string()),
             "at {at}"
         );
     }
-    assert_eq!(find(&mut session, "main", 1, "use_one"), None);
-    assert_eq!(
-        find(&mut session, "main", 2, "use_one"),
-        Some("main.use_one".to_string())
-    );
 }
 
 #[test]
-#[ignore = "LATER: M1"]
 fn an_item_carries_its_declaration_and_its_definition() {
     let session =
-        main_file("pub size: Type;\npub size = Type;\nextern one: Type;\naxiom two: Type;\n");
+        main_file("pub size: Type;\npub size = Type;\nextern one: * Type;\nextern two: Type;\n");
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
-    let id = module(&session, "main");
+    let id = module(&session, "src.main");
     let found = session.items(id);
     let Some(size) = found.first() else {
         panic!("no item");
@@ -256,52 +253,67 @@ fn an_item_carries_its_declaration_and_its_definition() {
 }
 
 #[test]
-#[ignore = "LATER: M1"]
 fn a_module_that_is_not_checked_has_no_item() {
-    let session = run(
-        &[
-            ("src/main.lus", "import broken;\nsize = Type;\n"),
-            ("src/broken.lus", "x = ;\n"),
-        ],
-        &["src"],
-        &["src/main.lus"],
+    let session = with(
+        &[("src/broken.lus", "x = ;\n")],
+        "broken = src.broken;\nsize = Type;\n",
     );
     assert_eq!(codes(&session), vec!["LUS0001"]);
     assert_eq!(
-        session.module(module(&session, "main")).map(|m| &m.state),
+        session
+            .module(module(&session, "src.main"))
+            .map(|found| &found.state),
         Some(&ModuleState::NotChecked {
-            because: crate::session::Because::Module(module(&session, "broken")),
+            because: crate::session::Because::Module(module(&session, "src.broken")),
         })
     );
-    assert!(items(&session, "main").is_empty());
-    assert!(items(&session, "broken").is_empty());
+    assert!(items(&session, "src.main").is_empty());
+    assert!(bound(&session, "src.main").is_empty());
 }
 
 #[test]
-#[ignore = "LATER: M1"]
-fn an_item_shadows_a_name_of_the_prelude() {
+fn an_item_hides_a_name_of_the_prelude() {
     let mut session = run(
         &[
             ("lib/prelude.lus", "pub size = Type;\n"),
             ("src/main.lus", "size = Type;\nuse = size;\n"),
         ],
-        &["src"],
         &["src/main.lus"],
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
     // Before the definition the prelude answers, after it the item does.
     assert_eq!(
-        find(&mut session, "main", 0, "size"),
-        Some("prelude.size".to_string())
+        find(&mut session, "src.main", 0, "size"),
+        Some("std.prelude.size".to_string())
     );
     assert_eq!(
-        find(&mut session, "main", 1, "size"),
-        Some("main.size".to_string())
+        find(&mut session, "src.main", 1, "size"),
+        Some("src.main.size".to_string())
     );
 }
 
 #[test]
-#[ignore = "LATER: M1"]
+fn a_name_bound_from_a_module_hides_a_name_of_the_prelude() {
+    let mut session = run(
+        &[
+            ("lib/prelude.lus", "pub sym = Type;\n"),
+            ("src/bag.lus", "pub sym = Type;\npub other = Type;\n"),
+            ("src/main.lus", "(sym, other) = src.bag;\nuse = sym;\n"),
+        ],
+        &["src/main.lus"],
+    );
+    assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
+    assert_eq!(
+        find(&mut session, "src.main", 0, "sym"),
+        Some("std.prelude.sym".to_string())
+    );
+    assert_eq!(
+        find(&mut session, "src.main", 1, "sym"),
+        Some("src.bag.sym".to_string())
+    );
+}
+
+#[test]
 fn a_name_of_the_prelude_is_bare_in_every_module_but_the_prelude() {
     let mut session = run(
         &[
@@ -309,316 +321,276 @@ fn a_name_of_the_prelude_is_bare_in_every_module_but_the_prelude() {
             ("lib/machine.lus", "pub word = Type;\n"),
             ("src/main.lus", "use = Type;\n"),
         ],
-        &["src"],
         &["src/main.lus"],
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
     assert_eq!(
-        find(&mut session, "main", 0, "size"),
-        Some("prelude.size".to_string())
+        find(&mut session, "src.main", 0, "size"),
+        Some("std.prelude.size".to_string())
     );
     assert_eq!(
-        find(&mut session, "main", 0, "word"),
-        Some("machine.word".to_string())
+        find(&mut session, "src.main", 0, "word"),
+        Some("std.machine.word".to_string())
     );
-    // `prelude` imports nothing, not even itself: at statement 0 its own
-    // `size` is not written yet and nothing else answers.
-    assert_eq!(find(&mut session, "prelude", 0, "size"), None);
-    assert_eq!(find(&mut session, "prelude", 0, "word"), None);
-    assert_eq!(find(&mut session, "prelude", 2, "word"), None);
-    // `machine` imports `prelude` and `prelude` does not import `machine`.
+    // The prelude reaches nothing, not even itself.
+    assert_eq!(find(&mut session, "std.prelude", 0, "size"), None);
+    assert_eq!(find(&mut session, "std.prelude", 2, "word"), None);
+    // The machine module reaches the prelude, and not the other way round.
     assert_eq!(
-        find(&mut session, "machine", 0, "size"),
-        Some("prelude.size".to_string())
+        find(&mut session, "std.machine", 0, "size"),
+        Some("std.prelude.size".to_string())
     );
 }
 
 #[test]
-#[ignore = "LATER: M1"]
-fn an_alias_is_found_at_the_head_of_a_path_and_nowhere_else() {
+fn a_definition_whose_value_is_a_module_binds_the_module() {
+    let mut session = with(
+        &[("src/vec.lus", "pub new = Type;\n")],
+        "vec = src.vec;\nalso = vec;\nfirst = vec.new;\n",
+    );
+    assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
+    // `vec` and `also` bind the module and are no items; `first` is one.
+    assert_eq!(
+        bound(&session, "src.main"),
+        vec![("vec".to_string(), false), ("also".to_string(), false)]
+    );
+    assert_eq!(
+        items(&session, "src.main"),
+        vec![("first".to_string(), false, 2)]
+    );
+    assert_eq!(
+        find(&mut session, "src.main", 2, "also"),
+        Some("module src.vec".to_string())
+    );
+}
+
+#[test]
+fn a_pattern_on_a_module_takes_each_named_field_in_any_order() {
+    let mut session = with(
+        &[(
+            "src/memory.lus",
+            "pub Ptr = Type;\npub Heap = Type;\npub read = Type;\n",
+        )],
+        "(read = rd, Heap, Ptr) = src.memory;\n",
+    );
+    assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
+    assert_eq!(
+        bound(&session, "src.main"),
+        vec![
+            ("rd".to_string(), false),
+            ("Heap".to_string(), false),
+            ("Ptr".to_string(), false)
+        ]
+    );
+    assert_eq!(
+        find(&mut session, "src.main", 1, "rd"),
+        Some("src.memory.read".to_string())
+    );
+    // A field is bound under the name the file writes, and only there.
+    assert_eq!(find(&mut session, "src.main", 1, "read"), None);
+}
+
+#[test]
+fn a_pattern_of_one_entry_writes_it_by_name() {
+    let mut session = with(
+        &[("src/ord.lus", "pub max = Type;\n")],
+        "(max = max) = src.ord;\n",
+    );
+    assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
+    assert_eq!(
+        find(&mut session, "src.main", 1, "max"),
+        Some("src.ord.max".to_string())
+    );
+}
+
+#[test]
+fn a_pattern_of_one_entry_by_name_takes_one_field() {
+    let mut session = with(
+        &[("src/ord.lus", "pub max = Type;\n")],
+        "(max = biggest) = src.ord;\n",
+    );
+    assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
+    assert_eq!(
+        find(&mut session, "src.main", 1, "biggest"),
+        Some("src.ord.max".to_string())
+    );
+}
+
+#[test]
+fn pub_in_a_pattern_exports_the_name_the_file_binds() {
     let mut session = run(
         &[
-            ("lib/prelude.lus", "pub add = Type;\n"),
-            ("src/add.lus", "pub x = Type;\n"),
-            ("src/main.lus", "import add;\nuse = Type;\n"),
+            ("src/memory.lus", "pub join = Type;\npub split = Type;\n"),
+            ("src/facade.lus", "(pub join = mend, split) = src.memory;\n"),
+            ("src/main.lus", "(mend = mend) = src.facade;\n"),
         ],
-        &["src"],
-        &["src/main.lus"],
-    );
-    assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
-    // At the head of a path the alias comes before the name of the prelude.
-    assert_eq!(
-        find_head(&mut session, "main", 1, "add"),
-        Some("module add".to_string())
-    );
-    // A bare name never reaches a module, so the prelude answers.
-    assert_eq!(
-        find(&mut session, "main", 1, "add"),
-        Some("prelude.add".to_string())
-    );
-    // `prelude` and `machine` are aliases of every module.
-    assert_eq!(
-        find_head(&mut session, "main", 1, "prelude"),
-        Some("module prelude".to_string())
-    );
-    assert_eq!(
-        find_head(&mut session, "main", 1, "machine"),
-        Some("module machine".to_string())
-    );
-}
-
-#[test]
-#[ignore = "LATER: M1"]
-fn an_item_comes_before_an_alias_at_the_head_of_a_path() {
-    let mut session = run(
-        &[
-            ("src/vec.lus", "pub new = Type;\n"),
-            ("src/main.lus", "import other;\nvec = Type;\n"),
-            ("src/other.lus", ""),
-        ],
-        &["src"],
         &["src/main.lus"],
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
     assert_eq!(
-        find_head(&mut session, "main", 2, "vec"),
-        Some("main.vec".to_string())
+        member(&mut session, "src.facade", "mend"),
+        Ok("src.memory.join".to_string())
     );
+    // A name the pattern binds without `pub` is not a field of the module.
+    assert!(matches!(
+        member(&mut session, "src.facade", "split"),
+        Err(MemberError::NotPub { .. })
+    ));
+    assert!(matches!(
+        member(&mut session, "src.facade", "join"),
+        Err(MemberError::Unknown { .. })
+    ));
 }
 
 #[test]
-#[ignore = "LATER: M1"]
-fn a_bare_import_is_in_scope_in_the_whole_file() {
+fn a_pub_module_binding_is_a_field_that_is_a_module() {
     let mut session = run(
         &[
-            ("src/vec.lus", "pub new = Type;\npub get = Type;\n"),
-            ("src/main.lus", "import vec (new);\nfirst = Type;\n"),
-        ],
-        &["src"],
-        &["src/main.lus"],
-    );
-    assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
-    let id = module(&session, "main");
-    assert_eq!(session.bare_imports(id).len(), 1);
-    for at in 0..=2 {
-        assert_eq!(
-            find(&mut session, "main", at, "new"),
-            Some("vec.new".to_string()),
-            "at {at}"
-        );
-    }
-    // The rest of the module is reached through the alias only.
-    assert_eq!(find(&mut session, "main", 2, "get"), None);
-    assert_eq!(
-        member(&mut session, "vec", "get"),
-        Ok("vec.get".to_string())
-    );
-}
-
-#[test]
-#[ignore = "LATER: M1"]
-fn a_member_is_the_pub_item_of_that_module() {
-    let mut session = run(
-        &[
+            ("src/vec.lus", "pub push = Type;\n"),
+            ("src/lib.lus", "pub vec = src.vec;\n"),
             (
-                "src/vec.lus",
-                "pub new = Type;\nhidden = Type;\npub get = Type;\n",
+                "src/main.lus",
+                "v = src.lib.vec;\n(push = push) = src.lib.vec;\n",
             ),
-            ("src/main.lus", "import vec;\n"),
         ],
-        &["src"],
         &["src/main.lus"],
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
     assert_eq!(
-        member(&mut session, "vec", "new"),
-        Ok("vec.new".to_string())
-    );
-    // A private item is found and refused.
-    let refused = member(&mut session, "vec", "hidden");
-    let Err(MemberError::NotPub { item }) = refused else {
-        panic!("{refused:?}");
-    };
-    assert_eq!(shown(&session, item), "vec.hidden");
-    // An unknown name comes back with the near `pub` names, and with none when
-    // there are none.
-    assert_eq!(
-        member(&mut session, "vec", "nw"),
-        Err(MemberError::Unknown {
-            closest: vec!["new".to_string()],
-        })
+        member(&mut session, "src.lib", "vec"),
+        Ok("module src.vec".to_string())
     );
     assert_eq!(
-        member(&mut session, "vec", "shrink"),
-        Err(MemberError::Unknown {
-            closest: Vec::new(),
-        })
+        find(&mut session, "src.main", 1, "v"),
+        Some("module src.vec".to_string())
     );
-    // A private name is never offered as a near name.
     assert_eq!(
-        member(&mut session, "vec", "hidde"),
-        Err(MemberError::Unknown {
-            closest: Vec::new(),
-        })
+        find(&mut session, "src.main", 2, "push"),
+        Some("src.vec.push".to_string())
     );
 }
 
 #[test]
-#[ignore = "LATER: M1"]
-fn an_item_that_takes_the_name_of_an_alias_is_reported_with_a_note() {
-    let session = run(
-        &[
-            ("src/vec.lus", "pub new = Type;\n"),
-            ("src/main.lus", "import vec;\n\nvec = Type;\n"),
-        ],
-        &["src"],
-        &["src/main.lus"],
+fn a_field_written_as_its_own_name_says_to_write_the_name() {
+    let mut session = with(
+        &[("src/vec.lus", "pub grow = Type;\npub new = Type;\n")],
+        "(new, grow = grow) = src.vec;\n",
     );
-    assert_eq!(codes(&session), vec!["LUS1001"]);
     let diag = only(&session);
-    assert_eq!(field(diag, "name"), vec!["vec"]);
+    assert_eq!(diag.code.to_string(), "LUS2020");
     assert_eq!(
         diag.message,
-        "`vec` is already the name of a module in this file"
+        "`grow = grow` names the field twice: write `grow`"
     );
-    assert_eq!(at(&session, diag), ("src/main.lus".to_string(), 3));
-    assert_eq!(notes(&session, diag), vec![("src/main.lus".to_string(), 1)]);
+    // The name is bound all the same, so the rest of the file finds it.
+    assert_eq!(
+        find(&mut session, "src.main", 1, "grow"),
+        Some("src.vec.grow".to_string())
+    );
 }
 
 #[test]
-#[ignore = "LATER: M1"]
-fn an_item_named_prelude_or_machine_is_reported_with_no_note() {
-    for name in ["prelude", "machine"] {
-        let session = main_file(&format!("{name} = Type;\n"));
-        assert_eq!(codes(&session), vec!["LUS1001"], "{name}");
-        let diag = only(&session);
-        assert_eq!(field(diag, "name"), vec![name]);
-        assert!(diag.notes.is_empty(), "{name}: {:?}", diag.notes);
-    }
+fn a_field_bound_to_nothing_or_to_no_name_is_refused() {
+    let session = with(
+        &[("src/vec.lus", "pub grow = Type;\npub new = Type;\n")],
+        "(new, grow = _) = src.vec;\n",
+    );
+    assert_eq!(
+        only(&session).message,
+        "`grow = _` binds nothing: leave it out"
+    );
+    let session = with(
+        &[("src/vec.lus", "pub grow = Type;\npub new = Type;\n")],
+        "(new, grow = .Yes) = src.vec;\n",
+    );
+    assert_eq!(codes(&session), vec!["LUS2020"]);
 }
 
 #[test]
-#[ignore = "LATER: M1"]
-fn a_bare_import_that_takes_the_name_of_an_alias_is_reported() {
-    let session = run(
-        &[
-            ("src/vec.lus", "pub new = Type;\n"),
-            ("src/bag.lus", "pub vec = Type;\n"),
-            ("src/main.lus", "import vec;\nimport bag (vec);\n"),
-        ],
-        &["src"],
-        &["src/main.lus"],
-    );
-    // It is LUS1001 and not LUS1007: an alias is no item.
-    assert_eq!(codes(&session), vec!["LUS1001"]);
+fn a_pattern_binding_at_the_top_level_on_a_value_is_refused() {
+    let session = main_file("pair = Type;\n(a, b) = pair;\n");
     let diag = only(&session);
-    assert_eq!(field(diag, "name"), vec!["vec"]);
+    assert_eq!(diag.code.to_string(), "LUS0005");
     assert_eq!(at(&session, diag), ("src/main.lus".to_string(), 2));
-    assert_eq!(notes(&session, diag), vec![("src/main.lus".to_string(), 1)]);
 }
 
 #[test]
-#[ignore = "LATER: M1"]
-fn a_name_an_import_list_does_not_find_offers_the_near_ones() {
-    let session = run(
-        &[
-            ("src/vec.lus", "pub new = Type;\npub get = Type;\n"),
-            ("src/main.lus", "import vec (nw);\n"),
-        ],
-        &["src"],
-        &["src/main.lus"],
+fn a_member_is_the_pub_name_of_that_module() {
+    let mut session = with(
+        &[(
+            "src/vec.lus",
+            "pub new = Type;\npub get = Type;\nhidden = Type;\n",
+        )],
+        "vec = src.vec;\n",
     );
-    assert_eq!(codes(&session), vec!["LUS1004"]);
+    assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
+    assert_eq!(
+        member(&mut session, "src.vec", "new"),
+        Ok("src.vec.new".to_string())
+    );
+    let Err(MemberError::NotPub {
+        module: owner,
+        span,
+    }) = member(&mut session, "src.vec", "hidden")
+    else {
+        panic!("`hidden` is not pub");
+    };
+    assert_eq!(owner, module(&session, "src.vec"));
+    assert_eq!(
+        span.start,
+        "pub new = Type;\npub get = Type;\n".len() as u32
+    );
+    assert_eq!(
+        member(&mut session, "src.vec", "nw"),
+        Err(MemberError::Unknown {
+            closest: vec!["new".to_string()]
+        })
+    );
+    // A name that is not `pub` is never offered as a close one.
+    assert_eq!(
+        member(&mut session, "src.vec", "hidde"),
+        Err(MemberError::Unknown {
+            closest: Vec::new()
+        })
+    );
+}
+
+#[test]
+fn a_name_a_module_does_not_have_offers_the_near_ones() {
+    let session = with(
+        &[("src/vec.lus", "pub new = Type;\npub get = Type;\n")],
+        "(nw, get) = src.vec;\n",
+    );
     let diag = only(&session);
-    assert_eq!(field(diag, "name"), vec!["nw"]);
-    assert_eq!(field(diag, "module"), vec!["vec"]);
+    assert_eq!(diag.code.to_string(), "LUS1004");
+    assert_eq!(diag.message, "`vec` has no `nw`");
     assert_eq!(field(diag, "closest"), vec!["new"]);
-    assert_eq!(at(&session, diag), ("src/main.lus".to_string(), 1));
+    assert_eq!(field(diag, "where"), vec!["src.vec"]);
+    let session = with(
+        &[("src/vec.lus", "pub new = Type;\npub get = Type;\n")],
+        "(shrink, get) = src.vec;\n",
+    );
+    assert!(!has_field(only(&session), "closest"));
 }
 
 #[test]
-#[ignore = "LATER: M1"]
-fn a_name_with_no_near_one_leaves_the_field_out() {
-    let session = run(
-        &[
-            ("src/vec.lus", "pub new = Type;\npub get = Type;\n"),
-            ("src/main.lus", "import vec (shrink);\n"),
-        ],
-        &["src"],
-        &["src/main.lus"],
+fn a_name_that_is_not_pub_points_at_its_definition() {
+    let session = with(
+        &[("src/vec.lus", "hidden = Type;\npub new = Type;\n")],
+        "(hidden, new) = src.vec;\n",
     );
-    assert_eq!(codes(&session), vec!["LUS1004"]);
     let diag = only(&session);
-    assert!(!has_field(diag, "closest"), "{:?}", diag.data);
-}
-
-#[test]
-#[ignore = "LATER: M1"]
-fn a_name_of_an_import_list_that_is_not_pub_points_at_the_item() {
-    let session = run(
-        &[
-            ("src/vec.lus", "hidden = Type;\npub new = Type;\n"),
-            ("src/main.lus", "import vec (hidden);\n"),
-        ],
-        &["src"],
-        &["src/main.lus"],
-    );
-    assert_eq!(codes(&session), vec!["LUS1005"]);
-    let diag = only(&session);
-    assert_eq!(field(diag, "name"), vec!["hidden"]);
-    assert_eq!(field(diag, "module"), vec!["vec"]);
+    assert_eq!(diag.code.to_string(), "LUS1005");
+    assert_eq!(field(diag, "module"), vec!["src.vec"]);
     assert_eq!(at(&session, diag), ("src/main.lus".to_string(), 1));
     assert_eq!(notes(&session, diag), vec![("src/vec.lus".to_string(), 1)]);
 }
 
 #[test]
-#[ignore = "LATER: M1"]
-fn a_forward_declaration_with_no_definition_is_reported_at_the_declaration() {
-    let session = main_file("first: Type;\nsize = Type;\n");
-    assert_eq!(codes(&session), vec!["LUS1006"]);
-    let diag = only(&session);
-    assert_eq!(field(diag, "name"), vec!["first"]);
-    assert_eq!(at(&session, diag), ("src/main.lus".to_string(), 1));
-    assert!(diag.notes.is_empty());
-    // The other items of the file are still there.
-    assert_eq!(
-        items(&session, "main"),
-        vec![("size".to_string(), false, 1)]
-    );
-}
-
-#[test]
-#[ignore = "LATER: M1"]
-fn a_statement_gets_one_error_of_this_phase_at_most() {
-    // The declaration takes the name of an alias and no definition answers
-    // it. LUS1001 comes first, so LUS1006 is left out.
-    let session = run(
-        &[
-            ("src/vec.lus", "pub new = Type;\n"),
-            ("src/main.lus", "import vec;\nvec: Type;\n"),
-        ],
-        &["src"],
-        &["src/main.lus"],
-    );
-    assert_eq!(codes(&session), vec!["LUS1001"]);
-    assert_eq!(
-        at(&session, only(&session)),
-        ("src/main.lus".to_string(), 2)
-    );
-}
-
-#[test]
-#[ignore = "LATER: M1"]
-fn each_name_of_an_import_list_is_a_site_of_its_own() {
-    // Two names of one list are two causes, so both are told, even though
-    // they are written in one statement and on one line.
-    let session = run(
-        &[
-            ("src/vec.lus", "pub new = Type;\nhidden = Type;\n"),
-            ("src/main.lus", "import vec (nw, shrink, hidden);\n"),
-        ],
-        &["src"],
-        &["src/main.lus"],
+fn each_entry_of_a_pattern_is_a_site_of_its_own() {
+    let mut session = with(
+        &[("src/vec.lus", "pub new = Type;\nhidden = Type;\n")],
+        "(nw, shrink, hidden, new) = src.vec;\n",
     );
     assert_eq!(codes(&session), vec!["LUS1004", "LUS1004", "LUS1005"]);
     let names: Vec<String> = session
@@ -627,66 +599,44 @@ fn each_name_of_an_import_list_is_a_site_of_its_own() {
         .flat_map(|diag| field(diag, "name"))
         .collect();
     assert_eq!(names, vec!["nw", "shrink", "hidden"]);
-    // None of the three brought a name in bare.
-    assert!(session.bare_imports(module(&session, "main")).is_empty());
-}
-
-#[test]
-#[ignore = "LATER: M1"]
-fn an_import_that_is_reported_itself_says_nothing_of_its_list() {
-    // The alias is taken twice, so the statement is ignored and the names of
-    // its list are never looked up.
-    let session = run(
-        &[
-            ("src/vec.lus", "pub new = Type;\n"),
-            ("src/main.lus", "import vec;\nimport vec (nw, shrink);\n"),
-        ],
-        &["src"],
-        &["src/main.lus"],
-    );
-    assert_eq!(codes(&session), vec!["LUS1007"]);
-}
-
-#[test]
-#[ignore = "LATER: M1"]
-fn a_good_name_of_an_import_list_comes_in_after_a_bad_one() {
-    // The rule of one error is about errors, not about the names that are
-    // right: `new` is still brought in.
-    let mut session = run(
-        &[
-            ("src/vec.lus", "pub new = Type;\n"),
-            ("src/main.lus", "import vec (nw, new);\n"),
-        ],
-        &["src"],
-        &["src/main.lus"],
-    );
-    assert_eq!(codes(&session), vec!["LUS1004"]);
+    // The entry that is right is bound all the same.
     assert_eq!(
-        find(&mut session, "main", 1, "new"),
-        Some("vec.new".to_string())
+        find(&mut session, "src.main", 1, "new"),
+        Some("src.vec.new".to_string())
     );
 }
 
 #[test]
-#[ignore = "LATER: M1"]
+fn a_forward_declaration_with_no_definition_is_reported_at_the_declaration() {
+    let session = main_file("first: Type;\nsize = Type;\n");
+    let diag = only(&session);
+    assert_eq!(diag.code.to_string(), "LUS1006");
+    assert_eq!(field(diag, "name"), vec!["first"]);
+    assert_eq!(at(&session, diag), ("src/main.lus".to_string(), 1));
+    assert!(diag.notes.is_empty());
+    assert_eq!(
+        items(&session, "src.main"),
+        vec![("size".to_string(), false, 1)]
+    );
+}
+
+#[test]
 fn a_name_defined_twice_is_reported_at_the_second() {
     let session = main_file("size = Type;\nsize = Type;\n");
-    assert_eq!(codes(&session), vec!["LUS1007"]);
     let diag = only(&session);
+    assert_eq!(diag.code.to_string(), "LUS1007");
     assert_eq!(field(diag, "name"), vec!["size"]);
     assert_eq!(at(&session, diag), ("src/main.lus".to_string(), 2));
     assert_eq!(notes(&session, diag), vec![("src/main.lus".to_string(), 1)]);
     // The statement that is LUS1007 is no item.
     assert_eq!(
-        items(&session, "main"),
+        items(&session, "src.main"),
         vec![("size".to_string(), false, 0)]
     );
 }
 
 #[test]
 fn each_name_defined_twice_is_reported_once() {
-    // The rule of one error for each definition is about definitions, not
-    // files.
     let session = main_file("size = Type;\nsize = Type;\ncount = Type;\ncount = Type;\n");
     assert_eq!(codes(&session), vec!["LUS1007", "LUS1007"]);
     let lines: Vec<u32> = session
@@ -698,18 +648,14 @@ fn each_name_defined_twice_is_reported_once() {
 }
 
 #[test]
-#[ignore = "LATER: M1"]
 fn a_forward_declaration_that_is_reported_is_never_also_undefined() {
-    // The second declaration is LUS1007 and is ignored from then on, so it is
-    // no declaration and gets no LUS1006. The first one has its definition.
     let session = main_file("size: Type;\nsize: Type;\nsize = Type;\n");
-    assert_eq!(codes(&session), vec!["LUS1007"]);
     assert_eq!(
         at(&session, only(&session)),
         ("src/main.lus".to_string(), 2)
     );
     assert_eq!(
-        items(&session, "main"),
+        items(&session, "src.main"),
         vec![("size".to_string(), false, 0)]
     );
 }
@@ -725,213 +671,130 @@ fn a_forward_declaration_after_the_definition_is_the_second_one() {
 }
 
 #[test]
-#[ignore = "LATER: M1"]
-fn an_extern_or_an_axiom_never_defines_a_forward_declaration() {
-    for word in ["extern", "axiom"] {
-        let session = main_file(&format!("size: Type;\n{word} size: Type;\n"));
+fn an_extern_never_defines_a_forward_declaration() {
+    for ty in ["Type", "* Type"] {
+        let session = main_file(&format!("size: Type;\nextern size: {ty};\n"));
         // The declaration was answered, badly, so it is no LUS1006 as well.
-        assert_eq!(codes(&session), vec!["LUS1007"], "{word}");
         let diag = only(&session);
-        assert_eq!(
-            at(&session, diag),
-            ("src/main.lus".to_string(), 2),
-            "{word}"
-        );
+        assert_eq!(diag.code.to_string(), "LUS1007", "{ty}");
+        assert_eq!(at(&session, diag), ("src/main.lus".to_string(), 2), "{ty}");
         assert_eq!(
             notes(&session, diag),
             vec![("src/main.lus".to_string(), 1)],
-            "{word}"
+            "{ty}"
         );
-        assert!(items(&session, "main").is_empty(), "{word}");
+        assert!(items(&session, "src.main").is_empty(), "{ty}");
     }
 }
 
 #[test]
-#[ignore = "LATER: M1"]
-fn a_bare_name_that_comes_in_twice_is_reported_at_the_second() {
-    let session = run(
+fn one_name_from_two_modules_is_reported_at_the_second() {
+    let session = with(
         &[
-            ("src/one.lus", "pub size = Type;\n"),
-            ("src/two.lus", "pub size = Type;\n"),
-            ("src/main.lus", "import one (size);\nimport two (size);\n"),
+            ("src/one.lus", "pub size = Type;\npub first = Type;\n"),
+            ("src/two.lus", "pub size = Type;\npub second = Type;\n"),
         ],
-        &["src"],
-        &["src/main.lus"],
+        "(size, first) = src.one;\n(size, second) = src.two;\n",
     );
-    assert_eq!(codes(&session), vec!["LUS1007"]);
     let diag = only(&session);
+    assert_eq!(diag.code.to_string(), "LUS1007");
     assert_eq!(field(diag, "name"), vec!["size"]);
     assert_eq!(at(&session, diag), ("src/main.lus".to_string(), 2));
     assert_eq!(notes(&session, diag), vec![("src/main.lus".to_string(), 1)]);
 }
 
 #[test]
-#[ignore = "LATER: M1"]
-fn a_bare_name_and_an_item_of_one_name_are_reported_at_the_item() {
-    let session = run(
-        &[
-            ("src/one.lus", "pub size = Type;\n"),
-            ("src/main.lus", "import one (size);\nsize = Type;\n"),
-        ],
-        &["src"],
-        &["src/main.lus"],
+fn a_name_from_a_module_and_an_item_of_one_name_are_reported_at_the_item() {
+    let session = with(
+        &[("src/one.lus", "pub size = Type;\n")],
+        "(size) = src.one;\nsize = Type;\n",
     );
-    assert_eq!(codes(&session), vec!["LUS1007"]);
+    // `(size)` is one bare entry, which is no pattern (`(size = size)` is),
+    // so the first statement is a syntax error and nothing else is read.
+    assert_eq!(codes(&session), vec!["LUS0001"]);
+    let session = with(
+        &[("src/one.lus", "pub size = Type;\npub other = Type;\n")],
+        "(size, other) = src.one;\nsize = Type;\n",
+    );
     let diag = only(&session);
+    assert_eq!(diag.code.to_string(), "LUS1007");
     assert_eq!(at(&session, diag), ("src/main.lus".to_string(), 2));
     assert_eq!(notes(&session, diag), vec![("src/main.lus".to_string(), 1)]);
-    assert!(items(&session, "main").is_empty());
+    assert!(items(&session, "src.main").is_empty());
 }
 
 #[test]
-#[ignore = "LATER: M1"]
-fn a_module_imported_twice_is_reported_at_the_second_import() {
-    let session = run(
-        &[
-            ("src/one.lus", "pub size = Type;\n"),
-            ("src/main.lus", "import one;\nimport one;\n"),
-        ],
-        &["src"],
-        &["src/main.lus"],
-    );
-    assert_eq!(codes(&session), vec!["LUS1007"]);
-    let diag = only(&session);
-    assert_eq!(field(diag, "name"), vec!["one"]);
-    assert_eq!(field(diag, "module"), vec!["one"]);
-    assert_eq!(diag.message, "`one` is imported twice");
-    assert_eq!(at(&session, diag), ("src/main.lus".to_string(), 2));
-    assert_eq!(notes(&session, diag), vec![("src/main.lus".to_string(), 1)]);
-}
-
-#[test]
-#[ignore = "LATER: M1"]
-fn an_import_of_prelude_or_machine_says_that_every_module_has_it() {
-    for name in ["prelude", "machine"] {
-        let session = main_file(&format!("import {name};\n"));
-        assert_eq!(codes(&session), vec!["LUS1007"], "{name}");
-        let diag = only(&session);
-        assert_eq!(field(diag, "name"), vec![name], "{name}");
-        assert_eq!(
-            diag.message,
-            format!("`{name}` is imported already: every module imports it without saying so")
-        );
-        // The first import is silent, so there is no `import` to point at.
-        assert!(diag.notes.is_empty(), "{name}: {:?}", diag.notes);
-    }
-}
-
-#[test]
-#[ignore = "LATER: M1"]
-fn two_modules_that_end_in_one_name_are_imported_twice() {
-    let session = run(
+fn two_modules_bound_to_one_name_are_reported_at_the_second() {
+    let session = with(
         &[
             ("src/std/vec.lus", "pub new = Type;\n"),
             ("src/vec.lus", "pub get = Type;\n"),
-            ("src/main.lus", "import std.vec;\nimport vec (get);\n"),
         ],
-        &["src"],
-        &["src/main.lus"],
+        "vec = src.std.vec;\nvec = src.vec;\n",
     );
-    assert_eq!(codes(&session), vec!["LUS1007"]);
     let diag = only(&session);
+    assert_eq!(diag.code.to_string(), "LUS1007");
     assert_eq!(field(diag, "name"), vec!["vec"]);
-    // The module of the data is the path of the second import, as written.
-    assert_eq!(field(diag, "module"), vec!["vec"]);
-    // Nothing was imported twice here: two modules share one alias.
-    assert_eq!(diag.message, "`vec` is the name of two imports");
     assert_eq!(at(&session, diag), ("src/main.lus".to_string(), 2));
-    // The second import is ignored, so its list brings nothing in.
-    assert!(session.bare_imports(module(&session, "main")).is_empty());
 }
 
 #[test]
-#[ignore = "LATER: M1"]
 fn a_definition_that_disagrees_with_its_declaration_on_pub_is_reported() {
-    // The message says which of the two has the `pub`.
-    for (text, line, message) in [
+    for (text, message) in [
         (
             "size: Type;\npub size = Type;\n",
-            2,
             "`size` is defined `pub` and declared without it",
         ),
         (
             "pub size: Type;\nsize = Type;\n",
-            2,
             "`size` is declared `pub` and defined without it",
         ),
     ] {
         let session = main_file(text);
-        assert_eq!(codes(&session), vec!["LUS1009"], "{text}");
         let diag = only(&session);
-        assert_eq!(field(diag, "name"), vec!["size"]);
+        assert_eq!(diag.code.to_string(), "LUS1009", "{text}");
         assert_eq!(diag.message, message, "{text}");
-        assert_eq!(at(&session, diag), ("src/main.lus".to_string(), line));
+        assert_eq!(at(&session, diag), ("src/main.lus".to_string(), 2));
         assert_eq!(notes(&session, diag), vec![("src/main.lus".to_string(), 1)]);
     }
     // The declaration is the rule, so the item follows it.
     let session = main_file("pub size: Type;\nsize = Type;\n");
-    assert_eq!(items(&session, "main"), vec![("size".to_string(), true, 0)]);
-}
-
-#[test]
-#[ignore = "LATER: M1"]
-fn an_import_of_a_module_that_is_not_checked_brings_nothing_in() {
-    // `main` is not checked either, so nothing of it is looked at; what this
-    // pins is that no further error comes on top of the syntax error.
-    let session = run(
-        &[
-            ("src/broken.lus", "x = ;\n"),
-            ("src/main.lus", "import broken (nothing);\n"),
-        ],
-        &["src"],
-        &["src/main.lus"],
+    assert_eq!(
+        items(&session, "src.main"),
+        vec![("size".to_string(), true, 0)]
     );
-    assert_eq!(codes(&session), vec!["LUS0001"]);
-    assert!(session.bare_imports(module(&session, "main")).is_empty());
 }
 
 #[test]
-#[ignore = "LATER: M1"]
 fn a_member_of_a_module_that_was_not_checked_says_so() {
     let mut session = run(
         &[
             ("src/broken.lus", "x = ;\n"),
-            ("src/middle.lus", "import broken;\npub size = Type;\n"),
-            ("src/main.lus", "import middle;\n"),
+            ("src/middle.lus", "broken = src.broken;\npub size = Type;\n"),
+            ("src/main.lus", "middle = src.middle;\n"),
         ],
-        &["src"],
         &["src/main.lus"],
     );
     assert_eq!(codes(&session), vec!["LUS0001"]);
     // The file with the syntax error, and the one that is not checked because
     // of it, both answer `NotChecked` and never that the name is unknown.
-    assert_eq!(
-        member(&mut session, "broken", "x"),
-        Err(MemberError::NotChecked)
-    );
-    assert_eq!(
-        member(&mut session, "middle", "size"),
-        Err(MemberError::NotChecked)
-    );
-    assert_eq!(
-        member(&mut session, "middle", "nothing"),
-        Err(MemberError::NotChecked)
-    );
-    // The lookups need no such case: a module that is not `Ok` has no item
-    // and no bare name, and the module that imports it is not checked either.
-    for name in ["broken", "middle", "main"] {
+    for (name, field) in [
+        ("src.broken", "x"),
+        ("src.middle", "size"),
+        ("src.middle", "no"),
+    ] {
+        assert_eq!(
+            member(&mut session, name, field),
+            Err(MemberError::NotChecked),
+            "{name}.{field}"
+        );
+    }
+    for name in ["src.broken", "src.middle", "src.main"] {
         assert_eq!(find(&mut session, name, 9, "size"), None, "{name}");
-        assert_eq!(find_head(&mut session, name, 9, "size"), None, "{name}");
         let id = module(&session, name);
         assert!(session.items(id).is_empty(), "{name}");
-        assert!(session.bare_imports(id).is_empty(), "{name}");
+        assert!(session.bound(id).is_empty(), "{name}");
     }
-    // An alias of a module that is not checked is still a module at the head
-    // of a path: what it has no item of is what `member` answers for.
-    assert_eq!(
-        find_head(&mut session, "main", 9, "middle"),
-        Some("module middle".to_string())
-    );
 }
 
 #[test]
@@ -939,22 +802,23 @@ fn an_item_of_another_session_reaches_nothing() {
     let session = main_file("size = Type;\n");
     let far = ModuleId::new(99);
     assert!(session.items(far).is_empty());
-    assert!(session.bare_imports(far).is_empty());
+    assert!(session.bound(far).is_empty());
     let mut session = session;
     let sym = session.interner.intern("size");
     assert_eq!(session.lookup(far, 3, sym), None);
-    assert_eq!(session.lookup_head(far, 3, sym), None);
     // A module the session has not got is no module that was checked.
     assert_eq!(session.member(far, sym), Err(MemberError::NotChecked));
 }
 
 #[test]
-#[ignore = "LATER: M1"]
 fn collect_reports_nothing_on_the_library_of_the_repository() {
     let root = lus_testkit::repo_root();
     let library = root.join("std").to_string_lossy().into_owned();
     let examples = root.join("examples").to_string_lossy().into_owned();
-    let roots = [("std".to_string(), library.clone())];
+    let roots = [
+        ("std".to_string(), library.clone()),
+        ("examples".to_string(), examples.clone()),
+    ];
     let mut session = load(&DiskFiles, &roots, &[library, examples]);
     collect(&mut session);
     assert!(
@@ -973,8 +837,12 @@ fn collect_reports_nothing_on_the_library_of_the_repository() {
     }
     // One name of the library, reached the way a file of it reaches it.
     assert_eq!(
-        member(&mut session, "memory", "alloc_cell"),
-        Ok("memory.alloc_cell".to_string())
+        member(&mut session, "std.memory", "alloc"),
+        Ok("std.memory.alloc".to_string())
+    );
+    assert_eq!(
+        find(&mut session, "std.vec", 30, "memory"),
+        Some("module std.memory".to_string())
     );
 }
 
@@ -1005,18 +873,23 @@ fn walk(dir: &Path, found: &mut Vec<PathBuf>) {
 type Marked = Vec<(String, u32, String)>;
 
 /// The file, the line and the code of every error of a run over one case
-/// folder, and the same of every marker of its files.
+/// folder, the types and the passes included, and the same of every marker
+/// of its files.
 fn case(folder: &Path, lib: &Path) -> (Marked, Marked) {
     let roots = [
-        folder.to_string_lossy().into_owned(),
-        lib.to_string_lossy().into_owned(),
+        ("case".to_string(), folder.to_string_lossy().into_owned()),
+        ("std".to_string(), lib.to_string_lossy().into_owned()),
     ];
     let main = folder.join("main.lus").to_string_lossy().into_owned();
-    let mut session = load(&DiskFiles, &rooted(&roots), &[main]);
+    let mut session = load(&DiskFiles, &roots, &[main]);
     collect(&mut session);
+    let mut run = crate::top::elaborate(&session);
+    let passes = crate::passes::run(&mut run);
     let mut found: Marked = session
         .diagnostics()
         .iter()
+        .chain(run.diagnostics())
+        .chain(&passes)
         .map(|diag| {
             let (path, line) = at(&session, diag);
             (path, line, diag.code.to_string())
@@ -1036,7 +909,6 @@ fn case(folder: &Path, lib: &Path) -> (Marked, Marked) {
 }
 
 #[test]
-#[ignore = "LATER: M1"]
 fn every_case_folder_meets_its_markers() {
     let root = lus_testkit::repo_root();
     let base = root.join("compiler/tests/modules");

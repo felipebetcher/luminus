@@ -1,0 +1,4 @@
+// A re-export is a definition, or `pub` in a pattern.
+
+pub Shown = case.inner.Shown;
+(pub one, pub other = two) = case.inner;

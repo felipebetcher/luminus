@@ -905,7 +905,7 @@ fn a_name_that_is_not_in_scope_offers_the_closest_ones() {
 }
 
 #[test]
-#[ignore = "LATER: M1"]
+#[ignore = "LATER: E2"]
 fn a_name_of_another_module_is_reached_through_its_path() {
     let out = files(&[
         ("other.lus", "pub axiom there: Nat;\n"),
@@ -916,7 +916,7 @@ fn a_name_of_another_module_is_reached_through_its_path() {
 }
 
 #[test]
-#[ignore = "LATER: M1"]
+#[ignore = "LATER: E2"]
 fn a_name_of_another_module_that_is_not_pub_is_an_error() {
     let out = files(&[
         ("other.lus", "axiom hidden: Nat;\n"),
@@ -928,7 +928,7 @@ fn a_name_of_another_module_that_is_not_pub_is_an_error() {
 }
 
 #[test]
-#[ignore = "LATER: M1"]
+#[ignore = "LATER: E2"]
 fn a_name_that_another_module_has_not_offers_its_closest_names() {
     let out = files(&[
         ("other.lus", "pub axiom there: Nat;\n"),
@@ -939,7 +939,7 @@ fn a_name_that_another_module_has_not_offers_its_closest_names() {
 }
 
 #[test]
-#[ignore = "LATER: M1"]
+#[ignore = "LATER: E2"]
 fn a_bare_module_name_is_no_value() {
     let out = files(&[
         ("other.lus", "pub axiom there: Nat;\n"),

@@ -180,7 +180,7 @@ fn a_definition_that_mentions_one_with_no_type_is_not_checked() {
 }
 
 #[test]
-#[ignore = "LATER: M1"]
+#[ignore = "LATER: B3"]
 fn a_module_and_a_definition_that_are_not_checked_come_in_module_order() {
     let dir = scratch("check_both_kinds");
     write_lib(&dir);
@@ -596,7 +596,7 @@ fn dump_holes_gives_the_same_bytes_twice() {
 }
 
 #[test]
-#[ignore = "LATER: M1"]
+#[ignore = "LATER: B3"]
 fn the_real_prelude_and_machine_leave_no_hole_open() {
     let root = lus_testkit::repo_root();
     let library = root.join("std").to_string_lossy().into_owned();
@@ -713,7 +713,7 @@ fn a_value_the_branch_that_never_returns_leaves_unused_stays_one() {
 }
 
 #[test]
-#[ignore = "LATER: M1"]
+#[ignore = "LATER: B3"]
 fn a_tuple_taken_apart_on_the_way_to_abort_is_one() {
     // Each destructuring binding is a `match` whose one branch is the rest of
     // the block (`lang.md` 2.7), and here the rest ends in `abort`. The tuple

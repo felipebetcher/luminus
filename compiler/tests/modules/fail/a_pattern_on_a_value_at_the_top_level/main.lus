@@ -1,0 +1,7 @@
+// The one pattern binding the top level takes is a pattern on a module.
+// `pair` is a definition of the file, a value, so the statement is not
+// allowed here, and LUS0005 is at it.
+
+pair = Type;
+
+(first, second) = pair;   //~ ERROR LUS0005

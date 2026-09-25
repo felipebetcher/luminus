@@ -1,0 +1,8 @@
+error[LUS1010]: a module where a type is asked: a module has no type: bind it, or reach a field
+ --> compiler/tests/modules/fail/a_module_as_the_value_of_a_block/main.lus:7:5
+  |
+7 |     vec   //~ ERROR LUS1010
+  |     ^^^
+  = path: vec
+  = module: case.vec
+1 error

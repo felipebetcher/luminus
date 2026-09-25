@@ -1,0 +1,8 @@
+// A block may bind a module and reach its fields. The value of this block
+// is the module itself, where the declared type asks for a value, so the
+// tail is LUS1010.
+
+size: Type = {
+    vec = case.vec;
+    vec   //~ ERROR LUS1010
+};

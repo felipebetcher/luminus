@@ -1,46 +1,45 @@
-//! The tests of `load`: the roots, the modules they hold, the order, and the
-//! two errors of the graph. Every one but the last builds its files in memory.
+//! The tests of `load`: the roots, the modules they hold, the paths from a
+//! root, the order, and the two errors of the graph. Every one but the last
+//! builds its files in memory.
 
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::FileId;
 
 use crate::files::{DiskFiles, Files, MemoryFiles, ReadError};
-use crate::graph::load;
+use crate::graph::{RootClash, load, root_clash};
 use crate::session::{Because, ModuleState, Session};
 
-/// The two modules every file imports without saying so, empty, in a root of
-/// their own.
+/// The two modules every file has without saying so, empty, in the root
+/// `std`.
 const LIB: &[(&str, &str)] = &[("lib/prelude.lus", ""), ("lib/machine.lus", "")];
 
-/// A run over files in memory, with no `prelude` and no `machine`.
-fn bare(files: &[(&str, &str)], roots: &[&str], inputs: &[&str]) -> Session {
+/// A run over files in memory, with no root `std`, so with no prelude.
+fn bare(files: &[(&str, &str)], roots: &[(&str, &str)], inputs: &[&str]) -> Session {
     let memory = MemoryFiles::with(files);
-    load(&memory, &rooted(&texts(roots)), &texts(inputs))
+    load(&memory, &named(roots), &texts(inputs))
 }
 
-/// A run over files in memory, with `lib` as the last root, so that `prelude`
-/// and `machine` are found there.
-fn run(files: &[(&str, &str)], roots: &[&str], inputs: &[&str]) -> Session {
+/// A run over files in memory, with `lib` as the root `std` after the
+/// others, so that `std.prelude` and `std.machine` are found there.
+fn run(files: &[(&str, &str)], roots: &[(&str, &str)], inputs: &[&str]) -> Session {
     let mut memory = MemoryFiles::with(LIB);
     for (path, text) in files {
         memory.insert(path, text);
     }
-    let mut roots = texts(roots);
-    roots.push("lib".to_string());
-    load(&memory, &rooted(&roots), &texts(inputs))
+    let mut roots = named(roots);
+    roots.push(("std".to_string(), "lib".to_string()));
+    load(&memory, &roots, &texts(inputs))
 }
 
-/// Each root named for the tests: `lib`, which holds the two silent modules,
-/// is the root `std`, and any other root is named by its directory.
-fn rooted(dirs: &[String]) -> Vec<(String, String)> {
-    dirs.iter()
-        .map(|dir| {
-            let name = if dir == "lib" { "std" } else { dir.as_str() };
-            (
-                name.rsplit('/').next().unwrap_or(name).to_string(),
-                dir.clone(),
-            )
-        })
+/// A run of files under the one root `src`, with the library.
+fn src(files: &[(&str, &str)], inputs: &[&str]) -> Session {
+    run(files, &[("src", "src")], inputs)
+}
+
+fn named(roots: &[(&str, &str)]) -> Vec<(String, String)> {
+    roots
+        .iter()
+        .map(|(name, dir)| ((*name).to_string(), (*dir).to_string()))
         .collect()
 }
 
@@ -66,6 +65,14 @@ fn codes(session: &Session) -> Vec<String> {
         .collect()
 }
 
+/// The one error of the run.
+fn only(session: &Session) -> &Diagnostic {
+    match session.diagnostics() {
+        [diag] => diag,
+        other => panic!("one error was expected, and there are {}", other.len()),
+    }
+}
+
 /// One data field of an error as plain text, and its entries when it is a list.
 fn field(diag: &Diagnostic, key: &str) -> Vec<String> {
     let Some((_, value)) = diag.data.iter().find(|(name, _)| *name == key) else {
@@ -82,6 +89,15 @@ fn field(diag: &Diagnostic, key: &str) -> Vec<String> {
             .collect(),
         other => vec![format!("{other:?}")],
     }
+}
+
+/// The text an error points at.
+fn pointed<'a>(session: &'a Session, diag: &Diagnostic) -> &'a str {
+    session
+        .sources
+        .text(diag.loc.file)
+        .get(diag.loc.span.range())
+        .unwrap_or("")
 }
 
 /// The state of the module of that name.
@@ -105,7 +121,7 @@ fn because(session: &Session, name: &str) -> String {
     }
 }
 
-/// The names a module imports, in order.
+/// The modules a module reaches, in order.
 fn imports(session: &Session, name: &str) -> Vec<String> {
     session
         .module_by_name(name)
@@ -121,188 +137,86 @@ fn imports(session: &Session, name: &str) -> Vec<String> {
 }
 
 #[test]
-#[ignore = "LATER: M1"]
-fn the_first_root_that_has_the_module_wins() {
-    let session = run(
-        &[
-            ("one/x.lus", ""),
-            ("two/x.lus", ""),
-            ("main.lus", "import x;\n"),
-        ],
-        &["one", "two"],
-        &["main.lus"],
-    );
-    assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
-    let x = session
-        .module_by_name("x")
-        .and_then(|id| session.module(id));
-    assert_eq!(
-        x.map(|module| session.sources.path(module.file)),
-        Some("one/x.lus")
-    );
-}
-
-#[test]
-#[ignore = "LATER: M1"]
 fn a_module_reached_twice_is_one_module() {
-    let session = run(
-        &[("src/a.lus", "import b;\n"), ("src/b.lus", "")],
-        &["src"],
+    let session = src(
+        &[("src/a.lus", "b = src.b;\n"), ("src/b.lus", "")],
         &["src/a.lus", "src/b.lus"],
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
-    assert_eq!(names(&session), vec!["prelude", "machine", "b", "a"]);
-    assert_eq!(session.modules().len(), 4);
+    assert_eq!(
+        names(&session),
+        vec!["std.prelude", "std.machine", "src.b", "src.a"]
+    );
 }
 
 #[test]
-#[ignore = "LATER: M1"]
 fn two_spellings_of_one_path_are_one_module() {
-    let session = run(
+    let session = src(
         &[("src/a.lus", "")],
-        &["src"],
         &["src/a.lus", "./src/a.lus", "src/deep/../a.lus"],
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
-    assert_eq!(names(&session), vec!["prelude", "machine", "a"]);
+    assert_eq!(names(&session), vec!["std.prelude", "std.machine", "src.a"]);
 }
 
 #[test]
-#[ignore = "LATER: M1"]
-fn a_file_is_named_by_the_root_that_holds_it_most_closely() {
-    // `lus check --root . std` over a library that holds `prelude` and
-    // `machine`: the closest root is `std`, so the files are `prelude`
-    // and `machine`, the names their own silent imports reach them by. Named
-    // by the first root they would be `std.prelude` and
-    // `std.machine`, which import themselves.
-    let session = bare(
-        &[
-            ("std/prelude.lus", ""),
-            ("std/machine.lus", ""),
-            ("std/hello.lus", ""),
-        ],
-        &["."],
-        &["std"],
-    );
-    assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
-    assert_eq!(names(&session), vec!["prelude", "machine", "hello"]);
-    assert!(
-        session
-            .modules()
-            .iter()
-            .all(|module| module.state == ModuleState::Ok),
-        "{:?}",
-        session
-            .modules()
-            .iter()
-            .map(|module| (module.name.as_str(), &module.state))
-            .collect::<Vec<_>>()
-    );
-    assert!(imports(&session, "prelude").is_empty());
-    assert_eq!(imports(&session, "machine"), vec!["prelude"]);
-    // The path is still the one it was reached by, below the argument.
-    assert_eq!(
-        session
-            .module_by_name("prelude")
-            .map(|id| session.path_of(id)),
-        Some("std/prelude.lus")
-    );
-}
-
-#[test]
-#[ignore = "LATER: M1"]
-fn a_module_has_the_same_name_whichever_way_it_is_reached_first() {
-    // The files are read in the order of their printed path, so `main.lus`
-    // comes before `src/a.lus` and `zmain.lus` after it: `a` is reached by an
-    // import first in one run and by the command line first in the other.
-    let by_import = run(
-        &[("main.lus", "import a;\n"), ("src/a.lus", "")],
-        &["", "src"],
-        &["main.lus", "src/a.lus"],
-    );
-    let by_argument = run(
-        &[("zmain.lus", "import a;\n"), ("src/a.lus", "")],
-        &["", "src"],
-        &["zmain.lus", "src/a.lus"],
-    );
-    assert!(
-        by_import.diagnostics().is_empty(),
-        "{:?}",
-        codes(&by_import)
-    );
-    assert!(
-        by_argument.diagnostics().is_empty(),
-        "{:?}",
-        codes(&by_argument)
-    );
-    for session in [&by_import, &by_argument] {
-        let a = session
-            .module_by_name("a")
-            .and_then(|id| session.module(id));
-        assert_eq!(
-            a.map(|module| session.sources.path(module.file)),
-            Some("src/a.lus")
+fn a_file_under_two_roots_is_named_by_the_deepest() {
+    // `top` holds `src`, which is a root of its own: the file is `src.a`
+    // however it is reached, by the command line or by a path through `top`.
+    let files = &[("src/a.lus", ""), ("main.lus", "a = top.src.a;\n")];
+    for roots in [
+        &[("top", ""), ("src", "src")][..],
+        &[("src", "src"), ("top", "")][..],
+    ] {
+        let session = run(files, roots, &["main.lus", "src/a.lus"]);
+        assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
+        assert!(
+            session.module_by_name("src.a").is_some(),
+            "{:?}",
+            names(&session)
         );
-        assert_eq!(session.modules().len(), 4);
+        assert_eq!(session.modules().len(), 4, "{:?}", names(&session));
+        assert_eq!(
+            imports(&session, "top.main").last().map(String::as_str),
+            Some("top.src.a")
+        );
     }
-    assert_eq!(names(&by_import), vec!["prelude", "machine", "a", "main"]);
-    assert_eq!(
-        names(&by_argument),
-        vec!["prelude", "machine", "a", "zmain"]
-    );
 }
 
 #[test]
-#[ignore = "LATER: M1"]
-fn a_root_that_is_not_a_directory_is_passed_over() {
-    // `CLAUDE.md` is a file, so `CLAUDE.md/prelude.lus` is `ENOTDIR`: a root
-    // with no file in it, which the next root answers for.
-    let root = lus_testkit::repo_root();
-    let not_a_directory = root.join("CLAUDE.md").to_string_lossy().into_owned();
-    let library = root.join("std").to_string_lossy().into_owned();
-    let hello = root
-        .join("examples/hello.lus")
-        .to_string_lossy()
-        .into_owned();
-    let session = load(&DiskFiles, &rooted(&[not_a_directory, library]), &[hello]);
-    assert!(
-        session.diagnostics().is_empty(),
-        "{:?}",
-        session
-            .diagnostics()
-            .iter()
-            .map(|diag| diag.code.to_string())
-            .collect::<Vec<_>>()
-    );
-    assert!(session.input_errors().is_empty());
-    assert_eq!(names(&session).first().copied(), Some("prelude"));
-    assert_eq!(names(&session).get(1).copied(), Some("machine"));
-}
-
-#[test]
-#[ignore = "LATER: M1"]
-fn a_path_is_made_plain_before_it_names_or_compares() {
-    // `--root src/ --root lib src//main.lus`: the root of the argument is the
-    // root that was given, so it is not asked twice, and the module is `main`
-    // and not `.main`.
+fn a_root_that_is_a_file_holds_no_module() {
     let session = run(
-        &[("src/main.lus", "import ghost;\n")],
-        &["src/"],
+        &[("notes.lus", ""), ("src/main.lus", "x = bad.x;\n")],
+        &[("src", "src"), ("bad", "notes.lus")],
+        &["src/main.lus"],
+    );
+    let diag = only(&session);
+    assert_eq!(diag.code.to_string(), "LUS1002");
+    assert_eq!(diag.message, "`bad` has no `x`");
+    assert_eq!(field(diag, "directory"), vec!["notes.lus"]);
+}
+
+#[test]
+fn a_path_is_made_plain_before_it_names_or_compares() {
+    // `--root src=src/ src//main.lus`: the module is `src.main` and not
+    // `src..main`, and the directory looked in is the root as it was given.
+    let session = run(
+        &[("src/main.lus", "x = src.ghost;\n")],
+        &[("src", "src/")],
         &["src//main.lus"],
     );
     assert_eq!(codes(&session), vec!["LUS1002"]);
     assert!(
-        session.module_by_name("main").is_some(),
+        session.module_by_name("src.main").is_some(),
         "{:?}",
         names(&session)
     );
-    let Some(diag) = session.diagnostics().first() else {
-        panic!("no error");
-    };
-    assert_eq!(field(diag, "tried"), vec!["src/ghost.lus", "lib/ghost.lus"]);
+    assert_eq!(field(only(&session), "directory"), vec!["src"]);
     // The path is printed as it was given, `//` and all.
     assert_eq!(
-        session.module_by_name("main").map(|id| session.path_of(id)),
+        session
+            .module_by_name("src.main")
+            .map(|id| session.path_of(id)),
         Some("src//main.lus")
     );
 }
@@ -320,241 +234,217 @@ fn a_directory_with_no_module_in_it_is_no_error() {
 }
 
 #[test]
-#[ignore = "LATER: M1"]
-fn two_modules_of_one_name_may_be_in_one_session() {
-    // A run may check two programs, each with its own `a`. They are two
-    // modules, and `module_by_name` gives the first.
+fn a_file_under_no_root_is_named_by_its_file_and_is_checked() {
     let session = run(
-        &[
-            ("r1/m.lus", "import a;\n"),
-            ("r1/a.lus", ""),
-            ("r2/a.lus", ""),
-        ],
-        &["r1", "r2"],
-        &["r1/m.lus", "r2/a.lus"],
+        &[("a/x.lus", ""), ("b/x.lus", "")],
+        &[],
+        &["a/x.lus", "b/x.lus"],
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
-    // `r1/m.lus` is ready as soon as the `a` it imports is out, and its path
-    // comes before `r2/a.lus`.
-    assert_eq!(names(&session), vec!["prelude", "machine", "a", "m", "a"]);
-    let paths: Vec<&str> = session
-        .modules()
-        .iter()
-        .filter(|module| module.name == "a")
-        .map(|module| session.sources.path(module.file))
-        .collect();
-    assert_eq!(paths, vec!["r1/a.lus", "r2/a.lus"]);
+    // Two files under no root may have one name: no path reaches either.
     assert_eq!(
-        session.module_by_name("a").map(|id| session.path_of(id)),
-        Some("r1/a.lus")
+        names(&session),
+        vec!["std.prelude", "std.machine", "x", "x"]
+    );
+    assert!(
+        session
+            .modules()
+            .iter()
+            .all(|module| module.state == ModuleState::Ok)
     );
 }
 
 #[test]
-#[ignore = "LATER: M1"]
 fn a_module_in_a_folder_is_reached_by_its_path() {
-    let session = run(
+    let session = src(
         &[
             ("src/std/vec.lus", ""),
-            ("src/main.lus", "import std.vec;\n"),
+            ("src/main.lus", "vec = src.std.vec;\nx = src.std.vec.new;\n"),
         ],
-        &["src"],
         &["src/main.lus"],
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
-    let vec = session
-        .module_by_name("std.vec")
-        .and_then(|id| session.module(id));
-    let Some(vec) = vec else {
-        panic!("std.vec is missing: {:?}", names(&session));
+    let Some(vec) = session
+        .module_by_name("src.std.vec")
+        .and_then(|id| session.module(id))
+    else {
+        panic!("src.std.vec is missing: {:?}", names(&session));
     };
     assert_eq!(session.sources.path(vec.file), "src/std/vec.lus");
-    assert_eq!(session.interner.get(vec.alias), "vec");
     let main = session
-        .module_by_name("main")
+        .module_by_name("src.main")
         .and_then(|id| session.module(id));
+    // Two paths, one module: one import that holds both places.
     let last = main.and_then(|module| module.imports.last());
-    assert_eq!(last.map(|import| import.module.as_str()), Some("std.vec"));
     assert_eq!(
-        last.map(|import| session.interner.get(import.alias)),
-        Some("vec")
+        last.map(|import| import.module.as_str()),
+        Some("src.std.vec")
     );
+    assert_eq!(last.map(|import| import.exprs.len()), Some(2));
     assert_eq!(last.and_then(|import| import.target), Some(vec.id));
+    assert_eq!(main.map(|module| module.imports.len()), Some(3));
 }
 
 #[test]
-#[ignore = "LATER: M1"]
-fn every_module_imports_prelude_and_machine_without_saying_so() {
-    let session = run(&[("src/a.lus", "")], &["src"], &["src/a.lus"]);
+fn every_module_has_prelude_and_machine_without_saying_so() {
+    let session = src(&[("src/a.lus", "")], &["src/a.lus"]);
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
-    assert_eq!(imports(&session, "a"), vec!["prelude", "machine"]);
-    // The two exceptions: `prelude` imports nothing and `machine` imports
-    // `prelude` only.
-    assert!(imports(&session, "prelude").is_empty());
-    assert_eq!(imports(&session, "machine"), vec!["prelude"]);
-}
-
-#[test]
-#[ignore = "LATER: M1"]
-fn a_silent_import_has_no_statement_and_names_its_module() {
-    let session = run(&[("src/a.lus", "")], &["src"], &["src/a.lus"]);
+    assert_eq!(
+        imports(&session, "src.a"),
+        vec!["std.prelude", "std.machine"]
+    );
+    // The two exceptions: the prelude reaches nothing and the machine module
+    // reaches the prelude only.
+    assert!(imports(&session, "std.prelude").is_empty());
+    assert_eq!(imports(&session, "std.machine"), vec!["std.prelude"]);
     let a = session
-        .module_by_name("a")
+        .module_by_name("src.a")
         .and_then(|id| session.module(id));
     let Some(a) = a else { panic!("a is missing") };
-    assert_eq!(a.imports.len(), 2);
     assert!(a.imports.iter().all(|import| import.stmt.is_none()));
     assert_eq!(
         a.imports.first().and_then(|import| import.target),
-        session.module_by_name("prelude")
-    );
-    assert_eq!(
-        a.imports.get(1).and_then(|import| import.target),
-        session.module_by_name("machine")
+        session.module_by_name("std.prelude")
     );
 }
 
 #[test]
-#[ignore = "LATER: M1"]
-fn a_module_that_no_root_has_lists_what_it_tried() {
-    let session = run(
-        &[("one/main.lus", "import ghost;\n")],
-        &["one", "two"],
-        &["one/main.lus"],
-    );
-    assert_eq!(codes(&session), vec!["LUS1002"]);
-    let Some(diag) = session.diagnostics().first() else {
-        panic!("no error");
-    };
-    assert_eq!(field(diag, "module"), vec!["ghost"]);
-    assert_eq!(
-        field(diag, "tried"),
-        vec!["one/ghost.lus", "two/ghost.lus", "lib/ghost.lus"]
-    );
-    // It points at the module path of the `import`, which is `ghost`.
-    assert_eq!(diag.loc.span.start, "import ".len() as u32);
-    assert_eq!(diag.loc.span.end, "import ghost".len() as u32);
-    assert_eq!(because(&session, "main"), "ghost");
+fn a_run_with_no_root_std_has_no_prelude_and_checks_its_files() {
+    // `lus check FILE` with no root: the file is checked, and nothing can
+    // reach it.
+    let session = bare(&[("a.lus", "x = Type;\n")], &[], &["a.lus"]);
+    assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
+    assert_eq!(names(&session), vec!["a"]);
+    assert_eq!(state(&session, "a"), ModuleState::Ok);
+    assert!(imports(&session, "a").is_empty());
 }
 
 #[test]
-#[ignore = "LATER: M1"]
-fn a_module_in_a_folder_that_no_root_has_is_looked_for_as_a_path() {
-    let session = run(
-        &[("src/main.lus", "import std.vec;\n")],
-        &["src"],
+fn a_path_that_reaches_no_file_names_the_directory_it_looked_in() {
+    let session = src(&[("src/main.lus", "x = src.ghost;\n")], &["src/main.lus"]);
+    let diag = only(&session);
+    assert_eq!(diag.code.to_string(), "LUS1002");
+    assert_eq!(diag.message, "`src` has no `ghost`");
+    assert_eq!(field(diag, "name"), vec!["ghost"]);
+    assert_eq!(field(diag, "directory"), vec!["src"]);
+    assert_eq!(pointed(&session, diag), "src.ghost");
+    assert_eq!(because(&session, "src.main"), "src.ghost");
+}
+
+#[test]
+fn a_path_that_leaves_the_folders_early_says_where_they_stop() {
+    let session = src(
+        &[
+            ("src/std/vec.lus", ""),
+            ("src/main.lus", "x = src.std.gone.push;\n"),
+        ],
         &["src/main.lus"],
     );
-    let Some(diag) = session.diagnostics().first() else {
-        panic!("no error");
-    };
-    assert_eq!(field(diag, "module"), vec!["std.vec"]);
-    assert_eq!(
-        field(diag, "tried"),
-        vec!["src/std/vec.lus", "lib/std/vec.lus"]
-    );
+    let diag = only(&session);
+    assert_eq!(diag.message, "`src.std` has no `gone`");
+    assert_eq!(field(diag, "directory"), vec!["src/std"]);
+    assert_eq!(pointed(&session, diag), "src.std.gone");
 }
 
 #[test]
-#[ignore = "LATER: M1"]
-fn a_missing_prelude_is_reported_once_at_the_start_of_the_first_file() {
-    let session = bare(
-        &[("src/a.lus", "import b;\n"), ("src/b.lus", "")],
-        &["src"],
-        &["src/a.lus"],
+fn a_path_that_ends_in_a_folder_reaches_no_file() {
+    let session = src(
+        &[("src/std/vec.lus", ""), ("src/main.lus", "x = src.std;\n")],
+        &["src/main.lus"],
     );
-    // One for `prelude` and one for `machine`, whatever the number of modules.
+    let diag = only(&session);
+    assert_eq!(diag.code.to_string(), "LUS1002");
+    assert_eq!(
+        diag.message,
+        "`src.std` is a folder, and a path from a root ends in a file"
+    );
+    assert_eq!(field(diag, "directory"), vec!["src/std"]);
+}
+
+#[test]
+fn a_missing_prelude_is_reported_once_at_the_start_of_the_first_file() {
+    let memory = MemoryFiles::with(&[("src/a.lus", "b = src.b;\n"), ("src/b.lus", "")]);
+    let roots = named(&[("src", "src"), ("std", "lib")]);
+    let session = load(&memory, &roots, &texts(&["src/a.lus"]));
+    // One for the prelude and one for the machine module, whatever the
+    // number of modules.
     assert_eq!(codes(&session), vec!["LUS1002", "LUS1002"]);
-    let modules: Vec<String> = session
+    let paths: Vec<String> = session
         .diagnostics()
         .iter()
-        .flat_map(|diag| field(diag, "module"))
+        .flat_map(|diag| field(diag, "path"))
         .collect();
-    assert_eq!(modules, vec!["prelude", "machine"]);
+    assert_eq!(paths, vec!["std.prelude", "std.machine"]);
     for diag in session.diagnostics() {
         assert_eq!(diag.loc.file, FileId::new(0));
         assert_eq!(diag.loc.span.start, 0);
         assert_eq!(diag.loc.span.end, 0);
         assert_eq!(session.sources.path(diag.loc.file), "src/a.lus");
     }
-    // Without the prelude nothing is checked, and the reason is the import
-    // that no root answers.
-    assert_eq!(because(&session, "a"), "prelude");
-    assert_eq!(because(&session, "b"), "prelude");
+    // Without the prelude nothing is checked.
+    assert_eq!(because(&session, "src.a"), "std.prelude");
+    assert_eq!(because(&session, "src.b"), "std.prelude");
 }
 
 #[test]
-#[ignore = "LATER: M1"]
-fn a_cycle_of_one_is_reported_at_the_import() {
-    let session = run(&[("src/a.lus", "import a;\n")], &["src"], &["src/a.lus"]);
-    assert_eq!(codes(&session), vec!["LUS1003"]);
-    let Some(diag) = session.diagnostics().first() else {
-        panic!("no error");
-    };
-    assert_eq!(field(diag, "cycle"), vec!["a", "a"]);
-    assert_eq!(diag.message, "`a` imports itself");
-    assert_eq!(diag.loc.span.start, 0);
-    assert_eq!(diag.loc.span.end, "import a;".len() as u32);
-    assert_eq!(because(&session, "a"), "a");
+fn a_cycle_of_one_is_reported_at_the_path() {
+    let session = src(&[("src/a.lus", "me = src.a;\n")], &["src/a.lus"]);
+    let diag = only(&session);
+    assert_eq!(diag.code.to_string(), "LUS1003");
+    assert_eq!(field(diag, "cycle"), vec!["src.a", "src.a"]);
+    assert_eq!(diag.message, "`src.a` reaches itself");
+    assert_eq!(pointed(&session, diag), "src.a");
+    assert_eq!(because(&session, "src.a"), "src.a");
     // A module on a cycle comes after the ones that are ordered.
-    assert_eq!(names(&session), vec!["prelude", "machine", "a"]);
+    assert_eq!(names(&session), vec!["std.prelude", "std.machine", "src.a"]);
 }
 
 #[test]
-#[ignore = "LATER: M1"]
 fn a_cycle_of_two_is_reported_once() {
-    let session = run(
-        &[("src/a.lus", "import b;\n"), ("src/b.lus", "import a;\n")],
-        &["src"],
+    let session = src(
+        &[("src/a.lus", "b = src.b;\n"), ("src/b.lus", "a = src.a;\n")],
         &["src/a.lus", "src/b.lus"],
     );
-    assert_eq!(codes(&session), vec!["LUS1003"]);
-    let Some(diag) = session.diagnostics().first() else {
-        panic!("no error");
-    };
-    assert_eq!(field(diag, "cycle"), vec!["a", "b", "a"]);
-    // The import that closes the cycle is the one in `b`.
+    let diag = only(&session);
+    assert_eq!(field(diag, "cycle"), vec!["src.a", "src.b", "src.a"]);
+    // The path that closes the cycle is the one in `b`.
     assert_eq!(session.sources.path(diag.loc.file), "src/b.lus");
-    assert_eq!(because(&session, "a"), "b");
-    assert_eq!(because(&session, "b"), "a");
+    assert_eq!(because(&session, "src.a"), "src.b");
+    assert_eq!(because(&session, "src.b"), "src.a");
 }
 
 #[test]
-#[ignore = "LATER: M1"]
 fn a_cycle_of_three_names_the_way_round() {
-    let session = run(
+    let session = src(
         &[
-            ("src/a.lus", "import b;\n"),
-            ("src/b.lus", "import c;\n"),
-            ("src/c.lus", "import a;\n"),
+            ("src/a.lus", "b = src.b;\n"),
+            ("src/b.lus", "c = src.c;\n"),
+            ("src/c.lus", "a = src.a;\n"),
         ],
-        &["src"],
         &["src/a.lus"],
     );
-    assert_eq!(codes(&session), vec!["LUS1003"]);
-    let Some(diag) = session.diagnostics().first() else {
-        panic!("no error");
-    };
-    assert_eq!(field(diag, "cycle"), vec!["a", "b", "c", "a"]);
+    let diag = only(&session);
+    assert_eq!(
+        field(diag, "cycle"),
+        vec!["src.a", "src.b", "src.c", "src.a"]
+    );
     assert_eq!(session.sources.path(diag.loc.file), "src/c.lus");
     assert_eq!(
         diag.message,
-        "`c` imports `a`, which reaches it again".to_string()
+        "`src.c` reaches `src.a`, which reaches it again"
     );
 }
 
 #[test]
-#[ignore = "LATER: M1"]
 fn two_cycles_are_two_errors() {
-    let session = run(
+    let session = src(
         &[
-            ("src/main.lus", "import a;\nimport c;\n"),
-            ("src/a.lus", "import b;\n"),
-            ("src/b.lus", "import a;\n"),
-            ("src/c.lus", "import d;\n"),
-            ("src/d.lus", "import c;\n"),
+            ("src/main.lus", "a = src.a;\nc = src.c;\n"),
+            ("src/a.lus", "b = src.b;\n"),
+            ("src/b.lus", "a = src.a;\n"),
+            ("src/c.lus", "d = src.d;\n"),
+            ("src/d.lus", "c = src.c;\n"),
         ],
-        &["src"],
         &["src/main.lus"],
     );
     assert_eq!(codes(&session), vec!["LUS1003", "LUS1003"]);
@@ -563,71 +453,85 @@ fn two_cycles_are_two_errors() {
         .iter()
         .map(|diag| field(diag, "cycle"))
         .collect();
-    assert!(cycles.contains(&texts(&["a", "b", "a"])), "{cycles:?}");
-    assert!(cycles.contains(&texts(&["c", "d", "c"])), "{cycles:?}");
-    assert_eq!(because(&session, "main"), "a");
+    assert!(
+        cycles.contains(&texts(&["src.a", "src.b", "src.a"])),
+        "{cycles:?}"
+    );
+    assert!(
+        cycles.contains(&texts(&["src.c", "src.d", "src.c"])),
+        "{cycles:?}"
+    );
+    assert_eq!(because(&session, "src.main"), "src.a");
 }
 
 #[test]
-#[ignore = "LATER: M1"]
 fn a_module_that_only_reaches_a_cycle_is_not_checked_and_comes_last() {
-    let session = run(
+    let session = src(
         &[
-            ("src/main.lus", "import a;\n"),
-            ("src/a.lus", "import b;\n"),
-            ("src/b.lus", "import a;\n"),
+            ("src/main.lus", "a = src.a;\n"),
+            ("src/a.lus", "b = src.b;\n"),
+            ("src/b.lus", "a = src.a;\n"),
             ("src/safe.lus", ""),
         ],
-        &["src"],
         &["src/main.lus", "src/safe.lus"],
     );
     assert_eq!(codes(&session), vec!["LUS1003"]);
     assert_eq!(
         names(&session),
-        vec!["prelude", "machine", "safe", "a", "b", "main"]
+        vec![
+            "std.prelude",
+            "std.machine",
+            "src.safe",
+            "src.a",
+            "src.b",
+            "src.main"
+        ]
     );
-    assert_eq!(state(&session, "safe"), ModuleState::Ok);
-    assert_eq!(because(&session, "main"), "a");
+    assert_eq!(state(&session, "src.safe"), ModuleState::Ok);
+    assert_eq!(because(&session, "src.main"), "src.a");
 }
 
 #[test]
-#[ignore = "LATER: M1"]
-fn a_diamond_of_imports_comes_out_in_order() {
-    let session = run(
+fn a_diamond_comes_out_in_order() {
+    let session = src(
         &[
-            ("src/main.lus", "import b;\nimport c;\n"),
-            ("src/b.lus", "import d;\n"),
-            ("src/c.lus", "import d;\n"),
+            ("src/main.lus", "b = src.b;\nc = src.c;\n"),
+            ("src/b.lus", "d = src.d;\n"),
+            ("src/c.lus", "d = src.d;\n"),
             ("src/d.lus", ""),
         ],
-        &["src"],
         &["src/main.lus"],
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
     assert_eq!(
         names(&session),
-        vec!["prelude", "machine", "d", "b", "c", "main"]
+        vec![
+            "std.prelude",
+            "std.machine",
+            "src.d",
+            "src.b",
+            "src.c",
+            "src.main"
+        ]
     );
 }
 
 #[test]
-#[ignore = "LATER: M1"]
 fn the_order_does_not_depend_on_the_order_of_the_inputs() {
     let files = &[
-        ("src/main.lus", "import b;\nimport c;\n"),
-        ("src/b.lus", "import d;\n"),
-        ("src/c.lus", "import d;\n"),
+        ("src/main.lus", "b = src.b;\nc = src.c;\n"),
+        ("src/b.lus", "d = src.d;\n"),
+        ("src/c.lus", "d = src.d;\n"),
         ("src/d.lus", ""),
     ];
-    let one = run(files, &["src"], &["src/main.lus", "src/d.lus", "src/c.lus"]);
-    let other = run(files, &["src"], &["src/c.lus", "src/d.lus", "src/main.lus"]);
+    let one = src(files, &["src/main.lus", "src/d.lus", "src/c.lus"]);
+    let other = src(files, &["src/c.lus", "src/d.lus", "src/main.lus"]);
     assert_eq!(names(&one), names(&other));
-    let whole = run(files, &["src"], &["src"]);
+    let whole = src(files, &["src"]);
     assert_eq!(names(&one), names(&whole));
 }
 
 #[test]
-#[ignore = "LATER: M1"]
 fn a_directory_stands_for_every_file_under_it() {
     let session = run(
         &[
@@ -635,77 +539,50 @@ fn a_directory_stands_for_every_file_under_it() {
             ("src/deep/b.lus", ""),
             ("src/notes.txt", ""),
         ],
-        &[],
+        &[("src", "src")],
         &["src"],
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
-    assert_eq!(names(&session), vec!["prelude", "machine", "a", "deep.b"]);
+    assert_eq!(
+        names(&session),
+        vec!["std.prelude", "std.machine", "src.a", "src.deep.b"]
+    );
 }
 
 #[test]
-#[ignore = "LATER: M1"]
-fn a_syntax_error_two_imports_away_stops_the_modules_that_reach_it() {
-    let session = run(
+fn a_syntax_error_two_modules_away_stops_the_modules_that_reach_it() {
+    let session = src(
         &[
-            ("src/main.lus", "import mid;\n"),
-            ("src/mid.lus", "import broken;\n"),
+            ("src/main.lus", "mid = src.mid;\n"),
+            ("src/mid.lus", "broken = src.broken;\n"),
             ("src/broken.lus", "x = ;\n"),
             ("src/safe.lus", ""),
         ],
-        &["src"],
         &["src/main.lus", "src/safe.lus"],
     );
     // The file with the syntax error keeps its errors in the session.
     assert_eq!(codes(&session), vec!["LUS0001"]);
     assert_eq!(
-        session.sources.path(
-            session
-                .diagnostics()
-                .first()
-                .map_or(FileId::new(0), |diag| diag.loc.file)
-        ),
+        session.sources.path(only(&session).loc.file),
         "src/broken.lus"
     );
-    assert_eq!(state(&session, "broken"), ModuleState::SyntaxErrors);
-    assert_eq!(because(&session, "mid"), "broken");
-    assert_eq!(because(&session, "main"), "mid");
-    assert_eq!(state(&session, "safe"), ModuleState::Ok);
-    assert_eq!(state(&session, "prelude"), ModuleState::Ok);
+    assert_eq!(state(&session, "src.broken"), ModuleState::SyntaxErrors);
+    assert_eq!(because(&session, "src.mid"), "src.broken");
+    assert_eq!(because(&session, "src.main"), "src.mid");
+    assert_eq!(state(&session, "src.safe"), ModuleState::Ok);
+    assert_eq!(state(&session, "std.prelude"), ModuleState::Ok);
 }
 
 #[test]
-#[ignore = "LATER: M1"]
-fn an_import_after_a_definition_still_counts_as_an_import() {
-    let session = run(
-        &[("src/main.lus", "x = 1;\nimport b;\n"), ("src/b.lus", "")],
-        &["src"],
-        &["src/main.lus"],
-    );
-    // LUS0006 from the parser, and the import is read all the same.
-    assert_eq!(codes(&session), vec!["LUS0006"]);
-    assert_eq!(imports(&session, "main"), vec!["prelude", "machine", "b"]);
-    assert!(session.module_by_name("b").is_some());
-    let main = session
-        .module_by_name("main")
-        .and_then(|id| session.module(id));
-    assert_eq!(
-        main.and_then(|module| module.imports.last())
-            .and_then(|import| import.target),
-        session.module_by_name("b")
-    );
-}
-
-#[test]
-#[ignore = "LATER: M1"]
 fn a_file_of_the_command_line_that_cannot_be_read_is_kept_aside() {
-    let session = run(&[("src/a.lus", "")], &["src"], &["src/a.lus", "src/no.lus"]);
+    let session = src(&[("src/a.lus", "")], &["src/a.lus", "src/no.lus"]);
     assert_eq!(session.input_errors().len(), 1);
     let Some(error) = session.input_errors().first() else {
         panic!("no error");
     };
     assert_eq!(error.path, "src/no.lus");
     assert_eq!(error.reason, "not found");
-    assert_eq!(names(&session), vec!["prelude", "machine", "a"]);
+    assert_eq!(names(&session), vec!["std.prelude", "std.machine", "src.a"]);
 }
 
 /// Files in memory where a second directory leads to the files of the first,
@@ -743,39 +620,35 @@ impl Files for Linked {
 }
 
 #[test]
-#[ignore = "LATER: M1"]
 fn two_paths_that_lead_to_one_file_are_one_module() {
     let mut files = MemoryFiles::with(LIB);
     files.insert("src/a.lus", "");
-    files.insert("src/main.lus", "import a;\n");
+    files.insert("src/main.lus", "a = src.a;\n");
     let linked = Linked {
         files,
         link: "link/".to_string(),
         real: "src/".to_string(),
     };
     // `link/a.lus` is read first, so it is the path the run prints, and the
-    // `import a;` of `src/main.lus` finds that same module again.
+    // path `src.a` of `src/main.lus` finds that same module again.
     let session = load(
         &linked,
-        &rooted(&texts(&["src", "lib"])),
+        &named(&[("src", "src"), ("std", "lib")]),
         &texts(&["link/a.lus", "src/main.lus"]),
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
-    assert_eq!(names(&session), vec!["prelude", "machine", "a", "main"]);
-    let a = session
-        .module_by_name("a")
+    assert_eq!(session.modules().len(), 4, "{:?}", names(&session));
+    let main = session
+        .module_by_name("src.main")
         .and_then(|id| session.module(id));
-    let Some(a) = a else { panic!("a is missing") };
+    let target = main
+        .and_then(|module| module.imports.last())
+        .and_then(|import| import.target);
+    let Some(a) = target.and_then(|id| session.module(id)) else {
+        panic!("src.main reaches nothing: {:?}", names(&session));
+    };
     assert_eq!(session.sources.path(a.file), "link/a.lus");
     assert_eq!(session.module_of_file(a.file), Some(a.id));
-    let main = session
-        .module_by_name("main")
-        .and_then(|id| session.module(id));
-    assert_eq!(
-        main.and_then(|module| module.imports.last())
-            .and_then(|import| import.target),
-        Some(a.id)
-    );
 }
 
 /// Files in memory where one path is there and cannot be read, to try what a
@@ -806,38 +679,115 @@ impl Files for Broken {
 }
 
 #[test]
-#[ignore = "LATER: M1"]
 fn a_module_whose_file_cannot_be_read_says_why() {
     let mut files = MemoryFiles::with(LIB);
-    files.insert("src/main.lus", "import bad;\n");
+    files.insert("src/main.lus", "b = src.bad;\n");
     let broken = Broken {
         files,
         bad: "src/bad.lus".to_string(),
     };
     let session = load(
         &broken,
-        &rooted(&texts(&["src", "lib"])),
+        &named(&[("src", "src"), ("std", "lib")]),
         &texts(&["src/main.lus"]),
     );
-    assert_eq!(codes(&session), vec!["LUS1002"]);
-    let Some(diag) = session.diagnostics().first() else {
-        panic!("no error");
-    };
-    assert_eq!(field(diag, "module"), vec!["bad"]);
-    // The root has the file, so no later root answers for the name: the
-    // reason ends the list.
-    assert_eq!(field(diag, "tried"), vec!["src/bad.lus", "not UTF-8"]);
-    assert_eq!(because(&session, "main"), "bad");
+    let diag = only(&session);
+    assert_eq!(diag.code.to_string(), "LUS1002");
+    assert_eq!(field(diag, "file"), vec!["src/bad.lus"]);
+    assert_eq!(field(diag, "reason"), vec!["not UTF-8"]);
+    assert_eq!(because(&session, "src.main"), "src.bad");
 }
 
 #[test]
-#[ignore = "LATER: M1"]
+fn two_roots_of_one_name_or_one_directory_clash() {
+    let files = MemoryFiles::new();
+    let clash = |roots: &[(&str, &str)]| root_clash(&files, &named(roots));
+    assert_eq!(clash(&[("std", "std"), ("app", "src")]), None);
+    assert_eq!(
+        clash(&[("std", "std"), ("app", "src"), ("std", "lib")]),
+        Some(RootClash {
+            first: 0,
+            second: 2
+        })
+    );
+    // One directory, however it is spelled, under two names.
+    assert_eq!(
+        clash(&[("std", "std"), ("lib", "./std/")]),
+        Some(RootClash {
+            first: 0,
+            second: 1
+        })
+    );
+    // A root inside another is no clash: the deepest names its files.
+    assert_eq!(clash(&[("top", ""), ("src", "src")]), None);
+}
+
+#[test]
+fn a_path_from_a_root_name_that_a_name_of_the_file_hides_is_no_edge() {
+    // `std` is a definition of the file here, so every later `std.x` is a
+    // field path, and none of them is the graph's.
+    let session = src(
+        &[(
+            "src/main.lus",
+            "std: P = .Mk(.Zero);\nf = function (n: Nat) -> Nat { std.first };\nx = std.vecc.push;\n",
+        )],
+        &["src/main.lus"],
+    );
+    assert!(codes(&session).is_empty(), "{:?}", codes(&session));
+    assert_eq!(state(&session, "src.main"), ModuleState::Ok);
+    assert_eq!(
+        imports(&session, "src.main"),
+        vec!["std.prelude", "std.machine"]
+    );
+}
+
+#[test]
+fn a_path_from_a_root_that_a_parameter_hides_is_no_edge() {
+    let session = src(
+        &[(
+            "src/main.lus",
+            "f = function (src: Type) -> Type { src.ghost };\n",
+        )],
+        &["src/main.lus"],
+    );
+    assert!(codes(&session).is_empty(), "{:?}", codes(&session));
+}
+
+#[test]
+fn a_path_from_a_root_name_that_reaches_a_file_is_an_edge() {
+    let session = src(
+        &[("src/main.lus", "x = std.vec.push;\n"), ("lib/vec.lus", "")],
+        &["src/main.lus"],
+    );
+    assert!(codes(&session).is_empty(), "{:?}", codes(&session));
+    assert_eq!(
+        imports(&session, "src.main"),
+        vec!["std.prelude", "std.machine", "std.vec"]
+    );
+}
+
+#[test]
+fn the_roots_are_kept_by_name_in_the_order_they_were_given() {
+    let session = run(&[], &[("app", "./src/")], &[]);
+    assert_eq!(
+        session.roots(),
+        &[
+            ("app".to_string(), "src".to_string()),
+            ("std".to_string(), "lib".to_string())
+        ]
+    );
+}
+
+#[test]
 fn the_library_of_the_repository_is_read_from_the_disk() {
     let root = lus_testkit::repo_root();
     let library = root.join("std").to_string_lossy().into_owned();
     let examples = root.join("examples").to_string_lossy().into_owned();
-    let roots = [library.clone()];
-    let session = load(&DiskFiles, &rooted(&roots), &[library, examples]);
+    let roots = vec![
+        ("std".to_string(), library.clone()),
+        ("examples".to_string(), examples.clone()),
+    ];
+    let session = load(&DiskFiles, &roots, &[library, examples]);
     assert!(
         session.input_errors().is_empty(),
         "{:?}",
@@ -852,9 +802,9 @@ fn the_library_of_the_repository_is_read_from_the_disk() {
             .map(|diag| (diag.code.to_string(), session.sources.path(diag.loc.file)))
             .collect::<Vec<_>>()
     );
-    assert_eq!(session.modules().len(), 11, "{:?}", names(&session));
-    assert_eq!(names(&session).first().copied(), Some("prelude"));
-    assert_eq!(names(&session).get(1).copied(), Some("machine"));
+    assert_eq!(session.modules().len(), 9, "{:?}", names(&session));
+    assert_eq!(names(&session).first().copied(), Some("std.prelude"));
+    assert_eq!(names(&session).get(1).copied(), Some("std.machine"));
     assert!(
         session
             .modules()
@@ -863,47 +813,12 @@ fn the_library_of_the_repository_is_read_from_the_disk() {
         "{:?}",
         names(&session)
     );
-    // The file of `examples` is a module of the root it sits in.
-    assert!(session.module_by_name("binary_search").is_some());
+    assert!(session.module_by_name("examples.binary_search").is_some());
     let vec = session
-        .module_by_name("vec")
+        .module_by_name("std.vec")
         .and_then(|id| session.module(id));
     assert_eq!(
         vec.map(|module| session.sources.path(module.file)),
         Some(format!("{}/vec.lus", root.join("std").display()).as_str())
-    );
-}
-
-#[test]
-fn a_path_from_a_root_name_that_reaches_no_file_is_no_edge() {
-    // `std` is a definition of the file here, so `std.first` is a field path;
-    // `std.vecc.push` names no file either. Neither is the graph's to report.
-    let session = run(
-        &[(
-            "src/main.lus",
-            "std: P = .Mk(.Zero);\nf = function (n: Nat) -> Nat { std.first };\nx = std.vecc.push;\n",
-        )],
-        &["src"],
-        &["src/main.lus"],
-    );
-    assert!(codes(&session).is_empty(), "{:?}", codes(&session));
-    assert_eq!(state(&session, "src.main"), ModuleState::Ok);
-    assert_eq!(
-        imports(&session, "src.main"),
-        vec!["std.prelude", "std.machine"]
-    );
-}
-
-#[test]
-fn a_path_from_a_root_name_that_reaches_a_file_is_an_edge() {
-    let session = run(
-        &[("src/main.lus", "x = std.vec.push;\n"), ("lib/vec.lus", "")],
-        &["src"],
-        &["src/main.lus"],
-    );
-    assert!(codes(&session).is_empty(), "{:?}", codes(&session));
-    assert_eq!(
-        imports(&session, "src.main"),
-        vec!["std.prelude", "std.machine", "std.vec"]
     );
 }

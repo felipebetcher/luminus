@@ -101,6 +101,18 @@ pub enum LocalKind {
     /// The name of the enclosing `loop`, which is only legal as the callee of
     /// a call (`lang.md` 2.14). Loop elaboration creates one.
     SelfLoop(SelfLoopData),
+    /// A name a block binds to a module, or to a name of a module, which the
+    /// resolver reads and no term holds (`lang.md` 2.9).
+    FromModule(FromModule),
+}
+
+/// What a name a block binds from a module stands for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FromModule {
+    /// A module, `vec = std.vec;`.
+    Module(ModuleId),
+    /// A global of a module, `(push) = std.vec;`.
+    Global(GlobalId),
 }
 
 /// What a call of the name of a `loop` needs to know about that loop
@@ -137,7 +149,7 @@ impl LocalKind {
             // The name of a loop is the `Fix` itself, which its body stands
             // under, as the self name of a local function is.
             LocalKind::SelfLoop(_) => true,
-            LocalKind::TupleSelf(_) => false,
+            LocalKind::TupleSelf(_) | LocalKind::FromModule(_) => false,
         }
     }
 }
@@ -931,6 +943,21 @@ impl<'s> Ctx<'s> {
             ty,
             mark: None,
             kind: LocalKind::TupleSelf(fields),
+            env_before: self.env.clone(),
+        });
+    }
+
+    /// Brings a name a block binds from a module into scope. It takes no
+    /// level: the resolver reads it, and no term holds it.
+    pub fn push_from_module(&mut self, sym: Symbol, name: Name, target: FromModule) {
+        let level = self.depth;
+        self.push(Local {
+            sym: Some(sym),
+            name,
+            level,
+            ty: Value::Sort(LevelId::new(0), SortClass::Any),
+            mark: None,
+            kind: LocalKind::FromModule(target),
             env_before: self.env.clone(),
         });
     }

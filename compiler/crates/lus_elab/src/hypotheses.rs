@@ -128,7 +128,8 @@ fn root_of(ctx: &mut Ctx, site: &HoleSite, local: &Local) -> Option<(TermId, Val
             Some((term, value))
         }
         LocalKind::SelfFunction(SelfFunction::Definition(_) | SelfFunction::Type(_))
-        | LocalKind::TupleSelf(_) => None,
+        | LocalKind::TupleSelf(_)
+        | LocalKind::FromModule(_) => None,
     }
 }
 

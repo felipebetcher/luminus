@@ -1,0 +1,4 @@
+// The `pub` type `main` gives a private name to.
+
+pub Shown = type { pub One };
+pub one: Shown = .One;

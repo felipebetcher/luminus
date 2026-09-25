@@ -1,0 +1,9 @@
+// `facade` gives the names of `inner` again, by definition and by `pub` in
+// a pattern. The type is the one of `inner.lus`, so its constructor is found
+// through the alias by the expected type.
+
+(Shown, one, two) = case.facade;
+
+first: Shown = one;
+second = two;
+third: Shown = .One;

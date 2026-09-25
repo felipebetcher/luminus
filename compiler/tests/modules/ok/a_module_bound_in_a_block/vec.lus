@@ -1,0 +1,3 @@
+// The module the blocks of `main` bind.
+
+pub new = Type;
