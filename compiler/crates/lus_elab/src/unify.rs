@@ -793,7 +793,7 @@ fn collect_metas(cx: &Cx, term: TermId, rec: u32, found: &mut Vec<MetaId>) {
         | Term::Global(_)
         | Term::TypeCon(_)
         | Term::Ctor(_)
-        | Term::Sort(_)
+        | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
         | Term::Str(_) => {}
@@ -806,7 +806,7 @@ fn collect_metas(cx: &Cx, term: TermId, rec: u32, found: &mut Vec<MetaId>) {
             collect_metas(cx, fun, next, found);
             collect_in_terms(cx, cx.store().terms(args), next, found);
         }
-        Term::Pi(telescope, body) | Term::Lam(telescope, body) => {
+        Term::Pi(telescope, body, _) | Term::Lam(telescope, body) => {
             collect_in_telescope(cx, telescope, next, found);
             collect_metas(cx, body, next, found);
         }
@@ -1089,7 +1089,7 @@ fn solution_value(
         return lus_core::eval::eval(cx, &lus_core::value::Env::empty(), body);
     }
     let ty = cx.metas().ty(meta).cloned().ok_or(CoreError::BadId)?;
-    let Value::Pi(closure) = force(cx, ty)? else {
+    let Value::Pi(closure, _) = force(cx, ty)? else {
         // The elaborator makes a meta as a function of its context, so the
         // type of one with a spine is a `Pi` of that many binders.
         return Err(CoreError::Malformed);

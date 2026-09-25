@@ -27,7 +27,7 @@ use lus_core::index_unify::{Indices, unify_indices};
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, BranchData, LetData, MatchData, Term};
+use lus_core::term::{Binder, BranchData, LetData, MatchData, SortClass, Term, Written};
 use lus_core::value::{Closure, Env, Head, Lazy, Value};
 use lus_core::zonk::has_unsolved_meta;
 use lus_diag::codes;
@@ -286,6 +286,8 @@ fn close_binding(ctx: &mut Ctx, shape: &Shape<'_>, term: TermId) -> Elab<TermId>
     let id = ctx.cx_mut().store_mut().add_let(LetData {
         name,
         ty: shape.outer_ty,
+        written: Written::None,
+        twin_of: None,
         value: shape.subject.term,
         body: term,
     });
@@ -540,7 +542,7 @@ fn open_declared(ctx: &mut Ctx, ctor: CtorId, params: &[Value]) -> Elab<Vec<Valu
     let mut values = Vec::with_capacity(binders.len());
     for binder in &binders {
         let ty = ctx.eval_in(&env, binder.ty)?;
-        let level = ctx.push_bound(None, binder.name, ty, Some(binder.mark));
+        let level = ctx.push_bound(None, binder.name, ty, Some(binder.mark_shim()));
         let value = Value::var(level);
         env = env.push(value.clone());
         values.push(value);
@@ -646,9 +648,11 @@ fn branch(
     ctx.truncate_locals(here);
     let (names, body) = made?;
     let names = ctx.cx_mut().store_mut().add_names(&names);
+    let hypotheses = ctx.cx_mut().store_mut().add_telescope(&[]);
     Ok(BranchData {
         ctor: Some(ctor),
         names,
+        hypotheses,
         body,
     })
 }
@@ -768,6 +772,8 @@ fn catch_all(ctx: &mut Ctx, shape: &Shape<'_>, case: &Case, rest: Rest<'_, '_>) 
     let id = ctx.cx_mut().store_mut().add_let(LetData {
         name,
         ty,
+        written: Written::None,
+        twin_of: None,
         value: shape.scrutinee,
         body,
     });
@@ -867,9 +873,11 @@ fn tuple_branch(
     ctx.truncate_locals(here);
     let (names, body) = made?;
     let names = ctx.cx_mut().store_mut().add_names(&names);
+    let hypotheses = ctx.cx_mut().store_mut().add_telescope(&[]);
     Ok(BranchData {
         ctor: None,
         names,
+        hypotheses,
         body,
     })
 }
@@ -982,7 +990,7 @@ fn open_fields(
             BoundAs::Variable(sym, name) => (sym, name),
             BoundAs::Rebind(_) | BoundAs::Nested(_) => (None, ctx.no_name()),
         };
-        let level = ctx.push_bound(sym, name, ty.clone(), Some(binder.mark));
+        let level = ctx.push_bound(sym, name, ty.clone(), Some(binder.mark_shim()));
         let value = Value::var(level);
         env = env.push(value.clone());
         values.push(value);
@@ -1123,7 +1131,7 @@ fn is_path(ctx: &Ctx, term: TermId, depth: u32) -> bool {
 fn a_type(ctx: &mut Ctx, ty: ExprId) -> Elab<TermId> {
     let level = ctx.fresh_level();
     let was = ctx.set_position(Position::Erased);
-    let made = check(ctx, ty, &Value::Sort(level));
+    let made = check(ctx, ty, &Value::Sort(level, SortClass::Any));
     ctx.set_position(was);
     made
 }
@@ -1170,8 +1178,8 @@ fn no_constructors(ctx: &mut Ctx, ty: &Value, origin: Origin) -> ElabError {
 /// (`lang.md` section 8).
 fn what_it_is(ty: &Value) -> &'static str {
     match ty {
-        Value::Pi(_) => "a function type",
-        Value::Sort(_) => "`Type`",
+        Value::Pi(_, _) => "a function type",
+        Value::Sort(..) => "`Type`",
         Value::Lam(_) => "a function",
         Value::Flex(_, _) => "a type the checker has not worked out yet",
         Value::Ctor(_, _) | Value::Nat(_) | Value::U64(_) | Value::Str(_) => "no type at all",

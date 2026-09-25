@@ -4,8 +4,8 @@
 -- a tuple type with no self name
 tuple (* first: Nat, * second: Nat)
 
--- a tuple type that names itself
-function (stored: Nat) -> tuple out (1 got: Nat, same: Eq(Nat, out.got, stored))
+-- a tuple type with a written class
+0 tuple (* first: Nat, * second: Nat)
 
 -- a tuple type that needed a self name
 function (stored: Nat) -> tuple self (1 got: Nat, same: Eq(Nat, self.got, stored))

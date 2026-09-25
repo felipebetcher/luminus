@@ -233,13 +233,13 @@ fn judge(
         // Rule 3: a `type`.
         Value::TypeCon(id, args) => inductive(cx, levels, depth, id, &args, taken, rec),
         // Rule 4.
-        Value::Pi(_) => Ok(NoSize::No(SizeReason::FunctionType)),
+        Value::Pi(_, _) => Ok(NoSize::No(SizeReason::FunctionType)),
         // Rule 5: a `Type` is erased and is never there to occupy anything
         // (`lang.md` 1.3 rule 3). Everything else is a value and no type, or a
         // type the rules cannot read: a variable, a stuck term, a
         // metavariable. A hypothesis `NoSize(T)` is what answers those, and
         // the caller holds the hypotheses.
-        Value::Sort(_) => Ok(NoSize::Yes),
+        Value::Sort(..) => Ok(NoSize::Yes),
         _ => Ok(NoSize::No(SizeReason::Unknown)),
     }
 }
@@ -361,7 +361,7 @@ fn open_hypothesis(
     for step in 0..MAX_DEPTH {
         let at = rec.saturating_add(step);
         match force_at(cx, value, at)? {
-            Value::Pi(closure) => {
+            Value::Pi(closure, _) => {
                 // The unknowns of every list follow one another, so a list
                 // whose environment reaches past the ones before it has no
                 // place among them.
@@ -405,7 +405,7 @@ fn instance(
     let mut value = hypothesis.clone();
     let mut rest = solutions;
     for &arity in arities {
-        let Value::Pi(closure) = force_at(cx, value, rec)? else {
+        let Value::Pi(closure, _) = force_at(cx, value, rec)? else {
             return Ok(None);
         };
         if cx.store().telescope_len(closure.telescope) != arity {
@@ -813,8 +813,8 @@ fn gives_a_type(cx: &Cx, ty: TermId) -> bool {
     let mut at = ty;
     for _ in 0..MAX_DEPTH {
         match cx.store().term(at) {
-            Some(Term::Sort(_)) => return true,
-            Some(Term::Pi(_, body)) => at = body,
+            Some(Term::Sort(..)) => return true,
+            Some(Term::Pi(_, body, _)) => at = body,
             _ => return false,
         }
     }
@@ -837,7 +837,7 @@ fn field_with_a_size(
     let under_params = Env::empty().extend(given.iter().cloned());
     let (open, _) = open_binders(cx, fields, &under_params, depth, rec)?;
     for (place, (binder, ty)) in open.iter().enumerate() {
-        if binder.mark == Mark::Erased {
+        if binder.mark_shim() == Mark::Erased {
             continue;
         }
         let under = Lvl(depth.0.saturating_add(count(place)));

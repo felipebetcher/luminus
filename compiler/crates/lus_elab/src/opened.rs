@@ -21,7 +21,7 @@
 use lus_core::error::CoreError;
 use lus_core::eval::project;
 use lus_core::ids::{Lvl, Name, Origin, TelescopeId, TermId, TypeConId};
-use lus_core::term::{Binder, LetData, Term};
+use lus_core::term::{Binder, LetData, Term, Written};
 use lus_core::value::{Args, Env, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -61,6 +61,8 @@ pub fn rebind(
     let id = ctx.cx_mut().store_mut().add_let(LetData {
         name,
         ty,
+        written: Written::None,
+        twin_of: None,
         value,
         body,
     });

@@ -11,15 +11,15 @@ Fraction = Fraction
 axiom Block : function (T: Type, base: Ptr(T), count: Nat) -> Type
 axiom block_not_null : function (T: Type, base: Ptr(T), count: Nat, block: Block(T, base, count)) -> Not(Eq(Ptr(T), base, null(T)))
 axiom CellPerm : function (T: Type, ptr: Ptr(T), state: CellState(T), part: Fraction) -> Type
-extern alloc_cell : function (T: Type, 1 heap: Heap) -> tuple (1 heap: Heap, 1 cell: Option(tuple out (* ptr: Ptr(T), 1 block: Block(T, out.ptr, 1), 1 perm: CellPerm(T, out.ptr, uninit(T), whole))))
+extern alloc_cell : function (T: Type, 1 heap: Heap) -> tuple (1 heap: Heap, 1 cell: Option(tuple self (* ptr: Ptr(T), 1 block: Block(T, self.ptr, 1), 1 perm: CellPerm(T, self.ptr, uninit(T), whole))))
 extern free_cell : function (T: Type, 1 heap: Heap, * ptr: Ptr(T), 1 block: Block(T, ptr, 1), 1 perm: CellPerm(T, ptr, uninit(T), whole)) -> Heap
 extern write : function (T: Type, * ptr: Ptr(T), 1 perm: CellPerm(T, ptr, uninit(T), whole), 1 value: T) -> CellPerm(T, ptr, init(T, value), whole)
-extern read : function (T: Type, * ptr: Ptr(T), stored: T, part: Fraction, 1 perm: CellPerm(T, ptr, init(T, stored), part), copy: Copy(T)) -> tuple out (* got: T, same: Eq(T, out.got, stored), 1 perm: CellPerm(T, ptr, init(T, stored), part))
-extern take_cell : function (T: Type, * ptr: Ptr(T), stored: T, 1 perm: CellPerm(T, ptr, init(T, stored), whole)) -> tuple out (1 got: T, same: Eq(T, out.got, stored), 1 perm: CellPerm(T, ptr, uninit(T), whole))
+extern read : function (T: Type, * ptr: Ptr(T), stored: T, part: Fraction, 1 perm: CellPerm(T, ptr, init(T, stored), part), copy: Copy(T)) -> tuple self (* got: T, same: Eq(T, self.got, stored), 1 perm: CellPerm(T, ptr, init(T, stored), part))
+extern take_cell : function (T: Type, * ptr: Ptr(T), stored: T, 1 perm: CellPerm(T, ptr, init(T, stored), whole)) -> tuple self (1 got: T, same: Eq(T, self.got, stored), 1 perm: CellPerm(T, ptr, uninit(T), whole))
 axiom clear_cell : function (T: Type, ptr: Ptr(T), stored: T, 1 perm: CellPerm(T, ptr, init(T, stored), whole), copy: Copy(T)) -> CellPerm(T, ptr, uninit(T), whole)
 extern at : function (T: Type, * base: Ptr(T), * index: u64) -> Ptr(T)
 axiom ArrayPerm : function (T: Type, base: Ptr(T), cells: List(CellState(T)), part: Fraction) -> Type
-extern alloc_array : function (T: Type, 1 heap: Heap, * count: u64) -> tuple (1 heap: Heap, 1 array: Option(tuple out (* base: Ptr(T), 1 block: Block(T, out.base, nat(count)), 1 perm: ArrayPerm(T, out.base, replicate(CellState(T), nat(count), uninit(T)), whole))))
+extern alloc_array : function (T: Type, 1 heap: Heap, * count: u64) -> tuple (1 heap: Heap, 1 array: Option(tuple self (* base: Ptr(T), 1 block: Block(T, self.base, nat(count)), 1 perm: ArrayPerm(T, self.base, replicate(CellState(T), nat(count), uninit(T)), whole))))
 extern free_array : function (T: Type, 1 heap: Heap, * base: Ptr(T), count: Nat, 1 block: Block(T, base, count), 1 perm: ArrayPerm(T, base, replicate(CellState(T), count, uninit(T)), whole)) -> Heap
 extern move_array : function (T: Type, cells: List(CellState(T)), * src: Ptr(T), * dst: Ptr(T), 1 src_perm: ArrayPerm(T, src, cells, whole), 1 dst_perm: ArrayPerm(T, dst, replicate(CellState(T), length(CellState(T), cells), uninit(T)), whole), * count: u64, count_ok: Eq(Nat, nat(count), length(CellState(T), cells))) -> tuple (1 src_perm: ArrayPerm(T, src, replicate(CellState(T), length(CellState(T), cells), uninit(T)), whole), 1 dst_perm: ArrayPerm(T, dst, cells, whole))
 axiom split : function (T: Type, base: Ptr(T), left: List(CellState(T)), right: List(CellState(T)), part: Fraction, 1 perm: ArrayPerm(T, base, append(CellState(T), left, right), part), split_at: u64, split_ok: Eq(Nat, nat(split_at), length(CellState(T), left))) -> tuple (1 left_perm: ArrayPerm(T, base, left, part), 1 right_perm: ArrayPerm(T, at(T, base, split_at), right, part))

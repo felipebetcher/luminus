@@ -35,7 +35,7 @@ use lus_core::ids::{CtorId, FixId, GlobalId, LetId, Lvl, Mark, Origin, Telescope
 use lus_core::index_unify::{Indices, unify_indices_at};
 use lus_core::level::LevelGraph;
 use lus_core::signature::{GlobalKind, Signature};
-use lus_core::term::{Binder, BranchData, MatchData, Term};
+use lus_core::term::{Binder, BranchData, MatchData, SortClass, Term};
 use lus_core::value::{Closure, Env, Value};
 
 use super::types::{PLACEHOLDER, TypeKeys};
@@ -261,12 +261,12 @@ impl Scope {
         let mut scope = Scope::new();
         // The placeholder stands for values of any type; `Type` is the one a
         // judgment reads as nothing at runtime.
-        let placeholder = Value::Sort(levels.fresh());
+        let placeholder = Value::Sort(levels.fresh(), SortClass::Any);
         let at = scope.bind(placeholder, Mark::Erased, Presence::Erased);
         if at != PLACEHOLDER {
             return Err(internal(origin, "the placeholder is not the first binder"));
         }
-        let Value::Pi(closure) = ty else {
+        let Value::Pi(closure, _) = ty else {
             if instance.args.is_empty() {
                 return Ok((scope, ty));
             }
@@ -299,12 +299,16 @@ impl Scope {
                     value
                 }
                 InstanceArg::Closure(key) => {
-                    let level =
-                        scope.bind_closure(binder_ty, binder.mark, Presence::Erased, key.clone());
+                    let level = scope.bind_closure(
+                        binder_ty,
+                        binder.mark_shim(),
+                        Presence::Erased,
+                        key.clone(),
+                    );
                     Value::var(level)
                 }
                 InstanceArg::Plain => {
-                    Value::var(scope.bind(binder_ty, binder.mark, Presence::Erased))
+                    Value::var(scope.bind(binder_ty, binder.mark_shim(), Presence::Erased))
                 }
             };
             env = env.push(value);
@@ -321,7 +325,7 @@ impl Scope {
                 .ty(Lvl(count(at)))
                 .cloned()
                 .ok_or(internal(origin, "a binder past its scope"))?;
-            let presence = presence_at(cx, levels, above, binder.mark, &ty).map_err(fail)?;
+            let presence = presence_at(cx, levels, above, binder.mark_shim(), &ty).map_err(fail)?;
             if let Some(slot) = scope.slots.get_mut(at) {
                 slot.presence = presence;
             }
@@ -397,7 +401,7 @@ pub fn binder_presence(
     let origin = origin_of(cx, binder.ty);
     let fail = |error| core_error(origin, error);
     let ty = eval(cx, scope.env(), binder.ty).map_err(fail)?;
-    presence_at(cx, levels, scope.depth(), binder.mark, &ty).map_err(fail)
+    presence_at(cx, levels, scope.depth(), binder.mark_shim(), &ty).map_err(fail)
 }
 
 /// One field of a constructor or of a tuple type, opened over fresh
@@ -444,7 +448,7 @@ pub fn open_fields(
     for (place, binder) in binders.iter().enumerate() {
         let level = Lvl(base.saturating_add(count(place)));
         let ty = force(cx, eval(cx, &env, binder.ty)?)?;
-        opened.push((ty, binder.mark, level));
+        opened.push((ty, binder.mark_shim(), level));
         env = env.push(Value::var(level));
     }
     let above = Lvl(base.saturating_add(count(binders.len())));
@@ -730,7 +734,7 @@ pub fn runtime_position_check(cx: &Cx, scope: &Scope, term: TermId) -> Result<()
             }
         }
         Term::Nat(_)
-        | Term::Sort(_)
+        | Term::Sort(..)
         | Term::Pi(..)
         | Term::TypeCon(_)
         | Term::TupleTy(..)
@@ -823,8 +827,8 @@ pub fn is_type_or_family(cx: &Cx, depth: Lvl, ty: &Value) -> Result<bool, CoreEr
     let mut depth = depth;
     loop {
         match current {
-            Value::Sort(_) => return Ok(true),
-            Value::Pi(closure) => {
+            Value::Sort(..) => return Ok(true),
+            Value::Pi(closure, _) => {
                 let arity = cx.store().telescope_len(closure.telescope);
                 let fresh: Vec<Value> = (0..arity)
                     .map(|place| Value::var(Lvl(depth.0.saturating_add(place))))

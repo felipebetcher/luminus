@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 
 use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId};
-use lus_core::term::{Binder, BranchData, LetData, MatchData, Term};
+use lus_core::term::{Binder, BranchData, LetData, MatchData, Term, Written};
 use lus_core::value::{Closure, Value};
 use lus_diag::span::Loc;
 use lus_syntax::ast::{Ast, BinOp, Expr, ExprId, Ident};
@@ -196,9 +196,11 @@ fn wrap(ctx: &mut Ctx, binding: &Binding, rest: TermId) -> Elab<TermId> {
             names,
         } => {
             let names = ctx.cx_mut().store_mut().add_names(names);
+            let hypotheses = ctx.cx_mut().store_mut().add_telescope(&[]);
             let branch = BranchData {
                 ctor: None,
                 names,
+                hypotheses,
                 body: rest,
             };
             let branches = ctx.cx_mut().store_mut().add_branches(&[branch]);
@@ -219,6 +221,8 @@ fn wrap(ctx: &mut Ctx, binding: &Binding, rest: TermId) -> Elab<TermId> {
     let id = ctx.cx_mut().store_mut().add_let(LetData {
         name,
         ty: binding.ty,
+        written: Written::None,
+        twin_of: None,
         value: binding.value,
         body,
     });
@@ -247,7 +251,7 @@ fn one_operator(
     let global = extern_of(ctx, op, at)?;
     let u64_ty = u64_type(ctx, origin, at)?;
     let fun_ty = global_type(ctx, global)?;
-    let Value::Pi(closure) = ctx.force(&fun_ty)? else {
+    let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
         // The five externs of `machine` are function types (`lang.md` 2.12).
         return Err(ElabError::Core(CoreError::Malformed));
     };
@@ -267,7 +271,9 @@ fn one_operator(
     let mut args: Vec<TermId> = Vec::with_capacity(wanted);
     let mut values: Vec<Value> = Vec::with_capacity(wanted);
     for (place, operand) in operands.iter().enumerate() {
-        let mark = list.get(place).map_or(Mark::Many, |binder| binder.mark);
+        let mark = list
+            .get(place)
+            .map_or(Mark::Many, |binder| binder.mark_shim());
         let was = position_of(ctx, mark);
         let term = check(ctx, *operand, &u64_ty);
         ctx.set_position(was);
@@ -282,7 +288,7 @@ fn one_operator(
     if let Some(binder) = list.get(operands.len()) {
         let env = closure.env.extend(values.iter().cloned());
         let ty = ctx.eval_in(&env, binder.ty)?;
-        let was = position_of(ctx, binder.mark);
+        let was = position_of(ctx, binder.mark_shim());
         let made = ctx.hole(&ty, origin);
         ctx.set_position(was);
         let (term, value) = made?;
@@ -368,7 +374,7 @@ fn tuple_of_value_and_equation(
             Some(sym) => ctx.name(sym),
             None => binder.name,
         };
-        let level = ctx.push_bound(written, name, ty, Some(binder.mark));
+        let level = ctx.push_bound(written, name, ty, Some(binder.mark_shim()));
         env = env.push(Value::var(level));
         names.push(name);
         if value.is_none() {

@@ -13,7 +13,7 @@ use lus_core::meta::MetaMode;
 use lus_core::nat::BigUint;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{FixKind, Unfold};
+use lus_core::term::{FixKind, SortClass, Unfold};
 use lus_core::testing::{Arm, Builder};
 use lus_core::value::{Args, Elim, Env, Head, Value};
 
@@ -777,7 +777,7 @@ fn force_sees_through_a_solved_meta() {
     let identity = p.b.lam(&[x], body);
     let mut cx = p.b.take_cx();
     let solution = ok(eval(&cx, &Env::empty(), identity));
-    let ty = Value::Sort(lus_core::ids::LevelId::new(0));
+    let ty = Value::Sort(lus_core::ids::LevelId::new(0), SortClass::Any);
     let meta = cx.metas_mut().fresh(ty, MetaMode::Runtime, Origin::CHECKER);
 
     // `?m(3)` is stuck while nothing has solved `?m`.

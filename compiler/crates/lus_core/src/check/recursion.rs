@@ -152,7 +152,7 @@ fn globals_group(cx: &Cx, cycle: &[GlobalId]) -> Result<Group, CoreError> {
 /// type it was declared with.
 fn arity_of(cx: &Cx, ty: TermId) -> u32 {
     match cx.store().term(ty) {
-        Some(Term::Pi(telescope, _)) => cx.store().telescope_len(telescope),
+        Some(Term::Pi(telescope, _, _)) => cx.store().telescope_len(telescope),
         _ => 0,
     }
 }
@@ -261,7 +261,7 @@ fn open_telescope_into(cx: &Cx, locals: &mut Locals, telescope: TelescopeId) -> 
     for binder in binders {
         let env = locals.env().clone();
         let ty = eval_at(cx, &env, binder.ty, 0).ok()?;
-        locals.push_bound(ty, binder.mark);
+        locals.push_bound(ty, binder.mark_shim());
     }
     Some(())
 }
@@ -870,7 +870,7 @@ impl<'a> Walk<'a> {
                 self.term(body, after, next)?;
                 self.truncate(mark);
             }
-            Term::Pi(telescope, result) => {
+            Term::Pi(telescope, result, _) => {
                 let mark = self.ranks.len();
                 self.telescope(telescope, next)?;
                 self.term(result, after, next)?;
@@ -926,7 +926,7 @@ impl<'a> Walk<'a> {
             Term::TypeCon(_)
             | Term::Ctor(_)
             | Term::Meta(_)
-            | Term::Sort(_)
+            | Term::Sort(..)
             | Term::Nat(_)
             | Term::U64(_)
             | Term::Str(_)
@@ -949,7 +949,7 @@ impl<'a> Walk<'a> {
             self.term(binder.ty, Tail::No(origin), depth)?;
             let level = self.depth();
             let rank = self.rank_of_binder(level);
-            self.push_typed(rank, binder.ty, binder.mark, depth);
+            self.push_typed(rank, binder.ty, binder.mark_shim(), depth);
         }
         Ok(())
     }

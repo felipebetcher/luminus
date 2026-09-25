@@ -12,7 +12,7 @@ use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, Mark, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, FixData, FixKind, LetData, Term, Unfold};
+use lus_core::term::{Binder, FixData, FixKind, LetData, Term, Unfold, Written};
 use lus_core::testing::{Arm, Prelude};
 
 /// The value, or a test that fails saying why.
@@ -109,6 +109,8 @@ fn let_at(p: &mut Prelude, text: &str, value: TermId, body: TermId, origin: Orig
     let id = p.b.store.add_let(LetData {
         name,
         ty,
+        written: Written::None,
+        twin_of: None,
         value,
         body,
     });

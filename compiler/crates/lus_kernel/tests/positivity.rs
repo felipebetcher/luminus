@@ -4,7 +4,7 @@
 
 use lus_core::check::CheckInfo;
 use lus_core::ids::{CtorId, Mark, Origin, TypeConId};
-use lus_core::term::Term;
+use lus_core::term::{PiClass, Term};
 use lus_core::testing::Builder;
 use lus_kernel::positivity::check_positivity;
 use lus_kernel::{Kernel, Refusal, Why};
@@ -53,7 +53,8 @@ impl Types {
         let x = self.b.binder(Mark::Many, "x", domain);
         let nat = self.b.type_con(self.nat);
         let telescope = self.b.telescope(&[x]);
-        self.b.add_at(Term::Pi(telescope, nat), origin)
+        self.b
+            .add_at(Term::Pi(telescope, nat, PiClass::Computed), origin)
     }
 
     /// The check of `id`, with the table of positive parameters given for

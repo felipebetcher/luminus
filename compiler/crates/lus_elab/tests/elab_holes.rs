@@ -226,7 +226,7 @@ fn stored_hypotheses(run: &mut top::Elaboration) -> Vec<Stored> {
             let hypotheses = cx.store().terms(data.hypotheses).to_vec();
             let mut locals = Locals::new();
             let mut names = Vec::new();
-            if let Ok(Value::Pi(closure)) = eval(cx, &Env::empty(), data.goal) {
+            if let Ok(Value::Pi(closure, _)) = eval(cx, &Env::empty(), data.goal) {
                 let count = cx.store().telescope_len(closure.telescope);
                 let fresh: Vec<Value> = (0..count).map(|at| Value::var(Lvl(at))).collect();
                 for binder in open_telescope(cx, &closure, &fresh, 0).unwrap_or_default() {

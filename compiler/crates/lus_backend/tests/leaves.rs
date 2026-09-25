@@ -308,7 +308,7 @@ impl Lib<'_> {
     /// of. So a type former or a signature can be opened at closed types.
     fn stand_in(&mut self, ty: &Value, name: Name) -> Value {
         let forced = force(self.cx, ty.clone()).expect("the type forces");
-        if let Value::Sort(_) = forced {
+        if let Value::Sort(..) = forced {
             return self.rigid("u64");
         }
         let term = quote(self.cx, Lvl(0), &forced, QuoteMode::Folded).expect("a closed type");
@@ -761,7 +761,7 @@ fn every_type_and_every_extern_of_the_library_is_laid_out() {
             }
             let name = lib.name(decl.name);
             let ty = eval(lib.cx, &Env::empty(), decl.ty).expect("the type");
-            let Value::Pi(closure) = force(lib.cx, ty).expect("forced") else {
+            let Value::Pi(closure, _) = force(lib.cx, ty).expect("forced") else {
                 continue;
             };
             let binders = lib
@@ -774,7 +774,7 @@ fn every_type_and_every_extern_of_the_library_is_laid_out() {
             let mut values = Vec::new();
             for binder in binders {
                 let ty = eval(lib.cx, &env, binder.ty).expect("the binder's type");
-                if binder.mark != Mark::Erased {
+                if binder.mark_shim() != Mark::Erased {
                     asked += 1;
                     let what = format!("{name}, {}", lib.name(binder.name));
                     note(what, lib.leaves(&mut table, &ty).map(|_| ()));
@@ -888,7 +888,7 @@ fn the_result_of_half_u64_is_keyed_and_laid_out() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
         let half = lib.type_of("half_u64");
-        let Value::Pi(closure) = force(lib.cx, half).expect("forced") else {
+        let Value::Pi(closure, _) = force(lib.cx, half).expect("forced") else {
             panic!("half_u64 is no function");
         };
         // The result under its one parameter, a variable at level 0: its

@@ -95,12 +95,12 @@ pub fn quote_at(
             };
             quote_spine(cx, depth, base, spine, mode, next)
         }
-        Value::Sort(level) => Ok(add(cx, Term::Sort(*level))),
-        Value::Pi(closure) => {
+        Value::Sort(level, class) => Ok(add(cx, Term::Sort(*level, *class))),
+        Value::Pi(closure, class) => {
             let (telescope, fresh, level) = quote_telescope(cx, depth, closure, mode, next)?;
             let body = close_body(cx, closure, &fresh, rec)?;
             let body = quote_at(cx, level, &body, mode, next)?;
-            Ok(add(cx, Term::Pi(telescope, body)))
+            Ok(add(cx, Term::Pi(telescope, body, *class)))
         }
         Value::Lam(closure) => {
             let (telescope, fresh, level) = quote_telescope(cx, depth, closure, mode, next)?;
@@ -109,9 +109,9 @@ pub fn quote_at(
             Ok(add(cx, Term::Lam(telescope, body)))
         }
         // A tuple type is its telescope: its closure has no body of its own.
-        Value::TupleTy(closure, name) => {
+        Value::TupleTy(closure, class) => {
             let (telescope, _, _) = quote_telescope(cx, depth, closure, mode, next)?;
-            Ok(add(cx, Term::TupleTy(telescope, *name)))
+            Ok(add(cx, Term::TupleTy(telescope, *class)))
         }
         Value::Tuple(ty, fields) => {
             // Every core term has a type that can be read off it,
@@ -242,11 +242,22 @@ fn quote_telescope(
     let mut level = depth;
     for binder in open {
         let ty = quote_at(cx, level, &binder.ty, mode, rec)?;
+        let default = match &binder.default {
+            Some(default) => Some(quote_at(cx, level, default, mode, rec)?),
+            None => None,
+        };
         out.push(Binder {
-            mark: binder.mark,
             name: binder.name,
-            implicit: binder.implicit,
             ty,
+            written: binder.written,
+            implicit: binder.implicit,
+            role: binder.role,
+            key: binder.key,
+            default,
+            // A place names the binders of its own telescope by index, and
+            // the telescope is built again binder for binder, so the indices
+            // still reach the same binders.
+            twin_of: binder.twin_of,
         });
         level = Lvl(level.0.saturating_add(1));
     }
@@ -332,6 +343,14 @@ fn quote_match(
             env = env.push(Value::var(level));
             level = Lvl(level.0.saturating_add(1));
         }
+        // The hypotheses stand under the fields, and the body under both.
+        let hypotheses = Closure {
+            env: env.clone(),
+            telescope: branch.hypotheses,
+            body: branch.body,
+        };
+        let (hypotheses, fresh, level) = quote_telescope(cx, level, &hypotheses, mode, next)?;
+        let env = env.extend(fresh);
         let body = eval_at(cx, &env, branch.body, rec)?;
         let body = quote_at(cx, level, &body, mode, next)?;
         out.push(BranchData {
@@ -339,6 +358,7 @@ fn quote_match(
             // The names point into this same store, so they are kept as they
             // are: the core never reads one.
             names: branch.names,
+            hypotheses,
             body,
         });
     }

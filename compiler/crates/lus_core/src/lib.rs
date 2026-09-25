@@ -5,6 +5,7 @@
 
 pub mod arith;
 pub mod check;
+pub mod class;
 pub mod conv;
 pub mod error;
 pub mod eval;

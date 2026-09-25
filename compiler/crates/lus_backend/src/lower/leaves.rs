@@ -488,7 +488,7 @@ impl Leaves {
                 }
                 Err(LeafError::Internal("a global with a size stands as a type"))
             }
-            Value::Pi(_) => Ok(Shape::Scalar(Ty::Code)),
+            Value::Pi(_, _) => Ok(Shape::Scalar(Ty::Code)),
             Value::TupleTy(closure, _) => {
                 let fields = open_fields(
                     ask.cx,

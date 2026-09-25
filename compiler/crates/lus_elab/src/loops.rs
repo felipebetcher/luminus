@@ -17,7 +17,9 @@
 
 use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, LevelId, Lvl, Mark, Name, Origin, TermId};
-use lus_core::term::{Binder, BranchData, FixData, FixKind, MatchData, Term, Unfold};
+use lus_core::term::{
+    Binder, BranchData, FixData, FixKind, MatchData, PiClass, SortClass, Term, Unfold, Written,
+};
 use lus_core::value::{Env, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -244,7 +246,7 @@ pub fn function_with_decreases(
     let Some(body) = data.body else {
         // A `function` with no body is a function type, and a measure says
         // nothing about a type (`lang.md` 2.5).
-        return Ok((signature.pi, Value::Sort(signature.level)));
+        return Ok((signature.pi, Value::Sort(signature.level, SortClass::Any)));
     };
     let base = ctx.env().clone();
     let written = ctx
@@ -258,7 +260,7 @@ pub fn function_with_decreases(
         declared.push(Declared {
             sym: local.sym,
             name: binder.name,
-            mark: binder.mark,
+            mark: binder.mark_shim(),
             implicit: binder.implicit,
             ty: binder.ty,
         });
@@ -337,7 +339,7 @@ pub fn call_of_self(
     let LocalKind::SelfLoop(loop_data) = local.kind else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let Value::Pi(closure) = ctx.force(&local.ty)? else {
+    let Value::Pi(closure, _) = ctx.force(&local.ty)? else {
         return Err(ElabError::Core(CoreError::BadId));
     };
     let state = ctx
@@ -486,7 +488,7 @@ fn state_arguments(
             let mut list = Vec::with_capacity(state.len());
             for (at, binder) in state.iter().enumerate() {
                 list.push(Binder {
-                    mark: mark_for(ctx, env, state, at)?,
+                    written: Written::from_mark(mark_for(ctx, env, state, at)?),
                     ..*binder
                 });
             }
@@ -526,12 +528,12 @@ fn open_binders(
         let written = ctx.quote(&ty)?;
         let level = ctx.push_bound(one.sym, one.name, ty, Some(one.mark));
         values.push(Value::var(level));
-        binders.push(Binder {
-            mark: one.mark,
-            name: one.name,
-            implicit: one.implicit,
-            ty: written,
-        });
+        binders.push(Binder::new(
+            one.name,
+            written,
+            Written::from_mark(one.mark),
+            one.implicit,
+        ));
     }
     Ok((binders, values))
 }
@@ -568,12 +570,12 @@ fn fix_term(ctx: &mut Ctx, plan: &Plan, base: &Env, at_fix: &Env) -> Elab<Made> 
             let written = ctx.quote(&ty)?;
             let name = ctx.no_name();
             let level = ctx.push_bound(None, name, ty.clone(), Some(Mark::Erased));
-            binders.push(Binder {
-                mark: Mark::Erased,
+            binders.push(Binder::new(
                 name,
-                implicit: false,
-                ty: written,
-            });
+                written,
+                Written::from_mark(Mark::Erased),
+                false,
+            ));
             Some((level, ty, written))
         }
         None => None,
@@ -583,7 +585,7 @@ fn fix_term(ctx: &mut Ctx, plan: &Plan, base: &Env, at_fix: &Env) -> Elab<Made> 
     let result_ty = ctx.eval_in(&under_state, plan.result)?;
     let result = ctx.quote(&result_ty)?;
     let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
-    let pi = ctx.add(Term::Pi(telescope, result), plan.origin);
+    let pi = ctx.add(Term::Pi(telescope, result, PiClass::Computed), plan.origin);
     let pi = ctx.eval_in(at_fix, pi)?;
 
     // The body stands under the binders and then the name, which is index
@@ -663,7 +665,7 @@ fn open_fuel(
     let mut names = Vec::with_capacity(fields.len());
     for field in &fields {
         let ty = ctx.eval_in(&env, field.ty)?;
-        let level = ctx.push_bound(None, field.name, ty, Some(field.mark));
+        let level = ctx.push_bound(None, field.name, ty, Some(field.mark_shim()));
         env = env.push(Value::var(level));
         names.push(field.name);
     }
@@ -671,9 +673,11 @@ fn open_fuel(
     ctx.truncate_locals(before);
     let body = body?;
     let names = ctx.cx_mut().store_mut().add_names(&names);
+    let hypotheses = ctx.cx_mut().store_mut().add_telescope(&[]);
     let branches = ctx.cx_mut().store_mut().add_branches(&[BranchData {
         ctor: Some(ctor),
         names,
+        hypotheses,
         body,
     }]);
     let id = ctx.cx_mut().store_mut().add_match(MatchData {
@@ -747,7 +751,7 @@ fn applied_fix(
 fn a_type(ctx: &mut Ctx, written: ExprId, whole: LevelId, origin: Origin) -> Elab<TermId> {
     let here = ctx.fresh_level();
     let was = ctx.set_position(Position::Erased);
-    let made = check(ctx, written, &Value::Sort(here));
+    let made = check(ctx, written, &Value::Sort(here, SortClass::Any));
     ctx.set_position(was);
     let made = made?;
     ctx.level_le(here, whole, origin)?;
@@ -824,7 +828,7 @@ fn next_fuel(
     else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let Value::Pi(closure) = ctx.force(&ty)? else {
+    let Value::Pi(closure, _) = ctx.force(&ty)? else {
         return Err(ElabError::Core(CoreError::BadId));
     };
     let binders = ctx

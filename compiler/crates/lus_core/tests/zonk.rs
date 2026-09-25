@@ -13,7 +13,7 @@ use lus_core::ids::{CtorId, Ix, LevelId, Lvl, Mark, MetaId, Origin};
 use lus_core::ids::{TelescopeId, TermId, TypeConId};
 use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::term::{Term, Unfold};
+use lus_core::term::{SortClass, Term, Unfold};
 use lus_core::testing::{Arm, Builder};
 use lus_core::value::{Args, Elim, Env, Head, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk, zonk_telescope, zonk_terms, zonk_type_con};
@@ -42,7 +42,7 @@ fn solve_next(cx: &mut Cx, number: u32, solution: Value) -> MetaId {
 
 /// A meta with no solution, the same way.
 fn fresh_next(cx: &mut Cx, number: u32) -> MetaId {
-    let ty = Value::Sort(LevelId::new(0));
+    let ty = Value::Sort(LevelId::new(0), SortClass::Any);
     let meta = cx.metas_mut().fresh(ty, MetaMode::Runtime, Origin::CHECKER);
     assert_eq!(meta.index(), number, "the metas were made in another order");
     meta
@@ -675,10 +675,10 @@ fn the_type_of_a_binder_is_read_under_the_binders_before_it() {
         Some(Term::Var(Ix(0)))
     );
     // The mark, the name and the implicit flag are what they were.
-    assert_eq!(second.map(|binder| binder.mark), Some(Mark::Many));
+    assert_eq!(second.map(|binder| binder.mark_shim()), Some(Mark::Many));
     assert_eq!(second.map(|binder| binder.implicit), Some(false));
     let first = binders.first().copied();
-    assert_eq!(first.map(|binder| binder.mark), Some(Mark::Erased));
+    assert_eq!(first.map(|binder| binder.mark_shim()), Some(Mark::Erased));
     assert_eq!(
         first.map(|binder| f.b.text(binder.name)),
         Some("T".to_string())
@@ -867,7 +867,10 @@ fn a_type_former_holds_no_solved_meta_once_it_is_zonked() {
         fields.get(2).map(|binder| f.b.text(binder.name)),
         Some("rest".to_string())
     );
-    assert_eq!(fields.get(2).map(|binder| binder.mark), Some(Mark::Many));
+    assert_eq!(
+        fields.get(2).map(|binder| binder.mark_shim()),
+        Some(Mark::Many)
+    );
     assert_eq!(normal_form(&f, &mut cx, 0, call), value_before);
 
     // The constructor that held no meta was left as it stood.
@@ -942,7 +945,7 @@ fn metas_of_term(cx: &Cx, term: TermId, found: &mut Vec<MetaId>) {
         | Term::Global(_)
         | Term::TypeCon(_)
         | Term::Ctor(_)
-        | Term::Sort(_)
+        | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
         | Term::Str(_) => {}
@@ -953,7 +956,7 @@ fn metas_of_term(cx: &Cx, term: TermId, found: &mut Vec<MetaId>) {
                 metas_of_term(cx, argument, found);
             }
         }
-        Term::Pi(telescope, body) | Term::Lam(telescope, body) => {
+        Term::Pi(telescope, body, _) | Term::Lam(telescope, body) => {
             metas_of_telescope(cx, telescope, found);
             metas_of_term(cx, body, found);
         }

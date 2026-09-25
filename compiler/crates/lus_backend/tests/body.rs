@@ -24,6 +24,7 @@ use lus_core::signature::{GlobalDecl, GlobalKind};
 use lus_core::term::{
     Binder, BranchData, DecidedData, FixData, FixKind, LetData, MatchData, Range, Term, Unfold,
 };
+use lus_core::term::{PiClass, Written};
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, passes, top};
 use lus_testkit::{repo_root, with_big_stack};
@@ -400,7 +401,7 @@ impl Hand<'_> {
     }
 
     fn world(&mut self) -> TermId {
-        let id = self.cx.signature().builtins().world.expect("World");
+        let id = self.cx.signature().builtins().host.expect("World");
         self.add(Term::Global(id))
     }
 
@@ -423,17 +424,12 @@ impl Hand<'_> {
     }
 
     fn binder(mark: Mark, ty: TermId) -> Binder {
-        Binder {
-            mark,
-            name: Name(0),
-            implicit: false,
-            ty,
-        }
+        Binder::new(Name(0), ty, Written::from_mark(mark), false)
     }
 
     fn pi(&mut self, binders: &[Binder], result: TermId) -> TermId {
         let telescope = self.cx.store_mut().add_telescope(binders);
-        self.add(Term::Pi(telescope, result))
+        self.add(Term::Pi(telescope, result, PiClass::Computed))
     }
 
     fn lam(&mut self, binders: &[Binder], body: TermId) -> TermId {
@@ -446,6 +442,8 @@ impl Hand<'_> {
         let id: LetId = self.cx.store_mut().add_let(LetData {
             name: Name(0),
             ty,
+            written: Written::None,
+            twin_of: None,
             value,
             body,
         });
@@ -815,9 +813,11 @@ fn match_on_dec(hand: &mut Hand, world: u32) -> TermId {
         let bytes = hand.cx.store_mut().add_str(text.as_bytes());
         let text = hand.add(Term::Str(bytes));
         let body = hand.call("effects.puts", &[world, text]);
+        let hypotheses = hand.cx.store_mut().add_telescope(&[]);
         branches.push(BranchData {
             ctor: Some(hand.ctor(dec, number)),
             names: Range::empty(),
+            hypotheses,
             body,
         });
     }

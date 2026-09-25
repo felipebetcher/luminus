@@ -253,13 +253,13 @@ fn free_in(
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Meta(_)
-        | Term::Sort(_)
+        | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
         | Term::Str(_)
         // A decided hole's goal is closed (`lus_core::term::DecidedData`).
         | Term::Decided(_) => Ok(()),
-        Term::Pi(id, body) | Term::Lam(id, body) => {
+        Term::Pi(id, body, _) | Term::Lam(id, body) => {
             let inner = telescope(id, bound, found)?;
             free_in(cx, body, inner, found, next)
         }
@@ -367,11 +367,11 @@ pub(crate) fn children(
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Meta(_)
-        | Term::Sort(_)
+        | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
         | Term::Str(_) => {}
-        Term::Pi(id, body) | Term::Lam(id, body) => {
+        Term::Pi(id, body, _) | Term::Lam(id, body) => {
             telescope(id, todo)?;
             todo.push(body);
         }
@@ -430,11 +430,11 @@ fn same_term(store: &TermStore, one: TermId, other: TermId, rec: u32) -> Result<
         (Term::Global(a), Term::Global(b)) => a == b,
         (Term::TypeCon(a), Term::TypeCon(b)) => a == b,
         (Term::Ctor(a), Term::Ctor(b)) => a == b,
-        (Term::Sort(a), Term::Sort(b)) => a == b,
+        (Term::Sort(a, _), Term::Sort(b, _)) => a == b,
         (Term::U64(a), Term::U64(b)) => a == b,
         (Term::Nat(a), Term::Nat(b)) => store.nat(a) == store.nat(b),
         (Term::Str(a), Term::Str(b)) => store.str_bytes(a) == store.str_bytes(b),
-        (Term::Pi(a, x), Term::Pi(b, y)) | (Term::Lam(a, x), Term::Lam(b, y)) => {
+        (Term::Pi(a, x, _), Term::Pi(b, y, _)) | (Term::Lam(a, x), Term::Lam(b, y)) => {
             same_binders(store, a, b, next)? && same_term(store, x, y, next)?
         }
         (Term::TupleTy(a, _), Term::TupleTy(b, _)) => same_binders(store, a, b, next)?,
@@ -460,7 +460,10 @@ fn same_binders(
         return Ok(false);
     }
     for (a, b) in left.iter().zip(right.iter()) {
-        if a.mark != b.mark || a.implicit != b.implicit || !same_term(store, a.ty, b.ty, rec)? {
+        if a.mark_shim() != b.mark_shim()
+            || a.implicit != b.implicit
+            || !same_term(store, a.ty, b.ty, rec)?
+        {
             return Ok(false);
         }
     }

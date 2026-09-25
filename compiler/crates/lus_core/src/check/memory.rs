@@ -710,7 +710,7 @@ fn written_fields(
         fields.push(Written {
             number,
             name: binder.name,
-            mark: binder.mark,
+            mark: binder.mark_shim(),
             ty,
             declared,
         });
@@ -761,12 +761,12 @@ fn mentions(
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Meta(_)
-        | Term::Sort(_)
+        | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
         | Term::Str(_)
         | Term::Decided(_) => Ok(None),
-        Term::Pi(telescope, body) | Term::Lam(telescope, body) => {
+        Term::Pi(telescope, body, _) | Term::Lam(telescope, body) => {
             if let Some(found) = in_telescope(cx, telescope, skip, how_many, next)? {
                 return Ok(Some(found));
             }

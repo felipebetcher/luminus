@@ -11,9 +11,10 @@ use num_bigint::BigUint;
 
 use crate::arith::certificate::Certificate;
 use crate::ids::{CertificateId, DecidedId, FixId, JoinId, LetId, MatchId, Name, NatId, Origin};
-use crate::ids::{StrId, TelescopeId, TermId};
-use crate::term::{Binder, BranchData, DecidedData, FixData, JoinData, LetData, MatchData};
-use crate::term::{Range, Term};
+use crate::ids::{PlaceId, StrId, TelescopeId, TermId};
+use crate::term::{
+    Binder, BranchData, DecidedData, FixData, JoinData, LetData, MatchData, Place, Range, Term,
+};
 
 /// What stands behind a decided hole (`lang.md` section 3).
 ///
@@ -82,6 +83,8 @@ pub struct TermStore {
     decided: Vec<DecidedData>,
     /// The evidence every decided hole holds. `CertificateId` indexes this.
     evidence: Vec<Evidence>,
+    /// Every place another place is built on. `PlaceId` indexes this.
+    places: Vec<Place>,
     /// Every closed natural number. `NatId` indexes this.
     nats: Vec<BigUint>,
     /// The bytes of every string literal. `StrId` indexes this.
@@ -264,6 +267,18 @@ impl TermStore {
         self.evidence.get(id.index() as usize)
     }
 
+    /// Adds a place, so that a larger place can be built on it.
+    pub fn add_place(&mut self, place: Place) -> PlaceId {
+        let id = PlaceId::new(count(self.places.len()));
+        self.places.push(place);
+        id
+    }
+
+    /// The place under `id`.
+    pub fn place(&self, id: PlaceId) -> Option<Place> {
+        self.places.get(id.index() as usize).copied()
+    }
+
     // ---- literals ----------------------------------------------------------
 
     /// Adds a closed natural number. Equal numbers are not shared: closed
@@ -321,16 +336,11 @@ fn slice<T>(side: &[T], range: Range<T>) -> &[T] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::{CtorId, Ix, Mark, Name, TypeConId};
-    use crate::term::{FixKind, Unfold};
+    use crate::ids::{CtorId, Ix, Name, TypeConId};
+    use crate::term::{FixKind, SortClass, Unfold, Written};
 
     fn binder(name: u32, ty: TermId) -> Binder {
-        Binder {
-            mark: Mark::Many,
-            name: Name(name),
-            implicit: false,
-            ty,
-        }
+        Binder::new(Name(name), ty, Written::None, false)
     }
 
     #[test]
@@ -429,12 +439,17 @@ mod tests {
     #[test]
     fn the_parts_of_a_let_come_back() {
         let mut store = TermStore::new();
-        let ty = store.add(Term::Sort(crate::ids::LevelId::new(0)), Origin::CHECKER);
+        let ty = store.add(
+            Term::Sort(crate::ids::LevelId::new(0), SortClass::Any),
+            Origin::CHECKER,
+        );
         let value = store.add(Term::U64(4), Origin::CHECKER);
         let body = store.add(Term::Var(Ix(0)), Origin::CHECKER);
         let data = LetData {
             name: Name(5),
             ty,
+            written: Written::Ghost,
+            twin_of: None,
             value,
             body,
         };
@@ -448,17 +463,23 @@ mod tests {
     fn a_match_keeps_its_branches_in_order() {
         let mut store = TermStore::new();
         let scrutinee = store.add(Term::Var(Ix(0)), Origin::CHECKER);
-        let motive = store.add(Term::Sort(crate::ids::LevelId::new(0)), Origin::CHECKER);
+        let motive = store.add(
+            Term::Sort(crate::ids::LevelId::new(0), SortClass::Any),
+            Origin::CHECKER,
+        );
         let names = store.add_names(&[Name(7), Name(8)]);
+        let hypotheses = store.add_telescope(&[]);
         let branches = store.add_branches(&[
             BranchData {
                 ctor: Some(CtorId::new(0)),
                 names: Range::empty(),
+                hypotheses,
                 body: scrutinee,
             },
             BranchData {
                 ctor: Some(CtorId::new(1)),
                 names,
+                hypotheses,
                 body: motive,
             },
         ]);
@@ -499,9 +520,11 @@ mod tests {
         let mut store = TermStore::new();
         let scrutinee = store.add(Term::Var(Ix(0)), Origin::CHECKER);
         let names = store.add_names(&[Name(2), Name(3)]);
+        let hypotheses = store.add_telescope(&[]);
         let branches = store.add_branches(&[BranchData {
             ctor: None,
             names,
+            hypotheses,
             body: scrutinee,
         }]);
         let id = store.add_match(MatchData {
@@ -547,6 +570,19 @@ mod tests {
         assert_eq!(store.fix_data(id).map(|f| f.unfold), Some(Unfold::Opaque));
         assert_eq!(store.fix_data(id).map(|f| f.name), Some(Name(2)));
         assert_eq!(store.fix_data(id).map(|f| f.kind), Some(FixKind::Loop));
+    }
+
+    #[test]
+    fn a_place_built_on_another_keeps_it() {
+        let mut store = TermStore::new();
+        let cell = store.add_place(Place::Cell(Ix(2)));
+        let val = store.add_place(Place::Val(cell));
+        let index = store.add(Term::U64(1), Origin::CHECKER);
+        let at = store.add_place(Place::Index(val, index));
+        assert_eq!(store.place(cell), Some(Place::Cell(Ix(2))));
+        assert_eq!(store.place(val), Some(Place::Val(cell)));
+        assert_eq!(store.place(at), Some(Place::Index(val, index)));
+        assert_eq!(store.place(PlaceId::new(9)), None);
     }
 
     #[test]

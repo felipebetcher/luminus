@@ -121,7 +121,7 @@ mod tests {
     use crate::ids::{LevelId, Lvl};
 
     fn a_type() -> Value {
-        Value::Sort(LevelId::new(0))
+        Value::Sort(LevelId::new(0), crate::term::SortClass::Any)
     }
 
     fn level_of(value: Option<&Value>) -> Option<Lvl> {
@@ -137,7 +137,7 @@ mod tests {
         let meta = store.fresh(a_type(), MetaMode::Runtime, Origin(7));
         assert_eq!(store.mode(meta), Some(MetaMode::Runtime));
         assert_eq!(store.origin(meta), Some(Origin(7)));
-        assert!(matches!(store.ty(meta), Some(Value::Sort(_))));
+        assert!(matches!(store.ty(meta), Some(Value::Sort(..))));
         assert!(store.lookup(meta).is_none());
         assert!(!store.is_solved(meta));
         assert_eq!(store.count(), 1);

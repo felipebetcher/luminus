@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 
 use lus_core::ids::{CtorId, FixId, GlobalId, Ix, Lvl, Mark, MatchId, Origin, TelescopeId, TermId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, FixKind, Range, Term};
+use lus_core::term::{Binder, FixKind, Range, Term, Written};
 
 use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf, whnf_term};
 use crate::matching::{self, Fit};
@@ -656,7 +656,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             for (number, binder) in list.iter().enumerate() {
                 let earlier = vars.get(..number).unwrap_or(&[]);
                 let binder_ty = binder_type(self.kernel, telescope, binder, earlier)?;
-                params.push((binder.mark, binder_ty));
+                params.push((binder.mark_shim(), binder_ty));
             }
             ty = open(self.kernel, closure, &vars, at)?;
             depth = depth.saturating_add(list.len());
@@ -796,7 +796,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             Term::Meta(_) => Err(self.refuse(at, Why::Meta)),
             // Types are erased (`lang.md` 1.3), and so is a proof.
             Term::TypeCon(_)
-            | Term::Sort(_)
+            | Term::Sort(..)
             | Term::Pi(..)
             | Term::TupleTy(..)
             | Term::Decided(_)
@@ -839,7 +839,7 @@ impl<'k, 'a> Walk<'k, 'a> {
                 };
                 let marks: Vec<Mark> = binders(self.kernel, telescope, at)?
                     .iter()
-                    .map(|binder| binder.mark)
+                    .map(|binder| binder.mark_shim())
                     .collect();
                 let fields = store.terms(fields);
                 if marks.len() != fields.len() {
@@ -927,7 +927,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             let params = store.telescope(owner.params)?.len();
             let fields = store.telescope(decl.fields)?;
             let mut marks = vec![Mark::Erased; params];
-            marks.extend(fields.iter().map(|binder| binder.mark));
+            marks.extend(fields.iter().map(|binder| binder.mark_shim()));
             Some(marks)
         });
         found.ok_or_else(|| self.refuse(at, Why::Malformed))
@@ -956,7 +956,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         match ty.kind() {
             ValueKind::Pi(telescope, _) => Ok(binders(self.kernel, telescope, at)?
                 .iter()
-                .map(|binder| binder.mark)
+                .map(|binder| binder.mark_shim())
                 .collect()),
             _ => Err(self.refuse(at, Why::Malformed)),
         }
@@ -964,7 +964,7 @@ impl<'k, 'a> Walk<'k, 'a> {
 
     fn telescope_marks(&self, telescope: TelescopeId, at: Origin) -> Result<Vec<Mark>, Refusal> {
         match self.kernel.store.telescope(telescope) {
-            Some(list) => Ok(list.iter().map(|binder| binder.mark).collect()),
+            Some(list) => Ok(list.iter().map(|binder| binder.mark_shim()).collect()),
             None => Err(self.refuse(at, Why::Malformed)),
         }
     }
@@ -1008,7 +1008,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             inner = inner.push(
                 Local {
                     ty,
-                    mark: binder.mark,
+                    mark: binder.mark_shim(),
                     definition: None,
                 },
                 None,
@@ -1096,7 +1096,10 @@ impl<'k, 'a> Walk<'k, 'a> {
         let state: Vec<Binder> = list
             .iter()
             .zip(&marks)
-            .map(|(binder, &mark)| Binder { mark, ..*binder })
+            .map(|(binder, &mark)| Binder {
+                written: Written::from_mark(mark),
+                ..*binder
+            })
             .collect();
         self.check_binders(&mut flow, base, &state, at)?;
         let mut out = flow.captured().times(Mark::Many).times(scale);
@@ -1183,7 +1186,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             ValueKind::TupleTy(telescope, _) => {
                 let marks = binders(self.kernel, telescope, at)?
                     .iter()
-                    .map(|binder| binder.mark)
+                    .map(|binder| binder.mark_shim())
                     .collect();
                 fitting.push(marks);
                 tuple = Some(telescope.clone());
@@ -1238,7 +1241,7 @@ impl<'k, 'a> Walk<'k, 'a> {
                 inner = inner.push(
                     Local {
                         ty,
-                        mark: times(mark, binder.mark),
+                        mark: times(mark, binder.mark_shim()),
                         definition: None,
                     },
                     None,
@@ -1248,7 +1251,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             let bound: Vec<Binder> = fields
                 .iter()
                 .map(|binder| Binder {
-                    mark: times(mark, binder.mark),
+                    written: Written::from_mark(times(mark, binder.mark_shim())),
                     ..*binder
                 })
                 .collect();
@@ -1290,7 +1293,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         for (number, binder) in list.iter().enumerate().rev() {
             let offset = u32::try_from(number).unwrap_or(u32::MAX);
             let lvl = Lvl(base.0.saturating_add(offset));
-            self.check_binder(flow, lvl, binder.mark, place)?;
+            self.check_binder(flow, lvl, binder.mark_shim(), place)?;
         }
         Ok(())
     }
@@ -1468,7 +1471,7 @@ impl<'k, 'a> Walk<'k, 'a> {
                 fields
                     .iter()
                     .zip(0u32..)
-                    .map(|(binder, number)| (number, binder.mark))
+                    .map(|(binder, number)| (number, binder.mark_shim()))
                     .collect()
             })),
             Node::Memory { record } => {
@@ -1477,12 +1480,12 @@ impl<'k, 'a> Walk<'k, 'a> {
                 };
                 let mut shape = Vec::new();
                 for (binder, number) in fields.iter().zip(0u32..) {
-                    if binder.mark == Mark::Erased || self.mentions(binder.ty, number, 0)? {
+                    if binder.mark_shim() == Mark::Erased || self.mentions(binder.ty, number, 0)? {
                         continue;
                     }
                     let ty = self.field_in_memory(&env, binder, number)?;
                     if self.no_size(depth, &ty, &[])? != Some(true) {
-                        shape.push((number, binder.mark));
+                        shape.push((number, binder.mark_shim()));
                     }
                 }
                 Ok(Some(shape))
@@ -1563,13 +1566,13 @@ impl<'k, 'a> Walk<'k, 'a> {
             | Term::TypeCon(_)
             | Term::Ctor(_)
             | Term::Meta(_)
-            | Term::Sort(_)
+            | Term::Sort(..)
             | Term::Nat(_)
             | Term::U64(_)
             | Term::Str(_)
             // The goal and the hypotheses of a decided hole are closed.
             | Term::Decided(_) => false,
-            Term::Pi(id, body) | Term::Lam(id, body) => match self.telescope_mentions(id, count, depth)? {
+            Term::Pi(id, body, _) | Term::Lam(id, body) => match self.telescope_mentions(id, count, depth)? {
                 None => true,
                 Some(len) => self.mentions(body, count, deeper(len))?,
             },

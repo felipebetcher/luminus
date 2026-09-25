@@ -16,7 +16,7 @@ use lus_core::ids::{CtorId, Ix, Lvl, Mark, Origin, TermId, TypeConId};
 use lus_core::nat::BigUint;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::{CtorDecl, GlobalDecl, GlobalKind, TypeConDecl};
-use lus_core::term::{Binder, Term, Unfold};
+use lus_core::term::{Binder, PiClass, SortClass, Term, Unfold, Written};
 use lus_core::value::Env;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_elab::ctx::{CtorInfo, Ctx, TypeInfo};
@@ -239,7 +239,10 @@ fn with_up(ctx: &mut Ctx, nat: Option<TypeConId>) {
     let n = binder(ctx, Mark::Many, "n", nat_ty, false);
     let result = ctx.add(Term::TypeCon(nat), Origin::CHECKER);
     let telescope = ctx.cx_mut().store_mut().add_telescope(&[n]);
-    let ty = ctx.add(Term::Pi(telescope, result), Origin::CHECKER);
+    let ty = ctx.add(
+        Term::Pi(telescope, result, PiClass::Computed),
+        Origin::CHECKER,
+    );
     let applied = applied(ctx, Term::Ctor(succ), &[0]);
     let body = ctx.add(Term::Lam(telescope, applied), Origin::CHECKER);
     let name = ctx.made_name("up");
@@ -399,16 +402,20 @@ fn former(ctx: &mut Ctx, text: &str, params: &[Binder], indices: &[Binder]) -> O
         params: params_id,
         indices: indices_id,
         level,
+        class: None,
         ctors: Vec::new(),
     });
-    let sort = ctx.add(Term::Sort(level), Origin::CHECKER);
+    let sort = ctx.add(Term::Sort(level, SortClass::Any), Origin::CHECKER);
     let head = ctx.add(Term::TypeCon(type_con), Origin::CHECKER);
     let all: Vec<Binder> = params.iter().chain(indices.iter()).copied().collect();
     let (ty, body) = if all.is_empty() {
         (sort, head)
     } else {
         let telescope = ctx.cx_mut().store_mut().add_telescope(&all);
-        let ty = ctx.add(Term::Pi(telescope, sort), Origin::CHECKER);
+        let ty = ctx.add(
+            Term::Pi(telescope, sort, PiClass::Computed),
+            Origin::CHECKER,
+        );
         let places: Vec<u32> = (0..all.len())
             .map(|at| u32::try_from(all.len() - 1 - at).unwrap_or(0))
             .collect();
@@ -481,12 +488,8 @@ fn visible(ctx: &mut Ctx, type_con: TypeConId, ctors: &[(Symbol, Option<CtorId>)
 
 /// One binder of a telescope.
 fn binder(ctx: &mut Ctx, mark: Mark, text: &str, ty: TermId, implicit: bool) -> Binder {
-    Binder {
-        mark,
-        name: ctx.made_name(text),
-        implicit,
-        ty,
-    }
+    let name = ctx.made_name(text);
+    Binder::new(name, ty, Written::from_mark(mark), implicit)
 }
 
 /// A head applied to the variables at those de Bruijn indices.
@@ -508,7 +511,7 @@ fn applied_head(ctx: &mut Ctx, head: TermId, places: &[u32]) -> TermId {
 /// `Type` at a fresh level.
 fn a_sort(ctx: &mut Ctx) -> TermId {
     let level = ctx.fresh_level();
-    ctx.add(Term::Sort(level), Origin::CHECKER)
+    ctx.add(Term::Sort(level, SortClass::Any), Origin::CHECKER)
 }
 
 /// The item of that name in the prelude of a test.

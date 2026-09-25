@@ -398,11 +398,11 @@ fn children(store: &TermStore, term: &Term, todo: &mut Vec<TermId>) {
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Meta(_)
-        | Term::Sort(_)
+        | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
         | Term::Str(_) => {}
-        Term::Pi(id, body) | Term::Lam(id, body) => {
+        Term::Pi(id, body, _) | Term::Lam(id, body) => {
             telescope(id, todo);
             todo.push(body);
         }
@@ -771,7 +771,7 @@ fn in_scope(
         hit
     };
     match node {
-        Term::Pi(telescope, body) | Term::Lam(telescope, body) => {
+        Term::Pi(telescope, body, _) | Term::Lam(telescope, body) => {
             telescope_scope(ctx, telescope, Some(body), wanted, scope, found, next)
         }
         // The second part of a tuple type is the name it gives itself, not a

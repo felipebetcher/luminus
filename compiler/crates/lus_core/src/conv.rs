@@ -720,18 +720,31 @@ impl Conversion<'_> {
             // the graph is checked once, at the end of the run. It
             // reaches the graph only if the whole comparison comes out
             // `Equal`, since it is a constraint that answer rests on.
-            (Value::Sort(left_level), Value::Sort(right_level)) => {
+            // The class of a sort is not compared: `X : c Type` is decided
+            // by `class::fits`, never by conversion (`lang.md` 1.4).
+            (Value::Sort(left_level, _), Value::Sort(right_level, _)) => {
                 if left_level != right_level {
                     self.pending.push((*left_level, *right_level, at.origin));
                 }
                 Ok(Conv::Equal)
             }
-            (Value::Pi(left_closure), Value::Pi(right_closure)) => {
+            // A written `0 function` is another type than the same function
+            // type with its class computed: one is erased and one may run.
+            (Value::Pi(left_closure, left_class), Value::Pi(right_closure, right_class)) => {
+                if left_class != right_class {
+                    return Ok(self.different(left, right));
+                }
                 self.closures(at, (left, right), left_closure, right_closure)
             }
-            // A tuple type is its binders: its closure has no body, and the
-            // self name is a name, which no rule of the core reads.
-            (Value::TupleTy(left_closure, _), Value::TupleTy(right_closure, _)) => {
+            // A tuple type is its binders and the class written in front of
+            // it: its closure has no body.
+            (
+                Value::TupleTy(left_closure, left_class),
+                Value::TupleTy(right_closure, right_class),
+            ) => {
+                if left_class != right_class {
+                    return Ok(self.different(left, right));
+                }
                 self.binders(at, (left, right), left_closure, right_closure)
             }
             // The type a tuple was written with is not compared, so
@@ -879,7 +892,8 @@ impl Conversion<'_> {
     }
 
     /// The binders of two telescopes, under the same fresh variables. The
-    /// marks and the implicit flags must be equal; the names are not compared.
+    /// written marks, the implicit flags and the keys must be equal; the
+    /// names, the roles, the defaults and the twins are not compared.
     fn binders(
         &mut self,
         at: At,
@@ -923,7 +937,8 @@ impl Conversion<'_> {
         left: &OpenBinder,
         right: &OpenBinder,
     ) -> Result<Conv, CoreError> {
-        if left.mark != right.mark || left.implicit != right.implicit {
+        if left.written != right.written || left.implicit != right.implicit || left.key != right.key
+        {
             return Ok(self.different(here.0, here.1));
         }
         self.values(at, &left.ty, &right.ty)
@@ -1345,6 +1360,7 @@ fn index(place: usize) -> u32 {
 mod tests {
     use super::*;
     use crate::ids::StrId;
+    use crate::term::SortClass;
 
     /// A comparison at the top of an empty context, made by the checker.
     fn top() -> ConvAt {
@@ -1402,8 +1418,8 @@ mod tests {
             &mut cx,
             &mut levels,
             at,
-            &Value::Sort(left),
-            &Value::Sort(right),
+            &Value::Sort(left, SortClass::Any),
+            &Value::Sort(right, SortClass::Many),
             &mut NoSolving,
         );
         assert!(matches!(answer, Ok(Conv::Equal)));
@@ -1426,8 +1442,8 @@ mod tests {
             &mut cx,
             &mut levels,
             top(),
-            &Value::Sort(level),
-            &Value::Sort(level),
+            &Value::Sort(level, SortClass::Any),
+            &Value::Sort(level, SortClass::Any),
             &mut NoSolving,
         );
         assert!(matches!(answer, Ok(Conv::Equal)));

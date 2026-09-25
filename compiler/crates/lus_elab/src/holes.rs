@@ -51,7 +51,7 @@ use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::Builtins;
 use lus_core::store::{Evidence, LexCase};
-use lus_core::term::{Binder, DecidedData, Term};
+use lus_core::term::{Binder, DecidedData, PiClass, SortClass, Term, Written};
 use lus_core::value::{Args, Elim, Env, Head, UnfoldHead, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_decide::closure::{Closure, Node, Reason};
@@ -199,7 +199,7 @@ impl HoleSolver for Decide<'_> {
         // A meta is a function of the locals the hole stood under, so its type
         // is one `Pi` over them and those are the binders to peel.
         let arity = match &ty {
-            Value::Pi(closure) => cx.store().telescope_len(closure.telescope),
+            Value::Pi(closure, _) => cx.store().telescope_len(closure.telescope),
             _ => 0,
         };
         // The type of a meta is closed, so it is quoted under no binder. This
@@ -553,7 +553,7 @@ impl Decide<'_> {
             if shape_of(cx, &scope.goal, 0)?.is_some() {
                 return Ok(());
             }
-            let Value::Pi(closure) = force_at_with(cx, scope.goal.clone(), 0, Unfolding::Yes)?
+            let Value::Pi(closure, _) = force_at_with(cx, scope.goal.clone(), 0, Unfolding::Yes)?
             else {
                 return Ok(());
             };
@@ -1057,14 +1057,10 @@ impl Decide<'_> {
             let body = cx
                 .store_mut()
                 .add(Term::App(refutation, args), Origin::CHECKER);
-            let telescope = cx.store_mut().add_telescope(&[Binder {
-                // A proof stands in an erased position wherever it is
-                // written (`lang.md` section 3).
-                mark: Mark::Erased,
-                name: Name(0),
-                implicit: false,
-                ty: inner,
-            }]);
+            // A proof stands in an erased position wherever it is written
+            // (`lang.md` section 3).
+            let erased = Binder::new(Name(0), inner, Written::Ghost, false);
+            let telescope = cx.store_mut().add_telescope(&[erased]);
             let term = cx
                 .store_mut()
                 .add(Term::Lam(telescope, body), Origin::CHECKER);
@@ -1916,7 +1912,7 @@ fn locals_of(scope: &Scope) -> Locals {
 fn equation(cx: &Cx, ty: &Value, left: &Value, right: &Value) -> Value {
     match cx.signature().builtins().eq {
         Some(eq) => Value::TypeCon(eq, vec![ty.clone(), left.clone(), right.clone()].into()),
-        None => Value::Sort(lus_core::ids::LevelId::new(0)),
+        None => Value::Sort(lus_core::ids::LevelId::new(0), SortClass::Any),
     }
 }
 
@@ -2171,7 +2167,7 @@ fn depends_on(
         return Ok(Vec::new());
     };
     let ty = decl.ty;
-    let Value::Pi(closure) = eval_at(cx, &Env::empty(), ty, 0)? else {
+    let Value::Pi(closure, _) = eval_at(cx, &Env::empty(), ty, 0)? else {
         return Ok(Vec::new());
     };
     let count = cx.store().telescope_len(closure.telescope);
@@ -2252,17 +2248,18 @@ fn closed_goal(cx: &mut Cx, scope: &Scope, goal: &Value) -> Result<TermId, CoreE
             .ok_or(CoreError::BadId)?
             .clone();
         let ty = quote(cx, Lvl(at), &ty, QuoteMode::Folded)?;
-        binders.push(Binder {
-            mark: scope.marks.get(at as usize).copied().unwrap_or(Mark::Many),
-            name: scope.names.get(at as usize).copied().unwrap_or(Name(0)),
-            implicit: false,
+        binders.push(Binder::new(
+            scope.names.get(at as usize).copied().unwrap_or(Name(0)),
             ty,
-        });
+            Written::from_mark(scope.marks.get(at as usize).copied().unwrap_or(Mark::Many)),
+            false,
+        ));
     }
     let telescope = cx.store_mut().add_telescope(&binders);
-    Ok(cx
-        .store_mut()
-        .add(Term::Pi(telescope, written), Origin::CHECKER))
+    Ok(cx.store_mut().add(
+        Term::Pi(telescope, written, PiClass::Computed),
+        Origin::CHECKER,
+    ))
 }
 
 /// The value a metavariable of a decided hole takes: the `Decided` term with
@@ -2365,7 +2362,7 @@ fn resolves_to_meta(cx: &Cx, site: MetaId, meta: MetaId) -> bool {
 /// A metavariable applied to the binders it is a function of.
 fn applied_to_its_binders(cx: &Cx, meta: MetaId) -> Value {
     let arity = match cx.metas().ty(meta) {
-        Some(Value::Pi(closure)) => cx.store().telescope_len(closure.telescope),
+        Some(Value::Pi(closure, _)) => cx.store().telescope_len(closure.telescope),
         _ => 0,
     };
     let args: Vec<Value> = (0..arity).map(|at| Value::var(Lvl(at))).collect();
@@ -2413,12 +2410,12 @@ fn parts_of_goal(cx: &Cx, goal: TermId, locals: u32) -> Result<Option<Parts>, Co
     let mut result = goal;
     if locals > 0 {
         let node = cx.store().term(result).ok_or(CoreError::BadId)?;
-        let Term::Pi(id, body) = node else {
+        let Term::Pi(id, body, _) = node else {
             return Ok(None);
         };
         let binders = cx.store().telescope(id).ok_or(CoreError::BadId)?;
         names.extend(binders.iter().map(|binder| binder.name));
-        marks.extend(binders.iter().map(|binder| binder.mark));
+        marks.extend(binders.iter().map(|binder| binder.mark_shim()));
         types.extend(binders.iter().map(|binder| binder.ty));
         telescope = Some(id);
         result = body;
@@ -2461,7 +2458,7 @@ pub(crate) fn decides_a_hole(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> 
     }
     // The binders stand for nothing here: only the head of the result says
     // which procedure decides the goal, so fresh variables do.
-    let Value::Pi(closure) = force_at_with(cx, ty.clone(), 0, Unfolding::Yes).ok()? else {
+    let Value::Pi(closure, _) = force_at_with(cx, ty.clone(), 0, Unfolding::Yes).ok()? else {
         return None;
     };
     let count = cx.store().telescope_len(closure.telescope);

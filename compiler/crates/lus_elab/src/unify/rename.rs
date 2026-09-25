@@ -173,12 +173,12 @@ impl Rename {
                     other => other,
                 }
             }
-            Value::Sort(level) => Ok(add(cx, Term::Sort(*level))),
-            Value::Pi(closure) => {
+            Value::Sort(level, class) => Ok(add(cx, Term::Sort(*level, *class))),
+            Value::Pi(closure, class) => {
                 let (telescope, fresh, under) = self.telescope(cx, depth, closure, next)?;
                 let body = close_body(cx, closure, &fresh, rec)?;
                 let body = self.value(cx, under, &body, next)?;
-                Ok(add(cx, Term::Pi(telescope, body)))
+                Ok(add(cx, Term::Pi(telescope, body, *class)))
             }
             Value::Lam(closure) => {
                 let (telescope, fresh, under) = self.telescope(cx, depth, closure, next)?;
@@ -187,9 +187,9 @@ impl Rename {
                 Ok(add(cx, Term::Lam(telescope, body)))
             }
             // A tuple type is its telescope: its closure has no body of its own.
-            Value::TupleTy(closure, name) => {
+            Value::TupleTy(closure, class) => {
                 let (telescope, _, _) = self.telescope(cx, depth, closure, next)?;
-                Ok(add(cx, Term::TupleTy(telescope, *name)))
+                Ok(add(cx, Term::TupleTy(telescope, *class)))
             }
             Value::Tuple(ty, fields) => {
                 // Every core term has a type that can be read off it, so
@@ -364,11 +364,19 @@ impl Rename {
         let mut level = depth;
         for binder in open {
             let ty = self.value(cx, level, &binder.ty, rec)?;
+            let default = match &binder.default {
+                Some(default) => Some(self.value(cx, level, default, rec)?),
+                None => None,
+            };
             out.push(Binder {
-                mark: binder.mark,
                 name: binder.name,
-                implicit: binder.implicit,
                 ty,
+                written: binder.written,
+                implicit: binder.implicit,
+                role: binder.role,
+                key: binder.key,
+                default,
+                twin_of: binder.twin_of,
             });
             level = Lvl(level.0.saturating_add(1));
         }
@@ -453,6 +461,14 @@ impl Rename {
                 env = env.push(Value::var(level));
                 level = Lvl(level.0.saturating_add(1));
             }
+            // The hypotheses stand under the fields, and the body under both.
+            let hypotheses = Closure {
+                env: env.clone(),
+                telescope: branch.hypotheses,
+                body: branch.body,
+            };
+            let (hypotheses, fresh, level) = self.telescope(cx, level, &hypotheses, next)?;
+            let env = env.extend(fresh);
             let body = eval_at(cx, &env, branch.body, rec)?;
             let body = self.value(cx, level, &body, next)?;
             out.push(BranchData {
@@ -460,6 +476,7 @@ impl Rename {
                 // The names point into this same store, so they are kept as
                 // they are: the core never reads one.
                 names: branch.names,
+                hypotheses,
                 body,
             });
         }

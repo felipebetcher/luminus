@@ -387,7 +387,7 @@ pub(crate) fn occurs(
         // is not part of the value that conversion compares.
         Value::Tuple(_, fields) => in_values(cx, level, depth, &fields, rigid, next),
         Value::TypeCon(_, args) => in_values(cx, level, depth, &args, false, next),
-        Value::Pi(closure) | Value::Lam(closure) => {
+        Value::Pi(closure, _) | Value::Lam(closure) => {
             let fresh = fresh_variables(cx, &closure, depth)?;
             let under = Lvl(depth.0.saturating_add(count(fresh.len())));
             let mut answer = in_closure(cx, level, depth, &closure, &fresh, next)?;
@@ -414,7 +414,7 @@ pub(crate) fn occurs(
             }
             Ok(answer)
         }
-        Value::Sort(_) | Value::Nat(_) | Value::U64(_) | Value::Str(_) => Ok(Occurs::Absent),
+        Value::Sort(..) | Value::Nat(_) | Value::U64(_) | Value::Str(_) => Ok(Occurs::Absent),
     }
 }
 

@@ -275,7 +275,7 @@ impl Ctx<'_> {
         let Some(ty) = self.cx().metas().ty(meta).cloned() else {
             return "?".to_string();
         };
-        let Value::Pi(closure) = ty else {
+        let Value::Pi(closure, _) = ty else {
             // A metavariable made where no local was in scope is its type.
             return self.show(&ty, &[]);
         };

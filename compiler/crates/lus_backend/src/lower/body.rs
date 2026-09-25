@@ -39,7 +39,7 @@ use lus_core::ids::{FixId, GlobalId, Ix, LetId, Lvl, Mark, MatchId, Name, Origin
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{FixKind, Range, Term};
+use lus_core::term::{FixKind, PiClass, Range, Term};
 use lus_core::value::{Closure, Env, Value};
 
 use super::erase::{
@@ -659,7 +659,7 @@ impl<'a> Lowering<'a> {
             _ => return Err(internal(origin, "a function whose body is no function")),
         };
         let result_place = match self.cx.store().term(decl.ty) {
-            Some(Term::Pi(_, result)) => self.origin(result),
+            Some(Term::Pi(_, result, _)) => self.origin(result),
             _ => origin,
         };
         let (scope, _) = Scope::of_instance(self.cx, self.levels, self.instances.keys(), instance)?;
@@ -757,7 +757,7 @@ impl<'a> Lowering<'a> {
         let (telescope, body, fix, pi, result_place) = match self.cx.store().term(term) {
             Some(Term::Lam(telescope, body)) => {
                 let ty = self.type_here(term, origin)?;
-                let Value::Pi(pi) = ty else {
+                let Value::Pi(pi, _) = ty else {
                     return Err(internal(origin, "a lambda whose type is no function type"));
                 };
                 (telescope, body, None, pi, origin)
@@ -768,7 +768,7 @@ impl<'a> Lowering<'a> {
                         internal(origin, "a local function the store does not hold")
                     })?;
                 let ty = self.fix_type(id, origin)?;
-                let Value::Pi(pi) = ty.clone() else {
+                let Value::Pi(pi, _) = ty.clone() else {
                     return Err(internal(origin, "a local function of no binder"));
                 };
                 let result_place = self.origin(data.result);
@@ -1332,7 +1332,7 @@ impl<'a> Lowering<'a> {
             (GlobalKind::Def, _) if self.erased(global) => {
                 self.finish_value(w, tail, Vec::new(), origin)
             }
-            (_, Value::Pi(pi)) => {
+            (_, Value::Pi(pi, _)) => {
                 if decl.kind == GlobalKind::Extern {
                     return Err(internal(origin, "an extern used as a function value"));
                 }
@@ -1848,7 +1848,7 @@ impl<'a> Lowering<'a> {
         let origin = self.origin(term);
         let (params, results, presences) = if w.planning() {
             let ty = self.type_here(head, origin)?;
-            let Value::Pi(pi) = ty else {
+            let Value::Pi(pi, _) = ty else {
                 return Err(internal(origin, "a call of a value that is no function"));
             };
             let depth = self.scope.depth();
@@ -2395,7 +2395,7 @@ impl<'a> Lowering<'a> {
                 .copied()
                 .ok_or_else(|| internal(origin, "a binding usage gave no mark"))?;
             let forced = force(self.cx, ty.clone()).map_err(|error| core_error(origin, error))?;
-            let closure = if presence == Presence::Leaves && matches!(forced, Value::Pi(_)) {
+            let closure = if presence == Presence::Leaves && matches!(forced, Value::Pi(_, _)) {
                 Some(
                     self.closure_of_term(w, data.value, rec)?
                         .unwrap_or(ClosureKey::Named),
@@ -3115,12 +3115,12 @@ impl<'a> Lowering<'a> {
                         .get(fix.index() as usize)
                         .and_then(|marks| marks.get(place))
                         .copied()
-                        .unwrap_or(binder.mark);
+                        .unwrap_or(binder.mark_shim());
                     (mark, found)
                 }
                 None => (
-                    binder.mark,
-                    presence(self.cx, self.levels, above, binder.mark, &ty)?,
+                    binder.mark_shim(),
+                    presence(self.cx, self.levels, above, binder.mark_shim(), &ty)?,
                 ),
             };
             out.push((ty, mark, found));
@@ -3138,10 +3138,10 @@ impl<'a> Lowering<'a> {
                     self.cx.store().fix_data(id).ok_or_else(|| {
                         internal(origin, "a local function the store does not hold")
                     })?;
-                let term = self
-                    .cx
-                    .store_mut()
-                    .add(Term::Pi(data.telescope, data.result), Origin::CHECKER);
+                let term = self.cx.store_mut().add(
+                    Term::Pi(data.telescope, data.result, PiClass::Computed),
+                    Origin::CHECKER,
+                );
                 self.self_types.insert(id, term);
                 term
             }
@@ -3297,7 +3297,7 @@ impl<'a> Lowering<'a> {
             .ok_or_else(|| internal(origin, "a global the signature does not hold"))?;
         let value = self.eval_closed(ty, origin)?;
         match &value {
-            Value::Pi(pi) => Ok((Some(pi.clone()), value)),
+            Value::Pi(pi, _) => Ok((Some(pi.clone()), value)),
             _ => Ok((None, value)),
         }
     }

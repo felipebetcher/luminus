@@ -11,7 +11,7 @@ use lus_core::ids::{CtorId, Ix, Lvl, Mark, Name, Origin, TermId};
 use lus_core::index_unify::{Indices, unify_indices};
 use lus_core::level::LevelGraph;
 use lus_core::nat::BigUint;
-use lus_core::term::{Binder, Term};
+use lus_core::term::{Binder, PiClass, Term, Written};
 use lus_core::testing::Prelude;
 use lus_core::value::{Args, Env, UnfoldHead, Value};
 
@@ -148,15 +148,13 @@ impl Fixture {
 fn a_function_type(cx: &mut Cx, nat: lus_core::ids::TypeConId) -> TermId {
     let store = cx.store_mut();
     let ty = store.add(Term::TypeCon(nat), Origin::CHECKER);
-    let binder = Binder {
-        mark: Mark::Many,
-        name: Name(0),
-        implicit: false,
-        ty,
-    };
+    let binder = Binder::new(Name(0), ty, Written::from_mark(Mark::Many), false);
     let telescope = store.add_telescope(&[binder]);
     let result = store.add(Term::Var(Ix(1)), Origin::CHECKER);
-    store.add(Term::Pi(telescope, result), Origin::CHECKER)
+    store.add(
+        Term::Pi(telescope, result, PiClass::Computed),
+        Origin::CHECKER,
+    )
 }
 
 // ---- the five rules ---------------------------------------------------------

@@ -18,7 +18,9 @@ use lus_core::eval::{Cx, eval_at};
 use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, BranchData, FixData, FixKind, LetData, MatchData, Term, Unfold};
+use lus_core::term::{
+    Binder, BranchData, FixData, FixKind, LetData, MatchData, PiClass, Term, Unfold, Written,
+};
 use lus_core::testing::Builder;
 use lus_core::value::{Env, Head, Value};
 
@@ -38,7 +40,10 @@ fn var_at(b: &mut Builder, ix: u32, origin: u32) -> TermId {
 
 fn pi_at(b: &mut Builder, origin: u32, binders: &[Binder], result: TermId) -> TermId {
     let telescope = b.telescope(binders);
-    b.add_at(Term::Pi(telescope, result), Origin(origin))
+    b.add_at(
+        Term::Pi(telescope, result, PiClass::Computed),
+        Origin(origin),
+    )
 }
 
 fn let_at(
@@ -53,6 +58,8 @@ fn let_at(
     let id = b.store.add_let(LetData {
         name,
         ty,
+        written: Written::None,
+        twin_of: None,
         value,
         body,
     });
@@ -64,6 +71,8 @@ fn let_in(b: &mut Builder, name: &str, ty: TermId, value: TermId, body: TermId) 
     let id = b.store.add_let(LetData {
         name,
         ty,
+        written: Written::None,
+        twin_of: None,
         value,
         body,
     });
@@ -90,9 +99,11 @@ fn match_on(
         .iter()
         .map(|case| {
             let names: Vec<Name> = case.names.iter().map(|text| b.name(text)).collect();
+            let hypotheses = b.store.add_telescope(&[]);
             BranchData {
                 ctor: Some(case.ctor),
                 names: b.store.add_names(&names),
+                hypotheses,
                 body: case.body,
             }
         })

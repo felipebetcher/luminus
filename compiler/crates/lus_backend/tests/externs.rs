@@ -242,7 +242,7 @@ impl<'l, 'a> Case<'l, 'a> {
         let id = self.lib.global(qualified);
         let ty = self.lib.cx.signature().global(id).expect("a global").ty;
         let pi = eval(self.lib.cx, &Env::empty(), ty).expect("the type evaluates");
-        let Value::Pi(closure) = force(self.lib.cx, pi).expect("the type forces") else {
+        let Value::Pi(closure, _) = force(self.lib.cx, pi).expect("the type forces") else {
             panic!("{qualified} is no function");
         };
         let binders = self
@@ -259,12 +259,12 @@ impl<'l, 'a> Case<'l, 'a> {
         for binder in binders {
             let ty = eval(self.lib.cx, &env, binder.ty).expect("a binder's type");
             let ty = force(self.lib.cx, ty).expect("a binder's type forces");
-            let (value, presence) = if let Value::Sort(_) = ty {
+            let (value, presence) = if let Value::Sort(..) = ty {
                 let value = given.next().expect("a type for each `Type` binder").clone();
                 (value, Presence::Erased)
             } else {
                 let value = self.lib.stand_in(&ty);
-                let presence = if binder.mark == Mark::Erased {
+                let presence = if binder.mark_shim() == Mark::Erased {
                     Presence::Erased
                 } else if self.leaves(&ty).is_empty() {
                     Presence::Empty

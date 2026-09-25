@@ -3,8 +3,9 @@
 
 use std::marker::PhantomData;
 
-use crate::ids::{CertificateId, CtorId, DecidedId, FixId, GlobalId, Ix, JoinId, LetId, LevelId};
-use crate::ids::{Mark, MatchId, MetaId, Name, NatId, StrId, TelescopeId, TermId, TypeConId};
+use crate::ids::{CertificateId, Class, CtorId, DecidedId, FixId, GlobalId, Ix, JoinId, LetId};
+use crate::ids::{LevelId, Mark, MatchId, MetaId, Name, NatId, PlaceId, StrId, TelescopeId};
+use crate::ids::{TermId, TypeConId};
 
 /// A run of neighbours in one side vector of the store. It is four bytes for
 /// the first and four for the count, and the type says what it points at.
@@ -106,19 +107,22 @@ pub enum Term {
     Ctor(CtorId),
     /// An unknown the elaborator has not solved yet.
     Meta(MetaId),
-    /// `Type` at a level.
-    Sort(LevelId),
-    /// A function type. The result is under all the binders.
-    Pi(TelescopeId, TermId),
+    /// `Type` at a level, and the types it admits by their class
+    /// (`lang.md` 1.4): `* Type` holds the types of class `*` only.
+    Sort(LevelId, SortClass),
+    /// A function type. The result is under all the binders. The class says
+    /// whether the type decides its own class or one was written.
+    Pi(TelescopeId, TermId, PiClass),
     /// A function. The binders carry their types.
     Lam(TelescopeId, TermId),
     /// A call with every argument.
     App(TermId, Range<TermId>),
     /// A transparent local binding. Its parts are in the store under the id.
     Let(LetId),
-    /// A tuple type: a telescope, and the self name when the source gave one
-    /// (`lang.md` 2.13).
-    TupleTy(TelescopeId, Option<Name>),
+    /// A tuple type: a telescope, and the class written in front of it when
+    /// one was (`lang.md` 2.13). With none, its class is the largest of its
+    /// fields.
+    TupleTy(TelescopeId, Option<Class>),
     /// A tuple value: its type, then every field, the erased ones too. The
     /// type is a term that evaluates to a `TupleTy`, so every core term has a
     /// type that can be found from the term alone, and the usage pass
@@ -181,19 +185,162 @@ pub struct DecidedData {
     pub certificate: Option<CertificateId>,
 }
 
+/// Which types a `Sort` admits (`lang.md` 1.4). A class on `Type` selects
+/// types and restates nothing: `Option(u64)` has type `Type` and is a member
+/// of `* Type`, which `class::fits` decides and conversion never does.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum SortClass {
+    /// Bare `Type`: every type.
+    Any,
+    /// `0 Type`: the types of class `0`.
+    Zero,
+    /// `1 Type`: the types of class `1` or `*`, since a copyable value may be
+    /// used once.
+    One,
+    /// `* Type`: the types of class `*`.
+    Many,
+}
+
+impl SortClass {
+    /// How the class is written in front of `Type`. Bare `Type` writes
+    /// nothing.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SortClass::Any => "",
+            SortClass::Zero => "0",
+            SortClass::One => "1",
+            SortClass::Many => "*",
+        }
+    }
+}
+
+/// How a function type has its class (`lang.md` 1.1).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum PiClass {
+    /// From its result: `0` when the result is of class `0` or a sort, `*`
+    /// otherwise, since a function value is a code address.
+    Computed,
+    /// Written `0 function`: erased whatever its result.
+    Zero,
+    /// A function type with a `mut` parameter: it writes, so it runs even
+    /// when its result is a fact about what it wrote.
+    Runs,
+}
+
+/// The mark written at the head of a binder's type, when one was.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Written {
+    /// Nothing is written: the binder has the class of its type.
+    None,
+    /// `0 T`: a ghost, which the checker reasons about and which has no bits.
+    Ghost,
+    /// `1 T`: a value of a copyable type used exactly once.
+    Once,
+}
+
+impl Written {
+    /// The written mark that stands for a mark inferred on a binder, which is
+    /// what binders carry until marks live on types alone.
+    pub fn from_mark(mark: Mark) -> Written {
+        match mark {
+            Mark::Erased => Written::Ghost,
+            Mark::One => Written::Once,
+            Mark::Many => Written::None,
+        }
+    }
+
+    /// The mark a binder with this written mark counts at, the inverse of
+    /// `from_mark`.
+    pub fn to_mark(self) -> Mark {
+        match self {
+            Written::Ghost => Mark::Erased,
+            Written::Once => Mark::One,
+            Written::None => Mark::Many,
+        }
+    }
+}
+
+/// How a call gives the argument of a binder (`lang.md` 2.3), decided once
+/// where the telescope is declared.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Role {
+    /// Given by its name.
+    Named,
+    /// Left out and inferred.
+    Implicit,
+    /// Given by its position.
+    Positional,
+    /// Left out, and then its default stands for it.
+    Defaulted,
+}
+
+/// A place: what names a cell. The parts of a place that hold another place
+/// point at it in the store, so a place is small and cheap to copy, as a
+/// term is.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Place {
+    /// A local or a parameter that is a cell.
+    Cell(Ix),
+    /// A variable of type `Place`: an identity nothing writes.
+    Abstract(Ix),
+    /// The cell a pointer in that place points to.
+    Val(PlaceId),
+    /// A field of the record that place holds, by its number.
+    Proj(PlaceId, u32),
+    /// A cell of the array that place holds, at that index.
+    Index(PlaceId, TermId),
+}
+
 /// One binder of a telescope. In a telescope the type of binder `i` is under
 /// binders `0..i`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Binder {
-    /// How many times the name may be used at runtime.
-    pub mark: Mark,
     /// The name, for printing only.
     pub name: Name,
+    /// The type, under the binders before this one.
+    pub ty: TermId,
+    /// The mark written at the head of the type, when one was.
+    pub written: Written,
     /// True when a caller leaves this argument out and the checker infers it
     /// (`lang.md` 2.3).
     pub implicit: bool,
-    /// The type, under the binders before this one.
-    pub ty: TermId,
+    /// How a call gives its argument. Conversion does not read it.
+    pub role: Role,
+    /// True for a `const` binder, a key.
+    pub key: bool,
+    /// What stands for the argument when a call leaves it out, under the
+    /// binders before this one. Conversion does not read it.
+    pub default: Option<TermId>,
+    /// The place whose content this binder is, when it is a twin. Conversion
+    /// does not read it.
+    pub twin_of: Option<Place>,
+}
+
+impl Binder {
+    /// A binder with nothing written but its mark and whether it is implicit:
+    /// no key, no default, and no twin. Its role follows from `implicit`.
+    pub fn new(name: Name, ty: TermId, written: Written, implicit: bool) -> Binder {
+        Binder {
+            name,
+            ty,
+            written,
+            implicit,
+            role: if implicit {
+                Role::Implicit
+            } else {
+                Role::Positional
+            },
+            key: false,
+            default: None,
+            twin_of: None,
+        }
+    }
+
+    /// The mark the passes count this binder at, read off what is written.
+    /// Every pass reads it here until each counts by the class of the type.
+    pub fn mark_shim(&self) -> Mark {
+        self.written.to_mark()
+    }
 }
 
 /// The parts of a `Let`. They sit aside so that `Term` stays at sixteen bytes.
@@ -203,6 +350,10 @@ pub struct LetData {
     pub name: Name,
     /// The declared type of the value.
     pub ty: TermId,
+    /// The mark written at the head of the declared type, when one was.
+    pub written: Written,
+    /// The place whose content this binding is, when it is a twin.
+    pub twin_of: Option<Place>,
     /// The value. The binding is transparent, so the checker may unfold it.
     pub value: TermId,
     /// The rest, under the binding.
@@ -240,7 +391,11 @@ pub struct BranchData {
     /// checker made may give fewer, and then the field's declared name stands
     /// in.
     pub names: Range<Name>,
-    /// The body, under every field of the constructor, in order.
+    /// Erased binders in scope in the body after the fields: what the branch
+    /// knows that index unification could not settle.
+    pub hypotheses: TelescopeId,
+    /// The body, under every field of the constructor, in order, and then
+    /// under every hypothesis.
     pub body: TermId,
 }
 
@@ -279,10 +434,47 @@ mod tests {
 
     #[test]
     fn a_term_is_no_wider_than_sixteen_bytes() {
-        // The widest variants hold three numbers: `App`, `Tuple`,
-        // `Proj` and `TupleTy`. `Let` would hold four, so its parts live
+        // The widest variants hold three numbers: `App`, `Tuple`, `Proj`,
+        // and `Pi` with its class. `Let` would hold four, so its parts live
         // behind a `LetId`, as `Match` and `Fix` do.
         assert_eq!(size_of::<Term>(), 16);
+    }
+
+    #[test]
+    fn a_written_mark_and_an_inferred_one_stand_for_each_other() {
+        for mark in [Mark::Erased, Mark::One, Mark::Many] {
+            assert_eq!(Written::from_mark(mark).to_mark(), mark);
+        }
+        assert_eq!(Written::from_mark(Mark::Erased), Written::Ghost);
+        assert_eq!(Written::from_mark(Mark::One), Written::Once);
+        assert_eq!(Written::from_mark(Mark::Many), Written::None);
+    }
+
+    #[test]
+    fn a_new_binder_is_no_key_has_no_default_and_is_no_twin() {
+        let ty = TermId::new(3);
+        let plain = Binder::new(Name(1), ty, Written::Once, false);
+        assert_eq!(plain.role, Role::Positional);
+        assert!(!plain.key);
+        assert_eq!(plain.default, None);
+        assert_eq!(plain.twin_of, None);
+        assert_eq!(plain.mark_shim(), Mark::One);
+        let left_out = Binder::new(Name(1), ty, Written::Ghost, true);
+        assert_eq!(left_out.role, Role::Implicit);
+        assert_eq!(left_out.mark_shim(), Mark::Erased);
+    }
+
+    #[test]
+    fn a_place_is_as_small_as_a_term() {
+        assert!(size_of::<Place>() <= 12);
+    }
+
+    #[test]
+    fn only_bare_type_writes_no_class() {
+        assert_eq!(SortClass::Any.as_str(), "");
+        assert_eq!(SortClass::Zero.as_str(), "0");
+        assert_eq!(SortClass::One.as_str(), "1");
+        assert_eq!(SortClass::Many.as_str(), "*");
     }
 
     #[test]

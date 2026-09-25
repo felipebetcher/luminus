@@ -46,7 +46,7 @@ use lus_core::ids::{
 };
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote_at};
-use lus_core::term::{Binder, BranchData, Term};
+use lus_core::term::{Binder, BranchData, Term, Written};
 use lus_core::value::{Elim, Head, UnfoldHead, Value};
 
 use crate::closure::{Closure, Node, Reason, Shape, Step};
@@ -489,7 +489,7 @@ fn congruent_positions(cx: &Cx, kind: HeadKind) -> Result<Vec<bool>, CoreError> 
             // A type that is not written as a function type takes no argument,
             // and one that only becomes one by unfolding is left alone: fewer
             // congruences is a hole not closed, never a wrong proof.
-            let Some(Term::Pi(telescope, result)) = cx.store().term(ty) else {
+            let Some(Term::Pi(telescope, result, _)) = cx.store().term(ty) else {
                 return Ok(Vec::new());
             };
             let binders = cx.store().telescope(telescope).ok_or(CoreError::BadId)?;
@@ -584,12 +584,12 @@ fn mentions(cx: &Cx, term: TermId, ix: u32, rec: u32) -> Result<bool, CoreError>
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Meta(_)
-        | Term::Sort(_)
+        | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
         | Term::Str(_)
         | Term::Decided(_) => Ok(false),
-        Term::Pi(telescope, body) | Term::Lam(telescope, body) => {
+        Term::Pi(telescope, body, _) | Term::Lam(telescope, body) => {
             if mentions_telescope(cx, telescope, ix, next)? {
                 return Ok(true);
             }
@@ -1347,12 +1347,12 @@ fn head_family(
 /// A family as the function of one binder that `cong` takes.
 fn wrap(run: &mut Proofs<'_>, body: TermId, binder_ty: TermId) -> Result<TermId, CoreError> {
     let (mark, name, implicit) = family_binder(run);
-    let telescope = run.cx.store_mut().add_telescope(&[Binder {
-        mark,
+    let telescope = run.cx.store_mut().add_telescope(&[Binder::new(
         name,
+        binder_ty,
+        Written::from_mark(mark),
         implicit,
-        ty: binder_ty,
-    }]);
+    )]);
     Ok(run.add(Term::Lam(telescope, body)))
 }
 
@@ -1391,7 +1391,7 @@ fn family_binder(run: &Proofs<'_>) -> (Mark, Name, bool) {
     let Some(decl) = run.cx.signature().global(run.cong) else {
         return fallback;
     };
-    let Some(Term::Pi(telescope, _)) = run.cx.store().term(decl.ty) else {
+    let Some(Term::Pi(telescope, _, _)) = run.cx.store().term(decl.ty) else {
         return fallback;
     };
     let Some(binders) = run.cx.store().telescope(telescope) else {
@@ -1402,7 +1402,7 @@ fn family_binder(run: &Proofs<'_>) -> (Mark, Name, bool) {
     let Some(shape) = binders.get(2) else {
         return fallback;
     };
-    let Some(Term::Pi(inner, _)) = run.cx.store().term(shape.ty) else {
+    let Some(Term::Pi(inner, _, _)) = run.cx.store().term(shape.ty) else {
         return fallback;
     };
     match run
@@ -1411,7 +1411,7 @@ fn family_binder(run: &Proofs<'_>) -> (Mark, Name, bool) {
         .telescope(inner)
         .and_then(|list| list.first())
     {
-        Some(binder) => (binder.mark, binder.name, binder.implicit),
+        Some(binder) => (binder.mark_shim(), binder.name, binder.implicit),
         None => fallback,
     }
 }

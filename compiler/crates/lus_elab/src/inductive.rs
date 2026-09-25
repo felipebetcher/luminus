@@ -24,7 +24,7 @@ use lus_core::ids::{CtorId, GlobalId, LevelId, Lvl, Mark, Name, Origin};
 use lus_core::ids::{TelescopeId, TermId, TypeConId};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::{CtorDecl, GlobalDecl, GlobalKind, TypeConDecl};
-use lus_core::term::{Binder, Term, Unfold};
+use lus_core::term::{Binder, PiClass, SortClass, Term, Unfold, Written};
 use lus_core::value::{Args, Env, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -105,11 +105,11 @@ fn type_def(
     // is read, and come back behind the self name: a parameter of that name
     // hides it, as it does in a function.
     ctx.truncate_locals(outer);
-    let sort = ctx.add(Term::Sort(level), origin);
+    let sort = ctx.add(Term::Sort(level, SortClass::Any), origin);
     let self_ty = if binders.is_empty() {
         sort
     } else {
-        ctx.add(Term::Pi(all, sort), origin)
+        ctx.add(Term::Pi(all, sort, PiClass::Computed), origin)
     };
     let self_value = ctx.eval(self_ty)?;
 
@@ -195,18 +195,13 @@ fn parameters(ctx: &mut Ctx, data: &TypeDefData) -> Elab<(Vec<Binder>, Vec<Param
     let mut params = Vec::with_capacity(written.len());
     for binder in &written {
         let of_param = ctx.fresh_level();
-        let ty = check(ctx, binder.ty, &Value::Sort(of_param))?;
+        let ty = check(ctx, binder.ty, &Value::Sort(of_param, SortClass::Any))?;
         let value = ctx.eval(ty)?;
         let mark = mark_of(binder.mark);
         let name = ctx.name(binder.name.sym);
         let level = ctx.push_bound(Some(binder.name.sym), name, value.clone(), Some(mark));
-        binders.push(Binder {
-            mark,
-            name,
-            // The parameters of a `type` are never implicit (`lang.md` 2.3).
-            implicit: false,
-            ty,
-        });
+        // The parameters of a `type` are never implicit (`lang.md` 2.3).
+        binders.push(Binder::new(name, ty, Written::from_mark(mark), false));
         params.push(Param {
             sym: Some(binder.name.sym),
             name,
@@ -238,7 +233,7 @@ fn constructor(
     for (at, binder) in written.iter().enumerate() {
         let here = ctx.origin_of_expr(binder.ty);
         let of_field = ctx.fresh_level();
-        let ty = check(ctx, binder.ty, &Value::Sort(of_field))?;
+        let ty = check(ctx, binder.ty, &Value::Sort(of_field, SortClass::Any))?;
         // The level of a type is at least the level of every field
         // (`lang.md` 1.4).
         ctx.level_le(of_field, level, here)?;
@@ -246,12 +241,12 @@ fn constructor(
         let mark = mark_of(binder.mark);
         let name = ctx.name(binder.name.sym);
         ctx.push_bound(Some(binder.name.sym), name, value, Some(mark));
-        fields.push(Binder {
-            mark,
+        fields.push(Binder::new(
             name,
-            implicit: flags.get(at).copied().unwrap_or(false),
             ty,
-        });
+            Written::from_mark(mark),
+            flags.get(at).copied().unwrap_or(false),
+        ));
     }
     let field_count = u32::try_from(fields.len()).unwrap_or(u32::MAX);
     let telescope = ctx.cx_mut().store_mut().add_telescope(&fields);
@@ -400,6 +395,7 @@ fn declare(
         params,
         indices,
         level,
+        class: None,
         ctors: Vec::new(),
     })
 }
@@ -576,7 +572,10 @@ fn escaping(
     for ctor in made {
         // The fields stand under the parameters, and the arguments of the
         // result under the parameters and the fields.
-        let fields = ctx.add(Term::Pi(ctor.fields, sort), Origin::CHECKER);
+        let fields = ctx.add(
+            Term::Pi(ctor.fields, sort, PiClass::Computed),
+            Origin::CHECKER,
+        );
         out_of_scope = out_of_scope || escapes(ctx, fields, params);
         let depth = params.saturating_add(ctor.field_count);
         for arg in &ctor.args {

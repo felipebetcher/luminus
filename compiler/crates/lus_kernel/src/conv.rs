@@ -320,7 +320,7 @@ fn telescopes(
     }
     let vars = fresh(depth, left.len());
     for (at, (a, b)) in left.iter().zip(&right).enumerate() {
-        if a.mark != b.mark || a.implicit != b.implicit {
+        if a.mark_shim() != b.mark_shim() || a.implicit != b.implicit {
             return Ok((Answer::Different, vars));
         }
         let earlier = vars.get(..at).unwrap_or(&[]);

@@ -103,11 +103,11 @@ fn body(out: &Out, name: &str) -> String {
 /// the statement of the source leaves no binding of its own.
 const MID: &str = "\
     function (* lower: u64, * upper: u64, ok: Le(nat(lower), nat(upper))) { \
-    { _: tuple out (* diff: u64, eq: Eq(Nat, nat(out.diff), sub(nat(upper), \
+    { _: tuple self (* diff: u64, eq: Eq(Nat, nat(self.diff), sub(nat(upper), \
     nat(lower)))) = sub_u64(upper, lower, _); match _ as _'1 return u64 { \
-    (diff, eq) => { _'1: tuple out (* h: u64, eq: Eq(Nat, nat(out.h), \
+    (diff, eq) => { _'1: tuple self (* h: u64, eq: Eq(Nat, nat(self.h), \
     half(nat(diff)))) = half_u64(diff); match _'1 as _'2 return u64 { (h, \
-    eq'1) => { _'2: tuple out (* sum: u64, eq: Eq(Nat, nat(out.sum), \
+    eq'1) => { _'2: tuple self (* sum: u64, eq: Eq(Nat, nat(self.sum), \
     add(nat(lower), nat(h)))) = add_u64(lower, h, _); match _'2 as _'3 \
     return u64 { (mid, eq'2) => mid, }; }, }; }, }; }; \
     }";

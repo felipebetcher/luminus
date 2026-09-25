@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use elab_lib::{Out, files, main};
 use lus_core::ids::{Ix, Mark, Name, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::signature::{CtorDecl, GlobalDecl, GlobalKind, TypeConDecl};
-use lus_core::term::{Binder, Range as CoreRange, Term, Unfold};
+use lus_core::term::{Binder, PiClass, Range as CoreRange, SortClass, Term, Unfold, Written};
 use lus_elab::ctx::{CtorInfo, Ctx, TypeInfo};
 use lus_elab::items::ItemRef;
 use lus_elab::{dump, top};
@@ -61,18 +61,18 @@ fn a_later_field_reaches_an_earlier_one_through_the_self_name() {
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
-        "axiom sized : tuple out (* len: Nat, 1 items: Vec(Nat, out.len))\n"
+        "axiom sized : tuple self (* len: Nat, 1 items: Vec(Nat, self.len))\n"
     );
 }
 
 #[test]
 fn a_tuple_type_no_field_of_which_names_another_needs_no_self_name() {
-    // The printer writes the self name only when a field used it (lang.md 2.13).
+    // The printer writes a self name only when a field used it (lang.md 2.13).
     let out = with_forms("pub axiom both: tuple out (* first: Nat, 1 second: Nat);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
-        "axiom both : tuple out (* first: Nat, 1 second: Nat)\n"
+        "axiom both : tuple (* first: Nat, 1 second: Nat)\n"
     );
 }
 
@@ -152,7 +152,7 @@ fn a_tuple_value_may_stand_where_a_dependent_field_needs_it() {
     assert_eq!(
         out.dump,
         "axiom empty : Vec(Nat, one)\n\
-         sized : tuple out (* len: Nat, 1 items: Vec(Nat, out.len))\n\
+         sized : tuple self (* len: Nat, 1 items: Vec(Nat, self.len))\n\
          sized = (one, empty)\n"
     );
 }
@@ -823,7 +823,7 @@ fn records(ctx: &mut Ctx, names: Ctors) {
     // `Same(T)`: one constructor whose result refines the index, so no path is
     // allowed on a value of it (`lang.md` 2.10).
     let level = ctx.fresh_level();
-    let sort = ctx.add(Term::Sort(level), Origin::CHECKER);
+    let sort = ctx.add(Term::Sort(level, SortClass::Any), Origin::CHECKER);
     let t = ctx.made_name("T");
     let indices = telescope(ctx, &[(t, sort)]);
     let got = ctx.made_name("got");
@@ -869,6 +869,7 @@ fn a_type_con(
         params,
         indices,
         level,
+        class: None,
         ctors: Vec::new(),
     });
     let mut infos = Vec::new();
@@ -895,13 +896,13 @@ fn a_type_con(
         .collect();
     let applied_to = applied(ctx, type_con, &arguments);
     let above = ctx.fresh_level();
-    let sort = ctx.add(Term::Sort(above), Origin::CHECKER);
+    let sort = ctx.add(Term::Sort(above, SortClass::Any), Origin::CHECKER);
     let (ty, body) = if over == 0 {
         (sort, applied_to)
     } else {
         let all = joined(ctx, params, indices);
         (
-            ctx.add(Term::Pi(all, sort), Origin::CHECKER),
+            ctx.add(Term::Pi(all, sort, PiClass::Computed), Origin::CHECKER),
             ctx.add(Term::Lam(all, applied_to), Origin::CHECKER),
         )
     };
@@ -933,12 +934,7 @@ fn a_type_con(
 fn telescope(ctx: &mut Ctx, binders: &[(Name, TermId)]) -> TelescopeId {
     let made: Vec<Binder> = binders
         .iter()
-        .map(|(name, ty)| Binder {
-            mark: Mark::Many,
-            name: *name,
-            implicit: false,
-            ty: *ty,
-        })
+        .map(|(name, ty)| Binder::new(*name, *ty, Written::from_mark(Mark::Many), false))
         .collect();
     ctx.cx_mut().store_mut().add_telescope(&made)
 }

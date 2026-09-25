@@ -1,11 +1,11 @@
 axiom Region : Type
 axiom Pools : function (region: Region) -> Type
-axiom open_pools : function (1 heap: Heap) -> tuple out (region: Region, 1 heap: Heap, 1 pools: Pools(out.region))
+axiom open_pools : function (1 heap: Heap) -> tuple self (region: Region, 1 heap: Heap, 1 pools: Pools(self.region))
 axiom close_pools : function (region: Region, 1 heap: Heap, 1 pools: Pools(region)) -> Heap
 axiom Share : function (region: Region, R: function (shares: Nat) -> Type) -> Type
 axiom Opened : function (region: Region, R: function (shares: Nat) -> Type, shares: Nat) -> Type
 axiom new : function (region: Region, R: function (shares: Nat) -> Type, 1 pools: Pools(region), 1 content: R(succ(zero)), flat: function (shares: Nat) -> NoSize(R(shares))) -> tuple (1 pools: Pools(region), 1 share: Share(region, R))
-axiom open : function (region: Region, R: function (shares: Nat) -> Type, 1 pools: Pools(region), 1 share: Share(region, R), flat: function (shares: Nat) -> NoSize(R(shares))) -> tuple out (others: Nat, 1 opened: Opened(region, R, out.others), 1 content: R(succ(out.others)))
+axiom open : function (region: Region, R: function (shares: Nat) -> Type, 1 pools: Pools(region), 1 share: Share(region, R), flat: function (shares: Nat) -> NoSize(R(shares))) -> tuple self (others: Nat, 1 opened: Opened(region, R, self.others), 1 content: R(succ(self.others)))
 axiom issue : function (region: Region, R: function (shares: Nat) -> Type, shares: Nat, 1 opened: Opened(region, R, shares)) -> tuple (1 opened: Opened(region, R, succ(shares)), 1 share: Share(region, R))
 axiom close : function (region: Region, R: function (shares: Nat) -> Type, shares: Nat, 1 opened: Opened(region, R, shares), 1 content: R(shares), flat: function (shares'1: Nat) -> NoSize(R(shares'1)), outside: Lt(zero, shares)) -> Pools(region)
 axiom dissolve : function (region: Region, R: function (shares: Nat) -> Type, 1 opened: Opened(region, R, zero)) -> Pools(region)

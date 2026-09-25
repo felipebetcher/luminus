@@ -28,8 +28,9 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at};
 use crate::ids::{CtorId, FixId, Lvl, MatchId, MetaId, TelescopeId, TermId, TypeConId};
 use crate::quote::{QuoteMode, quote_at};
-use crate::term::{Binder, BranchData, DecidedData, FixData, JoinData, LetData, MatchData};
-use crate::term::{Range, Term};
+use crate::term::{
+    Binder, BranchData, DecidedData, FixData, JoinData, LetData, MatchData, Range, Term,
+};
 use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
 
 /// A copy of `term`, which stands under `depth` variables, with every solved
@@ -51,7 +52,7 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
         | Term::Global(_)
         | Term::TypeCon(_)
         | Term::Ctor(_)
-        | Term::Sort(_)
+        | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
         | Term::Str(_) => Ok(term),
@@ -78,14 +79,14 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
             }
             add_like(cx, term, Term::App(zonked_fun, zonked_args))
         }
-        Term::Pi(telescope, result) => {
+        Term::Pi(telescope, result, class) => {
             let zonked = zonk_telescope_at(cx, depth, telescope, next)?;
             let under = under_telescope(cx, depth, telescope);
             let zonked_result = zonk_at(cx, under, result, next)?;
             if zonked == telescope && zonked_result == result {
                 return Ok(term);
             }
-            add_like(cx, term, Term::Pi(zonked, zonked_result))
+            add_like(cx, term, Term::Pi(zonked, zonked_result, class))
         }
         Term::Lam(telescope, body) => {
             let zonked = zonk_telescope_at(cx, depth, telescope, next)?;
@@ -106,20 +107,20 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
                 return Ok(term);
             }
             let made = cx.store_mut().add_let(LetData {
-                name: data.name,
                 ty,
                 value,
                 body,
+                ..data
             });
             add_like(cx, term, Term::Let(made))
         }
         // A tuple type is its telescope: nothing stands under all of it.
-        Term::TupleTy(telescope, name) => {
+        Term::TupleTy(telescope, class) => {
             let zonked = zonk_telescope_at(cx, depth, telescope, next)?;
             if zonked == telescope {
                 return Ok(term);
             }
-            add_like(cx, term, Term::TupleTy(zonked, name))
+            add_like(cx, term, Term::TupleTy(zonked, class))
         }
         Term::Tuple(ty, fields) => {
             let zonked_ty = zonk_at(cx, depth, ty, next)?;
@@ -181,8 +182,9 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
 }
 
 /// The same for a telescope that stands under `depth` variables: the type of
-/// binder `i` is read under `depth + i` binders. Marks, names and implicit
-/// flags are kept, and the same id comes back when no binder changed.
+/// binder `i` is read under `depth + i` binders, and so is its default.
+/// Everything else of a binder is kept, and the same id comes back when no
+/// binder changed.
 pub fn zonk_telescope(
     cx: &mut Cx,
     depth: Lvl,
@@ -208,8 +210,16 @@ pub fn zonk_telescope_at(
     let mut level = depth;
     for binder in &written {
         let ty = zonk_at(cx, level, binder.ty, rec)?;
-        changed |= ty != binder.ty;
-        binders.push(Binder { ty, ..*binder });
+        let default = match binder.default {
+            Some(default) => Some(zonk_at(cx, level, default, rec)?),
+            None => None,
+        };
+        changed |= ty != binder.ty || default != binder.default;
+        binders.push(Binder {
+            ty,
+            default,
+            ..*binder
+        });
         level = one_more(level);
     }
     if !changed {
@@ -324,9 +334,17 @@ fn zonk_match(
     let mut branches_changed = false;
     for branch in &written {
         let fields = branch_fields(cx, branch)?;
-        let body = zonk_at(cx, Lvl(depth.0.saturating_add(fields)), branch.body, rec)?;
-        branches_changed |= body != branch.body;
-        branches.push(BranchData { body, ..*branch });
+        // The hypotheses stand under the fields, and the body under both.
+        let under_fields = Lvl(depth.0.saturating_add(fields));
+        let hypotheses = zonk_telescope_at(cx, under_fields, branch.hypotheses, rec)?;
+        let under = under_telescope(cx, under_fields, branch.hypotheses);
+        let body = zonk_at(cx, under, branch.body, rec)?;
+        branches_changed |= body != branch.body || hypotheses != branch.hypotheses;
+        branches.push(BranchData {
+            hypotheses,
+            body,
+            ..*branch
+        });
     }
     let default = match data.default {
         Some(body) => Some(zonk_at(cx, depth, body, rec)?),
@@ -459,7 +477,7 @@ fn unsolved_in_term(cx: &Cx, term: TermId, rec: u32) -> Option<MetaId> {
         | Term::Global(_)
         | Term::TypeCon(_)
         | Term::Ctor(_)
-        | Term::Sort(_)
+        | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
         | Term::Str(_) => None,
@@ -471,7 +489,7 @@ fn unsolved_in_term(cx: &Cx, term: TermId, rec: u32) -> Option<MetaId> {
         },
         Term::App(fun, args) => unsolved_in_term(cx, fun, next)
             .or_else(|| unsolved_in_terms(cx, cx.store().terms(args), next)),
-        Term::Pi(telescope, body) | Term::Lam(telescope, body) => {
+        Term::Pi(telescope, body, _) | Term::Lam(telescope, body) => {
             unsolved_in_telescope(cx, telescope, next).or_else(|| unsolved_in_term(cx, body, next))
         }
         Term::Let(id) => {
@@ -500,9 +518,10 @@ fn unsolved_in_term(cx: &Cx, term: TermId, rec: u32) -> Option<MetaId> {
             unsolved_in_term(cx, data.scrutinee, next)
                 .or_else(|| unsolved_in_term(cx, data.motive, next))
                 .or_else(|| {
-                    branches
-                        .iter()
-                        .find_map(|branch| unsolved_in_term(cx, branch.body, next))
+                    branches.iter().find_map(|branch| {
+                        unsolved_in_telescope(cx, branch.hypotheses, next)
+                            .or_else(|| unsolved_in_term(cx, branch.body, next))
+                    })
                 })
                 .or_else(|| {
                     data.default
@@ -520,12 +539,16 @@ fn unsolved_in_terms(cx: &Cx, terms: &[TermId], rec: u32) -> Option<MetaId> {
         .find_map(|&term| unsolved_in_term(cx, term, rec))
 }
 
-/// The first unsolved meta in the types of a telescope's binders.
+/// The first unsolved meta in the types and the defaults of a telescope's
+/// binders.
 fn unsolved_in_telescope(cx: &Cx, id: TelescopeId, rec: u32) -> Option<MetaId> {
-    cx.store()
-        .telescope(id)?
-        .iter()
-        .find_map(|binder| unsolved_in_term(cx, binder.ty, rec))
+    cx.store().telescope(id)?.iter().find_map(|binder| {
+        unsolved_in_term(cx, binder.ty, rec).or_else(|| {
+            binder
+                .default
+                .and_then(|default| unsolved_in_term(cx, default, rec))
+        })
+    })
 }
 
 /// The first unsolved meta in the parts of a local function.
@@ -575,8 +598,8 @@ fn unsolved_in_value(cx: &Cx, value: &Value, rec: u32) -> Option<MetaId> {
             };
             inside.or_else(|| unsolved_in_spine(cx, spine, next))
         }
-        Value::Sort(_) | Value::Nat(_) | Value::U64(_) | Value::Str(_) => None,
-        Value::Pi(closure) | Value::Lam(closure) | Value::TupleTy(closure, _) => {
+        Value::Sort(..) | Value::Nat(_) | Value::U64(_) | Value::Str(_) => None,
+        Value::Pi(closure, _) | Value::Lam(closure) | Value::TupleTy(closure, _) => {
             unsolved_in_closure(cx, closure, next)
         }
         Value::Tuple(_, fields) => unsolved_in_values(cx, fields, next),
@@ -635,9 +658,10 @@ fn unsolved_in_spine(cx: &Cx, spine: &Spine, rec: u32) -> Option<MetaId> {
             let branches = cx.store().branches(data.branches);
             unsolved_in_term(cx, data.motive, rec)
                 .or_else(|| {
-                    branches
-                        .iter()
-                        .find_map(|branch| unsolved_in_term(cx, branch.body, rec))
+                    branches.iter().find_map(|branch| {
+                        unsolved_in_telescope(cx, branch.hypotheses, rec)
+                            .or_else(|| unsolved_in_term(cx, branch.body, rec))
+                    })
                 })
                 .or_else(|| {
                     data.default

@@ -9,7 +9,7 @@
 
 use lus_core::error::CoreError;
 use lus_core::ids::{Origin, TelescopeId, TermId};
-use lus_core::term::{Binder, Term};
+use lus_core::term::{Binder, Term, Written};
 use lus_core::value::{Closure, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -42,7 +42,7 @@ pub fn check_lambda(
     expected: &Value,
 ) -> Elab<TermId> {
     let origin = ctx.origin_of_expr(expr);
-    let Value::Pi(closure) = ctx.force(expected)? else {
+    let Value::Pi(closure, _) = ctx.force(expected)? else {
         let loc = ctx.expr_loc(expr);
         return Err(ctx.takes_its_type(
             loc,
@@ -152,14 +152,14 @@ fn binders(
             None => (None, binder.name, false),
             Some(_) => (None, binder.name, true),
         };
-        let level = ctx.push_bound(sym, name, ty.clone(), Some(binder.mark));
+        let level = ctx.push_bound(sym, name, ty.clone(), Some(binder.mark_shim()));
         values.push(Value::var(level));
-        made.push(Binder {
-            mark: binder.mark,
+        made.push(Binder::new(
             name,
-            implicit: binder.implicit,
-            ty: written,
-        });
+            written,
+            Written::from_mark(binder.mark_shim()),
+            binder.implicit,
+        ));
         if let Some(pat) = pat.filter(|_| takes_apart) {
             let place = ctx.locals_len().saturating_sub(1);
             let (scrutinee, _) = ctx.local_use(place, origin)?;

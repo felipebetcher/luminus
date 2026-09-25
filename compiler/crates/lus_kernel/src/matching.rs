@@ -240,7 +240,7 @@ fn ctor_branch(
         let lvl = Lvl(depth.0.saturating_add(count(at_field)));
         inner = inner.push(Local {
             ty,
-            mark: binder.mark,
+            mark: binder.mark_shim(),
             definition: map.get(&lvl).cloned(),
         });
     }
@@ -285,7 +285,7 @@ fn tuple_match(
         let ty = eval::substitute(kernel, &ty, &map)?;
         inner = inner.push(Local {
             ty,
-            mark: binder.mark,
+            mark: binder.mark_shim(),
             definition: None,
         });
     }

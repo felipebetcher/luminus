@@ -17,7 +17,7 @@
 use lus_core::error::CoreError;
 use lus_core::eval::{OpenBinder, open_telescope, project};
 use lus_core::ids::{CtorId, Ix, Lvl, Name, Origin, TermId, TypeConId};
-use lus_core::term::{LetData, Term};
+use lus_core::term::{LetData, Term, Written};
 use lus_core::value::{Args, Closure, Env, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -361,6 +361,8 @@ fn projection(
     let id = ctx.cx_mut().store_mut().add_let(LetData {
         name,
         ty,
+        written: Written::None,
+        twin_of: None,
         value: base,
         body,
     });

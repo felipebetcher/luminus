@@ -255,7 +255,7 @@ impl Run<'_> {
             // Rule 5.
             Value::TypeCon(id, args) => self.in_former(*id, args, at),
             // Rule 3.
-            Value::Pi(closure) => self.in_function(closure, at),
+            Value::Pi(closure, _) => self.in_function(closure, at),
             // Rule 4.
             Value::TupleTy(closure, _) => self.in_tuple(closure, at),
             // Rule 2 for a parameter: the variable itself, with nothing
@@ -374,7 +374,7 @@ impl Run<'_> {
             return refused;
         }
         let ty = eval_at(self.cx, &Env::empty(), ty, at.depth)?;
-        let Value::Pi(closure) = force_at(self.cx, ty, at.depth)? else {
+        let Value::Pi(closure, _) = force_at(self.cx, ty, at.depth)? else {
             return refused;
         };
         if self.cx.store().telescope_len(closure.telescope) as usize != args.len() {
@@ -384,7 +384,7 @@ impl Run<'_> {
         for (binder, arg) in binders.iter().zip(args.iter()) {
             let is_type = matches!(
                 force_at(self.cx, binder.ty.clone(), at.depth)?,
-                Value::Sort(_)
+                Value::Sort(..)
             );
             if is_type {
                 if let Some(reason) = self.positive(arg.clone(), at)? {
@@ -442,7 +442,7 @@ impl Run<'_> {
                 self.leave();
                 found
             }
-            Value::Pi(closure) | Value::Lam(closure) => {
+            Value::Pi(closure, _) | Value::Lam(closure) => {
                 let (binders, fresh) = self.open(&closure, at)?;
                 let inner = at.under(count(binders.len()));
                 for binder in &binders {
@@ -480,7 +480,7 @@ impl Run<'_> {
                 }
                 Ok(None)
             }
-            Value::Sort(_) | Value::Nat(_) | Value::U64(_) | Value::Str(_) => Ok(None),
+            Value::Sort(..) | Value::Nat(_) | Value::U64(_) | Value::Str(_) => Ok(None),
         }
     }
 

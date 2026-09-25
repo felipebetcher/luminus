@@ -9,9 +9,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use lus_core::ids::{CtorId, FixId, GlobalId, Lvl, Mark, MatchId, Origin, TermId, TypeConId};
+use lus_core::ids::{CtorId, FixId, GlobalId, Lvl, MatchId, Origin, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, FixKind, Term, Unfold};
+use lus_core::term::{Binder, FixKind, Term, Unfold, Written};
 use num_bigint::BigUint;
 
 use crate::level::Level;
@@ -199,8 +199,8 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
         Term::TypeCon(id) => Value::new(ValueKind::TypeCon(id, Vec::new())),
         Term::Ctor(id) => make_ctor(kernel, id, Vec::new(), at)?,
         Term::Meta(_) => return Err(kernel.refuse(at, Why::Meta)),
-        Term::Sort(level) => Value::new(ValueKind::Sort(kernel.levels.of_core(level))),
-        Term::Pi(telescope, body) => Value::new(ValueKind::Pi(
+        Term::Sort(level, _) => Value::new(ValueKind::Sort(kernel.levels.of_core(level))),
+        Term::Pi(telescope, body, _) => Value::new(ValueKind::Pi(
             Telescope::of_term(env.clone(), telescope),
             Closure::Term {
                 env: env.clone(),
@@ -229,9 +229,9 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
             let value = eval(kernel, env, data.value)?;
             eval(kernel, &env.push(value), data.body)?
         }
-        Term::TupleTy(telescope, name) => Value::new(ValueKind::TupleTy(
+        Term::TupleTy(telescope, _) => Value::new(ValueKind::TupleTy(
             Telescope::of_term(env.clone(), telescope),
-            name,
+            None,
         )),
         Term::Tuple(_, fields) => {
             let mut values = Vec::with_capacity(fields.len() as usize);
@@ -537,7 +537,7 @@ pub fn binders(kernel: &Kernel, telescope: &Telescope, at: Origin) -> Result<Vec
     let mut all = first.to_vec();
     if telescope.implicit_first {
         for binder in &mut all {
-            binder.mark = Mark::Erased;
+            binder.written = Written::Ghost;
             binder.implicit = true;
         }
     }

@@ -6,7 +6,7 @@
 //! a `match`, which `pattern.rs` builds.
 
 use lus_core::ids::{Name, Origin, TermId};
-use lus_core::term::{LetData, Term};
+use lus_core::term::{LetData, SortClass, Term, Written};
 use lus_core::value::Value;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -205,6 +205,8 @@ fn binding_term(
     let id = ctx.cx_mut().store_mut().add_let(LetData {
         name,
         ty,
+        written: Written::None,
+        twin_of: None,
         value,
         body,
     });
@@ -219,7 +221,7 @@ fn binding(ctx: &mut Ctx, ty: Option<ExprId>, value: ExprId) -> Elab<(TermId, Va
     };
     let level = ctx.fresh_level();
     let was = ctx.set_position(Position::Erased);
-    let ty = check(ctx, declared, &Value::Sort(level));
+    let ty = check(ctx, declared, &Value::Sort(level, SortClass::Any));
     ctx.set_position(was);
     let ty = ctx.eval(ty?)?;
     let term = check(ctx, value, &ty)?;

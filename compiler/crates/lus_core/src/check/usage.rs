@@ -32,7 +32,7 @@ use crate::ids::{FixId, GlobalId, JoinId, LetId, Lvl, Mark, MatchId, Name, Origi
 use crate::ids::{TelescopeId, TermId};
 use crate::level::LevelGraph;
 use crate::store::TermStore;
-use crate::term::{BranchData, FixData, FixKind, MatchData, Range, Term};
+use crate::term::{BranchData, FixData, FixKind, MatchData, PiClass, Range, Term};
 use crate::value::{Env, Value};
 
 /// The three errors that only mean "this definition is erased" (`lang.md` 1.2).
@@ -521,7 +521,7 @@ impl<'a> Walk<'a> {
             // No metavariable should reach the core.
             Term::Meta(_) => Err(CoreError::BadId),
             // A type is an erased position wherever it stands (`lang.md` 1.3).
-            Term::Sort(_) | Term::Pi(_, _) | Term::TupleTy(_, _) => {
+            Term::Sort(..) | Term::Pi(_, _, _) | Term::TupleTy(_, _) => {
                 self.erased_position(term, next)?;
                 Ok(Flow::Normal)
             }
@@ -997,7 +997,7 @@ impl<'a> Walk<'a> {
             .telescope(closure.telescope)
             .ok_or(CoreError::BadId)?
             .iter()
-            .map(|binder| binder.mark)
+            .map(|binder| binder.mark_shim())
             .collect();
         let written = self.cx.store().terms(fields).to_vec();
         if marks.len() != written.len() {
@@ -1235,7 +1235,7 @@ impl<'a> Walk<'a> {
             .telescope(telescope)
             .ok_or(CoreError::BadId)?
             .iter()
-            .map(|binder| (binder.name, binder.mark))
+            .map(|binder| (binder.name, binder.mark_shim()))
             .collect())
     }
 
@@ -1374,7 +1374,7 @@ impl<'a> Walk<'a> {
             self.erased_position(binder.ty, rec)?;
             let env = self.locals.env().clone();
             let ty = eval_at(self.cx, &env, binder.ty, rec)?;
-            let mark = marks.get(at).copied().unwrap_or(binder.mark);
+            let mark = marks.get(at).copied().unwrap_or(binder.mark_shim());
             let stands = self.binder_origin(binder.ty, origin);
             self.push_binder(ty, mark, binder.name, stands);
         }
@@ -1406,10 +1406,10 @@ impl<'a> Walk<'a> {
         if self.cx.store().telescope_len(data.telescope) == 0 {
             return eval_at(self.cx, &env, data.result, rec);
         }
-        let pi = self
-            .cx
-            .store_mut()
-            .add(Term::Pi(data.telescope, data.result), Origin::CHECKER);
+        let pi = self.cx.store_mut().add(
+            Term::Pi(data.telescope, data.result, PiClass::Computed),
+            Origin::CHECKER,
+        );
         eval_at(self.cx, &env, pi, rec)
     }
 
@@ -2140,7 +2140,7 @@ impl<'a> Walk<'a> {
             .telescope(telescope)
             .ok_or(CoreError::BadId)?
             .iter()
-            .all(|binder| binder.mark == Mark::Erased))
+            .all(|binder| binder.mark_shim() == Mark::Erased))
     }
 }
 
@@ -2347,12 +2347,12 @@ fn children(store: &TermStore, node: Term) -> Result<Vec<TermId>, CoreError> {
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Meta(_)
-        | Term::Sort(_)
+        | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
         | Term::Str(_)
         | Term::Decided(_) => {}
-        Term::Pi(id, result) => {
+        Term::Pi(id, result, _) => {
             parts.extend(telescope(id)?);
             parts.push(result);
         }

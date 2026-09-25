@@ -21,7 +21,7 @@ use lus_core::eval::{Cx, eval, force};
 use lus_core::ids::{CtorId, GlobalId, Ix, LetId, Lvl, Mark, MetaId, Name, Origin, TermId};
 use lus_core::ids::{FixId, TypeConId};
 use lus_core::level::LevelGraph;
-use lus_core::term::{Binder, FixKind, Term};
+use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Written};
 use lus_core::value::{Closure, Value};
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, passes, top};
@@ -224,7 +224,7 @@ fn plain(cx: &Cx, global: GlobalId) -> Instance {
         .signature()
         .global(global)
         .and_then(|decl| match cx.store().term(decl.ty) {
-            Some(Term::Pi(telescope, _)) => Some(cx.store().telescope_len(telescope)),
+            Some(Term::Pi(telescope, _, _)) => Some(cx.store().telescope_len(telescope)),
             _ => None,
         })
         .unwrap_or(0);
@@ -371,13 +371,16 @@ fn walk(lib: &mut Lib, scope: &mut Scope, term: TermId, found: &mut Found) {
                     let forced = force(lib.cx, ty.clone()).unwrap_or(ty.clone());
                     found.states.push((id, place, forced, presence));
                 }
-                scope.bind(ty, binder.mark, presence);
+                scope.bind(ty, binder.mark_shim(), presence);
             }
-            let itself = Value::Pi(Closure {
-                env: fix_env,
-                telescope: data.telescope,
-                body: data.result,
-            });
+            let itself = Value::Pi(
+                Closure {
+                    env: fix_env,
+                    telescope: data.telescope,
+                    body: data.result,
+                },
+                PiClass::Computed,
+            );
             scope.bind(itself, Mark::Many, Presence::Leaves);
             walk(lib, scope, data.body, found);
             scope.truncate(len);
@@ -461,12 +464,7 @@ fn tokens_proofs_and_permissions_do_not_exist_and_data_does() {
         let vec = lib.app(Term::TypeCon(lib.type_con("Vec")), &[u64_term, nil]);
         let scope = Scope::new();
         let mut exists = |ty: TermId, mark: Mark| {
-            let binder = Binder {
-                mark,
-                name: Name(0),
-                implicit: false,
-                ty,
-            };
+            let binder = Binder::new(Name(0), ty, Written::from_mark(mark), false);
             match binder_exists(lib.cx, lib.levels, &scope, &binder) {
                 Ok(answer) => answer,
                 Err(error) => panic!("{error:?}"),
@@ -508,15 +506,10 @@ fn a_token_is_named_at_runtime_and_holds_nothing() {
 fn a_type_binder_does_not_exist() {
     with_run(EVERYTHING, None, |lib| {
         let level = lib.levels.fresh();
-        let sort = lib.add(Term::Sort(level));
+        let sort = lib.add(Term::Sort(level, SortClass::Any));
         let scope = Scope::new();
         for mark in [Mark::Erased, Mark::One, Mark::Many] {
-            let binder = Binder {
-                mark,
-                name: Name(0),
-                implicit: false,
-                ty: sort,
-            };
+            let binder = Binder::new(Name(0), sort, Written::from_mark(mark), false);
             let answer = binder_presence(lib.cx, lib.levels, &scope, &binder);
             assert_eq!(answer, Ok(Presence::Erased));
         }
@@ -898,7 +891,7 @@ fn the_binders_of_a_callee_say_which_arguments_are_lowered() {
             panic!("puts has no type");
         };
         let value = force(lib.cx, value_in(lib, &Scope::new(), ty)).unwrap_or(Value::U64(0));
-        let Value::Pi(pi) = value else {
+        let Value::Pi(pi, _) = value else {
             panic!("puts is no function");
         };
         let callee = Callee::Function {
@@ -955,7 +948,7 @@ fn match_on_var(
     let scrutinee = lib.add(Term::Var(Ix(0)));
     let zero = lib.add(Term::U64(0));
     let level = lib.levels.fresh();
-    let motive = lib.add(Term::Sort(level));
+    let motive = lib.add(Term::Sort(level, SortClass::Any));
     let data = lus_core::term::MatchData {
         scrutinee,
         type_con: Some(type_con),

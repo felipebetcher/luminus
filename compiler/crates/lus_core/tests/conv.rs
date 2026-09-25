@@ -15,7 +15,7 @@ use lus_core::meta::MetaMode;
 use lus_core::nat::BigUint;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, FixKind, Term, Unfold};
+use lus_core::term::{Binder, FixKind, SortClass, Term, Unfold, Written};
 use lus_core::testing::{Arm, Prelude};
 use lus_core::value::{Args, Elim, Env, Head, Spine, UnfoldHead, Value};
 
@@ -190,12 +190,7 @@ impl FlexHandler for SolveIdentity {
         }
         let body = quote(cx, depth, other, QuoteMode::Folded)?;
         let binders: Vec<Binder> = (0..depth.0)
-            .map(|_| Binder {
-                mark: Mark::Many,
-                name: Name(0),
-                implicit: false,
-                ty: self.ty,
-            })
+            .map(|_| Binder::new(Name(0), self.ty, Written::from_mark(Mark::Many), false))
             .collect();
         let telescope = cx.store_mut().add_telescope(&binders);
         let lam = cx
@@ -751,7 +746,7 @@ fn a_binder_type_that_waits_on_a_meta_is_stuck_and_a_difference_wins() {
     });
 
     let mut run = Run::of(p);
-    let ty = Value::Sort(run.levels.fresh());
+    let ty = Value::Sort(run.levels.fresh(), SortClass::Any);
     let meta = run
         .cx
         .metas_mut()
@@ -801,10 +796,10 @@ fn a_tuple_type_ignores_its_names_and_not_its_marks() {
     let first = p.b.binder(Mark::Many, "first", p.nat_ty);
     let second = p.b.binder(Mark::Many, "second", p.nat_ty);
     let plain = p.b.tuple_ty(&[first, second]);
-    // Other field names, another self name: the same type.
+    // Other field names: the same type.
     let a = p.b.binder(Mark::Many, "a", p.nat_ty);
     let b = p.b.binder(Mark::Many, "b", p.nat_ty);
-    let renamed = p.b.tuple_ty_named("out", &[a, b]);
+    let renamed = p.b.tuple_ty(&[a, b]);
     // Another mark: another type.
     let first = p.b.binder(Mark::Many, "first", p.nat_ty);
     let second = p.b.binder(Mark::One, "second", p.nat_ty);
@@ -1438,9 +1433,9 @@ fn a_thrown_away_attempt_leaves_no_level_equality() {
     let mut p = Prelude::new(true);
     let g = define_dropper(&mut p);
     let level_a = p.b.level();
-    let type_a = p.b.add(Term::Sort(level_a));
+    let type_a = p.b.add(Term::Sort(level_a, SortClass::Any));
     let level_b = p.b.level();
-    let type_b = p.b.add(Term::Sort(level_b));
+    let type_b = p.b.add(Term::Sort(level_b, SortClass::Any));
     let one = p.b.nat_lit(1);
     let two = p.b.nat_lit(2);
     let left = p.call(g, &[type_a, one]);
@@ -1466,9 +1461,9 @@ fn an_attempt_that_holds_keeps_the_equalities_it_rests_on() {
     let mut p = Prelude::new(true);
     let g = define_dropper(&mut p);
     let level_a = p.b.level();
-    let type_a = p.b.add(Term::Sort(level_a));
+    let type_a = p.b.add(Term::Sort(level_a, SortClass::Any));
     let level_b = p.b.level();
-    let type_b = p.b.add(Term::Sort(level_b));
+    let type_b = p.b.add(Term::Sort(level_b, SortClass::Any));
     let one = p.b.nat_lit(1);
     let left = p.call(g, &[type_a, one]);
     let right = p.call(g, &[type_b, one]);
@@ -1519,21 +1514,24 @@ fn an_answer_that_is_not_equal_records_no_level_equality() {
         Value::Ctor(
             pair,
             args(vec![
-                Value::Sort(level_a),
-                Value::Sort(level_a),
+                Value::Sort(level_a, SortClass::Any),
+                Value::Sort(level_a, SortClass::Any),
                 third,
                 fourth,
             ]),
         )
     };
 
-    let left = of(Value::Sort(level_a), Value::Nat(big(1)));
-    let right = of(Value::Sort(level_b), Value::Nat(big(2)));
+    let left = of(Value::Sort(level_a, SortClass::Any), Value::Nat(big(1)));
+    let right = of(Value::Sort(level_b, SortClass::Any), Value::Nat(big(2)));
     assert_eq!(run.both_ways(0, &left, &right), "different");
     assert_eq!(run.levels.edge_count(), 0);
 
-    let left = of(Value::Sort(level_a), Value::Flex(meta, Spine::new()));
-    let right = of(Value::Sort(level_b), Value::Nat(big(1)));
+    let left = of(
+        Value::Sort(level_a, SortClass::Any),
+        Value::Flex(meta, Spine::new()),
+    );
+    let right = of(Value::Sort(level_b, SortClass::Any), Value::Nat(big(1)));
     assert_eq!(run.both_ways(0, &left, &right), "stuck");
     assert_eq!(run.levels.edge_count(), 0);
 }

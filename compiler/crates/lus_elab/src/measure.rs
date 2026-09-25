@@ -13,7 +13,7 @@
 
 use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, Ix, Mark, Origin, TermId, TypeConId};
-use lus_core::term::{Binder, Term};
+use lus_core::term::{Binder, Term, Written};
 use lus_core::value::Value;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -199,7 +199,7 @@ pub fn first_fuel(
 /// The type of a call of a global at its arguments, where the caller stands.
 fn result_of(ctx: &mut Ctx, global: GlobalId, args: &[TermId]) -> Elab<Value> {
     let declared = global_type(ctx, global)?;
-    let Value::Pi(closure) = ctx.force(&declared)? else {
+    let Value::Pi(closure, _) = ctx.force(&declared)? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
     let mut values = Vec::with_capacity(args.len());
@@ -237,18 +237,18 @@ fn pair(ctx: &mut Ctx, first: Built, second: Built, origin: Origin) -> Elab<Buil
 /// parts are `*`, as the prelude writes them: a measure is read, not moved.
 fn tuple_type(ctx: &mut Ctx, first: TermId, second: TermId, origin: Origin) -> TermId {
     let binders = [
-        Binder {
-            mark: Mark::Many,
-            name: ctx.made_name("first"),
-            implicit: false,
-            ty: first,
-        },
-        Binder {
-            mark: Mark::Many,
-            name: ctx.made_name("second"),
-            implicit: false,
-            ty: second,
-        },
+        Binder::new(
+            ctx.made_name("first"),
+            first,
+            Written::from_mark(Mark::Many),
+            false,
+        ),
+        Binder::new(
+            ctx.made_name("second"),
+            second,
+            Written::from_mark(Mark::Many),
+            false,
+        ),
     ];
     let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
     ctx.add(Term::TupleTy(telescope, None), origin)
@@ -280,18 +280,18 @@ fn lex_order(
     let binders = [
         // The order of a type is a type former, and a type former has no
         // implicit parameters (`lang.md` 2.3).
-        Binder {
-            mark: Mark::Erased,
-            name: ctx.made_name("small"),
-            implicit: false,
+        Binder::new(
+            ctx.made_name("small"),
             ty,
-        },
-        Binder {
-            mark: Mark::Erased,
-            name: ctx.made_name("big"),
-            implicit: false,
+            Written::from_mark(Mark::Erased),
+            false,
+        ),
+        Binder::new(
+            ctx.made_name("big"),
             ty,
-        },
+            Written::from_mark(Mark::Erased),
+            false,
+        ),
     ];
     let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
     Ok(ctx.add(Term::Lam(telescope, body), origin))
@@ -324,14 +324,9 @@ fn every_pair(
         ],
         origin,
     );
-    let binders = [Binder {
-        mark: Mark::Erased,
-        name: ctx.made_name("pair"),
-        // The pair is the one the result speaks of, so it is implicit, as
-        // `all_b` of `wf_lex` declares it (`lang.md` 2.3).
-        implicit: true,
-        ty,
-    }];
+    // The pair is the one the result speaks of, so it is implicit, as
+    // `all_b` of `wf_lex` declares it (`lang.md` 2.3).
+    let binders = [Binder::new(ctx.made_name("pair"), ty, Written::Ghost, true)];
     let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
     Ok(ctx.add(Term::Lam(telescope, body), origin))
 }

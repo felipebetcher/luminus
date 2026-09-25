@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use lus_core::ids::{CtorId, GlobalId, Mark, Name, TermId, TypeConId};
+use lus_core::ids::{Class, CtorId, GlobalId, Mark, Name, TermId, TypeConId};
 use lus_core::nat::BigUint;
 use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::term::{FixKind, Unfold};
@@ -362,21 +362,14 @@ fn data_prints() {
     let term = b.tuple_ty(&[first, second]);
     cases.add("a tuple type with no self name", &b.print(term));
 
-    // tuple out (1 got: Nat, same: Eq(Nat, out.got, stored)), as lang.md 2.13
-    // writes it: a field is named only through the self name.
-    let stored = b.erased("stored", nat_ty);
-    let got = b.binder(Mark::One, "got", nat_ty);
-    let eq_head = b.type_con(prelude.eq);
-    let got_var = b.var(0);
-    let stored_var = b.var(1);
-    let same_ty = b.app(eq_head, &[nat_ty, got_var, stored_var]);
-    let same = b.erased("same", same_ty);
-    let tuple_ty = b.tuple_ty_named("out", &[got, same]);
-    let term = b.pi(&[stored], tuple_ty);
-    cases.add("a tuple type that names itself", &b.print(term));
+    // A tuple type with its class written in front of it.
+    let first = b.binder(Mark::Many, "first", nat_ty);
+    let second = b.binder(Mark::Many, "second", nat_ty);
+    let term = b.tuple_ty_of(&[first, second], Some(Class::Zero));
+    cases.add("a tuple type with a written class", &b.print(term));
 
-    // The same without a self name in the term. A later field mentions an
-    // earlier one, so the printer has to invent one to stay valid Luminus.
+    // The term keeps no self name. A later field mentions an earlier one,
+    // so the printer invents one to stay valid Luminus.
     let stored = b.erased("stored", nat_ty);
     let got = b.binder(Mark::One, "got", nat_ty);
     let eq_head = b.type_con(prelude.eq);

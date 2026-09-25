@@ -788,15 +788,18 @@ fn match_on_nat(run: &mut Run, level: Lvl) -> TermId {
         .cx
         .store_mut()
         .add(Term::Var(lus_core::ids::Ix(0)), Origin::CHECKER);
+    let hypotheses = run.cx.store_mut().add_telescope(&[]);
     let branches = [
         BranchData {
             ctor: Some(zero),
             names: Range::empty(),
+            hypotheses,
             body: scrutinee,
         },
         BranchData {
             ctor: Some(succ),
             names: Range::empty(),
+            hypotheses,
             body,
         },
     ];
@@ -1251,7 +1254,7 @@ fn open_function(run: &mut Run, term: TermId) -> Vec<Lvl> {
     for binder in &binders {
         let env = run.locals.env().clone();
         let ty = ok(eval(&run.cx, &env, binder.ty));
-        levels.push(run.push(binder.name, ty, binder.mark));
+        levels.push(run.push(binder.name, ty, binder.mark_shim()));
     }
     if itself {
         let ty = run.ty(term);

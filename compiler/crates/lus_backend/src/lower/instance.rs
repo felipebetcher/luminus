@@ -169,7 +169,7 @@ impl Instances {
         let origin = origin_of(cx, decl.ty);
         let fail = |error| core_error(origin, error);
         let ty = force(cx, eval(cx, &Env::empty(), decl.ty).map_err(fail)?).map_err(fail)?;
-        let Value::Pi(closure) = ty else {
+        let Value::Pi(closure, _) = ty else {
             if args.is_empty() {
                 return Ok(Instance {
                     global,
@@ -185,7 +185,7 @@ impl Instances {
             let binder_ty = force(cx, binder.ty.clone()).map_err(fail)?;
             let made = if is_type_or_family(cx, depth, &binder_ty).map_err(fail)? {
                 InstanceArg::Type(self.type_key(cx, levels, depth, arg, origin)?)
-            } else if matches!(binder_ty, Value::Pi(_)) && binder.mark != Mark::Erased {
+            } else if matches!(binder_ty, Value::Pi(_, _)) && binder.mark != Mark::Erased {
                 match closures.get(place).cloned().flatten() {
                     Some(key) => InstanceArg::Closure(key),
                     None => InstanceArg::Closure(closure_key(cx, scope, arg)?),
@@ -235,7 +235,7 @@ impl Instances {
             // A function value the scope gives no closure is a field of a
             // branch, a state of a loop or a parameter of a lambda: in each of
             // them a function is a code address (`lang.md` 5).
-            if let Value::Pi(_) = forced {
+            if let Value::Pi(_, _) = forced {
                 captures.push(CaptureKey::Closure {
                     key: ClosureKey::Named,
                     origin: bound,
@@ -579,7 +579,7 @@ pub fn main_of(
     if decl.kind != GlobalKind::Def || !global_exists(info, cx.signature(), main) {
         return Err(wrong);
     }
-    let Some(world) = cx.signature().builtins().world else {
+    let Some(world) = cx.signature().builtins().host else {
         return Err(wrong);
     };
     if has_world_type(cx, levels, decl.ty, world).map_err(|error| core_error(origin, error))? {
@@ -598,7 +598,7 @@ fn has_world_type(
     ty: TermId,
     world: GlobalId,
 ) -> Result<bool, CoreError> {
-    let Value::Pi(closure) = force(cx, eval(cx, &Env::empty(), ty)?)? else {
+    let Value::Pi(closure, _) = force(cx, eval(cx, &Env::empty(), ty)?)? else {
         return Ok(false);
     };
     let param = Value::var(Lvl(0));
@@ -609,7 +609,7 @@ fn has_world_type(
     let [binder] = binders else {
         return Ok(false);
     };
-    if binder.mark != Mark::One || binder.implicit {
+    if binder.mark_shim() != Mark::One || binder.implicit {
         return Ok(false);
     }
     let open = open_telescope(cx, &closure, std::slice::from_ref(&param), 0)?;

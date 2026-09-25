@@ -1,4 +1,4 @@
-axiom sized : tuple out (* len: Nat, 1 items: Vec(Nat, out.len))
+axiom sized : tuple self (* len: Nat, 1 items: Vec(Nat, self.len))
 both : tuple (* first: Nat, * second: Nat)
 both = (one, one)
 v : Vec(Nat, sized.len)

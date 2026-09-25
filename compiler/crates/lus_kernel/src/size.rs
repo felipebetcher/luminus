@@ -80,7 +80,7 @@ fn judge_type(
             let inner = deeper(depth, list.len());
             let mut none = true;
             for (at, binder) in list.iter().enumerate() {
-                if binder.mark == Mark::Erased {
+                if binder.mark_shim() == Mark::Erased {
                     continue;
                 }
                 let before = fields.get(..at).unwrap_or(&[]);
@@ -165,7 +165,7 @@ fn type_con_rule(
         let fields = fresh(depth, list.len());
         let inner = deeper(depth, list.len());
         for (at, binder) in list.iter().enumerate() {
-            if binder.mark == Mark::Erased {
+            if binder.mark_shim() == Mark::Erased {
                 continue;
             }
             let before = fields.get(..at).unwrap_or(&[]);
@@ -494,7 +494,7 @@ pub fn cells(
     let inner = deeper(depth, shape.fields.len());
     let mut found = Vec::new();
     for (number, binder) in shape.fields.iter().enumerate() {
-        if binder.mark == Mark::Erased {
+        if binder.mark_shim() == Mark::Erased {
             continue;
         }
         let before = values.get(..number).unwrap_or(&[]);

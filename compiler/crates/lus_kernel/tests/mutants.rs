@@ -19,7 +19,7 @@ use lus_core::ids::{
 };
 use lus_core::signature::{GlobalDecl, Signature};
 use lus_core::store::TermStore;
-use lus_core::term::{Binder, FixKind, Term, Unfold};
+use lus_core::term::{Binder, FixKind, Term, Unfold, Written};
 use lus_elab::{DiskFiles, collect, load};
 use lus_kernel::Kernel;
 use lus_kernel::conv::conv;
@@ -301,7 +301,7 @@ fn parts(store: &TermStore, term: Term) -> Vec<(Slot, TermId, Vec<Option<TermId>
     let tel = |id: TelescopeId| store.telescope(id).unwrap_or(&[]).to_vec();
     let mut out = Vec::new();
     match term {
-        Term::Pi(id, body) | Term::Lam(id, body) => {
+        Term::Pi(id, body, _) | Term::Lam(id, body) => {
             let binders = tel(id);
             let mut under = Vec::new();
             for (at, binder) in binders.iter().enumerate() {
@@ -440,7 +440,7 @@ fn same_tree(store: &TermStore, left: TermId, right: TermId) -> bool {
         (Term::U64(x), Term::U64(y)) => x == y,
         (Term::Nat(x), Term::Nat(y)) => store.nat(x) == store.nat(y),
         (Term::App(..), Term::App(..)) => true,
-        (Term::Sort(_), Term::Sort(_)) => true,
+        (Term::Sort(..), Term::Sort(..)) => true,
         _ => false,
     };
     if !shallow {
@@ -673,11 +673,11 @@ impl Finder<'_> {
         used: impl Fn(&TermStore, usize) -> bool,
     ) {
         for (at, binder) in binders.iter().enumerate() {
-            if binder.mark == Mark::One && used(&self.program.store, at) {
+            if binder.mark_shim() == Mark::One && used(&self.program.store, at) {
                 let make = Make::BinderMark(at, Mark::Erased);
                 self.node(Mutation::OneToZero, path, term, make);
             }
-            if let Some(up) = upward(binder.mark) {
+            if let Some(up) = upward(binder.mark_shim()) {
                 self.node(Mutation::MarkUp, path, term, Make::BinderMark(at, up));
             }
         }
@@ -857,8 +857,10 @@ fn replaced(
             let list = store.terms(args).to_vec();
             Term::App(head, with_list(store, &list, at))
         }
-        (Term::Pi(id, body), Slot::Binder(at)) => Term::Pi(with_binder(store, id, at), body),
-        (Term::Pi(id, _), Slot::Body) => Term::Pi(id, part),
+        (Term::Pi(id, body, class), Slot::Binder(at)) => {
+            Term::Pi(with_binder(store, id, at), body, class)
+        }
+        (Term::Pi(id, _, class), Slot::Body) => Term::Pi(id, part, class),
         (Term::Lam(id, body), Slot::Binder(at)) => Term::Lam(with_binder(store, id, at), body),
         (Term::Lam(id, _), Slot::Body) => Term::Lam(id, part),
         (Term::TupleTy(id, name), Slot::Binder(at)) => {
@@ -982,13 +984,13 @@ fn made(store: &mut TermStore, info: &mut CheckInfo, at: TermId, make: Make) -> 
         }
         (Term::Lam(id, body), Make::BinderMark(at, mark)) => {
             let mut binders = store.telescope(id).unwrap_or(&[]).to_vec();
-            binders[at].mark = mark;
+            binders[at].written = Written::from_mark(mark);
             Term::Lam(store.add_telescope(&binders), body)
         }
         (Term::Fix(id), Make::BinderMark(at, mark)) => {
             let mut data = store.fix_data(id).unwrap_or_else(|| panic!("no fix"));
             let mut binders = store.telescope(data.telescope).unwrap_or(&[]).to_vec();
-            binders[at].mark = mark;
+            binders[at].written = Written::from_mark(mark);
             data.telescope = store.add_telescope(&binders);
             Term::Fix(add_fix(store, info, id, data))
         }

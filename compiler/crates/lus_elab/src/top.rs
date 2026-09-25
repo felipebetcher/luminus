@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 use lus_core::check::CheckInfo;
 use lus_core::ids::{CtorId, GlobalId, Name, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
+use lus_core::term::SortClass;
 use lus_core::value::Value;
 use lus_core::zonk::{zonk, zonk_type_con};
 use lus_diag::codes;
@@ -456,7 +457,7 @@ fn elaborate_value(
 fn a_type(ctx: &mut Ctx, ty: ExprId) -> Elab<TermId> {
     let level = ctx.fresh_level();
     let was = ctx.set_position(Position::Erased);
-    let made = check(ctx, ty, &Value::Sort(level));
+    let made = check(ctx, ty, &Value::Sort(level, SortClass::Any));
     ctx.set_position(was);
     made
 }
@@ -523,7 +524,9 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         // The type of a string literal (`lang.md` 2.11).
         ("effects", "Str", Builtin::Global(id)) => builtins.str_type = Some(id),
         // The token `main` takes and gives back (`lang.md` 5).
-        ("effects", "World", Builtin::Global(id)) => builtins.world = Some(id),
+        ("effects", "World", Builtin::Global(id)) => builtins.host = Some(id),
+        // The type of what gives no value.
+        ("prelude", "Unit", Builtin::Type(id)) => builtins.unit = Some(id),
         // A record in memory is its fields in memory, and these are the two
         // names the checker knows that by (`lang.md` 2.10).
         ("memory", "Ptr", Builtin::Global(id)) => builtins.ptr = Some(id),

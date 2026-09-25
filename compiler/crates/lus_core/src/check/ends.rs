@@ -117,12 +117,12 @@ pub fn term_may_not_end_at(
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Meta(_)
-        | Term::Sort(_)
+        | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
         | Term::Str(_)
         | Term::Decided(_) => Ok(None),
-        Term::Pi(telescope, result) => {
+        Term::Pi(telescope, result, _) => {
             if let Some(origin) = in_telescope(store, info, telescope, next)? {
                 return Ok(Some(origin));
             }
@@ -241,7 +241,7 @@ pub fn runtime_may_not_end_at(
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Meta(_)
-        | Term::Sort(_)
+        | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
         | Term::Str(_)

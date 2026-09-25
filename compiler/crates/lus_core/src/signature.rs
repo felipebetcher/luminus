@@ -1,8 +1,11 @@
 //! What the core knows about top-level things. The elaborator
 //! fills it as it goes; evaluation only reads it.
 
+use std::sync::OnceLock;
+
+use crate::class::ClassFormula;
 use crate::error::CoreError;
-use crate::ids::{CtorId, GlobalId, LevelId, Name, TelescopeId, TermId, TypeConId};
+use crate::ids::{Class, CtorId, GlobalId, LevelId, Name, TelescopeId, TermId, TypeConId};
 use crate::term::{Range, Unfold};
 
 /// What kind of top-level thing a global is.
@@ -43,6 +46,9 @@ pub struct TypeConDecl {
     pub indices: TelescopeId,
     /// The universe level of the type.
     pub level: LevelId,
+    /// The class written in front of `type`, when one was. With none, the
+    /// class comes from the fields of the constructors (`lang.md` 2.4).
+    pub class: Option<Class>,
     /// Its constructors, in declaration order. `add_ctor` fills this.
     pub ctors: Vec<CtorId>,
 }
@@ -105,9 +111,26 @@ pub struct Builtins {
     pub wf_lex: Option<GlobalId>,
     /// `Str` of `effects.lus`, the type of a string literal.
     pub str_type: Option<GlobalId>,
-    /// `World` of `effects.lus`, the token `main` takes and gives back
-    /// (`lang.md` 5).
-    pub world: Option<GlobalId>,
+    /// The token `main` takes and gives back (`lang.md` 5).
+    pub host: Option<GlobalId>,
+    /// `Unit` of the prelude, the type of what gives no value.
+    pub unit: Option<TypeConId>,
+    /// `static`, the region of memory nothing frees: a `Ptr` into it is
+    /// copied freely (`lang.md` 2.10).
+    pub static_region: Option<GlobalId>,
+    /// `heap`, the region the allocator of the library hands out.
+    pub heap: Option<GlobalId>,
+    /// `stack`, the region of what a frame holds.
+    pub stack: Option<GlobalId>,
+    /// `Cell` of the prelude, the content of one cell.
+    pub cell: Option<TypeConId>,
+    /// `cells` of the prelude, which reads a list of values as a list of full
+    /// cells.
+    pub cells: Option<GlobalId>,
+    /// `array_len` of `memory.lus`, the length of the content of an array.
+    pub array_len: Option<GlobalId>,
+    /// `Place` of the prelude, the type of an identity of a cell.
+    pub place: Option<GlobalId>,
     /// `Le` of the prelude, a `type`.
     pub le: Option<TypeConId>,
     /// `Lt` of the prelude, a function that gives `Le(succ(m), n)`.
@@ -140,9 +163,9 @@ pub struct Builtins {
     pub cell_perm: Option<GlobalId>,
     /// `CellState` of `memory.lus`, the state of a cell (`lang.md` 2.10).
     pub cell_state: Option<TypeConId>,
-    /// Its `uninit` constructor.
+    /// The constructor of an empty cell, of `CellState`.
     pub uninit: Option<CtorId>,
-    /// Its `init` constructor.
+    /// The constructor of a full cell, of `CellState`.
     pub init: Option<CtorId>,
     /// `ArrayPerm` of `memory.lus`, an `axiom`: a permission with no paths.
     pub array_perm: Option<GlobalId>,
@@ -155,6 +178,11 @@ pub struct Signature {
     type_cons: Vec<TypeConDecl>,
     ctors: Vec<CtorDecl>,
     builtins: Builtins,
+    /// The class formula of each type former, one for each, computed the
+    /// first time a class asks for it. Any change to a former or a
+    /// constructor empties every one: a formula reads the formers its fields
+    /// mention.
+    formulas: Vec<OnceLock<ClassFormula>>,
 }
 
 impl Signature {
@@ -218,6 +246,7 @@ impl Signature {
         decl.ctors.clear();
         let id = TypeConId::new(count(self.type_cons.len()));
         self.type_cons.push(decl);
+        self.forget_class_formulas();
         id
     }
 
@@ -247,6 +276,7 @@ impl Signature {
             .ok_or(CoreError::BadId)?;
         decl.params = params;
         decl.indices = indices;
+        self.forget_class_formulas();
         Ok(())
     }
 
@@ -268,6 +298,7 @@ impl Signature {
         let id = CtorId::new(count(self.ctors.len()));
         owner.ctors.push(id);
         self.ctors.push(decl);
+        self.forget_class_formulas();
         Ok(id)
     }
 
@@ -292,12 +323,37 @@ impl Signature {
             .ok_or(CoreError::BadId)?;
         decl.fields = fields;
         decl.result_indices = result_indices;
+        self.forget_class_formulas();
         Ok(())
     }
 
     /// How many constructors the signature holds, over every type.
     pub fn ctor_count(&self) -> u32 {
         count(self.ctors.len())
+    }
+
+    // ---- class formulas ----------------------------------------------------
+
+    /// The class formula of a type former, when one was computed since the
+    /// last change to the formers.
+    pub fn class_formula(&self, id: TypeConId) -> Option<&ClassFormula> {
+        self.formulas.get(id.index() as usize)?.get()
+    }
+
+    /// Keeps the class formula of a type former. It takes a shared borrow, so
+    /// that a class can be asked for where evaluation only reads; a formula
+    /// that is already there stays.
+    pub fn keep_class_formula(&self, id: TypeConId, formula: ClassFormula) {
+        if let Some(cell) = self.formulas.get(id.index() as usize) {
+            let _ = cell.set(formula);
+        }
+    }
+
+    /// Empties every cached class formula, one cell for each type former.
+    fn forget_class_formulas(&mut self) {
+        self.formulas.clear();
+        self.formulas
+            .resize_with(self.type_cons.len(), OnceLock::new);
     }
 
     // ---- builtins ----------------------------------------------------------
@@ -324,10 +380,10 @@ mod tests {
     use super::*;
     use crate::ids::Origin;
     use crate::store::TermStore;
-    use crate::term::Term;
+    use crate::term::{SortClass, Term};
 
     fn a_term(store: &mut TermStore) -> TermId {
-        store.add(Term::Sort(LevelId::new(0)), Origin::CHECKER)
+        store.add(Term::Sort(LevelId::new(0), SortClass::Any), Origin::CHECKER)
     }
 
     fn a_type(signature: &mut Signature, store: &mut TermStore, name: u32) -> TypeConId {
@@ -337,6 +393,7 @@ mod tests {
             params: empty,
             indices: empty,
             level: LevelId::new(0),
+            class: None,
             ctors: Vec::new(),
         })
     }
@@ -544,6 +601,48 @@ mod tests {
         assert_eq!(
             signature.set_ctor_telescopes(CtorId::new(0), empty, Range::empty()),
             Err(CoreError::BadId)
+        );
+    }
+
+    #[test]
+    fn a_class_formula_is_kept_until_a_former_changes() {
+        let mut store = TermStore::new();
+        let mut signature = Signature::new();
+        let nat = a_type(&mut signature, &mut store, 1);
+        assert_eq!(signature.class_formula(nat), None);
+        signature.keep_class_formula(nat, ClassFormula::Constant(Class::Many));
+        assert_eq!(
+            signature.class_formula(nat),
+            Some(&ClassFormula::Constant(Class::Many))
+        );
+        // A formula that is there stays when another one is offered.
+        signature.keep_class_formula(nat, ClassFormula::Constant(Class::One));
+        assert_eq!(
+            signature.class_formula(nat),
+            Some(&ClassFormula::Constant(Class::Many))
+        );
+        // A new constructor may add a field of another class.
+        let _ = signature.add_ctor(a_ctor(nat, &mut store, 2));
+        assert_eq!(signature.class_formula(nat), None);
+        // A former the signature does not hold keeps nothing.
+        signature.keep_class_formula(TypeConId::new(7), ClassFormula::Constant(Class::Zero));
+        assert_eq!(signature.class_formula(TypeConId::new(7)), None);
+    }
+
+    #[test]
+    fn a_new_former_forgets_every_formula() {
+        let mut store = TermStore::new();
+        let mut signature = Signature::new();
+        let first = a_type(&mut signature, &mut store, 1);
+        signature.keep_class_formula(first, ClassFormula::Constant(Class::Zero));
+        let second = a_type(&mut signature, &mut store, 2);
+        // The first may mention the second through a parameter, and nothing
+        // tells the signature it does not.
+        assert_eq!(signature.class_formula(first), None);
+        signature.keep_class_formula(second, ClassFormula::Constant(Class::One));
+        assert_eq!(
+            signature.class_formula(second),
+            Some(&ClassFormula::Constant(Class::One))
         );
     }
 

@@ -1,12 +1,12 @@
 //! The printer. It writes a term in the surface syntax as far as
 //! the term has one. This is the text that errors and snapshots show.
 //!
-//! Three things the core has and the surface has not are written the way this
+//! Four things the core has and the surface has not are written the way this
 //! module documents, and nowhere else. An opaque `Fix` prints with
 //! `unbounded` after its result type. A `Fix` that a `loop` made prints the
-//! word `loop` in place of `function`. A tuple type whose source gave no self
-//! name, but one of whose fields a later one mentions, prints with the self
-//! name `self`.
+//! word `loop` in place of `function`. A tuple type one of whose fields a
+//! later one mentions prints with the self name `self`. The hypotheses of a
+//! branch of a `match` print after its pattern as `with (h: T, ...)`.
 //!
 //! A fourth is written only when a caller hands over [`InferredMarks`]: the
 //! marks a body carries no mark for, those of a binding and of the state of a
@@ -17,11 +17,11 @@
 use std::fmt::Write as _;
 
 use crate::error::MAX_DEPTH;
-use crate::ids::{CtorId, FixId, GlobalId, Ix, LetId, Mark, MatchId, MetaId, Name};
+use crate::ids::{Class, CtorId, FixId, GlobalId, Ix, LetId, Mark, MatchId, MetaId, Name};
 use crate::ids::{TelescopeId, TermId, TypeConId};
 use crate::signature::Signature;
 use crate::store::TermStore;
-use crate::term::{Binder, BranchData, FixKind, MatchData, Range, Term, Unfold};
+use crate::term::{Binder, BranchData, FixKind, MatchData, PiClass, Range, Term, Unfold};
 
 /// What the printer shows beyond the plain surface form.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -289,9 +289,21 @@ impl Printer<'_> {
             }
             // Levels are inferred and never written in the source, so the
             // level itself is not shown.
-            Term::Sort(_) => self.out.push_str("Type"),
-            Term::Pi(telescope, result) => {
-                let bound = self.telescope(telescope, "function ", next);
+            Term::Sort(_, class) => {
+                let class = class.as_str();
+                if !class.is_empty() {
+                    let _ = write!(self.out, "{class} ");
+                }
+                self.out.push_str("Type");
+            }
+            Term::Pi(telescope, result, class) => {
+                // A function type with a `mut` parameter runs because of that
+                // parameter, which is written, so only `0` is written here.
+                let prefix = match class {
+                    PiClass::Zero => "0 function ",
+                    PiClass::Computed | PiClass::Runs => "function ",
+                };
+                let bound = self.telescope(telescope, prefix, next);
                 self.out.push_str(" -> ");
                 self.term(result, Place::Top, next);
                 self.unbind(bound);
@@ -305,7 +317,7 @@ impl Printer<'_> {
             }
             Term::App(fun, args) => self.call(fun, args, next),
             Term::Let(id) => self.binding(id, next),
-            Term::TupleTy(telescope, self_name) => self.tuple_ty(telescope, self_name, next),
+            Term::TupleTy(telescope, class) => self.tuple_ty(telescope, class, next),
             Term::Tuple(ty, fields) => self.tuple(ty, fields, next),
             Term::Proj(base, _, name) => {
                 self.term(base, Place::Head, next);
@@ -403,7 +415,7 @@ impl Printer<'_> {
                     return Vec::new();
                 };
                 match self.store.term(decl.ty) {
-                    Some(Term::Pi(telescope, _)) => self
+                    Some(Term::Pi(telescope, ..)) => self
                         .store
                         .telescope(telescope)
                         .unwrap_or(&[])
@@ -462,7 +474,7 @@ impl Printer<'_> {
     /// call of it can leave its implicit arguments out.
     fn parameters_of(&self, ty: TermId) -> Option<TelescopeId> {
         match self.store.term(ty) {
-            Some(Term::Pi(telescope, _)) => Some(telescope),
+            Some(Term::Pi(telescope, ..)) => Some(telescope),
             _ => None,
         }
     }
@@ -470,12 +482,9 @@ impl Printer<'_> {
     /// A tuple type. Its fields are never written bare (`lang.md` 2.13), so a
     /// field that a later field mentions goes through the self name. The
     /// binders are written aside first: only then is it known whether a self
-    /// name is needed, and the source may have given none.
-    fn tuple_ty(&mut self, telescope: TelescopeId, self_name: Option<Name>, depth: u32) {
-        let name = match self_name {
-            Some(name) => self.fresh(name),
-            None => self.fresh_text("self"),
-        };
+    /// name is needed.
+    fn tuple_ty(&mut self, telescope: TelescopeId, class: Option<Class>, depth: u32) {
+        let name = self.fresh_text("self");
         let frame = count(self.tuples.len());
         self.tuples.push(Tuple {
             name: name.clone(),
@@ -494,8 +503,11 @@ impl Printer<'_> {
         let inside = std::mem::replace(&mut self.out, around);
         self.unbind(binders.len());
         let used = self.tuples.pop().is_some_and(|tuple| tuple.used);
+        if let Some(class) = class {
+            let _ = write!(self.out, "{} ", class.as_str());
+        }
         self.out.push_str("tuple ");
-        if self_name.is_some() || used {
+        if used {
             let _ = write!(self.out, "{name} ");
         }
         self.out.push_str(&inside);
@@ -579,7 +591,10 @@ impl Printer<'_> {
         let next = depth.saturating_add(1);
         for branch in self.store.branches(data.branches).to_vec() {
             self.out.push(' ');
-            let bound = self.pattern(&branch);
+            let mut bound = self.pattern(&branch);
+            if self.store.telescope_len(branch.hypotheses) > 0 {
+                bound = bound.saturating_add(self.telescope(branch.hypotheses, " with ", next));
+            }
             self.out.push_str(" => ");
             self.term(branch.body, Place::Top, next);
             self.out.push(',');
@@ -748,7 +763,7 @@ impl Printer<'_> {
         if let Some(mark) = inferred {
             let _ = write!(self.out, "{} ", inferred_text(mark));
         } else {
-            let mark = binder.mark.as_str();
+            let mark = binder.mark_shim().as_str();
             if !mark.is_empty() {
                 let _ = write!(self.out, "{mark} ");
             }
@@ -760,7 +775,14 @@ impl Printer<'_> {
             None => self.fresh(binder.name),
         };
         let _ = write!(self.out, "{text}: ");
+        if binder.key {
+            self.out.push_str("const ");
+        }
         self.term(binder.ty, Place::Top, depth);
+        if let Some(default) = binder.default {
+            self.out.push_str(" = ");
+            self.term(default, Place::Top, depth);
+        }
         let telescope = self.parameters_of(binder.ty);
         self.scope.push(Entry {
             text,

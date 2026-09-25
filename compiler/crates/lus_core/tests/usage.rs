@@ -16,7 +16,9 @@ use lus_core::eval::Cx;
 use lus_core::ids::{CtorId, FixId, GlobalId, Ix, Mark, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, BranchData, FixData, FixKind, LetData, MatchData, Term, Unfold};
+use lus_core::term::{
+    Binder, BranchData, FixData, FixKind, LetData, MatchData, Term, Unfold, Written,
+};
 use lus_core::testing::Builder;
 
 // ---- making terms with origins ----------------------------------------------
@@ -56,6 +58,8 @@ fn let_at(
     let id = b.store.add_let(LetData {
         name,
         ty,
+        written: Written::None,
+        twin_of: None,
         value,
         body,
     });
@@ -84,9 +88,11 @@ fn match_at(
         .iter()
         .map(|case| {
             let names: Vec<Name> = case.names.iter().map(|text| b.name(text)).collect();
+            let hypotheses = b.store.add_telescope(&[]);
             BranchData {
                 ctor: case.ctor,
                 names: b.store.add_names(&names),
+                hypotheses,
                 body: case.body,
             }
         })

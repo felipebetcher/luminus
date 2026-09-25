@@ -165,7 +165,7 @@ fn type_of_term(
         Term::TypeCon(id) => type_con_type(kernel, id, at),
         Term::Ctor(id) => ctor_type(kernel, id, at),
         Term::Meta(_) => Err(kernel.refuse(at, Why::Meta)),
-        Term::Sort(level) => {
+        Term::Sort(level, _) => {
             // `Type` at `l` is a value of `Type` at a level above it
             // (`lang.md` 1.4).
             let lower = kernel.levels.of_core(level);
@@ -173,7 +173,7 @@ fn type_of_term(
             kernel.levels.less(lower, upper, kernel.global, at);
             Ok(Value::new(ValueKind::Sort(upper)))
         }
-        Term::Pi(telescope, body) => {
+        Term::Pi(telescope, body, _) => {
             let (inner, mut levels) = open_telescope(kernel, cx, telescope, at)?;
             levels.push((is_type(kernel, &inner.erased(), body)?, place(kernel, body)));
             Ok(sort_above(kernel, &levels, at))
@@ -289,7 +289,7 @@ fn open_telescope(
         let ty = eval(kernel, inner.env(), binder.ty)?;
         inner = inner.push(Local {
             ty,
-            mark: binder.mark,
+            mark: binder.mark_shim(),
             definition: None,
         });
     }
@@ -454,7 +454,7 @@ fn app_type(
     let mut values = Vec::with_capacity(args.len());
     for (binder, &arg) in list.iter().zip(args) {
         let expected = binder_type(kernel, telescope, binder, &values)?;
-        check(kernel, &cx.under(binder.mark), arg, &expected)?;
+        check(kernel, &cx.under(binder.mark_shim()), arg, &expected)?;
         values.push(eval(kernel, cx.env(), arg)?);
     }
     if let Some(id) = hole {
@@ -514,7 +514,7 @@ fn tuple_type(
     let mut values = Vec::with_capacity(fields.len());
     for (binder, &field) in list.iter().zip(fields) {
         let expected = binder_type(kernel, telescope, binder, &values)?;
-        check(kernel, &cx.under(binder.mark), field, &expected)?;
+        check(kernel, &cx.under(binder.mark_shim()), field, &expected)?;
         values.push(eval(kernel, cx.env(), field)?);
     }
     Ok(tuple_ty)
@@ -644,7 +644,7 @@ fn memory_field(
     let Some(binder) = fields.get(field as usize) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    if binder.mark == Mark::Erased || mentions(kernel, binder.ty, field, 0)? {
+    if binder.mark_shim() == Mark::Erased || mentions(kernel, binder.ty, field, 0)? {
         return Err(kernel.refuse(at, Why::Malformed));
     }
     // The type mentions no earlier field, so what stands for them is never
@@ -747,13 +747,13 @@ fn mentions_term(
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Meta(_)
-        | Term::Sort(_)
+        | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
         | Term::Str(_) => false,
         // The goal and the hypotheses of a decided hole are closed.
         Term::Decided(_) => false,
-        Term::Pi(id, body) | Term::Lam(id, body) => match telescope(kernel, id)? {
+        Term::Pi(id, body, _) | Term::Lam(id, body) => match telescope(kernel, id)? {
             None => true,
             Some(len) => mentions(kernel, body, count, deeper(len))?,
         },

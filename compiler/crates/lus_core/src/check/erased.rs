@@ -312,7 +312,7 @@ enum Opened {
 /// until it is done.
 fn open_pi(cx: &Cx, value: Value, level: u32, depth: u32) -> Result<Opened, CoreError> {
     let forced = force_at(cx, value, depth)?;
-    let Value::Pi(closure) = forced else {
+    let Value::Pi(closure, _) = forced else {
         return Ok(Opened::Done(forced));
     };
     let binders = cx
@@ -418,7 +418,7 @@ fn axiom_size(
         // mentions a later one, so it reads the same there, and a hypothesis
         // after it may speak of it.
         for (binder, ty) in binders.iter().zip(forced.iter()) {
-            if binder.mark == Mark::Erased {
+            if binder.mark_shim() == Mark::Erased {
                 continue;
             }
             if let Some(reason) = no_size(cx, levels, Lvl(under), ty, &known)? {
@@ -456,7 +456,7 @@ fn gives_a_sort(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
                 level = level.saturating_add(u32::try_from(binders.len()).unwrap_or(u32::MAX));
                 value = next;
             }
-            Opened::Done(value) => return Ok(matches!(value, Value::Sort(_))),
+            Opened::Done(value) => return Ok(matches!(value, Value::Sort(..))),
         }
     }
     Err(CoreError::TooDeep)
@@ -481,7 +481,10 @@ fn written_to_run(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
         else {
             return Ok(false);
         };
-        if binders.iter().any(|binder| binder.mark != Mark::Erased) {
+        if binders
+            .iter()
+            .any(|binder| binder.mark_shim() != Mark::Erased)
+        {
             return Ok(true);
         }
         level = level.saturating_add(u32::try_from(binders.len()).unwrap_or(u32::MAX));

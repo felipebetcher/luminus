@@ -518,7 +518,7 @@ impl Walker<'_, '_> {
                 self.positive_value(value)
             }
             Term::TypeCon(id) => self.former(id, Vec::new()),
-            Term::Pi(binders, body) => {
+            Term::Pi(binders, body, _) => {
                 let binders = store
                     .telescope(binders)
                     .ok_or_else(|| self.malformed(term))?;
@@ -661,13 +661,13 @@ impl Walker<'_, '_> {
         let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
         let ty = self.kernel.signature.global(id).ok_or(malformed)?.ty;
         let binders = match store.term(ty).ok_or(malformed)? {
-            Term::Pi(binders, _) => store.telescope(binders).ok_or(malformed)?,
+            Term::Pi(binders, _, _) => store.telescope(binders).ok_or(malformed)?,
             _ => &[],
         };
         for (at, arg) in args.into_iter().enumerate() {
             let of_type = binders
                 .get(at)
-                .is_some_and(|binder| matches!(store.term(binder.ty), Some(Term::Sort(_))));
+                .is_some_and(|binder| matches!(store.term(binder.ty), Some(Term::Sort(..))));
             let fine = if of_type {
                 self.positive(arg)?
             } else {

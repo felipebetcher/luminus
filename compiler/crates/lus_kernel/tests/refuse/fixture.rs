@@ -11,7 +11,7 @@ use lus_core::check::CheckInfo;
 use lus_core::ids::{CtorId, FixId, GlobalId, LetId, LevelId, Mark, Origin, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
 use lus_core::store::Evidence;
-use lus_core::term::{Binder, DecidedData, FixKind, JoinData, Term, Unfold};
+use lus_core::term::{Binder, DecidedData, FixKind, JoinData, SortClass, Term, Unfold};
 use lus_core::testing::Builder;
 use lus_kernel::{Refusal, Why, check};
 
@@ -411,7 +411,7 @@ impl Fx {
 
     /// `Type` at a level the test chose.
     pub fn sort_at(&mut self, level: LevelId) -> TermId {
-        self.b.add(Term::Sort(level))
+        self.b.add(Term::Sort(level, SortClass::Any))
     }
 
     /// The type `Nat`.
@@ -577,7 +577,7 @@ impl Fx {
                     .telescope(fix.telescope)
                     .unwrap_or(&[])
                     .iter()
-                    .map(|binder| binder.mark)
+                    .map(|binder| binder.mark_shim())
                     .collect(),
             };
             loop_marks.push(marks);

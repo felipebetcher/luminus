@@ -11,7 +11,7 @@
 
 use lus_core::error::CoreError;
 use lus_core::ids::{LevelId, Lvl, Name, Origin, TermId};
-use lus_core::term::{Binder, Term};
+use lus_core::term::{Binder, SortClass, Term, Written};
 use lus_core::value::{Env, Value};
 use lus_syntax::ast::{Arg, Binder as AstBinder, ExprId, Range, TupleTypeId};
 use lus_syntax::intern::Symbol;
@@ -53,7 +53,6 @@ pub fn infer_tuple_type(ctx: &mut Ctx, expr: ExprId, id: TupleTypeId) -> Elab<(T
         sym: written.sym,
         name: ctx.name(written.sym),
     });
-    let name = it.as_ref().map(|it| it.name);
 
     let outer = ctx.locals_len();
     let outside = ctx.env().clone();
@@ -66,8 +65,10 @@ pub fn infer_tuple_type(ctx: &mut Ctx, expr: ExprId, id: TupleTypeId) -> Elab<(T
     let binders = made?;
 
     let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
-    let term = ctx.add(Term::TupleTy(telescope, name), origin);
-    Ok((term, Value::Sort(level)))
+    // The self name is the source's way to reach a field and nothing of the
+    // core reads it, so the tuple type does not keep it.
+    let term = ctx.add(Term::TupleTy(telescope, None), origin);
+    Ok((term, Value::Sort(level, SortClass::Any)))
 }
 
 /// The fields of a tuple type, left to right. Each one is elaborated with the
@@ -92,11 +93,11 @@ fn fields(
             // The self name stands for a value of the tuple type as far as it
             // is written. Nothing reads that type today; it is what an error
             // about the self name would show.
-            let ty = so_far(ctx, &binders, Some(it.name), outside, origin)?;
+            let ty = so_far(ctx, &binders, outside, origin)?;
             ctx.push_tuple_self(Some(it.sym), it.name, levels.clone(), ty);
         }
         let of_field = ctx.fresh_level();
-        let ty = check(ctx, field.ty, &Value::Sort(of_field));
+        let ty = check(ctx, field.ty, &Value::Sort(of_field, SortClass::Any));
         // The self name goes out of scope before the field it describes is
         // bound, so no field of the tuple ever hides it.
         ctx.truncate_locals(before_self);
@@ -109,27 +110,21 @@ fn fields(
         // through the self name (`lang.md` 2.13), and `path.rs` finds it by
         // the level the self name carries. The name rides along for printing.
         levels.push(ctx.push_bound(None, name, value, Some(mark)));
-        binders.push(Binder {
-            mark,
+        binders.push(Binder::new(
             name,
-            implicit: flags.get(at).copied().unwrap_or(false),
             ty,
-        });
+            Written::from_mark(mark),
+            flags.get(at).copied().unwrap_or(false),
+        ));
     }
     Ok(binders)
 }
 
 /// The tuple type of the fields declared so far, read outside them: what the
 /// self name stands for while a later field is elaborated.
-fn so_far(
-    ctx: &mut Ctx,
-    binders: &[Binder],
-    name: Option<Name>,
-    outside: &Env,
-    origin: Origin,
-) -> Elab<Value> {
+fn so_far(ctx: &mut Ctx, binders: &[Binder], outside: &Env, origin: Origin) -> Elab<Value> {
     let telescope = ctx.cx_mut().store_mut().add_telescope(binders);
-    let term = ctx.add(Term::TupleTy(telescope, name), origin);
+    let term = ctx.add(Term::TupleTy(telescope, None), origin);
     ctx.eval_in(outside, term)
 }
 

@@ -143,13 +143,13 @@ fn open_goal(
         for (number, binder) in list.iter().enumerate() {
             let before = vars.get(..number).unwrap_or(&[]);
             let ty = binder_type(kernel, telescope, binder, before)?;
-            if binder.mark == Mark::Erased {
+            if binder.mark_shim() == Mark::Erased {
                 erased.push(ty.clone());
             }
             let definition = defining.then(|| vars.get(number).cloned()).flatten();
             inner = inner.push(Local {
                 ty,
-                mark: binder.mark,
+                mark: binder.mark_shim(),
                 definition,
             });
         }

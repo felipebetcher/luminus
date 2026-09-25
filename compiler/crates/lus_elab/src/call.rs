@@ -99,7 +99,7 @@ fn call(
     }
     let origin = ctx.origin_of_expr(expr);
     let (fun, fun_ty) = infer(ctx, callee)?;
-    let Value::Pi(closure) = ctx.force(&fun_ty)? else {
+    let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
         return Err(not_a_function(ctx, callee, &fun_ty));
     };
     let written = ctx.args(args);
@@ -274,7 +274,7 @@ pub fn match_arguments(
     for binder in &list {
         let env = binders.env.extend(values.iter().cloned());
         let ty = ctx.eval_in(&env, binder.ty)?;
-        let was = position_of(ctx, binder.mark);
+        let was = position_of(ctx, binder.mark_shim());
         let (term, value) = ctx.fresh_meta(&ty, origin)?;
         ctx.set_position(was);
         terms.push(Some(term));
@@ -416,7 +416,7 @@ fn given(
     binder: Binder,
 ) -> Elab<()> {
     let ty = binder_type(ctx, binders, metas, at, binder)?;
-    let was = position_of(ctx, binder.mark);
+    let was = position_of(ctx, binder.mark_shim());
     let term = check(ctx, arg, &ty)?;
     let value = ctx.eval(term)?;
     ctx.set_position(was);

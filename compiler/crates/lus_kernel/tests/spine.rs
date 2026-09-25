@@ -4,7 +4,7 @@
 use lus_core::check::CheckInfo;
 use lus_core::ids::{GlobalId, Lvl, Mark, Origin, TermId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{FixKind, JoinData, Term, Unfold};
+use lus_core::term::{FixKind, JoinData, SortClass, Term, Unfold};
 use lus_core::testing::{Arm, Builder, Prelude};
 use lus_kernel::conv::conv;
 use lus_kernel::eval::{self, eval, whnf};
@@ -930,7 +930,7 @@ fn a_tuple_type_is_a_type_over_types() {
     let good = f.b().tuple_ty(&[a, b]);
     let three = f.b().nat_lit(3);
     let a = f.b().binder(Mark::Many, "a", three);
-    let bad = f.b().tuple_ty_named("out", &[a]);
+    let bad = f.b().tuple_ty(&[a]);
     let info = CheckInfo::default();
     let mut k = kernel(&f.p.b, &info);
     let ty = type_of(&mut k, &Context::new(), good).and_then(|ty| whnf(&mut k, &ty));
@@ -944,14 +944,14 @@ fn a_tuple_type_is_a_type_over_types() {
     );
 }
 
-/// `tuple out (T: Type, * value: out.T)`: the second field's type is the
+/// `tuple self (T: Type, * value: self.T)`: the second field's type is the
 /// first field, which the core writes as its variable.
 fn dependent_tuple_type(f: &mut Fixture) -> TermId {
     let sort = f.b().sort();
     let t = f.b().erased("T", sort);
     let t_var = f.b().var(0);
     let value = f.b().binder(Mark::Many, "value", t_var);
-    f.b().tuple_ty_named("out", &[t, value])
+    f.b().tuple_ty(&[t, value])
 }
 
 #[test]
@@ -1430,8 +1430,8 @@ fn type_in_type_leaves_a_cycle_through_a_strict_step() {
     let mut b = Builder::new();
     // `bad: Type = Type` with one level for both: `l < above <= l`.
     let level = b.level();
-    let sort = b.add(Term::Sort(level));
-    let same = b.add(Term::Sort(level));
+    let sort = b.add(Term::Sort(level, SortClass::Any));
+    let same = b.add(Term::Sort(level, SortClass::Any));
     let global = b.define("bad", sort, same);
     let info = CheckInfo::default();
     let mut k = Kernel::new(&b.store, &b.signature, &info);
@@ -1498,7 +1498,7 @@ fn a_constructor_takes_the_parameters_of_its_type_as_implicit() {
     let found: Vec<(Mark, bool)> = eval::binders(&k, telescope, Origin::CHECKER)
         .unwrap_or_default()
         .iter()
-        .map(|binder| (binder.mark, binder.implicit))
+        .map(|binder| (binder.mark_shim(), binder.implicit))
         .collect();
     // `A` and `B` are never written (`lang.md` 2.3); the fields are.
     assert_eq!(

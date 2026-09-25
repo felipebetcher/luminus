@@ -24,9 +24,10 @@ use std::rc::Rc;
 
 use crate::error::CoreError;
 use crate::eval::{Cx, DefStamp};
-use crate::ids::{CtorId, DecidedId, FixId, GlobalId, Ix, LevelId, Lvl, MatchId};
+use crate::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LevelId, Lvl, MatchId};
 use crate::ids::{MetaId, Name, StrId, TelescopeId, TermId, TypeConId};
 use crate::nat::BigUint;
+use crate::term::{PiClass, SortClass};
 
 /// What a term evaluates to. A value is in weak head normal form only after
 /// `force`: `Unfold`, a solved `Flex` and a defined variable are
@@ -41,15 +42,16 @@ pub enum Value {
     /// and conversion in its first attempt, read the head and the spine and
     /// never force the third part.
     Unfold(UnfoldHead, Spine, Lazy<Value>),
-    /// `Type` at a level.
-    Sort(LevelId),
-    /// A function type: its telescope and its result, with the environment.
-    Pi(Closure),
+    /// `Type` at a level, and the types it admits.
+    Sort(LevelId, SortClass),
+    /// A function type: its telescope and its result, with the environment,
+    /// and how it has its class.
+    Pi(Closure, PiClass),
     /// A function: its telescope and its body, with the environment.
     Lam(Closure),
-    /// A tuple type, and the self name the source gave it. The closure's body
+    /// A tuple type, and the class written in front of it. The closure's body
     /// is the `TupleTy` term itself, which nothing reads as a body.
-    TupleTy(Closure, Option<Name>),
+    TupleTy(Closure, Option<Class>),
     /// A tuple: the type it was written with, and every field. The type is
     /// evaluated only if someone quotes the tuple; conversion ignores it.
     Tuple(Lazy<Value>, Rc<[Value]>),

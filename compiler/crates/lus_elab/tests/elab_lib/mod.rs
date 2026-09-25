@@ -10,7 +10,7 @@
 
 use lus_core::ids::{Lvl, Mark, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::signature::{CtorDecl, GlobalDecl, GlobalKind, TypeConDecl};
-use lus_core::term::{Binder, Range as CoreRange, Term, Unfold};
+use lus_core::term::{Binder, Range as CoreRange, SortClass, Term, Unfold, Written};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_elab::ctx::{CtorInfo, Ctx, TypeInfo};
@@ -265,6 +265,7 @@ pub fn with_nat(ctx: &mut Ctx, zero: Symbol, succ: Symbol) {
         params: empty,
         indices: empty,
         level,
+        class: None,
         ctors: Vec::new(),
     });
     let ctors = ["zero", "succ"].map(|text| {
@@ -281,7 +282,7 @@ pub fn with_nat(ctx: &mut Ctx, zero: Symbol, succ: Symbol) {
             })
             .ok()
     });
-    let sort = ctx.add(Term::Sort(level), Origin::CHECKER);
+    let sort = ctx.add(Term::Sort(level, SortClass::Any), Origin::CHECKER);
     let body = ctx.add(Term::TypeCon(type_con), Origin::CHECKER);
     ctx.declare_global(
         Some(item),
@@ -335,6 +336,7 @@ pub fn with_unit(ctx: &mut Ctx, unit: Symbol) {
         params: empty,
         indices: empty,
         level,
+        class: None,
         ctors: Vec::new(),
     });
     let ctor_name = ctx.made_name("unit");
@@ -349,7 +351,7 @@ pub fn with_unit(ctx: &mut Ctx, unit: Symbol) {
             number: 0,
         })
         .ok();
-    let sort = ctx.add(Term::Sort(level), Origin::CHECKER);
+    let sort = ctx.add(Term::Sort(level, SortClass::Any), Origin::CHECKER);
     let body = ctx.add(Term::TypeCon(type_con), Origin::CHECKER);
     ctx.declare_global(
         Some(item),
@@ -388,12 +390,12 @@ fn nat_fields(ctx: &mut Ctx, text: &str, type_con: TypeConId) -> TelescopeId {
     }
     let name = ctx.made_name("pred");
     let ty = ctx.add(Term::TypeCon(type_con), Origin::CHECKER);
-    ctx.cx_mut().store_mut().add_telescope(&[Binder {
-        mark: Mark::Many,
+    ctx.cx_mut().store_mut().add_telescope(&[Binder::new(
         name,
-        implicit: false,
         ty,
-    }])
+        Written::from_mark(Mark::Many),
+        false,
+    )])
 }
 
 /// The item of that name in the `prelude` of a test.

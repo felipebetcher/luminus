@@ -84,11 +84,11 @@ pub(crate) fn parts(store: &TermStore, signature: &Signature, term: Term) -> Opt
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Meta(_)
-        | Term::Sort(_)
+        | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
         | Term::Str(_) => {}
-        Term::Pi(id, body) | Term::Lam(id, body) => {
+        Term::Pi(id, body, _) | Term::Lam(id, body) => {
             let under = telescope(id, &mut out)?;
             out.push(plain(body, under));
         }
@@ -153,7 +153,7 @@ pub(crate) fn parts(store: &TermStore, signature: &Signature, term: Term) -> Opt
             // The hypotheses stand under the binders of the goal when the
             // goal is a function of the locals of the hole.
             let under = match store.term(data.goal)? {
-                Term::Pi(binders, _) => store.telescope_len(binders),
+                Term::Pi(binders, _, _) => store.telescope_len(binders),
                 _ => 0,
             };
             out.extend(store.terms(data.hypotheses).iter().map(|hypothesis| Part {

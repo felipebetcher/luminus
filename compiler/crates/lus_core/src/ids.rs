@@ -63,6 +63,9 @@ define_id! {
     NatId,
     /// The bytes of a string literal.
     StrId,
+    /// A place that is not a variable alone: the cell a pointer points to, a
+    /// field of a content, a cell of an array.
+    PlaceId,
 }
 
 /// A name, given by the caller. The core never reads one: it carries it for
@@ -139,6 +142,39 @@ impl Mark {
     }
 }
 
+/// The class of a type: its multiplicity (`lang.md` 1.1). Every type has
+/// one, and a variable has the class of its type.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Class {
+    /// `0`: a value of it never exists at runtime.
+    Zero,
+    /// `1`: a value of it is moved, used exactly once.
+    One,
+    /// `*`: a value of it is copied, used any number of times.
+    Many,
+}
+
+impl Class {
+    /// The larger of two classes, where `1` is larger than `*` and `*` is
+    /// larger than `0`: a whole holds what the largest of its parts asks.
+    pub fn join(self, other: Class) -> Class {
+        match (self, other) {
+            (Class::One, _) | (_, Class::One) => Class::One,
+            (Class::Many, _) | (_, Class::Many) => Class::Many,
+            (Class::Zero, Class::Zero) => Class::Zero,
+        }
+    }
+
+    /// How the class is written in front of a type.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Class::Zero => "0",
+            Class::One => "1",
+            Class::Many => "*",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,6 +234,28 @@ mod tests {
         assert_eq!(Lvl::of_index(Lvl(0), Ix(0)), None);
         assert_eq!(Lvl::of_index(Lvl(2), Ix(2)), None);
         assert_eq!(Lvl(2).to_index(Lvl(2)), None);
+    }
+
+    #[test]
+    fn one_is_the_largest_class_and_zero_the_smallest() {
+        use Class::{Many, One, Zero};
+        let all = [Zero, One, Many];
+        for class in all {
+            assert_eq!(class.join(class), class);
+            assert_eq!(class.join(Zero), class);
+            assert_eq!(class.join(One), One);
+            for other in all {
+                assert_eq!(class.join(other), other.join(class));
+            }
+        }
+        assert_eq!(Many.join(Zero), Many);
+    }
+
+    #[test]
+    fn every_class_is_written_as_its_mark() {
+        assert_eq!(Class::Zero.as_str(), "0");
+        assert_eq!(Class::One.as_str(), "1");
+        assert_eq!(Class::Many.as_str(), "*");
     }
 
     #[test]

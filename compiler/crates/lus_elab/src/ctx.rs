@@ -18,7 +18,7 @@ use lus_core::level::LevelGraph;
 use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::{GlobalDecl, GlobalKind};
-use lus_core::term::{Binder, FixKind, Term, Unfold};
+use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
 use lus_core::value::{Args, Closure, Elim, Env, Value};
 use lus_diag::span::{Loc, Span};
 use lus_syntax::ast::{Arg, Ast, Binder as AstBinder, Expr, ExprId, FunctionData, FunctionId};
@@ -1057,21 +1057,17 @@ impl<'s> Ctx<'s> {
             };
             let place = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
             let ty = self.rename(&local.ty, &abstraction, place)?;
-            binders.push(Binder {
-                // The marks of the context ride along for printing. Resource checking reads
-                // the term a meta was solved with, never this type.
-                mark: local.mark.unwrap_or(Mark::Many),
-                name: local.name,
-                implicit: false,
-                ty,
-            });
+            // The marks of the context ride along for printing. Resource checking reads
+            // the term a meta was solved with, never this type.
+            let written = Written::from_mark(local.mark.unwrap_or(Mark::Many));
+            binders.push(Binder::new(local.name, ty, written, false));
         }
         let result = self.rename(ty, &abstraction, Lvl(arity))?;
         let closed = if binders.is_empty() {
             result
         } else {
             let telescope = self.cx.store_mut().add_telescope(&binders);
-            self.add(Term::Pi(telescope, result), origin)
+            self.add(Term::Pi(telescope, result, PiClass::Computed), origin)
         };
         let ty = self.eval_in(&Env::empty(), closed)?;
         let mode = self.position.mode();
@@ -1088,7 +1084,7 @@ impl<'s> Ctx<'s> {
     pub fn fresh_type_meta(&mut self, origin: Origin) -> Elab<(TermId, Value)> {
         let level = self.fresh_level();
         let was = self.set_position(Position::Erased);
-        let made = self.fresh_meta(&Value::Sort(level), origin);
+        let made = self.fresh_meta(&Value::Sort(level, SortClass::Any), origin);
         self.set_position(was);
         made
     }
@@ -1451,7 +1447,7 @@ impl<'s> Ctx<'s> {
             return self.eval_in(&Env::empty(), body);
         }
         let ty = self.cx.metas().ty(meta).cloned().ok_or(CoreError::BadId)?;
-        let Value::Pi(closure) = force(&self.cx, ty)? else {
+        let Value::Pi(closure, _) = force(&self.cx, ty)? else {
             return Err(ElabError::Core(CoreError::Malformed));
         };
         if self.cx.store().telescope_len(closure.telescope) != arity.0 {

@@ -22,8 +22,7 @@ use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::ids::{Ix, Mark};
 use lus_core::level::LevelGraph;
 use lus_core::signature::GlobalKind;
-use lus_core::term::Binder;
-use lus_core::term::{Term, Unfold};
+use lus_core::term::{Binder, Term, Unfold, Written};
 use lus_core::testing::Prelude;
 use lus_core::value::Head;
 use lus_core::value::{Env, Value};
@@ -332,7 +331,7 @@ closed = function (* y: u64) -> u64 {
 fn call_of_apply(lib: &mut Lib, caller: GlobalId, apply: GlobalId) -> Instance {
     let arity = match lib.cx.signature().global(caller).map(|decl| decl.ty) {
         Some(ty) => match lib.cx.store().term(ty) {
-            Some(Term::Pi(telescope, _)) => lib.cx.store().telescope_len(telescope),
+            Some(Term::Pi(telescope, _, _)) => lib.cx.store().telescope_len(telescope),
             _ => 0,
         },
         None => 0,
@@ -491,7 +490,7 @@ fn the_main_of_the_examples_has_the_right_type() {
         "examples/rc_main.lus",
     ];
     with_run(inputs, None, |lib| {
-        assert!(lib.cx.signature().builtins().world.is_some());
+        assert!(lib.cx.signature().builtins().host.is_some());
         for module in ["hello", "rc_main"] {
             let main = lib.def(module, "main");
             assert_eq!(
@@ -864,12 +863,7 @@ fn a_family_binder_is_keyed_like_a_type_binder() {
             let var = lib.add(Term::Var(Ix(ix)));
             let args = lib.cx.store_mut().add_terms(&[u64_term, var]);
             let body = lib.add(Term::App(vec, args));
-            let x = Binder {
-                mark: Mark::Erased,
-                name: Name(0),
-                implicit: false,
-                ty: u64_term,
-            };
+            let x = Binder::new(Name(0), u64_term, Written::from_mark(Mark::Erased), false);
             let telescope = lib.cx.store_mut().add_telescope(&[x]);
             let lam = lib.add(Term::Lam(telescope, body));
             value_in(lib.cx, &scope, lam)
@@ -1182,7 +1176,7 @@ fn a_main_over_a_world_of_its_own_is_refused() {
         &["std/prelude.lus", "std/machine.lus", "std/effects.lus"],
         Some(OWN_WORLD),
         |lib| {
-            assert!(lib.cx.signature().builtins().world.is_some());
+            assert!(lib.cx.signature().builtins().host.is_some());
             let main = lib.def("main", "main");
             assert!(matches!(
                 main_of(lib.cx, lib.levels, &lib.info, &no_name, main),

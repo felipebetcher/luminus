@@ -9,7 +9,7 @@
 use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, LevelId, Mark, Name, TelescopeId, TermId};
 use lus_core::signature::{GlobalDecl, GlobalKind};
-use lus_core::term::{Binder, Term, Unfold};
+use lus_core::term::{Binder, PiClass, SortClass, Term, Unfold, Written};
 use lus_core::value::Value;
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_syntax::ast::FunctionId;
@@ -230,7 +230,7 @@ pub fn infer_function(
 fn function_type(ctx: &mut Ctx, expr: ExprId, id: FunctionId) -> Elab<(TermId, Value)> {
     let signature = signature(ctx, expr, id)?;
     ctx.truncate_locals(signature.outer);
-    Ok((signature.pi, Value::Sort(signature.level)))
+    Ok((signature.pi, Value::Sort(signature.level, SortClass::Any)))
 }
 
 /// Elaborates the binders and the result of a `function`, and leaves the
@@ -255,18 +255,18 @@ pub fn signature(ctx: &mut Ctx, expr: ExprId, id: FunctionId) -> Elab<FunctionSi
     for (at, binder) in written.iter().enumerate() {
         let here = ctx.origin_of_expr(binder.ty);
         let of_binder = ctx.fresh_level();
-        let ty = check(ctx, binder.ty, &Value::Sort(of_binder))?;
+        let ty = check(ctx, binder.ty, &Value::Sort(of_binder, SortClass::Any))?;
         ctx.level_le(of_binder, level, here)?;
         let value = ctx.eval(ty)?;
         let mark = mark_of(binder.mark);
         let name = ctx.name(binder.name.sym);
         ctx.push_bound(Some(binder.name.sym), name, value.clone(), Some(mark));
-        binders.push(Binder {
-            mark,
+        binders.push(Binder::new(
             name,
-            implicit: flags.get(at).copied().unwrap_or(false),
             ty,
-        });
+            Written::from_mark(mark),
+            flags.get(at).copied().unwrap_or(false),
+        ));
         locals.push(SignatureLocal {
             sym: Some(binder.name.sym),
             name,
@@ -275,19 +275,19 @@ pub fn signature(ctx: &mut Ctx, expr: ExprId, id: FunctionId) -> Elab<FunctionSi
         });
     }
     let of_result = ctx.fresh_level();
-    let result = check(ctx, data.result, &Value::Sort(of_result))?;
+    let result = check(ctx, data.result, &Value::Sort(of_result, SortClass::Any))?;
     ctx.level_le(of_result, level, origin)?;
     let result_ty = ctx.eval(result)?;
     ctx.set_position(was);
     // A type former has no implicit parameters (`lang.md` 2.3).
-    if matches!(ctx.force(&result_ty)?, Value::Sort(_)) {
+    if matches!(ctx.force(&result_ty)?, Value::Sort(..)) {
         for (binder, flag) in binders.iter_mut().zip(flags.iter_mut()) {
             binder.implicit = false;
             *flag = false;
         }
     }
     let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
-    let pi = ctx.add(Term::Pi(telescope, result), origin);
+    let pi = ctx.add(Term::Pi(telescope, result, PiClass::Computed), origin);
     Ok(FunctionSignature {
         telescope,
         result,

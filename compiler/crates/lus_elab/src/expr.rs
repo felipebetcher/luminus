@@ -9,7 +9,7 @@ use lus_core::ids::GlobalId;
 use lus_core::ids::Origin;
 use lus_core::ids::TermId;
 use lus_core::nat::BigUint;
-use lus_core::term::Term;
+use lus_core::term::{SortClass, Term};
 use lus_core::value::{Env, Head, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -237,8 +237,8 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
             // `Type` at one level is a value of `Type` at a higher one
             // (`lang.md` 1.4).
             ctx.level_lt(level, above, origin)?;
-            let term = ctx.add(Term::Sort(level), origin);
-            Ok((term, Value::Sort(above)))
+            let term = ctx.add(Term::Sort(level, SortClass::Any), origin);
+            Ok((term, Value::Sort(above, SortClass::Any)))
         }
         Expr::Hole => {
             let origin = ctx.origin_of_expr(expr);

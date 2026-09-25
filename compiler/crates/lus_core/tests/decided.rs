@@ -17,7 +17,7 @@ use lus_core::ids::{DecidedId, Lvl, Mark, MetaId, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::meta::{MetaMode, MetaStore};
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::term::Term;
+use lus_core::term::{SortClass, Term};
 use lus_core::testing::{Builder, Prelude};
 use lus_core::value::{Env, Head, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
@@ -265,7 +265,11 @@ fn with_a_solved_meta() -> (Cx, TermId, MetaId) {
     let le = b.declare_type("Le", &[m], &[]);
     let head = b.type_con(le);
     let mut metas = MetaStore::new();
-    let meta = metas.fresh(Value::Sort(b.level()), MetaMode::Erased, Origin::CHECKER);
+    let meta = metas.fresh(
+        Value::Sort(b.level(), SortClass::Any),
+        MetaMode::Erased,
+        Origin::CHECKER,
+    );
     let hole = b.meta(meta.index());
     let goal = b.app(head, &[hole]);
     let term = b.decided(goal);
@@ -306,7 +310,11 @@ fn an_unsolved_unknown_in_a_goal_is_found() {
     let mut b = Builder::new();
     let mut metas = MetaStore::new();
     let level = b.level();
-    let meta = metas.fresh(Value::Sort(level), MetaMode::Erased, Origin::CHECKER);
+    let meta = metas.fresh(
+        Value::Sort(level, SortClass::Any),
+        MetaMode::Erased,
+        Origin::CHECKER,
+    );
     let goal = b.meta(meta.index());
     let term = b.decided(goal);
     let cx = b.take_cx();

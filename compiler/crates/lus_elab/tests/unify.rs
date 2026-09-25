@@ -11,7 +11,7 @@ use lus_core::ids::{Ix, Lvl, Mark, MetaId, Name, Origin, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::term::{Binder, Term};
+use lus_core::term::{Binder, PiClass, Term, Written};
 use lus_core::testing::Prelude;
 use lus_core::value::{Args, Elim, Env, Spine, Value};
 use lus_elab::unify::{EndError, NoHoles, Unifier, UnifyAt, UnifyError};
@@ -79,11 +79,13 @@ impl Run {
         let nat = self.nat;
         let written: Vec<Binder> = binders
             .iter()
-            .map(|text| Binder {
-                mark: Mark::Many,
-                name: self.p.b.name(text),
-                implicit: false,
-                ty: nat,
+            .map(|text| {
+                Binder::new(
+                    self.p.b.name(text),
+                    nat,
+                    Written::from_mark(Mark::Many),
+                    false,
+                )
             })
             .collect();
         let ty = if written.is_empty() {
@@ -92,7 +94,7 @@ impl Run {
             let telescope = self.cx.store_mut().add_telescope(&written);
             self.cx
                 .store_mut()
-                .add(Term::Pi(telescope, nat), Origin::CHECKER)
+                .add(Term::Pi(telescope, nat, PiClass::Computed), Origin::CHECKER)
         };
         ok(eval(&self.cx, &Env::empty(), ty))
     }
@@ -206,12 +208,7 @@ impl Run {
     fn solve_with_identity(&mut self, meta: MetaId) {
         let nat = self.nat;
         let name = self.p.b.name("a");
-        let binder = Binder {
-            mark: Mark::Many,
-            name,
-            implicit: false,
-            ty: nat,
-        };
+        let binder = Binder::new(name, nat, Written::from_mark(Mark::Many), false);
         let telescope = self.cx.store_mut().add_telescope(&[binder]);
         let body = self.cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER);
         let lam = self

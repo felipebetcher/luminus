@@ -18,7 +18,7 @@ use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, Ix, Lvl, Mark, Origin, TermId, TypeConId};
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::term::{Binder, Term};
+use lus_core::term::{Binder, Term, Written};
 use lus_core::value::{Args, Elim, Env, Head, Value};
 
 use crate::ctx::{Ctx, DeferredCast};
@@ -279,7 +279,7 @@ fn steps(
             return Ok(Err(Cast::Nothing));
         };
         // A differing argument of type `Type` takes no cast (`lang.md` 3.4).
-        if matches!(ctx.force(&ty)?, Value::Sort(_)) {
+        if matches!(ctx.force(&ty)?, Value::Sort(..)) {
             return Ok(Err(Cast::Stops(
                 "the argument that differs is a `Type`, and section 3.4 takes \
                  no cast there"
@@ -381,10 +381,10 @@ fn ends_in_a_type(ctx: &Ctx, id: GlobalId) -> bool {
         return false;
     };
     let result = match store.term(decl.ty) {
-        Some(Term::Pi(_, result)) => result,
+        Some(Term::Pi(_, result, _)) => result,
         _ => decl.ty,
     };
-    matches!(store.term(result), Some(Term::Sort(_)))
+    matches!(store.term(result), Some(Term::Sort(..)))
 }
 
 /// The binders a former takes, in order: the parameters and then the indices
@@ -406,7 +406,9 @@ fn binders_of(ctx: &Ctx, former: Former) -> Elab<Vec<Binder>> {
                 return Err(CoreError::BadId.into());
             };
             match store.term(decl.ty) {
-                Some(Term::Pi(telescope, _)) => store.telescope(telescope).unwrap_or(&[]).to_vec(),
+                Some(Term::Pi(telescope, _, _)) => {
+                    store.telescope(telescope).unwrap_or(&[]).to_vec()
+                }
                 _ => Vec::new(),
             }
         }
@@ -530,12 +532,12 @@ fn family(
         .map(|binder| binder.name)
         .unwrap_or_else(|| ctx.no_name());
     let (mark, implicit) = family_binder(ctx, cast);
-    let telescope = ctx.cx_mut().store_mut().add_telescope(&[Binder {
-        mark,
+    let telescope = ctx.cx_mut().store_mut().add_telescope(&[Binder::new(
         name,
+        binder_ty,
+        Written::from_mark(mark),
         implicit,
-        ty: binder_ty,
-    }]);
+    )]);
     let made = ctx.add(Term::Lam(telescope, body), origin);
     // `cast` wants a family that is a type by itself: `function (x: Ti) ->
     // Type` (`lang.md` 3.4). So the body has to be a type under the binder,
@@ -548,7 +550,7 @@ fn family(
     let Ok(sort) = type_of(cx, levels, &mut locals, body) else {
         return Ok(None);
     };
-    if !matches!(sort, Value::Sort(_)) {
+    if !matches!(sort, Value::Sort(..)) {
         return Ok(None);
     }
     Ok(Some(made))
@@ -563,7 +565,7 @@ fn family_binder(ctx: &Ctx, cast: GlobalId) -> (Mark, bool) {
     let Some(decl) = ctx.cx().signature().global(cast) else {
         return fallback;
     };
-    let Some(Term::Pi(telescope, _)) = store.term(decl.ty) else {
+    let Some(Term::Pi(telescope, _, _)) = store.term(decl.ty) else {
         return fallback;
     };
     // `cast(T, from, to, Family, value, eq)` of the prelude: the family is the
@@ -571,11 +573,11 @@ fn family_binder(ctx: &Ctx, cast: GlobalId) -> (Mark, bool) {
     let Some(shape) = store.telescope(telescope).and_then(|list| list.get(3)) else {
         return fallback;
     };
-    let Some(Term::Pi(inner, _)) = store.term(shape.ty) else {
+    let Some(Term::Pi(inner, _, _)) = store.term(shape.ty) else {
         return fallback;
     };
     match store.telescope(inner).and_then(|list| list.first()) {
-        Some(binder) => (binder.mark, binder.implicit),
+        Some(binder) => (binder.mark_shim(), binder.implicit),
         None => fallback,
     }
 }

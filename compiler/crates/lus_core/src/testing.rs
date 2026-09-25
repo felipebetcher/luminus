@@ -10,15 +10,17 @@ use std::collections::HashMap;
 use num_bigint::BigUint;
 
 use crate::eval::Cx;
-use crate::ids::{CtorId, FixId, GlobalId, Ix, LetId, LevelId, Mark};
+use crate::ids::{Class, CtorId, FixId, GlobalId, Ix, LetId, LevelId, Mark};
 use crate::ids::{MatchId, MetaId, Name, Origin, TelescopeId, TermId, TypeConId};
 use crate::level::LevelGraph;
 use crate::meta::MetaStore;
 use crate::print::{PrintOptions, print_term_with};
 use crate::signature::{CtorDecl, GlobalDecl, GlobalKind, Signature, TypeConDecl};
 use crate::store::TermStore;
-use crate::term::{Binder, BranchData, DecidedData, FixData, FixKind, LetData, MatchData};
-use crate::term::{Range, Term, Unfold};
+use crate::term::{
+    Binder, BranchData, DecidedData, FixData, FixKind, LetData, MatchData, PiClass, Range,
+    SortClass, Term, Unfold, Written,
+};
 
 /// One branch of a `match` a test writes.
 pub struct Arm<'a> {
@@ -135,26 +137,32 @@ impl Builder {
 
     /// `Type`, at a level of its own.
     pub fn sort(&mut self) -> TermId {
-        let level = self.level();
-        self.add(Term::Sort(level))
+        self.sort_of(SortClass::Any)
     }
 
-    /// One binder of a telescope.
+    /// `Type` with a class, `* Type` for `SortClass::Many`, at a level of its
+    /// own.
+    pub fn sort_of(&mut self, class: SortClass) -> TermId {
+        let level = self.level();
+        self.add(Term::Sort(level, class))
+    }
+
+    /// One binder of a telescope, counted at `mark`.
     pub fn binder(&mut self, mark: Mark, name: &str, ty: TermId) -> Binder {
-        Binder {
-            mark,
-            name: self.name(name),
-            implicit: false,
-            ty,
-        }
+        self.written(Written::from_mark(mark), name, ty)
+    }
+
+    /// One binder of a telescope with this mark written at the head of its
+    /// type.
+    pub fn written(&mut self, written: Written, name: &str, ty: TermId) -> Binder {
+        let name = self.name(name);
+        Binder::new(name, ty, written, false)
     }
 
     /// One binder that a caller leaves out and the checker infers.
     pub fn implicit(&mut self, mark: Mark, name: &str, ty: TermId) -> Binder {
-        Binder {
-            implicit: true,
-            ..self.binder(mark, name, ty)
-        }
+        let name = self.name(name);
+        Binder::new(name, ty, Written::from_mark(mark), true)
     }
 
     /// An erased binder, which is what most of the library writes.
@@ -167,10 +175,17 @@ impl Builder {
         self.store.add_telescope(binders)
     }
 
-    /// A function type. The result is under all the binders.
+    /// A function type whose class comes from its result. The result is
+    /// under all the binders.
     pub fn pi(&mut self, binders: &[Binder], result: TermId) -> TermId {
+        self.pi_of(binders, result, PiClass::Computed)
+    }
+
+    /// A function type with the class it is given: `PiClass::Zero` is
+    /// `0 function`.
+    pub fn pi_of(&mut self, binders: &[Binder], result: TermId, class: PiClass) -> TermId {
         let telescope = self.telescope(binders);
-        self.add(Term::Pi(telescope, result))
+        self.add(Term::Pi(telescope, result, class))
     }
 
     /// A function. The body is under all the binders.
@@ -191,23 +206,23 @@ impl Builder {
         let id = self.store.add_let(LetData {
             name,
             ty,
+            written: Written::None,
+            twin_of: None,
             value,
             body,
         });
         self.add(Term::Let(id))
     }
 
-    /// A tuple type with no self name.
+    /// A tuple type whose class comes from its fields.
     pub fn tuple_ty(&mut self, binders: &[Binder]) -> TermId {
-        let telescope = self.telescope(binders);
-        self.add(Term::TupleTy(telescope, None))
+        self.tuple_ty_of(binders, None)
     }
 
-    /// A tuple type that names itself, as `tuple out (...)` does.
-    pub fn tuple_ty_named(&mut self, self_name: &str, binders: &[Binder]) -> TermId {
-        let self_name = self.name(self_name);
+    /// A tuple type with the class written in front of it, when one is.
+    pub fn tuple_ty_of(&mut self, binders: &[Binder], class: Option<Class>) -> TermId {
         let telescope = self.telescope(binders);
-        self.add(Term::TupleTy(telescope, Some(self_name)))
+        self.add(Term::TupleTy(telescope, class))
     }
 
     /// A tuple value: its type, then every field.
@@ -263,6 +278,7 @@ impl Builder {
                 BranchData {
                     ctor: arm.ctor,
                     names: self.store.add_names(&names),
+                    hypotheses: self.store.add_telescope(&[]),
                     body: arm.body,
                 }
             })
@@ -277,6 +293,31 @@ impl Builder {
             default,
         });
         self.add(Term::Match(id))
+    }
+
+    /// The same `match` with one branch given hypotheses: erased binders in
+    /// scope in its body after the fields, so the body stands under them
+    /// too. A term that is not a `match`, or a branch that is not there,
+    /// comes back as it was.
+    pub fn with_hypotheses(&mut self, term: TermId, branch: usize, binders: &[Binder]) -> TermId {
+        let Some(Term::Match(id)) = self.store.term(term) else {
+            return term;
+        };
+        let Some(data) = self.store.match_data(id) else {
+            return term;
+        };
+        let mut branches = self.store.branches(data.branches).to_vec();
+        let hypotheses = self.telescope(binders);
+        match branches.get_mut(branch) {
+            Some(found) => found.hypotheses = hypotheses,
+            None => return term,
+        }
+        let range = self.store.add_branches(&branches);
+        let made = self.store.add_match(MatchData {
+            branches: range,
+            ..data
+        });
+        self.add(Term::Match(made))
     }
 
     /// A local function that may call itself. The telescope and the result
@@ -381,8 +422,20 @@ impl Builder {
         })
     }
 
-    /// Declares an inductive type former with no constructor yet.
+    /// Declares an inductive type former with no constructor yet, whose
+    /// class comes from its fields.
     pub fn declare_type(&mut self, name: &str, params: &[Binder], indices: &[Binder]) -> TypeConId {
+        self.declare_type_of(name, params, indices, None)
+    }
+
+    /// The same, with the class written in front of `type`, when one is.
+    pub fn declare_type_of(
+        &mut self,
+        name: &str,
+        params: &[Binder],
+        indices: &[Binder],
+        class: Option<Class>,
+    ) -> TypeConId {
         let name = self.name(name);
         let params = self.telescope(params);
         let indices = self.telescope(indices);
@@ -392,6 +445,7 @@ impl Builder {
             params,
             indices,
             level,
+            class,
             ctors: Vec::new(),
         })
     }

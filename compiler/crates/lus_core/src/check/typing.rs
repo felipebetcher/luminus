@@ -25,7 +25,9 @@ use crate::ids::{TermId, TypeConId};
 use crate::index_unify::{Indices, unify_indices_at};
 use crate::level::LevelGraph;
 use crate::quote::{QuoteMode, quote_at};
-use crate::term::{Binder, BranchData, FixKind, MatchData, Term};
+use crate::term::{
+    Binder, BranchData, FixKind, MatchData, PiClass, Role, SortClass, Term, Written,
+};
 use crate::value::{Args, Env, Head, Lazy, Value};
 
 // ---- the context ------------------------------------------------------------
@@ -193,11 +195,13 @@ pub fn type_of_at(
         Term::Meta(_) => Err(CoreError::BadId),
         // The level of the sort is inferred by the universe rules
         // (`lang.md` 1.4), so a fresh one is right and cheap here.
-        Term::Sort(_) | Term::Pi(_, _) | Term::TupleTy(_, _) => Ok(Value::Sort(levels.fresh())),
+        Term::Sort(..) | Term::Pi(_, _, _) | Term::TupleTy(_, _) => {
+            Ok(Value::Sort(levels.fresh(), SortClass::Any))
+        }
         Term::Lam(telescope, body) => lam_type(cx, levels, locals, telescope, body, next),
         Term::App(fun, args) => {
             let callee = type_of_at(cx, levels, locals, fun, next)?;
-            let Value::Pi(closure) = force_at(cx, callee, next)? else {
+            let Value::Pi(closure, _) = force_at(cx, callee, next)? else {
                 return Err(CoreError::Malformed);
             };
             let terms = cx.store().terms(args).to_vec();
@@ -262,9 +266,10 @@ pub fn type_of_at(
             if data.kind == FixKind::Loop && cx.store().telescope_len(data.telescope) == 0 {
                 return eval_at(cx, &env, data.result, next);
             }
-            let pi = cx
-                .store_mut()
-                .add(Term::Pi(data.telescope, data.result), Origin::CHECKER);
+            let pi = cx.store_mut().add(
+                Term::Pi(data.telescope, data.result, PiClass::Computed),
+                Origin::CHECKER,
+            );
             eval_at(cx, &env, pi, next)
         }
         // A literal has the type the checker knows by name (`lang.md` 2.11).
@@ -381,9 +386,10 @@ fn lam_type(
     let made = lam_result(cx, levels, locals, telescope, body, rec);
     locals.truncate(here);
     let result = made?;
-    let pi = cx
-        .store_mut()
-        .add(Term::Pi(telescope, result), Origin::CHECKER);
+    let pi = cx.store_mut().add(
+        Term::Pi(telescope, result, PiClass::Computed),
+        Origin::CHECKER,
+    );
     eval_at(cx, &outer, pi, rec)
 }
 
@@ -405,7 +411,7 @@ fn lam_result(
     for binder in &binders {
         let env = locals.env().clone();
         let ty = eval_at(cx, &env, binder.ty, rec)?;
-        locals.push_bound(ty, binder.mark);
+        locals.push_bound(ty, binder.mark_shim());
     }
     let result = type_of_at(cx, levels, locals, body, rec)?;
     let depth = locals.depth();
@@ -426,13 +432,16 @@ fn type_con_type(cx: &mut Cx, id: TypeConId, rec: u32) -> Result<Value, CoreErro
         .to_vec();
     binders.extend_from_slice(cx.store().telescope(indices).ok_or(CoreError::BadId)?);
     if binders.is_empty() {
-        return Ok(Value::Sort(level));
+        return Ok(Value::Sort(level, SortClass::Any));
     }
-    let sort = cx.store_mut().add(Term::Sort(level), Origin::CHECKER);
-    let telescope = cx.store_mut().add_telescope(&binders);
-    let pi = cx
+    let sort = cx
         .store_mut()
-        .add(Term::Pi(telescope, sort), Origin::CHECKER);
+        .add(Term::Sort(level, SortClass::Any), Origin::CHECKER);
+    let telescope = cx.store_mut().add_telescope(&binders);
+    let pi = cx.store_mut().add(
+        Term::Pi(telescope, sort, PiClass::Computed),
+        Origin::CHECKER,
+    );
     eval_at(cx, &Env::empty(), pi, rec)
 }
 
@@ -481,16 +490,18 @@ fn ctor_type(cx: &mut Cx, id: CtorId, rec: u32) -> Result<Value, CoreError> {
     let mut binders: Vec<Binder> = params
         .iter()
         .map(|binder| Binder {
-            mark: Mark::Erased,
+            written: Written::Ghost,
             implicit: true,
+            role: Role::Implicit,
             ..*binder
         })
         .collect();
     binders.extend(fields);
     let telescope = cx.store_mut().add_telescope(&binders);
-    let pi = cx
-        .store_mut()
-        .add(Term::Pi(telescope, result), Origin::CHECKER);
+    let pi = cx.store_mut().add(
+        Term::Pi(telescope, result, PiClass::Computed),
+        Origin::CHECKER,
+    );
     eval_at(cx, &Env::empty(), pi, rec)
 }
 
@@ -605,7 +616,7 @@ fn field_under(
     for (at, binder) in binders.iter().enumerate() {
         if at == wanted {
             let ty = eval_at(cx, &env, binder.ty, rec)?;
-            return Ok((binder.mark, ty));
+            return Ok((binder.mark_shim(), ty));
         }
         let value = project_at(cx, base.clone(), count(at), binder.name, rec)?;
         env = env.push(value);
@@ -627,14 +638,14 @@ pub fn callee_binders_at(cx: &Cx, callee_type: &Value, depth: u32) -> Result<Vec
     if depth >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
-    let Value::Pi(closure) = force_at(cx, callee_type.clone(), depth)? else {
+    let Value::Pi(closure, _) = force_at(cx, callee_type.clone(), depth)? else {
         return Err(CoreError::Malformed);
     };
     let binders = cx
         .store()
         .telescope(closure.telescope)
         .ok_or(CoreError::BadId)?;
-    Ok(binders.iter().map(|binder| binder.mark).collect())
+    Ok(binders.iter().map(|binder| binder.mark_shim()).collect())
 }
 
 // ---- branches ---------------------------------------------------------------
@@ -830,8 +841,8 @@ fn ctor_branch(
     let mut fields = Vec::with_capacity(binders.len());
     for binder in &binders {
         let ty = eval_at(cx, &env, binder.ty, rec)?;
-        let level = locals.push_bound(ty, binder.mark);
-        entered.fields.push((level, binder.mark));
+        let level = locals.push_bound(ty, binder.mark_shim());
+        entered.fields.push((level, binder.mark_shim()));
         let value = Value::var(level);
         env = env.push(value.clone());
         fields.push(value);
@@ -883,8 +894,8 @@ fn tuple_branch(
     let mut fields = Vec::with_capacity(binders.len());
     for binder in &binders {
         let ty = eval_at(cx, &env, binder.ty, rec)?;
-        let level = locals.push_bound(ty, binder.mark);
-        entered.fields.push((level, binder.mark));
+        let level = locals.push_bound(ty, binder.mark_shim());
+        entered.fields.push((level, binder.mark_shim()));
         let value = Value::var(level);
         env = env.push(value.clone());
         fields.push(value);

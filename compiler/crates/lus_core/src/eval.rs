@@ -20,7 +20,7 @@ use crate::meta::MetaStore;
 use crate::nat::{self, BigUint};
 use crate::signature::Signature;
 use crate::store::TermStore;
-use crate::term::{BranchData, FixKind, MatchData, Term, Unfold};
+use crate::term::{BranchData, FixKind, MatchData, Place, Role, Term, Unfold, Written};
 use crate::value::{Args, Closure, Elim, Env, Head, Joined, Lazy, Spine, UnfoldHead, Value};
 
 /// A variable that a `match` gave a definition.
@@ -266,12 +266,15 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
         // A solved meta is seen through by `force`, not here: the folded form
         // is what printing and the first attempt of conversion want.
         Term::Meta(id) => Ok(Value::Flex(id, Spine::new())),
-        Term::Sort(level) => Ok(Value::Sort(level)),
-        Term::Pi(telescope, body) => Ok(Value::Pi(Closure {
-            env: env.clone(),
-            telescope,
-            body,
-        })),
+        Term::Sort(level, class) => Ok(Value::Sort(level, class)),
+        Term::Pi(telescope, body, class) => Ok(Value::Pi(
+            Closure {
+                env: env.clone(),
+                telescope,
+                body,
+            },
+            class,
+        )),
         Term::Lam(telescope, body) => Ok(Value::Lam(Closure {
             env: env.clone(),
             telescope,
@@ -289,7 +292,7 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
             let value = eval_at(cx, env, data.value, next)?;
             eval_at(cx, &env.push(value), data.body, next)
         }
-        Term::TupleTy(telescope, name) => Ok(Value::TupleTy(
+        Term::TupleTy(telescope, class) => Ok(Value::TupleTy(
             Closure {
                 env: env.clone(),
                 telescope,
@@ -297,7 +300,7 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
                 // value came from.
                 body: term,
             },
-            name,
+            class,
         )),
         Term::Tuple(ty, fields) => {
             let values = eval_list(cx, env, cx.store.terms(fields).to_vec(), next)?;
@@ -874,6 +877,11 @@ fn take_branch(
 ) -> Result<Value, CoreError> {
     let branches: Vec<BranchData> = cx.store.branches(data.branches).to_vec();
     match branches.iter().find(|branch| branch.ctor == ctor) {
+        // The hypotheses of a branch are what index unification left open
+        // (`lang.md` 2.6). A constructor that reached the branch settles them,
+        // but no value is at hand for their proofs, so evaluation takes only
+        // a branch that binds none.
+        Some(branch) if cx.store.telescope_len(branch.hypotheses) > 0 => Err(CoreError::Malformed),
         Some(branch) => eval_at(cx, &env.extend(fields), branch.body, depth),
         // A catch-all stands under no binder: its name is the scrutinee.
         None => match data.default {
@@ -977,12 +985,23 @@ fn solution(cx: &Cx, meta: MetaId) -> Option<Value> {
 /// the binders before it were given.
 #[derive(Clone, Debug)]
 pub struct OpenBinder {
-    /// How many times the name may be used at runtime.
+    /// How many times the name may be used at runtime, read off `written`
+    /// as `Binder::mark_shim` does.
     pub mark: Mark,
     /// The name, for printing only.
     pub name: Name,
+    /// The mark written at the head of the type, when one was.
+    pub written: Written,
     /// True when a caller leaves this argument out.
     pub implicit: bool,
+    /// How a call gives its argument.
+    pub role: Role,
+    /// True for a `const` binder.
+    pub key: bool,
+    /// Its default, under the values before it.
+    pub default: Option<Value>,
+    /// The place whose content this binder is, when it is a twin.
+    pub twin_of: Option<Place>,
     /// Its type, under the values before it.
     pub ty: Value,
 }
@@ -1010,10 +1029,19 @@ pub fn open_telescope(
     let mut open = Vec::with_capacity(binders.len());
     for (binder, value) in binders.into_iter().zip(values.iter()) {
         let ty = eval_at(cx, &env, binder.ty, depth)?;
+        let default = match binder.default {
+            Some(default) => Some(eval_at(cx, &env, default, depth)?),
+            None => None,
+        };
         open.push(OpenBinder {
-            mark: binder.mark,
+            mark: binder.mark_shim(),
             name: binder.name,
+            written: binder.written,
             implicit: binder.implicit,
+            role: binder.role,
+            key: binder.key,
+            default,
+            twin_of: binder.twin_of,
             ty,
         });
         env = env.push(value.clone());

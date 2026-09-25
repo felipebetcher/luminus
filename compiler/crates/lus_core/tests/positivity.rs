@@ -10,7 +10,7 @@ use lus_core::error::CoreError;
 use lus_core::eval::Cx;
 use lus_core::ids::{CtorId, GlobalId, Mark, Origin, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Term, Unfold};
+use lus_core::term::{PiClass, Term, Unfold};
 use lus_core::testing::Builder;
 
 /// The rules as `lang.md` 2.4 words them.
@@ -788,7 +788,7 @@ fn the_error_stands_where_the_type_of_the_field_stands() {
     let ty = b.type_con(id);
     let x = b.binder(Mark::Many, "x", ty);
     let telescope = b.telescope(&[x]);
-    let field_ty = b.add_at(Term::Pi(telescope, nat_ty), Origin(7));
+    let field_ty = b.add_at(Term::Pi(telescope, nat_ty, PiClass::Computed), Origin(7));
     let name = b.name("f");
     let field = b.binder(Mark::Many, "f", field_ty);
     b.declare_ctor(id, "bad", &[field], &[]);

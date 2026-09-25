@@ -1067,7 +1067,7 @@ fn a_meta_is_a_function_of_every_bound_local_a_match_defined_ones_too() {
     let session = elab_lib::session(&[("main.lus", "")]);
     let mut ctx = Ctx::new(&session);
     let level = ctx.fresh_level();
-    let sort = Value::Sort(level);
+    let sort = Value::Sort(level, lus_core::term::SortClass::Any);
     let name_n = ctx.made_name("n");
     let n = ctx.push_bound(None, name_n, sort.clone(), Some(CoreMark::Many));
     // `p: n`, a type that mentions the local before it.
@@ -1092,7 +1092,7 @@ fn a_meta_is_a_function_of_every_bound_local_a_match_defined_ones_too() {
     // Its type is one `Pi` over the three, and it is closed: quoting it under
     // no binder is what says so.
     let ty = ctx.cx().metas().ty(*meta).cloned().expect("the type");
-    let Value::Pi(closure) = &ty else {
+    let Value::Pi(closure, _) = &ty else {
         panic!("the type of a meta with arguments is a `Pi`");
     };
     assert_eq!(ctx.cx().store().telescope_len(closure.telescope), 3);

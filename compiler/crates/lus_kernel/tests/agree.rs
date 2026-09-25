@@ -93,7 +93,7 @@ fn answers(cx: &Cx) -> CheckInfo {
                 .telescope(fix.telescope)
                 .unwrap_or(&[])
                 .iter()
-                .map(|binder| binder.mark)
+                .map(|binder| binder.mark_shim())
                 .collect(),
         };
         info.loop_marks.push(marks);
