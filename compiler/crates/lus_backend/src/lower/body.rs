@@ -35,7 +35,8 @@ use lus_core::check::memory::{Memory, memory_of};
 use lus_core::check::typing::type_of_at;
 use lus_core::error::MAX_DEPTH;
 use lus_core::eval::{Cx, close_body, eval, force};
-use lus_core::ids::{FixId, GlobalId, Ix, LetId, Lvl, Mark, MatchId, Name, Origin, TermId};
+use lus_core::ids::TermId;
+use lus_core::ids::{Class, FixId, GlobalId, Ix, LetId, Lvl, Mark, MatchId, Name, Origin};
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
@@ -2579,7 +2580,7 @@ impl<'a> Lowering<'a> {
     fn branch_body(
         &mut self,
         w: &mut Walk<'_>,
-        fields: &[(Lvl, Mark)],
+        fields: &[(Lvl, Class)],
         leaves: Option<Vec<ValueId>>,
         body: TermId,
         origin: Origin,
@@ -2612,7 +2613,7 @@ impl<'a> Lowering<'a> {
     fn field_leaves(
         &mut self,
         w: &mut Walk<'_>,
-        fields: &[(Lvl, Mark)],
+        fields: &[(Lvl, Class)],
         origin: Origin,
     ) -> Result<Vec<Vec<Ty>>, LowerError> {
         if !w.planning() {

@@ -2,8 +2,13 @@
 //! `lus_core::testing`.
 //!
 //! Each test builds the body of one definition as the elaborator would build
-//! it, runs [`check_body`] and reads what came back: the errors, and the marks
-//! the pass inferred for the bindings and for the state of the loops.
+//! it, runs [`check_body`] and reads what came back: the errors, and the
+//! classes the pass wrote for the bindings and for the state of the loops.
+//!
+//! Every variable counts at the class of its type (`lang.md` 1.3, rule 2):
+//! `Heap` is declared `1 Type` and `u64` is declared `* Type`, so a `Heap` is
+//! used exactly once and a `u64` any number of times. Nothing is written on
+//! a binder but `0` and `1` (`lang.md` 1.2).
 //!
 //! Every term a test asserts on is given an origin of its own, so that an
 //! error can be read as the line it would stand on.
@@ -17,7 +22,7 @@ use lus_core::ids::{CtorId, FixId, GlobalId, Ix, Mark, Name, Origin, TermId, Typ
 use lus_core::level::LevelGraph;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{
-    Binder, BranchData, FixData, FixKind, LetData, MatchData, Term, Unfold, Written,
+    Binder, BranchData, FixData, FixKind, LetData, MatchData, SortClass, Term, Unfold, Written,
 };
 use lus_core::testing::Builder;
 
@@ -138,62 +143,70 @@ fn fix_at(
 
 /// The types and the functions every test is written against. They stand for
 /// the parts of `memory.lus` and `effects.lus` the rules are about: a resource
-/// with no size, records over it, and functions that take it at each mark.
+/// with no size, records over it, and functions that take it at each class.
 struct Setup {
     b: Builder,
-    /// The type `Heap`, an axiom.
+    /// The type `Heap`, an axiom of `1 Type`.
     heap: TermId,
-    /// The type `u64`, an extern.
+    /// The type `u64`, an extern of `* Type`.
     num: TermId,
-    /// `Box = type { box(1 heap: Heap, * tag: u64); };`
+    /// `Box = type { box(heap: Heap, tag: u64); };`, of class `1`.
     boxed: TypeConId,
     box_of: CtorId,
     box_ty: TermId,
-    /// `Twin = type { twin(1 first: Heap, 1 spare: Heap); };`
+    /// `Twin = type { twin(first: Heap, spare: Heap); };`
     twin_ty: TermId,
-    /// `Opt = type { none; some(1 value: Heap); };`
+    /// `Opt = type { none; some(value: Heap); };`, of class `1`.
     opt: TypeConId,
     none: CtorId,
     some: CtorId,
     opt_ty: TermId,
-    /// `Two = type { one; two(* n: u64); };`, which is no subsingleton.
+    /// `Maybe = type (T: Type) { nothing; just(value: T); };`, of the class
+    /// of `T`.
+    maybe: TypeConId,
+    nothing: CtorId,
+    just: CtorId,
+    /// `Two = type { one; two(n: u64); };`, of class `*` and no subsingleton.
     two: TypeConId,
     one_of: CtorId,
     two_of: CtorId,
     two_ty: TermId,
-    /// `Unit = type { unit; };`, which is one.
+    /// `Unit = type { unit; };`, a subsingleton of class `0`.
     unit: TypeConId,
     unit_of: CtorId,
     unit_ty: TermId,
     /// `Empty = type { };`
     empty: TypeConId,
     empty_ty: TermId,
-    /// `keep: function(1 h: Heap) -> Heap;`
+    /// `keep: function(h: Heap) -> Heap;`
     keep: GlobalId,
-    /// `twice: function(* h: Heap) -> Heap;`
-    twice: GlobalId,
-    /// `box_up: function(1 h: Heap) -> Box;`
+    /// `pass: function(T: Type, x: T) -> T;`, whose `x` has the class of the
+    /// `T` of each call.
+    pass: GlobalId,
+    /// `box_up: function(h: Heap) -> Box;`
     box_up: GlobalId,
-    /// `ignore: function(h: Heap, * x: u64) -> u64;`, the first erased.
+    /// `spend: function(h: Heap) -> u64;`
+    spend: GlobalId,
+    /// `ignore: function(h: 0 Heap, x: u64) -> u64;`
     ignore: GlobalId,
-    /// `ignore_num: function(n: u64, * x: u64) -> u64;`, the first erased.
+    /// `ignore_num: function(n: 0 u64, x: u64) -> u64;`
     ignore_num: GlobalId,
-    /// `join: function(1 a: Heap, 1 b: Heap) -> Heap;`
+    /// `join: function(a: Heap, b: Heap) -> Heap;`
     join: GlobalId,
-    /// `plus: function(* a: u64, * b: u64) -> u64;`
+    /// `plus: function(a: u64, b: u64) -> u64;`
     plus: GlobalId,
-    /// `run_many: function(* f: function (* y: u64) -> Heap, * x: u64) -> Heap;`
+    /// `run_many: function(f: function (y: u64) -> Heap, x: u64) -> Heap;`
     run_many: GlobalId,
-    /// The same with the lambda at `1`.
+    /// The same with the lambda written `1`.
     run_one: GlobalId,
-    /// `join_opt: function(1 a: Opt, 1 b: Opt) -> Opt;`
+    /// `join_opt: function(a: Opt, b: Opt) -> Opt;`
     join_opt: GlobalId,
-    /// `lemma: function(* x: u64) -> u64;`, which a test marks erased.
+    /// `lemma: function(x: u64) -> u64;`, which a test marks erased.
     lemma: GlobalId,
-    /// `axiom Wrap: function (n: u64) -> Type;`, to write a type that holds a
-    /// term.
+    /// `axiom Wrap: function (n: 0 u64) -> Type;`, to write a type that holds
+    /// a term.
     wrap: GlobalId,
-    /// `drain: function(1 a: Heap, 1 b: Heap, * n: u64) -> Empty;`
+    /// `drain: function(a: Heap, b: Heap, n: u64) -> Empty;`
     drain: GlobalId,
     /// The same with one `Heap`.
     drain_one: GlobalId,
@@ -202,36 +215,45 @@ struct Setup {
 impl Setup {
     fn new() -> Setup {
         let mut b = Builder::new();
-        let sort = b.sort();
+        let sort = b.sort_of(SortClass::One);
         let heap_id = b.axiom("Heap", sort);
         let heap = b.global(heap_id);
-        let sort = b.sort();
+        let sort = b.sort_of(SortClass::Many);
         let num_id = b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
         let num = b.global(num_id);
         b.signature.builtins_mut().u64_type = Some(num_id);
 
         let boxed = b.declare_type("Box", &[], &[]);
         let box_ty = b.type_con(boxed);
-        let field = b.binder(Mark::One, "heap", heap);
-        let tag = b.binder(Mark::Many, "tag", num);
+        let field = b.written(Written::None, "heap", heap);
+        let tag = b.written(Written::None, "tag", num);
         let box_of = b.declare_ctor(boxed, "box", &[field, tag], &[]);
 
         let twin = b.declare_type("Twin", &[], &[]);
         let twin_ty = b.type_con(twin);
-        let first = b.binder(Mark::One, "first", heap);
-        let spare = b.binder(Mark::One, "spare", heap);
+        let first = b.written(Written::None, "first", heap);
+        let spare = b.written(Written::None, "spare", heap);
         let _twin_of = b.declare_ctor(twin, "twin", &[first, spare], &[]);
 
         let opt = b.declare_type("Opt", &[], &[]);
         let opt_ty = b.type_con(opt);
         let none = b.declare_ctor(opt, "none", &[], &[]);
-        let value = b.binder(Mark::One, "value", heap);
+        let value = b.written(Written::None, "value", heap);
         let some = b.declare_ctor(opt, "some", &[value], &[]);
+
+        let sort = b.sort();
+        let param = b.written(Written::None, "T", sort);
+        let maybe = b.declare_type("Maybe", &[param], &[]);
+        let nothing = b.declare_ctor(maybe, "nothing", &[], &[]);
+        // The field stands under the parameter: `T` is index 0.
+        let t_in_value = b.var(0);
+        let value = b.written(Written::None, "value", t_in_value);
+        let just = b.declare_ctor(maybe, "just", &[value], &[]);
 
         let two = b.declare_type("Two", &[], &[]);
         let two_ty = b.type_con(two);
         let one_of = b.declare_ctor(two, "one", &[], &[]);
-        let count = b.binder(Mark::Many, "n", num);
+        let count = b.written(Written::None, "n", num);
         let two_of = b.declare_ctor(two, "two", &[count], &[]);
 
         let unit = b.declare_type("Unit", &[], &[]);
@@ -241,25 +263,33 @@ impl Setup {
         let empty = b.declare_type("Empty", &[], &[]);
         let empty_ty = b.type_con(empty);
 
-        let binder = b.binder(Mark::One, "h", heap);
+        let binder = b.written(Written::None, "h", heap);
         let ty = b.pi(&[binder], heap);
         let keep = b.declare_global("keep", ty, None, Unfold::Transparent, GlobalKind::Extern);
 
-        let binder = b.binder(Mark::Many, "h", heap);
-        let ty = b.pi(&[binder], heap);
-        let twice = b.declare_global("twice", ty, None, Unfold::Transparent, GlobalKind::Extern);
+        let sort = b.sort();
+        let t = b.written(Written::None, "T", sort);
+        let t_in_x = b.var(0);
+        let x = b.written(Written::None, "x", t_in_x);
+        let t_in_result = b.var(1);
+        let ty = b.pi(&[t, x], t_in_result);
+        let pass = b.declare_global("pass", ty, None, Unfold::Transparent, GlobalKind::Extern);
 
-        let binder = b.binder(Mark::One, "h", heap);
+        let binder = b.written(Written::None, "h", heap);
         let ty = b.pi(&[binder], box_ty);
         let box_up = b.declare_global("box_up", ty, None, Unfold::Transparent, GlobalKind::Extern);
 
-        let shadow = b.binder(Mark::Erased, "h", heap);
-        let x = b.binder(Mark::Many, "x", num);
+        let binder = b.written(Written::None, "h", heap);
+        let ty = b.pi(&[binder], num);
+        let spend = b.declare_global("spend", ty, None, Unfold::Transparent, GlobalKind::Extern);
+
+        let shadow = b.written(Written::Ghost, "h", heap);
+        let x = b.written(Written::None, "x", num);
         let ty = b.pi(&[shadow, x], num);
         let ignore = b.declare_global("ignore", ty, None, Unfold::Transparent, GlobalKind::Extern);
 
-        let shadow = b.binder(Mark::Erased, "n", num);
-        let x = b.binder(Mark::Many, "x", num);
+        let shadow = b.written(Written::Ghost, "n", num);
+        let x = b.written(Written::None, "x", num);
         let ty = b.pi(&[shadow, x], num);
         let ignore_num = b.declare_global(
             "ignore_num",
@@ -269,20 +299,20 @@ impl Setup {
             GlobalKind::Extern,
         );
 
-        let left = b.binder(Mark::One, "a", heap);
-        let right = b.binder(Mark::One, "b", heap);
+        let left = b.written(Written::None, "a", heap);
+        let right = b.written(Written::None, "b", heap);
         let ty = b.pi(&[left, right], heap);
         let join = b.declare_global("join", ty, None, Unfold::Transparent, GlobalKind::Extern);
 
-        let left = b.binder(Mark::Many, "a", num);
-        let right = b.binder(Mark::Many, "b", num);
+        let left = b.written(Written::None, "a", num);
+        let right = b.written(Written::None, "b", num);
         let ty = b.pi(&[left, right], num);
         let plus = b.declare_global("plus", ty, None, Unfold::Transparent, GlobalKind::Extern);
 
-        let y = b.binder(Mark::Many, "y", num);
+        let y = b.written(Written::None, "y", num);
         let lambda_ty = b.pi(&[y], heap);
-        let f = b.binder(Mark::Many, "f", lambda_ty);
-        let x = b.binder(Mark::Many, "x", num);
+        let f = b.written(Written::None, "f", lambda_ty);
+        let x = b.written(Written::None, "x", num);
         let ty = b.pi(&[f, x], heap);
         let run_many = b.declare_global(
             "run_many",
@@ -291,14 +321,14 @@ impl Setup {
             Unfold::Transparent,
             GlobalKind::Extern,
         );
-        let f = b.binder(Mark::One, "f", lambda_ty);
-        let x = b.binder(Mark::Many, "x", num);
+        let f = b.written(Written::Once, "f", lambda_ty);
+        let x = b.written(Written::None, "x", num);
         let ty = b.pi(&[f, x], heap);
         let run_one =
             b.declare_global("run_one", ty, None, Unfold::Transparent, GlobalKind::Extern);
 
-        let left = b.binder(Mark::One, "a", opt_ty);
-        let right = b.binder(Mark::One, "b", opt_ty);
+        let left = b.written(Written::None, "a", opt_ty);
+        let right = b.written(Written::None, "b", opt_ty);
         let ty = b.pi(&[left, right], opt_ty);
         let join_opt = b.declare_global(
             "join_opt",
@@ -308,22 +338,22 @@ impl Setup {
             GlobalKind::Extern,
         );
 
-        let x = b.binder(Mark::Many, "x", num);
+        let x = b.written(Written::None, "x", num);
         let ty = b.pi(&[x], num);
         let lemma = b.declare_global("lemma", ty, None, Unfold::Transparent, GlobalKind::Def);
 
-        let n = b.binder(Mark::Erased, "n", num);
+        let n = b.written(Written::Ghost, "n", num);
         let sort = b.sort();
         let ty = b.pi(&[n], sort);
         let wrap = b.axiom("Wrap", ty);
 
-        let left = b.binder(Mark::One, "a", heap);
-        let right = b.binder(Mark::One, "b", heap);
-        let fuel = b.binder(Mark::Many, "n", num);
+        let left = b.written(Written::None, "a", heap);
+        let right = b.written(Written::None, "b", heap);
+        let fuel = b.written(Written::None, "n", num);
         let ty = b.pi(&[left, right, fuel], empty_ty);
         let drain = b.declare_global("drain", ty, None, Unfold::Transparent, GlobalKind::Extern);
-        let left = b.binder(Mark::One, "a", heap);
-        let fuel = b.binder(Mark::Many, "n", num);
+        let left = b.written(Written::None, "a", heap);
+        let fuel = b.written(Written::None, "n", num);
         let ty = b.pi(&[left, fuel], empty_ty);
         let drain_one = b.declare_global(
             "drain_one",
@@ -345,6 +375,9 @@ impl Setup {
             none,
             some,
             opt_ty,
+            maybe,
+            nothing,
+            just,
             two,
             one_of,
             two_of,
@@ -355,8 +388,9 @@ impl Setup {
             empty,
             empty_ty,
             keep,
-            twice,
+            pass,
             box_up,
+            spend,
             ignore,
             ignore_num,
             join,
@@ -379,6 +413,12 @@ impl Setup {
             _ => panic!("the fixture holds `Heap` as a global"),
         };
         global_at(&mut self.b, id, origin)
+    }
+
+    /// `Maybe(arg)`.
+    fn maybe_of(&mut self, arg: TermId) -> TermId {
+        let head = self.b.type_con(self.maybe);
+        self.b.app(head, &[arg])
     }
 }
 
@@ -418,12 +458,12 @@ impl Run {
         Datum::Path(base, fields)
     }
 
-    /// The mark the pass inferred for the first `Let` of the body.
+    /// The class the pass wrote for a `Let` of the body, as its mark.
     fn let_mark(&self, at: u32) -> Option<Mark> {
         self.info.let_marks.get(at as usize).copied()
     }
 
-    /// The marks the pass inferred for the state of one loop.
+    /// The classes the pass wrote for the state of one loop, as marks.
     fn loop_marks(&self, id: FixId) -> Vec<Mark> {
         self.info
             .loop_marks
@@ -461,7 +501,7 @@ fn shows<'a>(error: &'a UsageError, key: &str) -> &'a Datum {
 #[test]
 fn an_owned_name_used_once_is_what_its_binder_asks_for() {
     let mut s = Setup::new();
-    let h = s.b.binder(Mark::One, "h", s.heap);
+    let h = s.b.written(Written::None, "h", s.heap);
     let use_once = var(&mut s.b, 0, 2);
     let body = call(&mut s.b, s.keep, &[use_once]);
     let body = s.b.lam(&[h], body);
@@ -472,7 +512,7 @@ fn an_owned_name_used_once_is_what_its_binder_asks_for() {
 #[test]
 fn an_owned_name_used_twice_is_refused_at_the_second_use() {
     let mut s = Setup::new();
-    let h = s.b.binder(Mark::One, "h", s.heap);
+    let h = s.b.written(Written::None, "h", s.heap);
     let first = var(&mut s.b, 0, 2);
     let second = var(&mut s.b, 0, 3);
     let body = call(&mut s.b, s.join, &[first, second]);
@@ -493,7 +533,7 @@ fn an_owned_name_used_twice_is_refused_at_the_second_use() {
 #[test]
 fn a_use_in_the_value_of_a_binding_is_the_first_of_the_two() {
     let mut s = Setup::new();
-    let h = s.b.binder(Mark::One, "h", s.heap);
+    let h = s.b.written(Written::None, "h", s.heap);
     // y = keep(h); join(y, h)
     let taken = var(&mut s.b, 0, 60);
     let value = call(&mut s.b, s.keep, &[taken]);
@@ -517,8 +557,8 @@ fn a_use_in_the_value_of_a_binding_is_the_first_of_the_two() {
 fn an_owned_name_that_nothing_uses_is_refused_at_its_binder() {
     let mut s = Setup::new();
     let ty = s.heap_at(10);
-    let spare = s.b.binder(Mark::One, "spare", ty);
-    let h = s.b.binder(Mark::One, "h", s.heap);
+    let spare = s.b.written(Written::None, "spare", ty);
+    let h = s.b.written(Written::None, "h", s.heap);
     let body = var(&mut s.b, 1, 2);
     let body = s.b.lam(&[h, spare], body);
     let mut run = Run::of(s);
@@ -530,27 +570,40 @@ fn an_owned_name_that_nothing_uses_is_refused_at_its_binder() {
     assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
 }
 
+/// `pass(T, x)` counts `x` at the class `T` has at the call (`lang.md` 1.3,
+/// rule 2): at `T = Heap` an owned name is used once, at `T = Unit` it is
+/// not used at all, and at `T = u64` it stands where it may be copied.
 #[test]
-fn an_owned_name_at_a_copyable_parameter_is_already_too_many() {
-    let mut s = Setup::new();
-    let h = s.b.binder(Mark::One, "h", s.heap);
-    let head = s.b.global(s.twice);
-    let use_once = var(&mut s.b, 0, 2);
-    let body = app_at(&mut s.b, 3, head, &[use_once]);
-    let body = s.b.lam(&[h], body);
-    let mut run = Run::of(s);
-    let errors = run.errors(body);
-    let error = only(&errors);
-    refused(error, CheckCode::Usage, 2, None);
-    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
+fn an_argument_counts_at_the_class_of_its_binder_at_the_instance() {
+    let passed = |pick: fn(&Setup) -> TermId| {
+        let mut s = Setup::new();
+        let ty = s.heap_at(10);
+        let h = s.b.written(Written::None, "h", ty);
+        let at = pick(&s);
+        let use_once = var(&mut s.b, 0, 2);
+        let body = call(&mut s.b, s.pass, &[at, use_once]);
+        let body = s.b.lam(&[h], body);
+        let mut run = Run::of(s);
+        run.errors(body)
+    };
+    assert_eq!(passed(|s| s.heap), Vec::new());
+    let errors = passed(|s| s.unit_ty);
+    refused(only(&errors), CheckCode::Usage, 10, None);
+    assert_eq!(shows(only(&errors), "count"), &Datum::Text("0 times"));
+    let errors = passed(|s| s.num);
+    refused(only(&errors), CheckCode::Usage, 2, None);
+    assert_eq!(
+        shows(only(&errors), "count"),
+        &Datum::Text("more than once")
+    );
 }
 
 #[test]
 fn an_owned_name_at_an_erased_parameter_is_not_used_at_all() {
     let mut s = Setup::new();
     let ty = s.heap_at(10);
-    let h = s.b.binder(Mark::One, "h", ty);
-    let x = s.b.binder(Mark::Many, "x", s.num);
+    let h = s.b.written(Written::None, "h", ty);
+    let x = s.b.written(Written::None, "x", s.num);
     let shadow = var(&mut s.b, 1, 2);
     let count = var(&mut s.b, 0, 3);
     let body = call(&mut s.b, s.ignore, &[shadow, count]);
@@ -561,12 +614,63 @@ fn an_owned_name_at_an_erased_parameter_is_not_used_at_all() {
     assert_eq!(shows(only(&errors), "count"), &Datum::Text("0 times"));
 }
 
+/// `1 x: u64` is a copyable value this binder consumes once (`lang.md` 1.2):
+/// it counts at `1`, so a second use is refused.
+#[test]
+fn a_copyable_value_written_one_is_used_exactly_once() {
+    let mut s = Setup::new();
+    let x = s.b.written(Written::Once, "x", s.num);
+    let first = var(&mut s.b, 0, 2);
+    let second = var(&mut s.b, 0, 3);
+    let body = call(&mut s.b, s.plus, &[first, second]);
+    let body = s.b.lam(&[x], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 3, None);
+    assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::One));
+    assert_eq!(error.error.related, vec![(Origin(2), "first use")]);
+}
+
+/// `x: T` has the class the sort of `T` says (`lang.md` 1.3, rule 2): under
+/// `T: * Type` it may be used twice, and under bare `Type` its class is not
+/// known and counts as `1`.
+#[test]
+fn a_variable_of_a_type_variable_counts_at_the_class_of_its_sort() {
+    let used_twice = |class: SortClass| {
+        let mut s = Setup::new();
+        let sort = s.b.sort_of(class);
+        let t = s.b.written(Written::None, "T", sort);
+        let t_in_x = s.b.var(0);
+        let x = s.b.written(Written::None, "x", t_in_x);
+        // pass(T, x) twice, joined as two `u64`s: the shape is what is counted.
+        let t_here = s.b.var(1);
+        let first = var(&mut s.b, 0, 2);
+        let left = call(&mut s.b, s.pass, &[t_here, first]);
+        let t_here = s.b.var(1);
+        let second = var(&mut s.b, 0, 3);
+        let right = call(&mut s.b, s.pass, &[t_here, second]);
+        let body = call(&mut s.b, s.plus, &[left, right]);
+        let body = s.b.lam(&[t, x], body);
+        let mut run = Run::of(s);
+        run.errors(body)
+    };
+    assert_eq!(used_twice(SortClass::Many), Vec::new());
+    for class in [SortClass::Any, SortClass::One] {
+        let errors = used_twice(class);
+        refused(only(&errors), CheckCode::Usage, 3, None);
+    }
+    // Under `0 Type` the value is erased, and `pass` takes it at the class
+    // of `T`, which is `0` too: nothing is used.
+    assert_eq!(used_twice(SortClass::Zero), Vec::new());
+}
+
 // ---- paths -------------------------------------------------------------------
 
 #[test]
 fn a_copyable_field_that_no_path_reaches_is_no_error() {
     let mut s = Setup::new();
-    let boxed = s.b.binder(Mark::One, "b", s.box_ty);
+    let boxed = s.b.written(Written::None, "b", s.box_ty);
     let base = var(&mut s.b, 0, 2);
     let body = proj_at(&mut s.b, 2, base, 0, "heap");
     let body = s.b.lam(&[boxed], body);
@@ -586,7 +690,7 @@ fn an_owned_field_that_no_path_reaches_is_refused_at_the_binder() {
         };
         s.b.add_at(Term::TypeCon(id), Origin(10))
     };
-    let twin = s.b.binder(Mark::One, "t", ty);
+    let twin = s.b.written(Written::None, "t", ty);
     let base = var(&mut s.b, 0, 2);
     let body = proj_at(&mut s.b, 2, base, 0, "first");
     let body = s.b.lam(&[twin], body);
@@ -602,7 +706,7 @@ fn an_owned_field_that_no_path_reaches_is_refused_at_the_binder() {
 #[test]
 fn a_field_moved_out_and_put_back_is_used_once() {
     let mut s = Setup::new();
-    let boxed = s.b.binder(Mark::One, "b", s.box_ty);
+    let boxed = s.b.written(Written::None, "b", s.box_ty);
     // p = b.heap; box(p, b.tag);
     let base = var(&mut s.b, 0, 2);
     let moved = proj_at(&mut s.b, 2, base, 0, "heap");
@@ -621,7 +725,7 @@ fn a_field_moved_out_and_put_back_is_used_once() {
 #[test]
 fn a_field_moved_out_and_then_the_whole_record_is_the_path_twice() {
     let mut s = Setup::new();
-    let boxed = s.b.binder(Mark::One, "b", s.box_ty);
+    let boxed = s.b.written(Written::None, "b", s.box_ty);
     let base = var(&mut s.b, 0, 2);
     let moved = proj_at(&mut s.b, 2, base, 0, "heap");
     let whole = var(&mut s.b, 0, 3);
@@ -642,12 +746,15 @@ fn a_field_moved_out_and_then_the_whole_record_is_the_path_twice() {
 
 // ---- bindings ----------------------------------------------------------------
 
+/// A binding has the class of its type (`lang.md` 1.2): an owned binding
+/// that nothing uses is refused at the binding, and its value still runs
+/// once, so the `h` it takes is used.
 #[test]
-fn a_binding_that_nothing_uses_is_erased_and_counts_nothing_in_its_value() {
+fn an_owned_binding_that_nothing_uses_is_refused_at_the_binding() {
     let mut s = Setup::new();
     let ty = s.heap_at(10);
-    let h = s.b.binder(Mark::One, "h", ty);
-    let x = s.b.binder(Mark::Many, "x", s.num);
+    let h = s.b.written(Written::None, "h", ty);
+    let x = s.b.written(Written::None, "x", s.num);
     let taken = var(&mut s.b, 1, 2);
     let value = call(&mut s.b, s.keep, &[taken]);
     let rest = var(&mut s.b, 1, 3);
@@ -655,15 +762,55 @@ fn a_binding_that_nothing_uses_is_erased_and_counts_nothing_in_its_value() {
     let body = s.b.lam(&[h, x], body);
     let mut run = Run::of(s);
     let errors = run.errors(body);
-    refused(only(&errors), CheckCode::Usage, 10, None);
+    refused(only(&errors), CheckCode::Usage, 4, None);
+    let path = run.path("unused", &[]);
+    assert_eq!(shows(only(&errors), "path"), &path);
     assert_eq!(shows(only(&errors), "count"), &Datum::Text("0 times"));
+    assert_eq!(run.let_mark(0), Some(Mark::One));
+}
+
+/// A copyable binding that nothing uses is no error, and a binding written
+/// `0` is erased: its value counts nothing (`lang.md` 1.3, rule 1).
+#[test]
+fn a_binding_counts_its_value_by_its_class() {
+    let mut s = Setup::new();
+    let ty = s.heap_at(10);
+    let h = s.b.written(Written::None, "h", ty);
+    let x = s.b.written(Written::None, "x", s.num);
+    // n = plus(x, x); m: 0 Heap = keep(h); x
+    let first = var(&mut s.b, 0, 2);
+    let second = var(&mut s.b, 0, 3);
+    let sum = call(&mut s.b, s.plus, &[first, second]);
+    let taken = var(&mut s.b, 2, 4);
+    let kept = call(&mut s.b, s.keep, &[taken]);
+    let rest = var(&mut s.b, 2, 5);
+    let name = s.b.name("m");
+    let id = s.b.store.add_let(LetData {
+        name,
+        ty: s.heap,
+        written: Written::Ghost,
+        twin_of: None,
+        value: kept,
+        body: rest,
+    });
+    let inner = s.b.add_at(Term::Let(id), Origin(51));
+    let body = let_at(&mut s.b, 50, "n", s.num, sum, inner);
+    let body = s.b.lam(&[h, x], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    // `h` is only in the value of `m`, which is erased, so it is never used.
+    refused(only(&errors), CheckCode::Usage, 10, None);
+    let path = run.path("h", &[]);
+    assert_eq!(shows(only(&errors), "path"), &path);
+    // `m` is the first `Let` written and `n` the second.
     assert_eq!(run.let_mark(0), Some(Mark::Erased));
+    assert_eq!(run.let_mark(1), Some(Mark::Many));
 }
 
 #[test]
 fn a_binding_used_once_is_owned_and_its_value_is_counted_once() {
     let mut s = Setup::new();
-    let h = s.b.binder(Mark::One, "h", s.heap);
+    let h = s.b.written(Written::None, "h", s.heap);
     let taken = var(&mut s.b, 0, 2);
     let value = call(&mut s.b, s.keep, &[taken]);
     let rest = var(&mut s.b, 0, 3);
@@ -674,10 +821,13 @@ fn a_binding_used_once_is_owned_and_its_value_is_counted_once() {
     assert_eq!(run.let_mark(0), Some(Mark::One));
 }
 
+/// An owned binding used twice is refused at its second use, as a parameter
+/// is. Its value runs once where it is written, so the `h` it reads is used
+/// once.
 #[test]
-fn a_binding_used_twice_is_copyable_and_its_value_runs_many_times() {
+fn an_owned_binding_used_twice_is_refused_and_its_value_is_counted_once() {
     let mut s = Setup::new();
-    let h = s.b.binder(Mark::One, "h", s.heap);
+    let h = s.b.written(Written::None, "h", s.heap);
     let value = var(&mut s.b, 0, 2);
     let first = var(&mut s.b, 0, 3);
     let second = var(&mut s.b, 0, 4);
@@ -687,15 +837,31 @@ fn a_binding_used_twice_is_copyable_and_its_value_runs_many_times() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    // The value of the binding is `h` itself, so `h` is read where `held` is
-    // read: the error stands at the second use of the name, names the first,
-    // and names the binding that asked for many uses.
     refused(error, CheckCode::Usage, 4, None);
+    let path = run.path("held", &[]);
+    assert_eq!(shows(error, "path"), &path);
+    assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::One));
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
-    assert_eq!(
-        error.error.related,
-        vec![(Origin(3), "first use"), (Origin(5), "the binding")]
-    );
+    assert_eq!(error.error.related, vec![(Origin(3), "first use")]);
+    assert_eq!(run.let_mark(0), Some(Mark::One));
+}
+
+/// A copyable binding may be used twice, and its value still runs once: the
+/// owned `h` it consumes is used once.
+#[test]
+fn a_copyable_binding_used_twice_runs_its_value_once() {
+    let mut s = Setup::new();
+    let h = s.b.written(Written::None, "h", s.heap);
+    // n = spend(h); plus(n, n)
+    let taken = var(&mut s.b, 0, 2);
+    let value = call(&mut s.b, s.spend, &[taken]);
+    let first = var(&mut s.b, 0, 3);
+    let second = var(&mut s.b, 0, 4);
+    let rest = call(&mut s.b, s.plus, &[first, second]);
+    let body = let_at(&mut s.b, 5, "n", s.num, value, rest);
+    let body = s.b.lam(&[h], body);
+    let mut run = Run::of(s);
+    assert_eq!(run.errors(body), Vec::new());
     assert_eq!(run.let_mark(0), Some(Mark::Many));
 }
 
@@ -704,8 +870,8 @@ fn a_binding_used_twice_is_copyable_and_its_value_runs_many_times() {
 #[test]
 fn branches_that_disagree_on_an_owned_name_are_refused_where_it_is_not_used() {
     let mut s = Setup::new();
-    let h = s.b.binder(Mark::One, "h", s.heap);
-    let d = s.b.binder(Mark::Many, "d", s.two_ty);
+    let h = s.b.written(Written::None, "h", s.heap);
+    let d = s.b.written(Written::None, "d", s.two_ty);
     let taken = var(&mut s.b, 1, 2);
     let head = s.b.ctor(s.some);
     let used = app_at(&mut s.b, 20, head, &[taken]);
@@ -746,8 +912,8 @@ fn branches_that_disagree_on_an_owned_name_are_refused_where_it_is_not_used() {
 fn an_empty_match_agrees_with_any_usage() {
     let mut s = Setup::new();
     let ty = s.heap_at(10);
-    let h = s.b.binder(Mark::One, "h", ty);
-    let nothing = s.b.binder(Mark::Many, "e", s.empty_ty);
+    let h = s.b.written(Written::None, "h", ty);
+    let nothing = s.b.written(Written::None, "e", s.empty_ty);
     let scrutinee = var(&mut s.b, 0, 2);
     let body = match_at(&mut s.b, 30, scrutinee, Some(s.empty), s.heap, &[], None);
     let body = s.b.lam(&[h, nothing], body);
@@ -767,7 +933,7 @@ fn an_underscore_catch_all_on_an_owned_scrutinee_never_uses_it() {
         };
         s.b.add_at(Term::TypeCon(id), Origin(10))
     };
-    let opt = s.b.binder(Mark::One, "o", ty);
+    let opt = s.b.written(Written::None, "o", ty);
     let scrutinee = var(&mut s.b, 0, 2);
     let default = s.b.add_at(Term::Ctor(s.none), Origin(21));
     let body = match_at(
@@ -786,18 +952,21 @@ fn an_underscore_catch_all_on_an_owned_scrutinee_never_uses_it() {
     assert_eq!(shows(only(&errors), "count"), &Datum::Text("0 times"));
 }
 
+/// `Maybe(u64)` is copyable, so a catch-all that drops it is no error.
 #[test]
 fn an_underscore_catch_all_on_a_copyable_scrutinee_is_no_error() {
     let mut s = Setup::new();
-    let opt = s.b.binder(Mark::Many, "o", s.opt_ty);
+    let num = s.num;
+    let ty = s.maybe_of(num);
+    let opt = s.b.written(Written::None, "o", ty);
     let scrutinee = var(&mut s.b, 0, 2);
-    let default = s.b.add_at(Term::Ctor(s.none), Origin(21));
+    let default = s.b.add_at(Term::Ctor(s.nothing), Origin(21));
     let body = match_at(
         &mut s.b,
         30,
         scrutinee,
-        Some(s.opt),
-        s.opt_ty,
+        Some(s.maybe),
+        ty,
         &[],
         Some(default),
     );
@@ -809,7 +978,7 @@ fn an_underscore_catch_all_on_a_copyable_scrutinee_is_no_error() {
 #[test]
 fn a_catch_all_with_a_name_is_a_use_of_the_scrutinee() {
     let mut s = Setup::new();
-    let opt = s.b.binder(Mark::One, "o", s.opt_ty);
+    let opt = s.b.written(Written::None, "o", s.opt_ty);
     let scrutinee = var(&mut s.b, 0, 2);
     // The elaborator writes the name as a `Let` of the scrutinee.
     let value = var(&mut s.b, 0, 3);
@@ -829,55 +998,67 @@ fn a_catch_all_with_a_name_is_a_use_of_the_scrutinee() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    // `other` is used twice, so its value, the scrutinee, is needed many
-    // times, and the binding says so. The error stands at the use of `other`,
-    // which is what the source has: the `Let` is what the elaborator wrote for
-    // the catch-all (`lang.md` 2.6).
+    // `other` is an `Opt`, owned, and used twice. Its value, the scrutinee,
+    // is read once where the catch-all stands (`lang.md` 2.6).
     refused(error, CheckCode::Usage, 4, None);
+    let path = run.path("other", &[]);
+    assert_eq!(shows(error, "path"), &path);
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
-    assert_eq!(error.error.related, vec![(Origin(21), "the binding")]);
 }
 
+/// `match o { nothing => x, just(value) => x }` on `o: Maybe(T)`: the field
+/// comes in at its class at the instance (`lang.md` 1.3, rule 2), so at
+/// `T = u64` it may be dropped and at `T = Heap` it may not.
 #[test]
-fn the_fields_of_a_branch_come_in_at_the_mark_of_the_scrutinee() {
-    let mut s = Setup::new();
-    // A copyable scrutinee gives copyable fields (`lang.md` 2.4), so the owned
-    // field of `some` may be dropped here.
-    let opt = s.b.binder(Mark::Many, "o", s.opt_ty);
-    let x = s.b.binder(Mark::Many, "x", s.num);
-    let scrutinee = var(&mut s.b, 1, 2);
-    let missing = var(&mut s.b, 0, 3);
-    let dropped = var(&mut s.b, 1, 4);
-    let body = match_at(
-        &mut s.b,
-        30,
-        scrutinee,
-        Some(s.opt),
-        s.num,
-        &[
-            Case {
-                ctor: Some(s.none),
-                names: &[],
-                body: missing,
-            },
-            Case {
-                ctor: Some(s.some),
-                names: &["value"],
-                body: dropped,
-            },
-        ],
-        None,
-    );
-    let body = s.b.lam(&[opt, x], body);
-    let mut run = Run::of(s);
-    assert_eq!(run.errors(body), Vec::new());
+fn the_fields_of_a_branch_come_in_at_the_class_of_the_instance() {
+    let dropped = |pick: fn(&Setup) -> TermId| {
+        let mut s = Setup::new();
+        let arg = pick(&s);
+        let ty = s.maybe_of(arg);
+        let opt = s.b.written(Written::None, "o", ty);
+        let x = s.b.written(Written::None, "x", s.num);
+        let scrutinee = var(&mut s.b, 1, 2);
+        let missing = var(&mut s.b, 0, 3);
+        let dropped = var(&mut s.b, 1, 4);
+        let body = match_at(
+            &mut s.b,
+            30,
+            scrutinee,
+            Some(s.maybe),
+            s.num,
+            &[
+                Case {
+                    ctor: Some(s.nothing),
+                    names: &[],
+                    body: missing,
+                },
+                Case {
+                    ctor: Some(s.just),
+                    names: &["value"],
+                    body: dropped,
+                },
+            ],
+            None,
+        );
+        let body = s.b.lam(&[opt, x], body);
+        let mut run = Run::of(s);
+        let errors = run.errors(body);
+        let path = run.path("value", &[]);
+        (errors, path)
+    };
+    let (errors, _) = dropped(|s| s.num);
+    assert_eq!(errors, Vec::new());
+    let (errors, path) = dropped(|s| s.heap);
+    refused(only(&errors), CheckCode::Usage, 30, None);
+    assert_eq!(shows(only(&errors), "path"), &path);
+    assert_eq!(shows(only(&errors), "count"), &Datum::Text("0 times"));
 }
 
 #[test]
 fn a_field_that_a_branch_binds_and_drops_is_refused_at_the_match() {
     let mut s = Setup::new();
-    let opt = s.b.binder(Mark::One, "o", s.opt_ty);
-    let x = s.b.binder(Mark::Many, "x", s.num);
+    let opt = s.b.written(Written::None, "o", s.opt_ty);
+    let x = s.b.written(Written::None, "x", s.num);
     let scrutinee = var(&mut s.b, 1, 2);
     let plain = var(&mut s.b, 0, 3);
     // The `some` branch stands under its field, so `x` is one further in.
@@ -918,7 +1099,7 @@ fn a_field_that_a_branch_binds_and_drops_is_refused_at_the_match() {
 fn a_match_on_a_binding_takes_it_apart_at_the_scale_it_stands_at() {
     let mut s = Setup::new();
     // held = box_up(h); match held { box(f, t) => keep(f) };
-    let h = s.b.binder(Mark::One, "h", s.heap);
+    let h = s.b.written(Written::None, "h", s.heap);
     let taken = var(&mut s.b, 0, 2);
     let value = call(&mut s.b, s.box_up, &[taken]);
     let scrutinee = var(&mut s.b, 0, 3);
@@ -940,27 +1121,26 @@ fn a_match_on_a_binding_takes_it_apart_at_the_scale_it_stands_at() {
     let body = let_at(&mut s.b, 50, "held", s.box_ty, value, inner);
     let body = s.b.lam(&[h], body);
     let mut run = Run::of(s);
-    // A binding has no mark of its own yet, so nothing here is a `match` on an
-    // erased value. Its owned field is used once and its `*` field is not
-    // used, so it is `1` and the owned field arrives owned (`lang.md` 2.6).
+    // A `Box` is owned. Taking it apart is its one use; its owned field is
+    // used once and its copyable field is not used (`lang.md` 2.6).
     assert_eq!(run.errors(body), Vec::new());
     assert_eq!(run.let_mark(0), Some(Mark::One));
 }
 
-/// The owned field of a binding with no mark yet, read in a `*` position, is
-/// a path of the binding read more than once: the binding is `*`, and the
-/// owned `h` in its value is what fails. The error names the binding and the
-/// use of the field that asked for `*` (`lang.md` 1.2 and 2.6).
+/// The owned field of a binding, used twice, is refused at its second use:
+/// the field has the class of its type, whatever binds the value it comes
+/// from (`lang.md` 1.2 and 2.6).
 #[test]
-fn a_match_on_a_binding_whose_owned_field_is_read_many_times_makes_it_many() {
+fn an_owned_field_of_a_binding_used_twice_is_refused_at_the_second_use() {
     let mut s = Setup::new();
-    // held = box_up(h); match held { box(f, t) => twice(f) };
-    let h = s.b.binder(Mark::One, "h", s.heap);
+    // held = box_up(h); match held { box(f, t) => join(f, f) };
+    let h = s.b.written(Written::None, "h", s.heap);
     let taken = var(&mut s.b, 0, 2);
     let value = call(&mut s.b, s.box_up, &[taken]);
     let scrutinee = var(&mut s.b, 0, 3);
     let field = var(&mut s.b, 1, 4);
-    let used = call(&mut s.b, s.twice, &[field]);
+    let again = var(&mut s.b, 1, 5);
+    let used = call(&mut s.b, s.join, &[field, again]);
     let inner = match_at(
         &mut s.b,
         30,
@@ -979,26 +1159,21 @@ fn a_match_on_a_binding_whose_owned_field_is_read_many_times_makes_it_many() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 2, None);
-    let path = run.path("h", &[]);
+    refused(error, CheckCode::Usage, 5, None);
+    let path = run.path("f", &[]);
     assert_eq!(shows(error, "path"), &path);
-    assert_eq!(
-        error.error.related,
-        vec![(Origin(50), "the binding"), (Origin(4), "the field")]
-    );
-    assert_eq!(run.let_mark(0), Some(Mark::Many));
+    assert_eq!(error.error.related, vec![(Origin(4), "first use")]);
+    assert_eq!(run.let_mark(0), Some(Mark::One));
 }
 
-/// `held` has no mark yet, so the fields its pattern binds are paths of it
-/// (`lang.md` 2.6). The owned field `f` is left unused, which makes `held`
-/// `*`, and its value is then needed many times: the owned `h` inside it is
-/// what fails, and the error names the binding and the `match` that dropped
-/// the field (`lang.md` 1.2).
+/// The owned field `f` of a binding is left unused by the branch that binds
+/// it, which is refused at the `match` (`lang.md` 2.6). The binding itself is
+/// used once, by the `match`, and its value once.
 #[test]
-fn a_match_on_a_binding_that_drops_an_owned_field_needs_its_value_many_times() {
+fn a_match_on_a_binding_that_drops_an_owned_field_is_refused_at_the_match() {
     let mut s = Setup::new();
-    let h = s.b.binder(Mark::One, "h", s.heap);
-    let x = s.b.binder(Mark::Many, "x", s.num);
+    let h = s.b.written(Written::None, "h", s.heap);
+    let x = s.b.written(Written::None, "x", s.num);
     let taken = var(&mut s.b, 1, 2);
     let value = call(&mut s.b, s.box_up, &[taken]);
     // The branch stands under the binding and its two fields, so `x` is
@@ -1025,24 +1200,20 @@ fn a_match_on_a_binding_that_drops_an_owned_field_needs_its_value_many_times() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 2, None);
-    let path = run.path("h", &[]);
+    refused(error, CheckCode::Usage, 30, None);
+    let path = run.path("f", &[]);
     assert_eq!(shows(only(&errors), "path"), &path);
-    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
-    assert_eq!(
-        error.error.related,
-        vec![(Origin(50), "the binding"), (Origin(30), "the field")]
-    );
-    assert_eq!(run.let_mark(0), Some(Mark::Many));
+    assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
+    assert_eq!(run.let_mark(0), Some(Mark::One));
 }
 
 #[test]
-fn a_tuple_taken_apart_brings_its_fields_in_at_their_marks() {
+fn a_tuple_taken_apart_brings_its_fields_in_at_their_classes() {
     let mut s = Setup::new();
-    let a = s.b.binder(Mark::One, "a", s.heap);
-    let b = s.b.binder(Mark::One, "b", s.heap);
+    let a = s.b.written(Written::None, "a", s.heap);
+    let b = s.b.written(Written::None, "b", s.heap);
     let held_ty = s.b.tuple_ty(&[a, b]);
-    let held = s.b.binder(Mark::One, "held", held_ty);
+    let held = s.b.written(Written::None, "held", held_ty);
     let scrutinee = var(&mut s.b, 0, 2);
     let left = var(&mut s.b, 1, 3);
     let right = var(&mut s.b, 0, 4);
@@ -1068,10 +1239,10 @@ fn a_tuple_taken_apart_brings_its_fields_in_at_their_marks() {
 #[test]
 fn a_tuple_field_that_a_pattern_binding_drops_is_refused_at_the_binding() {
     let mut s = Setup::new();
-    let a = s.b.binder(Mark::One, "a", s.heap);
-    let b = s.b.binder(Mark::One, "b", s.heap);
+    let a = s.b.written(Written::None, "a", s.heap);
+    let b = s.b.written(Written::None, "b", s.heap);
     let held_ty = s.b.tuple_ty(&[a, b]);
-    let held = s.b.binder(Mark::One, "held", held_ty);
+    let held = s.b.written(Written::None, "held", held_ty);
     let scrutinee = var(&mut s.b, 0, 2);
     let left = var(&mut s.b, 1, 3);
     let body = match_at(
@@ -1129,9 +1300,9 @@ fn neutral_block(s: &mut Setup, name: &str, ty: TermId, value: TermId, ix: u32) 
 #[test]
 fn a_branch_control_never_gets_past_still_gives_up_a_double_use() {
     let mut s = Setup::new();
-    let w = s.b.binder(Mark::One, "w", s.heap);
-    let x = s.b.binder(Mark::Many, "x", s.num);
-    let d = s.b.binder(Mark::Many, "d", s.two_ty);
+    let w = s.b.written(Written::None, "w", s.heap);
+    let x = s.b.written(Written::None, "x", s.num);
+    let d = s.b.written(Written::None, "d", s.two_ty);
     let lost = neutral_branch(&mut s, 2);
     // The `two(n)` branch stands under its field, so `w` is index 3 there.
     let kept = var(&mut s.b, 3, 20);
@@ -1171,9 +1342,9 @@ fn a_branch_control_never_gets_past_still_gives_up_a_double_use() {
 #[test]
 fn a_branch_control_never_gets_past_owes_nothing_for_one_use() {
     let mut s = Setup::new();
-    let w = s.b.binder(Mark::One, "w", s.heap);
-    let x = s.b.binder(Mark::Many, "x", s.num);
-    let d = s.b.binder(Mark::Many, "d", s.two_ty);
+    let w = s.b.written(Written::None, "w", s.heap);
+    let x = s.b.written(Written::None, "x", s.num);
+    let d = s.b.written(Written::None, "d", s.two_ty);
     let lost = neutral_branch(&mut s, 1);
     let kept = var(&mut s.b, 3, 20);
     let used = call(&mut s.b, s.keep, &[kept]);
@@ -1238,9 +1409,9 @@ fn two_branches(s: &mut Setup, d_ix: u32, lost: TermId, kept: TermId, motive: Te
 #[test]
 fn a_neutral_branch_that_reads_an_erased_binder_is_the_third_kind() {
     let mut s = Setup::new();
-    let x = s.b.binder(Mark::Erased, "x", s.heap);
-    let i = s.b.binder(Mark::Many, "i", s.num);
-    let d = s.b.binder(Mark::Many, "d", s.two_ty);
+    let x = s.b.written(Written::Ghost, "x", s.heap);
+    let i = s.b.written(Written::None, "i", s.num);
+    let d = s.b.written(Written::None, "d", s.two_ty);
     // one => { gone = drain_one(x, spin(i)); match gone {} }
     let lost = neutral_branch(&mut s, 1);
     // two(n) => i, one binder deeper.
@@ -1261,10 +1432,10 @@ fn a_neutral_branch_that_reads_an_erased_binder_is_the_third_kind() {
 #[test]
 fn a_runtime_match_on_an_erased_value_in_a_neutral_branch_is_the_first_kind() {
     let mut s = Setup::new();
-    let i = s.b.binder(Mark::Many, "i", s.num);
-    let d = s.b.binder(Mark::Many, "d", s.two_ty);
-    let z = s.b.binder(Mark::Many, "z", s.empty_ty);
-    let e = s.b.binder(Mark::Erased, "e", s.two_ty);
+    let i = s.b.written(Written::None, "i", s.num);
+    let d = s.b.written(Written::None, "d", s.two_ty);
+    let z = s.b.written(Written::None, "z", s.empty_ty);
+    let e = s.b.written(Written::Ghost, "e", s.two_ty);
     // one => { held = plus(spin(i), match e { one => i, two(n) => i });
     //          match z {} }
     let left = s.b.var(3);
@@ -1315,9 +1486,9 @@ fn a_runtime_match_on_an_erased_value_in_a_neutral_branch_is_the_first_kind() {
 #[test]
 fn a_runtime_mention_of_an_erased_definition_in_a_neutral_branch_is_the_second_kind() {
     let mut s = Setup::new();
-    let i = s.b.binder(Mark::Many, "i", s.num);
-    let d = s.b.binder(Mark::Many, "d", s.two_ty);
-    let z = s.b.binder(Mark::Many, "z", s.empty_ty);
+    let i = s.b.written(Written::None, "i", s.num);
+    let d = s.b.written(Written::None, "d", s.two_ty);
+    let z = s.b.written(Written::None, "z", s.empty_ty);
     // one => { held = plus(spin(i), lemma(i)); match z {} }
     let head = global_at(&mut s.b, s.lemma, 70);
     let count = s.b.var(2);
@@ -1352,8 +1523,8 @@ fn a_runtime_mention_of_an_erased_definition_in_a_neutral_branch_is_the_second_k
 #[test]
 fn an_owned_field_a_neutral_branch_does_not_use_is_excused() {
     let mut s = Setup::new();
-    let opt = s.b.binder(Mark::One, "o", s.opt_ty);
-    let z = s.b.binder(Mark::Many, "z", s.empty_ty);
+    let opt = s.b.written(Written::None, "o", s.opt_ty);
+    let z = s.b.written(Written::None, "z", s.empty_ty);
     // match o { none => 0, some(value) => match z {} }
     let zero = s.b.u64_lit(0);
     let scrutinee = var(&mut s.b, 1, 2);
@@ -1408,17 +1579,16 @@ fn drained_twice(s: &mut Setup, d_ix: u32, y_ix: u32, i_ix: u32) -> TermId {
 }
 
 /// A branch control never gets past is a path like any other up to where
-/// control stops (`lang.md` 2.6), so a path of a binding that such a branch
-/// uses twice makes the binding `*` (`lang.md` 1.2). Its value is then needed
-/// many times, and the owned name in it is the error, which names the binding.
+/// control stops (`lang.md` 2.6), so the owned path of a binding that such a
+/// branch uses twice is refused at the second use, as it is for a parameter.
 #[test]
-fn a_binding_a_neutral_branch_uses_twice_is_many() {
+fn a_binding_a_neutral_branch_uses_twice_is_refused_at_the_second_use() {
     // y = box_up(h); match d { one => { gone = drain(y.heap, y.heap, spin(i));
     // match gone {} }, two(n) => keep(y.heap) }
     let mut s = Setup::new();
-    let h = s.b.binder(Mark::One, "h", s.heap);
-    let d = s.b.binder(Mark::Many, "d", s.two_ty);
-    let i = s.b.binder(Mark::Many, "i", s.num);
+    let h = s.b.written(Written::None, "h", s.heap);
+    let d = s.b.written(Written::None, "d", s.two_ty);
+    let i = s.b.written(Written::None, "i", s.num);
     let inner = drained_twice(&mut s, 2, 0, 1);
     let taken = s.b.var(2);
     let value = call(&mut s.b, s.box_up, &[taken]);
@@ -1428,13 +1598,17 @@ fn a_binding_a_neutral_branch_uses_twice_is_many() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    let path = run.path("h", &[]);
+    refused(error, CheckCode::Usage, 61, None);
+    let path = run.path("y", &["heap"]);
     assert_eq!(shows(error, "path"), &path);
     assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::One));
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
-    assert_eq!(error.error.related, vec![(Origin(50), "the binding")]);
-    // The `gone` of the neutral block is the first `Let`.
-    assert_eq!(run.let_mark(1), Some(Mark::Many));
+    assert_eq!(error.error.related, vec![(Origin(60), "first use")]);
+    // The `gone` of the neutral block is the first `Let`: an `Empty`, of
+    // class `0`, whose value may not end and so runs (`lang.md` 2.8). `y` is
+    // the second, a `Box`.
+    assert_eq!(run.let_mark(0), Some(Mark::One));
+    assert_eq!(run.let_mark(1), Some(Mark::One));
 }
 
 /// A parameter at `1` that a neutral branch uses twice is refused at the
@@ -1442,9 +1616,9 @@ fn a_binding_a_neutral_branch_uses_twice_is_many() {
 #[test]
 fn a_parameter_a_neutral_branch_uses_twice_is_refused_at_the_second_use() {
     let mut s = Setup::new();
-    let y = s.b.binder(Mark::One, "y", s.box_ty);
-    let d = s.b.binder(Mark::Many, "d", s.two_ty);
-    let i = s.b.binder(Mark::Many, "i", s.num);
+    let y = s.b.written(Written::None, "y", s.box_ty);
+    let d = s.b.written(Written::None, "d", s.two_ty);
+    let i = s.b.written(Written::None, "i", s.num);
     let body = drained_twice(&mut s, 1, 2, 0);
     let body = s.b.lam(&[y, d, i], body);
     let mut run = Run::of(s);
@@ -1458,20 +1632,21 @@ fn a_parameter_a_neutral_branch_uses_twice_is_refused_at_the_second_use() {
     assert_eq!(error.error.related, vec![(Origin(60), "first use")]);
 }
 
-/// In a neutral block a binding nothing reads is erased, so what
-/// its value would have used counts nothing.
+/// In a neutral block an owned binding nothing reads is excused, as a
+/// parameter is (`lang.md` 2.6), and its value still runs where it is
+/// written: two of them that take the same `w` use it twice.
 #[test]
-fn a_binding_nothing_reads_in_a_neutral_block_is_erased_and_counts_nothing() {
+fn owned_bindings_nothing_reads_in_a_neutral_block_still_run_their_values() {
     let mut s = Setup::new();
-    let w = s.b.binder(Mark::One, "w", s.heap);
-    let d = s.b.binder(Mark::Many, "d", s.two_ty);
-    let z = s.b.binder(Mark::Many, "z", s.empty_ty);
+    let w = s.b.written(Written::None, "w", s.heap);
+    let d = s.b.written(Written::None, "d", s.two_ty);
+    let z = s.b.written(Written::None, "z", s.empty_ty);
     // one => { a = keep(w); b = keep(w); match z {} }
-    let taken = s.b.var(3);
+    let taken = var(&mut s.b, 3, 62);
     let inner_value = call(&mut s.b, s.keep, &[taken]);
     let ty = s.heap;
     let inner = neutral_block(&mut s, "b", ty, inner_value, 2);
-    let taken = s.b.var(2);
+    let taken = var(&mut s.b, 2, 61);
     let outer_value = call(&mut s.b, s.keep, &[taken]);
     let lost = let_at(&mut s.b, 63, "a", ty, outer_value, inner);
     // two(n) => keep(w), one binder deeper.
@@ -1481,10 +1656,15 @@ fn a_binding_nothing_reads_in_a_neutral_block_is_erased_and_counts_nothing() {
     let body = two_branches(&mut s, 1, lost, kept, motive);
     let body = s.b.lam(&[w, d, z], body);
     let mut run = Run::of(s);
-    assert_eq!(run.errors(body), Vec::new());
-    // `b` is the first `Let` written, `a` the second, and neither is read.
-    assert_eq!(run.let_mark(0), Some(Mark::Erased));
-    assert_eq!(run.let_mark(1), Some(Mark::Erased));
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 62, None);
+    let path = run.path("w", &[]);
+    assert_eq!(shows(error, "path"), &path);
+    assert_eq!(error.error.related, vec![(Origin(61), "first use")]);
+    // `b` is the first `Let` written, `a` the second, and both are owned.
+    assert_eq!(run.let_mark(0), Some(Mark::One));
+    assert_eq!(run.let_mark(1), Some(Mark::One));
 }
 
 // ---- lambdas and local functions ---------------------------------------------
@@ -1492,10 +1672,10 @@ fn a_binding_nothing_reads_in_a_neutral_block_is_erased_and_counts_nothing() {
 #[test]
 fn a_copyable_lambda_captures_an_owned_name_many_times() {
     let mut s = Setup::new();
-    let h = s.b.binder(Mark::One, "h", s.heap);
-    let x = s.b.binder(Mark::Many, "x", s.num);
+    let h = s.b.written(Written::None, "h", s.heap);
+    let x = s.b.written(Written::None, "x", s.num);
     let captured = var(&mut s.b, 2, 2);
-    let y = s.b.binder(Mark::Many, "y", s.num);
+    let y = s.b.written(Written::None, "y", s.num);
     let lambda = s.b.lam(&[y], captured);
     let count = var(&mut s.b, 0, 3);
     let body = call(&mut s.b, s.run_many, &[lambda, count]);
@@ -1510,10 +1690,10 @@ fn a_copyable_lambda_captures_an_owned_name_many_times() {
 #[test]
 fn an_owned_lambda_captures_an_owned_name_once() {
     let mut s = Setup::new();
-    let h = s.b.binder(Mark::One, "h", s.heap);
-    let x = s.b.binder(Mark::Many, "x", s.num);
+    let h = s.b.written(Written::None, "h", s.heap);
+    let x = s.b.written(Written::None, "x", s.num);
     let captured = var(&mut s.b, 2, 2);
-    let y = s.b.binder(Mark::Many, "y", s.num);
+    let y = s.b.written(Written::None, "y", s.num);
     let lambda = s.b.lam(&[y], captured);
     let count = var(&mut s.b, 0, 3);
     let body = call(&mut s.b, s.run_one, &[lambda, count]);
@@ -1525,15 +1705,15 @@ fn an_owned_lambda_captures_an_owned_name_once() {
 #[test]
 fn a_local_function_that_calls_itself_captures_many_times() {
     let mut s = Setup::new();
-    let h = s.b.binder(Mark::One, "h", s.heap);
-    let x = s.b.binder(Mark::Many, "x", s.num);
+    let h = s.b.written(Written::None, "h", s.heap);
+    let x = s.b.written(Written::None, "x", s.num);
     // rec(* y: u64) -> Heap { join(h, rec(y)); }
     let captured = var(&mut s.b, 3, 2);
     let itself = var(&mut s.b, 0, 3);
     let argument = var(&mut s.b, 1, 4);
     let again = s.b.app(itself, &[argument]);
     let inner = call(&mut s.b, s.join, &[captured, again]);
-    let y = s.b.binder(Mark::Many, "y", s.num);
+    let y = s.b.written(Written::None, "y", s.num);
     let function = fix_at(
         &mut s.b,
         40,
@@ -1556,12 +1736,12 @@ fn a_local_function_that_calls_itself_captures_many_times() {
 // ---- tuples ------------------------------------------------------------------
 
 #[test]
-fn a_tuple_counts_each_field_at_its_own_mark() {
+fn a_tuple_counts_each_field_at_its_own_class() {
     let mut s = Setup::new();
-    let h = s.b.binder(Mark::One, "h", s.heap);
-    let x = s.b.binder(Mark::Many, "x", s.num);
-    let first = s.b.binder(Mark::One, "a", s.heap);
-    let second = s.b.binder(Mark::Many, "b", s.num);
+    let h = s.b.written(Written::None, "h", s.heap);
+    let x = s.b.written(Written::None, "x", s.num);
+    let first = s.b.written(Written::None, "a", s.heap);
+    let second = s.b.written(Written::None, "b", s.num);
     let ty = s.b.tuple_ty(&[first, second]);
     let taken = var(&mut s.b, 1, 2);
     let count = var(&mut s.b, 0, 3);
@@ -1571,14 +1751,41 @@ fn a_tuple_counts_each_field_at_its_own_mark() {
     assert_eq!(run.errors(body), Vec::new());
 }
 
+/// `(T = X, value = h)` at the type `(T: Type, value: T)`: the field
+/// `value` has the class of the `X` the tuple gives it (`lang.md` 1.3,
+/// rule 2), so `h` is used once at `X = Heap` and not at all at `X = Unit`.
+#[test]
+fn a_tuple_field_counts_at_the_class_the_earlier_fields_give_it() {
+    let tupled = |pick: fn(&Setup) -> TermId| {
+        let mut s = Setup::new();
+        let ty = s.heap_at(10);
+        let h = s.b.written(Written::None, "h", ty);
+        let sort = s.b.sort();
+        let t = s.b.written(Written::None, "T", sort);
+        let t_in_value = s.b.var(0);
+        let value = s.b.written(Written::None, "value", t_in_value);
+        let tuple_ty = s.b.tuple_ty(&[t, value]);
+        let given = pick(&s);
+        let taken = var(&mut s.b, 0, 2);
+        let body = s.b.tuple(tuple_ty, &[given, taken]);
+        let body = s.b.lam(&[h], body);
+        let mut run = Run::of(s);
+        run.errors(body)
+    };
+    assert_eq!(tupled(|s| s.heap), Vec::new());
+    let errors = tupled(|s| s.unit_ty);
+    refused(only(&errors), CheckCode::Usage, 10, None);
+    assert_eq!(shows(only(&errors), "count"), &Datum::Text("0 times"));
+}
+
 #[test]
 fn an_owned_name_in_an_erased_field_of_a_tuple_is_not_used() {
     let mut s = Setup::new();
     let ty = s.heap_at(10);
-    let h = s.b.binder(Mark::One, "h", ty);
-    let x = s.b.binder(Mark::Many, "x", s.num);
-    let first = s.b.binder(Mark::Erased, "a", s.heap);
-    let second = s.b.binder(Mark::Many, "b", s.num);
+    let h = s.b.written(Written::None, "h", ty);
+    let x = s.b.written(Written::None, "x", s.num);
+    let first = s.b.written(Written::Ghost, "a", s.heap);
+    let second = s.b.written(Written::None, "b", s.num);
     let tuple_ty = s.b.tuple_ty(&[first, second]);
     let taken = var(&mut s.b, 1, 2);
     let count = var(&mut s.b, 0, 3);
@@ -1595,8 +1802,8 @@ fn an_owned_name_in_an_erased_field_of_a_tuple_is_not_used() {
 #[test]
 fn a_runtime_match_on_an_erased_value_of_two_constructors_is_the_first_kind() {
     let mut s = Setup::new();
-    let d = s.b.binder(Mark::Erased, "d", s.two_ty);
-    let x = s.b.binder(Mark::Many, "x", s.num);
+    let d = s.b.written(Written::Ghost, "d", s.two_ty);
+    let x = s.b.written(Written::None, "x", s.num);
     let scrutinee = var(&mut s.b, 1, 2);
     let left = var(&mut s.b, 0, 3);
     let right = var(&mut s.b, 1, 4);
@@ -1641,11 +1848,11 @@ fn a_runtime_match_on_an_erased_value_of_two_constructors_is_the_first_kind() {
 #[test]
 fn a_runtime_match_on_an_erased_tuple_says_it_is_a_tuple() {
     let mut s = Setup::new();
-    let first = s.b.binder(Mark::One, "a", s.heap);
-    let second = s.b.binder(Mark::Many, "b", s.num);
+    let first = s.b.written(Written::None, "a", s.heap);
+    let second = s.b.written(Written::None, "b", s.num);
     let held_ty = s.b.tuple_ty(&[first, second]);
-    let held = s.b.binder(Mark::Erased, "t", held_ty);
-    let x = s.b.binder(Mark::Many, "x", s.num);
+    let held = s.b.written(Written::Ghost, "t", held_ty);
+    let x = s.b.written(Written::None, "x", s.num);
     let scrutinee = var(&mut s.b, 1, 2);
     // The branch stands under both fields, and uses neither: they are erased
     // with the tuple they come from.
@@ -1681,8 +1888,8 @@ fn a_runtime_match_on_an_erased_tuple_says_it_is_a_tuple() {
 #[test]
 fn a_runtime_match_on_an_erased_subsingleton_is_allowed() {
     let mut s = Setup::new();
-    let d = s.b.binder(Mark::Erased, "d", s.unit_ty);
-    let x = s.b.binder(Mark::Many, "x", s.num);
+    let d = s.b.written(Written::Ghost, "d", s.unit_ty);
+    let x = s.b.written(Written::None, "x", s.num);
     let scrutinee = var(&mut s.b, 1, 2);
     let only_body = var(&mut s.b, 0, 3);
     let body = match_at(
@@ -1703,10 +1910,55 @@ fn a_runtime_match_on_an_erased_subsingleton_is_allowed() {
     assert_eq!(run.errors(body), Vec::new());
 }
 
+/// `match t { (value) => x }` on `t: (value: T)`: when every field is of
+/// class `0` at this instance the `match` reads nothing (rule 5 of `lang.md`
+/// 1.3). Under `T: 0 Type` it is allowed; under bare `Type`, with `t` written
+/// `0`, the field may be there, and the `match` is the first erased kind.
+#[test]
+fn a_runtime_match_on_an_erased_record_reads_its_fields_at_the_instance() {
+    let matched = |class: SortClass, written: Written| {
+        let mut s = Setup::new();
+        let sort = s.b.sort_of(class);
+        let t = s.b.written(Written::None, "T", sort);
+        let t_in_value = s.b.var(0);
+        let value = s.b.written(Written::None, "value", t_in_value);
+        let held_ty = s.b.tuple_ty(&[value]);
+        let held = s.b.written(written, "t", held_ty);
+        let x = s.b.written(Written::None, "x", s.num);
+        let scrutinee = var(&mut s.b, 1, 2);
+        // The branch stands under the field: `x` is index 1.
+        let count = var(&mut s.b, 1, 3);
+        let body = match_at(
+            &mut s.b,
+            30,
+            scrutinee,
+            None,
+            s.num,
+            &[Case {
+                ctor: None,
+                names: &["value"],
+                body: count,
+            }],
+            None,
+        );
+        let body = s.b.lam(&[t, held, x], body);
+        let mut run = Run::of(s);
+        run.errors(body)
+    };
+    assert_eq!(matched(SortClass::Zero, Written::None), Vec::new());
+    let errors = matched(SortClass::Any, Written::Ghost);
+    refused(
+        only(&errors),
+        CheckCode::RuntimeMatchOnErased,
+        30,
+        Some(ErasedKind::MatchOnErased),
+    );
+}
+
 #[test]
 fn a_runtime_mention_of_an_erased_definition_is_the_second_kind() {
     let mut s = Setup::new();
-    let x = s.b.binder(Mark::Many, "x", s.num);
+    let x = s.b.written(Written::None, "x", s.num);
     let head = global_at(&mut s.b, s.lemma, 2);
     let count = var(&mut s.b, 0, 3);
     let body = s.b.app(head, &[count]);
@@ -1731,7 +1983,7 @@ fn a_runtime_mention_of_an_erased_definition_is_the_second_kind() {
 #[test]
 fn a_runtime_use_of_an_erased_path_is_the_third_kind() {
     let mut s = Setup::new();
-    let shadow = s.b.binder(Mark::Erased, "h", s.heap);
+    let shadow = s.b.written(Written::Ghost, "h", s.heap);
     let taken = var(&mut s.b, 0, 2);
     let body = call(&mut s.b, s.keep, &[taken]);
     let body = s.b.lam(&[shadow], body);
@@ -1748,7 +2000,7 @@ fn a_runtime_use_of_an_erased_path_is_the_third_kind() {
 /// `loop spin(x) unbounded { spin(x); }`, which is the one thing that may not
 /// end (`lang.md` 2.14).
 fn unbounded_loop(s: &mut Setup, origin: u32, first: TermId) -> TermId {
-    let state = s.b.binder(Mark::Many, "i", s.num);
+    let state = s.b.written(Written::None, "i", s.num);
     let itself = s.b.var(0);
     let argument = s.b.var(1);
     let again = s.b.app(itself, &[argument]);
@@ -1767,7 +2019,7 @@ fn unbounded_loop(s: &mut Setup, origin: u32, first: TermId) -> TermId {
 #[test]
 fn something_that_may_not_end_in_an_erased_argument_is_refused() {
     let mut s = Setup::new();
-    let x = s.b.binder(Mark::Many, "x", s.num);
+    let x = s.b.written(Written::None, "x", s.num);
     let first = s.b.var(0);
     let spun = unbounded_loop(&mut s, 40, first);
     let count = var(&mut s.b, 0, 3);
@@ -1783,24 +2035,40 @@ fn something_that_may_not_end_in_an_erased_argument_is_refused() {
     );
 }
 
+/// `gone: Empty = drain_one(h, n)`: `Empty` is of class `0`, so the binding
+/// is erased and its value counts nothing, unless the value may not end,
+/// which runs where it is written whatever its class (`lang.md` 2.8). Then
+/// the `h` it takes is used.
 #[test]
-fn a_binding_that_may_not_end_is_owned_even_when_nothing_uses_it() {
-    let mut s = Setup::new();
-    let x = s.b.binder(Mark::Many, "x", s.num);
-    let first = s.b.var(0);
-    let spun = unbounded_loop(&mut s, 40, first);
-    // The rest of the block stands under the binding, so `x` is index 1.
-    let rest = var(&mut s.b, 1, 3);
-    let body = let_at(&mut s.b, 50, "spun", s.num, spun, rest);
-    let body = s.b.lam(&[x], body);
-    let mut run = Run::of(s);
-    let errors = run.errors(body);
-    let error = only(&errors);
-    refused(error, CheckCode::Usage, 50, None);
-    let path = run.path("spun", &[]);
-    assert_eq!(shows(only(&errors), "path"), &path);
-    assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
-    assert_eq!(run.let_mark(0), Some(Mark::One));
+fn a_binding_of_class_zero_runs_its_value_only_when_it_may_not_end() {
+    let drained = |spins: bool| {
+        let mut s = Setup::new();
+        let ty = s.heap_at(10);
+        let h = s.b.written(Written::None, "h", ty);
+        let x = s.b.written(Written::None, "x", s.num);
+        let first = s.b.var(0);
+        let fuel = match spins {
+            true => unbounded_loop(&mut s, 40, first),
+            false => first,
+        };
+        let taken = var(&mut s.b, 1, 2);
+        let value = call(&mut s.b, s.drain_one, &[taken, fuel]);
+        // The rest of the block stands under the binding, so `x` is index 1.
+        let rest = var(&mut s.b, 1, 3);
+        let ty = s.empty_ty;
+        let body = let_at(&mut s.b, 50, "gone", ty, value, rest);
+        let body = s.b.lam(&[h, x], body);
+        let mut run = Run::of(s);
+        let errors = run.errors(body);
+        (errors, run.let_mark(0))
+    };
+    let (errors, mark) = drained(true);
+    assert_eq!(errors, Vec::new());
+    assert_eq!(mark, Some(Mark::One));
+    let (errors, mark) = drained(false);
+    refused(only(&errors), CheckCode::Usage, 10, None);
+    assert_eq!(shows(only(&errors), "count"), &Datum::Text("0 times"));
+    assert_eq!(mark, Some(Mark::Erased));
 }
 
 // ---- loops -------------------------------------------------------------------
@@ -1808,10 +2076,10 @@ fn a_binding_that_may_not_end_is_owned_even_when_nothing_uses_it() {
 #[test]
 fn the_state_of_a_loop_of_counters_comes_out_copyable() {
     let mut s = Setup::new();
-    let x = s.b.binder(Mark::Many, "x", s.num);
-    let d = s.b.binder(Mark::Many, "d", s.two_ty);
+    let x = s.b.written(Written::None, "x", s.num);
+    let d = s.b.written(Written::None, "d", s.two_ty);
     // loop go(i = x) { match d { one => i, two(n) => go(plus(i, i)) } }
-    let index = s.b.binder(Mark::Many, "i", s.num);
+    let index = s.b.written(Written::None, "i", s.num);
     let leaves = s.b.var(1);
     // The `two(n)` branch stands under its field, so the state is index 2 and
     // the name of the loop is index 1.
@@ -1862,10 +2130,10 @@ fn the_state_of_a_loop_of_counters_comes_out_copyable() {
 #[test]
 fn a_loop_that_threads_an_owned_value_comes_out_owned() {
     let mut s = Setup::new();
-    let h = s.b.binder(Mark::One, "h", s.heap);
-    let d = s.b.binder(Mark::Many, "d", s.two_ty);
+    let h = s.b.written(Written::None, "h", s.heap);
+    let d = s.b.written(Written::None, "d", s.two_ty);
     // loop go(s = h) { match d { one => s, two(n) => go(keep(s)) } }
-    let state = s.b.binder(Mark::One, "s", s.heap);
+    let state = s.b.written(Written::None, "s", s.heap);
     let leaves = s.b.var(1);
     // The `two(n)` branch stands under its field.
     let carried = s.b.var(2);
@@ -1914,11 +2182,11 @@ fn a_loop_that_threads_an_owned_value_comes_out_owned() {
 #[test]
 fn a_loop_that_drops_an_owned_state_on_an_exit_names_the_exit() {
     let mut s = Setup::new();
-    let h = s.b.binder(Mark::One, "h", s.heap);
-    let d = s.b.binder(Mark::Many, "d", s.two_ty);
-    let x = s.b.binder(Mark::Many, "x", s.num);
+    let h = s.b.written(Written::None, "h", s.heap);
+    let d = s.b.written(Written::None, "d", s.two_ty);
+    let x = s.b.written(Written::None, "x", s.num);
     // loop go(s = h) { match d { one => x, two(n) => go(s) } }
-    let state = s.b.binder(Mark::One, "s", s.heap);
+    let state = s.b.written(Written::None, "s", s.heap);
     let leaves = s.b.add_at(Term::Var(Ix(2)), Origin(20));
     // The `two(n)` branch stands under its field.
     let carried = var(&mut s.b, 2, 21);
@@ -1970,10 +2238,15 @@ fn a_loop_that_drops_an_owned_state_on_an_exit_names_the_exit() {
 
 /// `loop serve(w, h) unbounded { w = touch(w); serve(w, h); }` of `lang.md`
 /// 2.14, as the elaborator writes it: a `Fix` of kind `Loop` applied to its
-/// first values.
+/// first values. `held` is what is written on the type of `h`.
 fn serve(s: &mut Setup, world: u32, held: u32) -> TermId {
-    let first = s.b.binder(Mark::Many, "w", s.heap);
-    let second = s.b.binder(Mark::One, "h", s.heap);
+    serve_written(s, world, held, Written::None)
+}
+
+/// The same, with `h` written as the test says.
+fn serve_written(s: &mut Setup, world: u32, held: u32, written: Written) -> TermId {
+    let first = s.b.written(Written::None, "w", s.heap);
+    let second = s.b.written(written, "h", s.heap);
     // w1 = keep(w); serve(w1, h);
     let carried = s.b.var(2);
     let touched = call(&mut s.b, s.keep, &[carried]);
@@ -1997,28 +2270,27 @@ fn serve(s: &mut Setup, world: u32, held: u32) -> TermId {
 }
 
 #[test]
-fn a_state_that_is_only_passed_on_is_owned_when_its_first_value_would_be_dropped() {
+fn a_state_that_is_only_passed_on_is_counted_at_the_class_of_its_type() {
     let mut s = Setup::new();
-    let w = s.b.binder(Mark::One, "w", s.heap);
-    let h = s.b.binder(Mark::One, "h", s.heap);
+    let w = s.b.written(Written::None, "w", s.heap);
+    let h = s.b.written(Written::None, "h", s.heap);
     let body = serve(&mut s, 1, 0);
     let body = s.b.lam(&[w, h], body);
     let fix = Builder::fix_id(0);
     let mut run = Run::of(s);
     let errors = run.errors(body);
     assert_eq!(errors, Vec::new());
-    // Neither state has a use to count, and leaving either erased would drop
-    // an owned value outside the loop, so both come out `1` (`lang.md` 2.14).
-    // `w` stands inside the value of a binding whose own mark is decided by
-    // the mark of `w`, and it is only passed on all the same.
+    // Both states are `Heap`s, so both are `1`: each first value is used
+    // once, and each state is passed on once on the way around
+    // (`lang.md` 2.14).
     assert_eq!(run.loop_marks(fix), vec![Mark::One, Mark::One]);
 }
 
 #[test]
-fn a_state_that_is_only_passed_on_stays_erased_when_its_value_is_used_already() {
+fn an_owned_first_value_used_before_the_loop_is_used_twice() {
     let mut s = Setup::new();
-    let w = s.b.binder(Mark::Many, "w", s.heap);
-    let h = s.b.binder(Mark::One, "h", s.heap);
+    let w = s.b.written(Written::None, "w", s.heap);
+    let h = s.b.written(Written::None, "h", s.heap);
     // kept = keep(h); spun = loop serve(w, h) { .. }; join(kept, spun);
     let taken = s.b.var(0);
     let value = call(&mut s.b, s.keep, &[taken]);
@@ -2032,45 +2304,58 @@ fn a_state_that_is_only_passed_on_stays_erased_when_its_value_is_used_already() 
     let fix = Builder::fix_id(0);
     let mut run = Run::of(s);
     let errors = run.errors(body);
-    assert_eq!(errors, Vec::new());
-    // `h` is already used once, so the pending use is dropped and the state
-    // stays erased: what the loop holds is the erased shadow.
-    assert_eq!(run.loop_marks(fix), vec![Mark::Erased, Mark::Erased]);
+    // `h` is used by `keep` and again as the first value of the owned state
+    // `h` of the loop.
+    let error = only(&errors);
+    let path = run.path("h", &[]);
+    assert_eq!(shows(error, "path"), &path);
+    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
+    assert_eq!(run.loop_marks(fix), vec![Mark::One, Mark::One]);
 }
 
+/// `loop go(i: T = x) { go(i) }` under `function (T: c Type, x: T)`: the
+/// state has the class the sort of `T` says (`lang.md` 1.3, rule 2), and
+/// bare `Type` counts as `1`.
 #[test]
-fn a_definition_is_counted_again_once_for_each_state_variable() {
-    let mut s = Setup::new();
-    let w = s.b.binder(Mark::Many, "w", s.heap);
-    let first = s.b.binder(Mark::One, "h1", s.heap);
-    let second = s.b.binder(Mark::One, "h2", s.heap);
-    // Two loops, each with a state that is only passed on, so the definition
-    // is counted again once for each.
-    let one = serve(&mut s, 2, 1);
-    let two = serve(&mut s, 3, 1);
-    let left = s.b.var(1);
-    let right = s.b.var(0);
-    let rest = call(&mut s.b, s.join, &[left, right]);
-    let inner = let_at(&mut s.b, 51, "b", s.heap, two, rest);
-    let body = let_at(&mut s.b, 50, "a", s.heap, one, inner);
-    let body = s.b.lam(&[w, first, second], body);
-    let mut run = Run::of(s);
-    let errors = run.errors(body);
-    assert_eq!(errors, Vec::new());
-    assert_eq!(
-        run.loop_marks(Builder::fix_id(0)),
-        vec![Mark::Erased, Mark::One]
-    );
-    assert_eq!(
-        run.loop_marks(Builder::fix_id(1)),
-        vec![Mark::Erased, Mark::One]
-    );
+fn a_state_whose_type_is_a_variable_has_the_class_of_its_sort() {
+    let state_of = |class: SortClass| {
+        let mut s = Setup::new();
+        let sort = s.b.sort_of(class);
+        let t = s.b.written(Written::None, "T", sort);
+        let t_in_x = s.b.var(0);
+        let x = s.b.written(Written::None, "x", t_in_x);
+        // The state stands under [T, x]: `T` is index 1.
+        let t_in_i = s.b.var(1);
+        let state = s.b.written(Written::None, "i", t_in_i);
+        let itself = s.b.var(0);
+        let carried = s.b.var(1);
+        let again = s.b.app(itself, &[carried]);
+        let t_in_result = s.b.var(2);
+        let go = fix_at(
+            &mut s.b,
+            40,
+            "go",
+            (FixKind::Loop, Unfold::Opaque),
+            &[state],
+            t_in_result,
+            again,
+        );
+        let start = var(&mut s.b, 0, 5);
+        let body = s.b.app(go, &[start]);
+        let body = s.b.lam(&[t, x], body);
+        let mut run = Run::of(s);
+        let errors = run.errors(body);
+        (errors, run.loop_marks(Builder::fix_id(0)))
+    };
+    assert_eq!(state_of(SortClass::Any), (Vec::new(), vec![Mark::One]));
+    assert_eq!(state_of(SortClass::One), (Vec::new(), vec![Mark::One]));
+    assert_eq!(state_of(SortClass::Many), (Vec::new(), vec![Mark::Many]));
 }
 
 #[test]
 fn a_literal_counts_nothing() {
     let mut s = Setup::new();
-    let x = s.b.binder(Mark::Many, "x", s.num);
+    let x = s.b.written(Written::None, "x", s.num);
     let seven = s.b.u64_lit(7);
     let count = var(&mut s.b, 0, 2);
     let body = call(&mut s.b, s.plus, &[seven, count]);
@@ -2079,34 +2364,39 @@ fn a_literal_counts_nothing() {
     assert_eq!(run.errors(body), Vec::new());
 }
 
-/// A state variable with no use to count whose first value owns nothing has
-/// nothing to save, so it stays erased.
+/// A state written `0` counts nothing, and neither does its first value: an
+/// owned `h` given to it is not used (`lang.md` 1.2).
 #[test]
-fn a_state_with_no_use_and_no_owned_first_value_stays_erased() {
+fn a_state_written_zero_counts_nothing_of_its_first_value() {
     let mut s = Setup::new();
-    let w = s.b.binder(Mark::Many, "w", s.heap);
-    let c = s.b.binder(Mark::Many, "c", s.heap);
-    let body = serve(&mut s, 1, 0);
-    let body = s.b.lam(&[w, c], body);
+    let w = s.b.written(Written::None, "w", s.heap);
+    let ty = s.heap_at(10);
+    let h = s.b.written(Written::None, "h", ty);
+    let body = serve_written(&mut s, 1, 0, Written::Ghost);
+    let body = s.b.lam(&[w, h], body);
     let fix = Builder::fix_id(0);
     let mut run = Run::of(s);
-    assert_eq!(run.errors(body), Vec::new());
-    assert_eq!(run.loop_marks(fix), vec![Mark::Erased, Mark::Erased]);
+    let errors = run.errors(body);
+    refused(only(&errors), CheckCode::Usage, 10, None);
+    let path = run.path("h", &[]);
+    assert_eq!(shows(only(&errors), "path"), &path);
+    assert_eq!(shows(only(&errors), "count"), &Datum::Text("0 times"));
+    assert_eq!(run.loop_marks(fix), vec![Mark::One, Mark::Erased]);
 }
 
-/// The iterations that raise the marks of a loop walk its body over and over, and
-/// none of what they read may reach a reader twice.
+/// The result type of a loop is an erased position, read once for what may
+/// not end, and what it finds reaches a reader once.
 #[test]
-fn the_rounds_of_a_loop_report_what_may_not_end_once() {
+fn a_loop_reports_what_may_not_end_in_its_result_once() {
     let mut s = Setup::new();
-    let x = s.b.binder(Mark::Many, "x", s.num);
-    let d = s.b.binder(Mark::Many, "d", s.two_ty);
+    let x = s.b.written(Written::None, "x", s.num);
+    let d = s.b.written(Written::None, "d", s.two_ty);
     // The result type of the loop holds an `unbounded` loop of its own.
     let first = s.b.var(1);
     let spun = unbounded_loop(&mut s, 41, first);
     let head = s.b.global(s.wrap);
     let result = s.b.app(head, &[spun]);
-    let index = s.b.binder(Mark::Many, "i", s.num);
+    let index = s.b.written(Written::None, "i", s.num);
     let leaves = s.b.var(1);
     let carried = s.b.var(2);
     let itself = s.b.var(1);
@@ -2159,10 +2449,10 @@ fn the_rounds_of_a_loop_report_what_may_not_end_once() {
 #[test]
 fn a_use_in_the_first_value_of_a_loop_is_the_first_of_the_two() {
     let mut s = Setup::new();
-    let h = s.b.binder(Mark::One, "h", s.heap);
-    let d = s.b.binder(Mark::Many, "d", s.two_ty);
+    let h = s.b.written(Written::None, "h", s.heap);
+    let d = s.b.written(Written::None, "d", s.two_ty);
     // y = loop go(s = h) { match d { one => s, two(n) => go(s) } }; join(y, h)
-    let state = s.b.binder(Mark::One, "s", s.heap);
+    let state = s.b.written(Written::None, "s", s.heap);
     let leaves = s.b.var(1);
     // The `two(n)` branch stands under its field.
     let carried = s.b.var(2);
@@ -2225,9 +2515,9 @@ fn a_use_in_the_first_value_of_a_loop_is_the_first_of_the_two() {
 #[test]
 fn an_owned_state_dropped_on_the_way_around_keeps_its_error_beside_the_one_on_its_value() {
     let mut s = Setup::new();
-    let h = s.b.binder(Mark::One, "h", s.heap);
-    let d = s.b.binder(Mark::Many, "d", s.two_ty);
-    let state = s.b.binder(Mark::Many, "s", s.heap);
+    let h = s.b.written(Written::None, "h", s.heap);
+    let d = s.b.written(Written::None, "d", s.two_ty);
+    let state = s.b.written(Written::None, "s", s.heap);
     let leaves = var(&mut s.b, 1, 20);
     // Under `n`: `go` 1, `s` 2, `d` 3, `h` 4.
     let owned = var(&mut s.b, 4, 23);
@@ -2289,17 +2579,16 @@ fn an_owned_state_dropped_on_the_way_around_keeps_its_error_beside_the_one_on_it
 }
 
 /// `y = keep(h); loop go(s = y) { match d { one => s, two(n) => go(spare) } }`:
-/// `s` is read on the way out only, and its first value is a binding whose
-/// mark is not known yet. At `*` the binding would be needed many times, and
-/// its value holds the owned `h`, so `s` stays `1` and keeps the error of the
-/// way around (`lang.md` 1.2).
+/// `s` is a `Heap`, read on the way out only, so it is refused on the way
+/// around. Its first value `y` is used once, and so is the `h` in the value
+/// of `y`. `spare` is used in the body of the loop, which runs many times.
 #[test]
-fn a_state_whose_first_value_is_a_binding_of_an_owned_value_stays_one() {
+fn an_owned_state_whose_first_value_is_a_binding_uses_the_binding_once() {
     let mut s = Setup::new();
-    let h = s.b.binder(Mark::One, "h", s.heap);
-    let spare = s.b.binder(Mark::Many, "spare", s.heap);
-    let d = s.b.binder(Mark::Many, "d", s.two_ty);
-    let state = s.b.binder(Mark::Many, "s", s.heap);
+    let h = s.b.written(Written::None, "h", s.heap);
+    let spare = s.b.written(Written::None, "spare", s.heap);
+    let d = s.b.written(Written::None, "d", s.two_ty);
+    let state = s.b.written(Written::None, "s", s.heap);
     // Inside `one`: `go` 0, `s` 1, `y` 2, `d` 3.
     let leaves = var(&mut s.b, 1, 20);
     // Inside `two(n)`: `n` 0, `go` 1, `s` 2, `y` 3, `d` 4, `spare` 5.
@@ -2346,11 +2635,20 @@ fn a_state_whose_first_value_is_a_binding_of_an_owned_value_stays_one() {
     let fix = Builder::fix_id(0);
     let mut run = Run::of(s);
     let errors = run.errors(body);
-    let error = only(&errors);
-    refused(error, CheckCode::Usage, 22, None);
-    let path = run.path("s", &[]);
-    assert_eq!(shows(error, "path"), &path);
-    assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
+    assert_eq!(errors.len(), 2, "{errors:#?}");
+    let state_path = run.path("s", &[]);
+    let spare_path = run.path("spare", &[]);
+    let of = |path: &Datum| {
+        errors
+            .iter()
+            .find(|error| shows(error, "path") == path)
+            .unwrap_or_else(|| panic!("no error on {path:?}: {errors:#?}"))
+    };
+    refused(of(&state_path), CheckCode::Usage, 22, None);
+    assert_eq!(shows(of(&state_path), "count"), &Datum::Text("0 times"));
+    // One branch uses `spare` and the other does not, which is the error of
+    // `lang.md` 1.1 whatever else the loop does.
+    assert_eq!(of(&spare_path).error.code, CheckCode::Usage);
     assert_eq!(run.loop_marks(fix), vec![Mark::One]);
     assert_eq!(run.let_mark(0), Some(Mark::One));
 }
@@ -2363,8 +2661,8 @@ fn a_state_whose_first_value_is_a_binding_of_an_owned_value_stays_one() {
 /// 5; inside `two(n)` everything is one further, under `n` 0. The first
 /// values stand under `d` 0, `start` 1 and `x` 2.
 fn crossing(s: &mut Setup, ty: TermId, exit: TermId, around: TermId, firsts: &[TermId]) -> TermId {
-    let first = s.b.binder(Mark::Many, "a", ty);
-    let second = s.b.binder(Mark::Many, "b", ty);
+    let first = s.b.written(Written::None, "a", ty);
+    let second = s.b.written(Written::None, "b", ty);
     let scrutinee = s.b.var(3);
     let inner = match_at(
         &mut s.b,
@@ -2399,15 +2697,14 @@ fn crossing(s: &mut Setup, ty: TermId, exit: TermId, around: TermId, firsts: &[T
 }
 
 /// `a` is read on the way out only, and `b` goes around into the place of
-/// `a`: neither is used once on every path, so each is `*` when its values
-/// fit `*` (`lang.md` 1.2). The values of `a` are `start` and `b`, those of
-/// `b` are `x` and `n`, and with both at `*` all of them fit.
+/// `a`. Both are `u64`s, so both are `*` and neither has to be used on
+/// every path (`lang.md` 1.1).
 #[test]
-fn two_states_that_pass_values_to_each_other_are_both_many() {
+fn two_copyable_states_that_pass_values_to_each_other_are_both_many() {
     let mut s = Setup::new();
-    let x = s.b.binder(Mark::Many, "x", s.num);
-    let start = s.b.binder(Mark::Many, "start", s.num);
-    let d = s.b.binder(Mark::Many, "d", s.two_ty);
+    let x = s.b.written(Written::None, "x", s.num);
+    let start = s.b.written(Written::None, "start", s.num);
+    let d = s.b.written(Written::None, "d", s.two_ty);
     // go(b, n) under `n`.
     let exit = var(&mut s.b, 2, 20);
     let itself = s.b.var(1);
@@ -2425,16 +2722,15 @@ fn two_states_that_pass_values_to_each_other_are_both_many() {
     assert_eq!(run.loop_marks(fix), vec![Mark::Many, Mark::Many]);
 }
 
-/// The same loop with `x` owned: at `*` the first value of `b` would be
-/// needed many times, so `b` stays `1`; then `a` gets `b`, a state at `1`, in
-/// a place that would be `*`, so `a` stays `1` too. Each keeps the error that
-/// names the path it is not used on (`lang.md` 1.2).
+/// The same loop with `x` written `1`: `b` is a `u64`, of class `*`, so its
+/// first value `x` stands where it may be copied and is used more than once
+/// (`lang.md` 1.2). The states themselves stay `*`.
 #[test]
-fn a_state_whose_value_is_an_owned_parameter_stays_one_and_so_does_the_state_it_feeds() {
+fn a_value_written_one_given_to_a_copyable_state_is_used_more_than_once() {
     let mut s = Setup::new();
-    let x = s.b.binder(Mark::One, "x", s.num);
-    let start = s.b.binder(Mark::Many, "start", s.num);
-    let d = s.b.binder(Mark::Many, "d", s.two_ty);
+    let x = s.b.written(Written::Once, "x", s.num);
+    let start = s.b.written(Written::None, "start", s.num);
+    let d = s.b.written(Written::None, "d", s.two_ty);
     let exit = var(&mut s.b, 2, 20);
     let itself = s.b.var(1);
     let moved = s.b.var(2);
@@ -2448,33 +2744,24 @@ fn a_state_whose_value_is_an_owned_parameter_stays_one_and_so_does_the_state_it_
     let fix = Builder::fix_id(0);
     let mut run = Run::of(s);
     let errors = run.errors(body);
-    assert_eq!(errors.len(), 2, "{errors:#?}");
-    let a_path = run.path("a", &[]);
-    let b_path = run.path("b", &[]);
-    let of = |path: &Datum| {
-        errors
-            .iter()
-            .find(|error| shows(error, "path") == path)
-            .unwrap_or_else(|| panic!("no error on {path:?}: {errors:#?}"))
-    };
-    // `a` is not used on the way around, and `b` is not used on the way out.
-    refused(of(&a_path), CheckCode::Usage, 22, None);
-    assert_eq!(shows(of(&a_path), "count"), &Datum::Text("0 times"));
-    refused(of(&b_path), CheckCode::Usage, 20, None);
-    assert_eq!(shows(of(&b_path), "count"), &Datum::Text("0 times"));
-    assert_eq!(run.loop_marks(fix), vec![Mark::One, Mark::One]);
+    let error = only(&errors);
+    let path = run.path("x", &[]);
+    assert_eq!(shows(error, "path"), &path);
+    assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::One));
+    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
+    assert_eq!(run.loop_marks(fix), vec![Mark::Many, Mark::Many]);
 }
 
 /// `a` is read on the way out only and gets `b` on the way around, and `b`
-/// is used once on every path, so it is `1` and not in question. At `*` the
-/// value `b` of `a` would be needed many times, so `a` stays `1` with the
-/// error of its path.
+/// is used once on every path. Both are `Heap`s, so `a` is refused on the
+/// way around, and `start`, which the body gives on every way around, is
+/// used more than once: the body of a loop runs many times.
 #[test]
-fn a_state_whose_value_is_a_state_at_one_stays_one() {
+fn owned_states_are_refused_where_they_are_not_used() {
     let mut s = Setup::new();
-    let x = s.b.binder(Mark::One, "x", s.heap);
-    let start = s.b.binder(Mark::Many, "start", s.heap);
-    let d = s.b.binder(Mark::Many, "d", s.two_ty);
+    let x = s.b.written(Written::None, "x", s.heap);
+    let start = s.b.written(Written::None, "start", s.heap);
+    let d = s.b.written(Written::None, "d", s.two_ty);
     // one => join(a, b); two(n) => go(b, start)
     let left = s.b.var(2);
     let right = s.b.var(1);
@@ -2492,18 +2779,28 @@ fn a_state_whose_value_is_a_state_at_one_stays_one() {
     let fix = Builder::fix_id(0);
     let mut run = Run::of(s);
     let errors = run.errors(body);
-    let error = only(&errors);
-    refused(error, CheckCode::Usage, 22, None);
-    let path = run.path("a", &[]);
-    assert_eq!(shows(error, "path"), &path);
-    assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
+    assert_eq!(errors.len(), 2, "{errors:#?}");
+    let a_path = run.path("a", &[]);
+    let start_path = run.path("start", &[]);
+    let of = |path: &Datum| {
+        errors
+            .iter()
+            .find(|error| shows(error, "path") == path)
+            .unwrap_or_else(|| panic!("no error on {path:?}: {errors:#?}"))
+    };
+    refused(of(&a_path), CheckCode::Usage, 22, None);
+    assert_eq!(shows(of(&a_path), "count"), &Datum::Text("0 times"));
+    assert_eq!(
+        shows(of(&start_path), "count"),
+        &Datum::Text("more than once")
+    );
     assert_eq!(run.loop_marks(fix), vec![Mark::One, Mark::One]);
 }
 
 /// `loop go(i, j) { go(i, j) }`, applied to `firsts`.
 fn two_state_loop(s: &mut Setup, firsts: &[TermId]) -> TermId {
-    let first = s.b.binder(Mark::Many, "i", s.num);
-    let second = s.b.binder(Mark::Many, "j", s.num);
+    let first = s.b.written(Written::None, "i", s.num);
+    let second = s.b.written(Written::None, "j", s.num);
     let itself = s.b.var(0);
     let left = s.b.var(2);
     let right = s.b.var(1);
@@ -2525,7 +2822,7 @@ fn two_state_loop(s: &mut Setup, firsts: &[TermId]) -> TermId {
 #[test]
 fn a_loop_applied_to_too_many_first_values_is_an_arity_error() {
     let mut s = Setup::new();
-    let x = s.b.binder(Mark::Many, "x", s.num);
+    let x = s.b.written(Written::None, "x", s.num);
     let one = s.b.var(0);
     let two = s.b.var(0);
     let three = s.b.var(0);
@@ -2541,7 +2838,7 @@ fn a_loop_applied_to_too_many_first_values_is_an_arity_error() {
 #[test]
 fn a_loop_applied_to_too_few_first_values_is_an_arity_error() {
     let mut s = Setup::new();
-    let x = s.b.binder(Mark::Many, "x", s.num);
+    let x = s.b.written(Written::None, "x", s.num);
     let one = s.b.var(0);
     let body = two_state_loop(&mut s, &[one]);
     let body = s.b.lam(&[x], body);
@@ -2555,9 +2852,9 @@ fn a_loop_applied_to_too_few_first_values_is_an_arity_error() {
 #[test]
 fn a_call_of_the_name_of_a_loop_with_too_many_arguments_is_an_arity_error() {
     let mut s = Setup::new();
-    let x = s.b.binder(Mark::Many, "x", s.num);
+    let x = s.b.written(Written::None, "x", s.num);
     // loop go(i) { go(i, i) }
-    let state = s.b.binder(Mark::Many, "i", s.num);
+    let state = s.b.written(Written::None, "i", s.num);
     let itself = s.b.var(0);
     let left = s.b.var(1);
     let right = s.b.var(1);
@@ -2587,7 +2884,7 @@ fn a_call_of_the_name_of_a_loop_with_too_many_arguments_is_an_arity_error() {
 fn a_term_nested_past_the_limit_is_too_deep_and_not_a_crash() {
     let answer = lus_testkit::with_big_stack(|| {
         let mut s = Setup::new();
-        let x = s.b.binder(Mark::Many, "x", s.num);
+        let x = s.b.written(Written::None, "x", s.num);
         let mut body = s.b.var(0);
         let value = s.b.var(0);
         for _ in 0..MAX_DEPTH.saturating_add(20) {
@@ -2603,7 +2900,7 @@ fn a_term_nested_past_the_limit_is_too_deep_and_not_a_crash() {
 #[test]
 fn a_projection_on_something_that_is_no_path_is_an_error_and_not_a_crash() {
     let mut s = Setup::new();
-    let x = s.b.binder(Mark::Many, "x", s.num);
+    let x = s.b.written(Written::None, "x", s.num);
     let head = s.b.ctor(s.box_of);
     let taken = s.b.var(0);
     let count = s.b.var(0);
@@ -2619,9 +2916,9 @@ fn a_projection_on_something_that_is_no_path_is_an_error_and_not_a_crash() {
 }
 
 #[test]
-fn a_let_id_the_pass_never_met_keeps_the_erased_mark() {
+fn a_let_id_the_pass_never_met_has_no_class() {
     let mut s = Setup::new();
-    let x = s.b.binder(Mark::Many, "x", s.num);
+    let x = s.b.written(Written::None, "x", s.num);
     let body = s.b.var(0);
     let body = s.b.lam(&[x], body);
     let mut run = Run::of(s);
@@ -2636,7 +2933,7 @@ fn a_let_id_the_pass_never_met_keeps_the_erased_mark() {
 #[test]
 fn a_runtime_match_with_no_branch_on_an_erased_value_is_allowed() {
     let mut s = Setup::new();
-    let d = s.b.binder(Mark::Erased, "d", s.two_ty);
+    let d = s.b.written(Written::Ghost, "d", s.two_ty);
     let scrutinee = var(&mut s.b, 0, 2);
     let body = match_at(&mut s.b, 30, scrutinee, Some(s.two), s.num, &[], None);
     let body = s.b.lam(&[d], body);
@@ -2648,13 +2945,13 @@ fn a_runtime_match_with_no_branch_on_an_erased_value_is_allowed() {
 /// field and one erased one, and a binder `* r: Rec` over it.
 fn record_with_an_erased_field(s: &mut Setup) -> Binder {
     let num = s.num;
-    let tag = s.b.binder(Mark::Many, "tag", num);
+    let tag = s.b.written(Written::None, "tag", num);
     let num = s.num;
-    let spec = s.b.binder(Mark::Erased, "spec", num);
+    let spec = s.b.written(Written::Ghost, "spec", num);
     let id = s.b.declare_type("Rec", &[], &[]);
     s.b.declare_ctor(id, "mk", &[tag, spec], &[]);
     let ty = s.b.add_at(Term::TypeCon(id), Origin(10));
-    s.b.binder(Mark::Many, "r", ty)
+    s.b.written(Written::None, "r", ty)
 }
 
 #[test]

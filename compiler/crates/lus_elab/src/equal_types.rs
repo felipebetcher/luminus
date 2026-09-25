@@ -545,7 +545,7 @@ fn family(
     // or one whose type is not a `Type`, is no family, and then the checker
     // tries nothing else.
     let mut locals = ctx.scope_locals();
-    locals.push_bound(ty.clone(), mark);
+    locals.push_bound(ty.clone());
     let (cx, levels) = ctx.core_mut();
     let Ok(sort) = type_of(cx, levels, &mut locals, body) else {
         return Ok(None);

@@ -5,17 +5,22 @@
 //! so that each test reads like the program it stands for. `Folded` keeps
 //! every call as it was written; `Unfolded` forces at every node, which is how
 //! a test sees what a branch taught the context.
+//!
+//! The classes the passes read here are those of `lang.md` 1.3, rule 2: `Nat`
+//! is `0`, a `u64` declared `* Type` is `*`, a `Heap` declared `1 Type` is
+//! `1`, and a variable of bare `Type` is not known and counts as `1`.
 
 use lus_core::check::typing::{Entered, Locals, callee_binders, enter_branch, enter_branch_at};
-use lus_core::check::typing::{field_type, leave_branch, type_of};
+use lus_core::check::typing::{class_above, class_at, field_type, leave_branch, type_of};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{CtorId, Lvl, Mark, Name, Origin, TermId, TypeConId};
+use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, BranchData, FixKind, MatchData, Range, Term, Unfold};
+use lus_core::term::Written;
+use lus_core::term::{Binder, BranchData, FixKind, MatchData, Range, SortClass, Term, Unfold};
 use lus_core::testing::{Arm, Prelude};
 use lus_core::value::Value;
 
@@ -96,29 +101,30 @@ impl Run {
         )
     }
 
-    /// Brings a variable into scope at `*`, with the type that term stands
-    /// for.
+    /// Brings a variable into scope, with the type that term stands for.
     fn bind(&mut self, text: &str, ty: TermId) -> Lvl {
-        self.bind_at(text, ty, Mark::Many)
-    }
-
-    /// The same, at a mark the test chose.
-    fn bind_at(&mut self, text: &str, ty: TermId, mark: Mark) -> Lvl {
         let env = self.locals.env().clone();
         let value = ok(eval(&self.cx, &env, ty));
-        self.bind_value(text, value, mark)
+        self.bind_value(text, value)
     }
 
     /// The same, with the type as a value.
-    fn bind_value(&mut self, text: &str, ty: Value, mark: Mark) -> Lvl {
+    fn bind_value(&mut self, text: &str, ty: Value) -> Lvl {
         let name = self.p.b.name(text);
-        self.push(name, ty, mark)
+        self.push(name, ty)
     }
 
     /// The same, with the name as the core carries it.
-    fn push(&mut self, name: Name, ty: Value, mark: Mark) -> Lvl {
+    fn push(&mut self, name: Name, ty: Value) -> Lvl {
         self.scope.push(name);
-        self.locals.push_bound(ty, mark)
+        self.locals.push_bound(ty)
+    }
+
+    /// The class a binder with that mark written on it and that type counts
+    /// at, where the scope stands.
+    fn class(&mut self, written: Written, ty: TermId) -> Class {
+        let value = self.value(ty);
+        ok(class_at(&self.cx, &self.locals, written, &value))
     }
 
     /// A use of the binder at a level, read where the scope now stands. It is
@@ -216,7 +222,7 @@ fn declare_vect(p: &mut Prelude) -> Vect {
     let nat_ty = p.nat_ty;
     let sort = p.b.sort();
     let a_param = p.b.erased("A", sort);
-    let n_index = p.b.binder(Mark::Many, "n", nat_ty);
+    let n_index = p.b.written(Written::None, "n", nat_ty);
     let type_con = p.b.declare_type("Vect", &[a_param], &[n_index]);
 
     // vnil : Vect(A, zero); the index stands under the parameters.
@@ -224,16 +230,16 @@ fn declare_vect(p: &mut Prelude) -> Vect {
     let vnil = p.b.declare_ctor(type_con, "vnil", &[], &[zero]);
 
     // vcons(k: Nat, head: A, tail: Vect(A, k)) : Vect(A, succ(k))
-    let k = p.b.binder(Mark::Many, "k", nat_ty);
+    let k = p.b.written(Written::None, "k", nat_ty);
     // Under [A, k]: `A` is index 1.
     let a_in_head = p.b.var(1);
-    let head = p.b.binder(Mark::Many, "head", a_in_head);
+    let head = p.b.written(Written::None, "head", a_in_head);
     // Under [A, k, head]: `A` is index 2 and `k` is index 1.
     let vect = p.b.type_con(type_con);
     let a_in_tail = p.b.var(2);
     let k_in_tail = p.b.var(1);
     let tail_ty = p.b.app(vect, &[a_in_tail, k_in_tail]);
-    let tail = p.b.binder(Mark::Many, "tail", tail_ty);
+    let tail = p.b.written(Written::None, "tail", tail_ty);
     // Under [A, k, head, tail]: `k` is index 2.
     let succ = p.b.ctor(p.succ);
     let k_in_result = p.b.var(2);
@@ -252,13 +258,13 @@ fn declare_vect(p: &mut Prelude) -> Vect {
 /// field mentions its first.
 fn vector_tuple(p: &mut Prelude, vect: &Vect) -> TermId {
     let nat_ty = p.nat_ty;
-    let len = p.b.binder(Mark::Many, "len", nat_ty);
+    let len = p.b.written(Written::None, "len", nat_ty);
     let head = p.b.type_con(vect.type_con);
     let nat = p.b.type_con(p.nat);
     // Under [len]: `len` is index 0.
     let len_in_ty = p.b.var(0);
     let data_ty = p.b.app(head, &[nat, len_in_ty]);
-    let data = p.b.binder(Mark::One, "data", data_ty);
+    let data = p.b.written(Written::Once, "data", data_ty);
     p.b.tuple_ty(&[len, data])
 }
 
@@ -335,7 +341,7 @@ fn the_indices_of_a_constructor_may_repeat_a_parameter() {
     let a_value = p.b.erased("a", a_ty);
     // The index stands under the parameters: `A` is index 1.
     let a_ty_again = p.b.var(1);
-    let b_index = p.b.binder(Mark::Many, "b", a_ty_again);
+    let b_index = p.b.written(Written::None, "b", a_ty_again);
     let eq = p.b.declare_type("Eq", &[a_param, a_value], &[b_index]);
     let a_in_result = p.b.var(0);
     let refl = p.b.declare_ctor(eq, "refl", &[], &[a_in_result]);
@@ -366,9 +372,9 @@ fn a_call_gives_the_result_under_the_arguments_it_was_given() {
     let sort = p.b.sort();
     let a = p.b.erased("A", sort);
     let nat_ty = p.nat_ty;
-    let n = p.b.binder(Mark::Many, "n", nat_ty);
+    let n = p.b.written(Written::None, "n", nat_ty);
     let a_in_value = p.b.var(1);
-    let value = p.b.binder(Mark::Many, "value", a_in_value);
+    let value = p.b.written(Written::None, "value", a_in_value);
     let head = p.b.type_con(vect.type_con);
     let a_in_result = p.b.var(2);
     let n_in_result = p.b.var(1);
@@ -408,8 +414,8 @@ fn a_call_with_the_wrong_number_of_arguments_is_an_arity_error() {
 fn a_lambda_is_the_function_type_of_its_telescope() {
     let mut p = Prelude::new(true);
     let nat_ty = p.nat_ty;
-    let a = p.b.binder(Mark::Many, "a", nat_ty);
-    let b = p.b.binder(Mark::One, "b", nat_ty);
+    let a = p.b.written(Written::None, "a", nat_ty);
+    let b = p.b.written(Written::Once, "b", nat_ty);
     // The body is the second parameter, so the result type is `Nat`.
     let body = p.b.var(0);
     let lam = p.b.lam(&[a, b], body);
@@ -424,13 +430,13 @@ fn the_result_of_a_lambda_may_mention_its_own_parameters() {
     let sort = p.b.sort();
     let a = p.b.erased("A", sort);
     let nat_ty = p.nat_ty;
-    let n = p.b.binder(Mark::Many, "n", nat_ty);
+    let n = p.b.written(Written::None, "n", nat_ty);
     // A parameter of type `Vect(A, n)`, given back: the result mentions both.
     let head = p.b.type_con(vect.type_con);
     let a_in_ty = p.b.var(1);
     let n_in_ty = p.b.var(0);
     let vect_ty = p.b.app(head, &[a_in_ty, n_in_ty]);
-    let items = p.b.binder(Mark::Many, "items", vect_ty);
+    let items = p.b.written(Written::None, "items", vect_ty);
     let body = p.b.var(0);
     let lam = p.b.lam(&[a, n, items], body);
     let mut run = Run::of(p);
@@ -553,8 +559,8 @@ fn a_projection_of_a_type_with_more_than_one_constructor_is_malformed() {
 fn a_local_function_is_the_function_type_of_its_telescope() {
     let mut p = Prelude::new(true);
     let nat_ty = p.nat_ty;
-    let a = p.b.binder(Mark::Many, "a", nat_ty);
-    let b = p.b.binder(Mark::Many, "b", nat_ty);
+    let a = p.b.written(Written::None, "a", nat_ty);
+    let b = p.b.written(Written::None, "b", nat_ty);
     // Inside the body the scope is [a, b, again]: the function is index 0.
     let body = p.b.var(1);
     let fix = p.b.fix("again", &[a, b], nat_ty, body, Unfold::Transparent);
@@ -570,7 +576,7 @@ fn a_local_function_is_the_function_type_of_its_telescope() {
     let pi = run.ty(fix);
     run.bind("x", nat_ty);
     run.bind("y", nat_ty);
-    let itself = run.bind_value("again", pi, Mark::Many);
+    let itself = run.bind_value("again", pi);
     let term = run.at(itself);
     assert_eq!(run.type_text(term), "function (* a: Nat, * b: Nat) -> Nat");
 }
@@ -604,7 +610,7 @@ fn a_sort_and_a_function_type_are_types() {
     let mut p = Prelude::new(true);
     let sort = p.b.sort();
     let nat_ty = p.nat_ty;
-    let a = p.b.binder(Mark::Many, "a", nat_ty);
+    let a = p.b.written(Written::None, "a", nat_ty);
     let pi = p.b.pi(&[a], nat_ty);
     let mut run = Run::of(p);
     assert_eq!(run.type_text(sort), "Type");
@@ -711,9 +717,10 @@ fn a_branch_reads_a_variable_at_the_type_the_refinement_gives_it() {
 
     let entered = on.run.enter(on.term, 1, &["k"]);
     assert_eq!(entered.fields.len(), 1);
+    // `k` is a `Nat`, which is of class `0` (`lang.md` 1.3, rule 2).
     assert_eq!(
         entered.fields.first().map(|field| field.1),
-        Some(Mark::Many)
+        Some(Class::Zero)
     );
     assert_eq!(entered.scrutinee, Some(on.n));
     // The scrutinee is `succ(k)` in this branch, so `v` is read at that type.
@@ -962,13 +969,14 @@ fn the_branch_of_a_tuple_binds_every_field_and_tells_the_scrutinee() {
     assert_eq!(run.type_text(term), "Nat");
 
     let entered = run.enter(term, 0, &["len", "data"]);
+    // `len` is a `Nat`, and `data` is written `1`.
     assert_eq!(
         entered
             .fields
             .iter()
             .map(|field| field.1)
-            .collect::<Vec<Mark>>(),
-        vec![Mark::Many, Mark::One]
+            .collect::<Vec<Class>>(),
+        vec![Class::Zero, Class::One]
     );
     assert_eq!(entered.scrutinee, Some(v));
     let Some(&(data, _)) = entered.fields.get(1) else {
@@ -988,7 +996,7 @@ fn the_branch_of_a_tuple_binds_every_field_and_tells_the_scrutinee() {
 fn a_match_on_something_with_no_constructors_is_malformed() {
     let mut p = Prelude::new(true);
     let nat_ty = p.nat_ty;
-    let a = p.b.binder(Mark::Many, "a", nat_ty);
+    let a = p.b.written(Written::None, "a", nat_ty);
     let fun_ty = p.b.pi(&[a], nat_ty);
     let scrutinee = p.b.var(0);
     let body = p.b.ctor(p.zero);
@@ -1128,40 +1136,189 @@ fn going_into_a_branch_stops_at_the_depth_limit() {
     run.leave(entered);
 }
 
-// ---- the helpers the other passes call --------------------------------------
+// ---- the classes the other passes read ---------------------------------------
+
+/// The declared types of the machine the class tests are written against, and
+/// a callee whose binders stand at every kind of class.
+struct Machine {
+    /// `u64 : * Type`, an extern.
+    num: TermId,
+    /// `Heap : 1 Type`, an axiom.
+    heap: TermId,
+    /// `pick : function (T: Type, x: T, y: 0 T, z: 1 u64) -> T`.
+    pick: GlobalId,
+}
+
+fn machine(p: &mut Prelude) -> Machine {
+    let many = p.b.sort_of(SortClass::Many);
+    let num_id =
+        p.b.declare_global("u64", many, None, Unfold::Transparent, GlobalKind::Extern);
+    let num = p.b.global(num_id);
+    let one = p.b.sort_of(SortClass::One);
+    let heap_id =
+        p.b.declare_global("Heap", one, None, Unfold::Transparent, GlobalKind::Axiom);
+    let heap = p.b.global(heap_id);
+    let sort = p.b.sort();
+    let t = p.b.written(Written::None, "T", sort);
+    // Under [T]: `T` is index 0; under [T, x]: index 1.
+    let t_in_x = p.b.var(0);
+    let x = p.b.written(Written::None, "x", t_in_x);
+    let t_in_y = p.b.var(1);
+    let y = p.b.written(Written::Ghost, "y", t_in_y);
+    let z = p.b.written(Written::Once, "z", num);
+    // Under [T, x, y, z]: `T` is index 3.
+    let result = p.b.var(3);
+    let ty = p.b.pi(&[t, x, y, z], result);
+    let pick = p.b.axiom("pick", ty);
+    Machine { num, heap, pick }
+}
 
 #[test]
-fn the_binders_of_a_callee_are_its_marks_in_order() {
+fn the_binders_of_a_callee_have_the_class_of_their_instance() {
     let mut p = Prelude::new(true);
+    let m = machine(&mut p);
     let vect = declare_vect(&mut p);
+    let pick = p.b.global(m.pick);
     let add = p.b.global(p.add);
     let vcons = p.b.ctor(vect.vcons);
     let zero = p.b.ctor(p.zero);
+    let nat_ty = p.nat_ty;
+    let sort = p.b.sort();
     let mut run = Run::of(p);
+    let num = run.value(m.num);
+    let heap = run.value(m.heap);
+    let nat = run.value(nat_ty);
+    let any = Value::U64(0);
 
+    // `x: T` is the class of what `T` is at the call; `y` is written `0` and
+    // `z` is written `1`, whatever the call gives.
+    let ty = run.ty(pick);
+    let at = |run: &Run, first: &Value| {
+        let args = [first.clone(), any.clone(), any.clone(), any.clone()];
+        ok(callee_binders(&run.cx, &run.locals, &ty, &args))
+    };
+    assert_eq!(
+        at(&run, &num),
+        vec![Class::Zero, Class::Many, Class::Zero, Class::One]
+    );
+    assert_eq!(
+        at(&run, &heap),
+        vec![Class::Zero, Class::One, Class::Zero, Class::One]
+    );
+    assert_eq!(
+        at(&run, &nat),
+        vec![Class::Zero, Class::Zero, Class::Zero, Class::One]
+    );
+    // A type variable of bare `Type` is not known, and counts as `1`.
+    let s = run.bind("S", sort);
+    let s_value = Value::var(s);
+    assert_eq!(
+        at(&run, &s_value),
+        vec![Class::Zero, Class::One, Class::Zero, Class::One]
+    );
+
+    // `add` takes two `Nat`, which are of class `0`.
     let ty = run.ty(add);
     assert_eq!(
-        ok(callee_binders(&run.cx, &ty)),
-        vec![Mark::Many, Mark::Many]
+        ok(callee_binders(
+            &run.cx,
+            &run.locals,
+            &ty,
+            &[any.clone(), any.clone()]
+        )),
+        vec![Class::Zero, Class::Zero]
     );
 
     // The parameters of a constructor's type come first, and they are erased.
+    // `head: A` is the class of `A` at the call, and so is `tail`, whose
+    // type holds `A`.
     let ty = run.ty(vcons);
+    let args = [num.clone(), any.clone(), any.clone(), any.clone()];
     assert_eq!(
-        ok(callee_binders(&run.cx, &ty)),
-        vec![Mark::Erased, Mark::Many, Mark::Many, Mark::Many]
+        ok(callee_binders(&run.cx, &run.locals, &ty, &args)),
+        vec![Class::Zero, Class::Zero, Class::Many, Class::Many]
     );
 
-    // Something that is no function has no binders.
+    // Something that is no function has no binders, and a call with the
+    // wrong number of arguments is an arity error.
     let ty = run.ty(zero);
     assert_eq!(
-        callee_binders(&run.cx, &ty).err(),
+        callee_binders(&run.cx, &run.locals, &ty, &[]).err(),
         Some(CoreError::Malformed)
+    );
+    let ty = run.ty(pick);
+    assert_eq!(
+        callee_binders(&run.cx, &run.locals, &ty, &[num]).err(),
+        Some(CoreError::Arity)
     );
 }
 
 #[test]
-fn the_type_of_a_field_comes_with_its_mark() {
+fn a_type_variable_has_the_class_its_sort_says() {
+    let mut p = Prelude::new(true);
+    let any = p.b.sort();
+    let many = p.b.sort_of(SortClass::Many);
+    let one = p.b.sort_of(SortClass::One);
+    let zero = p.b.sort_of(SortClass::Zero);
+    let mut run = Run::of(p);
+    let classes: Vec<Class> = [any, many, one, zero]
+        .iter()
+        .enumerate()
+        .map(|(at, sort)| {
+            let level = run.bind(&format!("T{at}"), *sort);
+            let ty = run.at(level);
+            run.class(Written::None, ty)
+        })
+        .collect();
+    assert_eq!(
+        classes,
+        vec![Class::One, Class::Many, Class::One, Class::Zero]
+    );
+}
+
+#[test]
+fn what_is_written_on_a_binder_comes_before_the_class_of_its_type() {
+    let mut p = Prelude::new(true);
+    let m = machine(&mut p);
+    let nat_ty = p.nat_ty;
+    let sort = p.b.sort();
+    let mut run = Run::of(p);
+    assert_eq!(run.class(Written::None, m.num), Class::Many);
+    assert_eq!(run.class(Written::Ghost, m.num), Class::Zero);
+    assert_eq!(run.class(Written::Once, m.num), Class::One);
+    assert_eq!(run.class(Written::None, m.heap), Class::One);
+    assert_eq!(run.class(Written::Ghost, m.heap), Class::Zero);
+    assert_eq!(run.class(Written::None, nat_ty), Class::Zero);
+    // A type is of class `0`: it never exists at runtime.
+    assert_eq!(run.class(Written::None, sort), Class::Zero);
+}
+
+#[test]
+fn a_variable_above_the_scope_is_read_with_the_type_given_for_it() {
+    let mut p = Prelude::new(true);
+    let many = p.b.sort_of(SortClass::Many);
+    let mut run = Run::of(p);
+    let sort = run.value(many);
+    let above = Value::var(run.locals.depth());
+    assert_eq!(
+        ok(class_above(
+            &run.cx,
+            &run.locals,
+            std::slice::from_ref(&sort),
+            Written::None,
+            &above
+        )),
+        Class::Many
+    );
+    // With no type for it, the class is not known, and counts as `1`.
+    assert_eq!(
+        ok(class_at(&run.cx, &run.locals, Written::None, &above)),
+        Class::One
+    );
+}
+
+#[test]
+fn the_type_of_a_field_comes_with_what_is_written_on_it() {
     let mut p = Prelude::new(true);
     let vect = declare_vect(&mut p);
     let tuple_ty = vector_tuple(&mut p, &vect);
@@ -1172,12 +1329,20 @@ fn the_type_of_a_field_comes_with_its_mark() {
         panic!("the binder lost its type");
     };
 
-    let (mark, first) = ok(field_type(&run.cx, &base, &ty, 0));
-    assert_eq!(mark, Mark::Many);
+    let (written, first) = ok(field_type(&run.cx, &base, &ty, 0));
+    assert_eq!(written, Written::None);
     assert_eq!(run.show(&first), "Nat");
-    let (mark, second) = ok(field_type(&run.cx, &base, &ty, 1));
-    assert_eq!(mark, Mark::One);
+    assert_eq!(
+        ok(class_at(&run.cx, &run.locals, written, &first)),
+        Class::Zero
+    );
+    let (written, second) = ok(field_type(&run.cx, &base, &ty, 1));
+    assert_eq!(written, Written::Once);
     assert_eq!(run.show(&second), "Vect(Nat, v.len)");
+    assert_eq!(
+        ok(class_at(&run.cx, &run.locals, written, &second)),
+        Class::One
+    );
     assert_eq!(
         field_type(&run.cx, &base, &ty, 2).err(),
         Some(CoreError::Malformed)
@@ -1187,6 +1352,154 @@ fn the_type_of_a_field_comes_with_its_mark() {
         field_type(&run.cx, &base, &Value::U64(1), 0).err(),
         Some(CoreError::Malformed)
     );
+}
+
+/// `match q { pair(first, second) => zero; }` on `q: Pair(A, B)` for the two
+/// types a test gives, and the classes of the fields the branch binds.
+fn pair_fields(pick: fn(&Machine, &Prelude) -> (TermId, TermId)) -> Vec<Class> {
+    let mut p = Prelude::new(true);
+    let m = machine(&mut p);
+    let (first, second) = pick(&m, &p);
+    let head = p.b.type_con(p.pair);
+    let q_ty = p.b.app(head, &[first, second]);
+    let scrutinee = p.b.var(0);
+    let body = p.b.ctor(p.zero);
+    let nat_ty = p.nat_ty;
+    let term =
+        p.b.match_on(scrutinee, p.pair, nat_ty, &[(p.pair_of, body)]);
+    let mut run = Run::of(p);
+    run.bind("q", q_ty);
+    let entered = run.enter(term, 0, &["first", "second"]);
+    let classes = entered.fields.iter().map(|field| field.1).collect();
+    run.leave(entered);
+    classes
+}
+
+#[test]
+fn the_fields_of_a_branch_have_the_class_of_the_instance() {
+    assert_eq!(
+        pair_fields(|m, _| (m.num, m.heap)),
+        vec![Class::Many, Class::One]
+    );
+    assert_eq!(
+        pair_fields(|m, p| (p.nat_ty, m.num)),
+        vec![Class::Zero, Class::Many]
+    );
+}
+
+#[test]
+fn a_field_whose_type_holds_an_unknown_parameter_counts_as_owned() {
+    // `vcons(k: Nat, head: A, tail: Vect(A, k))` at `Vect(T, n)` with
+    // `T: Type`: `k` is `0`, and `head` and `tail` are what `T` is, which is
+    // not known.
+    let OnVect { mut run, term, .. } = on_vect();
+    let entered = run.enter(term, 1, &["k", "head", "tail"]);
+    let classes: Vec<Class> = entered.fields.iter().map(|field| field.1).collect();
+    assert_eq!(classes, vec![Class::Zero, Class::One, Class::One]);
+    run.leave(entered);
+}
+
+// ---- the scope of a function ------------------------------------------------
+
+/// What a pass that walks into a function does: each binder of its telescope
+/// at the class of its type where it stands, and for a `Fix` the self name
+/// after them. It gives the levels it pushed, the self name last, and the
+/// class of each binder of the telescope.
+fn open_function(run: &mut Run, term: TermId) -> (Vec<Lvl>, Vec<Class>) {
+    let (telescope, itself) = match run.cx.store().term(term) {
+        Some(Term::Lam(telescope, _)) => (telescope, false),
+        Some(Term::Fix(id)) => {
+            let Some(data) = run.cx.store().fix_data(id) else {
+                panic!("the store lost the local function");
+            };
+            (data.telescope, true)
+        }
+        _ => panic!("that term is no function"),
+    };
+    let Some(binders) = run.cx.store().telescope(telescope).map(<[Binder]>::to_vec) else {
+        panic!("the store lost the telescope");
+    };
+    let mut levels = Vec::with_capacity(binders.len());
+    let mut classes = Vec::with_capacity(binders.len());
+    for binder in &binders {
+        let env = run.locals.env().clone();
+        let ty = ok(eval(&run.cx, &env, binder.ty));
+        classes.push(ok(class_at(&run.cx, &run.locals, binder.written, &ty)));
+        levels.push(run.push(binder.name, ty));
+    }
+    if itself {
+        let ty = run.ty(term);
+        let name = run.p.b.name("itself");
+        levels.push(run.push(name, ty));
+    }
+    (levels, classes)
+}
+
+#[test]
+fn each_binder_of_a_lambda_has_the_class_of_its_type() {
+    let mut p = Prelude::new(true);
+    let m = machine(&mut p);
+    let nat_ty = p.nat_ty;
+    let sort = p.b.sort();
+    let a = p.b.written(Written::None, "A", sort);
+    let b = p.b.written(Written::Once, "b", m.num);
+    let c = p.b.written(Written::None, "c", m.num);
+    let d = p.b.written(Written::None, "d", nat_ty);
+    let body = p.b.var(0);
+    let lam = p.b.lam(&[a, b, c, d], body);
+    let mut run = Run::of(p);
+    let (levels, classes) = open_function(&mut run, lam);
+    assert_eq!(levels.len(), 4);
+    assert_eq!(
+        classes,
+        vec![Class::Zero, Class::One, Class::Many, Class::Zero]
+    );
+}
+
+#[test]
+fn each_binder_of_a_local_function_has_the_class_of_its_type() {
+    let mut p = Prelude::new(true);
+    let m = machine(&mut p);
+    let nat_ty = p.nat_ty;
+    let a = p.b.written(Written::None, "a", m.heap);
+    let b = p.b.written(Written::Ghost, "b", m.num);
+    // Inside the body the scope is [a, b, again]: the function is index 0.
+    let body = p.b.var(2);
+    let fix = p.b.fix_of_kind(
+        "again",
+        FixKind::Loop,
+        &[a, b],
+        nat_ty,
+        body,
+        Unfold::Transparent,
+    );
+    let mut run = Run::of(p);
+    let (levels, classes) = open_function(&mut run, fix);
+    // The self name comes after the binders.
+    assert_eq!(levels, vec![Lvl(0), Lvl(1), Lvl(2)]);
+    assert_eq!(classes, vec![Class::One, Class::Zero]);
+    let first = run.at(Lvl(0));
+    assert_eq!(run.type_text(first), "Heap");
+}
+
+#[test]
+fn the_scope_keeps_the_type_of_each_field_of_a_branch() {
+    // The fields of `vcons` are in the scope with the types the branch gives
+    // them, and the scrutinee took a local definition, not a binder.
+    let OnVect { mut run, term, n } = on_vect();
+    let entered = run.enter(term, 1, &["k", "head", "tail"]);
+    let texts: Vec<String> = entered
+        .fields
+        .iter()
+        .map(|(level, _)| {
+            let used = run.at(*level);
+            run.type_text(used)
+        })
+        .collect();
+    assert_eq!(texts, vec!["Nat", "T", "Vect(T, k)"]);
+    assert_eq!(entered.scrutinee.map(|level| level.0), Some(n.0 + 1));
+    assert!(run.locals.definition(n).is_none());
+    run.leave(entered);
 }
 
 #[test]
@@ -1199,11 +1512,11 @@ fn a_path_asks_for_a_constructor_that_refines_no_index() {
     let nat_ty = p.nat_ty;
     let sort = p.b.sort();
     let a_param = p.b.erased("A", sort);
-    let n_index = p.b.binder(Mark::Many, "n", nat_ty);
+    let n_index = p.b.written(Written::None, "n", nat_ty);
     let weird = p.b.declare_type("Weird", &[a_param], &[n_index]);
     // Under [A]: `A` is index 0.
     let a_in_x = p.b.var(0);
-    let x = p.b.binder(Mark::Many, "x", a_in_x);
+    let x = p.b.written(Written::None, "x", a_in_x);
     let zero = p.b.ctor(p.zero);
     p.b.declare_ctor(weird, "wrap", &[x], &[zero]);
 
@@ -1228,112 +1541,6 @@ fn a_path_asks_for_a_constructor_that_refines_no_index() {
         .store_mut()
         .add(Term::Proj(term, 0, name), Origin::CHECKER);
     assert_eq!(run.try_ty(proj).err(), Some(CoreError::Malformed));
-}
-
-// ---- the marks of the scope -------------------------------------------------
-
-/// What a pass that walks into a function does: each binder of its telescope
-/// at its declared mark, and for a `Fix` the self name after them, at `*`,
-/// since a function may be called any number of times. It gives the levels it
-/// pushed, the self name last.
-fn open_function(run: &mut Run, term: TermId) -> Vec<Lvl> {
-    let (telescope, itself) = match run.cx.store().term(term) {
-        Some(Term::Lam(telescope, _)) => (telescope, false),
-        Some(Term::Fix(id)) => {
-            let Some(data) = run.cx.store().fix_data(id) else {
-                panic!("the store lost the local function");
-            };
-            (data.telescope, true)
-        }
-        _ => panic!("that term is no function"),
-    };
-    let Some(binders) = run.cx.store().telescope(telescope).map(<[Binder]>::to_vec) else {
-        panic!("the store lost the telescope");
-    };
-    let mut levels = Vec::with_capacity(binders.len());
-    for binder in &binders {
-        let env = run.locals.env().clone();
-        let ty = ok(eval(&run.cx, &env, binder.ty));
-        levels.push(run.push(binder.name, ty, binder.mark_shim()));
-    }
-    if itself {
-        let ty = run.ty(term);
-        let name = run.p.b.name("itself");
-        levels.push(run.push(name, ty, Mark::Many));
-    }
-    levels
-}
-
-#[test]
-fn the_scope_keeps_the_mark_of_each_binder_of_a_lambda() {
-    let mut p = Prelude::new(true);
-    let nat_ty = p.nat_ty;
-    let sort = p.b.sort();
-    let a = p.b.erased("A", sort);
-    let b = p.b.binder(Mark::One, "b", nat_ty);
-    let c = p.b.binder(Mark::Many, "c", nat_ty);
-    let body = p.b.var(0);
-    let lam = p.b.lam(&[a, b, c], body);
-    let mut run = Run::of(p);
-    let levels = open_function(&mut run, lam);
-    let marks: Vec<Option<Mark>> = levels.iter().map(|level| run.locals.mark(*level)).collect();
-    assert_eq!(
-        marks,
-        vec![Some(Mark::Erased), Some(Mark::One), Some(Mark::Many)]
-    );
-}
-
-#[test]
-fn the_scope_keeps_the_mark_of_each_binder_of_a_local_function() {
-    let mut p = Prelude::new(true);
-    let nat_ty = p.nat_ty;
-    let a = p.b.binder(Mark::One, "a", nat_ty);
-    let b = p.b.erased("b", nat_ty);
-    // Inside the body the scope is [a, b, again]: the function is index 0.
-    let body = p.b.var(2);
-    let fix = p.b.fix_of_kind(
-        "again",
-        FixKind::Loop,
-        &[a, b],
-        nat_ty,
-        body,
-        Unfold::Transparent,
-    );
-    let mut run = Run::of(p);
-    let levels = open_function(&mut run, fix);
-    let marks: Vec<Option<Mark>> = levels.iter().map(|level| run.locals.mark(*level)).collect();
-    // The self name comes after the binders, and a function may be called any
-    // number of times.
-    assert_eq!(
-        marks,
-        vec![Some(Mark::One), Some(Mark::Erased), Some(Mark::Many)]
-    );
-    // The body reads the first binder, which is `1`.
-    let first = run.at(Lvl(0));
-    assert_eq!(run.type_text(first), "Nat");
-}
-
-#[test]
-fn the_scope_keeps_the_mark_of_each_field_of_a_branch() {
-    // The fields of `vcons` are `*`, and `Entered.fields` says the same thing
-    // the scope does.
-    let OnVect { mut run, term, .. } = on_vect();
-    let entered = run.enter(term, 1, &["k", "head", "tail"]);
-    let from_scope: Vec<Option<Mark>> = entered
-        .fields
-        .iter()
-        .map(|(level, _)| run.locals.mark(*level))
-        .collect();
-    let reported: Vec<Option<Mark>> = entered.fields.iter().map(|(_, mark)| Some(*mark)).collect();
-    assert_eq!(from_scope, vec![Some(Mark::Many); 3]);
-    assert_eq!(from_scope, reported);
-    // The scrutinee took a local definition, not a binder, so it has no mark
-    // of its own here.
-    let Some(level) = entered.scrutinee else {
-        panic!("the branch told the scrutinee nothing");
-    };
-    assert_eq!(run.locals.mark(level), Some(Mark::Many));
-    run.leave(entered);
 }
 
 // ---- the depth limit --------------------------------------------------------

@@ -60,6 +60,22 @@ const KNOWN: &[(&str, &str)] = &[
         "a_tuple_branch_that_names_too_few",
         "the checker types it, the kernel refuses with Malformed",
     ),
+    // The checker counts a variable at the class of its type, and `Nat` is of
+    // class `0` (`lang.md` 1.3, rule 2): a runtime use of a `Nat` is refused
+    // and a runtime `match` on one is a `match` on an erased value. The
+    // kernel still counts by what the binder says. The checker is right.
+    (
+        "an_owned_name_used_once",
+        "the checker refuses, the kernel accepts",
+    ),
+    (
+        "a_copyable_name_used_twice",
+        "the checker refuses, the kernel accepts",
+    ),
+    (
+        "a_runtime_match_on_a_copyable_number",
+        "the checker refuses, the kernel accepts",
+    ),
 ];
 
 // ---- the two checkers side by side -------------------------------------------
@@ -144,7 +160,7 @@ impl Run {
     fn bind(&mut self, ty: TermId, mark: Mark) {
         let env = self.locals.env().clone();
         let value = core_eval(&self.cx, &env, ty).unwrap_or_else(|error| panic!("{error}"));
-        self.locals.push_bound(value, mark);
+        self.locals.push_bound(value);
         self.scope.push((ty, mark));
     }
 

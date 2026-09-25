@@ -231,7 +231,7 @@ fn stored_hypotheses(run: &mut top::Elaboration) -> Vec<Stored> {
                 let fresh: Vec<Value> = (0..count).map(|at| Value::var(Lvl(at))).collect();
                 for binder in open_telescope(cx, &closure, &fresh, 0).unwrap_or_default() {
                     names.push(binder.name);
-                    locals.push_bound(binder.ty, binder.mark);
+                    locals.push_bound(binder.ty);
                 }
             }
             let depth = locals.depth();

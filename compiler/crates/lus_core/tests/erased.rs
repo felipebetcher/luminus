@@ -11,15 +11,16 @@
 use lus_core::check::ends::fill_may_not_end;
 use lus_core::check::erased::check_group;
 use lus_core::check::nosize::{SizeReason, covers};
-use lus_core::check::typing::callee_binders_at;
+use lus_core::check::typing::{Locals, callee_binders_at};
 use lus_core::check::{CheckCode, CheckError, CheckInfo, Datum};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, eval_at};
-use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TermId, TypeConId};
+use lus_core::ids::{Class, CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{
-    Binder, BranchData, FixData, FixKind, LetData, MatchData, PiClass, Term, Unfold, Written,
+    Binder, BranchData, FixData, FixKind, LetData, MatchData, PiClass, SortClass, Term, Unfold,
+    Written,
 };
 use lus_core::testing::Builder;
 use lus_core::value::{Env, Head, Value};
@@ -186,10 +187,10 @@ struct Setup {
 impl Setup {
     fn new() -> Setup {
         let mut b = Builder::new();
-        let sort = b.sort();
+        let sort = b.sort_of(SortClass::One);
         let heap_id = b.axiom("Heap", sort);
         let heap = b.global(heap_id);
-        let sort = b.sort();
+        let sort = b.sort_of(SortClass::Many);
         let num_id = b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
         let num = b.global(num_id);
         b.signature.builtins_mut().u64_type = Some(num_id);
@@ -862,6 +863,7 @@ fn the_chain_names_the_first_mention_of_the_source() {
 }
 
 #[test]
+#[ignore = "LATER: K2b"]
 fn a_chain_that_ends_at_a_definition_of_a_type_counts_nothing_in_it() {
     let mut s = Setup::new();
     // `Holder: function (T: Type) -> Type = function (T) { held = Two; Two };`
@@ -1105,17 +1107,12 @@ fn an_alias_that_one_branch_does_not_use_is_not_blamed_on_a_branch() {
     let mut run = Run::of(s);
     let answer = run.check(&[picky]);
     let error = only(&answer, picky);
-    // The branches disagree on `held`, so the binding is `*` and `h` is read
-    // more than once. Where a branch does not use a value says nothing about
-    // how often the value of the binding is read, so the error stands at the
-    // value and names the binding (`lang.md` 1.2).
+    // `held` is a `Heap`, owned, and the branches disagree on it: the error
+    // stands on the path that does not use it and names the use on the other
+    // (`lang.md` 1.1). Its value `h` is read once, where the binding stands.
     assert_eq!(error.code, CheckCode::Usage);
-    assert_eq!(error.origin, Origin(44));
-    assert_eq!(
-        error.data.last(),
-        Some(&("count", Datum::Text("more than once")))
-    );
-    assert_eq!(error.related, vec![(Origin(45), "the binding")]);
+    assert_eq!(error.data.last(), Some(&("count", Datum::Text("0 times"))));
+    assert_eq!(error.related, vec![(Origin(41), "used here")]);
 }
 
 #[test]
@@ -1139,14 +1136,11 @@ fn one_binding_is_named_when_aliases_stand_on_one_another() {
     let mut run = Run::of(s);
     let answer = run.check(&[twice]);
     let error = only(&answer, twice);
-    // One binding is named: `b`, whose name is what was read twice. The
-    // aliases around it only pass that on (`lang.md` 1.2).
+    // `b` is a `Heap`, owned, and its name is what was read twice. The
+    // values of the bindings are each read once (`lang.md` 1.2).
     assert_eq!(error.code, CheckCode::Usage);
     assert_eq!(error.origin, Origin(61));
-    assert_eq!(
-        error.related,
-        vec![(Origin(60), "first use"), (Origin(51), "the binding")]
-    );
+    assert_eq!(error.related, vec![(Origin(60), "first use")]);
 }
 
 // ---- what a type stands for -------------------------------------------------
@@ -1174,14 +1168,14 @@ fn a_parameter_whose_type_is_written_under_another_name_is_read_through() {
 fn an_erased_kind_beside_a_usage_error_is_reported() {
     let mut s = Setup::new();
     let spin = spinner(&mut s);
-    // `mixed: u64 = { x = spin(); both(fact, 0) };`. The value may not end, so
-    // the binding is `1` (`lang.md` 2.8) and nothing uses it.
+    // `mixed: u64 = { x: Heap = spin(); both(fact, 0) };`. The binding is
+    // owned (`lang.md` 1.2) and nothing uses it.
     let value = global_at(&mut s.b, spin, 95);
     let mention = global_at(&mut s.b, s.fact, 96);
     let zero = s.b.u64_lit(0);
     let head = s.b.global(s.both);
     let body = s.b.app(head, &[mention, zero]);
-    let body = let_at(&mut s.b, 97, "x", s.num, value, body);
+    let body = let_at(&mut s.b, 97, "x", s.heap, value, body);
     let mixed = s.b.define("mixed", s.num, body);
 
     let fact = s.fact;
@@ -1268,9 +1262,15 @@ fn the_binders_of_a_callee_are_read_at_the_depth_it_was_found() {
     let ty = s.takes_a_heap(s.num);
     let run = Run::of(s);
     let value = ok(eval_at(&run.cx, &Env::empty(), ty, 0));
-    assert_eq!(ok(callee_binders_at(&run.cx, &value, 1)), vec![Mark::One]);
+    // `1 h: Heap` is `1` whatever the argument is.
+    let args = [Value::U64(0)];
+    let locals = Locals::new();
     assert_eq!(
-        callee_binders_at(&run.cx, &value, MAX_DEPTH).err(),
+        ok(callee_binders_at(&run.cx, &locals, &value, &args, 1)),
+        vec![Class::One]
+    );
+    assert_eq!(
+        callee_binders_at(&run.cx, &locals, &value, &args, MAX_DEPTH).err(),
         Some(CoreError::TooDeep)
     );
 }

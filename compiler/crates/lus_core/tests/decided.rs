@@ -349,7 +349,7 @@ fn the_goal_is_read_in_no_environment() {
     let mut cx = g.p.b.take_cx();
     let mut locals = Locals::new();
     let nat_value = ok(eval(&cx, &Env::empty(), nat));
-    locals.push_bound(nat_value, Mark::Many);
+    locals.push_bound(nat_value);
     let found = ok(type_of(&mut cx, &mut levels, &mut locals, hole));
     let written = ok(quote(&mut cx, Lvl(1), &found, QuoteMode::Folded));
     assert_eq!(g.p.b.print_in(&cx, written), "Le(1, 2)");

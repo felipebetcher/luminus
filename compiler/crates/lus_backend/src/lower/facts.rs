@@ -153,7 +153,7 @@ pub fn facts_of(
         let Some(record) = record_fields(&mut ask, depth, &forced).map_err(fail)? else {
             continue;
         };
-        let record_live = is_live(of.scope.locals().mark(level));
+        let record_live = is_live(of.scope.mark(level));
         record_facts(
             &mut ask,
             &binders,
@@ -248,7 +248,7 @@ fn binders_of(scope: &Scope, count: usize) -> Vec<Bound> {
         if scope.presence(level) == Some(Presence::Leaves) {
             continue;
         }
-        let live = is_live(scope.locals().mark(level));
+        let live = is_live(scope.mark(level));
         found.push(Bound {
             ty: ty.clone(),
             live,

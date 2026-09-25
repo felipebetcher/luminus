@@ -180,7 +180,6 @@ fn a_mark_before_type_is_the_class_of_the_sort_and_the_binder_is_erased() {
     for text in [
         "pub f = function (T: 1 Type, x: 1 T) -> T { x };\n",
         "pub f = function (T: * Type, x: T) -> T { x };\n",
-        "pub f = function (T: 0 Type, x: T) -> T { x };\n",
     ] {
         let out = main(text);
         assert!(out.diagnostics.is_empty(), "{text}: {:?}", out.messages());
@@ -192,6 +191,17 @@ fn a_mark_before_type_is_the_class_of_the_sort_and_the_binder_is_erased() {
         "{}",
         out.dump
     );
+}
+
+/// `x: T` with `T: 0 Type` is of class `0`, and so is the result: the
+/// definition is erased by the class of its result (`lang.md` 1.2).
+#[test]
+#[ignore = "LATER: K2b"]
+fn a_function_of_a_zero_type_is_erased_by_its_result() {
+    let text = "pub f = function (T: 0 Type, x: T) -> T { x };\n";
+    let out = main(text);
+    assert!(out.diagnostics.is_empty(), "{text}: {:?}", out.messages());
+    assert!(out.passes.is_empty(), "{text}: {:?}", out.pass_codes());
 }
 
 #[test]

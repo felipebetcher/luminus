@@ -216,7 +216,7 @@ impl Fixture {
         let mut locals = Locals::new();
         for ty in types {
             let value = eval(&cx, locals.env(), ty).expect("the type of a local");
-            locals.push_bound(value, Mark::Erased);
+            locals.push_bound(value);
         }
         let depth = locals.depth();
         assert_eq!(depth, Lvl(local::COUNT));

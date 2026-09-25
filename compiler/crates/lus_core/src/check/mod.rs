@@ -22,9 +22,12 @@ use nosize::SizeReason;
 /// comment names, and a pass grows it to the ids it has seen.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct CheckInfo {
-    /// The mark of each `Let`, by `LetId`.
+    /// The class of each `Let`, by `LetId`, as the mark it stands for: the
+    /// class of its type, and `1` for a binding of class `0` whose value may
+    /// not end, which runs all the same (`lang.md` 2.8).
     pub let_marks: Vec<Mark>,
-    /// The marks of the state of each loop, by `FixId`. Empty for a function.
+    /// The classes of the state of each loop, by `FixId`, as the marks they
+    /// stand for. Empty for a function.
     pub loop_marks: Vec<Vec<Mark>>,
     /// Whether each global only works erased, by `GlobalId`.
     pub erased: Vec<bool>,
@@ -38,7 +41,7 @@ pub struct CheckInfo {
 /// Which row of `lang.md` section 8 an error of a pass is.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum CheckCode {
-    /// LUS4001: usage does not match the binder.
+    /// LUS4001: usage does not match the class of the type.
     Usage,
     /// LUS4002: an erased definition or an axiom is used at runtime.
     ErasedDefinitionAtRuntime,
@@ -80,7 +83,7 @@ pub enum Datum {
     Text(&'static str),
     /// A count: how many uses, which argument.
     Count(u64),
-    /// A multiplicity.
+    /// A class, as the mark of the same digit.
     Mark(Mark),
     /// A name of a binder, a field or a definition.
     Name(Name),

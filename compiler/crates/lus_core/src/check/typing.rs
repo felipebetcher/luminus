@@ -4,8 +4,10 @@
 //! is where that is done. It *finds* a type and never compares two: the
 //! elaborator already checked what it built and a later checking layer checks
 //! it again, so a pass that only has to know the type of a position — the
-//! marks of a call, the type of a field, what a branch learns — asks here and
-//! nothing more.
+//! classes of a call, the type of a field, what a branch learns — asks here and
+//! nothing more. The class of a binder at the instance where it stands
+//! (`lang.md` 1.3, rule 2) is asked here too, since the passes that count ask
+//! it of the same binders.
 //!
 //! Nothing here changes a term. Writing the type of a `Lam`, of a constructor
 //! or of a type former adds new nodes, as quoting does, and the term that was
@@ -18,9 +20,10 @@
 //! `CoreError::Malformed` or `BadId`, and never a panic.
 
 use crate::check::memory::{self, memory_of};
+use crate::class::{self, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, close_body, eval_at, force_at, project_at};
-use crate::ids::{CtorId, GlobalId, Ix, JoinId, Lvl, Mark, Origin, TelescopeId};
+use crate::eval::{Cx, close_body, eval_at, force_at, open_telescope, project_at};
+use crate::ids::{Class, CtorId, GlobalId, Ix, JoinId, Lvl, Origin, TelescopeId};
 use crate::ids::{TermId, TypeConId};
 use crate::index_unify::{Indices, unify_indices_at};
 use crate::level::LevelGraph;
@@ -37,9 +40,6 @@ use crate::value::{Args, Env, Head, Lazy, Value};
 struct Entry {
     /// Its type.
     ty: Value,
-    /// How many times it may be used at runtime. A `Let` has no mark until
-    /// usage inference determines it (`lang.md` 1.2).
-    mark: Option<Mark>,
     /// What it is bound to, when a `Let` bound it.
     value: Option<Value>,
     /// The environment as it was before this binder. Leaving a scope puts it
@@ -47,8 +47,9 @@ struct Entry {
     env_before: Env,
 }
 
-/// The binders a term stands under: for each level, its type as a value, its
-/// mark, and its definition when a `Let` gave it one.
+/// The binders a term stands under: for each level, its type as a value, and
+/// its definition when a `Let` gave it one. A binder has the class of its
+/// type (`lang.md` 1.3, rule 2), so nothing else is kept.
 ///
 /// A binder of a `Lam`, of a `Fix` or of a branch is a variable; a `Let` is
 /// transparent, so the environment holds its value and a use of it computes
@@ -100,20 +101,12 @@ impl Locals {
         self.entries.get(level.0 as usize)?.value.as_ref()
     }
 
-    /// How many times the binder at a level may be used at runtime, which is
-    /// what the usage pass reads of a parameter or of a field. A level that a
-    /// `Let` bound, and one that no binder holds, give `None`.
-    pub fn mark(&self, level: Lvl) -> Option<Mark> {
-        self.entries.get(level.0 as usize)?.mark
-    }
-
-    /// Brings a variable into scope at its mark and gives its level: a
-    /// parameter, a field of a branch, the self name of a local function.
-    pub fn push_bound(&mut self, ty: Value, mark: Mark) -> Lvl {
+    /// Brings a variable into scope and gives its level: a parameter, a field
+    /// of a branch, the self name of a local function.
+    pub fn push_bound(&mut self, ty: Value) -> Lvl {
         let level = self.depth();
         self.entries.push(Entry {
             ty,
-            mark: Some(mark),
             value: None,
             env_before: self.env.clone(),
         });
@@ -127,7 +120,6 @@ impl Locals {
         let level = self.depth();
         self.entries.push(Entry {
             ty,
-            mark: None,
             value: Some(value.clone()),
             env_before: self.env.clone(),
         });
@@ -227,7 +219,7 @@ pub fn type_of_at(
             made
         }
         // A tuple carries the term of its type, so that its type is read off
-        // it and the usage pass finds the mark of each field (`lang.md` 2.13).
+        // it and the usage pass finds the class of each field (`lang.md` 2.13).
         Term::Tuple(ty, _) => {
             let env = locals.env().clone();
             eval_at(cx, &env, ty, next)
@@ -411,7 +403,7 @@ fn lam_result(
     for binder in &binders {
         let env = locals.env().clone();
         let ty = eval_at(cx, &env, binder.ty, rec)?;
-        locals.push_bound(ty, binder.mark_shim());
+        locals.push_bound(ty);
     }
     let result = type_of_at(cx, levels, locals, body, rec)?;
     let depth = locals.depth();
@@ -521,8 +513,8 @@ fn check_scrutinee(cx: &Cx, data: &MatchData, ty: &Value, rec: u32) -> Result<Va
 
 // ---- fields and binders -----------------------------------------------------
 
-/// The mark and the type of one field of a tuple or of a value of a type with
-/// one constructor (`lang.md` 2.10).
+/// The mark written on one field of a tuple or of a value of a type with one
+/// constructor, and its type (`lang.md` 2.10). [`class_at`] gives its class.
 ///
 /// The type of field `n` stands under the parameters of the type and the
 /// projections `base.0 ... base.(n - 1)`, so the base is needed and not only
@@ -538,7 +530,7 @@ pub fn field_type(
     base: &Value,
     base_type: &Value,
     field: u32,
-) -> Result<(Mark, Value), CoreError> {
+) -> Result<(Written, Value), CoreError> {
     field_type_at(cx, base, base_type, field, 0)
 }
 
@@ -549,7 +541,7 @@ pub fn field_type_at(
     base_type: &Value,
     field: u32,
     rec: u32,
-) -> Result<(Mark, Value), CoreError> {
+) -> Result<(Written, Value), CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
@@ -557,10 +549,13 @@ pub fn field_type_at(
     let forced = force_at(cx, base_type.clone(), next)?;
     // A record in memory is its fields in memory (`lang.md` 2.10). Whether
     // the field occupies a cell is asked where the term is typed; here the
-    // term is read as it stands, so that a pass that wants the mark of a path
-    // does not walk the size judgment again.
+    // term is read as it stands, so that a pass that wants the class of a
+    // path does not walk the size judgment again. The field of an address or
+    // of a permission has the class of its own type, and nothing is written
+    // on it.
     if let Some(memory) = memory_of(cx, &forced) {
-        return memory::field_at(cx, &memory, field, next);
+        let (_, ty) = memory::field_at(cx, &memory, field, next)?;
+        return Ok((Written::None, ty));
     }
     match forced {
         Value::TupleTy(closure, _) => {
@@ -611,12 +606,12 @@ fn field_under(
     base: &Value,
     field: u32,
     rec: u32,
-) -> Result<(Mark, Value), CoreError> {
+) -> Result<(Written, Value), CoreError> {
     let wanted = field as usize;
     for (at, binder) in binders.iter().enumerate() {
         if at == wanted {
             let ty = eval_at(cx, &env, binder.ty, rec)?;
-            return Ok((binder.mark_shim(), ty));
+            return Ok((binder.written, ty));
         }
         let value = project_at(cx, base.clone(), count(at), binder.name, rec)?;
         env = env.push(value);
@@ -625,27 +620,82 @@ fn field_under(
     Err(CoreError::Malformed)
 }
 
-/// The mark of each binder of a callee, which says at what multiplicity each
-/// argument of a call stands (`lang.md` 2.4).
-pub fn callee_binders(cx: &Cx, callee_type: &Value) -> Result<Vec<Mark>, CoreError> {
-    callee_binders_at(cx, callee_type, 0)
+/// The class a binder counts at, from what is written on it and the class of
+/// its type where it stands (`lang.md` 1.1 and 1.2): `0 T` is `0`, `1 T` is
+/// `1`, and otherwise the class of `T`, where a class that is not known
+/// counts as `1`. `ty` stands under the binders of `locals`.
+pub fn class_at(
+    cx: &Cx,
+    locals: &Locals,
+    written: Written,
+    ty: &Value,
+) -> Result<Class, CoreError> {
+    class_above(cx, locals, &[], written, ty)
+}
+
+/// The same, for a type that stands under the binders of `locals` and then
+/// under variables whose types are `above`, the first at the level just past
+/// `locals`.
+pub fn class_above(
+    cx: &Cx,
+    locals: &Locals,
+    above: &[Value],
+    written: Written,
+    ty: &Value,
+) -> Result<Class, CoreError> {
+    match written {
+        Written::Ghost => return Ok(Class::Zero),
+        // `1` stands only on a type of class `*` (`lang.md` 1.2), and there
+        // it asks for exactly one use.
+        Written::Once => return Ok(Class::One),
+        Written::None => {}
+    }
+    let depth = locals.depth();
+    let lookup = |level: Lvl| match level.0.checked_sub(depth.0) {
+        None => locals.ty(level).cloned(),
+        Some(at) => above.get(at as usize).cloned(),
+    };
+    let top = Lvl(depth.0.saturating_add(count(above.len())));
+    let found = class_of(cx, class::Locals::Lookup(top, &lookup), ty)?;
+    Ok(found.counts_as())
+}
+
+/// The class each argument of a call stands at: the class of each binder of
+/// the callee with the telescope opened on the arguments, so that a binder
+/// whose type mentions an earlier one has the class of its instance
+/// (`lang.md` 1.3, rule 2). The callee's type and the arguments stand under
+/// the binders of `locals`.
+pub fn callee_binders(
+    cx: &Cx,
+    locals: &Locals,
+    callee_type: &Value,
+    args: &[Value],
+) -> Result<Vec<Class>, CoreError> {
+    callee_binders_at(cx, locals, callee_type, args, 0)
 }
 
 /// The same, counting from a depth a caller already reached: the type of a
 /// callee that stands under binders was found at that depth, and forcing it
 /// here is one step more and not a walk of its own.
-pub fn callee_binders_at(cx: &Cx, callee_type: &Value, depth: u32) -> Result<Vec<Mark>, CoreError> {
+pub fn callee_binders_at(
+    cx: &Cx,
+    locals: &Locals,
+    callee_type: &Value,
+    args: &[Value],
+    depth: u32,
+) -> Result<Vec<Class>, CoreError> {
     if depth >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
     let Value::Pi(closure, _) = force_at(cx, callee_type.clone(), depth)? else {
         return Err(CoreError::Malformed);
     };
-    let binders = cx
-        .store()
-        .telescope(closure.telescope)
-        .ok_or(CoreError::BadId)?;
-    Ok(binders.iter().map(|binder| binder.mark_shim()).collect())
+    let opened = open_telescope(cx, &closure, args, depth)?;
+    let mut classes = Vec::with_capacity(opened.len());
+    for binder in &opened {
+        classes.push(class_at(cx, locals, binder.written, &binder.ty)?);
+    }
+    Ok(classes)
 }
 
 // ---- branches ---------------------------------------------------------------
@@ -658,9 +708,10 @@ pub struct Entered {
     pub defs: u32,
     /// How many binders `Locals` held before the branch.
     pub locals: usize,
-    /// The fields the branch brought into scope, in order, each with the mark
-    /// its constructor or its tuple type declares.
-    pub fields: Vec<(Lvl, Mark)>,
+    /// The fields the branch brought into scope, in order, each with its
+    /// class at the instance the scrutinee's type gives (`lang.md` 1.3,
+    /// rule 2).
+    pub fields: Vec<(Lvl, Class)>,
     /// The level the scrutinee's own definition was pushed at, when the branch
     /// gave it one.
     pub scrutinee: Option<Lvl>,
@@ -841,8 +892,9 @@ fn ctor_branch(
     let mut fields = Vec::with_capacity(binders.len());
     for binder in &binders {
         let ty = eval_at(cx, &env, binder.ty, rec)?;
-        let level = locals.push_bound(ty, binder.mark_shim());
-        entered.fields.push((level, binder.mark_shim()));
+        let class = class_at(cx, locals, binder.written, &ty)?;
+        let level = locals.push_bound(ty);
+        entered.fields.push((level, class));
         let value = Value::var(level);
         env = env.push(value.clone());
         fields.push(value);
@@ -894,8 +946,9 @@ fn tuple_branch(
     let mut fields = Vec::with_capacity(binders.len());
     for binder in &binders {
         let ty = eval_at(cx, &env, binder.ty, rec)?;
-        let level = locals.push_bound(ty, binder.mark_shim());
-        entered.fields.push((level, binder.mark_shim()));
+        let class = class_at(cx, locals, binder.written, &ty)?;
+        let level = locals.push_bound(ty);
+        entered.fields.push((level, class));
         let value = Value::var(level);
         env = env.push(value.clone());
         fields.push(value);
@@ -930,46 +983,41 @@ mod tests {
     #[test]
     fn a_binder_takes_the_next_level_and_its_type_comes_back() {
         let mut locals = Locals::new();
-        let first = locals.push_bound(Value::U64(1), Mark::Many);
-        let second = locals.push_bound(Value::U64(2), Mark::One);
+        let first = locals.push_bound(Value::U64(1));
+        let second = locals.push_bound(Value::U64(2));
         assert_eq!((first, second), (Lvl(0), Lvl(1)));
         assert!(matches!(locals.ty(Lvl(0)), Some(Value::U64(1))));
         assert!(matches!(locals.ty(Lvl(1)), Some(Value::U64(2))));
         assert_eq!(locals.depth(), Lvl(2));
         assert_eq!(locals.env().len(), 2);
-        // A variable has no definition, and it does have a mark.
+        // A variable has no definition.
         assert!(locals.definition(Lvl(0)).is_none());
-        assert_eq!(locals.mark(Lvl(0)), Some(Mark::Many));
-        assert_eq!(locals.mark(Lvl(1)), Some(Mark::One));
-        assert_eq!(locals.mark(Lvl(2)), None);
+        assert!(locals.definition(Lvl(2)).is_none());
     }
 
     #[test]
-    fn a_transparent_binding_keeps_its_value_and_has_no_mark_yet() {
+    fn a_transparent_binding_keeps_its_value() {
         let mut locals = Locals::new();
         let level = locals.push_defined(Value::U64(1), Value::U64(7));
         assert_eq!(level, Lvl(0));
         assert!(matches!(locals.definition(Lvl(0)), Some(Value::U64(7))));
         // The environment holds the value and not a variable.
         assert!(matches!(locals.env().lookup(Ix(0)), Some(Value::U64(7))));
-        // A `Let` has no mark until usage inference determines it
-        // (`lang.md` 1.2), so the scope has none to give.
-        assert_eq!(locals.mark(Lvl(0)), None);
     }
 
     #[test]
     fn leaving_a_scope_puts_the_environment_back() {
         let mut locals = Locals::new();
-        locals.push_bound(Value::U64(1), Mark::Many);
+        locals.push_bound(Value::U64(1));
         let here = locals.len();
-        locals.push_bound(Value::U64(2), Mark::Erased);
+        locals.push_bound(Value::U64(2));
         locals.push_defined(Value::U64(3), Value::U64(9));
         assert_eq!(locals.depth(), Lvl(3));
         locals.truncate(here);
         assert_eq!(locals.depth(), Lvl(1));
         assert_eq!(locals.env().len(), 1);
         assert!(locals.ty(Lvl(1)).is_none());
-        assert_eq!(locals.mark(Lvl(1)), None);
+        assert!(locals.definition(Lvl(2)).is_none());
         // Truncating past the end changes nothing.
         locals.truncate(9);
         assert_eq!(locals.len(), 1);

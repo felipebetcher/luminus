@@ -13,11 +13,11 @@ use lus_core::check::nosize::{
 };
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, apply, eval};
-use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
+use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::meta::MetaMode;
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, Unfold};
+use lus_core::term::{Binder, SortClass, Unfold, Written};
 use lus_core::testing::{Builder, Prelude};
 use lus_core::value::{Env, Head, Value};
 
@@ -133,11 +133,11 @@ fn list(b: &mut Builder) -> (TypeConId, CtorId, CtorId) {
     // The fields stand under the parameter: `T` is index 0, and under `head`
     // it is index 1.
     let item = b.var(0);
-    let head = b.binder(Mark::One, "head", item);
+    let head = b.written(Written::Once, "head", item);
     let former = b.type_con(id);
     let item = b.var(1);
     let rest = b.app(former, &[item]);
-    let tail = b.binder(Mark::One, "tail", rest);
+    let tail = b.written(Written::Once, "tail", rest);
     let cons = b.declare_ctor(id, "cons", &[head, tail], &[]);
     (id, nil, cons)
 }
@@ -145,18 +145,18 @@ fn list(b: &mut Builder) -> (TypeConId, CtorId, CtorId) {
 /// `Le(m: Nat, n: Nat)` of the prelude: `m` is a parameter and `n` an index.
 fn le(p: &mut Prelude) -> (TypeConId, CtorId, CtorId) {
     let nat = p.nat_ty;
-    let param = p.b.binder(Mark::Erased, "m", nat);
-    let index = p.b.binder(Mark::Erased, "n", nat);
+    let param = p.b.written(Written::Ghost, "m", nat);
+    let index = p.b.written(Written::Ghost, "n", nat);
     let id = p.b.declare_type("Le", &[param], &[index]);
     // `le_refl: Le(m, m)`: under the parameter alone, `m` is index 0.
     let same = p.b.var(0);
     let le_refl = p.b.declare_ctor(id, "le_refl", &[], &[same]);
     // `le_step(k: Nat, rest: Le(m, k)): Le(m, succ(k))`.
-    let k = p.b.binder(Mark::Erased, "k", nat);
+    let k = p.b.written(Written::Ghost, "k", nat);
     let former = p.b.type_con(id);
     let (m, smaller) = (p.b.var(1), p.b.var(0));
     let below = p.b.app(former, &[m, smaller]);
-    let rest = p.b.binder(Mark::Erased, "rest", below);
+    let rest = p.b.written(Written::Ghost, "rest", below);
     let k_again = p.b.var(1);
     let result = p.successor(k_again);
     let le_step = p.b.declare_ctor(id, "le_step", &[k, rest], &[result]);
@@ -167,15 +167,15 @@ fn le(p: &mut Prelude) -> (TypeConId, CtorId, CtorId) {
 /// which constructor it is, and its one runtime field is itself.
 fn chain(p: &mut Prelude) -> (TypeConId, CtorId, CtorId) {
     let nat = p.nat_ty;
-    let index = p.b.binder(Mark::Erased, "items", nat);
+    let index = p.b.written(Written::Ghost, "items", nat);
     let id = p.b.declare_type("Chain", &[], &[index]);
     let end = p.b.ctor(p.zero);
     let chain_end = p.b.declare_ctor(id, "chain_end", &[], &[end]);
-    let k = p.b.binder(Mark::Erased, "k", nat);
+    let k = p.b.written(Written::Ghost, "k", nat);
     let former = p.b.type_con(id);
     let tail = p.b.var(0);
     let inner = p.b.app(former, &[tail]);
-    let rest = p.b.binder(Mark::One, "rest", inner);
+    let rest = p.b.written(Written::Once, "rest", inner);
     let k_again = p.b.var(1);
     let result = p.successor(k_again);
     let chain_node = p.b.declare_ctor(id, "chain_node", &[k, rest], &[result]);
@@ -232,8 +232,8 @@ fn a_tuple_with_a_runtime_field_that_has_a_size_has_one() {
     let mut b = Builder::new();
     let (_, heap) = axiom_type(&mut b, "Heap");
     let (u64_id, u64_ty) = extern_type(&mut b, "u64");
-    let token = b.binder(Mark::One, "token", heap);
-    let value = b.binder(Mark::One, "value", u64_ty);
+    let token = b.written(Written::Once, "token", heap);
+    let value = b.written(Written::Once, "value", u64_ty);
     let ty = b.tuple_ty(&[token, value]);
     let (mut cx, mut levels, values) = settle(b, &[ty], 0);
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
@@ -251,8 +251,8 @@ fn a_tuple_whose_sized_fields_are_erased_has_no_size() {
     let (_, u64_ty) = extern_type(&mut b, "u64");
     // Only a runtime field counts (`lang.md` 3.3), and an unmarked binder is
     // erased.
-    let value = b.binder(Mark::Erased, "value", u64_ty);
-    let token = b.binder(Mark::One, "token", heap);
+    let value = b.written(Written::Ghost, "value", u64_ty);
+    let token = b.written(Written::Once, "token", heap);
     let ty = b.tuple_ty(&[value, token]);
     let (mut cx, mut levels, values) = settle(b, &[ty], 0);
     assert!(judge(&mut cx, &mut levels, 0, &at(&values, 0)).is_yes());
@@ -272,11 +272,11 @@ fn a_field_of_a_tuple_stands_under_the_fields_before_it() {
     let ptr = one_parameter(&mut b, "Ptr", GlobalKind::Extern);
     let sort = b.sort();
     // `tuple (T: Type, 1 p: Ptr(T))`: the second field reads the first.
-    let param = b.binder(Mark::Erased, "T", sort);
+    let param = b.written(Written::Ghost, "T", sort);
     let head = b.global(ptr);
     let earlier = b.var(0);
     let applied = b.app(head, &[earlier]);
-    let cell = b.binder(Mark::One, "p", applied);
+    let cell = b.written(Written::Once, "p", applied);
     let ty = b.tuple_ty(&[param, cell]);
     let (mut cx, mut levels, values) = settle(b, &[ty], 0);
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
@@ -296,9 +296,9 @@ fn a_type_of_one_constructor_with_erased_fields_has_no_size() {
     let sort = b.sort();
     let t = b.erased("T", sort);
     let carrier = b.var(0);
-    let left = b.binder(Mark::Erased, "left", carrier);
+    let left = b.written(Written::Ghost, "left", carrier);
     let carrier = b.var(1);
-    let right = b.binder(Mark::Erased, "right", carrier);
+    let right = b.written(Written::Ghost, "right", carrier);
     let id = b.declare_type("Eq", &[t, left], &[right]);
     let same = b.var(0);
     b.declare_ctor(id, "refl", &[], &[same]);
@@ -338,10 +338,10 @@ fn two_constructors_with_the_same_result_take_a_tag() {
     let p = b.erased("P", sort);
     let id = b.declare_type("Dec", &[p], &[]);
     let claim = b.var(0);
-    let proof = b.binder(Mark::Erased, "proof", claim);
+    let proof = b.written(Written::Ghost, "proof", claim);
     let yes = b.declare_ctor(id, "yes", &[proof], &[]);
     let claim = b.var(0);
-    let refutation = b.binder(Mark::Erased, "refutation", claim);
+    let refutation = b.written(Written::Ghost, "refutation", claim);
     let no = b.declare_ctor(id, "no", &[refutation], &[]);
     let former = b.type_con(id);
     let applied = b.app(former, &[u64_ty]);
@@ -388,14 +388,14 @@ fn an_equation_left_open_counts_as_may_unify() {
     // answer is neither yes nor no and the type has a size.
     let mut p = Prelude::new(false);
     let nat = p.nat_ty;
-    let index = p.b.binder(Mark::Erased, "n", nat);
+    let index = p.b.written(Written::Ghost, "n", nat);
     let id = p.b.declare_type("Sum", &[], &[index]);
-    let a = p.b.binder(Mark::Erased, "a", nat);
-    let second = p.b.binder(Mark::Erased, "b", nat);
+    let a = p.b.written(Written::Ghost, "a", nat);
+    let second = p.b.written(Written::Ghost, "b", nat);
     let (left, right) = (p.b.var(1), p.b.var(0));
     let total = p.call(p.add, &[left, right]);
     let sum_of = p.b.declare_ctor(id, "sum_of", &[a, second], &[total]);
-    let k = p.b.binder(Mark::Erased, "k", nat);
+    let k = p.b.written(Written::Ghost, "k", nat);
     let k_again = p.b.var(0);
     let next = p.successor(k_again);
     let sum_succ = p.b.declare_ctor(id, "sum_succ", &[k], &[next]);
@@ -476,9 +476,9 @@ fn an_erased_field_of_a_function_type_costs_nothing() {
     let former = b.type_con(erased);
     let carrier = b.var(0);
     let inner = b.app(former, &[carrier]);
-    let small = b.binder(Mark::Erased, "y", carrier);
+    let small = b.written(Written::Ghost, "y", carrier);
     let arrow = b.pi(&[small], inner);
-    let below = b.binder(Mark::Erased, "below", arrow);
+    let below = b.written(Written::Ghost, "below", arrow);
     b.declare_ctor(erased, "acc", &[below], &[]);
     let applied = b.app(former, &[carrier]);
 
@@ -488,9 +488,9 @@ fn an_erased_field_of_a_function_type_costs_nothing() {
     let former = b.type_con(run);
     let carrier = b.var(0);
     let inner = b.app(former, &[carrier]);
-    let small = b.binder(Mark::Erased, "y", carrier);
+    let small = b.written(Written::Ghost, "y", carrier);
     let arrow = b.pi(&[small], inner);
-    let step = b.binder(Mark::One, "step", arrow);
+    let step = b.written(Written::Once, "step", arrow);
     let runner = b.declare_ctor(run, "run", &[step], &[]);
     let other = b.app(former, &[carrier]);
 
@@ -514,6 +514,65 @@ fn a_former_that_does_not_hold_every_argument_says_nothing() {
     assert!(matches!(why(&answer), SizeReason::Unknown));
 }
 
+// ---- a runtime field is one whose class is not `0` ----------------------------
+
+/// `u64 : * Type`, an extern, and `Heap : 1 Type`, an axiom: the classes the
+/// library declares them with.
+fn declared_with_classes(b: &mut Builder) -> (TermId, TermId) {
+    let many = b.sort_of(SortClass::Many);
+    let num = b.declare_global("u64", many, None, Unfold::Transparent, GlobalKind::Extern);
+    let one = b.sort_of(SortClass::One);
+    let heap = b.axiom("Heap", one);
+    (b.global(num), b.global(heap))
+}
+
+#[test]
+fn a_field_is_read_at_its_class_at_the_instance() {
+    // Box(T: Type) { boxed(x: T); }, with nothing written on `x`: the field
+    // is there at runtime when `T` is not of class `0` where the type is
+    // judged (`lang.md` 1.3, rule 2).
+    let mut p = Prelude::new(false);
+    let (num, heap) = declared_with_classes(&mut p.b);
+    let sort = p.b.sort();
+    let param = p.b.written(Written::None, "T", sort);
+    let boxed = p.b.declare_type("Box", &[param], &[]);
+    let t_in_x = p.b.var(0);
+    let x = p.b.written(Written::None, "x", t_in_x);
+    p.b.declare_ctor(boxed, "boxed", &[x], &[]);
+    let head = p.b.type_con(boxed);
+    let nat_ty = p.nat_ty;
+    let of_nat = p.b.app(head, &[nat_ty]);
+    let of_num = p.b.app(head, &[num]);
+    let of_heap = p.b.app(head, &[heap]);
+    let (mut cx, mut levels, values) = settle(p.b, &[of_nat, of_num, of_heap], 0);
+    // `Nat` is of class `0`: the field is not there, and its two
+    // constructors ask for no tag.
+    assert!(judge(&mut cx, &mut levels, 0, &at(&values, 0)).is_yes());
+    // A `u64` is there, and has a size.
+    let answer = judge(&mut cx, &mut levels, 0, &at(&values, 1));
+    assert!(matches!(field(why(&answer)).why, SizeReason::Extern(_)));
+    // A `Heap` is there, and has none.
+    assert!(judge(&mut cx, &mut levels, 0, &at(&values, 2)).is_yes());
+}
+
+#[test]
+fn a_tuple_field_is_read_at_its_class() {
+    let mut p = Prelude::new(false);
+    let (num, _) = declared_with_classes(&mut p.b);
+    let nat_ty = p.nat_ty;
+    let n = p.b.written(Written::None, "n", nat_ty);
+    let x = p.b.written(Written::None, "x", num);
+    let with_num = p.b.tuple_ty(&[n, x]);
+    let ghost = p.b.written(Written::Ghost, "x", num);
+    let with_ghost = p.b.tuple_ty(&[n, ghost]);
+    let (mut cx, mut levels, values) = settle(p.b, &[with_num, with_ghost], 0);
+    // `n` is a `Nat`, of class `0`: the first field that has a size is `x`.
+    let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
+    assert_eq!(field(why(&answer)).field, 1);
+    // Written `0`, a `u64` is not there either.
+    assert!(judge(&mut cx, &mut levels, 0, &at(&values, 1)).is_yes());
+}
+
 // ---- a cycle of forward declarations ----------------------------------------
 
 #[test]
@@ -522,27 +581,27 @@ fn two_formers_that_hold_each_other_pass_together() {
     // no size while the other is looked at, and both pass.
     let mut p = Prelude::new(false);
     let nat = p.nat_ty;
-    let index = p.b.binder(Mark::Erased, "n", nat);
+    let index = p.b.written(Written::Ghost, "n", nat);
     let even = p.b.declare_type("Even", &[index], &[]);
-    let index = p.b.binder(Mark::Erased, "n", nat);
+    let index = p.b.written(Written::Ghost, "n", nat);
     let odd = p.b.declare_type("Odd", &[index], &[]);
 
     let end = p.b.ctor(p.zero);
     p.b.declare_ctor(even, "even_zero", &[], &[end]);
-    let k = p.b.binder(Mark::Erased, "k", nat);
+    let k = p.b.written(Written::Ghost, "k", nat);
     let former = p.b.type_con(odd);
     let smaller = p.b.var(0);
     let inner = p.b.app(former, &[smaller]);
-    let rest = p.b.binder(Mark::One, "rest", inner);
+    let rest = p.b.written(Written::Once, "rest", inner);
     let k_again = p.b.var(1);
     let result = p.successor(k_again);
     p.b.declare_ctor(even, "even_succ", &[k, rest], &[result]);
 
-    let k = p.b.binder(Mark::Erased, "k", nat);
+    let k = p.b.written(Written::Ghost, "k", nat);
     let former = p.b.type_con(even);
     let smaller = p.b.var(0);
     let inner = p.b.app(former, &[smaller]);
-    let rest = p.b.binder(Mark::One, "rest", inner);
+    let rest = p.b.written(Written::Once, "rest", inner);
     let k_again = p.b.var(1);
     let result = p.successor(k_again);
     p.b.declare_ctor(odd, "odd_succ", &[k, rest], &[result]);
@@ -560,14 +619,15 @@ fn two_formers_that_hold_each_other_pass_together() {
 
 #[test]
 fn a_former_that_is_assumed_counts_as_having_no_size() {
-    // `Box` holds a `Flag`, which takes a tag. Assuming `Flag` is what a
-    // caller does for a cycle it is in the middle of.
+    // `Box` holds a `Flag`, which takes a tag: it is declared `* type`, so
+    // the tag runs. Assuming `Flag` is what a caller does for a cycle it is
+    // in the middle of.
     let mut b = Builder::new();
-    let flag = b.declare_type("Flag", &[], &[]);
+    let flag = b.declare_type_of("Flag", &[], &[], Some(Class::Many));
     b.declare_ctor(flag, "up", &[], &[]);
     b.declare_ctor(flag, "down", &[], &[]);
     let inner = b.type_con(flag);
-    let held = b.binder(Mark::One, "held", inner);
+    let held = b.written(Written::None, "held", inner);
     let id = b.declare_type("Box", &[], &[]);
     b.declare_ctor(id, "boxed", &[held], &[]);
     let former = b.type_con(id);
@@ -584,7 +644,7 @@ fn a_former_that_is_assumed_counts_as_having_no_size() {
 fn a_function_type_has_a_size() {
     let mut b = Builder::new();
     let (_, heap) = axiom_type(&mut b, "Heap");
-    let token = b.binder(Mark::One, "token", heap);
+    let token = b.written(Written::Once, "token", heap);
     let ty = b.pi(&[token], heap);
     let (mut cx, mut levels, values) = settle(b, &[ty], 0);
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
@@ -633,7 +693,7 @@ fn a_type_that_never_stops_unfolding_is_too_deep_and_not_a_hang() {
     let looping = b.declare_global("Loop", sort, None, Unfold::Transparent, GlobalKind::Def);
     let term = b.global(looping);
     assert_eq!(b.signature.set_global_body(looping, term), Ok(()));
-    let cell = b.binder(Mark::One, "x", term);
+    let cell = b.written(Written::Once, "x", term);
     let ty = b.tuple_ty(&[cell]);
     let (mut cx, mut levels, values) = settle(b, &[ty], 0);
     assert_eq!(
@@ -1060,21 +1120,21 @@ fn an_unknown_under_a_lambda_is_refused() {
     let mut f = family();
     let nat = f.p.nat_ty;
     let a = f.p.b.erased("a", nat);
-    let x = f.p.b.binder(Mark::Many, "x", nat);
+    let x = f.p.b.written(Written::None, "x", nat);
     let arrow = f.p.b.pi(&[x], nat);
     let g = f.p.b.erased("f", arrow);
     let l = declare_family(&mut f, "L", &[a, g]);
     let hypothesis = f.hypothesis(|f| {
         let s = f.p.b.var(0);
         let nat = f.p.nat_ty;
-        let x = f.p.b.binder(Mark::Many, "x", nat);
+        let x = f.p.b.written(Written::None, "x", nat);
         // Under `s` and `x`, `s` is index 1.
         let inner = f.p.b.var(1);
         let lam = f.p.b.lam(&[x], inner);
         f.of(l, &[s, lam])
     });
     let three = f.p.b.nat_lit(3);
-    let x = f.p.b.binder(Mark::Many, "x", nat);
+    let x = f.p.b.written(Written::None, "x", nat);
     let inner = f.p.b.nat_lit(3);
     let lam = f.p.b.lam(&[x], inner);
     let ty = f.of(l, &[three, lam]);
@@ -1098,7 +1158,7 @@ fn an_unknown_under_a_function_type_is_refused() {
         let s = f.p.b.var(0);
         let again = f.p.b.var(0);
         let domain = f.of(one, &[again]);
-        let x = f.p.b.binder(Mark::Many, "x", domain);
+        let x = f.p.b.written(Written::None, "x", domain);
         let nat = f.p.nat_ty;
         let arrow = f.p.b.pi(&[x], nat);
         f.of(former, &[s, arrow])
@@ -1106,7 +1166,7 @@ fn an_unknown_under_a_function_type_is_refused() {
     let three = f.p.b.nat_lit(3);
     let again = f.p.b.nat_lit(3);
     let domain = f.of(one, &[again]);
-    let x = f.p.b.binder(Mark::Many, "x", domain);
+    let x = f.p.b.written(Written::None, "x", domain);
     let arrow = f.p.b.pi(&[x], nat);
     let ty = f.of(former, &[three, arrow]);
     assert!(!covered(f, hypothesis, ty, 0));

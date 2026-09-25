@@ -31,7 +31,8 @@ use lus_core::check::nosize::no_size;
 use lus_core::check::typing::{Entered, Locals, enter_branch_at, leave_branch, type_of_at};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, close_body, eval, force};
-use lus_core::ids::{CtorId, FixId, GlobalId, LetId, Lvl, Mark, Origin, TelescopeId, TermId};
+use lus_core::ids::{Class, CtorId, FixId, GlobalId, LetId, Lvl, Mark, Origin};
+use lus_core::ids::{TelescopeId, TermId};
 use lus_core::index_unify::{Indices, unify_indices_at};
 use lus_core::level::LevelGraph;
 use lus_core::signature::{GlobalKind, Signature};
@@ -87,6 +88,8 @@ struct Slot {
     presence: Presence,
     /// The closure a parameter of function type was given by the instance.
     closure: Option<ClosureKey>,
+    /// How many times a variable may be used at runtime. A binding has none.
+    mark: Option<Mark>,
 }
 
 /// The binders a term of an instance stands under: their types and values as
@@ -151,14 +154,21 @@ impl Scope {
         self.slots.get(level.0 as usize)?.closure.as_ref()
     }
 
+    /// How many times the variable at a level may be used at runtime. A
+    /// binding, and a level no binder holds, give `None`.
+    pub fn mark(&self, level: Lvl) -> Option<Mark> {
+        self.slots.get(level.0 as usize)?.mark
+    }
+
     /// Brings a variable into scope and gives its level: a parameter, a
     /// state of a loop, the self name of a local function.
     pub fn bind(&mut self, ty: Value, mark: Mark, presence: Presence) -> Lvl {
         self.slots.push(Slot {
             presence,
             closure: None,
+            mark: Some(mark),
         });
-        self.locals.push_bound(ty, mark)
+        self.locals.push_bound(ty)
     }
 
     /// Brings a parameter of function type into scope with the closure the
@@ -173,8 +183,9 @@ impl Scope {
         self.slots.push(Slot {
             presence,
             closure: Some(key),
+            mark: Some(mark),
         });
-        self.locals.push_bound(ty, mark)
+        self.locals.push_bound(ty)
     }
 
     /// Brings a transparent binding into scope and gives its level: a `Let`,
@@ -183,6 +194,7 @@ impl Scope {
         self.slots.push(Slot {
             presence,
             closure: None,
+            mark: None,
         });
         self.locals.push_defined(ty, value)
     }
@@ -209,7 +221,12 @@ impl Scope {
         // Above every field of the branch, since a field's own level may be
         // defined by what the branch teaches (see the module's header).
         let above = self.locals.depth();
-        for &(level, mark) in &entered.fields {
+        for &(level, class) in &entered.fields {
+            let mark = match class {
+                Class::Zero => Mark::Erased,
+                Class::One => Mark::One,
+                Class::Many => Mark::Many,
+            };
             let ty = self.locals.ty(level).cloned();
             let presence = match ty {
                 Some(ty) => presence_at(cx, levels, above, mark, &ty),
@@ -219,6 +236,7 @@ impl Scope {
                 Ok(presence) => self.slots.push(Slot {
                     presence,
                     closure: None,
+                    mark: Some(mark),
                 }),
                 Err(error) => {
                     self.leave_branch(cx, entered);

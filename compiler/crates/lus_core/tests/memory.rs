@@ -19,7 +19,7 @@ use lus_core::level::LevelGraph;
 use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{JoinData, Term, Unfold};
+use lus_core::term::{JoinData, SortClass, Term, Unfold};
 use lus_core::testing::Builder;
 use lus_core::value::Value;
 
@@ -62,9 +62,10 @@ struct Setup {
 impl Setup {
     fn new() -> Setup {
         let mut b = Builder::new();
-        let sort = b.sort();
+        let many = b.sort_of(SortClass::Many);
         let number_global =
-            b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
+            b.declare_global("u64", many, None, Unfold::Transparent, GlobalKind::Extern);
+        let sort = b.sort();
         let number = b.global(number_global);
 
         // A type with one constructor and no field, which has no size.
@@ -103,7 +104,8 @@ impl Setup {
         let state_of = b.app(state_head, &[second]);
         let state_binder = b.erased("state", state_of);
         let part_binder = b.erased("part", fraction_term);
-        let perm_ty = b.pi(&[type_binder, ptr_binder, state_binder, part_binder], sort);
+        let owned = b.sort_of(SortClass::One);
+        let perm_ty = b.pi(&[type_binder, ptr_binder, state_binder, part_binder], owned);
         let cell_perm = b.declare_global(
             "CellPerm",
             perm_ty,
@@ -307,7 +309,7 @@ impl Run {
         for local in locals {
             let env = scope.env().clone();
             let ty = ok(eval(&cx, &env, local.ty));
-            scope.push_bound(ty, local.mark);
+            scope.push_bound(ty);
         }
         Run {
             b,
@@ -576,8 +578,10 @@ fn opened(s: &mut Setup, fields: &[Field]) -> Cell {
     let node = s.record(s.node);
     let address = s.address(node);
     let number = s.number;
+    // The address is only read in types here, so it is written `0`: a `Ptr`
+    // is of class `1` (`lang.md` 2.10).
     let mut locals = vec![
-        bound("p", address, Mark::Many),
+        bound("p", address, Mark::Erased),
         bound("a", number, Mark::Many),
         bound("b", number, Mark::Many),
     ];
@@ -898,8 +902,9 @@ fn over_a_padded(s: &mut Setup) -> Cell {
     let second = s.b.var(back(5, 3));
     let stored = s.padded_value(first, gap, second);
     let state = s.init_of(record, stored);
+    // The address is only read in types here, so it is written `0`.
     let locals = vec![
-        bound("p", address, Mark::Many),
+        bound("p", address, Mark::Erased),
         bound("a", number, Mark::Many),
         bound("gap", unit, Mark::Many),
         bound("b", number, Mark::Many),

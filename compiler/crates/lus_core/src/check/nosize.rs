@@ -30,16 +30,21 @@
 //! matcher only proposes: the instance it proposes is built with the
 //! solutions and compared with the type by conversion, and that comparison is
 //! the answer.
+//!
+//! **A runtime field** is one written `1`, or one with nothing written whose
+//! type is not of class `0` at the instance being judged (`lang.md` 1.3, rule
+//! 2): the class is read after the parameters are replaced by the arguments.
 
+use crate::class::{Class4, Locals, class_of};
 use crate::conv::{Conv, ConvAt, ConvMode, NoSolving, convert_at};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, close_body, eval_at, force_at, force_at_with, open_telescope};
-use crate::ids::{CtorId, GlobalId, Lvl, Mark, Name, Origin, TelescopeId, TermId, TypeConId};
+use crate::ids::{CtorId, GlobalId, Lvl, Name, Origin, TelescopeId, TermId, TypeConId};
 use crate::index_unify::{Indices, Occurs, as_constructor, occurs, unify_indices_at};
 use crate::level::LevelGraph;
 use crate::quote::{QuoteMode, quote_at};
 use crate::signature::GlobalKind;
-use crate::term::{Binder, Term};
+use crate::term::{Binder, Term, Written};
 use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
 
 /// Whether a type occupies nothing at runtime.
@@ -681,8 +686,10 @@ fn tuple(
         .map(|step| Value::var(Lvl(base.0.saturating_add(step))))
         .collect();
     let open = open_telescope(cx, closure, &fresh, rec)?;
+    let types: Vec<Value> = open.iter().map(|binder| binder.ty.clone()).collect();
     for (place, binder) in open.iter().enumerate() {
-        if binder.mark == Mark::Erased {
+        let before = types.get(..place).unwrap_or_default();
+        if !is_runtime(cx, binder.written, &binder.ty, base, before)? {
             continue;
         }
         let under = Lvl(base.0.saturating_add(count(place)));
@@ -836,8 +843,10 @@ fn field_with_a_size(
     let fields = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?.fields;
     let under_params = Env::empty().extend(given.iter().cloned());
     let (open, _) = open_binders(cx, fields, &under_params, depth, rec)?;
+    let types: Vec<Value> = open.iter().map(|(_, ty)| ty.clone()).collect();
     for (place, (binder, ty)) in open.iter().enumerate() {
-        if binder.mark_shim() == Mark::Erased {
+        let before = types.get(..place).unwrap_or_default();
+        if !is_runtime(cx, binder.written, ty, depth, before)? {
             continue;
         }
         let under = Lvl(depth.0.saturating_add(count(place)));
@@ -851,6 +860,34 @@ fn field_with_a_size(
         }
     }
     Ok(None)
+}
+
+/// Whether a field is there at runtime: written `1`, or nothing written on
+/// it and its type not of class `0` at this instance (`lang.md` 1.3, rule 2).
+/// `before` holds the types of the fields before it, the first at the level
+/// `base`; a variable below `base` has a type this judgment does not see, and
+/// a class that is not known counts as `1`, which is there.
+fn is_runtime(
+    cx: &Cx,
+    written: Written,
+    ty: &Value,
+    base: Lvl,
+    before: &[Value],
+) -> Result<bool, CoreError> {
+    match written {
+        Written::Ghost => return Ok(false),
+        // `1` stands only on a type of class `*` (`lang.md` 1.2).
+        Written::Once => return Ok(true),
+        Written::None => {}
+    }
+    let lookup = |level: Lvl| {
+        level
+            .0
+            .checked_sub(base.0)
+            .and_then(|at| before.get(at as usize).cloned())
+    };
+    let top = Lvl(base.0.saturating_add(count(before.len())));
+    Ok(class_of(cx, Locals::Lookup(top, &lookup), ty)? != Class4::Zero)
 }
 
 /// Whether the result types of two constructors unify or may unify, asked as

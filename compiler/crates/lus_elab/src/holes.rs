@@ -1901,9 +1901,7 @@ fn goal_facts(translated: &Translated) -> Vec<u32> {
 fn locals_of(scope: &Scope) -> Locals {
     let mut locals = Locals::new();
     for ty in &scope.types {
-        // A binder of a goal is erased: the goal is a proposition and every
-        // binder of it stands in a type (`lang.md` section 3).
-        locals.push_bound(ty.clone(), Mark::Erased);
+        locals.push_bound(ty.clone());
     }
     locals
 }

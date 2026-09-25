@@ -12,11 +12,11 @@
 //! reading a leaf is reading one count.
 //!
 //! Every use also carries where it stands, so that a usage error can point at
-//! the second use, at the branch that does not use the value, or at the
-//! binding that asked for many uses (`lang.md` 1.2).
+//! the second use or at the branch that does not use the value (`lang.md`
+//! 1.1).
 
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::ids::{Mark, Origin};
+use crate::ids::{Class, Origin};
 
 // ---- counts ------------------------------------------------------------------
 
@@ -33,24 +33,24 @@ pub enum Count {
     /// Never, on a path that control never gets past. Such a path does not
     /// have to consume what it leaves unused (`lang.md` 2.6), so this is the
     /// identity of the join, of the sum and of the greater, and it fits every
-    /// mark.
+    /// limit.
     Excused,
 }
 
 impl Count {
-    /// One use standing in a position of that multiplicity.
-    pub fn of(scale: Mark) -> Count {
+    /// One use standing in a position of that class.
+    pub fn of(scale: Class) -> Count {
         Count::One.times(scale)
     }
 
     /// The `x` table of `lang.md` 1.1: this count inside a position of that
-    /// multiplicity. An excused count stays excused, since the path it stands
-    /// on still never returns, whatever position it stands in.
-    pub fn times(self, mark: Mark) -> Count {
-        match (self, mark) {
+    /// class. An excused count stays excused, since the path it stands on
+    /// still never returns, whatever position it stands in.
+    pub fn times(self, class: Class) -> Count {
+        match (self, class) {
             (Count::Excused, _) => Count::Excused,
-            (Count::Zero, _) | (_, Mark::Erased) => Count::Zero,
-            (Count::One, Mark::One) => Count::One,
+            (Count::Zero, _) | (_, Class::Zero) => Count::Zero,
+            (Count::One, Class::One) => Count::One,
             _ => Count::Many,
         }
     }
@@ -65,8 +65,7 @@ impl Count {
         }
     }
 
-    /// The greater of two counts, which is what "on every path" asks for when
-    /// the marks of a loop are raised (`lang.md` 2.14).
+    /// The greater of two counts: the one further from `Zero`.
     pub fn greater(self, other: Count) -> Count {
         match (self, other) {
             (Count::Excused, any) | (any, Count::Excused) => any,
@@ -75,16 +74,18 @@ impl Count {
         }
     }
 
-    /// Whether a binder of that mark takes this count: `0` needs `Zero`, `1`
-    /// needs `One`, `*` takes any (`lang.md` 1.1).
-    pub fn fits(self, mark: Mark) -> bool {
+    /// Whether a variable of that limit takes this count: `0` needs `Zero`,
+    /// `1` needs `One`, at most one takes `Zero` or `One`, and `*` takes any
+    /// (`lang.md` 1.1).
+    pub fn fits(self, limit: Limit) -> bool {
         if self == Count::Excused {
             return true;
         }
-        match mark {
-            Mark::Erased => self == Count::Zero,
-            Mark::One => self == Count::One,
-            Mark::Many => true,
+        match limit {
+            Limit::Zero => self == Count::Zero,
+            Limit::One => self == Count::One,
+            Limit::AtMostOne => matches!(self, Count::Zero | Count::One),
+            Limit::Many => true,
         }
     }
 
@@ -119,14 +120,38 @@ impl std::ops::Add for Count {
     }
 }
 
-/// The `x` table of `lang.md` 1.1 on two multiplicities. The mark of a path is
-/// the mark of its variable times the mark of every field on the way
+/// The `x` table of `lang.md` 1.1 on two classes. The class of a path is the
+/// class of its variable times the class of every field on the way
 /// (`lang.md` 2.4).
-pub fn mark_times(left: Mark, right: Mark) -> Mark {
+pub fn class_times(left: Class, right: Class) -> Class {
     match (left, right) {
-        (Mark::Erased, _) | (_, Mark::Erased) => Mark::Erased,
-        (Mark::One, Mark::One) => Mark::One,
-        _ => Mark::Many,
+        (Class::Zero, _) | (_, Class::Zero) => Class::Zero,
+        (Class::One, Class::One) => Class::One,
+        _ => Class::Many,
+    }
+}
+
+/// How many uses a variable takes: the class of its type, or at most one,
+/// which is what a writer asks of the cell it lends (`lang.md` 4.6).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Limit {
+    /// Never used at runtime: class `0`.
+    Zero,
+    /// Used exactly once: class `1`.
+    One,
+    /// Used once or never.
+    AtMostOne,
+    /// Used any number of times: class `*`.
+    Many,
+}
+
+impl From<Class> for Limit {
+    fn from(class: Class) -> Limit {
+        match class {
+            Class::Zero => Limit::Zero,
+            Class::One => Limit::One,
+            Class::Many => Limit::Many,
+        }
     }
 }
 
@@ -173,9 +198,7 @@ impl Uses {
     }
 
     /// One use at `at`, counted at `count`. `notes` are the places the error
-    /// names when this one use is already too many: the binding whose mark
-    /// usage inference must report, and what asked for that mark
-    /// (`lang.md` 1.2).
+    /// names when this one use is already too many.
     pub fn once(count: Count, at: Origin, notes: &[(Origin, &'static str)]) -> Uses {
         Uses {
             count,
@@ -195,7 +218,7 @@ impl Uses {
     /// The two are told apart by their origins and not by the order they were
     /// counted in: origins are made in elaboration order, which is source order
     /// inside one body, while the walk counts the body of a `Let` before its
-    /// value and the body of a loop before its first values.
+    /// value.
     pub fn add(&self, other: &Uses) -> Uses {
         if let Some(kept) = self.beside_excused(other) {
             return kept;
@@ -318,9 +341,8 @@ impl Uses {
         }
     }
 
-    /// The greater of two counts, for the loop fixed point described by
-    /// `lang.md` 2.14. No error is reported out of those iterations, so the trace
-    /// of the greater side is enough.
+    /// The greater of two counts. The trace of the greater side is the one
+    /// kept.
     pub fn greater(&self, other: &Uses) -> Uses {
         if let Some(kept) = self.beside_excused(other) {
             return kept;
@@ -332,11 +354,10 @@ impl Uses {
         }
     }
 
-    /// This count inside a position of that multiplicity. `notes` are the
-    /// places the error names when the scaling is what made the count too
-    /// many.
-    pub fn times(&self, mark: Mark, notes: &[(Origin, &'static str)]) -> Uses {
-        let count = self.count.times(mark);
+    /// This count inside a position of that class. `notes` are the places
+    /// the error names when the scaling is what made the count too many.
+    pub fn times(&self, class: Class, notes: &[(Origin, &'static str)]) -> Uses {
+        let count = self.count.times(class);
         if matches!(count, Count::Zero | Count::Excused) {
             return Uses {
                 count,
@@ -442,8 +463,7 @@ pub enum How {
         /// Where the branch on the right stands.
         right: Origin,
     },
-    /// The greater of the two, which is what loop usage requires
-    /// (`lang.md` 2.14).
+    /// The greater of the two.
     Greater,
 }
 
@@ -577,10 +597,10 @@ impl Tree {
         Ok(())
     }
 
-    /// The whole tree inside a position of that multiplicity.
+    /// The whole tree inside a position of that class.
     pub fn times(
         &self,
-        mark: Mark,
+        class: Class,
         notes: &[(Origin, &'static str)],
         rec: u32,
     ) -> Result<Tree, CoreError> {
@@ -590,10 +610,10 @@ impl Tree {
         let next = rec.saturating_add(1);
         let mut fields = Vec::with_capacity(self.fields.len());
         for (number, tree) in &self.fields {
-            fields.push((*number, tree.times(mark, notes, next)?));
+            fields.push((*number, tree.times(class, notes, next)?));
         }
         Ok(Tree {
-            rest: self.rest.times(mark, notes),
+            rest: self.rest.times(class, notes),
             fields,
         })
     }
@@ -653,7 +673,7 @@ mod tests {
     /// returns (`lang.md` 2.6). Every table below has a row and a column for
     /// each, and its first three rows and columns are those of `lang.md` 1.1.
     const COUNTS: [Count; 4] = [Count::Zero, Count::One, Count::Many, Count::Excused];
-    const MARKS: [Mark; 3] = [Mark::Erased, Mark::One, Mark::Many];
+    const CLASSES: [Class; 3] = [Class::Zero, Class::One, Class::Many];
 
     /// Reads a table of counts over every pair of counts.
     fn check_table(table: [[Count; 4]; 4], put: fn(Count, Count) -> Count, what: &str) {
@@ -694,28 +714,28 @@ mod tests {
             [Excused, Excused, Excused],
         ];
         for (row, count) in COUNTS.iter().enumerate() {
-            for (column, mark) in MARKS.iter().enumerate() {
+            for (column, class) in CLASSES.iter().enumerate() {
                 assert_eq!(
-                    Some(count.times(*mark)),
+                    Some(count.times(*class)),
                     table.get(row).and_then(|row| row.get(column)).copied(),
-                    "{count:?} x {mark:?}"
+                    "{count:?} x {class:?}"
                 );
             }
         }
     }
 
-    /// The same table on two multiplicities, every pair.
+    /// The same table on two classes, every pair.
     #[test]
-    fn marks_multiply_by_the_table() {
+    fn classes_multiply_by_the_table() {
         let table = [
-            [Mark::Erased, Mark::Erased, Mark::Erased],
-            [Mark::Erased, Mark::One, Mark::Many],
-            [Mark::Erased, Mark::Many, Mark::Many],
+            [Class::Zero, Class::Zero, Class::Zero],
+            [Class::Zero, Class::One, Class::Many],
+            [Class::Zero, Class::Many, Class::Many],
         ];
-        for (row, left) in MARKS.iter().enumerate() {
-            for (column, right) in MARKS.iter().enumerate() {
+        for (row, left) in CLASSES.iter().enumerate() {
+            for (column, right) in CLASSES.iter().enumerate() {
                 assert_eq!(
-                    Some(mark_times(*left, *right)),
+                    Some(class_times(*left, *right)),
                     table.get(row).and_then(|row| row.get(column)).copied(),
                     "{left:?} x {right:?}"
                 );
@@ -725,28 +745,38 @@ mod tests {
 
     #[test]
     fn one_use_at_a_scale_is_the_row_of_one() {
-        assert_eq!(Count::of(Mark::Erased), Count::Zero);
-        assert_eq!(Count::of(Mark::One), Count::One);
-        assert_eq!(Count::of(Mark::Many), Count::Many);
+        assert_eq!(Count::of(Class::Zero), Count::Zero);
+        assert_eq!(Count::of(Class::One), Count::One);
+        assert_eq!(Count::of(Class::Many), Count::Many);
     }
 
-    /// What each mark takes, and an excused count that every mark takes.
+    /// What each limit takes, and an excused count that every limit takes.
+    /// At most one takes what `0` and `1` take together.
     #[test]
-    fn a_binder_takes_the_counts_of_its_mark_and_no_other() {
+    fn a_variable_takes_the_counts_of_its_limit_and_no_other() {
         let fitting = [
-            (Mark::Erased, [true, false, false, true]),
-            (Mark::One, [false, true, false, true]),
-            (Mark::Many, [true, true, true, true]),
+            (Limit::Zero, [true, false, false, true]),
+            (Limit::One, [false, true, false, true]),
+            (Limit::AtMostOne, [true, true, false, true]),
+            (Limit::Many, [true, true, true, true]),
         ];
-        for (mark, row) in fitting {
+        for (limit, row) in fitting {
             for (at, count) in COUNTS.iter().enumerate() {
                 assert_eq!(
-                    Some(count.fits(mark)),
+                    Some(count.fits(limit)),
                     row.get(at).copied(),
-                    "{count:?} {mark:?}"
+                    "{count:?} {limit:?}"
                 );
             }
         }
+    }
+
+    /// A class is the limit of the same name.
+    #[test]
+    fn the_limit_of_a_class_is_that_class() {
+        assert_eq!(Limit::from(Class::Zero), Limit::Zero);
+        assert_eq!(Limit::from(Class::One), Limit::One);
+        assert_eq!(Limit::from(Class::Many), Limit::Many);
     }
 
     /// The join of `lang.md` 1.1 and 2.6: the same count stays, two that
@@ -763,8 +793,7 @@ mod tests {
         check_table(table, Count::join, "join");
     }
 
-    /// The greater of two counts (`lang.md` 2.14), with an excused count
-    /// below every other.
+    /// The greater of two counts, with an excused count below every other.
     #[test]
     fn the_greater_count_is_the_one_further_from_zero() {
         use Count::{Excused, Many, One, Zero};
@@ -806,7 +835,7 @@ mod tests {
             assert_eq!(&excused.greater(other), other);
             assert_eq!(&other.greater(&excused), other);
         }
-        assert_eq!(excused.times(Mark::Many, &[]), excused);
+        assert_eq!(excused.times(Class::Many, &[]), excused);
     }
 
     /// A path that never returns excuses what it left unused and keeps what
@@ -873,14 +902,14 @@ mod tests {
     /// use keeps it.
     #[test]
     fn a_use_that_is_already_too_many_keeps_what_it_names() {
-        let heavy = Uses::once(Count::Many, Origin(3), &[(Origin(9), "the binding")]);
+        let heavy = Uses::once(Count::Many, Origin(3), &[(Origin(9), "the note")]);
         let late = use_at(Count::One, 7);
         assert_eq!(
             late.add(&heavy).blame,
             Some(Blame {
                 at: Origin(7),
                 made: Made::Use,
-                related: vec![(Origin(3), "first use"), (Origin(9), "the binding")],
+                related: vec![(Origin(3), "first use"), (Origin(9), "the note")],
             })
         );
         // Regardless of order, the error stands at the later of the two all
@@ -1038,11 +1067,11 @@ mod tests {
         let mut tree = Tree::new();
         assert!(tree.add_at(&[0], &use_at(Count::One, 1), 0).is_ok());
         assert!(tree.add_at(&[], &use_at(Count::One, 2), 0).is_ok());
-        let erased = tree.times(Mark::Erased, &[], 0);
+        let erased = tree.times(Class::Zero, &[], 0);
         assert_eq!(erased.map(|tree| tree.total_at(&[0])), Ok(Count::Zero));
         let mut once = Tree::new();
         assert!(once.add_at(&[0], &use_at(Count::One, 1), 0).is_ok());
-        let many = once.times(Mark::Many, &[(Origin(9), "the binding")], 0);
+        let many = once.times(Class::Many, &[(Origin(9), "the note")], 0);
         let many = many.expect("a tree that shallow is not too deep");
         assert_eq!(many.total_at(&[0]), Count::Many);
         assert_eq!(
@@ -1050,7 +1079,7 @@ mod tests {
             Some(Blame {
                 at: Origin(1),
                 made: Made::Use,
-                related: vec![(Origin(9), "the binding")],
+                related: vec![(Origin(9), "the note")],
             })
         );
     }
@@ -1098,7 +1127,7 @@ mod tests {
     }
 
     #[test]
-    fn the_greater_of_two_branches_is_what_raises_a_loop() {
+    fn the_greater_of_two_trees_keeps_the_used_one() {
         let mut used = Tree::new();
         assert!(used.add_at(&[], &use_at(Count::One, 1), 0).is_ok());
         let joined = used
@@ -1111,7 +1140,7 @@ mod tests {
     fn every_tree_operation_stops_at_the_depth_limit() {
         let tree = Tree::new();
         assert_eq!(
-            tree.times(Mark::One, &[], MAX_DEPTH),
+            tree.times(Class::One, &[], MAX_DEPTH),
             Err(CoreError::TooDeep)
         );
         assert_eq!(

@@ -23,7 +23,7 @@ use super::typing::{Entered, Locals, enter_branch_at, type_of_at};
 use super::{CheckCode, CheckError, Datum};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, SavedDefs, eval_at};
-use crate::ids::{FixId, GlobalId, Ix, Lvl, Mark, Name, Origin, TelescopeId, TermId};
+use crate::ids::{FixId, GlobalId, Ix, Lvl, Name, Origin, TelescopeId, TermId};
 use crate::level::LevelGraph;
 use crate::term::{BranchData, FixKind, MatchData, Term, Unfold};
 use crate::value::{Elim, Head, Value};
@@ -250,7 +250,7 @@ fn fix_locals(
     let name_type = type_of_at(cx, levels, &mut outer.clone(), inner.term, 0).ok()?;
     let mut locals = outer;
     open_telescope_into(cx, &mut locals, telescope)?;
-    locals.push_bound(name_type, Mark::Many);
+    locals.push_bound(name_type);
     Some(locals)
 }
 
@@ -261,7 +261,7 @@ fn open_telescope_into(cx: &Cx, locals: &mut Locals, telescope: TelescopeId) -> 
     for binder in binders {
         let env = locals.env().clone();
         let ty = eval_at(cx, &env, binder.ty, 0).ok()?;
-        locals.push_bound(ty, binder.mark_shim());
+        locals.push_bound(ty);
     }
     Some(())
 }
@@ -609,26 +609,26 @@ impl<'a> Walk<'a> {
     /// Brings in a variable the walk opened itself, with the type the replay
     /// of a `match` needs. A type that does not evaluate ends the replay for
     /// the rest of this walk.
-    fn push_typed(&mut self, rank: Rank, ty: TermId, mark: Mark, rec: u32) {
+    fn push_typed(&mut self, rank: Rank, ty: TermId, rec: u32) {
         self.ranks.push(rank);
         let Some(mut locals) = self.locals.take() else {
             return;
         };
         let env = locals.env().clone();
         if let Ok(value) = eval_at(self.cx, &env, ty, rec) {
-            locals.push_bound(value, mark);
+            locals.push_bound(value);
             self.locals = Some(locals);
         }
     }
 
     /// The same for a value the walk already has, which is the name of a local
     /// function or the binder of a motive.
-    fn push_value(&mut self, rank: Rank, ty: Option<Value>, mark: Mark) {
+    fn push_value(&mut self, rank: Rank, ty: Option<Value>) {
         self.ranks.push(rank);
         let (Some(mut locals), Some(ty)) = (self.locals.take(), ty) else {
             return;
         };
-        locals.push_bound(ty, mark);
+        locals.push_bound(ty);
         self.locals = Some(locals);
     }
 
@@ -898,7 +898,7 @@ impl<'a> Walk<'a> {
                 self.telescope(data.telescope, next)?;
                 self.term(data.result, after, next)?;
                 // The body stands under the binders and then the function.
-                self.push_value(Rank::Plain, name_type, Mark::Many);
+                self.push_value(Rank::Plain, name_type);
                 // The body of an inner function is never in tail position.
                 self.term(data.body, after, next)?;
                 self.truncate(mark);
@@ -949,7 +949,7 @@ impl<'a> Walk<'a> {
             self.term(binder.ty, Tail::No(origin), depth)?;
             let level = self.depth();
             let rank = self.rank_of_binder(level);
-            self.push_typed(rank, binder.ty, binder.mark_shim(), depth);
+            self.push_typed(rank, binder.ty, depth);
         }
         Ok(())
     }
@@ -1012,7 +1012,7 @@ impl<'a> Walk<'a> {
         let mark = self.ranks.len();
         // The motive stands under one binder: the scrutinee.
         let subject = self.type_of(data.scrutinee, depth);
-        self.push_value(Rank::Plain, subject, Mark::Erased);
+        self.push_value(Rank::Plain, subject);
         self.term(data.motive, after, depth)?;
         self.truncate(mark);
         // Taking the parameter, or a piece of it, apart gives pieces

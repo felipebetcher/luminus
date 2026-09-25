@@ -1357,7 +1357,7 @@ impl<'s> Ctx<'s> {
                     locals.push_defined(local.ty.clone(), value.clone());
                 }
                 kind if kind.binds() => {
-                    locals.push_bound(local.ty.clone(), local.mark.unwrap_or(Mark::Many));
+                    locals.push_bound(local.ty.clone());
                 }
                 _ => {}
             }
