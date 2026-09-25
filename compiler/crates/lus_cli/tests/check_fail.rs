@@ -40,6 +40,11 @@ const WAITS: &[(&str, &str)] = &[];
 
 /// The cases skipped until the checker builds the rules they need, by the
 /// name of their folder.
+///
+/// An entry marked `re-bless` has a `NAME.expected` written before the usage
+/// error took the wording of `lang.md` 1.1: "does not match its type, which
+/// is owned" where it said "its binder says `1`". That snapshot is blessed
+/// again when the case runs.
 const LATER: &[&str] = &[
     "a_binding_that_is_needed_many_times",                 // E2
     "a_binding_that_may_not_end_and_is_never_used",        // E4
@@ -61,30 +66,30 @@ const LATER: &[&str] = &[
     "a_loop_call_in_an_inner_loop",                        // E4
     "a_loop_call_under_an_argument",                       // E4
     "a_loop_that_drops_an_owned_state_on_an_exit",         // E4
-    "a_runtime_match_on_a_record_with_a_runtime_field",    // K2a
-    "a_runtime_match_on_an_erased_nat",                    // K2a
+    "a_runtime_match_on_a_record_with_a_runtime_field",    // E2, re-bless
+    "a_runtime_match_on_an_erased_nat",                    // E2, re-bless
     "a_type_whose_bad_occurrence_needs_a_second_unfolding", // E2
     "a_value_consumed_before_a_branch_that_never_returns_and_in_it", // ML1
     "an_axiom_with_a_size_used_at_runtime",                // K2b
     "an_erased_axiom_used_at_runtime",                     // K2b
     "an_erased_definition_used_at_runtime",                // K2b
-    "an_erased_field_read_at_runtime",                     // K2a
+    "an_erased_field_read_at_runtime",                     // E2, re-bless
     "an_owned_capture_in_a_copyable_lambda",               // K2b
     "an_owned_capture_in_a_local_function",                // K2b
     "an_owned_field_dropped_by_a_pattern_binding",         // E3a
-    "an_owned_field_that_no_path_reaches",                 // K2a
+    "an_owned_field_that_no_path_reaches",                 // E2, re-bless
     "an_owned_name_only_used_in_a_binding_that_is_erased", // E2
     "an_owned_name_passed_to_a_copyable_parameter",        // E2
-    "an_owned_name_that_is_not_used",                      // K2a
+    "an_owned_name_that_is_not_used",                      // E2, re-bless
     "an_owned_name_used_in_one_branch_only",               // E3a
     "an_owned_name_used_twice",                            // E2
     "an_owned_path_read_twice",                            // E2
     "an_owned_path_that_is_not_put_back",                  // E2
-    "an_owned_tuple_field_that_no_path_reaches",           // K2a
+    "an_owned_tuple_field_that_no_path_reaches",           // E2, re-bless
     "an_owned_value_passed_to_an_erased_parameter",        // E2
     "an_unbounded_loop_as_an_erased_argument",             // E4
     "an_unbounded_loop_in_a_type",                         // E4
-    "an_underscore_catch_all_on_an_owned_scrutinee",       // K2a
+    "an_underscore_catch_all_on_an_owned_scrutinee",       // E2, re-bless
     "no_parameter_that_every_call_goes_down_on",           // E4
     "self_in_a_parameter_of_itself",                       // E2
     "self_in_a_parameter_that_is_not_positive",            // E2

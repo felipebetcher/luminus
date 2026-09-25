@@ -18,7 +18,7 @@ use lus_core::check::usage::{ErasedKind, UsageError, check_body};
 use lus_core::check::{CheckCode, Datum};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::Cx;
-use lus_core::ids::{CtorId, FixId, GlobalId, Ix, Mark, Name, Origin, TermId, TypeConId};
+use lus_core::ids::{Class, CtorId, FixId, GlobalId, Ix, Mark, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{
@@ -863,6 +863,90 @@ fn a_copyable_binding_used_twice_runs_its_value_once() {
     let mut run = Run::of(s);
     assert_eq!(run.errors(body), Vec::new());
     assert_eq!(run.let_mark(0), Some(Mark::Many));
+}
+
+/// A path bound to a name flows into the binder and is counted at its class
+/// (`lang.md` 2.7): `y: u64 = z; plus(y, y)` with `z: 1 u64` uses `z` more
+/// than once, as `plus(z, z)` does. The value `spend(h)` above runs once
+/// instead, and `h` is used once however often `n` is.
+#[test]
+fn a_path_bound_to_a_copyable_name_is_used_at_the_class_of_the_binder() {
+    let mut s = Setup::new();
+    let z = s.b.written(Written::Once, "z", s.num);
+    let value = var(&mut s.b, 0, 2);
+    let first = var(&mut s.b, 0, 3);
+    let second = var(&mut s.b, 0, 4);
+    let rest = call(&mut s.b, s.plus, &[first, second]);
+    let body = let_at(&mut s.b, 5, "y", s.num, value, rest);
+    let body = s.b.lam(&[z], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 2, None);
+    let path = run.path("z", &[]);
+    assert_eq!(shows(error, "path"), &path);
+    assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::One));
+    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
+    assert_eq!(run.let_mark(0), Some(Mark::Many));
+}
+
+/// A copyable path bound to a copyable name is no error. The same path bound
+/// to a name written `1` is one use of `z`: the name is what a copyable
+/// argument then uses more than once, so the error is on `y` alone.
+#[test]
+fn a_path_bound_to_a_name_written_one_is_one_use_of_the_path() {
+    let bound = |z_written: Written, y_written: Written| {
+        let mut s = Setup::new();
+        let z = s.b.written(z_written, "z", s.num);
+        let value = var(&mut s.b, 0, 2);
+        let first = var(&mut s.b, 0, 3);
+        let second = s.b.u64_lit(1);
+        let rest = call(&mut s.b, s.plus, &[first, second]);
+        let name = s.b.name("y");
+        let id = s.b.store.add_let(LetData {
+            name,
+            ty: s.num,
+            written: y_written,
+            twin_of: None,
+            value,
+            body: rest,
+        });
+        let body = s.b.add_at(Term::Let(id), Origin(5));
+        let body = s.b.lam(&[z], body);
+        let mut run = Run::of(s);
+        let errors = run.errors(body);
+        (errors, run.path("y", &[]))
+    };
+    let (errors, _) = bound(Written::None, Written::None);
+    assert_eq!(errors, Vec::new());
+    let (errors, path) = bound(Written::Once, Written::Once);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 3, None);
+    assert_eq!(shows(error, "path"), &path);
+}
+
+/// A copyable field bound to a copyable name may be used twice; the owned
+/// field next to it, which no path reached, is what is refused.
+#[test]
+fn a_copyable_field_bound_to_a_copyable_name_may_be_used_twice() {
+    let mut s = Setup::new();
+    let bx = s.b.written(Written::None, "bx", s.box_ty);
+    // t = bx.tag; plus(t, t), and bx.heap is left in bx.
+    let base = var(&mut s.b, 0, 2);
+    let tag = proj_at(&mut s.b, 3, base, 1, "tag");
+    let first = var(&mut s.b, 0, 4);
+    let second = var(&mut s.b, 0, 5);
+    let rest = call(&mut s.b, s.plus, &[first, second]);
+    let body = let_at(&mut s.b, 6, "t", s.num, tag, rest);
+    let body = s.b.lam(&[bx], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    // The copyable field is fine; the owned field `heap` no path reached is
+    // what is refused.
+    let error = only(&errors);
+    let path = run.path("bx", &["heap"]);
+    assert_eq!(shows(error, "path"), &path);
+    assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
 }
 
 // ---- `match` -----------------------------------------------------------------
@@ -1733,6 +1817,74 @@ fn a_local_function_that_calls_itself_captures_many_times() {
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
 }
 
+/// A lambda bound to a copyable name is used each time the name is, so what
+/// it captures is used as many times: `f = function (y: u64) -> Heap { h };
+/// join(f(x), f(x))` uses `h` more than once (`lang.md` 1.1).
+#[test]
+fn a_lambda_bound_to_a_copyable_name_captures_many_times() {
+    let mut s = Setup::new();
+    let h = s.b.written(Written::None, "h", s.heap);
+    let x = s.b.written(Written::None, "x", s.num);
+    let y = s.b.written(Written::None, "y", s.num);
+    let captured = var(&mut s.b, 2, 2);
+    let lambda = s.b.lam(&[y], captured);
+    let y = s.b.written(Written::None, "y", s.num);
+    let fty = s.b.pi(&[y], s.heap);
+    let f = var(&mut s.b, 0, 3);
+    let a = var(&mut s.b, 1, 4);
+    let first = s.b.app(f, &[a]);
+    let f = var(&mut s.b, 0, 5);
+    let a = var(&mut s.b, 1, 6);
+    let second = s.b.app(f, &[a]);
+    let rest = call(&mut s.b, s.join, &[first, second]);
+    let body = let_at(&mut s.b, 7, "f", fty, lambda, rest);
+    let body = s.b.lam(&[h, x], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 2, None);
+    let path = run.path("h", &[]);
+    assert_eq!(shows(error, "path"), &path);
+    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
+    assert_eq!(run.let_mark(0), Some(Mark::Many));
+}
+
+/// The same with a local function that does not call itself.
+#[test]
+fn a_local_function_bound_to_a_copyable_name_captures_many_times() {
+    let mut s = Setup::new();
+    let h = s.b.written(Written::None, "h", s.heap);
+    let x = s.b.written(Written::None, "x", s.num);
+    let y = s.b.written(Written::None, "y", s.num);
+    // Under the function's own name and `y`, `h` is index 3.
+    let captured = var(&mut s.b, 3, 2);
+    let function = fix_at(
+        &mut s.b,
+        40,
+        "g",
+        (FixKind::Function, Unfold::Transparent),
+        &[y],
+        s.heap,
+        captured,
+    );
+    let y = s.b.written(Written::None, "y", s.num);
+    let fty = s.b.pi(&[y], s.heap);
+    let g = var(&mut s.b, 0, 3);
+    let a = var(&mut s.b, 1, 4);
+    let first = s.b.app(g, &[a]);
+    let g = var(&mut s.b, 0, 5);
+    let a = var(&mut s.b, 1, 6);
+    let second = s.b.app(g, &[a]);
+    let rest = call(&mut s.b, s.join, &[first, second]);
+    let body = let_at(&mut s.b, 7, "g", fty, function, rest);
+    let body = s.b.lam(&[h, x], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 2, None);
+    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
+}
+
 // ---- tuples ------------------------------------------------------------------
 
 #[test]
@@ -1910,6 +2062,68 @@ fn a_runtime_match_on_an_erased_subsingleton_is_allowed() {
     assert_eq!(run.errors(body), Vec::new());
 }
 
+/// A runtime `match` on a runtime value is a use of it, whatever its
+/// constructors (`lang.md` 2.6): rule 5 of `lang.md` 1.3 is about an erased
+/// value only. `Tok = 1 type { tok; }` has one constructor and no runtime
+/// field, and `match t { .tok { x } }` uses `t` once.
+#[test]
+fn a_runtime_match_on_an_owned_value_of_one_empty_constructor_uses_it() {
+    let matched = |twice: bool| {
+        let mut s = Setup::new();
+        let tok = s.b.declare_type_of("Tok", &[], &[], Some(Class::One));
+        let tok_ty = s.b.type_con(tok);
+        let tok_of = s.b.declare_ctor(tok, "tok", &[], &[]);
+        let t = s.b.written(Written::None, "t", tok_ty);
+        let x = s.b.written(Written::None, "x", s.num);
+        let scrutinee = var(&mut s.b, 1, 2);
+        let inner_body = var(&mut s.b, 0, 3);
+        let body = match twice {
+            true => {
+                let inner = var(&mut s.b, 1, 4);
+                match_at(
+                    &mut s.b,
+                    31,
+                    inner,
+                    Some(tok),
+                    s.num,
+                    &[Case {
+                        ctor: Some(tok_of),
+                        names: &[],
+                        body: inner_body,
+                    }],
+                    None,
+                )
+            }
+            false => inner_body,
+        };
+        let body = match_at(
+            &mut s.b,
+            30,
+            scrutinee,
+            Some(tok),
+            s.num,
+            &[Case {
+                ctor: Some(tok_of),
+                names: &[],
+                body,
+            }],
+            None,
+        );
+        let body = s.b.lam(&[t, x], body);
+        let mut run = Run::of(s);
+        let errors = run.errors(body);
+        let path = run.path("t", &[]);
+        (errors, path)
+    };
+    let (errors, _) = matched(false);
+    assert_eq!(errors, Vec::new());
+    let (errors, path) = matched(true);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 4, None);
+    assert_eq!(shows(error, "path"), &path);
+    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
+}
+
 /// `match t { (value) => x }` on `t: (value: T)`: when every field is of
 /// class `0` at this instance the `match` reads nothing (rule 5 of `lang.md`
 /// 1.3). Under `T: 0 Type` it is allowed; under bare `Type`, with `t` written
@@ -2069,6 +2283,59 @@ fn a_binding_of_class_zero_runs_its_value_only_when_it_may_not_end() {
     refused(only(&errors), CheckCode::Usage, 10, None);
     assert_eq!(shows(only(&errors), "count"), &Datum::Text("0 times"));
     assert_eq!(mark, Some(Mark::Erased));
+}
+
+/// A binding written `0` whose value may not end runs (`lang.md` 2.8), and
+/// the owned value it returns is dropped, which is refused at the binding
+/// (`lang.md` 2.7): `lost: 0 Heap = { n: u64 = spin(x); keep(h) }; x`. The
+/// same binding at a copyable type drops nothing.
+#[test]
+fn a_binding_written_zero_whose_value_may_not_end_drops_an_owned_value() {
+    let lost = |owned: bool| {
+        let mut s = Setup::new();
+        let h = s.b.written(Written::None, "h", s.heap);
+        let x = s.b.written(Written::None, "x", s.num);
+        let first = s.b.var(0);
+        let spun = unbounded_loop(&mut s, 40, first);
+        // Under `n`, `x` is index 1 and `h` index 2.
+        let taken = var(&mut s.b, 2, 2);
+        let value = match owned {
+            true => call(&mut s.b, s.keep, &[taken]),
+            false => call(&mut s.b, s.spend, &[taken]),
+        };
+        let value = let_at(&mut s.b, 41, "n", s.num, spun, value);
+        let rest = var(&mut s.b, 1, 3);
+        let name = s.b.name("lost");
+        let ty = match owned {
+            true => s.heap,
+            false => s.num,
+        };
+        let id = s.b.store.add_let(LetData {
+            name,
+            ty,
+            written: Written::Ghost,
+            twin_of: None,
+            value,
+            body: rest,
+        });
+        let body = s.b.add_at(Term::Let(id), Origin(50));
+        let body = s.b.lam(&[h, x], body);
+        let mut run = Run::of(s);
+        let errors = run.errors(body);
+        let path = run.path("lost", &[]);
+        // `n` is the first `Let` written and `lost` the second.
+        (errors, path, run.let_mark(1))
+    };
+    let (errors, path, mark) = lost(true);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 50, None);
+    assert_eq!(shows(error, "path"), &path);
+    assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::One));
+    assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
+    assert_eq!(mark, Some(Mark::One));
+    let (errors, _, mark) = lost(false);
+    assert_eq!(errors, Vec::new());
+    assert_eq!(mark, Some(Mark::One));
 }
 
 // ---- loops -------------------------------------------------------------------

@@ -38,7 +38,7 @@ use crate::eval::{Cx, eval_at, force_at, open_telescope, project_at};
 use crate::ids::{Class, FixId, GlobalId, JoinId, LetId, Lvl, Mark, MatchId, Name, Origin};
 use crate::ids::{TelescopeId, TermId};
 use crate::level::LevelGraph;
-use crate::term::{Binder, BranchData, FixData, FixKind, MatchData, PiClass, Range, Term};
+use crate::term::{Binder, BranchData, FixData, FixKind, MatchData, PiClass, Range, Term, Written};
 use crate::value::{Env, Value};
 
 /// The three errors that only mean "this definition is erased" (`lang.md` 1.2).
@@ -612,10 +612,21 @@ impl<'a> Walk<'a> {
 
     /// A `Let`: the binding counts at the class of its type (`lang.md` 1.2),
     /// and an owned one that the body does not use is the error of `lang.md`
-    /// 1.1 at the binding. Its value runs once where it is written, so it is
-    /// counted at the scale, or not at all when the binding is of class `0`.
-    /// A value that may not end runs whatever the class (`lang.md` 2.8), and
-    /// is counted at the scale then too.
+    /// 1.1 at the binding.
+    ///
+    /// Its value runs once where it is written and is counted once, or not at
+    /// all when the binding is of class `0` (`lang.md` 2.7). Two values do
+    /// not run but flow into the binder, and are counted at its class by the
+    /// tables of `lang.md` 1.1: a path, so that `y: u64 = z` with `z: 1 u64`
+    /// is two uses of `z` when `y` is copied (`lang.md` 2.7); and a function
+    /// value, a lambda or a local function, whose captures are used each time
+    /// the binder is.
+    ///
+    /// A value that may not end runs whatever the class (`lang.md` 2.8) and
+    /// is counted once then too. When the binding is written `0` and the
+    /// class of its type is `1`, the owned value that value returns is
+    /// dropped, which is the error of `lang.md` 1.1 at the binding
+    /// (`lang.md` 2.7).
     fn binding(
         &mut self,
         id: LetId,
@@ -629,6 +640,30 @@ impl<'a> Walk<'a> {
         let ty = eval_at(self.cx, &env, data.ty, rec)?;
         let value = eval_at(self.cx, &env, data.value, rec)?;
         let class = class_at(self.cx, &self.locals, data.written, &ty)?;
+
+        // Only what runs counts: a loop in an erased position of the value is
+        // LUS5003, found when the value is counted, and no reason to run it.
+        let runs_erased = class == Class::Zero
+            && runtime_may_not_end_at(
+                self.cx.store(),
+                self.cx.signature(),
+                self.info,
+                data.value,
+                rec,
+            )?
+            .is_some();
+        let dropped = match runs_erased {
+            true => class_at(self.cx, &self.locals, Written::None, &ty)? == Class::One,
+            false => false,
+        };
+        let flows = self.flows_into_binder(data.value, rec)?;
+        let (at, kept) = match (runs_erased, flows) {
+            (true, _) => (Class::One, Class::One),
+            (false, true) => (class, class),
+            (false, false) if class == Class::Zero => (Class::Zero, class),
+            (false, false) => (Class::One, class),
+        };
+
         let here = self.locals.len();
         self.push_binding(ty, value, class, data.name, origin);
         let flow = self.count(data.body, scale, rec)?;
@@ -637,25 +672,39 @@ impl<'a> Walk<'a> {
         self.check_binder(here, class, flow, rec)?;
         self.shrink(here);
 
-        // Only what runs counts: a loop in an erased position of the value is
-        // LUS5003, found when the value is counted, and no reason to run it.
-        let runs = class != Class::Zero
-            || runtime_may_not_end_at(
-                self.cx.store(),
-                self.cx.signature(),
-                self.info,
-                data.value,
-                rec,
-            )?
-            .is_some();
-        let (at, kept) = match runs {
-            true if class == Class::Zero => (Class::One, Class::One),
-            true => (Class::One, class),
-            false => (Class::Zero, class),
-        };
         set_let_mark(self.info, id, mark_of(kept));
         self.count(data.value, class_times(scale, at), rec)?;
+        if dropped {
+            self.push_error(UsageError {
+                error: CheckError::new(origin, CheckCode::Usage)
+                    .with("path", Datum::Path(data.name, Vec::new()))
+                    .with("mark", Datum::Mark(Mark::One))
+                    .with("count", Datum::Text(Count::Zero.text())),
+                kind: None,
+            });
+        }
         Ok(flow)
+    }
+
+    /// Whether the value of a binding flows into its binder rather than runs
+    /// where it is written: a path, or a value of function type, which a
+    /// lambda is and a local function is unless it is a `loop` of no state,
+    /// called where it is written (`lang.md` 2.14).
+    fn flows_into_binder(&self, value: TermId, rec: u32) -> Result<bool, CoreError> {
+        let node = self.cx.store().term(value).ok_or(CoreError::BadId)?;
+        match node {
+            Term::Var(_) | Term::Global(_) | Term::Proj(_, _, _) => {
+                Ok(self.read_path(value, rec)?.is_some())
+            }
+            Term::Lam(_, _) => Ok(true),
+            Term::Fix(id) => {
+                let data = self.cx.store().fix_data(id).ok_or(CoreError::BadId)?;
+                let called_here = data.kind == FixKind::Loop
+                    && self.cx.store().telescope_len(data.telescope) == 0;
+                Ok(!called_here)
+            }
+            _ => Ok(false),
+        }
     }
 
     // ---- what a variable owes ----------------------------------------------
@@ -1019,11 +1068,13 @@ impl<'a> Walk<'a> {
         scale: Class,
         rec: u32,
     ) -> Result<Flow, CoreError> {
-        // Rule 5 of `lang.md` 1.3. A `match` on a subsingleton binds nothing
-        // at runtime and compiles to the branch body, so it reads nothing and
-        // is no use of the value. An erased scrutinee is never counted, so a
-        // `match` outside the rule is the one error and not two.
-        let reads = !self.subsingleton(data, rec)?;
+        // A runtime `match` on a runtime value is a use of it, whatever its
+        // constructors (`lang.md` 2.6). Rule 5 of `lang.md` 1.3 is about an
+        // erased value only: a `match` on an erased subsingleton binds
+        // nothing at runtime and compiles to the branch body, so it reads
+        // nothing. An erased scrutinee is never counted, so a `match` outside
+        // the rule is the one error and not two.
+        let reads = class != Class::Zero || !self.subsingleton(data, rec)?;
         if class == Class::Zero && reads {
             let mut error = CheckError::new(origin, CheckCode::RuntimeMatchOnErased).with(
                 "value",
@@ -1090,8 +1141,7 @@ impl<'a> Walk<'a> {
     }
 
     /// One branch of a constructor: taking the value apart is one use of the
-    /// scrutinee, unless the type is a subsingleton and there is nothing to
-    /// read; its fields come into scope at the class of the scrutinee times
+    /// scrutinee when it is a runtime value (`lang.md` 2.6); its fields come into scope at the class of the scrutinee times
     /// their own class at the instance the scrutinee's type gives, and each
     /// is checked on the way out. The error of a field that nothing uses
     /// points at the `match`, since the type it is declared with is written
@@ -1163,7 +1213,8 @@ impl<'a> Walk<'a> {
 
     /// Whether the type of a scrutinee has at most one constructor and every
     /// field of it is of class `0` at this instance, which is what rule 5 of
-    /// `lang.md` 1.3 allows a runtime `match` on an erased value to be.
+    /// `lang.md` 1.3 allows a runtime `match` on an erased value to be. It is
+    /// asked of an erased scrutinee only.
     ///
     /// A `match` with no branch and no catch-all is a refutation: it looks at
     /// nothing, so nothing of the value is read and the rule is met whatever
@@ -1237,7 +1288,8 @@ struct Taking<'p> {
     path: &'p Path,
     /// Its class.
     class: Class,
-    /// Whether taking it apart reads it, which a subsingleton does not.
+    /// Whether taking it apart reads it, which an erased subsingleton does
+    /// not (rule 5 of `lang.md` 1.3).
     reads: bool,
     /// Where the `match` stands.
     origin: Origin,
