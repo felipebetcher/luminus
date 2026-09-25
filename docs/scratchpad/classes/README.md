@@ -192,10 +192,12 @@ change and grows as more are decided.
   Host) -> T` (`host.md` A4). Gone with it: the closure struct of
   section 5, LUS6003, LUS6007, `1 function`, and the capture table of
   2.5. A lambda's parameter list stays positional (`labels.md` N7).
-- Library, from `traits.md` T5: `memory.lus` with `Region`, `Allocator`,
-  `Ptr`, `heap` and `malloc`, in that order; `allocator.lus` with
-  `arena`, `libc`, `files` and `static`, reaching `memory.lus` and not
-  back; `Vec`, `Stack` and `Rc` take `id: Region, A: Allocator(id) =
+- Library, from `traits.md` T5: `memory.lus` with `Region` (from
+  `pool.lus`), `Allocator`, `Ptr`, `heap` and `malloc`, the one instance,
+  and the identities `libc`, `files`, `static`, `stack` with `free_libc`,
+  `fclose` and `alloca`; no `allocator.lus` and no arena in the library:
+  an arena is a type of the program whose pieces are lends (`cells.md`
+  C6); `Vec`, `Stack` and `Rc` take `id: Region, A: Allocator(id) =
   allocator.malloc`; `push` splits into `grow`, which may fail, and
   `push`, which asks for the proof of room, and `Pushed` goes; every
   allocator operation takes `state: mut A.State`; `ord.lus` with `Ord`
@@ -273,9 +275,18 @@ change and grows as more are decided.
   modified types are the one precedent, with a hidden read and an
   unchecked product. All in `cells.md`, "Why".
 - **Allocators by region index alone**, `Heap(region)`: it ties a block to
-  an allocator but not to its code, so an arena and `malloc` could not
+  an allocator but not to its code, so a pool and `malloc` could not
   differ. `traits.md` T5 has both: `Allocator(id)` is the code tied to
-  the index, and `Ptr(T, id)` carries the index. **`Ptr(X, self)`** with
+  the index, and `Ptr(T, id)` carries the index. **An arena as an
+  instance of `Allocator`**: its pieces as `Ptr`s are `1` values with no
+  consumer, and a `close` that ignored them would free under live
+  pieces; a `free` with a list of returned pieces is a real allocator
+  and pays for what an arena avoids. An arena hands out lends
+  (`cells.md` C6). **A copyable `Ptr` into an arena**: two copies write
+  one cell and the content the checker tracks goes false. **`libc` and
+  `files` as instances**: nothing allocates in them from Luminus; they
+  are identities with a `free`. **An identity index on `Runtime`**: the
+  instance is a key, so `R.Task` is a type per instance already. **`Ptr(X, self)`** with
   the instance as its own index: a field's type cannot mention the record
   being built, and `self` names no value. **The direct call as a rule on
   the argument** ("a named definition gives the callee an instance"):
@@ -401,8 +412,7 @@ Not written as files yet.
   `ref const`, its bytes in `.rodata`, which is the producer of the "static
   data" of 4.6. Until then a `const` that reaches `alloc` is stuck there.
 - **`rc.lus` and `pool.lus` in text**, on the shape `cells.md` gives
-  them, and **the `close` of an arena** that frees out of order
-  (`traits.md`, "Open").
+  them.
 - **A typed `print`**, `fmt.lus`: `fmt: const List(Char)` and `fields:
   const Tele` as keys, `args: Record(fields)`, and the `Display`
   instances passed in a record `shows`, since `traits.md` has no instance

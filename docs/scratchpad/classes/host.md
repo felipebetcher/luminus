@@ -24,7 +24,7 @@ nothing else in them changes.
   dependency" goes.
 - `Heap` is the `State` of `allocator.malloc` (`traits.md` T5), opened
   from the root: `heap = open_heap(ref host);`. Another allocator's state
-  opens from what it is built on, an `Arena` from a `Heap`.
+  opens from what it is built on, a pool from a `Heap`.
 - A thread is given a `Host` of its own by the extern that starts it, and
   the handle of a thread is `1`. A runtime that runs tasks is a trait with
   a `State`, as `Allocator` is, and its default instance's state opens
@@ -153,8 +153,8 @@ pub extern close_heap: 0 function (host: ref Host, heap: Heap);
 A capability is a `1 Type` with no size, and a lend of it has none
 (`lends.md` L2). It is lent to what reads it and consumed by what closes
 it. A branch opens from the root or from another branch, by an extern or
-by a definition over one: `open_heap(ref host)`, `open_pools(mut heap)`,
-`arena(region)` over a `Heap` (`const.md` K8).
+by a definition over one: `open_heap(ref host)`, `open_pools(mut heap)`
+(`const.md` K8).
 
 Order is textual (2.7).
 
@@ -185,8 +185,8 @@ for a call ends with the call. A body that allocates opens its own
 `Heap` from its own `Host`: there is one `malloc` behind every `Heap`,
 and a `Ptr(T, heap)` names the allocator and not the state, so a `Ptr`
 allocated in the child and returned in `T` is freed under the parent's
-`Heap`. An arena is one value and is lent to one thread at a time. All
-of that the checker asks already.
+`Heap`. A local allocator is one value and is lent to one thread at a
+time. All of that the checker asks already.
 
 ```
 t = spawn(ref host, state = ref buf.val, body = function (r, host) {
@@ -210,7 +210,7 @@ recursion that lends one level at a time, need nothing written
 ### A5. A runtime
 
 ```
-pub Runtime = * type (id: Region) {
+pub Runtime = * type {
     Runtime(
         State: Type,
         Task: function (S: Type, T: Type) -> Type,
@@ -221,18 +221,19 @@ pub Runtime = * type (id: Region) {
     ),
 };
 
-pub threads: Runtime(os) = .Runtime(spawn = spawn_thread, join = join_thread, cancel = cancel_thread);
+pub threads: Runtime = .Runtime(spawn = spawn_thread, join = join_thread, cancel = cancel_thread);
 ```
 
 `State` and `Task` are `0` fields, found from the type of `spawn_thread`
-(`labels.md` N6); the identity index is `traits.md`'s, so that a
-`Task(S, T)` of one runtime is another type than one of another. A task
+(`labels.md` N6). The trait needs no identity index: the instance is a
+key, so `R.Task(S, T)` is another type for every `R`, and only that
+runtime's `join` and `cancel` take it back. A task
 is a state `S`, its first value and a `step`; a `step` returns the next
 state and what it waits for, or the result. The thread instance runs
 `step` in a blocking loop on a thread; an event loop runs it over its
 completion queue; an embedded instance runs it under an interrupt. A
 function that runs tasks takes the instance as `Vec` takes its allocator,
-`R: const Runtime(id) = runtime.threads` and `rt: mut R.State`, and the
+`R: const Runtime = runtime.threads` and `rt: mut R.State`, and the
 call is direct (`const.md` K6). `cancel` returns `Result(T, S)`: done, or
 the state it stopped in, which holds what the task held, a buffer's
 permission included, so nothing linear is dropped; a task stopped

@@ -146,9 +146,9 @@ function type, a tuple type), an `extern` value, or a path or a constant
 offset on one: `UART0[1]` is an address constant the linker resolves, as
 in C 6.6. A term is **closed** when it mentions no runtime variable: a
 parameter, a loop state or a name bound by a pattern, of class `1` or
-`*`. An erased binder is not one, so `arena(region)` with `region` a
-parameter is closed, and normalizes to a record of lambdas with `0`
-captures, which section 5 makes code addresses. Top-level names are not
+`*`. An erased binder is not one, so `pool.allocator(region)` with
+`region` a parameter is closed, and normalizes to a record of lambdas
+with `0` captures, which section 5 makes code addresses. Top-level names are not
 variables. A binding is transparent (2.7), so a name bound to a closed
 term is closed, and a pattern on a closed value form binds closed names.
 A key (K6) is not a runtime variable.

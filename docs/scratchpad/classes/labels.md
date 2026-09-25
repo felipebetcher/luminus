@@ -77,7 +77,7 @@ Agda's `{}` were invented to avoid writing `_` in every call of every
 spec function inside every type: `nth(_, items, index, in_bounds)`.
 
 Type formers follow the same rule, so `Vec(items)` finds `T` from
-`items`, as `Eq a b` finds `α` in Lean, and `Vec(items, A = arena)`
+`items`, as `Eq a b` finds `α` in Lean, and `Vec(items, A = mine)`
 names the allocator when the default is not wanted. 2.3's "type formers
 have no implicit parameters" and its "a type is read as written" go: a
 type former is an erased function, and an exception for it would be the
@@ -266,7 +266,7 @@ pow2(64)                                             // w occurs nowhere: positi
 .Cons(x, rest)                                       // List is `0 type`
 
 Vec(items)                                           // T from items, A the default
-Vec(items, A = arena)
+Vec(items, A = mine)                                 // mine: a local allocator of the program
 Vec(items, T = u64)
 Eq(a, b)                                             // T from a
 CellPerm(ptr, uninit, whole)

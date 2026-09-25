@@ -167,10 +167,10 @@ the old `base` and `at(base, split_at)` did.
 checks that a box is freed by the allocator that made it; Zig passes the
 allocator at runtime and "freed with the wrong allocator" is a class of
 bug. With the identity in the type it is a type error, across the FFI
-too: a `Ptr(T, arena)` handed to a C function declared over `Ptr(T,
-libc)` does not type. The identity is a `Region`, fresh per arena, so
-`close(arena)` passes only when no `Ptr` of it is alive (`lends.md` L5);
-why it is an index and not the instance is `traits.md`. The cost is that
+too: a `Ptr(T, heap)` handed to a C function declared over `Ptr(T,
+libc)` does not type. The identity is a `Region`, the one erased identity
+type of the library, fresh for a local allocator; why it is an index and
+not the instance is `traits.md`. The cost is that
 every structure holding a `Ptr` carries the identity as an erased index,
 `Node(id)`, `Vec(T, items, id, A)`; `Vec` already did, and the default,
 `heap`, keeps `Ptr(T)` the common spelling. A C library's memory is an
@@ -340,8 +340,8 @@ allocator with identity `id` gave. It has one field, `val`, that cell. It
 is `1`: it is freed once, by an `Allocator(id)`'s `free`, or it is the
 error "`p` holds a cell of `heap`: it cannot be dropped". `id` is an
 erased index, a `Region` (`traits.md` T5): the declared constant `heap`,
-or the fresh index of an arena, in which case the type mentions the
-arena. `whole` is `.Whole` for what `alloc` gave and `.Part(k, o)` for a
+or the fresh index of a local allocator, in which case the type mentions
+it. `whole` is `.Whole` for what `alloc` gave and `.Part(k, o)` for a
 piece of an allocation of `k` cells starting at cell `o`; a part is not
 freed, it is joined (C7). Every `Ptr` carries the identity of its
 allocation as a hidden erased index, never written, found by unification,
@@ -402,9 +402,31 @@ pub extern fclose: function (file: Ptr(File, files)) -> i32;
 pub extern UART0: Ptr(u64, static);
 ```
 
-An `extern` that returns a pointer *into* an argument, `strchr`, is
+`libc` and `files` are identities with a `free` and nothing else,
+`extern free_libc: function (X: 1 Type, ptr: Ptr(X, libc), empty:
+Eq(ptr.val, .Uninit));` and `fclose`; they are not instances of
+`Allocator`, since nothing allocates in them from Luminus (`traits.md`
+T5). An `extern` that returns a pointer *into* an argument, `strchr`, is
 declared returning an offset, `Option(u64)`: no type says which cell it
 points into, and the program would keep the offset anyway.
+
+**An arena.** A block asked for once and given back once, whose pieces
+are never freed one by one, is not an instance: its pieces are lends.
+
+```
+Arena = type (T: 1 Type, n: Nat) { Arena(block: Ptr([T; n], heap), next: u64, fits: Le(nat(next), n)) };
+alloc = function (T: 1 Type, n: Nat, arena: mut Arena(T, n)) -> Option(mut T) { ... };   // mut arena.block[next], next + 1
+close = function (T: 1 Type, n: Nat, heap: mut Heap, arena: Arena(T, n)) { free(mut heap, arena.block, ...) };
+```
+
+`alloc` hands out a `mut` on a cell of the block, which dies at its last
+mention (`lends.md` L5); that two live pieces are two cells is the
+arena's invariant, `next` only grows, and is its author's to state or to
+trust as an `extern`, as `malloc`'s `alloc` is. `close` is `free` of the
+block, which L5 refuses while a piece is alive, and C1 refuses while a
+cell of the block holds a `1`: what goes into an arena is `*`, or is
+taken out again before `close`. Nothing here is new, and none of it is
+in the library.
 
 ### C7. Cutting and mending
 
@@ -475,7 +497,7 @@ mention (`lends.md` L5, L7). Writers get parts from `split`; readers get
 - "cannot infer the type of `[1, 2]`", for a literal with no expected type.
 - "`[u64; count]` has no layout here: `count` runs; allocate it", for a
   stack array of runtime size.
-- "`p` is a `Ptr(Str, arena)`: `puts_owned` takes a `Ptr(Str, libc)`",
+- "`p` is a `Ptr(Str, heap)`: `puts_owned` takes a `Ptr(Str, libc)`",
   for the wrong allocator, across the FFI or not.
 - "`left` and `right` are pieces of two allocations", at `join`.
 - "`[a, ..rest]` is not a pattern: write `cons(a, rest)`".
@@ -628,10 +650,9 @@ fill(n = count, mut p.val, value = 0);
 
 - `memory.lus`: `Region`, `Allocator`, `Ptr`, `Whole`, `Heap`, `heap`,
   `malloc` (`traits.md` T5), `alloc`, `alloc_array`, `resize`, `free`,
-  `split`, `join`, `whole`, `move_array`, `alloca` and `stack`.
-  Everything else goes.
-- `allocator.lus`: `arena`, `libc`, `files`, `static` and their
-  instances; it reaches `memory.lus` and not back.
+  `split`, `join`, `whole`, `move_array`, `alloca`, and the identities
+  `libc`, `files`, `static`, `stack` with `free_libc` and `fclose`.
+  Everything else goes; `Region` leaves `pool.lus` for here.
 - `vec.lus`: the type and `get`, `set`, `push` above; `shape`,
   `contents`, `shape_at`, `shape_hole`, `shape_snoc` go; `set_nth_append`
   and `length_set_nth` come. `size`, `new`, `grow`, `free` with

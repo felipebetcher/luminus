@@ -76,13 +76,30 @@ A field's type cannot mention the record value being built: a `type` is a
 telescope over its fields (2.4), and `self` names a function or a loop
 (`recursion.md` S1), not a value. So the trait is indexed by an erased
 identity, `Allocator(id: Region)`, its fields name `id`, and `Ptr(X, id)`
-carries it. `Region` is what `pool.lus` already has, a fresh index per
-`open`, so two arenas never unify; `malloc` is `Allocator(heap)` with
-`heap` a declared ghost constant (`extern.md` E4). The README's rejection
-of "allocators by region index alone" does not reach this: the code is
-`A: Allocator(id)`, tied to the index, and only an `A` at `id` frees a
-`Ptr(X, id)`. Two instances at one identity are their author's, at the
-trust boundary.
+carries it. `Region` is the one erased identity type of the library, the
+`0 Type` that `pool.lus` already declares and that moves to
+`memory.lus`: nobody constructs one, it comes fresh from an extern or as
+a declared constant, so two local allocators never unify; `malloc` is
+`Allocator(heap)` with `heap` a declared ghost constant (`extern.md`
+E4). The README's rejection of "allocators by region index alone" does
+not reach this: the code is `A: Allocator(id)`, tied to the index, and
+only an `A` at `id` frees a `Ptr(X, id)`. Two instances at one identity
+are their author's, at the trust boundary.
+
+**Why an arena is not an instance.** An arena is a block asked for once
+and given back once, whose pieces are never freed one by one. Pieces as
+`Ptr`s would be `1` values with no consumer, so the program could not
+type, or a `close` that ignored them would free under live pieces. So an
+arena hands out lends: `alloc(mut arena) -> Option(mut T)` is a `mut` on
+a cell of its block, which dies at its last mention, and `close(arena)`
+is `free` of the block, which `lends.md` L5 refuses while a piece is
+alive and C1 refuses while a piece holds a `1`. Nothing new, and nothing
+of it in the trait (`cells.md` C6). The alternative, an arena with a
+`free` that keeps returned pieces in a list and joins them at `close`,
+is a real allocator with a free list, an instance like any, and pays in
+runtime for what an arena exists to avoid; `bumpalo` in Rust made the
+same choice and takes only types with no destructor, which is "only `*`"
+here.
 
 ## Rules
 
@@ -199,10 +216,16 @@ pub Allocator = * type (id: Region) {
 };
 
 pub malloc: Allocator(heap) = .Allocator(alloc = alloc, alloc_array = alloc_array, resize = resize_array, free = free);
-pub arena = function (region: Region) -> Allocator(region) {
-    .Allocator(alloc = arena_alloc(region), alloc_array = arena_alloc_array(region), resize = arena_resize(region), free = arena_free(region))
-};
 ```
+
+`malloc` is the one instance of the library. `libc` and `files` are
+identities with a `free` and nothing else, `free_libc` and `fclose`, and
+are not instances: nothing allocates "in libc" from Luminus, and an
+`alloc` that always returned `.None` would be a lie. `static` and
+`stack` are identities with nothing. An arena is a type of the program,
+not an instance (Why). A local allocator that is an instance, a pool
+with a free list, is `pool.allocator(region): Allocator(region)`, written
+by its author.
 
 `State` is a field of type `Type`: erased, as every type is, found from
 the type of `alloc` (`labels.md` N6). `alloc` and `alloc_array` hand out
@@ -210,7 +233,8 @@ a `Ptr(X, id)`, `.Uninit` inside, and the `Eq` on `p.val` says so in the
 type, as section 0 asks of an `extern`; `cells.md` C6 has the content
 rules and the reading of `.Uninit` for a `*` cell. The `Ptr` says which
 allocator gave it, so only an `Allocator(id)` takes it back, and a `Ptr`
-of one arena is another type than a `Ptr` of the heap (`cells.md` C5).
+of a local allocator is another type than a `Ptr` of the heap (`cells.md`
+C5).
 There is no `Block` and no receipt type: the `Ptr` is the receipt, and it
 is `1`. `resize` grows or shrinks in place and gives the same `Ptr` back
 when it cannot, as Zig's `resize` does; Rust's `grow` may move the block,
@@ -220,7 +244,7 @@ Without it a `Vec` would allocate, move and free on every growth.
 The state is `mut State`: `made = alloc(mut heap, X = u64);`, the write
 said at the call and nothing rebound (`lends.md`). For `malloc` the state
 is `Heap`, a token with no content, and a lend of it has no size
-(`lends.md` L2). For an arena it is the arena, three words, written in
+(`lends.md` L2). For a pool it is the pool's free list, written in
 place. Rust's `Allocator` takes `&self` and mutates through `Cell` and
 atomics; Zig's takes a `*anyopaque` to one struct whose type never
 changes. Both hide the change; here it is written where it happens, and
@@ -228,12 +252,9 @@ the type is still one `State` for every collection the instance serves.
 
 An instance gets memory from a cell it owns, by `split` and `join`, which
 is checked, or from an `extern`, `mmap` or a C allocator, which is that
-instance's trust boundary and nothing else's. The arena's `close` and the
-list of returned parts are open below. `Libc`, `Files` and `Static`,
-which C memory comes with, are instances with a `free` and no `alloc`, or
-neither (`cells.md` C6). `Stack` is not an instance: its cells are not
-freed and its `alloc_array` cannot fail, so it is a standalone extern,
-C99's variable-length array, in `cells.md` C6.
+instance's trust boundary and nothing else's. `alloca` is not an
+instance: its cells are not freed and it cannot fail, so it is a
+standalone extern, C99's variable-length array, in `cells.md` C6.
 
 ```
 // vec.lus
@@ -255,16 +276,19 @@ pub grow = function (T: 1 Type, items: List(T), id: Region, A: const Allocator(i
 pub push = function (T: 1 Type, items: List(T), id: Region, A: const Allocator(id), vector: mut Vec(T, items, id, A) -> Vec(T, snoc(items, item), id, A), item: T, room: Lt(nat(vector.len), nat(vector.cap))) { ... };
 
 made = vec.new(mut heap, cap = 16, T = u64);                              // A = allocator.malloc, id = heap, by default
-scratch = vec.new(mut arena, cap = 16, T = u64, A = allocator.arena(region));
+scratch = vec.new(mut state, cap = 16, T = u64, A = pool.allocator(region));  // a local allocator of the program
 ```
 
 `A` has a default in the type: the allocator of a `Vec` is in its type and
-takes no word, and a `Vec` of one arena is another type than a `Vec` of
-the heap, by its `id`. `id` is implicit everywhere, found from `A`'s type
-(`labels.md` N4); `A.State = Heap` does not determine `A`, so `A` is the
-default or is given by name. `allocator.arena(region)` is closed when
-`region` is erased (`const.md` K2), so it is a key value: a record of
-lambdas with `0` captures, which section 5 makes code addresses. `Heap`
+takes no word, and a `Vec` of a local allocator is another type than a
+`Vec` of the heap, by its `id`. `id` is implicit everywhere, found from
+`A`'s type (`labels.md` N4); `A.State = Heap` does not determine `A`, so
+`A` is the default or is given by name. `pool.allocator(region)` is
+closed when `region` is erased (`const.md` K2), so it is a key value: a
+record of lambdas with `0` captures, which section 5 makes code
+addresses. A `Vec` needs `resize` and `free`, so it never lives in an
+arena; a fixed buffer lent by an arena is another type, which says what
+its memory allows. `Heap`
 is the `State` of `malloc`, a token with no index, as today. `grow` says
 in its `mut` what it does not change, the `items`, and gives the proof of
 room as its result; `push` says in its `mut` what it does change.
@@ -292,7 +316,7 @@ pub binary_search = function (items: List(u64), 1 vector: Vec(u64, items), * key
 | what changes                                   | where                              | how many |
 |------------------------------------------------|------------------------------------|----------|
 | `Ord`, with `ord.u64`                          | a new `ord.lus`                    | 1 type, 1 instance |
-| `Region`, `Allocator`, `Ptr`, `malloc`, `heap` | `memory.lus`, in that order; `arena` and the C allocators in `allocator.lus`, which reaches `memory.lus` and not back | 1 type, 1 instance, 1 ghost constant |
+| `Region`, `Allocator`, `Ptr`, `heap`, `malloc`; the identities `libc`, `files`, `static`, `stack` with `free_libc`, `fclose`, `alloca` | `memory.lus`, in that order; `Region` leaves `pool.lus` | 1 type, 1 instance, 5 ghost constants |
 | `Vec`, `Stack`, `Rc` take `id: Region, A: Allocator(id) = allocator.malloc` | `vec.lus`, `chain.lus`, `rc.lus`   | 3 types, every function of them |
 | `binary_search` generic, `Found`, `Holds`, `Sorted` `pub` | `examples/`             | 1        |
 
@@ -319,9 +343,6 @@ pub binary_search = function (items: List(u64), 1 vector: Vec(u64, items), * key
 
 ## Open
 
-- The `close` of an arena that frees out of order: the erased list of
-  returned parts and the proof that joins them, or no `free` at all. A
-  library question, decided when `allocator.lus` is written.
-- The name of the identity: `Region`, reused from `pool.lus` so that an
-  arena over a pool shares the index, or a new name that reads better in
-  `Ptr(T, id)`.
+- Nothing. The `close` of an arena and the name of the identity were open
+  and are decided: an arena hands out lends and is not an instance (Why),
+  and `Region` is the one identity type, in `memory.lus`.
