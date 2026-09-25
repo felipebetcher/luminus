@@ -234,18 +234,21 @@ written is the word `unbounded` on the loop that causes it.
    not a universe. This is the approach of Idris 2.
 5. **Matching with nothing to look at.** In an erased position any `match` is
    allowed. In a runtime position a `match` on an erased value is allowed only
-   when its type has at most one constructor and all of that constructor's
-   fields are `0` (a subsingleton). Such a match has one branch, binds nothing
-   at runtime, and compiles to the branch body, so it is no use of the value
-   it looks at. `Eq` is the main example; it is how `cast` works. A `match` with no branch on an erased value is
-   allowed in a runtime position as well when no constructor fits its type
-   by the rules of section 2.6: it looks at nothing and compiles to nothing,
-   as `nth` refutes `Lt(n, zero)`. The same goes for an owned value of a type with no
-   size (section 3.3). Such a type may have several constructors and still no
-   tag, so runtime code may take its value apart only where exactly one
-   constructor unifies with its type. The program first learns which one,
-   from a runtime test and a lemma, and then the match is no instruction
-   (`pop` in `chain.lus`).
+   when at most one constructor fits its type by the rules of section 2.6.
+   None fitting is the refutation: the `match` has no branch, looks at
+   nothing and compiles to nothing, as `nth` refutes `Lt(n, zero)`. One
+   fitting binds its fields, which are erased, and is no instruction: it
+   compiles to the branch body, so it is no use of the value it looks at. A
+   type with one constructor whose fields are all `0` (a subsingleton) is
+   the common case: `Eq` is the main example, and it is how `cast` works. A
+   type with several constructors is taken apart where its indices leave
+   one: the program first learns which one, from a runtime test and a lemma,
+   and then the match is no instruction (`pop` in `chain.lus`, on `Holds`).
+   The same goes for an owned value of a type with no size (section 3.3):
+   it has no tag, so runtime code may take it apart only where exactly one
+   constructor unifies with its type. This rule is about an erased value
+   only: a `match` on a runtime value is a use of it, whatever its
+   constructors (section 2.6).
 
 ### 1.4 Universes
 
@@ -409,8 +412,9 @@ it is ASCII. White space only separates tokens.
   it, so it is always a syntax error.
 - A comment runs from `//` to the end of the line. There is no block
   comment.
-- A name is a letter or `_`, followed by letters, digits and `_`. Case has no
-  meaning to the checker. `_` by itself is the hole.
+- A name is a letter or `_`, followed by letters, digits and `_`. Names are
+  case-sensitive, `vec` and `Vec` are two names, and case says nothing
+  else: a name is not a type by its first letter. `_` by itself is the hole.
 - The reserved words are `Type`, `type`, `function`, `match`, `as`, `else`,
   `loop`, `unbounded`, `pub`, `extern`, `self`, `Self`, `const`, `ref` and
   `mut`. None of them can be a name. `tuple`, `return`, `decreases`,
@@ -571,9 +575,8 @@ runtime callee wherever it is used, at `Option(u64)` and at
 `Option(Lt(a, b))` alike. `List` is a `0 type`, so its constructors are
 erased callees. A function whose result is a bare type variable is written
 `0 function` to be an erased callee (section 2.5). A `loop` is a runtime
-callee in a runtime position and an erased one in an erased position
-(section 2.14). A module is neither: every field of it is named, in any
-order (section 2.9). Nothing marks a binder, and a binder has one name.
+callee wherever it stands (section 2.14). A module is neither: every field
+of it is named, in any order (section 2.9). Nothing marks a binder, and a binder has one name.
 
 **A runtime callee.** Its binders of class `1` or `*` are **named**, and
 its binders of class `0` are **implicit**.
@@ -665,9 +668,8 @@ Option(u64), List(T), Lt(a, b)          // nothing occurs later
 first, in the order of the declaration: "`len` comes before `buf`". The
 implicit and defaulted entries that are written come after them, in the
 order of the declaration: "`T` is erased; write it after `cap`". An erased
-callee is the same, with its positional entries first. So a call that
-gives the same arguments has one spelling. A pattern on a runtime value
-follows the same order (section 2.6). A pattern on a module is in any order
+callee is the same, with its positional entries first. A pattern on a
+runtime value follows the same order (section 2.6). A pattern on a module is in any order
 (section 2.9).
 
 **What is left out.** A slot the entries do not fill is found by
@@ -677,17 +679,26 @@ the error "cannot infer `name`; write `name = ...`". A slot that runs is
 never found. Unification finds a binder where it stands as an argument of a
 constructor, of a `type` or of a declared former in the type of another
 argument or in the expected type: `T` and `items` in `Vec(items)`. Under a
-function it does not: a `0` binder of a runtime callee that occurs only as
-`nat(at)` stays open whatever is passed, and the call writes it, `at = 1`.
+function it does not: a binder `k: 0 u64` of a runtime callee that occurs
+only as `nat(k)` stays open whatever is passed, and the call writes it,
+`k = 1`.
 
 **Defaults.** A binder written `name: T = e` has a default. A call leaves it
 out, and the argument is `e`; or writes it, `name = e'`, with the implicit
 entries. A default goes only on a binder that a call may leave out: one of
 class `0`, a key (section 2.15), or any binder of an erased callee, a
 `type` included (section 2.4). On any other binder it is an error: "`u64`
-runs; a value that runs is written at the call". `e` is checked at the
+runs; a value that runs is written at the call". `e` is elaborated at the
 declaration under the binders before it, and only those: a telescope has
-no other order. Of a runtime callee, a binder with a default is left out or
+no other order. Its type is inferred there, and not checked against the
+binder's type, which may mention binders that only a call fixes. At each
+call that leaves it out, once the other entries are known, `e` is put in
+and checked against the binder's type at that call. A default that does
+not fit there is an error at the call, which names the binder and its
+value (LUS2022). `memory.malloc` is an `Allocator(heap)`, so `Vec(items)`
+takes `heap` and `malloc`, and a `Vec` of another identity writes its
+allocator too: `Vec(items, id = r, A = mine)`, with `id` by name since it
+is implicit. Of a runtime callee, a binder with a default is left out or
 written by name; of an erased callee it is positional as well, as above.
 The same holds for constructor fields, tuple fields,
 lambda binders and loop states (section 2.14).
@@ -731,7 +742,8 @@ the same fresh variables.
 where it stands: the expected type in an expression, the matched type in a
 pattern (section 2.6). The type is the former exactly, with no look-through:
 `.None` where `Option(Vec(items))` is expected is `Option.None`, and where a
-tuple type is expected it is an error. The parameters of its `type` are
+tuple type is expected it is an error: a tuple type has no constructors
+(LUS2024). The parameters of its `type` are
 never written; they come from the expected type: `.Nil`, never `.Nil(u64)`.
 `.Some(y)` against `Option(?T)` resolves and solves `?T` from `y`. The
 entries of a constructor follow the class of its type, as above:
@@ -1005,11 +1017,11 @@ value writes the names of the type the value has where it is called: in
 
 A lambda captures erased variables only. A mention of a runtime variable of
 the enclosing scope inside a lambda is an error. Runtime context goes in as
-explicit state: a record, and a function that takes the state and the
-input, as `fold` and `unwrap_or_else` do (section 4.5). So a lambda is a
-code address, as a named function is, and nothing stands behind a function
-value. A lambda captures no lend either: what its body reads through goes
-in as state (section 4.6).
+explicit state: a record, and a function that takes the state and the input,
+as a `fold` or an `unwrap_or_else` would take it (section 4.5). So a lambda
+is a code address, as a named function is, and nothing stands behind a
+function value. A lambda captures no lend either: what its body reads
+through goes in as state (section 4.6).
 
 Lambdas stay in runtime code because most of what a body uses in this language
 is erased context: indices, invariants, the facts a hole reads. A named
@@ -1017,11 +1029,11 @@ function has to restate each of them in its signature. A lambda captures them,
 and a `0` capture costs nothing.
 
 A lambda binds no `self`. Inside a lambda `self` is the enclosing function,
-`acc(function (lower) { self(lower) })`. A lambda's body is never in tail
-position (section 2.14), so a `self` of an enclosing `loop` inside a lambda
-is an error, and the message says to label the enclosing `function` to
-reach it. A function that must recurse on itself is written with a
-declared type.
+`.Acc(function (lower) { self(n1, lower) })` in `acc_below` of the prelude.
+A lambda's body is never in tail position (section 2.14), so a `self` of an
+enclosing `loop` inside a lambda is an error, and the message says to label
+the enclosing `function` to reach it. A function that must recurse on itself
+is written with a declared type.
 
 **Recursion.** A function that calls itself, through `self`, a label or a
 forward declaration, has to end (section 2.8). It is accepted when it
@@ -1142,26 +1154,32 @@ unification stopped has the index equations as its hypotheses, and no
 types.
 
 **Usage.** Taking a value apart is one use of it: a `1` scrutinee is
-consumed. Each field it binds has the class of its type (section 2.4). A
-name or a path is taken apart as it is. Any other scrutinee is first a
-binding with no name. A catch-all branch does not take the value apart:
-its name is the scrutinee itself, and a use of it is a use of the
-scrutinee. Usage counts are computed per branch and every branch must
-agree. A `match` with no branches agrees with any usage. Control never
-gets past it, so an owned value still in scope is not lost there: either
-the scrutinee never returns (`match abort(ref host, status = 1) { }`) or
-the hypotheses are contradictory and this code does not run. A branch that
-ends in such a `match` is a path like any other up to that point: what it
-reads adds to what its path read before it. Only what it leaves unused is
+consumed. A runtime `match` on a runtime value is a use of it whatever its
+constructors: `match t { .Tok { x } }` on `t: 1 Tok` consumes `t`, so a
+token with one constructor and no field can be taken apart. Rule 5 of 1.3 is
+about an erased value only, and a runtime value whose fields are all `0` at
+the instance is still used once by the `match`. Each field it binds has the
+class of its type (section 2.4). A name or a path is taken apart as it is.
+Any other scrutinee is first a binding with no name. A catch-all branch does
+not take the value apart: its name is the scrutinee itself, and a use of it
+is a use of the scrutinee. Usage counts are computed per branch and every
+branch must agree. A `match` with no branches agrees with any usage. Control
+never gets past it, so an owned value still in scope is not lost there:
+either the scrutinee never returns (`match abort(ref host, status = 1) { }`)
+or the hypotheses are contradictory and this code does not run. A branch
+that ends in such a `match` is a path like any other up to that point: what
+it reads adds to what its path read before it. Only what it leaves unused is
 excused, and only there. A `match` whose every branch ends that way never
 returns itself, and excuses what all of them leave unused.
 
 **Lending the scrutinee.** `match ref path` lends the scrutinee to be read:
 its `1` fields bind as readers, its other fields as values, nothing moves,
 and it stays whole (sections 2.10 and 4.6). Inside a branch `ref path` may
-be lent again. `match mut path` lends it to be written: the branch moves its runtime
-fields out one by one, and the cell is `.Uninit` until the branch writes it
-back with `path = .Ctor(...)` (section 2.10). Without `ref` or `mut`, a `match` consumes a `1` scrutinee.
+be lent again. `match mut path` lends it to be written: the pattern of the
+branch moves out, one by one, the runtime fields it names, which are
+`.Uninit` until the branch writes the whole back with `path = .Ctor(...)`,
+and leaves the others in the cell (section 2.10). Without `ref` or `mut`, a
+`match` consumes a `1` scrutinee.
 
 ```
 match ref slot {
@@ -1196,15 +1214,17 @@ call follows the class of its callee (section 2.3):
 An erased field matched by `_`, or left out, whose type has a goal form of
 3.1, stays in scope as a hypothesis with no name. After
 `.Yes = lower < upper else { ... };` the fact `Lt(nat(lower), nat(upper))`
-is read by every later hole. A field whose type is no goal form is dropped.
+is read by every later hole. A field whose type is no goal form is not a
+hypothesis of 3.1. Left out, it still stays in the value, reached by a
+path, and 3.2 reads it there: `.Vec(buf) = vector;` in `free` of `vec.lus`
+leaves out `buf_ok`, and `vector.buf_ok` still says what `buf` holds.
 
 Patterns may nest (`.Some(value = (got, same = found_eq))`): the core sees
 one level and the surface expands nesting into chained matches. A
 constructor still has one branch. The nested pattern becomes a `match` of
 its own inside that branch, so it covers its type alone: `.Succ(.Succ(k))`
 beside `.Zero` leaves `.Succ(.Zero)` with no branch, and the program writes
-the inner `match`. `_` ignores a field, which is allowed only when the
-class of that field is `0` or `*`, or when the value is used through `as`.
+the inner `match`.
 
 **Constructors.** A constructor in a pattern is `.name`, one of the
 constructors of the matched type, with no look-through (section 2.3). In a
@@ -1233,13 +1253,12 @@ match items {
 `as` applies to the pattern immediately to its left, within one field:
 `(a, b as c)` names `b`. One `as` stands on a pattern. It works in a
 branch, in a binding with exits, and nested:
-`.Some(value = (p, _) as parts)`. Using the name is one use of every field
-of the value (section 2.10). So `_` on an owned field is allowed when the
-value is used through the name; an owned field used both through the name
-and by itself is used twice, and the error names the field; a `*` or `0`
-field may be read both ways. `as` on a lent scrutinee names it lent. `as`
-at the head of a `match` is a syntax error that says to put it on the
-branch.
+`.Some(value = (p, empty = fresh) as parts)`. Using the name is one use of
+every field of the value (section 2.10). So an owned field left out of the pattern is used when the value is
+used through the name; an owned field used both through the name and by
+itself is used twice, and the error names the field; a `*` or `0` field may
+be read both ways. `as` on a lent scrutinee names it lent. `as` at the head
+of a `match` is a syntax error that says to put it on the branch.
 
 ### 2.7 Blocks
 
@@ -1277,6 +1296,16 @@ sequencing construct: `puts(ref host, text = "a"); puts(ref host, text =
 
 A binding may declare its type, `name: T = e;`. A `0` at the head of `T`
 makes the binding erased: `rest: 0 List(u64) = tail;`.
+
+The value of a binding runs once and is counted once. Its result then
+belongs to the binder, and is used at the class of the binder's type. When
+the value is a variable or a path, that variable flows into the binder and
+is counted at the binder's class by the tables of 1.1: `y: u64 = z` with
+`z: 1 u64` is the usage error of 1.1, `z` used more than once, as
+`plus(z, z)` is, while `n = spend(h)` counts `h` once whatever the class of
+`n`. A
+binding written `0` whose value may not end runs, and an owned value it
+returns is dropped, which is a usage error at the binding (LUS4001).
 
 A statement `e;` discards the value of `e`. A `1` value that nothing else
 uses is a usage error; a `*` or `0` value is dropped. A statement whose
@@ -1316,10 +1345,6 @@ counted exactly as in 2.6.
   `match ref path` does (section 2.6): `.Some(value) = ref slot else {
   .None { ... } };`. `= mut path` lends it as `match mut path` does.
 
-A binding pattern may have a path where it has a name, and that position
-writes the path (section 2.10):
-`(got = best.item, same = best_eq) = vec.get(ref vector, index = mid);`.
-
 The convention is: a record whose fields are used one at a time is reached by
 path, a record that ends here is taken apart with a binding, a real decision
 between constructors that both continue is a `match`, and a decision where
@@ -1349,10 +1374,10 @@ guarantee; the core keeps the function as it is written and does not
 rewrite it into the recursor.
 
 Recursion on a measure is built from that, in the prelude and not in the
-core. `Acc(n)` says that every chain `n > m1 > m2 > ...` is finite. It has one
-constructor, whose field gives an `Acc(m)` for every `m` below `n`, and
-`wf_nat` proves `Acc(n)` for every `Nat`. A function that takes
-`fuel: Acc(m)` and calls itself with `fuel.below(less)` recurses
+core. `Acc(Lt, n)` says that every chain `n > m1 > m2 > ...` is finite. It
+has one constructor, whose field gives an `Acc(Lt, m)` for every `m` below
+`n`, and `wf_nat` proves `Acc(Lt, n)` for every `Nat`. A function that takes
+`fuel: Acc(Lt, m)` and calls itself with `fuel.below(less)` recurses
 structurally on `fuel`. `Acc` has one constructor and only `0` fields, so
 rule 5 of 1.3 lets runtime code take it apart, and nothing of it is left at
 runtime. The fuel is written, as a parameter or a state, or the checker
@@ -1360,7 +1385,8 @@ infers it (section 2.14).
 
 `Acc(less, x)` is over any type and any order `less`, and `wf_nat` is the
 case of `Nat` with `Lt`. Two measures, the first counting more, are a fuel over
-pairs: `fuel = wf_lex(wf_nat, wf_nat, (a, b))`. A call owes `Lex`, which is
+pairs: `fuel = wf_lex(wf_nat, wf_nat, pair = (a, b))`, with `pair` by name
+since it occurs in the result. A call owes `Lex`, which is
 "`a` goes down, or `a` stays and `b` goes down", and a hole decides it as
 that. `wf_lex` in the prelude proves that pairs are accessible when both
 parts are. More measures nest, a pair in the place of one.
@@ -1370,11 +1396,11 @@ from outside leaves it out and gets `wf_nat()` (section 2.3). A self call
 writes it: a fresh fuel would not be a piece of the old one.
 
 ```
-walk = function (node: Ptr(Node), rest: List(u64), fuel: Acc(Lt, length(rest)) = wf_nat()) -> u64 {
+walk = function (node: ref Node, rest: List(u64), fuel: Acc(Lt, length(rest)) = wf_nat()) -> u64 {
     ... self(node = next, fuel = fuel.below(shorter(tail))) ...
 };
 
-walk(node = head, rest = items);
+walk(node = ref first, rest = items);
 ```
 
 A written fuel is part of the function's type. A fuel the checker infers is
@@ -1522,7 +1548,11 @@ and its name, so the same type reached through two paths is one type.
 and the types of the fields of a `pub` constructor, mention `pub`
 definitions only. A private definition in one is an error at the
 declaration: "`make` is `pub` and its type mentions `Secret`, which is
-not". A field path through a private constructor is allowed: `vector.len`
+not". A private name whose value is a `pub` name reachable from a root is
+not a private definition, and may stand there: with `Heap =
+std.memory.Heap;`, a `pub` signature of the file may mention `Heap`, and
+the printer prints the `pub` path, `memory.Heap`. A field path through a
+private constructor is allowed: `vector.len`
 in the `room` of `push`, where the type `Vec` is `pub` and the client never
 writes the path. Every error message prints a definition with its module,
 `bx.Secret`, never bare.
@@ -1604,6 +1634,11 @@ cell first, and the fact then holds: that is the first `free` above. It is a
 change of the content, as a write is, and not an equation. `Eq(.Init(v),
 .Uninit)` is false and stays false.
 
+A record cell is forgotten field by field. Where `.Uninit` is asked of it,
+a `*` field is forgotten, and a `1` field must have been moved out already.
+The cell is empty when every field is: `pop` in `chain.lus` moves `next`
+out of the node, forgets `item`, and frees it.
+
 **Paths.** A path is a variable followed by steps. There are two steps:
 
 - `x.f`, the field `f` of a record content, or the field `val` of a `Ptr`,
@@ -1652,17 +1687,21 @@ refines no index; any other value is taken apart with a binding. A lambda
 that mentions `v.len` in a type captures that field and not `v`. At
 runtime a path on a local is a register or a move.
 
-A binding pattern may have a path where it has a name, and that position
-writes the path, as `path = e;` does:
-`(got = best.item, same = best_eq) = vec.get(ref vector, index = mid);`.
+A path is not a pattern (section 2.1). A result that goes to a path is
+bound first and written after:
+`(got, same = best_eq) = vec.get(ref vector, index = mid); best.item = got;`.
 
 **A pattern on a lend.** A pattern on a reader, `.Vec(len, buf) = vector;`
 with `vector: ref Vec(items)`, or `match ref` (section 2.6), binds the `*`
 fields as values, the `1` fields as readers of their cells and the `0`
 fields as values. Nothing moves. A pattern on a writer, with
-`vector: mut Vec(items)`, moves every runtime field out of the cell, which
-becomes `.Uninit` field by field, and binds the `0` fields as values.
-`vector = .Vec(...)` writes the whole back. The same holds of `match mut`.
+`vector: mut Vec(items)`, moves out of the cell the runtime fields it
+names, each of which becomes `.Uninit`, leaves the others in the cell, and
+binds the `0` fields as values. `vector = .Vec(...)` writes the whole back,
+and the write-back keeps the fields left in the cell as fields of the whole:
+`.Vec(cap, buf) = vector;` in `clear` of `vec.lus` leaves `len` in the
+cell, a `*` field, and the write-back gives it `0`. The same holds of
+`match mut`.
 Section 5 makes the two nothing when the fields did not move.
 
 **`val`.** A `Ptr` has one field, `val`, the cell it points to. Under a `.f`
@@ -1757,7 +1796,8 @@ is `cell_at(content, nat(i))`, brought to a constructor by the steps of 3.1.
 `x[i]` and `x[j]` are one cell unless 3.1 decides
 `Not(Eq(nat(i), nat(j)))`. A lend of `x[i]` beside a write to `x[j]`, or two
 lends that it makes one cell, are then the error "`buf[i]` may be `buf[j]`,
-written at line 8: neither is decided", with the counterexample (LUS4008).
+written at line 8: neither equal nor apart is decided", with the
+counterexample (LUS4008).
 
 ```
 .Some(value = (p = buf, fresh = fresh)) = alloc_array(state = mut heap, count = 4, T = u64) else {
@@ -1860,10 +1900,12 @@ pub extern move_array: function (
     n: Nat,
     count: u64,
     same: Eq(nat(count), n),
+    items: 0 List(Cell(T)),
     src: mut [T; n],
     dst: mut [T; n],
+    was: Eq(src, items),
     room: Eq(dst, [.Uninit; n]),
-) -> (moved: Eq(dst, src), emptied: Eq(src, [.Uninit; n]));
+) -> (moved: Eq(dst, items), emptied: Eq(src, [.Uninit; n]));
 ```
 
 `part_of(w, n, o)` is `.Part(n, o)` when `w` is `.Whole`, and
@@ -1872,11 +1914,13 @@ the allocation and its own offset. `split` is an addition, one instruction.
 `join` asks `right` to start where `left` ends, in one allocation, and
 gives back one piece; `whole` gives back the right to free when the piece
 is the whole allocation. Both are instructions that emit nothing.
-`move_array` is `memmove` of `count` cells: in its result `src` and `dst`
-are the contents the two cells are left with, and `src` in `moved` the
-content it had (section 2.3). These, `alloc`, `free` and `array_len` are
-the trust boundary of memory: the iterated separating conjunction of
-`array_v` of ATS, stated once.
+`move_array` is `memmove` of `count` cells. `items` is a ghost of the
+content `src` has on entry, as `was` states. In its result `src` and `dst`
+are the contents the two cells are left with (section 2.3), so `moved`
+says that `dst` holds what `src` held. These, the allocators of section
+4.2 (`alloc`, `alloc_array`, `resize_array`, `free`, `free_array`),
+`alloca`, `free_libc` and `array_len` are the trust boundary of memory:
+the iterated separating conjunction of `array_v` of ATS, stated once.
 
 ```
 // buf: Ptr([u64; 4]), as alloc_array gave it
@@ -1922,13 +1966,15 @@ never needs `const`.
 **Lists and arrays.** `[a, b, c]` is a literal of `List(T)` or of `[T; 3]`,
 by the expected type, and `[]` is the empty one. `[e; n]` is `n` copies of
 `e`, which is `replicate(n, e)`. `e` has to be of class `*`, or `.Uninit`:
-`n` copies of a `1` would be `n` copies of one resource. With no expected
+`n` copies of a `1` would be `n` copies of one resource, and an `e` of
+class `1` is a usage error, `e` used `n` times (LUS4001). With no expected
 type the error is "cannot infer the type of `[1, 2]`". `[a, ..rest]` is not
 a pattern: the error says to write `.Cons(a, rest)`.
 
 **`.Uninit`** is the content of an empty cell (section 2.10): a constructor
 of `Cell(T)`, found by the expected type. It is written in facts and in
-`[.Uninit; n]`, never as a runtime value, so `x = .Uninit;` is an error:
+`[.Uninit; n]`, never as a runtime value, so `x = .Uninit;` is an error,
+a value of an erased type at runtime (LUS4002):
 
 ```
 fresh: Eq(p.val, [.Uninit; nat(count)])
@@ -1953,20 +1999,17 @@ it reduces to the same literal as a `Nat`, so `nat(1)` and `.Succ(.Zero)` are
 definitionally equal. And decided arithmetic (section 3.1) assumes
 `u64_bound` for every `nat(x)` it meets.
 
-The six externs of `machine.lus` that the operators stand for reduce on
-literals to the value their equation names: `add_u64(a = 4000, b = 96)` is
-the sum `4096` with `.Refl`, `lt_u64(a = 3, b = 4)` is `.Yes`, and so for
-`sub_u64`, `half_u64`, `succ_u64` and `eq_u64`. `add_u64_checked` is
+The seven externs of `machine.lus` that compute, the five the operators
+stand for, `succ_u64` and `add_u64_checked`, reduce on literals to the
+value their equation names, as section 2.15 states. `add_u64_checked` is
 
 ```
 pub extern add_u64_checked: function (a: u64, b: u64)
     -> Result((sum: u64, same: Eq(nat(sum), add(nat(a), nat(b)))), Not(Lt(add(nat(a), nat(b)), pow2_64)));
 ```
 
-and on literals it reduces to `.Ok` of the sum when the sum fits and to
-`.Error` when it does not. The `.Error` carries the refutation, so the
-checker has no rule of its own for it. Every other `extern` function has no
-equation and never reduces (section 2.15).
+Every other `extern` function has no equation and never reduces
+(section 2.15).
 
 ### 2.12 Operators
 
@@ -2049,7 +2092,7 @@ extern succ_u64: function (x: u64, no_overflow: Lt(.Succ(nat(x)), pow2_64))
   tuple value takes its type from the expected type, so it appears where one
   exists (a result, an argument, a binding with a declared type).
 - **A default** on a field is the default of a parameter (section 2.3):
-  `(state: S, A: const Allocator(id) = memory.malloc)`.
+  `(count: u64, fuel: Acc(Lt, nat(count)) = wf_nat())`.
 - **Equality is structural**: the same types in the same order, up to
   renaming of fields. Field names still serve for paths, `result.got`, with
   the rules of 2.10.
@@ -2109,7 +2152,7 @@ nested loop that has to reach this one (section 2.2).
     `vector` is `vector = vector`;
   - `name: T`: on a runtime state, the same with its type declared; on a
     state of class `0`, it is found by the checker at the entry and at
-    every `self`, which leaves it out. `upper_ok` above is one: an
+    every `self`, which may leave it out. `upper_ok` above is one: an
     invariant with no start value;
   - `name = e`: it starts at `e`, with the type of `e` as it stands;
   - `name: T = e`: it starts at `e`, at the type `T`.
@@ -2145,9 +2188,9 @@ nested loop that has to reach this one (section 2.2).
   type that is expected, whatever it is, since no value ever has to fit
   it: `abort` in `effects.lus` is such a loop at `Empty`. With no expected
   type, the error is "cannot infer".
-- **Tail position.** `self`, or a label, may be called in tail position
-  only, and anywhere else it is an error. It is not a value: it cannot be
-  passed or stored. The tail positions of a block are its last expression,
+- **Tail position.** A loop's `self`, or a loop's label, may be called in
+  tail position only, and anywhere else it is an error. It is not a value:
+  it cannot be passed or stored. The tail positions of a block are its last expression,
   or its last statement when the block has no value, the branches after `else` of any binding with exits in
   it, and, when the last one is a `match`, a block or a `loop`, the tail
   positions of each branch body, of that block, or of that loop's body. An
@@ -2386,7 +2429,8 @@ compute it, so it runs as written.
 "Maximal" means the `const` goes on the largest closed term:
 `crc_step(crc = 255) + crc_step(crc = 1)` takes one `const` on the sum. A
 runtime variable between two closed computations separates them, and the fix
-is a binding. Several constants from one `const` are a tuple and a pattern:
+is a binding. Several constants from one `const` are a tuple, bound with
+its type so that the tuple has one (section 2.13), and a pattern:
 
 ```
 limit = 4096;                                  // a value form: an immediate
@@ -2394,7 +2438,8 @@ limit = const { 4000 + 96 };                   // the checker adds: an immediate
 limit = 4000 + 96;                             // error: depends on nothing
 k = const { crc_step(crc = 255) + crc_step(crc = 1) };
 total = next + k;
-(mask, seed) = const (mask = low_bits(bits = 12), seed = crc_step(crc = 255));
+both: (mask: u64, seed: u64) = const (mask = low_bits(bits = 12), seed = crc_step(crc = 255));
+(mask, seed) = both;
 ```
 
 **What adds nothing.** `const` inside `const`, `const` on a value form, and
@@ -2541,8 +2586,9 @@ is decided as its two cases.
 A fact that `_` matched, or that a pattern left out, is a hypothesis as a
 named one is, with no name: it cannot be mentioned, and `_` still binds
 nothing. A field whose type is not a goal form, a proof of `Acc` or a lemma
-about `List`, is dropped: the procedure could not read it, and a fact
-outside the fragment is used by name, through a lemma.
+about `List`, is not a hypothesis here: the procedure could not read it.
+Left out by a pattern, it stays in the value, and 3.2 reads it by its path
+(section 2.6); a fact outside both is used by name, through a lemma.
 
 `Empty` has no atoms, so every hypothesis is set aside from it, and what is
 decided is that the hypotheses contradict each other. `absurd()` asks it
@@ -2620,7 +2666,7 @@ asks 3.1 for its condition and uses the decided proof:
 - `length(update(c, i, v))` is `length(c)`, `length(append(l, r))` is
   `add(length(l), length(r))`, `length([e; n])` is `n`,
   `length(cells(items))` is `length(items)`, `length(take(n, c))` is `n`
-  when 3.1 decides `Lt(n, length(c))`, `length(drop(n, c))` is
+  when 3.1 decides `Le(n, length(c))`, `length(drop(n, c))` is
   `sub(length(c), n)`, `length(set_nth(items, i, v))` is `length(items)`,
   and `length(a)` of the content of a `[T; n]` is `n` (section 2.10).
 
@@ -3055,10 +3101,10 @@ A lent state is not in the result: `alloc` writes it in place.
 A lambda captures erased variables only (section 2.5), so a function value
 is a code address, owns nothing, and may be called any number of times or
 none. What a function value needs at runtime goes in as explicit state,
-an argument that the function takes and gives back: `fold` passes the
-accumulator to its function with each item, and `unwrap_or_else` takes
-`state: S` and `make: function (state: S) -> (state: S, value: T)` and
-gives the state back on both paths. A fallback that consumes a resource the
+an argument that the function takes and gives back. A `fold` would pass the
+accumulator to its function with each item, and an `unwrap_or_else` would
+take `state: S` and `make: function (state: S) -> (state: S, value: T)` and
+give the state back on both paths. A fallback that consumes a resource the
 other path does not use is not a library function: it is a `match` at the
 use site, and both branches say where the resource goes.
 
@@ -3075,7 +3121,8 @@ mutable binder: every write is written where it happens, `x = e`,
 **The types.** `ref T` is a reader of a cell of `T`. `mut T -> U` is a
 writer, which holds a `T` now and a `U` when the lend ends; `mut T` is
 `mut T -> T`. `mut T -> U` with `U` different from `T` stands on a
-parameter only. A field, a binding or a result of lend type is `ref T` or
+parameter only, and on a field, a binding or a result it is an error
+(LUS2018). A field, a binding or a result of lend type is `ref T` or
 `mut T`, and leaves what it found.
 
 - `ref T` is of class `*`: a reader is copied and mentioned freely.
@@ -3093,10 +3140,12 @@ parameter only. A field, a binding or a result of lend type is `ref T` or
 cell has a size, or is a `1` token. A lend of a call, a literal, an
 operator or a ghost has no owner and is an error: "a lend needs an owner"
 (LUS4015). `ref` on a cell of class `*` is allowed and passes the address
-instead of copying the value, which for `[u64; 1024]` is the point. `ref r`
-with `r: ref T` is a reader of the same cell, of type `ref T`. `mut m` with
-`m: mut T` lends the same cell on, and `m` is not used while that lend
-lives. `mut r` with `r: ref T` is the error "`r` is a reader" (LUS4015).
+instead of copying the value, which for `[u64; 1024]` is the point. A lend
+of a lend is a lend of the same cell: `ref r` with `r: ref T` is a reader
+of it, of type `ref T`, and `mut m` with `m: mut T` lends it on, and `m` is
+not used while that lend lives. `mut r` with `r: ref T` is the error "`r`
+is a reader", and a doubled prefix, `ref ref e` or `mut mut e`, is an error
+too (LUS4015).
 At a call the lend has to match the parameter, and two lends of one cell in
 one call are two readers or an error (section 2.5, LUS4009).
 
@@ -3194,14 +3243,17 @@ view[0] = 7;                                // the write reaches p.val
 y = p[0];                                   // fine: view is not mentioned after line 5, and y is 7
 ```
 
-**A returned lend.** A function returns a lend only when it has exactly one
-lend parameter of that kind: a `ref` from one `ref` parameter, a `mut` from
-one `mut` parameter. The result lends the cell that parameter lent, and the
-caller's cell is lent while the result lives; its content after that is
-what the result's lend leaves. A lend of a local of the function never
-leaves its frame: returned, stored in what leaves, made a loop state by a
-`self` that carries it out of the body that made it, or passed to a tail
-call, it is an error (LUS4013), as a `Ptr(T, stack)` is (section 4.2).
+**A returned lend.** A result of lend type, `-> ref T` or `-> mut T`, is
+allowed only when the function has exactly one lend parameter of that kind:
+a `ref` from one `ref` parameter, a `mut` from one `mut` parameter. With two
+it is an error at the declaration (LUS4009). The result lends the cell that
+parameter lent, and the caller's cell is lent while the result lives; its
+content after that is what the result's lend leaves. A record that holds a
+lend is not a result of lend type: it passes by value, with the cell it
+lends in its type, as `Writer` above does. A lend of a local of the function
+never leaves its frame: returned, stored in what leaves, made a loop state
+by a `self` that carries it out of the body that made it, or passed to a
+tail call, it is an error (LUS4013), as a `Ptr(T, stack)` is (section 4.2).
 
 **Loops and threads.** A loop body may mention a `ref` or a `mut` lend
 made outside it: the uses of one turn come before those of the next, and
@@ -3218,7 +3270,8 @@ data, and no owner waits for it. A string literal is one, a `ref Str`.
 
 **Prefixes.** Prefixes stand in one order: mark, `ref` or `mut`, `const`,
 type (section 2.1). Each combination is one of these, and the rest are
-errors (LUS2018):
+errors: LUS2018 on a type, LUS4015 for a lend that is not of a cell of the
+right kind:
 
 | Prefix | On | Result |
 |---|---|---|
@@ -3229,12 +3282,14 @@ errors (LUS2018):
 | `0` | `function` | a function type of class `0` (section 2.5) |
 | `1`, `*` | `function` | error: a function type is `*` already, and no function is used once |
 | `1` | a type of class `*`, `ref const e` | a copyable value consumed once |
-| `1` | a type of class `1`, `ref T`, `mut T` | error: redundant |
+| `1` | a type of class `1`, `mut T` | error: redundant |
 | `*` | any other type | error: a type is `*` by itself or cannot be |
 | `ref` | a cell of class `1` or `*`, a `Ptr(T, id)`, a `1` token | a reader |
-| `ref` | `ref T`, `mut T`, `0 T` | error |
+| `ref` | a lend, `ref T` or `mut T` | a reader of the same cell |
+| `ref` | `0 T`, a second `ref`: `ref ref e` | error |
 | `mut` | a cell of class `1` or `*`, a `1` token | a writer; `mut T -> U` when the type changes |
-| `mut` | `ref T`, `mut T`, `0 T` | error |
+| `mut` | a writer, `mut T` | the same cell lent on |
+| `mut` | a reader, `ref T`; `0 T`, a second `mut`: `mut mut e` | error |
 | `const` | an expression the checker computes; the type of a binder, as a key | section 2.15 |
 | `const` | a `Ptr(T, id)` or a cell | error: a cell is allocated, never known |
 | `ref const e` | computed content | the frozen reader, class `*` |
@@ -3546,8 +3601,9 @@ every erased definition:
   counting, no garbage collector: if a function does not return an owned
   value, it passed it to someone who destroyed it;
 - a `0 function` produces nothing, and the source says so (section 2.2). It
-  is never a symbol, declared or defined. A `pub` definition of the root
-  module that is not a `0 function` is a symbol. An
+  is never a symbol, declared or defined. The root module is the file
+  named on the command line of `lus build` or `lus run`, the one that holds
+  `main`. A `pub` definition of it that is not a `0 function` is a symbol. An
   `extern` `function` referenced at runtime is one of two things:
   - an **instruction**, when the backend has it in its table. It is lowered in
     place, after monomorphization, so it may use the size of `T`: the
@@ -3589,7 +3645,7 @@ rules 1 to 4 of section 1.3. Rule 5 goes further, and it is the singleton
 elimination of Coq's extraction: a value of a type with one constructor and
 only erased fields can only be that constructor, so the `match` has nothing
 to look at and compiles to its branch. With no constructor at all, as in
-`match absurd { }`, the code is unreachable. Both arguments need the erased
+`match e { }` with `e: Empty`, the code is unreachable. Both arguments need the erased
 context to be consistent, and that rests on the externs: their types have to
 be true of the machine, all together (section 2.2). That is what makes proofs
 free.
@@ -3601,9 +3657,9 @@ All of it is `extern` declarations plus definitions. The library is in
 
 | File | Contents |
 |---|---|
-| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`, `Eq`, `cast`, `cong`, `Option`, `Result`, `Dec`, `Maybe`, `NoSize`, `Nat`, `Le`, `Lt`, `Acc`, `wf_nat`, `Lex`, `wf_lex`, `List`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `Place`, `Cell`, `cells`, `cell_at`, `update`, lemmas with proofs. `std.prelude`, always in scope |
+| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`, `Eq`, `sym`, `trans`, `cast`, `cong`, `Option`, `Result`, `Dec`, `Maybe`, `NoSize`, `Nat`, `add`, `sub`, `half`, `Le`, `Lt`, `Acc`, `wf_nat`, `Lex`, `wf_lex`, `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, `Place`, `Cell`, `cells`, `cell_at`, `update`, lemmas with proofs. `std.prelude`, always in scope |
 | `machine.lus` | `u64` with its `Nat` shadow, `nat_inj`, `lt_u64`, `eq_u64`, `succ_u64`, `sub_u64`, `half_u64`, `add_u64`, `add_u64_checked`. `std.machine`, always in scope |
-| `memory.lus` | `Region`, `heap`, `Heap`, `Whole`, `Ptr(T, id)`, `array_len`, the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `split`, `join`, `whole`, `move_array`; the identities `stack` with `alloca`, `libc` with `free_libc`, and `static` |
+| `memory.lus` | `Region`, `heap`, `Heap`, `Whole`, `part_of`, `Ptr(T, id)`, `array_len`, the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `split`, `join`, `whole`, `move_array`; the identities `stack` with `alloca`, `libc` with `free_libc`, and `static` |
 | `effects.lus` | `Host`, `Str`, `puts`, `open_heap`, `close_heap`, `exit`, `abort` |
 | `ord.lus` | the trait `Ord`, its instance `of_u64`, and `max` |
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free` |
@@ -3675,13 +3731,14 @@ Theory the core follows:
 Systems the externs come from:
 
 - Lattuada et al., *Verus: Verifying Rust Programs using Linear Ghost Types*,
-  OOPSLA 2023. `PointsTo`, which is `CellPerm` here: zero-cost linear ghost
-  permissions.
+  OOPSLA 2023. `PointsTo`, the zero-cost linear ghost state of a cell,
+  which is the content of a cell here (section 2.10).
 - Xi, ATS. Views `T@L`, `array_v` as iterated separating conjunction.
 - Protzenko et al., *Verified Low-Level Programming Embedded in F\**,
   ICFP 2017. Specifications erased at extraction.
 - Boyland, *Checking Interference with Fractional Permissions*, SAS 2003.
-  Read-only parts of a permission that add up to the whole again.
+  Many readers of one cell and one writer, which `ref` and `mut` are here
+  (section 4.6).
 - Austral. Consumption rules and token sequencing without GC.
 - Clean. `World` as uniqueness token.
 
@@ -3722,7 +3779,7 @@ has keeps its row, marked retired, with what it was.
 | LUS2001 | type mismatch | Both types in normal form, as they are written, implicit arguments left out, and the first argument where they differ. When the two would print the same, that argument by name on both sides: "expected `Vec(items, T = u64)`, found `Vec(items, T = Str)`". When section 3.4 was tried, the equation it could not prove, with what LUS3001 and LUS3002 show. When a scrutinee was abstracted, the entry of the context that stayed unrefined. |
 | LUS2002 | cannot infer | The expected type of the hole, the unknown that stayed open, and each equation that still waits on it. For a binder left out, "cannot infer `name`; write `name = ...`". |
 | LUS2003 | unreachable branch | The earlier branch that covers it. When no branch covers it and the indices rule the constructor out, the two indices that cannot be equal. |
-| LUS2004 | retired | Was "ambiguous constructor". A constructor is `.name` in the type the place expects, or `Type.name` (section 2.6). |
+| LUS2004 | retired | Was "ambiguous constructor". A constructor is `.name` in the type the place expects, or `Type.name` (section 2.3). |
 | LUS2005 | retired | Was "cannot decide whether a constructor fits". An index equation that no rule decides is a hypothesis of the branch (section 2.6). |
 | LUS2006 | universe levels form a cycle | The definitions along the cycle, each with the use that put it there. |
 | LUS2007 | retired | Was "a path on a permission whose stored value is not taken apart". There are no permissions (section 2.10). |
@@ -3736,13 +3793,13 @@ has keeps its row, marked retired, with what it was.
 | LUS2015 | a u64 literal does not fit | The literal. |
 | LUS2016 | an operator cannot be used here | The reason: a type or an erased argument has no statement to put the operator in front of, or `/` has something other than the literal `2` on its right. |
 | LUS2017 | a declaration writes bare `Type` | The declaration: "declare the class", `0 Type`, `1 Type` or `* Type`. |
-| LUS2018 | a prefix that does not fit, says nothing, or stands inside a larger type | The prefix, the type it stands on, and its class: `* Heap` does not fit, `1 Heap` and `* u64` say nothing, `Option(0 Heap)` stands inside a larger type. So are `1 function` and `* function`, a mark before `type` that a field of class `1` does not allow, `ref` or `mut` on a lend or on `0 T`, `const` on a value form, on a term of class `0`, on a cell or inside `const`, and `0` on a key. |
+| LUS2018 | a prefix that does not fit, says nothing, or stands inside a larger type | The prefix, the type it stands on, and its class: `* Heap` does not fit, `1 Heap` and `* u64` say nothing, `Option(0 Heap)` stands inside a larger type. So are `1 function` and `* function`, a mark before `type` that a field of class `1` does not allow, `ref` or `mut` on a lend type or on `0 T`, `mut T -> U` on a field, a binding or a result, `const` on a value form, on a term of class `0`, on a cell or inside `const`, and `0` on a key. |
 | LUS2019 | a class argument does not fit | The argument, its class, and the class the binder asks for: a `T: * Type` given a type that is not `*`, a `T: 1 Type` given one of class `0`. A `Ptr(T, static)` over a `T` that is not `*`. |
 | LUS2020 | an entry is not written as the callee asks | The entry and the rule: "missing `name = ...`", "`base` comes before `len`", "`T` is erased; write it after `cap`", "write `name`", "leave it out", "write `.Yes`", "`new` takes its arguments by name: write `cap = 16`", "`le_trans` takes its arguments by position". |
 | LUS2021 | a hole in a runtime position | The hole, and the value unification gives: "write `head` here". |
 | LUS2022 | a default on a binder the call cannot leave out | The binder and its type: "`u64` runs; a value that runs is written at the call". At a call, a default that does not fit there: the binder and its value. |
 | LUS2023 | a tuple type where a value is expected | The list: "a tuple value writes a runtime field as `name = value`". |
-| LUS2024 | an unknown constructor | The constructor, and the constructors of the type. |
+| LUS2024 | an unknown constructor | The constructor, and the constructors of the type. Where a tuple type is expected, `.None` for one: a tuple type has no constructors. |
 | LUS2025 | a constructor with nothing to give its type | The constructor: write `Type.name`, or declare the type of the binding. |
 | LUS2026 | a catch-all that covers one constructor | The catch-all and the constructor: "`_` covers only `.None`; write `.None`", "`other` covers only `.Cons`; write `.Cons(_, _) as other`". |
 | LUS2027 | a block has a value, and none is expected here | The expression, and the function or the branch that expects none. The fix is a `;`, or a `-> T` on the function. A binding of a call that has no value: the call, which "has no value". |
@@ -3754,21 +3811,21 @@ has keeps its row, marked retired, with what it was.
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. |
 | LUS3003 | `NoSize` fails | The field that has a size, or the two constructors whose results unify or may unify. |
 | LUS3004 | retired | Was "cannot infer the measure". A recursion that no rule proves to end is LUS5005. |
-| LUS4001 | usage of `name` does not match its type | The path (`vector.buf`), the class of its type, the count that was found, and the branch or exit where it differs, with its line. |
-| LUS4002 | an erased definition is used at runtime | The definition, and the first thing in it that only works erased. For a `0 function` declaration, the parameter or result that has a size, or that it has no address when it is used as a value. |
+| LUS4001 | usage of `name` does not match its type | The path (`vector.buf`), the class of its type, the count that was found, and the branch or exit where it differs, with its line. `[e; n]` with `e` of class `1`: `e` is used `n` times. |
+| LUS4002 | an erased definition is used at runtime | The definition, and the first thing in it that only works erased. For a `0 function` declaration, the parameter or result that has a size, or that it has no address when it is used as a value. `x = .Uninit;`: a value of an erased type at runtime. |
 | LUS4003 | a runtime match on an erased value | The value, its type and its class, and what the type gives to look at: its constructors, or the field that is not of class `0`. |
 | LUS4004 | a lambda or a local function captures a runtime variable | The variable and where the lambda mentions it. Runtime context goes in as explicit state (section 4.5). |
 | LUS4005 | a read of a cell that is not full | The path, and where it was emptied: "`x` is uninit since line 12, where it was moved". A write to a field of a record cell whose content is `.Uninit` is refused the same way. |
 | LUS4006 | a cell that cannot die | The cell and what it holds, at `}` or at `free`: "`x` holds a `Vec`: it cannot be dropped", "cannot be freed". |
 | LUS4007 | a write that breaks a later field | The field whose type mentions the one written: "`buf_ok` depends on `buf`: take `vector` apart". |
-| LUS4008 | two indices neither equal nor apart | The two paths, the write, and the side that fails with its counterexample: "`buf[i]` may be `buf[j]`, written at line 8: neither `i = j` nor `i ≠ j` is known". |
-| LUS4009 | a lend at a call does not match the parameter | The argument and the parameter: a `ref` or a `mut` missing, wrong or extra. Or the two lends of one cell in one call, a `mut` or a move beside another lend. |
+| LUS4008 | two indices neither equal nor apart | The two paths, the write, and the side that fails with its counterexample: "`buf[i]` may be `buf[j]`, written at line 8: neither equal nor apart is decided". |
+| LUS4009 | a lend at a call does not match the parameter | The argument and the parameter: a `ref` or a `mut` missing, wrong or extra. Or the two lends of one cell in one call, a `mut` or a move beside another lend. Or a result of lend type, `-> ref T` or `-> mut T`, from a function with two lend parameters of its kind. |
 | LUS4010 | a reader is written, moved out of, or consumed | The reader and what was done to it: "`p` is a reader: it cannot be written", "cannot be moved out of", "cannot be consumed". |
 | LUS4011 | a `mut` leaves with a content it did not promise | The parameter: "`p` leaves with a `T`: it promised a `U`", or "the content of `m`'s cell is not known here: state it in the result". |
 | LUS4012 | a cell is used while it is lent | The cell, what was done to it, the lend and its next use: "`buf` is lent to `r`, still used at line N". At `free` or `}`: "`buf` is lent: `r`, left at line N, is still alive". |
 | LUS4013 | a stack address or a lend of a local leaves its frame | The `Ptr(T, stack)` or the lend, the local, and where it goes: a field, a result, a loop state, a tail call. |
 | LUS4014 | `alloca` inside a loop body | The `alloca` and the loop. |
-| LUS4015 | a lend of something that is not a cell of the right kind | The lend and what it stands on: a call, a literal or an operator ("a lend needs an owner"), a value of class `0`, `ref` of a `ref`, `mut` of a `mut`, `mut` of a reader ("`r` is a reader"). |
+| LUS4015 | a lend of something that is not a cell of the right kind | The lend and what it stands on: a call, a literal or an operator ("a lend needs an owner"), a value of class `0`, a doubled prefix `ref ref e` or `mut mut e`, `mut` of a reader ("`r` is a reader"). A lend of a lend is allowed: it lends the same cell. |
 | LUS4016 | the `U` of a `mut` does not fit the cell | The two types, and where their layouts differ: "`U` does not fit the cell of `T`". |
 | LUS5001 | recursion is not structural | The call. The message says to write a `fuel`, or to write a `loop`. |
 | LUS5002 | a call to a loop is not in tail position | The call, and what runs after it. Inside a lambda, `self` is the loop: a label on the enclosing `function` reaches it. |
@@ -3795,18 +3852,19 @@ left it (with the operator), a loop owes the decrease of its measure, or the
 checker tried a cast of 3.4.
 
 **What a run reports.** Every syntax error of every file. A file with a
-syntax error is not checked further, and neither is a module that imports
+syntax error is not checked further, and neither is a module that reaches
 it. In a module that is checked, each top-level definition gives at most one
 error, the first one in it: what follows a first error in a body is mostly
 its echo. A definition that failed keeps its declared type, so the ones that
 mention it are still checked. With no declared type they are not, and the
-run lists them as not checked. A module that imports a file with a syntax
+run lists them as not checked. A module that reaches a file with a syntax
 error, a module that was not found, or a module on a cycle, is listed the
-same way: `not checked: NAME (imports NAME)` in the text form, and an object
+same way: `not checked: NAME (imports NAME)` in the text form, where
+`imports` is the word the command prints for "reaches", and an object
 `{"not_checked": NAME, "because": NAME}` after the errors in the JSON form.
 A definition is `not checked: MODULE.NAME (mentions NAME)`, with the first
 name it mentions that has no type, and the same object. Errors come in the order of the modules, a
-module after the ones it imports and ties by path, and inside a module by
+module after the ones it reaches and ties by path, and inside a module by
 position. The same source gives the same bytes. The exit status is not zero
 when there is any error. The kernel (LUS7001) runs only on a run with no
 other error: it checks the program that would be compiled, and a run with an
