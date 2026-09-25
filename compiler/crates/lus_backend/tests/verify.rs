@@ -2684,6 +2684,75 @@ b0(v0: ptr):
 }
 
 #[test]
+fn an_address_read_back_from_an_array_on_the_stack_may_be_a_slot() {
+    // The address of a slot may be stored into an array on the stack; read
+    // back, it is still the slot's.
+    let kind = stack_error(
+        "function h(v0: i64) -> (ptr) {
+b0(v0: i64):
+    v1 = slot i64
+    v2 = alloca ptr, v0
+    store v2, v1
+    v3 = load v2 : ptr
+    return v3
+}
+",
+    );
+    assert_eq!(
+        kind,
+        RirErrorKind::StackEscapes {
+            value: ValueId::new(3),
+            by: Escape::Return
+        }
+    );
+}
+
+#[test]
+fn a_variant_read_through_the_stack_may_hold_a_slot() {
+    let found = errors(&stack_program(
+        "function h(v0: i64) -> (Link, Link) {
+b0(v0: i64):
+    v1 = slot Link
+    v2 = make Link.next(v1)
+    store v1, v2
+    v3 = load v1 : Link
+    v4 = alloca Link, v0
+    store v4, v2
+    v5 = load v4 : Link
+    return v3, v5
+}
+",
+    ));
+    let kinds: Vec<RirErrorKind> = found.iter().map(|error| error.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            RirErrorKind::StackEscapes {
+                value: ValueId::new(3),
+                by: Escape::Return
+            },
+            RirErrorKind::StackEscapes {
+                value: ValueId::new(5),
+                by: Escape::Return
+            },
+        ],
+        "{}",
+        shown(&found)
+    );
+    // A number read through the stack holds no address.
+    clean(&stack_program(
+        "function h(v0: i64) -> (i64) {
+b0(v0: i64):
+    v1 = alloca i64, v0
+    store v1, v0
+    v2 = load v1 : i64
+    return v2
+}
+",
+    ));
+}
+
+#[test]
 fn an_address_read_through_a_slot_may_be_the_slot() {
     let kind = stack_error(
         "function h() -> (ptr) {

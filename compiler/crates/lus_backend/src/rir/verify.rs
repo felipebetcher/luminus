@@ -68,8 +68,9 @@
 //! before that block runs a second time. "Made from it" is followed through
 //! `fieldaddr`, `elemaddr`, `make`, block parameters, the fields of an arm
 //! of a `switch` that are an address or a variant, the address or variant a
-//! call gives back when an argument holds one, and the address a `load`
-//! reads through the address of a slot, where one may have been stored.
+//! call gives back when an argument holds one, and the address or variant a
+//! `load` reads through any address of the stack, which may be the address
+//! of a slot stored there: it is taken as one.
 //!
 //! A value is visible in the block that defines it, after its definition, and
 //! in every block that block dominates. The dominators come from the iterative
@@ -1604,9 +1605,9 @@ fn call_args(op: &Op) -> Option<Vec<ValueId>> {
 /// where. An address made from one by `fieldaddr` or `elemaddr`, a variant
 /// made with one, a block parameter given one, the field of an arm of a
 /// `switch` on one when that field can hold an address, the address or
-/// variant a call gives back when an argument holds one, and an address read
-/// by `load` through the address of a slot all may. The sets only grow, so
-/// the passes end.
+/// variant a call gives back when an argument holds one, and an address or a
+/// variant read by `load` through an address of the stack all may. The sets
+/// only grow, so the passes end.
 fn stack_origins(body: &Body<'_>) -> BTreeMap<u32, Origins> {
     let function = body.function;
     let mut found: BTreeMap<u32, Origins> = BTreeMap::new();
@@ -1654,13 +1655,16 @@ fn stack_origins(body: &Body<'_>) -> BTreeMap<u32, Origins> {
                         all
                     }
                     // Only the address of a slot can be stored as data, so an
-                    // address read through one may be the address of a slot.
-                    Op::Load {
-                        from, ty: Ty::Ptr, ..
-                    } if get(&found, from).slot => Origins {
-                        slot: true,
-                        allocas: BTreeSet::new(),
-                    },
+                    // address or a variant read through the stack, from a
+                    // slot or from an array, may hold the address of a slot.
+                    Op::Load { from, ty, .. }
+                        if holds_address(*ty) && !get(&found, from).is_empty() =>
+                    {
+                        Origins {
+                            slot: true,
+                            allocas: BTreeSet::new(),
+                        }
+                    }
                     _ => continue,
                 };
                 if made.is_empty() {
