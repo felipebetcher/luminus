@@ -12,7 +12,8 @@ to 3, with the deltas of section 1 below. Read that file first.
 
 **The orchestrator** is the main session. It takes every decision, writes
 the milestone files, briefs the agents, runs `compiler/check.sh` and the
-acceptance commands, reads every diff, and commits.
+acceptance commands, reads every diff, and commits. Delta to rule 7 of
+the protocol's cycle: the commits of this round go on the branch `main`.
 
 **An implementer** is an agent with one work package (WP). It is
 briefed with section 2 of the compiler protocol word for word, plus the
