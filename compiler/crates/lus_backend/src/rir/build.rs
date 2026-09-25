@@ -6,6 +6,7 @@
 //! its namespace, a variant has two constructors or more, and every id an
 //! instruction holds is one the program has.
 
+use super::parse::MOST_ARRAY_DEPTH;
 use super::{
     Block, BlockId, CArg, CType, CtorDef, End, FuncId, Function, FunctionFacts, Inst, Lay,
     LayoutId, Op, ParamFacts, Program, StringId, StructDef, Symbol, SymbolId, Ty, ValueId,
@@ -71,6 +72,9 @@ pub enum BuildError {
         /// What the function is called.
         name: String,
     },
+    /// An array nested inside arrays deeper than the text form writes one,
+    /// [`MOST_ARRAY_DEPTH`].
+    ArrayTooDeep,
     /// Facts that do not have one entry for each parameter.
     WrongFacts {
         /// How many parameters the function has.
@@ -117,6 +121,9 @@ impl std::fmt::Display for BuildError {
             BuildError::Twice { name } => {
                 write!(out, "the body of the function `{name}` is built twice")
             }
+            BuildError::ArrayTooDeep => {
+                write!(out, "an array nests at most {MOST_ARRAY_DEPTH} deep")
+            }
             BuildError::WrongFacts { want, got } => {
                 write!(
                     out,
@@ -125,6 +132,16 @@ impl std::fmt::Display for BuildError {
             }
         }
     }
+}
+
+/// Says that an array nests no deeper than the reader of the text form takes,
+/// so that what is built prints and reads back, and every walk over a layout
+/// stays short.
+fn check_depth(lay: &Lay) -> Result<(), BuildError> {
+    if lay.array_depth() > MOST_ARRAY_DEPTH {
+        return Err(BuildError::ArrayTooDeep);
+    }
+    Ok(())
 }
 
 /// True when the text form can write this name: a letter or `_`, then letters,
@@ -365,6 +382,7 @@ impl Builder {
 
     /// Says that a place in memory names only what the program has.
     fn check_lay(&self, lay: &Lay) -> Result<(), BuildError> {
+        check_depth(lay)?;
         match lay.innermost().0 {
             Lay::Leaf(ty) => self.check_ty(*ty),
             Lay::Struct(id) => self.check_layout(*id),
@@ -684,6 +702,7 @@ impl FunctionBuilder<'_> {
     }
 
     fn check_lay(&self, lay: &Lay) -> Result<(), BuildError> {
+        check_depth(lay)?;
         match lay.innermost().0 {
             Lay::Leaf(ty) => self.check_ty(*ty),
             Lay::Struct(id) => self.check_layout(*id),
@@ -733,6 +752,50 @@ mod tests {
                 fields: Vec::new(),
             },
         ]
+    }
+
+    /// `i64` inside `depth` arrays of two.
+    fn nested(depth: usize) -> Lay {
+        let mut lay = Lay::Leaf(Ty::I64);
+        for _ in 0..depth {
+            lay = Lay::array(lay, 2);
+        }
+        lay
+    }
+
+    #[test]
+    fn an_array_nests_as_deep_as_the_text_form_reads_and_no_deeper() {
+        let mut builder = Builder::new();
+        assert!(
+            builder
+                .struct_layout("Deep", &[nested(MOST_ARRAY_DEPTH)])
+                .is_ok()
+        );
+        assert_eq!(
+            builder.struct_layout("Deeper", &[nested(MOST_ARRAY_DEPTH + 1)]),
+            Err(BuildError::ArrayTooDeep)
+        );
+        let func = builder
+            .declare_function("f", Vec::new())
+            .expect("the function is declared");
+        let mut body = builder.function(func).expect("the body is open");
+        body.block(&[]).expect("the block is made");
+        assert!(body.op(Op::Slot(nested(MOST_ARRAY_DEPTH))).is_ok());
+        assert_eq!(
+            body.op(Op::Slot(nested(MOST_ARRAY_DEPTH + 1))),
+            Err(BuildError::ArrayTooDeep)
+        );
+        assert_eq!(
+            BuildError::ArrayTooDeep.to_string(),
+            "an array nests at most 16 deep"
+        );
+        // What the builder takes, the text form reads back.
+        let text = format!(
+            "layout Deep = struct {{ {}i64{} }}\n",
+            "[".repeat(MOST_ARRAY_DEPTH),
+            "; 2]".repeat(MOST_ARRAY_DEPTH)
+        );
+        assert!(crate::rir::parse::parse_program(&text).is_ok());
     }
 
     #[test]

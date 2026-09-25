@@ -2600,6 +2600,238 @@ layout Pair = struct { i64, i64 }
     );
 }
 
+/// A function that gives back the address it takes.
+const IDENTITY: &str = "function id(v0: ptr) -> (ptr) {
+b0(v0: ptr):
+    return v0
+}
+";
+
+#[test]
+fn an_address_of_the_stack_that_a_call_gives_back_is_not_returned() {
+    // The callee may give back what it was given: through `id`, the address
+    // of an array or of a slot is still one.
+    for (made, value) in [
+        ("    v0 = const 4\n    v1 = alloca i64, v0\n", 2),
+        ("    v1 = slot i64\n", 2),
+    ] {
+        let kind = stack_error(&format!(
+            "{IDENTITY}function f() -> (ptr) {{
+b0():
+{made}    v2 = call id(v1)
+    return v2
+}}
+"
+        ));
+        assert_eq!(
+            kind,
+            RirErrorKind::StackEscapes {
+                value: ValueId::new(value),
+                by: Escape::Return
+            }
+        );
+    }
+}
+
+#[test]
+fn an_address_of_the_stack_through_a_code_address_or_c_is_followed_too() {
+    let found = errors(&stack_program(
+        "symbol keep(ptr) -> ptr
+function f(v0: code) -> (ptr, Link) {
+b0(v0: code):
+    v1 = slot i64
+    v2 = callcode v0(v1) : (ptr) -> (Link)
+    v3 = callsymbol keep(v1)
+    return v3, v2
+}
+",
+    ));
+    let kinds: Vec<RirErrorKind> = found.iter().map(|error| error.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            RirErrorKind::StackEscapes {
+                value: ValueId::new(3),
+                by: Escape::Return
+            },
+            RirErrorKind::StackEscapes {
+                value: ValueId::new(2),
+                by: Escape::Return
+            },
+        ],
+        "{}",
+        shown(&found)
+    );
+}
+
+#[test]
+fn a_call_whose_arguments_hold_no_address_of_the_stack_gives_none() {
+    // No argument is on the stack, and a number is no address even when the
+    // arguments are.
+    clean(&stack_program(&format!(
+        "{IDENTITY}symbol count(ptr) -> i64
+function f(v0: ptr) -> (ptr, i64) {{
+b0(v0: ptr):
+    v1 = call id(v0)
+    v2 = null
+    v3 = call id(v2)
+    v4 = slot i64
+    v5 = callsymbol count(v4)
+    return v1, v5
+}}
+"
+    )));
+}
+
+#[test]
+fn an_address_read_through_a_slot_may_be_the_slot() {
+    let kind = stack_error(
+        "function h() -> (ptr) {
+b0():
+    v1 = slot ptr
+    store v1, v1
+    v2 = load v1 : ptr
+    return v2
+}
+",
+    );
+    assert_eq!(
+        kind,
+        RirErrorKind::StackEscapes {
+            value: ValueId::new(2),
+            by: Escape::Return
+        }
+    );
+    // A number read through a slot, and an address read through memory that
+    // is not on the stack, are not.
+    clean(&stack_program(
+        "function h(v0: ptr) -> (i64, ptr) {
+b0(v0: ptr):
+    v1 = slot i64
+    store v1, v1
+    v2 = load v1 : i64
+    v3 = load v0 : ptr
+    return v2, v3
+}
+",
+    ));
+}
+
+#[test]
+fn an_array_on_the_stack_given_back_by_a_call_does_not_go_back_to_its_loop() {
+    let kind = stack_error(&format!(
+        "{IDENTITY}function start() -> () {{
+b0():
+    v0 = const 4
+    v9 = null
+    jump b1(v9, v0)
+b1(v1: ptr, v2: i64):
+    v3 = alloca i64, v2
+    v4 = call id(v3)
+    v5 = const 0
+    v6 = less v5, v2 : Dec
+    switch v6 {{ yes => b2, no => b3 }}
+b2():
+    jump b1(v4, v5)
+b3():
+    v7 = load v1 : i64
+    return
+}}
+"
+    ));
+    assert_eq!(
+        kind,
+        RirErrorKind::StackEscapes {
+            value: ValueId::new(4),
+            by: Escape::Jump(BlockId::new(1))
+        }
+    );
+}
+
+/// A variant with an address in one constructor and a number in the other.
+const EITHER: &str = "variant Either { addr(ptr); num(i64); }\n";
+
+#[test]
+fn the_arm_of_a_field_that_is_a_number_takes_no_address() {
+    clean(&stack_program(&format!(
+        "{EITHER}function f(v0: i64, v1: Either) -> (i64) {{
+b0(v0: i64, v1: Either):
+    v2 = alloca i64, v0
+    v3 = make Either.addr(v2)
+    jump b1(v3)
+b1(v4: Either):
+    switch v4 {{ addr => b2, num => b3 }}
+b2(v5: ptr):
+    v6 = load v5 : i64
+    return v6
+b3(v7: i64):
+    return v7
+}}
+"
+    )));
+}
+
+#[test]
+fn the_arm_of_a_field_that_is_an_address_takes_it() {
+    let kind = stack_error(&format!(
+        "{EITHER}function f(v0: i64) -> (ptr) {{
+b0(v0: i64):
+    v1 = alloca i64, v0
+    v2 = make Either.addr(v1)
+    switch v2 {{ addr => b1, num => b2 }}
+b1(v3: ptr):
+    return v3
+b2(v4: i64):
+    v5 = null
+    return v5
+}}
+"
+    ));
+    assert_eq!(
+        kind,
+        RirErrorKind::StackEscapes {
+            value: ValueId::new(3),
+            by: Escape::Return
+        }
+    );
+    // The arms of a `switch` that leaves the blocks of the `alloca`: only the
+    // one whose field is an address carries it past the restore.
+    let kind = stack_error(&format!(
+        "{EITHER}function f(v0: i64) -> (i64) {{
+b0(v0: i64):
+    jump b1()
+b1():
+    v1 = less v0, v0 : Dec
+    switch v1 {{ yes => b2, no => b3 }}
+b2():
+    v2 = alloca i64, v0
+    v3 = make Either.addr(v2)
+    switch v3 {{ addr => b5, num => b6 }}
+b3():
+    v4 = null
+    v7 = const 0
+    v8 = less v0, v0 : Dec
+    switch v8 {{ yes => b4, no => b7 }}
+b4():
+    jump b5(v4)
+b5(v5: ptr):
+    return v0
+b6(v6: i64):
+    return v6
+b7():
+    jump b6(v7)
+}}
+"
+    ));
+    assert_eq!(
+        kind,
+        RirErrorKind::StackEscapes {
+            value: ValueId::new(3),
+            by: Escape::Jump(BlockId::new(5))
+        }
+    );
+}
+
 #[test]
 fn the_count_of_an_alloca_is_a_word_and_its_layout_exists() {
     let found = errors(&stack_program(
@@ -2667,6 +2899,17 @@ fn a_struct_of_too_many_leaves_does_not_cross_to_c() {
     );
     // In memory alone it is only a size.
     clean("layout Big = struct { [i64; 100000] }\n");
+    // The bound is 4096 leaves, however they are nested.
+    clean("layout One = struct { i64 }\nlayout Big = struct { [[One; 64]; 64] }\nsymbol f(Big)\n");
+    let found = errors(
+        "layout One = struct { i64 }\nlayout Big = struct { [[One; 64]; 64], ptr }\nsymbol f(Big)\n",
+    );
+    assert_eq!(
+        found.first().map(|error| error.kind),
+        Some(RirErrorKind::TooManyLeaves(LayoutId::new(1))),
+        "{}",
+        shown(&found)
+    );
 }
 
 #[test]
@@ -2689,7 +2932,7 @@ fn every_error_of_the_stack_reads_as_a_sentence() {
         );
     }
     let text = RirErrorKind::TooManyLeaves(LayoutId::new(0)).to_string();
-    assert!(text.contains("65536"), "{text}");
+    assert!(text.contains("4096"), "{text}");
 }
 
 #[test]

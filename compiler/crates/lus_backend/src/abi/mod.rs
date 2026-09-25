@@ -32,17 +32,10 @@
 //! `clang -S -emit-llvm` writes for the same C prototype, on both triples.
 
 use crate::layout::{Layouts, Target};
-use crate::rir::{CType, Lay, LayoutId, Program, Symbol, Ty, VariantId};
+use crate::rir::{CType, Lay, LayoutId, MOST_LEAVES, Program, Symbol, Ty, VariantId};
 
 /// How many integer registers the C ABI of x86-64 hands arguments in.
 const INTEGER_REGISTERS: u8 = 6;
-
-/// The most nodes a walk over one C type may visit: its leaves, the structs
-/// above them, and the tag and the fields of each variant. A struct of forty
-/// thousand bytes by value is not a program anyone writes, and the bound is on
-/// what is VISITED and not on what is found, so that a shape with more nodes
-/// than leaves is bounded too.
-const MOST_PARTS: usize = 4096;
 
 /// How one parameter or one result of a C function crosses.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -384,15 +377,15 @@ enum Part {
 }
 
 /// The elements of an array at a byte offset, each with the byte it sits at,
-/// in order. An array of more elements than the walk visits is refused before
-/// anything is made of it.
+/// in order. Every element here holds a leaf, so an array of more elements
+/// than a struct may have leaves is refused before anything is made of it.
 fn array_elements(
     layouts: &Layouts,
     of: &Lay,
     count: u64,
     base: u64,
 ) -> Result<Vec<(Lay, u64)>, AbiError> {
-    if count > MOST_PARTS as u64 {
+    if count > MOST_LEAVES {
         return Err(too_many());
     }
     let size = layouts
@@ -413,6 +406,12 @@ fn array_elements(
 /// Where every leaf of a struct sits, in the order the struct declares them,
 /// which is the order of `Program::layout_leaves`. A leaf that is a variant is
 /// one leaf here, because it is one value of the RIR.
+///
+/// The bound is the one the verifier reads, [`MOST_LEAVES`], so a struct the
+/// verifier lets cross is never refused here for its size. The walk ends in
+/// time all the same: a part of size 0 is left out, so every part it visits
+/// holds a leaf, and it stops at the first leaf past the bound, which leaves
+/// it the ancestors of that many leaves to visit.
 fn leaf_places(
     program: &Program,
     layouts: &Layouts,
@@ -420,14 +419,14 @@ fn leaf_places(
 ) -> Result<Vec<LeafPlace>, AbiError> {
     let mut found = Vec::new();
     let mut stack = vec![Part::Struct(id, 0)];
-    let mut visited = 0usize;
     while let Some(part) = stack.pop() {
-        visited = visited.saturating_add(1);
-        if visited > MOST_PARTS {
-            return Err(too_many());
-        }
         match part {
-            Part::Leaf(ty, offset) => found.push(LeafPlace { offset, ty }),
+            Part::Leaf(ty, offset) => {
+                if found.len() as u64 >= MOST_LEAVES {
+                    return Err(too_many());
+                }
+                found.push(LeafPlace { offset, ty });
+            }
             Part::Struct(id, offset) => {
                 let mut kids = Vec::new();
                 for (field, at) in struct_fields(program, layouts, id, offset)? {
@@ -530,6 +529,12 @@ enum Scalar {
 /// struct with a union that C sees. Two constructors may keep two types at one
 /// byte, and then the first of them is what `clang` writes for that word, as
 /// it writes the first member of a union.
+///
+/// It runs for a type of two words or less alone, and that bounds the walk
+/// with no count of its own: the tag is a word, so a variant with a field is
+/// two words at least, and such a type holds at most one of them, whose
+/// fields are one word each. It visits the parts above two words and the
+/// fields of that one variant, no more.
 fn scalar_parts(
     program: &Program,
     layouts: &Layouts,
@@ -541,12 +546,7 @@ fn scalar_parts(
         CType::Leaf(ty) => vec![Scalar::Leaf(ty, 0)],
         CType::Struct(id) => vec![Scalar::Struct(id, 0)],
     };
-    let mut visited = 0usize;
     while let Some(part) = stack.pop() {
-        visited = visited.saturating_add(1);
-        if visited > MOST_PARTS {
-            return Err(too_many());
-        }
         match part {
             Scalar::Tag(offset) => found.push((offset, Word::Int)),
             Scalar::Leaf(Ty::I64, offset) => found.push((offset, Word::Int)),
@@ -625,11 +625,9 @@ fn past() -> AbiError {
     AbiError::Broken("an offset in a C type does not fit in a machine word".to_string())
 }
 
-/// The error for a C type of more parts than this module takes apart.
+/// The error for a struct of more leaves than one that crosses to C may have.
 fn too_many() -> AbiError {
-    AbiError::Broken(format!(
-        "a C type is taken into more than {MOST_PARTS} parts"
-    ))
+    AbiError::Broken(format!("a C type holds more than {MOST_LEAVES} leaves"))
 }
 
 /// The LLVM type of each word a struct crosses in as an ARGUMENT, in order.

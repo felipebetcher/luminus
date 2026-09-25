@@ -1,9 +1,10 @@
 //! Size, alignment and field offsets of a layout, per target.
 //!
 //! `lang.md` section 5: a struct is laid out as the C compiler of the target
-//! does, and `[T; n]` is `n` times `T` with the alignment of `T`. Everything here comes from one table of scalars ([`Target::scalar`])
-//! and one struct rule ([`struct_layout`]), so a scalar of another size is one
-//! new row in that table and nothing else.
+//! does, and `[T; n]` is `n` times `T` with the alignment of `T`. Everything
+//! here comes from one table of scalars ([`Target::scalar`]) and one struct
+//! rule ([`struct_layout`]), so a scalar of another size is one new row in
+//! that table and nothing else.
 
 use crate::rir::{CtorDef, Lay, LayoutId, Program, Ty, VariantId};
 

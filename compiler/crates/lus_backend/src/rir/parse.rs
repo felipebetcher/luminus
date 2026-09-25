@@ -2553,17 +2553,18 @@ mod tests {
 
     #[test]
     fn a_struct_of_many_leaves_keeps_its_call() {
-        // Thirteen doubling layouts hold 8192 leaves. The call that gives them
-        // back stays whole, and the text round trips.
+        // Twelve doubling layouts hold 4096 leaves, as many as a struct that
+        // crosses to C may have. The call that gives them back stays whole,
+        // and the text round trips.
         let mut text = String::from("layout L0 = struct { i64 }\n");
-        for level in 1..=13 {
+        for level in 1..=12 {
             let below = level - 1;
             text.push_str(&format!(
                 "layout L{level} = struct {{ L{below}, L{below} }}\n"
             ));
         }
-        text.push_str("symbol wide() -> L13\n\nfunction f() -> () {\nb0():\n");
-        let results: Vec<String> = (0..8192).map(|number| format!("v{number}")).collect();
+        text.push_str("symbol wide() -> L12\n\nfunction f() -> () {\nb0():\n");
+        let results: Vec<String> = (0..4096).map(|number| format!("v{number}")).collect();
         text.push_str(&format!("    {} = callsymbol wide()\n", results.join(", ")));
         text.push_str("    return\n}\n");
         let program = parse_program(&text).expect("the program reads");
@@ -2574,7 +2575,7 @@ mod tests {
         assert_eq!(entry.insts.len(), 1);
         assert_eq!(
             entry.insts.first().map(|inst| inst.results.len()),
-            Some(8192)
+            Some(4096)
         );
         let printed = crate::rir::print::print_program(&program);
         assert_eq!(printed, text);

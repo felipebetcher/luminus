@@ -117,6 +117,18 @@ impl Lay {
         }
     }
 
+    /// How many arrays are written one inside the other here: `[[i64; 3]; 2]`
+    /// is two deep, and a place that is no array is zero.
+    pub fn array_depth(&self) -> usize {
+        let mut lay = self;
+        let mut depth = 0usize;
+        while let Lay::Array { of, .. } = lay {
+            depth = depth.saturating_add(1);
+            lay = of;
+        }
+        depth
+    }
+
     /// What the array holds under every array, and how many of it there are:
     /// `[[i64; 3]; 2]` is `i64` six times. A place that is no array is itself
     /// once. The count is `None` when it does not fit in 64 bits.
@@ -443,8 +455,9 @@ pub enum End {
 /// How many leaves one struct may list. A struct that crosses to C by value is
 /// that many values of the RIR, and an array field is its element as many
 /// times as it has elements, so a bound keeps a large array from becoming a
-/// list no machine holds.
-pub const MOST_LEAVES: u64 = 65_536;
+/// list no machine holds. The verifier and the C ABI read this one bound, so
+/// a struct the verifier lets cross is never too large for the emitter.
+pub const MOST_LEAVES: u64 = 4096;
 
 /// Why the leaves of a struct cannot be listed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -569,7 +582,6 @@ impl Program {
                 continue;
             };
             let (inner, times) = field.innermost();
-            let times = times.ok_or(LeavesError::TooMany(id))?;
             let one: Vec<Ty> = match inner {
                 Lay::Struct(child) => match memo.get(child.index() as usize).cloned().flatten() {
                     Some(leaves) => leaves,
@@ -582,6 +594,15 @@ impl Program {
                 // `innermost` never stops at an array.
                 Lay::Array { .. } => return Err(LeavesError::Unknown(current)),
             };
+            // An element with no leaf adds nothing however many times it is
+            // repeated, and a count near 2^64 must not be walked.
+            if one.is_empty() {
+                if let Some(top) = stack.last_mut() {
+                    top.next = index + 1;
+                }
+                continue;
+            }
+            let times = times.ok_or(LeavesError::TooMany(id))?;
             let added = (one.len() as u64)
                 .checked_mul(times)
                 .ok_or(LeavesError::TooMany(id))?;
@@ -640,6 +661,10 @@ impl Program {
             Lay::Struct(id) => self.layout_leaves(*id)?,
             Lay::Array { .. } => Vec::new(),
         };
+        // An element with no leaf gives none, and its count is not walked.
+        if one.is_empty() {
+            return Ok(Vec::new());
+        }
         let too_many = || match inner {
             Lay::Struct(id) => LeavesError::TooMany(*id),
             _ => LeavesError::TooManyInArray,
@@ -1021,6 +1046,32 @@ mod tests {
         assert_eq!(
             program.lay_leaves(&Lay::array(Lay::Struct(LayoutId::new(1)), 2)),
             Ok(vec![Ty::I64, Ty::I64, Ty::Ptr, Ty::I64, Ty::I64, Ty::Ptr])
+        );
+    }
+
+    #[test]
+    fn an_array_of_empty_structs_of_any_count_has_no_leaf_and_is_not_walked() {
+        let mut program = Program::new();
+        program.layouts.push(StructDef {
+            name: "E".to_string(),
+            fields: Vec::new(),
+        });
+        let many = Lay::array(Lay::Struct(LayoutId::new(0)), u64::MAX);
+        program.layouts.push(StructDef {
+            name: "H".to_string(),
+            fields: vec![many.clone()],
+        });
+        // Nested, the count does not even fit in 64 bits.
+        program.layouts.push(StructDef {
+            name: "N".to_string(),
+            fields: vec![Lay::array(many.clone(), u64::MAX)],
+        });
+        assert_eq!(program.layout_leaves(LayoutId::new(1)), Ok(Vec::new()));
+        assert_eq!(program.layout_leaves(LayoutId::new(2)), Ok(Vec::new()));
+        assert_eq!(program.lay_leaves(&many), Ok(Vec::new()));
+        assert_eq!(
+            program.lay_leaves(&Lay::array(many, u64::MAX)),
+            Ok(Vec::new())
         );
     }
 

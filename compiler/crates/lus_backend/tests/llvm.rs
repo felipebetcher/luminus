@@ -1691,3 +1691,32 @@ b2():
         "{found}"
     );
 }
+
+#[test]
+fn an_array_of_an_empty_struct_of_the_largest_count_is_read_verified_and_emitted() {
+    // The element holds no leaf, so the count is never walked: each step
+    // ends, whatever it answers.
+    let text = "layout E = struct { }
+layout H = struct { [E; 18446744073709551615] }
+symbol f(H)
+function start() -> () {
+b0():
+    return
+}
+main = start
+";
+    let program = match parse_program(text) {
+        Ok(program) => program,
+        Err(errors) => {
+            let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
+            panic!("it does not read:\n{}", lines.join("\n"));
+        }
+    };
+    let verified = verify(&program);
+    assert!(verified.is_ok(), "{verified:?}");
+    for target in [Target::Arm64Apple, Target::X8664Linux] {
+        // No call names the symbol, so nothing of it is declared.
+        let emitted = emit(&program, target, EmitOptions { facts: true });
+        assert!(emitted.is_ok(), "{emitted:?}");
+    }
+}

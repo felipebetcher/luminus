@@ -65,7 +65,11 @@
 //! as the value written, and no block the block of the `alloca` does not
 //! strictly dominate, through a `jump` or the arm of a `switch`: the stack is
 //! restored where control leaves the blocks that block dominates, and again
-//! before that block runs a second time.
+//! before that block runs a second time. "Made from it" is followed through
+//! `fieldaddr`, `elemaddr`, `make`, block parameters, the fields of an arm
+//! of a `switch` that are an address or a variant, the address or variant a
+//! call gives back when an argument holds one, and the address a `load`
+//! reads through the address of a slot, where one may have been stored.
 //!
 //! A value is visible in the block that defines it, after its definition, and
 //! in every block that block dominates. The dominators come from the iterative
@@ -1546,15 +1550,75 @@ impl Origins {
     }
 }
 
+/// True when a value of this type can hold an address: an address, or a
+/// variant, whose fields may be addresses.
+fn holds_address(ty: Ty) -> bool {
+    matches!(ty, Ty::Ptr | Ty::Variant(_))
+}
+
+/// The type of each field of the constructor an arm of a `switch` takes, or
+/// `None` when the value switched on is no variant the program has.
+fn arm_fields(body: &Body<'_>, on: ValueId, ctor: u32) -> Option<Vec<Ty>> {
+    let Some(Ty::Variant(id)) = body.types.get(&on.index()) else {
+        return None;
+    };
+    let def = body.program.variant(*id)?;
+    Some(def.ctor(ctor)?.fields.clone())
+}
+
+/// For each parameter of the block an arm of a `switch` goes to, whether it
+/// can hold an address: its field is an address or a variant. An arm whose
+/// fields are numbers gives no address to its block. A field that is not known
+/// is taken as one that can, and the error about it is reported elsewhere.
+fn arm_holds(body: &Body<'_>, on: ValueId, ctor: u32, to: BlockId) -> Vec<bool> {
+    let count = body
+        .function
+        .block(to)
+        .map_or(0, |block| block.params.len());
+    let fields = arm_fields(body, on, ctor);
+    (0..count)
+        .map(|number| match &fields {
+            Some(fields) => fields.get(number).is_none_or(|ty| holds_address(*ty)),
+            None => true,
+        })
+        .collect()
+}
+
+/// The values a call reads, whatever the kind of call.
+fn call_args(op: &Op) -> Option<Vec<ValueId>> {
+    match op {
+        Op::Call { args, .. } | Op::CallCode { args, .. } => Some(args.clone()),
+        Op::CallSymbol { args, .. } => Some(
+            args.iter()
+                .flat_map(|arg| match arg {
+                    CArg::Leaf(value) => vec![*value],
+                    CArg::Struct(_, leaves) => leaves.clone(),
+                })
+                .collect(),
+        ),
+        _ => None,
+    }
+}
+
 /// Which values of a function may hold an address of the stack, and from
 /// where. An address made from one by `fieldaddr` or `elemaddr`, a variant
-/// made with one, a block parameter given one and the field of an arm of a
-/// `switch` on one all may. The sets only grow, so the passes end.
+/// made with one, a block parameter given one, the field of an arm of a
+/// `switch` on one when that field can hold an address, the address or
+/// variant a call gives back when an argument holds one, and an address read
+/// by `load` through the address of a slot all may. The sets only grow, so
+/// the passes end.
 fn stack_origins(body: &Body<'_>) -> BTreeMap<u32, Origins> {
     let function = body.function;
     let mut found: BTreeMap<u32, Origins> = BTreeMap::new();
     let get = |found: &BTreeMap<u32, Origins>, value: &ValueId| {
         found.get(&value.index()).cloned().unwrap_or_default()
+    };
+    // A result of a call is given what the arguments hold when it can hold an
+    // address itself; the other results of the same call are numbers.
+    let holds = |value: &ValueId| {
+        body.types
+            .get(&value.index())
+            .is_none_or(|ty| holds_address(*ty))
     };
     let mut changed = true;
     while changed {
@@ -1581,12 +1645,28 @@ fn stack_origins(body: &Body<'_>) -> BTreeMap<u32, Origins> {
                         }
                         all
                     }
+                    // The callee may give back the address it was given.
+                    Op::Call { .. } | Op::CallCode { .. } | Op::CallSymbol { .. } => {
+                        let mut all = Origins::default();
+                        for arg in call_args(&inst.op).unwrap_or_default() {
+                            all.join(&get(&found, &arg));
+                        }
+                        all
+                    }
+                    // Only the address of a slot can be stored as data, so an
+                    // address read through one may be the address of a slot.
+                    Op::Load {
+                        from, ty: Ty::Ptr, ..
+                    } if get(&found, from).slot => Origins {
+                        slot: true,
+                        allocas: BTreeSet::new(),
+                    },
                     _ => continue,
                 };
                 if made.is_empty() {
                     continue;
                 }
-                for value in &inst.results {
+                for value in inst.results.iter().filter(|value| holds(value)) {
                     changed |= found.entry(value.index()).or_default().join(&made);
                 }
             }
@@ -1599,9 +1679,18 @@ fn stack_origins(body: &Body<'_>) -> BTreeMap<u32, Origins> {
                 End::Switch { on, arms } => {
                     let from = get(&found, on);
                     arms.iter()
-                        .map(|(_, to)| {
-                            let count = function.block(*to).map_or(0, |block| block.params.len());
-                            (*to, vec![from.clone(); count])
+                        .map(|(ctor, to)| {
+                            let given = arm_holds(body, *on, *ctor, *to)
+                                .into_iter()
+                                .map(|can| {
+                                    if can {
+                                        from.clone()
+                                    } else {
+                                        Origins::default()
+                                    }
+                                })
+                                .collect();
+                            (*to, given)
                         })
                         .collect()
                 }
@@ -1689,10 +1778,8 @@ fn check_stack(body: &Body<'_>, errors: &mut Vec<RirError>) {
                 let Some(from) = origins(on) else {
                     continue;
                 };
-                for (_, to) in arms {
-                    let takes = function
-                        .block(*to)
-                        .is_some_and(|block| !block.params.is_empty());
+                for (ctor, to) in arms {
+                    let takes = arm_holds(body, *on, *ctor, *to).contains(&true);
                     if takes && !may_go(from, *to) {
                         report(errors, at, escapes(*on, Escape::Jump(*to)));
                     }

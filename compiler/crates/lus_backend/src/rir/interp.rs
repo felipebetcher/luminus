@@ -196,9 +196,14 @@ pub enum InterpError {
     },
     /// The run took more instructions than its bound.
     OutOfSteps,
-    /// Calls nested deeper than [`MOST_FRAMES`], or an `alloca` larger than
-    /// the memory.
+    /// Calls nested deeper than [`MOST_FRAMES`].
     StackOverflow,
+    /// A `slot` or an `alloca` found no room left in the memory of the
+    /// interpreter. The memory is never taken back, so that a use after the
+    /// end is caught, and a loop or a cycle of tail calls that makes a block
+    /// of the stack at each turn fills it, as one `alloca` larger than the
+    /// memory does at once.
+    StackFull,
     /// The constructor of a niche variant that holds the address was made from
     /// null, which reads back as the other constructor.
     NullInNiche {
@@ -298,11 +303,9 @@ impl fmt::Display for InterpError {
             ),
             InterpError::OutOfSteps => write!(out, "the run took more steps than its bound"),
             InterpError::StackOverflow => {
-                write!(
-                    out,
-                    "calls nested deeper than {MOST_FRAMES} frames, or the stack is full"
-                )
+                write!(out, "calls nested deeper than {MOST_FRAMES} frames")
             }
+            InterpError::StackFull => write!(out, "the interpreter's stack is full"),
             InterpError::NullInNiche { variant } => write!(
                 out,
                 "the constructor of `{variant}` that holds an address is made from null"
@@ -812,7 +815,7 @@ impl<'a> Machine<'a> {
         let address = self
             .memory
             .alloc(size, Kind::Stack)
-            .ok_or(InterpError::StackOverflow)?;
+            .ok_or(InterpError::StackFull)?;
         if let Some(held) = self.stack.last_mut() {
             held.insert(key, address);
         }
@@ -1075,7 +1078,7 @@ impl<'a> Machine<'a> {
                     .size;
                 let bytes = size
                     .checked_mul(self.word(base, *count)?)
-                    .ok_or(InterpError::StackOverflow)?;
+                    .ok_or(InterpError::StackFull)?;
                 Value::Ptr(self.stack_block(frame, bytes, false)?)
             }
             Op::FieldAddr {

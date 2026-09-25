@@ -27,7 +27,8 @@ use lus_backend::llvm::{EmitError, EmitOptions, emit};
 use lus_backend::rir::parse::parse_program;
 use lus_backend::rir::verify::verify;
 use lus_backend::rir::{
-    CArg, CType, Lay, LayoutId, Program, StructDef, Symbol, SymbolId, Ty, ValueId, VariantId,
+    CArg, CType, Lay, LayoutId, MOST_LEAVES, Program, StructDef, Symbol, SymbolId, Ty, ValueId,
+    VariantId,
 };
 
 /// The C declarations every prototype below is written over.
@@ -1264,7 +1265,7 @@ fn a_code_address_inside_a_struct_still_cannot_cross() {
 }
 
 #[test]
-fn a_c_type_of_more_parts_than_the_abi_reads_is_answered() {
+fn a_c_type_of_more_leaves_than_the_verifier_takes_is_answered() {
     // Level 13 of `struct { A, A }` is 8192 leaves. The answer comes as an
     // error and not as a walk that never ends.
     let mut program = Program::new();
@@ -1285,14 +1286,64 @@ fn a_c_type_of_more_parts_than_the_abi_reads_is_answered() {
         Err(error) => error.to_string(),
         Ok(found) => format!("it crossed as {:?}", found.pass),
     };
-    assert!(said.contains("parts"), "{said}");
-    // A struct that fits still crosses, through memory.
-    let smaller = crossing(&program, &found, CType::Struct(LayoutId::new(8)));
-    let pass = match &smaller {
+    assert!(said.contains("more than 4096 leaves"), "{said}");
+    // Level 12 is 4096 leaves under 4095 structs, as many leaves as the
+    // verifier takes: it crosses, through memory, however many structs the
+    // walk goes through on the way.
+    assert_eq!(
+        program
+            .layout_leaves(LayoutId::new(12))
+            .map(|leaves| leaves.len()),
+        Ok(MOST_LEAVES as usize)
+    );
+    let largest = crossing(&program, &found, CType::Struct(LayoutId::new(12)));
+    let pass = match &largest {
         Ok(found) => Some(found.pass),
         Err(_) => None,
     };
-    assert_eq!(pass, Some(Pass::Memory { size: 2048 }));
+    assert_eq!(pass, Some(Pass::Memory { size: 32768 }));
+    assert!(program.layout_leaves(LayoutId::new(13)).is_err());
+}
+
+#[test]
+fn an_array_of_as_many_leaves_as_the_verifier_takes_crosses() {
+    // One struct of 4096 leaves, each in a struct of its own inside an array:
+    // the walk visits more parts than leaves, and the struct still crosses.
+    let mut program = Program::new();
+    program.layouts.push(StructDef {
+        name: "One".to_string(),
+        fields: vec![Lay::Leaf(Ty::I64)],
+    });
+    program.layouts.push(StructDef {
+        name: "Row".to_string(),
+        fields: vec![Lay::array(
+            Lay::array(Lay::Struct(LayoutId::new(0)), 64),
+            MOST_LEAVES / 64,
+        )],
+    });
+    program.layouts.push(StructDef {
+        name: "Over".to_string(),
+        fields: vec![
+            Lay::array(Lay::Struct(LayoutId::new(0)), MOST_LEAVES),
+            Lay::Leaf(Ty::Ptr),
+        ],
+    });
+    let found = layouts(&program, Target::X8664Linux);
+    let row = crossing(&program, &found, CType::Struct(LayoutId::new(1)));
+    let pass = match &row {
+        Ok(found) => Some(found.pass),
+        Err(_) => None,
+    };
+    assert_eq!(
+        pass,
+        Some(Pass::Memory {
+            size: 8 * MOST_LEAVES
+        })
+    );
+    // One leaf more is refused by both, with the same bound.
+    assert!(program.layout_leaves(LayoutId::new(2)).is_err());
+    let over = crossing(&program, &found, CType::Struct(LayoutId::new(2)));
+    assert!(over.is_err(), "{:?}", over.map(|found| found.pass));
 }
 
 /// A tower of `depth` levels of `struct { A, A }` over a struct with no field,

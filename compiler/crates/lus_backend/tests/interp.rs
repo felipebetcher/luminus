@@ -1274,7 +1274,7 @@ main = start
 }
 
 #[test]
-fn an_alloca_larger_than_the_memory_is_a_stack_overflow() {
+fn an_alloca_larger_than_the_memory_fills_the_stack() {
     let error = failure(
         "function start() -> () {
 b0():
@@ -1286,7 +1286,7 @@ b0():
 main = start
 ",
     );
-    assert_eq!(error, InterpError::StackOverflow);
+    assert_eq!(error, InterpError::StackFull);
     let error = failure(
         "function start() -> () {
 b0():
@@ -1298,7 +1298,47 @@ b0():
 main = start
 ",
     );
-    assert_eq!(error, InterpError::StackOverflow);
+    assert_eq!(error, InterpError::StackFull);
+}
+
+#[test]
+fn a_cycle_of_tail_calls_that_makes_an_array_at_each_turn_fills_the_stack_of_the_interpreter() {
+    // One frame at a time, far from the depth bound: the memory the arrays
+    // took is never given back, so that a use after their end is caught, and
+    // it is the memory that runs out.
+    let text = "variant Dec { yes; no; }
+
+function f(v0: i64) -> (i64) cycle 0 {
+b0(v0: i64):
+    v1 = const 0
+    v2 = equal v0, v1 : Dec
+    switch v2 { yes => b1, no => b2 }
+b1():
+    return v0
+b2():
+    v3 = const 1000
+    v4 = alloca i64, v3
+    store v4, v0
+    v5 = load v4 : i64
+    v6 = const 1
+    v7 = sub nowrap v5, v6
+    tailcall f(v7)
+}
+
+function start() -> () {
+b0():
+    v0 = const 1000000
+    v1 = call f(v0)
+    return
+}
+
+main = start
+";
+    let error = failure(text);
+    assert_eq!(error, InterpError::StackFull);
+    assert_eq!(error.to_string(), "the interpreter's stack is full");
+    let deep = InterpError::StackOverflow.to_string();
+    assert!(!deep.contains("stack is full"), "{deep}");
 }
 
 #[test]
