@@ -409,4 +409,5 @@ records the WP's state in section 7 with its commit.
 | S3 | done |
 | S1 | done |
 | D1 | draft done |
+| D2 | draft done |
 | D5 | done |
