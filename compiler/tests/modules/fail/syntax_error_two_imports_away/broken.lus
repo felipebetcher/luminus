@@ -1,3 +1,4 @@
-// A reserved word where a binder wants a name. The error is on that line.
+// A reserved word where a binder or a pattern is wanted. The error is on
+// that line.
 
-size = function (else: Type) -> Type { Type; };   //~ ERROR LUS0001
+size = function (else: Type) -> Type { Type };   //~ ERROR LUS0001

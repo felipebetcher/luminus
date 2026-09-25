@@ -37,17 +37,17 @@ const LADDER: &[(&str, &str)] = &[
     ("step8_list", "List and its lemmas"),
 ];
 
-/// The steps skipped until they are cut again from the prelude written in the
-/// grammar of `lang.md` 2.1.
+/// The steps skipped until the elaborator checks the prelude written in the
+/// grammar of `lang.md` 2.1, each with what it waits for.
 const LATER: &[&str] = &[
-    "step1_unit",     // F1
-    "step2_equality", // F1
-    "step3_option",   // F1
-    "step4_nat",      // F1
-    "step5_le",       // F1
-    "step6_acc",      // F1
-    "step7_lex",      // F1
-    "step8_list",     // F1
+    "step1_unit",     // E2
+    "step2_equality", // E2
+    "step3_option",   // E2
+    "step4_nat",      // E2
+    "step5_le",       // E2
+    "step6_acc",      // E2
+    "step7_lex",      // E2
+    "step8_list",     // E2
 ];
 
 /// The steps of [`LADDER`] that are not [`LATER`].
@@ -110,6 +110,7 @@ fn every_step_is_a_prefix_of_the_prelude_it_was_cut_from() {
 }
 
 #[test]
+#[ignore = "LATER: E2"]
 fn the_same_step_gives_the_same_bytes_twice() {
     with_big_stack(|| {
         let text = text_of("step7_lex");

@@ -1,16 +1,16 @@
 // loop_unbounded.lus
-// `unbounded` is the other way a loop says how it ends: it owes no measure.
-// `decreases _` asks the checker for the measure, and the `{` after the hole
-// still opens the body.
+// `unbounded` says that a loop owes no measure, and stands after the `)` of
+// its states (lang.md 2.14). A loop without it ends by a measure that the
+// checker finds.
 
-serve = function (1 world: World, 1 heap: Heap) -> World {
-    loop tick(world, heap) unbounded {
-        tick(world, heap);
-    };
+serve = function (host: ref Host, heap: Heap) {
+    loop tick (heap) unbounded {
+        tick(heap)
+    }
 };
 
-scan = function (* items: List(u64)) -> u64 {
-    loop find(items, index: u64 = 0) decreases _ {
-        find(items, index);
-    };
+scan = function (items: List(u64)) -> u64 {
+    loop find (items, index: u64 = 0) {
+        find(index)
+    }
 };

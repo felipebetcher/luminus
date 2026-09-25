@@ -1,14 +1,14 @@
 // match.lus
-// A `match` takes a scrutinee and a list of branches, each a pattern, `=>`
-// and an expression. A `match` with no branch is written too.
+// A `match` takes a scrutinee and a list of branches, each a pattern and a
+// block (lang.md 2.1). A `match` with no branch is written too.
 
-first = function (1 items: List(u64)) -> Option(u64) {
+first = function (items: List(u64)) -> Option(u64) {
     match items {
-        nil => none,
-        cons(item, rest) => some(item),
-    };
+        .Nil { .None }
+        .Cons(item, rest) { .Some(value = item) }
+    }
 };
 
-never = function (1 bad: Empty) -> u64 {
-    match bad { };
+never = function (bad: Empty) -> u64 {
+    match bad { }
 };

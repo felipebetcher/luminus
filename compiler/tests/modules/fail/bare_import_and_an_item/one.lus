@@ -1,3 +1,0 @@
-// The module that exports `size` bare into `main`.
-
-pub size = Type;

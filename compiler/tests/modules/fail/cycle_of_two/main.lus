@@ -1,5 +1,5 @@
 // A cycle of two. The walk starts at `main`, goes into `other`, and there
-// reaches `main`, which is still on the stack. So the `import` that closes the
+// reaches `main`, which is still on the stack. So the path that closes the
 // cycle is in `other.lus` and the marker is there, not here.
 
-import other;
+other = case.other;

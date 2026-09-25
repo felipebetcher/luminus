@@ -1,3 +1,3 @@
-// The module `std.vec`.
+// The module `case.std.vec`.
 
 pub new = Type;

@@ -1,5 +1,6 @@
-// A file that imports itself. The walk of 3.1 puts `main` on the stack and
-// then reads its imports, so this `import` reaches a module that is on the
-// stack and closes the cycle `main, main`. The marker is on it.
+// A file that names itself through its root. The walk puts `main` on the
+// stack and then reads the paths of the file, so this path reaches a module
+// that is on the stack and closes the cycle `main, main`. The marker is on
+// it.
 
-import main;   //~ ERROR LUS1003
+me = case.main;   //~ ERROR LUS1003

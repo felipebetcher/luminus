@@ -1,11 +1,8 @@
-// A module with a syntax error two imports away. `main` imports `middle` and
-// `middle` imports `broken`. The only error is the syntax error, so the only
-// marker is in `broken.lus`; the item below is never looked at.
+// A module with a syntax error two modules away. `main` reaches `middle` and
+// `middle` reaches `broken`. The only error is the syntax error, so the only
+// marker is in `broken.lus`; the definition below is never looked at.
+// `broken` has a syntax error, so it gets no definitions and is not listed.
+// The two modules that reach it are listed as not checked.
 
-// `broken` has a syntax error, so it gets no items and is not listed. The two
-// modules that import it are: `not checked: middle (imports broken)` and
-// `not checked: main (imports middle)`.
-
-import middle;
-
+middle = case.middle;
 size = Type;

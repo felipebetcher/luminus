@@ -1,0 +1,16 @@
+// patterns_in_bindings.lus
+// A binding takes a pattern (lang.md 2.1). `.Name (` is a constructor with
+// its fields, and `.Name` alone one with none written; `name .` is a path,
+// which only a binding takes, at the top of its pattern; `name` is a name,
+// `_` is a wildcard and `(` opens a tuple pattern.
+
+take = function (v: Content, cell: Cell) -> u64 {
+    .Some(value) = look(v);
+    .Ready = start(v);
+    (left, right) = pair(v);
+    other = plain(v);
+    _ = ignored(v);
+    (got = found, same) = read(cell = ref cell.value);
+    cell.value = found;
+    value
+};

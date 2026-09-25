@@ -1,7 +1,0 @@
-// import.lus
-// The three shapes of an import: a plain module, a module in a folder, and a
-// module with a list of names brought in bare.
-
-import memory;
-import std.vec;
-import effects (World, puts, open_heap);

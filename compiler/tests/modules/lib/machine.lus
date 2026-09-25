@@ -1,2 +1,2 @@
-// The machine module every case gets. It is empty: no case here needs a
-// machine name.
+// The machine module every case gets, as `std.machine`. It is empty: no
+// case here needs a machine name.

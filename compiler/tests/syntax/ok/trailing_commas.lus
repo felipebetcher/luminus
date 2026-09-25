@@ -1,0 +1,24 @@
+// trailing_commas.lus
+// Every list separated by `,` may end with one `,` before its closing
+// bracket: binders, arguments, fields, constructors and states (lang.md
+// 2.1). The statements of a block end with `;`, and the last expression of
+// a block has none.
+
+(Host, puts,) = std.effects;
+
+Pair = type Pair (left: Nat, right: Nat,) {
+    Pair(first: Nat, second: Nat,),
+};
+
+choose = function (a: Nat, b: Nat,) -> Nat {
+    which = function (x,) { x };
+    match pick(a, b,) {
+        .Pair(first, second,) { first }
+    }
+};
+
+turn = function (n: Nat) -> Nat {
+    loop go (n,) {
+        go(n = n,)
+    }
+};

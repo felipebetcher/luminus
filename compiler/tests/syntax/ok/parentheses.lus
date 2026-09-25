@@ -1,0 +1,16 @@
+// parentheses.lus
+// Parentheses never group: braces do (lang.md 2.1). Two or more entries are
+// a tuple, a final comma is allowed, and an entry may go by name as in a
+// call. One entry by name is a tuple that leaves the other entries out.
+// Patterns read the same way.
+
+grouped = { 1 + 2 };
+pair = (found, same);
+trailing = (found, same,);
+named = (opened, content, others = o);
+alone = (got = found);
+
+unpack = function (both: Pair) -> u64 {
+    (left, right) = both;
+    left
+};

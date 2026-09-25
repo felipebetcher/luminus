@@ -1,26 +1,21 @@
 (def Opened
   (tuple_type
-    (binder 1 world
+    (binder world
       (type
         (name World)))
-    (binder 1 heap
+    (binder heap
       (type
         (name Heap)))))
 (def Taken
   (tuple_type
-    (self out)
-    (binder 1 got
+    (binder got
       (type
         (name u64)))
-    (binder 0 same
+    (binder same
       (type
         (call
           (name Eq)
           (arg
-            (name u64))
-          (arg
-            (path
-              (name out)
-              got))
+            (name got))
           (arg
             (name stored)))))))

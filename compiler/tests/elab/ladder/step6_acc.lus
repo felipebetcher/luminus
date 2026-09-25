@@ -1,69 +1,71 @@
 // prelude.lus
-// Base types and lemmas that every other example assumes.
+// Base types and lemmas that every other file assumes.
 //
-// This file and machine.lus are always in scope. Every other file is imported.
+// This file and machine.lus are in scope in every file: their `pub` names are
+// bare, below the file's own names.
 //
-// Marks on binders:
-//   name      erased: exists only for the checker, never at runtime
-//   1 name    owned: used exactly once at runtime
-//   * name    copyable: used any number of times
-// So what a signature marks is what exists when the program runs.
-// An erased parameter whose name appears in a later parameter's type or in the
-// result type is implicit: omitted at calls and in patterns, inferred by the
-// checker, passed by name when inference fails. Type formers (`type` and
-// functions returning `Type`) have no implicit parameters.
-// Bindings (`x = ...;`) carry no mark; the checker counts uses. Whether a
-// definition is erased is inferred the same way.
-// Every lemma here has a body. The only assumptions in the library are the
-// `extern` and `axiom` declarations in this file, machine.lus, memory.lus,
-// pool.lus and effects.lus.
+// Every type has a class: `0` exists only for the checker, `1` is used exactly
+// once at runtime, `*` is copied freely. A declared type writes its class. A
+// `type` has the largest class of its fields, or the class written before the
+// word `type`. A function whose result is of class `0` or is a type is erased:
+// a lemma, a spec function or a type former. `nth` returns a bare `T`, so it is
+// written `0 function` to be erased whatever `T` is.
+//
+// A call of an erased function is positional. A parameter whose name occurs in
+// the type of a later parameter or in the result, bare or under a constructor
+// or a type, is implicit: the checker finds it, and the call names it when it
+// cannot. An occurrence under a defined function does not count: `index` in
+// `Lt(index, length(items))` stays positional. A call of a function that runs
+// names its runtime arguments and finds its erased ones.
+//
+// Every lemma here has a body. The only assumptions of the library are its
+// `extern` declarations.
 
-pub Unit = type { pub unit; };
+pub Unit = * type { pub Unit };
 pub Empty = type { };
 
 // Not(P) is the type of functions from a proof of P to the empty type.
 pub Not = function (P: Type) -> Type {
-    function (proof: P) -> Empty;
+    function (proof: P) -> Empty
 };
+
+// An impossible branch: `absurd()`. The checker decides the `Empty` it needs
+// from the hypotheses in scope, which contradict each other (match.md M3). It
+// runs, as a `match` with no branch does, and compiles to nothing.
+pub absurd = function (T: Type, e: Empty) -> T { match e { } };
 
 // ---- Equality --------------------------------------------------------------
 
-pub Eq = type Eq(T: Type, left: T, right: T) {
-    pub refl: Eq(T, left, left);
+pub Eq = type (T: Type, left: T, right: T) {
+    pub Refl: Self(left, left),
 };
 
-pub sym = function (T: Type, a: T, b: T, eq: Eq(T, a, b)) -> Eq(T, b, a) {
+pub sym = function (T: Type, a: T, b: T, eq: Eq(a, b)) -> Eq(b, a) {
     match eq {
-        refl => refl,
-    };
+        .Refl { .Refl }
+    }
 };
 
-pub trans = function (
-    T: Type,
-    a: T,
-    b: T,
-    c: T,
-    ab: Eq(T, a, b),
-    bc: Eq(T, b, c),
-) -> Eq(T, a, c) {
+pub trans = function (T: Type, a: T, b: T, c: T, ab: Eq(a, b), bc: Eq(b, c)) -> Eq(a, c) {
     match bc {
-        refl => ab,
-    };
+        .Refl { ab }
+    }
 };
 
-// Apply a function to both sides. `f` is implicit but never inferable, so
-// calls name it: cong(eq, f: function (n) { succ(n); }).
+// Apply a function to both sides. `f` occurs in the result only applied, where
+// unification cannot find it, so it is positional:
+// cong(function (n) { .Succ(n) }, eq).
 pub cong = function (
     A: Type,
     B: Type,
     f: function (x: A) -> B,
     a: A,
     b: A,
-    eq: Eq(A, a, b),
-) -> Eq(B, f(a), f(b)) {
+    eq: Eq(a, b),
+) -> Eq(f(a), f(b)) {
     match eq {
-        refl => refl,
-    };
+        .Refl { .Refl }
+    }
 };
 
 // Transport: give `value` the type Family(to) using a proof that from = to.
@@ -74,236 +76,220 @@ pub cast = function (
     from: T,
     to: T,
     Family: function (x: T) -> Type,
-    1 value: Family(from),
-    eq: Eq(T, from, to),
+    value: Family(from),
+    eq: Eq(from, to),
 ) -> Family(to) {
     match eq {
-        refl => value,
-    };
+        .Refl { value }
+    }
 };
-
-// ---- Tuples ----------------------------------------------------------------
-// There are no pair types here. A function that returns several values writes a
-// tuple type, and each field carries its own mark:
-//   tuple out (1 got: T, same: Eq(T, out.got, stored), 1 perm: CellPerm(T, ptr, uninit))
-// A field is named through the tuple's own name (`out.got`), never bare, so a
-// field called `perm` cannot hide a parameter called `perm`. Values and patterns
-// are positional: (found, same, perm). See lang.md 2.13.
 
 // ---- Option and decisions --------------------------------------------------
+// Option and Result have the class of what they hold: Option(u64) is copied,
+// Option(Heap) is used once, Option(Lt(a, b)) is erased. Dec and Maybe are of
+// class `*` whatever they hold: their tag runs and their proofs are erased.
 
 pub Option = type (T: Type) {
-    pub none;
-    pub some(1 value: T);
+    pub None,
+    pub Some(value: T),
 };
 
-// A result that can fail. Both sides are owned: a function that gives up hands
-// back what it was given, because nothing here can be dropped.
+// A result that can fail. A function that gives up hands back what it was
+// given, because nothing here can be dropped.
 pub Result = type (T: Type, E: Type) {
-    pub ok(1 value: T);
-    pub error(1 reason: E);
+    pub Ok(value: T),
+    pub Error(reason: E),
 };
 
-// A runtime decision about an erased proposition. Both fields are erased, so at
-// runtime Dec(P) is one tag: a boolean whose meaning the checker remembers.
-pub Dec = type (P: Type) {
-    pub yes(proof: P);
-    pub no(refutation: Not(P));
+// A runtime decision about an erased proposition. Both fields are erased, and
+// `*` before `type` says that the tag runs: at runtime Dec(P) is a boolean
+// whose meaning the checker remembers.
+pub Dec = * type (P: 0 Type) {
+    pub Yes(proof: P),
+    pub No(refutation: Not(P)),
 };
 
-// ---- Copy ------------------------------------------------------------------
-// Copy(T) is the library's promise that a bitwise copy of a T is a valid T.
-// No constructors: instances come from the library (copy_u64 in machine.lus).
-// It gates `read` in memory.lus.
-
-pub axiom Copy: function (T: Type) -> Type;
-
-// Copying inside generic code. Option holds `1 value: T`, so at T = u64 what
-// comes out of a `some` may be used once. to_many turns an owned copyable value
-// into one that may be used any number of times. At runtime it is a move.
-//   many(index) = to_many(found, copy_u64);
-pub Many = type (T: Type) {
-    pub many(* value: T);
+// A proof that a runtime test may give, or not. An Option of a proof is erased
+// with the proof, so a runtime `match` cannot take it apart. `*` before `type`
+// says that the tag runs, as it does for Dec. `.No` carries nothing: the test
+// failed, and that refutes nothing.
+pub Maybe = * type (P: 0 Type) {
+    pub Yes(proof: P),
+    pub No,
 };
-
-pub extern to_many: function (T: Type, 1 value: T, copy: Copy(T)) -> Many(T);
 
 // ---- No size ---------------------------------------------------------------
 // NoSize(T) says that a T occupies nothing at runtime. A hole fills it by
-// looking at T (lang.md 3.3): an `axiom` type, or a type whose runtime fields
-// all have no size and whose constructors can never be confused. It is how an
-// axiom with a generic content, like `new` in pool.lus, states what it needs.
+// looking at T (lang.md 3.3). A declaration whose content is generic states it
+// of that content.
 
-pub axiom NoSize: function (T: Type) -> Type;
+pub extern NoSize: function (T: Type) -> 0 Type;
 
 // ---- Natural numbers -------------------------------------------------------
-// Nat is the number the checker reasons with. In these examples it only ever
+// Nat is the number the checker reasons with. It is of class `0`: it only ever
 // appears in erased positions. Machine integers live in machine.lus. It is
 // declared unary and the checker keeps closed values in binary, so `3` and
-// succ(succ(succ(zero))) are the same value.
+// .Succ(.Succ(.Succ(.Zero))) are the same value.
 //
 // add, sub and half are the functions a hole `_` interprets (lang.md 3.1). The
-// lemmas about Le below are still proved by hand. New code writes `_`.
+// lemmas about Le below are proved by hand. New code writes `_`.
 
-pub Nat = type Nat {
-    pub zero;
-    pub succ(* pred: Nat);
+pub Nat = type {
+    pub Zero,
+    pub Succ(pred: Self),
 };
 
-pub add = function add(* a: Nat, * b: Nat) -> Nat {
+pub add = function (a: Nat, b: Nat) -> Nat {
     match a {
-        zero => b,
-        succ(a1) => succ(add(a1, b)),
-    };
+        .Zero { b }
+        .Succ(a1) { .Succ(self(a1, b)) }
+    }
 };
 
 // Truncated subtraction: sub(a, b) = 0 when b > a. Recursion is on b, so
-// sub(n, zero) reduces to n by computation alone.
-pub sub = function sub(* a: Nat, * b: Nat) -> Nat {
+// sub(n, .Zero) reduces to n by computation alone.
+pub sub = function (a: Nat, b: Nat) -> Nat {
     match b {
-        zero => a,
-        succ(b1) => match a {
-            zero => zero,
-            succ(a1) => sub(a1, b1),
-        },
-    };
+        .Zero { a }
+        .Succ(b1) {
+            match a {
+                .Zero { .Zero }
+                .Succ(a1) { self(a1, b1) }
+            }
+        }
+    }
 };
 
 // n / 2, rounded down. Recursion is two steps at a time. The spec of half_u64.
-pub half = function half(* n: Nat) -> Nat {
+pub half = function (n: Nat) -> Nat {
     match n {
-        zero => zero,
-        succ(n1) => match n1 {
-            zero => zero,
-            succ(n2) => succ(half(n2)),
-        },
-    };
+        .Zero { .Zero }
+        .Succ(n1) {
+            match n1 {
+                .Zero { .Zero }
+                .Succ(n2) { .Succ(self(n2)) }
+            }
+        }
+    }
 };
 
 // Le(m, n): m <= n. `m` is a parameter (same in every constructor), `n` an index.
-pub Le = type Le(m: Nat, n: Nat) {
-    pub le_refl: Le(m, m);
-    pub le_step(k: Nat, rest: Le(m, k)): Le(m, succ(k));
+pub Le = type (m: Nat, n: Nat) {
+    pub LeRefl: Self(m, m),
+    pub LeStep(k: Nat, rest: Self(m, k)): Self(m, .Succ(k)),
 };
 
-// Lt(m, n): m < n, defined as succ(m) <= n.
+// Lt(m, n): m < n, defined as m + 1 <= n.
 pub Lt = function (m: Nat, n: Nat) -> Type {
-    Le(succ(m), n);
+    Le(.Succ(m), n)
 };
 
-pub le_zero = function le_zero(n: Nat) -> Le(zero, n) {
+pub le_zero = function (n: Nat) -> Le(.Zero, n) {
     match n {
-        zero => le_refl,
-        succ(pred) => le_step(le_zero()),
-    };
+        .Zero { .LeRefl }
+        .Succ(pred) { .LeStep(self()) }
+    }
 };
 
-pub le_succ_both = function le_succ_both(m: Nat, n: Nat, le: Le(m, n)) -> Le(succ(m), succ(n)) {
+pub le_succ_both = function (m: Nat, n: Nat, le: Le(m, n)) -> Le(.Succ(m), .Succ(n)) {
     match le {
-        le_refl => le_refl,
-        le_step(rest) => le_step(le_succ_both(rest)),
-    };
+        .LeRefl { .LeRefl }
+        .LeStep(rest) { .LeStep(self(rest)) }
+    }
 };
 
-pub le_trans = function le_trans(
-    a: Nat,
-    b: Nat,
-    c: Nat,
-    ab: Le(a, b),
-    bc: Le(b, c),
-) -> Le(a, c) {
+pub le_trans = function (a: Nat, b: Nat, c: Nat, ab: Le(a, b), bc: Le(b, c)) -> Le(a, c) {
     match bc {
-        le_refl => ab,
-        le_step(rest) => le_step(le_trans(ab, rest)),
-    };
+        .LeRefl { ab }
+        .LeStep(rest) { .LeStep(self(ab, rest)) }
+    }
 };
 
-pub le_of_succ_le = function le_of_succ_le(m: Nat, n: Nat, le: Le(succ(m), n)) -> Le(m, n) {
+pub le_of_succ_le = function (m: Nat, n: Nat, le: Le(.Succ(m), n)) -> Le(m, n) {
     match le {
-        le_refl => le_step(le_refl),
-        le_step(rest) => le_step(le_of_succ_le(rest)),
-    };
+        .LeRefl { .LeStep(.LeRefl) }
+        .LeStep(rest) { .LeStep(self(rest)) }
+    }
 };
 
-pub le_pred_both = function (m: Nat, n: Nat, le: Le(succ(m), succ(n))) -> Le(m, n) {
+pub le_pred_both = function (m: Nat, n: Nat, le: Le(.Succ(m), .Succ(n))) -> Le(m, n) {
     match le {
-        le_refl => le_refl,
-        le_step(rest) => le_of_succ_le(rest),
-    };
+        .LeRefl { .LeRefl }
+        .LeStep(rest) { le_of_succ_le(rest) }
+    }
 };
 
-pub lt_pred = function (a: Nat, b: Nat, lt: Lt(succ(a), succ(b))) -> Lt(a, b) {
-    le_pred_both(lt);
+// `a` and `b` occur only under Lt, a defined function, so they are positional:
+// lt_pred(_, _, lt) lets unification find them.
+pub lt_pred = function (a: Nat, b: Nat, lt: Lt(.Succ(a), .Succ(b))) -> Lt(a, b) {
+    le_pred_both(lt)
 };
 
 // a < b and b < c give a + 1 < c.
-pub succ_lt_of_lt_lt = function (
-    a: Nat,
-    b: Nat,
-    c: Nat,
-    ab: Lt(a, b),
-    bc: Lt(b, c),
-) -> Lt(succ(a), c) {
-    le_trans(le_succ_both(ab), bc);
+pub succ_lt_of_lt_lt = function (a: Nat, b: Nat, c: Nat, ab: Lt(a, b), bc: Lt(b, c))
+    -> Lt(.Succ(a), c) {
+    le_trans(le_succ_both(ab), bc)
 };
 
 // a < b and s = a + 1 give s <= b.
-pub le_of_lt = function (
-    a: Nat,
-    b: Nat,
-    s: Nat,
-    lt: Lt(a, b),
-    eq: Eq(Nat, s, succ(a)),
-) -> Le(s, b) {
+pub le_of_lt = function (a: Nat, b: Nat, s: Nat, lt: Lt(a, b), eq: Eq(s, .Succ(a))) -> Le(s, b) {
     match eq {
-        refl => lt,
-    };
+        .Refl { lt }
+    }
 };
 
 // With len < cap, cap - len is one more than cap - (len + 1).
-pub sub_succ = function sub_succ(len: Nat, cap: Nat, has_room: Lt(len, cap))
-    -> Eq(Nat, sub(cap, len), succ(sub(cap, succ(len)))) {
+pub sub_succ = function (len: Nat, cap: Nat, has_room: Lt(len, cap))
+    -> Eq(sub(cap, len), .Succ(sub(cap, .Succ(len)))) {
     match len {
-        zero => match cap {
-            zero => match has_room { },
-            succ(cap1) => refl,
-        },
-        succ(len1) => match cap {
-            zero => match has_room { },
-            succ(cap1) => sub_succ(le_pred_both(has_room)),
-        },
-    };
+        .Zero {
+            match cap {
+                .Zero { match has_room { } }
+                .Succ(cap1) { .Refl }
+            }
+        }
+        .Succ(len1) {
+            match cap {
+                .Zero { match has_room { } }
+                .Succ(cap1) { self(len1, cap1, le_pred_both(has_room)) }
+            }
+        }
+    }
 };
 
 // ---- Termination -----------------------------------------------------------
-// Acc(T, less, x): every chain x > y1 > y2 > ... under `less` is finite. To hold
-// an Acc of x is to hold an Acc of every y below x. A function that takes
-// `fuel: Acc(T, less, measure)` and calls itself with below(smaller) recurses
-// structurally on fuel, which is the only recursion the core knows (lang.md
-// 2.8). The `decreases` clause of a loop or a function is sugar for that. Acc
-// has one constructor and only erased fields, so runtime code may take it
-// apart, and nothing of it reaches the binary.
+// Acc(less, x): every chain x > y1 > y2 > ... under `less` is finite. To hold an
+// Acc of x is to hold an Acc of every y below x. A function that takes
+// `fuel: Acc(less, measure)` and calls itself with `fuel.below(smaller)`
+// recurses structurally on `fuel`, which is the only recursion the core knows
+// (lang.md 2.8). When no parameter goes down structurally, the checker infers
+// the measure and adds such a fuel itself (recursion.md S5). Acc has one
+// constructor and only erased fields, so runtime code may take it apart, and
+// nothing of it reaches the binary.
 
-pub Acc = type Acc(T: Type, less: function (small: T, big: T) -> Type, x: T) {
-    pub acc(below: function (y: T, smaller: less(y, x)) -> Acc(T, less, y));
+pub Acc = 0 type (T: Type, less: function (small: T, big: T) -> 0 Type, x: T) {
+    pub Acc(below: function (y: T, smaller: less(y, x)) -> Self(less, y)),
 };
 
-// Everything below n is accessible. Recursion is on n, which is implicit: both
-// calls are at n1, the predecessor.
-//   smaller : Le(succ(m), succ(n1))
-//   le_refl        m is n1, and what lies below n1 is the recursive call
-//   le_step(rest)  rest : Lt(m, n1), so m was already below n1
-pub acc_below = function acc_below(n: Nat, m: Nat, smaller: Lt(m, n)) -> Acc(Nat, Lt, m) {
+// Everything below n is accessible. Recursion is on n: both calls are at n1,
+// the predecessor.
+//   smaller : Le(.Succ(m), .Succ(n1))
+//   .LeRefl        m is n1, and what lies below n1 is the recursive call
+//   .LeStep(rest)  rest : Lt(m, n1), so m was already below n1
+pub acc_below = function (n: Nat, m: Nat, smaller: Lt(m, n)) -> Acc(Lt, m) {
     match n {
-        zero => match smaller { },
-        succ(n1) => match smaller {
-            le_refl => acc(function (lower) { acc_below(lower); }),
-            le_step(rest) => acc_below(rest),
-        },
-    };
+        .Zero { match smaller { } }
+        .Succ(n1) {
+            match smaller {
+                .LeRefl { .Acc(function (lower) { self(n1, lower) }) }
+                .LeStep(rest) { self(n1, rest) }
+            }
+        }
+    }
 };
 
-// Every Nat is accessible. This is what starts a loop with one measure: wf_nat().
-pub wf_nat = function (n: Nat) -> Acc(Nat, Lt, n) {
-    acc(function (smaller) { acc_below(smaller); });
+// Every Nat is accessible. A fuel parameter starts here: `fuel: Acc(Lt, m) =
+// wf_nat()`, and a call from outside leaves it out.
+pub wf_nat = function (n: Nat) -> Acc(Lt, n) {
+    .Acc(function (smaller) { acc_below(n, smaller) })
 };

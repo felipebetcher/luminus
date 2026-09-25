@@ -1,0 +1,86 @@
+(let
+  (tuple
+    (field_pat
+      (name Host))
+    (field_pat
+      (name puts)))
+  (path
+    (name std)
+    effects))
+(def Pair
+  (type_def
+    (label Pair)
+    (params
+      (binder left
+        (type
+          (name Nat)))
+      (binder right
+        (type
+          (name Nat))))
+    (ctor_decl Pair
+      (fields
+        (binder first
+          (type
+            (name Nat)))
+        (binder second
+          (type
+            (name Nat)))))))
+(def choose
+  (function
+    (binder a
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (let
+          (name which)
+          (lambda
+            (field_pat
+              (name x))
+            (body
+              (block
+                (tail
+                  (name x))))))
+        (tail
+          (match
+            (call
+              (name pick)
+              (arg
+                (name a))
+              (arg
+                (name b)))
+            (branch
+              (ctor Pair
+                (fields
+                  (field_pat
+                    (name first))
+                  (field_pat
+                    (name second))))
+              (block
+                (tail
+                  (name first))))))))))
+(def turn
+  (function
+    (binder n
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (loop
+            (label go)
+            (loop_state n)
+            (body
+              (block
+                (tail
+                  (call
+                    (name go)
+                    (arg n
+                      (name n))))))))))))

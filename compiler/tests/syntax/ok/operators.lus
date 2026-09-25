@@ -1,0 +1,8 @@
+// operators.lus
+// `<` and `==` bind least, then `+` and `-`, then `/`, then the postfix
+// forms (lang.md 2.1). Arithmetic is left associative, so the first line is
+// `((a + (b / 2)) - c) < d`. A field path binds tighter than any operator.
+
+order = a + b / 2 - c < d;
+paths = a.b + c.d;
+equal = x == y;

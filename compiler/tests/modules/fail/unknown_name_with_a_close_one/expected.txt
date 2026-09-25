@@ -1,9 +1,8 @@
-error[LUS1004]: unknown name: `nw` is not a name of `vec`
- --> compiler/tests/modules/fail/unknown_name_with_a_close_one/main.lus:5:13
+error[LUS9001]: this compiler cannot check this yet: not implemented yet: the names of a module bound by a pattern (M1)
+ --> compiler/tests/modules/fail/unknown_name_with_a_close_one/main.lus:6:1
   |
-5 | import vec (nw);   //~ ERROR LUS1004
-  |             ^^
-  = name: nw
-  = module: vec
-  = closest: new
+6 | (nw, get) = case.vec;   //~ ERROR LUS1004
+  | ^^^^^^^^^
+  = what: the names of a module bound by a pattern
+  = owed_by: M1
 1 error

@@ -1,3 +1,0 @@
-// This module exports a name that is an alias in `main`.
-
-pub vec = Type;

@@ -1,6 +1,0 @@
-// The same for an `axiom`: it is not the definition of the declaration above,
-// so it takes the name a second time. LUS1007 is located at the `axiom` and
-// the note points at the declaration. No LUS1006 is expected on line 5.
-
-size: Type;
-axiom size: Type;   //~ ERROR LUS1007

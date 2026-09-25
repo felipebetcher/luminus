@@ -1,0 +1,67 @@
+(def take
+  (function
+    (binder v
+      (type
+        (name Content)))
+    (binder cell
+      (type
+        (name Cell)))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (ctor Some
+            (fields
+              (field_pat
+                (name value))))
+          (call
+            (name look)
+            (arg
+              (name v))))
+        (let
+          (ctor Ready)
+          (call
+            (name start)
+            (arg
+              (name v))))
+        (let
+          (tuple
+            (field_pat
+              (name left))
+            (field_pat
+              (name right)))
+          (call
+            (name pair)
+            (arg
+              (name v))))
+        (let
+          (name other)
+          (call
+            (name plain)
+            (arg
+              (name v))))
+        (let
+          (wildcard)
+          (call
+            (name ignored)
+            (arg
+              (name v))))
+        (let
+          (tuple
+            (field_pat got
+              (name found))
+            (field_pat
+              (name same)))
+          (call
+            (name read)
+            (arg cell
+              (ref
+                (path
+                  (name cell)
+                  value)))))
+        (let
+          (path cell value)
+          (name found))
+        (tail
+          (name value))))))

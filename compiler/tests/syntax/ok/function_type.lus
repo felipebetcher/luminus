@@ -1,7 +1,7 @@
 // function_type.lus
 // A `function` with no body is a function type. It is what a declaration and
-// a result type are written with.
+// a result type are written with. A function type with no `->` has no value.
 
-Endo = function (T: Type, * x: T) -> T;
+Endo = function (T: * Type, x: T) -> T;
 
-pub extern puts: function (1 world: World, * text: Str) -> World;
+pub extern puts: function (host: ref Host, text: ref Str);

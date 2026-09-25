@@ -1,10 +1,8 @@
-error[LUS1005]: a name is not pub: `hidden` is not `pub` in `vec`
- --> compiler/tests/modules/fail/name_is_not_pub/main.lus:5:13
+error[LUS9001]: this compiler cannot check this yet: not implemented yet: the names of a module bound by a pattern (M1)
+ --> compiler/tests/modules/fail/name_is_not_pub/main.lus:5:1
   |
-5 | import vec (hidden);   //~ ERROR LUS1005
-  |             ^^^^^^
-  = name: hidden
-  = module: vec
-note: `hidden` is defined here without `pub`
- --> compiler/tests/modules/fail/name_is_not_pub/vec.lus:3:1
+5 | (hidden, new) = case.vec;   //~ ERROR LUS1005
+  | ^^^^^^^^^^^^^
+  = what: the names of a module bound by a pattern
+  = owed_by: M1
 1 error

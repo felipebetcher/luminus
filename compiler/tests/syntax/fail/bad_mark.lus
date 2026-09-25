@@ -1,5 +1,6 @@
 // bad_mark.lus
-// The only marks are `1` and `*` (P4). Another number at the start of a
-// binder is the unexpected token, so the error is on this line.
+// The only marks are `0`, `1` and `*` (lang.md 2.1). Another number before
+// the type of a binder is a number, and the name after it is the unexpected
+// token, so the error is on this line.
 
-weighed = function (2 a: u64) -> u64 { a; };   //~ ERROR LUS0001
+weighed = function (a: 2 u64) -> u64 { a };   //~ ERROR LUS0001

@@ -1,0 +1,10 @@
+// arguments_by_name.lus
+// A name and a `=` at the start of an argument are a label: the argument
+// goes by name (lang.md 2.1). A bare name is an argument too. The same shape
+// in a field pattern binds a field by name, the label on the left.
+
+measured = walk(node = next, fuel = fuel.below(shorter(tail)));
+
+made = vec.new(state = mut heap, cap = 16, T = u64);
+
+bound = function (rest, k = j) { rest };

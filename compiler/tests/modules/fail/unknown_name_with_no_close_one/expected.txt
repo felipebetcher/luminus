@@ -1,8 +1,8 @@
-error[LUS1004]: unknown name: `shrink` is not a name of `vec`
- --> compiler/tests/modules/fail/unknown_name_with_no_close_one/main.lus:5:13
+error[LUS9001]: this compiler cannot check this yet: not implemented yet: the names of a module bound by a pattern (M1)
+ --> compiler/tests/modules/fail/unknown_name_with_no_close_one/main.lus:5:1
   |
-5 | import vec (shrink);   //~ ERROR LUS1004
-  |             ^^^^^^
-  = name: shrink
-  = module: vec
+5 | (shrink, get) = case.vec;   //~ ERROR LUS1004
+  | ^^^^^^^^^^^^^
+  = what: the names of a module bound by a pattern
+  = owed_by: M1
 1 error

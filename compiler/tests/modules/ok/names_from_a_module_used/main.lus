@@ -1,0 +1,10 @@
+// Names taken from a module by a pattern, used after it. A name the pattern
+// binds is in scope in the whole file, so the definition below finds `new`
+// without a path, and `vec.get` still reaches the rest through the module
+// bound to `vec`.
+
+(new, get) = case.vec;
+vec = case.vec;
+
+first = new;
+second = vec.get;

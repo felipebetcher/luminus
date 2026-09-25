@@ -1,9 +1,0 @@
-error[LUS1007]: a name is defined twice: `size` is defined twice
- --> compiler/tests/modules/fail/forward_for_an_axiom/main.lus:6:7
-  |
-6 | axiom size: Type;   //~ ERROR LUS1007
-  |       ^^^^
-  = name: size
-note: the first is here
- --> compiler/tests/modules/fail/forward_for_an_axiom/main.lus:5:1
-1 error

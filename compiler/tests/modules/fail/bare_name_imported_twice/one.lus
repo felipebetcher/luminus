@@ -1,3 +1,0 @@
-// The first module that exports `size`.
-
-pub size = Type;

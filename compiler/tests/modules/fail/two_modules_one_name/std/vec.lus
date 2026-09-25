@@ -1,0 +1,3 @@
+// The module of the first definition, reached as `case.std.vec`.
+
+pub new = Type;

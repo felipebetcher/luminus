@@ -77,11 +77,7 @@ fn syntax_lib() -> PathBuf {
 
 /// The files skipped until they are written in the grammar of `lang.md` 2.1,
 /// by the name of their file without `.lus`.
-const LATER: &[&str] = &[
-    "import_after_a_definition", // F1
-    "loop_without_ends",         // F1
-    "path_in_a_match_pattern",   // F1
-];
+const LATER: &[&str] = &[];
 
 /// The files of `compiler/tests/syntax/fail/` that are not [`LATER`]. There
 /// has to be one for each code, so an empty folder is a failure and not a

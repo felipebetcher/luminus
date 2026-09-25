@@ -1,0 +1,6 @@
+// marks_on_parameters.lus
+// A mark is written on the type of a parameter, never on its name (lang.md
+// 2.1). `1` is used once and `0` is erased. A parameter with no mark has
+// the class of its type.
+
+marks = function (a: 1 u64, b: u64, c: 0 u64) -> u64 { b };

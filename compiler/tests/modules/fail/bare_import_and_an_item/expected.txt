@@ -1,9 +1,0 @@
-error[LUS1007]: a name is defined twice: `size` is defined twice
- --> compiler/tests/modules/fail/bare_import_and_an_item/main.lus:7:1
-  |
-7 | size = Type;   //~ ERROR LUS1007
-  | ^^^^
-  = name: size
-note: the first is here
- --> compiler/tests/modules/fail/bare_import_and_an_item/main.lus:5:13
-1 error

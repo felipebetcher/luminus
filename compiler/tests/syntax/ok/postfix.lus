@@ -1,0 +1,8 @@
+// postfix.lus
+// Any number of `( args )`, `. NAME` and `[ index ]` may follow a primary
+// expression, in any order (lang.md 2.1).
+
+curried = f(x)(y);
+mixed = a.b(c).d;
+empty = g();
+indexed = a[i].b(c)[j];

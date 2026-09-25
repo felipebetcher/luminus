@@ -1,0 +1,7 @@
+// An `extern` of an erased type, `0 Type`, is no definition of a
+// forward declaration either, so it takes the name a second time. LUS1007
+// is located at the `extern` and the note points at the declaration. No
+// LUS1006 is expected on line 6.
+
+size: Type;
+extern size: 0 Type;   //~ ERROR LUS1007

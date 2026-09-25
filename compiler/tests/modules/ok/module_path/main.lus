@@ -1,7 +1,7 @@
-// A module path of two names: the folder `std` and the file `vec.lus` in it.
-// The alias is the last name of the path, `vec`, so `vec.new` reaches the
-// module and no name of this file may be `vec`.
+// A path of a root, a folder and a file: the root `case`, the folder `std`
+// and the file `vec.lus` in it. The module is bound to `vec`, so `vec.new`
+// reaches its field.
 
-import std.vec;
+vec = case.std.vec;
 
 size = vec.new;

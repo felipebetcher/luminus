@@ -1,0 +1,4 @@
+// The module of the second definition. Both files are there: what goes
+// wrong is the name the two share, not a path.
+
+pub other = Type;

@@ -1,0 +1,31 @@
+(def typed
+  (function
+    (binder x
+      (type
+        (name A)))
+    (result
+      (name u64))
+    (body
+      (block
+        (tail
+          (name x))))))
+(def untyped
+  (function
+    (binder x
+      (type
+        (name A)))
+    (body
+      (block
+        (expr
+          (call
+            (name use)
+            (arg
+              (name x))))))))
+(def lambda
+  (lambda
+    (field_pat
+      (name x))
+    (body
+      (block
+        (tail
+          (name x))))))

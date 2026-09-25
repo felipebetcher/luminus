@@ -1,5 +1,0 @@
-// `prelude` is an alias in every module, even with no `import`. An item of
-// that name is LUS1001, located at the name, so the marker is on the line of
-// the definition. This one has no note: there is no `import` to point at.
-
-prelude = Type;   //~ ERROR LUS1001

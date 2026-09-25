@@ -1,11 +1,11 @@
 // primary.lus
-// The primary expressions that start no keyword: `Type`, the hole, a name, a
-// number, a string, a parenthesized expression and a block.
+// The primary expressions that start no keyword (lang.md 2.1): `Type`, the
+// hole, a name, a number, a string, and a block, which also groups.
 
 kind = Type;
 hole = _;
 name = other;
 number = 12;
 text = "hello\n";
-grouped = (1 + 2) / 2;
-nested = { inner = 1; inner; };
+grouped = { 1 + 2 } / 2;
+nested = { inner = 1; inner };

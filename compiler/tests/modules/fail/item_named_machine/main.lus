@@ -1,5 +1,0 @@
-// `machine` is an alias in every module, like `prelude`. An item of that name
-// is LUS1001, located at the name, so the marker is on the line of the
-// definition, and there is no note.
-
-machine = Type;   //~ ERROR LUS1001

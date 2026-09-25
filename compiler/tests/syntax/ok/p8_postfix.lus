@@ -1,7 +1,0 @@
-// p8_postfix.lus
-// P8: any number of `( args )` and `. NAME` may follow a primary expression,
-// in any order.
-
-curried = f(x)(y);
-mixed = a.b(c).d;
-empty = g();

@@ -1,6 +1,6 @@
 // named_tuple_element_alone.lus
-// A tuple value takes its elements as a call takes arguments, so an element
-// may go by name. One element by name is not a tuple and is not grouping
-// either (P6), so the error is on this line.
+// `name :` after `(` starts a tuple type, and there is no tuple of one
+// (lang.md 2.1). An argument by name is `name = e`, so the error is on this
+// line.
 
 only = (name: e);   //~ ERROR LUS0001

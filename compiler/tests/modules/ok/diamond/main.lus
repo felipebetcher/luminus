@@ -1,6 +1,5 @@
-// A diamond: `main` imports `left` and `right`, and both import `base`. One
-// module reached twice is one module and no cycle. The rule of one `import`
-// for each module is per module, so `left` and `right` may both import `base`.
+// A diamond: `main` reaches `left` and `right`, and both reach `base`. One
+// module reached twice is one module and no cycle.
 
-import left;
-import right;
+left = case.left;
+right = case.right;

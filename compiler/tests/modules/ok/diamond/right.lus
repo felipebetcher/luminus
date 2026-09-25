@@ -1,5 +1,5 @@
 // The right side of the diamond.
 
-import base;
+base = case.base;
 
 pub two = base.shared;

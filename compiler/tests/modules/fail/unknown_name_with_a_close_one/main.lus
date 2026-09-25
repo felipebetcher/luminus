@@ -1,5 +1,6 @@
-// A name in an import list that the module does not have. LUS1004 is located
-// at the name, so the marker is on the `import`. `nw` is one edit from the
-// `pub` name `new`, so `closest` is `new` alone: `get` is three edits away.
+// A name in a pattern on a module that the module does not have. LUS1004 is
+// located at the name, so the marker is on the pattern. `nw` is one edit
+// from the `pub` name `new`, so `closest` is `new` alone: `get` is three
+// edits away.
 
-import vec (nw);   //~ ERROR LUS1004
+(nw, get) = case.vec;   //~ ERROR LUS1004

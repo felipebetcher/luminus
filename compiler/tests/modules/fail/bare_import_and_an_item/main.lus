@@ -1,7 +1,0 @@
-// A bare import and an item of one name. Imports come before definitions, so
-// the item is the second one and LUS1007 sits on it. The note points at the
-// `import` that brought the name in bare.
-
-import one (size);
-
-size = Type;   //~ ERROR LUS1007

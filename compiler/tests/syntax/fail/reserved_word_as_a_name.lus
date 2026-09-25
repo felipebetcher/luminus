@@ -1,6 +1,6 @@
 // reserved_word_as_a_name.lus
-// No reserved word can be a name. A binder wants a name after its mark and
-// finds `else`, so `else` is the unexpected token and the error is on this
-// line.
+// No reserved word can be a name. After `function (` the parser wants a
+// binder or a pattern and finds `else`, so `else` is the unexpected token
+// and the error is on this line.
 
-named = function (else: u64) -> u64 { 1; };   //~ ERROR LUS0001
+named = function (else: u64) -> u64 { 1 };   //~ ERROR LUS0001

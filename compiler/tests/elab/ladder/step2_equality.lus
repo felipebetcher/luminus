@@ -1,69 +1,71 @@
 // prelude.lus
-// Base types and lemmas that every other example assumes.
+// Base types and lemmas that every other file assumes.
 //
-// This file and machine.lus are always in scope. Every other file is imported.
+// This file and machine.lus are in scope in every file: their `pub` names are
+// bare, below the file's own names.
 //
-// Marks on binders:
-//   name      erased: exists only for the checker, never at runtime
-//   1 name    owned: used exactly once at runtime
-//   * name    copyable: used any number of times
-// So what a signature marks is what exists when the program runs.
-// An erased parameter whose name appears in a later parameter's type or in the
-// result type is implicit: omitted at calls and in patterns, inferred by the
-// checker, passed by name when inference fails. Type formers (`type` and
-// functions returning `Type`) have no implicit parameters.
-// Bindings (`x = ...;`) carry no mark; the checker counts uses. Whether a
-// definition is erased is inferred the same way.
-// Every lemma here has a body. The only assumptions in the library are the
-// `extern` and `axiom` declarations in this file, machine.lus, memory.lus,
-// pool.lus and effects.lus.
+// Every type has a class: `0` exists only for the checker, `1` is used exactly
+// once at runtime, `*` is copied freely. A declared type writes its class. A
+// `type` has the largest class of its fields, or the class written before the
+// word `type`. A function whose result is of class `0` or is a type is erased:
+// a lemma, a spec function or a type former. `nth` returns a bare `T`, so it is
+// written `0 function` to be erased whatever `T` is.
+//
+// A call of an erased function is positional. A parameter whose name occurs in
+// the type of a later parameter or in the result, bare or under a constructor
+// or a type, is implicit: the checker finds it, and the call names it when it
+// cannot. An occurrence under a defined function does not count: `index` in
+// `Lt(index, length(items))` stays positional. A call of a function that runs
+// names its runtime arguments and finds its erased ones.
+//
+// Every lemma here has a body. The only assumptions of the library are its
+// `extern` declarations.
 
-pub Unit = type { pub unit; };
+pub Unit = * type { pub Unit };
 pub Empty = type { };
 
 // Not(P) is the type of functions from a proof of P to the empty type.
 pub Not = function (P: Type) -> Type {
-    function (proof: P) -> Empty;
+    function (proof: P) -> Empty
 };
+
+// An impossible branch: `absurd()`. The checker decides the `Empty` it needs
+// from the hypotheses in scope, which contradict each other (match.md M3). It
+// runs, as a `match` with no branch does, and compiles to nothing.
+pub absurd = function (T: Type, e: Empty) -> T { match e { } };
 
 // ---- Equality --------------------------------------------------------------
 
-pub Eq = type Eq(T: Type, left: T, right: T) {
-    pub refl: Eq(T, left, left);
+pub Eq = type (T: Type, left: T, right: T) {
+    pub Refl: Self(left, left),
 };
 
-pub sym = function (T: Type, a: T, b: T, eq: Eq(T, a, b)) -> Eq(T, b, a) {
+pub sym = function (T: Type, a: T, b: T, eq: Eq(a, b)) -> Eq(b, a) {
     match eq {
-        refl => refl,
-    };
+        .Refl { .Refl }
+    }
 };
 
-pub trans = function (
-    T: Type,
-    a: T,
-    b: T,
-    c: T,
-    ab: Eq(T, a, b),
-    bc: Eq(T, b, c),
-) -> Eq(T, a, c) {
+pub trans = function (T: Type, a: T, b: T, c: T, ab: Eq(a, b), bc: Eq(b, c)) -> Eq(a, c) {
     match bc {
-        refl => ab,
-    };
+        .Refl { ab }
+    }
 };
 
-// Apply a function to both sides. `f` is implicit but never inferable, so
-// calls name it: cong(eq, f: function (n) { succ(n); }).
+// Apply a function to both sides. `f` occurs in the result only applied, where
+// unification cannot find it, so it is positional:
+// cong(function (n) { .Succ(n) }, eq).
 pub cong = function (
     A: Type,
     B: Type,
     f: function (x: A) -> B,
     a: A,
     b: A,
-    eq: Eq(A, a, b),
-) -> Eq(B, f(a), f(b)) {
+    eq: Eq(a, b),
+) -> Eq(f(a), f(b)) {
     match eq {
-        refl => refl,
-    };
+        .Refl { .Refl }
+    }
 };
 
 // Transport: give `value` the type Family(to) using a proof that from = to.
@@ -74,10 +76,10 @@ pub cast = function (
     from: T,
     to: T,
     Family: function (x: T) -> Type,
-    1 value: Family(from),
-    eq: Eq(T, from, to),
+    value: Family(from),
+    eq: Eq(from, to),
 ) -> Family(to) {
     match eq {
-        refl => value,
-    };
+        .Refl { value }
+    }
 };

@@ -1,8 +1,0 @@
-// An alias that is also the name of a `pub` item of the prelude. At the head
-// of a path the alias wins, so `add.x` is the module; a bare `add` is still
-// the prelude item. Neither is an error: the alias is not an item here.
-
-import add;
-
-from_the_module = add.x;
-from_the_prelude = add;

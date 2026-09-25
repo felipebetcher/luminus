@@ -1,3 +1,3 @@
-// The middle of the cycle. `last` is new here, so this import closes nothing.
+// The middle of the cycle. `last` is new here, so this path closes nothing.
 
-import last;
+last = case.last;

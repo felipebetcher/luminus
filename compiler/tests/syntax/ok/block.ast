@@ -1,6 +1,6 @@
 (def value
   (function
-    (binder * limit
+    (binder limit
       (type
         (name u64)))
     (result
@@ -26,17 +26,18 @@
             (arg
               (name limit))))
         (let
-          (ctor yes
-            (field_pat
-              (name room)))
+          (ctor Yes
+            (fields
+              (field_pat proof
+                (name room))))
           (binary <
             (name lower)
             (name upper))
           (else
             (branch
-              (ctor no
-                (field_pat
-                  (wildcard)))
-              (number 0))))
-        (expr
+              (ctor No)
+              (block
+                (tail
+                  (number 0))))))
+        (tail
           (name total))))))

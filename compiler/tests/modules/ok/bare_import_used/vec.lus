@@ -1,4 +1,0 @@
-// `new` comes into `main` bare, `get` only through the alias.
-
-pub new = Type;
-pub get = Type;

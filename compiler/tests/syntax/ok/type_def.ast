@@ -1,27 +1,27 @@
 (def Le
   (type_def
-    (self Le)
+    (label Le)
     (params
-      (binder 0 m
+      (binder m
         (type
           (name Nat)))
-      (binder 0 n
+      (binder n
         (type
           (name Nat))))
-    (ctor_decl (pub) le_refl
-      (result
+    (ctor_decl (pub) LeRefl
+      (type
         (call
-          (name Le)
+          (self_type)
           (arg
             (name m))
           (arg
             (name m)))))
-    (ctor_decl le_step
+    (ctor_decl LeStep
       (fields
-        (binder 0 k
+        (binder k
           (type
             (name Nat)))
-        (binder * rest
+        (binder rest
           (type
             (call
               (name Le)
@@ -29,13 +29,13 @@
                 (name m))
               (arg
                 (name k))))))
-      (result
+      (type
         (call
           (name Le)
           (arg
             (name m))
           (arg
             (call
-              (name succ)
+              (ctor Succ)
               (arg
                 (name k)))))))))

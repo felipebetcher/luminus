@@ -1,3 +1,0 @@
-// The module of the first `import`, reached as `std.vec` and bound as `vec`.
-
-pub new = Type;

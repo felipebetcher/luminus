@@ -1,14 +1,14 @@
 // type_def_no_params.lus
-// The self name and the parameter list are both optional, and a type may have
-// no constructor at all.
+// The label and the parameter list are both optional, and a type may have no
+// constructor at all.
 
 Nat = type Nat {
-    zero;
-    succ(* pred: Nat);
+    Zero,
+    Succ(pred: Nat),
 };
 
 IsCons = type (items: List(u64)) {
-    is_cons(item: u64, tail: List(u64));
+    IsCons(item: 0 u64, tail: List(u64)),
 };
 
 Empty = type { };

@@ -1,0 +1,17 @@
+error[LUS9001]: this compiler cannot check this yet: not implemented yet: a module as a value (M1)
+ --> compiler/tests/modules/fail/two_modules_one_name/main.lus:5:7
+  |
+5 | vec = case.std.vec;
+  |       ^^^^^^^^^^^^
+  = what: a module as a value
+  = owed_by: M1
+
+error[LUS1007]: a name is defined twice: `vec` is defined twice
+ --> compiler/tests/modules/fail/two_modules_one_name/main.lus:6:1
+  |
+6 | vec = case.vec;   //~ ERROR LUS1007
+  | ^^^
+  = name: vec
+note: the first is here
+ --> compiler/tests/modules/fail/two_modules_one_name/main.lus:5:1
+2 errors

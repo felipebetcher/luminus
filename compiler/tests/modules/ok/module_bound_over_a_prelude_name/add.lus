@@ -1,0 +1,3 @@
+// The module bound to `add` in `main`.
+
+pub x = Type;

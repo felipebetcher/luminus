@@ -1,2 +1,5 @@
-// The prelude every case gets when its own folder has none. It is empty, so a
-// case that needs a prelude name writes its own `prelude.lus`.
+// The prelude every case gets, as `std.prelude`. Its two names are there
+// for the cases that hide a name of the prelude.
+
+pub add = Type;
+pub size = Type;

@@ -1,3 +1,3 @@
-// This import closes the second cycle: `right` is on the stack.
+// This path closes the second cycle: `right` is on the stack.
 
-import right;   //~ ERROR LUS1003
+right = case.right;   //~ ERROR LUS1003

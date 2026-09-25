@@ -1,14 +1,11 @@
 // loop.lus
-// A loop is a function called where it is written; its state is its
-// parameters and its name is the back edge. A state variable may leave out
-// its type, its first value, or both. The result type is optional and
-// `decreases` gives the measure.
+// A loop is a function called where it is written; its states are its
+// parameters and `self`, or its label, is the back edge (lang.md 2.14). A
+// state may leave out its type, its start value, or both. A loop writes no
+// result type: the binding that takes its value does.
 
-count = function (* upper: u64, * items: List(u64)) -> u64 {
-    loop go(items, lower: u64 = 0, seen = 0, rest: List(u64))
-        -> u64
-        decreases sub(nat(upper), nat(lower))
-    {
-        go(items, lower, seen, rest);
-    };
+count = function (upper: u64, items: List(u64)) -> u64 {
+    loop go (items, lower: u64 = 0, seen = 0, rest: List(u64)) {
+        go(lower, seen)
+    }
 };

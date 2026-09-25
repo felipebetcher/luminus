@@ -1,0 +1,32 @@
+(def inner_has_the_body
+  (function
+    (binder x
+      (type
+        (name A)))
+    (result
+      (function
+        (binder y
+          (type
+            (name B)))
+        (result
+          (name C))
+        (body
+          (block
+            (tail
+              (name y))))))))
+(def outer_has_the_body
+  (function
+    (binder x
+      (type
+        (name A)))
+    (result
+      (function
+        (binder y
+          (type
+            (name B)))
+        (result
+          (name C))))
+    (body
+      (block
+        (tail
+          (name x))))))

@@ -1,0 +1,8 @@
+// body_of_a_nested_function.lus
+// No expression takes a `{` that follows it (lang.md 2.1), so the body
+// belongs to the inner function and the outer one is a function type. Braces
+// around the result give the body to the outer one.
+
+inner_has_the_body = function (x: A) -> function (y: B) -> C { y };
+
+outer_has_the_body = function (x: A) -> { function (y: B) -> C } { x };

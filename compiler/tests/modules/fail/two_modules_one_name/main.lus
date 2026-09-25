@@ -1,0 +1,6 @@
+// Two modules bound to one name. A module bound to a name is a definition,
+// so the second is LUS1007. The note points at the first, and the name in
+// the data is `vec`.
+
+vec = case.std.vec;
+vec = case.vec;   //~ ERROR LUS1007

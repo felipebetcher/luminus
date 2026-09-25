@@ -1,27 +1,28 @@
 (def Nat
   (type_def
-    (self Nat)
-    (ctor_decl zero)
-    (ctor_decl succ
+    (label Nat)
+    (ctor_decl Zero)
+    (ctor_decl Succ
       (fields
-        (binder * pred
+        (binder pred
           (type
             (name Nat)))))))
 (def IsCons
   (type_def
     (params
-      (binder 0 items
+      (binder items
         (type
           (call
             (name List)
             (arg
               (name u64))))))
-    (ctor_decl is_cons
+    (ctor_decl IsCons
       (fields
-        (binder 0 item
+        (binder item
           (type
-            (name u64)))
-        (binder 0 tail
+            (mark 0
+              (name u64))))
+        (binder tail
           (type
             (call
               (name List)

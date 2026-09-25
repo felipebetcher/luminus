@@ -1,64 +1,68 @@
 (def add
   (function
-    (self add)
-    (binder * a
+    (binder a
       (type
         (name Nat)))
-    (binder * b
+    (binder b
       (type
         (name Nat)))
     (result
       (name Nat))
     (body
       (block
-        (expr
+        (tail
           (match
             (name a)
             (branch
-              (name zero)
-              (name b))
+              (ctor Zero)
+              (block
+                (tail
+                  (name b))))
             (branch
-              (ctor succ
-                (field_pat
-                  (name a1)))
-              (call
-                (name succ)
-                (arg
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name a1))))
+              (block
+                (tail
                   (call
-                    (name add)
+                    (ctor Succ)
                     (arg
-                      (name a1))
-                    (arg
-                      (name b))))))))))))
+                      (call
+                        (self_fn)
+                        (arg
+                          (name a1))
+                        (arg
+                          (name b))))))))))))))
 (def Lt
   (function
-    (binder 0 m
+    (binder m
       (type
         (name Nat)))
-    (binder 0 n
+    (binder n
       (type
         (name Nat)))
     (result
       (type))
     (body
       (block
-        (expr
+        (tail
           (call
             (name Le)
             (arg
               (call
-                (name succ)
+                (ctor Succ)
                 (arg
                   (name m))))
             (arg
               (name n))))))))
 (def walk
   (function
-    (self walk)
-    (binder * n
+    (label walk)
+    (binder n
       (type
         (name Nat)))
-    (binder * rest
+    (binder rest
       (type
         (call
           (name List)
@@ -66,14 +70,9 @@
             (name u64)))))
     (result
       (name Nat))
-    (decreases
-      (call
-        (name length)
-        (arg
-          (name rest))))
     (body
       (block
-        (expr
+        (tail
           (call
             (name walk)
             (arg

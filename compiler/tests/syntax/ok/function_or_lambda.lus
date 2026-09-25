@@ -1,0 +1,11 @@
+// function_or_lambda.lus
+// After `function (` the first entry decides (lang.md 2.1). `x: A` is a
+// binder, so the list is a parameter list, followed by `->` and a result or
+// not; a function with no `->` has no value. A bare `x` is a field, so the
+// list is a lambda's, and the body follows at once.
+
+typed = function (x: A) -> u64 { x };
+
+untyped = function (x: A) { use(x); };
+
+lambda = function (x) { x };

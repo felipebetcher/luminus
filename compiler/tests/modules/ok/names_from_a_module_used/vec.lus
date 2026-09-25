@@ -1,0 +1,4 @@
+// `new` and `get` come into `main` bare, and `get` through `vec` as well.
+
+pub new = Type;
+pub get = Type;

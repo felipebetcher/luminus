@@ -29,33 +29,19 @@ type Found = (String, u32, String);
 /// empty `machine.lus`.
 const LIB: &str = "compiler/tests/modules/lib";
 
-/// The cases skipped until they are written in the grammar of `lang.md` 2.1,
-/// by their folder under `compiler/tests/modules/`.
+/// The cases skipped until the checker takes a module as a value (`lang.md`
+/// 2.9), by their folder under `compiler/tests/modules/`.
 const LATER: &[&str] = &[
-    "fail/alias_taken_by_a_bare_import",   // F1
-    "fail/alias_taken_by_an_item",         // F1
-    "fail/bare_import_and_an_item",        // F1
-    "fail/bare_name_imported_twice",       // F1
-    "fail/cycle_of_one",                   // F1
-    "fail/cycle_of_three",                 // F1
-    "fail/cycle_of_two",                   // F1
-    "fail/file_missing_in_a_folder",       // F1
-    "fail/forward_for_an_axiom",           // F1
-    "fail/item_named_machine",             // F1
-    "fail/item_named_prelude",             // F1
-    "fail/module_imported_twice",          // F1
-    "fail/module_not_found",               // F1
-    "fail/name_is_not_pub",                // F1
-    "fail/prelude_imported_by_hand",       // F1
-    "fail/syntax_error_two_imports_away",  // F1
-    "fail/two_cycles",                     // F1
-    "fail/two_modules_one_alias",          // F1
-    "fail/unknown_name_with_a_close_one",  // F1
-    "fail/unknown_name_with_no_close_one", // F1
-    "ok/alias_over_a_prelude_name",        // F1
-    "ok/bare_import_used",                 // F1
-    "ok/diamond",                          // F1
-    "ok/module_path",                      // F1
+    "fail/name_from_a_module_and_a_definition", // M1
+    "fail/name_is_not_pub",                     // M1
+    "fail/one_name_from_two_modules",           // M1
+    "fail/two_modules_one_name",                // M1
+    "fail/unknown_name_with_a_close_one",       // M1
+    "fail/unknown_name_with_no_close_one",      // M1
+    "ok/diamond",                               // M1
+    "ok/module_bound_over_a_prelude_name",      // M1
+    "ok/module_path",                           // M1
+    "ok/names_from_a_module_used",              // M1
 ];
 
 #[test]
@@ -139,7 +125,7 @@ fn every_ok_case_prints_nothing_and_exits_with_zero() {
 }
 
 #[test]
-#[ignore = "LATER: F1"]
+#[ignore = "LATER: M1"]
 fn every_module_and_name_error_code_has_a_failing_case() {
     let mut found = BTreeSet::new();
     for case in cases("fail") {
@@ -159,7 +145,7 @@ fn every_module_and_name_error_code_has_a_failing_case() {
 }
 
 #[test]
-#[ignore = "LATER: F1"]
+#[ignore = "LATER: M1"]
 fn a_module_that_was_not_checked_is_reported_in_both_forms() {
     let case = repo_root().join("compiler/tests/modules/fail/syntax_error_two_imports_away");
 
@@ -203,7 +189,7 @@ fn a_module_that_was_not_checked_is_reported_in_both_forms() {
 }
 
 #[test]
-#[ignore = "LATER: F1"]
+#[ignore = "LATER: M1"]
 fn a_file_that_imports_itself_says_so_in_the_text_form_only() {
     let case = repo_root().join("compiler/tests/modules/fail/cycle_of_one");
 
@@ -240,7 +226,7 @@ fn an_input_that_cannot_be_read_gives_one_line_and_status_two() {
 }
 
 #[test]
-#[ignore = "LATER: F1"]
+#[ignore = "LATER: M1"]
 fn the_modules_of_the_library_are_the_corpus_snapshot() {
     let (status, out, err) = library(&["dump", "modules"]);
     assert_eq!(status, 0, "{err}");
@@ -258,7 +244,7 @@ fn the_modules_of_the_library_are_the_corpus_snapshot() {
 }
 
 #[test]
-#[ignore = "LATER: F1"]
+#[ignore = "LATER: L1a"]
 fn check_on_the_prelude_and_machine_reports_only_the_counts_of_its_lemmas() {
     // `check` also checks the types, and the prelude and `machine.lus` pass
     // every pass: `lus check --root std=std std/prelude.lus

@@ -1,6 +1,6 @@
 (def first
   (function
-    (binder 1 items
+    (binder items
       (type
         (call
           (name List)
@@ -13,31 +13,36 @@
           (name u64))))
     (body
       (block
-        (expr
+        (tail
           (match
             (name items)
             (branch
-              (name nil)
-              (name none))
+              (ctor Nil)
+              (block
+                (tail
+                  (ctor None))))
             (branch
-              (ctor cons
-                (field_pat
-                  (name item))
-                (field_pat
-                  (name rest)))
-              (call
-                (name some)
-                (arg
-                  (name item))))))))))
+              (ctor Cons
+                (fields
+                  (field_pat
+                    (name item))
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (call
+                    (ctor Some)
+                    (arg value
+                      (name item))))))))))))
 (def never
   (function
-    (binder 1 bad
+    (binder bad
       (type
         (name Empty)))
     (result
       (name u64))
     (body
       (block
-        (expr
+        (tail
           (match
             (name bad)))))))

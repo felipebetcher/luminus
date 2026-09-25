@@ -1,8 +1,8 @@
 // bad_character.lus
 // `$` starts no token. The lexer makes one `Error` token for the run and
 // reports LUS0002 on it. The parser then has an unexpected token where it
-// wants `;`, but a file the lexer reported keeps the lexer's errors only
-// (P14): a bad character breaks the statement around it, and one cause gets
-// one error.
+// wants `;`, but a file the lexer reported keeps the lexer's errors only: a
+// bad character breaks the statement around it, and one cause gets one
+// error.
 
 value = 1 $ 2;   //~ ERROR LUS0002

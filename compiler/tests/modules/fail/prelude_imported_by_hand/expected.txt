@@ -1,8 +1,0 @@
-error[LUS1007]: a name is defined twice: `prelude` is imported already: every module imports it without saying so
- --> compiler/tests/modules/fail/prelude_imported_by_hand/main.lus:5:8
-  |
-5 | import prelude;   //~ ERROR LUS1007
-  |        ^^^^^^^
-  = name: prelude
-  = module: prelude
-1 error

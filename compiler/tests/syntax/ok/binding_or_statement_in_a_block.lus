@@ -1,0 +1,12 @@
+// binding_or_statement_in_a_block.lus
+// A statement of a block is told apart by the first `=` or `;` at bracket
+// depth 0 (lang.md 2.1). The scan meets the `=` of the first statement
+// before its `;`, so that one is a binding. In the second the braces open a
+// level, so everything in them is at depth 1 and the scan meets the `;`
+// first: that one is an expression statement.
+
+run = function (y: Choice) -> u64 {
+    x = match y { .A { b } };
+    match y { .A { b } };
+    x
+};

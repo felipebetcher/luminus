@@ -15,32 +15,7 @@ use lus_testkit::repo_root;
 /// The fixtures skipped until they are written in the grammar of `lang.md`
 /// 2.1, by the name of their file without `.lus`. Each is still spelled
 /// the old way.
-const LATER: &[&str] = &[
-    "block",                     // F1
-    "function",                  // F1
-    "function_type",             // F1
-    "import",                    // F1
-    "import_after_a_definition", // F1
-    "lambda",                    // F1
-    "loop",                      // F1
-    "loop_unbounded",            // F1
-    "loop_without_ends",         // F1
-    "match",                     // F1
-    "match_motive",              // F1
-    "p10_lists",                 // F1
-    "p1_block_statements",       // F1
-    "p1_top_statements",         // F1
-    "p3_nested_function_body",   // F1
-    "p4_marks",                  // F1
-    "p5_by_name",                // F1
-    "p6_parentheses",            // F1
-    "p9_patterns",               // F1
-    "path_in_a_match_pattern",   // F1
-    "primary",                   // F1
-    "tuple_type",                // F1
-    "type_def",                  // F1
-    "type_def_no_params",        // F1
-];
+const LATER: &[&str] = &[];
 
 /// The folder the fixtures are in.
 fn fixtures() -> PathBuf {

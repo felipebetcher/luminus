@@ -1,8 +1,0 @@
-// An item takes the name of an alias of the same module. LUS1001 is located
-// at the name of the item, so the marker is on the line of the definition.
-// The note points at the `import` that made `vec` an alias.
-
-import vec;
-
-size = Type;
-vec = Type;   //~ ERROR LUS1001

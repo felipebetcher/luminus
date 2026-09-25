@@ -1,9 +1,9 @@
-error[LUS1002]: a module is not found: no root has `std/missing.lus`
- --> compiler/tests/modules/fail/file_missing_in_a_folder/main.lus:7:8
+error[LUS1002]: a module is not found: no root has `case/std.lus`
+ --> compiler/tests/modules/fail/file_missing_in_a_folder/main.lus:5:11
   |
-7 | import std.missing;   //~ ERROR LUS1002
-  |        ^^^^^^^^^^^
-  = module: std.missing
-  = tried: compiler/tests/modules/fail/file_missing_in_a_folder/std/missing.lus, compiler/tests/modules/lib/std/missing.lus
-not checked: main (imports std.missing)
+5 | missing = case.std.missing;   //~ ERROR LUS1002
+  |           ^^^^^^^^^^^^^^^^
+  = module: case.std
+  = tried: compiler/tests/modules/fail/file_missing_in_a_folder/std.lus
+not checked: case.main (imports case.std)
 1 error

@@ -1,6 +1,0 @@
-// The same bare name comes in from two modules. LUS1007 is located at the
-// second, so the marker is on the second `import`, and the note points at the
-// first. The two aliases `one` and `two` differ, so this is not LUS1001.
-
-import one (size);
-import two (size);   //~ ERROR LUS1007

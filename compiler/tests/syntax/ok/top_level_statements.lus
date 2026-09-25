@@ -1,0 +1,13 @@
+// top_level_statements.lus
+// Statements are told apart by the first `=` or `;` at bracket depth 0
+// (lang.md 2.1). These are the forms the top level takes.
+
+(Heap, alloc) = std.memory;
+
+plain = 1;
+typed: u64 = 2;
+pub exported = 3;
+forward: u64;
+forward = 4;
+pub extern size: u64;
+extern assumed: 0 Type;

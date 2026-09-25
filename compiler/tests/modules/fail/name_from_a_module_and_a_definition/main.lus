@@ -1,0 +1,6 @@
+// A name taken from a module and a definition of one name. The pattern
+// comes first, so the definition is the second one and LUS1007 sits on it.
+// The note points at the pattern that bound the name.
+
+(size, other) = case.one;
+size = Type;   //~ ERROR LUS1007

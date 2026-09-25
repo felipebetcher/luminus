@@ -1,8 +1,0 @@
-// A name brought in bare by an import list, used after the imports. A bare
-// import is in scope in the whole file, so the definition below finds `new`
-// without a path, and `vec.get` still reaches the rest through the alias.
-
-import vec (new);
-
-first = new;
-second = vec.get;

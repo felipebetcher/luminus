@@ -1,0 +1,6 @@
+// The same name comes in from two modules. LUS1007 is located at the
+// second, so the marker is on the second pattern, and the note points at the
+// first.
+
+(size, first) = case.one;
+(size, second) = case.two;   //~ ERROR LUS1007

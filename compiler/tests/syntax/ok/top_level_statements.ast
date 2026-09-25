@@ -1,0 +1,29 @@
+(let
+  (tuple
+    (field_pat
+      (name Heap))
+    (field_pat
+      (name alloc)))
+  (path
+    (name std)
+    memory))
+(def plain
+  (number 1))
+(def typed
+  (type
+    (name u64))
+  (number 2))
+(def (pub) exported
+  (number 3))
+(def forward
+  (type
+    (name u64)))
+(def forward
+  (number 4))
+(extern (pub) size
+  (type
+    (name u64)))
+(extern assumed
+  (type
+    (mark 0
+      (type))))

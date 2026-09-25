@@ -1,10 +1,10 @@
 // lambda.lus
 // A lambda has no result type: its parameter types come from the expected
-// type. A parameter is a field pattern, so it may nest and it may bind an
-// implicit field by name.
+// type. A parameter is a field pattern, so it may nest and it may bind a
+// field by name, the label on the left (lang.md 2.1).
 
-plain = function (x) { x; };
+plain = function (x) { x };
 
-nested = function ((heap, log), item) { item; };
+nested = function ((heap, log), item) { item };
 
-by_name = function (smaller, y: pair) { smaller; };
+by_name = function (smaller, y = pair) { smaller };

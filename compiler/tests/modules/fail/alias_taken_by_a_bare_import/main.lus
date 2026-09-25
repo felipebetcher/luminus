@@ -1,6 +1,0 @@
-// An import list brings in a bare name that is already an alias of this
-// module. LUS1001 is located at the name in the list, so the marker is on the
-// line of the second `import`. The note points at `import vec;`.
-
-import vec;
-import bag (vec);   //~ ERROR LUS1001

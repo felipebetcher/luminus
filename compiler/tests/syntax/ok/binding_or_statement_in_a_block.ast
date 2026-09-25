@@ -1,0 +1,28 @@
+(def run
+  (function
+    (binder y
+      (type
+        (name Choice)))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (name x)
+          (match
+            (name y)
+            (branch
+              (ctor A)
+              (block
+                (tail
+                  (name b))))))
+        (expr
+          (match
+            (name y)
+            (branch
+              (ctor A)
+              (block
+                (tail
+                  (name b))))))
+        (tail
+          (name x))))))

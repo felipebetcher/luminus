@@ -1,5 +1,0 @@
-// Every module imports `prelude` without saying so, so an `import` that writes
-// it out imports it a second time. LUS1007 is located at the module path, and
-// it has no note: the first import is silent and has no statement to point at.
-
-import prelude;   //~ ERROR LUS1007

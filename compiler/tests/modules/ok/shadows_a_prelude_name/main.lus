@@ -1,5 +1,5 @@
-// An item with the name of a `pub` item of the prelude. The items of the
-// module come before the prelude in a lookup, so this shadows `size` and is
-// no error. The prelude here is this folder's own, found before `lib/`.
+// A definition with the name of a `pub` definition of the prelude. The
+// definitions of the file come before the prelude in a lookup, so this hides
+// `size` and is no error.
 
 size = Type;
