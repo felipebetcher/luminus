@@ -1570,7 +1570,8 @@ A root name that is also a name of the prelude: as the head of a path
 the root wins, as a bare name the prelude wins. A root is a directory; a
 name under a root is a file or a folder, never both; a root that is not
 a directory, two roots with one name, one directory under two names, and
-a name that is both a file and a folder are LUS1013.
+a name that is both a file and a folder are LUS1013. A folder, here, is a
+directory that holds a module at some depth.
 
 A label, `self` and `Self` are in scope in the body only: the
 constructors of a `type`, the body of a `function`, the body of a
@@ -3783,10 +3784,10 @@ has keeps its row, marked retired, with what it was.
 | LUS1007 | a name is defined twice | The name and the first definition. |
 | LUS1008 | retired | Was "a module is used as a value". A module is a value (section 2.9). |
 | LUS1009 | a definition and its forward declaration disagree on pub | The declaration. |
-| LUS1010 | a module where a type is asked | The path: "a module has no type: bind it, or reach a field". |
+| LUS1010 | a module or a root where a type or a value is asked | The path: "a module has no type: bind it, or reach a field"; "a root is the head of a path, not a value". |
 | LUS1011 | a `pub` signature mentions a private name | The `pub` definition or constructor, and the private definition its type mentions: "`make` is `pub` and its type mentions `Secret`, which is not". |
 | LUS1012 | a label is never mentioned | The label, and the `function`, `type` or `loop` it names. `self` or `Self` names the innermost one. |
-| LUS1013 | two roots with one name, or one directory under two names | The two `--root` arguments. |
+| LUS1013 | a root that is not a directory, two roots with one name, one directory under two names, or a name that is a file and a folder | The `--root` arguments, or the path. |
 | LUS2001 | type mismatch | Both types in normal form, as they are written, implicit arguments left out, and the first argument where they differ. When the two would print the same, that argument by name on both sides: "expected `Vec(items, T = u64)`, found `Vec(items, T = Str)`". When section 3.4 was tried, the equation it could not prove, with what LUS3001 and LUS3002 show. When a scrutinee was abstracted, the entry of the context that stayed unrefined. |
 | LUS2002 | cannot infer | The expected type of the hole, the unknown that stayed open, and each equation that still waits on it. For a binder left out, "cannot infer `name`; write `name = ...`". |
 | LUS2003 | unreachable branch | The earlier branch that covers it. When no branch covers it and the indices rule the constructor out, the two indices that cannot be equal. |
