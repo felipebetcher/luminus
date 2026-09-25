@@ -155,6 +155,10 @@ Decided while C0 was written, from the writers' questions:
 | A root name that is also a prelude name | As the head of a path the root wins; as a bare name the prelude wins. |
 | A bare root as a value (`g = case;`) | LUS1010: a root is the head of a path, not a value. |
 | A default in a `pub` signature (M6) | Part of the signature: it mentions `pub` names only, a private alias of a `pub` name included. |
+| A type checked against `c Type` anywhere (a lambda body whose expected result is `0 Type`, a binding of type `0 Type`) | `fits` applies wherever a term is checked against a sort with a class, in the checker and in the kernel, not at a call's arguments only. |
+| A written class on a tuple type | `0 (..)` only; `1 (..)` and `* (..)` are LUS2018; the kernel refuses any other written class. |
+| `1 T` with `T: Type` (class not known) | Accepted as `Once` in the checker and the kernel: the instance may be `*`. |
+| A variable of bare `Type` against `c Type` | Everything fits `1 Type`; `Unknown` fits `1 Type` and bare `Type` only. The guarantee of 1.3 rule 2 for a cell of a ghost type then holds at the instance. |
 | "The root module" of `extern.md` E2 | The file named on the command line of `lus build` or `lus run`, the one that holds `main`. |
 | `ord.max` with `T: * Type`; `Cell`'s constructors `pub`; `Sorted` non-strict; `hello.lus` keeps today's body; `binary_search`'s `main` ends with `clear`, `free`, `close_heap`, `exit` | All confirmed. |
 
@@ -445,7 +449,7 @@ records the WP's state in section 7 with its commit.
 | F3 | done |
 | R1 | done |
 | K2a | done; three check/fail expectations change (a_binding_that_is_needed_many_times, a_catch_all_name_used_twice, an_owned_name_passed_to_a_copyable_parameter) at the merge that un-LATERs them |
-| K3 | committed, in review; a second cache of class formulas in the kernel is accepted; `Unknown` fits `1 Type` (a fix owed) |
+| K3 | reviewed, fixes owed by K3b; a second cache of class formulas in the kernel is accepted; `Unknown` fits `1 Type` (a fix owed) |
 | M1 | reviewed, fixes owed by M1b; every message prints `vec.Vec` is E2's (print.rs); the other `LATER: M1` tags went to E2 (old-syntax elab tests) and B3 (build tests) |
 | M1b E1b K2b E2 E3a B2 | running |
 | E1a | committed, in review; the printer still prints the shim mark before the binder name (E1b moves it onto the type and re-blesses); `1 T` with `T: Type` is accepted as `Once`; `0` on a class-`0` type is accepted; a default that is a form with no type of its own is checked against the binder's type; `lus check` on the tree: 26 LUS9001 (15 ME1b, 7 E1b, 4 ME1a), 40 LUS4003, 13 LUS4001, 4 LUS2008, 2 LUS2009, 2 LUS2001, 1 LUS3001 |
