@@ -385,3 +385,4 @@ records the WP's state in section 7 with its commit.
 | WP | State |
 |---|---|
 | plan written | done |
+| D6 | done, `CLAUDE.md` line waits in the working tree |
