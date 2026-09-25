@@ -29,10 +29,10 @@ const LATER: &[&str] = &[
     "hello",         // L1a
     "chain",         // L1a
     "effects",       // L1a
-    "machine",       // L1a
+    "machine",       // E4
     "memory",        // L1a
-    "ord",           // L1a
-    "prelude",       // L1a
+    "ord",           // E4
+    "prelude",       // E4
     "vec",           // L1a
 ];
 

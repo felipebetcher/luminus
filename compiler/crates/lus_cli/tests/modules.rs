@@ -32,6 +32,8 @@ const LIB: &str = "compiler/tests/modules/lib";
 /// The cases skipped until the checker takes a module as a value (`lang.md`
 /// 2.9), by their folder under `compiler/tests/modules/`.
 const LATER: &[&str] = &[
+    "fail/file_missing_in_a_folder",            // M1
+    "fail/module_not_found",                    // M1
     "fail/name_from_a_module_and_a_definition", // M1
     "fail/name_is_not_pub",                     // M1
     "fail/one_name_from_two_modules",           // M1

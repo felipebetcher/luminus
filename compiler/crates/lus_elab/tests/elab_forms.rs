@@ -46,7 +46,7 @@ fn with_forms(text: &str) -> Out {
 // ---- tuple types ------------------------------------------------------------
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E1b"]
 fn a_tuple_type_is_a_telescope() {
     let out = with_forms("pub axiom both: tuple (* first: Nat, 1 second: Nat);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -57,7 +57,7 @@ fn a_tuple_type_is_a_telescope() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E1b"]
 fn a_later_field_reaches_an_earlier_one_through_the_self_name() {
     let out = with_forms("pub axiom sized: tuple out (* len: Nat, 1 items: Vec(Nat, out.len));\n");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -68,7 +68,7 @@ fn a_later_field_reaches_an_earlier_one_through_the_self_name() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E1b"]
 fn a_tuple_type_no_field_of_which_names_another_needs_no_self_name() {
     // The printer writes a self name only when a field used it (lang.md 2.13).
     let out = with_forms("pub axiom both: tuple out (* first: Nat, 1 second: Nat);\n");
@@ -80,7 +80,7 @@ fn a_tuple_type_no_field_of_which_names_another_needs_no_self_name() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E1b"]
 fn a_bare_self_name_is_no_value() {
     // `lang.md` 2.13: field names are never in scope bare, and the self name
     // names the tuple and no value.
@@ -90,7 +90,7 @@ fn a_bare_self_name_is_no_value() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E1b"]
 fn a_field_name_is_never_in_scope_bare() {
     let out = with_forms("pub axiom bad: tuple out (* len: Nat, 1 items: Vec(Nat, len));\n");
     assert_eq!(out.codes(), vec!["LUS1004"]);
@@ -98,7 +98,7 @@ fn a_field_name_is_never_in_scope_bare() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E1b"]
 fn the_self_name_reaches_only_the_fields_before_it() {
     // `lang.md` 2.13: a tuple type is an ordinary dependent telescope, so
     // `out.len` in the first field names nothing.
@@ -110,7 +110,7 @@ fn the_self_name_reaches_only_the_fields_before_it() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E1b"]
 fn a_self_name_path_to_no_field_lists_the_fields_it_has() {
     let out = with_forms("pub axiom bad: tuple out (* len: Nat, 1 items: Vec(Nat, out.lens));\n");
     assert_eq!(out.codes(), vec!["LUS2011"]);
@@ -118,7 +118,7 @@ fn a_self_name_path_to_no_field_lists_the_fields_it_has() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E1b"]
 fn a_field_of_a_tuple_type_never_hides_the_self_name() {
     // The self name goes out of scope before the field it describes is bound,
     // so a field called `out` does not take the place of the self name.
@@ -127,7 +127,7 @@ fn a_field_of_a_tuple_type_never_hides_the_self_name() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E1b"]
 fn the_level_of_a_tuple_type_is_at_least_the_level_of_every_field() {
     // A field that is `Type` itself pushes the level of the whole up, and
     // nothing here closes a cycle.
@@ -142,7 +142,7 @@ fn the_level_of_a_tuple_type_is_at_least_the_level_of_every_field() {
 // ---- tuple values -----------------------------------------------------------
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E1b"]
 fn a_tuple_value_is_checked_against_the_telescope_of_its_type() {
     let out = with_forms("pub both: tuple (* first: Nat, * second: Nat) = (one, one);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -334,7 +334,7 @@ fn a_field_that_is_near_nothing_still_lists_every_field() {
 // ---- lambdas ----------------------------------------------------------------
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn a_lambda_takes_the_types_of_its_parameters_from_the_expected_type() {
     let out = with_forms("pub f: function (1 a: Nat) -> Nat = function (a) { a; };\n");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -345,7 +345,7 @@ fn a_lambda_takes_the_types_of_its_parameters_from_the_expected_type() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn a_lambda_may_name_its_parameters_as_it_likes() {
     let out = with_forms("pub f: function (1 a: Nat, 1 b: Nat) -> Nat = function (x, y) { y; };\n");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -357,7 +357,7 @@ fn a_lambda_may_name_its_parameters_as_it_likes() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn a_parameter_written_as_a_wildcard_is_bound_with_no_name() {
     let out = with_forms("pub f: function (1 a: Nat, 1 b: Nat) -> Nat = function (_, y) { y; };\n");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -369,7 +369,7 @@ fn a_parameter_written_as_a_wildcard_is_bound_with_no_name() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn a_lambda_against_a_dependent_function_type_checks_its_body_under_the_binders() {
     let out = with_forms("pub f: function (T: Type, 1 x: T) -> T = function (x) { x; };\n");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -382,7 +382,7 @@ fn a_lambda_against_a_dependent_function_type_checks_its_body_under_the_binders(
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn a_lambda_binds_an_implicit_parameter_by_name() {
     let out = with_forms("pub f: function (T: Type, 1 x: T) -> T = function (x, T: U) { x; };\n");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -393,7 +393,7 @@ fn a_lambda_binds_an_implicit_parameter_by_name() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn a_lambda_given_to_a_function_that_takes_a_function_is_checked_against_it() {
     let out = with_forms("pub n: Nat = apply(function (a) { twice(a, a); }, one);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -404,7 +404,7 @@ fn a_lambda_given_to_a_function_that_takes_a_function_is_checked_against_it() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn a_lambda_given_to_a_function_whose_type_is_still_open_is_checked_once_it_is_fixed() {
     // `lift` has an implicit `T`, which the third argument fixes. The lambda
     // is checked after that, as required by application checking (lang.md 2.3).
@@ -417,7 +417,7 @@ fn a_lambda_given_to_a_function_whose_type_is_still_open_is_checked_once_it_is_f
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn a_lambda_with_too_few_parameters_is_an_error() {
     let out = with_forms("pub bad: function (1 a: Nat, 1 b: Nat) -> Nat = function (a) { a; };\n");
     assert_eq!(out.codes(), vec!["LUS2008"]);
@@ -426,7 +426,7 @@ fn a_lambda_with_too_few_parameters_is_an_error() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn a_lambda_with_too_many_parameters_is_an_error() {
     let out = with_forms("pub bad: function (1 a: Nat) -> Nat = function (a, b) { a; };\n");
     assert_eq!(out.codes(), vec!["LUS2008"]);
@@ -435,7 +435,7 @@ fn a_lambda_with_too_many_parameters_is_an_error() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn a_lambda_that_names_something_that_is_no_implicit_parameter_is_an_error() {
     let out = with_forms("pub bad: function (T: Type, 1 x: T) -> T = function (x, U: V) { x; };\n");
     assert_eq!(out.codes(), vec!["LUS2009"]);
@@ -444,7 +444,7 @@ fn a_lambda_that_names_something_that_is_no_implicit_parameter_is_an_error() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn a_lambda_that_names_one_implicit_parameter_twice_is_an_error() {
     let out =
         with_forms("pub bad: function (T: Type, 1 x: T) -> T = function (x, T: U, T: W) { x; };\n");
@@ -453,7 +453,7 @@ fn a_lambda_that_names_one_implicit_parameter_twice_is_an_error() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn the_name_of_a_parameter_is_read_before_the_count_of_the_plain_ones() {
     // LUS2009 comes before LUS2008.
     let out = with_forms("pub bad: function (1 a: Nat) -> Nat = function (a, b, U: W) { a; };\n");
@@ -461,7 +461,7 @@ fn the_name_of_a_parameter_is_read_before_the_count_of_the_plain_ones() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn a_lambda_against_an_unknown_takes_its_type_from_nowhere() {
     // The expected type is a metavariable that nothing has fixed, so there is
     // no telescope to match the parameters to. Nothing fixes it here: the
@@ -476,7 +476,7 @@ fn a_lambda_against_an_unknown_takes_its_type_from_nowhere() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn a_lambda_against_a_type_that_is_no_function_type_is_a_mismatch() {
     // Here the expected type of the call fixes the implicit parameter to
     // `Nat` before the argument is checked, so the type is known and a lambda
@@ -488,14 +488,14 @@ fn a_lambda_against_a_type_that_is_no_function_type_is_a_mismatch() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn a_lambda_with_no_expected_type_at_all_takes_its_type_from_nowhere() {
     let out = with_forms("pub bad = function (x) { x; };\n");
     assert_eq!(out.codes(), vec!["LUS2002"]);
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn a_parameter_that_is_a_pattern_opens_the_body_with_the_pattern_binding() {
     // `pattern::bind_pattern` is not implemented in this tree.
     let out = with_forms(
@@ -516,7 +516,7 @@ fn a_parameter_that_is_a_pattern_opens_the_body_with_the_pattern_binding() {
 // ---- local functions --------------------------------------------------------
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn a_function_with_a_self_name_inside_a_definition_is_a_fix() {
     let out = with_forms("pub n: Nat = { f = function f(1 a: Nat) -> Nat { f(a); }; f(one); };\n");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -528,7 +528,7 @@ fn a_function_with_a_self_name_inside_a_definition_is_a_fix() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn a_local_function_captures_a_variable_of_the_enclosing_function() {
     let out = with_forms(
         "pub outer: function (1 b: Nat) -> Nat;\n\
@@ -550,7 +550,7 @@ fn a_local_function_captures_a_variable_of_the_enclosing_function() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn a_local_function_may_be_called_where_it_is_written() {
     let out = with_forms("pub n: Nat = { f = function f(1 a: Nat) -> Nat { a; }; f(one); };\n");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -559,7 +559,7 @@ fn a_local_function_may_be_called_where_it_is_written() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn a_local_function_that_is_not_unbounded_is_transparent() {
     // The declared type of `w` mentions a call of the local function, and it
     // only fits `empty` if that call unfolds. A `function` is never
@@ -576,7 +576,7 @@ fn a_local_function_that_is_not_unbounded_is_transparent() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn a_local_function_may_stand_where_a_function_type_is_expected() {
     let out =
         with_forms("pub n: Nat = apply(function f(1 a: Nat) -> Nat { twice(a, a); }, one);\n");
@@ -589,7 +589,7 @@ fn a_local_function_may_stand_where_a_function_type_is_expected() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn a_local_function_whose_result_does_not_fit_is_a_mismatch() {
     let out = with_forms(
         "pub axiom T: Type;\n\
@@ -599,7 +599,7 @@ fn a_local_function_whose_result_does_not_fit_is_a_mismatch() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn the_self_name_of_a_local_function_hides_a_parameter_of_that_name() {
     // The body of a `Fix` stands under the binders and then the function
     // so the self name is the innermost of the two. At the top
@@ -613,7 +613,7 @@ fn the_self_name_of_a_local_function_hides_a_parameter_of_that_name() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn the_self_name_of_a_local_function_is_not_a_value_outside_it() {
     let out = with_forms("pub n: Nat = { f = function f(1 a: Nat) -> Nat { a; }; f; };\n");
     assert_eq!(out.codes(), vec!["LUS2001"]);

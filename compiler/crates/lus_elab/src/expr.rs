@@ -13,7 +13,7 @@ use lus_core::term::{SortClass, Term};
 use lus_core::value::{Env, Head, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
-use lus_syntax::ast::{Expr, ExprId, Ident};
+use lus_syntax::ast::{Expr, ExprId, Ident, Mark as AstMark};
 use lus_syntax::intern::Symbol;
 
 use crate::block;
@@ -231,19 +231,32 @@ fn defer(
     Ok(stands_for)
 }
 
+/// `Type`, or `Type` with a mark, which selects the types of that class
+/// (`lang.md` 1.2).
+fn sort_of_class(ctx: &mut Ctx, expr: ExprId, class: SortClass) -> Elab<(TermId, Value)> {
+    let origin = ctx.origin_of_expr(expr);
+    let level = ctx.fresh_level();
+    let above = ctx.fresh_level();
+    // `Type` at one level is a value of `Type` at a higher one
+    // (`lang.md` 1.4).
+    ctx.level_lt(level, above, origin)?;
+    let term = ctx.add(Term::Sort(level, class), origin);
+    Ok((term, Value::Sort(above, SortClass::Any)))
+}
+
+/// The class a mark before `Type` selects.
+fn sort_class(mark: AstMark) -> SortClass {
+    match mark {
+        AstMark::Zero => SortClass::Zero,
+        AstMark::One => SortClass::One,
+        AstMark::Many => SortClass::Many,
+    }
+}
+
 /// Elaborates an expression and works out its type.
 pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
     match ctx.expr(expr) {
-        Expr::Type => {
-            let origin = ctx.origin_of_expr(expr);
-            let level = ctx.fresh_level();
-            let above = ctx.fresh_level();
-            // `Type` at one level is a value of `Type` at a higher one
-            // (`lang.md` 1.4).
-            ctx.level_lt(level, above, origin)?;
-            let term = ctx.add(Term::Sort(level, SortClass::Any), origin);
-            Ok((term, Value::Sort(above, SortClass::Any)))
-        }
+        Expr::Type => sort_of_class(ctx, expr, SortClass::Any),
         Expr::Hole => {
             let origin = ctx.origin_of_expr(expr);
             let (_, ty) = ctx.fresh_type_meta(origin)?;
@@ -270,6 +283,9 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
         // The forms of classes, lends, keys and arrays have no rule in the
         // checker yet, so each one says which part of it is missing
         // (`lang.md` 1.2, 2.10, 2.15 and 4.6).
+        Expr::Marked { mark, inner } if matches!(ctx.expr(inner), Expr::Type) => {
+            sort_of_class(ctx, expr, sort_class(mark))
+        }
         Expr::Marked { .. } => Err(ElabError::not_implemented(
             ctx.expr_loc(expr),
             "a mark on a type",

@@ -148,6 +148,47 @@ fn a_wrong_use_prints_the_usage_and_returns_two() {
     }
 }
 
+/// Runs the `lus` executable itself in a directory, and gives the status and
+/// the standard error.
+fn binary(dir: &Path, args: &[&str]) -> (Option<i32>, String) {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_lus"))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap_or_else(|error| panic!("cannot run lus: {error}"));
+    (
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn the_binary_refuses_a_root_with_no_name_or_a_name_that_is_no_identifier() {
+    let dir = scratch("root_names");
+    write_lib(&dir.join("lib"));
+    // A root is `name=dir` and its name is the head of a path in the source,
+    // so `lib` alone and `a.b=lib` are wrong uses.
+    for root in ["lib", "a.b=lib", "=lib", "type=lib"] {
+        let (status, err) = binary(&dir, &["check", "--root", root, "lib"]);
+        assert_eq!(status, Some(2), "{root}: {err}");
+        assert!(err.starts_with("lus check "), "{root}: {err}");
+    }
+}
+
+#[test]
+fn a_relative_input_under_an_absolute_root_is_named_by_that_root() {
+    // `--root std=/abs/std std` run in `/abs`: the argument and the root name
+    // one directory, so `std/machine.lus` is `std.machine`, which does not
+    // import itself.
+    let dir = scratch("absolute_root");
+    write_lib(&dir.join("std"));
+    write(&dir.join("std/vec.lus"), b"");
+    let root = format!("std={}", dir.join("std").display());
+    let (status, err) = binary(&dir, &["check", "--root", &root, "std"]);
+    assert!(!err.contains("LUS1003"), "{err}");
+    assert_eq!(status, Some(0), "{err}");
+}
+
 #[test]
 fn version_prints_the_name_and_the_number() {
     let (status, out, err) = call(&["--version"]);

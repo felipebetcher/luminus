@@ -22,18 +22,34 @@
 //! wrong use gives `None`.
 
 use lus_backend::layout::Target;
+use lus_syntax::token::TokenKind;
 
 /// A root of the run: the name paths into it start with, and its directory.
 pub(crate) type Root = (String, String);
 
-/// The value of `--root`, `name=dir`. A root without a name, or with an empty
-/// one, is a wrong use.
+/// The value of `--root`, `name=dir`. A root without a name, or with a name
+/// that is no identifier, is a wrong use: the name is the head of a path in
+/// the source, so it is written as a name is (`lang.md` 2.1).
 fn root_named(value: &str) -> Option<Root> {
     let (name, dir) = value.split_once('=')?;
-    if name.is_empty() {
+    if !is_identifier(name) {
         return None;
     }
     Some((name.to_string(), dir.to_string()))
+}
+
+/// Whether a text is a name of the source: a letter or `_`, then letters,
+/// digits and `_`, and neither `_` alone, which is the hole, nor a reserved
+/// word.
+fn is_identifier(text: &str) -> bool {
+    let mut bytes = text.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    (first == b'_' || first.is_ascii_alphabetic())
+        && bytes.all(|byte| byte == b'_' || byte.is_ascii_alphanumeric())
+        && text != "_"
+        && TokenKind::reserved(text).is_none()
 }
 
 /// What the run was asked to do.
@@ -434,6 +450,23 @@ mod tests {
         assert_eq!(read(&["check", "--root", "=lib", "a.lus"]), None);
         assert_eq!(read(&["dump", "modules", "--root", "lib", "a.lus"]), None);
         assert_eq!(read(&["build", "--root", "lib", "-o", "o", "a.lus"]), None);
+    }
+
+    #[test]
+    fn a_root_name_is_an_identifier() {
+        assert_eq!(
+            checked(&["check", "--root", "_std2=lib", "a.lus"]).roots,
+            vec![("_std2".to_string(), "lib".to_string())]
+        );
+        for name in ["a.b", "2std", "st-d", "std/x", "_", "type", "self", " std"] {
+            let value = format!("{name}=lib");
+            assert_eq!(read(&["check", "--root", &value, "a.lus"]), None, "{name}");
+        }
+        // Only the first `=` parts the name from the directory.
+        assert_eq!(
+            checked(&["check", "--root", "std=a=b", "a.lus"]).roots,
+            vec![("std".to_string(), "a=b".to_string())]
+        );
     }
 
     #[test]

@@ -205,7 +205,7 @@ impl<'a> Collector<'a> {
                 let diag = Diagnostic::new(
                     NOT_BUILT_YET,
                     loc,
-                    "not implemented yet: the names of a module bound by a pattern (M1)",
+                    "the names of a module bound by a pattern (M1)",
                 )
                 .with_data(
                     "what",

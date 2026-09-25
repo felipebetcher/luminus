@@ -95,7 +95,9 @@ impl ElabError {
             Diagnostic::new(
                 codes::NOT_BUILT_YET,
                 loc,
-                format!("this compiler cannot check {what} yet"),
+                // The summary of the code says what the error is; the
+                // message names the form, so it is not said twice.
+                what.to_string(),
             )
             .with_data("what", Data::str(what)),
         )
@@ -106,13 +108,9 @@ impl ElabError {
     /// will, so that a reader of the error knows which one it waits for.
     pub fn not_implemented(loc: Loc, what: &str, owed_by: &str) -> ElabError {
         ElabError::of(
-            Diagnostic::new(
-                codes::NOT_BUILT_YET,
-                loc,
-                format!("not implemented yet: {what} ({owed_by})"),
-            )
-            .with_data("what", Data::str(what))
-            .with_data("owed_by", Data::str(owed_by)),
+            Diagnostic::new(codes::NOT_BUILT_YET, loc, format!("{what} ({owed_by})"))
+                .with_data("what", Data::str(what))
+                .with_data("owed_by", Data::str(owed_by)),
         )
     }
 

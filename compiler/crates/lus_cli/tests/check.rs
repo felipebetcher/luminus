@@ -933,7 +933,7 @@ once = function (* n: u64) -> u64 {
 }
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "LATER: K2a"]
 fn a_binding_taken_apart_inside_a_loop_body_is_inferred_there() {
     // The binding and its `match` both stand in the body of the loop, so the
     // payload read twice makes it `*` on each turn (`lang.md` 2.6 and 2.14).
@@ -1001,7 +1001,7 @@ bad = function (1 world: World, 1 flag: Flag) -> World {{
 /// so both are `*` when their values fit `*` (`lang.md` 1.2), and they do:
 /// `start`, `x` and `7` are data, and `b` is `*` itself.
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "LATER: K2a"]
 fn two_data_states_that_feed_each_other_are_both_many() {
     let text = "\
 pub spread_ok = function (* x: u64, * start: u64) -> u64 {
@@ -1026,7 +1026,7 @@ pub spread_ok = function (* x: u64, * start: u64) -> u64 {
 /// by the body that runs many times; `lus check` shows the first error of the
 /// definition in source order (`lang.md` section 8), which is the one of `w`.
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "LATER: K2a"]
 fn an_owned_state_dropped_on_the_way_around_stays_one_and_names_that_path() {
     let text = "\
 import effects (World, puts);
@@ -1057,7 +1057,7 @@ pub dropped_around = function (1 world: World, * start: u64) -> World {
 /// the way around, a state at `1`, so it stays `1` too (`lang.md` 1.2). The
 /// first error in source order is that of `b`, at the way out.
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "LATER: K2a"]
 fn a_state_fed_by_an_owned_parameter_keeps_both_states_at_one() {
     let text = "\
 pub spread = function (1 x: u64, * start: u64) -> u64 {
@@ -1083,7 +1083,7 @@ pub spread = function (1 x: u64, * start: u64) -> u64 {
 /// `total` is read on the way out only, and its values are data, so it is
 /// `*`; the binding that mentions it is never used, so it is `0`.
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "LATER: K2a"]
 fn a_data_state_read_on_the_way_out_only_is_many() {
     let text = "\
 pub count = function (* start: u64) -> u64 {
@@ -1108,7 +1108,7 @@ pub count = function (* start: u64) -> u64 {
 /// A data loop inside a data loop: each has a state read on its way out only,
 /// and the inner loop feeds the outer one. Both are decided at `*`.
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "LATER: K2a"]
 fn a_nested_data_loop_is_many_at_both_levels() {
     let text = "\
 pub nested = function (* start: u64) -> u64 {
@@ -1137,7 +1137,7 @@ pub nested = function (* start: u64) -> u64 {
 /// first value would need `world` many times, so it stays `1`, and the error
 /// stands at the way out, where it is not used.
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "LATER: K2a"]
 fn an_owned_state_dropped_on_the_way_out_stays_one_and_names_the_exit() {
     let text = "\
 import effects (World, puts);
@@ -1167,7 +1167,7 @@ pub dropped_out = function (1 world: World, * start: u64) -> u64 {
 /// At `*` the binding is needed many times, which its value, data, allows,
 /// so the state is `*` and the program checks (`lang.md` 1.2).
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "LATER: K2a"]
 fn a_state_whose_first_value_is_a_binding_of_data_is_many() {
     let text = "\
 pub through = function (* start: u64) -> u64 {

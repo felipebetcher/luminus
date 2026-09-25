@@ -873,3 +873,37 @@ fn the_library_of_the_repository_is_read_from_the_disk() {
         Some(format!("{}/vec.lus", root.join("std").display()).as_str())
     );
 }
+
+#[test]
+fn a_path_from_a_root_name_that_reaches_no_file_is_no_edge() {
+    // `std` is a definition of the file here, so `std.first` is a field path;
+    // `std.vecc.push` names no file either. Neither is the graph's to report.
+    let session = run(
+        &[(
+            "src/main.lus",
+            "std: P = .Mk(.Zero);\nf = function (n: Nat) -> Nat { std.first };\nx = std.vecc.push;\n",
+        )],
+        &["src"],
+        &["src/main.lus"],
+    );
+    assert!(codes(&session).is_empty(), "{:?}", codes(&session));
+    assert_eq!(state(&session, "src.main"), ModuleState::Ok);
+    assert_eq!(
+        imports(&session, "src.main"),
+        vec!["std.prelude", "std.machine"]
+    );
+}
+
+#[test]
+fn a_path_from_a_root_name_that_reaches_a_file_is_an_edge() {
+    let session = run(
+        &[("src/main.lus", "x = std.vec.push;\n"), ("lib/vec.lus", "")],
+        &["src"],
+        &["src/main.lus"],
+    );
+    assert!(codes(&session).is_empty(), "{:?}", codes(&session));
+    assert_eq!(
+        imports(&session, "src.main"),
+        vec!["std.prelude", "std.machine", "std.vec"]
+    );
+}

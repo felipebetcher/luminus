@@ -146,6 +146,212 @@ fn a_path_that_names_a_whole_module_waits_for_modules_as_values() {
 }
 
 #[test]
+fn a_definition_named_like_a_root_hides_the_root() {
+    // `std.first` is a field path on the definition `std`, not a module.
+    assert_eq!(
+        owed(
+            "P = type { pub Mk(first: Nat) };\nstd: P = .Mk(.zero);\nf = function (n: Nat) -> Nat { std.first };\n"
+        ),
+        Vec::new()
+    );
+}
+
+#[test]
+fn a_parameter_named_like_a_root_hides_the_root() {
+    // The file is checked, and the path is a field path on the parameter.
+    let out = main("f = function (std: Nat) -> Nat { std.foo };\n");
+    assert_eq!(out.codes(), vec!["LUS2011"]);
+    assert_eq!(
+        out.messages(),
+        vec!["this value has no field `foo`: its type is `Nat`"]
+    );
+}
+
+#[test]
+fn a_path_from_a_root_that_reaches_no_file_is_an_unknown_name() {
+    let out = main("x = std.vecc.push;\n");
+    assert_eq!(out.codes(), vec!["LUS1004"]);
+    assert_eq!(out.messages(), vec!["`std` is not a name in scope"]);
+}
+
+#[test]
+fn a_mark_before_type_is_the_class_of_the_sort_and_the_binder_is_erased() {
+    // `T` is erased whatever class it selects, so `x: 1 T` is the one use.
+    for text in [
+        "pub f = function (T: 1 Type, x: 1 T) -> T { x };\n",
+        "pub f = function (T: * Type, x: T) -> T { x };\n",
+        "pub f = function (T: 0 Type, x: T) -> T { x };\n",
+    ] {
+        let out = main(text);
+        assert!(out.diagnostics.is_empty(), "{text}: {:?}", out.messages());
+        assert!(out.passes.is_empty(), "{text}: {:?}", out.pass_codes());
+    }
+    let out = main("pub f = function (T: 1 Type, x: 1 T) -> T { x };\n");
+    assert!(
+        out.dump.contains("function (T: 1 Type, 1 x: T) -> T"),
+        "{}",
+        out.dump
+    );
+}
+
+#[test]
+fn star_on_a_type_that_is_not_type_is_not_elaborated_yet() {
+    assert_eq!(
+        owed("pub f = function (x: * u64) -> u64 { x };\n"),
+        one("LUS9001", "E1a")
+    );
+    assert_eq!(
+        owed("pub f = function (T: Type, x: * T) -> T { x };\n"),
+        one("LUS9001", "E1a")
+    );
+    assert_eq!(
+        owed("pub T = type { pub A(x: * Nat) };\n"),
+        one("LUS9001", "E1a")
+    );
+}
+
+#[test]
+fn a_not_implemented_error_says_what_it_is_once() {
+    let out = main("pub f = function (x: * u64) -> u64 { x };\n");
+    assert_eq!(
+        out.messages(),
+        vec!["`*` on a type that is not `Type` (E1a)"]
+    );
+}
+
+/// The errors of a run whose prelude declares `Unit` as a `type`, so that a
+/// block or a function with no value has the `Unit` of the prelude.
+fn with_unit(text: &str) -> Vec<(String, String)> {
+    let session = elab_lib::session(&[
+        ("lib/prelude.lus", "pub Unit = type { pub unit };\n"),
+        ("main.lus", text),
+    ]);
+    assert!(session.diagnostics().is_empty());
+    let run = lus_elab::top::elaborate(&session);
+    run.diagnostics()
+        .iter()
+        .map(|diag| (diag.code.to_string(), diag.message.clone()))
+        .collect()
+}
+
+#[test]
+fn a_block_with_a_tail_has_its_value() {
+    assert_eq!(
+        with_unit("f = function (u: Unit) -> Unit { v = u; v };\n"),
+        Vec::new()
+    );
+}
+
+#[test]
+fn a_block_with_no_tail_is_unit() {
+    assert_eq!(
+        with_unit("f = function (u: Unit) -> Unit { v = u; };\n"),
+        Vec::new()
+    );
+    assert_eq!(
+        with_unit("P = type { pub p };\nf = function (u: Unit) -> P { v = u; };\n"),
+        vec![(
+            "LUS2001".to_string(),
+            "expected `P`, found `Unit`".to_string()
+        )]
+    );
+}
+
+#[test]
+fn a_function_with_no_arrow_returns_unit() {
+    assert_eq!(
+        with_unit("f = function (u: Unit) { v = u; };\ng: Unit = f(.unit);\n"),
+        Vec::new()
+    );
+    assert_eq!(
+        with_unit("f = function (u: Unit) { };\ng: Unit = f(.unit);\n"),
+        Vec::new()
+    );
+    assert_eq!(
+        with_unit("P = type { pub p };\nf = function (x: P) { x };\n"),
+        vec![(
+            "LUS2001".to_string(),
+            "expected `Unit`, found `P`".to_string()
+        )]
+    );
+}
+
+#[test]
+fn a_block_with_no_value_waits_for_a_unit_in_the_prelude() {
+    assert_eq!(
+        owed("pub f = function (n: Nat) { m = n; };\n"),
+        one("LUS9001", "E1b")
+    );
+}
+
+#[test]
+fn self_in_a_type_is_the_type_and_a_label_names_it() {
+    assert_eq!(
+        owed("pub L = type (T: Type) { pub nil, pub cons(h: T, t: Self(T)) };\n"),
+        Vec::new()
+    );
+    assert_eq!(
+        owed("pub L = type Lst (T: Type) { pub nil, pub cons(h: T, t: Lst(T)) };\n"),
+        Vec::new()
+    );
+}
+
+#[test]
+fn self_type_outside_a_type_is_an_unknown_name() {
+    let out = main("pub f = function (n: Nat) -> Nat { Self };\n");
+    assert_eq!(out.codes(), vec!["LUS1004"]);
+    assert_eq!(out.messages(), vec!["`Self` is written outside a `type`"]);
+}
+
+#[test]
+fn an_extern_is_read_by_the_head_of_its_type() {
+    // A runtime declaration is `* Type` or a function type with no `0`;
+    // anything else is a fact only the checker sees.
+    let out = main(
+        "extern a: * Type;\nextern b: 0 Type;\nextern c: 1 Type;\nextern d: Type;\nextern e: u64;\nextern f: function (x: u64) -> u64;\nextern g: 0 function (x: u64) -> u64;\n",
+    );
+    assert!(out.diagnostics.is_empty(), "{:?}", out.messages());
+    let heads: Vec<&str> = out
+        .dump
+        .lines()
+        .filter_map(|line| line.split_once(" : ").map(|(head, _)| head))
+        .collect();
+    assert_eq!(
+        heads,
+        vec![
+            "extern a", "axiom b", "axiom c", "axiom d", "axiom e", "extern f", "axiom g"
+        ]
+    );
+}
+
+#[test]
+fn a_module_bound_by_a_pattern_at_the_top_level_is_not_read_yet() {
+    let session = elab_lib::session(&[
+        ("main.lus", "(one, two) = std.extra;\n"),
+        (
+            "lib/extra.lus",
+            "pub one: Nat = .zero;\npub two: Nat = .zero;\n",
+        ),
+    ]);
+    let found: Vec<(String, Vec<String>)> = session
+        .diagnostics()
+        .iter()
+        .map(|diag| (diag.code.to_string(), elab_lib::field(diag, "owed_by")))
+        .collect();
+    assert_eq!(found, vec![("LUS9001".to_string(), vec!["M1".to_string()])]);
+}
+
+#[test]
+fn a_constructor_with_no_expected_type_cannot_be_inferred() {
+    let out = main("pub a = .zero;\n");
+    assert_eq!(out.codes(), vec!["LUS2002"]);
+    assert_eq!(
+        out.messages(),
+        vec!["a constructor takes its type from where it is used"]
+    );
+}
+
+#[test]
 fn a_bare_name_in_a_pattern_is_a_variable() {
     // `zero` is a constructor of `Nat`, and a bare name still binds.
     assert_eq!(

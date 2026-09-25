@@ -407,7 +407,7 @@ fn an_index_that_does_not_fit_is_a_mismatch() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn a_constructor_takes_its_fields_like_a_call() {
     let out = main("pub x: Nat = succ(succ(zero));\n");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -415,7 +415,7 @@ fn a_constructor_takes_its_fields_like_a_call() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn too_few_fields_for_a_constructor_is_an_error() {
     let out = main("pub bad: Nat = succ();\n");
     assert_eq!(out.codes(), vec!["LUS2008"]);
@@ -424,7 +424,7 @@ fn too_few_fields_for_a_constructor_is_an_error() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E2"]
 fn too_many_fields_for_a_constructor_is_an_error() {
     let out = main("pub bad: Nat = succ(zero, zero);\n");
     assert_eq!(out.codes(), vec!["LUS2008"]);
@@ -548,7 +548,7 @@ fn two_types_may_share_a_constructor_name_and_the_expected_type_chooses() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E3a"]
 fn a_constructor_with_no_expected_type_is_ambiguous() {
     // `compiler/tests/elab/fail/a_constructor_with_no_expected_type`.
     let out = run(&[
@@ -596,7 +596,7 @@ fn a_type_with_no_parameters_that_is_called_is_no_function() {
 // ---- visibility ------------------------------------------------------------
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: M1"]
 fn a_constructor_that_is_not_pub_is_not_seen_from_another_module() {
     let files = &[
         (
@@ -840,7 +840,7 @@ fn a_constructor_field_that_is_a_function_into_the_type_elaborates() {
 // ---- source-dependent forms -------------------------------------------------
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "LATER: E3a"]
 fn a_constructor_in_a_pattern_takes_the_type_of_the_scrutinee() {
     // The rule in `lang.md` 2.6 answers a constructor by name for the type
     // that is matched.

@@ -324,17 +324,18 @@ pub fn open_signature(ctx: &mut Ctx, signature: &FunctionSignature) {
     }
 }
 
-/// The mark a binder's type writes at its head, and the type under that
-/// mark. `0 T` is erased and `1 T` is used once; any other type is read by
-/// its head: `Type` is erased and anything else is used any number of
-/// times. The class of a type decides this in `lang.md` 1.2, which the
-/// checker does not compute yet, so the head stands in for it.
+/// The mark a binder's type writes at its head, and the type to elaborate.
+/// A mark before `Type` is the class of the sort (`lang.md` 1.2), so the
+/// type is the whole `1 Type` and the binder is erased, as `T: Type` is.
+/// Otherwise `0 T` is erased, `1 T` is used once, and `* T` is read as `T`;
+/// a type with no mark is read by its head: `Type` is erased and anything
+/// else is used any number of times. The class of a type decides this in
+/// `lang.md` 1.2, which the checker does not compute yet, so the head stands
+/// in for it.
 pub fn written_prefix(ast: &Ast, ty: ExprId) -> (Mark, ExprId) {
-    let by_head = |ty: ExprId| match ast.expr(ty) {
-        Expr::Type => Mark::Erased,
-        _ => Mark::Many,
-    };
     match *ast.expr(ty) {
+        Expr::Type => (Mark::Erased, ty),
+        Expr::Marked { inner, .. } if matches!(ast.expr(inner), Expr::Type) => (Mark::Erased, ty),
         Expr::Marked {
             mark: AstMark::Zero,
             inner,
@@ -346,18 +347,32 @@ pub fn written_prefix(ast: &Ast, ty: ExprId) -> (Mark, ExprId) {
         Expr::Marked {
             mark: AstMark::Many,
             inner,
-        } => (by_head(inner), inner),
-        _ => (by_head(ty), ty),
+        } => (Mark::Many, inner),
+        _ => (Mark::Many, ty),
     }
 }
 
 /// The mark of a binder and the type to elaborate, from its written prefix.
-/// A key (`const` at the head of the type) and a default are not read yet,
-/// and say so (LUS9001).
+/// A key (`const` at the head of the type), a default, and `*` on a type
+/// that is not `Type` are not read yet, and say so (LUS9001): `*` states the
+/// class of the type, which the checker does not compute yet (`lang.md` 1.2).
 pub fn binder_prefix(ctx: &Ctx, binder: &AstBinder) -> Elab<(Mark, ExprId)> {
     let Some(ast) = ctx.ast() else {
         return Err(ElabError::Core(CoreError::BadId));
     };
+    if let Expr::Marked {
+        mark: AstMark::Many,
+        inner,
+    } = *ast.expr(binder.ty)
+        && !matches!(ast.expr(inner), Expr::Type)
+    {
+        let loc = ctx.expr_loc(binder.ty);
+        return Err(ElabError::not_implemented(
+            loc,
+            "`*` on a type that is not `Type`",
+            "E1a",
+        ));
+    }
     let (mark, ty) = written_prefix(ast, binder.ty);
     if let Expr::Const(_) = ast.expr(ty) {
         let loc = ctx.expr_loc(ty);
