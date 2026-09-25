@@ -9,8 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::signature::GlobalKind;
 use lus_diag::codes::{
-    BINDING_TAKES_MODULE_NAME, FORWARD_DECLARATION_HAS_NO_DEFINITION, NAME_DEFINED_TWICE,
-    NOT_BUILT_YET, PUB_DISAGREES,
+    Code, FORWARD_DECLARATION_HAS_NO_DEFINITION, NAME_DEFINED_TWICE, NOT_BUILT_YET, PUB_DISAGREES,
 };
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::{Loc, Span};
@@ -336,7 +335,7 @@ impl<'a> Collector<'a> {
         };
         let text = self.text(name.sym);
         let mut diag = Diagnostic::new(
-            BINDING_TAKES_MODULE_NAME,
+            Code(1001),
             self.at(name),
             format!("`{text}` is already the name of a module in this file"),
         )

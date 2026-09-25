@@ -224,7 +224,7 @@ pub fn module_as_value(ctx: &mut Ctx, name: Ident, target: ModuleId) -> ElabErro
     let module = ctx.session().name_of(target).to_string();
     let loc = ctx.loc_of_span(name.span);
     let mut diagnostic = Diagnostic::new(
-        codes::MODULE_USED_AS_VALUE,
+        codes::Code(1008),
         loc,
         format!("`{text}` is a module, not a value"),
     )
@@ -297,7 +297,7 @@ fn ambiguous(ctx: &mut Ctx, name: Ident, types: &[TypeConId]) -> ElabError {
         _ => format!("`{text}` is a constructor of more than one type here"),
     };
     ElabError::of(
-        Diagnostic::new(codes::AMBIGUOUS_CONSTRUCTOR, loc, message)
+        Diagnostic::new(codes::Code(2004), loc, message)
             .with_data("name", Data::str(text))
             .with_data(
                 "types",

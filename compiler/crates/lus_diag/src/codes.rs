@@ -2,8 +2,10 @@
 //!
 //! A code never changes and is never used again. The first digit is the phase:
 //! 0 syntax, 1 names and modules, 2 types, 3 holes, 4 usage, 5 recursion,
-//! 6 layout, 7 the kernel. The test at the end of this file reads the table of
-//! `lang.md` and is how the reference and the compiler stay in sync.
+//! 6 layout, 7 the kernel. A code the language no longer has is retired: it
+//! keeps its row in the table, marked retired, and no constant takes its
+//! number. The tests at the end of this file read the table of `lang.md` and
+//! are how the reference and the compiler stay in sync.
 
 use std::fmt;
 
@@ -37,18 +39,15 @@ codes! {
     STRING_NOT_CLOSED = 3, "a string is not closed";
     /// A backslash in a string that names no escape.
     UNKNOWN_ESCAPE = 4, "an unknown escape in a string";
-    /// A statement that this place does not take, such as `pub` in a block.
+    /// A statement that this place does not take, such as `pub` in a block or
+    /// in a pattern below the top level.
     STATEMENT_NOT_ALLOWED = 5, "a statement that is not allowed here";
-    /// An `import` that comes after a definition.
-    IMPORT_AFTER_DEFINITION = 6, "an import after a definition";
     /// Nesting that passes the depth the parser accepts.
     NESTING_TOO_DEEP = 7, "nesting is too deep";
-    /// A binding that takes a name an `import` made a module.
-    BINDING_TAKES_MODULE_NAME = 1001, "a binding takes the name of a module";
-    /// An imported module that no root holds.
-    MODULE_NOT_FOUND = 1002, "a module is not found";
-    /// Modules that import each other around a cycle.
-    IMPORT_CYCLE = 1003, "imports form a cycle";
+    /// A path from a root that ends in a folder or names no file.
+    MODULE_NOT_FOUND = 1002, "a path from a root reaches no file";
+    /// Modules that reach each other around a cycle.
+    IMPORT_CYCLE = 1003, "modules form a cycle";
     /// A name that is not in scope.
     UNKNOWN_NAME = 1004, "unknown name";
     /// A name of another module that is not `pub`.
@@ -57,34 +56,34 @@ codes! {
     FORWARD_DECLARATION_HAS_NO_DEFINITION = 1006, "a forward declaration has no definition";
     /// A name that two statements define.
     NAME_DEFINED_TWICE = 1007, "a name is defined twice";
-    /// A module name where a value belongs.
-    MODULE_USED_AS_VALUE = 1008, "a module is used as a value";
     /// A definition that is `pub` where its declaration is not, or the reverse.
     PUB_DISAGREES = 1009, "a definition and its forward declaration disagree on pub";
+    /// A module where a type is asked: a module has no type that can be written.
+    MODULE_WHERE_A_TYPE_IS_ASKED = 1010, "a module where a type is asked";
+    /// The type of a `pub` definition or constructor that mentions a private one.
+    PUB_SIGNATURE_MENTIONS_A_PRIVATE_NAME = 1011, "a `pub` signature mentions a private name";
+    /// A label after `function`, `type` or `loop` that nothing nested mentions.
+    LABEL_NEVER_MENTIONED = 1012, "a label is never mentioned";
+    /// Two roots of the command line with one name, or one directory named twice.
+    ROOTS_CLASH = 1013, "two roots with one name, or one directory under two names";
     /// A term whose type is not the one its place asks for.
     TYPE_MISMATCH = 2001, "type mismatch";
     /// A term whose type the elaborator could not work out.
     CANNOT_INFER = 2002, "cannot infer";
     /// A branch that an earlier branch already covers.
     UNREACHABLE_BRANCH = 2003, "unreachable branch";
-    /// A constructor that more than one type in scope has.
-    AMBIGUOUS_CONSTRUCTOR = 2004, "ambiguous constructor";
-    /// A constructor whose indices no rule of the `match` can decide.
-    CONSTRUCTOR_MAY_NOT_FIT = 2005, "cannot decide whether a constructor fits";
     /// Definitions whose universe levels need each other around a cycle.
     UNIVERSE_CYCLE = 2006, "universe levels form a cycle";
-    /// A field path on a permission whose value is still stored whole.
-    PATH_ON_STORED_PERMISSION = 2007, "a path on a permission whose stored value is not taken apart";
     /// A call with too few or too many positional arguments.
     WRONG_NUMBER_OF_ARGUMENTS = 2008, "wrong number of arguments";
-    /// An argument by name that names no implicit parameter of the callee.
-    NO_IMPLICIT_PARAMETER = 2009, "no implicit parameter of that name";
+    /// An argument by name that names no binder of the callee.
+    NO_IMPLICIT_PARAMETER = 2009, "no binder of that name";
     /// A call of something whose type is not a function type.
     NOT_A_FUNCTION = 2010, "a value that is not a function is called";
     /// A path on a value whose type has no field of that name.
     NO_SUCH_FIELD = 2011, "a value has no such field";
-    /// A block whose last statement is a binding and so has no value.
-    BLOCK_ENDS_WITH_BINDING = 2012, "a block does not end with an expression";
+    /// A block with no value where the place expects one.
+    BLOCK_ENDS_WITH_BINDING = 2012, "a block has no value, and one is expected here";
     /// A `match` on a value of a declared type, or of no inductive type.
     MATCH_WITHOUT_CONSTRUCTORS = 2013, "a match on a value whose type has no constructors to look at";
     /// A constructor that fits the scrutinee and that no branch takes.
@@ -93,46 +92,109 @@ codes! {
     U64_LITERAL_DOES_NOT_FIT = 2015, "a u64 literal does not fit";
     /// An operator in a type, or a `/` by something other than `2`.
     OPERATOR_CANNOT_BE_USED_HERE = 2016, "an operator cannot be used here";
+    /// A declared type or former that writes bare `Type` and not its class.
+    DECLARATION_WRITES_BARE_TYPE = 2017, "a declaration writes bare `Type`";
+    /// A mark, a lend or `const` that does not fit its type, repeats what the
+    /// type says, or stands inside a larger type.
+    PREFIX_DOES_NOT_FIT = 2018, "a prefix that does not fit, says nothing, or stands inside a larger type";
+    /// A type given to a binder of `* Type` or `1 Type` that is not of that
+    /// class, or a `Ptr(T, static)` over a `T` that is not `*`.
+    CLASS_ARGUMENT_DOES_NOT_FIT = 2019, "a class argument does not fit";
+    /// An entry of a call or a pattern that is missing, out of order, or
+    /// written by name where the callee asks a position, or the reverse.
+    ENTRY_NOT_WRITTEN_AS_ASKED = 2020, "an entry is not written as the callee asks";
+    /// A `_` where a value runs.
+    HOLE_IN_A_RUNTIME_POSITION = 2021, "a hole in a runtime position";
+    /// A default on a binder that runs and is not a key, or a default that
+    /// does not fit at a call.
+    DEFAULT_THE_CALL_CANNOT_LEAVE_OUT = 2022, "a default on a binder the call cannot leave out";
+    /// A tuple type, a list of binders, where a tuple value is expected.
+    TUPLE_TYPE_WHERE_A_VALUE_IS_EXPECTED = 2023, "a tuple type where a value is expected";
+    /// A `.name` that is no constructor of the type the place gives.
+    UNKNOWN_CONSTRUCTOR = 2024, "an unknown constructor";
+    /// A `.name` where nothing gives the type.
+    CONSTRUCTOR_WITH_NOTHING_TO_GIVE_ITS_TYPE = 2025, "a constructor with nothing to give its type";
+    /// A `_` or a name as a whole branch that covers exactly one constructor.
+    CATCH_ALL_OF_ONE_CONSTRUCTOR = 2026, "a catch-all that covers one constructor";
+    /// A block with a value where none is expected, or a binding of a call
+    /// that has none.
+    BLOCK_HAS_A_VALUE = 2027, "a block has a value, and none is expected here";
+    /// A term of runtime code that mentions no runtime variable and is not a
+    /// value form, written without `const`.
+    CLOSED_COMPUTATION_WITHOUT_CONST = 2028, "a closed computation without `const`";
+    /// A `const` whose term does not reduce to a value form.
+    CONST_IS_STUCK = 2029, "a `const` is stuck";
+    /// A key given a term that mentions a runtime variable.
+    KEY_NOT_CLOSED = 2030, "a key given a term that is not closed";
+    /// A declared or top-level value whose type is of class `1`.
+    TOP_LEVEL_VALUE_OF_CLASS_ONE = 2031, "a declared or top-level value of class `1`";
     /// An arithmetic goal that section 3.1 could not close.
     ARITHMETIC_HOLE_FAILS = 3001, "an arithmetic hole fails";
     /// An equality goal that section 3.2 could not close.
     EQUALITY_HOLE_FAILS = 3002, "an equality hole fails";
     /// A type that carries a size where `NoSize` is asked for.
     NO_SIZE_FAILS = 3003, "`NoSize` fails";
-    /// A recursion whose measure the checker could not find.
-    CANNOT_INFER_MEASURE = 3004, "cannot infer the measure";
-    /// A binding used more or fewer times than its mark allows.
-    USAGE_DOES_NOT_MATCH = 4001, "usage of `name` does not match its binder";
-    /// A runtime mention of a definition that only works erased, or of an
-    /// axiom that is not free at runtime.
-    ERASED_DEFINITION_USED_AT_RUNTIME = 4002, "an erased definition or an axiom is used at runtime";
+    /// A variable used more or fewer times than the class of its type allows.
+    USAGE_DOES_NOT_MATCH = 4001, "usage of `name` does not match its type";
+    /// A runtime mention of a definition that only works erased, or of a
+    /// `0 function` that is not free at runtime.
+    ERASED_DEFINITION_USED_AT_RUNTIME = 4002, "an erased definition is used at runtime";
     /// A `match` that runs on a value that is not there to look at.
     RUNTIME_MATCH_ON_ERASED_VALUE = 4003, "a runtime match on an erased value";
+    /// A lambda or a local function whose body mentions a runtime variable
+    /// from outside it.
+    CAPTURES_A_RUNTIME_VARIABLE = 4004, "a lambda or a local function captures a runtime variable";
+    /// A read of a cell whose content is `.Uninit`, or not known to be full.
+    CELL_NOT_FULL = 4005, "a read of a cell that is not full";
+    /// A cell that holds a value of class `1` where it dies, at `}` or at `free`.
+    CELL_CANNOT_DIE = 4006, "a cell that cannot die";
+    /// A write to a field that the type of a later field mentions.
+    WRITE_BREAKS_A_LATER_FIELD = 4007, "a write that breaks a later field";
+    /// Two indices of one array that the checker decides neither equal nor apart.
+    INDICES_NEITHER_EQUAL_NOR_APART = 4008, "two indices neither equal nor apart";
+    /// A lend at a call that the parameter does not ask for, or two lends of
+    /// one cell in one call.
+    LEND_DOES_NOT_MATCH = 4009, "a lend at a call does not match the parameter";
+    /// A write to a `ref`, a move out of one, or a consume of one.
+    READER_WRITTEN_MOVED_OR_CONSUMED = 4010, "a reader is written, moved out of, or consumed";
+    /// A `mut` whose cell at its end does not hold the promised type, or holds
+    /// a content that is not known.
+    MUT_LEAVES_WHAT_IT_DID_NOT_PROMISE = 4011, "a `mut` leaves with a content it did not promise";
+    /// A cell written, moved, consumed or freed while a lend of it is alive.
+    CELL_USED_WHILE_LENT = 4012, "a cell is used while it is lent";
+    /// A `Ptr(T, stack)` or a lend of a local stored, returned, made a loop
+    /// state or passed to a tail call.
+    LEAVES_ITS_FRAME = 4013, "a stack address or a lend of a local leaves its frame";
+    /// An `alloca` whose block is a loop body.
+    ALLOCA_IN_A_LOOP = 4014, "`alloca` inside a loop body";
+    /// A `ref` or a `mut` on something that is not a cell of a kind it can lend.
+    LEND_OF_NO_CELL = 4015, "a lend of something that is not a cell of the right kind";
+    /// A `mut T -> U` whose `U` has another layout than `T`.
+    MUT_TYPE_DOES_NOT_FIT = 4016, "the `U` of a `mut` does not fit the cell";
     /// A recursive call that no argument makes smaller.
     RECURSION_NOT_STRUCTURAL = 5001, "recursion is not structural";
-    /// A use of the loop name that something runs after.
-    LOOP_NAME_NOT_IN_TAIL_POSITION = 5002, "the loop name is not in tail position";
+    /// A call to a loop that something runs after.
+    LOOP_NAME_NOT_IN_TAIL_POSITION = 5002, "a call to a loop is not in tail position";
     /// A value from an `unbounded` loop in a place that is erased.
     MAY_NOT_END_IN_ERASED_POSITION = 5003, "something that may not end is in an erased position";
     /// A `type` with a field that holds the type itself to the left of an arrow.
     TYPE_NOT_STRICTLY_POSITIVE = 5004, "a type mentions itself where it is not strictly positive";
-    /// An `axiom` whose type carries a value that has a size.
-    AXIOM_HANDLES_A_VALUE_WITH_A_SIZE = 6001, "an axiom handles a value with a size";
+    /// A recursion that is not structural and for which no measure of the list
+    /// goes down.
+    CANNOT_PROVE_THAT_IT_ENDS = 5005, "cannot prove that it ends";
+    /// A `0 function` declaration written to run, whose runtime binder or
+    /// result has a size.
+    AXIOM_HANDLES_A_VALUE_WITH_A_SIZE = 6001, "a `0 function` written to run handles a value with a size";
     /// A binder that stays at runtime and whose type has no layout.
     RUNTIME_BINDER_HAS_NO_LAYOUT = 6002, "a runtime binder has no layout";
-    /// A recursive call whose lambda type grows at every turn.
-    RECURSIVE_CALL_NEEDS_A_NEW_LAMBDA_TYPE = 6003, "a recursive call needs a new lambda type at every turn";
     /// A definition whose call to itself asks for an instance that holds the
     /// one being built, so monomorphization would not end.
     DEFINITION_CALLS_ITSELF_AT_A_LARGER_TYPE = 6004, "a definition calls itself at a larger type";
-    /// A `main` whose type is not `function (1 world: World) -> World`.
+    /// A `main` whose type is not `function (host: ref Host)`.
     MAIN_HAS_THE_WRONG_TYPE = 6005, "`main` has the wrong type";
     /// An `extern` symbol that two declarations, or two instances of one
     /// generic declaration, give different C types.
     EXTERN_SYMBOL_HAS_TWO_C_TYPES = 6006, "an `extern` symbol has two C types";
-    /// A lambda with runtime captures, or a parameter of function type, put
-    /// in a field, a result or a loop state, where only a code address fits.
-    FUNCTION_VALUE_WITH_CAPTURES_STORED = 6007, "a function value with captures is stored or returned";
     /// A definition the checker accepted and the kernel, the second checker
     /// over the core, refused. It is a bug in the compiler.
     KERNEL_REFUSES_A_DEFINITION = 7001, "the kernel refuses a definition the checker accepted";
@@ -142,11 +204,31 @@ codes! {
     TERM_TOO_DEEP = 9002, "a term is too deep for the checker";
     /// The compiler found its own data wrong.
     INTERNAL_ERROR = 9003, "an error inside the compiler";
+    /// A `ref const e` whose content is not a string literal, which the
+    /// backend cannot emit as constant data yet.
+    REF_CONST_HAS_NO_EMITTER = 9004, "`ref const` of this content has no emitter yet";
+    /// A `const` whose evaluation passed the step limit of the checker.
+    CONST_EVALUATION_CUT_SHORT = 9005, "the evaluation of a `const` was cut short";
+    /// A goal on the content of an array whose normalization split on more
+    /// undecided equalities of indices than the checker takes.
+    CONTENT_SPLIT_TOO_OFTEN = 9006, "a content split more than eight times";
 }
 
+/// The numbers of the codes the language no longer has. Each keeps its row
+/// in the table of `lang.md` section 8, marked retired, and no constant may
+/// take its number again.
+pub const RETIRED: &[u16] = &[6, 1001, 1008, 2004, 2005, 2007, 3004, 6003, 6007];
+
+/// The "Error" column of the row of a retired code.
+const RETIRED_TITLE: &str = "retired";
+
 /// What the code is called: the "Error" column of `lang.md` section 8, word
-/// for word. A code with no row gives `unknown error`.
+/// for word. A retired code gives `retired`, and a code with no row gives
+/// `unknown error`.
 pub fn title(code: Code) -> &'static str {
+    if RETIRED.contains(&code.0) {
+        return RETIRED_TITLE;
+    }
     match TABLE.binary_search_by_key(&code, |(found, _)| *found) {
         Ok(at) => TABLE.get(at).map_or("unknown error", |(_, title)| *title),
         Err(_) => "unknown error",
@@ -201,8 +283,8 @@ mod tests {
         assert_eq!(Code(6003).to_string(), "LUS6003");
         assert_eq!(MAIN_HAS_THE_WRONG_TYPE.to_string(), "LUS6005");
         assert_eq!(EXTERN_SYMBOL_HAS_TWO_C_TYPES.to_string(), "LUS6006");
-        assert_eq!(FUNCTION_VALUE_WITH_CAPTURES_STORED.to_string(), "LUS6007");
         assert_eq!(KERNEL_REFUSES_A_DEFINITION.to_string(), "LUS7001");
+        assert_eq!(CONTENT_SPLIT_TOO_OFTEN.to_string(), "LUS9006");
     }
 
     #[test]
@@ -214,11 +296,22 @@ mod tests {
             "a definition calls itself at a larger type"
         );
         assert_eq!(title(MAIN_HAS_THE_WRONG_TYPE), "`main` has the wrong type");
+        assert_eq!(
+            title(CELL_USED_WHILE_LENT),
+            "a cell is used while it is lent"
+        );
     }
 
     #[test]
     fn a_code_with_no_row_has_no_title() {
         assert_eq!(title(Code(9999)), "unknown error");
+    }
+
+    #[test]
+    fn a_retired_code_is_called_retired() {
+        for number in RETIRED {
+            assert_eq!(title(Code(*number)), "retired", "{}", Code(*number));
+        }
     }
 
     #[test]
@@ -234,7 +327,26 @@ mod tests {
     }
 
     #[test]
-    fn the_section_ten_table_is_read() {
+    fn the_retired_list_is_sorted_and_has_no_repeat() {
+        for pair in RETIRED.windows(2) {
+            if let [before, after] = pair {
+                assert!(before < after, "{before} comes before {after}");
+            }
+        }
+    }
+
+    #[test]
+    fn no_constant_takes_a_retired_number() {
+        for (code, title) in TABLE {
+            assert!(
+                !RETIRED.contains(&code.0),
+                "{code} is retired and has a constant again, titled {title:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_section_eight_table_is_read() {
         let rows = rows_of_lang_md();
         assert!(rows.len() > 20, "found {} rows", rows.len());
         assert_eq!(rows.first().map(|(code, _)| code.as_str()), Some("LUS0001"));
@@ -250,6 +362,13 @@ mod tests {
             let Some(number) = number_of(&code) else {
                 panic!("{code} is not a code");
             };
+            if RETIRED.contains(&number) {
+                assert_eq!(
+                    expected, RETIRED_TITLE,
+                    "{code} is retired and its row in lang.md is not marked so"
+                );
+                continue;
+            }
             // Whoever adds a row to lang.md adds its constant here, in the same
             // commit, so a code can never exist in the reference alone.
             let Some(found) = ours.get(&Code(number)) else {
@@ -272,6 +391,22 @@ mod tests {
             assert!(
                 rows.contains_key(&code.0),
                 "{code} has a constant and no row in lang.md section 8"
+            );
+        }
+    }
+
+    #[test]
+    fn every_retired_code_keeps_its_row_in_lang_md() {
+        let rows: BTreeMap<u16, String> = rows_of_lang_md()
+            .into_iter()
+            .filter_map(|(code, title)| Some((number_of(&code)?, title)))
+            .collect();
+        for number in RETIRED {
+            assert_eq!(
+                rows.get(number).map(String::as_str),
+                Some(RETIRED_TITLE),
+                "{} is retired and has no row marked retired in lang.md section 8",
+                Code(*number)
             );
         }
     }

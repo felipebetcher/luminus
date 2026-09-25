@@ -1211,7 +1211,7 @@ fn may_not_fit(
     let equation = format!("`{left}` = `{right}`");
     ElabError::of(
         Diagnostic::new(
-            codes::CONSTRUCTOR_MAY_NOT_FIT,
+            codes::Code(2005),
             loc,
             format!(
                 "the checker cannot decide whether `{name}` fits: no rule settles {equation}; \

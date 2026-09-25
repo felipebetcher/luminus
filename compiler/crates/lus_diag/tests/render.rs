@@ -172,14 +172,17 @@ fn two_data_fields_of_every_shape() {
 
 #[test]
 fn a_diagnostic_with_notes() {
-    let (sources, file) = source("std/note.lus", "import a;\nx = 1;\nimport b;\n");
+    let (sources, file) = source("std/note.lus", "x = 1;\ny = 2;\nx = 3;\n");
     let diag = Diagnostic::new(
-        codes::IMPORT_AFTER_DEFINITION,
-        Loc::new(file, Span::new(17, 26)),
+        codes::NAME_DEFINED_TWICE,
+        Loc::new(file, Span::new(14, 20)),
         String::new(),
     )
-    .with_note(Loc::new(file, Span::new(10, 16)), "the first definition")
-    .with_note(Loc::new(file, Span::new(0, 9)), "the imports start here");
+    .with_note(Loc::new(file, Span::new(0, 6)), "the first definition")
+    .with_note(
+        Loc::new(file, Span::new(7, 13)),
+        "another name between the two",
+    );
     lus_testkit::snapshot(
         &snapshot_path("text_note.txt"),
         &render_text(&diag, &sources),

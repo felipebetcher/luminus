@@ -1,4 +1,4 @@
-error[LUS1003]: imports form a cycle: `case.last` imports `case.main`, which reaches it again
+error[LUS1003]: modules form a cycle: `case.last` imports `case.main`, which reaches it again
  --> compiler/tests/modules/fail/cycle_of_three/last.lus:3:1
   |
 3 | main = case.main;   //~ ERROR LUS1003

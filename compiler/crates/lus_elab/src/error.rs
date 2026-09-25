@@ -506,8 +506,8 @@ pub fn cannot_infer_measure(loc: Loc, tried: &[RuledOut]) -> ElabError {
              candidates goes down at every call"
         ),
     };
-    let mut made = Diagnostic::new(codes::CANNOT_INFER_MEASURE, loc, message)
-        .with_data("tried", Data::List(list));
+    let mut made =
+        Diagnostic::new(codes::Code(3004), loc, message).with_data("tried", Data::List(list));
     if tried.is_empty() {
         made = made.with_note(
             loc,

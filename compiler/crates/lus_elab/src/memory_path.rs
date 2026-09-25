@@ -280,7 +280,7 @@ fn not_taken_apart(
     let binding = binding_to_write(ctx, cell, fields);
     ElabError::of(
         Diagnostic::new(
-            codes::PATH_ON_STORED_PERMISSION,
+            codes::Code(2007),
             loc,
             format!("this permission holds `{state}`: take the value apart first"),
         )
