@@ -5,9 +5,11 @@
 //! target and a symbol, how each parameter and the result are written, and the
 //! emitter follows the answer.
 //!
-//! What crosses: a leaf (`I64`, `Ptr`, a variant with no field as a word),
-//! `Int`, a struct, and a variant with fields, which crosses as the struct of
-//! lang.md 5: the tag word, then the payload. Every leaf is 8 bytes today, so
+//! What crosses: a leaf (`I64`, `Ptr`, a variant with no field as a word, a
+//! niche variant as its address), `Int`, a struct, and a variant with fields,
+//! which crosses as the struct of lang.md 5: the tag word, then the payload.
+//! An array inside a struct is its elements one after the other, which is
+//! what C makes of `T a[n]` in a struct. Every leaf is 8 bytes today, so
 //! every size here is a multiple of 8. A struct of size 0 does not cross,
 //! because C has no empty struct.
 //!
@@ -254,7 +256,8 @@ pub fn crossing(program: &Program, layouts: &Layouts, ctype: CType) -> Result<Cr
                 .variant(id)
                 .ok_or_else(|| AbiError::Broken(format!("no variant has the id {}", id.index())))?;
             let size = variant_size(layouts, id, &def.name)?;
-            if def.ctors.iter().all(|ctor| ctor.fields.is_empty()) {
+            // A niche is its address, and C sees a pointer that may be null.
+            if def.niche().is_some() || def.ctors.iter().all(|ctor| ctor.fields.is_empty()) {
                 // A variant with no field is the word its tag is.
                 return Ok(direct(size));
             }
@@ -376,6 +379,35 @@ enum Part {
     Leaf(Ty, u64),
     /// One struct at a byte offset.
     Struct(LayoutId, u64),
+    /// One array at a byte offset.
+    Array(Lay, u64, u64),
+}
+
+/// The elements of an array at a byte offset, each with the byte it sits at,
+/// in order. An array of more elements than the walk visits is refused before
+/// anything is made of it.
+fn array_elements(
+    layouts: &Layouts,
+    of: &Lay,
+    count: u64,
+    base: u64,
+) -> Result<Vec<(Lay, u64)>, AbiError> {
+    if count > MOST_PARTS as u64 {
+        return Err(too_many());
+    }
+    let size = layouts
+        .of_lay(of)
+        .ok_or_else(|| AbiError::Broken("an array holds what has no layout".to_string()))?
+        .size;
+    let mut found = Vec::with_capacity(count as usize);
+    for index in 0..count {
+        let at = index
+            .checked_mul(size)
+            .and_then(|inside| base.checked_add(inside))
+            .ok_or_else(past)?;
+        found.push((of.clone(), at));
+    }
+    Ok(found)
 }
 
 /// Where every leaf of a struct sits, in the order the struct declares them,
@@ -399,18 +431,37 @@ fn leaf_places(
             Part::Struct(id, offset) => {
                 let mut kids = Vec::new();
                 for (field, at) in struct_fields(program, layouts, id, offset)? {
-                    kids.push(match field {
-                        Lay::Leaf(ty) => Part::Leaf(ty, at),
-                        Lay::Struct(id) => Part::Struct(id, at),
-                    });
+                    kids.push(part_of(field, at));
                 }
                 // The stack takes the last field first, so the fields come out
                 // in the order they are declared.
                 stack.extend(kids.into_iter().rev());
             }
+            Part::Array(of, count, offset) => {
+                let kids = array_elements(layouts, &of, count, offset)?;
+                stack.extend(kids.into_iter().rev().map(|(lay, at)| part_of(lay, at)));
+            }
         }
     }
     Ok(found)
+}
+
+/// A field of a struct, as a part of the walk over the leaves.
+fn part_of(field: Lay, at: u64) -> Part {
+    match field {
+        Lay::Leaf(ty) => Part::Leaf(ty, at),
+        Lay::Struct(id) => Part::Struct(id, at),
+        Lay::Array { of, count } => Part::Array(*of, count, at),
+    }
+}
+
+/// A field of a struct, as a part of the walk over the scalars.
+fn scalar_of(field: Lay, at: u64) -> Scalar {
+    match field {
+        Lay::Leaf(ty) => Scalar::Leaf(ty, at),
+        Lay::Struct(id) => Scalar::Struct(id, at),
+        Lay::Array { of, count } => Scalar::Array(*of, count, at),
+    }
 }
 
 /// The fields of one struct with the byte each of them sits at, the ones that
@@ -444,7 +495,7 @@ fn struct_fields(
         })?;
         let at = base.checked_add(inside).ok_or_else(past)?;
         let holds = layouts
-            .of_lay(*field)
+            .of_lay(field)
             .ok_or_else(|| {
                 AbiError::Broken(format!(
                     "the field {number} of the struct `{}` has no layout",
@@ -455,7 +506,7 @@ fn struct_fields(
         if holds == 0 {
             continue;
         }
-        found.push((*field, at));
+        found.push((field.clone(), at));
     }
     Ok(found)
 }
@@ -468,6 +519,8 @@ enum Scalar {
     Leaf(Ty, u64),
     /// One struct at a byte offset.
     Struct(LayoutId, u64),
+    /// One array at a byte offset.
+    Array(Lay, u64, u64),
 }
 
 /// Every scalar one C type holds, with the byte it sits at and the LLVM type
@@ -507,12 +560,13 @@ fn scalar_parts(
             Scalar::Struct(id, offset) => {
                 let mut kids = Vec::new();
                 for (field, at) in struct_fields(program, layouts, id, offset)? {
-                    kids.push(match field {
-                        Lay::Leaf(ty) => Scalar::Leaf(ty, at),
-                        Lay::Struct(id) => Scalar::Struct(id, at),
-                    });
+                    kids.push(scalar_of(field, at));
                 }
                 stack.extend(kids.into_iter().rev());
+            }
+            Scalar::Array(of, count, offset) => {
+                let kids = array_elements(layouts, &of, count, offset)?;
+                stack.extend(kids.into_iter().rev().map(|(lay, at)| scalar_of(lay, at)));
             }
         }
     }
@@ -533,6 +587,10 @@ fn variant_parts(
     let layout = layouts
         .of_variant(id)
         .ok_or_else(|| AbiError::Broken(format!("the variant `{}` has no layout", def.name)))?;
+    // A niche has no tag: it is the one address.
+    if layout.niche.is_some() {
+        return Ok(vec![Scalar::Leaf(Ty::Ptr, base)]);
+    }
     let mut found = vec![Scalar::Tag(
         base.checked_add(layout.tag_offset).ok_or_else(past)?,
     )];

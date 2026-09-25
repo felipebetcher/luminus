@@ -10,6 +10,12 @@
 //! that moves one, so a `const`, a `null`, a string, a code address, a `sizeof`
 //! and a `make` are operands: [`constants`] gives each of them its text once,
 //! and every use writes that text.
+//!
+//! A `slot` is an `alloca` of the entry block, so it lives for the call. An
+//! `alloca` of the RIR is a dynamic `alloca` where it stands; the block it
+//! stands in saves the stack pointer before the first one, and every edge that
+//! leaves the blocks that block dominates, or comes back to it, restores it.
+//! The verifier keeps every address of such an array inside those blocks.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -33,9 +39,10 @@ use crate::llvm::ty::{
 use crate::llvm::variant::{fields_of, make_operands, slots_of};
 use crate::llvm::{EmitError, EmitOptions};
 use crate::rir::build::is_name;
+use crate::rir::verify::{Dominators, successors};
 use crate::rir::{
-    Block, BlockId, CArg, CType, End, FuncId, Function, Inst, Op, Program, Symbol, SymbolId, Ty,
-    ValueId, VariantId,
+    Block, BlockId, CArg, CType, End, FuncId, Function, Inst, Lay, Op, Program, Symbol, SymbolId,
+    Ty, ValueId, VariantId,
 };
 
 /// What the module gathers while its functions are written: everything that is
@@ -237,6 +244,12 @@ struct Func<'a> {
     /// The label being written: the block, or the last one a load or a store of
     /// a variant opened.
     here: String,
+    /// The blocks that make an array on the stack, by number.
+    saves: BTreeSet<usize>,
+    /// The dominators of the blocks, which say where the stack is restored.
+    dom: Dominators,
+    /// True once the block being written has saved the stack pointer.
+    saved: bool,
 }
 
 impl<'a> Func<'a> {
@@ -277,6 +290,39 @@ impl<'a> Func<'a> {
         // entry block for the same reason, so it is made here too. It comes
         // after the landings, so a function with no such call keeps its names.
         let places = places(program, layouts, function, &mut names, &mut allocas);
+        // A slot lives for the call, so it is an `alloca` of the entry block
+        // too, and its address is the value itself.
+        for block in &function.blocks {
+            for inst in &block.insts {
+                if let Op::Slot(lay) = &inst.op {
+                    let [value] = inst.results.as_slice() else {
+                        return Err(EmitError::Broken(format!(
+                            "in `{}`: a slot defines one value and {} are named",
+                            function.name,
+                            inst.results.len()
+                        )));
+                    };
+                    allocas.push(format!(
+                        "  %v{} = {}",
+                        value.index(),
+                        stack_array(layouts, lay, None, &function.name)?
+                    ));
+                }
+            }
+        }
+        let saves: BTreeSet<usize> = function
+            .blocks
+            .iter()
+            .enumerate()
+            .filter(|(_, block)| {
+                block
+                    .insts
+                    .iter()
+                    .any(|inst| matches!(inst.op, Op::Alloca { .. }))
+            })
+            .map(|(index, _)| index)
+            .collect();
+        let dom = Dominators::of(&successors(function));
         Ok(Func {
             program,
             layouts,
@@ -295,6 +341,9 @@ impl<'a> Func<'a> {
             collected,
             at: 0,
             here: "b0".to_string(),
+            saves,
+            dom,
+            saved: false,
         })
     }
 
@@ -370,6 +419,7 @@ impl<'a> Func<'a> {
     fn block(&mut self, out: &mut String, index: usize, block: &Block) -> Result<(), EmitError> {
         let _ = writeln!(out, "b{index}:");
         self.here = format!("b{index}");
+        self.saved = false;
         if index == 0 {
             for line in &self.allocas {
                 let _ = writeln!(out, "{line}");
@@ -556,7 +606,7 @@ impl<'a> Func<'a> {
                 self.wants(*index, Ty::I64, "elemaddr")?;
                 let size = self
                     .layouts
-                    .of_lay(*of)
+                    .of_lay(of)
                     .ok_or_else(|| self.broken("this elemaddr is of nothing the program has"))?
                     .size;
                 let base = self.operand(*base)?;
@@ -570,8 +620,31 @@ impl<'a> Func<'a> {
                 ));
                 Ok(())
             }
-            Op::Load { from, ty } => self.load(out, number, inst, *from, *ty),
-            Op::Store { to, value } => self.store(out, number, inst, *to, *value),
+            Op::Load { from, ty, volatile } => self.load(out, number, inst, *from, *ty, *volatile),
+            Op::Store {
+                to,
+                value,
+                volatile,
+            } => self.store(out, number, inst, (*to, *value), *volatile),
+            // The entry block made it.
+            Op::Slot(_) => self.one_result(inst).map(|_| ()),
+            Op::Alloca { of, count } => {
+                let result = self.one_result(inst)?;
+                self.wants(*count, Ty::I64, "alloca")?;
+                if !self.saved {
+                    self.saved = true;
+                    self.collected.intrinsics.add(Intrinsic::StackSave);
+                    let _ = writeln!(
+                        out,
+                        "  {} = call ptr @llvm.stacksave.p0()",
+                        save_name(self.at)
+                    );
+                }
+                let count = self.operand(*count)?;
+                let line = stack_array(self.layouts, of, Some(&count), &self.function.name)?;
+                let _ = writeln!(out, "  %v{result} = {line}");
+                Ok(())
+            }
             Op::Call { func, args } => self.call(out, inst, *func, args),
             Op::CallCode {
                 code,
@@ -714,6 +787,7 @@ impl<'a> Func<'a> {
         inst: &Inst,
         from: ValueId,
         ty: Ty,
+        volatile: bool,
     ) -> Result<(), EmitError> {
         let result = self.one_result_value(inst)?;
         self.wants(from, Ty::Ptr, "load")?;
@@ -727,7 +801,7 @@ impl<'a> Func<'a> {
         let into = self.names_of(result)?;
         let path = format!("b{}.i{number}", self.at);
         let here = self.here.clone();
-        let mut mem = Mem::new(self.program, self.layouts, &mut self.names);
+        let mut mem = Mem::new(self.program, self.layouts, &mut self.names).volatile(volatile);
         let end = mem.load(
             out,
             Step {
@@ -751,8 +825,8 @@ impl<'a> Func<'a> {
         out: &mut String,
         number: usize,
         inst: &Inst,
-        to: ValueId,
-        value: ValueId,
+        (to, value): (ValueId, ValueId),
+        volatile: bool,
     ) -> Result<(), EmitError> {
         if !inst.results.is_empty() {
             return Err(self.broken(format!(
@@ -766,7 +840,7 @@ impl<'a> Func<'a> {
         let values = self.operands(value)?;
         let path = format!("b{}.i{number}", self.at);
         let here = self.here.clone();
-        let mut mem = Mem::new(self.program, self.layouts, &mut self.names);
+        let mut mem = Mem::new(self.program, self.layouts, &mut self.names).volatile(volatile);
         let end = mem.store(
             out,
             Step {
@@ -1164,6 +1238,7 @@ impl<'a> Func<'a> {
                 // The arguments are written in the `phi`s of the block they go
                 // to; here they are only checked.
                 self.check_args(&format!("the jump to b{target}"), args, &params)?;
+                self.restore(out, index, target as usize);
                 let _ = writeln!(out, "  br label %b{target}");
                 Ok(())
             }
@@ -1197,6 +1272,7 @@ impl<'a> Func<'a> {
         };
         let def = variant_def(self.program, id)?;
         let slots = slots_of(self.program, id)?;
+        let niche = slots.niche();
         let mut targets: Vec<Option<u32>> = vec![None; def.ctors.len()];
         for (ctor, block) in arms {
             let number = self.block_number(*block)?;
@@ -1222,12 +1298,15 @@ impl<'a> Func<'a> {
         for (number, target) in targets.iter().enumerate() {
             let ctor = u32::try_from(number).unwrap_or(u32::MAX);
             let holds = def.ctor(ctor).is_some_and(|ctor| !ctor.fields.is_empty());
+            // An arm that restores the stack does it in an edge block of its
+            // own, which the other arms do not pass through.
+            let restores = target.is_some_and(|block| self.restores(index, block as usize));
             match target {
                 None => {
                     needed = true;
                     labels.push(missing.clone());
                 }
-                Some(block) if holds => {
+                Some(block) if holds || restores => {
                     arm_blocks.push((ctor, *block));
                     labels.push(arm_label(index, ctor));
                 }
@@ -1235,7 +1314,25 @@ impl<'a> Func<'a> {
             }
         }
         let value = self.operand_at(on, 0)?;
-        if slots.tag() == "i1" {
+        if let Some(full) = niche {
+            // Null is the constructor that holds nothing, and the other one
+            // holds the address itself.
+            let empty = 1 - full.min(1);
+            let test = self.names.take();
+            let _ = writeln!(out, "  {test} = icmp eq ptr {value}, null");
+            let pick = |ctor: u32| {
+                labels
+                    .get(ctor as usize)
+                    .cloned()
+                    .unwrap_or_else(|| missing.clone())
+            };
+            let _ = writeln!(
+                out,
+                "  br i1 {test}, label %{}, label %{}",
+                pick(empty),
+                pick(full)
+            );
+        } else if slots.tag() == "i1" {
             let on_true = labels.get(1).cloned().unwrap_or_else(|| missing.clone());
             let on_false = labels.first().cloned().unwrap_or_else(|| missing.clone());
             let _ = writeln!(out, "  br i1 {value}, label %{on_true}, label %{on_false}");
@@ -1252,6 +1349,7 @@ impl<'a> Func<'a> {
         }
         for (ctor, block) in arm_blocks {
             let _ = writeln!(out, "{}:", arm_label(index, ctor));
+            self.restore(out, index, block as usize);
             let _ = writeln!(out, "  br label %b{block}");
         }
         if needed {
@@ -1367,6 +1465,46 @@ impl<'a> Func<'a> {
             let _ = writeln!(out, "  ret {} {temporary}", call.ret);
         }
         Ok(())
+    }
+
+    /// The block whose saved stack pointer an edge from one block to another
+    /// restores, when it restores one: the outermost block that makes an
+    /// array on the stack, dominates where the edge leaves, and does not
+    /// strictly dominate where it goes. Those blocks all dominate the one the
+    /// edge leaves, so they are a chain, and restoring the outermost frees
+    /// every array of the chain.
+    fn restore_of(&self, from: usize, to: usize) -> Option<usize> {
+        let mut found: Option<usize> = None;
+        for &block in &self.saves {
+            let leaves =
+                self.dom.dominates(block, from) && (block == to || !self.dom.dominates(block, to));
+            if !leaves {
+                continue;
+            }
+            found = match found {
+                Some(outer) if self.dom.dominates(outer, block) => Some(outer),
+                _ => Some(block),
+            };
+        }
+        found
+    }
+
+    /// True when the edge from one block to another restores the stack.
+    fn restores(&self, from: usize, to: usize) -> bool {
+        self.restore_of(from, to).is_some()
+    }
+
+    /// Restores the stack pointer on the edge from one block to another, when
+    /// that edge leaves an array on the stack behind.
+    fn restore(&mut self, out: &mut String, from: usize, to: usize) {
+        if let Some(block) = self.restore_of(from, to) {
+            self.collected.intrinsics.add(Intrinsic::StackRestore);
+            let _ = writeln!(
+                out,
+                "  call void @llvm.stackrestore.p0(ptr {})",
+                save_name(block)
+            );
+        }
     }
 
     /// A place a proof says control never gets to. Without the proof the
@@ -1805,6 +1943,34 @@ impl<'a> Func<'a> {
     }
 }
 
+/// The name of the stack pointer a block saves before its first `alloca`.
+fn save_name(block: usize) -> String {
+    format!("%stack.b{block}")
+}
+
+/// An `alloca` of a place, as bytes with the alignment of what it holds: one
+/// of it for a `slot`, `count` of it for an array on the stack.
+fn stack_array(
+    layouts: &Layouts,
+    lay: &Lay,
+    count: Option<&str>,
+    function: &str,
+) -> Result<String, EmitError> {
+    let found = layouts.of_lay(lay).ok_or_else(|| {
+        EmitError::Broken(format!(
+            "in `{function}`: a place on the stack is of nothing the program has"
+        ))
+    })?;
+    let many = match count {
+        Some(count) => format!(", i64 {count}"),
+        None => String::new(),
+    };
+    Ok(format!(
+        "alloca [{} x i8]{many}, align {}",
+        found.size, found.align
+    ))
+}
+
 /// The names a value is bound to: `%vN` when it is one scalar, `%vN.0` and the
 /// rest when it is several.
 fn names_for(value: ValueId, count: usize) -> Vec<String> {
@@ -1999,7 +2165,7 @@ fn constants(
                     Constant::Fixed(vec![format!("@f.{}", callee.name)])
                 }
                 Op::SizeOf(lay) => {
-                    let size = layouts.of_lay(*lay).ok_or_else(|| {
+                    let size = layouts.of_lay(lay).ok_or_else(|| {
                         broken("this sizeof is of nothing the program has".into())
                     })?;
                     Constant::Fixed(vec![size.size.to_string()])

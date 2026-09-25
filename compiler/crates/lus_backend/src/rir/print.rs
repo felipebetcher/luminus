@@ -15,6 +15,10 @@ pub fn print_program(program: &Program) -> String {
     let mut out = String::new();
     for def in &program.variants {
         out.push_str("variant ");
+        // The word says what the layout is, which the shape alone decides.
+        if def.niche().is_some() {
+            out.push_str("niche ");
+        }
         out.push_str(&def.name);
         out.push_str(" {");
         for ctor in &def.ctors {
@@ -36,7 +40,7 @@ pub fn print_program(program: &Program) -> String {
         let fields: Vec<String> = layout
             .fields
             .iter()
-            .map(|field| lay_text(program, *field))
+            .map(|field| lay_text(program, field))
             .collect();
         out.push_str(&braces(&fields));
         out.push('\n');
@@ -175,7 +179,7 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
             let _ = write!(out, "code {name}");
         }
         Op::SizeOf(lay) => {
-            let _ = write!(out, "sizeof {}", lay_text(program, *lay));
+            let _ = write!(out, "sizeof {}", lay_text(program, lay));
         }
         Op::Add { a, b, no_wrap } => print_arith("add", *a, *b, *no_wrap, out),
         Op::Sub { a, b, no_wrap } => print_arith("sub", *a, *b, *no_wrap, out),
@@ -228,20 +232,42 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
                 out,
                 " {}, {}, {}",
                 value_text(*base),
-                lay_text(program, *of),
+                lay_text(program, of),
                 value_text(*index)
             );
         }
-        Op::Load { from, ty } => {
+        Op::Load { from, ty, volatile } => {
             let _ = write!(
                 out,
-                "load {} : {}",
+                "load{} {} : {}",
+                volatile_text(*volatile),
                 value_text(*from),
                 ty_text(program, *ty)
             );
         }
-        Op::Store { to, value } => {
-            let _ = write!(out, "store {}, {}", value_text(*to), value_text(*value));
+        Op::Store {
+            to,
+            value,
+            volatile,
+        } => {
+            let _ = write!(
+                out,
+                "store{} {}, {}",
+                volatile_text(*volatile),
+                value_text(*to),
+                value_text(*value)
+            );
+        }
+        Op::Slot(lay) => {
+            let _ = write!(out, "slot {}", lay_text(program, lay));
+        }
+        Op::Alloca { of, count } => {
+            let _ = write!(
+                out,
+                "alloca {}, {}",
+                lay_text(program, of),
+                value_text(*count)
+            );
         }
         Op::Call { func, args } => {
             let name = program
@@ -398,12 +424,30 @@ fn layout_text(program: &Program, id: LayoutId) -> String {
     }
 }
 
-/// How a place in memory is written: a struct by its name, a leaf by its type.
-fn lay_text(program: &Program, lay: Lay) -> String {
-    match lay {
-        Lay::Leaf(ty) => ty_text(program, ty),
-        Lay::Struct(id) => layout_text(program, id),
+/// How a place in memory is written: a struct by its name, a leaf by its type,
+/// an array as `[lay; n]`.
+fn lay_text(program: &Program, lay: &Lay) -> String {
+    // Arrays of arrays are written from the inside out, with no recursion.
+    let mut counts = Vec::new();
+    let mut inner = lay;
+    while let Lay::Array { of, count } = inner {
+        counts.push(*count);
+        inner = of;
     }
+    let mut text = match inner {
+        Lay::Leaf(ty) => ty_text(program, *ty),
+        Lay::Struct(id) => layout_text(program, *id),
+        Lay::Array { .. } => String::new(),
+    };
+    for count in counts.iter().rev() {
+        text = format!("[{text}; {count}]");
+    }
+    text
+}
+
+/// The word a `load` or a `store` carries when it is volatile.
+fn volatile_text(volatile: bool) -> &'static str {
+    if volatile { " volatile" } else { "" }
 }
 
 /// How a C type is written. A struct is named by its layout.

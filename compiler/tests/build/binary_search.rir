@@ -1,6 +1,6 @@
 variant Option_ptr_i64_i64 { none; some(ptr, i64, i64); }
 variant Option_i64 { none; some(i64); }
-variant Option_ptr { none; some(ptr); }
+variant niche Option_ptr { none; some(ptr); }
 variant ptr_test { equal; differ; }
 variant u64_checked { value(i64); overflow; }
 variant Result_ptr_i64_i64_ptr_i64_i64_i64 { ok(ptr, i64, i64); error(ptr, i64, i64, i64); }

@@ -10,7 +10,8 @@
 //! program  ::= item*
 //! item     ::= variant | layout | symbol | string | function | main
 //!
-//! variant  ::= "variant" NAME "{" (ctor ";")* "}"     two constructors or more
+//! variant  ::= "variant" [ "niche" ] NAME "{" (ctor ";")* "}"
+//!                                                     two constructors or more
 //! ctor     ::= NAME [ "(" [ ty {"," ty} ] ")" ]
 //! layout   ::= "layout" NAME "=" "struct" "{" [ lay {"," lay} ] "}"
 //! symbol   ::= "symbol" NAME "(" [ cty {"," cty} ] ")" [ "->" cty ]
@@ -19,6 +20,8 @@
 //!
 //! ty       ::= "i64" | "ptr" | "code" | NAME          a variant
 //! lay      ::= ty | NAME                              a leaf, or a struct layout
+//!            | "[" lay ";" NUM "]"                    an array, nested at most
+//!                                                     `MOST_ARRAY_DEPTH` deep
 //! cty      ::= ty | "int" | NAME                      a leaf, C's `int`, or a
 //!                                                     struct by value
 //!
@@ -43,8 +46,10 @@
 //!            | "make" NAME "." NAME "(" [ VALUE {"," VALUE} ] ")"
 //!            | "fieldaddr" VALUE "," NAME "," NUM      a struct layout
 //!            | "elemaddr" [ "inbounds" ] VALUE "," lay "," VALUE
-//!            | "load" VALUE ":" ty
-//!            | "store" VALUE "," VALUE
+//!            | "load" [ "volatile" ] VALUE ":" ty
+//!            | "store" [ "volatile" ] VALUE "," VALUE
+//!            | "slot" lay                             a stack slot of the function
+//!            | "alloca" lay "," VALUE                 an array on the stack
 //!            | "call" NAME "(" [ VALUE {"," VALUE} ] ")"
 //!            | "callcode" VALUE "(" [ VALUE {"," VALUE} ] ")"
 //!                         ":" "(" [ ty {"," ty} ] ")" "->" "(" [ ty {"," ty} ] ")"
@@ -74,7 +79,10 @@
 //!   facts;
 //! - a value carries any number, it is defined once, and it may be used in any
 //!   block of its function. Which uses are in scope is the verifier's (A5);
-//! - `deref 0` says nothing, and the printer leaves it out.
+//! - `deref 0` says nothing, and the printer leaves it out;
+//! - `niche` is written exactly on a variant of two constructors, one of which
+//!   holds one `ptr` and the other nothing: the shape decides the layout, and
+//!   the word says it where a reader sees it.
 //!
 //! A name may be used before it is defined, so a function may call one written
 //! later. A `LayoutId` names a struct and nothing else: a `lay` that is a type
@@ -203,7 +211,14 @@ const LINE_LIMIT: usize = 65_536;
 
 /// The punctuation of the grammar. The two letter ones come first, so that
 /// `->` is not read as `-`.
-const PUNCTS: [&str; 11] = ["->", "=>", "(", ")", "{", "}", ",", ":", ";", "=", "."];
+const PUNCTS: [&str; 13] = [
+    "->", "=>", "(", ")", "{", "}", "[", "]", ",", ":", ";", "=", ".",
+];
+
+/// How deep one array may be written inside another. An array of arrays of
+/// that depth is past anything a program lays out, and the bound keeps every
+/// walk over a layout short.
+pub const MOST_ARRAY_DEPTH: usize = 16;
 
 /// Cuts one line into tokens. A `//` ends the line.
 fn lex_line(line: &str, number: u32) -> Result<Vec<Token>, TextError> {
@@ -580,6 +595,12 @@ enum RawTy {
     /// C's `int`, which only a `symbol` line may name.
     Int,
     Named(String),
+    /// An array: what it holds under every bracket, and the count of each
+    /// bracket from the outside in.
+    Array {
+        of: Box<RawTy>,
+        counts: Vec<u64>,
+    },
 }
 
 /// A type and where it was written.
@@ -602,6 +623,8 @@ struct RawProgram {
 
 struct RawVariant {
     name: Named,
+    /// Where `niche` is written, when it is.
+    niche: Option<Pos>,
     ctors: Vec<RawCtor>,
 }
 
@@ -710,10 +733,17 @@ enum RawOp {
     Load {
         from: Tagged,
         ty: RawTyAt,
+        volatile: bool,
     },
     Store {
         to: Tagged,
         value: Tagged,
+        volatile: bool,
+    },
+    Slot(RawTyAt),
+    Alloca {
+        of: RawTyAt,
+        count: Tagged,
     },
     Call {
         func: Named,
@@ -861,8 +891,22 @@ fn push_item<T>(into: &mut Vec<T>, item: Result<T, TextError>) -> Result<(), Tex
     Ok(())
 }
 
-/// `variant NAME { ctor; ctor; }`
+/// `variant niche NAME { ctor; ctor; }`, where `niche` may be left out.
 fn read_variant(line: &mut Line) -> Result<RawVariant, TextError> {
+    // `niche` is the word only when a name follows it: a variant may be
+    // called `niche` itself.
+    let pos = line.pos();
+    let marked = matches!(line.peek(), Some(Tok::Word(word)) if word == "niche")
+        && matches!(
+            line.tokens.get(line.at + 1).map(|token| &token.tok),
+            Some(Tok::Word(_))
+        );
+    let niche = if marked {
+        line.at += 1;
+        Some(pos)
+    } else {
+        None
+    };
     let name = line.named()?;
     line.punct("{")?;
     let mut ctors = Vec::new();
@@ -876,7 +920,7 @@ fn read_variant(line: &mut Line) -> Result<RawVariant, TextError> {
         ctors.push(RawCtor { name: ctor, fields });
     }
     line.nothing_more("a variant")?;
-    Ok(RawVariant { name, ctors })
+    Ok(RawVariant { name, niche, ctors })
 }
 
 /// `layout NAME = struct { lay, lay }`
@@ -924,9 +968,20 @@ fn read_main(line: &mut Line) -> Result<Named, TextError> {
     Ok(name)
 }
 
-/// A type or a layout, as written.
+/// A type or a layout, as written. The brackets of an array are counted and
+/// read with no recursion.
 fn read_ty(line: &mut Line) -> Result<RawTyAt, TextError> {
     let pos = line.pos();
+    let mut depth = 0usize;
+    while line.eat_punct("[") {
+        depth += 1;
+        if depth > MOST_ARRAY_DEPTH {
+            return Err(error(
+                pos,
+                format!("an array nests at most {MOST_ARRAY_DEPTH} deep"),
+            ));
+        }
+    }
     let word = line.word()?;
     let ty = match word.as_str() {
         "i64" => RawTy::Scalar(Ty::I64),
@@ -935,7 +990,25 @@ fn read_ty(line: &mut Line) -> Result<RawTyAt, TextError> {
         "int" => RawTy::Int,
         _ => RawTy::Named(word),
     };
-    Ok(RawTyAt { ty, pos })
+    if depth == 0 {
+        return Ok(RawTyAt { ty, pos });
+    }
+    // The innermost bracket closes first, so the counts are read from the
+    // inside out and kept from the outside in.
+    let mut counts = Vec::with_capacity(depth);
+    for _ in 0..depth {
+        line.punct(";")?;
+        counts.push(line.u64()?);
+        line.punct("]")?;
+    }
+    counts.reverse();
+    Ok(RawTyAt {
+        ty: RawTy::Array {
+            of: Box::new(ty),
+            counts,
+        },
+        pos,
+    })
 }
 
 /// The head of a function, up to its opening brace.
@@ -1192,19 +1265,32 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
             })
         }
         "load" => {
+            let volatile = line.eat_word("volatile");
             let from = line.tagged('v', "a value")?;
             line.punct(":")?;
             Ok(RawOp::Load {
                 from,
                 ty: read_ty(line)?,
+                volatile,
             })
         }
         "store" => {
+            let volatile = line.eat_word("volatile");
             let to = line.tagged('v', "a value")?;
             line.punct(",")?;
             Ok(RawOp::Store {
                 to,
                 value: line.tagged('v', "a value")?,
+                volatile,
+            })
+        }
+        "slot" => Ok(RawOp::Slot(read_ty(line)?)),
+        "alloca" => {
+            let of = read_ty(line)?;
+            line.punct(",")?;
+            Ok(RawOp::Alloca {
+                of,
+                count: line.tagged('v', "a value")?,
             })
         }
         "call" => {
@@ -1454,6 +1540,13 @@ fn find<T: Copy>(
 /// A type: a scalar, or the name of a variant.
 fn resolve_ty(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<Ty> {
     match &at.ty {
+        RawTy::Array { .. } => {
+            errors.at(
+                at.pos,
+                "an array is a place in memory, and no value has it as its type",
+            );
+            None
+        }
         RawTy::Scalar(ty) => Some(*ty),
         RawTy::Int => {
             errors.at(at.pos, "`int` is a C type, and only a symbol may name it");
@@ -1469,9 +1562,21 @@ fn resolve_ty(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<Ty> {
     }
 }
 
-/// What a place in memory holds: a struct by its name, or a leaf.
+/// What a place in memory holds: a struct by its name, a leaf, or an array of
+/// either.
 fn resolve_lay(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<Lay> {
     match &at.ty {
+        RawTy::Array { of, counts } => {
+            let inner = RawTyAt {
+                ty: (**of).clone(),
+                pos: at.pos,
+            };
+            let mut lay = resolve_lay(&inner, names, errors)?;
+            for count in counts.iter().rev() {
+                lay = Lay::array(lay, *count);
+            }
+            Some(lay)
+        }
         RawTy::Scalar(ty) => Some(Lay::Leaf(*ty)),
         RawTy::Int => {
             errors.at(at.pos, "`int` is a C type, and only a symbol may name it");
@@ -1510,6 +1615,13 @@ fn resolve_layout_id(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option
 /// A C type: a struct by value, C's `int`, or a leaf.
 fn resolve_ctype(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<CType> {
     match &at.ty {
+        RawTy::Array { .. } => {
+            errors.at(
+                at.pos,
+                "C passes no array by value; an array crosses inside a struct",
+            );
+            None
+        }
         RawTy::Scalar(ty) => Some(CType::Leaf(*ty)),
         RawTy::Int => Some(CType::Int),
         RawTy::Named(name) => {
@@ -1556,10 +1668,35 @@ fn resolve_variants(raw: &RawProgram, names: &Names, program: &mut Program, erro
                 fields,
             });
         }
-        program.variants.push(VariantDef {
+        let def = VariantDef {
             name: item.name.name.clone(),
             ctors,
-        });
+        };
+        // A constructor whose field did not resolve has been reported, and
+        // the shape is not worth a second word then.
+        let whole = item
+            .ctors
+            .iter()
+            .zip(&def.ctors)
+            .all(|(raw, ctor)| raw.fields.len() == ctor.fields.len());
+        match (item.niche, def.niche().is_some()) {
+            (Some(pos), false) if whole => errors.at(
+                pos,
+                format!(
+                    "the variant `{}` is no niche: a niche has two constructors, one holding one `ptr` and the other nothing",
+                    item.name.name
+                ),
+            ),
+            (None, true) if whole => errors.at(
+                item.name.pos,
+                format!(
+                    "the variant `{}` is a niche, one address with null for its empty constructor: write `variant niche`",
+                    item.name.name
+                ),
+            ),
+            _ => {}
+        }
+        program.variants.push(def);
     }
 }
 
@@ -1957,13 +2094,24 @@ fn resolve_op(raw: &RawOp, body: &Body<'_>, program: &Program, errors: &mut Erro
             index: body.value(*index, errors)?,
             in_bounds: *in_bounds,
         },
-        RawOp::Load { from, ty } => Op::Load {
+        RawOp::Load { from, ty, volatile } => Op::Load {
             from: body.value(*from, errors)?,
             ty: resolve_ty(ty, body.names, errors)?,
+            volatile: *volatile,
         },
-        RawOp::Store { to, value } => Op::Store {
+        RawOp::Store {
+            to,
+            value,
+            volatile,
+        } => Op::Store {
             to: body.value(*to, errors)?,
             value: body.value(*value, errors)?,
+            volatile: *volatile,
+        },
+        RawOp::Slot(at) => Op::Slot(resolve_lay(at, body.names, errors)?),
+        RawOp::Alloca { of, count } => Op::Alloca {
+            of: resolve_lay(of, body.names, errors)?,
+            count: body.value(*count, errors)?,
         },
         RawOp::Call { func, args } => Op::Call {
             func: find(&body.names.functions, func, "function", errors)?,

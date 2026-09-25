@@ -507,12 +507,12 @@ fn bytes_of(ask: &mut Ask<'_>, over: &Over, cells: u64) -> Option<u64> {
         .ok()?;
     let mut least: Option<u64> = None;
     for target in TARGETS {
-        let size = match lay {
-            Lay::Leaf(Ty::Variant(_)) | Lay::Struct(_) => {
+        let size = match &lay {
+            Lay::Leaf(Ty::Variant(_)) | Lay::Struct(_) | Lay::Array { .. } => {
                 let layouts = Layouts::new(ask.leaves.builder().program(), target).ok()?;
-                layouts.of_lay(lay)?.size
+                layouts.of_lay(&lay)?.size
             }
-            Lay::Leaf(ty) => target.scalar(ty)?.size,
+            Lay::Leaf(ty) => target.scalar(*ty)?.size,
         };
         least = Some(least.map_or(size, |seen| seen.min(size)));
     }

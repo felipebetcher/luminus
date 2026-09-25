@@ -21,9 +21,10 @@ use lus_backend::rir::{
 
 /// The programs of `compiler/tests/rir/`. Every one of them is built; nothing
 /// waits for a later implementation.
-const BUILT: [&str; 25] = [
+const BUILT: [&str; 30] = [
     "add_checked",
     "array_sum",
+    "array_to_c",
     "binary_search",
     "closure",
     "cycle_many_results",
@@ -31,7 +32,10 @@ const BUILT: [&str; 25] = [
     "facts",
     "hello",
     "nested_variant",
+    "niche",
     "option",
+    "stack_array",
+    "stack_slot",
     "struct_after_six",
     "struct_memory",
     "struct_nested",
@@ -47,6 +51,7 @@ const BUILT: [&str; 25] = [
     "variant_flat",
     "variant_memory",
     "variant_moves",
+    "volatile",
 ];
 
 /// Where the snapshots live.
@@ -1196,6 +1201,7 @@ fn a_load_from_something_that_is_not_an_address_is_broken() {
             op: Op::Load {
                 from: ValueId::new(0),
                 ty: Ty::I64,
+                volatile: false,
             },
         },
     ]);
@@ -1215,6 +1221,7 @@ fn a_store_of_a_value_that_is_defined_nowhere_is_broken() {
             op: Op::Store {
                 to: ValueId::new(0),
                 value: ValueId::new(4),
+                volatile: false,
             },
         },
     ]);
@@ -1236,6 +1243,7 @@ fn a_store_that_names_a_result_is_broken() {
             op: Op::Store {
                 to: ValueId::new(0),
                 value: ValueId::new(0),
+                volatile: false,
             },
         },
     ]);
@@ -1518,4 +1526,168 @@ fn clang_reads_what_comes_out_without_the_facts() {
             &folder.join(format!("{name}.linux.o")),
         );
     }
+}
+
+// Arrays, the stack and the niche.
+
+#[test]
+fn array_to_c_has_its_ir() {
+    snapshot_test_program("array_to_c");
+}
+
+#[test]
+fn niche_has_its_ir() {
+    snapshot_test_program("niche");
+}
+
+#[test]
+fn stack_array_has_its_ir() {
+    snapshot_test_program("stack_array");
+}
+
+#[test]
+fn stack_slot_has_its_ir() {
+    snapshot_test_program("stack_slot");
+}
+
+#[test]
+fn volatile_has_its_ir() {
+    snapshot_test_program("volatile");
+}
+
+/// The IR of one of the programs of `compiler/tests/rir/` for the Apple
+/// target, or the test fails.
+fn program_ir(name: &str) -> String {
+    match ir(name, &test_program(name), Target::Arm64Apple, true) {
+        Ok(found) => found,
+        Err(error) => panic!("{name} has no LLVM IR: {error}"),
+    }
+}
+
+/// The lines of one function of a module, from its `define` to its `}`.
+fn function_lines<'a>(module: &'a str, name: &str) -> Vec<&'a str> {
+    let head = format!("@f.{name}(");
+    module
+        .lines()
+        .skip_while(|line| !(line.starts_with("define") && line.contains(&head)))
+        .take_while(|line| *line != "}")
+        .collect()
+}
+
+#[test]
+fn an_array_on_the_stack_saves_the_stack_before_it_and_restores_it_on_the_way_out() {
+    let found = program_ir("stack_array");
+    assert!(
+        found.contains("declare ptr @llvm.stacksave.p0()"),
+        "{found}"
+    );
+    assert!(
+        found.contains("declare void @llvm.stackrestore.p0(ptr)"),
+        "{found}"
+    );
+    let lines = function_lines(&found, "start");
+    let text = lines.join("\n");
+    // The save stands in b2, before the dynamic `alloca`.
+    let save = lines
+        .iter()
+        .position(|line| line.contains("%stack.b2 = call ptr @llvm.stacksave.p0()"))
+        .unwrap_or_else(|| panic!("no save in b2:\n{text}"));
+    let array = lines
+        .iter()
+        .position(|line| line.contains("%v6 = alloca [8 x i8], i64 100, align 8"))
+        .unwrap_or_else(|| panic!("no alloca of the array:\n{text}"));
+    assert!(save < array, "{text}");
+    // The jump back to the head of the loop and the arm to the exit restore
+    // it; the arm that stays inside does not.
+    let restores = lines
+        .iter()
+        .filter(|line| line.contains("call void @llvm.stackrestore.p0(ptr %stack.b2)"))
+        .count();
+    assert_eq!(restores, 2, "{text}");
+    assert!(
+        text.contains("b5.arm1:\n  call void @llvm.stackrestore.p0(ptr %stack.b2)\n  br label %b7"),
+        "{text}"
+    );
+    assert!(
+        text.contains("call void @llvm.stackrestore.p0(ptr %stack.b2)\n  br label %b1"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_slot_is_an_alloca_of_the_entry_block() {
+    let found = program_ir("stack_slot");
+    let lines = function_lines(&found, "start");
+    let text = lines.join("\n");
+    // Every slot stands at the top of the entry, before anything else.
+    let entry: Vec<&str> = lines.iter().skip(2).take(3).copied().collect();
+    assert_eq!(
+        entry,
+        vec![
+            "  %v0 = alloca [8 x i8], align 8",
+            "  %v7 = alloca [8 x i8], align 8",
+            "  %v15 = alloca [32 x i8], align 8",
+        ],
+        "{text}"
+    );
+    assert!(!found.contains("stacksave"), "{found}");
+}
+
+#[test]
+fn a_volatile_load_and_store_say_so() {
+    let found = program_ir("volatile");
+    assert!(found.contains("store volatile i64 9, ptr %v1"), "{found}");
+    assert!(
+        found.contains("%v6 = load volatile i64, ptr %v1"),
+        "{found}"
+    );
+}
+
+#[test]
+fn a_niche_is_one_address_and_its_switch_compares_with_null() {
+    let found = program_ir("niche");
+    let lines = function_lines(&found, "read_or");
+    let text = lines.join("\n");
+    assert!(
+        text.contains("@f.read_or(ptr noundef %v0, i64 noundef %v1)"),
+        "{text}"
+    );
+    assert!(text.contains("icmp eq ptr %v0, null"), "{text}");
+    // `none` is a null operand, `some` the address itself, and in memory the
+    // niche is one `ptr`.
+    assert!(
+        found.contains("@f.read_or(ptr noundef null, i64 noundef 7)"),
+        "{found}"
+    );
+    assert!(
+        found.contains("@f.read_or(ptr noundef %v1, i64 noundef 7)"),
+        "{found}"
+    );
+    assert!(found.contains("store ptr %v1, ptr %v11"), "{found}");
+    assert!(found.contains("%v12 = load ptr, ptr %v11"), "{found}");
+}
+
+#[test]
+fn a_variant_that_holds_a_niche_takes_one_slot_for_it() {
+    let text = r#"variant niche Link { next(ptr); end; }
+variant Found { at(Link, i64); missing; }
+
+function pick(v0: Found) -> (i64) {
+b0(v0: Found):
+    switch v0 { at => b1, missing => b2 }
+b1(v1: Link, v2: i64):
+    return v2
+b2():
+    v3 = const 0
+    return v3
+}
+"#;
+    let found = match ir("holds_a_niche", text, Target::Arm64Apple, true) {
+        Ok(found) => found,
+        Err(error) => panic!("no LLVM IR: {error}"),
+    };
+    assert!(
+        found.contains("@f.pick(i1 noundef %v0.0, ptr noundef %v0.1, i64 noundef %v0.2)"),
+        "{found}"
+    );
 }

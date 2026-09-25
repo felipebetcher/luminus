@@ -202,7 +202,7 @@ impl Builder {
     pub fn struct_layout(&mut self, name: &str, fields: &[Lay]) -> Result<LayoutId, BuildError> {
         self.claim_type(name, "layout")?;
         for field in fields {
-            self.check_lay(*field)?;
+            self.check_lay(field)?;
         }
         let id = LayoutId::new(as_index(self.program.layouts.len()));
         self.types.push(name.to_string());
@@ -364,10 +364,11 @@ impl Builder {
     }
 
     /// Says that a place in memory names only what the program has.
-    fn check_lay(&self, lay: Lay) -> Result<(), BuildError> {
-        match lay {
-            Lay::Leaf(ty) => self.check_ty(ty),
-            Lay::Struct(id) => self.check_layout(id),
+    fn check_lay(&self, lay: &Lay) -> Result<(), BuildError> {
+        match lay.innermost().0 {
+            Lay::Leaf(ty) => self.check_ty(*ty),
+            Lay::Struct(id) => self.check_layout(*id),
+            Lay::Array { .. } => Ok(()),
         }
     }
 
@@ -593,7 +594,7 @@ impl FunctionBuilder<'_> {
                 None => Err(unknown("string", id.index())),
             },
             Op::ConstCode(id) => self.check_func(*id),
-            Op::SizeOf(lay) => self.check_lay(*lay),
+            Op::SizeOf(lay) | Op::Slot(lay) | Op::Alloca { of: lay, .. } => self.check_lay(lay),
             Op::Add { .. } | Op::Sub { .. } | Op::Mul { .. } | Op::ShiftRight { .. } => Ok(()),
             Op::AddChecked { option, .. } | Op::MulChecked { option, .. } => {
                 self.check_variant(*option)
@@ -619,7 +620,7 @@ impl FunctionBuilder<'_> {
                     None => Err(unknown("field", *field)),
                 }
             }
-            Op::ElemAddr { of, .. } => self.check_lay(*of),
+            Op::ElemAddr { of, .. } => self.check_lay(of),
             Op::Load { ty, .. } => self.check_ty(*ty),
             Op::Store { .. } => Ok(()),
             Op::Call { func, .. } => self.check_func(*func),
@@ -682,10 +683,11 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    fn check_lay(&self, lay: Lay) -> Result<(), BuildError> {
-        match lay {
-            Lay::Leaf(ty) => self.check_ty(ty),
-            Lay::Struct(id) => self.check_layout(id),
+    fn check_lay(&self, lay: &Lay) -> Result<(), BuildError> {
+        match lay.innermost().0 {
+            Lay::Leaf(ty) => self.check_ty(*ty),
+            Lay::Struct(id) => self.check_layout(*id),
+            Lay::Array { .. } => Ok(()),
         }
     }
 
@@ -773,6 +775,7 @@ mod tests {
             .op(Op::Store {
                 to: params[0],
                 value: sum[0],
+                volatile: false,
             })
             .expect("store has no result");
         assert!(nothing.is_empty());

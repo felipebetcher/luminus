@@ -18,11 +18,13 @@
 //! | `add checked`, `mul checked` | two `i64`; a variant of exactly two constructors, the first with one `i64` field and the second with none |
 //! | `less` | two `i64`; a variant with exactly two constructors, neither with fields |
 //! | `equal` | two `i64` or two `ptr`; the same variant as `less` |
-//! | `make` | one value for each field of the constructor, of its type |
+//! | `make` | one value for each field of the constructor, of its type; the constructor of a niche that holds the address is not made from `null`, which reads back as the other one |
 //! | `fieldaddr` | a `ptr` base, a `Struct` layout, a field it has |
 //! | `elemaddr` | a `ptr` base, any layout, an `i64` index |
 //! | `load` | a `ptr` |
 //! | `store` | a `ptr`, and any value |
+//! | `slot` | a layout the program has |
+//! | `alloca` | a layout the program has, an `i64` count |
 //! | `call` | one argument for each parameter of the callee, of its type |
 //! | `callcode` | a `code` callee, one argument for each of its `params`, of its type |
 //! | `callsymbol` | one argument for each parameter of the symbol, of the kind its `CType` says |
@@ -55,13 +57,23 @@
 //! of the emitter, C calls what it is given with its own, and LLVM makes a call
 //! under the wrong convention undefined, silently.
 //!
+//! An address of the stack does not outlive what it points at. The address a
+//! `slot` gives, and every address and variant made from it, reaches no
+//! `return` and no `tailcall`: the slot dies with the call, and a `musttail`
+//! callee may not see the frame it replaces. The address an `alloca` gives,
+//! and every one made from it, reaches no `return`, no `tailcall`, no `store`
+//! as the value written, and no block the block of the `alloca` does not
+//! strictly dominate, through a `jump` or the arm of a `switch`: the stack is
+//! restored where control leaves the blocks that block dominates, and again
+//! before that block runs a second time.
+//!
 //! A value is visible in the block that defines it, after its definition, and
 //! in every block that block dominates. The dominators come from the iterative
 //! algorithm of Cooper, Harvey and Kennedy over a reverse postorder; nothing
 //! here recurses on the Rust stack. A block the entry does not reach is an
 //! error of its own, and nothing inside it is checked further.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use super::{
@@ -209,6 +221,20 @@ pub enum RirErrorKind {
         /// The cycle of the function it goes to.
         there: Option<u32>,
     },
+    /// An address of the stack reaches a place where what it points at is
+    /// gone.
+    StackEscapes {
+        /// The value that holds the address.
+        value: ValueId,
+        /// Where it goes.
+        by: Escape,
+    },
+    /// The constructor of a niche variant that holds the address is made from
+    /// `null`, which is the other constructor.
+    NullInNiche(VariantId),
+    /// A struct that crosses to C holds more leaves than
+    /// [`crate::rir::MOST_LEAVES`].
+    TooManyLeaves(LayoutId),
     /// `main` takes something or gives something back.
     MainIsNotEmpty {
         /// How many leaves it takes.
@@ -216,6 +242,19 @@ pub enum RirErrorKind {
         /// How many it gives back.
         results: usize,
     },
+}
+
+/// Where an address of the stack goes that it may not.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Escape {
+    /// Out of the function by a `return`.
+    Return,
+    /// Into the callee of a `tailcall`.
+    TailCall,
+    /// Into memory, as the value a `store` writes.
+    Store,
+    /// Into a block the block of its `alloca` does not strictly dominate.
+    Jump(BlockId),
 }
 
 /// What a place wants of the value that is used there.
@@ -326,14 +365,15 @@ fn check_ty(program: &Program, ty: Ty, at: Place, errors: &mut Vec<RirError>) {
 
 /// Says that what a place in memory holds is a type or a struct the program
 /// has.
-fn check_lay(program: &Program, lay: Lay, at: Place, errors: &mut Vec<RirError>) {
-    match lay {
-        Lay::Leaf(ty) => check_ty(program, ty, at, errors),
+fn check_lay(program: &Program, lay: &Lay, at: Place, errors: &mut Vec<RirError>) {
+    match lay.innermost().0 {
+        Lay::Leaf(ty) => check_ty(program, *ty, at, errors),
         Lay::Struct(id) => {
-            if program.layout(id).is_none() {
-                report(errors, at, RirErrorKind::UnknownLayout(id));
+            if program.layout(*id).is_none() {
+                report(errors, at, RirErrorKind::UnknownLayout(*id));
             }
         }
+        Lay::Array { .. } => {}
     }
 }
 
@@ -488,7 +528,7 @@ fn check_layouts(program: &Program, errors: &mut Vec<RirError>) {
     for (index, layout) in program.layouts.iter().enumerate() {
         let id = LayoutId::new(as_index(index));
         for field in &layout.fields {
-            check_lay(program, *field, at, errors);
+            check_lay(program, field, at, errors);
         }
         if cycles.get(index).copied().unwrap_or(false) {
             report(errors, at, RirErrorKind::LayoutHoldsItself(id));
@@ -526,6 +566,8 @@ fn check_ctype(
         CType::Struct(id) => {
             if program.layout(id).is_none() {
                 report(errors, at, RirErrorKind::UnknownLayout(id));
+            } else if let Err(LeavesError::TooMany(_)) = program.layout_leaves(id) {
+                report(errors, at, RirErrorKind::TooManyLeaves(id));
             }
         }
     }
@@ -585,10 +627,12 @@ fn holds_code(program: &Program, ctype: CType) -> bool {
                     continue;
                 };
                 for field in &def.fields {
-                    stack.push(match *field {
-                        Lay::Leaf(ty) => Held::Leaf(ty),
-                        Lay::Struct(id) => Held::Struct(id),
-                    });
+                    // An array holds what its element holds.
+                    match field.innermost().0 {
+                        Lay::Leaf(ty) => stack.push(Held::Leaf(*ty)),
+                        Lay::Struct(id) => stack.push(Held::Struct(*id)),
+                        Lay::Array { .. } => {}
+                    }
                 }
             }
         }
@@ -661,9 +705,9 @@ fn layout_edges(program: &Program) -> Vec<Vec<usize>> {
             layout
                 .fields
                 .iter()
-                .filter_map(|field| match field {
-                    Lay::Leaf(_) => None,
+                .filter_map(|field| match field.innermost().0 {
                     Lay::Struct(id) => Some(id.index() as usize),
+                    Lay::Leaf(_) | Lay::Array { .. } => None,
                 })
                 .filter(|index| *index < program.layouts.len())
                 .collect()
@@ -874,6 +918,21 @@ impl Body<'_> {
         }
     }
 
+    /// True when a value is the one a `null` instruction defines.
+    fn made_by_null(&self, value: ValueId) -> bool {
+        let Some(def) = self.defs.get(&value.index()) else {
+            return false;
+        };
+        let Some(number) = def.order.checked_sub(1) else {
+            return false;
+        };
+        self.function
+            .blocks
+            .get(def.block)
+            .and_then(|block| block.insts.get(number))
+            .is_some_and(|inst| inst.op == Op::ConstNull)
+    }
+
     /// The variant of an id, with an error when the program has none.
     fn variant(
         &self,
@@ -927,6 +986,7 @@ fn check_function(program: &Program, id: FuncId, function: &Function, errors: &m
         }
         check_block(&body, index, errors);
     }
+    check_stack(&body, errors);
 }
 
 /// The facts of a function: one for each parameter or none at all, and only on
@@ -991,7 +1051,7 @@ fn definitions(function: &Function) -> BTreeMap<u32, Def> {
 
 /// The blocks each block of a function can go to. A block it does not have is
 /// left out here and reported where it is written.
-fn successors(function: &Function) -> Vec<Vec<usize>> {
+pub(crate) fn successors(function: &Function) -> Vec<Vec<usize>> {
     let count = function.blocks.len();
     function
         .blocks
@@ -1127,7 +1187,11 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
                 }
             }
         },
-        Op::SizeOf(lay) => check_lay(body.program, *lay, at, errors),
+        Op::SizeOf(lay) | Op::Slot(lay) => check_lay(body.program, lay, at, errors),
+        Op::Alloca { of, count } => {
+            check_lay(body.program, of, at, errors);
+            body.read(*count, int, site, errors);
+        }
         Op::Add { a, b, .. } | Op::Sub { a, b, .. } | Op::Mul { a, b, .. } => {
             body.read(*a, int, site, errors);
             body.read(*b, int, site, errors);
@@ -1183,6 +1247,13 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
                 return;
             };
             body.read_all(fields, &ctor_def.fields, Count::CtorFields, site, errors);
+            if def.niche() == Some(*ctor)
+                && fields
+                    .first()
+                    .is_some_and(|field| body.made_by_null(*field))
+            {
+                report(errors, at, RirErrorKind::NullInNiche(*variant));
+            }
         }
         Op::FieldAddr { base, of, field } => {
             body.read(*base, address, site, errors);
@@ -1206,14 +1277,14 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
             base, of, index, ..
         } => {
             body.read(*base, address, site, errors);
-            check_lay(body.program, *of, at, errors);
+            check_lay(body.program, of, at, errors);
             body.read(*index, int, site, errors);
         }
-        Op::Load { from, ty } => {
+        Op::Load { from, ty, .. } => {
             body.read(*from, address, site, errors);
             check_ty(body.program, *ty, at, errors);
         }
-        Op::Store { to, value } => {
+        Op::Store { to, value, .. } => {
             body.read(*to, address, site, errors);
             body.read(*value, None, site, errors);
         }
@@ -1306,6 +1377,12 @@ fn check_call_symbol(
                     }
                     Err(LeavesError::Unknown(id)) => {
                         report(errors, at, RirErrorKind::UnknownLayout(id));
+                    }
+                    Err(LeavesError::TooMany(id)) => {
+                        report(errors, at, RirErrorKind::TooManyLeaves(id));
+                    }
+                    Err(LeavesError::TooManyInArray) => {
+                        report(errors, at, RirErrorKind::TooManyLeaves(*layout));
                     }
                     Ok(types) => {
                         body.read_all(leaves, &types, Count::StructLeaves, site, errors);
@@ -1443,12 +1520,195 @@ fn check_switch(
     }
 }
 
+// ---- addresses of the stack -----------------------------------------------
+
+/// Where the stack addresses a value may hold come from.
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+struct Origins {
+    /// It may hold the address of a `slot`.
+    slot: bool,
+    /// The blocks whose `alloca` it may hold an address of.
+    allocas: BTreeSet<usize>,
+}
+
+impl Origins {
+    /// True when it holds no stack address at all.
+    fn is_empty(&self) -> bool {
+        !self.slot && self.allocas.is_empty()
+    }
+
+    /// Adds what another value may hold, and says whether that added anything.
+    fn join(&mut self, other: &Origins) -> bool {
+        let before = (self.slot, self.allocas.len());
+        self.slot |= other.slot;
+        self.allocas.extend(other.allocas.iter().copied());
+        before != (self.slot, self.allocas.len())
+    }
+}
+
+/// Which values of a function may hold an address of the stack, and from
+/// where. An address made from one by `fieldaddr` or `elemaddr`, a variant
+/// made with one, a block parameter given one and the field of an arm of a
+/// `switch` on one all may. The sets only grow, so the passes end.
+fn stack_origins(body: &Body<'_>) -> BTreeMap<u32, Origins> {
+    let function = body.function;
+    let mut found: BTreeMap<u32, Origins> = BTreeMap::new();
+    let get = |found: &BTreeMap<u32, Origins>, value: &ValueId| {
+        found.get(&value.index()).cloned().unwrap_or_default()
+    };
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (index, block) in function.blocks.iter().enumerate() {
+            if !body.dom.reaches(index) {
+                continue;
+            }
+            for inst in &block.insts {
+                let made = match &inst.op {
+                    Op::Slot(_) => Origins {
+                        slot: true,
+                        allocas: BTreeSet::new(),
+                    },
+                    Op::Alloca { .. } => Origins {
+                        slot: false,
+                        allocas: BTreeSet::from([index]),
+                    },
+                    Op::FieldAddr { base, .. } | Op::ElemAddr { base, .. } => get(&found, base),
+                    Op::Make { fields, .. } => {
+                        let mut all = Origins::default();
+                        for field in fields {
+                            all.join(&get(&found, field));
+                        }
+                        all
+                    }
+                    _ => continue,
+                };
+                if made.is_empty() {
+                    continue;
+                }
+                for value in &inst.results {
+                    changed |= found.entry(value.index()).or_default().join(&made);
+                }
+            }
+            // What each block this one goes to is given, one entry for each
+            // parameter.
+            let given: Vec<(BlockId, Vec<Origins>)> = match &block.end {
+                End::Jump { to, args } => {
+                    vec![(*to, args.iter().map(|arg| get(&found, arg)).collect())]
+                }
+                End::Switch { on, arms } => {
+                    let from = get(&found, on);
+                    arms.iter()
+                        .map(|(_, to)| {
+                            let count = function.block(*to).map_or(0, |block| block.params.len());
+                            (*to, vec![from.clone(); count])
+                        })
+                        .collect()
+                }
+                End::Return(_) | End::TailCall { .. } | End::Unreachable => Vec::new(),
+            };
+            for (to, values) in given {
+                let Some(target) = function.block(to) else {
+                    continue;
+                };
+                for ((param, _), mut from) in target.params.iter().zip(values) {
+                    // An address that may not go there is reported where it
+                    // goes, and is not followed further.
+                    let there = to.index() as usize;
+                    from.allocas
+                        .retain(|block| *block != there && body.dom.dominates(*block, there));
+                    if !from.is_empty() {
+                        changed |= found.entry(param.index()).or_default().join(&from);
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Reports every address of the stack that reaches a place where what it
+/// points at is gone: out of the function, into memory, or past the blocks
+/// its `alloca` dominates.
+fn check_stack(body: &Body<'_>, errors: &mut Vec<RirError>) {
+    let function = body.function;
+    let found = stack_origins(body);
+    let origins = |value: &ValueId| found.get(&value.index());
+    let escapes = |value: ValueId, by: Escape| RirErrorKind::StackEscapes { value, by };
+    // An address of an `alloca` may go to a block only when the block of the
+    // `alloca` strictly dominates it: anywhere else the stack is restored on
+    // the way.
+    let may_go = |from: &Origins, to: BlockId| {
+        let to = to.index() as usize;
+        from.allocas
+            .iter()
+            .all(|block| *block != to && body.dom.dominates(*block, to))
+    };
+    for (index, block) in function.blocks.iter().enumerate() {
+        if !body.dom.reaches(index) {
+            continue;
+        }
+        for (number, inst) in block.insts.iter().enumerate() {
+            if let Op::Store { value, .. } = &inst.op
+                && origins(value).is_some_and(|from| !from.allocas.is_empty())
+            {
+                let site = Site {
+                    block: index,
+                    order: number + 1,
+                    inst: Some(as_index(number)),
+                };
+                report(errors, body.place(site), escapes(*value, Escape::Store));
+            }
+        }
+        let site = Site {
+            block: index,
+            order: block.insts.len() + 1,
+            inst: None,
+        };
+        let at = body.place(site);
+        match &block.end {
+            End::Return(values) | End::TailCall { args: values, .. } => {
+                let by = match &block.end {
+                    End::Return(_) => Escape::Return,
+                    _ => Escape::TailCall,
+                };
+                for value in values {
+                    if origins(value).is_some_and(|from| !from.is_empty()) {
+                        report(errors, at, escapes(*value, by));
+                    }
+                }
+            }
+            End::Jump { to, args } => {
+                for value in args {
+                    if origins(value).is_some_and(|from| !may_go(from, *to)) {
+                        report(errors, at, escapes(*value, Escape::Jump(*to)));
+                    }
+                }
+            }
+            End::Switch { on, arms } => {
+                let Some(from) = origins(on) else {
+                    continue;
+                };
+                for (_, to) in arms {
+                    let takes = function
+                        .block(*to)
+                        .is_some_and(|block| !block.params.is_empty());
+                    if takes && !may_go(from, *to) {
+                        report(errors, at, escapes(*on, Escape::Jump(*to)));
+                    }
+                }
+            }
+            End::Unreachable => {}
+        }
+    }
+}
+
 // ---- dominators -----------------------------------------------------------
 
 /// The dominator tree of one function. A walk of the tree numbers every block
 /// as it is entered and as it is left, so that one block dominating another is
 /// one pair of numbers around the other.
-struct Dominators {
+pub(crate) struct Dominators {
     /// When each block is entered, or zero when the entry does not reach it.
     enter: Vec<u32>,
     /// When each block is left, or zero when the entry does not reach it.
@@ -1458,7 +1718,7 @@ struct Dominators {
 impl Dominators {
     /// The dominators of a graph whose node zero is the entry, by the
     /// iterative algorithm of Cooper, Harvey and Kennedy.
-    fn of(successors: &[Vec<usize>]) -> Self {
+    pub(crate) fn of(successors: &[Vec<usize>]) -> Self {
         let count = successors.len();
         let mut dominators = Dominators {
             enter: vec![0; count],
@@ -1559,12 +1819,12 @@ impl Dominators {
     }
 
     /// True when the entry reaches a block.
-    fn reaches(&self, node: usize) -> bool {
+    pub(crate) fn reaches(&self, node: usize) -> bool {
         self.enter.get(node).copied().unwrap_or(0) != 0
     }
 
     /// True when one block dominates another. A block dominates itself.
-    fn dominates(&self, above: usize, below: usize) -> bool {
+    pub(crate) fn dominates(&self, above: usize, below: usize) -> bool {
         let (Some(&enter), Some(&leave)) = (self.enter.get(above), self.leave.get(above)) else {
             return false;
         };
@@ -1822,6 +2082,37 @@ fn write_kind(
             "this switch names the constructor {} of the variant {} twice",
             ctor_text(names, *variant, *ctor),
             variant_text(names, *variant)
+        ),
+        RirErrorKind::StackEscapes { value, by } => {
+            write!(
+                out,
+                "v{} holds an address of the stack, and ",
+                value.index()
+            )?;
+            match by {
+                Escape::Return => out.write_str("it is returned past the frame it points into"),
+                Escape::TailCall => out.write_str(
+                    "it is handed to a tail call, which replaces the frame it points into",
+                ),
+                Escape::Store => out
+                    .write_str("it is written to memory, where it would outlive what it points at"),
+                Escape::Jump(to) => write!(
+                    out,
+                    "it goes to b{}, which the block of its `alloca` does not strictly dominate, so the stack is restored on the way",
+                    to.index()
+                ),
+            }
+        }
+        RirErrorKind::NullInNiche(id) => write!(
+            out,
+            "the address of the niche {} is made from null, which is its other constructor",
+            variant_text(names, *id)
+        ),
+        RirErrorKind::TooManyLeaves(id) => write!(
+            out,
+            "the struct {} crosses to C with more than {} leaves",
+            layout_text(names, *id),
+            crate::rir::MOST_LEAVES
         ),
         RirErrorKind::TailCallResults => {
             out.write_str("this tailcall goes to a function that gives back something else")

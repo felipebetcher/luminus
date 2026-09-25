@@ -11,6 +11,9 @@
 //! that this constructor has not taken yet, and a new slot at the end when
 //! there is none. So `Option` of `i64` is `i1, i64`, and `A(i64) | B(ptr)` is
 //! `i1, i64, ptr`.
+//!
+//! A niche variant ([`crate::rir::VariantDef::niche`]) has no tag and no slot:
+//! it is its one address, and null is the constructor that holds nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -46,6 +49,8 @@ pub struct Slots {
     /// For each constructor, for each of its fields, the slot of each scalar of
     /// that field.
     ctors: Vec<Vec<Vec<usize>>>,
+    /// The constructor that holds the address, when the variant is a niche.
+    niche: Option<u32>,
 }
 
 impl Slots {
@@ -60,9 +65,18 @@ impl Slots {
         &self.slots
     }
 
+    /// The constructor that holds the address, when the variant is a niche and
+    /// is that one address.
+    pub fn niche(&self) -> Option<u32> {
+        self.niche
+    }
+
     /// The LLVM type of every scalar a value of the variant takes: the tag,
-    /// then the slots.
+    /// then the slots. A niche is its one address.
     pub fn scalar_types(&self) -> Vec<&'static str> {
+        if self.niche.is_some() {
+            return vec![ADDRESS];
+        }
         let mut out = Vec::with_capacity(self.slots.len() + 1);
         out.push(self.tag);
         out.extend_from_slice(&self.slots);
@@ -201,6 +215,20 @@ fn kind_index(kind: &str) -> usize {
 /// slot of that type, or a new slot when there is none left. This is linear in
 /// the scalars of the variant, with no search.
 fn assign(def: &VariantDef, done: &BTreeMap<u32, Slots>) -> Result<Slots, EmitError> {
+    if let Some(niche) = def.niche() {
+        // The address is the whole value: its field is the one scalar.
+        let ctors = def
+            .ctors
+            .iter()
+            .map(|ctor| ctor.fields.iter().map(|_| vec![0]).collect())
+            .collect();
+        return Ok(Slots {
+            tag: ADDRESS,
+            slots: Vec::new(),
+            ctors,
+            niche: Some(niche),
+        });
+    }
     let tag = if def.ctors.len() == 2 { BIT } else { WORD };
     let mut slots: Vec<&'static str> = Vec::new();
     // The slots of each LLVM type, in the order they were made.
@@ -238,7 +266,12 @@ fn assign(def: &VariantDef, done: &BTreeMap<u32, Slots>) -> Result<Slots, EmitEr
         }
         ctors.push(fields);
     }
-    Ok(Slots { tag, slots, ctors })
+    Ok(Slots {
+        tag,
+        slots,
+        ctors,
+        niche: None,
+    })
 }
 
 /// The LLVM scalars one field of a constructor takes.
@@ -280,6 +313,19 @@ pub fn make_operands(
             places.len(),
             fields.len()
         )));
+    }
+    if slots.niche().is_some() {
+        // The address, or null for the constructor that holds nothing.
+        return Ok(match fields {
+            [] => vec![zero_of(ADDRESS).to_string()],
+            [one] => one.clone(),
+            _ => {
+                return Err(EmitError::Broken(format!(
+                    "the constructor {ctor} of the niche `{}` holds one field at most",
+                    def.name
+                )));
+            }
+        });
     }
     // The scalars of every field of this constructor, in the order the slots
     // were handed out.
@@ -323,6 +369,13 @@ pub fn fields_of(
             def.name
         )));
     };
+    if slots.niche().is_some() {
+        // The one field of the constructor that holds it is the address.
+        return Ok(match places {
+            [] => Vec::new(),
+            _ => vec![operands.first().cloned().into_iter().collect()],
+        });
+    }
     let mut found = Vec::with_capacity(places.len());
     for field in places {
         let mut list = Vec::with_capacity(field.len());

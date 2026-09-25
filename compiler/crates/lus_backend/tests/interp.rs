@@ -17,6 +17,7 @@ use lus_backend::rir::{FuncId, Program};
 /// interpreter has none of that code, so each stops at the first symbol it does
 /// not know.
 const NEED_C: &[&str] = &[
+    "array_to_c",
     "struct_after_six",
     "struct_nested",
     "struct_to_c",
@@ -149,7 +150,7 @@ fn every_program_gives_its_expected_transcript() {
             ran += 1;
         }
     }
-    assert_eq!(ran, 19, "the count of programs the interpreter runs");
+    assert_eq!(ran, 23, "the count of programs the interpreter runs");
 }
 
 #[test]
@@ -889,7 +890,7 @@ fn every_program_runs_the_same_with_its_facts_checked() {
         assert_eq!(checked, trusted, "`{}`", name_of(&path));
         ran += 1;
     }
-    assert_eq!(ran, 19);
+    assert_eq!(ran, 23);
 }
 
 #[test]
@@ -1180,4 +1181,217 @@ b0():
         }
         Err(error) => panic!("the run failed: {error}"),
     }
+}
+
+// ---- the stack and the niche ------------------------------------------------
+
+#[test]
+fn a_slot_that_outlives_its_call_is_a_use_after_free() {
+    // `keep` writes the address of its own slot where it is told to, which the
+    // verifier cannot see from inside `start`, and `start` reads it after
+    // `keep` returned.
+    let error = failure(
+        "symbol malloc(i64) -> ptr
+
+function keep(v0: ptr) -> () {
+b0(v0: ptr):
+    v1 = slot i64
+    store v0, v1
+    return
+}
+
+function start() -> () {
+b0():
+    v0 = const 8
+    v1 = callsymbol malloc(v0)
+    call keep(v1)
+    v2 = load v1 : ptr
+    v3 = load v2 : i64
+    return
+}
+
+main = start
+",
+    );
+    assert!(matches!(error, InterpError::UseAfterFree { .. }), "{error}");
+}
+
+#[test]
+fn an_alloca_that_runs_again_ends_the_array_it_made_before() {
+    let error = failure(
+        "variant Dec { yes; no; }
+symbol malloc(i64) -> ptr
+
+function keep(v0: ptr, v1: ptr) -> () {
+b0(v0: ptr, v1: ptr):
+    store v0, v1
+    return
+}
+
+function start() -> () {
+b0():
+    v0 = const 8
+    v1 = callsymbol malloc(v0)
+    v2 = const 0
+    jump b1(v2)
+b1(v3: i64):
+    v4 = const 1
+    v5 = alloca i64, v4
+    v6 = equal v3, v2 : Dec
+    switch v6 { yes => b2, no => b3 }
+b2():
+    call keep(v1, v5)
+    v7 = add nowrap v3, v4
+    jump b1(v7)
+b3():
+    v8 = load v1 : ptr
+    v9 = load v8 : i64
+    return
+}
+
+main = start
+",
+    );
+    assert!(matches!(error, InterpError::UseAfterFree { .. }), "{error}");
+}
+
+#[test]
+fn a_slot_is_not_one_free_takes() {
+    let error = failure(
+        "symbol free(ptr)
+
+function start() -> () {
+b0():
+    v0 = slot [i64; 2]
+    callsymbol free(v0)
+    return
+}
+
+main = start
+",
+    );
+    assert!(matches!(error, InterpError::InvalidFree { .. }), "{error}");
+}
+
+#[test]
+fn an_alloca_larger_than_the_memory_is_a_stack_overflow() {
+    let error = failure(
+        "function start() -> () {
+b0():
+    v0 = const 1000000000000
+    v1 = alloca [i64; 4], v0
+    return
+}
+
+main = start
+",
+    );
+    assert_eq!(error, InterpError::StackOverflow);
+    let error = failure(
+        "function start() -> () {
+b0():
+    v0 = const 18446744073709551615
+    v1 = alloca [i64; 4], v0
+    return
+}
+
+main = start
+",
+    );
+    assert_eq!(error, InterpError::StackOverflow);
+}
+
+#[test]
+fn the_address_of_a_niche_is_never_null() {
+    let error = failure(
+        "variant niche Link { next(ptr); end; }
+
+function wrap(v0: ptr) -> (Link) {
+b0(v0: ptr):
+    v1 = make Link.next(v0)
+    return v1
+}
+
+function start() -> () {
+b0():
+    v0 = null
+    v1 = call wrap(v0)
+    return
+}
+
+main = start
+",
+    );
+    assert_eq!(
+        error,
+        InterpError::NullInNiche {
+            variant: "Link".to_string()
+        }
+    );
+    assert!(error.to_string().contains("`Link`"), "{error}");
+}
+
+#[test]
+fn a_niche_in_memory_is_its_address_and_null() {
+    // The word under a niche is the address itself, so a `load` of an `i64`
+    // there reads it back, and `end` is the word 0.
+    let program = program(
+        "variant niche Link { end; next(ptr); }
+symbol malloc(i64) -> ptr
+
+function start(v0: i64) -> (i64, i64) {
+b0(v0: i64):
+    v1 = const 8
+    v2 = callsymbol malloc(v1)
+    v3 = make Link.next(v2)
+    store v2, v3
+    v4 = load v2 : i64
+    v5 = make Link.end()
+    store v2, v5
+    v6 = load v2 : i64
+    return v4, v6
+}
+",
+    );
+    let found = run_function(
+        &program,
+        Target::Arm64Apple,
+        FuncId::new(0),
+        &[Value::I64(0)],
+        Steps::DEFAULT,
+        Strict::Yes,
+    );
+    match found {
+        Ok((values, _)) => match values.as_slice() {
+            [Value::I64(address), Value::I64(zero)] => {
+                assert!(*address != 0);
+                assert_eq!(*zero, 0);
+            }
+            other => panic!("the run gave {other:?}"),
+        },
+        Err(error) => panic!("the run failed: {error}"),
+    }
+}
+
+#[test]
+fn a_volatile_access_reads_and_writes_as_any_other() {
+    let program = program(
+        "function start(v0: ptr) -> (i64) {
+b0(v0: ptr):
+    v1 = slot i64
+    store volatile v1, v0
+    v2 = load volatile v1 : i64
+    return v2
+}
+",
+    );
+    let found = run_function(
+        &program,
+        Target::X8664Linux,
+        FuncId::new(0),
+        &[Value::Ptr(4096)],
+        Steps::DEFAULT,
+        Strict::No,
+    );
+    assert_eq!(found.map(|(values, _)| values), Ok(vec![Value::I64(4096)]));
 }

@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use lus_backend::rir::build::Builder;
 use lus_backend::rir::parse::parse_program;
-use lus_backend::rir::verify::{CPlace, Count, RirError, RirErrorKind, Want, verify};
+use lus_backend::rir::verify::{CPlace, Count, Escape, RirError, RirErrorKind, Want, verify};
 use lus_backend::rir::{
     Block, BlockId, CArg, CType, CtorDef, End, FuncId, Function, FunctionFacts, Inst, Lay,
     LayoutId, Op, ParamFacts, Program, StringId, Symbol, SymbolId, Ty, ValueId, VariantDef,
@@ -1906,6 +1906,7 @@ fn a_value_the_function_does_not_define_is_reported() {
             op: Op::Load {
                 from: ValueId::new(0),
                 ty: Ty::I64,
+                volatile: false,
             },
         }],
         End::Return(Vec::new()),
@@ -2323,4 +2324,394 @@ fn describe_writes_an_id_the_program_does_not_have_with_a_question_mark() {
     );
     assert_eq!(error.to_string(), "the program has no function 7");
     assert_eq!(error.describe(&named), "the program has no function ?7");
+}
+
+// ---- arrays, the stack and the niche --------------------------------------
+
+/// The head of every program of the stack below.
+const STACK_HEAD: &str = "variant Dec { yes; no; }\nvariant niche Link { next(ptr); end; }\n";
+
+/// A program of the stack: the head, then the function.
+fn stack_program(body: &str) -> String {
+    format!("{STACK_HEAD}{body}")
+}
+
+/// The kind of the one error of a program of the stack.
+fn stack_error(body: &str) -> RirErrorKind {
+    one(&stack_program(body)).kind
+}
+
+#[test]
+fn an_array_on_the_stack_may_be_used_in_every_block_its_block_dominates() {
+    clean(&stack_program(
+        "function f(v0: i64) -> (i64) {
+b0(v0: i64):
+    v1 = alloca i64, v0
+    v2 = const 0
+    v3 = elemaddr inbounds v1, i64, v2
+    v4 = less v2, v0 : Dec
+    switch v4 { yes => b1, no => b2 }
+b1():
+    store v3, v0
+    jump b3(v3)
+b2():
+    jump b3(v1)
+b3(v5: ptr):
+    v6 = load v5 : i64
+    v7 = make Link.next(v5)
+    call g(v5)
+    return v6
+}
+
+function g(v0: ptr) -> () {
+b0(v0: ptr):
+    return
+}
+",
+    ));
+}
+
+#[test]
+fn an_array_on_the_stack_is_not_returned() {
+    let kind = stack_error(
+        "function f(v0: i64) -> (ptr) {
+b0(v0: i64):
+    v1 = alloca i64, v0
+    v2 = const 1
+    v3 = elemaddr v1, i64, v2
+    return v3
+}
+",
+    );
+    assert_eq!(
+        kind,
+        RirErrorKind::StackEscapes {
+            value: ValueId::new(3),
+            by: Escape::Return
+        }
+    );
+}
+
+#[test]
+fn an_array_on_the_stack_is_not_handed_to_a_tail_call_even_in_a_variant() {
+    let kind = stack_error(
+        "function f(v0: i64) -> () cycle 0 {
+b0(v0: i64):
+    v1 = alloca i64, v0
+    v2 = make Link.next(v1)
+    tailcall g(v2)
+}
+
+function g(v0: Link) -> () cycle 0 {
+b0(v0: Link):
+    return
+}
+",
+    );
+    assert_eq!(
+        kind,
+        RirErrorKind::StackEscapes {
+            value: ValueId::new(2),
+            by: Escape::TailCall
+        }
+    );
+}
+
+#[test]
+fn an_array_on_the_stack_is_not_written_to_memory_but_may_be_written_to() {
+    let found = errors(&stack_program(
+        "function f(v0: i64, v1: ptr) -> () {
+b0(v0: i64, v1: ptr):
+    v2 = alloca ptr, v0
+    store v2, v1
+    store v1, v2
+    return
+}
+",
+    ));
+    assert_eq!(
+        found,
+        vec![at(
+            Some(0),
+            Some(0),
+            Some(2),
+            RirErrorKind::StackEscapes {
+                value: ValueId::new(2),
+                by: Escape::Store
+            }
+        )],
+        "{}",
+        shown(&found)
+    );
+}
+
+#[test]
+fn an_array_on_the_stack_does_not_go_back_to_the_head_of_its_loop() {
+    // The jump back restores the stack, so what it carries points at nothing.
+    let kind = stack_error(
+        "function f(v0: i64, v1: ptr) -> () {
+b0(v0: i64, v1: ptr):
+    jump b1(v1)
+b1(v2: ptr):
+    v3 = alloca i64, v0
+    v4 = less v0, v0 : Dec
+    switch v4 { yes => b2, no => b3 }
+b2():
+    jump b1(v3)
+b3():
+    return
+}
+",
+    );
+    assert_eq!(
+        kind,
+        RirErrorKind::StackEscapes {
+            value: ValueId::new(3),
+            by: Escape::Jump(BlockId::new(1))
+        }
+    );
+}
+
+#[test]
+fn an_array_on_the_stack_does_not_reach_a_join_it_does_not_dominate() {
+    let kind = stack_error(
+        "function f(v0: i64, v1: ptr) -> () {
+b0(v0: i64, v1: ptr):
+    v2 = less v0, v0 : Dec
+    switch v2 { yes => b1, no => b2 }
+b1():
+    v3 = alloca i64, v0
+    v4 = make Link.next(v3)
+    jump b3(v4)
+b2():
+    v5 = make Link.end()
+    jump b3(v5)
+b3(v6: Link):
+    switch v6 { next => b4, end => b5 }
+b4(v7: ptr):
+    return
+b5():
+    return
+}
+",
+    );
+    assert_eq!(
+        kind,
+        RirErrorKind::StackEscapes {
+            value: ValueId::new(4),
+            by: Escape::Jump(BlockId::new(3))
+        }
+    );
+}
+
+#[test]
+fn the_field_of_an_arm_on_a_variant_that_holds_the_array_stays_inside() {
+    // `b5` is reached from the head of the loop too, so the arm that goes
+    // there carries the address past the restore.
+    let kind = stack_error(
+        "function f(v0: i64) -> () {
+b0(v0: i64):
+    jump b1()
+b1():
+    v1 = less v0, v0 : Dec
+    switch v1 { yes => b2, no => b4 }
+b2():
+    v2 = alloca i64, v0
+    v3 = make Link.next(v2)
+    switch v3 { next => b5, end => b3 }
+b3():
+    jump b1()
+b4():
+    v4 = null
+    jump b5(v4)
+b5(v5: ptr):
+    return
+}
+",
+    );
+    assert_eq!(
+        kind,
+        RirErrorKind::StackEscapes {
+            value: ValueId::new(3),
+            by: Escape::Jump(BlockId::new(5))
+        }
+    );
+}
+
+#[test]
+fn a_slot_lives_for_the_call_and_goes_anywhere_inside_it() {
+    clean(&stack_program(
+        "function f(v0: i64) -> () {
+b0(v0: i64):
+    jump b1(v0)
+b1(v1: i64):
+    v2 = slot [i64; 2]
+    v3 = slot i64
+    store v3, v2
+    v4 = less v1, v0 : Dec
+    switch v4 { yes => b2, no => b3 }
+b2():
+    jump b1(v1)
+b3():
+    return
+}
+",
+    ));
+}
+
+#[test]
+fn a_slot_is_not_returned_nor_handed_to_a_tail_call() {
+    let found = errors(&stack_program(
+        "function f() -> (ptr) cycle 0 {
+b0():
+    v0 = slot i64
+    v1 = fieldaddr v0, Pair, 0
+    v2 = null
+    v3 = equal v2, v2 : Dec
+    switch v3 { yes => b1, no => b2 }
+b1():
+    return v1
+b2():
+    tailcall g(v0)
+}
+
+function g(v0: ptr) -> (ptr) cycle 0 {
+b0(v0: ptr):
+    return v0
+}
+layout Pair = struct { i64, i64 }
+",
+    ));
+    let kinds: Vec<RirErrorKind> = found.iter().map(|error| error.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            RirErrorKind::StackEscapes {
+                value: ValueId::new(1),
+                by: Escape::Return
+            },
+            RirErrorKind::StackEscapes {
+                value: ValueId::new(0),
+                by: Escape::TailCall
+            },
+        ],
+        "{}",
+        shown(&found)
+    );
+}
+
+#[test]
+fn the_count_of_an_alloca_is_a_word_and_its_layout_exists() {
+    let found = errors(&stack_program(
+        "function f(v0: ptr) -> () {
+b0(v0: ptr):
+    v1 = alloca i64, v0
+    return
+}
+",
+    ));
+    assert!(
+        matches!(
+            found.first().map(|error| error.kind),
+            Some(RirErrorKind::WrongType { .. })
+        ),
+        "{}",
+        shown(&found)
+    );
+    let built = with_insts(
+        Vec::new(),
+        vec![Inst {
+            results: vec![ValueId::new(0)],
+            op: Op::Slot(Lay::array(Lay::Struct(LayoutId::new(4)), 3)),
+        }],
+        End::Return(Vec::new()),
+    );
+    assert_eq!(
+        one_of(&built).kind,
+        RirErrorKind::UnknownLayout(LayoutId::new(4))
+    );
+}
+
+#[test]
+fn a_struct_that_holds_itself_through_an_array_holds_itself() {
+    let found = errors("layout A = struct { i64, [A; 2] }\n");
+    assert_eq!(
+        found.first().map(|error| error.kind),
+        Some(RirErrorKind::LayoutHoldsItself(LayoutId::new(0))),
+        "{}",
+        shown(&found)
+    );
+}
+
+#[test]
+fn a_code_address_in_an_array_still_cannot_cross_to_c() {
+    let found = errors("layout A = struct { [code; 2] }\nsymbol f(A)\n");
+    assert!(
+        matches!(
+            found.first().map(|error| error.kind),
+            Some(RirErrorKind::CodeCrossesToC { .. })
+        ),
+        "{}",
+        shown(&found)
+    );
+}
+
+#[test]
+fn a_struct_of_too_many_leaves_does_not_cross_to_c() {
+    let found = errors("layout Big = struct { [i64; 100000] }\nsymbol f(Big)\n");
+    assert_eq!(
+        found.first().map(|error| error.kind),
+        Some(RirErrorKind::TooManyLeaves(LayoutId::new(0))),
+        "{}",
+        shown(&found)
+    );
+    // In memory alone it is only a size.
+    clean("layout Big = struct { [i64; 100000] }\n");
+}
+
+#[test]
+fn every_error_of_the_stack_reads_as_a_sentence() {
+    let escapes = [
+        Escape::Return,
+        Escape::TailCall,
+        Escape::Store,
+        Escape::Jump(BlockId::new(2)),
+    ];
+    for by in escapes {
+        let text = RirErrorKind::StackEscapes {
+            value: ValueId::new(7),
+            by,
+        }
+        .to_string();
+        assert!(
+            text.starts_with("v7 holds an address of the stack"),
+            "{text}"
+        );
+    }
+    let text = RirErrorKind::TooManyLeaves(LayoutId::new(0)).to_string();
+    assert!(text.contains("65536"), "{text}");
+}
+
+#[test]
+fn the_address_of_a_niche_is_not_made_from_null() {
+    let kind = stack_error(
+        "function f() -> (Link) {
+b0():
+    v0 = null
+    v1 = make Link.next(v0)
+    return v1
+}
+",
+    );
+    assert_eq!(kind, RirErrorKind::NullInNiche(VariantId::new(1)));
+    assert!(kind.to_string().contains("made from null"), "{kind}");
+    // An address the program does not know to be null is taken as it is.
+    clean(&stack_program(
+        "function f(v0: ptr) -> (Link) {
+b0(v0: ptr):
+    v1 = make Link.next(v0)
+    return v1
+}
+",
+    ));
 }

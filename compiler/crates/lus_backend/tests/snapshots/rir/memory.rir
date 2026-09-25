@@ -1,0 +1,24 @@
+variant Dec { yes; no; }
+variant niche OptionPtr { some(ptr); none; }
+variant niche Back { empty; full(ptr); }
+variant niche niche { a(ptr); b; }
+layout Row = struct { i64, [i64; 3], [[ptr; 2]; 2], OptionPtr }
+
+function stack(v0: i64) -> (i64) {
+b0(v0: i64):
+    v1 = slot Row
+    v2 = slot [i64; 4]
+    v3 = alloca i64, v0
+    v4 = alloca [Row; 2], v0
+    v5 = sizeof [[i64; 3]; 2]
+    v6 = elemaddr v3, [i64; 0], v0
+    store volatile v2, v5
+    v7 = load volatile v2 : i64
+    v8 = fieldaddr v1, Row, 3
+    v9 = load v8 : OptionPtr
+    switch v9 { some => b1, none => b2 }
+b1(v10: ptr):
+    return v7
+b2():
+    return v5
+}

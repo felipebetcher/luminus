@@ -14,6 +14,12 @@ pub enum Intrinsic {
     AddOverflow,
     /// `llvm.umul.with.overflow.i64`: the product and whether it wrapped.
     MulOverflow,
+    /// `llvm.stacksave.p0`: the stack pointer before a block that makes an
+    /// array on the stack.
+    StackSave,
+    /// `llvm.stackrestore.p0`: the stack pointer again, where control leaves
+    /// the blocks that array lives in.
+    StackRestore,
 }
 
 impl Intrinsic {
@@ -23,6 +29,8 @@ impl Intrinsic {
             Intrinsic::Trap => "llvm.trap",
             Intrinsic::AddOverflow => "llvm.uadd.with.overflow.i64",
             Intrinsic::MulOverflow => "llvm.umul.with.overflow.i64",
+            Intrinsic::StackSave => "llvm.stacksave.p0",
+            Intrinsic::StackRestore => "llvm.stackrestore.p0",
         }
     }
 
@@ -32,6 +40,8 @@ impl Intrinsic {
             Intrinsic::Trap => "declare void @llvm.trap()",
             Intrinsic::AddOverflow => "declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64)",
             Intrinsic::MulOverflow => "declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)",
+            Intrinsic::StackSave => "declare ptr @llvm.stacksave.p0()",
+            Intrinsic::StackRestore => "declare void @llvm.stackrestore.p0(ptr)",
         }
     }
 }

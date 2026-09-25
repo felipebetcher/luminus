@@ -1,8 +1,9 @@
 // variant_flat.rir
 // What it shows: every constructor of a variant of each shape written to
 // memory and read back. A flat variant moves with no branch: an Option of a
-// word, an Option of an address, two constructors that share one slot, and
-// three constructors with a word tag. A variant whose constructors hold two
+// word, two constructors that share one slot, and three constructors with a
+// word tag. An Option of an address is a niche, one word with null for
+// `nowhere`, and moves as that word. A variant whose constructors hold two
 // LLVM types at one offset, and one that holds a variant with fields, are not
 // flat and move with a branch; both are here too, and a `Deep` holds a flat
 // variant inside a branch.
@@ -12,7 +13,7 @@
 
 variant Dec { yes; no; }
 variant OptionI64 { some(i64); none; }
-variant OptionPtr { there(ptr); nowhere; }
+variant niche OptionPtr { there(ptr); nowhere; }
 variant Sides { left(i64); right(i64); }
 variant Mixed { both(i64, ptr); swapped(ptr, i64); }
 variant Steps { one(i64); two(i64, i64); none; }

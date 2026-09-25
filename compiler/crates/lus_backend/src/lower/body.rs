@@ -2251,7 +2251,7 @@ impl<'a> Lowering<'a> {
                             .ok_or_else(|| internal(origin, "a path to a field with no cell"))?;
                         Ok(Fact::FieldAddr(Some((of, index))))
                     }
-                    Lay::Leaf(_) => Ok(Fact::FieldAddr(None)),
+                    Lay::Leaf(_) | Lay::Array { .. } => Ok(Fact::FieldAddr(None)),
                 }
             }
             Some(Memory::Permission(_)) => Ok(Fact::NoField),

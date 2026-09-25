@@ -707,6 +707,7 @@ impl Ask<'_, '_> {
             None => Ok(Place::Nothing),
             Some(Lay::Leaf(ty)) => Ok(Place::Leaf(ty)),
             Some(Lay::Struct(id)) => self.struct_place(id, 0),
+            Some(Lay::Array { .. }) => Err(self.internal("a cell of array type has no place")),
         }
     }
 
@@ -727,6 +728,9 @@ impl Ask<'_, '_> {
             places.push(match field {
                 Lay::Leaf(ty) => Place::Leaf(ty),
                 Lay::Struct(inner) => self.struct_place(inner, depth.saturating_add(1))?,
+                Lay::Array { .. } => {
+                    return Err(self.internal("a field of array type has no place"));
+                }
             });
         }
         Ok(Place::Struct(id, places))
@@ -776,6 +780,9 @@ impl Ask<'_, '_> {
         Ok(Some(match self.lay_of(ty)? {
             Lay::Leaf(leaf) => CType::Leaf(leaf),
             Lay::Struct(id) => CType::Struct(id),
+            Lay::Array { .. } => {
+                return Err(self.internal("C passes no array by value"));
+            }
         }))
     }
 }
@@ -811,7 +818,7 @@ impl Place {
 }
 
 /// The plan of `alloc_cell` and `alloc_array`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 struct Alloc {
     /// What one cell holds, or `None` when it has no size.
     lay: Option<Lay>,
@@ -991,7 +998,7 @@ impl Plan {
                     None => value(vec![base]),
                     Some(of) => value(out.op(Op::ElemAddr {
                         base,
-                        of: *of,
+                        of: of.clone(),
                         index,
                         in_bounds: false,
                     })?),
@@ -1036,7 +1043,7 @@ impl Plan {
                 let (src, dst, count) = (out.one(*src)?, out.one(*dst)?, out.one(*count)?);
                 // Cells of no size take no byte, and there is nothing to move.
                 if let Some(lay) = lay {
-                    let size = out.value(Op::SizeOf(*lay))?;
+                    let size = out.value(Op::SizeOf(lay.clone()))?;
                     let bytes = out.value(Op::Mul {
                         a: size,
                         b: count,
@@ -1176,6 +1183,7 @@ impl Emit<'_, '_, '_> {
                 got.push(self.value(Op::Load {
                     from: address,
                     ty: *ty,
+                    volatile: false,
                 })?);
                 Ok(())
             }
@@ -1206,6 +1214,7 @@ impl Emit<'_, '_, '_> {
                 self.op(Op::Store {
                     to: address,
                     value: *first,
+                    volatile: false,
                 })?;
                 Ok(())
             }
@@ -1274,7 +1283,7 @@ impl Emit<'_, '_, '_> {
             test,
             checked,
             option,
-        } = *plan;
+        } = plan.clone();
         let size = match lay {
             Some(lay) => self.value(Op::SizeOf(lay))?,
             None => self.value(Op::ConstI64(0))?,

@@ -90,13 +90,45 @@ pub struct CtorDef {
     pub fields: Vec<Ty>,
 }
 
-/// What a place in memory holds: one leaf, or a struct that has a name.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+/// What a place in memory holds: one leaf, a struct that has a name, or an
+/// array of a fixed count.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Lay {
     /// One scalar or one variant.
     Leaf(Ty),
     /// A struct of the program.
     Struct(LayoutId),
+    /// `[T; n]`: `count` elements of `of` in a row, with no gap between them
+    /// (`lang.md` section 5).
+    Array {
+        /// What one element holds.
+        of: Box<Lay>,
+        /// How many elements there are.
+        count: u64,
+    },
+}
+
+impl Lay {
+    /// An array of `count` elements of `of`.
+    pub fn array(of: Lay, count: u64) -> Lay {
+        Lay::Array {
+            of: Box::new(of),
+            count,
+        }
+    }
+
+    /// What the array holds under every array, and how many of it there are:
+    /// `[[i64; 3]; 2]` is `i64` six times. A place that is no array is itself
+    /// once. The count is `None` when it does not fit in 64 bits.
+    pub fn innermost(&self) -> (&Lay, Option<u64>) {
+        let mut lay = self;
+        let mut times = Some(1u64);
+        while let Lay::Array { of, count } = lay {
+            times = times.and_then(|sofar| sofar.checked_mul(*count));
+            lay = of;
+        }
+        (lay, times)
+    }
 }
 
 /// A C struct: its fields in the order they are declared. A nested record
@@ -313,6 +345,9 @@ pub enum Op {
         from: ValueId,
         /// What is read.
         ty: Ty,
+        /// The read is one the machine does, every time and in order: the
+        /// memory may change under the program.
+        volatile: bool,
     },
     /// Writes one leaf to memory.
     Store {
@@ -320,6 +355,22 @@ pub enum Op {
         to: ValueId,
         /// What is written.
         value: ValueId,
+        /// The write is one the machine does, every time and in order.
+        volatile: bool,
+    },
+    /// The address of a stack slot of the function, for a local that is lent.
+    /// The slot lives until the function returns, and one op always gives the
+    /// same slot in one call.
+    Slot(Lay),
+    /// The address of `count` elements of `of` on the stack, for an array whose
+    /// length is known only at runtime. The stack is saved before the block
+    /// that holds it and restored where control leaves the blocks that block
+    /// dominates, so the address is not valid past them.
+    Alloca {
+        /// What one element holds.
+        of: Lay,
+        /// How many elements, an `i64`.
+        count: ValueId,
     },
     /// Calls a function of the program.
     Call {
@@ -389,6 +440,12 @@ pub enum End {
     Unreachable,
 }
 
+/// How many leaves one struct may list. A struct that crosses to C by value is
+/// that many values of the RIR, and an array field is its element as many
+/// times as it has elements, so a bound keeps a large array from becoming a
+/// list no machine holds.
+pub const MOST_LEAVES: u64 = 65_536;
+
 /// Why the leaves of a struct cannot be listed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LeavesError {
@@ -396,6 +453,10 @@ pub enum LeavesError {
     Cycle(LayoutId),
     /// An id no struct has.
     Unknown(LayoutId),
+    /// The struct holds more than [`MOST_LEAVES`] leaves.
+    TooMany(LayoutId),
+    /// An array of leaves holds more than [`MOST_LEAVES`] of them.
+    TooManyInArray,
 }
 
 impl std::fmt::Display for LeavesError {
@@ -405,6 +466,14 @@ impl std::fmt::Display for LeavesError {
                 write!(out, "the layout {} holds itself by value", id.index())
             }
             LeavesError::Unknown(id) => write!(out, "no layout has the id {}", id.index()),
+            LeavesError::TooMany(id) => write!(
+                out,
+                "the layout {} holds more than {MOST_LEAVES} leaves",
+                id.index()
+            ),
+            LeavesError::TooManyInArray => {
+                write!(out, "an array holds more than {MOST_LEAVES} leaves")
+            }
         }
     }
 }
@@ -468,11 +537,15 @@ impl Program {
     }
 
     /// The leaves a struct holds, in order, however deep and however wide it
-    /// is. A struct that holds itself by value gives `LeavesError::Cycle`.
+    /// is. An array field gives the leaves of its element once for each
+    /// element. A struct that holds itself by value gives
+    /// `LeavesError::Cycle`, and one of more than [`MOST_LEAVES`] leaves gives
+    /// `LeavesError::TooMany`.
     pub fn layout_leaves(&self, id: LayoutId) -> Result<Vec<Ty>, LeavesError> {
         // The walk keeps its own stack and remembers what each struct came out
         // as, so a struct that shares its parts is read once for each part and
-        // one that holds itself is an error, never a crash.
+        // one that holds itself is an error, never a crash. A field whose
+        // struct is not known yet is read again once that struct is done.
         let count = self.layouts.len();
         let mut memo: Vec<Option<Vec<Ty>>> = vec![None; count];
         let mut on_stack = vec![false; count];
@@ -482,41 +555,46 @@ impl Program {
             let current = top.id;
             let index = top.next;
             let def = self.layout(current).ok_or(LeavesError::Unknown(current))?;
-            match def.fields.get(index).copied() {
-                Some(Lay::Leaf(ty)) => {
-                    if let Some(top) = stack.last_mut() {
-                        top.next = index + 1;
-                        top.leaves.push(ty);
-                    }
+            let Some(field) = def.fields.get(index) else {
+                let Some(done) = stack.pop() else {
+                    break;
+                };
+                if let Some(slot) = on_stack.get_mut(done.id.index() as usize) {
+                    *slot = false;
                 }
-                Some(Lay::Struct(child)) => {
-                    if let Some(top) = stack.last_mut() {
-                        top.next = index + 1;
-                    }
-                    let known = memo.get(child.index() as usize).cloned().flatten();
-                    match known {
-                        Some(leaves) => {
-                            if let Some(top) = stack.last_mut() {
-                                top.leaves.extend_from_slice(&leaves);
-                            }
-                        }
-                        None => self.push_frame(child, &mut stack, &mut on_stack)?,
-                    }
+                match memo.get_mut(done.id.index() as usize) {
+                    Some(slot) => *slot = Some(done.leaves),
+                    None => return Err(LeavesError::Unknown(done.id)),
                 }
-                None => {
-                    let Some(done) = stack.pop() else {
-                        break;
-                    };
-                    if let Some(slot) = on_stack.get_mut(done.id.index() as usize) {
-                        *slot = false;
+                continue;
+            };
+            let (inner, times) = field.innermost();
+            let times = times.ok_or(LeavesError::TooMany(id))?;
+            let one: Vec<Ty> = match inner {
+                Lay::Struct(child) => match memo.get(child.index() as usize).cloned().flatten() {
+                    Some(leaves) => leaves,
+                    None => {
+                        self.push_frame(*child, &mut stack, &mut on_stack)?;
+                        continue;
                     }
-                    if let Some(top) = stack.last_mut() {
-                        top.leaves.extend_from_slice(&done.leaves);
-                    }
-                    match memo.get_mut(done.id.index() as usize) {
-                        Some(slot) => *slot = Some(done.leaves),
-                        None => return Err(LeavesError::Unknown(done.id)),
-                    }
+                },
+                Lay::Leaf(ty) => vec![*ty],
+                // `innermost` never stops at an array.
+                Lay::Array { .. } => return Err(LeavesError::Unknown(current)),
+            };
+            let added = (one.len() as u64)
+                .checked_mul(times)
+                .ok_or(LeavesError::TooMany(id))?;
+            if let Some(top) = stack.last_mut() {
+                let total = (top.leaves.len() as u64)
+                    .checked_add(added)
+                    .ok_or(LeavesError::TooMany(id))?;
+                if total > MOST_LEAVES {
+                    return Err(LeavesError::TooMany(id));
+                }
+                top.next = index + 1;
+                for _ in 0..times {
+                    top.leaves.extend_from_slice(&one);
                 }
             }
         }
@@ -551,12 +629,31 @@ impl Program {
         Ok(())
     }
 
-    /// The leaves a place in memory holds, in order.
-    pub fn lay_leaves(&self, lay: Lay) -> Result<Vec<Ty>, LeavesError> {
-        match lay {
-            Lay::Leaf(ty) => Ok(vec![ty]),
-            Lay::Struct(id) => self.layout_leaves(id),
+    /// The leaves a place in memory holds, in order. An array gives the leaves
+    /// of its element once for each element, and a list longer than
+    /// [`MOST_LEAVES`] is `LeavesError::TooMany`, named by the struct inside
+    /// when there is one.
+    pub fn lay_leaves(&self, lay: &Lay) -> Result<Vec<Ty>, LeavesError> {
+        let (inner, times) = lay.innermost();
+        let one = match inner {
+            Lay::Leaf(ty) => vec![*ty],
+            Lay::Struct(id) => self.layout_leaves(*id)?,
+            Lay::Array { .. } => Vec::new(),
+        };
+        let too_many = || match inner {
+            Lay::Struct(id) => LeavesError::TooMany(*id),
+            _ => LeavesError::TooManyInArray,
+        };
+        let times = times.ok_or_else(too_many)?;
+        let total = (one.len() as u64).checked_mul(times).ok_or_else(too_many)?;
+        if total > MOST_LEAVES {
+            return Err(too_many());
         }
+        let mut leaves = Vec::with_capacity(usize::try_from(total).unwrap_or(0));
+        for _ in 0..times {
+            leaves.extend_from_slice(&one);
+        }
+        Ok(leaves)
     }
 
     /// The leaves a C type holds, in order. C's `int` is one `i64`: the
@@ -585,7 +682,9 @@ impl Program {
             }
             Op::Less { dec, .. } | Op::Equal { dec, .. } => one(Ty::Variant(*dec)),
             Op::Make { variant, .. } => one(Ty::Variant(*variant)),
-            Op::FieldAddr { .. } | Op::ElemAddr { .. } => one(Ty::Ptr),
+            Op::FieldAddr { .. } | Op::ElemAddr { .. } | Op::Slot(_) | Op::Alloca { .. } => {
+                one(Ty::Ptr)
+            }
             Op::Load { ty, .. } => one(*ty),
             Op::Store { .. } => Some(Vec::new()),
             Op::Call { func, .. } => self.function(*func).map(|func| func.results.clone()),
@@ -625,6 +724,22 @@ impl Program {
 }
 
 impl VariantDef {
+    /// The constructor that holds the one address, when the variant is a
+    /// niche: two constructors, one of which holds exactly one `ptr` and the
+    /// other nothing. Such a variant is that one word, and the null address is
+    /// the empty constructor, because an address the program holds is never
+    /// null.
+    pub fn niche(&self) -> Option<u32> {
+        let [first, second] = self.ctors.as_slice() else {
+            return None;
+        };
+        match (first.fields.as_slice(), second.fields.as_slice()) {
+            ([Ty::Ptr], []) => Some(0),
+            ([], [Ty::Ptr]) => Some(1),
+            _ => None,
+        }
+    }
+
     /// The constructor of a number, or `None` when the variant has no such
     /// constructor.
     pub fn ctor(&self, number: u32) -> Option<&CtorDef> {
@@ -714,7 +829,7 @@ mod tests {
             program.layout_leaves(LayoutId::new(0)),
             Ok(vec![Ty::I64, Ty::Ptr])
         );
-        assert_eq!(program.lay_leaves(Lay::Leaf(Ty::Code)), Ok(vec![Ty::Code]));
+        assert_eq!(program.lay_leaves(&Lay::Leaf(Ty::Code)), Ok(vec![Ty::Code]));
     }
 
     #[test]
@@ -771,7 +886,7 @@ mod tests {
             let below = Lay::Struct(LayoutId::new(level - 1));
             program.layouts.push(StructDef {
                 name: format!("L{level}"),
-                fields: vec![below, below],
+                fields: vec![below.clone(), below],
             });
         }
         let leaves = program
@@ -802,14 +917,16 @@ mod tests {
         assert_eq!(
             program.op_result_types(&Op::Store {
                 to: ValueId::new(0),
-                value: ValueId::new(1)
+                value: ValueId::new(1),
+                volatile: false,
             }),
             Some(Vec::new())
         );
         assert_eq!(
             program.op_result_types(&Op::Load {
                 from: ValueId::new(0),
-                ty: Ty::Code
+                ty: Ty::Code,
+                volatile: false,
             }),
             Some(vec![Ty::Code])
         );
@@ -884,6 +1001,90 @@ mod tests {
             args: Vec::new(),
         };
         assert_eq!(program.op_result_types(&call), None);
+    }
+
+    #[test]
+    fn an_array_gives_the_leaves_of_its_element_once_for_each_element() {
+        let mut program = nested();
+        program.layouts.push(StructDef {
+            name: "Grid".to_string(),
+            fields: vec![
+                Lay::array(Lay::Struct(LayoutId::new(0)), 2),
+                Lay::array(Lay::array(Lay::Leaf(Ty::Code), 1), 2),
+                Lay::array(Lay::Leaf(Ty::I64), 0),
+            ],
+        });
+        assert_eq!(
+            program.layout_leaves(LayoutId::new(2)),
+            Ok(vec![Ty::I64, Ty::Ptr, Ty::I64, Ty::Ptr, Ty::Code, Ty::Code])
+        );
+        assert_eq!(
+            program.lay_leaves(&Lay::array(Lay::Struct(LayoutId::new(1)), 2)),
+            Ok(vec![Ty::I64, Ty::I64, Ty::Ptr, Ty::I64, Ty::I64, Ty::Ptr])
+        );
+    }
+
+    #[test]
+    fn an_array_of_too_many_leaves_is_an_error_and_is_not_built() {
+        let mut program = Program::new();
+        program.layouts.push(StructDef {
+            name: "Huge".to_string(),
+            fields: vec![Lay::array(Lay::Leaf(Ty::I64), u64::MAX)],
+        });
+        assert_eq!(
+            program.layout_leaves(LayoutId::new(0)),
+            Err(LeavesError::TooMany(LayoutId::new(0)))
+        );
+        assert_eq!(
+            program.lay_leaves(&Lay::array(Lay::Leaf(Ty::I64), MOST_LEAVES + 1)),
+            Err(LeavesError::TooManyInArray)
+        );
+        assert!(
+            program
+                .lay_leaves(&Lay::array(Lay::Leaf(Ty::I64), MOST_LEAVES))
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_niche_is_one_address_beside_nothing() {
+        let ctor = |name: &str, fields: Vec<Ty>| CtorDef {
+            name: name.to_string(),
+            fields,
+        };
+        let def = |ctors| VariantDef {
+            name: "V".to_string(),
+            ctors,
+        };
+        let niche = |ctors: Vec<CtorDef>| def(ctors).niche();
+        assert_eq!(
+            niche(vec![ctor("a", vec![Ty::Ptr]), ctor("b", vec![])]),
+            Some(0)
+        );
+        assert_eq!(
+            niche(vec![ctor("a", vec![]), ctor("b", vec![Ty::Ptr])]),
+            Some(1)
+        );
+        assert_eq!(
+            niche(vec![ctor("a", vec![Ty::Code]), ctor("b", vec![])]),
+            None
+        );
+        assert_eq!(
+            niche(vec![ctor("a", vec![Ty::Ptr]), ctor("b", vec![Ty::Ptr])]),
+            None
+        );
+        assert_eq!(
+            niche(vec![ctor("a", vec![Ty::Ptr, Ty::I64]), ctor("b", vec![])]),
+            None
+        );
+        assert_eq!(
+            niche(vec![
+                ctor("a", vec![Ty::Ptr]),
+                ctor("b", vec![]),
+                ctor("c", vec![])
+            ]),
+            None
+        );
     }
 
     #[test]

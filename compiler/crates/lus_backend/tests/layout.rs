@@ -346,7 +346,7 @@ fn a_reader_of_an_unknown_id_gives_none() {
     // A leaf has a size of its own and no fields.
     let node = layout_named(&program, "Node");
     let leaf = match program.layout(node) {
-        Some(def) => def.fields.first().copied(),
+        Some(def) => def.fields.first().cloned(),
         None => None,
     };
     let Some(leaf) = leaf else {
@@ -427,7 +427,7 @@ fn doubling(levels: u32) -> Program {
         let below = Lay::Struct(LayoutId::new(level - 1));
         program.layouts.push(StructDef {
             name: format!("L{level}"),
-            fields: vec![below, below],
+            fields: vec![below.clone(), below],
         });
     }
     program

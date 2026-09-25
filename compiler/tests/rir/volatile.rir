@@ -1,0 +1,79 @@
+// volatile.rir
+// What it shows: a `store volatile` and a `load volatile`. Each is made where
+// it stands, once, and in order, however little the rest of the program seems
+// to need it; the value is the one a plain `load` would give.
+// What it stands for: a read and a write through a `Ptr(T, static)` (lang.md
+// 5), memory that may change under the program.
+// What it prints: 9, then 10.
+
+variant Dec { yes; no; }
+symbol malloc(i64) -> ptr
+symbol free(ptr)
+symbol putchar(int) -> int
+symbol exit(int)
+
+// Prints an i64 in decimal, with no line end. There is no `div` op, so ten is
+// taken away again and again: what is left under ten is the last digit, and
+// the count of the subtractions is the rest of the number, printed by one
+// recursive call.
+function print_u64(v0: i64) -> () {
+b0(v0: i64):
+    v1 = const 0
+    jump b1(v0, v1)
+b1(v2: i64, v3: i64):
+    v4 = const 10
+    v5 = less v2, v4 : Dec
+    switch v5 { yes => b2, no => b3 }
+b2():
+    v6 = const 0
+    v7 = equal v3, v6 : Dec
+    switch v7 { yes => b4, no => b5 }
+b3():
+    v8 = sub nowrap v2, v4
+    v9 = const 1
+    v10 = add nowrap v3, v9
+    jump b1(v8, v10)
+b4():
+    v11 = const 48
+    v12 = add nowrap v2, v11
+    v13 = callsymbol putchar(v12)
+    return
+b5():
+    call print_u64(v3)
+    jump b4()
+}
+
+// The number and a line end.
+function print_line(v0: i64) -> () {
+b0(v0: i64):
+    call print_u64(v0)
+    v1 = const 10
+    v2 = callsymbol putchar(v1)
+    return
+}
+
+function start() -> () {
+b0():
+    v0 = sizeof i64
+    v1 = callsymbol malloc(v0)
+    v2 = null
+    v3 = equal v1, v2 : Dec
+    switch v3 { yes => b1, no => b2 }
+b1():
+    v4 = const 1
+    callsymbol exit(v4)
+    unreachable
+b2():
+    v5 = const 9
+    store volatile v1, v5
+    v6 = load volatile v1 : i64
+    call print_line(v6)
+    v7 = const 10
+    store volatile v1, v7
+    v8 = load volatile v1 : i64
+    call print_line(v8)
+    callsymbol free(v1)
+    return
+}
+
+main = start

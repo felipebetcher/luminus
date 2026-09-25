@@ -7,7 +7,8 @@
 //! emitter would. An `i64`, a `ptr` and a `code` are eight bytes little endian;
 //! a `code` is the number of its function plus one, so that 0 is never a
 //! function. A variant in memory is its tag word, then the leaves of its
-//! constructor at the offsets `Layouts` gives (`lang.md` section 5).
+//! constructor at the offsets `Layouts` gives (`lang.md` section 5); a niche
+//! variant is its one address, and 0 is its empty constructor.
 //!
 //! The first page is never handed out, so null and every field of null is an
 //! error. `malloc` bumps and `free` marks its block dead without ever giving
@@ -25,6 +26,13 @@
 //!
 //! Frames live on a stack of their own, so a deep recursion is an error and
 //! never a crash, and a `tailcall` reuses the frame it leaves.
+//!
+//! A `slot` and an `alloca` take a block of their own, which C may not
+//! `free`. One `slot` op gives the same block every time it runs in one call.
+//! An `alloca` op that runs again in one call ends the block it gave before,
+//! as the stack restore before its block does, and every block of a frame ends
+//! when the frame returns or makes a tail call. A use of one that ended is a
+//! use after free.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -188,8 +196,15 @@ pub enum InterpError {
     },
     /// The run took more instructions than its bound.
     OutOfSteps,
-    /// Calls nested deeper than [`MOST_FRAMES`].
+    /// Calls nested deeper than [`MOST_FRAMES`], or an `alloca` larger than
+    /// the memory.
     StackOverflow,
+    /// The constructor of a niche variant that holds the address was made from
+    /// null, which reads back as the other constructor.
+    NullInNiche {
+        /// The variant.
+        variant: String,
+    },
     /// The program is broken in a way the verifier should have refused.
     Broken(String),
 }
@@ -283,8 +298,15 @@ impl fmt::Display for InterpError {
             ),
             InterpError::OutOfSteps => write!(out, "the run took more steps than its bound"),
             InterpError::StackOverflow => {
-                write!(out, "calls nested deeper than {MOST_FRAMES} frames")
+                write!(
+                    out,
+                    "calls nested deeper than {MOST_FRAMES} frames, or the stack is full"
+                )
             }
+            InterpError::NullInNiche { variant } => write!(
+                out,
+                "the constructor of `{variant}` that holds an address is made from null"
+            ),
             InterpError::Broken(what) => write!(out, "a broken program: {what}"),
         }
     }
@@ -404,6 +426,8 @@ enum Kind {
     Live,
     Freed,
     Constant,
+    /// A `slot` or an `alloca`: live, and not one `free` may take.
+    Stack,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -474,7 +498,7 @@ impl Memory {
         match region.kind {
             Kind::Freed => return Err(InterpError::UseAfterFree { address }),
             Kind::Constant if write => return Err(InterpError::ReadOnly { address }),
-            Kind::Live | Kind::Constant => {}
+            Kind::Live | Kind::Constant | Kind::Stack => {}
         }
         let end = address.checked_add(size).ok_or(outside.clone())?;
         let block_end = start.checked_add(region.size).ok_or(outside.clone())?;
@@ -512,6 +536,15 @@ impl Memory {
 
     fn write_word(&mut self, address: u64, word: u64) -> Result<(), InterpError> {
         self.write(address, &word.to_le_bytes())
+    }
+
+    /// Ends a block of the stack. Nothing may touch it after.
+    fn pop(&mut self, address: u64) {
+        if let Some(region) = self.blocks.get_mut(&address)
+            && region.kind == Kind::Stack
+        {
+            region.kind = Kind::Freed;
+        }
     }
 
     /// `memmove`: both ranges are checked, and they may overlap.
@@ -624,6 +657,9 @@ struct Machine<'a> {
     /// How many value slots each function needs, by its id.
     slots: Vec<usize>,
     frames: Vec<Frame>,
+    /// The blocks of the stack each frame holds, by the block and the number
+    /// of the op that made each. One entry for each frame.
+    stack: Vec<BTreeMap<(u32, usize), u64>>,
     values: Vec<Option<Value>>,
     steps: u64,
     limit: u64,
@@ -659,6 +695,7 @@ impl<'a> Machine<'a> {
             strings,
             slots,
             frames: Vec::new(),
+            stack: Vec::new(),
             values: Vec::new(),
             steps: 0,
             limit: limit.0,
@@ -715,6 +752,7 @@ impl<'a> Machine<'a> {
                 }
                 End::Return(results) => {
                     let results = self.gets(frame.base, results)?;
+                    self.pop_stack();
                     self.frames.pop();
                     self.values.truncate(frame.base);
                     let Some(caller) = self.frames.last().copied() else {
@@ -725,6 +763,7 @@ impl<'a> Machine<'a> {
                 }
                 End::TailCall { func, args } => {
                     let args = self.gets(frame.base, args)?;
+                    self.pop_stack();
                     self.frames.pop();
                     self.values.truncate(frame.base);
                     self.push(*func, args)?;
@@ -744,6 +783,40 @@ impl<'a> Machine<'a> {
                 }
             }
         }
+    }
+
+    /// Ends every block of the stack the frame on top holds.
+    fn pop_stack(&mut self) {
+        if let Some(held) = self.stack.pop() {
+            for address in held.values() {
+                self.memory.pop(*address);
+            }
+        }
+    }
+
+    /// The block of the stack an op of the frame on top makes: the one it made
+    /// already when `again` keeps it, and a fresh one of `size` bytes
+    /// otherwise, which ends the one it made before.
+    fn stack_block(&mut self, frame: Frame, size: u64, again: bool) -> Result<u64, InterpError> {
+        let key = (frame.block.index(), frame.inst);
+        let held = self
+            .stack
+            .last_mut()
+            .ok_or_else(|| broken("a frame has no stack"))?;
+        if let Some(&address) = held.get(&key) {
+            if again {
+                return Ok(address);
+            }
+            self.memory.pop(address);
+        }
+        let address = self
+            .memory
+            .alloc(size, Kind::Stack)
+            .ok_or(InterpError::StackOverflow)?;
+        if let Some(held) = self.stack.last_mut() {
+            held.insert(key, address);
+        }
+        Ok(address)
     }
 
     fn outcome(&mut self, status: i32) -> Outcome {
@@ -798,6 +871,7 @@ impl<'a> Machine<'a> {
             .ok_or_else(|| broken("a call names no function"))?;
         let base = self.values.len();
         self.values.resize(base + count, None);
+        self.stack.push(BTreeMap::new());
         self.frames.push(Frame {
             func,
             block: BlockId::new(0),
@@ -916,7 +990,7 @@ impl<'a> Machine<'a> {
             }
             Op::SizeOf(lay) => Value::I64(
                 self.layouts
-                    .of_lay(*lay)
+                    .of_lay(lay)
                     .ok_or_else(|| broken("`sizeof` of nothing the program has"))?
                     .size,
             ),
@@ -966,11 +1040,44 @@ impl<'a> Machine<'a> {
                 variant,
                 ctor,
                 fields,
-            } => Value::Variant {
-                variant: *variant,
-                ctor: *ctor,
-                fields: self.gets(base, fields)?,
-            },
+            } => {
+                let fields = self.gets(base, fields)?;
+                // A niche reads null as its empty constructor, so the other
+                // one may never hold it.
+                let def = self
+                    .program
+                    .variant(*variant)
+                    .ok_or_else(|| broken("a `make` of a variant the program lacks"))?;
+                if def.niche() == Some(*ctor) && fields.first() == Some(&Value::Ptr(0)) {
+                    return Err(InterpError::NullInNiche {
+                        variant: def.name.clone(),
+                    });
+                }
+                Value::Variant {
+                    variant: *variant,
+                    ctor: *ctor,
+                    fields,
+                }
+            }
+            Op::Slot(lay) => {
+                let size = self
+                    .layouts
+                    .of_lay(lay)
+                    .ok_or_else(|| broken("a `slot` of nothing the program has"))?
+                    .size;
+                Value::Ptr(self.stack_block(frame, size, true)?)
+            }
+            Op::Alloca { of, count } => {
+                let size = self
+                    .layouts
+                    .of_lay(of)
+                    .ok_or_else(|| broken("an `alloca` of nothing the program has"))?
+                    .size;
+                let bytes = size
+                    .checked_mul(self.word(base, *count)?)
+                    .ok_or(InterpError::StackOverflow)?;
+                Value::Ptr(self.stack_block(frame, bytes, false)?)
+            }
             Op::FieldAddr {
                 base: at,
                 of,
@@ -991,7 +1098,7 @@ impl<'a> Machine<'a> {
             } => {
                 let size = self
                     .layouts
-                    .of_lay(*of)
+                    .of_lay(of)
                     .ok_or_else(|| broken("`elemaddr` of nothing the program has"))?
                     .size;
                 let index = self.word(base, *index)?;
@@ -1004,11 +1111,11 @@ impl<'a> Machine<'a> {
                 }
                 Value::Ptr(start.wrapping_add(index.wrapping_mul(size)))
             }
-            Op::Load { from, ty } => {
+            Op::Load { from, ty, .. } => {
                 let address = self.address(base, *from)?;
                 self.load(address, *ty)?
             }
-            Op::Store { to, value } => {
+            Op::Store { to, value, .. } => {
                 let address = self.address(base, *to)?;
                 let value = self.get(base, *value)?.clone();
                 self.store(address, &value)?;
@@ -1199,6 +1306,21 @@ impl<'a> Machine<'a> {
                 // The whole variant is checked, as the emitter may read every
                 // byte of it whatever the tag says.
                 self.memory.read(address, layout.size)?;
+                if let Some(niche) = layout.niche {
+                    let word = self.memory.read_word(address)?;
+                    return Ok(match word {
+                        0 => Value::Variant {
+                            variant: id,
+                            ctor: 1 - niche.min(1),
+                            fields: Vec::new(),
+                        },
+                        _ => Value::Variant {
+                            variant: id,
+                            ctor: niche,
+                            fields: vec![Value::Ptr(word)],
+                        },
+                    });
+                }
                 let tag = self
                     .memory
                     .read_word(address.wrapping_add(layout.tag_offset))?;
@@ -1247,6 +1369,14 @@ impl<'a> Machine<'a> {
                     .layouts
                     .of_variant(*variant)
                     .ok_or_else(|| broken("a `store` of a variant with no layout"))?;
+                if layout.niche.is_some() {
+                    // The address, or null for the empty constructor.
+                    let word = match fields.first() {
+                        Some(Value::Ptr(word)) => *word,
+                        _ => 0,
+                    };
+                    return self.memory.write_word(address, word);
+                }
                 let (size, tag_offset, payload_offset) =
                     (layout.size, layout.tag_offset, layout.payload_offset);
                 let offsets = layout

@@ -1,7 +1,7 @@
 //! Size, alignment and field offsets of a layout, per target.
 //!
 //! `lang.md` section 5: a struct is laid out as the C compiler of the target
-//! does. Everything here comes from one table of scalars ([`Target::scalar`])
+//! does, and `[T; n]` is `n` times `T` with the alignment of `T`. Everything here comes from one table of scalars ([`Target::scalar`])
 //! and one struct rule ([`struct_layout`]), so a scalar of another size is one
 //! new row in that table and nothing else.
 
@@ -100,7 +100,10 @@ impl StructLayout {
     }
 }
 
-/// A variant in memory: the tag, then the payload of one constructor.
+/// A variant in memory: the tag, then the payload of one constructor. A niche
+/// variant ([`crate::rir::VariantDef::niche`]) is one address and has no tag:
+/// its tag offset and its payload offset are both 0, and the null address is
+/// the constructor that holds nothing.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct VariantLayout {
     /// The size in bytes: it covers the largest constructor.
@@ -114,6 +117,8 @@ pub struct VariantLayout {
     /// The leaves of each constructor as a struct. The offsets are from the
     /// start of the payload.
     pub ctors: Vec<StructLayout>,
+    /// The constructor that holds the address, when the variant is a niche.
+    pub niche: Option<u32>,
 }
 
 impl VariantLayout {
@@ -254,12 +259,17 @@ impl Layouts {
         self.layouts.get(id.index() as usize).copied()
     }
 
-    /// The size and alignment of what a place in memory holds.
-    pub fn of_lay(&self, lay: Lay) -> Option<SizeAlign> {
-        match lay {
-            Lay::Leaf(ty) => self.of_ty(ty),
-            Lay::Struct(id) => self.of_layout(id),
-        }
+    /// The size and alignment of what a place in memory holds. An array is its
+    /// element as many times as it has elements, with the element's alignment;
+    /// one whose size does not fit in a machine word has none.
+    pub fn of_lay(&self, lay: impl std::borrow::Borrow<Lay>) -> Option<SizeAlign> {
+        let (inner, times) = lay.borrow().innermost();
+        let one = match inner {
+            Lay::Leaf(ty) => self.of_ty(*ty)?,
+            Lay::Struct(id) => self.of_layout(*id)?,
+            Lay::Array { .. } => return None,
+        };
+        Some(SizeAlign::new(one.size.checked_mul(times?)?, one.align))
     }
 
     /// The fields of a struct layout, or `None` when no layout has that id.
@@ -311,11 +321,13 @@ impl<'a> Walk<'a> {
         for layout in &program.layouts {
             let mut kids = Vec::new();
             for field in &layout.fields {
-                match field {
+                // An array holds what its element holds, as many times as it
+                // likes: the element is laid out first.
+                match field.innermost().0 {
                     // A variant is a value of its own, laid out before the
                     // struct that holds it.
                     Lay::Leaf(Ty::Variant(id)) => kids.push(variant_node(*id, layout_count)),
-                    Lay::Leaf(_) => {}
+                    Lay::Leaf(_) | Lay::Array { .. } => {}
                     Lay::Struct(id) => {
                         let index = id.index() as usize;
                         if index >= layout_count {
@@ -436,10 +448,17 @@ impl<'a> Walk<'a> {
             .ok_or(LayoutError::UnknownLayout(id))?;
         let mut sizes = Vec::with_capacity(layout.fields.len());
         for field in &layout.fields {
-            sizes.push(match field {
+            let (inner, times) = field.innermost();
+            let one = match inner {
                 Lay::Leaf(ty) => self.of_ty(*ty)?,
                 Lay::Struct(id) => self.laid_out_layout(*id)?,
-            });
+                // `innermost` never stops at an array.
+                Lay::Array { .. } => return Err(LayoutError::Overflow),
+            };
+            let size = times
+                .and_then(|times| one.size.checked_mul(times))
+                .ok_or(LayoutError::Overflow)?;
+            sizes.push(SizeAlign::new(size, one.align));
         }
         let found = struct_layout(&sizes)?;
         self.put_layout(index, found.size_align(), Some(found))
@@ -455,6 +474,26 @@ impl<'a> Walk<'a> {
             .get(index)
             .ok_or(LayoutError::UnknownVariant(id))?;
         let ctors = self.ctor_payloads(&def.ctors)?;
+        if let Some(niche) = def.niche() {
+            // The one address is the whole value, and null is the other
+            // constructor.
+            let word = self.of_ty(Ty::Ptr)?;
+            let found = VariantLayout {
+                size: word.size,
+                align: word.align,
+                tag_offset: 0,
+                payload_offset: 0,
+                ctors,
+                niche: Some(niche),
+            };
+            return match self.variants.get_mut(index) {
+                Some(slot) => {
+                    *slot = Some(found);
+                    Ok(())
+                }
+                None => Err(LayoutError::UnknownVariant(id)),
+            };
+        }
         let tag = self.target.word();
         let mut payload_align = 1u64;
         let mut payload_size = 0u64;
@@ -473,6 +512,7 @@ impl<'a> Walk<'a> {
             tag_offset: 0,
             payload_offset,
             ctors,
+            niche: None,
         };
         match self.variants.get_mut(index) {
             Some(slot) => {
@@ -602,4 +642,90 @@ fn layout_id(index: usize) -> LayoutId {
 /// The id of the variant at an index.
 fn variant_id(index: usize) -> VariantId {
     VariantId::new(u32::try_from(index).unwrap_or(u32::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rir::{StructDef, VariantDef};
+
+    /// The layouts of a program on the Apple target, or the test fails.
+    fn laid_out(program: &Program) -> Layouts {
+        match Layouts::new(program, Target::Arm64Apple) {
+            Ok(found) => found,
+            Err(error) => panic!("no layout: {error}"),
+        }
+    }
+
+    #[test]
+    fn an_array_is_its_elements_with_the_alignment_of_one() {
+        let mut program = Program::new();
+        program.layouts.push(StructDef {
+            name: "Row".to_string(),
+            fields: vec![
+                Lay::Leaf(Ty::I64),
+                Lay::array(Lay::Leaf(Ty::Ptr), 3),
+                Lay::array(Lay::array(Lay::Leaf(Ty::I64), 2), 0),
+                Lay::Leaf(Ty::I64),
+            ],
+        });
+        let found = laid_out(&program);
+        let row = found.of_struct(LayoutId::new(0)).expect("the struct");
+        assert_eq!(row.offsets, vec![0, 8, 32, 32]);
+        assert_eq!(row.size_align(), SizeAlign::new(40, 8));
+        let nested = Lay::array(Lay::array(Lay::Struct(LayoutId::new(0)), 3), 2);
+        assert_eq!(found.of_lay(&nested), Some(SizeAlign::new(240, 8)));
+        assert_eq!(found.of_lay(Lay::array(Lay::Leaf(Ty::I64), u64::MAX)), None);
+    }
+
+    #[test]
+    fn an_array_too_large_for_a_word_has_no_layout() {
+        let mut program = Program::new();
+        program.layouts.push(StructDef {
+            name: "Huge".to_string(),
+            fields: vec![Lay::array(Lay::Leaf(Ty::I64), u64::MAX / 4)],
+        });
+        assert_eq!(
+            Layouts::new(&program, Target::X8664Linux),
+            Err(LayoutError::Overflow)
+        );
+    }
+
+    #[test]
+    fn a_struct_that_holds_itself_through_an_array_has_no_layout() {
+        let mut program = Program::new();
+        program.layouts.push(StructDef {
+            name: "Loop".to_string(),
+            fields: vec![Lay::array(Lay::Struct(LayoutId::new(0)), 2)],
+        });
+        assert!(matches!(
+            Layouts::new(&program, Target::Arm64Apple),
+            Err(LayoutError::LayoutCycle { .. })
+        ));
+    }
+
+    #[test]
+    fn a_niche_is_one_word_with_no_tag() {
+        let mut program = Program::new();
+        let ctor = |name: &str, fields: Vec<Ty>| crate::rir::CtorDef {
+            name: name.to_string(),
+            fields,
+        };
+        program.variants.push(VariantDef {
+            name: "Link".to_string(),
+            ctors: vec![ctor("end", vec![]), ctor("next", vec![Ty::Ptr])],
+        });
+        program.variants.push(VariantDef {
+            name: "Word".to_string(),
+            ctors: vec![ctor("some", vec![Ty::I64]), ctor("none", vec![])],
+        });
+        let found = laid_out(&program);
+        let link = found.of_variant(VariantId::new(0)).expect("the niche");
+        assert_eq!(link.size_align(), SizeAlign::new(8, 8));
+        assert_eq!((link.tag_offset, link.payload_offset), (0, 0));
+        assert_eq!(link.niche, Some(1));
+        let word = found.of_variant(VariantId::new(1)).expect("the option");
+        assert_eq!(word.size_align(), SizeAlign::new(16, 8));
+        assert_eq!(word.niche, None);
+    }
 }

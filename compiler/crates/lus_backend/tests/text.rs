@@ -209,6 +209,33 @@ b6():
 }
 "#;
 
+/// Arrays, the stack and the niche: every form the text has for them.
+const MEMORY: &str = r#"variant Dec { yes; no; }
+variant niche OptionPtr { some(ptr); none; }
+variant niche Back { empty; full(ptr); }
+variant niche niche { a(ptr); b; }
+layout Row = struct { i64, [i64; 3], [[ptr; 2]; 2], OptionPtr }
+
+function stack(v0: i64) -> (i64) {
+b0(v0: i64):
+    v1 = slot Row
+    v2 = slot [i64; 4]
+    v3 = alloca i64, v0
+    v4 = alloca [Row; 2], v0
+    v5 = sizeof [[i64; 3]; 2]
+    v6 = elemaddr v3, [i64; 0], v0
+    store volatile v2, v5
+    v7 = load volatile v2 : i64
+    v8 = fieldaddr v1, Row, 3
+    v9 = load v8 : OptionPtr
+    switch v9 { some => b1, none => b2 }
+b1(v10: ptr):
+    return v7
+b2():
+    return v5
+}
+"#;
+
 /// Every program of this file, with the name of its snapshot.
 fn programs() -> Vec<(&'static str, &'static str)> {
     vec![
@@ -217,6 +244,7 @@ fn programs() -> Vec<(&'static str, &'static str)> {
         ("mutual", MUTUAL),
         ("facts", FACTS),
         ("grow_push", GROW_PUSH),
+        ("memory", MEMORY),
     ]
 }
 
@@ -368,6 +396,7 @@ fn a_program_the_builder_makes_reads_back_as_itself() {
         .op(Op::Load {
             from: slot[0],
             ty: Ty::I64,
+            volatile: false,
         })
         .expect("load gives one value");
     let one = body.op(Op::ConstI64(1)).expect("const gives one value");
@@ -425,6 +454,7 @@ fn a_program_the_builder_makes_reads_back_as_itself() {
     body.op(Op::Store {
         to: text[0],
         value: size[0],
+        volatile: false,
     })
     .expect("store gives no value");
     body.end(End::Return(Vec::new()))
@@ -452,7 +482,10 @@ fn a_program_the_builder_makes_reads_back_as_itself() {
 }
 
 /// Texts that are wrong in one way each, to be cut up like the good ones.
-const BROKEN: [&str; 14] = [
+const BROKEN: [&str; 17] = [
+    "variant OptionPtr { some(ptr); none; }\n",
+    "layout A = struct { [i64; 2 }\n",
+    "function f() -> () {\nb0():\n    v0 = alloca i64\n    return\n}\n",
     "variant Dec { yes; no }\n",
     "variant One { only; }\n",
     "layout Node = struct { i64, Missing }\n",
@@ -505,4 +538,169 @@ fn a_prefix_that_is_not_a_whole_program_is_still_read_or_refused() {
     let text = "function f(v0: i64";
     let errors = parse_program(text).err().unwrap_or_default();
     assert_eq!(errors.len(), 1, "{errors:?}");
+}
+
+#[test]
+fn the_memory_forms_read_as_what_they_say() {
+    let program = parse_program(MEMORY).expect("the program reads");
+    let row = program.layouts.first().expect("there is a layout");
+    assert_eq!(
+        row.fields,
+        vec![
+            Lay::Leaf(Ty::I64),
+            Lay::array(Lay::Leaf(Ty::I64), 3),
+            Lay::array(Lay::array(Lay::Leaf(Ty::Ptr), 2), 2),
+            Lay::Leaf(Ty::Variant(lus_backend::rir::VariantId::new(1))),
+        ]
+    );
+    let niches: Vec<Option<u32>> = program.variants.iter().map(|def| def.niche()).collect();
+    assert_eq!(niches, vec![None, Some(0), Some(1), Some(0)]);
+    // A variant may be called `niche`, and then the word comes twice.
+    assert_eq!(
+        program.variants.get(3).map(|def| def.name.as_str()),
+        Some("niche")
+    );
+    let entry = program
+        .functions
+        .first()
+        .and_then(|function| function.blocks.first())
+        .expect("there is an entry");
+    let ops: Vec<&Op> = entry.insts.iter().map(|inst| &inst.op).collect();
+    assert!(matches!(ops.first(), Some(Op::Slot(Lay::Struct(_)))));
+    assert!(matches!(
+        ops.get(2),
+        Some(Op::Alloca {
+            of: Lay::Leaf(Ty::I64),
+            ..
+        })
+    ));
+    assert!(matches!(ops.get(6), Some(Op::Store { volatile: true, .. })));
+    assert!(matches!(ops.get(7), Some(Op::Load { volatile: true, .. })));
+    assert!(matches!(
+        ops.get(9),
+        Some(Op::Load {
+            volatile: false,
+            ..
+        })
+    ));
+}
+
+/// The one message of a text that does not read.
+fn only_error(text: &str) -> String {
+    match parse_program(text) {
+        Ok(_) => panic!("this text reads: {text}"),
+        Err(errors) => {
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            errors
+                .first()
+                .map(|error| error.to_string())
+                .unwrap_or_default()
+        }
+    }
+}
+
+#[test]
+fn a_niche_is_written_niche_and_nothing_else_is() {
+    let found = only_error("variant OptionPtr { some(ptr); none; }\n");
+    assert!(
+        found.starts_with("1:9:") && found.contains("write `variant niche`"),
+        "{found}"
+    );
+    let found = only_error("variant niche OptionI64 { some(i64); none; }\n");
+    assert!(
+        found.starts_with("1:9:") && found.contains("is no niche"),
+        "{found}"
+    );
+    // Two addresses, or an address beside a word, are no niche.
+    only_error("variant niche Two { a(ptr, ptr); b; }\n");
+    only_error("variant niche Both { a(ptr); b(ptr); }\n");
+    only_error("variant niche Three { a(ptr); b; c; }\n");
+}
+
+#[test]
+fn an_array_is_a_place_and_never_a_type() {
+    let found =
+        parse_program("function f(v0: [i64; 2]) -> () {\nb0(v0: [i64; 2]):\n    return\n}\n")
+            .err()
+            .unwrap_or_default();
+    assert!(
+        found
+            .first()
+            .is_some_and(|error| error.message.contains("no value has it as its type")),
+        "{found:?}"
+    );
+    let found = only_error("symbol f([i64; 2])\n");
+    assert!(found.contains("inside a struct"), "{found}");
+    let found = only_error("layout A = struct { [i64; 2 }\n");
+    assert!(found.contains("`]`"), "{found}");
+    let found = only_error("layout A = struct { [i64 2] }\n");
+    assert!(found.contains("`;`"), "{found}");
+    // Deeper than the reader goes is refused, with no recursion.
+    let deep = format!(
+        "layout A = struct {{ {}i64{} }}\n",
+        "[".repeat(20),
+        "; 1]".repeat(20)
+    );
+    let found = only_error(&deep);
+    assert!(found.contains("nests at most"), "{found}");
+    let mut long = String::from("layout A = struct { ");
+    long.push_str(&"[".repeat(30_000));
+    long.push_str(" }\n");
+    assert!(parse_program(&long).is_err());
+}
+
+#[test]
+fn the_builder_takes_the_memory_ops_and_they_print() {
+    let mut builder = Builder::new();
+    let row = builder
+        .struct_layout(
+            "Row",
+            &[Lay::Leaf(Ty::I64), Lay::array(Lay::Leaf(Ty::Ptr), 2)],
+        )
+        .expect("the layout");
+    let func = builder
+        .declare_function("start", Vec::new())
+        .expect("the function");
+    let mut body = builder.function(func).expect("the body");
+    let (entry, _) = body.block(&[]).expect("the entry");
+    body.at(entry).expect("the entry is open");
+    let slot = body.op(Op::Slot(Lay::Struct(row))).expect("a slot");
+    let count = body.op(Op::ConstI64(3)).expect("a count");
+    let array = body
+        .op(Op::Alloca {
+            of: Lay::array(Lay::Leaf(Ty::I64), 2),
+            count: count[0],
+        })
+        .expect("an alloca");
+    body.op(Op::Store {
+        to: slot[0],
+        value: count[0],
+        volatile: true,
+    })
+    .expect("a store");
+    body.op(Op::Load {
+        from: array[0],
+        ty: Ty::I64,
+        volatile: false,
+    })
+    .expect("a load");
+    body.end(End::Return(Vec::new())).expect("the end");
+    body.finish().expect("the body is whole");
+    let unknown = Op::Slot(Lay::array(
+        Lay::Struct(lus_backend::rir::LayoutId::new(9)),
+        2,
+    ));
+    let mut other = builder.function(func);
+    assert!(other.is_err() || other.as_mut().is_ok_and(|body| body.op(unknown).is_err()));
+    let program = builder.finish().expect("the program");
+    let text = print_program(&program);
+    assert!(
+        text.contains("layout Row = struct { i64, [ptr; 2] }"),
+        "{text}"
+    );
+    assert!(text.contains("v0 = slot Row"), "{text}");
+    assert!(text.contains("v2 = alloca [i64; 2], v1"), "{text}");
+    assert!(text.contains("store volatile v0, v1"), "{text}");
+    assert!(text.contains("v3 = load v2 : i64"), "{text}");
+    assert_eq!(parse_program(&text), Ok(program));
 }

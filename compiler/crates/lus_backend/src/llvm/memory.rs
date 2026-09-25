@@ -26,6 +26,11 @@
 //! A tag that is read is frozen in both forms: a tag drives control flow, and a
 //! branch on `undef` is undefined with the facts on and off. It costs no
 //! instruction.
+//!
+//! A niche variant is one address in memory, read and written as a leaf.
+//!
+//! A volatile `load` or `store` makes every access it writes volatile, the
+//! tag and the payload alike.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -98,6 +103,10 @@ pub fn splits(program: &Program, layouts: &Layouts, ty: Ty) -> bool {
     let Ty::Variant(id) = ty else {
         return false;
     };
+    // A niche moves as the one address it is.
+    if program.variant(id).is_some_and(|def| def.niche().is_some()) {
+        return false;
+    }
     match plan_of(program, layouts, id, 0) {
         Ok(plan) => plan.flat.is_none() && plan.ctors.iter().any(|ctor| !ctor.fields.is_empty()),
         // A variant the emitter cannot read opens nothing: the instruction
@@ -118,6 +127,9 @@ pub struct Mem<'a> {
     program: &'a Program,
     layouts: &'a Layouts,
     names: &'a mut Names,
+    /// What every access carries after `load` or `store`: nothing, or
+    /// ` volatile`.
+    volatile: &'static str,
 }
 
 impl<'a> Mem<'a> {
@@ -127,6 +139,26 @@ impl<'a> Mem<'a> {
             program,
             layouts,
             names,
+            volatile: "",
+        }
+    }
+
+    /// The same reader and writer, whose every access is volatile when
+    /// `volatile` says so: the memory may change under the program, so each
+    /// access is made, once and in order.
+    pub fn volatile(mut self, volatile: bool) -> Mem<'a> {
+        self.volatile = if volatile { " volatile" } else { "" };
+        self
+    }
+
+    /// True when a type moves as one leaf: a scalar, or a niche variant.
+    fn is_leaf(&self, ty: Ty) -> bool {
+        match ty {
+            Ty::Variant(id) => self
+                .program
+                .variant(id)
+                .is_some_and(|def| def.niche().is_some()),
+            _ => true,
         }
     }
 
@@ -149,10 +181,11 @@ impl<'a> Mem<'a> {
                 into.len()
             )));
         }
-        let Ty::Variant(id) = ty else {
+        let (Ty::Variant(id), false) = (ty, self.is_leaf(ty)) else {
             let (name, kind) = self.first(into, &kinds)?;
             let address = self.address(out, at);
-            let _ = writeln!(out, "  {name} = load {kind}, ptr {address}");
+            let volatile = self.volatile;
+            let _ = writeln!(out, "  {name} = load{volatile} {kind}, ptr {address}");
             return Ok(step.here.to_string());
         };
         self.load_variant(out, step, at, id, into)
@@ -175,10 +208,11 @@ impl<'a> Mem<'a> {
                 values.len()
             )));
         }
-        let Ty::Variant(id) = ty else {
+        let (Ty::Variant(id), false) = (ty, self.is_leaf(ty)) else {
             let (value, kind) = self.first(values, &kinds)?;
             let address = self.address(out, at);
-            let _ = writeln!(out, "  store {kind} {value}, ptr {address}");
+            let volatile = self.volatile;
+            let _ = writeln!(out, "  store{volatile} {kind} {value}, ptr {address}");
             return Ok(step.here.to_string());
         };
         self.store_variant(out, step, at, id, values)
@@ -332,7 +366,8 @@ impl<'a> Mem<'a> {
     fn load_tag(&mut self, out: &mut String, at: At<'_>, plan: &Plan, tag: &str) {
         let address = self.address(out, at.at(plan.tag));
         let word = self.names.take();
-        let _ = writeln!(out, "  {word} = load {WORD}, ptr {address}");
+        let volatile = self.volatile;
+        let _ = writeln!(out, "  {word} = load{volatile} {WORD}, ptr {address}");
         if plan.kind == BIT {
             let frozen = self.names.take();
             let _ = writeln!(out, "  {frozen} = freeze {WORD} {word}");
@@ -352,7 +387,8 @@ impl<'a> Mem<'a> {
             tag.to_string()
         };
         let address = self.address(out, at.at(plan.tag));
-        let _ = writeln!(out, "  store {WORD} {word}, ptr {address}");
+        let volatile = self.volatile;
+        let _ = writeln!(out, "  store{volatile} {WORD} {word}, ptr {address}");
     }
 
     /// Reads the payload of a flat variant: one `load` for each slot, at the
@@ -461,7 +497,8 @@ impl<'a> Mem<'a> {
         let memory = memory_of(kind);
         let address = self.address(out, at);
         let raw = self.names.take();
-        let _ = writeln!(out, "  {raw} = load {memory}, ptr {address}");
+        let volatile = self.volatile;
+        let _ = writeln!(out, "  {raw} = load{volatile} {memory}, ptr {address}");
         if kind == BIT {
             let frozen = self.names.take();
             let _ = writeln!(out, "  {frozen} = freeze {memory} {raw}");
@@ -482,7 +519,8 @@ impl<'a> Mem<'a> {
             value.to_string()
         };
         let address = self.address(out, at);
-        let _ = writeln!(out, "  store {memory} {word}, ptr {address}");
+        let volatile = self.volatile;
+        let _ = writeln!(out, "  store{volatile} {memory} {word}, ptr {address}");
     }
 
     /// Picks the operand of the live constructor out of two or more, by the

@@ -50,6 +50,11 @@ struct OptionI64 { uint64_t tag; union { uint64_t some; } payload; };
 struct Either { uint64_t tag; union { uint64_t word; void *address; } payload; };
 struct Swapped { uint64_t tag; union { void *address; uint64_t word; } payload; };
 struct Wide { uint64_t tag; union { struct { uint64_t a; uint64_t b; } big; } payload; };
+struct a2 { uint64_t a[2]; };
+struct pa2 { void *a[2]; };
+struct pa1 { void *a[1]; };
+struct wa3 { uint64_t n; void *p[1]; uint64_t a[2]; };
+struct aa { uint64_t a[1][2]; };
 "#;
 
 /// The same types in the text form of the RIR. A variant crosses as the tag
@@ -60,6 +65,7 @@ variant OptionI64 { some(i64); none; }
 variant Either { word(i64); address(ptr); }
 variant Swapped { address(ptr); word(i64); }
 variant Wide { big(i64, i64); none; }
+variant niche OptPtr { some(ptr); none; }
 layout w1 = struct { i64 }
 layout w2 = struct { i64, i64 }
 layout w3 = struct { i64, i64, i64 }
@@ -73,6 +79,11 @@ layout nest = struct { inner }
 layout nest3 = struct { i64, inner }
 layout v1 = struct { Dec }
 layout v3 = struct { Colour }
+layout a2 = struct { [i64; 2] }
+layout pa2 = struct { [ptr; 2] }
+layout pa1 = struct { [ptr; 1] }
+layout wa3 = struct { i64, [ptr; 1], [i64; 2] }
+layout aa = struct { [[i64; 2]; 1] }
 "#;
 
 /// One prototype the C compiler and this crate have to agree on.
@@ -505,6 +516,46 @@ const CASES: &[Case] = &[
             "struct OptionI64",
         ],
         symbol: "symbol f_option_after5(i64, i64, i64, i64, i64, OptionI64)",
+    },
+    // An array in a struct: two words, two addresses, one address, three
+    // words through memory behind a word and an address, and an array of
+    // arrays.
+    Case {
+        name: "f_a2",
+        result: "struct a2",
+        params: &["struct a2"],
+        symbol: "symbol f_a2(a2) -> a2",
+    },
+    Case {
+        name: "f_pa2",
+        result: "struct pa2",
+        params: &["struct pa2"],
+        symbol: "symbol f_pa2(pa2) -> pa2",
+    },
+    Case {
+        name: "f_pa1",
+        result: "struct pa1",
+        params: &["struct pa1"],
+        symbol: "symbol f_pa1(pa1) -> pa1",
+    },
+    Case {
+        name: "f_wa3",
+        result: "struct wa3",
+        params: &["struct wa3"],
+        symbol: "symbol f_wa3(wa3) -> wa3",
+    },
+    Case {
+        name: "f_aa",
+        result: "struct aa",
+        params: &["uint64_t", "struct aa"],
+        symbol: "symbol f_aa(i64, aa) -> aa",
+    },
+    // A niche is a pointer that may be null.
+    Case {
+        name: "f_niche",
+        result: "void *",
+        params: &["void *", "struct pa1"],
+        symbol: "symbol f_niche(OptPtr, pa1) -> OptPtr",
     },
 ];
 
@@ -1225,7 +1276,7 @@ fn a_c_type_of_more_parts_than_the_abi_reads_is_answered() {
         let below = Lay::Struct(LayoutId::new(level - 1));
         program.layouts.push(StructDef {
             name: format!("L{level}"),
-            fields: vec![below, below],
+            fields: vec![below.clone(), below],
         });
     }
     let found = layouts(&program, Target::Arm64Apple);
@@ -1260,7 +1311,7 @@ fn empty_tower(depth: u32, top: Option<Vec<Lay>>) -> Program {
         let below = Lay::Struct(LayoutId::new(level - 1));
         program.layouts.push(StructDef {
             name: format!("E{level}"),
-            fields: vec![below, below],
+            fields: vec![below.clone(), below],
         });
     }
     if let Some(fields) = top {

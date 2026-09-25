@@ -1,4 +1,4 @@
-variant Option_ptr { none; some(ptr); }
+variant niche Option_ptr { none; some(ptr); }
 variant ptr_test { equal; differ; }
 variant Dec { yes; no; }
 symbol malloc(i64) -> ptr

@@ -428,7 +428,7 @@ impl Leaves {
         let forced = force(ask.cx, ty.clone())?;
         let key = self.key_of(ask, depth, &forced)?;
         if let Some(lay) = self.lays.get(&key) {
-            return Ok(*lay);
+            return Ok(lay.clone());
         }
         // Only a record has more than one leaf: a variant is one.
         let Shape::Record { former, fields, .. } = self.shape(ask, depth, &forced)? else {
@@ -456,7 +456,7 @@ impl Leaves {
             }
         };
         let lay = Lay::Struct(id);
-        self.lays.insert(key, lay);
+        self.lays.insert(key, lay.clone());
         Ok(lay)
     }
 

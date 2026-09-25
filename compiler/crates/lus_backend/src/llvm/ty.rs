@@ -34,10 +34,15 @@ pub enum VariantKind {
     /// A constructor holds a field: the tag and then the slots of
     /// [`crate::llvm::variant`].
     Fields,
+    /// A niche: one `ptr`, null for the constructor that holds nothing.
+    Niche,
 }
 
 /// How a variant is held in registers.
 pub fn variant_kind(def: &VariantDef) -> VariantKind {
+    if def.niche().is_some() {
+        return VariantKind::Niche;
+    }
     if def.ctors.iter().any(|ctor| !ctor.fields.is_empty()) {
         return VariantKind::Fields;
     }
@@ -161,6 +166,7 @@ pub fn ctype_text(program: &Program, ctype: CType) -> Result<&'static str, EmitE
     match ctype {
         CType::Leaf(Ty::Variant(id)) => match variant_kind(variant_def(program, id)?) {
             VariantKind::Bit | VariantKind::Word => Ok(WORD),
+            VariantKind::Niche => Ok(ADDRESS),
             VariantKind::Fields => aggregate("variant with fields"),
         },
         CType::Leaf(ty) => ty_text(program, ty),

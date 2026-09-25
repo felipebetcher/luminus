@@ -28,6 +28,7 @@ use lus_backend::rir::verify::verify;
 const RUNS: &[&str] = &[
     "add_checked",
     "array_sum",
+    "array_to_c",
     "binary_search",
     "closure",
     "cycle_many_results",
@@ -35,7 +36,10 @@ const RUNS: &[&str] = &[
     "facts",
     "hello",
     "nested_variant",
+    "niche",
     "option",
+    "stack_array",
+    "stack_slot",
     "struct_after_six",
     "struct_memory",
     "struct_nested",
@@ -51,6 +55,7 @@ const RUNS: &[&str] = &[
     "variant_flat",
     "variant_memory",
     "variant_moves",
+    "volatile",
 ];
 
 /// The time a test program gets before it is killed. Every program of the

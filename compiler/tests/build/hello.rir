@@ -1,5 +1,5 @@
 variant Option_ptr_i64_i64 { none; some(ptr, i64, i64); }
-variant Option_ptr { none; some(ptr); }
+variant niche Option_ptr { none; some(ptr); }
 variant ptr_test { equal; differ; }
 variant u64_checked { value(i64); overflow; }
 symbol puts(ptr) -> int

@@ -85,6 +85,7 @@ fn the_folder_holds_the_programs() {
         vec![
             "add_checked",
             "array_sum",
+            "array_to_c",
             "binary_search",
             "closure",
             "cycle_many_results",
@@ -92,7 +93,10 @@ fn the_folder_holds_the_programs() {
             "facts",
             "hello",
             "nested_variant",
+            "niche",
             "option",
+            "stack_array",
+            "stack_slot",
             "struct_after_six",
             "struct_memory",
             "struct_nested",
@@ -108,6 +112,7 @@ fn the_folder_holds_the_programs() {
             "variant_flat",
             "variant_memory",
             "variant_moves",
+            "volatile",
         ]
     );
 }
