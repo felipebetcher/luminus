@@ -131,7 +131,7 @@ Decided while C0 was written, from the writers' questions:
 | `resize`'s failure returns a bare `Ptr` and loses the content | The `.Error` side is `(p: Ptr([T; n], id), same: Eq(p.val, buf.val))`: the same pointer with the content it had. |
 | `free`'s fact `Eq(ptr.val, .Uninit)` does not type on an array | `free_array: function (T: 1 Type, n: Nat, state: mut Heap, ptr: Ptr([T; n]), empty: Eq(ptr.val, [.Uninit; n]))`; `Allocator` gains the field `free_array` after `free`; `malloc` fills it; the backend's `FreeArray` row stays and lowers to `free`. |
 | `array_len` over any list proves `Empty` | `pub extern array_len: 0 function (T: Type, n: Nat, a: 0 [T; n]) -> Eq(length(a), n);`. A ghost binder of type `[T; n]`, and a `[T; n]` cell in an erased position, is its content, a `List(Cell(T))`. |
-| A default checked at the declaration (`calls.md` C1): `A: Allocator(id) = memory.malloc` does not fit while `id` is a variable | A default is elaborated at each call, after the other entries are known, under the values of the binders before it; a default that does not fit there is LUS2022 at the call, naming the binder and its value. `Vec(items)` takes `heap` and `malloc`; `Vec(items, r)` must write `A`. |
+| A default checked at the declaration (`calls.md` C1): `A: Allocator(id) = memory.malloc` does not fit while `id` is a variable | A default is elaborated at the declaration under the earlier binders with its type inferred, not checked against the binder's type, and stored as a term; at each call, after the other entries are known, it is substituted and checked against the binder's instantiated type; one that does not fit there is LUS2022 at the call, naming the binder and its value. `Vec(items)` takes `heap` and `malloc`; `Vec(items, r)` must write `A`. |
 | `Eq(p.val, .Node(item, next))`: `.Node` is no constructor of `Cell` | The `.Init` coercion of `c3.md` 1.3 covers constructors: where `Cell(X)` is expected and `.C` is not `Uninit` or `Init`, it is read as `.Init(.C(..))` against `X`. |
 | Which functions of `chain.lus` take `A` and `state` | `push`, `pop`, `drain`: yes. `empty` and `free` take neither. `drain` takes the stack by value and returns `Stack(.Nil, id)`. |
 | A loop body mentions a `mut` from outside (`lends.md` L7 says `ref`) | Allowed: a loop body may mention a `ref` or a `mut` lend from outside; the uses of one iteration are sequential with the next, and the lends pass treats the loop as one statement. |
@@ -420,10 +420,11 @@ records the WP's state in section 7 with its commit.
 | S3 | done |
 | S1 | done |
 | S2 | done |
-| S4 | committed dc8ba11 and f20f457, in review; `lus check` on the tree: 51 LUS9001, 20 LUS2008 (E2), 4 LUS1004 (M1) |
+| S4 | done (f20f457, 578ec5f); `lus check` on the tree: 44 LUS9001, 20 LUS2008 (E2, E3a), 4 LUS1004 (M1) |
 | F1 | done (f26bf7c) |
-| F2 F3 | running |
-| K2a K3 | running |
+| F2 | done (41702e9); two E3b programs wait in the orchestrator's scratchpad for `holes/ok` |
+| F3 | running |
+| K2a K3 E1a M1 R1 | running |
 | K1 | done; `GlobalKind::Axiom` stays until K2b; tuple classes convert like `PiClass`; defaults are evaluated when a telescope opens (E1a to keep in mind); the kernel and the backend ignore `PiClass` until K3 and B2 |
 | B1 | done; the alloca rule is strict dominance; a slot address may be stored; a slot address stored in heap memory is the checker's to refuse (LUS4013) |
 | D1 | draft done |
