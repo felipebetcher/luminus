@@ -1,353 +1,288 @@
 // vec.lus
 // A growable array.
 //
-// Vec(T, items) is indexed by the list of elements it holds, so push returns
-// Vec(T, items ++ [item]) and get returns "the element at index, and a proof that
-// it is nth(items, index)". At runtime a Vec is three words: base, len, cap. The
-// permission and the block token have no size, and the index and the two facts
-// are erased.
+// Vec(items) is indexed by the list of elements it holds, so push leaves a
+// Vec(snoc(items, item)) and get returns "the element at index, and a proof that
+// it is nth(items, index)". At runtime a Vec is three words: len, cap and the
+// address of its block. The index and the three facts are erased.
 //
-// The cost is in writing: an array operation that looks at the block in a new
-// way says so with a cast and a list lemma. Where the type that is wanted is
-// already written, in a constructor or a parameter, there is no cast: the
-// checker proves that the two lists are equal from the facts in scope (lang.md
-// 3.4). Nothing of either reaches the binary.
+// The allocator is in the type: `A` defaults to malloc, and a Vec of another
+// allocator is another type, by the identity `id` its block carries. The
+// functions that allocate or free take the instance as a key and its state
+// lent; the others only mention it in types and take it erased (traits.md T5).
 //
-// The functions reach the fields of a Vec by path (lang.md 2.10): vector.len is
-// read, vector.perm is moved out, worked on and put back, and `vector` alone is
-// the whole Vec again. Only this file can do that, because only this file sees
-// the constructor.
+// The block is a Ptr([T; nat(cap)], id), and `buf_ok` says what it holds: the
+// items, full, then cap - len empty cells. A read is one load, checked against
+// that content by the steps of cells.md C4. A write takes the Vec apart,
+// because `buf_ok` speaks of `buf`, and puts it back with a lemma of the
+// prelude that gives the new content; taking apart and putting back is nothing
+// at runtime. Only this file can do that, because only this file sees the
+// constructor.
 
-import memory (
-    Ptr, Heap, CellState, Block, ArrayPerm, alloc_array, free_array, move_array, at, read, write,
-    split, join, as_cell, as_array,
-);
-
-// ---- Specification ---------------------------------------------------------
-
-// The cell states of a block holding `items`.
-contents = function contents(T: Type, * items: List(T)) -> List(CellState(T)) {
-    match items {
-        nil => nil,
-        cons(head, tail) => cons(init(head), contents(tail)),
-    };
-};
-
-// `items` followed by `spare` empty cells.
-shape = function (T: Type, * items: List(T), * spare: Nat) -> List(CellState(T)) {
-    append(contents(items), replicate(spare, uninit));
-};
-
-// ---- Lemmas ----------------------------------------------------------------
-
-len_contents = function len_contents(T: Type, items: List(T))
-    -> Eq(Nat, length(contents(items)), length(items)) {
-    match items {
-        nil => refl,
-        cons(head, tail) => cong(len_contents(items: tail), f: function (n) { succ(n); }),
-    };
-};
-
-// With room to spare, the block is: contents, one empty cell, the rest empty.
-shape_hole = function (T: Type, items: List(T), len: Nat, cap: Nat, has_room: Lt(len, cap))
-    -> Eq(
-        List(CellState(T)),
-        shape(items, sub(cap, len)),
-        append(contents(items), cons(uninit, replicate(sub(cap, succ(len)), uninit))),
-    ) {
-    cong(sub_succ(has_room), f: function (spare) { append(contents(items), replicate(spare, uninit)); });
-};
-
-// Filling that cell gives the shape of items ++ [item].
-shape_snoc = function shape_snoc(T: Type, items: List(T), item: T, spare: Nat)
-    -> Eq(
-        List(CellState(T)),
-        append(contents(items), cons(init(item), replicate(spare, uninit))),
-        shape(append(items, cons(item, nil)), spare),
-    ) {
-    match items {
-        nil => refl,
-        cons(head, tail) => cong(
-            shape_snoc(items: tail, item: item, spare: spare),
-            f: function (rest) { cons(init(head), rest); },
-        ),
-    };
-};
-
-// The block is: the elements before index, the element at index, the elements
-// after it, the spare cells.
-shape_at = function shape_at(
-    T: Type,
-    items: List(T),
-    index: Nat,
-    in_bounds: Lt(index, length(items)),
-    spare: Nat,
-) -> Eq(
-    List(CellState(T)),
-    shape(items, spare),
-    append(
-        contents(take(index, items)),
-        cons(
-            init(nth(items, index, in_bounds)),
-            append(contents(drop(succ(index), items)), replicate(spare, uninit)),
-        ),
-    ),
-) {
-    match items {
-        nil => match in_bounds { },
-        cons(head, tail) => match index {
-            zero => refl,
-            succ(index1) => cong(
-                shape_at(in_bounds: lt_pred(in_bounds), spare: spare),
-                f: function (rest) { cons(init(head), rest); },
-            ),
-        },
-    };
-};
-
-len_take = function (T: Type, items: List(T), index: Nat, in_bounds: Lt(index, length(items)))
-    -> Eq(Nat, index, length(contents(take(index, items)))) {
-    trans(sym(length_take(in_bounds)), sym(len_contents(items: take(index, items))));
-};
-
-shape_empty = function (T: Type, items: List(T), empty: Eq(Nat, length(items), zero), spare: Nat)
-    -> Eq(List(CellState(T)), shape(items, spare), replicate(spare, uninit)) {
-    match items {
-        nil => refl,
-        cons(head, tail) => match empty { },
-    };
-};
+memory = std.memory;
+(Region, Ptr, Allocator, split, join, whole, move_array) = std.memory;
 
 // ---- The type --------------------------------------------------------------
-// The type is exported, the constructor is not: outside this file a Vec can only
-// be made by `new` and destroyed by `free`. base, len and cap are plain data, so
-// they are `*`; perm is the owned permission over the whole block, and block is
-// the right to free it, for the `cap` cells it was allocated with.
+// The type is exported, the constructor is not: outside this file a Vec is only
+// made by `new` and ended by `free`.
 
-pub Vec = type Vec(T: Type, items: List(T)) {
-    vec(
-        * base: Ptr(T),
-        * len: u64,
-        * cap: u64,
-        len_ok: Eq(Nat, nat(len), length(items)),
+pub Vec = type (T: 1 Type, items: List(T), id: Region, A: Allocator(id) = memory.malloc) {
+    Vec(
+        len: u64,
+        cap: u64,
+        buf: Ptr([T; nat(cap)], id),
+        len_ok: Eq(nat(len), length(items)),
         cap_ok: Le(nat(len), nat(cap)),
-        1 block: Block(T, base, nat(cap)),
-        1 perm: ArrayPerm(T, base, shape(items, sub(nat(cap), nat(len))), whole),
-    );
+        buf_ok: Eq(buf.val, append(items, [.Uninit; sub(nat(cap), nat(len))])),
+    ),
 };
 
 // ---- new -------------------------------------------------------------------
-// Allocation can fail, so `new` can: `none` means no memory, and the Heap comes
-// back either way.
+// Allocation can fail, so `new` can: `.None` means no memory.
 
-pub new = function (T: Type, 1 heap: Heap, * cap: u64)
-    -> tuple (1 heap: Heap, 1 vector: Option(Vec(T, nil))) {
-    (heap, array) = alloc_array(heap, cap, T: T);
-    some((base, block, perm)) = array else {
-        none => (heap, none),
+pub new = function (
+    T: 1 Type,
+    id: Region,
+    A: const Allocator(id) = memory.malloc,
+    state: mut A.State,
+    cap: u64,
+) -> Option(Vec(.Nil, T = T, A = A)) {
+    .Some(value = (p, fresh = fresh)) = A.alloc_array(mut state, count = cap, T = T) else {
+        .None { .None }
     };
-    // perm : ArrayPerm(T, base, replicate(nat(cap), uninit), whole).
-    // The constructor wants shape(nil, sub(nat(cap), nat(0))), which computes
-    // to the same list: contents(nil) is nil, nat(0) is zero, sub(n, zero) is n.
-    (heap, some(vec(base, 0, cap, refl, _, block, perm)));
+    // `fresh` says the block is cap empty cells. The constructor wants .Nil
+    // followed by cap - 0 empty cells, which computes to the same list.
+    .Some(value = .Vec(len = 0, cap, buf = p))
 };
 
 // ---- size ------------------------------------------------------------------
 // The constructor is private, so the length leaves through a function. It comes
 // with the fact that it is the length of `items`.
 
-pub size = function (T: Type, items: List(T), 1 vector: Vec(T, items))
-    -> tuple out (* count: u64, count_ok: Eq(Nat, nat(out.count), length(items)), 1 vector: Vec(T, items)) {
-    (vector.len, vector.len_ok, vector);
+pub size = function (
+    T: 1 Type,
+    items: List(T),
+    id: Region,
+    A: 0 Allocator(id),
+    vector: ref Vec(items, A = A),
+) -> (count: u64, same: Eq(nat(count), length(items))) {
+    (count = vector.len, same = vector.len_ok)
 };
 
-// ---- get -------------------------------------------------------------------
-// Only for copyable T. Returns the element, the fact that it is the index-th one,
-// and the Vec back. No bounds check at runtime: it became the erased `in_bounds`,
-// which the caller obtained from an earlier comparison or from a hole `_`.
+// ---- get and set -----------------------------------------------------------
+// Only for copyable T: a read leaves the element in its cell. No bounds check
+// at runtime: it became the erased `in_bounds`, which the caller obtained from
+// an earlier comparison or from a hole.
 
 pub get = function (
-    T: Type,
+    T: * Type,
     items: List(T),
-    1 vector: Vec(T, items),
-    * index: u64,
-    copy: Copy(T),
+    id: Region,
+    A: 0 Allocator(id),
+    vector: ref Vec(items, A = A),
+    index: u64,
     in_bounds: Lt(nat(index), length(items)),
-) -> tuple out (
-    * got: T,
-    same: Eq(T, out.got, nth(items, nat(index), in_bounds)),
-    1 vector: Vec(T, items),
-) {
-    spare = sub(nat(vector.cap), nat(vector.len));
-    // Move the permission out and view the block as prefix ++ [the element] ++ rest.
-    // The view is new, so it is a cast: nothing here has that list written down.
-    perm = cast(
-        vector.perm,
-        shape_at(index: nat(index), in_bounds: in_bounds, spare: spare),
-        Family: function (cells) { ArrayPerm(T, vector.base, cells, whole); },
-    );
-    (prefix, from_index) = split(perm, len_take(in_bounds));
-    (target, rest) = split(from_index, refl, left: cons(init(nth(items, nat(index), in_bounds)), nil), split_at: 1);
-    (found, same, target) = read(at(vector.base, index), as_cell(target), copy);
-    // Reassemble the permission, undo the view and put it back.
-    from_index = join(as_array(target), rest, refl, split_at: 1);
-    perm = join(prefix, from_index, len_take(in_bounds));
-    vector.perm = cast(
-        perm,
-        sym(shape_at(index: nat(index), in_bounds: in_bounds, spare: spare)),
-        Family: function (cells) { ArrayPerm(T, vector.base, cells, whole); },
-    );
-    (found, same, vector);
+) -> (got: T, same: Eq(got, nth(items, nat(index), in_bounds))) {
+    // The cell at `index` is inside the items, so it holds their element there,
+    // under the bound the checker decided for it. nth does not depend on the
+    // bound, and this says so for `in_bounds`.
+    any_bound = nth_same(items, nat(index), in_bounds, _);
+    (got = vector.buf[index])
 };
 
-// ---- push ------------------------------------------------------------------
-// push can fail: growing allocates, and a Vec with 2^64 - 1 elements has no room
-// for one more. Nothing can be dropped, so a failure hands back the Vec and the
-// item, with the fact that it is the item that went in.
-
-pub Pushed = function (T: Type, items: List(T), item: T) -> Type {
-    Result(
-        Vec(T, append(items, cons(item, nil))),
-        tuple out (1 vector: Vec(T, items), 1 item: T, same: Eq(T, out.item, item)),
+// One store. The new content is the old one with the cell written, and
+// set_nth_append says that is the new items followed by the same spare cells.
+pub set = function (
+    T: * Type,
+    items: List(T),
+    id: Region,
+    A: 0 Allocator(id),
+    vector: mut Vec(items, A = A) -> Vec(set_nth(items, nat(index), value), A = A),
+    index: u64,
+    value: T,
+    in_bounds: Lt(nat(index), length(items)),
+) {
+    .Vec(len, cap, buf, len_ok = len_ok, cap_ok = cap_ok, buf_ok = buf_ok) = vector;
+    buf[index] = value;
+    same_len = length_set_nth(items, nat(index), value);
+    stored = set_nth_append(
+        items,
+        [.Uninit; sub(nat(cap), nat(len))],
+        nat(index),
+        value,
+        in_bounds,
     );
+    vector = .Vec(len, cap, buf);
+};
+
+// ---- grow and push ---------------------------------------------------------
+// `grow` makes room for one more element, and says so in its result; `push`
+// asks for that room and cannot fail. A caller that knows there is room gives
+// the proof to `push` directly.
+//
+// When the block is full, grow asks the allocator to resize it in place to
+// 2 * cap + 1 cells, so a Vec made with cap 0 grows too. When the allocator
+// cannot, it gives the block back with the content it had, and grow allocates
+// a new one, moves the items over and frees the old one. Every way out before
+// the move leaves `vector` as it was.
+//
+// The result is a Maybe and not an Option: an Option of a proof is erased, and
+// the caller tests this one at runtime.
+
+pub grow = function (
+    T: 1 Type,
+    items: List(T),
+    id: Region,
+    A: const Allocator(id),
+    state: mut A.State,
+    vector: mut Vec(items, A = A),
+) -> Maybe(Lt(nat(vector.len), nat(vector.cap))) {
+    .No = vector.len < vector.cap else {
+        .Yes {
+            room: Lt(nat(vector.len), nat(vector.cap)) = _;
+            .Yes(proof = room)
+        }
+    };
+    .Vec(len, cap, buf, len_ok = len_ok, cap_ok = cap_ok, buf_ok = buf_ok) = vector;
+    // The double is checked: nothing bounds cap. The one after it is not: an
+    // even number below 2^64 is at most 2^64 - 2.
+    .Ok(value = (sum = double, same = doubled)) = add_u64_checked(a = cap, b = cap) else {
+        .Error {
+            vector = .Vec(len, cap, buf);
+            .No
+        }
+    };
+    bigger = double + 1;
+    // The facts below are about lists, which arithmetic does not reach: each is
+    // an instance of a prelude lemma, and the checker chains them by equality.
+    // Resizing to more cells drops none: what lies past the end of the content
+    // is nothing, and the empty cells asked for are none.
+    nothing_dropped = drop_past(buf.val, .Uninit, _, n = nat(bigger));
+    // What resize keeps is the whole content, and the cells it adds join the
+    // empty ones the content already ends with.
+    all_kept = take_past(_, list = buf.val, n = nat(bigger));
+    regrouped = append_assoc(
+        cells(items),
+        [.Uninit; sub(nat(cap), nat(len))],
+        [.Uninit; sub(nat(bigger), nat(cap))],
+    );
+    spread = replicate_split(
+        .Uninit,
+        _,
+        T = Cell(T),
+        count = sub(nat(bigger), nat(len)),
+        first = sub(nat(cap), nat(len)),
+    );
+    match A.resize(mut state, buf, count = bigger) {
+        .Ok(value = (p, kept = kept)) {
+            vector = .Vec(len, cap = bigger, buf = p);
+            room: Lt(nat(vector.len), nat(vector.cap)) = _;
+            .Yes(proof = room)
+        }
+        .Error(reason = (p = old, same = old_same)) {
+            // `old` is `buf` given back, and `old_same` says it holds what `buf`
+            // held, so `buf_ok` speaks of it too: the facts of the Vec hold again
+            // for `old`, and the split below knows what it cuts.
+            made = A.alloc_array(mut state, count = bigger, T = T);
+            .Some(value = (p, fresh = fresh)) = made else {
+                .None {
+                    vector = .Vec(len, cap, buf = old);
+                    .No
+                }
+            };
+            // Both blocks are cut at len: the items of the old one move into the
+            // front of the new one, which is empty, and leave it empty.
+            full_len = length_cells(items);
+            items_first = take_append([.Uninit; sub(nat(cap), nat(len))], left = cells(items));
+            spare_after = drop_append(cells(items), right = [.Uninit; sub(nat(cap), nat(len))]);
+            old_empty = replicate_split(
+                .Uninit,
+                _,
+                T = Cell(T),
+                count = nat(cap),
+                first = nat(len),
+            );
+            fresh_front = take_replicate(.Uninit, _, T = Cell(T), m = nat(len), n = nat(bigger));
+            fresh_back = drop_replicate(nat(len), nat(bigger), .Uninit, T = Cell(T));
+            (left = src, right = src_rest, cut = src_cut, rest = src_spare) =
+                split(buf = old, at = len);
+            (left = dst, right = dst_rest, cut = dst_cut, rest = dst_spare) =
+                split(buf = p, at = len);
+            (moved, emptied) = move_array(count = len, src = mut src.val, dst = mut dst.val);
+            (p = old_joined, mended = old_mended) = join(left = src, right = src_rest);
+            (q = spent, same = spent_same) = whole(p = old_joined);
+            A.free_array(mut state, ptr = spent);
+            (p = new_joined, mended = new_mended) = join(left = dst, right = dst_rest);
+            (q = moved_buf, same = moved_same) = whole(p = new_joined);
+            vector = .Vec(len, cap = bigger, buf = moved_buf);
+            room: Lt(nat(vector.len), nat(vector.cap)) = _;
+            .Yes(proof = room)
+        }
+    }
 };
 
 // There is room: one store and one increment. The increment has no overflow
 // check: len < cap and cap < 2^64 give len + 1 < 2^64, and the hole of `+` sees
 // both.
-fill = function (
-    T: Type,
-    items: List(T),
-    1 vector: Vec(T, items),
-    1 item: T,
-    has_room: Lt(nat(vector.len), nat(vector.cap)),
-) -> Vec(T, append(items, cons(item, nil))) {
-    // nat(len) = length(contents(items)): where the block splits. The two facts
-    // are equations between Nat, so the holes below read them as arithmetic.
-    contents_len = len_contents(items: items);
-    // View the block as contents ++ [empty cell] ++ rest.
-    perm = cast(
-        vector.perm,
-        shape_hole(has_room),
-        Family: function (cells) { ArrayPerm(T, vector.base, cells, whole); },
-    );
-    (filled, spare) = split(perm, _, split_at: vector.len);
-    (hole, rest) = split(spare, refl, left: cons(uninit, nil), split_at: 1);
-    hole = write(at(vector.base, vector.len), as_cell(hole), item);
-    spare = join(as_array(hole), rest, refl, split_at: 1);
-    // The type says what the join gives: the cells of `items`, the new one,
-    // and cap - (len + 1) empty ones. Written out, it is checked by
-    // conversion, and the closure below reads it as it stands.
-    perm: ArrayPerm(T, vector.base, append(contents(items), cons(init(item), replicate(sub(nat(vector.cap), succ(nat(vector.len))), uninit))), whole)
-        = join(filled, spare, _, split_at: vector.len);
-    len1 = vector.len + 1;
-    // The constructor wants shape(items ++ [item], cap - nat(len1)). No cast: with
-    // `snoc` in scope the two lists are equal by congruence, and cap - (len + 1)
-    // against cap - nat(len1) is arithmetic. `grown` does the same for len_ok.
-    snoc = shape_snoc(items: items, item: item, spare: sub(nat(vector.cap), succ(nat(vector.len))));
-    grown = length_append_one(items: items, item: item);
-    // The index changes, so this is a new Vec and not `vector` put back together.
-    // vector.block moves into it: the block is the same, and so is cap.
-    vec(vector.base, len1, vector.cap, _, _, vector.block, perm);
-};
-
-// The block is full: allocate a bigger one, move the cells over, free the old
-// one, and fill. Every way out before the move still has the whole `vector`.
-grow_push = function (
-    T: Type,
-    items: List(T),
-    1 heap: Heap,
-    1 vector: Vec(T, items),
-    1 item: T,
-    full: Not(Lt(nat(vector.len), nat(vector.cap))),
-) -> tuple (1 heap: Heap, 1 pushed: Pushed(T, items, item)) {
-    // 2 * cap + 1, so a Vec made with cap 0 grows too. Both sums are checked:
-    // nothing bounds cap.
-    some((double, double_eq)) = add_u64_checked(vector.cap, vector.cap) else {
-        none => (heap, error((vector, item, refl))),
-    };
-    some((bigger, bigger_eq)) = add_u64_checked(double, 1) else {
-        none => (heap, error((vector, item, refl))),
-    };
-    (heap, array) = alloc_array(heap, bigger, T: T);
-    some((base, block, fresh)) = array else {
-        none => (heap, error((vector, item, refl))),
-    };
-    contents_len = len_contents(items: items);
-    // Full and len <= cap: the old block is exactly the elements.
-    no_spare: Eq(Nat, sub(nat(vector.cap), nat(vector.len)), zero) = _;
-    old = cast(
-        vector.perm,
-        no_spare,
-        Family: function (spare) { ArrayPerm(T, vector.base, shape(items, spare), whole); },
-    );
-    // shape(items, zero) computes to append(contents(items), nil).
-    old = cast(
-        old,
-        append_nil(list: contents(items)),
-        Family: function (cells) { ArrayPerm(T, vector.base, cells, whole); },
-    );
-    // The new block is: len empty cells, then the rest.
-    fits: Le(nat(vector.len), nat(bigger)) = _;
-    fresh = cast(
-        fresh,
-        replicate_split(fits, item: uninit, count: nat(bigger), first: nat(vector.len)),
-        Family: function (cells) { ArrayPerm(T, base, cells, whole); },
-    );
-    empty_len = length_replicate(count: length(contents(items)), item: uninit, T: CellState(T));
-    (target, rest) = split(fresh, _, split_at: vector.len);
-    // move_array wants length(contents(items)) empty cells and free_array wants
-    // nat(cap) of them. Both are nat(len) here, and that is arithmetic.
-    (old, target) = move_array(vector.base, base, old, target, vector.len, _);
-    heap = free_array(heap, vector.base, vector.block, old);
-    perm = join(target, rest, _, split_at: vector.len);
-    // perm : ArrayPerm(T, base, shape(items, sub(nat(bigger), nat(len))), whole), by definition of shape.
-    grown: Vec(T, items) = vec(base, vector.len, bigger, vector.len_ok, _, block, perm);
-    has_room: Lt(nat(vector.len), nat(bigger)) = _;
-    (heap, ok(fill(grown, item, has_room)));
-};
-
 pub push = function (
-    T: Type,
+    T: 1 Type,
     items: List(T),
-    1 heap: Heap,
-    1 vector: Vec(T, items),
-    1 item: T,
-) -> tuple (1 heap: Heap, 1 pushed: Pushed(T, items, item)) {
-    // Both sides use every field of `vector` once: they pass it whole.
-    yes(has_room) = vector.len < vector.cap else {
-        no(full) => grow_push(heap, vector, item, full),
-    };
-    (heap, ok(fill(vector, item, has_room)));
+    id: Region,
+    A: 0 Allocator(id),
+    vector: mut Vec(items, A = A) -> Vec(snoc(items, item), A = A),
+    item: T,
+    room: Lt(nat(vector.len), nat(vector.cap)),
+) {
+    .Vec(len, cap, buf, len_ok = len_ok, cap_ok = cap_ok, buf_ok = buf_ok) = vector;
+    buf[len] = item;
+    len1 = len + 1;
+    grown = length_append(items, .Cons(item, .Nil));
+    filled = snoc_spare(
+        items,
+        item,
+        _,
+        spare = sub(nat(cap), nat(len)),
+        rest = sub(nat(cap), nat(len1)),
+    );
+    vector = .Vec(len = len1, cap, buf);
 };
 
-// ---- free ------------------------------------------------------------------
-// Only an empty Vec can be freed: the elements might be resources themselves.
-// `pop`, and a way to empty a Vec of copyable elements, are not written yet.
+// ---- clear and free --------------------------------------------------------
+// Only for copyable T: the elements need nothing to end, so their cells are
+// forgotten and count as empty (cells.md C3). One store, to `len`.
 
-pub free = function (
-    T: Type,
+pub clear = function (
+    T: * Type,
     items: List(T),
-    1 heap: Heap,
-    1 vector: Vec(T, items),
-    empty: Eq(Nat, length(items), zero),
-) -> Heap {
-    // The Vec ends here: its two owned fields are moved out and never put back.
-    // free_array wants ArrayPerm(T, base, replicate(nat(cap), uninit), whole) and
-    // vector.perm is over shape(items, cap - len). No cast: `emptied` says the
-    // shape is all empty cells, and cap - len against cap is arithmetic from
-    // vector.len_ok and `empty`.
-    emptied = shape_empty(empty, spare: sub(nat(vector.cap), nat(vector.len)));
-    free_array(heap, vector.base, vector.block, vector.perm);
+    id: Region,
+    A: 0 Allocator(id),
+    vector: mut Vec(items, A = A) -> Vec(.Nil, T = T, A = A),
+) {
+    .Vec(cap, buf) = vector;
+    vector = .Vec(len = 0, cap, buf);
+};
+
+// Only an empty Vec is freed: the elements might be resources themselves. Its
+// block is .Nil followed by cap empty cells, which is what `free_array` wants.
+pub free = function (
+    T: 1 Type,
+    id: Region,
+    A: const Allocator(id),
+    state: mut A.State,
+    vector: Vec(.Nil, T = T, A = A),
+) {
+    .Vec(buf) = vector;
+    A.free_array(mut state, ptr = buf);
 };
 
 // ---- What the backend sees -------------------------------------------------
-// Vec is { base, len, cap }.
-// get(v, i) is one load at base + i * size_of(T): read and at are instructions,
-// and cast, split, join, as_cell and as_array produce nothing (lang.md section 5).
-// push(v, x) is a compare, a store and an increment. When the block is full it
-// is two checked adds, a malloc, a memmove, a free, and then the same store.
-// free(v) is one call to free. The Vec cannot be forgotten (it is owned) and cannot
-// be freed with elements inside (the type demands length(items) = 0). It cannot
-// be freed in part either: free_array wants the block token, and with it the
-// permission over all `cap` cells.
+// Vec is { len, cap, buf }.
+// get(v, i) is one load at buf + i * size_of(T). size is one load.
+// set(v, i, x) is one store, and push(v, x) a store and an increment: taking
+// the Vec apart and putting it back is nothing.
+// grow(v) is a compare, then a checked add and a call to realloc, and when that
+// fails a malloc, a memmove and a free. split is one addition; join and whole
+// are nothing.
+// clear(v) is one store. free(v) is one call to free. A Vec cannot be forgotten
+// (it is of class `1`) and cannot be freed with elements inside: the type wants
+// .Nil.

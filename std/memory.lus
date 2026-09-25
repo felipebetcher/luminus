@@ -1,241 +1,212 @@
 // memory.lus
-// Memory as a library. prelude.lus and machine.lus are always in scope.
+// Memory as a library. prelude.lus and machine.lus are in scope.
 //
-// Two words declare what this file assumes (lang.md 2.2). `extern` is something
-// that exists when the program runs: an address, a call to malloc, a load.
-// `axiom` is something only the checker sees: a permission has no size, and
-// cutting one in two is no instruction. The checker verifies that an axiom
-// only handles values of no size.
+// A binder with a size is a cell, and the checker keeps its content: a value,
+// or .Uninit (cells.md C1). `Ptr(T, id)` is the address of a cell of T that
+// the allocator with identity `id` gave, with that cell as its one field,
+// `val`. It is of class `1`: it is the right to free, and it is freed once.
+// `ref` and `mut` lend a cell for a while and are of the language, not of this
+// file (lends.md).
 //
-// The checker knows two names here, Ptr and CellPerm, for one fact: a record in
-// memory occupies the cells of its fields (lang.md 2.10). Everything else it
-// reads off the types below. This is the design of Verus (linear ghost
-// permissions) and ATS (views).
+// Everything here is `extern` but `Whole`, `part_of`, `Allocator` and `malloc`: the types
+// say what the checker assumes of each, and the contents an operation needs and
+// leaves are `Eq` facts on its paths.
 //
 // What the backend does with each extern (lang.md section 5):
-//   instructions   at, read, write, take_cell, eq_ptr
-//   a move         null, cast_ptr
-//   a call to C    alloc_cell, alloc_array (malloc), free_cell, free_array (free),
-//                  move_array (memmove)
-// at, the allocators and move_array need the size of T. The backend fills it in
-// after monomorphization.
+//   instructions   split; join and whole emit nothing; alloca saves and
+//                  restores the stack at its block
+//   a call to C    alloc, alloc_array (malloc), resize_array (realloc),
+//                  free, free_array and free_libc (free), move_array (memmove)
+// alloc, alloc_array, resize_array and move_array need the size of T. The
+// backend fills it in after monomorphization.
 
-// The address of a T. One word, whatever T is. Plain data: bind with `*`.
-pub extern Ptr: function (T: Type) -> Type;
+// ---- Identities ------------------------------------------------------------
+// An identity names who gave a piece of memory, so that only its own `free`
+// takes it back. It is erased: nobody builds one, it is a declared constant or
+// comes fresh from an extern, so two allocators never have the same one by
+// accident.
 
-pub extern null: function (T: Type) -> Ptr(T);
-pub extern eq_ptr: function (T: Type, * a: Ptr(T), * b: Ptr(T)) -> Dec(Eq(Ptr(T), a, b));
-pub axiom copy_ptr: function (T: Type) -> Copy(Ptr(T));
+pub extern Region: 0 Type;
 
-// The same address seen as the address of something else. It gives no
-// permission, so it reads nothing by itself.
-pub extern cast_ptr: function (A: Type, B: Type, * ptr: Ptr(A)) -> Ptr(B);
+// The identity of the `malloc` allocator, and its state: a token with no size
+// that allocation and freeing lend.
+pub extern heap: Region;
+pub extern Heap: 1 Type;
 
-// The linear token that allocation consumes and returns. Without it a fresh
-// permission could be bound with `*`, copied, and freed twice. effects.lus shows
-// how main obtains one from World.
-pub axiom Heap: Type;
+// ---- Pointers --------------------------------------------------------------
+// A piece from `split` is not freed: it is joined back (cells.md C7). So a Ptr
+// says whether it is the whole allocation, or the piece that starts at cell
+// `from` of an allocation of `of` cells.
 
-// What a cell holds, as the checker tracks it. Only ever appears erased.
-pub CellState = type (T: Type) {
-    pub uninit;
-    pub init(value: T);
+pub Whole = 0 type { pub Whole, pub Part(of: Nat, from: Nat) };
+
+// The wholeness of a piece cut at offset `o` from something `n` cells long that
+// is itself `w`: a piece of a piece names the allocation and its own offset.
+pub part_of = function (w: Whole, n: Nat, o: Nat) -> Whole {
+    match w {
+        .Whole { .Part(n, o) }
+        .Part(of, from) { .Part(of, add(from, o)) }
+    }
 };
 
-// ---- Fractions -------------------------------------------------------------
-// How much of a permission a value is. `whole` reads and writes. A half only
-// reads, and two halves of the same thing make it whole again (halve, rejoin).
-// While a half is somewhere else nobody can write, which is what a shared
-// borrow is in Rust. `frozen` is never made whole again: static data is born
-// with a `*` frozen permission, so everyone reads it and nobody writes it.
-// Counting halves by a plain Nat would not do: a `*` half could be joined with
-// itself.
-pub Fraction = type Fraction {
-    pub whole;
-    pub half(of: Fraction);
-    pub frozen;
-};
+// One word, the address of its field `val`, never null: an allocation that
+// fails says .None instead, so Option(Ptr(T, id)) is one word too. Every Ptr
+// also carries the identity of its allocation, hidden and erased, which only
+// unification sees.
+pub extern Ptr: function (T: 1 Type, id: Region = heap, whole: Whole = .Whole) -> 1 Type;
 
-// ---- Blocks ----------------------------------------------------------------
-// Block(T, base, count) is the right to free the block of `count` cells of T that
-// one allocation returned at `base`. It is a token with no size. Allocation is
-// the only source, and free_cell and free_array consume it together with the
-// whole permission over the whole block. A permission alone is not enough: split
-// cuts a permission into parts that all look like small blocks, and freeing one
-// part would leave the others pointing into freed memory. ATS pairs malloc with
-// the same kind of token (mfree_gc_v).
+// The content of an array [T; n] is n cells long. It is the one equation of
+// an array the checker takes on trust (cells.md C3). `a` is erased, so it is
+// the content of the array, a List(Cell(T)): array_len(buf.val) for the array
+// a Ptr([T; n]) points to, array_len(a) for a local array.
+pub extern array_len: 0 function (T: Type, n: Nat, a: 0 [T; n]) -> Eq(length(a), n);
+
+// ---- Allocators ------------------------------------------------------------
+// An allocator is a record of five functions over a state, indexed by the
+// identity its pieces carry (traits.md T5). A function that allocates takes the
+// instance as a key, `A: const Allocator(id)`, so every call through it is
+// direct, and its state lent, `state: mut A.State`.
 //
-// Allocation can fail, so it says so in its result, like add_u64_checked. `none`
-// is what malloc returning null looks like here, and it also covers a count
-// whose size in bytes does not fit in 64 bits. A program that prefers to stop
-// calls abort (effects.lus) in the `none` branch.
+// alloc and alloc_array give fresh cells, .Uninit. resize grows or shrinks in
+// place: it wants the cells it may drop empty and keeps the rest, or, when it
+// cannot, gives the same Ptr back with the content it had, and the caller
+// decides. free wants the cell empty, and free_array every cell of the array,
+// which a cell of a `*` type always may be.
 
-pub axiom Block: function (T: Type, base: Ptr(T), count: Nat) -> Type;
+pub Allocator = * type (id: Region) {
+    pub Allocator(
+        State: Type,
+        alloc: function (X: 1 Type, state: mut State)
+            -> Option((p: Ptr(X, id), empty: Eq(p.val, .Uninit))),
+        alloc_array: function (T: 1 Type, state: mut State, count: u64)
+            -> Option((p: Ptr([T; nat(count)], id), fresh: Eq(p.val, [.Uninit; nat(count)]))),
+        resize: function (
+            T: 1 Type,
+            n: Nat,
+            state: mut State,
+            buf: Ptr([T; n], id),
+            count: u64,
+            spare: Eq(drop(nat(count), buf.val), [.Uninit; sub(n, nat(count))]),
+        ) -> Result(
+            (
+                p: Ptr([T; nat(count)], id),
+                kept: Eq(p.val, append(take(nat(count), buf.val), [.Uninit; sub(nat(count), n)])),
+            ),
+            (p: Ptr([T; n], id), same: Eq(p.val, buf.val)),
+        ),
+        free: function (X: 1 Type, state: mut State, ptr: Ptr(X, id), empty: Eq(ptr.val, .Uninit)),
+        free_array: function (
+            T: 1 Type,
+            n: Nat,
+            state: mut State,
+            ptr: Ptr([T; n], id),
+            empty: Eq(ptr.val, [.Uninit; n]),
+        ),
+    ),
+};
 
-// A block is never at null. Only used in erased positions.
-pub axiom block_not_null: function (T: Type, base: Ptr(T), count: Nat, block: Block(T, base, count))
-    -> Not(Eq(Ptr(T), base, null()));
+// The C allocator. `.None` is what a null from malloc becomes, and it also
+// covers a count whose size in bytes does not fit in 64 bits.
+pub extern alloc: function (X: 1 Type, state: mut Heap)
+    -> Option((p: Ptr(X), empty: Eq(p.val, .Uninit)));
 
-// ---- Cells -----------------------------------------------------------------
+pub extern alloc_array: function (T: 1 Type, state: mut Heap, count: u64)
+    -> Option((p: Ptr([T; nat(count)]), fresh: Eq(p.val, [.Uninit; nat(count)])));
 
-// Permission over the cell at `ptr`, currently in state `state`.
-// No constructors: it only comes out of the operations below.
-pub axiom CellPerm: function (T: Type, ptr: Ptr(T), state: CellState(T), part: Fraction) -> Type;
-
-pub extern alloc_cell: function (T: Type, 1 heap: Heap)
-    -> tuple (
-        1 heap: Heap,
-        1 cell: Option(tuple out (
-            * ptr: Ptr(T),
-            1 block: Block(T, out.ptr, 1),
-            1 perm: CellPerm(T, out.ptr, uninit, whole),
-        )),
-    );
-
-pub extern free_cell: function (
-    T: Type,
-    1 heap: Heap,
-    * ptr: Ptr(T),
-    1 block: Block(T, ptr, 1),
-    1 perm: CellPerm(T, ptr, uninit, whole),
-) -> Heap;
-
-// Only into an empty cell. The permission now remembers the value.
-pub extern write: function (T: Type, * ptr: Ptr(T), 1 perm: CellPerm(T, ptr, uninit, whole), 1 value: T)
-    -> CellPerm(T, ptr, init(value), whole);
-
-// Only for copyable T, and with any part of the permission: the cell keeps its
-// value, and the caller gets a copy plus the fact that the copy is the stored
-// value.
-pub extern read: function (
-    T: Type,
-    * ptr: Ptr(T),
-    stored: T,
-    part: Fraction,
-    1 perm: CellPerm(T, ptr, init(stored), part),
-    copy: Copy(T),
-) -> tuple out (* got: T, same: Eq(T, out.got, stored), 1 perm: CellPerm(T, ptr, init(stored), part));
-
-// For any T: the value moves out and the cell is empty again.
-pub extern take_cell: function (T: Type, * ptr: Ptr(T), stored: T, 1 perm: CellPerm(T, ptr, init(stored), whole))
-    -> tuple out (1 got: T, same: Eq(T, out.got, stored), 1 perm: CellPerm(T, ptr, uninit, whole));
-
-// Only for copyable T: the stored value needs no destructor, so the cell is just
-// empty again. Without it a cell of copyable data could be neither overwritten
-// nor freed, because take_cell hands back an owned value that nothing consumes.
-pub axiom clear_cell: function (
-    T: Type,
-    ptr: Ptr(T),
-    stored: T,
-    1 perm: CellPerm(T, ptr, init(stored), whole),
-    copy: Copy(T),
-) -> CellPerm(T, ptr, uninit, whole);
-
-// A record in a cell is reached field by field (lang.md 2.10). With
-// ptr : Ptr(Node) and perm over it, ptr.next is the address of that field and
-// perm.next is the permission over it. chain.lus reads a node that way.
-
-// ---- Arrays ----------------------------------------------------------------
-// A contiguous block with one permission indexed by the list of cell states.
-// Slicing and joining are the iterated separating conjunction of ATS's array_v.
-// at is base + index * size_of(T).
-
-pub extern at: function (T: Type, * base: Ptr(T), * index: u64) -> Ptr(T);
-
-pub axiom ArrayPerm: function (T: Type, base: Ptr(T), cells: List(CellState(T)), part: Fraction) -> Type;
-
-pub extern alloc_array: function (T: Type, 1 heap: Heap, * count: u64)
-    -> tuple (
-        1 heap: Heap,
-        1 array: Option(tuple out (
-            * base: Ptr(T),
-            1 block: Block(T, out.base, nat(count)),
-            1 perm: ArrayPerm(T, out.base, replicate(nat(count), uninit), whole),
-        )),
-    );
-
-// The permission has to cover the `count` cells the block was allocated with,
-// all of them empty. `count` comes from the type of `block`.
-pub extern free_array: function (
-    T: Type,
-    1 heap: Heap,
-    * base: Ptr(T),
-    count: Nat,
-    1 block: Block(T, base, count),
-    1 perm: ArrayPerm(T, base, replicate(count, uninit), whole),
-) -> Heap;
-
-pub extern move_array: function (
-    T: Type,
-    cells: List(CellState(T)),
-    * src: Ptr(T),
-    * dst: Ptr(T),
-    1 src_perm: ArrayPerm(T, src, cells, whole),
-    1 dst_perm: ArrayPerm(T, dst, replicate(length(cells), uninit), whole),
-    * count: u64,
-    count_ok: Eq(Nat, nat(count), length(cells)),
-) -> tuple (
-    1 src_perm: ArrayPerm(T, src, replicate(length(cells), uninit), whole),
-    1 dst_perm: ArrayPerm(T, dst, cells, whole),
+pub extern resize_array: function (
+    T: 1 Type,
+    n: Nat,
+    state: mut Heap,
+    buf: Ptr([T; n]),
+    count: u64,
+    spare: Eq(drop(nat(count), buf.val), [.Uninit; sub(n, nat(count))]),
+) -> Result(
+    (
+        p: Ptr([T; nat(count)]),
+        kept: Eq(p.val, append(take(nat(count), buf.val), [.Uninit; sub(nat(count), n)])),
+    ),
+    (p: Ptr([T; n]), same: Eq(p.val, buf.val)),
 );
 
-// Cut one permission into two at `split_at` cells from the base.
-pub axiom split: function (
-    T: Type,
-    base: Ptr(T),
-    left: List(CellState(T)),
-    right: List(CellState(T)),
-    part: Fraction,
-    1 perm: ArrayPerm(T, base, append(left, right), part),
-    split_at: u64,
-    split_ok: Eq(Nat, nat(split_at), length(left)),
-) -> tuple (1 left_perm: ArrayPerm(T, base, left, part), 1 right_perm: ArrayPerm(T, at(base, split_at), right, part));
+pub extern free: function (X: 1 Type, state: mut Heap, ptr: Ptr(X), empty: Eq(ptr.val, .Uninit));
 
-// Inverse of split.
-pub axiom join: function (
-    T: Type,
-    base: Ptr(T),
-    left: List(CellState(T)),
-    right: List(CellState(T)),
-    part: Fraction,
-    split_at: u64,
-    1 left_perm: ArrayPerm(T, base, left, part),
-    1 right_perm: ArrayPerm(T, at(base, split_at), right, part),
-    split_ok: Eq(Nat, nat(split_at), length(left)),
-) -> ArrayPerm(T, base, append(left, right), part);
+pub extern free_array: function (
+    T: 1 Type,
+    n: Nat,
+    state: mut Heap,
+    ptr: Ptr([T; n]),
+    empty: Eq(ptr.val, [.Uninit; n]),
+);
 
-// A one-cell array is a cell, and back.
-pub axiom as_cell: function (
-    T: Type,
-    ptr: Ptr(T),
-    state: CellState(T),
-    part: Fraction,
-    1 perm: ArrayPerm(T, ptr, cons(state, nil), part),
-) -> CellPerm(T, ptr, state, part);
+// The one instance of the library. Its state is `Heap`, found from `alloc`.
+pub malloc: Allocator(heap) = .Allocator(alloc, alloc_array, resize = resize_array, free, free_array);
 
-pub axiom as_array: function (
-    T: Type,
-    ptr: Ptr(T),
-    state: CellState(T),
-    part: Fraction,
-    1 perm: CellPerm(T, ptr, state, part),
-) -> ArrayPerm(T, ptr, cons(state, nil), part);
+// ---- Cutting and mending ---------------------------------------------------
+// split cuts an array in two at `at`; join takes back two pieces that are next
+// to each other in one allocation; whole gives back the right to free when the
+// piece is the whole allocation. These, alloc, free and the length of an array
+// are the trust boundary of memory: the iterated separating conjunction of
+// ATS's array_v, stated once.
 
-// Two readers of the same cells, and one permission again. A cell goes through
-// as_array and as_cell.
-pub axiom halve: function (
-    T: Type,
-    base: Ptr(T),
-    cells: List(CellState(T)),
-    part: Fraction,
-    1 perm: ArrayPerm(T, base, cells, part),
-) -> tuple (1 first: ArrayPerm(T, base, cells, half(part)), 1 second: ArrayPerm(T, base, cells, half(part)));
+pub extern split: function (
+    T: 1 Type,
+    n: Nat,
+    id: Region,
+    w: Whole,
+    buf: Ptr([T; n], id, w),
+    at: u64,
+    fits: Le(nat(at), n),
+) -> (
+    left: Ptr([T; nat(at)], id, part_of(w, n, 0)),
+    right: Ptr([T; sub(n, nat(at))], id, part_of(w, n, nat(at))),
+    cut: Eq(left.val, take(nat(at), buf.val)),
+    rest: Eq(right.val, drop(nat(at), buf.val)),
+);
 
-pub axiom rejoin: function (
-    T: Type,
-    base: Ptr(T),
-    cells: List(CellState(T)),
-    part: Fraction,
-    1 first: ArrayPerm(T, base, cells, half(part)),
-    1 second: ArrayPerm(T, base, cells, half(part)),
-) -> ArrayPerm(T, base, cells, part);
+pub extern join: function (
+    T: 1 Type,
+    m: Nat,
+    n: Nat,
+    id: Region,
+    k: Nat,
+    o: Nat,
+    left: Ptr([T; m], id, .Part(k, o)),
+    right: Ptr([T; n], id, .Part(k, add(o, m))),
+) -> (p: Ptr([T; add(m, n)], id, .Part(k, o)), mended: Eq(p.val, append(left.val, right.val)));
+
+pub extern whole: function (T: 1 Type, k: Nat, id: Region, p: Ptr([T; k], id, .Part(k, 0)))
+    -> (q: Ptr([T; k], id), same: Eq(q.val, p.val));
+
+// memmove of `count` cells. In the result `src` and `dst` name the contents the
+// two cells are left with, and `src` in `moved` the content it had (lends.md
+// L6). The destination has to be empty, so nothing in it is overwritten.
+pub extern move_array: function (
+    T: 1 Type,
+    n: Nat,
+    count: u64,
+    same: Eq(nat(count), n),
+    src: mut [T; n],
+    dst: mut [T; n],
+    room: Eq(dst, [.Uninit; n]),
+) -> (moved: Eq(dst, src), emptied: Eq(src, [.Uninit; n]));
+
+// ---- The stack and C's memory ----------------------------------------------
+// An array on the stack whose length arrives at runtime is C99's variable-length
+// array. Its Ptr is not freed and cannot be .None: it dies at the `}` of the
+// block that made it, as a local does, and it is never stored, returned or made
+// a loop state, so it never outlives its frame (cells.md C6).
+
+pub extern stack: Region;
+
+pub extern alloca: function (T: 1 Type, count: u64)
+    -> (p: Ptr([T; nat(count)], stack), fresh: Eq(p.val, [.Uninit; nat(count)]));
+
+// Memory that C hands out, freed with C's `free`. Nothing allocates in it from
+// Luminus, so it is an identity with a `free` and no instance.
+pub extern libc: Region;
+
+pub extern free_libc: function (X: 1 Type, ptr: Ptr(X, libc), empty: Eq(ptr.val, .Uninit));
+
+// Static data and device registers: nothing frees them. A Ptr(T, static) is of
+// class `*` over a `*` type, and its content is never known (cells.md C5).
+pub extern static: Region;

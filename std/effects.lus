@@ -1,51 +1,58 @@
 // effects.lus
-// Effects as a token.
+// The host, and what opens from it.
 //
-// World is the capability to do anything observable. main receives one and must
-// give one back; every effectful function consumes a World and returns a new one.
-// Order comes from the data dependency, so there is no monad and no hidden state.
-// Everything a program can do derives from the World that main received.
-
-import memory (Heap);
-
-pub axiom World: Type;                 // a token: no size
-pub extern Str: Type;                  // string literals; plain data, bind with `*`
-
+// Host is the root capability: the right to do anything observable, and what
+// every other capability opens from. main receives it lent, and every effect
+// takes a capability: the root, as puts does, or one opened from it, as the
+// allocator's state is. A capability is lent and gives nothing back, so nothing
+// is threaded: the order of effects is the textual order of the statements
+// (lang.md 2.7). A function whose signature takes no capability is one the
+// checker may evaluate.
+//
 // The program defines main with this type; see hello.lus.
-//   main: function (1 world: World) -> World
+//   main = function (host: ref Host) { ... };
 
-pub extern puts: function (1 world: World, * text: Str) -> World;
+Heap = std.memory.Heap;
 
-// Memory is a capability carved out of World. A program opens a Heap, threads it
-// through allocations, and closes it. There is one allocator behind every Heap,
-// so opening two is harmless, and both are axioms: no code. close_heap does
-// not have to count what is still allocated: a Block (memory.lus) is owned, and
-// only free_cell and free_array consume one. A main that returns has freed every
-// block it allocated.
-pub axiom open_heap: function (1 world: World) -> tuple (1 world: World, 1 heap: Heap);
-pub axiom close_heap: function (1 world: World, 1 heap: Heap) -> World;
+pub extern Host: 1 Type;               // a token: no size
+
+// The bytes of a string, ending in a zero byte. It has no size of its own, so it
+// is held behind `ref` or a Ptr. A string literal is a `ref Str` that never
+// dies: `puts(ref host, text = "hello")`.
+pub extern Str: * Type;
+
+pub extern puts: function (host: ref Host, text: ref Str);
+
+// Memory is a capability opened from the host. There is one allocator behind
+// every Heap, so opening two is harmless, and neither function is code: both
+// only move tokens. close_heap does not have to count what is still allocated:
+// a Ptr is of class `1`, and only a `free` consumes one, so a main that returns
+// has freed every cell it allocated.
+pub extern open_heap: 0 function (host: ref Host) -> Heap;
+pub extern close_heap: 0 function (host: ref Host, heap: Heap);
 
 // ---- Stopping --------------------------------------------------------------
 // `exit` ends the process with a status. Its type says it returns, because a
-// declaration that returned Empty would be an axiom of falsehood: in an erased
-// position every count is 0, so a proof could call it on the shadow of a World
-// and get its Empty for free.
+// declaration that returned Empty would be an assumption of falsehood: in an
+// erased position every count is 0, so a proof could call it on the shadow of a
+// Host and get its Empty for free.
 //
 // `abort` is the honest version. It is a definition, and its loop is unbounded,
 // so it may not end, and the checker never erases such a definition or lets it
 // stand for a proof (lang.md 2.8). It only gives an Empty where it really runs.
-// What runs is one call to exit. The loop is never taken.
+// What runs is one call to exit. The loop is never taken twice.
 //
-//   some(block) = found else { none => match abort(world, 1) { } };
+//   .Some(value = cell) = found else { .None { match abort(ref host, status = 1) { } } };
 //
 // A match with no branches agrees with any usage (lang.md 2.6), so the owned
 // values in scope at that point are not an error. No cleanup runs: the process
 // is gone.
 
-pub extern exit: function (1 world: World, * status: u64) -> World;
+pub extern exit: function (host: ref Host, status: u64);
 
-pub abort = function (1 world: World, * status: u64) -> Empty {
-    loop spin(world) unbounded {
-        spin(exit(world, status));
-    };
+pub abort = function (host: ref Host, status: u64) -> Empty {
+    loop () unbounded {
+        exit(ref host, status);
+        self()
+    }
 };

@@ -1,69 +1,71 @@
 // prelude.lus
-// Base types and lemmas that every other example assumes.
+// Base types and lemmas that every other file assumes.
 //
-// This file and machine.lus are always in scope. Every other file is imported.
+// This file and machine.lus are in scope in every file: their `pub` names are
+// bare, below the file's own names.
 //
-// Marks on binders:
-//   name      erased: exists only for the checker, never at runtime
-//   1 name    owned: used exactly once at runtime
-//   * name    copyable: used any number of times
-// So what a signature marks is what exists when the program runs.
-// An erased parameter whose name appears in a later parameter's type or in the
-// result type is implicit: omitted at calls and in patterns, inferred by the
-// checker, passed by name when inference fails. Type formers (`type` and
-// functions returning `Type`) have no implicit parameters.
-// Bindings (`x = ...;`) carry no mark; the checker counts uses. Whether a
-// definition is erased is inferred the same way.
-// Every lemma here has a body. The only assumptions in the library are the
-// `extern` and `axiom` declarations in this file, machine.lus, memory.lus,
-// pool.lus and effects.lus.
+// Every type has a class: `0` exists only for the checker, `1` is used exactly
+// once at runtime, `*` is copied freely. A declared type writes its class. A
+// `type` has the largest class of its fields, or the class written before the
+// word `type`. A function whose result is of class `0` or is a type is erased:
+// a lemma, a spec function or a type former. `nth` returns a bare `T`, so it is
+// written `0 function` to be erased whatever `T` is.
+//
+// A call of an erased function is positional. A parameter whose name occurs in
+// the type of a later parameter or in the result, bare or under a constructor
+// or a type, is implicit: the checker finds it, and the call names it when it
+// cannot. An occurrence under a defined function does not count: `index` in
+// `Lt(index, length(items))` stays positional. A call of a function that runs
+// names its runtime arguments and finds its erased ones.
+//
+// Every lemma here has a body. The only assumptions of the library are its
+// `extern` declarations.
 
-pub Unit = type { pub unit; };
+pub Unit = * type { pub Unit };
 pub Empty = type { };
 
 // Not(P) is the type of functions from a proof of P to the empty type.
 pub Not = function (P: Type) -> Type {
-    function (proof: P) -> Empty;
+    function (proof: P) -> Empty
 };
+
+// An impossible branch: `absurd()`. The checker decides the `Empty` it needs
+// from the hypotheses in scope, which contradict each other (match.md M3). It
+// runs, as a `match` with no branch does, and compiles to nothing.
+pub absurd = function (T: Type, e: Empty) -> T { match e { } };
 
 // ---- Equality --------------------------------------------------------------
 
-pub Eq = type Eq(T: Type, left: T, right: T) {
-    pub refl: Eq(T, left, left);
+pub Eq = type (T: Type, left: T, right: T) {
+    pub Refl: Self(left, left),
 };
 
-pub sym = function (T: Type, a: T, b: T, eq: Eq(T, a, b)) -> Eq(T, b, a) {
+pub sym = function (T: Type, a: T, b: T, eq: Eq(a, b)) -> Eq(b, a) {
     match eq {
-        refl => refl,
-    };
+        .Refl { .Refl }
+    }
 };
 
-pub trans = function (
-    T: Type,
-    a: T,
-    b: T,
-    c: T,
-    ab: Eq(T, a, b),
-    bc: Eq(T, b, c),
-) -> Eq(T, a, c) {
+pub trans = function (T: Type, a: T, b: T, c: T, ab: Eq(a, b), bc: Eq(b, c)) -> Eq(a, c) {
     match bc {
-        refl => ab,
-    };
+        .Refl { ab }
+    }
 };
 
-// Apply a function to both sides. `f` is implicit but never inferable, so
-// calls name it: cong(eq, f: function (n) { succ(n); }).
+// Apply a function to both sides. `f` occurs in the result only applied, where
+// unification cannot find it, so it is positional:
+// cong(function (n) { .Succ(n) }, eq).
 pub cong = function (
     A: Type,
     B: Type,
     f: function (x: A) -> B,
     a: A,
     b: A,
-    eq: Eq(A, a, b),
-) -> Eq(B, f(a), f(b)) {
+    eq: Eq(a, b),
+) -> Eq(f(a), f(b)) {
     match eq {
-        refl => refl,
-    };
+        .Refl { .Refl }
+    }
 };
 
 // Transport: give `value` the type Family(to) using a proof that from = to.
@@ -74,448 +76,877 @@ pub cast = function (
     from: T,
     to: T,
     Family: function (x: T) -> Type,
-    1 value: Family(from),
-    eq: Eq(T, from, to),
+    value: Family(from),
+    eq: Eq(from, to),
 ) -> Family(to) {
     match eq {
-        refl => value,
-    };
+        .Refl { value }
+    }
 };
-
-// ---- Tuples ----------------------------------------------------------------
-// There are no pair types here. A function that returns several values writes a
-// tuple type, and each field carries its own mark:
-//   tuple out (1 got: T, same: Eq(T, out.got, stored), 1 perm: CellPerm(T, ptr, uninit))
-// A field is named through the tuple's own name (`out.got`), never bare, so a
-// field called `perm` cannot hide a parameter called `perm`. Values and patterns
-// are positional: (found, same, perm). See lang.md 2.13.
 
 // ---- Option and decisions --------------------------------------------------
+// Option and Result have the class of what they hold: Option(u64) is copied,
+// Option(Heap) is used once, Option(Lt(a, b)) is erased. Dec and Maybe are of
+// class `*` whatever they hold: their tag runs and their proofs are erased.
 
 pub Option = type (T: Type) {
-    pub none;
-    pub some(1 value: T);
+    pub None,
+    pub Some(value: T),
 };
 
-// A result that can fail. Both sides are owned: a function that gives up hands
-// back what it was given, because nothing here can be dropped.
+// A result that can fail. A function that gives up hands back what it was
+// given, because nothing here can be dropped.
 pub Result = type (T: Type, E: Type) {
-    pub ok(1 value: T);
-    pub error(1 reason: E);
+    pub Ok(value: T),
+    pub Error(reason: E),
 };
 
-// A runtime decision about an erased proposition. Both fields are erased, so at
-// runtime Dec(P) is one tag: a boolean whose meaning the checker remembers.
-pub Dec = type (P: Type) {
-    pub yes(proof: P);
-    pub no(refutation: Not(P));
+// A runtime decision about an erased proposition. Both fields are erased, and
+// `*` before `type` says that the tag runs: at runtime Dec(P) is a boolean
+// whose meaning the checker remembers.
+pub Dec = * type (P: 0 Type) {
+    pub Yes(proof: P),
+    pub No(refutation: Not(P)),
 };
 
-// ---- Copy ------------------------------------------------------------------
-// Copy(T) is the library's promise that a bitwise copy of a T is a valid T.
-// No constructors: instances come from the library (copy_u64 in machine.lus).
-// It gates `read` in memory.lus.
-
-pub axiom Copy: function (T: Type) -> Type;
-
-// Copying inside generic code. Option holds `1 value: T`, so at T = u64 what
-// comes out of a `some` may be used once. to_many turns an owned copyable value
-// into one that may be used any number of times. At runtime it is a move.
-//   many(index) = to_many(found, copy_u64);
-pub Many = type (T: Type) {
-    pub many(* value: T);
+// A proof that a runtime test may give, or not. An Option of a proof is erased
+// with the proof, so a runtime `match` cannot take it apart. `*` before `type`
+// says that the tag runs, as it does for Dec. `.No` carries nothing: the test
+// failed, and that refutes nothing.
+pub Maybe = * type (P: 0 Type) {
+    pub Yes(proof: P),
+    pub No,
 };
-
-pub extern to_many: function (T: Type, 1 value: T, copy: Copy(T)) -> Many(T);
 
 // ---- No size ---------------------------------------------------------------
 // NoSize(T) says that a T occupies nothing at runtime. A hole fills it by
-// looking at T (lang.md 3.3): an `axiom` type, or a type whose runtime fields
-// all have no size and whose constructors can never be confused. It is how an
-// axiom with a generic content, like `new` in pool.lus, states what it needs.
+// looking at T (lang.md 3.3). A declaration whose content is generic states it
+// of that content.
 
-pub axiom NoSize: function (T: Type) -> Type;
+pub extern NoSize: function (T: Type) -> 0 Type;
 
 // ---- Natural numbers -------------------------------------------------------
-// Nat is the number the checker reasons with. In these examples it only ever
+// Nat is the number the checker reasons with. It is of class `0`: it only ever
 // appears in erased positions. Machine integers live in machine.lus. It is
 // declared unary and the checker keeps closed values in binary, so `3` and
-// succ(succ(succ(zero))) are the same value.
+// .Succ(.Succ(.Succ(.Zero))) are the same value.
 //
 // add, sub and half are the functions a hole `_` interprets (lang.md 3.1). The
-// lemmas about Le below are still proved by hand. New code writes `_`.
+// lemmas about Le below are proved by hand. New code writes `_`.
 
-pub Nat = type Nat {
-    pub zero;
-    pub succ(* pred: Nat);
+pub Nat = type {
+    pub Zero,
+    pub Succ(pred: Self),
 };
 
-pub add = function add(* a: Nat, * b: Nat) -> Nat {
+pub add = function (a: Nat, b: Nat) -> Nat {
     match a {
-        zero => b,
-        succ(a1) => succ(add(a1, b)),
-    };
+        .Zero { b }
+        .Succ(a1) { .Succ(self(a1, b)) }
+    }
 };
 
 // Truncated subtraction: sub(a, b) = 0 when b > a. Recursion is on b, so
-// sub(n, zero) reduces to n by computation alone.
-pub sub = function sub(* a: Nat, * b: Nat) -> Nat {
+// sub(n, .Zero) reduces to n by computation alone.
+pub sub = function (a: Nat, b: Nat) -> Nat {
     match b {
-        zero => a,
-        succ(b1) => match a {
-            zero => zero,
-            succ(a1) => sub(a1, b1),
-        },
-    };
+        .Zero { a }
+        .Succ(b1) {
+            match a {
+                .Zero { .Zero }
+                .Succ(a1) { self(a1, b1) }
+            }
+        }
+    }
 };
 
 // n / 2, rounded down. Recursion is two steps at a time. The spec of half_u64.
-pub half = function half(* n: Nat) -> Nat {
+pub half = function (n: Nat) -> Nat {
     match n {
-        zero => zero,
-        succ(n1) => match n1 {
-            zero => zero,
-            succ(n2) => succ(half(n2)),
-        },
-    };
+        .Zero { .Zero }
+        .Succ(n1) {
+            match n1 {
+                .Zero { .Zero }
+                .Succ(n2) { .Succ(self(n2)) }
+            }
+        }
+    }
 };
 
 // Le(m, n): m <= n. `m` is a parameter (same in every constructor), `n` an index.
-pub Le = type Le(m: Nat, n: Nat) {
-    pub le_refl: Le(m, m);
-    pub le_step(k: Nat, rest: Le(m, k)): Le(m, succ(k));
+pub Le = type (m: Nat, n: Nat) {
+    pub LeRefl: Self(m, m),
+    pub LeStep(k: Nat, rest: Self(m, k)): Self(m, .Succ(k)),
 };
 
-// Lt(m, n): m < n, defined as succ(m) <= n.
+// Lt(m, n): m < n, defined as m + 1 <= n.
 pub Lt = function (m: Nat, n: Nat) -> Type {
-    Le(succ(m), n);
+    Le(.Succ(m), n)
 };
 
-pub le_zero = function le_zero(n: Nat) -> Le(zero, n) {
+pub le_zero = function (n: Nat) -> Le(.Zero, n) {
     match n {
-        zero => le_refl,
-        succ(pred) => le_step(le_zero()),
-    };
+        .Zero { .LeRefl }
+        .Succ(pred) { .LeStep(self()) }
+    }
 };
 
-pub le_succ_both = function le_succ_both(m: Nat, n: Nat, le: Le(m, n)) -> Le(succ(m), succ(n)) {
+pub le_succ_both = function (m: Nat, n: Nat, le: Le(m, n)) -> Le(.Succ(m), .Succ(n)) {
     match le {
-        le_refl => le_refl,
-        le_step(rest) => le_step(le_succ_both(rest)),
-    };
+        .LeRefl { .LeRefl }
+        .LeStep(rest) { .LeStep(self(rest)) }
+    }
 };
 
-pub le_trans = function le_trans(
-    a: Nat,
-    b: Nat,
-    c: Nat,
-    ab: Le(a, b),
-    bc: Le(b, c),
-) -> Le(a, c) {
+pub le_trans = function (a: Nat, b: Nat, c: Nat, ab: Le(a, b), bc: Le(b, c)) -> Le(a, c) {
     match bc {
-        le_refl => ab,
-        le_step(rest) => le_step(le_trans(ab, rest)),
-    };
+        .LeRefl { ab }
+        .LeStep(rest) { .LeStep(self(ab, rest)) }
+    }
 };
 
-pub le_of_succ_le = function le_of_succ_le(m: Nat, n: Nat, le: Le(succ(m), n)) -> Le(m, n) {
+pub le_of_succ_le = function (m: Nat, n: Nat, le: Le(.Succ(m), n)) -> Le(m, n) {
     match le {
-        le_refl => le_step(le_refl),
-        le_step(rest) => le_step(le_of_succ_le(rest)),
-    };
+        .LeRefl { .LeStep(.LeRefl) }
+        .LeStep(rest) { .LeStep(self(rest)) }
+    }
 };
 
-pub le_pred_both = function (m: Nat, n: Nat, le: Le(succ(m), succ(n))) -> Le(m, n) {
+pub le_pred_both = function (m: Nat, n: Nat, le: Le(.Succ(m), .Succ(n))) -> Le(m, n) {
     match le {
-        le_refl => le_refl,
-        le_step(rest) => le_of_succ_le(rest),
-    };
+        .LeRefl { .LeRefl }
+        .LeStep(rest) { le_of_succ_le(rest) }
+    }
 };
 
-pub lt_pred = function (a: Nat, b: Nat, lt: Lt(succ(a), succ(b))) -> Lt(a, b) {
-    le_pred_both(lt);
+// `a` and `b` occur only under Lt, a defined function, so they are positional:
+// lt_pred(_, _, lt) lets unification find them.
+pub lt_pred = function (a: Nat, b: Nat, lt: Lt(.Succ(a), .Succ(b))) -> Lt(a, b) {
+    le_pred_both(lt)
 };
 
 // a < b and b < c give a + 1 < c.
-pub succ_lt_of_lt_lt = function (
-    a: Nat,
-    b: Nat,
-    c: Nat,
-    ab: Lt(a, b),
-    bc: Lt(b, c),
-) -> Lt(succ(a), c) {
-    le_trans(le_succ_both(ab), bc);
+pub succ_lt_of_lt_lt = function (a: Nat, b: Nat, c: Nat, ab: Lt(a, b), bc: Lt(b, c))
+    -> Lt(.Succ(a), c) {
+    le_trans(le_succ_both(ab), bc)
 };
 
 // a < b and s = a + 1 give s <= b.
-pub le_of_lt = function (
-    a: Nat,
-    b: Nat,
-    s: Nat,
-    lt: Lt(a, b),
-    eq: Eq(Nat, s, succ(a)),
-) -> Le(s, b) {
+pub le_of_lt = function (a: Nat, b: Nat, s: Nat, lt: Lt(a, b), eq: Eq(s, .Succ(a))) -> Le(s, b) {
     match eq {
-        refl => lt,
-    };
+        .Refl { lt }
+    }
 };
 
 // With len < cap, cap - len is one more than cap - (len + 1).
-pub sub_succ = function sub_succ(len: Nat, cap: Nat, has_room: Lt(len, cap))
-    -> Eq(Nat, sub(cap, len), succ(sub(cap, succ(len)))) {
+pub sub_succ = function (len: Nat, cap: Nat, has_room: Lt(len, cap))
+    -> Eq(sub(cap, len), .Succ(sub(cap, .Succ(len)))) {
     match len {
-        zero => match cap {
-            zero => match has_room { },
-            succ(cap1) => refl,
-        },
-        succ(len1) => match cap {
-            zero => match has_room { },
-            succ(cap1) => sub_succ(le_pred_both(has_room)),
-        },
-    };
+        .Zero {
+            match cap {
+                .Zero { match has_room { } }
+                .Succ(cap1) { .Refl }
+            }
+        }
+        .Succ(len1) {
+            match cap {
+                .Zero { match has_room { } }
+                .Succ(cap1) { self(len1, cap1, le_pred_both(has_room)) }
+            }
+        }
+    }
 };
 
 // ---- Termination -----------------------------------------------------------
-// Acc(T, less, x): every chain x > y1 > y2 > ... under `less` is finite. To hold
-// an Acc of x is to hold an Acc of every y below x. A function that takes
-// `fuel: Acc(T, less, measure)` and calls itself with below(smaller) recurses
-// structurally on fuel, which is the only recursion the core knows (lang.md
-// 2.8). The `decreases` clause of a loop or a function is sugar for that. Acc
-// has one constructor and only erased fields, so runtime code may take it
-// apart, and nothing of it reaches the binary.
+// Acc(less, x): every chain x > y1 > y2 > ... under `less` is finite. To hold an
+// Acc of x is to hold an Acc of every y below x. A function that takes
+// `fuel: Acc(less, measure)` and calls itself with `fuel.below(smaller)`
+// recurses structurally on `fuel`, which is the only recursion the core knows
+// (lang.md 2.8). When no parameter goes down structurally, the checker infers
+// the measure and adds such a fuel itself (recursion.md S5). Acc has one
+// constructor and only erased fields, so runtime code may take it apart, and
+// nothing of it reaches the binary.
 
-pub Acc = type Acc(T: Type, less: function (small: T, big: T) -> Type, x: T) {
-    pub acc(below: function (y: T, smaller: less(y, x)) -> Acc(T, less, y));
+pub Acc = 0 type (T: Type, less: function (small: T, big: T) -> 0 Type, x: T) {
+    pub Acc(below: function (y: T, smaller: less(y, x)) -> Self(less, y)),
 };
 
-// Everything below n is accessible. Recursion is on n, which is implicit: both
-// calls are at n1, the predecessor.
-//   smaller : Le(succ(m), succ(n1))
-//   le_refl        m is n1, and what lies below n1 is the recursive call
-//   le_step(rest)  rest : Lt(m, n1), so m was already below n1
-pub acc_below = function acc_below(n: Nat, m: Nat, smaller: Lt(m, n)) -> Acc(Nat, Lt, m) {
+// Everything below n is accessible. Recursion is on n: both calls are at n1,
+// the predecessor.
+//   smaller : Le(.Succ(m), .Succ(n1))
+//   .LeRefl        m is n1, and what lies below n1 is the recursive call
+//   .LeStep(rest)  rest : Lt(m, n1), so m was already below n1
+pub acc_below = function (n: Nat, m: Nat, smaller: Lt(m, n)) -> Acc(Lt, m) {
     match n {
-        zero => match smaller { },
-        succ(n1) => match smaller {
-            le_refl => acc(function (lower) { acc_below(lower); }),
-            le_step(rest) => acc_below(rest),
-        },
-    };
+        .Zero { match smaller { } }
+        .Succ(n1) {
+            match smaller {
+                .LeRefl { .Acc(function (lower) { self(n1, lower) }) }
+                .LeStep(rest) { self(n1, rest) }
+            }
+        }
+    }
 };
 
-// Every Nat is accessible. This is what starts a loop with one measure: wf_nat().
-pub wf_nat = function (n: Nat) -> Acc(Nat, Lt, n) {
-    acc(function (smaller) { acc_below(smaller); });
+// Every Nat is accessible. A fuel parameter starts here: `fuel: Acc(Lt, m) =
+// wf_nat()`, and a call from outside leaves it out.
+pub wf_nat = function (n: Nat) -> Acc(Lt, n) {
+    .Acc(function (smaller) { acc_below(n, smaller) })
 };
 
-// Two measures, the first one counting more: `decreases (a, b)`. A pair goes
-// down when its first part does, or when the first part stays and the second
-// goes down. The second constructor carries an equation and not a repeated
-// index, so a hole decides Lex as "less, or equal and less" (lang.md 3.1).
-pub Lex = type (
+// Two measures, the first one counting more. A pair goes down when its first
+// part does, or when the first part stays and the second goes down. The second
+// constructor carries an equation and not a repeated index, so a hole decides
+// Lex as "less, or equal and less" (lang.md 3.1).
+pub Lex = 0 type (
     A: Type,
     B: Type,
-    less_a: function (small: A, big: A) -> Type,
-    less_b: function (small: B, big: B) -> Type,
-    small: tuple (* first: A, * second: B),
-    big: tuple (* first: A, * second: B),
+    less_a: function (small: A, big: A) -> 0 Type,
+    less_b: function (small: B, big: B) -> 0 Type,
+    small: (first: A, second: B),
+    big: (first: A, second: B),
 ) {
-    pub lex_first(smaller: less_a(small.first, big.first));
-    pub lex_second(same: Eq(A, small.first, big.first), smaller: less_b(small.second, big.second));
+    pub LexFirst(smaller: less_a(small.first, big.first)),
+    pub LexSecond(same: Eq(small.first, big.first), smaller: less_b(small.second, big.second)),
 };
 
 // Pairs are accessible when both parts are. Recursion is on the fuel of the
 // first part, and inside it on the fuel of the second. When the first part
 // goes down the second starts again from anywhere, which is why `all_b` covers
-// every b and not just the one at hand.
+// every b and not just the one at hand. `inner` calls the outer function, so
+// the outer one keeps its label.
 pub lex_acc = function lex_acc(
     A: Type,
     B: Type,
-    less_a: function (small: A, big: A) -> Type,
-    less_b: function (small: B, big: B) -> Type,
-    all_b: function (b: B) -> Acc(B, less_b, b),
+    less_a: function (small: A, big: A) -> 0 Type,
+    less_b: function (small: B, big: B) -> 0 Type,
+    all_b: function (b: B) -> Acc(less_b, b),
     a: A,
-    fuel_a: Acc(A, less_a, a),
+    fuel_a: Acc(less_a, a),
     b: B,
-    fuel_b: Acc(B, less_b, b),
+    fuel_b: Acc(less_b, b),
 ) -> Acc(
-    tuple (* first: A, * second: B),
-    function (small, big) { Lex(A, B, less_a, less_b, small, big); },
-    (a, b),
+    function (small, big) { Lex(less_a, less_b, small, big) },
+    (first = a, second = b),
+    T = (first: A, second: B),
 ) {
-    acc(below_a) = fuel_a;
-    inner = function inner(b: B, fuel_b: Acc(B, less_b, b)) -> Acc(
-        tuple (* first: A, * second: B),
-        function (small, big) { Lex(A, B, less_a, less_b, small, big); },
-        (a, b),
+    inner = function (b: B, fuel_b: Acc(less_b, b)) -> Acc(
+        function (small, big) { Lex(less_a, less_b, small, big) },
+        (first = a, second = b),
+        T = (first: A, second: B),
     ) {
-        acc(below_b) = fuel_b;
-        // `y`, the pair below, is an implicit parameter: bound by name, to take
-        // it apart. The indices of `smaller` then speak of its two parts.
-        acc(function (smaller, y: pair) {
+        // `y`, the pair below, is implicit: bound by name, to take it apart.
+        // The indices of `smaller` then speak of its two parts.
+        .Acc(function (smaller, y = pair) {
             (first, second) = pair;
             match smaller {
-                lex_first(down) => lex_acc(all_b, below_a(down), all_b(b: second), a: first, b: second),
-                lex_second(same, down) => {
-                    refl = same;
-                    inner(below_b(down), b: second);
-                },
-            };
-        });
+                .LexFirst(down) {
+                    lex_acc(all_b, fuel_a.below(down), all_b(b = second), a = first, b = second)
+                }
+                .LexSecond(same, down) {
+                    .Refl = same;
+                    self(fuel_b.below(down), b = second)
+                }
+            }
+        })
     };
-    inner(fuel_b, b: b);
+    inner(fuel_b)
 };
 
-// What starts a loop with two measures: wf_lex(wf_a, wf_b).
+// What starts a fuel over two measures: wf_lex(wf_nat, wf_nat).
 pub wf_lex = function (
     A: Type,
     B: Type,
-    less_a: function (small: A, big: A) -> Type,
-    less_b: function (small: B, big: B) -> Type,
-    all_a: function (a: A) -> Acc(A, less_a, a),
-    all_b: function (b: B) -> Acc(B, less_b, b),
-    pair: tuple (* first: A, * second: B),
-) -> Acc(
-    tuple (* first: A, * second: B),
-    function (small, big) { Lex(A, B, less_a, less_b, small, big); },
-    pair,
-) {
+    less_a: function (small: A, big: A) -> 0 Type,
+    less_b: function (small: B, big: B) -> 0 Type,
+    all_a: function (a: A) -> Acc(less_a, a),
+    all_b: function (b: B) -> Acc(less_b, b),
+    pair: (first: A, second: B),
+) -> Acc(function (small, big) { Lex(less_a, less_b, small, big) }, pair) {
     (first, second) = pair;
-    lex_acc(all_b, all_a(a: first), all_b(b: second), a: first, b: second);
+    lex_acc(all_b, all_a(a = first), all_b(b = second))
 };
 
 // ---- Lists -----------------------------------------------------------------
-// Like Nat, List is used only as specification here. Its data parameters are
-// `*` because that is how specification data is used; the checker only ever
-// sees these calls in erased positions.
+// Like Nat, List is specification only. Its constructors hold runtime types, so
+// `0` before `type` declares it erased.
 
-pub List = type List(T: Type) {
-    pub nil;
-    pub cons(1 head: T, 1 tail: List(T));
+pub List = 0 type (T: Type) {
+    pub Nil,
+    pub Cons(head: T, tail: Self(T)),
 };
 
-pub length = function length(T: Type, * items: List(T)) -> Nat {
+pub length = function (T: Type, items: List(T)) -> Nat {
     match items {
-        nil => zero,
-        cons(head, tail) => succ(length(tail)),
-    };
+        .Nil { .Zero }
+        .Cons(_, tail) { .Succ(self(tail)) }
+    }
 };
 
-pub append = function append(T: Type, * left: List(T), * right: List(T)) -> List(T) {
+pub append = function (T: Type, left: List(T), right: List(T)) -> List(T) {
     match left {
-        nil => right,
-        cons(head, tail) => cons(head, append(tail, right)),
-    };
+        .Nil { right }
+        .Cons(head, tail) { .Cons(head, self(tail, right)) }
+    }
 };
 
-pub replicate = function replicate(T: Type, * count: Nat, * item: T) -> List(T) {
+pub replicate = function (T: Type, count: Nat, item: T) -> List(T) {
     match count {
-        zero => nil,
-        succ(count1) => cons(item, replicate(count1, item)),
-    };
+        .Zero { .Nil }
+        .Succ(count1) { .Cons(item, self(count1, item)) }
+    }
 };
 
-pub take = function take(T: Type, * count: Nat, * items: List(T)) -> List(T) {
+pub take = function (T: Type, count: Nat, items: List(T)) -> List(T) {
     match count {
-        zero => nil,
-        succ(count1) => match items {
-            nil => nil,
-            cons(head, tail) => cons(head, take(count1, tail)),
-        },
-    };
+        .Zero { .Nil }
+        .Succ(count1) {
+            match items {
+                .Nil { .Nil }
+                .Cons(head, tail) { .Cons(head, self(count1, tail)) }
+            }
+        }
+    }
 };
 
-pub drop = function drop(T: Type, * count: Nat, * items: List(T)) -> List(T) {
+pub drop = function (T: Type, count: Nat, items: List(T)) -> List(T) {
     match count {
-        zero => items,
-        succ(count1) => match items {
-            nil => nil,
-            cons(head, tail) => drop(count1, tail),
-        },
-    };
+        .Zero { items }
+        .Succ(count1) {
+            match items {
+                .Nil { .Nil }
+                .Cons(_, tail) { self(count1, tail) }
+            }
+        }
+    }
 };
 
-// The element at `index`. The proof makes the nil case impossible: Lt(index, zero)
-// is Le(succ(index), zero), which no constructor of Le produces, so the empty
-// match is accepted.
-pub nth = function nth(T: Type, * items: List(T), * index: Nat, in_bounds: Lt(index, length(items))) -> T {
+// `items` with `item` at the end. It is an append, so a proof about `append`
+// is a proof about `snoc`.
+pub snoc = function (T: Type, items: List(T), item: T) -> List(T) {
+    append(items, .Cons(item, .Nil))
+};
+
+// `items` with `value` at index `i`. Out of range it is `items` unchanged.
+pub set_nth = function (T: Type, items: List(T), i: Nat, value: T) -> List(T) {
     match items {
-        nil => match in_bounds { },
-        cons(head, tail) => match index {
-            zero => head,
-            succ(index1) => nth(tail, index1, lt_pred(in_bounds)),
-        },
-    };
+        .Nil { .Nil }
+        .Cons(head, tail) {
+            match i {
+                .Zero { .Cons(value, tail) }
+                .Succ(i1) { .Cons(head, self(tail, i1, value)) }
+            }
+        }
+    }
+};
+
+// The element at `index`. The proof makes the .Nil case impossible:
+// Lt(index, .Zero) is Le(.Succ(index), .Zero), which no constructor of Le
+// produces, so the empty match is accepted.
+pub nth = 0 function (
+    T: Type,
+    items: List(T),
+    index: Nat,
+    in_bounds: Lt(index, length(items)),
+) -> T {
+    match items {
+        .Nil { match in_bounds { } }
+        .Cons(head, tail) {
+            match index {
+                .Zero { head }
+                .Succ(index1) { self(tail, index1, lt_pred(_, _, in_bounds)) }
+            }
+        }
+    }
 };
 
 // nth does not depend on which proof of the bound it was given. Two reads of the
 // same index speak of two proofs, and this is what makes them the same element.
-pub nth_same = function nth_same(
+pub nth_same = function (
     T: Type,
     items: List(T),
     index: Nat,
     first: Lt(index, length(items)),
     second: Lt(index, length(items)),
-) -> Eq(T, nth(items, index, first), nth(items, index, second)) {
+) -> Eq(nth(items, index, first), nth(items, index, second)) {
     match items {
-        nil => match first { },
-        cons(head, tail) => match index {
-            zero => refl,
-            succ(index1) => nth_same(
-                items: tail,
-                index: index1,
-                first: lt_pred(first),
-                second: lt_pred(second),
-            ),
-        },
-    };
+        .Nil { match first { } }
+        .Cons(head, tail) {
+            match index {
+                .Zero { .Refl }
+                .Succ(index1) { self(tail, index1, lt_pred(_, _, first), lt_pred(_, _, second)) }
+            }
+        }
+    }
 };
 
-pub append_nil = function append_nil(T: Type, list: List(T)) -> Eq(List(T), append(list, nil), list) {
+pub append_nil = function (T: Type, list: List(T)) -> Eq(append(list, .Nil), list) {
     match list {
-        nil => refl,
-        cons(head, tail) => cong(append_nil(list: tail), f: function (rest) { cons(head, rest); }),
-    };
+        .Nil { .Refl }
+        .Cons(head, tail) { cong(function (rest) { .Cons(head, rest) }, self(list = tail)) }
+    }
 };
 
-pub length_replicate = function length_replicate(T: Type, count: Nat, item: T)
-    -> Eq(Nat, length(replicate(count, item)), count) {
+pub append_assoc = function (T: Type, a: List(T), b: List(T), c: List(T))
+    -> Eq(append(append(a, b), c), append(a, append(b, c))) {
+    match a {
+        .Nil { .Refl }
+        .Cons(head, tail) { cong(function (rest) { .Cons(head, rest) }, self(tail, b, c)) }
+    }
+};
+
+pub length_append = function (T: Type, left: List(T), right: List(T))
+    -> Eq(length(append(left, right)), add(length(left), length(right))) {
+    match left {
+        .Nil { .Refl }
+        .Cons(_, tail) { cong(function (n) { .Succ(n) }, self(tail, right)) }
+    }
+};
+
+pub length_append_one = function (T: Type, items: List(T), item: T)
+    -> Eq(length(append(items, .Cons(item, .Nil))), .Succ(length(items))) {
+    match items {
+        .Nil { .Refl }
+        .Cons(_, tail) { cong(function (n) { .Succ(n) }, self(tail, item)) }
+    }
+};
+
+pub length_replicate = function (T: Type, count: Nat, item: T)
+    -> Eq(length(replicate(count, item)), count) {
     match count {
-        zero => refl,
-        succ(count1) => cong(length_replicate(count: count1, item: item), f: function (n) { succ(n); }),
-    };
+        .Zero { .Refl }
+        .Succ(count1) { cong(function (n) { .Succ(n) }, self(item, count = count1)) }
+    }
+};
+
+pub length_take = function (
+    T: Type,
+    items: List(T),
+    count: Nat,
+    in_bounds: Lt(count, length(items)),
+) -> Eq(length(take(count, items)), count) {
+    match count {
+        .Zero { .Refl }
+        .Succ(count1) {
+            match items {
+                .Nil { match in_bounds { } }
+                .Cons(_, tail) {
+                    cong(function (n) { .Succ(n) }, self(tail, lt_pred(_, _, in_bounds)))
+                }
+            }
+        }
+    }
+};
+
+// Truncated: past the end, drop gives .Nil and the length is zero.
+pub length_drop = function (T: Type, items: List(T), count: Nat)
+    -> Eq(length(drop(count, items)), sub(length(items), count)) {
+    match count {
+        .Zero { .Refl }
+        .Succ(count1) {
+            match items {
+                .Nil { .Refl }
+                .Cons(_, tail) { self(tail, count1) }
+            }
+        }
+    }
+};
+
+pub length_set_nth = function (T: Type, items: List(T), i: Nat, value: T)
+    -> Eq(length(set_nth(items, i, value)), length(items)) {
+    match items {
+        .Nil { .Refl }
+        .Cons(_, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) { cong(function (n) { .Succ(n) }, self(tail, i1, value)) }
+            }
+        }
+    }
 };
 
 // `count` copies are `first` copies followed by the rest of them.
-pub replicate_split = function replicate_split(T: Type, item: T, count: Nat, first: Nat, fits: Le(first, count))
-    -> Eq(List(T), replicate(count, item), append(replicate(first, item), replicate(sub(count, first), item))) {
+pub replicate_split = function (T: Type, item: T, count: Nat, first: Nat, fits: Le(first, count))
+    -> Eq(
+        replicate(count, item),
+        append(replicate(first, item), replicate(sub(count, first), item)),
+    ) {
     match first {
-        zero => refl,
-        succ(first1) => match count {
-            zero => match fits { },
-            succ(count1) => cong(
-                replicate_split(le_pred_both(fits), item: item, count: count1, first: first1),
-                f: function (rest) { cons(item, rest); },
-            ),
-        },
-    };
+        .Zero { .Refl }
+        .Succ(first1) {
+            match count {
+                .Zero { match fits { } }
+                .Succ(count1) {
+                    cong(function (rest) { .Cons(item, rest) }, self(item, le_pred_both(fits)))
+                }
+            }
+        }
+    }
 };
 
-pub length_append_one = function length_append_one(T: Type, items: List(T), item: T)
-    -> Eq(Nat, length(append(items, cons(item, nil))), succ(length(items))) {
+// The first `length(left)` items of an append are `left`, and the rest are
+// `right`.
+pub take_append = function (T: Type, left: List(T), right: List(T))
+    -> Eq(take(length(left), append(left, right)), left) {
+    match left {
+        .Nil { .Refl }
+        .Cons(head, tail) { cong(function (rest) { .Cons(head, rest) }, self(right, left = tail)) }
+    }
+};
+
+pub drop_append = function (T: Type, left: List(T), right: List(T))
+    -> Eq(drop(length(left), append(left, right)), right) {
+    match left {
+        .Nil { .Refl }
+        .Cons(_, tail) { self(tail) }
+    }
+};
+
+// Taking or dropping from copies of one item leaves copies of it.
+pub take_replicate = function (T: Type, m: Nat, n: Nat, item: T, fits: Le(m, n))
+    -> Eq(take(m, replicate(n, item)), replicate(m, item)) {
+    match m {
+        .Zero { .Refl }
+        .Succ(m1) {
+            match n {
+                .Zero { match fits { } }
+                .Succ(n1) {
+                    cong(function (rest) { .Cons(item, rest) }, self(item, le_pred_both(fits)))
+                }
+            }
+        }
+    }
+};
+
+pub drop_replicate = function (T: Type, m: Nat, n: Nat, item: T)
+    -> Eq(drop(m, replicate(n, item)), replicate(sub(n, m), item)) {
+    match m {
+        .Zero { .Refl }
+        .Succ(m1) {
+            match n {
+                .Zero { .Refl }
+                .Succ(n1) { self(m1, n1, item) }
+            }
+        }
+    }
+};
+
+// Past the end, take keeps everything and drop keeps nothing. The copies of
+// `item` in drop_past are zero of them, written so that their count can be
+// compared with another by arithmetic.
+pub take_past = function (T: Type, list: List(T), n: Nat, past: Le(length(list), n))
+    -> Eq(take(n, list), list) {
+    match n {
+        .Zero {
+            match list {
+                .Nil { .Refl }
+                .Cons(_, _) { match past { } }
+            }
+        }
+        .Succ(n1) {
+            match list {
+                .Nil { .Refl }
+                .Cons(head, tail) {
+                    cong(
+                        function (rest) { .Cons(head, rest) },
+                        self(le_pred_both(past), list = tail),
+                    )
+                }
+            }
+        }
+    }
+};
+
+pub drop_past = function (T: Type, list: List(T), n: Nat, item: T, past: Le(length(list), n))
+    -> Eq(drop(n, list), replicate(sub(length(list), n), item)) {
+    match n {
+        .Zero {
+            match list {
+                .Nil { .Refl }
+                .Cons(_, _) { match past { } }
+            }
+        }
+        .Succ(n1) {
+            match list {
+                .Nil { .Refl }
+                .Cons(_, tail) { self(tail, item, le_pred_both(past)) }
+            }
+        }
+    }
+};
+
+// ---- Cells -----------------------------------------------------------------
+// Every binder with a size is a cell, and the checker keeps its content: a value
+// of Cell(T), .Uninit or .Init(value) (cells.md C1). The content of an array
+// [T; n] is a List(Cell(T)) of length n. Programs write .Uninit, in facts and
+// in [.Uninit; n], and never .Init: a T where a Cell(T) is expected is its
+// .Init, and a List(T) where a List(Cell(T)) is expected is its `cells`.
+//
+// cell_at and update read and write one cell of a content. Both are total: out
+// of range cell_at is .Uninit and update changes nothing. The checker reduces
+// them in types and proofs with the steps of cells.md C4, and the lemmas after
+// them are those steps, each with its conditions as hypotheses.
+
+// An abstract place: the hidden identity of an allocation or of a lent cell.
+pub extern Place: 0 Type;
+
+pub Cell = 0 type (T: Type) {
+    pub Uninit,
+    pub Init(value: T),
+};
+
+// The content of an array full of `items`.
+pub cells = function (T: Type, items: List(T)) -> List(Cell(T)) {
     match items {
-        nil => refl,
-        cons(head, tail) => cong(length_append_one(items: tail, item: item), f: function (n) { succ(n); }),
-    };
+        .Nil { .Nil }
+        .Cons(head, tail) { .Cons(.Init(head), self(tail)) }
+    }
 };
 
-pub length_take = function length_take(T: Type, items: List(T), count: Nat, in_bounds: Lt(count, length(items)))
-    -> Eq(Nat, length(take(count, items)), count) {
-    match count {
-        zero => refl,
-        succ(count1) => match items {
-            nil => match in_bounds { },
-            cons(head, tail) => cong(length_take(lt_pred(in_bounds)), f: function (n) { succ(n); }),
-        },
-    };
+pub cell_at = function (T: Type, cells: List(Cell(T)), i: Nat) -> Cell(T) {
+    match cells {
+        .Nil { .Uninit }
+        .Cons(head, tail) {
+            match i {
+                .Zero { head }
+                .Succ(i1) { self(tail, i1) }
+            }
+        }
+    }
+};
+
+pub update = function (T: Type, cells: List(Cell(T)), i: Nat, value: Cell(T)) -> List(Cell(T)) {
+    match cells {
+        .Nil { .Nil }
+        .Cons(head, tail) {
+            match i {
+                .Zero { .Cons(value, tail) }
+                .Succ(i1) { .Cons(head, self(tail, i1, value)) }
+            }
+        }
+    }
+};
+
+// A cell just written holds what was written.
+pub cell_at_update_same = function (
+    T: Type,
+    cells: List(Cell(T)),
+    i: Nat,
+    value: Cell(T),
+    in_range: Lt(i, length(cells)),
+) -> Eq(cell_at(update(cells, i, value), i), value) {
+    match cells {
+        .Nil { match in_range { } }
+        .Cons(_, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) { self(tail, i1, lt_pred(_, _, in_range)) }
+            }
+        }
+    }
+};
+
+// A write to another cell leaves this one as it was.
+pub cell_at_update_other = function (
+    T: Type,
+    cells: List(Cell(T)),
+    i: Nat,
+    j: Nat,
+    value: Cell(T),
+    other: Not(Eq(i, j)),
+) -> Eq(cell_at(update(cells, i, value), j), cell_at(cells, j)) {
+    match cells {
+        .Nil { .Refl }
+        .Cons(_, tail) {
+            match i {
+                .Zero {
+                    match j {
+                        .Zero { match other(.Refl) { } }
+                        .Succ(j1) { .Refl }
+                    }
+                }
+                .Succ(i1) {
+                    match j {
+                        .Zero { .Refl }
+                        .Succ(j1) { self(tail, i1, j1, value, _) }
+                    }
+                }
+            }
+        }
+    }
+};
+
+pub cell_at_append_left = function (
+    T: Type,
+    left: List(Cell(T)),
+    right: List(Cell(T)),
+    i: Nat,
+    in_left: Lt(i, length(left)),
+) -> Eq(cell_at(append(left, right), i), cell_at(left, i)) {
+    match left {
+        .Nil { match in_left { } }
+        .Cons(_, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) { self(tail, right, i1, lt_pred(_, _, in_left)) }
+            }
+        }
+    }
+};
+
+pub cell_at_append_right = function (
+    T: Type,
+    left: List(Cell(T)),
+    right: List(Cell(T)),
+    i: Nat,
+    past: Le(length(left), i),
+) -> Eq(cell_at(append(left, right), i), cell_at(right, sub(i, length(left)))) {
+    match left {
+        .Nil { .Refl }
+        .Cons(_, tail) {
+            match i {
+                .Zero { match past { } }
+                .Succ(i1) { self(tail, right, le_pred_both(past)) }
+            }
+        }
+    }
+};
+
+pub cell_at_replicate = function (T: Type, n: Nat, value: Cell(T), i: Nat, in_range: Lt(i, n))
+    -> Eq(cell_at(replicate(n, value), i), value) {
+    match n {
+        .Zero { match in_range { } }
+        .Succ(n1) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) { self(n1, i1, lt_pred(_, _, in_range)) }
+            }
+        }
+    }
+};
+
+// A cell of a full array holds the element at its index.
+pub cell_at_cells = function (T: Type, items: List(T), i: Nat, in_bounds: Lt(i, length(items)))
+    -> Eq(cell_at(cells(items), i), .Init(nth(items, i, in_bounds))) {
+    match items {
+        .Nil { match in_bounds { } }
+        .Cons(_, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) { self(tail, i1, lt_pred(_, _, in_bounds)) }
+            }
+        }
+    }
+};
+
+// The two pieces of a split: `take` and `drop` of the content.
+pub cell_at_take = function (T: Type, cells: List(Cell(T)), n: Nat, i: Nat, in_range: Lt(i, n))
+    -> Eq(cell_at(take(n, cells), i), cell_at(cells, i)) {
+    match n {
+        .Zero { match in_range { } }
+        .Succ(n1) {
+            match cells {
+                .Nil { .Refl }
+                .Cons(_, tail) {
+                    match i {
+                        .Zero { .Refl }
+                        .Succ(i1) { self(tail, n1, i1, lt_pred(_, _, in_range)) }
+                    }
+                }
+            }
+        }
+    }
+};
+
+pub cell_at_drop = function (T: Type, cells: List(Cell(T)), n: Nat, i: Nat)
+    -> Eq(cell_at(drop(n, cells), i), cell_at(cells, add(n, i))) {
+    match n {
+        .Zero { .Refl }
+        .Succ(n1) {
+            match cells {
+                .Nil { .Refl }
+                .Cons(_, tail) { self(tail, n1, i) }
+            }
+        }
+    }
+};
+
+pub length_update = function (T: Type, cells: List(Cell(T)), i: Nat, value: Cell(T))
+    -> Eq(length(update(cells, i, value)), length(cells)) {
+    match cells {
+        .Nil { .Refl }
+        .Cons(_, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) { cong(function (n) { .Succ(n) }, self(tail, i1, value)) }
+            }
+        }
+    }
+};
+
+pub length_cells = function (T: Type, items: List(T)) -> Eq(length(cells(items)), length(items)) {
+    match items {
+        .Nil { .Refl }
+        .Cons(_, tail) { cong(function (n) { .Succ(n) }, self(tail)) }
+    }
+};
+
+// A write inside the full part of an array, which a `spare` part follows, is a
+// set_nth of the items: the content of a Vec after a store.
+pub set_nth_append = function (
+    T: Type,
+    items: List(T),
+    spare: List(Cell(T)),
+    i: Nat,
+    value: T,
+    in_range: Lt(i, length(items)),
+) -> Eq(
+    update(append(cells(items), spare), i, .Init(value)),
+    append(cells(set_nth(items, i, value)), spare),
+) {
+    match items {
+        .Nil { match in_range { } }
+        .Cons(head, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) {
+                    cong(
+                        function (rest) { .Cons(.Init(head), rest) },
+                        self(tail, spare, i1, value, lt_pred(_, _, in_range)),
+                    )
+                }
+            }
+        }
+    }
+};
+
+// A write to the first empty cell after the full part adds the item at the end:
+// the content of a Vec after a push.
+pub update_snoc = function (T: Type, items: List(T), item: T, rest: List(Cell(T))) -> Eq(
+    update(append(cells(items), .Cons(.Uninit, rest)), length(items), .Init(item)),
+    append(cells(snoc(items, item)), rest),
+) {
+    match items {
+        .Nil { .Refl }
+        .Cons(head, tail) {
+            cong(function (after) { .Cons(.Init(head), after) }, self(tail, item, rest))
+        }
+    }
+};
+
+// The same, with the empty cells counted: `spare` of them before the write,
+// `rest` after it.
+pub snoc_spare = function (
+    T: Type,
+    items: List(T),
+    item: T,
+    spare: Nat,
+    rest: Nat,
+    room: Eq(spare, .Succ(rest)),
+) -> Eq(
+    update(append(cells(items), replicate(spare, .Uninit)), length(items), .Init(item)),
+    append(cells(snoc(items, item)), replicate(rest, .Uninit)),
+) {
+    .Refl = room;
+    update_snoc(items, item, replicate(rest, .Uninit))
 };

@@ -1,166 +1,150 @@
 // chain.lus
 // A linked stack of u64.
 //
-// At runtime a Stack is one address, and a node is two words in a cell. What
-// says that the addresses form a list is Chain, a permission written in this
-// file. It has two constructors and still no size: every runtime field has no
-// size, and the two results, Chain(head, nil) and Chain(head, cons(...)), can
-// never be confused, so no tag is needed (NoSize, lang.md 3.3). Runtime code
-// may take a Chain apart only where one constructor fits (rule 5 of lang.md
-// 1.3), so the program first learns which one from a comparison with null.
+// At runtime a Stack is one word: the address of its first node, or zero when
+// it is empty, since Option(Ptr(Node(id), id)) is one word (cells.md C5). A node
+// is two words in a cell of the heap. What says that the nodes form a list is
+// Holds, a proposition over what the cells hold, which is erased: it costs
+// nothing and it is taken apart only where one constructor fits.
 //
-// A node is read field by field (lang.md 2.10): head.item is the address of
-// the field and perm.item the permission over it, so each read is one load at
-// an offset, as p->item is in C.
+// A node is read field by field: `p.item` is a load at an offset, as p->item is
+// in C. Every function that allocates or frees takes the allocator as a key and
+// its state lent, as vec.lus does.
 
-import memory (
-    Ptr, Heap, Block, CellPerm, block_not_null, null, eq_ptr, copy_ptr,
-    alloc_cell, free_cell, read, write, clear_cell,
-);
+(Region, Ptr, Allocator, heap) = std.memory;
 
-// Node mentions itself inside Ptr(Node). Ptr is extern, and the checker takes
-// an extern or axiom former to be positive in its Type arguments (lang.md 2.4).
-// The layout is finite because a Ptr is one word whatever it points to.
-Node = type Node {
-    node(* item: u64, * next: Ptr(Node));
+// Node mentions itself inside Ptr. Ptr is a declared former, taken to be
+// positive in its type argument (lang.md 2.4), and a Ptr is one word whatever
+// it points to, so the layout is finite.
+Node = type (id: Region = heap) {
+    Node(item: u64, next: Option(Ptr(Self(id), id))),
 };
 
-// ---- The permission --------------------------------------------------------
+// ---- The proposition -------------------------------------------------------
 
-// Everything reachable from `head`, holding `items` in order.
-Chain = type Chain(head: Ptr(Node), items: List(u64)) {
-    chain_end(at_end: Eq(Ptr(Node), head, null())): Chain(head, nil);
-    chain_node(
+// `head` starts a chain of nodes of `id` that holds `items` in order. A field of
+// an erased type has no cell of its own: `is` speaks of what the node `p` points
+// to holds.
+Holds = 0 type (id: Region, head: Option(Ptr(Node(id), id)), items: List(u64)) {
+    Nil: Self(.None, .Nil, id = id),
+    Cons(
+        p: Ptr(Node(id), id),
         item: u64,
-        next: Ptr(Node),
+        next: Option(Ptr(Node(id), id)),
         tail: List(u64),
-        1 block: Block(Node, head, 1),
-        1 perm: CellPerm(Node, head, init(node(item, next)), whole),
-        1 rest: Chain(next, tail),
-    ): Chain(head, cons(item, tail));
-};
-
-// A chain at null holds nothing. A node has a block, and no block is at null.
-chain_nil = function (
-    head: Ptr(Node),
-    items: List(u64),
-    chain: Chain(head, items),
-    at_end: Eq(Ptr(Node), head, null()),
-) -> Eq(List(u64), items, nil) {
-    match chain {
-        chain_end(_) => refl,
-        chain_node(block, perm, rest) => match block_not_null(block)(at_end) { },
-    };
-};
-
-IsCons = type (items: List(u64)) {
-    is_cons(item: u64, tail: List(u64), same: Eq(List(u64), items, cons(item, tail)));
-};
-
-// A chain that is not at null holds at least one item.
-chain_cons = function (
-    head: Ptr(Node),
-    items: List(u64),
-    chain: Chain(head, items),
-    has_node: Not(Eq(Ptr(Node), head, null())),
-) -> IsCons(items) {
-    match chain {
-        chain_end(at_end) => match has_node(at_end) { },
-        chain_node(block, perm, rest) => is_cons(refl),
-    };
+        is: Eq(p.val, .Node(item, next)),
+        rest: Self(next, tail),
+    ): Self(.Some(value = p), .Cons(item, tail)),
 };
 
 // ---- The type --------------------------------------------------------------
 
-pub Stack = type (items: List(u64)) {
-    stack(* head: Ptr(Node), 1 chain: Chain(head, items));
+pub Stack = type (items: List(u64), id: Region = heap) {
+    Stack(head: Option(Ptr(Node(id), id)), head_ok: Holds(head, items)),
 };
 
-// Nothing is allocated, so no Heap is consumed. An empty Stack bound with `*`
-// is harmless: it owns no memory, and each push on it starts its own chain.
-pub empty = function () -> Stack(nil) {
-    stack(null(), chain_end(refl));
+// Nothing is allocated: an empty Stack is one zero word. So it takes no
+// allocator and no state.
+pub empty = function (id: Region) -> Stack(.Nil, id) {
+    .Stack(head = .None, head_ok = .Nil)
 };
 
 // ---- push ------------------------------------------------------------------
-// One allocation and one store of two words. On failure the Stack comes back.
+// One allocation and one store of two words. On failure the Stack and the item
+// come back.
 
-pub push = function (items: List(u64), 1 heap: Heap, 1 pile: Stack(items), * item: u64)
-    -> tuple (1 heap: Heap, 1 pushed: Result(Stack(cons(item, items)), Stack(items))) {
-    (heap, cell) = alloc_cell(heap, T: Node);
-    some((ptr, block, perm)) = cell else {
-        none => (heap, error(pile)),
+pub push = function (
+    items: List(u64),
+    id: Region,
+    A: const Allocator(id),
+    state: mut A.State,
+    stack: Stack(items, id),
+    item: u64,
+) -> Result(Stack(.Cons(item, items), id), (stack: Stack(items, id), item: u64)) {
+    .Some(value = (p, empty = fresh)) = A.alloc(mut state, X = Node(id)) else {
+        .None { .Error(reason = (stack, item)) }
     };
-    perm = write(ptr, perm, node(item, pile.head));
-    (heap, ok(stack(ptr, chain_node(block, perm, pile.chain))));
+    .Stack(head, head_ok = held) = stack;
+    p.val = .Node(item, next = head);
+    // The new node holds `item` and the old head, and the old chain goes on
+    // from there.
+    .Ok(value = .Stack(head = .Some(value = p), head_ok = .Cons(_, held)))
 };
 
 // ---- pop -------------------------------------------------------------------
-// One comparison, two loads and a free. An empty Stack comes back with the fact
-// that it is empty.
+// Only on a Stack that is not empty: its type says so. One test, two loads and
+// a free.
 
-pub Popped = function (items: List(u64)) -> Type {
-    Result(
-        tuple out (
-            * item: u64,
-            tail: List(u64),
-            same: Eq(List(u64), items, cons(out.item, out.tail)),
-            1 pile: Stack(out.tail),
-        ),
-        tuple (1 pile: Stack(items), empty: Eq(List(u64), items, nil)),
-    );
-};
-
-pub pop = function (items: List(u64), 1 heap: Heap, 1 pile: Stack(items))
-    -> tuple (1 heap: Heap, 1 popped: Popped(items)) {
-    no(has_node) = eq_ptr(pile.head, null()) else {
-        // pile.chain is only looked at by the lemma: an erased use, which does
-        // not consume it. `pile` goes back whole.
-        yes(at_end) => (heap, error((pile, chain_nil(pile.chain, at_end)))),
+pub pop = function (
+    item: 0 u64,
+    rest: List(u64),
+    id: Region,
+    A: const Allocator(id),
+    state: mut A.State,
+    stack: Stack(.Cons(item, rest), id),
+) -> (got: u64, same: Eq(got, item), stack: Stack(rest, id)) {
+    .Stack(head, head_ok = held) = stack;
+    // A chain that holds an item does not start at .None: no constructor of
+    // Holds has both.
+    .Some(value = p) = head else {
+        .None { match held { } }
     };
-    // Tell the checker that the list is a cons. After `refl = same`, `items` is
-    // cons(first, tail) everywhere, and only chain_node fits the type of the
-    // chain, so runtime code may take it apart. None of this is an instruction.
-    is_cons(same, item: first, tail: tail) = chain_cons(pile.chain, has_node);
-    refl = same;
-    chain_node(block, perm, rest, next: next) = pile.chain;
-    // perm : CellPerm(Node, pile.head, init(node(first, next)), whole)
-    (item, item_same, perm.item) = read(pile.head.item, perm.item, copy_u64);
-    (after, after_same, perm.next) = read(pile.head.next, perm.next, copy_ptr());
-    // Both fields are plain data. Emptied one by one, they make the cell empty.
-    perm.item = clear_cell(perm.item, copy_u64);
-    perm.next = clear_cell(perm.next, copy_ptr());
-    heap = free_cell(heap, pile.head, block, perm);
-    // `rest` is a chain from `next`, and the address that was read is `after`.
-    // after_same says they are the same address, so the declared type is
-    // accepted with no cast (lang.md 3.4). The hole in the result is the same
-    // step for `item` and `first`.
-    rest: Chain(after, tail) = rest;
-    (heap, ok((item, _, stack(after, rest))));
+    // Only .Cons fits a chain that starts at a node. None of this is an
+    // instruction. `is` says what `p` points to, and `below` holds the rest.
+    .Cons(is, below) = held;
+    got = p.item;
+    after = p.next;
+    // `item` is copyable, so its cell counts as empty; `next` was moved out.
+    A.free(mut state, ptr = p);
+    (got, stack = .Stack(head = after, head_ok = below))
 };
 
-// ---- free ------------------------------------------------------------------
-// Pops until the Stack is empty. The list of what is left is erased state, and
-// its length is the measure.
+// ---- drain and free --------------------------------------------------------
+// drain pops until the Stack is empty. The list of what is left is an erased
+// state, and its length is the measure the checker finds (recursion.md S5).
 
-pub free = function (items: List(u64), 1 heap: Heap, 1 pile: Stack(items)) -> Heap {
-    loop drain(heap, items, pile: Stack(items) = pile) decreases length(items) {
-        (heap, popped) = pop(heap, pile);
-        ok((_, same, rest, tail: tail)) = popped else {
-            error((pile, empty)) => {
-                // An empty Stack is one null address and a chain_end: nothing to free.
-                refl = empty;
-                stack(_, chain_end(_)) = pile;
-                heap;
-            },
+pub drain = function (
+    items: List(u64),
+    id: Region,
+    A: const Allocator(id),
+    state: mut A.State,
+    stack: Stack(items, id),
+) -> Stack(.Nil, id) {
+    loop (items, stack: Stack(items, id)) {
+        .Stack(head, head_ok = held) = stack;
+        .Some(value = p) = head else {
+            .None {
+                // A chain that starts at .None holds nothing.
+                .Nil = held;
+                .Stack(head = .None, head_ok = .Nil)
+            }
         };
-        refl = same;
-        drain(heap, tail, rest);
+        // A chain that starts at a node holds an item: from here on `items` is
+        // a .Cons, and the Stack put back together is one pop can take. A Stack
+        // does not name its allocator, and `A.State` does not name `A`, so the
+        // call gives `A`.
+        .Cons(_, _) = held;
+        (stack = left) = pop(
+            mut state,
+            stack = .Stack(head = .Some(value = p), head_ok = held),
+            A = A,
+        );
+        self(stack = left)
+    }
+};
+
+// An empty Stack owns no memory: its head is .None. Taking it apart is all
+// there is to do, so it takes no allocator and no state.
+pub free = function (id: Region, stack: Stack(.Nil, id)) {
+    .Stack(head, head_ok = held) = stack;
+    .None = head else {
+        .Some(value = p) { match held { } }
     };
 };
 
 // ---- What the backend sees -------------------------------------------------
-// Stack is { head }. Node is { item, next }. Chain, IsCons and both lemmas are gone.
+// Stack is { head }. Node is { item, next }. Holds and every proof are gone.
 // push is a malloc and two stores.
-// pop is a compare with null, a load at head, a load at head + 8, and a free.
-// free is a loop around pop with `heap` and `head` in registers.
+// pop is a load at head, a load at head + 8, and a free.
+// drain is a loop of a compare with zero and a pop, with `head` in a register.
+// free is nothing.
