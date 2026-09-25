@@ -117,7 +117,7 @@ Decided while C0 was written, from the writers' questions:
 | A tuple value or pattern of one written entry, `(got = e)`, when the other entries are left out | Allowed when the one entry is `name = e` (or `name = pattern`); `name = name` is allowed there, since a bare `(name)` is the grouping error of rule 4. `(e)` and `(x)` stay errors. |
 | `puts(ref host, "hello")` (`host.md`, `blocks.md`) against N3 | `puts(ref host, text = "hello")`: N3. |
 | A pattern on the implicit fields of a runtime value: `(got, same, perm)` "three puns" (N5's example) against N5's bullet | The bullet: an implicit field is left out or takes `name = pattern`; the example is respelled `(got, same = same, perm)`. |
-| A mark before `type` equal to the structural class (`* type` on `Ord`) | Before `type` the mark declares the class: `0` and `1` are always accepted; `*` is accepted when the structural class is `*` and is LUS2018 when a field makes it `1`. |
+| A mark before `type` equal to the structural class (`* type` on `Ord`) | Before `type` the mark declares the class: `0` and `1` are always accepted; `*` is accepted unless a field of class `1` makes the structural class `1`, which is LUS2018 (`Dec` and `Unit`, structurally `0`, are declared `* type`). |
 | `add_u64_checked`'s result (`const.md` K8 `Option`, D7 `Result`) | `Result`, as D7. |
 | The heading of `lang.md` 1.2 | "Where marks are written". |
 | A fifth trusted part in `lang.md` 0: the equations of `machine.lus` on literals | Yes: they are in both evaluators (3.2). |
