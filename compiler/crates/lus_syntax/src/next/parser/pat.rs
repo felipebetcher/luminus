@@ -4,7 +4,7 @@
 use lus_diag::span::Span;
 
 use crate::next::ast::{FieldPat, Ident, Pat, PatId, Range, Step};
-use crate::next::parser::{A_PATTERN, Parsed, Parser, Place};
+use crate::next::parser::{A_PATTERN, NO_LIST_PATTERN, Parsed, Parser, Place};
 use crate::next::token::TokenKind;
 
 /// Where a pattern stands, which says what it may hold.
@@ -49,10 +49,7 @@ impl Parser<'_> {
             TokenKind::Dot => self.ctor_pattern(),
             TokenKind::Name => self.named_pattern(place),
             TokenKind::LParen => self.tuple_pattern(place),
-            TokenKind::LBracket => {
-                Err(self
-                    .syntax_message_here("`[a, ..rest]` is not a pattern: write `.Cons(a, rest)`"))
-            }
+            TokenKind::LBracket => Err(self.syntax_message_here(NO_LIST_PATTERN)),
             _ => Err(self.syntax_error(&[A_PATTERN])),
         }
     }
@@ -165,6 +162,13 @@ impl Parser<'_> {
     /// statement of the top level only; anywhere else `pub` is LUS0005.
     pub(crate) fn field_pat(&mut self, pub_ok: bool) -> Parsed<FieldPat> {
         let is_pub = match self.eat(TokenKind::KwPub) {
+            // `pub` exports one name, so a name follows it, bare or as the
+            // label of `name = pattern`. The entry is read on all the same,
+            // so that each misplaced `pub` of the pattern is reported.
+            Some(span) if pub_ok && !self.at_kind(TokenKind::Name) => {
+                let _ = self.syntax_message(span, "`pub`", "`pub` goes before each name");
+                false
+            }
             Some(_) if pub_ok => true,
             Some(span) => {
                 return Err(self.not_allowed(span, "`pub` in a pattern", Place::BelowTopLevel));

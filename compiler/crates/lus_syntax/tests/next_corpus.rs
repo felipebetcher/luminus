@@ -1,10 +1,9 @@
 //! The parser of `lang.md` 2.1 on whole programs, on every cut of them, and
 //! on made-up texts.
 //!
-//! The library text is read from the folder of the library written in the new
-//! grammar, whatever it holds; the syntax fixtures that parse are cut as well,
-//! so that the cut test has text to work on in any case. No input may make the
-//! parser panic or loop for ever.
+//! The library text is read from the folder [`LIBRARY`] names, and every
+//! file of it has to parse with no diagnostic. The syntax fixtures that parse
+//! are cut as well. No input may make the parser panic or loop for ever.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,10 +14,12 @@ use lus_syntax::next::lexer::lex;
 use lus_syntax::next::parser::parse;
 use lus_testkit::repo_root;
 
-/// The folder of the library written in the new grammar, with its `std/` and
-/// `examples/`.
+/// The folder of the library text, from the root of the repository.
+const LIBRARY: &str = "docs/scratchpad/classes/lib";
+
+/// The folder of the library text, with its `std/` and `examples/`.
 fn library_root() -> PathBuf {
-    repo_root().join("docs/scratchpad/classes/lib")
+    repo_root().join(LIBRARY)
 }
 
 /// Every `.lus` file under `folder`, at any depth, sorted by path. A folder
@@ -51,9 +52,11 @@ fn read(path: &Path) -> String {
 #[test]
 fn every_library_file_parses_with_no_diagnostic() {
     let files = lus_files(&library_root());
-    if files.is_empty() {
-        eprintln!("no library file under {}", library_root().display());
-    }
+    assert!(
+        !files.is_empty(),
+        "no library file under {}",
+        library_root().display()
+    );
     let mut interner = Interner::new();
     let mut report = String::new();
     for path in &files {

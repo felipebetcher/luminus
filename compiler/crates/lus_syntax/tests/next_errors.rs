@@ -311,3 +311,61 @@ fn a_file_of_garbage_reports_and_ends() {
         assert!(!diags.is_empty(), "{source}");
     }
 }
+
+#[test]
+fn a_long_chain_of_postfixes_or_of_operators_is_too_deep() {
+    // The tree of a chain is as deep as the chain is long, so every walker of
+    // it would recurse that deep: a step counts a level like a bracket.
+    for (head, step, tail) in [
+        ("x = a", ".a", ";\ny = 2;\n"),
+        ("x = a", "(b)", ";\ny = 2;\n"),
+        ("x = a", "[0]", ";\ny = 2;\n"),
+        ("x = ", "a + ", "a;\ny = 2;\n"),
+        ("x = ", "a / ", "a;\ny = 2;\n"),
+    ] {
+        let source = format!("{head}{}{tail}", step.repeat(100_000));
+        let (tree, diags) = run(&source);
+        assert_eq!(diags.len(), 1, "{step}: {diags:?}");
+        assert_eq!(diags[0].code, codes::NESTING_TOO_DEEP, "{step}");
+        assert!(tree.ends_with("(def y (number 2))"), "{step}: {tree}");
+    }
+}
+
+#[test]
+fn a_chain_that_fits_gives_no_error() {
+    let source = format!("x = a{};\n", ".a".repeat(200));
+    assert!(codes(&source).is_empty());
+    let source = format!("x = {}a;\n", "a + ".repeat(200));
+    assert!(codes(&source).is_empty());
+}
+
+#[test]
+fn the_message_of_the_depth_says_what_counts() {
+    let source = format!("x = a{};\n", ".a".repeat(1_000));
+    let (_, diags) = run(&source);
+    assert_eq!(
+        diags[0].message,
+        "the parser goes 256 levels deep: a bracket, a prefix, an operand, a step and an \
+         operator each count one"
+    );
+}
+
+#[test]
+fn as_is_a_level() {
+    // Somewhere below the limit a pattern fits bare and not with its `as`.
+    // The level of the innermost pattern depends on what surrounds it, so
+    // two places are tried: a binding, and a branch under a prefix.
+    let places = [
+        "f = function () { PAT = b; };\n",
+        "f = function () { ref match b { PAT { 0 } }; };\n",
+    ];
+    let tipped = places.iter().any(|place| {
+        (1..200).any(|depth| {
+            let pat = format!("{}x{}", ".A(".repeat(depth), ")".repeat(depth));
+            let bare = place.replace("PAT", &pat);
+            let named = bare.replace("x)", "x as y)");
+            codes(&bare).is_empty() && codes(&named) == vec![7]
+        })
+    });
+    assert!(tipped);
+}

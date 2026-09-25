@@ -6,7 +6,7 @@ use lus_diag::span::Span;
 use crate::next::ast::{Expr, ExprId, Pat, Range, Stmt, StmtId};
 use crate::next::parser::cursor::Shape;
 use crate::next::parser::pat::PatPlace;
-use crate::next::parser::{A_STATEMENT, Bail, Parsed, Parser, Place};
+use crate::next::parser::{A_STATEMENT, Bail, NO_LIST_PATTERN, Parsed, Parser, Place};
 use crate::next::token::TokenKind;
 
 impl Parser<'_> {
@@ -135,6 +135,10 @@ impl Parser<'_> {
                 };
                 Ok(self.builder.add_stmt(stmt, start.join(end)))
             }
+            Shape::Binding if self.at_kind(TokenKind::LBracket) => {
+                // The message of a list pattern, as everywhere else.
+                Err(self.syntax_message_here(NO_LIST_PATTERN))
+            }
             Shape::Binding if starts_a_pattern(self.peek()) => {
                 Err(self.not_allowed(start, "a pattern binding", Place::TopLevel))
             }
@@ -172,7 +176,9 @@ impl Parser<'_> {
                     return Err(parser.syntax_error(&[TokenKind::RBrace.describe()]));
                 }
                 if parser.shape() == Shape::Tail {
-                    // What is left before the `}` is the value of the block.
+                    // What is left before the `}` is the value of the block,
+                    // which a statement of the top level is not either.
+                    parser.top_level_only(parser.here())?;
                     let value = parser.expression()?;
                     if !parser.at_kind(TokenKind::RBrace) {
                         return Err(parser.syntax_error(&[
@@ -227,6 +233,24 @@ impl Parser<'_> {
     /// One statement of a block: a binding or an expression with its `;`. A
     /// statement of the top level is LUS0005 here.
     fn block_statement_kind(&mut self, start: Span) -> Parsed<StmtId> {
+        match self.shape() {
+            Shape::Binding => {
+                self.top_level_only(start)?;
+                self.binding(start)
+            }
+            Shape::Plain | Shape::Tail => {
+                self.top_level_only(start)?;
+                let value = self.expression()?;
+                let end = self.expect_only(TokenKind::Semi)?;
+                Ok(self.builder.add_stmt(Stmt::Expr(value), start.join(end)))
+            }
+        }
+    }
+
+    /// Reports LUS0005 for what only the top level takes, where a statement
+    /// of a block or its last expression starts: `pub`, `extern`, and a
+    /// declaration with no value.
+    fn top_level_only(&mut self, start: Span) -> Parsed<()> {
         let word = match self.peek() {
             TokenKind::KwPub => Some("`pub`"),
             TokenKind::KwExtern => Some("`extern`"),
@@ -235,18 +259,11 @@ impl Parser<'_> {
         if let Some(word) = word {
             return Err(self.not_allowed(start, word, Place::Block));
         }
-        match self.shape() {
-            Shape::Binding => self.binding(start),
-            Shape::Plain | Shape::Tail => {
-                if self.at_name_before(TokenKind::Colon) {
-                    let statement = "a declaration with no value";
-                    return Err(self.not_allowed(start, statement, Place::Block));
-                }
-                let value = self.expression()?;
-                let end = self.expect_only(TokenKind::Semi)?;
-                Ok(self.builder.add_stmt(Stmt::Expr(value), start.join(end)))
-            }
+        if self.shape() != Shape::Binding && self.at_name_before(TokenKind::Colon) {
+            let statement = "a declaration with no value";
+            return Err(self.not_allowed(start, statement, Place::Block));
         }
+        Ok(())
     }
 
     /// `name : expr = expr ;` or `pattern = expr [else { branch* }] ;`. With a

@@ -117,6 +117,7 @@ impl Parser<'_> {
             // `<` and `==` have no associativity, so a second one in the same
             // loop is an error and not a nested tree.
             let mut compared = false;
+            let mut steps = 0;
             while let Some(op) = operator(parser.peek()) {
                 let (left, right) = power(op);
                 if left < least {
@@ -125,6 +126,7 @@ impl Parser<'_> {
                 if compared && compares(op) {
                     return Err(parser.syntax_message_here("`<` and `==` do not chain"));
                 }
+                parser.chain_step(&mut steps)?;
                 parser.bump();
                 let rhs = parser.operators(right)?;
                 let span = parser
@@ -219,7 +221,14 @@ impl Parser<'_> {
         if self.last_kind() == TokenKind::RBrace {
             return Ok(expr);
         }
+        let mut steps = 0;
         loop {
+            if matches!(
+                self.peek(),
+                TokenKind::LParen | TokenKind::Dot | TokenKind::LBracket
+            ) {
+                self.chain_step(&mut steps)?;
+            }
             match self.peek() {
                 TokenKind::LParen => {
                     let args = self.nested(|parser| {

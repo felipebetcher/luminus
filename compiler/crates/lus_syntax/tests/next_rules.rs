@@ -787,3 +787,85 @@ fn the_comparisons_do_not_chain() {
         "(def x (binary < (name a) (binary - (binary + (name b) (binary / (name c) (name d))) (name e))))",
     );
 }
+
+// ---- more cases of rules 1, 3, 5, 8, 15 and 17 -----------------------------------
+
+#[test]
+fn a_number_before_a_token_that_takes_no_mark_is_a_number() {
+    syntax("a = 0 self;", "found `self`, expected `;`");
+    syntax("a = 0 _;", "found `_`, expected `;`");
+    syntax("a = 0 { x };", "found `{`, expected `;`");
+    syntax("a = 0 \"s\";", "found a string, expected `;`");
+    syntax("a = 0 match x { };", "found `match`, expected `;`");
+    same("a = 0 .A;", "(def a (path (number 0) A))");
+}
+
+#[test]
+fn the_type_after_the_arrow_of_mut_is_an_operand() {
+    syntax("a = mut a -> b -> c;", "found `->`, expected `;`");
+    syntax("a = mut a -> ref b;", "found `ref`, expected an expression");
+}
+
+#[test]
+fn a_tuple_type_and_the_parameters_of_a_type_take_a_trailing_comma() {
+    same(
+        "a = (x: T, y: U,);",
+        "(def a (tuple_type (binder x (type (name T))) (binder y (type (name U)))))",
+    );
+    same(
+        "a = type (x: T,) { };",
+        "(def a (type_def (params (binder x (type (name T))))))",
+    );
+}
+
+#[test]
+fn the_last_expression_of_a_block_takes_no_statement_of_the_top_level() {
+    not_allowed(
+        "f = function () { extern x: T };",
+        "`extern` is not allowed in a block",
+    );
+    not_allowed(
+        "f = function () { pub x };",
+        "`pub` is not allowed in a block",
+    );
+    not_allowed(
+        "f = function () { x: T };",
+        "a declaration with no value is not allowed in a block",
+    );
+    not_allowed(
+        "a = { a; x: T };",
+        "a declaration with no value is not allowed in a block",
+    );
+}
+
+#[test]
+fn pub_goes_before_a_name_only() {
+    for source in [
+        "(pub _, c) = m;",
+        "(pub .A(x), c) = m;",
+        "(pub (a, b), c) = m;",
+    ] {
+        syntax(source, "`pub` goes before each name");
+    }
+    let (_, diags) = run("(pub _, pub .A(x), pub (a, b), c) = m;");
+    let starts: Vec<u32> = diags.iter().map(|diag| diag.loc.span.start).collect();
+    assert_eq!(starts, vec![1, 8, 19]);
+    assert!(
+        diags
+            .iter()
+            .all(|diag| diag.message == "`pub` goes before each name")
+    );
+    same(
+        "(pub a as b, c) = m;",
+        "(let (tuple (field_pat (pub) (as b (name a))) (field_pat (name c))) (name m))",
+    );
+}
+
+#[test]
+fn a_bracket_at_the_top_level_gives_the_message_of_a_list_pattern() {
+    syntax(
+        "[a] = m;",
+        "`[a, ..rest]` is not a pattern: write `.Cons(a, rest)`",
+    );
+    not_allowed("[a];", "an expression is not allowed at the top level");
+}

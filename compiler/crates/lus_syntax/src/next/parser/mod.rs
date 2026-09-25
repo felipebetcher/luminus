@@ -6,9 +6,11 @@
 //! or run out of stack:
 //!
 //! - every loop consumes a token or stops;
-//! - nesting is counted: every expression, prefix, bracket, pattern, `as`
-//!   and `mut ... ->` is a level, and past [`MAX_DEPTH`] levels the parser
-//!   reports LUS0007 and gives the statement up;
+//! - nesting is counted: every expression, block, pattern, prefix, bracket,
+//!   `as` and `mut ... ->` is a level, and so is every step of a chain of
+//!   postfixes or of operators, whose tree is as deep as the chain is long.
+//!   Past [`MAX_DEPTH`] levels the parser reports LUS0007 and gives the
+//!   statement up;
 //! - an error unwinds to the statement it is in, which is then skipped to its
 //!   `;`, so one statement reports at most one syntax error. The one
 //!   exception is a constructor of a `type`, which costs that constructor
@@ -43,6 +45,8 @@ const AN_EXPRESSION: &str = "an expression";
 const A_PATTERN: &str = "a pattern";
 /// How `expected` names a statement.
 const A_STATEMENT: &str = "a statement";
+/// What a pattern that starts with `[` is told, wherever it stands.
+const NO_LIST_PATTERN: &str = "`[a, ..rest]` is not a pattern: write `.Cons(a, rest)`";
 /// How `expected` names a constructor, in the body of a `type`.
 const A_CONSTRUCTOR: &str = "a constructor";
 
@@ -234,7 +238,10 @@ impl Parser<'_> {
         let diag = Diagnostic::new(
             NESTING_TOO_DEEP,
             self.loc(span),
-            format!("the parser goes {MAX_DEPTH} levels deep"),
+            format!(
+                "the parser goes {MAX_DEPTH} levels deep: a bracket, a prefix, an operand, \
+                 a step and an operator each count one"
+            ),
         );
         self.report(diag);
         self.depth_error = true;
@@ -261,6 +268,17 @@ impl Parser<'_> {
         let parsed = parse(self);
         self.depth = self.depth.saturating_sub(1);
         parsed
+    }
+
+    /// Counts one more step of a chain of postfixes or of operators. The tree
+    /// of a chain is as deep as the chain is long, so a step counts as a level
+    /// on top of the levels that are open, and one too many is LUS0007.
+    fn chain_step(&mut self, steps: &mut u32) -> Parsed<()> {
+        *steps = steps.saturating_add(1);
+        if self.depth.saturating_add(*steps) > MAX_DEPTH {
+            return Err(self.too_deep());
+        }
+        Ok(())
     }
 
     /// Skips what is left of a statement, as `lang.md` 2.1 says: to the `;`
