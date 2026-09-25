@@ -1,16 +1,18 @@
-//! Marks and the erased fragment (`lang.md` 1.1 to 1.3, 2.10). The uses of
-//! each binder are counted along every path and checked against the marks the
-//! core gives: a `1` binder is used exactly once, a `0` binder never at
-//! runtime, a `*` binder any number of times. Nothing is inferred, and a mark
-//! larger than it needs to be passes.
+//! The uses of every binder against the class of its type, and the erased
+//! fragment (`lang.md` 1.1 to 1.3, 2.5, 2.10). The uses of each binder are
+//! counted along every path and checked against its class, read off its type
+//! at the instance where it is bound: a `1` binder is used exactly once, a `0`
+//! binder never at runtime, a `*` binder any number of times. What is written
+//! at the head of a binder's type comes first: `0 T` is a ghost, and `1 T` is
+//! used once (`lang.md` 1.2). A class not known counts as `1`.
 //!
 //! One walk over the body of a global does it. A use of a variable or of a
-//! path of it counts the scale of its position: the product of the marks of
+//! path of it counts the scale of its position: the product of the classes of
 //! the positions around it, where an erased position is `0` and is not walked
 //! at all. Counts add along a path and are joined across the branches of a
 //! `match`. A variable that holds a record is counted field by field
 //! (`lang.md` 2.10): the use of a path lands on that field, and the use of
-//! the whole lands on every field, times the field's own mark.
+//! the whole lands on every field, times the field's own class.
 //!
 //! A path that ends in a `match` with no branch never returns (`lang.md`
 //! 2.6). What such a path leaves unused is excused there, and only that: a
@@ -20,10 +22,12 @@
 
 use std::collections::BTreeMap;
 
-use lus_core::ids::{CtorId, FixId, GlobalId, Ix, Lvl, Mark, MatchId, Origin, TelescopeId, TermId};
-use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, FixKind, Range, Term, Written};
+use lus_core::ids::{
+    Class, CtorId, FixId, GlobalId, Ix, Lvl, MatchId, Origin, TelescopeId, TermId,
+};
+use lus_core::term::{Binder, FixKind, PiClass, Range, Term};
 
+use crate::class::{self, open_binders};
 use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf, whnf_term};
 use crate::matching::{self, Fit};
 use crate::size;
@@ -31,9 +35,9 @@ use crate::typing::{self, Context, Local};
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
-/// Checks the marks of every binder of the global `id` against its uses
-/// (`Why::Marks`), and its entry in the table of erased definitions
-/// (`Why::ErasedUse`, `Why::ErasedMatch`, `Why::Erased`).
+/// Checks the uses of every binder of the global `id` against the classes of
+/// their types (`Why::Marks`, `Why::Capture`), and its entry in the table of
+/// erased definitions (`Why::ErasedUse`, `Why::ErasedMatch`, `Why::Erased`).
 pub fn check_marks(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
     kernel.global = id;
     kernel.cache.clear();
@@ -64,39 +68,78 @@ impl Count {
         }
     }
 
-    /// The count of this use in a position of mark `mark`: the product of
+    /// The count of this use in a position of class `class`: the product of
     /// `lang.md` 1.1.
-    pub fn times(self, mark: Mark) -> Count {
-        match (self, mark) {
-            (Count::Zero, _) | (_, Mark::Erased) => Count::Zero,
-            (count, Mark::One) => count,
-            (_, Mark::Many) => Count::Many,
+    pub fn times(self, class: Class) -> Count {
+        match (self, class) {
+            (Count::Zero, _) | (_, Class::Zero) => Count::Zero,
+            (count, Class::One) => count,
+            (_, Class::Many) => Count::Many,
         }
     }
 
-    /// True when a binder of mark `mark` may be used this many times: a `0`
-    /// binder never, a `1` binder exactly once, a `*` binder any number.
-    pub fn fits(self, mark: Mark) -> bool {
-        match mark {
-            Mark::Erased => self == Count::Zero,
-            Mark::One => self == Count::One,
-            Mark::Many => true,
+    /// True when a binder whose uses have the limit `limit` may be used this
+    /// many times.
+    pub fn fits(self, limit: Limit) -> bool {
+        match limit {
+            Limit::Zero => self == Count::Zero,
+            Limit::One => self == Count::One,
+            Limit::AtMostOne => self != Count::Many,
+            Limit::Many => true,
         }
     }
 
     /// The count of one use at the scale `scale`.
-    fn at(scale: Mark) -> Count {
+    fn at(scale: Class) -> Count {
         Count::One.times(scale)
     }
 }
 
-/// The product of two marks, which is the mark of a field of a value
+/// What the uses of a binder must add up to on a path that returns: none for
+/// a `0` binder, exactly one for a `1` binder, any number for a `*` one. A
+/// writer lends its cell back when it ends, so it may be used once or not at
+/// all (`lang.md` 4.6).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Limit {
+    /// Never used at runtime.
+    Zero,
+    /// Used exactly once.
+    One,
+    /// Used once or not at all.
+    AtMostOne,
+    /// Used any number of times.
+    Many,
+}
+
+impl Limit {
+    /// The limit of a binder of class `class`.
+    pub fn of(class: Class) -> Limit {
+        match class {
+            Class::Zero => Limit::Zero,
+            Class::One => Limit::One,
+            Class::Many => Limit::Many,
+        }
+    }
+
+    /// The limit of a field of class `class` of a whole with this limit: the
+    /// product of `lang.md` 1.1, where a field of a value used at most once
+    /// is used at most once as well.
+    fn times(self, class: Class) -> Limit {
+        match (self, class) {
+            (Limit::Zero, _) | (_, Class::Zero) => Limit::Zero,
+            (limit, Class::One) => limit,
+            (_, Class::Many) => Limit::Many,
+        }
+    }
+}
+
+/// The product of two classes, which is the class of a field of a value
 /// (`lang.md` 2.4) and the scale of a position inside another.
-pub fn times(left: Mark, right: Mark) -> Mark {
+pub fn times(left: Class, right: Class) -> Class {
     match (left, right) {
-        (Mark::Erased, _) | (_, Mark::Erased) => Mark::Erased,
-        (Mark::One, Mark::One) => Mark::One,
-        _ => Mark::Many,
+        (Class::Zero, _) | (_, Class::Zero) => Class::Zero,
+        (Class::One, Class::One) => Class::One,
+        _ => Class::Many,
     }
 }
 
@@ -159,11 +202,11 @@ impl Uses {
         }
     }
 
-    /// These uses in a position of mark `mark`.
-    fn times(self, mark: Mark) -> Uses {
+    /// These uses in a position of class `class`.
+    fn times(self, class: Class) -> Uses {
         Uses {
-            least: self.least.times(mark),
-            most: self.most.times(mark),
+            least: self.least.times(class),
+            most: self.most.times(class),
             ..self
         }
     }
@@ -198,25 +241,25 @@ enum Tree {
     Node(Vec<Child>),
 }
 
-/// One field of a record in a tree: its number, its mark, and its uses.
+/// One field of a record in a tree: its number, its class, and its uses.
 #[derive(Clone, Debug)]
 struct Child {
     field: u32,
-    mark: Mark,
+    class: Class,
     tree: Tree,
 }
 
-/// The fields of a record a path can reach, each with its mark.
-type Shape = Vec<(u32, Mark)>;
+/// The fields of a record a path can reach, each with its class.
+type Shape = Vec<(u32, Class)>;
 
 /// A leaf read as the fields of `like`: a use of the whole is a use of every
-/// field, times the field's own mark.
+/// field, times the field's own class.
 fn split(uses: Uses, like: &[Child]) -> Vec<Child> {
     like.iter()
         .map(|child| Child {
             field: child.field,
-            mark: child.mark,
-            tree: Tree::Leaf(uses.times(child.mark)),
+            class: child.class,
+            tree: Tree::Leaf(uses.times(child.class)),
         })
         .collect()
 }
@@ -293,10 +336,10 @@ fn add_at(tree: &mut Tree, path: &[u32], uses: Uses, shapes: &[Shape]) -> bool {
         *tree = Tree::Node(
             shape
                 .iter()
-                .map(|&(field, mark)| Child {
+                .map(|&(field, class)| Child {
                     field,
-                    mark,
-                    tree: Tree::Leaf(leaf.times(mark)),
+                    class,
+                    tree: Tree::Leaf(leaf.times(class)),
                 })
                 .collect(),
         );
@@ -310,35 +353,40 @@ fn add_at(tree: &mut Tree, path: &[u32], uses: Uses, shapes: &[Shape]) -> bool {
     add_at(&mut child.tree, rest, uses, shapes.get(1..).unwrap_or(&[]))
 }
 
-/// The place of the first leaf whose uses do not fit its mark, which is the
-/// binder's mark times the marks of the fields down to it. On a path that
+/// The place of the first leaf whose uses do not fit its limit, which is the
+/// binder's limit times the classes of the fields down to it. On a path that
 /// returns a `1` leaf must be used, and on one that never returns it may be
 /// left unused (`lang.md` 2.6).
-fn misfit(tree: &Tree, mark: Mark, returns: bool) -> Option<Origin> {
+fn misfit(tree: &Tree, limit: Limit, returns: bool) -> Option<Origin> {
     match tree {
         Tree::Leaf(uses) => {
-            let too_many = match mark {
-                Mark::Erased => uses.most != Count::Zero,
-                Mark::One => uses.most == Count::Many,
-                Mark::Many => false,
+            let too_many = match limit {
+                Limit::Zero => uses.most != Count::Zero,
+                Limit::One | Limit::AtMostOne => uses.most == Count::Many,
+                Limit::Many => false,
             };
             if too_many {
                 return Some(uses.most_at);
             }
-            (returns && mark == Mark::One && uses.least == Count::Zero).then_some(uses.unused_at)
+            (returns && limit == Limit::One && uses.least == Count::Zero).then_some(uses.unused_at)
         }
         Tree::Node(children) => children
             .iter()
-            .find_map(|child| misfit(&child.tree, times(mark, child.mark), returns)),
+            .find_map(|child| misfit(&child.tree, limit.times(child.class), returns)),
+    }
+}
+
+/// The place of the first use a leaf of the tree has, when it has one.
+fn first_use(tree: &Tree) -> Option<Origin> {
+    match tree {
+        Tree::Leaf(uses) => (uses.most != Count::Zero).then_some(uses.most_at),
+        Tree::Node(children) => children.iter().find_map(|child| first_use(&child.tree)),
     }
 }
 
 /// True when some leaf of the tree is used.
 fn used(tree: &Tree) -> bool {
-    match tree {
-        Tree::Leaf(uses) => uses.most != Count::Zero,
-        Tree::Node(children) => children.iter().any(|child| used(&child.tree)),
-    }
+    first_use(tree).is_some()
 }
 
 /// The uses of every variable in scope that a term reaches, by level.
@@ -452,9 +500,9 @@ impl Flow {
         }
     }
 
-    /// Every use in a position of mark `mark`.
-    fn times(self, mark: Mark) -> Flow {
-        let change = move |uses: Uses| uses.times(mark);
+    /// Every use in a position of class `class`.
+    fn times(self, class: Class) -> Flow {
+        let change = move |uses: Uses| uses.times(class);
         Flow {
             returns: self.returns.map(|counts| map_counts(counts, &change)),
             never: self.never.map(|counts| map_counts(counts, &change)),
@@ -500,6 +548,15 @@ impl Flow {
         (returns, never)
     }
 
+    /// Every variable used on some path, with the trees of its uses.
+    fn used(&self) -> impl Iterator<Item = (&Lvl, &Tree)> {
+        self.returns
+            .iter()
+            .chain(self.never.iter())
+            .flat_map(|counts| counts.iter())
+            .filter(|(_, tree)| used(tree))
+    }
+
     /// The uses of a function body seen from where the function is made. The
     /// function value returns there even when its body never does, so the
     /// captures are one set: at least what the returning paths use, and at
@@ -527,22 +584,41 @@ impl Flow {
 
 // ---- the walk -----------------------------------------------------------------
 
+/// What a local of the walk is bound as: a value of a class, or the name a
+/// loop or a local function calls itself by. A self name is a code address,
+/// so a lambda that calls it captures nothing (`lang.md` 2.5).
+#[derive(Clone, Copy, Debug)]
+enum Bound {
+    Value(Class),
+    Loop,
+    Function,
+}
+
+impl Bound {
+    /// The class the local is counted at. A self name is a function value.
+    fn class(self) -> Class {
+        match self {
+            Bound::Value(class) => class,
+            Bound::Loop | Bound::Function => Class::Many,
+        }
+    }
+}
+
 /// The locals in scope for the walk: the context typing reads, and for each
-/// level whether it is the name of a loop, whose calls pass arguments at the
-/// marks of the loop's state (`lang.md` 2.14).
+/// level what it is bound as.
 #[derive(Clone, Default)]
 struct Scope {
     typing: Context,
-    loops: Vec<Option<FixId>>,
+    bound: Vec<Bound>,
 }
 
 impl Scope {
-    fn push(&self, local: Local, name_of: Option<FixId>) -> Scope {
-        let mut loops = self.loops.clone();
-        loops.push(name_of);
+    fn push(&self, ty: Value, definition: Option<Value>, bound: Bound) -> Scope {
+        let mut list = self.bound.clone();
+        list.push(bound);
         Scope {
-            typing: self.typing.push(local),
-            loops,
+            typing: self.typing.push(Local { ty, definition }),
+            bound: list,
         }
     }
 
@@ -554,8 +630,8 @@ impl Scope {
         Lvl::of_index(self.depth(), ix)
     }
 
-    fn loop_of(&self, lvl: Lvl) -> Option<FixId> {
-        self.loops.get(lvl.0 as usize).copied().flatten()
+    fn bound(&self, lvl: Lvl) -> Option<Bound> {
+        self.bound.get(lvl.0 as usize).copied()
     }
 
     fn value(&self, lvl: Lvl) -> Option<Value> {
@@ -582,11 +658,18 @@ enum Node {
     Memory { record: Value },
 }
 
+/// How a global is mentioned: called, with its arguments, or as a value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mention {
+    Call,
+    Value,
+}
+
 struct Walk<'k, 'a> {
     kernel: &'k mut Kernel<'a>,
-    /// Whether runtime code may call each axiom asked about so far; `None`
-    /// when the size judgment cannot tell.
-    runs: BTreeMap<GlobalId, Option<bool>>,
+    /// Whether runtime code may call each `0 function` declaration asked
+    /// about so far.
+    runs: BTreeMap<GlobalId, bool>,
 }
 
 impl<'k, 'a> Walk<'k, 'a> {
@@ -605,156 +688,137 @@ impl<'k, 'a> Walk<'k, 'a> {
         self.kernel.refuse(at, why)
     }
 
+    fn counting(&mut self, cx: &Context, binder: &Binder, ty: &Value) -> Result<Class, Refusal> {
+        class::counting(self.kernel, cx, binder.written, ty)
+    }
+
     // ---- a global ---------------------------------------------------------
 
-    /// A global the table calls erased has no runtime parameter and ends
-    /// (`lang.md` 1.2, 2.8), and its body stands in an erased position, where
-    /// nothing is counted. Any other runs, and its body is counted at `*`.
+    /// A definition runs or is erased by the class of its type (`lang.md`
+    /// 1.2), and one that may not end runs whatever its type (2.8). The table
+    /// of erased definitions may not call erased a definition that runs: its
+    /// body would not be counted and its code would run. A definition the
+    /// table says runs is counted at runtime, which is the stricter check:
+    /// what passes there passes erased too (1.2). An erased body stands in
+    /// an erased position, where nothing is counted; any other runs, and is
+    /// counted at `*`. A declaration has no body to count.
     fn global(&mut self, id: GlobalId) -> Result<(), Refusal> {
         let signature = self.kernel.signature;
         let info = self.kernel.info;
         let Some(decl) = signature.global(id).copied() else {
             return Err(self.refuse(Origin::CHECKER, Why::Malformed));
         };
-        let place = self.origin(decl.body.unwrap_or(decl.ty));
-        if info.erased.get(id.index() as usize) == Some(&true) {
-            if info.may_not_end.get(id.index() as usize) == Some(&true) {
-                return Err(self.refuse(place, Why::Erased));
-            }
-            let (params, _, _) = self.chain(decl.ty, place)?;
-            if params.iter().any(|(mark, _)| *mark != Mark::Erased) {
-                return Err(self.refuse(place, Why::Erased));
+        let Some(body) = decl.body else {
+            return Ok(());
+        };
+        if info.erased.get(id.index() as usize) != Some(&true) {
+            return self.count(&Scope::default(), body, Class::Many).map(|_| ());
+        }
+        let place = self.origin(body);
+        let may_not_end = info.may_not_end.get(id.index() as usize) == Some(&true);
+        let ty = eval(self.kernel, &Env::new(), decl.ty)?;
+        if may_not_end || class::erased_by_type(self.kernel, &ty)? == Some(false) {
+            return Err(self.refuse(place, Why::Erased));
+        }
+        Ok(())
+    }
+
+    /// A mention of a global in a runtime position. A definition the table
+    /// calls erased is refused, and so is one written `0 function`, which is
+    /// erased whatever the table says (`lang.md` 1.2, 2.5). A declaration
+    /// whose type is erased, a `0 function` or a value of class `0`, has no
+    /// code: it is refused as a value, and called only when runtime code may
+    /// call it (`lang.md` 2.2).
+    fn mention(&mut self, id: GlobalId, how: Mention, at: Origin) -> Result<(), Refusal> {
+        let info = self.kernel.info;
+        let Some(decl) = self.kernel.signature.global(id).copied() else {
+            return Err(self.refuse(at, Why::Malformed));
+        };
+        let ty = eval(self.kernel, &Env::new(), decl.ty)?;
+        if decl.body.is_some() {
+            let written_zero = matches!(
+                whnf(self.kernel, &ty)?.kind(),
+                ValueKind::Pi(_, _, PiClass::Zero)
+            );
+            if written_zero || info.erased.get(id.index() as usize) == Some(&true) {
+                return Err(self.refuse(at, Why::ErasedUse));
             }
             return Ok(());
         }
-        match decl.body {
-            Some(body) => self.count(&Scope::default(), body, Mark::Many).map(|_| ()),
-            None => Ok(()),
+        if class::erased_by_type(self.kernel, &ty)? != Some(true) {
+            return Ok(());
         }
-    }
-
-    /// The binders of a type, down its curried chain of function types, each
-    /// with its mark and its type; then the result, and how many variables
-    /// the binders took.
-    #[allow(clippy::type_complexity)]
-    fn chain(
-        &mut self,
-        ty: TermId,
-        at: Origin,
-    ) -> Result<(Vec<(Mark, Value)>, Value, Lvl), Refusal> {
-        let mut ty = eval(self.kernel, &Env::new(), ty)?;
-        let mut depth = 0usize;
-        let mut params = Vec::new();
-        loop {
-            let head = whnf(self.kernel, &ty)?;
-            let ValueKind::Pi(telescope, closure) = head.kind() else {
-                let depth = Lvl(u32::try_from(depth).unwrap_or(u32::MAX));
-                return Ok((params, head, depth));
-            };
-            let list = binders(self.kernel, telescope, at)?;
-            let vars = eval::fresh(Lvl(u32::try_from(depth).unwrap_or(u32::MAX)), list.len());
-            for (number, binder) in list.iter().enumerate() {
-                let earlier = vars.get(..number).unwrap_or(&[]);
-                let binder_ty = binder_type(self.kernel, telescope, binder, earlier)?;
-                params.push((binder.mark_shim(), binder_ty));
-            }
-            ty = open(self.kernel, closure, &vars, at)?;
-            depth = depth.saturating_add(list.len());
-        }
-    }
-
-    /// A mention of a global in a runtime position: refused when the table
-    /// calls it erased, or when it is an axiom that runtime code may not call
-    /// (`lang.md` 2.2).
-    fn mention(&mut self, id: GlobalId, at: Origin) -> Result<(), Refusal> {
-        let info = self.kernel.info;
-        if info.erased.get(id.index() as usize) == Some(&true) {
-            return Err(self.refuse(at, Why::ErasedUse));
-        }
-        let kind = self.kernel.signature.global(id).map(|decl| decl.kind);
-        if kind == Some(GlobalKind::Axiom) && self.axiom_runs(id, at)? == Some(false) {
+        if how == Mention::Value || !self.declared_runs(id, &ty, at)? {
             return Err(self.refuse(at, Why::ErasedUse));
         }
         Ok(())
     }
 
-    /// Whether runtime code may call the axiom `id`: every runtime parameter
-    /// and the result have no size (`lang.md` 2.2, 3.3), with every parameter
-    /// a hypothesis for the others and for the result. `None` when the size
-    /// judgment cannot answer; the table of erased definitions stands then.
-    fn axiom_runs(&mut self, id: GlobalId, at: Origin) -> Result<Option<bool>, Refusal> {
+    /// Whether runtime code may call the declaration `id` of the erased type
+    /// `ty`: every binder of the call that is not `0`, and the result, have
+    /// no size, with every binder a hypothesis for the others and for the
+    /// result (`lang.md` 2.2, 3.3). Then the call is nothing.
+    fn declared_runs(&mut self, id: GlobalId, ty: &Value, at: Origin) -> Result<bool, Refusal> {
         if let Some(&answer) = self.runs.get(&id) {
             return Ok(answer);
         }
-        let Some(decl) = self.kernel.signature.global(id).copied() else {
-            return Err(self.refuse(at, Why::Malformed));
+        let normal = whnf(self.kernel, ty)?;
+        let ValueKind::Pi(telescope, closure, _) = normal.kind() else {
+            return Ok(false);
         };
-        let (params, result, depth) = self.chain(decl.ty, at)?;
+        let list = binders(self.kernel, telescope, at)?;
+        let (inner, vars) = open_binders(self.kernel, &Context::new(), telescope)?;
         let mut known = Vec::new();
-        for (_, ty) in &params {
-            if let Some(fact) = self.no_size_fact(ty)? {
-                known.push(fact);
+        let mut judged = Vec::new();
+        let mut before = Context::new();
+        for (number, binder) in list.iter().enumerate() {
+            let earlier = vars.get(..number).unwrap_or(&[]);
+            let binder_ty = binder_type(self.kernel, telescope, binder, earlier)?;
+            if size::is_hypothesis(self.kernel, &binder_ty)? {
+                known.push(binder_ty.clone());
             }
+            if self.counting(&before, binder, &binder_ty)? != Class::Zero {
+                judged.push(binder_ty.clone());
+            }
+            before = before.push(Local {
+                ty: binder_ty,
+                definition: None,
+            });
         }
-        let mut judged: Vec<Value> = params
-            .into_iter()
-            .filter(|(mark, _)| *mark != Mark::Erased)
-            .map(|(_, ty)| ty)
-            .collect();
-        judged.push(result);
-        let mut answer = Some(true);
+        judged.push(open(self.kernel, closure, &vars, at)?);
+        let mut answer = true;
         for ty in &judged {
-            match self.no_size(depth, ty, &known)? {
-                Some(true) => {}
-                other => {
-                    answer = other;
-                    break;
-                }
+            if !size::no_size(self.kernel, &inner, ty, &known)? {
+                answer = false;
+                break;
             }
         }
         self.runs.insert(id, answer);
         Ok(answer)
     }
 
-    /// `ty` itself when it is the type of a hypothesis about sizes,
-    /// `NoSize(T)` or a function to `NoSize(S)` (`lang.md` 3.3), which is
-    /// what the size judgment takes as known.
-    fn no_size_fact(&mut self, ty: &Value) -> Result<Option<Value>, Refusal> {
-        Ok(size::is_hypothesis(self.kernel, ty)?.then(|| ty.clone()))
-    }
-
-    /// The size judgment of `lang.md` 3.3.
-    fn no_size(
-        &mut self,
-        depth: Lvl,
-        ty: &Value,
-        known: &[Value],
-    ) -> Result<Option<bool>, Refusal> {
-        size::no_size(self.kernel, depth, ty, known).map(Some)
-    }
-
     /// The size judgment in a scope, with the hypotheses about sizes among its
     /// locals as what is known.
-    fn no_size_in(&mut self, scope: &Scope, ty: &Value) -> Result<Option<bool>, Refusal> {
+    fn no_size_in(&mut self, scope: &Scope, ty: &Value) -> Result<bool, Refusal> {
         let mut known = Vec::new();
         for level in 0..scope.depth().0 {
             let Some(local) = scope.typing.at_level(Lvl(level)) else {
                 continue;
             };
             let local_ty = local.ty.clone();
-            if let Some(fact) = self.no_size_fact(&local_ty)? {
-                known.push(fact);
+            if size::is_hypothesis(self.kernel, &local_ty)? {
+                known.push(local_ty);
             }
         }
-        self.no_size(scope.depth(), ty, &known)
+        size::no_size(self.kernel, &scope.typing, ty, &known)
     }
 
     // ---- terms ------------------------------------------------------------
 
     /// The uses in `term` at the scale `scale`. An erased position is not
     /// walked: it uses nothing and nothing in it runs.
-    fn count(&mut self, scope: &Scope, term: TermId, scale: Mark) -> Result<Flow, Refusal> {
-        if scale == Mark::Erased {
+    fn count(&mut self, scope: &Scope, term: TermId, scale: Class) -> Result<Flow, Refusal> {
+        if scale == Class::Zero {
             return Ok(Flow::empty());
         }
         let at = self.origin(term);
@@ -768,7 +832,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         &mut self,
         scope: &Scope,
         term: TermId,
-        scale: Mark,
+        scale: Class,
         at: Origin,
     ) -> Result<Flow, Refusal> {
         let store = self.kernel.store;
@@ -782,7 +846,7 @@ impl<'k, 'a> Walk<'k, 'a> {
                     Ok(Flow::of(counts))
                 }
                 Root::Global(id) => {
-                    self.mention(id, at)?;
+                    self.mention(id, Mention::Value, at)?;
                     Ok(Flow::empty())
                 }
                 // At runtime a projection reads a path (`lang.md` 2.10);
@@ -790,7 +854,7 @@ impl<'k, 'a> Walk<'k, 'a> {
                 Root::Other => Err(self.refuse(at, Why::Malformed)),
             },
             Term::Global(id) => {
-                self.mention(id, at)?;
+                self.mention(id, Mention::Value, at)?;
                 Ok(Flow::empty())
             }
             Term::Meta(_) => Err(self.refuse(at, Why::Meta)),
@@ -812,24 +876,25 @@ impl<'k, 'a> Walk<'k, 'a> {
                 let Some(data) = store.let_data(id) else {
                     return Err(self.refuse(at, Why::Malformed));
                 };
-                // An answer the checker did not give is not taken as `*`.
-                let Some(&mark) = self.kernel.info.let_marks.get(id.index() as usize) else {
-                    return Err(self.refuse(at, Why::Malformed));
-                };
                 let ty = eval(self.kernel, scope.typing.env(), data.ty)?;
+                let class = class::counting(self.kernel, &scope.typing, data.written, &ty)?;
+                // A value that may not end runs where it is written, whatever
+                // the class of the binding (`lang.md` 2.8).
+                let runs = typing::binding_scale(
+                    self.kernel,
+                    &scope.typing,
+                    data.written,
+                    &ty,
+                    data.value,
+                )?;
                 let value = eval(self.kernel, scope.typing.env(), data.value)?;
                 let lvl = scope.depth();
-                let inner = scope.push(
-                    Local {
-                        ty,
-                        mark,
-                        definition: Some(value),
-                    },
-                    None,
-                );
+                let inner = scope.push(ty.clone(), Some(value), Bound::Value(class));
                 let mut body = self.count(&inner, data.body, scale)?;
-                self.check_binder(&mut body, lvl, mark, at)?;
-                let value = self.count(scope, data.value, times(scale, mark))?;
+                // An owned binding that nothing uses is refused at the
+                // binding (`lang.md` 1.2).
+                self.check_binder(&mut body, lvl, Limit::of(class), at)?;
+                let value = self.count(scope, data.value, times(scale, runs))?;
                 Ok(value.then(body))
             }
             Term::Tuple(ty, fields) => {
@@ -837,17 +902,11 @@ impl<'k, 'a> Walk<'k, 'a> {
                 let ValueKind::TupleTy(telescope, _) = tuple_ty.kind() else {
                     return Err(self.refuse(at, Why::Malformed));
                 };
-                let marks: Vec<Mark> = binders(self.kernel, telescope, at)?
-                    .iter()
-                    .map(|binder| binder.mark_shim())
-                    .collect();
                 let fields = store.terms(fields);
-                if marks.len() != fields.len() {
-                    return Err(self.refuse(at, Why::Malformed));
-                }
+                let classes = self.telescope_classes(scope, telescope, fields, at)?;
                 let mut flow = Flow::empty();
-                for (&field, &mark) in fields.iter().zip(&marks) {
-                    flow = flow.then(self.count(scope, field, times(scale, mark))?);
+                for (&field, &class) in fields.iter().zip(&classes) {
+                    flow = flow.then(self.count(scope, field, times(scale, class))?);
                 }
                 Ok(flow)
             }
@@ -883,20 +942,44 @@ impl<'k, 'a> Walk<'k, 'a> {
         }
     }
 
+    /// The classes of the binders of a telescope at the values given for
+    /// them, each binder's type with the values before it: the class of each
+    /// argument at this instance (`lang.md` 1.3, rule 2).
+    fn telescope_classes(
+        &mut self,
+        scope: &Scope,
+        telescope: &Telescope,
+        args: &[TermId],
+        at: Origin,
+    ) -> Result<Vec<Class>, Refusal> {
+        let list = binders(self.kernel, telescope, at)?;
+        if list.len() != args.len() {
+            return Err(self.refuse(at, Why::Arity));
+        }
+        let mut values = Vec::with_capacity(args.len());
+        let mut classes = Vec::with_capacity(args.len());
+        for (binder, &arg) in list.iter().zip(args) {
+            let ty = binder_type(self.kernel, telescope, binder, &values)?;
+            classes.push(self.counting(&scope.typing, binder, &ty)?);
+            values.push(eval(self.kernel, scope.typing.env(), arg)?);
+        }
+        Ok(classes)
+    }
+
     /// A call: the head at the scale, and each argument at the scale times
-    /// the mark of its binder. The parameters of a constructor are types and
-    /// are not counted; a loop's first values go to its state.
+    /// the class of its binder at this call. The parameters of a constructor
+    /// are types and are not counted; a loop's first values go to its state.
     fn count_app(
         &mut self,
         scope: &Scope,
         fun: TermId,
         args: Range<TermId>,
-        scale: Mark,
+        scale: Class,
         at: Origin,
     ) -> Result<Flow, Refusal> {
         let store = self.kernel.store;
         let args = store.terms(args).to_vec();
-        let marks = match store.term(fun) {
+        let classes = match store.term(fun) {
             Some(Term::Fix(id))
                 if store.fix_data(id).map(|data| data.kind) == Some(FixKind::Loop) =>
             {
@@ -904,49 +987,82 @@ impl<'k, 'a> Walk<'k, 'a> {
                 return self.count_loop(scope, id, &args, scale, fix_at);
             }
             Some(Term::TypeCon(_) | Term::Decided(_)) => return Ok(Flow::empty()),
-            Some(Term::Ctor(ctor)) => self.ctor_marks(ctor, at)?,
-            _ => self.head_marks(scope, fun, at)?,
+            Some(Term::Ctor(ctor)) => self.ctor_classes(scope, ctor, &args, at)?,
+            _ => {
+                let telescope = self.head_telescope(scope, fun, at)?;
+                self.telescope_classes(scope, &telescope, &args, at)?
+            }
         };
-        if marks.len() != args.len() {
+        if classes.len() != args.len() {
             return Err(self.refuse(at, Why::Arity));
         }
-        let mut flow = self.count(scope, fun, scale)?;
-        for (&arg, &mark) in args.iter().zip(&marks) {
-            flow = flow.then(self.count(scope, arg, times(scale, mark))?);
+        let mut flow = match store.term(fun) {
+            Some(Term::Global(id)) => {
+                let fun_at = self.origin(fun);
+                self.mention(id, Mention::Call, fun_at)?;
+                Flow::empty()
+            }
+            _ => self.count(scope, fun, scale)?,
+        };
+        for (&arg, &class) in args.iter().zip(&classes) {
+            flow = flow.then(self.count(scope, arg, times(scale, class))?);
         }
         Ok(flow)
     }
 
-    /// The marks a constructor takes its arguments at: its type's parameters
-    /// erased, then its fields.
-    fn ctor_marks(&self, ctor: CtorId, at: Origin) -> Result<Vec<Mark>, Refusal> {
+    /// The classes a constructor takes its arguments at: its type's
+    /// parameters erased, then its fields, each at its type under the
+    /// parameters and the fields before it (`lang.md` 2.4).
+    fn ctor_classes(
+        &mut self,
+        scope: &Scope,
+        ctor: CtorId,
+        args: &[TermId],
+        at: Origin,
+    ) -> Result<Vec<Class>, Refusal> {
         let store = self.kernel.store;
         let signature = self.kernel.signature;
         let found = signature.ctor(ctor).and_then(|decl| {
             let owner = signature.type_con(decl.type_con)?;
             let params = store.telescope(owner.params)?.len();
-            let fields = store.telescope(decl.fields)?;
-            let mut marks = vec![Mark::Erased; params];
-            marks.extend(fields.iter().map(|binder| binder.mark_shim()));
-            Some(marks)
+            let fields = store.telescope(decl.fields)?.to_vec();
+            Some((params, fields))
         });
-        found.ok_or_else(|| self.refuse(at, Why::Malformed))
+        let Some((params, fields)) = found else {
+            return Err(self.refuse(at, Why::Malformed));
+        };
+        if args.len() != params + fields.len() {
+            return Err(self.refuse(at, Why::Arity));
+        }
+        let mut classes = vec![Class::Zero; params];
+        let mut values = Vec::with_capacity(args.len());
+        for &arg in args.iter().take(params) {
+            values.push(eval(self.kernel, scope.typing.env(), arg)?);
+        }
+        for (binder, &arg) in fields.iter().zip(args.iter().skip(params)) {
+            let ty = eval(self.kernel, &Env::new().extend(&values), binder.ty)?;
+            classes.push(self.counting(&scope.typing, binder, &ty)?);
+            values.push(eval(self.kernel, scope.typing.env(), arg)?);
+        }
+        Ok(classes)
     }
 
-    /// The marks of the binders a head takes its arguments at, read off its
-    /// function type.
-    fn head_marks(&mut self, scope: &Scope, fun: TermId, at: Origin) -> Result<Vec<Mark>, Refusal> {
+    /// The binders a head takes its arguments with, read off its function
+    /// type, or off the telescope of a lambda or a local function written
+    /// there.
+    fn head_telescope(
+        &mut self,
+        scope: &Scope,
+        fun: TermId,
+        at: Origin,
+    ) -> Result<Telescope, Refusal> {
         let store = self.kernel.store;
+        let env = scope.typing.env().clone();
         match store.term(fun) {
-            Some(Term::Var(ix)) => {
-                if let Some(fix) = scope.level(ix).and_then(|lvl| scope.loop_of(lvl)) {
-                    return self.loop_marks(fix, at);
-                }
-            }
-            Some(Term::Lam(telescope, _)) => return self.telescope_marks(telescope, at),
+            Some(Term::Lam(telescope, _)) => return Ok(Telescope::of_term(env, telescope)),
             Some(Term::Fix(id)) => {
                 if let Some(data) = store.fix_data(id) {
-                    return self.telescope_marks(data.telescope, at);
+                    return Ok(Telescope::of_term(env, data.telescope));
                 }
             }
             _ => {}
@@ -954,157 +1070,124 @@ impl<'k, 'a> Walk<'k, 'a> {
         let ty = self.type_of(scope, fun)?;
         let ty = whnf(self.kernel, &ty)?;
         match ty.kind() {
-            ValueKind::Pi(telescope, _) => Ok(binders(self.kernel, telescope, at)?
-                .iter()
-                .map(|binder| binder.mark_shim())
-                .collect()),
+            ValueKind::Pi(telescope, _, _) => Ok(telescope.clone()),
             _ => Err(self.refuse(at, Why::Malformed)),
         }
     }
 
-    fn telescope_marks(&self, telescope: TelescopeId, at: Origin) -> Result<Vec<Mark>, Refusal> {
-        match self.kernel.store.telescope(telescope) {
-            Some(list) => Ok(list.iter().map(|binder| binder.mark_shim()).collect()),
-            None => Err(self.refuse(at, Why::Malformed)),
-        }
-    }
-
-    /// The marks of a loop's state, as the checker gave them, one for each
-    /// binder of the loop.
-    fn loop_marks(&self, fix: FixId, at: Origin) -> Result<Vec<Mark>, Refusal> {
-        let store = self.kernel.store;
-        let Some(data) = store.fix_data(fix) else {
+    /// Goes under the binders of a telescope of the walk's own scope, each a
+    /// local of the class of its type there.
+    fn open_state(
+        &mut self,
+        scope: &Scope,
+        telescope: TelescopeId,
+        at: Origin,
+    ) -> Result<(Scope, Vec<Class>), Refusal> {
+        let Some(list) = self.kernel.store.telescope(telescope) else {
             return Err(self.refuse(at, Why::Malformed));
         };
-        match self.kernel.info.loop_marks.get(fix.index() as usize) {
-            Some(marks) if marks.len() == store.telescope_len(data.telescope) as usize => {
-                Ok(marks.clone())
-            }
-            _ => Err(self.refuse(at, Why::Malformed)),
+        let mut inner = scope.clone();
+        let mut classes = Vec::with_capacity(list.len());
+        for binder in list {
+            let ty = eval(self.kernel, inner.typing.env(), binder.ty)?;
+            let class = self.counting(&inner.typing, binder, &ty)?;
+            classes.push(class);
+            inner = inner.push(ty, None, Bound::Value(class));
         }
+        Ok((inner, classes))
     }
 
     /// A function, or a local function that may call itself: its body is
-    /// counted apart, once for one call, with its binders at their marks. Seen
-    /// from outside, what it captures is used once for each time the function
-    /// value is, and any number of times when it calls itself.
+    /// counted apart, once for one call, with its binders at their classes.
+    /// It mentions at runtime no variable of class `1` or `*` bound outside
+    /// it (`Why::Capture`): a function value is a code address and nothing
+    /// stands behind it (`lang.md` 2.5). Seen from outside, what is left is
+    /// the self names it calls, used once for each time the function value
+    /// is, and any number of times when it calls itself.
     fn count_function(
         &mut self,
         scope: &Scope,
         telescope: TelescopeId,
         fix: Option<FixId>,
         body: TermId,
-        scale: Mark,
+        scale: Class,
         at: Origin,
     ) -> Result<Flow, Refusal> {
-        let store = self.kernel.store;
-        let Some(list) = store.telescope(telescope) else {
-            return Err(self.refuse(at, Why::Malformed));
-        };
         let base = scope.depth();
-        let mut inner = scope.clone();
-        for binder in list {
-            let ty = eval(self.kernel, inner.typing.env(), binder.ty)?;
-            inner = inner.push(
-                Local {
-                    ty,
-                    mark: binder.mark_shim(),
-                    definition: None,
-                },
-                None,
-            );
-        }
+        let (mut inner, classes) = self.open_state(scope, telescope, at)?;
         let itself = match fix {
             Some(id) => {
                 let ty = self.fix_type(scope, id, at)?;
                 let lvl = inner.depth();
-                inner = inner.push(
-                    Local {
-                        ty,
-                        mark: Mark::Many,
-                        definition: None,
-                    },
-                    None,
-                );
+                inner = inner.push(ty, None, Bound::Function);
                 Some(lvl)
             }
             None => None,
         };
-        let mut flow = self.count(&inner, body, Mark::One)?;
+        let mut flow = self.count(&inner, body, Class::One)?;
         let mut recursive = false;
         if let Some(lvl) = itself {
             let (returns, never) = flow.take(lvl);
             recursive = returns.as_ref().is_some_and(used) || never.as_ref().is_some_and(used);
         }
-        self.check_binders(&mut flow, base, list, at)?;
+        self.check_binders(&mut flow, base, &classes, at)?;
+        self.check_captures(scope, &flow)?;
         let mut flow = flow.captured();
         if recursive {
-            flow = flow.times(Mark::Many);
+            flow = flow.times(Class::Many);
         }
         Ok(flow.times(scale))
     }
 
+    /// Refuses the first runtime use, in a function's body, of a variable of
+    /// class `1` or `*` bound outside the function. A variable of class `0`
+    /// is not captured: a runtime use of it is refused at its binder.
+    fn check_captures(&mut self, scope: &Scope, flow: &Flow) -> Result<(), Refusal> {
+        for (lvl, tree) in flow.used() {
+            let captured = match scope.bound(*lvl) {
+                Some(Bound::Value(class)) => class != Class::Zero,
+                Some(Bound::Loop | Bound::Function) => false,
+                None => true,
+            };
+            if captured && let Some(place) = first_use(tree) {
+                return Err(self.refuse(place, Why::Capture));
+            }
+        }
+        Ok(())
+    }
+
     /// A loop run where it is written (`lang.md` 2.14). Its body is counted
-    /// once, with the state at the marks the checker gave; a call of its name
-    /// passes each argument at the mark of the state it goes to, and each
+    /// once, with the state at the classes of its types; a call of its name
+    /// passes each argument at the class of the state it goes to, and each
     /// first value is counted the same way. The body runs any number of
-    /// times, so what it captures is used any number of times.
+    /// times, so what it takes from outside is used any number of times.
     fn count_loop(
         &mut self,
         scope: &Scope,
         id: FixId,
         firsts: &[TermId],
-        scale: Mark,
+        scale: Class,
         at: Origin,
     ) -> Result<Flow, Refusal> {
-        let store = self.kernel.store;
-        let Some(data) = store.fix_data(id) else {
-            return Err(self.refuse(at, Why::Malformed));
-        };
-        let marks = self.loop_marks(id, at)?;
-        if marks.len() != firsts.len() {
-            return Err(self.refuse(at, Why::Arity));
-        }
-        let Some(list) = store.telescope(data.telescope) else {
+        let Some(data) = self.kernel.store.fix_data(id) else {
             return Err(self.refuse(at, Why::Malformed));
         };
         let base = scope.depth();
-        let mut inner = scope.clone();
-        for (binder, &mark) in list.iter().zip(&marks) {
-            let ty = eval(self.kernel, inner.typing.env(), binder.ty)?;
-            inner = inner.push(
-                Local {
-                    ty,
-                    mark,
-                    definition: None,
-                },
-                None,
-            );
+        let (mut inner, classes) = self.open_state(scope, data.telescope, at)?;
+        if classes.len() != firsts.len() {
+            return Err(self.refuse(at, Why::Arity));
         }
         let ty = self.fix_type(scope, id, at)?;
         let itself = inner.depth();
-        inner = inner.push(
-            Local {
-                ty,
-                mark: Mark::Many,
-                definition: None,
-            },
-            Some(id),
-        );
-        let mut flow = self.count(&inner, data.body, Mark::One)?;
+        inner = inner.push(ty, None, Bound::Loop);
+        let mut flow = self.count(&inner, data.body, Class::One)?;
         flow.take(itself);
-        let state: Vec<Binder> = list
-            .iter()
-            .zip(&marks)
-            .map(|(binder, &mark)| Binder {
-                written: Written::from_mark(mark),
-                ..*binder
-            })
-            .collect();
-        self.check_binders(&mut flow, base, &state, at)?;
-        let mut out = flow.captured().times(Mark::Many).times(scale);
-        for (&first, &mark) in firsts.iter().zip(&marks) {
-            out = out.then(self.count(scope, first, times(scale, mark))?);
+        self.check_binders(&mut flow, base, &classes, at)?;
+        let mut out = flow.captured().times(Class::Many).times(scale);
+        let state = Telescope::of_term(scope.typing.env().clone(), data.telescope);
+        let first_classes = self.telescope_classes(scope, &state, firsts, at)?;
+        for (&first, &class) in firsts.iter().zip(&first_classes) {
+            out = out.then(self.count(scope, first, times(scale, class))?);
         }
         Ok(out)
     }
@@ -1122,19 +1205,21 @@ impl<'k, 'a> Walk<'k, 'a> {
                 env,
                 term: data.result,
             },
+            PiClass::Computed,
         )))
     }
 
     /// A `match`. Taking the scrutinee apart is one use of it, in each
-    /// branch, and each field comes into scope at the scrutinee's mark times
-    /// its own (`lang.md` 2.4, 2.6). A catch-all takes nothing apart. At
-    /// runtime an erased scrutinee may be matched only under rule 5 of
-    /// `lang.md` 1.3, and then the match looks at nothing and uses nothing.
+    /// branch, and each field comes into scope at the scrutinee's class times
+    /// the class of the field's type at this instance (`lang.md` 2.4, 2.6). A
+    /// catch-all takes nothing apart. At runtime an erased scrutinee may be
+    /// matched only under rule 5 of `lang.md` 1.3, and then the match looks at
+    /// nothing and uses nothing.
     fn count_match(
         &mut self,
         scope: &Scope,
         id: MatchId,
-        scale: Mark,
+        scale: Class,
         at: Origin,
     ) -> Result<Flow, Refusal> {
         let store = self.kernel.store;
@@ -1145,117 +1230,86 @@ impl<'k, 'a> Walk<'k, 'a> {
         let scrutinee_at = self.origin(data.scrutinee);
         let root = self.root(scope, data.scrutinee, scrutinee_at)?;
         let mut before = Flow::empty();
-        let mark = match &root {
-            Root::Path(lvl, path) => self.path_mark(scope, *lvl, path, scrutinee_at)?,
+        let whole = match &root {
+            Root::Path(lvl, path) => self.path_class(scope, *lvl, path, scrutinee_at)?,
             Root::Global(global) => {
-                self.mention(*global, scrutinee_at)?;
-                Mark::Many
+                self.mention(*global, Mention::Value, scrutinee_at)?;
+                Class::Many
             }
             // A value made on the spot is owned by the match alone.
             Root::Other => {
                 before = self.count(scope, data.scrutinee, scale)?;
-                Mark::One
+                Class::One
             }
         };
         let ty = self.type_of(scope, data.scrutinee)?;
         let ty = whnf(self.kernel, &ty)?;
         let branches = store.branches(data.branches).to_vec();
 
-        // The field marks of each constructor that fits. A constructor with
-        // no branch of its own fits only through the catch-all.
-        let mut fitting: Vec<Vec<Mark>> = Vec::new();
-        let mut params: Vec<Value> = Vec::new();
-        let mut tuple: Option<Telescope> = None;
+        // The fields of each constructor that fits, opened at this instance.
+        // A constructor with no branch of its own fits only through the
+        // catch-all.
+        let mut fitting: Vec<(Option<CtorId>, Scope, Vec<Class>)> = Vec::new();
         match ty.kind() {
             ValueKind::TypeCon(type_con, args) => {
                 let Some(decl) = signature.type_con(*type_con) else {
                     return Err(self.refuse(at, Why::Malformed));
                 };
                 let count = store.telescope_len(decl.params) as usize;
-                params = args.iter().take(count).cloned().collect();
+                let params: Vec<Value> = args.iter().take(count).cloned().collect();
                 for &ctor in &decl.ctors {
                     let has_branch = branches.iter().any(|branch| branch.ctor == Some(ctor));
                     let fits =
                         has_branch || (data.default.is_some() && self.fits(scope, &ty, ctor)?);
                     if fits {
-                        let marks = self.ctor_marks(ctor, at)?;
-                        fitting.push(marks.get(count..).unwrap_or(&[]).to_vec());
+                        let Some(fields) = signature.ctor(ctor).map(|decl| decl.fields) else {
+                            return Err(self.refuse(at, Why::Malformed));
+                        };
+                        let telescope = Telescope::of_term(Env::new().extend(&params), fields);
+                        let (inner, classes) = self.open_fields(scope, &telescope, whole)?;
+                        fitting.push((Some(ctor), inner, classes));
                     }
                 }
             }
             ValueKind::TupleTy(telescope, _) => {
-                let marks = binders(self.kernel, telescope, at)?
-                    .iter()
-                    .map(|binder| binder.mark_shim())
-                    .collect();
-                fitting.push(marks);
-                tuple = Some(telescope.clone());
+                let (inner, classes) = self.open_fields(scope, telescope, whole)?;
+                fitting.push((None, inner, classes));
             }
             _ => return Err(self.refuse(at, Why::Malformed)),
         }
         let subsingleton = match fitting.as_slice() {
             [] => true,
-            [only] => only.iter().all(|&mark| mark == Mark::Erased),
+            [(_, _, classes)] => classes.iter().all(|&class| class == Class::Zero),
             _ => false,
         };
 
         // Rule 5 of `lang.md` 1.3: an erased value is looked at only when
         // there is nothing to look at, and a value of a type with no size has
         // no tag to tell two constructors apart.
-        if mark == Mark::Erased {
-            let allowed =
-                subsingleton || (fitting.len() <= 1 && self.no_size_in(scope, &ty)? == Some(true));
+        if whole == Class::Zero {
+            let allowed = subsingleton || (fitting.len() <= 1 && self.no_size_in(scope, &ty)?);
             if !allowed {
                 return Err(self.refuse(at, Why::ErasedMatch));
             }
-        } else if fitting.len() > 1 && self.no_size_in(scope, &ty)? == Some(true) {
+        } else if fitting.len() > 1 && self.no_size_in(scope, &ty)? {
             return Err(self.refuse(at, Why::ErasedMatch));
         }
         // Taking a value apart consumes it (`lang.md` 2.6), even when no field
         // of it runs: only an erased value is looked at with no use.
-        let takes_apart = mark != Mark::Erased;
+        let takes_apart = whole != Class::Zero;
 
         let mut arms = Vec::with_capacity(branches.len() + 1);
         for branch in &branches {
-            let (fields, env) = match (branch.ctor, &tuple) {
-                (Some(ctor), _) => {
-                    let found = signature
-                        .ctor(ctor)
-                        .and_then(|decl| store.telescope(decl.fields));
-                    let Some(fields) = found else {
-                        return Err(self.refuse(at, Why::Malformed));
-                    };
-                    (fields.to_vec(), Env::new().extend(&params))
-                }
-                (None, Some(telescope)) => {
-                    (binders(self.kernel, telescope, at)?, telescope.env.clone())
-                }
-                (None, None) => return Err(self.refuse(at, Why::Malformed)),
+            let opened = fitting
+                .iter()
+                .find(|(ctor, _, _)| *ctor == branch.ctor)
+                .map(|(_, inner, classes)| (inner.clone(), classes.clone()));
+            let Some((inner, classes)) = opened else {
+                return Err(self.refuse(at, Why::Malformed));
             };
             let base = scope.depth();
-            let mut inner = scope.clone();
-            let mut vars = Vec::with_capacity(fields.len());
-            for binder in &fields {
-                let ty = eval(self.kernel, &env.extend(&vars), binder.ty)?;
-                vars.push(Value::var(inner.depth()));
-                inner = inner.push(
-                    Local {
-                        ty,
-                        mark: times(mark, binder.mark_shim()),
-                        definition: None,
-                    },
-                    None,
-                );
-            }
             let mut flow = self.count(&inner, branch.body, scale)?;
-            let bound: Vec<Binder> = fields
-                .iter()
-                .map(|binder| Binder {
-                    written: Written::from_mark(times(mark, binder.mark_shim())),
-                    ..*binder
-                })
-                .collect();
-            self.check_binders(&mut flow, base, &bound, at)?;
+            self.check_binders(&mut flow, base, &classes, at)?;
             if takes_apart && let Root::Path(lvl, path) = &root {
                 let taken = self.use_path(scope, *lvl, path, Count::at(scale), scrutinee_at)?;
                 flow = Flow::of(taken).then(flow);
@@ -1269,6 +1323,29 @@ impl<'k, 'a> Walk<'k, 'a> {
         Ok(before.then(Flow::join(arms)))
     }
 
+    /// The fields of a constructor or a tuple, opened after the scope as a
+    /// branch binds them: each at the class of the whole times the class of
+    /// its type at this instance (`lang.md` 2.4).
+    fn open_fields(
+        &mut self,
+        scope: &Scope,
+        telescope: &Telescope,
+        whole: Class,
+    ) -> Result<(Scope, Vec<Class>), Refusal> {
+        let list = binders(self.kernel, telescope, Origin::CHECKER)?;
+        let mut inner = scope.clone();
+        let mut vars = Vec::with_capacity(list.len());
+        let mut classes = Vec::with_capacity(list.len());
+        for binder in &list {
+            let ty = binder_type(self.kernel, telescope, binder, &vars)?;
+            let class = times(whole, self.counting(&inner.typing, binder, &ty)?);
+            classes.push(class);
+            vars.push(Value::var(inner.depth()));
+            inner = inner.push(ty, None, Bound::Value(class));
+        }
+        Ok((inner, classes))
+    }
+
     /// Whether a constructor with no branch of its own fits the scrutinee's
     /// type, and so is one the catch-all stands for.
     fn fits(&mut self, scope: &Scope, ty: &Value, ctor: CtorId) -> Result<bool, Refusal> {
@@ -1280,20 +1357,20 @@ impl<'k, 'a> Walk<'k, 'a> {
         )
     }
 
-    /// Checks the binders of `list`, bound from the level `base` on, against
-    /// their uses, innermost first, and takes them out of the counts. `place`
-    /// is where a binder that is never used stands.
+    /// Checks the binders bound from the level `base` on, each of the class
+    /// in `classes`, against their uses, innermost first, and takes them out
+    /// of the counts. `place` is where a binder that is never used stands.
     fn check_binders(
         &mut self,
         flow: &mut Flow,
         base: Lvl,
-        list: &[Binder],
+        classes: &[Class],
         place: Origin,
     ) -> Result<(), Refusal> {
-        for (number, binder) in list.iter().enumerate().rev() {
+        for (number, class) in classes.iter().enumerate().rev() {
             let offset = u32::try_from(number).unwrap_or(u32::MAX);
             let lvl = Lvl(base.0.saturating_add(offset));
-            self.check_binder(flow, lvl, binder.mark_shim(), place)?;
+            self.check_binder(flow, lvl, Limit::of(*class), place)?;
         }
         Ok(())
     }
@@ -1304,14 +1381,14 @@ impl<'k, 'a> Walk<'k, 'a> {
         &mut self,
         flow: &mut Flow,
         lvl: Lvl,
-        mark: Mark,
+        limit: Limit,
         place: Origin,
     ) -> Result<(), Refusal> {
         let (returns, never) = flow.take(lvl);
         let blame = returns
             .as_ref()
-            .and_then(|tree| misfit(tree, mark, true))
-            .or_else(|| never.as_ref().and_then(|tree| misfit(tree, mark, false)));
+            .and_then(|tree| misfit(tree, limit, true))
+            .or_else(|| never.as_ref().and_then(|tree| misfit(tree, limit, false)));
         match blame {
             Some(at) => Err(self.refuse(known(at, place), Why::Marks)),
             None => Ok(()),
@@ -1364,27 +1441,27 @@ impl<'k, 'a> Walk<'k, 'a> {
         Ok(counts)
     }
 
-    /// The mark of the path `lvl.path`: the variable's times each field's on
+    /// The class of the path `lvl.path`: the variable's times each field's on
     /// the way (`lang.md` 2.4).
-    fn path_mark(
+    fn path_class(
         &mut self,
         scope: &Scope,
         lvl: Lvl,
         path: &[u32],
         at: Origin,
-    ) -> Result<Mark, Refusal> {
-        let Some(local) = scope.typing.at_level(lvl) else {
+    ) -> Result<Class, Refusal> {
+        let Some(bound) = scope.bound(lvl) else {
             return Err(self.refuse(at, Why::Malformed));
         };
-        let mut mark = local.mark;
+        let mut class = bound.class();
         let shapes = self.shapes(scope, lvl, path, at)?;
         for (field, shape) in path.iter().zip(&shapes) {
             match shape.iter().find(|(number, _)| number == field) {
-                Some(&(_, field_mark)) => mark = times(mark, field_mark),
+                Some(&(_, field_class)) => class = times(class, field_class),
                 None => return Err(self.refuse(at, Why::Malformed)),
             }
         }
-        Ok(mark)
+        Ok(class)
     }
 
     /// The fields at each step of the path `lvl.path`, the root's first.
@@ -1402,11 +1479,10 @@ impl<'k, 'a> Walk<'k, 'a> {
             return Err(self.refuse(at, Why::Malformed));
         };
         let ty = local.ty.clone();
-        let depth = scope.depth();
         let mut node = self.node(&ty, value)?;
         let mut shapes = Vec::with_capacity(path.len());
         for (step, &field) in path.iter().enumerate() {
-            let Some(shape) = self.shape(depth, &node, at)? else {
+            let Some(shape) = self.shape(scope, &node, at)? else {
                 return Err(self.refuse(at, Why::Malformed));
             };
             shapes.push(shape);
@@ -1461,31 +1537,40 @@ impl<'k, 'a> Walk<'k, 'a> {
         }
     }
 
-    /// The fields a path can reach from `node`, with their marks. In memory
-    /// those are the fields with a cell: not erased, of a type that mentions
-    /// no earlier field and has a size (`lang.md` 2.10, 3.3). `None` when the
-    /// node is no record.
-    fn shape(&mut self, depth: Lvl, node: &Node, at: Origin) -> Result<Option<Shape>, Refusal> {
+    /// The fields a path can reach from `node`, with their classes. Of a value
+    /// those are its fields, each at the class of its type under the fields
+    /// before it. In memory they are the fields with a cell: not erased, of a
+    /// type that mentions no earlier field and has a size (`lang.md` 2.10,
+    /// 3.3). `None` when the node is no record.
+    fn shape(&mut self, scope: &Scope, node: &Node, at: Origin) -> Result<Option<Shape>, Refusal> {
         match node {
-            Node::Value { ty, .. } => Ok(self.fields_of(ty, at)?.map(|(fields, _)| {
-                fields
-                    .iter()
-                    .zip(0u32..)
-                    .map(|(binder, number)| (number, binder.mark_shim()))
-                    .collect()
-            })),
+            Node::Value { ty, value } => {
+                let Some((fields, env)) = self.fields_of(ty, at)? else {
+                    return Ok(None);
+                };
+                let mut shape = Vec::with_capacity(fields.len());
+                let mut earlier = Vec::with_capacity(fields.len());
+                for (binder, number) in fields.iter().zip(0u32..) {
+                    let field_ty = eval(self.kernel, &env.extend(&earlier), binder.ty)?;
+                    shape.push((number, self.counting(&scope.typing, binder, &field_ty)?));
+                    earlier.push(eval::project(self.kernel, value, number, at)?);
+                }
+                Ok(Some(shape))
+            }
             Node::Memory { record } => {
                 let Some((fields, env)) = self.fields_of(record, at)? else {
                     return Ok(None);
                 };
                 let mut shape = Vec::new();
                 for (binder, number) in fields.iter().zip(0u32..) {
-                    if binder.mark_shim() == Mark::Erased || self.mentions(binder.ty, number, 0)? {
+                    if self.mentions(binder.ty, number, 0)? {
                         continue;
                     }
                     let ty = self.field_in_memory(&env, binder, number)?;
-                    if self.no_size(depth, &ty, &[])? != Some(true) {
-                        shape.push((number, binder.mark_shim()));
+                    let class = self.counting(&scope.typing, binder, &ty)?;
+                    if class != Class::Zero && !size::no_size(self.kernel, &scope.typing, &ty, &[])?
+                    {
+                        shape.push((number, class));
                     }
                 }
                 Ok(Some(shape))
@@ -1699,7 +1784,7 @@ impl<'k, 'a> Walk<'k, 'a> {
                     _ => self.type_of(scope, fun)?,
                 };
                 let fun_ty = whnf(self.kernel, &fun_ty)?;
-                let ValueKind::Pi(_, closure) = fun_ty.kind() else {
+                let ValueKind::Pi(_, closure, _) = fun_ty.kind() else {
                     return Err(self.refuse(at, Why::Malformed));
                 };
                 let mut values = Vec::with_capacity(args.len() as usize);
@@ -1723,14 +1808,7 @@ impl<'k, 'a> Walk<'k, 'a> {
                 };
                 let ty = eval(self.kernel, &env, data.ty)?;
                 let value = eval(self.kernel, &env, data.value)?;
-                let inner = scope.push(
-                    Local {
-                        ty,
-                        mark: Mark::Many,
-                        definition: Some(value),
-                    },
-                    None,
-                );
+                let inner = scope.push(ty, Some(value), Bound::Value(Class::Many));
                 self.type_of(&inner, data.body)
             }
             Term::Match(id) => {
@@ -1750,6 +1828,7 @@ mod tests {
     use super::*;
 
     const ALL: [Count; 3] = [Count::Zero, Count::One, Count::Many];
+    const CLASSES: [Class; 3] = [Class::Zero, Class::One, Class::Many];
 
     #[test]
     fn counts_add_as_the_table_of_multiplicities_says() {
@@ -1766,33 +1845,49 @@ mod tests {
     #[test]
     fn counts_multiply_as_the_table_of_multiplicities_says() {
         use Count::{Many, One, Zero};
-        let marks = [Mark::Erased, Mark::One, Mark::Many];
         // Row by row, the `x` table of `lang.md` 1.1, the count on the left.
         let table = [[Zero, Zero, Zero], [Zero, One, Many], [Zero, Many, Many]];
         for (count, row) in ALL.iter().zip(table) {
-            for (mark, product) in marks.iter().zip(row) {
-                assert_eq!(count.times(*mark), product, "{count:?} x {mark:?}");
+            for (class, product) in CLASSES.iter().zip(row) {
+                assert_eq!(count.times(*class), product, "{count:?} x {class:?}");
             }
         }
     }
 
     #[test]
-    fn a_count_fits_a_mark_as_the_rules_say() {
-        assert!(Count::Zero.fits(Mark::Erased));
-        assert!(!Count::One.fits(Mark::Erased));
-        assert!(Count::One.fits(Mark::One));
-        assert!(!Count::Zero.fits(Mark::One));
-        assert!(!Count::Many.fits(Mark::One));
+    fn a_count_fits_a_class_as_the_rules_say() {
+        assert!(Count::Zero.fits(Limit::of(Class::Zero)));
+        assert!(!Count::One.fits(Limit::of(Class::Zero)));
+        assert!(Count::One.fits(Limit::of(Class::One)));
+        assert!(!Count::Zero.fits(Limit::of(Class::One)));
+        assert!(!Count::Many.fits(Limit::of(Class::One)));
         for count in ALL {
-            assert!(count.fits(Mark::Many));
+            assert!(count.fits(Limit::of(Class::Many)));
         }
     }
 
     #[test]
-    fn marks_multiply_like_counts() {
-        assert_eq!(times(Mark::One, Mark::Many), Mark::Many);
-        assert_eq!(times(Mark::Many, Mark::Erased), Mark::Erased);
-        assert_eq!(times(Mark::One, Mark::One), Mark::One);
+    fn a_writer_is_used_once_or_not_at_all() {
+        assert!(Count::Zero.fits(Limit::AtMostOne));
+        assert!(Count::One.fits(Limit::AtMostOne));
+        assert!(!Count::Many.fits(Limit::AtMostOne));
+        let unused = Tree::Leaf(Uses::none(Origin(4)));
+        assert_eq!(misfit(&unused, Limit::AtMostOne, true), None);
+        assert_eq!(misfit(&unused, Limit::One, true), Some(Origin(4)));
+        let twice =
+            Tree::Leaf(Uses::once(Count::One, Origin(2)).add(Uses::once(Count::One, Origin(6))));
+        assert_eq!(misfit(&twice, Limit::AtMostOne, true), Some(Origin(6)));
+        // A field of a writer is written at most once too.
+        assert_eq!(Limit::AtMostOne.times(Class::One), Limit::AtMostOne);
+        assert_eq!(Limit::AtMostOne.times(Class::Many), Limit::Many);
+        assert_eq!(Limit::AtMostOne.times(Class::Zero), Limit::Zero);
+    }
+
+    #[test]
+    fn classes_multiply_like_counts() {
+        assert_eq!(times(Class::One, Class::Many), Class::Many);
+        assert_eq!(times(Class::Many, Class::Zero), Class::Zero);
+        assert_eq!(times(Class::One, Class::One), Class::One);
     }
 
     #[test]
@@ -1813,15 +1908,15 @@ mod tests {
         assert_eq!(joined.least, Count::Zero);
         assert_eq!(joined.most, Count::One);
         let leaf = Tree::Leaf(joined);
-        assert_eq!(misfit(&leaf, Mark::One, true), Some(Origin(9)));
+        assert_eq!(misfit(&leaf, Limit::One, true), Some(Origin(9)));
         // On a path that never returns the unused value is excused.
-        assert_eq!(misfit(&leaf, Mark::One, false), None);
-        assert_eq!(misfit(&leaf, Mark::Many, true), None);
+        assert_eq!(misfit(&leaf, Limit::One, false), None);
+        assert_eq!(misfit(&leaf, Limit::Many, true), None);
     }
 
     #[test]
-    fn a_whole_use_of_a_record_uses_each_field_at_its_own_mark() {
-        let shape = vec![(0, Mark::One), (1, Mark::Erased), (2, Mark::Many)];
+    fn a_whole_use_of_a_record_uses_each_field_at_its_own_class() {
+        let shape = vec![(0, Class::One), (1, Class::Zero), (2, Class::Many)];
         let mut tree = Tree::Leaf(Uses::none(Origin::CHECKER));
         assert!(add_at(
             &mut tree,
@@ -1847,7 +1942,8 @@ mod tests {
         // An erased field is not there at runtime, so the whole does not use it.
         assert_eq!(leaf(1), Some(Count::Zero));
         assert_eq!(leaf(2), Some(Count::Many));
-        assert_eq!(misfit(&tree, Mark::One, true), Some(Origin(4)));
+        assert_eq!(misfit(&tree, Limit::One, true), Some(Origin(4)));
+        assert_eq!(first_use(&tree), Some(Origin(4)));
     }
 
     #[test]
@@ -1860,7 +1956,7 @@ mod tests {
         ]);
         let mut joined = joined;
         let (returns, never) = joined.take(Lvl(0));
-        assert!(returns.is_some_and(|tree| misfit(&tree, Mark::One, true).is_none()));
+        assert!(returns.is_some_and(|tree| misfit(&tree, Limit::One, true).is_none()));
         assert!(never.is_none());
         // A `match` with no branch never returns at all.
         let stops = Flow::join(Vec::new());

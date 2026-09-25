@@ -228,7 +228,12 @@ fn structural(
         (V::Lam(telescope, closure), _) => eta(kernel, depth, telescope, closure, right, mode),
         (_, V::Lam(telescope, closure)) => eta(kernel, depth, telescope, closure, left, mode),
         (V::Tuple(one), V::Tuple(other)) => values(kernel, depth, one, other, mode),
-        (V::Pi(one, c), V::Pi(other, d)) => {
+        // Two function types are one only with the same class: `0 function`
+        // is no code and one with a `mut` parameter runs (`lang.md` 2.5).
+        (V::Pi(_, _, one_class), V::Pi(_, _, other_class)) if one_class != other_class => {
+            Ok(Answer::Different)
+        }
+        (V::Pi(one, c, _), V::Pi(other, d, _)) => {
             let (found, vars) = telescopes(kernel, depth, one, other, mode)?;
             if found != Answer::Equal {
                 return Ok(found);
@@ -238,10 +243,17 @@ fn structural(
             let other_result = open(kernel, d, &vars, Origin::CHECKER)?;
             compare(kernel, inner, &result, &other_result, mode)
         }
+        // A class written in front of a tuple type is part of the type, as the
+        // class of a function type is (`lang.md` 2.13).
+        (V::TupleTy(_, one_class), V::TupleTy(_, other_class)) if one_class != other_class => {
+            Ok(Answer::Different)
+        }
         (V::TupleTy(one, _), V::TupleTy(other, _)) => {
             Ok(telescopes(kernel, depth, one, other, mode)?.0)
         }
-        (V::Sort(one), V::Sort(other)) => {
+        // Two sorts are compared by level alone: the class of a sort selects
+        // types and is never a matter of conversion (`lang.md` 1.4).
+        (V::Sort(one, _), V::Sort(other, _)) => {
             if one != other {
                 kernel.cache.levels.push((*one, *other));
             }
@@ -320,7 +332,7 @@ fn telescopes(
     }
     let vars = fresh(depth, left.len());
     for (at, (a, b)) in left.iter().zip(&right).enumerate() {
-        if a.mark_shim() != b.mark_shim() || a.implicit != b.implicit {
+        if a.written != b.written || a.implicit != b.implicit || a.key != b.key {
             return Ok((Answer::Different, vars));
         }
         let earlier = vars.get(..at).unwrap_or(&[]);
@@ -621,6 +633,7 @@ mod tests {
     use super::*;
 
     use crate::testing::Program;
+    use lus_core::term::SortClass;
 
     #[test]
     fn literals_convert_by_value() {
@@ -638,8 +651,8 @@ mod tests {
         let program = Program::new();
         let mut kernel = program.kernel();
         let (a, b) = (kernel.levels.fresh(), kernel.levels.fresh());
-        let left = Value::new(ValueKind::Sort(a));
-        let right = Value::new(ValueKind::Sort(b));
+        let left = Value::new(ValueKind::Sort(a, SortClass::Any));
+        let right = Value::new(ValueKind::Sort(b, SortClass::Many));
         assert_eq!(conv(&mut kernel, Lvl(0), &left, &right), Ok(true));
         let found = kernel.levels.constraints();
         assert_eq!(found.len(), 2);
@@ -652,11 +665,11 @@ mod tests {
         let mut kernel = program.kernel();
         let (a, b) = (kernel.levels.fresh(), kernel.levels.fresh());
         let left = Value::new(ValueKind::Tuple(vec![
-            Value::new(ValueKind::Sort(a)),
+            Value::new(ValueKind::Sort(a, SortClass::Any)),
             Value::new(ValueKind::U64(1)),
         ]));
         let right = Value::new(ValueKind::Tuple(vec![
-            Value::new(ValueKind::Sort(b)),
+            Value::new(ValueKind::Sort(b, SortClass::Any)),
             Value::new(ValueKind::U64(2)),
         ]));
         assert_eq!(conv(&mut kernel, Lvl(0), &left, &right), Ok(false));

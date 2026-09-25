@@ -2,9 +2,9 @@
 //! hand. Each rule of typing has a term it accepts and one it refuses.
 
 use lus_core::check::CheckInfo;
-use lus_core::ids::{GlobalId, Lvl, Mark, Origin, TermId};
+use lus_core::ids::{Class, GlobalId, Lvl, Mark, Origin, TermId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{FixKind, JoinData, SortClass, Term, Unfold};
+use lus_core::term::{FixKind, JoinData, PiClass, SortClass, Term, Unfold, Written};
 use lus_core::testing::{Arm, Builder, Prelude};
 use lus_kernel::conv::conv;
 use lus_kernel::eval::{self, eval, whnf};
@@ -23,6 +23,7 @@ struct Fixture {
     p: Prelude,
     sub: GlobalId,
     half: GlobalId,
+    machine: GlobalId,
 }
 
 impl Fixture {
@@ -36,14 +37,19 @@ impl Fixture {
         let n = p.b.binder(Mark::Many, "n", nat);
         let one = p.b.pi(&[n], nat);
         let half = p.b.axiom("half", one);
-        let sort = p.b.sort();
+        let sort = p.b.sort_of(SortClass::Many);
         let machine =
             p.b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
         let builtins = p.b.signature.builtins_mut();
         builtins.sub = Some(sub);
         builtins.half = Some(half);
         builtins.u64_type = Some(machine);
-        Fixture { p, sub, half }
+        Fixture {
+            p,
+            sub,
+            half,
+            machine,
+        }
     }
 
     fn b(&mut self) -> &mut Builder {
@@ -52,6 +58,22 @@ impl Fixture {
 
     fn nat(&self) -> TermId {
         self.p.nat_ty
+    }
+
+    /// `u64`, the runtime data of a record in memory: a `Nat` is of class
+    /// `0` and occupies no cell (`lang.md` 2.10).
+    fn word(&mut self) -> TermId {
+        let machine = self.machine;
+        self.b().global(machine)
+    }
+
+    /// `Pair(u64, u64)`.
+    fn pair_of_words(&mut self) -> TermId {
+        let pair = self.p.pair;
+        let first = self.word();
+        let second = self.word();
+        let head = self.b().type_con(pair);
+        self.b().app(head, &[first, second])
     }
 
     /// `Pair(Nat, Nat)`.
@@ -645,7 +667,6 @@ fn a_variable_has_its_type_and_one_out_of_scope_is_malformed() {
     let ty = Value::new(ValueKind::U64(7));
     let cx = Context::new().push(Local {
         ty,
-        mark: Mark::Many,
         definition: None,
     });
     let found = type_of(&mut k, &cx, var);
@@ -695,12 +716,12 @@ fn a_type_former_is_a_function_to_its_sort() {
     let ty = type_of(&mut k, &Context::new(), applied).and_then(|ty| whnf(&mut k, &ty));
     assert!(matches!(
         ty.as_ref().map(Value::kind),
-        Ok(ValueKind::Sort(_))
+        Ok(ValueKind::Sort(..))
     ));
     let ty = type_of(&mut k, &Context::new(), bare);
     assert!(matches!(
         ty.as_ref().map(Value::kind),
-        Ok(ValueKind::Sort(_))
+        Ok(ValueKind::Sort(..))
     ));
     assert_eq!(
         why(type_of(&mut k, &Context::new(), short)),
@@ -748,7 +769,7 @@ fn a_sort_is_a_value_of_a_sort_above_it() {
     let ty = type_of(&mut k, &Context::new(), sort);
     assert!(matches!(
         ty.as_ref().map(Value::kind),
-        Ok(ValueKind::Sort(_))
+        Ok(ValueKind::Sort(..))
     ));
     let strict: Vec<bool> = k
         .levels
@@ -773,7 +794,7 @@ fn a_function_type_is_a_type_over_types() {
     let ty = type_of(&mut k, &Context::new(), good).and_then(|ty| whnf(&mut k, &ty));
     assert!(matches!(
         ty.as_ref().map(Value::kind),
-        Ok(ValueKind::Sort(_))
+        Ok(ValueKind::Sort(..))
     ));
     // The level of the `Pi` is above the level of each part.
     assert!(k.levels.constraints().iter().all(|c| !c.strict));
@@ -899,26 +920,21 @@ fn a_let_checks_its_value_and_defines_its_binder() {
 }
 
 #[test]
-fn a_let_the_table_of_marks_does_not_list_is_malformed() {
+fn a_let_is_typed_by_the_class_of_its_type_and_no_table() {
     let mut f = Fixture::new();
     let nat = f.nat();
     let two = f.b().nat_lit(2);
     let var = f.b().var(0);
-    let listed = f.b().let_in("x", nat, two, var);
+    let first = f.b().let_in("x", nat, two, var);
     let three = f.b().nat_lit(3);
     let var = f.b().var(0);
-    let unlisted = f.b().let_in("y", nat, three, var);
-    // Only the first binding has an entry.
-    let info = CheckInfo {
-        let_marks: vec![Mark::Many],
-        ..CheckInfo::default()
-    };
+    let second = f.b().let_in("y", nat, three, var);
+    // A binding has the class of its type (`lang.md` 1.2), so no table of
+    // marks is read, and one that lists nothing changes nothing.
+    let info = CheckInfo::default();
     let mut k = kernel(&f.p.b, &info);
-    assert!(has_type(&mut k, listed, nat));
-    assert_eq!(
-        why(type_of(&mut k, &Context::new(), unlisted)),
-        Some(Why::Malformed)
-    );
+    assert!(has_type(&mut k, first, nat));
+    assert!(has_type(&mut k, second, nat));
 }
 
 #[test]
@@ -936,7 +952,7 @@ fn a_tuple_type_is_a_type_over_types() {
     let ty = type_of(&mut k, &Context::new(), good).and_then(|ty| whnf(&mut k, &ty));
     assert!(matches!(
         ty.as_ref().map(Value::kind),
-        Ok(ValueKind::Sort(_))
+        Ok(ValueKind::Sort(..))
     ));
     assert_eq!(
         why(type_of(&mut k, &Context::new(), bad)),
@@ -1129,7 +1145,6 @@ fn a_decided_hole_has_its_goal_and_the_goal_is_closed() {
     // A goal is closed even under locals.
     let cx = Context::new().push(Local {
         ty: Value::new(ValueKind::U64(0)),
-        mark: Mark::Erased,
         definition: None,
     });
     assert_eq!(why(type_of(&mut k, &cx, bad)), Some(Why::Malformed));
@@ -1217,22 +1232,22 @@ impl Memory {
     }
 }
 
-/// `function (* p: Ptr(Pair(Nat, Nat)), 1 perm: CellPerm(Pair(Nat, Nat), p,
+/// `function (p: Ptr(Pair(u64, u64)), perm: CellPerm(Pair(u64, u64), p,
 /// uninit, whole)) -> result`, declared as a global with `body`.
 fn over_a_cell(
     f: &mut Fixture,
     m: &Memory,
     body: impl FnOnce(&mut Fixture, &Memory) -> (TermId, TermId),
 ) -> GlobalId {
-    let record = f.pair_of_nats();
+    let record = f.pair_of_words();
     let ptr_ty = m.ptr_of(f, record);
     let p = f.b().binder(Mark::Many, "p", ptr_ty);
-    let record = f.pair_of_nats();
+    let record = f.pair_of_words();
     let p_var = f.b().var(0);
     let state = m.uninit(f, record);
-    let record = f.pair_of_nats();
+    let record = f.pair_of_words();
     let perm_ty = m.perm(f, record, p_var, state);
-    let perm = f.b().binder(Mark::One, "perm", perm_ty);
+    let perm = f.b().binder(Mark::Many, "perm", perm_ty);
     let (body, result) = body(f, m);
     let lam = f.b().lam(&[p, perm], body);
     let ty = f.b().pi(&[p, perm], result);
@@ -1243,26 +1258,26 @@ fn over_a_cell(
 fn a_path_on_a_permission_is_the_permission_over_the_field() {
     let mut f = Fixture::new();
     let m = memory(&mut f);
-    // Under [p, perm]: perm.first : CellPerm(Nat, p.first, uninit, whole).
+    // Under [p, perm]: perm.first : CellPerm(u64, p.first, uninit, whole).
     let global = over_a_cell(&mut f, &m, |f, m| {
         let perm = f.b().var(0);
         let body = f.b().proj(perm, 0, "first");
-        let nat = f.nat();
+        let nat = f.word();
         let p = f.b().var(1);
         let field_ptr = f.b().proj(p, 0, "first");
         let state = m.uninit(f, nat);
-        let nat = f.nat();
+        let nat = f.word();
         let result = m.perm(f, nat, field_ptr, state);
         (body, result)
     });
     let wrong = over_a_cell(&mut f, &m, |f, m| {
         let perm = f.b().var(0);
         let body = f.b().proj(perm, 0, "first");
-        let nat = f.nat();
+        let nat = f.word();
         let p = f.b().var(1);
         let field_ptr = f.b().proj(p, 1, "second");
         let state = m.uninit(f, nat);
-        let nat = f.nat();
+        let nat = f.word();
         let result = m.perm(f, nat, field_ptr, state);
         (body, result)
     });
@@ -1275,9 +1290,9 @@ fn a_path_on_a_permission_is_the_permission_over_the_field() {
 /// The `Join` of the permissions over the two fields of `perm`, which stand
 /// for the cells 0 and 1: in that order, or swapped.
 fn join_of_fields(f: &mut Fixture, m: &Memory, swapped: bool) -> TermId {
-    let record = f.pair_of_nats();
+    let record = f.pair_of_words();
     let p = f.b().var(1);
-    let record_again = f.pair_of_nats();
+    let record_again = f.pair_of_words();
     let state = m.uninit(f, record_again);
     let perm = f.b().var(0);
     let first = f.b().proj(perm, 0, "first");
@@ -1304,9 +1319,9 @@ fn a_join_is_the_permission_over_the_record() {
     let mut f = Fixture::new();
     let m = memory(&mut f);
     let result = |f: &mut Fixture, m: &Memory| {
-        let record = f.pair_of_nats();
+        let record = f.pair_of_words();
         let p = f.b().var(1);
-        let record_again = f.pair_of_nats();
+        let record_again = f.pair_of_words();
         let state = m.uninit(f, record_again);
         m.perm(f, record, p, state)
     };
@@ -1492,7 +1507,7 @@ fn a_constructor_takes_the_parameters_of_its_type_as_implicit() {
     let Ok(ty) = ty else {
         panic!("the constructor has a type");
     };
-    let ValueKind::Pi(telescope, _) = ty.kind() else {
+    let ValueKind::Pi(telescope, _, _) = ty.kind() else {
         panic!("the type of `pair` is a function type");
     };
     let found: Vec<(Mark, bool)> = eval::binders(&k, telescope, Origin::CHECKER)
@@ -1782,4 +1797,104 @@ fn nat_of_a_call_whose_value_is_a_machine_literal_is_that_literal() {
     let info = CheckInfo::default();
     let mut k = kernel(&f.p.b, &info);
     assert!(convertible(&mut k, term, expected));
+}
+
+// ---- classes -----------------------------------------------------------------------
+
+#[test]
+fn two_function_types_convert_only_with_one_class() {
+    let mut f = Fixture::new();
+    let word = f.word();
+    let x = f.b().binder(Mark::Many, "x", word);
+    let computed = f.b().pi(&[x], word);
+    let again = f.b().pi(&[x], word);
+    let zero = f.b().pi_of(&[x], word, PiClass::Zero);
+    let runs = f.b().pi_of(&[x], word, PiClass::Runs);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(convertible(&mut k, computed, again));
+    assert!(!convertible(&mut k, computed, zero));
+    assert!(!convertible(&mut k, zero, runs));
+}
+
+#[test]
+fn two_tuple_types_convert_only_with_one_written_class() {
+    let mut f = Fixture::new();
+    let word = f.word();
+    let a = f.b().binder(Mark::Many, "a", word);
+    let computed = f.b().tuple_ty(&[a]);
+    let again = f.b().tuple_ty(&[a]);
+    let written = f.b().tuple_ty_of(&[a], Some(Class::One));
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(convertible(&mut k, computed, again));
+    assert!(!convertible(&mut k, computed, written));
+}
+
+#[test]
+fn two_sorts_convert_whatever_their_classes() {
+    // A class on `Type` selects types and is never a matter of conversion
+    // (`lang.md` 1.4).
+    let mut f = Fixture::new();
+    let any = f.b().sort();
+    let copyable = f.b().sort_of(SortClass::Many);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(convertible(&mut k, any, copyable));
+}
+
+#[test]
+fn two_binders_that_differ_in_what_is_written_are_different() {
+    let mut f = Fixture::new();
+    let word = f.word();
+    let plain = f.b().written(Written::None, "x", word);
+    let once = f.b().written(Written::Once, "x", word);
+    let ghost = f.b().written(Written::Ghost, "x", word);
+    let with_plain = f.b().pi(&[plain], word);
+    let with_once = f.b().pi(&[once], word);
+    let with_ghost = f.b().pi(&[ghost], word);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(!convertible(&mut k, with_plain, with_once));
+    assert!(!convertible(&mut k, with_plain, with_ghost));
+}
+
+#[test]
+fn a_lambda_has_the_class_of_the_function_type_it_is_checked_against() {
+    // `function (x) { x }` against `0 function (x: u64) -> u64`: the class
+    // of a function written in place is said where it is expected.
+    let mut f = Fixture::new();
+    let word = f.word();
+    let x = f.b().binder(Mark::Many, "x", word);
+    let body = f.b().var(0);
+    let lambda = f.b().lam(&[x], body);
+    let zero = f.b().pi_of(&[x], word, PiClass::Zero);
+    let computed = f.b().pi(&[x], word);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(has_type(&mut k, lambda, zero));
+    assert!(has_type(&mut k, lambda, computed));
+}
+
+#[test]
+fn a_type_given_for_a_marked_sort_has_its_class() {
+    // `u64` is a member of `* Type` and of `1 Type`, `Nat` of `0 Type` and
+    // not of `* Type`, though conversion says `Type` for each (`lang.md`
+    // 1.4).
+    let mut f = Fixture::new();
+    let word = f.word();
+    let nat = f.nat();
+    let many = f.b().sort_of(SortClass::Many);
+    let one = f.b().sort_of(SortClass::One);
+    let zero = f.b().sort_of(SortClass::Zero);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(has_type(&mut k, word, many));
+    assert!(has_type(&mut k, word, one));
+    assert!(!has_type(&mut k, word, zero));
+    assert!(has_type(&mut k, nat, zero));
+    assert!(!has_type(&mut k, nat, many));
+    let expected = eval(&mut k, &Env::new(), many);
+    let refused = expected.and_then(|expected| check(&mut k, &Context::new(), nat, &expected));
+    assert_eq!(why(refused), Some(Why::Class));
 }

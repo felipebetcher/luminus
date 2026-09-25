@@ -1,6 +1,6 @@
 //! The kernel: a second checker over the core. It takes the core terms and
-//! the answers the checker gave about them (marks, erased definitions, what
-//! may not end, positive parameters, the branches of every `match`, the
+//! the answers the checker gave about them (erased definitions, what may
+//! not end, positive parameters, the branches of every `match`, the
 //! evidence of every decided hole) and says yes or no. It infers nothing.
 //!
 //! It is trusted after the checker, and it shares no code with the checker's
@@ -11,6 +11,7 @@
 #![forbid(unsafe_code)]
 
 pub mod arith;
+pub mod class;
 pub mod conv;
 pub mod ending;
 pub mod eval;
@@ -96,18 +97,29 @@ pub enum Why {
     /// The table of what may not end is wrong at this entry, or an opaque
     /// loop stands in a definition the table says ends (`lang.md` 2.8).
     Ending(GlobalId),
-    /// The uses of a binder do not fit its mark (`lang.md` 1.1, 2.10).
+    /// The uses of a binder do not fit the class of its type (`lang.md` 1.1,
+    /// 2.10).
     Marks,
-    /// An erased definition, or an axiom that runtime code may not call, is
-    /// mentioned in a runtime position (`lang.md` 1.3, 2.2). A `0` binder used
-    /// at runtime is `Why::Marks`.
+    /// An erased definition, or a `0 function` that runtime code may not call,
+    /// is mentioned in a runtime position, or a `0 function` stands there as a
+    /// value (`lang.md` 1.2, 2.2). A `0` binder used at
+    /// runtime is `Why::Marks`.
     ErasedUse,
     /// A `match` at runtime takes apart an erased value, and rule 5 of
     /// `lang.md` 1.3 does not allow it.
     ErasedMatch,
-    /// A definition the table calls erased has a runtime parameter or may not
-    /// end (`lang.md` 1.3, 2.8).
+    /// The table calls a definition erased when the class of its type says it
+    /// runs, or the other way round, or calls erased a definition that may
+    /// not end (`lang.md` 1.2, 2.8).
     Erased,
+    /// A class written in the core does not fit the type it stands on: `1 T`
+    /// on a type that is not copyable, `* type` over an owned field, a type
+    /// given for `c Type` that is not of class `c`, or a function type said
+    /// to run with no `mut` parameter (`lang.md` 1.2, 1.3, 2.4, 2.5).
+    Class,
+    /// A lambda or a local function mentions at runtime a variable of class
+    /// `1` or `*` bound outside it (`lang.md` 2.5).
+    Capture,
 }
 
 impl fmt::Display for Why {
@@ -129,12 +141,14 @@ impl fmt::Display for Why {
             Why::Positivity { .. } => "a type is mentioned where it is not strictly positive",
             Why::Recursion => "a recursive call or a loop call breaks the rules of recursion",
             Why::Ending(_) => "the table of what may not end is wrong for this definition",
-            Why::Marks => "the uses of a binder do not fit its mark",
+            Why::Marks => "the uses of a binder do not fit the class of its type",
             Why::ErasedUse => "something erased is used at runtime",
             Why::ErasedMatch => "a match at runtime takes apart an erased value",
             Why::Erased => {
-                "a definition the table calls erased has a runtime parameter or may not end"
+                "the table of erased definitions does not follow the class of this definition"
             }
+            Why::Class => "a class written on a type does not fit the type",
+            Why::Capture => "a function mentions a runtime variable from outside it",
         };
         out.write_str(text)
     }
@@ -157,6 +171,10 @@ pub struct Kernel<'a> {
     pub cache: eval::Cache,
     /// The global being checked, which every refusal names.
     pub global: GlobalId,
+    /// The class of each type former as a formula over its parameters, for
+    /// the formers asked about so far. It reads the signature only, which the
+    /// kernel never changes, so it holds for the whole run.
+    pub formulas: class::Formulas,
     /// What typing learned in each branch of a `match`: the locals the
     /// branch defines, by the body of the branch and the depth of the context
     /// it stands in. The rules of recursion read it, since an equation of
@@ -179,6 +197,7 @@ impl<'a> Kernel<'a> {
             levels: level::Graph::new(),
             cache: eval::Cache::new(),
             global: GlobalId::new(0),
+            formulas: BTreeMap::new(),
             refinements: BTreeMap::new(),
         }
     }
@@ -206,7 +225,8 @@ impl<'a> Kernel<'a> {
 /// the kernel says yes.
 ///
 /// Each global goes through typing (with its `match`es, holes and joins, and
-/// the type former it is bound to), then positivity and ending, then marks,
+/// the type former it is bound to, whose class is checked there), then
+/// positivity and ending, then the uses of every binder by class,
 /// and stops at its first refusal. Typing runs over every global before the
 /// rest, since the rules of recursion of a cycle read what typing learned in
 /// the branches of each of its members. The levels of the whole program are
@@ -524,6 +544,8 @@ mod tests {
             Why::ErasedUse,
             Why::ErasedMatch,
             Why::Erased,
+            Why::Class,
+            Why::Capture,
         ];
         let mut counted = 0;
         for why in &all {
@@ -547,10 +569,12 @@ mod tests {
                 | Why::Marks
                 | Why::ErasedUse
                 | Why::ErasedMatch
-                | Why::Erased => 1,
+                | Why::Erased
+                | Why::Class
+                | Why::Capture => 1,
             };
         }
-        assert_eq!(counted, 20);
+        assert_eq!(counted, 22);
         all
     }
 

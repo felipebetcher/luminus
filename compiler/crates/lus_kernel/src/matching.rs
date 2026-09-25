@@ -240,7 +240,6 @@ fn ctor_branch(
         let lvl = Lvl(depth.0.saturating_add(count(at_field)));
         inner = inner.push(Local {
             ty,
-            mark: binder.mark_shim(),
             definition: map.get(&lvl).cloned(),
         });
     }
@@ -285,7 +284,6 @@ fn tuple_match(
         let ty = eval::substitute(kernel, &ty, &map)?;
         inner = inner.push(Local {
             ty,
-            mark: binder.mark_shim(),
             definition: None,
         });
     }
@@ -361,11 +359,7 @@ fn refine(
             (None, Some(value)) => Some(eval::substitute(kernel, value, map)?),
             (None, None) => None,
         };
-        refined = refined.push(Local {
-            ty,
-            mark: local.mark,
-            definition,
-        });
+        refined = refined.push(Local { ty, definition });
     }
     Ok(refined)
 }
@@ -621,11 +615,11 @@ pub(crate) fn mentions(value: &Value, lvl: Lvl) -> bool {
                     ValueKind::Global(_, spine) | ValueKind::Decided(_, spine) => {
                         push_spine(&mut stack, spine);
                     }
-                    ValueKind::Sort(_)
+                    ValueKind::Sort(..)
                     | ValueKind::Nat(_)
                     | ValueKind::U64(_)
                     | ValueKind::Str(_) => {}
-                    ValueKind::Pi(telescope, closure) | ValueKind::Lam(telescope, closure) => {
+                    ValueKind::Pi(telescope, closure, _) | ValueKind::Lam(telescope, closure) => {
                         stack.push(Item::Env(telescope.env.clone()));
                         push_closure(&mut stack, closure);
                     }

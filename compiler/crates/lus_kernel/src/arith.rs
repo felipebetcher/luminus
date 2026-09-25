@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_core::arith::linear::Linear;
-use lus_core::ids::{DecidedId, Lvl, Mark, Origin};
+use lus_core::ids::{DecidedId, Lvl, Origin};
 use lus_core::store::{Evidence, LexCase};
 use num_bigint::{BigInt, BigUint};
 
@@ -65,6 +65,7 @@ pub fn check_evidence_at(
     known.extend(opened.erased);
     let scope = Scope {
         depth: opened.cx.depth(),
+        cx: opened.cx.clone(),
         hypotheses,
         known,
         at,
@@ -76,6 +77,8 @@ pub fn check_evidence_at(
 struct Scope {
     /// How many locals the goal stands under.
     depth: Lvl,
+    /// Those locals, which the size judgment reads the classes of.
+    cx: Context,
     /// The type of each hypothesis, in the order the certificate numbers
     /// them.
     hypotheses: Vec<Value>,
@@ -122,7 +125,7 @@ fn open_goal(
             break;
         }
         let normal = whnf(kernel, &conclusion)?;
-        let ValueKind::Pi(telescope, closure) = normal.kind() else {
+        let ValueKind::Pi(telescope, closure, _) = normal.kind() else {
             if given.is_some() {
                 return Err(kernel.refuse(at, Why::Arity));
             }
@@ -143,15 +146,11 @@ fn open_goal(
         for (number, binder) in list.iter().enumerate() {
             let before = vars.get(..number).unwrap_or(&[]);
             let ty = binder_type(kernel, telescope, binder, before)?;
-            if binder.mark_shim() == Mark::Erased {
+            if size::is_erased(kernel, &inner, binder, &ty)? {
                 erased.push(ty.clone());
             }
             let definition = defining.then(|| vars.get(number).cloned()).flatten();
-            inner = inner.push(Local {
-                ty,
-                mark: binder.mark_shim(),
-                definition,
-            });
+            inner = inner.push(Local { ty, definition });
         }
         // The first list of binders is the locals of the hole; any list
         // after it is the parameters of a goal of function type.
@@ -172,7 +171,7 @@ fn open_goal(
 /// The premise `P` when `ty` is a function type from `P` to a type with no
 /// constructor, which is what `Not(P)` computes to.
 fn negation(kernel: &mut Kernel, ty: &Value) -> Result<Option<Value>, Refusal> {
-    let ValueKind::Pi(telescope, closure) = ty.kind() else {
+    let ValueKind::Pi(telescope, closure, _) = ty.kind() else {
         return Ok(None);
     };
     let list = binders(kernel, telescope, Origin::CHECKER)?;
@@ -238,7 +237,7 @@ fn prove_goal(
             let Some(of) = size::no_size_of(kernel, goal)? else {
                 return Err(refused);
             };
-            if size::no_size(kernel, scope.depth, &of, &scope.known)? {
+            if size::no_size(kernel, &scope.cx, &of, &scope.known)? {
                 Ok(())
             } else {
                 Err(refused)

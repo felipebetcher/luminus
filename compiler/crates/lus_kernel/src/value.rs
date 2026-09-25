@@ -4,8 +4,9 @@
 
 use std::rc::Rc;
 
-use lus_core::ids::{CtorId, DecidedId, FixId, GlobalId, Ix, Lvl, MatchId, Name, StrId};
+use lus_core::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, Lvl, MatchId, StrId};
 use lus_core::ids::{TelescopeId, TermId, TypeConId};
+use lus_core::term::{PiClass, SortClass};
 use num_bigint::BigUint;
 
 use crate::level::Level;
@@ -56,14 +57,17 @@ pub enum ValueKind {
     /// A global with no body, an opaque one, or a transparent one not unfolded
     /// yet, with the eliminations waiting on it.
     Global(GlobalId, Spine),
-    /// `Type` at a node of the kernel's level graph.
-    Sort(Level),
-    /// A function type: its binders, and the result under all of them.
-    Pi(Telescope, Closure),
+    /// `Type` at a node of the kernel's level graph, with the types it admits
+    /// by their class (`lang.md` 1.4).
+    Sort(Level, SortClass),
+    /// A function type: its binders, the result under all of them, and how
+    /// it has its class (`lang.md` 2.5).
+    Pi(Telescope, Closure, PiClass),
     /// A function: its binders, and the body under all of them.
     Lam(Telescope, Closure),
-    /// A tuple type, with its self name when it has one (`lang.md` 2.13).
-    TupleTy(Telescope, Option<Name>),
+    /// A tuple type, with the class written in front of it when one was
+    /// (`lang.md` 2.13).
+    TupleTy(Telescope, Option<Class>),
     /// A tuple, every field, the erased ones too. Its type is not kept: the
     /// kernel typed it already.
     Tuple(Vec<Value>),

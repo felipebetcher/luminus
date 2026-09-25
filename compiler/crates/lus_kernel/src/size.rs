@@ -1,33 +1,53 @@
 //! Whether a type has a size (`lang.md` 3.3), and the `Join` that reads a
 //! record in a cell as its fields in cells (2.10). A field occupies a cell
-//! when it is not erased and its type has a size, so the `cells` of a `Join`
-//! are checked with the same judgment.
+//! when its class is not `0` and its type has a size, so the `cells` of a
+//! `Join` are checked with the same judgment.
 
 use std::collections::BTreeMap;
 
-use lus_core::ids::{CtorId, JoinId, Lvl, Mark, Origin, TypeConId};
+use lus_core::ids::{Class, CtorId, GlobalId, JoinId, Lvl, Origin, TypeConId};
 use lus_core::signature::GlobalKind;
 use lus_core::term::Binder;
 
 use crate::eval::{self, binders, enter, eval, fresh, leave, open, whnf};
 use crate::matching::{self, Unified};
-use crate::typing::{self, Context};
+use crate::typing::{self, Context, Local};
 use crate::value::{Elim, Env, Value, ValueKind};
-use crate::{Kernel, Refusal, Why};
+use crate::{Kernel, Refusal, Why, class};
 
-/// True when the type `ty`, under `depth` variables, has no size by the
+/// True when the type `ty`, under the locals of `cx`, has no size by the
 /// judgment of `lang.md` 3.3. `known` are the facts in scope that say a type
 /// has none: each is the type of such a fact, `NoSize(T)`, or a function type
 /// whose result is `NoSize(S)`, which covers every type its parameters make
 /// from `S`.
 pub fn no_size(
     kernel: &mut Kernel,
-    depth: Lvl,
+    cx: &Context,
     ty: &Value,
     known: &[Value],
 ) -> Result<bool, Refusal> {
     let mut assumed = Vec::new();
-    judge(kernel, depth, ty, known, &mut assumed)
+    judge(kernel, cx, ty, known, &mut assumed)
+}
+
+/// True when a declared type has a size: it is one of the types whose layout
+/// the backend gives, `u64` and `Ptr` (`lang.md` 2.2, 3.3). Every other declared
+/// type is a token or an opaque type, with no bytes the program handles.
+pub fn in_table(kernel: &Kernel, id: GlobalId) -> bool {
+    let builtins = kernel.signature.builtins();
+    builtins.u64_type == Some(id) || builtins.ptr == Some(id)
+}
+
+/// True when a field or a binder of type `ty`, with `written` at the head of
+/// its type, is not in the program that runs: its class is `0`
+/// (`lang.md` 1.1).
+pub fn is_erased(
+    kernel: &mut Kernel,
+    cx: &Context,
+    binder: &Binder,
+    ty: &Value,
+) -> Result<bool, Refusal> {
+    Ok(class::counting(kernel, cx, binder.written, ty)? == Class::Zero)
 }
 
 /// A type former being looked at, with the parameters that make `Self`: the
@@ -40,59 +60,65 @@ struct Assumed {
 
 fn judge(
     kernel: &mut Kernel,
-    depth: Lvl,
+    cx: &Context,
     ty: &Value,
     known: &[Value],
     assumed: &mut Vec<Assumed>,
 ) -> Result<bool, Refusal> {
     enter(kernel, Origin::CHECKER)?;
-    let found = judge_type(kernel, depth, ty, known, assumed);
+    let found = judge_type(kernel, cx, ty, known, assumed);
     leave(kernel);
     found
 }
 
 fn judge_type(
     kernel: &mut Kernel,
-    depth: Lvl,
+    cx: &Context,
     ty: &Value,
     known: &[Value],
     assumed: &mut Vec<Assumed>,
 ) -> Result<bool, Refusal> {
+    let depth = cx.depth();
     let normal = whnf(kernel, ty)?;
     let by_rules = match normal.kind() {
-        // A type declared with `axiom` has no size, and one declared with
-        // `extern` has one: the global itself, or applied to arguments. A
-        // value stuck on a `match` or a projection of it is not a type so
-        // declared, and a definition that stays stuck says nothing.
+        // A declared type has a size when it is in the backend's table, and
+        // none otherwise: the global itself, or applied to arguments
+        // (`lang.md` 2.2, 3.3). A value stuck on a `match` or a projection of it
+        // is not a type so declared, and a definition that stays stuck says
+        // nothing.
         ValueKind::Global(id, spine) if spine.iter().all(|elim| matches!(elim, Elim::App(_))) => {
             match kernel.signature.global(*id).map(|decl| decl.kind) {
-                Some(GlobalKind::Axiom) => Some(true),
-                Some(GlobalKind::Extern) => Some(false),
+                Some(GlobalKind::Axiom | GlobalKind::Extern) => Some(!in_table(kernel, *id)),
                 Some(GlobalKind::Def) | None => None,
             }
         }
         // A type is erased, so a type of types occupies nothing.
-        ValueKind::Sort(_) => Some(true),
+        ValueKind::Sort(..) => Some(true),
         ValueKind::Pi(..) => Some(false),
         ValueKind::TupleTy(telescope, _) => {
             let list = binders(kernel, telescope, Origin::CHECKER)?;
             let fields = fresh(depth, list.len());
-            let inner = deeper(depth, list.len());
+            let mut inner = cx.clone();
             let mut none = true;
             for (at, binder) in list.iter().enumerate() {
-                if binder.mark_shim() == Mark::Erased {
-                    continue;
-                }
                 let before = fields.get(..at).unwrap_or(&[]);
                 let field = eval::binder_type(kernel, telescope, binder, before)?;
-                if !judge(kernel, inner, &field, known, assumed)? {
+                let erased = is_erased(kernel, &inner, binder, &field)?;
+                inner = inner.push(Local {
+                    ty: field.clone(),
+                    definition: None,
+                });
+                if erased {
+                    continue;
+                }
+                if !judge(kernel, &inner, &field, known, assumed)? {
                     none = false;
                     break;
                 }
             }
             Some(none)
         }
-        ValueKind::TypeCon(id, args) => type_con(kernel, depth, *id, args, known, assumed)?,
+        ValueKind::TypeCon(id, args) => type_con(kernel, cx, *id, args, known, assumed)?,
         _ => None,
     };
     if by_rules == Some(true) {
@@ -111,13 +137,14 @@ fn judge_type(
 /// result types that unify. `None` when the former is short of arguments.
 fn type_con(
     kernel: &mut Kernel,
-    depth: Lvl,
+    cx: &Context,
     id: TypeConId,
     args: &[Value],
     known: &[Value],
     assumed: &mut Vec<Assumed>,
 ) -> Result<Option<bool>, Refusal> {
     let store = kernel.store;
+    let depth = cx.depth();
     let Some(decl) = kernel.signature.type_con(id) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
@@ -146,31 +173,37 @@ fn type_con(
         type_con: id,
         params: key,
     });
-    let answer = type_con_rule(kernel, depth, &params, &ctors, known, assumed);
+    let answer = type_con_rule(kernel, cx, &params, &ctors, known, assumed);
     assumed.pop();
     answer.map(Some)
 }
 
 fn type_con_rule(
     kernel: &mut Kernel,
-    depth: Lvl,
+    cx: &Context,
     params: &[Value],
     ctors: &[CtorId],
     known: &[Value],
     assumed: &mut Vec<Assumed>,
 ) -> Result<bool, Refusal> {
+    let depth = cx.depth();
     let env = Env::new().extend(params);
     for &ctor in ctors {
         let list = ctor_fields(kernel, ctor)?;
         let fields = fresh(depth, list.len());
-        let inner = deeper(depth, list.len());
+        let mut inner = cx.clone();
         for (at, binder) in list.iter().enumerate() {
-            if binder.mark_shim() == Mark::Erased {
-                continue;
-            }
             let before = fields.get(..at).unwrap_or(&[]);
             let field = eval(kernel, &env.extend(before), binder.ty)?;
-            if !judge(kernel, inner, &field, known, assumed)? {
+            let erased = is_erased(kernel, &inner, binder, &field)?;
+            inner = inner.push(Local {
+                ty: field.clone(),
+                definition: None,
+            });
+            if erased {
+                continue;
+            }
+            if !judge(kernel, &inner, &field, known, assumed)? {
                 return Ok(false);
             }
         }
@@ -220,12 +253,12 @@ fn may_unify(
 fn of_types(kernel: &mut Kernel, depth: Lvl, ty: &Value) -> Result<bool, Refusal> {
     let ty = whnf(kernel, ty)?;
     match ty.kind() {
-        ValueKind::Sort(_) => Ok(true),
-        ValueKind::Pi(telescope, closure) => {
+        ValueKind::Sort(..) => Ok(true),
+        ValueKind::Pi(telescope, closure, _) => {
             let count = binders(kernel, telescope, Origin::CHECKER)?.len();
             let result = open(kernel, closure, &fresh(depth, count), Origin::CHECKER)?;
             let result = whnf(kernel, &result)?;
-            Ok(matches!(result.kind(), ValueKind::Sort(_)))
+            Ok(matches!(result.kind(), ValueKind::Sort(..)))
         }
         _ => Ok(false),
     }
@@ -269,13 +302,6 @@ fn ctor_fields(kernel: &Kernel, ctor: CtorId) -> Result<Vec<Binder>, Refusal> {
     }
 }
 
-/// The level `count` variables below `depth`.
-fn deeper(depth: Lvl, count: usize) -> Lvl {
-    Lvl(depth
-        .0
-        .saturating_add(u32::try_from(count).unwrap_or(u32::MAX)))
-}
-
 // ---- the facts in scope ---------------------------------------------------------
 
 /// True when one of `known` says `ty` has no size: a fact `NoSize(T)` with `T`
@@ -291,7 +317,7 @@ fn covered(kernel: &mut Kernel, depth: Lvl, ty: &Value, known: &[Value]) -> Resu
             continue;
         }
         let fact = whnf(kernel, fact)?;
-        let ValueKind::Pi(telescope, closure) = fact.kind() else {
+        let ValueKind::Pi(telescope, closure, _) = fact.kind() else {
             continue;
         };
         let count = binders(kernel, telescope, Origin::CHECKER)?.len();
@@ -331,7 +357,7 @@ pub fn is_hypothesis(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
             return Ok(true);
         }
         let normal = whnf(kernel, &at)?;
-        let ValueKind::Pi(telescope, closure) = normal.kind() else {
+        let ValueKind::Pi(telescope, closure, _) = normal.kind() else {
             return Ok(false);
         };
         let count = binders(kernel, telescope, Origin::CHECKER)?.len();
@@ -480,28 +506,30 @@ fn spines(
 // ---- the cells of a record ------------------------------------------------------
 
 /// The fields of the record `record` that occupy a cell, in order: the ones
-/// that are not erased and whose type has a size (`lang.md` 2.10, 3.3). A
+/// whose class is not `0` and whose type has a size (`lang.md` 2.10, 3.3). A
 /// record is a tuple type or a type of one constructor that refines no
 /// index; anything else is `Why::Malformed` at `at`.
 pub fn cells(
     kernel: &mut Kernel,
-    depth: Lvl,
+    cx: &Context,
     record: &Value,
     at: Origin,
 ) -> Result<Vec<u32>, Refusal> {
     let shape = Record::of(kernel, record, at)?;
-    let values = fresh(depth, shape.fields.len());
-    let inner = deeper(depth, shape.fields.len());
+    let values = fresh(cx.depth(), shape.fields.len());
+    let mut inner = cx.clone();
     let mut found = Vec::new();
     for (number, binder) in shape.fields.iter().enumerate() {
-        if binder.mark_shim() == Mark::Erased {
-            continue;
-        }
         let before = values.get(..number).unwrap_or(&[]);
         let ty = eval(kernel, &shape.env.extend(before), binder.ty)?;
+        let erased = is_erased(kernel, &inner, binder, &ty)?;
+        inner = inner.push(Local {
+            ty: ty.clone(),
+            definition: None,
+        });
         // The size of a cell is read from the type alone: no fact of the
         // scope makes a field occupy nothing in memory.
-        if !no_size(kernel, inner, &ty, &[])? {
+        if !erased && !no_size(kernel, &inner, &ty, &[])? {
             found.push(u32::try_from(number).unwrap_or(u32::MAX));
         }
     }

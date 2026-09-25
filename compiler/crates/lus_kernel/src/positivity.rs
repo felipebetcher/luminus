@@ -336,10 +336,10 @@ impl Walker<'_, '_> {
                 Ok(is_target || self.occurs_spine(spine)?)
             }
             ValueKind::Global(id, spine) => Ok(self.reaches(*id)? || self.occurs_spine(spine)?),
-            ValueKind::Sort(_) | ValueKind::Nat(_) | ValueKind::U64(_) | ValueKind::Str(_) => {
+            ValueKind::Sort(..) | ValueKind::Nat(_) | ValueKind::U64(_) | ValueKind::Str(_) => {
                 Ok(false)
             }
-            ValueKind::Pi(telescope, closure) | ValueKind::Lam(telescope, closure) => {
+            ValueKind::Pi(telescope, closure, _) | ValueKind::Lam(telescope, closure) => {
                 let binders = binders(self.kernel, telescope, Origin::CHECKER)?;
                 if self.occurs_telescope(&telescope.env, &binders)? {
                     return Ok(true);
@@ -591,7 +591,7 @@ impl Walker<'_, '_> {
                 let items = args.iter().cloned().map(Item::Value).collect();
                 self.former(*id, items)
             }
-            ValueKind::Pi(telescope, closure) => {
+            ValueKind::Pi(telescope, closure, _) => {
                 let binders = binders(self.kernel, telescope, Origin::CHECKER)?;
                 self.function(&telescope.env, &binders, closure)
             }

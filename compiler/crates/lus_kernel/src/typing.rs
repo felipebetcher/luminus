@@ -1,7 +1,10 @@
 //! Typing: one rule for each variant of the core's `Term`, and the check of
 //! each global, type former and constructor of the signature. Every subterm
 //! is checked before the term that holds it, and "is a type" means its type
-//! is a `Sort`. Typing counts no marks; the marks are checked apart.
+//! is a `Sort`. Typing counts no uses; the uses are checked apart, by the
+//! class of each type. Typing does check what is written about classes: a
+//! mark at the head of a binder's type, a type given for `c Type`, and the
+//! class written in front of a `type` (`lang.md` 1.2, 1.3, 2.4).
 //!
 //! Typing does say what each position is, erased or runtime, and the context
 //! carries it down the walk: a type, the argument of an erased binder, the
@@ -11,25 +14,23 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use lus_core::ids::{CtorId, DecidedId, FixId, GlobalId, Ix, JoinId, LetId, Lvl, Mark, MatchId};
+use lus_core::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, JoinId, LetId, Lvl, MatchId};
 use lus_core::ids::{Origin, TelescopeId, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, FixKind, Range, Term, Unfold};
+use lus_core::term::{Binder, FixKind, PiClass, Range, SortClass, Term, Unfold};
 
 use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf, whnf_term};
 use crate::level::Level;
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
-use crate::{Kernel, Refusal, Why, arith, ending, matching, size};
+use crate::{Kernel, Refusal, Why, arith, class, ending, matching, size};
 
-/// One local in scope: its type, its mark, and its value when it is defined,
-/// as a `let` is or as a `match` defines the variables its unification bound
-/// (`lang.md` 2.6).
+/// One local in scope: its type, and its value when it is defined, as a
+/// `let` is or as a `match` defines the variables its unification bound
+/// (`lang.md` 2.6). A local has the class of its type, so it carries none.
 #[derive(Clone, Debug)]
 pub struct Local {
     /// The type of the local.
     pub ty: Value,
-    /// Its mark (`lang.md` 1.1).
-    pub mark: Mark,
     /// Its value, when it is defined.
     pub definition: Option<Value>,
 }
@@ -119,12 +120,12 @@ impl Context {
         self.with_position(Position::Erased)
     }
 
-    /// The position of an argument given to a binder of mark `mark`: erased
-    /// when the binder is, and as this one is otherwise.
-    pub fn under(&self, mark: Mark) -> Self {
-        match mark {
-            Mark::Erased => self.erased(),
-            Mark::One | Mark::Many => self.clone(),
+    /// The position of an argument given to a binder that counts at `class`:
+    /// erased when the binder is, and as this one is otherwise.
+    pub fn under(&self, class: Class) -> Self {
+        match class {
+            Class::Zero => self.erased(),
+            Class::One | Class::Many => self.clone(),
         }
     }
 }
@@ -167,13 +168,17 @@ fn type_of_term(
         Term::Meta(_) => Err(kernel.refuse(at, Why::Meta)),
         Term::Sort(level, _) => {
             // `Type` at `l` is a value of `Type` at a level above it
-            // (`lang.md` 1.4).
+            // (`lang.md` 1.4); a class on it selects types and changes no
+            // level.
             let lower = kernel.levels.of_core(level);
             let upper = kernel.levels.fresh();
             kernel.levels.less(lower, upper, kernel.global, at);
-            Ok(Value::new(ValueKind::Sort(upper)))
+            Ok(Value::new(ValueKind::Sort(upper, SortClass::Any)))
         }
-        Term::Pi(telescope, body, _) => {
+        Term::Pi(telescope, body, class) => {
+            if class == PiClass::Runs && !has_mut_binder(kernel, telescope, at)? {
+                return Err(kernel.refuse(at, Why::Class));
+            }
             let (inner, mut levels) = open_telescope(kernel, cx, telescope, at)?;
             levels.push((is_type(kernel, &inner.erased(), body)?, place(kernel, body)));
             Ok(sort_above(kernel, &levels, at))
@@ -212,7 +217,9 @@ fn type_of_term(
 /// Checks that `term` has the type `expected` in `cx`: its type, as
 /// `type_of` finds it, converts with `expected` (`Why::Mismatch` else). A
 /// type at one level is also a type at every level above it (`lang.md` 1.4),
-/// so a `Sort` found where a `Sort` is expected only asks for `<=`.
+/// so a `Sort` found where a `Sort` is expected only asks for `<=`. Where
+/// `c Type` is expected, the type given must also be of class `c`, which its
+/// class decides and conversion never does (`Why::Class` else).
 pub fn check(
     kernel: &mut Kernel,
     cx: &Context,
@@ -220,10 +227,59 @@ pub fn check(
     expected: &Value,
 ) -> Result<(), Refusal> {
     let found = type_of(kernel, cx, term)?;
+    let found = function_class(kernel, term, found, expected)?;
     let at = place(kernel, term);
-    match fits(kernel, cx.depth(), &found, expected, at)? {
-        true => Ok(()),
-        false => Err(kernel.refuse(at, Why::Mismatch)),
+    if !fits(kernel, cx.depth(), &found, expected, at)? {
+        return Err(kernel.refuse(at, Why::Mismatch));
+    }
+    let expected = whnf(kernel, expected)?;
+    if let ValueKind::Sort(_, sort) = expected.kind()
+        && *sort != SortClass::Any
+    {
+        let given = eval(kernel, cx.env(), term)?;
+        let class = class::class_of(kernel, cx, &given)?;
+        if !class::fits(class, *sort) {
+            return Err(kernel.refuse(at, Why::Class));
+        }
+    }
+    Ok(())
+}
+
+/// The type of a function written in place, a lambda or a local function,
+/// with the class of the function type it is checked against: its own type
+/// takes the class from its result, and `0 function` or a function type
+/// that runs is said where it is expected (`lang.md` 2.5). Any other type
+/// comes back as it is.
+fn function_class(
+    kernel: &mut Kernel,
+    term: TermId,
+    found: Value,
+    expected: &Value,
+) -> Result<Value, Refusal> {
+    let written_here = matches!(kernel.store.term(term), Some(Term::Lam(..) | Term::Fix(..)));
+    if !written_here {
+        return Ok(found);
+    }
+    let expected = whnf(kernel, expected)?;
+    let ValueKind::Pi(_, _, class) = expected.kind() else {
+        return Ok(found);
+    };
+    let normal = whnf(kernel, &found)?;
+    match normal.kind() {
+        ValueKind::Pi(telescope, closure, PiClass::Computed) if *class != PiClass::Computed => Ok(
+            Value::new(ValueKind::Pi(telescope.clone(), closure.clone(), *class)),
+        ),
+        _ => Ok(found),
+    }
+}
+
+/// True when a binder of the telescope lends a cell to write (`lang.md`
+/// 2.5), which is what a function type said to run needs. The core has no
+/// lend yet, so no binder is one and no such type is accepted.
+fn has_mut_binder(kernel: &Kernel, telescope: TelescopeId, at: Origin) -> Result<bool, Refusal> {
+    match kernel.store.telescope(telescope) {
+        Some(_) => Ok(false),
+        None => Err(kernel.refuse(at, Why::Malformed)),
     }
 }
 
@@ -237,7 +293,8 @@ fn fits(
 ) -> Result<bool, Refusal> {
     let found = whnf(kernel, found)?;
     let expected = whnf(kernel, expected)?;
-    if let (ValueKind::Sort(lower), ValueKind::Sort(upper)) = (found.kind(), expected.kind()) {
+    if let (ValueKind::Sort(lower, _), ValueKind::Sort(upper, _)) = (found.kind(), expected.kind())
+    {
         if lower != upper {
             kernel.levels.at_most(*lower, *upper, kernel.global, at);
         }
@@ -252,7 +309,7 @@ fn fits(
 fn is_type(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<Level, Refusal> {
     let ty = type_of(kernel, cx, term)?;
     match whnf(kernel, &ty)?.kind() {
-        ValueKind::Sort(level) => Ok(*level),
+        ValueKind::Sort(level, _) => Ok(*level),
         _ => Err(kernel.refuse_at(term, Why::Mismatch)),
     }
 }
@@ -265,12 +322,13 @@ fn sort_above(kernel: &mut Kernel, levels: &[(Level, Origin)], at: Origin) -> Va
         let from = if from.is_checker() { at } else { from };
         kernel.levels.at_most(level, upper, kernel.global, from);
     }
-    Value::new(ValueKind::Sort(upper))
+    Value::new(ValueKind::Sort(upper, SortClass::Any))
 }
 
 /// Goes under the binders of a telescope: each binder's type is a type under
-/// the ones before it, in an erased position. It gives the context with the
-/// binders in scope, in the position of `cx`, and the level of each type.
+/// the ones before it, in an erased position, and fits what is written at its
+/// head (`lang.md` 1.2). It gives the context with the binders in scope, in
+/// the position of `cx`, and the level of each type.
 fn open_telescope(
     kernel: &mut Kernel,
     cx: &Context,
@@ -287,9 +345,15 @@ fn open_telescope(
         let level = is_type(kernel, &inner.erased(), binder.ty)?;
         levels.push((level, place(kernel, binder.ty)));
         let ty = eval(kernel, inner.env(), binder.ty)?;
+        class::check_written(
+            kernel,
+            &inner,
+            binder.written,
+            &ty,
+            place(kernel, binder.ty),
+        )?;
         inner = inner.push(Local {
             ty,
-            mark: binder.mark_shim(),
             definition: None,
         });
     }
@@ -318,7 +382,10 @@ fn type_con_type(kernel: &mut Kernel, id: TypeConId, at: Origin) -> Result<Value
     };
     let (params, indices, level) = (decl.params, decl.indices, decl.level);
     let count = kernel.store.telescope_len(params) + kernel.store.telescope_len(indices);
-    let sort = Value::new(ValueKind::Sort(kernel.levels.of_core(level)));
+    let sort = Value::new(ValueKind::Sort(
+        kernel.levels.of_core(level),
+        SortClass::Any,
+    ));
     if count == 0 {
         return Ok(sort);
     }
@@ -335,6 +402,7 @@ fn type_con_type(kernel: &mut Kernel, id: TypeConId, at: Origin) -> Result<Value
             count,
             value: sort,
         },
+        PiClass::Computed,
     )))
 }
 
@@ -379,6 +447,7 @@ fn ctor_type(kernel: &mut Kernel, id: CtorId, at: Origin) -> Result<Value, Refus
             count,
             value: result,
         },
+        PiClass::Computed,
     )))
 }
 
@@ -416,6 +485,7 @@ fn lam_type(
             count,
             value,
         },
+        PiClass::Computed,
     )))
 }
 
@@ -443,7 +513,7 @@ fn app_type(
         None => type_of(kernel, cx, fun)?,
     };
     let fun_ty = whnf(kernel, &fun_ty)?;
-    let ValueKind::Pi(telescope, closure) = fun_ty.kind() else {
+    let ValueKind::Pi(telescope, closure, _) = fun_ty.kind() else {
         return Err(kernel.refuse(at, Why::Arity));
     };
     let list = binders(kernel, telescope, at)?;
@@ -454,7 +524,8 @@ fn app_type(
     let mut values = Vec::with_capacity(args.len());
     for (binder, &arg) in list.iter().zip(args) {
         let expected = binder_type(kernel, telescope, binder, &values)?;
-        check(kernel, &cx.under(binder.mark_shim()), arg, &expected)?;
+        let class = class::counting(kernel, cx, binder.written, &expected)?;
+        check(kernel, &cx.under(class), arg, &expected)?;
         values.push(eval(kernel, cx.env(), arg)?);
     }
     if let Some(id) = hole {
@@ -463,31 +534,75 @@ fn app_type(
     open(kernel, closure, &values, at)
 }
 
-/// A `let`: its type is a type, its value checks against it, and the body is
-/// typed with the binder defined to the value. The type of the body cannot
-/// mention the binder, since the binder always stands for its value. A
-/// binding the table of marks does not list is `Why::Malformed`.
+/// A `let`: its type is a type that fits what is written at its head, its
+/// value checks against it, and the body is typed with the binder defined to
+/// the value. The type of the body cannot mention the binder, since the
+/// binder always stands for its value. The value stands in an erased
+/// position when the binding is of class `0` (`lang.md` 1.2).
 fn let_type(kernel: &mut Kernel, cx: &Context, id: LetId, at: Origin) -> Result<Value, Refusal> {
     let Some(data) = kernel.store.let_data(id) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    // Typing reads no mark, but the position of the value is erased when the
-    // binding is. The table gives the mark of every `let`, so a binding it
-    // does not list is not one the checker saw; reading it as `*` would
-    // trust a mark nobody gave.
-    let Some(&mark) = kernel.info.let_marks.get(id.index() as usize) else {
-        return Err(kernel.refuse(at, Why::Malformed));
-    };
     is_type(kernel, &cx.erased(), data.ty)?;
     let ty = eval(kernel, cx.env(), data.ty)?;
-    check(kernel, &cx.under(mark), data.value, &ty)?;
+    class::check_written(kernel, cx, data.written, &ty, place(kernel, data.ty))?;
+    let class = binding_scale(kernel, cx, data.written, &ty, data.value)?;
+    check(kernel, &cx.under(class), data.value, &ty)?;
     let value = eval(kernel, cx.env(), data.value)?;
     let inner = cx.push(Local {
         ty,
-        mark,
         definition: Some(value),
     });
     type_of(kernel, &inner, data.body)
+}
+
+/// The scale the value of a binding stands at: the class of the binding, or
+/// `1` when the value may not end, since such a binding runs where it is
+/// written whatever its class (`lang.md` 1.2, 2.8).
+pub fn binding_scale(
+    kernel: &mut Kernel,
+    cx: &Context,
+    written: lus_core::term::Written,
+    ty: &Value,
+    value: TermId,
+) -> Result<Class, Refusal> {
+    let class = class::counting(kernel, cx, written, ty)?;
+    if class == Class::Zero && may_not_end(kernel, value) {
+        return Ok(Class::One);
+    }
+    Ok(class)
+}
+
+/// True when a term holds an `unbounded` loop or mentions a definition that
+/// may not end (`lang.md` 2.8: a mention is enough). A term the store does
+/// not hold counts as one that may not end.
+fn may_not_end(kernel: &Kernel, term: TermId) -> bool {
+    let store = kernel.store;
+    let table = &kernel.info.may_not_end;
+    let mut todo = vec![term];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(at) = todo.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        let Some(node) = store.term(at) else {
+            return true;
+        };
+        match node {
+            Term::Global(id) if table.get(id.index() as usize) == Some(&true) => return true,
+            Term::Fix(id)
+                if store.fix_data(id).map(|data| data.unfold) != Some(Unfold::Transparent) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+        match ending::parts(store, kernel.signature, node) {
+            Some(parts) => todo.extend(parts.iter().map(|part| part.term)),
+            None => return true,
+        }
+    }
+    false
 }
 
 /// A tuple: its type term is a type whose normal form is a tuple type of as
@@ -514,7 +629,8 @@ fn tuple_type(
     let mut values = Vec::with_capacity(fields.len());
     for (binder, &field) in list.iter().zip(fields) {
         let expected = binder_type(kernel, telescope, binder, &values)?;
-        check(kernel, &cx.under(binder.mark_shim()), field, &expected)?;
+        let class = class::counting(kernel, cx, binder.written, &expected)?;
+        check(kernel, &cx.under(class), field, &expected)?;
         values.push(eval(kernel, cx.env(), field)?);
     }
     Ok(tuple_ty)
@@ -564,7 +680,7 @@ fn proj_type(
             let [record] = args.as_slice() else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
-            let field_ty = memory_field(kernel, cx.depth(), record, field, at)?;
+            let field_ty = memory_field(kernel, cx, record, field, at)?;
             Ok(Value::new(ValueKind::Global(
                 *id,
                 vec![Elim::App(vec![field_ty])],
@@ -577,7 +693,7 @@ fn proj_type(
             let [record, ptr, state, part] = args.as_slice() else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
-            let field_ty = memory_field(kernel, cx.depth(), record, field, at)?;
+            let field_ty = memory_field(kernel, cx, record, field, at)?;
             let field_ptr = eval::project(kernel, ptr, field, at)?;
             let field_state = field_state(kernel, state, &field_ty, field, at)?;
             Ok(Value::new(ValueKind::Global(
@@ -623,12 +739,12 @@ fn record_fields(
 }
 
 /// The type of field `field` of the record `record` in memory, when that
-/// field has a path (`lang.md` 2.10): it is not erased, its type mentions no
-/// earlier field, and its type has a size. Anything else is
+/// field has a path (`lang.md` 2.10): its class is not `0`, its type
+/// mentions no earlier field, and its type has a size. Anything else is
 /// `Why::Malformed`.
 fn memory_field(
     kernel: &mut Kernel,
-    depth: Lvl,
+    cx: &Context,
     record: &Value,
     field: u32,
     at: Origin,
@@ -644,7 +760,7 @@ fn memory_field(
     let Some(binder) = fields.get(field as usize) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    if binder.mark_shim() == Mark::Erased || mentions(kernel, binder.ty, field, 0)? {
+    if mentions(kernel, binder.ty, field, 0)? {
         return Err(kernel.refuse(at, Why::Malformed));
     }
     // The type mentions no earlier field, so what stands for them is never
@@ -654,10 +770,10 @@ fn memory_field(
         .map(|at| Value::var(Lvl(first.0.saturating_add(at))))
         .collect();
     let ty = eval(kernel, &env.extend(&unread), binder.ty)?;
-    match size::no_size(kernel, depth, &ty, &[])? {
-        true => Err(kernel.refuse(at, Why::Malformed)),
-        false => Ok(ty),
+    if size::is_erased(kernel, cx, binder, &ty)? || size::no_size(kernel, cx, &ty, &[])? {
+        return Err(kernel.refuse(at, Why::Malformed));
     }
+    Ok(ty)
 }
 
 /// The state of one field of a cell whose state is `state`: `uninit` when the
@@ -847,7 +963,6 @@ fn match_type(
     let scrutinee_ty = type_of(kernel, cx, data.scrutinee)?;
     let motive_cx = cx.erased().push(Local {
         ty: scrutinee_ty.clone(),
-        mark: Mark::Erased,
         definition: None,
     });
     is_type(kernel, &motive_cx, data.motive)?;
@@ -872,11 +987,11 @@ fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<
             env: cx.env().clone(),
             term: data.result,
         },
+        PiClass::Computed,
     ));
     let result = eval(kernel, inner.env(), data.result)?;
     let body_cx = inner.push(Local {
         ty: pi.clone(),
-        mark: Mark::Many,
         definition: None,
     });
     check(kernel, &body_cx, data.body, &result)?;
@@ -926,7 +1041,7 @@ fn join_type(kernel: &mut Kernel, cx: &Context, id: JoinId, at: Origin) -> Resul
     let named = cx.erased();
     is_type(kernel, &named, data.record)?;
     let record = eval(kernel, cx.env(), data.record)?;
-    if size::cells(kernel, cx.depth(), &record, at)? != store.numbers(data.cells) {
+    if size::cells(kernel, cx, &record, at)? != store.numbers(data.cells) {
         return Err(kernel.refuse(at, Why::Cells));
     }
     let ptr_ty = Value::new(ValueKind::Global(
@@ -960,7 +1075,7 @@ fn join_type(kernel: &mut Kernel, cx: &Context, id: JoinId, at: Origin) -> Resul
         let Some((field_ty, field_ptr, field_part)) = parts else {
             return Err(kernel.refuse_at(perm, Why::Mismatch));
         };
-        let wanted_ty = memory_field(kernel, cx.depth(), &record, cell, at)?;
+        let wanted_ty = memory_field(kernel, cx, &record, cell, at)?;
         let wanted_ptr = eval::project(kernel, &address, cell, at)?;
         let depth = cx.depth();
         kernel.cache.place = place(kernel, perm);
@@ -1010,8 +1125,9 @@ fn check_global_parts(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> 
 }
 
 /// Checks one type former: its parameters and indices are telescopes of
-/// types, and its level is at least the level of every field of every
-/// constructor (`lang.md` 1.4). The parameters do not count toward it.
+/// types, its level is at least the level of every field of every
+/// constructor (`lang.md` 1.4), and the class written in front of it fits
+/// its fields (2.4). The parameters do not count toward the level.
 pub fn check_type_con(kernel: &mut Kernel, id: TypeConId) -> Result<(), Refusal> {
     kernel.cache.clear();
     let checked = check_type_con_parts(kernel, id);
@@ -1038,7 +1154,7 @@ fn check_type_con_parts(kernel: &mut Kernel, id: TypeConId) -> Result<(), Refusa
             kernel.levels.at_most(field, top, kernel.global, from);
         }
     }
-    Ok(())
+    class::check_declared(kernel, id)
 }
 
 /// Checks one constructor: its fields are a telescope under the parameters of
@@ -1089,7 +1205,6 @@ mod tests {
     fn local(n: u64) -> Local {
         Local {
             ty: Value::new(ValueKind::U64(n)),
-            mark: Mark::Many,
             definition: None,
         }
     }
@@ -1144,9 +1259,9 @@ mod tests {
     fn a_position_is_erased_under_an_erased_binder_only() {
         let cx = Context::new();
         assert_eq!(cx.position(), Position::Runtime);
-        assert_eq!(cx.under(Mark::Erased).position(), Position::Erased);
-        assert_eq!(cx.under(Mark::One).position(), Position::Runtime);
-        assert_eq!(cx.erased().under(Mark::Many).position(), Position::Erased);
+        assert_eq!(cx.under(Class::Zero).position(), Position::Erased);
+        assert_eq!(cx.under(Class::One).position(), Position::Runtime);
+        assert_eq!(cx.erased().under(Class::Many).position(), Position::Erased);
         // A local pushed keeps the position of the context.
         assert_eq!(cx.erased().push(local(0)).position(), Position::Erased);
     }

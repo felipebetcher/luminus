@@ -60,21 +60,42 @@ const KNOWN: &[(&str, &str)] = &[
         "a_tuple_branch_that_names_too_few",
         "the checker types it, the kernel refuses with Malformed",
     ),
-    // The checker counts a variable at the class of its type, and `Nat` is of
-    // class `0` (`lang.md` 1.3, rule 2): a runtime use of a `Nat` is refused
-    // and a runtime `match` on one is a `match` on an erased value. The
-    // kernel still counts by what the binder says. The checker is right.
+    // The checker's typing does not read what is written at the head of a
+    // binder's type, and the kernel does: `1` before `Nat`, which is of class
+    // `0`, says what the type cannot be (`lang.md` 1.2). The elaborator
+    // refuses it before the core is made. The kernel is right.
     (
-        "an_owned_name_used_once",
-        "the checker refuses, the kernel accepts",
+        "a_lambda",
+        "the checker types it, the kernel refuses with Class",
     ),
     (
-        "a_copyable_name_used_twice",
-        "the checker refuses, the kernel accepts",
+        "a_tuple",
+        "the checker types it, the kernel refuses with Class",
     ),
     (
-        "a_runtime_match_on_a_copyable_number",
-        "the checker refuses, the kernel accepts",
+        "a_tuple_type",
+        "the checker types it, the kernel refuses with Class",
+    ),
+    // The table these programs give says the prelude's `add` runs, and its
+    // result is a `Nat`, of class `0` (`lang.md` 4.3), so it is erased
+    // (1.2). Checked at runtime as the table says, its `match` on a `Nat`
+    // looks at an erased value. The checker's pass runs on the other
+    // definition only. The kernel is right about the table it is given.
+    (
+        "a_runtime_mention_of_a_definition_that_runs",
+        "the checker accepts, the kernel refuses with ErasedMatch",
+    ),
+    (
+        "a_call_on_a_piece_of_the_parameter",
+        "the checker accepts, the kernel refuses with ErasedMatch",
+    ),
+    (
+        "an_unbounded_loop_in_the_table",
+        "the checker accepts, the kernel refuses with ErasedMatch",
+    ),
+    (
+        "a_type_as_the_result_of_a_function_in_its_own_field",
+        "the checker accepts, the kernel refuses with ErasedMatch",
     ),
 ];
 
@@ -120,11 +141,10 @@ fn answers(cx: &Cx) -> CheckInfo {
 /// The kernel's context for the scope.
 fn context(kernel: &mut Kernel, scope: &[(TermId, Mark)]) -> Result<Context, Refusal> {
     let mut cx = Context::new();
-    for (ty, mark) in scope {
+    for (ty, _) in scope {
         let ty = eval(kernel, cx.env(), *ty)?;
         cx = cx.push(Local {
             ty,
-            mark: *mark,
             definition: None,
         });
     }

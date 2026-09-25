@@ -6,10 +6,12 @@
 mod fixture;
 
 use fixture::{Fx, HERE};
-use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, Mark, Origin, TermId, TypeConId};
+use lus_core::signature::GlobalKind;
+use lus_core::term::{SortClass, Unfold};
 use lus_kernel::eval::eval;
 use lus_kernel::size::no_size;
-use lus_kernel::typing::check_global;
+use lus_kernel::typing::{Context, Local, check_global};
 use lus_kernel::value::{Env, Value};
 use lus_kernel::{Kernel, Refusal, Why};
 
@@ -24,7 +26,7 @@ fn flat(fx: &Fx, ty: TermId, known: &[TermId]) -> bool {
         .collect();
     let answer = evaluated.and_then(|known| {
         let ty = eval(&mut kernel, &Env::new(), ty)?;
-        no_size(&mut kernel, Lvl(0), &ty, &known)
+        no_size(&mut kernel, &Context::new(), &ty, &known)
     });
     match answer {
         Ok(answer) => answer,
@@ -47,22 +49,38 @@ fn plain_type(fx: &mut Fx, name: &str, ctors: &[&[(Mark, TermId)]]) -> TypeConId
     ty
 }
 
-// ---- rule 1: axiom and extern -------------------------------------------------------
+// ---- rule 1: a declared type ------------------------------------------------------
 
 #[test]
-fn a_type_declared_with_axiom_has_no_size_and_one_with_extern_has_one() {
+fn a_declared_type_has_a_size_only_in_the_backends_table() {
     let mut fx = Fx::new();
     let token = fx.b.global(fx.token);
     let machine = fx.u64_ty();
     assert!(flat(&fx, token, &[]));
     assert!(!flat(&fx, machine, &[]));
+    // `Ptr` is in the table, whatever it points to (`lang.md` 3.3).
+    let token = fx.b.global(fx.token);
+    let pointer = fx.ptr_of(token);
+    assert!(!flat(&fx, pointer, &[]));
+    // A type declared the way `u64` is, but not in the table, has none: a
+    // token and an opaque type are the same thing (`lang.md` 2.2).
+    let sort = fx.b.sort_of(SortClass::Many);
+    let opaque = fx.b.declare_global(
+        "Opaque",
+        sort,
+        None,
+        Unfold::Transparent,
+        GlobalKind::Extern,
+    );
+    let opaque = fx.b.global(opaque);
+    assert!(flat(&fx, opaque, &[]));
 }
 
 #[test]
-fn a_type_stuck_on_a_match_of_an_axiom_is_not_a_type_declared_with_axiom() {
-    // `flag: Nat` is an axiom, so `match flag { zero => u64, succ(_) => u64 }`
+fn a_type_stuck_on_a_match_of_a_declaration_is_no_declared_type() {
+    // `flag: Nat` is declared, so `match flag { zero => u64, succ(_) => u64 }`
     // stays stuck on it. Either way it is `u64`, which has a size: only a
-    // type declared with `axiom`, alone or applied, has none by rule 1.
+    // declared type, alone or applied, is read by rule 1.
     let mut fx = Fx::new();
     let nat = fx.nat_ty();
     let flag = fx.b.axiom("flag", nat);
@@ -78,8 +96,8 @@ fn a_type_stuck_on_a_match_of_an_axiom_is_not_a_type_declared_with_axiom() {
         &[(fx.zero, on_zero), (fx.succ, on_succ)],
     );
     assert!(!flat(&fx, stuck, &[]));
-    // The same match on a type declared with `axiom` in both branches is
-    // still no type so declared: it is read by no rule.
+    // The same match on a declared token in both branches is still no type
+    // so declared: it is read by no rule.
     let token = fx.b.global(fx.token);
     let motive = fx.sort();
     let scrutinee = fx.b.global(flag);
@@ -90,7 +108,7 @@ fn a_type_stuck_on_a_match_of_an_axiom_is_not_a_type_declared_with_axiom() {
         &[(fx.zero, token), (fx.succ, token)],
     );
     assert!(!flat(&fx, stuck_token, &[]));
-    // An axiom applied to arguments is one.
+    // A declared former applied to arguments is one.
     let sort = fx.sort();
     let t = fx.erased("T", sort);
     let sort = fx.sort();
@@ -104,12 +122,25 @@ fn a_type_stuck_on_a_match_of_an_axiom_is_not_a_type_declared_with_axiom() {
 // ---- rule 2: tuples --------------------------------------------------------------------
 
 #[test]
+fn a_field_of_class_zero_is_no_runtime_field() {
+    // `tuple (n: Nat)` with nothing written: `Nat` is of class `0`, so the
+    // field has no bits at runtime and the tuple none either (`lang.md`
+    // 3.3), though `Nat` itself takes a tag.
+    let mut fx = Fx::new();
+    let nat = fx.nat_ty();
+    assert!(!flat(&fx, nat, &[]));
+    let field = fx.many("n", nat);
+    let tuple = fx.b.tuple_ty(&[field]);
+    assert!(flat(&fx, tuple, &[]));
+}
+
+#[test]
 fn a_tuple_has_no_size_when_no_runtime_field_has_one() {
     let mut fx = Fx::new();
     let machine = fx.u64_ty();
     let erased = fx.erased("a", machine);
     let token = fx.b.global(fx.token);
-    let owned = fx.one("b", token);
+    let owned = fx.many("b", token);
     let flat_tuple = fx.b.tuple_ty(&[erased, owned]);
     assert!(flat(&fx, flat_tuple, &[]));
     let machine = fx.u64_ty();
@@ -164,11 +195,17 @@ fn an_applied_type_reads_its_constructors_at_its_parameters() {
     let three = fx.lit(3);
     let body = fx.le_of(m_var, three);
     // Under one variable `m`, the judgment is asked of `Le(m, 3)`.
+    let nat = fx.b.type_con(fx.nat);
     let info = fx.info();
     let mut kernel = Kernel::new(&fx.b.store, &fx.b.signature, &info);
-    let env = Env::new().push(Value::var(Lvl(0)));
-    let open_le = eval(&mut kernel, &env, body);
-    let answer = open_le.and_then(|ty| no_size(&mut kernel, Lvl(1), &ty, &[]));
+    let answer = eval(&mut kernel, &Env::new(), nat).and_then(|nat| {
+        let cx = Context::new().push(Local {
+            ty: nat,
+            definition: None,
+        });
+        let open_le = eval(&mut kernel, cx.env(), body)?;
+        no_size(&mut kernel, &cx, &open_le, &[])
+    });
     assert_eq!(answer, Ok(false));
 }
 

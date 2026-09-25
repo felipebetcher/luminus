@@ -1,19 +1,27 @@
 //! The program every test starts from: the pieces of the prelude, of
 //! `machine.lus` and of `memory.lus` that the rules of the kernel speak of,
-//! declared with the builtins set, and the table of answers a test fills by
-//! hand.
+//! each declared with its class, the builtins set, and the table of answers a
+//! test fills by hand.
+//!
+//! `Nat` is of class `0`, as every type whose fields are all of class `0`
+//! (`lang.md` 4.3): it is specification data. The runtime data of a test is
+//! `u64`.
 //!
 //! Every term the fixture makes stands at no place in the source. A test puts
 //! the one term that breaks a rule at `HERE`, so that a refusal can be read as
 //! the line it stands on.
 
 use lus_core::check::CheckInfo;
-use lus_core::ids::{CtorId, FixId, GlobalId, LetId, LevelId, Mark, Origin, TermId, TypeConId};
+use lus_core::ids::{Class, CtorId, GlobalId, LevelId, Mark, Origin, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
 use lus_core::store::Evidence;
-use lus_core::term::{Binder, DecidedData, FixKind, JoinData, SortClass, Term, Unfold};
+use lus_core::term::Written;
+use lus_core::term::{Binder, DecidedData, FixKind, JoinData, LetData, SortClass, Term, Unfold};
 use lus_core::testing::Builder;
-use lus_kernel::{Refusal, Why, check};
+use lus_kernel::class::erased_by_type;
+use lus_kernel::eval::eval;
+use lus_kernel::value::Env;
+use lus_kernel::{Kernel, Refusal, Why, check};
 
 /// The place of the one term a test breaks a rule with.
 pub const HERE: u32 = 1;
@@ -29,8 +37,15 @@ pub struct Fx {
     pub zero: CtorId,
     /// `succ`.
     pub succ: CtorId,
-    /// `unit` of `Unit`: a value of another type than `Nat`.
+    /// `unit` of `Unit`, a `* type`: a value of another type than `Nat`.
     pub unit: CtorId,
+    /// `Bool`, a `* type` with the constructors `yes` and `no` and no field:
+    /// a tag that runs.
+    pub boolean: TypeConId,
+    /// `yes` of `Bool`.
+    pub yes: CtorId,
+    /// `no` of `Bool`.
+    pub no: CtorId,
     /// `Empty`, with no constructor.
     pub empty: TypeConId,
     /// `Le(m: Nat, n: Nat)`: `m` is a parameter and `n` an index.
@@ -43,17 +58,18 @@ pub struct Fx {
     pub lex: TypeConId,
     /// `NoSize`, an axiom.
     pub no_size: GlobalId,
-    /// `Token`, a type declared with `axiom`: it has no size.
+    /// `Token`, a declared `1 Type` not in the backend's table: it has no
+    /// size.
     pub token: GlobalId,
-    /// `u64`, a type declared with `extern`: it has a size.
+    /// `u64`, a declared `* Type` in the backend's table: it has a size.
     pub u64: GlobalId,
-    /// `Ptr`, an extern.
+    /// `Ptr`, a declared former in the backend's table.
     pub ptr: GlobalId,
     /// `uninit` of `CellState(T)`.
     pub uninit: CtorId,
     /// `whole` of `Fraction`.
     pub whole: CtorId,
-    /// `CellPerm(T, ptr, state, part)`, an axiom.
+    /// `CellPerm(T, ptr, state, part)`, a declared `1 Type`.
     pub cell_perm: GlobalId,
     /// `Acc(T, less, x)`, the fuel of a `decreases` (`lang.md` 2.8).
     pub acc_type: TypeConId,
@@ -61,6 +77,9 @@ pub struct Fx {
     pub acc: CtorId,
     order: Vec<GlobalId>,
     erased: Vec<bool>,
+    /// The globals whose erased entry the test states as it is, even where
+    /// the class of the type says otherwise.
+    pinned: Vec<GlobalId>,
 }
 
 impl Fx {
@@ -77,10 +96,15 @@ impl Fx {
         let pred = b.binder(Mark::Many, "pred", nat_ty);
         let succ = b.declare_ctor(nat, "succ", &[pred], &[]);
 
-        // Unit = type { unit; }; Empty = type { };
-        let unit_ty = b.declare_type("Unit", &[], &[]);
+        // Unit = * type { unit; }; Empty = type { };
+        let unit_ty = b.declare_type_of("Unit", &[], &[], Some(Class::Many));
         let unit = b.declare_ctor(unit_ty, "unit", &[], &[]);
         let empty = b.declare_type("Empty", &[], &[]);
+
+        // Bool = * type { yes; no; };
+        let boolean = b.declare_type_of("Bool", &[], &[], Some(Class::Many));
+        let yes = b.declare_ctor(boolean, "yes", &[], &[]);
+        let no = b.declare_ctor(boolean, "no", &[], &[]);
 
         // Le = type Le(m: Nat, n: Nat) {
         //     le_refl: Le(m, m);
@@ -132,8 +156,8 @@ impl Fx {
 
         // Lex = type (
         //     A: Type, B: Type,
-        //     less_a: function (small: A, big: A) -> Type,
-        //     less_b: function (small: B, big: B) -> Type,
+        //     less_a: function (small: A, big: A) -> 0 Type,
+        //     less_b: function (small: B, big: B) -> 0 Type,
         //     small: tuple (* first: A, * second: B),
         //     big: tuple (* first: A, * second: B),
         // ) {
@@ -150,7 +174,7 @@ impl Fx {
             let small = b.erased("small", a_small);
             let a_big = b.var(2);
             let big = b.erased("big", a_big);
-            let sort = b.sort();
+            let sort = b.sort_of(SortClass::Zero);
             let ty = b.pi(&[small, big], sort);
             b.erased("less_a", ty)
         };
@@ -159,7 +183,7 @@ impl Fx {
             let small = b.erased("small", b_small);
             let b_big = b.var(2);
             let big = b.erased("big", b_big);
-            let sort = b.sort();
+            let sort = b.sort_of(SortClass::Zero);
             let ty = b.pi(&[small, big], sort);
             b.erased("less_b", ty)
         };
@@ -219,33 +243,31 @@ impl Fx {
         };
         let _ = b.declare_ctor(lex, "lex_second", &[same, second_smaller], &[]);
 
-        // axiom NoSize: function (T: Type) -> Type;
+        // extern NoSize: function (T: Type) -> 0 Type;
         let sort = b.sort();
         let t = b.erased("T", sort);
-        let sort = b.sort();
+        let sort = b.sort_of(SortClass::Zero);
         let no_size_ty = b.pi(&[t], sort);
         let no_size = b.axiom("NoSize", no_size_ty);
         order.push(no_size);
-        // No runtime binder and a result with no size: runtime code may name
-        // it (`lang.md` 2.2).
         erased.push(false);
 
-        // axiom Token: Type;
-        let sort = b.sort();
+        // extern Token: 1 Type;
+        let sort = b.sort_of(SortClass::One);
         let token = b.axiom("Token", sort);
         order.push(token);
         erased.push(false);
 
-        // extern u64: Type;
-        let sort = b.sort();
+        // extern u64: * Type;
+        let sort = b.sort_of(SortClass::Many);
         let u64 = b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
         order.push(u64);
         erased.push(false);
 
-        // extern Ptr: function (T: Type) -> Type;
+        // extern Ptr: function (T: Type) -> 1 Type;
         let sort = b.sort();
         let t = b.erased("T", sort);
-        let sort = b.sort();
+        let sort = b.sort_of(SortClass::One);
         let ptr_ty = b.pi(&[t], sort);
         let ptr = b.declare_global("Ptr", ptr_ty, None, Unfold::Transparent, GlobalKind::Extern);
         order.push(ptr);
@@ -260,7 +282,7 @@ impl Fx {
         let value = b.erased("value", t_in_value);
         let init = b.declare_ctor(cell_state, "init", &[value], &[]);
 
-        // Acc = type Acc(T: Type, less: function (small: T, big: T) -> Type,
+        // Acc = type Acc(T: Type, less: function (small: T, big: T) -> 0 Type,
         //     x: T) {
         //     acc(below: function (y: T, smaller: less(y, x)) -> Acc(T, less, y));
         // };
@@ -271,7 +293,7 @@ impl Fx {
         let small = b.erased("small", t_in_small);
         let t_in_big = b.var(1);
         let big = b.erased("big", t_in_big);
-        let sort = b.sort();
+        let sort = b.sort_of(SortClass::Zero);
         let less_ty = b.pi(&[small, big], sort);
         let less = b.erased("less", less_ty);
         // `x` stands under [T, less].
@@ -301,8 +323,8 @@ impl Fx {
         let fraction = b.declare_type("Fraction", &[], &[]);
         let whole = b.declare_ctor(fraction, "whole", &[], &[]);
 
-        // axiom CellPerm: function (T: Type, ptr: Ptr(T), state: CellState(T),
-        //     part: Fraction) -> Type;
+        // extern CellPerm: function (T: Type, ptr: Ptr(T), state: CellState(T),
+        //     part: Fraction) -> 1 Type;
         let sort = b.sort();
         let t = b.erased("T", sort);
         let ptr_head = b.global(ptr);
@@ -315,7 +337,7 @@ impl Fx {
         let state = b.erased("state", state_of_t);
         let fraction_ty = b.type_con(fraction);
         let part = b.erased("part", fraction_ty);
-        let sort = b.sort();
+        let sort = b.sort_of(SortClass::One);
         let cell_perm_ty = b.pi(&[t, ptr_binder, state, part], sort);
         let cell_perm = b.axiom("CellPerm", cell_perm_ty);
         order.push(cell_perm);
@@ -338,6 +360,7 @@ impl Fx {
         builtins.cell_perm = Some(cell_perm);
         builtins.acc_type = Some(acc_type);
         builtins.acc = Some(acc);
+        builtins.unit = Some(unit_ty);
 
         Fx {
             b,
@@ -345,6 +368,9 @@ impl Fx {
             zero,
             succ,
             unit,
+            boolean,
+            yes,
+            no,
             empty,
             le,
             le_refl,
@@ -361,6 +387,7 @@ impl Fx {
             acc,
             order,
             erased,
+            pinned: Vec::new(),
         }
     }
 
@@ -369,6 +396,16 @@ impl Fx {
     /// Declares a definition with a body, runtime or erased as `erased` says.
     pub fn define(&mut self, name: &str, ty: TermId, body: TermId, erased: bool) -> GlobalId {
         self.declare(name, ty, Some(body), GlobalKind::Def, erased)
+    }
+
+    /// Declares a definition whose entry in the table of erased definitions
+    /// is `erased` as it is, whatever the class of its type says: the answer
+    /// of a checker that is wrong about it, or of one right in a way the
+    /// class leaves open.
+    pub fn define_as(&mut self, name: &str, ty: TermId, body: TermId, erased: bool) -> GlobalId {
+        let id = self.define(name, ty, body, erased);
+        self.pinned.push(id);
+        id
     }
 
     /// Declares a global of any kind, in the order the kernel checks them.
@@ -422,6 +459,11 @@ impl Fx {
     /// The type `u64`.
     pub fn u64_ty(&mut self) -> TermId {
         self.b.global(self.u64)
+    }
+
+    /// A `u64` literal.
+    pub fn u64_lit(&mut self, value: u64) -> TermId {
+        self.b.u64_lit(value)
     }
 
     /// A closed `Nat` literal.
@@ -483,24 +525,48 @@ impl Fx {
         self.call(self.cell_perm, &[t, ptr, state, whole])
     }
 
-    /// A binder at `*`.
+    /// A binder with nothing written at the head of its type: it has the
+    /// class of its type.
     pub fn many(&mut self, name: &str, ty: TermId) -> Binder {
-        self.b.binder(Mark::Many, name, ty)
+        self.b.written(Written::None, name, ty)
     }
 
-    /// A binder at `1`.
+    /// A binder whose type is written `1 T`: a copyable value used once.
     pub fn one(&mut self, name: &str, ty: TermId) -> Binder {
-        self.b.binder(Mark::One, name, ty)
+        self.b.written(Written::Once, name, ty)
     }
 
-    /// A binder at `0`.
+    /// A binder whose type is written `0 T`: a ghost.
     pub fn erased(&mut self, name: &str, ty: TermId) -> Binder {
         self.b.erased(name, ty)
     }
 
-    /// A binder at the mark a test chose.
+    /// A binder with what a test chose written at the head of its type: `0`
+    /// for `Mark::Erased`, `1` for `Mark::One`, nothing for `Mark::Many`.
     pub fn marked(&mut self, mark: Mark, name: &str, ty: TermId) -> Binder {
         self.b.binder(mark, name, ty)
+    }
+
+    /// `name: ty = value; body` with `written` at the head of `ty`. The body
+    /// stands under the binding.
+    pub fn binding(
+        &mut self,
+        name: &str,
+        written: Written,
+        ty: TermId,
+        value: TermId,
+        body: TermId,
+    ) -> TermId {
+        let name = self.b.name(name);
+        let id = self.b.store.add_let(LetData {
+            name,
+            ty,
+            written,
+            twin_of: None,
+            value,
+            body,
+        });
+        self.b.add(Term::Let(id))
     }
 
     /// A `loop`: a `Fix` of kind `Loop`. It is applied to its first values
@@ -559,29 +625,13 @@ impl Fx {
     // ---- the answers of the checker ----------------------------------------
 
     /// The answers a checker that is right about this program gives, as far
-    /// as the fixture can tell them: every binding at `*`, every loop state at
-    /// the mark its binder carries, the erased entries as each global was
+    /// as the fixture can tell them: the erased entries as each global was
     /// declared, nothing that may not end, and no parameter marked positive.
-    /// A test changes what its program needs.
+    /// A test changes what its program needs. When it runs, an erased entry
+    /// the test left as declared follows the class of the global's type
+    /// (see `run`).
     pub fn info(&self) -> CheckInfo {
         let store = &self.b.store;
-        let mut let_marks = Vec::new();
-        while store.let_data(LetId::new(count(let_marks.len()))).is_some() {
-            let_marks.push(Mark::Many);
-        }
-        let mut loop_marks = Vec::new();
-        while let Some(fix) = store.fix_data(FixId::new(count(loop_marks.len()))) {
-            let marks = match fix.kind {
-                FixKind::Function => Vec::new(),
-                FixKind::Loop => store
-                    .telescope(fix.telescope)
-                    .unwrap_or(&[])
-                    .iter()
-                    .map(|binder| binder.mark_shim())
-                    .collect(),
-            };
-            loop_marks.push(marks);
-        }
         let signature = &self.b.signature;
         let positive_params = (0..signature.type_con_count())
             .map(|index| {
@@ -592,18 +642,47 @@ impl Fx {
             })
             .collect();
         CheckInfo {
-            let_marks,
-            loop_marks,
             erased: self.erased.clone(),
             may_not_end: vec![false; self.erased.len()],
             positive_params,
+            ..CheckInfo::default()
         }
     }
 
     /// What the kernel says of the whole program, globals in the order they
     /// were declared.
+    ///
+    /// A definition whose type is of class `0` is erased, unless it may not
+    /// end (`lang.md` 1.2, 2.8), and a right checker says so: an entry of
+    /// the table the test left as the definition was declared follows that.
+    /// An entry the test changed, or declared with `define_as`, stays as the
+    /// test set it.
     pub fn run(&self, info: &CheckInfo) -> Result<(), Vec<Refusal>> {
-        check(&self.b.store, &self.b.signature, info, &self.order)
+        let mut settled = info.clone();
+        let mut kernel = Kernel::new(&self.b.store, &self.b.signature, info);
+        for (at, declared) in self.erased.iter().enumerate() {
+            let Some(&id) = self.order.get(at) else {
+                continue;
+            };
+            let Some(decl) = self.b.signature.global(id) else {
+                continue;
+            };
+            let entry = id.index() as usize;
+            let left_alone = info.erased.get(entry) == Some(declared);
+            let may_not_end = info.may_not_end.get(entry) == Some(&true);
+            let pinned = self.pinned.contains(&id);
+            if pinned || !left_alone || *declared || may_not_end || decl.body.is_none() {
+                continue;
+            }
+            let by_type = eval(&mut kernel, &Env::new(), decl.ty)
+                .and_then(|ty| erased_by_type(&mut kernel, &ty));
+            if by_type == Ok(Some(true))
+                && let Some(entry) = settled.erased.get_mut(entry)
+            {
+                *entry = true;
+            }
+        }
+        check(&self.b.store, &self.b.signature, &settled, &self.order)
     }
 
     /// The program with the answers a test gives, and the global the rule is
@@ -650,9 +729,4 @@ impl Case {
     pub fn accepted(&self) {
         assert_eq!(self.fx.run(&self.info), Ok(()));
     }
-}
-
-/// A length as a `u32`, which is what an id is made from.
-fn count(length: usize) -> u32 {
-    u32::try_from(length).unwrap_or(u32::MAX)
 }

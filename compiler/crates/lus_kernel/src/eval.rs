@@ -199,13 +199,16 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
         Term::TypeCon(id) => Value::new(ValueKind::TypeCon(id, Vec::new())),
         Term::Ctor(id) => make_ctor(kernel, id, Vec::new(), at)?,
         Term::Meta(_) => return Err(kernel.refuse(at, Why::Meta)),
-        Term::Sort(level, _) => Value::new(ValueKind::Sort(kernel.levels.of_core(level))),
-        Term::Pi(telescope, body, _) => Value::new(ValueKind::Pi(
+        Term::Sort(level, class) => {
+            Value::new(ValueKind::Sort(kernel.levels.of_core(level), class))
+        }
+        Term::Pi(telescope, body, class) => Value::new(ValueKind::Pi(
             Telescope::of_term(env.clone(), telescope),
             Closure::Term {
                 env: env.clone(),
                 term: body,
             },
+            class,
         )),
         Term::Lam(telescope, body) => Value::new(ValueKind::Lam(
             Telescope::of_term(env.clone(), telescope),
@@ -229,9 +232,9 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
             let value = eval(kernel, env, data.value)?;
             eval(kernel, &env.push(value), data.body)?
         }
-        Term::TupleTy(telescope, _) => Value::new(ValueKind::TupleTy(
+        Term::TupleTy(telescope, class) => Value::new(ValueKind::TupleTy(
             Telescope::of_term(env.clone(), telescope),
-            None,
+            class,
         )),
         Term::Tuple(_, fields) => {
             let mut values = Vec::with_capacity(fields.len() as usize);
@@ -670,19 +673,20 @@ fn subst_kind(
             ValueKind::Var(*lvl, spine)
         }
         ValueKind::Global(id, spine) => ValueKind::Global(*id, subst_spine(kernel, work, spine)?),
-        ValueKind::Sort(_) | ValueKind::Nat(_) | ValueKind::U64(_) | ValueKind::Str(_) => {
+        ValueKind::Sort(..) | ValueKind::Nat(_) | ValueKind::U64(_) | ValueKind::Str(_) => {
             return Ok(value.clone());
         }
-        ValueKind::Pi(telescope, closure) => ValueKind::Pi(
+        ValueKind::Pi(telescope, closure, class) => ValueKind::Pi(
             subst_telescope(kernel, work, telescope)?,
             subst_closure(kernel, work, closure)?,
+            *class,
         ),
         ValueKind::Lam(telescope, closure) => ValueKind::Lam(
             subst_telescope(kernel, work, telescope)?,
             subst_closure(kernel, work, closure)?,
         ),
-        ValueKind::TupleTy(telescope, name) => {
-            ValueKind::TupleTy(subst_telescope(kernel, work, telescope)?, *name)
+        ValueKind::TupleTy(telescope, class) => {
+            ValueKind::TupleTy(subst_telescope(kernel, work, telescope)?, *class)
         }
         ValueKind::Tuple(fields) => ValueKind::Tuple(subst_values(kernel, work, fields)?),
         ValueKind::TypeCon(id, args) => ValueKind::TypeCon(*id, subst_values(kernel, work, args)?),

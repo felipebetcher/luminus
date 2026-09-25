@@ -430,8 +430,8 @@ fn record(fx: &mut Fx) -> TypeConId {
     rec
 }
 
-/// A function of `* p: Ptr(Rec)`, `* pa: CellPerm(u64, p.a, uninit, whole)`
-/// and `* pb: CellPerm(u64, p.b, uninit, whole)` to `CellPerm(Rec, p, uninit,
+/// A function of `p: 0 Ptr(Rec)`, `pa: CellPerm(u64, p.a, uninit, whole)`
+/// and `pb: CellPerm(u64, p.b, uninit, whole)` to `CellPerm(Rec, p, uninit,
 /// whole)`, whose body joins the permissions it names over the cells it
 /// names.
 fn join(cells: &[u32], both: bool) -> Case {
@@ -440,7 +440,7 @@ fn join(cells: &[u32], both: bool) -> Case {
     let rec_ty = fx.b.type_con(rec);
     let u64 = fx.u64_ty();
     let ptr_rec = fx.ptr_of(rec_ty);
-    let p = fx.many("p", ptr_rec);
+    let p = fx.erased("p", ptr_rec);
     // `pa` stands under [p].
     let p_in_pa = fx.var(0);
     let p_a = fx.b.proj(p_in_pa, 0, "a");
