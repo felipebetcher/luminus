@@ -29,7 +29,7 @@ package by work package, is in `docs/scratchpad/compiler/`.
 source files
   -> lex + parse                 per file, never fails: (tree, errors)
   -> module graph                roots, no cycles, topological order
-  -> top-level names             items, imports, visibility
+  -> top-level names             definitions, modules as values, pub
   -> elaborate                   bidirectional, surface -> core, metavariables.
                                  Local names and every rewrite of lang.md 2.7,
                                  2.10, 2.12 and 2.14 happen here: they need types.
@@ -133,16 +133,17 @@ Three IRs and no more:
   array.
 - **Lends.** A pass after usage over the free runtime variables of every
   statement, memoized per term. A lend of a place is alive at a statement
-  when a later statement of the block mentions at runtime a variable whose
-  type mentions the place, or when the lend was stored or returned. A
+  when that statement, or a later one of the block, mentions at runtime a
+  variable whose type mentions the place, or when the lend was stored or
+  returned. A
   statement mentions a lend in every branch of it, and a loop is one
   statement. Places overlap by prefix; `x[i]` and `x[j]` are one cell unless
   a recorded proof decides the indices apart. At a write, a move, a
   consumption, a `free` or a `}`, no lend of an overlapping place is alive;
   at a read, no `mut` is. A `mut` is at most one whole use and any number
-  of path uses. A lend is returned only from a function with exactly one
-  lend parameter of that kind.
-- **Diagnostics.** One typed `Diagnostic` enum with the fields of section 10.
+  of path uses. A result of lend type comes only from a function with
+  exactly one lend parameter of that kind (LUS4009).
+- **Diagnostics.** One typed `Diagnostic` enum with the fields of `lang.md` 8.
   JSON is the primary form and the text is rendered from it. Every error has a
   stable code `LUSxxxx`, grouped by phase. Every failed hole lists the
   hypotheses that were read, by name: it turns "prove this" into "bring this
@@ -193,7 +194,8 @@ both ways. A difference in behaviour is a checker bug.
 Rules for the emitter:
 
 - The externs in the instruction table are inline IR, never calls. `vec.get`,
-  `read`, `at` and `cast` must not hide behind a call the optimizer cannot see.
+  a path through `val`, `split` and `cast` must not hide behind a call the
+  optimizer cannot see.
 - Emit SSA values directly. Where an `alloca` is needed it goes in the entry
   block, before any call.
 - The C ABI for `extern` symbols is the front end's job in LLVM: System V
