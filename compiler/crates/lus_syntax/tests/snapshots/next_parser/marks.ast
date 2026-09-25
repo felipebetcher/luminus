@@ -1,0 +1,38 @@
+(def a
+  (mark 0
+    (type)))
+(def b
+  (mark 1
+    (call
+      (name Vec)
+      (arg
+        (name u64)))))
+(def c
+  (mark *
+    (type_def
+      (ctor_decl Unit))))
+(def d
+  (mark 0
+    (tuple_type
+      (binder low
+        (type
+          (name Nat)))
+      (binder high
+        (type
+          (name Nat))))))
+(def e
+  (mark 1
+    (repeat
+      (name u64)
+      (number 4))))
+(def f
+  (mark *
+    (self_type)))
+(def g
+  (mark 1
+    (function
+      (binder x
+        (type
+          (name u64)))
+      (result
+        (name u64)))))

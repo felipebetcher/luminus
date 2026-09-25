@@ -1,0 +1,329 @@
+//! Statements and blocks: the statements of the top level and of a block,
+//! and the recovery of `lang.md` 2.1.
+
+use lus_diag::span::Span;
+
+use crate::next::ast::{Expr, ExprId, Pat, Range, Stmt, StmtId};
+use crate::next::parser::cursor::Shape;
+use crate::next::parser::pat::PatPlace;
+use crate::next::parser::{A_STATEMENT, Bail, Parsed, Parser, Place};
+use crate::next::token::TokenKind;
+
+impl Parser<'_> {
+    /// Every statement of the file, in order. A statement that fails is an
+    /// `Error` node, and the parser goes on with the next one.
+    pub(crate) fn file_statements(&mut self) -> Range<StmtId> {
+        let mut stmts = Vec::new();
+        while !self.at_kind(TokenKind::Eof) {
+            let before = self.mark();
+            stmts.push(self.top_statement());
+            // Nothing below can leave the parser where it was, but a statement
+            // that took no token would loop for ever, so the cursor moves.
+            if self.mark() == before {
+                self.bump();
+            }
+        }
+        self.builder.add_stmt_list(&stmts)
+    }
+
+    /// One statement of the top level, with its recovery.
+    fn top_statement(&mut self) -> StmtId {
+        let first = self.mark();
+        let start = self.here();
+        match self.top_statement_kind(start) {
+            Ok(id) => id,
+            Err(Bail) => {
+                self.recover(first, false);
+                // Nesting that was too deep ends here: the file goes on.
+                self.depth_error = false;
+                let span = self.span_since(first, start);
+                self.builder.add_stmt(Stmt::Error, span)
+            }
+        }
+    }
+
+    /// One statement of the top level: an `extern`, a definition, a forward
+    /// declaration, or the tuple pattern that takes names from a module.
+    /// Anything else is LUS0005, or LUS0001 when it is no statement at all.
+    fn top_statement_kind(&mut self, start: Span) -> Parsed<StmtId> {
+        let is_pub = self.eat(TokenKind::KwPub).is_some();
+        match self.peek() {
+            TokenKind::KwExtern => {
+                self.bump();
+                let name = self.name()?;
+                self.expect_only(TokenKind::Colon)?;
+                let ty = self.expression()?;
+                let end = self.expect_only(TokenKind::Semi)?;
+                let stmt = Stmt::Extern { is_pub, name, ty };
+                Ok(self.builder.add_stmt(stmt, start.join(end)))
+            }
+            TokenKind::LParen if is_pub => {
+                // `pub` exports one name, so it stands inside the pattern,
+                // before each entry it exports.
+                Err(self.syntax_message(start, "`pub`", "`pub` goes before each name"))
+            }
+            TokenKind::Name => self.definition(start, is_pub),
+            _ if is_pub => Err(self.syntax_error(&[TokenKind::KwExtern.describe(), "a name"])),
+            _ => self.other_top_statement(start),
+        }
+    }
+
+    /// `name = expr ;`, `name : expr = expr ;` or `name : expr ;`. A statement
+    /// of the top level that starts with a name is one of these, but for an
+    /// expression with no `:` in it, which is LUS0005.
+    fn definition(&mut self, start: Span, is_pub: bool) -> Parsed<StmtId> {
+        let name_before_colon = self.at_name_before(TokenKind::Colon);
+        let name_before_eq = self.at_name_before(TokenKind::Eq);
+        if !is_pub
+            && !name_before_colon
+            && !name_before_eq
+            && self.shape() != Shape::Binding
+            && !self.colon_ahead()
+        {
+            return Err(self.not_allowed(start, "an expression", Place::TopLevel));
+        }
+        let name = self.name()?;
+        let ty = if self.eat(TokenKind::Colon).is_some() {
+            Some(self.expression()?)
+        } else {
+            None
+        };
+        if ty.is_some()
+            && let Some(end) = self.eat(TokenKind::Semi)
+        {
+            let stmt = Stmt::Def {
+                is_pub,
+                name,
+                ty,
+                value: None,
+            };
+            return Ok(self.builder.add_stmt(stmt, start.join(end)));
+        }
+        if ty.is_some() {
+            self.expect(
+                TokenKind::Eq,
+                &[TokenKind::Eq.describe(), TokenKind::Semi.describe()],
+            )?;
+        } else {
+            self.expect_only(TokenKind::Eq)?;
+        }
+        let value = self.expression()?;
+        let end = self.expect_only(TokenKind::Semi)?;
+        let stmt = Stmt::Def {
+            is_pub,
+            name,
+            ty,
+            value: Some(value),
+        };
+        Ok(self.builder.add_stmt(stmt, start.join(end)))
+    }
+
+    /// A statement of the top level that starts with neither `pub`, `extern`
+    /// nor a name: the tuple pattern of a module, or an error.
+    fn other_top_statement(&mut self, start: Span) -> Parsed<StmtId> {
+        match self.shape() {
+            Shape::Binding if self.at_kind(TokenKind::LParen) => {
+                let pat = self.pattern(PatPlace::Module)?;
+                self.expect_only(TokenKind::Eq)?;
+                let value = self.expression()?;
+                let end = self.expect_only(TokenKind::Semi)?;
+                let stmt = Stmt::Let {
+                    pat,
+                    ty: None,
+                    value,
+                    exits: None,
+                };
+                Ok(self.builder.add_stmt(stmt, start.join(end)))
+            }
+            Shape::Binding if starts_a_pattern(self.peek()) => {
+                Err(self.not_allowed(start, "a pattern binding", Place::TopLevel))
+            }
+            Shape::Plain | Shape::Tail if starts_an_expression(self.peek()) => {
+                Err(self.not_allowed(start, "an expression", Place::TopLevel))
+            }
+            _ => Err(self.syntax_error(&[A_STATEMENT])),
+        }
+    }
+
+    /// `{ stmt* [expr] }`, where it stands as an operand. A block with no
+    /// statement and one expression is that expression, and builds no node.
+    pub(crate) fn block(&mut self) -> Parsed<ExprId> {
+        self.block_of(false)
+    }
+
+    /// `{ stmt* [expr] }` as the body of a function, a lambda, a branch or a
+    /// loop, which always keeps its node.
+    pub(crate) fn body(&mut self) -> Parsed<ExprId> {
+        self.block_of(true)
+    }
+
+    /// A block. `keep` says whether a block of one expression keeps its node.
+    /// A missing `}` at the end of the file is one LUS0001 there.
+    fn block_of(&mut self, keep: bool) -> Parsed<ExprId> {
+        self.nested(|parser| {
+            let open = parser.expect_only(TokenKind::LBrace)?;
+            let mut stmts = Vec::new();
+            let mut tail = None;
+            loop {
+                if parser.at_kind(TokenKind::RBrace) {
+                    break;
+                }
+                if parser.at_kind(TokenKind::Eof) {
+                    return Err(parser.syntax_error(&[TokenKind::RBrace.describe()]));
+                }
+                if parser.shape() == Shape::Tail {
+                    // What is left before the `}` is the value of the block.
+                    let value = parser.expression()?;
+                    if !parser.at_kind(TokenKind::RBrace) {
+                        return Err(parser.syntax_error(&[
+                            TokenKind::Semi.describe(),
+                            TokenKind::RBrace.describe(),
+                        ]));
+                    }
+                    tail = Some(value);
+                    break;
+                }
+                let before = parser.mark();
+                let id = parser.block_statement();
+                stmts.push(id);
+                if parser.depth_error {
+                    return Err(Bail);
+                }
+                if parser.mark() == before {
+                    parser.bump();
+                }
+            }
+            let close = parser.bump().span;
+            if !keep
+                && stmts.is_empty()
+                && let Some(value) = tail
+            {
+                return Ok(value);
+            }
+            let stmts = parser.builder.add_stmt_list(&stmts);
+            let block = Expr::Block { stmts, tail };
+            Ok(parser.builder.add_expr(block, open.join(close)))
+        })
+    }
+
+    /// One statement of a block, with its recovery.
+    fn block_statement(&mut self) -> StmtId {
+        let first = self.mark();
+        let start = self.here();
+        match self.block_statement_kind(start) {
+            Ok(id) => id,
+            Err(Bail) => {
+                // Nesting that was too deep leaves nowhere to recover to, so
+                // the block above gives up as well.
+                if !self.depth_error {
+                    self.recover(first, true);
+                }
+                let span = self.span_since(first, start);
+                self.builder.add_stmt(Stmt::Error, span)
+            }
+        }
+    }
+
+    /// One statement of a block: a binding or an expression with its `;`. A
+    /// statement of the top level is LUS0005 here.
+    fn block_statement_kind(&mut self, start: Span) -> Parsed<StmtId> {
+        let word = match self.peek() {
+            TokenKind::KwPub => Some("`pub`"),
+            TokenKind::KwExtern => Some("`extern`"),
+            _ => None,
+        };
+        if let Some(word) = word {
+            return Err(self.not_allowed(start, word, Place::Block));
+        }
+        match self.shape() {
+            Shape::Binding => self.binding(start),
+            Shape::Plain | Shape::Tail => {
+                if self.at_name_before(TokenKind::Colon) {
+                    let statement = "a declaration with no value";
+                    return Err(self.not_allowed(start, statement, Place::Block));
+                }
+                let value = self.expression()?;
+                let end = self.expect_only(TokenKind::Semi)?;
+                Ok(self.builder.add_stmt(Stmt::Expr(value), start.join(end)))
+            }
+        }
+    }
+
+    /// `name : expr = expr ;` or `pattern = expr [else { branch* }] ;`. With a
+    /// declared type the pattern is a name, so the form is read from the two
+    /// tokens in front.
+    fn binding(&mut self, start: Span) -> Parsed<StmtId> {
+        if self.at_name_before(TokenKind::Colon) {
+            let name = self.name()?;
+            let pat = self.builder.add_pat(Pat::Name(name), name.span);
+            self.bump();
+            let ty = self.expression()?;
+            self.expect_only(TokenKind::Eq)?;
+            let value = self.expression()?;
+            let end = self.expect_only(TokenKind::Semi)?;
+            let stmt = Stmt::Let {
+                pat,
+                ty: Some(ty),
+                value,
+                exits: None,
+            };
+            return Ok(self.builder.add_stmt(stmt, start.join(end)));
+        }
+        let pat = self.pattern(PatPlace::Binding)?;
+        self.expect_only(TokenKind::Eq)?;
+        let value = self.expression()?;
+        let exits = if self.eat(TokenKind::KwElse).is_some() {
+            self.expect_only(TokenKind::LBrace)?;
+            let (branches, _) = self.branches()?;
+            Some(branches)
+        } else {
+            None
+        };
+        let end = self.expect_only(TokenKind::Semi)?;
+        let stmt = Stmt::Let {
+            pat,
+            ty: None,
+            value,
+            exits,
+        };
+        Ok(self.builder.add_stmt(stmt, start.join(end)))
+    }
+}
+
+/// True when a pattern can start with this token.
+fn starts_a_pattern(kind: TokenKind) -> bool {
+    matches!(
+        kind,
+        TokenKind::Name
+            | TokenKind::Underscore
+            | TokenKind::LParen
+            | TokenKind::Dot
+            | TokenKind::LBracket
+    )
+}
+
+/// True when an expression can start with this token.
+fn starts_an_expression(kind: TokenKind) -> bool {
+    matches!(
+        kind,
+        TokenKind::KwType
+            | TokenKind::KwTypeDef
+            | TokenKind::KwFunction
+            | TokenKind::KwMatch
+            | TokenKind::KwLoop
+            | TokenKind::KwSelf
+            | TokenKind::KwSelfType
+            | TokenKind::KwRef
+            | TokenKind::KwMut
+            | TokenKind::KwConst
+            | TokenKind::Name
+            | TokenKind::Underscore
+            | TokenKind::Number
+            | TokenKind::Str
+            | TokenKind::Star
+            | TokenKind::Dot
+            | TokenKind::LParen
+            | TokenKind::LBracket
+            | TokenKind::LBrace
+    )
+}

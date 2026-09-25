@@ -1,0 +1,22 @@
+(let
+  (tuple
+    (field_pat
+      (name Ptr))
+    (field_pat (pub)
+      (name Heap))
+    (field_pat size
+      (name vec_size)))
+  (path
+    (name std)
+    memory))
+(let
+  (tuple
+    (field_pat (pub) read
+      (name rd)))
+  (path
+    (name std)
+    memory))
+(def vec
+  (path
+    (name std)
+    vec))

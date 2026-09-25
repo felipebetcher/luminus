@@ -1,0 +1,27 @@
+(def a
+  (call
+    (name f)
+    (arg
+      (name x))
+    (arg n
+      (number 4))
+    (arg buf
+      (mut
+        (path
+          (name b)
+          val)))))
+(def b
+  (call
+    (name f)))
+(def c
+  (path
+    (call
+      (path
+        (name s)
+        below)
+      (arg
+        (call
+          (name shorter)
+          (arg
+            (name t)))))
+    x))

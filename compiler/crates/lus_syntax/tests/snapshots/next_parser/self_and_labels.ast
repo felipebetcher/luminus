@@ -1,0 +1,47 @@
+(def Nat
+  (mark 0
+    (type_def
+      (label Nat)
+      (ctor_decl Zero)
+      (ctor_decl Succ
+        (fields
+          (binder n
+            (type
+              (self_type))))))))
+(def f
+  (function
+    (label outer)
+    (binder n
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (call
+            (self_fn)
+            (arg
+              (name n))))))))
+(def g
+  (function
+    (result
+      (name u64))
+    (body
+      (block
+        (tail
+          (loop
+            (label rows)
+            (loop_state i
+              (type
+                (name u64))
+              (number 0))
+            (body
+              (block
+                (tail
+                  (call
+                    (name rows)
+                    (arg i
+                      (binary +
+                        (name i)
+                        (number 1)))))))))))))

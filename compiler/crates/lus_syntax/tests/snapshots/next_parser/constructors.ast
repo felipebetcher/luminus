@@ -1,0 +1,14 @@
+(def a
+  (ctor None))
+(def b
+  (call
+    (path
+      (name Option)
+      Some)
+    (arg value
+      (number 3))))
+(def c
+  (call
+    (ctor Some)
+    (arg value
+      (ctor None))))

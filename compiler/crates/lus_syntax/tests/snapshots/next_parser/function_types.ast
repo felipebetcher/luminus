@@ -1,0 +1,19 @@
+(def Unary
+  (function
+    (binder a
+      (type
+        (name u64)))
+    (result
+      (name u64))))
+(def Action
+  (function
+    (binder host
+      (type
+        (ref
+          (name Host))))))
+(def Thunk
+  (function))
+(def Make
+  (function
+    (result
+      (name u64))))

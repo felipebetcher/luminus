@@ -1,0 +1,23 @@
+(def a
+  (list))
+(def b
+  (list
+    (number 2)
+    (number 3)
+    (number 5)))
+(def c
+  (repeat
+    (number 0)
+    (number 4)))
+(def d
+  (repeat
+    (repeat
+      (name u64)
+      (number 4))
+    (number 4)))
+(def e
+  (index
+    (index
+      (name grid)
+      (number 0))
+    (number 3)))

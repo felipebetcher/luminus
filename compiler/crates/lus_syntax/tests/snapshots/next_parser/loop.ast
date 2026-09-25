@@ -1,0 +1,40 @@
+(def a
+  (function
+    (result
+      (name u64))
+    (body
+      (block
+        (tail
+          (loop
+            (loop_state i
+              (type
+                (name u64))
+              (number 0))
+            (loop_state total
+              (number 0))
+            (loop_state seen)
+            (loop_state host
+              (type
+                (ref
+                  (name Host))))
+            (body
+              (block
+                (tail
+                  (call
+                    (self_fn)
+                    (arg i
+                      (binary +
+                        (name i)
+                        (number 1)))))))))))))
+(def b
+  (lambda
+    (body
+      (block
+        (tail
+          (loop
+            (unbounded)
+            (body
+              (block
+                (tail
+                  (call
+                    (self_fn)))))))))))

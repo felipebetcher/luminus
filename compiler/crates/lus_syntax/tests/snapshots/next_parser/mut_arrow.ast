@@ -1,0 +1,26 @@
+(def T
+  (function
+    (binder v
+      (type
+        (mut
+          (call
+            (name Vec)
+            (arg
+              (name T))
+            (arg
+              (name items)))
+          (to
+            (call
+              (name Vec)
+              (arg
+                (name T))
+              (arg
+                (ctor Nil)))))))
+    (result
+      (name u64))))
+(def U
+  (mut
+    (const
+      (name x))
+    (to
+      (name y))))

@@ -1,0 +1,32 @@
+(def report
+  (function
+    (binder host
+      (type
+        (ref
+          (name Host))))
+    (body
+      (block
+        (expr
+          (call
+            (name puts)
+            (arg
+              (ref
+                (name host)))
+            (arg text
+              (str "done"))))))))
+(def start
+  (function
+    (label begin)
+    (body
+      (block
+        (expr
+          (call
+            (name begin)))))))
+(def one
+  (function
+    (result
+      (name u64))
+    (body
+      (block
+        (tail
+          (number 1))))))

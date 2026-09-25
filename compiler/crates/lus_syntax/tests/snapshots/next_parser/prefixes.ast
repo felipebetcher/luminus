@@ -1,0 +1,29 @@
+(def a
+  (ref
+    (index
+      (path
+        (name buf)
+        rows)
+      (number 0))))
+(def b
+  (mut
+    (name buf)))
+(def c
+  (binary +
+    (const
+      (call
+        (name f)
+        (arg
+          (name x))))
+    (name y)))
+(def d
+  (mark 1
+    (ref
+      (const
+        (call
+          (name table))))))
+(def e
+  (mark *
+    (mut
+      (const
+        (name x)))))

@@ -1,0 +1,92 @@
+(def f
+  (function
+    (binder p
+      (type
+        (tuple_type
+          (binder x
+            (type
+              (name u64)))
+          (binder y
+            (type
+              (name u64))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name x))
+            (field_pat
+              (name y)))
+          (name p))
+        (let
+          (name n)
+          (type
+            (name u64))
+          (number 0))
+        (let
+          (name w)
+          (type
+            (mut
+              (call
+                (name Vec)
+                (arg
+                  (name T))
+                (arg
+                  (name items)))
+              (to
+                (call
+                  (name Vec)
+                  (arg
+                    (name T))
+                  (arg
+                    (ctor Nil))))))
+          (mut
+            (name v)))
+        (let
+          (ctor Yes
+            (fields
+              (field_pat
+                (wildcard))))
+          (binary <
+            (name x)
+            (name n))
+          (else
+            (branch
+              (ctor No
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (name n))))))
+        (let
+          (tuple
+            (field_pat
+              (name get))
+            (field_pat set
+              (name put)))
+          (path
+            (name std)
+            vec))
+        (let
+          (path buf
+            (index
+              (name i)))
+          (binary +
+            (index
+              (name buf)
+              (name i))
+            (number 1)))
+        (let
+          (path v buf
+            (index
+              (path
+                (name v)
+                len))
+            x)
+          (name item))
+        (expr
+          (call
+            (name f)
+            (arg
+              (name x))))))))

@@ -1,0 +1,14 @@
+(def a
+  (type))
+(def b
+  (hole))
+(def c
+  (self_fn))
+(def d
+  (self_type))
+(def e
+  (str "text"))
+(def f
+  (number 12))
+(def g
+  (name name))
