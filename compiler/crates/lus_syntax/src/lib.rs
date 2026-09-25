@@ -5,6 +5,7 @@
 pub mod ast;
 pub mod intern;
 pub mod lexer;
+pub mod next;
 pub mod parser;
 pub mod print;
 pub mod token;
