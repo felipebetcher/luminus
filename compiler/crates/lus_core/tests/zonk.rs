@@ -165,7 +165,7 @@ fn a_solved_meta_under_a_lambda_is_its_solution() {
     let mut cx = f.b.take_cx();
     let solution = f.value(&cx, zero);
     solve_next(&mut cx, 0, solution);
-    assert_eq!(f.zonked(&mut cx, 0, term), "function (* n: Nat) { zero; }");
+    assert_eq!(f.zonked(&mut cx, 0, term), "function (n: Nat) { zero; }");
 }
 
 #[test]
@@ -277,7 +277,7 @@ fn the_branch_of_a_tuple_binds_the_fields_its_pattern_names() {
     solve_next(&mut cx, 0, Value::var(Lvl(2)));
     assert_eq!(
         f.zonked(&mut cx, 0, term),
-        "function (* p: tuple (* first: Nat, * second: Nat)) \
+        "function (p: (first: Nat, second: Nat)) \
          { match p { (first, second) => second, }; }"
     );
 }
@@ -307,7 +307,7 @@ fn the_solution_of_a_spine_is_read_where_the_meta_stood() {
     solve_next(&mut cx, 0, solution);
     assert_eq!(
         f.zonked(&mut cx, 0, term),
-        "function (* x: Nat, * y: Nat) { x; }"
+        "function (x: Nat, y: Nat) { x; }"
     );
 }
 
@@ -367,7 +367,7 @@ fn an_unsolved_meta_is_kept_and_found() {
     let unsolved = fresh_next(&mut cx, 0);
     // Nothing changed, so nothing was copied.
     assert_eq!(zonk(&mut cx, Lvl(0), term), Ok(term));
-    assert_eq!(f.b.print_in(&cx, term), "function (* n: Nat) { ?0(n); }");
+    assert_eq!(f.b.print_in(&cx, term), "function (n: Nat) { ?0(n); }");
     assert_eq!(has_unsolved_meta(&cx, term), Some(unsolved));
 }
 

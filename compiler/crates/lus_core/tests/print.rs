@@ -356,11 +356,11 @@ fn data_prints() {
     let term = b.let_in("x", nat_ty, three, body);
     cases.add("a transparent binding", &b.print(term));
 
-    // A tuple type with no self name, whose fields stand alone.
+    // A tuple type whose fields stand alone.
     let first = b.binder(Mark::Many, "first", nat_ty);
     let second = b.binder(Mark::Many, "second", nat_ty);
     let term = b.tuple_ty(&[first, second]);
-    cases.add("a tuple type with no self name", &b.print(term));
+    cases.add("a tuple type", &b.print(term));
 
     // A tuple type with its class written in front of it.
     let first = b.binder(Mark::Many, "first", nat_ty);
@@ -368,8 +368,8 @@ fn data_prints() {
     let term = b.tuple_ty_of(&[first, second], Some(Class::Zero));
     cases.add("a tuple type with a written class", &b.print(term));
 
-    // The term keeps no self name. A later field mentions an earlier one,
-    // so the printer invents one to stay valid Luminus.
+    // A later field mentions an earlier one bare, as the source writes it
+    // (`lang.md` 2.13).
     let stored = b.erased("stored", nat_ty);
     let got = b.binder(Mark::One, "got", nat_ty);
     let eq_head = b.type_con(prelude.eq);
@@ -379,7 +379,10 @@ fn data_prints() {
     let same = b.erased("same", same_ty);
     let tuple_ty = b.tuple_ty(&[got, same]);
     let term = b.pi(&[stored], tuple_ty);
-    cases.add("a tuple type that needed a self name", &b.print(term));
+    cases.add(
+        "a tuple type whose field names an earlier one",
+        &b.print(term),
+    );
 
     // (1, 2), which carries its type and does not write it.
     let first = b.binder(Mark::Many, "first", nat_ty);
@@ -850,7 +853,7 @@ fn the_binders_of_a_local_function_are_not_under_it() {
     let term = b.lam(&[t], fix);
     assert_eq!(
         b.print(term),
-        "function (T: Type) { function again(* x: T) -> T { x; }; }"
+        "function (T: 0 Type) { function again(x: T) -> T { x; }; }"
     );
 }
 
@@ -869,7 +872,7 @@ fn a_local_function_whose_name_one_of_its_binders_hides() {
     let term = b.fix("again", &[same], nat_ty, body, Unfold::Transparent);
     assert_eq!(
         b.print(term),
-        "function again'1(* again: Nat) -> Nat { again'1(again); }"
+        "function again'1(again: Nat) -> Nat { again'1(again); }"
     );
 }
 
@@ -924,7 +927,7 @@ fn a_binder_of_the_term_shifts_the_free_variables() {
     let term = b.lam(&[x], body);
     assert_eq!(
         print_under(b, &["n"], term),
-        "function (* x: Nat) { add(x, n); }"
+        "function (x: Nat) { add(x, n); }"
     );
 }
 
@@ -970,7 +973,7 @@ fn a_binder_that_hides_a_context_name_is_told_apart() {
     let term = b.lam(&[n], body);
     assert_eq!(
         print_under(b, &["n"], term),
-        "function (* n'1: Nat) { add(n'1, n); }"
+        "function (n'1: Nat) { add(n'1, n); }"
     );
 }
 

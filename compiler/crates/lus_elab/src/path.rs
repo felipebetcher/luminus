@@ -16,7 +16,7 @@
 
 use lus_core::error::CoreError;
 use lus_core::eval::{OpenBinder, open_telescope, project};
-use lus_core::ids::{CtorId, Ix, Lvl, Name, Origin, TermId, TypeConId};
+use lus_core::ids::{CtorId, Ix, Name, Origin, TermId, TypeConId};
 use lus_core::term::{LetData, Term, Written};
 use lus_core::value::{Args, Closure, Env, Value};
 use lus_diag::codes;
@@ -24,7 +24,7 @@ use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::{Expr, ExprId, Ident};
 
 use crate::closest::closest;
-use crate::ctx::{Ctx, LocalKind};
+use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
 use crate::expr::infer;
 use crate::memory_path;
@@ -91,11 +91,6 @@ fn read_path(
     field: Ident,
     how: Read<'_>,
 ) -> Elab<(TermId, Value)> {
-    // The self name of a tuple type is no value, so its fields are reached
-    // before anything is inferred.
-    if let Some(found) = tuple_self_field(ctx, expr, base, field)? {
-        return Ok(found);
-    }
     let (base_term, base_ty) = path_base(ctx, base)?;
     let base_value = ctx.eval(base_term)?;
     let origin = ctx.origin_of_expr(expr);
@@ -179,50 +174,6 @@ pub(crate) fn fields_of(ctx: &mut Ctx, forced: &Value, base: &Value) -> Elab<Opt
         Value::TypeCon(type_con, args) => record_fields(ctx, *type_con, args, base),
         _ => Ok(None),
     }
-}
-
-/// `out.got` where `out` is the self name of the tuple type being elaborated:
-/// the field is a variable of the context and the path is no projection
-/// (`lang.md` 2.10).
-fn tuple_self_field(
-    ctx: &mut Ctx,
-    expr: ExprId,
-    base: ExprId,
-    field: Ident,
-) -> Elab<Option<(TermId, Value)>> {
-    let Expr::Name(name) = ctx.expr(base) else {
-        return Ok(None);
-    };
-    let Some(at) = ctx.lookup_local(name.sym) else {
-        return Ok(None);
-    };
-    let Some(local) = ctx.local(at) else {
-        return Ok(None);
-    };
-    let LocalKind::TupleSelf(fields) = &local.kind else {
-        return Ok(None);
-    };
-    let fields = fields.clone();
-    let ty = local.ty.clone();
-    // A field of a tuple type binds no name of the source, so it is found by
-    // the level the self name carries and by the name it prints as.
-    let wanted = ctx.name(field.sym);
-    let found = ctx
-        .locals()
-        .iter()
-        .enumerate()
-        .rev()
-        .find(|(_, local)| {
-            local.kind.binds() && local.name == wanted && fields.contains(&local.level)
-        })
-        .map(|(at, local)| (at, local.ty.clone()));
-    let Some((at, field_ty)) = found else {
-        let names = field_names_of_levels(ctx, &fields);
-        return Err(no_such_field(ctx, field, &ty, &names));
-    };
-    let origin = ctx.origin_of_expr(expr);
-    let (term, _) = ctx.local_use(at, origin)?;
-    Ok(Some((term, field_ty)))
 }
 
 /// The fields of a tuple type. The type of each one stands under the
@@ -403,21 +354,6 @@ fn field_names(ctx: &mut Ctx, forced: &Value) -> Vec<String> {
         .map(|binder| binder.name)
         .collect();
     names.into_iter().map(|name| ctx.text_of(name)).collect()
-}
-
-/// The names of the fields of a tuple type that is being elaborated, by the
-/// levels its self name carries.
-fn field_names_of_levels(ctx: &Ctx, levels: &[Lvl]) -> Vec<String> {
-    levels
-        .iter()
-        .filter_map(|level| {
-            ctx.locals()
-                .iter()
-                .rev()
-                .find(|local| local.kind.binds() && local.level == *level)
-        })
-        .map(|local| ctx.text_of(local.name))
-        .collect()
 }
 
 /// LUS2011: the type, and its fields when it has any, the closest first

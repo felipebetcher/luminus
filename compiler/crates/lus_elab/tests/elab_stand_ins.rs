@@ -84,8 +84,8 @@ fn as_on_a_pattern_is_not_elaborated_yet() {
 }
 
 #[test]
-fn a_field_that_names_an_earlier_field_is_not_elaborated_yet() {
-    assert_eq!(owed("pub P = (a: Type, b: a);\n"), one("LUS9001", "E1b"));
+fn a_field_that_names_an_earlier_field_is_elaborated() {
+    assert_eq!(owed("pub P = (a: Type, b: a);\n"), Vec::new());
 }
 
 #[test]
@@ -188,7 +188,7 @@ fn a_mark_before_type_is_the_class_of_the_sort_and_the_binder_is_erased() {
         assert!(out.passes.is_empty(), "{text}: {:?}", out.pass_codes());
     }
     let out = main("pub f = function (T: * Type, x: 1 T) -> T { x };\n");
-    assert!(out.dump.contains("T: * Type, 1 x: T) -> T"), "{}", out.dump);
+    assert!(out.dump.contains("T: * Type, x: 1 T) -> T"), "{}", out.dump);
 }
 
 /// `x: T` with `T: 0 Type` is of class `0`, and so is the result: the
@@ -256,8 +256,8 @@ fn a_block_with_no_tail_is_unit() {
     assert_eq!(
         with_unit("P = type { pub p };\nf = function (u: Unit) -> P { v = u; };\n"),
         vec![(
-            "LUS2001".to_string(),
-            "expected `P`, found `Unit`".to_string()
+            "LUS2012".to_string(),
+            "`P` is expected here: add an expression after the binding".to_string()
         )]
     );
 }
@@ -275,17 +275,17 @@ fn a_function_with_no_arrow_returns_unit() {
     assert_eq!(
         with_unit("P = type { pub p };\nf = function (x: P) { x };\n"),
         vec![(
-            "LUS2001".to_string(),
-            "expected `Unit`, found `P`".to_string()
+            "LUS2027".to_string(),
+            "this is a `P`: add a `;`, or write `-> T` on the function".to_string()
         )]
     );
 }
 
 #[test]
-fn a_block_with_no_value_waits_for_a_unit_in_the_prelude() {
+fn a_block_with_no_value_needs_the_unit_of_the_prelude() {
     assert_eq!(
         owed("pub f = function (n: Nat) { m = n; };\n"),
-        one("LUS9001", "E1b")
+        one("LUS1004", "")
     );
 }
 

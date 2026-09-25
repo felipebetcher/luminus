@@ -147,6 +147,18 @@ pub fn main(text: &str) -> Out {
 /// file the dump is taken from; `lib/prelude.lus` and `lib/machine.lus` are
 /// the two silent modules, which the caller may give again.
 pub fn files(files: &[(&str, &str)]) -> Out {
+    run_files(files, true)
+}
+
+/// The same with nothing built by hand: the prelude the caller gives declares
+/// `Nat` and `Unit` as the library does, with `type`.
+pub fn as_written(files: &[(&str, &str)]) -> Out {
+    run_files(files, false)
+}
+
+/// A run over files, with `Nat` and `Unit` put behind the prelude's names by
+/// hand when `by_hand` is set.
+fn run_files(files: &[(&str, &str)], by_hand: bool) -> Out {
     let mut map = Map::with(&[("lib/prelude.lus", PRELUDE), ("lib/machine.lus", MACHINE)]);
     for (path, text) in files {
         map.insert(path, text);
@@ -171,8 +183,10 @@ pub fn files(files: &[(&str, &str)]) -> Out {
     let succ = session.interner.intern("succ");
     let unit = session.interner.intern("unit");
     let mut run = top::elaborate_with(&session, move |ctx| {
-        with_nat(ctx, zero, succ);
-        with_unit(ctx, unit);
+        if by_hand {
+            with_nat(ctx, zero, succ);
+            with_unit(ctx, unit);
+        }
     });
     let module = session.module_by_name("main");
     let dump = match module {

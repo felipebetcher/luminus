@@ -381,7 +381,7 @@ fn a_match_on_a_variable_is_stuck_and_keeps_its_branches() {
     // writes them all back out.
     assert_eq!(
         p.show(&mut cx, &value, QuoteMode::Folded),
-        "function (* n: Nat) { match n { zero => zero, succ(pred) => pred, }; }"
+        "function (n: Nat) { match n { zero => zero, succ(pred) => pred, }; }"
     );
 }
 
@@ -520,7 +520,7 @@ fn a_projection_of_a_variable_is_stuck() {
     let value = ok(eval(&cx, &Env::empty(), term));
     assert_eq!(
         p.show(&mut cx, &value, QuoteMode::Folded),
-        "function (* v: Pair(Nat, Nat)) { v.first; }"
+        "function (v: Pair(Nat, Nat)) { v.first; }"
     );
 }
 
@@ -718,7 +718,7 @@ fn an_opaque_fix_stays_rigid() {
     );
     assert_eq!(
         p.show(&mut cx, &forced, QuoteMode::Unfolded),
-        "(function spin(* n: Nat) -> Nat unbounded { spin(n); })(zero)"
+        "(function spin(n: Nat) -> Nat unbounded { spin(n); })(zero)"
     );
 }
 
@@ -1111,7 +1111,7 @@ fn a_call_on_a_variable_unfolds_as_any_global_does() {
     let value = ok(eval(&cx, &Env::empty(), term));
     assert_eq!(
         p.show(&mut cx, &value, QuoteMode::Folded),
-        "function (* x: Nat) { add(x, 1); }"
+        "function (x: Nat) { add(x, 1); }"
     );
 }
 

@@ -1,26 +1,26 @@
 -- a call under a binder, folded
-function (* n: Nat) { add(succ(zero), n); }
+function (n: Nat) { add(succ(zero), n); }
 
 -- the same, unfolded
-function (* n: Nat) { succ(n); }
+function (n: Nat) { succ(n); }
 
 -- a local function, folded
-function again(* m: Nat) -> Nat { again(m); }
+function again(m: Nat) -> Nat { again(m); }
 
 -- a stuck match with a catch-all
-function (* k: Nat) { match k { zero => zero, _ => k, }; }
+function (k: Nat) { match k { zero => zero, _ => k, }; }
 
 -- a tuple
 (succ(zero), succ(succ(zero)))
 
 -- the type that tuple carries
-tuple (* first: Nat, * second: Nat)
+(first: Nat, second: Nat)
 
 -- a stuck match whose branches compute, unfolded
-function (* j: Nat) { match j { zero => succ(succ(zero)), succ(pred) => pred, }; }
+function (j: Nat) { match j { zero => succ(succ(zero)), succ(pred) => pred, }; }
 
 -- a function type whose result is its own binder
-function (T: Type, 1 x: T) -> T
+function (T: 0 Type, x: 1 T) -> T
 
 -- a transparent global, folded
 add

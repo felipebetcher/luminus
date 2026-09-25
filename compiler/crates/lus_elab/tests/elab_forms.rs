@@ -10,7 +10,7 @@ mod elab_lib;
 
 use std::path::PathBuf;
 
-use elab_lib::{Out, files, main};
+use elab_lib::{Out, as_written, files, main};
 use lus_core::ids::{Class, Ix, Mark, Name, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::signature::{CtorDecl, GlobalDecl, GlobalKind, TypeConDecl};
 use lus_core::term::{Binder, PiClass, Range as CoreRange, Role, SortClass, Term, Unfold, Written};
@@ -45,111 +45,217 @@ fn with_forms(text: &str) -> Out {
 
 // ---- tuple types ------------------------------------------------------------
 
+/// A prelude in the grammar of classes on types, as the library writes it,
+/// for the tests of tuples and blocks.
+const WRITTEN: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
+     pub Unit = * type { pub Unit };\n\
+     pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };\n\
+     pub extern Vec: function (T: 0 Type, n: Nat) -> 0 Type;\n\
+     pub extern Heap: 1 Type;\n";
+
+/// The machine of those tests: `u64` and one value of it.
+const WRITTEN_MACHINE: &str = "pub extern u64: * Type;\npub extern one: u64;\n";
+
+/// A run over [`WRITTEN`] and one file of the caller's own, with nothing
+/// built by hand.
+fn written(text: &str) -> Out {
+    as_written(&[
+        ("lib/prelude.lus", WRITTEN),
+        ("lib/machine.lus", WRITTEN_MACHINE),
+        ("main.lus", text),
+    ])
+}
+
 #[test]
-#[ignore = "LATER: E1b"]
 fn a_tuple_type_is_a_telescope() {
-    let out = with_forms("pub axiom both: tuple (* first: Nat, 1 second: Nat);\n");
+    let out = written("extern both: (first: u64, second: u64);\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(out.dump, "extern both : (first: u64, second: u64)\n");
+}
+
+#[test]
+fn a_later_field_names_an_earlier_one_bare() {
+    // `lang.md` 2.13: a later field mentions an earlier one as a parameter
+    // mentions an earlier parameter.
+    let out = written("extern sized: 0 (len: Nat, items: Vec(Nat, len));\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
-        "axiom both : tuple (* first: Nat, 1 second: Nat)\n"
+        "axiom sized : 0 (len: Nat, items: Vec(Nat, len))\n"
     );
 }
 
 #[test]
-#[ignore = "LATER: E1b"]
-fn a_later_field_reaches_an_earlier_one_through_the_self_name() {
-    let out = with_forms("pub axiom sized: tuple out (* len: Nat, 1 items: Vec(Nat, out.len));\n");
-    assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(
-        out.dump,
-        "axiom sized : tuple self (* len: Nat, 1 items: Vec(Nat, self.len))\n"
+fn a_field_hides_an_outer_name_to_the_end_of_the_tuple() {
+    // The outer `len` is a `u64`, which `Vec` does not take: only the field
+    // of type `Nat` fits there.
+    let out = written(
+        "extern len: u64;\n\
+         extern sized: 0 (len: Nat, items: Vec(Nat, len));\n",
     );
-}
-
-#[test]
-#[ignore = "LATER: E1b"]
-fn a_tuple_type_no_field_of_which_names_another_needs_no_self_name() {
-    // The printer writes a self name only when a field used it (lang.md 2.13).
-    let out = with_forms("pub axiom both: tuple out (* first: Nat, 1 second: Nat);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(
-        out.dump,
-        "axiom both : tuple (* first: Nat, 1 second: Nat)\n"
-    );
 }
 
 #[test]
-#[ignore = "LATER: E1b"]
-fn a_bare_self_name_is_no_value() {
-    // `lang.md` 2.13: field names are never in scope bare, and the self name
-    // names the tuple and no value.
-    let out = with_forms("pub axiom bad: tuple out (* value: Nat, * copy: out);\n");
-    assert_eq!(out.codes(), vec!["LUS2011"]);
-    assert_eq!(out.field("name"), vec!["out"]);
-}
-
-#[test]
-#[ignore = "LATER: E1b"]
-fn a_field_name_is_never_in_scope_bare() {
-    let out = with_forms("pub axiom bad: tuple out (* len: Nat, 1 items: Vec(Nat, len));\n");
+fn a_field_names_only_the_fields_before_it() {
+    let out = written("extern bad: 0 (items: Vec(Nat, len), len: Nat);\n");
     assert_eq!(out.codes(), vec!["LUS1004"]);
     assert_eq!(out.field("name"), vec!["len"]);
 }
 
 #[test]
-#[ignore = "LATER: E1b"]
-fn the_self_name_reaches_only_the_fields_before_it() {
-    // `lang.md` 2.13: a tuple type is an ordinary dependent telescope, so
-    // `out.len` in the first field names nothing.
-    let out = with_forms("pub axiom bad: tuple out (1 items: Vec(Nat, out.len), * len: Nat);\n");
-    assert_eq!(out.codes(), vec!["LUS2011"]);
-    assert_eq!(out.field("name"), vec!["len"]);
-    // The tuple has no field yet, so there is none to offer.
-    assert_eq!(out.field("fields"), Vec::<String>::new());
-}
-
-#[test]
-#[ignore = "LATER: E1b"]
-fn a_self_name_path_to_no_field_lists_the_fields_it_has() {
-    let out = with_forms("pub axiom bad: tuple out (* len: Nat, 1 items: Vec(Nat, out.lens));\n");
-    assert_eq!(out.codes(), vec!["LUS2011"]);
-    assert_eq!(out.field("fields"), vec!["len"]);
-}
-
-#[test]
-#[ignore = "LATER: E1b"]
-fn a_field_of_a_tuple_type_never_hides_the_self_name() {
-    // The self name goes out of scope before the field it describes is bound,
-    // so a field called `out` does not take the place of the self name.
-    let out = with_forms("pub axiom bad: tuple out (* out: Nat, 1 items: Vec(Nat, out.out));\n");
-    assert_eq!(out.codes(), Vec::<String>::new());
-}
-
-#[test]
-#[ignore = "LATER: E1b"]
 fn the_level_of_a_tuple_type_is_at_least_the_level_of_every_field() {
     // A field that is `Type` itself pushes the level of the whole up, and
     // nothing here closes a cycle.
-    let out = with_forms("pub axiom holder: tuple (* what: Type, 1 value: Nat);\n");
+    let out = written("extern holder: 0 (what: Type, value: Nat);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(
-        out.dump,
-        "axiom holder : tuple (* what: Type, 1 value: Nat)\n"
-    );
+    assert_eq!(out.dump, "axiom holder : 0 (what: Type, value: Nat)\n");
+}
+
+#[test]
+fn a_mark_before_a_tuple_type_is_zero_or_an_error() {
+    // A tuple type has the class of its fields; `0` is the one other class
+    // written before it (`lang.md` 2.13).
+    for text in [
+        "extern f: function (p: 1 (a: u64, b: u64)) -> u64;\n",
+        "extern f: function (p: * (a: u64, b: u64)) -> u64;\n",
+        "extern f: function (p: 1 (a: Heap, b: u64)) -> u64;\n",
+        "X: 0 Type = 1 (a: u64, b: u64);\n",
+        "X: 0 Type = * (a: u64, b: u64);\n",
+    ] {
+        let out = written(text);
+        assert_eq!(out.codes(), vec!["LUS2018"], "{text}");
+    }
+    let out = written("extern f: function (p: 0 (a: u64, b: u64)) -> u64;\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
 }
 
 // ---- tuple values -----------------------------------------------------------
 
 #[test]
-#[ignore = "LATER: E1b"]
 fn a_tuple_value_is_checked_against_the_telescope_of_its_type() {
-    let out = with_forms("pub both: tuple (* first: Nat, * second: Nat) = (one, one);\n");
+    let out = written("pub both: (first: u64, second: u64) = (first = one, second = one);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
-        "both : tuple (* first: Nat, * second: Nat)\nboth = (one, one)\n"
+        "both : (first: u64, second: u64)\nboth = (one, one)\n"
     );
+}
+
+#[test]
+fn a_tuple_value_of_one_written_entry_leaves_the_found_fields_out() {
+    // `lang.md` 2.13: `(got = x)` writes the runtime field and leaves out
+    // the erased one, which the checker finds.
+    let out = written(
+        "pub f = function (x: u64, k: Nat) -> (got: u64, same: Eq(k, k)) {\n\
+         \x20   (got = x)\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert!(
+        out.dump
+            .contains("f = function (x: u64, k: Nat) { (x, _); }"),
+        "{}",
+        out.dump
+    );
+}
+
+#[test]
+fn a_tuple_value_that_leaves_out_a_runtime_field_is_an_error() {
+    let out = written(
+        "pub f = function (x: u64) -> (got: u64, other: u64) {\n\
+         \x20   (got = x)\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS2008"]);
+}
+
+#[test]
+fn a_tuple_type_where_a_value_is_expected_is_an_error() {
+    // Every entry is `name: type`, so the list is a tuple type whatever the
+    // place asks for (`lang.md` 2.13).
+    let out = written("pub bad: (first: u64, second: u64) = (first: u64, second: u64);\n");
+    assert_eq!(out.codes(), vec!["LUS2023"]);
+    assert_eq!(
+        out.field("reason"),
+        vec!["a tuple value writes a runtime field as `name = value`"]
+    );
+}
+
+// ---- blocks -----------------------------------------------------------------
+
+#[test]
+fn a_function_with_no_arrow_has_the_result_unit() {
+    let out = written("pub f = function (x: u64) { };\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert!(
+        out.dump.contains("f : function (x: u64) -> Unit"),
+        "{}",
+        out.dump
+    );
+}
+
+#[test]
+fn a_last_expression_with_a_value_where_none_is_expected_is_an_error() {
+    let out = written("pub f = function (x: u64) { x };\n");
+    assert_eq!(out.codes(), vec!["LUS2027"]);
+    assert_eq!(out.field("found"), vec!["u64"]);
+    // A literal has a value too, though it has no type of its own.
+    let out = written("pub f = function (x: u64) { 3 };\n");
+    assert_eq!(out.codes(), vec!["LUS2027"]);
+}
+
+#[test]
+fn a_last_expression_with_no_value_needs_no_semicolon() {
+    // `lang.md` 2.7: a call of a function with no `->`, and a `match` whose
+    // branches have none, give the block no value.
+    let out = written(
+        "pub g = function (x: u64) { };\n\
+         pub f = function (x: u64) { g(x) };\n\
+         pub h = function (n: Nat) { match n { .Zero { } .Succ(p) { } } };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+}
+
+#[test]
+fn a_block_that_ends_with_a_semicolon_where_a_value_is_expected_is_an_error() {
+    let out = written("pub f = function (x: u64) -> u64 { x; };\n");
+    assert_eq!(out.codes(), vec!["LUS2012"]);
+    assert_eq!(out.field("expected"), vec!["u64"]);
+    assert_eq!(
+        out.field("fix"),
+        vec!["drop the `;` of the last expression"]
+    );
+    let out = written("pub f = function (x: u64) -> u64 { y = x; };\n");
+    assert_eq!(out.codes(), vec!["LUS2012"]);
+    assert_eq!(
+        out.field("fix"),
+        vec!["add an expression after the binding"]
+    );
+}
+
+#[test]
+fn a_binding_of_a_call_with_no_value_is_an_error() {
+    // `lang.md` 2.5: a call of a function with no `->` is a statement.
+    let out = written(
+        "pub g = function (x: u64) { };\n\
+         pub f = function (x: u64) { y = g(x); };\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS2027"]);
+    assert_eq!(
+        out.messages(),
+        vec!["this call has no value: write the call as a statement, `f(...);`"]
+    );
+}
+
+#[test]
+fn a_block_with_no_value_where_the_prelude_has_no_unit_names_it() {
+    let out = as_written(&[
+        ("lib/prelude.lus", "pub Nat = type { pub Zero };\n"),
+        ("main.lus", "pub f = function (x: u64) { };\n"),
+    ]);
+    assert_eq!(out.codes(), vec!["LUS1004"]);
+    assert_eq!(out.field("name"), vec!["Unit"]);
 }
 
 #[test]
@@ -1273,7 +1379,7 @@ fn a_mark_that_fits_its_type_is_the_binders() {
         out.roles,
         "f(x positional, y positional, T implicit, z positional)\n"
     );
-    assert!(out.dump.contains("1 x: u64"), "{}", out.dump);
+    assert!(out.dump.contains("x: 1 u64"), "{}", out.dump);
 }
 
 #[test]

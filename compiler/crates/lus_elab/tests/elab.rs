@@ -15,7 +15,6 @@ use lus_core::print::PrintOptions;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::value::{Elim, Value};
 use lus_elab::ctx::Ctx;
-use lus_elab::function::Mentions;
 use lus_syntax::ast::{Ast, Binder, Expr, ExprId, Stmt};
 use lus_syntax::intern::{Interner, Symbol};
 
@@ -209,14 +208,14 @@ fn an_axiom_whose_type_is_no_type_is_a_mismatch() {
 /// One binder list and one result, parsed from the text of a signature.
 fn flags(text: &str) -> Vec<bool> {
     let (ast, binders, result) = signature(text);
-    lus_elab::function::implicit_binders(&ast, &binders, Some(result), Mentions::Bare)
+    lus_elab::function::implicit_binders(&ast, &binders, Some(result))
 }
 
-/// The same for the fields of a tuple type, which are mentioned through its
-/// self name and never bare (`lang.md` 2.13).
+/// The same for the fields of a tuple type, which a later field mentions
+/// bare (`lang.md` 2.13).
 fn tuple_flags(text: &str) -> Vec<bool> {
-    let (ast, binders, self_name) = tuple_signature(text);
-    lus_elab::function::implicit_binders(&ast, &binders, None, Mentions::SelfName(self_name))
+    let (ast, binders, _) = tuple_signature(text);
+    lus_elab::function::implicit_binders(&ast, &binders, None)
 }
 
 /// Parses `tuple ...` and gives its fields and its self name.
@@ -1158,7 +1157,7 @@ fn a_meta_is_a_function_of_every_bound_local_a_match_defined_ones_too() {
     let written = quote(ctx.cx_mut(), Lvl(0), &ty, QuoteMode::Folded).expect("a closed type");
     assert_eq!(
         ctx.print_with(written, &[], PrintOptions::verbose()),
-        "function (* n: Type, * p: n, * k: Type) -> Type"
+        "function (n: Type, p: n, k: Type) -> Type"
     );
     // The term is the meta applied to the three variables.
     let names = ctx.names();

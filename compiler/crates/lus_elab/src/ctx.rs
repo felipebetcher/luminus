@@ -95,9 +95,6 @@ pub enum LocalKind {
     Defined(Value),
     /// The self name of the enclosing function.
     SelfFunction(SelfFunction),
-    /// The self name of a tuple type: `out.got` is the variable of that field
-    /// (`lang.md` 2.13).
-    TupleSelf(Vec<Lvl>),
     /// The name of the enclosing `loop`, which is only legal as the callee of
     /// a call (`lang.md` 2.14). Loop elaboration creates one.
     SelfLoop(SelfLoopData),
@@ -149,7 +146,7 @@ impl LocalKind {
             // The name of a loop is the `Fix` itself, which its body stands
             // under, as the self name of a local function is.
             LocalKind::SelfLoop(_) => true,
-            LocalKind::TupleSelf(_) | LocalKind::FromModule(_) => false,
+            LocalKind::FromModule(_) => false,
         }
     }
 }
@@ -951,27 +948,6 @@ impl<'s> Ctx<'s> {
             env_before: self.env.clone(),
         });
         level
-    }
-
-    /// Brings the self name of a tuple type into scope, with the level of each
-    /// of its fields (`lang.md` 2.13).
-    pub fn push_tuple_self(
-        &mut self,
-        sym: Option<Symbol>,
-        name: Name,
-        fields: Vec<Lvl>,
-        ty: Value,
-    ) {
-        let level = self.depth;
-        self.push(Local {
-            sym,
-            name,
-            level,
-            ty,
-            mark: None,
-            kind: LocalKind::TupleSelf(fields),
-            env_before: self.env.clone(),
-        });
     }
 
     /// Brings a name a block binds from a module into scope. It takes no

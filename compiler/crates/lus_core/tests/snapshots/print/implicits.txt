@@ -20,8 +20,8 @@ cons(Nat, 1, nil(Nat))
 List(Nat)
 
 -- a match without its motive
-function (* n: Nat) { match n { zero => zero, succ(pred) => pred, }; }
+function (n: Nat) { match n { zero => zero, succ(pred) => pred, }; }
 
 -- the same match with its motive
-function (* n: Nat) { match n as x return Le(zero, x) { zero => zero, succ(pred) => pred, }; }
+function (n: Nat) { match n as x return Le(zero, x) { zero => zero, succ(pred) => pred, }; }
 

@@ -1,12 +1,14 @@
 //! The printer. It writes a term in the surface syntax as far as
 //! the term has one. This is the text that errors and snapshots show.
 //!
-//! Four things the core has and the surface has not are written the way this
+//! Three things the core has and the surface has not are written the way this
 //! module documents, and nowhere else. An opaque `Fix` prints with
 //! `unbounded` after its result type. A `Fix` that a `loop` made prints the
-//! word `loop` in place of `function`. A tuple type one of whose fields a
-//! later one mentions prints with the self name `self`. The hypotheses of a
-//! branch of a `match` print after its pattern as `with (h: T, ...)`.
+//! word `loop` in place of `function`. The hypotheses of a branch of a
+//! `match` print after its pattern as `with (h: T, ...)`.
+//!
+//! A binder prints as the source writes it: `name: 0 T`, `name: 1 T`,
+//! `name: const T`, `name: T = default` (`lang.md` 1.2 and 2.3).
 //!
 //! A fourth is written only when a caller hands over [`InferredMarks`]: the
 //! marks a body carries no mark for, those of a binding and of the state of a
@@ -21,7 +23,7 @@ use crate::ids::{Class, CtorId, FixId, GlobalId, Ix, LetId, Mark, MatchId, MetaI
 use crate::ids::{TelescopeId, TermId, TypeConId};
 use crate::signature::Signature;
 use crate::store::TermStore;
-use crate::term::{Binder, BranchData, FixKind, MatchData, PiClass, Range, Term, Unfold};
+use crate::term::{Binder, BranchData, FixKind, MatchData, PiClass, Range, Term, Unfold, Written};
 
 /// What the printer shows beyond the plain surface form.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -86,6 +88,16 @@ fn inferred_text(mark: Mark) -> &'static str {
         Mark::Erased => "0",
         Mark::One => "1",
         Mark::Many => "*",
+    }
+}
+
+/// How a written mark stands in front of a binder's type: `0 T`, `1 T`, or
+/// nothing (`lang.md` 1.2).
+fn written_text(written: Written) -> &'static str {
+    match written {
+        Written::None => "",
+        Written::Ghost => "0 ",
+        Written::Once => "1 ",
     }
 }
 
@@ -161,7 +173,6 @@ pub fn print_open_term_with_marks(
         options,
         marks,
         scope: Vec::new(),
-        tuples: Vec::new(),
         out: String::new(),
     };
     // The whole scope is known before the walk, so it is read from the inside
@@ -204,20 +215,12 @@ struct Entry {
     /// itself, or a binder whose type is a function type. A call of it can
     /// then leave its implicit arguments out, as a call of a global does.
     telescope: Option<TelescopeId>,
-    /// The tuple type this binder is a field of, when it is one. A field is
-    /// never written bare (`lang.md` 2.13): it goes through the self name of
-    /// its tuple, so this holds which tuple that is.
-    field_of: Option<u32>,
 }
 
 impl Entry {
-    /// A binder that is not a field of a tuple type.
+    /// A binder, with its parameters when it is known to be a function.
     fn plain(text: String, telescope: Option<TelescopeId>) -> Self {
-        Entry {
-            text,
-            telescope,
-            field_of: None,
-        }
+        Entry { text, telescope }
     }
 }
 
@@ -231,19 +234,7 @@ struct Printer<'a> {
     /// Each binder in scope, the outermost first. A de Bruijn index counts
     /// back from the end.
     scope: Vec<Entry>,
-    /// The name of each tuple type that is being written, and whether a field
-    /// of it was reached. A tuple type writes its self name when the source
-    /// gave one or when a field needed it.
-    tuples: Vec<Tuple>,
     out: String,
-}
-
-/// A tuple type whose binders are being written.
-struct Tuple {
-    /// What its self name is written as.
-    name: String,
-    /// True once a field of it has been written as `name.field`.
-    used: bool,
 }
 
 impl Printer<'_> {
@@ -479,38 +470,15 @@ impl Printer<'_> {
         }
     }
 
-    /// A tuple type. Its fields are never written bare (`lang.md` 2.13), so a
-    /// field that a later field mentions goes through the self name. The
-    /// binders are written aside first: only then is it known whether a self
-    /// name is needed.
+    /// A tuple type, `(a: T, b: U)`, with `0` in front when that is its
+    /// written class. A later field names an earlier one bare
+    /// (`lang.md` 2.13).
     fn tuple_ty(&mut self, telescope: TelescopeId, class: Option<Class>, depth: u32) {
-        let name = self.fresh_text("self");
-        let frame = count(self.tuples.len());
-        self.tuples.push(Tuple {
-            name: name.clone(),
-            used: false,
-        });
-        let binders = self.store.telescope(telescope).unwrap_or(&[]).to_vec();
-        let around = std::mem::take(&mut self.out);
-        self.out.push('(');
-        for (position, binder) in binders.iter().enumerate() {
-            if position > 0 {
-                self.out.push_str(", ");
-            }
-            self.binder(*binder, depth, Some(frame), None);
-        }
-        self.out.push(')');
-        let inside = std::mem::replace(&mut self.out, around);
-        self.unbind(binders.len());
-        let used = self.tuples.pop().is_some_and(|tuple| tuple.used);
         if let Some(class) = class {
             let _ = write!(self.out, "{} ", class.as_str());
         }
-        self.out.push_str("tuple ");
-        if used {
-            let _ = write!(self.out, "{name} ");
-        }
-        self.out.push_str(&inside);
+        let bound = self.telescope(telescope, "", depth);
+        self.unbind(bound);
     }
 
     /// A tuple value. The type is not written: the source writes the fields
@@ -561,10 +529,13 @@ impl Printer<'_> {
         self.out.push_str("{ ");
         let text = self.fresh(data.name);
         let _ = write!(self.out, "{text}: ");
-        // A binding carries no mark in the source, so the one the usage pass
-        // inferred is written in front of its type (`lang.md` 1.2).
-        if let Some(mark) = self.marks.let_mark(id) {
-            let _ = write!(self.out, "{} ", inferred_text(mark));
+        // A mark the usage pass inferred stands where the source writes one,
+        // in front of the type (`lang.md` 1.2).
+        match self.marks.let_mark(id) {
+            Some(mark) => {
+                let _ = write!(self.out, "{} ", inferred_text(mark));
+            }
+            None => self.out.push_str(written_text(data.written)),
         }
         self.term(data.ty, Place::Top, depth);
         self.out.push_str(" = ");
@@ -743,38 +714,26 @@ impl Printer<'_> {
             if position > 0 {
                 self.out.push_str(", ");
             }
-            self.binder(*binder, depth, None, inferred.get(position).copied());
+            self.binder(*binder, depth, inferred.get(position).copied());
         }
         self.out.push(')');
         binders.len()
     }
 
-    /// One binder, `1 name: T`. Its type is under the binders before it, so it
-    /// is written before the name is pushed. `field_of` says which tuple type
-    /// it is a field of, when it is one, and `inferred` is the mark a pass
+    /// One binder, `name: 1 T`. Its type is under the binders before it, so
+    /// it is written before the name is pushed. `inferred` is the mark a pass
     /// found for a binder the source writes none on.
-    fn binder(
-        &mut self,
-        binder: Binder,
-        depth: u32,
-        field_of: Option<u32>,
-        inferred: Option<Mark>,
-    ) {
-        if let Some(mark) = inferred {
-            let _ = write!(self.out, "{} ", inferred_text(mark));
-        } else {
-            let mark = binder.mark_shim().as_str();
-            if !mark.is_empty() {
-                let _ = write!(self.out, "{mark} ");
-            }
-        }
-        // A field is reached through the self name of its tuple, so it never
-        // hides an outer name and no outer name hides it.
-        let text = match field_of {
-            Some(_) => (self.names)(binder.name),
-            None => self.fresh(binder.name),
-        };
+    fn binder(&mut self, binder: Binder, depth: u32, inferred: Option<Mark>) {
+        let text = self.fresh(binder.name);
         let _ = write!(self.out, "{text}: ");
+        // The prefixes stand at the head of the type, as the source writes
+        // them (`lang.md` 1.2).
+        match inferred {
+            Some(mark) => {
+                let _ = write!(self.out, "{} ", inferred_text(mark));
+            }
+            None => self.out.push_str(written_text(binder.written)),
+        }
         if binder.key {
             self.out.push_str("const ");
         }
@@ -784,11 +743,7 @@ impl Printer<'_> {
             self.term(default, Place::Top, depth);
         }
         let telescope = self.parameters_of(binder.ty);
-        self.scope.push(Entry {
-            text,
-            telescope,
-            field_of,
-        });
+        self.scope.push(Entry::plain(text, telescope));
     }
 
     // ---- names -------------------------------------------------------------
@@ -808,22 +763,12 @@ impl Printer<'_> {
         let found = from_end
             .and_then(|back| self.scope.len().checked_sub(back))
             .and_then(|position| self.scope.get(position))
-            .map(|entry| (entry.text.clone(), entry.field_of));
-        let Some((text, field_of)) = found else {
+            .map(|entry| entry.text.clone());
+        let Some(text) = found else {
             // A term printed on its own may mention binders that are not here.
             let _ = write!(self.out, "#{}", ix.0);
             return;
         };
-        // A field of a tuple type is written through the self name of that
-        // tuple, which is what makes the printed type valid Luminus.
-        if let Some(frame) = field_of
-            && let Some(tuple) = self.tuples.get_mut(frame as usize)
-        {
-            tuple.used = true;
-            let name = tuple.name.clone();
-            let _ = write!(self.out, "{name}.{text}");
-            return;
-        }
         self.out.push_str(&text);
     }
 
@@ -870,13 +815,7 @@ impl Printer<'_> {
     }
 
     fn fresh_text(&self, base: &str) -> String {
-        // A field of a tuple type is only ever written after a self name, so
-        // it is out of this race in both directions.
-        let taken = |text: &str| {
-            self.scope
-                .iter()
-                .any(|entry| entry.field_of.is_none() && entry.text == text)
-        };
+        let taken = |text: &str| self.scope.iter().any(|entry| entry.text == text);
         if !taken(base) {
             return base.to_string();
         }
@@ -896,11 +835,6 @@ impl Printer<'_> {
         let keep = self.scope.len().saturating_sub(count);
         self.scope.truncate(keep);
     }
-}
-
-/// A length as a `u32`. A term never nests more tuple types than that.
-fn count(length: usize) -> u32 {
-    u32::try_from(length).unwrap_or(u32::MAX)
 }
 
 /// `base`, or `base` with the first mark that `taken` does not already hold.

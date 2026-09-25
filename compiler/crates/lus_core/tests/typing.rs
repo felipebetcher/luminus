@@ -296,7 +296,7 @@ fn a_global_has_the_type_it_was_declared_with() {
     let mut p = Prelude::new(true);
     let add = p.b.global(p.add);
     let mut run = Run::of(p);
-    assert_eq!(run.type_text(add), "function (* a: Nat, * b: Nat) -> Nat");
+    assert_eq!(run.type_text(add), "function (a: Nat, b: Nat) -> Nat");
 }
 
 #[test]
@@ -308,7 +308,7 @@ fn a_type_former_is_a_function_of_its_parameters_and_its_indices() {
     let mut run = Run::of(p);
     // `Nat` takes neither, so it is a sort on its own.
     assert_eq!(run.type_text(nat), "Type");
-    assert_eq!(run.type_text(term), "function (A: Type, * n: Nat) -> Type");
+    assert_eq!(run.type_text(term), "function (A: 0 Type, n: Nat) -> Type");
 }
 
 #[test]
@@ -321,10 +321,10 @@ fn a_constructor_takes_the_parameters_of_its_type_and_then_its_fields() {
     let mut run = Run::of(p);
     // The parameters are erased and implicit, and the result is the type
     // applied to them and to the constructor's own indices.
-    assert_eq!(run.type_text(vnil), "function (A: Type) -> Vect(A, 0)");
+    assert_eq!(run.type_text(vnil), "function (A: 0 Type) -> Vect(A, 0)");
     assert_eq!(
         run.type_text(vcons),
-        "function (A: Type, * k: Nat, * head: A, * tail: Vect(A, k)) -> Vect(A, succ(k))"
+        "function (A: 0 Type, k: Nat, head: A, tail: Vect(A, k)) -> Vect(A, succ(k))"
     );
     // A constructor with no parameter and no field is not a function at all.
     assert_eq!(run.type_text(zero), "Nat");
@@ -349,7 +349,7 @@ fn the_indices_of_a_constructor_may_repeat_a_parameter() {
     let mut run = Run::of(p);
     assert_eq!(
         run.type_text(term),
-        "function (A: Type, a: A) -> Eq(A, a, a)"
+        "function (A: 0 Type, a: 0 A) -> Eq(A, a, a)"
     );
 }
 
@@ -420,7 +420,7 @@ fn a_lambda_is_the_function_type_of_its_telescope() {
     let body = p.b.var(0);
     let lam = p.b.lam(&[a, b], body);
     let mut run = Run::of(p);
-    assert_eq!(run.type_text(lam), "function (* a: Nat, 1 b: Nat) -> Nat");
+    assert_eq!(run.type_text(lam), "function (a: Nat, b: 1 Nat) -> Nat");
 }
 
 #[test]
@@ -442,7 +442,7 @@ fn the_result_of_a_lambda_may_mention_its_own_parameters() {
     let mut run = Run::of(p);
     assert_eq!(
         run.type_text(lam),
-        "function (A: Type, * n: Nat, * items: Vect(A, n)) -> Vect(A, n)"
+        "function (A: 0 Type, n: Nat, items: Vect(A, n)) -> Vect(A, n)"
     );
 }
 
@@ -483,10 +483,7 @@ fn a_tuple_carries_the_type_it_was_written_with() {
     let mut run = Run::of(p);
     // The printer names the tuple so that the type it writes is valid
     // Luminus: the second field is read through that name.
-    assert_eq!(
-        run.type_text(tuple),
-        "tuple self (* len: Nat, 1 data: Vect(Nat, self.len))"
-    );
+    assert_eq!(run.type_text(tuple), "(len: Nat, data: 1 Vect(Nat, len))");
     // A tuple type is a type.
     assert_eq!(run.type_text(tuple_ty), "Type");
 }
@@ -568,7 +565,7 @@ fn a_local_function_is_the_function_type_of_its_telescope() {
     let two = p.b.nat_lit(2);
     let call = p.b.app(fix, &[one, two]);
     let mut run = Run::of(p);
-    assert_eq!(run.type_text(fix), "function (* a: Nat, * b: Nat) -> Nat");
+    assert_eq!(run.type_text(fix), "function (a: Nat, b: Nat) -> Nat");
     assert_eq!(run.type_text(call), "Nat");
 
     // The self name inside the body has the type of the function itself: the
@@ -578,7 +575,7 @@ fn a_local_function_is_the_function_type_of_its_telescope() {
     run.bind("y", nat_ty);
     let itself = run.bind_value("again", pi);
     let term = run.at(itself);
-    assert_eq!(run.type_text(term), "function (* a: Nat, * b: Nat) -> Nat");
+    assert_eq!(run.type_text(term), "function (a: Nat, b: Nat) -> Nat");
 }
 
 #[test]

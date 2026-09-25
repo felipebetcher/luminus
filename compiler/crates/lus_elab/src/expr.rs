@@ -18,7 +18,7 @@ use lus_syntax::intern::Symbol;
 
 use crate::block;
 use crate::call;
-use crate::ctx::{Ctx, DeferredCast, LocalKind};
+use crate::ctx::{Ctx, DeferredCast};
 use crate::equal_types::{self, Cast};
 use crate::error::{CastFailure, Elab, ElabError};
 use crate::function::{self, SelfAs};
@@ -67,6 +67,7 @@ pub fn check(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
             check_against(ctx, term, &found, expected, origin)
         }
         Expr::Loop(id) => loops::check_loop(ctx, expr, id, expected),
+        Expr::TupleType(binders) => tuple::check_tuple_type(ctx, expr, binders, expected),
         _ => {
             let (term, found) = infer(ctx, expr)?;
             let origin = ctx.origin_of_expr(expr);
@@ -253,6 +254,12 @@ fn sort_class(mark: AstMark) -> SortClass {
     }
 }
 
+/// Why a mark before a tuple type other than `0` is LUS2018: a tuple type has
+/// the class of its fields, and `0` is the one other class written on it
+/// (`lang.md` 2.13).
+pub const TUPLE_CLASS: &str =
+    "a tuple type has the class of its fields: the one mark written before it is `0`";
+
 /// A mark on an expression: the class of `Type`, `type`, `function` or a
 /// tuple type, or LUS2018 (`lang.md` 4.6).
 fn marked(ctx: &mut Ctx, expr: ExprId, mark: AstMark, inner: ExprId) -> Elab<(TermId, Value)> {
@@ -272,6 +279,7 @@ fn marked(ctx: &mut Ctx, expr: ExprId, mark: AstMark, inner: ExprId) -> Elab<(Te
         (AstMark::Zero, Expr::TupleType(binders)) => {
             tuple::infer_tuple_type_of_class(ctx, expr, binders, Some(Class::Zero))
         }
+        (_, Expr::TupleType(_)) => Err(function::plain_prefix_error(ctx, expr, TUPLE_CLASS)),
         _ => Err(function::plain_prefix_error(
             ctx,
             expr,
@@ -469,7 +477,7 @@ fn infer_self(ctx: &mut Ctx, expr: ExprId, of_type: bool) -> Elab<(TermId, Value
         ));
     };
     let origin = ctx.origin_of_expr(expr);
-    local_value(ctx, origin, at, None, None)
+    local_value(ctx, origin, at, None)
 }
 
 /// A name in `infer`.
@@ -508,7 +516,7 @@ fn value_of(
     expected: Option<&Value>,
 ) -> Elab<(TermId, Value)> {
     match resolved {
-        Resolved::Local(at) => local_value(ctx, origin, at, Some(name), expected),
+        Resolved::Local(at) => local_value(ctx, origin, at, expected),
         Resolved::Global(global) => {
             let term = ctx.add(Term::Global(global), origin);
             let ty = global_type(ctx, global)?;
@@ -527,33 +535,16 @@ fn value_of(
     }
 }
 
-/// The term and the type of a local, by its place in the scope. `name` is
-/// how the source wrote it, when it wrote a name.
+/// The term and the type of a local, by its place in the scope.
 fn local_value(
     ctx: &mut Ctx,
     origin: Origin,
     at: usize,
-    name: Option<Ident>,
     expected: Option<&Value>,
 ) -> Elab<(TermId, Value)> {
     let Some(local) = ctx.local(at) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    // A field of a tuple type is never written bare (`lang.md` 2.13).
-    if let LocalKind::TupleSelf(_) = local.kind
-        && let Some(name) = name
-    {
-        let text = ctx.text(name.sym).to_string();
-        let loc = ctx.loc_of_span(name.span);
-        return Err(ElabError::of(
-            Diagnostic::new(
-                codes::NO_SUCH_FIELD,
-                loc,
-                format!("`{text}` is the name of a tuple type: write a field of it"),
-            )
-            .with_data("name", Data::str(text)),
-        ));
-    }
     let ty = local.ty.clone();
     let level = local.level;
     let (term, _) = ctx.local_use(at, origin)?;

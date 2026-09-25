@@ -228,7 +228,7 @@ fn a_meta_applied_to_a_variable_is_the_identity() {
     let meta = run.meta(&["a"], MetaMode::Runtime);
     let left = run.applied(meta, &[0]);
     run.assert_unify(&["x"], &left, &Value::var(Lvl(0)));
-    assert_eq!(run.solution(meta), "function (* a: Nat) { a; }");
+    assert_eq!(run.solution(meta), "function (a: Nat) { a; }");
     assert_eq!(run.unifier.postponed(), 0);
     assert!(run.end().is_ok());
 }
@@ -243,7 +243,7 @@ fn a_meta_whose_solution_uses_no_argument_is_a_constant() {
     let meta = run.meta(&["a"], MetaMode::Runtime);
     let left = run.applied(meta, &[0]);
     run.assert_unify(&["x"], &left, &c);
-    assert_eq!(run.solution(meta), "function (* a: Nat) { c; }");
+    assert_eq!(run.solution(meta), "function (a: Nat) { c; }");
 }
 
 #[test]
@@ -269,7 +269,7 @@ fn a_solution_may_stand_under_binders_of_its_own() {
     run.assert_unify(&["x"], &left, &lambda);
     assert_eq!(
         run.solution(meta),
-        "function (* a: Nat) { function (* y: Nat) { f(a, y); }; }"
+        "function (a: Nat) { function (y: Nat) { f(a, y); }; }"
     );
 }
 
@@ -296,14 +296,14 @@ fn a_solution_may_be_a_function_type_or_a_tuple_type() {
     run.assert_unify(&["x"], &left, &function_type);
     assert_eq!(
         run.solution(first_meta),
-        "function (* a: Nat) { function (* y: a) -> a; }"
+        "function (a: Nat) { function (y: a) -> a; }"
     );
     let second_meta = run.meta(&["a"], MetaMode::Erased);
     let left = run.applied(second_meta, &[0]);
     run.assert_unify(&["x"], &left, &tuple_type);
     assert_eq!(
         run.solution(second_meta),
-        "function (* a: Nat) { tuple (* first: a, * second: a); }"
+        "function (a: Nat) { (first: a, second: a); }"
     );
 }
 
@@ -330,7 +330,7 @@ fn a_solution_may_be_a_match_that_is_stuck_on_a_variable() {
     run.assert_unify(&["x"], &left, &matched);
     assert_eq!(
         run.solution(meta),
-        "function (* a: Nat) { match a { zero => 0, succ(pred) => pred, }; }"
+        "function (a: Nat) { match a { zero => 0, succ(pred) => pred, }; }"
     );
 }
 
@@ -402,7 +402,7 @@ fn a_spine_that_is_not_distinct_variables_waits_and_another_equation_solves_it()
     // ?m x = x solves it, and the following pass discharges the first.
     let left = run.applied(meta, &[0]);
     run.assert_unify(&["x"], &left, &Value::var(Lvl(0)));
-    assert_eq!(run.solution(meta), "function (* a: Nat) { a; }");
+    assert_eq!(run.solution(meta), "function (a: Nat) { a; }");
     assert_eq!(run.unifier.postponed(), 0);
     assert!(run.end().is_ok());
 }
@@ -421,7 +421,7 @@ fn the_same_meta_twice_against_two_values_is_a_mismatch() {
     );
     let answer = run.unify(&["a", "b"], &left, &right);
     assert!(matches!(answer, Err(UnifyError::Mismatch(_))));
-    assert_eq!(run.solution(meta), "function (* p: Nat, * q: Nat) { p; }");
+    assert_eq!(run.solution(meta), "function (p: Nat, q: Nat) { p; }");
 }
 
 // ---- local definitions ------------------------------------------------------
@@ -439,7 +439,7 @@ fn a_spine_variable_that_a_match_defined_is_still_a_variable() {
     // which the meta could not even mention.
     let successor = Value::Ctor(run.p.succ, Args::from(vec![Value::var(Lvl(0))]));
     run.assert_unify(&["n", "k"], &left, &successor);
-    assert_eq!(run.solution(meta), "function (* a: Nat) { succ(a); }");
+    assert_eq!(run.solution(meta), "function (a: Nat) { succ(a); }");
 }
 
 #[test]
@@ -451,7 +451,7 @@ fn a_value_that_mentions_a_defined_variable_is_read_through_its_definition() {
     let meta = run.meta(&["a"], MetaMode::Runtime);
     let left = run.applied(meta, &[1]);
     run.assert_unify(&["n", "k"], &left, &Value::var(Lvl(0)));
-    assert_eq!(run.solution(meta), "function (* a: Nat) { succ(a); }");
+    assert_eq!(run.solution(meta), "function (a: Nat) { succ(a); }");
 }
 
 #[test]
@@ -473,7 +473,7 @@ fn an_equation_that_waited_is_tried_again_under_the_definitions_it_was_made_with
     let left = run.applied(meta, &[1]);
     let successor = Value::Ctor(run.p.succ, Args::from(vec![Value::var(Lvl(1))]));
     run.assert_unify(&["n", "k"], &left, &successor);
-    assert_eq!(run.solution(meta), "function (* a: Nat) { succ(a); }");
+    assert_eq!(run.solution(meta), "function (a: Nat) { succ(a); }");
     assert_eq!(run.unifier.postponed(), 0);
     assert!(run.end().is_ok());
 }
@@ -489,7 +489,7 @@ fn of_two_metas_the_one_made_later_is_solved() {
     let right = run.applied(newer, &[0]);
     run.assert_unify(&["x"], &left, &right);
     assert!(!run.solved(older));
-    assert_eq!(run.solution(newer), "function (* a: Nat) { ?0(a); }");
+    assert_eq!(run.solution(newer), "function (a: Nat) { ?0(a); }");
 }
 
 #[test]
@@ -503,10 +503,7 @@ fn the_other_meta_is_solved_when_the_scope_check_refuses_the_first() {
     let right = run.applied(newer, &[0]);
     run.assert_unify(&["x", "y"], &left, &right);
     assert!(!run.solved(newer));
-    assert_eq!(
-        run.solution(older),
-        "function (* p: Nat, * q: Nat) { ?1(p); }"
-    );
+    assert_eq!(run.solution(older), "function (p: Nat, q: Nat) { ?1(p); }");
 }
 
 // ---- the speculative attempt ------------------------------------------------
@@ -577,14 +574,8 @@ fn the_pinned_step_splits_two_calls_of_one_global_with_an_erased_meta() {
     assert_eq!(run.unifier.postponed(), 1);
     assert!(!run.solved(left_meta));
     assert!(run.end().is_ok());
-    assert_eq!(
-        run.solution(left_meta),
-        "function (* p: Nat, * q: Nat) { p; }"
-    );
-    assert_eq!(
-        run.solution(right_meta),
-        "function (* p: Nat, * q: Nat) { q; }"
-    );
+    assert_eq!(run.solution(left_meta), "function (p: Nat, q: Nat) { p; }");
+    assert_eq!(run.solution(right_meta), "function (p: Nat, q: Nat) { q; }");
 }
 
 /// Where each equation of the two tests below stands, so that the error says
@@ -777,10 +768,7 @@ fn a_runtime_meta_made_inside_a_branch_is_solved_in_it_and_after_it() {
     let left = run.applied(meta, &[0, 1]);
     let successor = Value::Ctor(run.p.succ, Args::from(vec![Value::var(Lvl(0))]));
     run.assert_unify(&["a", "b"], &left, &successor);
-    assert_eq!(
-        run.solution(meta),
-        "function (* p: Nat, * q: Nat) { succ(p); }"
-    );
+    assert_eq!(run.solution(meta), "function (p: Nat, q: Nat) { succ(p); }");
 
     // Made inside and solved after the branch was left: leaving is fine.
     let mut run = Run::of(Prelude::new(true));
@@ -790,10 +778,7 @@ fn a_runtime_meta_made_inside_a_branch_is_solved_in_it_and_after_it() {
     let left = run.applied(meta, &[0, 1]);
     let successor = Value::Ctor(run.p.succ, Args::from(vec![Value::var(Lvl(0))]));
     run.assert_unify(&["a", "b"], &left, &successor);
-    assert_eq!(
-        run.solution(meta),
-        "function (* p: Nat, * q: Nat) { succ(p); }"
-    );
+    assert_eq!(run.solution(meta), "function (p: Nat, q: Nat) { succ(p); }");
 }
 
 #[test]
@@ -816,10 +801,7 @@ fn an_erased_meta_is_solved_wherever_the_equation_stands() {
         let left = run.applied(meta, &[0, 1]);
         let successor = Value::Ctor(run.p.succ, Args::from(vec![Value::var(Lvl(0))]));
         run.assert_unify(&["a", "b"], &left, &successor);
-        assert_eq!(
-            run.solution(meta),
-            "function (* p: Nat, * q: Nat) { succ(p); }"
-        );
+        assert_eq!(run.solution(meta), "function (p: Nat, q: Nat) { succ(p); }");
     }
 }
 
@@ -838,7 +820,7 @@ fn a_runtime_meta_nobody_announced_is_solved_only_under_no_definition() {
     run.assert_unify(&["a", "b"], &left, &successor);
     assert_eq!(
         run.solution(quiet),
-        "function (* p: Nat, * q: Nat) { succ(p); }"
+        "function (p: Nat, q: Nat) { succ(p); }"
     );
 }
 

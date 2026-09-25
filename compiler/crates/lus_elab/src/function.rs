@@ -72,43 +72,17 @@ pub struct FunctionSignature {
     pub locals: Vec<SignatureLocal>,
 }
 
-/// What a walk over the text of a signature looks for.
+/// What a walk over the text of a signature looks for: a binder of a
+/// function, of a constructor or of a tuple type, by its bare name
+/// (`lang.md` 2.3 and 2.13).
 #[derive(Clone, Copy)]
-enum Looking {
-    /// A binder of a function or of a constructor: its bare name
-    /// (`lang.md` 2.3).
-    Bare(Symbol),
-    /// A field of a tuple type, which is only ever written through the self
-    /// name of the tuple: `out.len` (`lang.md` 2.13).
-    Field {
-        /// The self name the tuple type gave itself.
-        self_name: Symbol,
-        /// The field that is looked for after the dot.
-        field: Symbol,
-    },
-}
+struct Looking(Symbol);
 
 impl Looking {
-    /// The name a binder hides when it takes it: the name itself, or the self
-    /// name of the tuple a field goes through.
+    /// The name a binder hides when it takes it.
     fn hidden_by(self) -> Symbol {
-        match self {
-            Looking::Bare(sym) => sym,
-            Looking::Field { self_name, .. } => self_name,
-        }
+        self.0
     }
-}
-
-/// How a later binder of a signature can mention an earlier one.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Mentions {
-    /// By its bare name: the binders of a function and the fields of a
-    /// constructor (`lang.md` 2.3).
-    Bare,
-    /// Through the self name of a tuple type, as `out.len`. The fields are
-    /// never in scope bare, so with no self name nothing can mention a field
-    /// at all (`lang.md` 2.13).
-    SelfName(Option<Symbol>),
 }
 
 /// Which binders of a signature are implicit: the erased ones that a later
@@ -117,29 +91,13 @@ pub enum Mentions {
 ///
 /// A caller that knows its result elaborates to a `Sort` clears every flag: a
 /// type former has no implicit parameters.
-pub fn implicit_binders(
-    ast: &Ast,
-    binders: &[AstBinder],
-    result: Option<ExprId>,
-    how: Mentions,
-) -> Vec<bool> {
+pub fn implicit_binders(ast: &Ast, binders: &[AstBinder], result: Option<ExprId>) -> Vec<bool> {
     let mut flags = vec![false; binders.len()];
-    // A tuple type with no self name has no way to name a field, so no field
-    // of it is implicit.
-    if how == Mentions::SelfName(None) {
-        return flags;
-    }
     for (at, binder) in binders.iter().enumerate() {
         if !erased_head(ast, binder.ty) {
             continue;
         }
-        let looking = match how {
-            Mentions::SelfName(Some(self_name)) => Looking::Field {
-                self_name,
-                field: binder.name.sym,
-            },
-            _ => Looking::Bare(binder.name.sym),
-        };
+        let looking = Looking(binder.name.sym);
         let mut hidden = false;
         let mut used = false;
         for later in binders.iter().skip(at.saturating_add(1)) {
@@ -149,9 +107,7 @@ pub fn implicit_binders(
                 used = true;
                 break;
             }
-            // A field of a tuple type is no name in scope, so a later field
-            // hides nothing; only a bare name can be hidden here.
-            if how == Mentions::Bare && later.name.sym == binder.name.sym {
+            if later.name.sym == binder.name.sym {
                 hidden = true;
                 break;
             }
@@ -179,19 +135,6 @@ fn erased_head(ast: &Ast, ty: ExprId) -> bool {
         }
         _ => false,
     }
-}
-
-/// The type of the first field of a tuple type that names an earlier field
-/// by its bare name, if one does.
-pub fn mentions_an_earlier_field(ast: &Ast, binders: &[AstBinder]) -> Option<ExprId> {
-    for (at, later) in binders.iter().enumerate() {
-        for earlier in binders.iter().take(at) {
-            if mentions(ast, later.ty, Looking::Bare(earlier.name.sym), 0) {
-                return Some(later.ty);
-            }
-        }
-    }
-    None
 }
 
 /// A function type, or a function with a body.
@@ -553,6 +496,11 @@ fn before_the_type(ctx: &mut Ctx, prefix: &Prefix) -> Elab<()> {
         };
         return Err(plain_prefix_error(ctx, at, why));
     }
+    // `0 (a: T, ...)` is part of the tuple type and never reaches here; any
+    // other mark before a tuple type is refused (`lang.md` 2.13).
+    if prefix.key.is_none() && matches!(ast.expr(prefix.ty), Expr::TupleType(_)) {
+        return Err(plain_prefix_error(ctx, at, crate::expr::TUPLE_CLASS));
+    }
     if prefix.key.is_some() && mark == AstMark::Zero {
         return Err(plain_prefix_error(
             ctx,
@@ -700,16 +648,9 @@ fn takes_its_type(ctx: &Ctx, expr: ExprId) -> bool {
 }
 
 /// The `Unit` of the prelude, the result of a function with no value
-/// (`lang.md` 2.1).
+/// (`lang.md` 2.5).
 pub fn unit_type(ctx: &mut Ctx, expr: ExprId) -> Elab<TermId> {
-    let Some(unit) = ctx.cx().signature().builtins().unit else {
-        let loc = ctx.expr_loc(expr);
-        return Err(ElabError::not_implemented(
-            loc,
-            "a function with no value where the prelude has no `Unit`",
-            "E1b",
-        ));
-    };
+    let (unit, _) = crate::block::unit_of(ctx, ctx.expr_loc(expr))?;
     let origin = ctx.origin_of_expr(expr);
     Ok(ctx.add(Term::TypeCon(unit), origin))
 }
@@ -795,21 +736,8 @@ fn mentions(ast: &Ast, expr: ExprId, looking: Looking, depth: u32) -> bool {
     let next = depth.saturating_add(1);
     let sym = looking.hidden_by();
     match *ast.expr(expr) {
-        // A bare name is a field of no tuple type (`lang.md` 2.13).
-        Expr::Name(name) => matches!(looking, Looking::Bare(_)) && name.sym == sym,
-        Expr::Path { base, field } => {
-            if let Looking::Field {
-                self_name,
-                field: wanted,
-            } = looking
-                && field.sym == wanted
-                && let Expr::Name(head) = *ast.expr(base)
-                && head.sym == self_name
-            {
-                return true;
-            }
-            mentions(ast, base, looking, next)
-        }
+        Expr::Name(name) => name.sym == sym,
+        Expr::Path { base, .. } => mentions(ast, base, looking, next),
         Expr::Marked { inner, .. } | Expr::Ref(inner) | Expr::Const(inner) => {
             mentions(ast, inner, looking, next)
         }

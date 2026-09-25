@@ -224,7 +224,7 @@ fn quoting_keeps_every_class_and_every_part_of_a_binder() {
     assert_eq!(b.print_in(&cx, quoted), before);
     assert_eq!(
         before,
-        "0 function (T: 1 Type, * n: const 1 Type = 8, 1 x: T) -> 0 tuple (* y: T)"
+        "0 function (T: 0 1 Type, n: const 1 Type = 8, x: 1 T) -> 0 (y: T)"
     );
     // The role rides along too, which printing does not show.
     let Some(Term::Pi(telescope, _, class)) = cx.store().term(quoted) else {
@@ -309,7 +309,7 @@ fn a_branch_prints_its_hypotheses_after_its_pattern() {
     );
     assert_eq!(
         text,
-        "match n { zero => 0, succ(pred) with (h: Pair(pred, pred)) => pred, }"
+        "match n { zero => 0, succ(pred) with (h: 0 Pair(pred, pred)) => pred, }"
     );
 }
 
@@ -381,13 +381,10 @@ fn zonking_reaches_a_meta_in_a_hypothesis_and_in_a_default() {
     );
     assert_eq!(
         text,
-        "match n { zero => 0, succ(pred) with (h: Nat) => pred, }"
+        "match n { zero => 0, succ(pred) with (h: 0 Nat) => pred, }"
     );
     let zonked = ok(zonk(&mut cx, Lvl(0), ty));
-    assert_eq!(
-        p.b.print_in(&cx, zonked),
-        "function (* x: Nat = Nat) -> Nat"
-    );
+    assert_eq!(p.b.print_in(&cx, zonked), "function (x: Nat = Nat) -> Nat");
 }
 
 // ---- evaluation ------------------------------------------------------------------

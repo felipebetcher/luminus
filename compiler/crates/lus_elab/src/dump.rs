@@ -1,5 +1,8 @@
 //! What `lus dump core` writes: each definition of a module as
-//! `name : type` and `name = body`, with the implicit arguments shown.
+//! `name : type` and `name = body`, with the implicit arguments shown. After
+//! the type of a function comes `roles name(binder role, ...)`, and after the
+//! definitions the same line for the fields of each constructor: how a call
+//! writes each binder (`lang.md` 2.3).
 //!
 //! What `lus dump holes` writes: every hole of a module with its
 //! goal and its hypotheses. It stays after elaboration: it is what the writer of a
@@ -41,6 +44,7 @@ pub fn print_module(run: &mut Elaboration, module: ModuleId) -> String {
         .collect();
     let mut out = String::new();
     for (name, kind, global, ty, body) in wanted {
+        let decl_ty = ty;
         let ty = written(run, ty);
         let word = match kind {
             GlobalKind::Extern => "extern ",
@@ -49,10 +53,17 @@ pub fn print_module(run: &mut Elaboration, module: ModuleId) -> String {
         };
         let found = inferred(run, global);
         let _ = writeln!(out, "{word}{name}{found} : {ty}");
+        let roles = crate::roles::type_roles(run.ctx(), &name, decl_ty);
+        if !roles.is_empty() {
+            let _ = write!(out, "roles {roles}");
+        }
         if let Some(body) = body {
             let body = written(run, body);
             let _ = writeln!(out, "{name} = {body}");
         }
+    }
+    for line in crate::roles::ctor_roles(run, module).lines() {
+        let _ = writeln!(out, "roles {line}");
     }
     out
 }

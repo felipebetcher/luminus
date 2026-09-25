@@ -3,13 +3,21 @@
 //! The statements are elaborated in order, each in the context the ones before
 //! it left, and the term is the nesting of what they make. The expression
 //! after the last statement is the value of the block; a block with none has
-//! no value, which is the `Unit` of the prelude (`lang.md` 2.1). Only `x = e;` and
+//! no value, which is the `Unit` of the prelude (`lang.md` 2.7).
+//!
+//! A block is checked against one of two things: a value of some type, or no
+//! value, which is `Unit`. A block that ends with `;`, a binding or nothing
+//! where a value is asked for is LUS2012, and a last expression that has a
+//! value where none is asked for is LUS2027 (`lang.md` 2.7). Only `x = e;` and
 //! `x: T = e;` are here: any other pattern, and any binding with an `else`, is
 //! a `match`, which `pattern.rs` builds.
 
-use lus_core::ids::{Name, Origin, TermId};
+use lus_core::ids::{Name, Origin, TermId, TypeConId};
 use lus_core::term::{LetData, SortClass, Term, Written};
 use lus_core::value::Value;
+use lus_diag::codes;
+use lus_diag::diagnostic::{Data, Diagnostic};
+use lus_diag::span::Loc;
 use lus_syntax::ast::{BinOp, Expr, ExprId, Ident, Pat, Range, Stmt, StmtId};
 
 use crate::ctx::{Ctx, Position};
@@ -17,6 +25,7 @@ use crate::error::{Elab, ElabError};
 use crate::expr::{check, check_against, infer};
 use crate::hoist;
 use crate::opened;
+use crate::operator;
 use crate::pattern;
 
 /// `{ stmts tail }` against the type its place asks for. The expected type
@@ -65,7 +74,7 @@ fn statements(
         let Some(tail) = tail else {
             return no_value(ctx, block, expected);
         };
-        let mut body = |ctx: &mut Ctx| check(ctx, tail, expected);
+        let mut body = |ctx: &mut Ctx| tail_value(ctx, tail, expected);
         return hoist::point(ctx, &[tail], None, Some(expected), &mut body);
     };
     let roots = roots_of(ctx, stmt);
@@ -75,9 +84,23 @@ fn statements(
 }
 
 /// The value of a block with no tail: the one value of the `Unit` of the
-/// prelude, against the type the place asks for (`lang.md` 2.1).
+/// prelude. A place that asks for a value of another type gets LUS2012
+/// (`lang.md` 2.7).
 fn no_value(ctx: &mut Ctx, block: ExprId, expected: &Value) -> Elab<TermId> {
     let origin = ctx.origin_of_expr(block);
+    let (unit, ctor) = unit_of(ctx, ctx.expr_loc(block))?;
+    if asks_for_a_value(ctx, expected, unit)? {
+        return Err(block_has_no_value(ctx, block, expected));
+    }
+    let term = ctx.add(Term::Ctor(ctor), origin);
+    let ty = ctx.add(Term::TypeCon(unit), origin);
+    let found = ctx.eval(ty)?;
+    check_against(ctx, term, &found, expected, origin)
+}
+
+/// The `Unit` of the prelude and its one constructor. A run whose prelude
+/// declares none has no type for what gives no value (`lang.md` 2.7).
+pub fn unit_of(ctx: &Ctx, at: Loc) -> Elab<(TypeConId, lus_core::ids::CtorId)> {
     let unit = ctx.cx().signature().builtins().unit;
     let ctor = unit.and_then(|unit| {
         let decl = ctx.cx().signature().type_con(unit)?;
@@ -86,18 +109,145 @@ fn no_value(ctx: &mut Ctx, block: ExprId, expected: &Value) -> Elab<TermId> {
             _ => None,
         }
     });
-    let (Some(unit), Some(ctor)) = (unit, ctor) else {
-        let loc = ctx.expr_loc(block);
-        return Err(ElabError::not_implemented(
-            loc,
-            "a block with no value where the prelude has no `Unit`",
-            "E1b",
-        ));
+    match (unit, ctor) {
+        (Some(unit), Some(ctor)) => Ok((unit, ctor)),
+        _ => Err(operator::unknown_builtin(
+            at,
+            "Unit",
+            "prelude",
+            "what gives no value has the type `Unit` of the prelude",
+        )),
+    }
+}
+
+/// Whether the place asks for a value: its type is known and is not `Unit`.
+/// An unknown is settled by what the block gives.
+fn asks_for_a_value(ctx: &mut Ctx, expected: &Value, unit: TypeConId) -> Elab<bool> {
+    Ok(match ctx.force(expected)? {
+        Value::Flex(..) => false,
+        Value::TypeCon(id, args) => id != unit || !args.is_empty(),
+        _ => true,
+    })
+}
+
+/// Whether the place asks for no value: its type is `Unit`.
+fn asks_for_no_value(ctx: &mut Ctx, expected: &Value) -> Elab<bool> {
+    let unit = ctx.cx().signature().builtins().unit;
+    Ok(match ctx.force(expected)? {
+        Value::TypeCon(id, args) => Some(id) == unit && args.is_empty(),
+        _ => false,
+    })
+}
+
+/// Whether a type is `Unit`: what a function with no `->` gives.
+fn is_unit(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
+    asks_for_no_value(ctx, ty)
+}
+
+/// LUS2012: the block ends with `;`, a binding or nothing, and the place
+/// asks for a value (`lang.md` 2.7). The error points at what the block ends
+/// with.
+fn block_has_no_value(ctx: &mut Ctx, block: ExprId, expected: &Value) -> ElabError {
+    let ends = match ctx.expr(block) {
+        Expr::Block { stmts, .. } => ctx.stmt_list(stmts).last().copied(),
+        _ => None,
     };
-    let term = ctx.add(Term::Ctor(ctor), origin);
-    let ty = ctx.add(Term::TypeCon(unit), origin);
-    let found = ctx.eval(ty)?;
-    check_against(ctx, term, &found, expected, origin)
+    let (loc, fix) = match ends {
+        Some(last) => {
+            let origin = ctx.origin_of_stmt(last);
+            let fix = match ctx.stmt(last) {
+                Stmt::Expr(_) => "drop the `;` of the last expression",
+                _ => "add an expression after the binding",
+            };
+            (ctx.loc(origin), fix)
+        }
+        None => (ctx.expr_loc(block), "add an expression"),
+    };
+    let names = ctx.names();
+    let text = ctx.show(expected, &names);
+    ElabError::of(
+        Diagnostic::new(
+            codes::BLOCK_ENDS_WITH_BINDING,
+            loc,
+            format!("`{text}` is expected here: {fix}"),
+        )
+        .with_data("expected", Data::str(text))
+        .with_data("fix", Data::str(fix)),
+    )
+}
+
+/// The last expression of a block against the type the place asks for.
+/// Where the place asks for no value, an expression that has one is LUS2027
+/// (`lang.md` 2.7). A `match`, a `loop`, a block and a constructor are checked
+/// against `Unit` and answer for their own parts.
+fn tail_value(ctx: &mut Ctx, tail: ExprId, expected: &Value) -> Elab<TermId> {
+    if !asks_for_no_value(ctx, expected)? {
+        return check(ctx, tail, expected);
+    }
+    match ctx.expr(tail) {
+        Expr::Number(_) | Expr::Str(_) | Expr::Tuple(_) | Expr::Lambda { .. } => {
+            Err(block_has_a_value(ctx, tail, None))
+        }
+        Expr::Block { .. }
+        | Expr::Match { .. }
+        | Expr::Loop(_)
+        | Expr::Ctor(_)
+        | Expr::Hole
+        | Expr::Error => check(ctx, tail, expected),
+        Expr::Call { head, .. } if matches!(ctx.expr(head), Expr::Ctor(_)) => {
+            check(ctx, tail, expected)
+        }
+        _ => {
+            let (term, found) = infer(ctx, tail)?;
+            if !is_unit(ctx, &found)? && !matches!(ctx.force(&found)?, Value::Flex(..)) {
+                return Err(block_has_a_value(ctx, tail, Some(&found)));
+            }
+            let origin = ctx.origin_of_expr(tail);
+            check_against(ctx, term, &found, expected, origin)
+        }
+    }
+}
+
+/// LUS2027: the last expression has a value where none is asked for
+/// (`lang.md` 2.7).
+fn block_has_a_value(ctx: &mut Ctx, tail: ExprId, found: Option<&Value>) -> ElabError {
+    let loc = ctx.expr_loc(tail);
+    let fix = "add a `;`, or write `-> T` on the function";
+    let found = found.map(|found| {
+        let names = ctx.names();
+        ctx.show(found, &names)
+    });
+    let message = match &found {
+        Some(text) => format!("this is a `{text}`: {fix}"),
+        None => format!("this is a value: {fix}"),
+    };
+    let mut diagnostic =
+        Diagnostic::new(codes::BLOCK_HAS_A_VALUE, loc, message).with_data("fix", Data::str(fix));
+    if let Some(text) = found {
+        diagnostic = diagnostic.with_data("found", Data::str(text));
+    }
+    ElabError::of(diagnostic)
+}
+
+/// LUS2027: a binding of a call of a function with no `->`, which has no
+/// value to bind (`lang.md` 2.5).
+fn binding_of_no_value(ctx: &mut Ctx, value: ExprId, ty: &Value) -> Elab<()> {
+    let Expr::Call { head, .. } = ctx.expr(value) else {
+        return Ok(());
+    };
+    if matches!(ctx.expr(head), Expr::Ctor(_)) || !is_unit(ctx, ty)? {
+        return Ok(());
+    }
+    let loc = ctx.expr_loc(value);
+    let fix = "write the call as a statement, `f(...);`";
+    Err(ElabError::of(
+        Diagnostic::new(
+            codes::BLOCK_HAS_A_VALUE,
+            loc,
+            format!("this call has no value: {fix}"),
+        )
+        .with_data("fix", Data::str(fix)),
+    ))
 }
 
 /// The value of a binding and the name it binds, when the whole value is one
@@ -173,6 +323,7 @@ fn one_statement(
                 return statements(ctx, block, rest, tail, expected);
             }
             let (scrutinee, scrutinee_ty) = binding(ctx, ty, value)?;
+            binding_of_no_value(ctx, value, &scrutinee_ty)?;
             // `v.f = e;` rebinds a field and opens the record (`lang.md` 2.10).
             // With an `else` it is a `match` like any other pattern, and the
             // path takes the whole value there.

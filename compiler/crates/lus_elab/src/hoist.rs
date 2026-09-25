@@ -3,8 +3,13 @@
 //! An operator is a call that leaves an equation behind, so it cannot stand
 //! inside an expression: `lang.md` 2.12 says it is bound in front of the
 //! statement it is written in. A hoist point is a place where such a binding
-//! can go: a statement of a block, the body of a `match` branch, a branch
-//! after `else`, and the value of a top-level definition.
+//! can go: a statement of a block, the last expression of a block after its
+//! statements, the body of a `match` branch, a branch after `else`, and the
+//! value of a top-level definition.
+//!
+//! A block with no statement inside an expression is no point of its own: it
+//! only groups, so its operators belong to the point around it and are bound
+//! in front of the statement it stands in (`lang.md` 2.12).
 //!
 //! [`point`] elaborates one. It lists the operators under it, binds each one
 //! as `lang.md` 2.12 writes it, and wraps what the rest of the point makes in
@@ -66,12 +71,16 @@ pub fn point(
     for root in roots {
         operators(ast, *root, &mut found);
     }
+    // A point around this one already bound the operators of a block with no
+    // statement that this point is the last expression of.
+    found.retain(|expr| ctx.operator(*expr).is_none());
     if found.is_empty() {
         return body(ctx);
     }
-    // The operators of this point are its own: a point inside it has a table
-    // of its own, and the one here is back when it ends.
+    // A point inside this one sees the bindings of the points around it, which
+    // are in scope there; the table as it was is back when this one ends.
     let outer = ctx.swap_operators(BTreeMap::new());
+    ctx.swap_operators(outer.clone());
     let here = ctx.locals_len();
     let made = bindings(ctx, &found, names, expected, body);
     ctx.truncate_locals(here);
@@ -94,9 +103,10 @@ pub fn has_operator(ctx: &Ctx, root: ExprId) -> bool {
 /// The operators of one hoist point, operands before their operator and left
 /// before right, which is the order `lang.md` 2.12 binds them in.
 ///
-/// The walk stops at the nearer hoist point: a nested block, the body of a
-/// lambda, of a function or of a `loop`, and a branch body are none of this
-/// point's. It stops at every type as well, and at the measure of a `loop`,
+/// The walk stops at the nearer hoist point: a nested block with statements,
+/// the body of a lambda, of a function or of a `loop`, and a branch body are
+/// none of this point's. A block with no statement only groups, so the walk
+/// goes into its last expression (`lang.md` 2.12). It stops at every type as well, and at the measure of a `loop`,
 /// which are erased and hold no statement.
 fn operators(ast: &Ast, expr: ExprId, found: &mut Vec<ExprId>) {
     match *ast.expr(expr) {
@@ -117,6 +127,10 @@ fn operators(ast: &Ast, expr: ExprId, found: &mut Vec<ExprId>) {
             }
         }
         Expr::Path { base, .. } => operators(ast, base, found),
+        Expr::Block {
+            stmts,
+            tail: Some(tail),
+        } if stmts.is_empty() => operators(ast, tail, found),
         Expr::Match { scrutinee, .. } => operators(ast, scrutinee, found),
         Expr::Loop(id) => {
             // The first values of the state stand outside the loop, so they

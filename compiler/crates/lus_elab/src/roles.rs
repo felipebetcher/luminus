@@ -392,10 +392,27 @@ pub fn print_roles(run: &crate::top::Elaboration, module: crate::session::Module
         let Some(decl) = ctx.cx().signature().global(defined.global) else {
             continue;
         };
-        if let Some(Term::Pi(telescope, _, _)) = ctx.cx().store().term(decl.ty) {
-            line(ctx, &mut out, &ctx.text_of(defined.name), telescope);
-        }
+        out.push_str(&type_roles(ctx, &ctx.text_of(defined.name), decl.ty));
     }
+    out.push_str(&ctor_roles(run, module));
+    out
+}
+
+/// The roles of the binders of a type, as one line of [`print_roles`], when
+/// the type is a function type; nothing otherwise.
+pub fn type_roles(ctx: &Ctx, name: &str, ty: TermId) -> String {
+    let mut out = String::new();
+    if let Some(Term::Pi(telescope, _, _)) = ctx.cx().store().term(ty) {
+        line(ctx, &mut out, name, telescope);
+    }
+    out
+}
+
+/// The roles of the fields of every constructor a module declares, one line
+/// each, as `Type.Ctor(field role, ...)`.
+pub fn ctor_roles(run: &crate::top::Elaboration, module: crate::session::ModuleId) -> String {
+    let ctx = run.ctx();
+    let mut out = String::new();
     for declared in run.declared().iter().filter(|one| one.module == module) {
         for index in declared.type_cons.0..declared.type_cons.1 {
             let Some(decl) = ctx.cx().signature().type_con(TypeConId::new(index)) else {
