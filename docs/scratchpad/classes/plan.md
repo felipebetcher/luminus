@@ -137,6 +137,7 @@ Decided while C0 was written, from the writers' questions:
 | A loop body mentions a `mut` from outside (`lends.md` L7 says `ref`) | Allowed: a loop body may mention a `ref` or a `mut` lend from outside; the uses of one iteration are sequential with the next, and the lends pass treats the loop as one statement. |
 | A runtime `match` on an erased value of a two-constructor type where one constructor fits (`pop` on `Holds`) | Allowed: a runtime `match` on an erased value takes the constructors that fit by 2.6 when they are at most one; none is the refutation, one binds the fields. Rule 5 of 1.3 says so. |
 | A `pub` signature mentions a private alias of a `pub` name (`Heap = std.memory.Heap;`) | Allowed: M6 refuses a private definition, not a private name whose value is a `pub` name reachable from the root; the printer prints the `pub` path. |
+| "The root module" of `extern.md` E2 | The file named on the command line of `lus build` or `lus run`, the one that holds `main`. |
 | `ord.max` with `T: * Type`; `Cell`'s constructors `pub`; `Sorted` non-strict; `hello.lus` keeps today's body; `binary_search`'s `main` ends with `clear`, `free`, `close_heap`, `exit` | All confirmed. |
 
 ### 3.2 The core
@@ -340,7 +341,7 @@ LUS2007, LUS3004, LUS6003, LUS6007. New codes:
 | LUS4006 | a cell that cannot die: it holds a `1` at `}` or at `free` (C1) |
 | LUS4007 | a write that breaks a later field: take the record apart (C2) |
 | LUS4008 | two indices neither equal nor apart, with the counterexample (C2, C4) |
-| LUS4009 | a lend at a call does not match the parameter, or two lends of one cell in one call (`lends.md` L3) |
+| LUS4009 | a lend at a call does not match the parameter, two lends of one cell in one call, or a lend returned from a function with two lend parameters of its kind (`lends.md` L3, `plan.md` 3.3) |
 | LUS4010 | a reader written, moved out of, or consumed (L4) |
 | LUS4011 | a `mut` leaves with a `T` and promised a `U`, or its exit content is not known (L4, L5) |
 | LUS4012 | a cell lent while it is written, moved, consumed or freed, naming the lend and its next use (L4, L5) |
@@ -431,3 +432,4 @@ records the WP's state in section 7 with its commit.
 | D2 | draft done |
 | D7 | done |
 | D5 | done |
+| D4 | done; sections 5, 6, 8 assembled into `lang.md` (LUS5001's cases and the JSON example of 8 wait for E4) |
