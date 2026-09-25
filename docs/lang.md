@@ -1566,6 +1566,17 @@ that file's `sym`.
   the constructor.
 - A forward declaration is local to a file, so recursion never crosses one.
 
+A root name that is also a name of the prelude: as the head of a path
+the root wins, as a bare name the prelude wins. A root is a directory; a
+name under a root is a file or a folder, never both; a root that is not
+a directory, two roots with one name, one directory under two names, and
+a name that is both a file and a folder are LUS1013.
+
+A label, `self` and `Self` are in scope in the body only: the
+constructors of a `type`, the body of a `function`, the body of a
+`loop`. The parameters, the result type and the start values of the
+states are outside it.
+
 ### 2.10 Cells and paths
 
 **A cell.** A binder whose type has a size is a cell: a parameter, a
