@@ -1205,7 +1205,7 @@ impl Bare {
         let one = b.sort_of(SortClass::One);
         // A token: a type with no size, so `world` is named at runtime and has
         // no leaf (`lang.md` 3.3).
-        let world = b.axiom("World", one);
+        let world = b.declare("World", one);
         let builtins = b.signature.builtins_mut();
         builtins.u64_type = Some(word);
         builtins.host = Some(world);

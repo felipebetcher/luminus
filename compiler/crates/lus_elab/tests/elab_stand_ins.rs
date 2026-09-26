@@ -194,7 +194,6 @@ fn a_mark_before_type_is_the_class_of_the_sort_and_the_binder_is_erased() {
 /// `x: T` with `T: 0 Type` is of class `0`, and so is the result: the
 /// definition is erased by the class of its result (`lang.md` 1.2).
 #[test]
-#[ignore = "LATER: K2b"]
 fn a_function_of_a_zero_type_is_erased_by_its_result() {
     let text = "pub f = function (T: 0 Type, x: T) -> T { x };\n";
     let out = main(text);
@@ -310,8 +309,8 @@ fn self_type_outside_a_type_is_an_unknown_name() {
 
 #[test]
 fn an_extern_is_read_by_its_type() {
-    // A runtime declaration is `* Type`, a function type with no `0`, or a
-    // value of class `*`; anything else is a fact only the checker sees.
+    // Every declaration is an `extern`: what exists at runtime is the class
+    // of its type (`lang.md` 2.2).
     let out = main(
         "extern a: * Type;\nextern b: 0 Type;\nextern c: 1 Type;\nextern e: u64;\nextern f: function (x: u64) -> u64;\nextern g: 0 function (x: u64) -> u64;\n",
     );
@@ -324,7 +323,7 @@ fn an_extern_is_read_by_its_type() {
     assert_eq!(
         heads,
         vec![
-            "extern a", "axiom b", "axiom c", "extern e", "extern f", "axiom g"
+            "extern a", "extern b", "extern c", "extern e", "extern f", "extern g"
         ]
     );
 }

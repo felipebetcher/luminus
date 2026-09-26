@@ -1115,7 +1115,7 @@ fn check_global_parts(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> 
     let Some(body) = decl.body else {
         return match decl.kind {
             GlobalKind::Def => Err(kernel.refuse_at(decl.ty, Why::NoBody)),
-            GlobalKind::Extern | GlobalKind::Axiom => Ok(()),
+            GlobalKind::Extern => Ok(()),
         };
     };
     let ty = eval(kernel, &Env::new(), decl.ty)?;

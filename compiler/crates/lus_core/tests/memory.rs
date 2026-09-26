@@ -111,7 +111,7 @@ impl Setup {
             perm_ty,
             None,
             Unfold::Transparent,
-            GlobalKind::Axiom,
+            GlobalKind::Extern,
         );
 
         // Node = type Node { node(* item: u64, * next: u64); }
@@ -173,6 +173,8 @@ impl Setup {
         // `CellState`.
         let builtins = b.signature.builtins_mut();
         builtins.ptr = Some(ptr);
+        // `u64` has a size because the backend lays it out (`lang.md` 3.3).
+        builtins.u64_type = Some(number_global);
         builtins.cell_perm = Some(cell_perm);
         builtins.cell_state = Some(cell_state);
         builtins.uninit = Some(uninit);

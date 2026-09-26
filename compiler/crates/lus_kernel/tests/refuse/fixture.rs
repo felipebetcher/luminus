@@ -248,13 +248,13 @@ impl Fx {
         let t = b.erased("T", sort);
         let sort = b.sort_of(SortClass::Zero);
         let no_size_ty = b.pi(&[t], sort);
-        let no_size = b.axiom("NoSize", no_size_ty);
+        let no_size = b.declare("NoSize", no_size_ty);
         order.push(no_size);
         erased.push(false);
 
         // extern Token: 1 Type;
         let sort = b.sort_of(SortClass::One);
-        let token = b.axiom("Token", sort);
+        let token = b.declare("Token", sort);
         order.push(token);
         erased.push(false);
 
@@ -339,7 +339,7 @@ impl Fx {
         let part = b.erased("part", fraction_ty);
         let sort = b.sort_of(SortClass::One);
         let cell_perm_ty = b.pi(&[t, ptr_binder, state, part], sort);
-        let cell_perm = b.axiom("CellPerm", cell_perm_ty);
+        let cell_perm = b.declare("CellPerm", cell_perm_ty);
         order.push(cell_perm);
         erased.push(false);
 

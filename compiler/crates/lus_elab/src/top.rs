@@ -18,7 +18,7 @@ use lus_core::zonk::{zonk, zonk_type_con};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic, sort};
 use lus_diag::span::Loc;
-use lus_syntax::ast::{Ast, Expr, ExprId, Mark, Stmt, StmtId};
+use lus_syntax::ast::{Expr, ExprId, Mark, Stmt, StmtId};
 
 use crate::ctx::{Ctx, Definition, Position};
 use crate::error::{Elab, ElabError, NotCheckedBecause};
@@ -206,13 +206,7 @@ fn module_items(run: &mut Elaboration, module: ModuleId) {
 /// One top-level statement that declares an item.
 fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
     let (name, made) = match run.ctx.stmt(stmt) {
-        Stmt::Extern { name, ty, .. } => {
-            let (kind, ty) = run
-                .ctx
-                .ast()
-                .map_or((GlobalKind::Axiom, ty), |ast| extern_kind(ast, ty));
-            (name, Made::Declared(ty, kind))
-        }
+        Stmt::Extern { name, ty, .. } => (name, Made::Declared(ty, GlobalKind::Extern)),
         Stmt::Def {
             name,
             ty: Some(ty),
@@ -263,22 +257,6 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
     run.ctx.end_definition();
 }
 
-/// How an `extern` is read, and the type to elaborate for it, which is the
-/// whole type as written: its class is part of it. A declared type of class
-/// `*` and a function type not written `0 function` exist when the program
-/// runs; a declared value is read by the class of its type once that type is
-/// elaborated (`lang.md` 2.2).
-pub fn extern_kind(ast: &Ast, ty: ExprId) -> (GlobalKind, ExprId) {
-    match *ast.expr(ty) {
-        Expr::Marked {
-            mark: Mark::Many,
-            inner,
-        } if matches!(ast.expr(inner), Expr::Type) => (GlobalKind::Extern, ty),
-        Expr::Function(_) => (GlobalKind::Extern, ty),
-        _ => (GlobalKind::Axiom, ty),
-    }
-}
-
 /// LUS2017: a declaration writes bare `Type` where its class goes, as the
 /// type it declares or as the result of the former it declares: a
 /// declaration has no body to read the class off (`lang.md` 2.2).
@@ -319,7 +297,8 @@ const MAX_RESULTS: u32 = 512;
 
 /// The class of a declared value, which decides what it is (`lang.md` 2.2):
 /// a ghost constant for `0`, a symbol for `*`, and LUS2031 for `1`, a
-/// resource from nothing. A declared type or function keeps its kind.
+/// resource from nothing. A declared type or function keeps its kind: its
+/// class says whether it produces code.
 fn value_kind(ctx: &mut Ctx, ty: TermId, kind: GlobalKind, loc: Loc) -> Elab<GlobalKind> {
     let value = ctx.eval(ty)?;
     if matches!(ctx.force(&value)?, Value::Sort(..) | Value::Pi(..)) {
@@ -327,8 +306,7 @@ fn value_kind(ctx: &mut Ctx, ty: TermId, kind: GlobalKind, loc: Loc) -> Elab<Glo
     }
     match roles::class_here(ctx, &value)? {
         Class4::One => Err(value_of_class_one(ctx, &value, loc)),
-        Class4::Many => Ok(GlobalKind::Extern),
-        Class4::Zero | Class4::Unknown => Ok(GlobalKind::Axiom),
+        Class4::Zero | Class4::Many | Class4::Unknown => Ok(kind),
     }
 }
 

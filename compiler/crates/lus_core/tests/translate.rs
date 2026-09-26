@@ -77,7 +77,7 @@ impl Fixture {
         // axiom nat: function (x: u64) -> Nat;
         let x = p.b.binder(Mark::Many, "x", u64_ty);
         let ty = p.b.pi(&[x], nat_ty);
-        let nat_of = p.b.axiom("nat", ty);
+        let nat_of = p.b.declare("nat", ty);
 
         // pow2_64: Nat = 18446744073709551616;
         let literal = p.b.big_nat_lit(BigUint::from(1u128 << 64));
@@ -143,7 +143,7 @@ impl Fixture {
         let sort = p.b.sort();
         let measured = p.b.binder(Mark::Many, "T", sort);
         let ty = p.b.pi(&[measured], nat_ty);
-        let size = p.b.axiom("size", ty);
+        let size = p.b.declare("size", ty);
 
         // List(T), for an `Eq` at a type that is not `Nat`.
         let sort = p.b.sort();

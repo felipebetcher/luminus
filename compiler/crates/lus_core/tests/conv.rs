@@ -263,7 +263,7 @@ fn a_function_is_equal_to_its_eta_expansion_both_ways() {
     // axiom f: function (x: Nat) -> Nat;
     let x = p.b.binder(Mark::Many, "x", p.nat_ty);
     let ty = p.b.pi(&[x], p.nat_ty);
-    let f = p.b.axiom("f", ty);
+    let f = p.b.declare("f", ty);
     let bare = p.b.global(f);
     // function (x: Nat) { f(x); }
     let x = p.b.binder(Mark::Many, "x", p.nat_ty);
@@ -435,7 +435,7 @@ fn two_local_functions_that_differ_in_what_they_hold_are_different() {
     let mut p = Prelude::new(true);
     let nat_ty = p.nat_ty;
     let sort = p.b.sort();
-    let other = p.b.axiom("Other", sort);
+    let other = p.b.declare("Other", sort);
     let other_ty = p.b.global(other);
     let body = p.b.var(1);
     let inner = p.b.var(1);

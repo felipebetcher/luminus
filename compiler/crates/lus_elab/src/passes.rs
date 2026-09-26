@@ -637,11 +637,12 @@ fn code_of(code: CheckCode) -> Code {
         CheckCode::Usage => codes::USAGE_DOES_NOT_MATCH,
         CheckCode::ErasedDefinitionAtRuntime => codes::ERASED_DEFINITION_USED_AT_RUNTIME,
         CheckCode::RuntimeMatchOnErased => codes::RUNTIME_MATCH_ON_ERASED_VALUE,
+        CheckCode::CapturesARuntimeVariable => codes::CAPTURES_A_RUNTIME_VARIABLE,
         CheckCode::NotStructural => codes::RECURSION_NOT_STRUCTURAL,
         CheckCode::NotInTailPosition => codes::LOOP_NAME_NOT_IN_TAIL_POSITION,
         CheckCode::MayNotEndInErasedPosition => codes::MAY_NOT_END_IN_ERASED_POSITION,
         CheckCode::NotStrictlyPositive => codes::TYPE_NOT_STRICTLY_POSITIVE,
-        CheckCode::AxiomHandlesAValueWithASize => codes::AXIOM_HANDLES_A_VALUE_WITH_A_SIZE,
+        CheckCode::HandlesAValueWithASize => codes::AXIOM_HANDLES_A_VALUE_WITH_A_SIZE,
     }
 }
 
@@ -658,7 +659,7 @@ fn message(ctx: &Ctx, error: &CheckError) -> String {
             .find(|(found, _)| *found == key)
             .map(|(_, datum)| shown_plainly(ctx, datum))
     };
-    if error.code == CheckCode::AxiomHandlesAValueWithASize {
+    if error.code == CheckCode::HandlesAValueWithASize {
         let why = value("reason").unwrap_or_default();
         return match value("parameter") {
             Some(name) => format!("the parameter `{name}` has a size: {why}"),

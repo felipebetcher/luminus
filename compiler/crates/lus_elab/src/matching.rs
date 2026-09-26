@@ -1572,7 +1572,6 @@ fn no_constructors(ctx: &mut Ctx, ty: &Value, origin: Origin) -> ElabError {
                 .global(*global)
                 .and_then(|decl| match decl.kind {
                     GlobalKind::Extern => Some("extern"),
-                    GlobalKind::Axiom => Some("axiom"),
                     GlobalKind::Def => None,
                 })
         }

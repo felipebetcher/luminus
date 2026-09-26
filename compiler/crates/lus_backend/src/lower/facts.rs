@@ -188,7 +188,7 @@ impl Known {
         let block = (0..signature.global_count()).map(GlobalId::new).find(|id| {
             signature
                 .global(*id)
-                .is_some_and(|decl| decl.kind == GlobalKind::Axiom)
+                .is_some_and(|decl| decl.kind == GlobalKind::Extern)
                 && global_name(*id) == BLOCK
         });
         Known { block }

@@ -247,7 +247,7 @@ fn an_item_carries_its_declaration_and_its_definition() {
     assert_eq!(size.in_scope_after, 0);
     assert_eq!(
         found.iter().map(|item| item.kind).collect::<Vec<_>>(),
-        vec![ItemKind::Def, ItemKind::Extern, ItemKind::Axiom]
+        vec![ItemKind::Def, ItemKind::Extern, ItemKind::Extern]
     );
     assert!(found.iter().skip(1).all(|item| item.declaration.is_none()));
 }

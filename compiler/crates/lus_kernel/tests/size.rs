@@ -83,7 +83,7 @@ fn a_type_stuck_on_a_match_of_a_declaration_is_no_declared_type() {
     // declared type, alone or applied, is read by rule 1.
     let mut fx = Fx::new();
     let nat = fx.nat_ty();
-    let flag = fx.b.axiom("flag", nat);
+    let flag = fx.b.declare("flag", nat);
     let scrutinee = fx.b.global(flag);
     // The motive stands under [scrutinee], a branch of `succ` under [pred].
     let motive = fx.sort();
@@ -113,7 +113,7 @@ fn a_type_stuck_on_a_match_of_a_declaration_is_no_declared_type() {
     let t = fx.erased("T", sort);
     let sort = fx.sort();
     let family_ty = fx.b.pi(&[t], sort);
-    let family = fx.b.axiom("Opaque", family_ty);
+    let family = fx.b.declare("Opaque", family_ty);
     let machine = fx.u64_ty();
     let applied = fx.call(family, &[machine]);
     assert!(flat(&fx, applied, &[]));

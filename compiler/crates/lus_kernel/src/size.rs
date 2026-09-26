@@ -88,7 +88,7 @@ fn judge_type(
         // nothing.
         ValueKind::Global(id, spine) if spine.iter().all(|elim| matches!(elim, Elim::App(_))) => {
             match kernel.signature.global(*id).map(|decl| decl.kind) {
-                Some(GlobalKind::Axiom | GlobalKind::Extern) => Some(!in_table(kernel, *id)),
+                Some(GlobalKind::Extern) => Some(!in_table(kernel, *id)),
                 Some(GlobalKind::Def) | None => None,
             }
         }

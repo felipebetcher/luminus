@@ -983,7 +983,7 @@ fn by_class() -> (Prelude, TermId, TermId) {
         p.b.declare_global("u64", many, None, Unfold::Opaque, GlobalKind::Extern);
     p.b.signature.builtins_mut().u64_type = Some(word);
     let one = p.b.sort_of(SortClass::One);
-    let world = p.b.axiom("World", one);
+    let world = p.b.declare("World", one);
     let word = p.b.global(word);
     let world = p.b.global(world);
     (p, word, world)

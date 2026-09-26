@@ -2,22 +2,21 @@ std/prelude.lus
   Unit: erased
   Empty: erased
   Not: erased
+  absurd: not erased
   Eq: erased
-  sym: not erased
+  sym: erased
   trans: erased
-  cong: not erased
-  cast: not erased
+  cong: erased
+  cast: not erased, LUS4001
   Option: erased
   Result: erased
   Dec: erased
-  Copy: not erased
-  Many: erased
-  to_many: not erased
+  Maybe: erased
   NoSize: not erased
   Nat: erased
-  add: not erased
-  sub: not erased
-  half: not erased
+  add: erased
+  sub: erased
+  half: erased
   Le: erased
   Lt: erased
   le_zero: erased
@@ -31,30 +30,59 @@ std/prelude.lus
   sub_succ: erased
   Acc: erased
   acc_below: erased
-  wf_nat: not erased
+  wf_nat: erased
   Lex: erased
-  lex_acc: not erased
+  lex_acc: erased
   wf_lex: erased
   List: erased
-  length: not erased
-  append: not erased
-  replicate: not erased
-  take: not erased
-  drop: not erased
-  nth: not erased
+  length: erased
+  append: erased
+  replicate: erased
+  take: erased
+  drop: erased
+  snoc: erased
+  set_nth: erased
+  nth: erased
   nth_same: erased
   append_nil: erased
-  length_replicate: erased
-  replicate_split: erased
+  append_assoc: erased
+  length_append: erased
   length_append_one: erased
+  length_replicate: erased
   length_take: erased
+  length_drop: erased
+  length_set_nth: erased
+  replicate_split: erased
+  take_append: erased
+  drop_append: erased
+  take_replicate: erased
+  drop_replicate: erased
+  take_past: erased
+  drop_past: erased
+  Place: not erased
+  Cell: erased
+  cells: erased
+  cell_at: erased
+  update: erased
+  cell_at_update_same: erased
+  cell_at_update_other: erased
+  cell_at_append_left: erased
+  cell_at_append_right: erased
+  cell_at_replicate: erased
+  cell_at_cells: erased
+  cell_at_take: erased
+  cell_at_drop: erased
+  length_update: erased
+  length_cells: erased
+  set_nth_append: erased
+  update_snoc: erased
+  snoc_spare: erased
 std/machine.lus
   u64: not erased
   nat: erased
-  pow2_64: not erased
+  pow2_64: erased
   u64_bound: erased
-  copy_u64: not erased
-  nat_inj: not erased
+  nat_inj: erased
   lt_u64: not erased
   eq_u64: not erased
   succ_u64: not erased

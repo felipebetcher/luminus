@@ -5,8 +5,13 @@
 //! them, runs [`check_group`] and reads what came back: the table of erased
 //! definitions, and the errors to report for each global.
 //!
+//! A definition runs or is erased by the class of its type (`lang.md` 1.2):
+//! `Heap` is declared `1 Type`, `u64` is declared `* Type` and `Fact` is
+//! declared `0 Type`, so a result of `Fact` is erased, a result of `Heap` or
+//! `u64` runs, and a bare `T` with `T: Type` is tried in runtime mode.
+//!
 //! "No size" is the driver's answer (lang.md 3.3), so the fixture gives one:
-//! `Heap` is a token with no size and `u64` has one.
+//! `Heap` is a token with no size, and every other type has one.
 
 use lus_core::check::ends::fill_may_not_end;
 use lus_core::check::erased::check_group;
@@ -40,11 +45,18 @@ fn var_at(b: &mut Builder, ix: u32, origin: u32) -> TermId {
 }
 
 fn pi_at(b: &mut Builder, origin: u32, binders: &[Binder], result: TermId) -> TermId {
+    pi_of_at(b, origin, binders, result, PiClass::Computed)
+}
+
+fn pi_of_at(
+    b: &mut Builder,
+    origin: u32,
+    binders: &[Binder],
+    result: TermId,
+    class: PiClass,
+) -> TermId {
     let telescope = b.telescope(binders);
-    b.add_at(
-        Term::Pi(telescope, result, PiClass::Computed),
-        Origin(origin),
-    )
+    b.add_at(Term::Pi(telescope, result, class), Origin(origin))
 }
 
 fn let_at(
@@ -145,39 +157,42 @@ fn spinner(s: &mut Setup) -> GlobalId {
 // ---- the fixture -------------------------------------------------------------
 
 /// The names every test is written against: a token with no size, a machine
-/// integer that has one, an axiom that is erased because its result has a
-/// size, and functions that take each at a mark.
+/// integer that has one, a type of class `0`, two declarations that are
+/// erased because a parameter has a size, and functions that take each.
 struct Setup {
     b: Builder,
-    /// `axiom Heap: Type;`, which has no size (`lang.md` 3.3).
+    /// `extern Heap: 1 Type;`, which has no size (`lang.md` 3.3).
     heap_id: GlobalId,
     heap: TermId,
-    /// `extern u64: Type;`, which has a size.
+    /// `extern u64: * Type;`, which has a size.
     num: TermId,
-    /// `axiom fact: u64;`. Its result has a size, so it is erased, and the
-    /// `u64` it gives stands at origin 10.
+    /// `extern Fact: 0 Type;`, the type of a fact.
+    fact_id: GlobalId,
+    fact_ty: TermId,
+    /// `extern fact: function (x: u64) -> Fact;`, a `0 function` by its
+    /// result. `x` has a size, so it is erased, and the `u64` it takes stands
+    /// at origin 10.
     fact: GlobalId,
-    /// `extern hold: function (* n: u64, 1 h: Heap) -> Heap;`
-    hold: GlobalId,
-    /// `extern hold_num: function (* n: u64, 1 h: Heap) -> u64;`
-    hold_num: GlobalId,
-    /// `extern apply_it: function (* f: function (1 h: Heap) -> u64, * n: u64) -> u64;`
-    apply_it: GlobalId,
-    /// `axiom other: u64;`, a second erased axiom. Its result stands at
-    /// origin 11.
+    /// `extern other: function (x: u64) -> Fact;`, a second one. Its `u64`
+    /// stands at origin 11.
     other: GlobalId,
-    /// `extern both: function (* a: u64, * b: u64) -> u64;`
+    /// `extern hold: function (n: u64, h: Heap) -> Heap;`
+    hold: GlobalId,
+    /// `extern hold_num: function (n: u64, h: Heap) -> u64;`
+    hold_num: GlobalId,
+    /// `extern hold_any: function (T: 0 Type, n: u64, x: T) -> T;`, whose
+    /// result is of the class of `T`.
+    hold_any: GlobalId,
+    /// `extern both: function (a: u64, b: u64) -> u64;`
     both: GlobalId,
-    /// `extern ghost: function (n: u64, * m: u64) -> u64;`, whose first
+    /// `extern ghost: function (n: 0 u64, m: u64) -> u64;`, whose first
     /// parameter is an erased position.
     ghost: GlobalId,
-    /// `extern fresh: function (* n: u64) -> Heap;`
+    /// `extern fresh: function (n: u64) -> Heap;`
     fresh_heap: GlobalId,
-    /// `extern apply_type: function (* f: function (T: Type) -> Type, * n: u64) -> u64;`
-    apply_type: GlobalId,
-    /// `extern join: function (1 a: Heap, 1 b: Heap) -> Heap;`
+    /// `extern join: function (a: Heap, b: Heap) -> Heap;`
     join: GlobalId,
-    /// `Two = type { one; two(* n: u64); };`, which is no subsingleton.
+    /// `Two = type { one; two(n: u64); };`, which is no subsingleton.
     two: TypeConId,
     one_of: CtorId,
     two_of: CtorId,
@@ -188,104 +203,85 @@ impl Setup {
     fn new() -> Setup {
         let mut b = Builder::new();
         let sort = b.sort_of(SortClass::One);
-        let heap_id = b.axiom("Heap", sort);
+        let heap_id = b.declare("Heap", sort);
         let heap = b.global(heap_id);
         let sort = b.sort_of(SortClass::Many);
         let num_id = b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
         let num = b.global(num_id);
         b.signature.builtins_mut().u64_type = Some(num_id);
+        let sort = b.sort_of(SortClass::Zero);
+        let fact_id = b.declare("Fact", sort);
+        let fact_ty = b.global(fact_id);
 
-        // The place the chain of an erased axiom ends at.
-        let result = global_at(&mut b, num_id, 10);
-        let fact = b.axiom("fact", result);
+        // The places the chain of an erased declaration ends at.
+        let taken = global_at(&mut b, num_id, 10);
+        let x = b.written(Written::None, "x", taken);
+        let ty = b.pi(&[x], fact_ty);
+        let fact = b.declare("fact", ty);
+        let taken = global_at(&mut b, num_id, 11);
+        let x = b.written(Written::None, "x", taken);
+        let ty = b.pi(&[x], fact_ty);
+        let other = b.declare("other", ty);
 
         let two = b.declare_type("Two", &[], &[]);
         let two_ty = b.type_con(two);
         let one_of = b.declare_ctor(two, "one", &[], &[]);
-        let count = b.binder(Mark::Many, "n", num);
+        let count = b.written(Written::None, "n", num);
         let two_of = b.declare_ctor(two, "two", &[count], &[]);
 
-        let n = b.binder(Mark::Many, "n", num);
-        let h = b.binder(Mark::One, "h", heap);
+        let n = b.written(Written::None, "n", num);
+        let h = b.written(Written::None, "h", heap);
         let ty = b.pi(&[n, h], heap);
-        let hold = b.declare_global("hold", ty, None, Unfold::Transparent, GlobalKind::Extern);
+        let hold = b.declare("hold", ty);
 
-        let n = b.binder(Mark::Many, "n", num);
-        let h = b.binder(Mark::One, "h", heap);
+        let n = b.written(Written::None, "n", num);
+        let h = b.written(Written::None, "h", heap);
         let ty = b.pi(&[n, h], num);
-        let hold_num = b.declare_global(
-            "hold_num",
-            ty,
-            None,
-            Unfold::Transparent,
-            GlobalKind::Extern,
-        );
+        let hold_num = b.declare("hold_num", ty);
 
-        let h = b.binder(Mark::One, "h", heap);
-        let taker = b.pi(&[h], num);
-        let f = b.binder(Mark::Many, "f", taker);
-        let n = b.binder(Mark::Many, "n", num);
-        let ty = b.pi(&[f, n], num);
-        let apply_it = b.declare_global(
-            "apply_it",
-            ty,
-            None,
-            Unfold::Transparent,
-            GlobalKind::Extern,
-        );
+        let sort = b.sort();
+        let t = b.erased("T", sort);
+        let n = b.written(Written::None, "n", num);
+        let carrier = b.var(1);
+        let x = b.written(Written::None, "x", carrier);
+        let result = b.var(2);
+        let ty = b.pi(&[t, n, x], result);
+        let hold_any = b.declare("hold_any", ty);
 
-        let result = global_at(&mut b, num_id, 11);
-        let other = b.axiom("other", result);
-
-        let a = b.binder(Mark::Many, "a", num);
-        let c = b.binder(Mark::Many, "b", num);
+        let a = b.written(Written::None, "a", num);
+        let c = b.written(Written::None, "b", num);
         let ty = b.pi(&[a, c], num);
-        let both = b.declare_global("both", ty, None, Unfold::Transparent, GlobalKind::Extern);
+        let both = b.declare("both", ty);
 
-        let shadow = b.binder(Mark::Erased, "n", num);
-        let m = b.binder(Mark::Many, "m", num);
+        let shadow = b.erased("n", num);
+        let m = b.written(Written::None, "m", num);
         let ty = b.pi(&[shadow, m], num);
-        let ghost = b.declare_global("ghost", ty, None, Unfold::Transparent, GlobalKind::Extern);
+        let ghost = b.declare("ghost", ty);
 
-        let n = b.binder(Mark::Many, "n", num);
+        let n = b.written(Written::None, "n", num);
         let ty = b.pi(&[n], heap);
-        let fresh_heap =
-            b.declare_global("fresh", ty, None, Unfold::Transparent, GlobalKind::Extern);
+        let fresh_heap = b.declare("fresh", ty);
 
-        let sort = b.sort();
-        let t = b.binder(Mark::Erased, "T", sort);
-        let sort = b.sort();
-        let former = b.pi(&[t], sort);
-        let f = b.binder(Mark::Many, "f", former);
-        let n = b.binder(Mark::Many, "n", num);
-        let ty = b.pi(&[f, n], num);
-        let apply_type = b.declare_global(
-            "apply_type",
-            ty,
-            None,
-            Unfold::Transparent,
-            GlobalKind::Extern,
-        );
-
-        let a = b.binder(Mark::One, "a", heap);
-        let c = b.binder(Mark::One, "b", heap);
+        let a = b.written(Written::None, "a", heap);
+        let c = b.written(Written::None, "b", heap);
         let ty = b.pi(&[a, c], heap);
-        let join = b.declare_global("join", ty, None, Unfold::Transparent, GlobalKind::Extern);
+        let join = b.declare("join", ty);
 
         Setup {
             b,
             heap_id,
             heap,
             num,
+            fact_id,
+            fact_ty,
             fact,
+            other,
             hold,
             hold_num,
-            apply_it,
-            other,
+            hold_any,
             both,
             ghost,
             fresh_heap,
-            apply_type,
             join,
             two,
             one_of,
@@ -294,10 +290,74 @@ impl Setup {
         }
     }
 
-    /// `function (1 h: Heap) -> T`, the signature of something written to run.
+    /// `function (h: Heap) -> T`, the signature of something that runs when
+    /// `T` is of class `1` or `*`.
     fn takes_a_heap(&mut self, result: TermId) -> TermId {
-        let h = self.b.binder(Mark::One, "h", self.heap);
+        let h = self.b.written(Written::None, "h", self.heap);
         self.b.pi(&[h], result)
+    }
+
+    /// `function (h: Heap) -> Heap = function (h) { hold(value, h) }`, a
+    /// definition that runs and uses `value` at runtime.
+    fn runner(&mut self, value: TermId) -> GlobalId {
+        let ty = self.takes_a_heap(self.heap);
+        let h = var(&mut self.b, 0);
+        let head = self.b.global(self.hold);
+        let call = self.b.app(head, &[value, h]);
+        let binder = self.b.written(Written::None, "h", self.heap);
+        let body = self.b.lam(&[binder], call);
+        self.b.define("runner", ty, body)
+    }
+
+    /// `function (T: Type, t: T) -> T`, whose result is of a class not known.
+    fn tried_type(&mut self) -> TermId {
+        let sort = self.b.sort();
+        let t = self.b.erased("T", sort);
+        let carrier = self.b.var(0);
+        let x = self.b.written(Written::None, "t", carrier);
+        let result = self.b.var(1);
+        self.b.pi(&[t, x], result)
+    }
+
+    /// `function (T, t) { body }`, where `body` stands under `T` and `t`.
+    fn tried_lam(&mut self, body: TermId) -> TermId {
+        let sort = self.b.sort();
+        let t = self.b.erased("T", sort);
+        let carrier = self.b.var(0);
+        let x = self.b.written(Written::None, "t", carrier);
+        self.b.lam(&[t, x], body)
+    }
+
+    /// `hold_any(T, value, t)` under `T`, `t` and `above` binders more.
+    fn hold_any_under(&mut self, above: u32, value: TermId) -> TermId {
+        let big = var(&mut self.b, above + 1);
+        let small = var(&mut self.b, above);
+        let head = self.b.global(self.hold_any);
+        self.b.app(head, &[big, value, small])
+    }
+
+    /// `name: function (T: Type, t: T) -> T = function (T, t) { hold_any(T,
+    /// value, t) }`: its result is of a class not known, so it is tried in
+    /// runtime mode, and `value` is what it uses at runtime.
+    fn tried(&mut self, name: &str, value: TermId) -> GlobalId {
+        let ty = self.tried_type();
+        let call = self.hold_any_under(0, value);
+        let body = self.tried_lam(call);
+        self.b.define(name, ty, body)
+    }
+
+    /// The same, declared with no body yet, for a cycle.
+    fn tried_forward(&mut self, name: &str) -> GlobalId {
+        let ty = self.tried_type();
+        self.b
+            .declare_global(name, ty, None, Unfold::Transparent, GlobalKind::Def)
+    }
+
+    /// Gives a forward declaration of [`Setup::tried_forward`] its body.
+    fn set_tried(&mut self, id: GlobalId, value: TermId) {
+        let call = self.hold_any_under(0, value);
+        let body = self.tried_lam(call);
+        ok(self.b.signature.set_global_body(id, body));
     }
 }
 
@@ -415,128 +475,193 @@ fn ids(answer: &[(GlobalId, Vec<CheckError>)]) -> Vec<GlobalId> {
     answer.iter().map(|(id, _)| *id).collect()
 }
 
-// ---- an `axiom` and an `extern` ----------------------------------------------
+/// The keys an error shows, in order.
+fn keys(error: &CheckError) -> Vec<&str> {
+    error.data.iter().map(|(key, _)| *key).collect()
+}
+
+// ---- a declaration -----------------------------------------------------------
 
 #[test]
-fn an_axiom_written_to_run_whose_parameter_has_a_size_says_so_and_is_not_erased() {
+fn a_zero_function_written_to_run_whose_parameter_has_a_size_says_so_and_is_not_erased() {
     let mut s = Setup::new();
-    // `axiom take: function (1 x: u64) -> Heap;`
-    let x = s.b.binder(Mark::One, "x", s.num);
-    let ty = s.b.pi(&[x], s.heap);
-    let take = s.b.axiom("take", ty);
+    // `extern take: 0 function (x: u64) -> Heap;`
+    let x = s.b.written(Written::None, "x", s.num);
+    let ty = s.b.pi_of(&[x], s.heap, PiClass::Zero);
+    let take = s.b.declare("take", ty);
     let mut run = Run::of(s);
     let answer = run.check(&[take]);
-    // `1` says it was written to run, so handling a `u64` is an error of its
-    // own at the declaration (`lang.md` 2.2): LUS6001, with the parameter,
-    // its type and why that type has a size. The axiom is then read as if it
-    // produced no code, so it is not erased.
+    // A result of class `1` says it was written to run, so handling a `u64`
+    // is an error of its own at the declaration (`lang.md` 2.2): LUS6001,
+    // with the parameter, its type and why that type has a size. It is then
+    // read as if it produced no code, so it is not erased.
     assert!(!run.erased(take));
     let error = only(&answer, take);
-    assert_eq!(error.code, CheckCode::AxiomHandlesAValueWithASize);
+    assert_eq!(error.code, CheckCode::HandlesAValueWithASize);
     assert!(error.origin.is_checker());
-    let keys: Vec<&str> = error.data.iter().map(|(key, _)| *key).collect();
-    assert_eq!(keys, ["parameter", "type", "reason"]);
+    assert_eq!(keys(error), ["parameter", "type", "reason"]);
     assert!(matches!(error.data.first(), Some((_, Datum::Name(_)))));
     assert!(matches!(
         error.data.get(2),
         Some((_, Datum::Size(reason))) if **reason == SizeReason::Unknown
     ));
     assert_eq!(error.related.len(), 1);
+    assert_eq!(error.notes.len(), 1);
 }
 
 #[test]
-fn an_axiom_written_to_run_whose_result_has_a_size_says_so() {
+fn a_zero_function_written_to_run_whose_result_has_a_size_says_so() {
     let mut s = Setup::new();
-    // `axiom give: function (1 h: Heap) -> u64;`
-    let ty = s.takes_a_heap(s.num);
-    let give = s.b.axiom("give", ty);
+    // `extern give: 0 function (h: Heap) -> u64;`
+    let h = s.b.written(Written::None, "h", s.heap);
+    let ty = s.b.pi_of(&[h], s.num, PiClass::Zero);
+    let give = s.b.declare("give", ty);
     let mut run = Run::of(s);
     let answer = run.check(&[give]);
     assert!(!run.erased(give));
     let error = only(&answer, give);
-    assert_eq!(error.code, CheckCode::AxiomHandlesAValueWithASize);
+    assert_eq!(error.code, CheckCode::HandlesAValueWithASize);
     // The result has no name, so the error shows its type and why.
-    let keys: Vec<&str> = error.data.iter().map(|(key, _)| *key).collect();
-    assert_eq!(keys, ["type", "reason"]);
+    assert_eq!(keys(error), ["type", "reason"]);
 }
 
 #[test]
-fn a_caller_of_an_axiom_that_fails_its_size_check_reports_nothing_of_it() {
+fn a_caller_of_a_zero_function_that_fails_its_size_check_reports_nothing_of_it() {
     let mut s = Setup::new();
-    // `axiom give: function (1 h: Heap) -> u64;` and
-    // `runner: function (1 h: Heap) -> u64 = function (1 h) { give(h) };`
-    let ty = s.takes_a_heap(s.num);
-    let give = s.b.axiom("give", ty);
+    // `extern give: 0 function (h: Heap) -> u64;` and
+    // `runner: function (h: Heap) -> u64 = function (h) { give(h) };`
+    let h = s.b.written(Written::None, "h", s.heap);
+    let ty = s.b.pi_of(&[h], s.num, PiClass::Zero);
+    let give = s.b.declare("give", ty);
     let ty = s.takes_a_heap(s.num);
     let head = global_at(&mut s.b, give, 30);
     let h = var(&mut s.b, 0);
     let call = s.b.app(head, &[h]);
-    let binder = s.b.binder(Mark::One, "h", s.heap);
+    let binder = s.b.written(Written::None, "h", s.heap);
     let body = s.b.lam(&[binder], call);
     let runner = s.b.define("runner", ty, body);
     let mut run = Run::of(s);
     let answer = run.check(&[give]);
-    assert_eq!(
-        only(&answer, give).code,
-        CheckCode::AxiomHandlesAValueWithASize
-    );
-    // The axiom keeps its declared type and is read as if it produced no
-    // code (`lang.md` 2.2), so the call is checked against that type and the
-    // caller owes nothing for it.
+    assert_eq!(only(&answer, give).code, CheckCode::HandlesAValueWithASize);
+    // The declaration keeps its declared type and is read as if it produced
+    // no code (`lang.md` 2.2), so the call is checked against that type and
+    // the caller owes nothing for it.
     let answer = run.check(&[runner]);
     assert!(!run.erased(runner));
     assert!(errors_of(&answer, runner).is_empty());
 }
 
 #[test]
-fn an_axiom_of_tokens_with_no_size_runs() {
+fn a_zero_function_of_tokens_with_no_size_is_not_erased() {
     let mut s = Setup::new();
-    // `axiom split: function (1 h: Heap) -> Heap;`, which produces no code.
-    let ty = s.takes_a_heap(s.heap);
-    let split = s.b.axiom("split", ty);
+    // `extern split: 0 function (h: Heap) -> Heap;`, which produces no code
+    // and may be called at runtime.
+    let h = s.b.written(Written::None, "h", s.heap);
+    let ty = s.b.pi_of(&[h], s.heap, PiClass::Zero);
+    let split = s.b.declare("split", ty);
     let mut run = Run::of(s);
-    run.check(&[split]);
+    let answer = run.check(&[split]);
     assert!(!run.erased(split));
+    assert!(errors_of(&answer, split).is_empty());
 }
 
 #[test]
-fn an_erased_parameter_of_an_axiom_is_no_runtime_parameter() {
+fn a_parameter_written_zero_is_no_runtime_parameter() {
     let mut s = Setup::new();
-    // `axiom named: function (x: u64) -> Heap;`: nothing of `x` is handed
-    // over, so the axiom still produces no code.
-    let x = s.b.binder(Mark::Erased, "x", s.num);
-    let ty = s.b.pi(&[x], s.heap);
-    let named = s.b.axiom("named", ty);
+    // `extern named: 0 function (x: 0 u64) -> Heap;`: nothing of `x` is
+    // handed over, so the declaration still produces no code.
+    let x = s.b.erased("x", s.num);
+    let ty = s.b.pi_of(&[x], s.heap, PiClass::Zero);
+    let named = s.b.declare("named", ty);
     let mut run = Run::of(s);
-    run.check(&[named]);
+    let answer = run.check(&[named]);
     assert!(!run.erased(named));
+    assert!(errors_of(&answer, named).is_empty());
 }
 
 #[test]
-fn an_axiom_whose_result_has_a_size_is_erased() {
+fn a_parameter_of_class_zero_is_no_runtime_parameter() {
+    let mut s = Setup::new();
+    // `extern given: 0 function (f: Fact) -> Heap;`: a `Fact` is of class
+    // `0`, so nothing of it is there at runtime, whatever the size judgment
+    // would say of it.
+    let f = s.b.written(Written::None, "f", s.fact_ty);
+    let ty = s.b.pi_of(&[f], s.heap, PiClass::Zero);
+    let given = s.b.declare("given", ty);
+    let mut run = Run::of(s);
+    let answer = run.check(&[given]);
+    assert!(!run.erased(given));
+    assert!(errors_of(&answer, given).is_empty());
+}
+
+#[test]
+fn a_zero_function_whose_result_is_of_class_zero_is_erased_by_a_parameter_with_a_size() {
     let s = Setup::new();
     let fact = s.fact;
     let mut run = Run::of(s);
     let answer = run.check(&[fact]);
+    // `function (x: u64) -> Fact` is a `0 function` by its result, and `x`
+    // has a size: a specification function, erased positions only
+    // (`lang.md` 2.2). Its result does not say it was written to run, so
+    // that is no error.
     assert!(run.erased(fact));
-    // No mark says it was written to run, so being erased is no error.
     assert!(errors_of(&answer, fact).is_empty());
 }
 
 #[test]
-fn an_extern_is_never_erased() {
+fn a_declared_function_that_runs_is_never_erased() {
     let mut s = Setup::new();
-    // `extern take: function (1 x: u64) -> Heap;`, which is an instruction.
-    let x = s.b.binder(Mark::One, "x", s.num);
+    // `extern take: function (x: u64) -> Heap;`, a symbol or an instruction.
+    let x = s.b.written(Written::None, "x", s.num);
     let ty = s.b.pi(&[x], s.heap);
-    let take =
-        s.b.declare_global("take", ty, None, Unfold::Transparent, GlobalKind::Extern);
+    let take = s.b.declare("take", ty);
     let mut run = Run::of(s);
-    run.check(&[take]);
+    let answer = run.check(&[take]);
     assert!(!run.erased(take));
+    assert!(errors_of(&answer, take).is_empty());
 }
 
-// ---- a definition that gives a type ------------------------------------------
+#[test]
+fn a_declared_value_of_class_many_is_a_symbol_and_never_erased() {
+    let mut s = Setup::new();
+    // `extern limit: u64;` is a symbol: a value with a size (`lang.md` 2.2).
+    let limit = s.b.declare("limit", s.num);
+    let mut run = Run::of(s);
+    let answer = run.check(&[limit]);
+    assert!(!run.erased(limit));
+    assert!(errors_of(&answer, limit).is_empty());
+}
+
+#[test]
+fn a_declared_value_of_class_zero_is_a_ghost_constant_and_erased() {
+    let mut s = Setup::new();
+    // `extern known: Fact;` is a ghost constant: it has no bits, so a
+    // runtime mention of it is the second of the three kinds, and the chain
+    // says why (`lang.md` 1.2 and 2.2).
+    let fact_at = global_at(&mut s.b, s.fact_id, 24);
+    let known = s.b.declare("known", fact_at);
+    let mention = global_at(&mut s.b, known, 25);
+    let runner = s.runner(mention);
+    let mut run = Run::of(s);
+    let answer = run.check(&[known, runner]);
+    assert!(run.erased(known));
+    assert!(errors_of(&answer, known).is_empty());
+    let error = only(&answer, runner);
+    assert_eq!(error.code, CheckCode::ErasedDefinitionAtRuntime);
+    assert_eq!(error.origin, Origin(25));
+    assert_eq!(error.related, vec![(Origin(24), "a ghost constant")]);
+}
+
+#[test]
+fn a_declared_type_is_no_ghost_constant() {
+    let s = Setup::new();
+    let heap = s.heap_id;
+    let mut run = Run::of(s);
+    run.check(&[heap]);
+    assert!(!run.erased(heap));
+}
+
+// ---- a definition, by the class of its result --------------------------------
 
 #[test]
 fn a_definition_of_type_type_is_erased_with_no_count() {
@@ -560,10 +685,10 @@ fn a_definition_that_gives_a_type_under_a_parameter_is_erased() {
     let mut s = Setup::new();
     // `Holder: function (T: Type) -> Type = function (T) { Two };`
     let sort = s.b.sort();
-    let t = s.b.binder(Mark::Erased, "T", sort);
+    let t = s.b.erased("T", sort);
     let ty = s.b.pi(&[t], sort);
     let sort = s.b.sort();
-    let t = s.b.binder(Mark::Erased, "T", sort);
+    let t = s.b.erased("T", sort);
     let body = s.b.lam(&[t], s.two_ty);
     let holder = s.b.define("Holder", ty, body);
     let mut run = Run::of(s);
@@ -571,14 +696,208 @@ fn a_definition_that_gives_a_type_under_a_parameter_is_erased() {
     assert!(run.erased(holder));
 }
 
-// ---- a lemma -----------------------------------------------------------------
+#[test]
+fn a_definition_whose_result_is_of_class_zero_is_erased_with_no_count() {
+    let mut s = Setup::new();
+    // `proof: function (h: Heap) -> Fact = function (h) { held: Heap = h;
+    // fact }`. Counted, `held` would be an owned binding nothing uses and
+    // `fact` a mention of an erased declaration at runtime; erased, nothing
+    // is counted (`lang.md` 1.2).
+    let ty = s.takes_a_heap(s.fact_ty);
+    let mention = global_at(&mut s.b, s.fact, 30);
+    let value = var(&mut s.b, 0);
+    let body = let_in(&mut s.b, "held", s.heap, value, mention);
+    let binder = s.b.written(Written::None, "h", s.heap);
+    let body = s.b.lam(&[binder], body);
+    let proof = s.b.define("proof", ty, body);
+    let fact = s.fact;
+    let mut run = Run::of(s);
+    let answer = run.check(&[fact, proof]);
+    assert!(run.erased(proof));
+    assert!(errors_of(&answer, proof).is_empty());
+    assert!(run.info.let_marks.is_empty());
+}
 
 #[test]
-fn a_definition_that_mentions_an_erased_axiom_is_erased() {
+fn a_zero_function_is_erased_whatever_its_result_and_says_so_to_a_caller() {
     let mut s = Setup::new();
-    // `lemma: u64 = fact;`
+    // `pick: 0 function (n: u64) -> u64 = function (n) { n };`, and a runner
+    // that calls it where the program runs.
+    let n = s.b.written(Written::None, "n", s.num);
+    let ty = pi_of_at(&mut s.b, 20, &[n], s.num, PiClass::Zero);
+    let n = s.b.written(Written::None, "n", s.num);
+    let used = var(&mut s.b, 0);
+    let body = s.b.lam(&[n], used);
+    let pick = s.b.define("pick", ty, body);
+    let head = global_at(&mut s.b, pick, 21);
+    let zero = s.b.u64_lit(0);
+    let call = s.b.app(head, &[zero]);
+    let runner = s.runner(call);
+    let mut run = Run::of(s);
+    let answer = run.check(&[pick, runner]);
+    assert!(run.erased(pick));
+    assert!(errors_of(&answer, pick).is_empty());
+    let error = only(&answer, runner);
+    assert_eq!(error.code, CheckCode::ErasedDefinitionAtRuntime);
+    assert_eq!(error.origin, Origin(21));
+    assert_eq!(error.related, vec![(Origin(20), "a `0 function`")]);
+}
+
+#[test]
+fn a_caller_of_a_definition_whose_result_is_of_class_zero_is_told_why() {
+    let mut s = Setup::new();
+    // `proof: function (n: u64) -> Fact`, whose result stands at origin 22.
+    let n = s.b.written(Written::None, "n", s.num);
+    let result = global_at(&mut s.b, s.fact_id, 22);
+    let ty = s.b.pi(&[n], result);
+    let n = s.b.written(Written::None, "n", s.num);
+    let body = s.b.lam(&[n], s.fact_ty);
+    let proof = s.b.define("proof", ty, body);
+    let mention = global_at(&mut s.b, proof, 23);
+    let runner = s.runner(mention);
+    let mut run = Run::of(s);
+    let answer = run.check(&[proof, runner]);
+    assert!(run.erased(proof));
+    let error = only(&answer, runner);
+    assert_eq!(error.origin, Origin(23));
+    assert_eq!(error.related, vec![(Origin(22), "a result of class `0`")]);
+}
+
+#[test]
+fn a_result_of_class_many_runs_and_reports_a_mention() {
+    let mut s = Setup::new();
+    // `lemma: u64 = fact;`. A `u64` is of class `*`, so the definition runs
+    // and the mention is an error where it stands (`lang.md` 1.2).
     let body = global_at(&mut s.b, s.fact, 30);
     let lemma = s.b.define("lemma", s.num, body);
+    let fact = s.fact;
+    let mut run = Run::of(s);
+    let answer = run.check(&[fact, lemma]);
+    assert!(!run.erased(lemma));
+    let error = only(&answer, lemma);
+    assert_eq!(error.code, CheckCode::ErasedDefinitionAtRuntime);
+    assert_eq!(error.origin, Origin(30));
+    assert_eq!(error.data, vec![("definition", Datum::Global(fact))]);
+    assert_eq!(
+        error.related,
+        vec![(Origin(10), "the parameter that has a size")]
+    );
+}
+
+#[test]
+fn a_result_of_class_one_runs_and_reports_a_mention() {
+    let mut s = Setup::new();
+    // `runner: function (h: Heap) -> Heap = function (h) { hold(fact, h) };`
+    let mention = global_at(&mut s.b, s.fact, 30);
+    let runner = s.runner(mention);
+    let fact = s.fact;
+    let mut run = Run::of(s);
+    let answer = run.check(&[fact, runner]);
+    assert!(!run.erased(runner));
+    let error = only(&answer, runner);
+    assert_eq!(error.code, CheckCode::ErasedDefinitionAtRuntime);
+    assert_eq!(error.origin, Origin(30));
+}
+
+#[test]
+fn a_function_type_with_a_mut_parameter_runs_whatever_its_result() {
+    let mut s = Setup::new();
+    // `fill: function (h: mut Heap) -> Fact`, written with a `mut`, so its
+    // class is `Runs`: it writes, so it runs (`lang.md` 2.5).
+    let h = s.b.written(Written::None, "h", s.heap);
+    let ty = s.b.pi_of(&[h], s.fact_ty, PiClass::Runs);
+    let mention = global_at(&mut s.b, s.fact, 30);
+    let h = var(&mut s.b, 0);
+    let head = s.b.global(s.hold);
+    let call = s.b.app(head, &[mention, h]);
+    let binder = s.b.written(Written::None, "h", s.heap);
+    let body = s.b.lam(&[binder], call);
+    let fill = s.b.define("fill", ty, body);
+    let fact = s.fact;
+    let mut run = Run::of(s);
+    let answer = run.check(&[fact, fill]);
+    assert!(!run.erased(fill));
+    assert_eq!(only(&answer, fill).origin, Origin(30));
+}
+
+#[test]
+fn the_result_of_a_curried_type_decides() {
+    let mut s = Setup::new();
+    // `runner: function (T: Type) -> function (h: Heap) -> Heap`, which
+    // mentions an erased declaration.
+    let sort = s.b.sort();
+    let t = s.b.erased("T", sort);
+    let inner = s.takes_a_heap(s.heap);
+    let ty = s.b.pi(&[t], inner);
+
+    let mention = global_at(&mut s.b, s.fact, 30);
+    let h = var(&mut s.b, 0);
+    let head = s.b.global(s.hold);
+    let call = s.b.app(head, &[mention, h]);
+    let binder = s.b.written(Written::None, "h", s.heap);
+    let body = s.b.lam(&[binder], call);
+    let sort = s.b.sort();
+    let t = s.b.erased("T", sort);
+    let body = s.b.lam(&[t], body);
+    let runner = s.b.define("runner", ty, body);
+
+    let fact = s.fact;
+    let mut run = Run::of(s);
+    let answer = run.check(&[fact, runner]);
+    // The last result is a `Heap`, of class `1`: it runs.
+    assert!(!run.erased(runner));
+    assert_eq!(only(&answer, runner).origin, Origin(30));
+}
+
+#[test]
+fn a_curried_type_whose_last_result_is_of_class_zero_is_erased() {
+    let mut s = Setup::new();
+    // `later: function (T: Type) -> function (h: Heap) -> Fact`.
+    let sort = s.b.sort();
+    let t = s.b.erased("T", sort);
+    let inner = s.takes_a_heap(s.fact_ty);
+    let ty = s.b.pi(&[t], inner);
+    let binder = s.b.written(Written::None, "h", s.heap);
+    let body = s.b.lam(&[binder], s.fact_ty);
+    let sort = s.b.sort();
+    let t = s.b.erased("T", sort);
+    let body = s.b.lam(&[t], body);
+    let later = s.b.define("later", ty, body);
+    let mut run = Run::of(s);
+    run.check(&[later]);
+    assert!(run.erased(later));
+}
+
+#[test]
+fn a_zero_function_inside_a_curried_type_is_erased() {
+    let mut s = Setup::new();
+    // `later: function (T: Type) -> 0 function (n: u64) -> u64`.
+    let sort = s.b.sort();
+    let t = s.b.erased("T", sort);
+    let n = s.b.written(Written::None, "n", s.num);
+    let inner = s.b.pi_of(&[n], s.num, PiClass::Zero);
+    let ty = s.b.pi(&[t], inner);
+    let n = s.b.written(Written::None, "n", s.num);
+    let used = var(&mut s.b, 0);
+    let body = s.b.lam(&[n], used);
+    let sort = s.b.sort();
+    let t = s.b.erased("T", sort);
+    let body = s.b.lam(&[t], body);
+    let later = s.b.define("later", ty, body);
+    let mut run = Run::of(s);
+    run.check(&[later]);
+    assert!(run.erased(later));
+}
+
+// ---- a result whose class is not known ---------------------------------------
+
+#[test]
+fn a_definition_of_unknown_result_that_mentions_an_erased_declaration_is_erased() {
+    let mut s = Setup::new();
+    // `lemma: function (T: Type, t: T) -> T = function (T, t) {
+    // hold_any(T, fact, t) }`.
+    let mention = global_at(&mut s.b, s.fact, 30);
+    let lemma = s.tried("lemma", mention);
     let fact = s.fact;
     let mut run = Run::of(s);
     let answer = run.check(&[fact, lemma]);
@@ -587,34 +906,66 @@ fn a_definition_that_mentions_an_erased_axiom_is_erased() {
 }
 
 #[test]
-fn a_marked_parameter_keeps_the_error_of_a_mention() {
+fn a_definition_of_unknown_result_that_uses_nothing_erased_runs() {
     let mut s = Setup::new();
-    // `runner: function (1 h: Heap) -> Heap = function (1 h) { hold(fact, h) };`
-    let ty = s.takes_a_heap(s.heap);
-    let mention = global_at(&mut s.b, s.fact, 30);
-    let h = var(&mut s.b, 0);
-    let head = s.b.global(s.hold);
-    let call = s.b.app(head, &[mention, h]);
-    let binder = s.b.binder(Mark::One, "h", s.heap);
-    let body = s.b.lam(&[binder], call);
-    let runner = s.b.define("runner", ty, body);
-    let fact = s.fact;
+    let zero = s.b.u64_lit(0);
+    let plain = s.tried("plain", zero);
     let mut run = Run::of(s);
-    let answer = run.check(&[fact, runner]);
-    // A mark counts uses at runtime, so the definition was written to run
-    // (`lang.md` 1.2) and the mention is reported.
-    assert!(!run.erased(runner));
-    let error = only(&answer, runner);
-    assert_eq!(error.code, CheckCode::ErasedDefinitionAtRuntime);
-    assert_eq!(error.origin, Origin(30));
-    assert_eq!(error.data, vec![("definition", Datum::Global(fact))]);
+    let answer = run.check(&[plain]);
+    assert!(!run.erased(plain));
+    assert!(errors_of(&answer, plain).is_empty());
 }
 
 #[test]
-fn a_definition_that_matches_on_an_erased_value_is_erased() {
+fn a_definition_of_unknown_result_that_matches_on_an_erased_value_is_erased() {
     let mut s = Setup::new();
-    // `peek: function (d: Two) -> u64 = function (d) { match d { one => 0; two(n) => n } };`
-    let d = s.b.binder(Mark::Erased, "d", s.two_ty);
+    // `peek: function (T: Type, t: T, d: 0 Two) -> T = function (T, t, d) {
+    // match d { one => t, two(n) => t } }`.
+    let sort = s.b.sort();
+    let big = s.b.erased("T", sort);
+    let carrier = s.b.var(0);
+    let small = s.b.written(Written::None, "t", carrier);
+    let d = s.b.erased("d", s.two_ty);
+    let result = s.b.var(2);
+    let ty = s.b.pi(&[big, small, d], result);
+    let left = var(&mut s.b, 1);
+    // The branch of `two` binds its field, so `t` stands one binder further.
+    let right = var(&mut s.b, 2);
+    let scrutinee = var(&mut s.b, 0);
+    let cases = [
+        Case {
+            ctor: s.one_of,
+            names: &[],
+            body: left,
+        },
+        Case {
+            ctor: s.two_of,
+            names: &["n"],
+            body: right,
+        },
+    ];
+    let two = s.two;
+    let num = s.num;
+    let body = match_on(&mut s.b, scrutinee, two, num, &cases);
+    let sort = s.b.sort();
+    let big = s.b.erased("T", sort);
+    let carrier = s.b.var(0);
+    let small = s.b.written(Written::None, "t", carrier);
+    let d = s.b.erased("d", s.two_ty);
+    let body = s.b.lam(&[big, small, d], body);
+    let peek = s.b.define("peek", ty, body);
+    let mut run = Run::of(s);
+    let answer = run.check(&[peek]);
+    assert!(run.erased(peek));
+    assert!(errors_of(&answer, peek).is_empty());
+}
+
+#[test]
+fn a_definition_that_runs_keeps_the_error_of_a_match_on_an_erased_value() {
+    let mut s = Setup::new();
+    // `peek: function (d: 0 Two) -> u64 = function (d) { match d { one => 0,
+    // two(n) => n } }`: a `u64` runs, so the `match` is reported.
+    let d = s.b.erased("d", s.two_ty);
     let ty = s.b.pi(&[d], s.num);
     let zero = s.b.u64_lit(0);
     let field = var(&mut s.b, 0);
@@ -634,81 +985,43 @@ fn a_definition_that_matches_on_an_erased_value_is_erased() {
     let two = s.two;
     let num = s.num;
     let body = match_on(&mut s.b, scrutinee, two, num, &cases);
-    let d = s.b.binder(Mark::Erased, "d", s.two_ty);
+    let d = s.b.erased("d", s.two_ty);
     let body = s.b.lam(&[d], body);
     let peek = s.b.define("peek", ty, body);
     let mut run = Run::of(s);
     let answer = run.check(&[peek]);
-    assert!(run.erased(peek));
-    assert!(errors_of(&answer, peek).is_empty());
-}
-
-#[test]
-fn a_marked_parameter_keeps_the_error_of_a_match_on_an_erased_value() {
-    let mut s = Setup::new();
-    // The same match, in a function that also takes a `Heap` at `1`.
-    let heap_binder = s.b.binder(Mark::One, "h", s.heap);
-    let d = s.b.binder(Mark::Erased, "d", s.two_ty);
-    let ty = s.b.pi(&[heap_binder, d], s.heap);
-    let left = var(&mut s.b, 1);
-    // The branch of `two` binds its field, so `h` stands one binder further.
-    let right = var(&mut s.b, 2);
-    let scrutinee = var(&mut s.b, 0);
-    let cases = [
-        Case {
-            ctor: s.one_of,
-            names: &[],
-            body: left,
-        },
-        Case {
-            ctor: s.two_of,
-            names: &["n"],
-            body: right,
-        },
-    ];
-    let two = s.two;
-    let heap = s.heap;
-    let body = match_on(&mut s.b, scrutinee, two, heap, &cases);
-    let heap_binder = s.b.binder(Mark::One, "h", s.heap);
-    let d = s.b.binder(Mark::Erased, "d", s.two_ty);
-    let body = s.b.lam(&[heap_binder, d], body);
-    let peek = s.b.define("peek", ty, body);
-    let mut run = Run::of(s);
-    let answer = run.check(&[peek]);
     assert!(!run.erased(peek));
-    assert_eq!(only(&answer, peek).code, CheckCode::RuntimeMatchOnErased);
+    let codes: Vec<CheckCode> = errors_of(&answer, peek)
+        .iter()
+        .map(|error| error.code)
+        .collect();
+    assert!(codes.contains(&CheckCode::RuntimeMatchOnErased));
 }
 
 // ---- the chain of an erased definition ---------------------------------------
 
-/// `lemma: u64 = fact;` and `runner: function (1 h: Heap) -> Heap`, which
-/// calls the lemma at runtime.
+/// `lemma`, tried and erased because it mentions `fact` at origin 30, and a
+/// runner that mentions the lemma at runtime at origin 40.
 fn chain(s: &mut Setup) -> (GlobalId, GlobalId) {
-    let body = global_at(&mut s.b, s.fact, 30);
-    let lemma = s.b.define("lemma", s.num, body);
-
-    let ty = s.takes_a_heap(s.heap);
+    let mention = global_at(&mut s.b, s.fact, 30);
+    let lemma = s.tried("lemma", mention);
     let mention = global_at(&mut s.b, lemma, 40);
-    let h = var(&mut s.b, 0);
-    let head = s.b.global(s.hold);
-    let call = s.b.app(head, &[mention, h]);
-    let binder = s.b.binder(Mark::One, "h", s.heap);
-    let body = s.b.lam(&[binder], call);
-    let runner = s.b.define("runner", ty, body);
+    let runner = s.runner(mention);
     (lemma, runner)
 }
 
-/// What the chain of a call of `lemma` at runtime has to say: where the lemma
-/// mentions the axiom, and where the axiom hands over a value with a size.
+/// What the chain of a mention of `lemma` at runtime has to say: where the
+/// lemma mentions the declaration, and where the declaration takes a value
+/// with a size.
 fn chain_related() -> Vec<(Origin, &'static str)> {
     vec![
         (Origin(30), "what makes it erased"),
-        (Origin(10), "the result that has a size"),
+        (Origin(10), "the parameter that has a size"),
     ]
 }
 
 #[test]
-fn a_call_of_a_lemma_names_why_the_lemma_is_erased() {
+fn a_mention_of_a_lemma_names_why_the_lemma_is_erased() {
     let mut s = Setup::new();
     let (lemma, runner) = chain(&mut s);
     let fact = s.fact;
@@ -740,9 +1053,8 @@ fn the_chain_reaches_a_lemma_of_another_group() {
 fn a_definition_that_only_mentions_a_lemma_is_erased_too() {
     let mut s = Setup::new();
     let (lemma, _) = chain(&mut s);
-    // `also: u64 = lemma;`
-    let body = global_at(&mut s.b, lemma, 50);
-    let also = s.b.define("also", s.num, body);
+    let mention = global_at(&mut s.b, lemma, 50);
+    let also = s.tried("also", mention);
     let fact = s.fact;
     let mut run = Run::of(s);
     run.check(&[fact]);
@@ -753,23 +1065,16 @@ fn a_definition_that_only_mentions_a_lemma_is_erased_too() {
 }
 
 #[test]
-fn a_chain_of_three_links_ends_at_the_axiom() {
+fn a_chain_of_three_links_ends_at_the_declaration() {
     let mut s = Setup::new();
-    // `deep: u64 = fact;`, `near: u64 = deep;`, and a runner that calls
+    // `deep` mentions `fact`, `near` mentions `deep`, and a runner mentions
     // `near` where the program runs.
-    let body = global_at(&mut s.b, s.fact, 30);
-    let deep = s.b.define("deep", s.num, body);
-    let body = global_at(&mut s.b, deep, 31);
-    let near = s.b.define("near", s.num, body);
-
-    let ty = s.takes_a_heap(s.num);
+    let mention = global_at(&mut s.b, s.fact, 30);
+    let deep = s.tried("deep", mention);
+    let mention = global_at(&mut s.b, deep, 31);
+    let near = s.tried("near", mention);
     let mention = global_at(&mut s.b, near, 32);
-    let h = var(&mut s.b, 0);
-    let head = s.b.global(s.hold_num);
-    let call = s.b.app(head, &[mention, h]);
-    let binder = s.b.binder(Mark::One, "h", s.heap);
-    let body = s.b.lam(&[binder], call);
-    let runner = s.b.define("runner", ty, body);
+    let runner = s.runner(mention);
 
     let fact = s.fact;
     let mut run = Run::of(s);
@@ -779,7 +1084,7 @@ fn a_chain_of_three_links_ends_at_the_axiom() {
         vec![
             (Origin(31), "what makes it erased"),
             (Origin(30), "what makes it erased"),
-            (Origin(10), "the result that has a size"),
+            (Origin(10), "the parameter that has a size"),
         ]
     );
 }
@@ -787,28 +1092,20 @@ fn a_chain_of_three_links_ends_at_the_axiom() {
 #[test]
 fn a_chain_over_a_cycle_names_each_definition_once() {
     let mut s = Setup::new();
-    // `ping: u64 = pong;` and `pong: u64 = hold_num(fact, ping)` mention each
-    // other, and a runner calls `ping` where the program runs.
-    let ping =
-        s.b.declare_global("ping", s.num, None, Unfold::Transparent, GlobalKind::Def);
-    let pong =
-        s.b.declare_global("pong", s.num, None, Unfold::Transparent, GlobalKind::Def);
+    // `ping` mentions `pong`, and `pong` mentions `ping` and `fact`: a cycle
+    // of forward declarations. A runner mentions `ping` where the program
+    // runs.
+    let ping = s.tried_forward("ping");
+    let pong = s.tried_forward("pong");
     let mention = global_at(&mut s.b, pong, 60);
-    ok(s.b.signature.set_global_body(ping, mention));
+    s.set_tried(ping, mention);
     let head = s.b.global(s.both);
     let mention = global_at(&mut s.b, ping, 61);
     let fact_at = global_at(&mut s.b, s.fact, 62);
-    let body = s.b.app(head, &[mention, fact_at]);
-    ok(s.b.signature.set_global_body(pong, body));
-
-    let ty = s.takes_a_heap(s.num);
+    let value = s.b.app(head, &[mention, fact_at]);
+    s.set_tried(pong, value);
     let mention = global_at(&mut s.b, ping, 63);
-    let h = var(&mut s.b, 0);
-    let head = s.b.global(s.hold_num);
-    let call = s.b.app(head, &[mention, h]);
-    let binder = s.b.binder(Mark::One, "h", s.heap);
-    let body = s.b.lam(&[binder], call);
-    let runner = s.b.define("runner", ty, body);
+    let runner = s.runner(mention);
 
     let fact = s.fact;
     let mut run = Run::of(s);
@@ -828,25 +1125,22 @@ fn a_chain_over_a_cycle_names_each_definition_once() {
 #[test]
 fn the_chain_names_the_first_mention_of_the_source() {
     let mut s = Setup::new();
-    // `mix: u64 = { x = other; both(x, fact) };`. The body of a binding is
-    // counted before its value, so the walk meets the mention of `fact`
-    // first and the source has the mention of `other` first.
+    // `mix = function (T, t) { x = other; hold_any(T, both(x, fact), t) }`.
+    // The body of a binding is counted before its value, so the walk meets
+    // the mention of `fact` first and the source has the mention of `other`
+    // first.
     let value = global_at(&mut s.b, s.other, 80);
     let x = var(&mut s.b, 0);
     let mention = global_at(&mut s.b, s.fact, 81);
     let head = s.b.global(s.both);
-    let body = s.b.app(head, &[x, mention]);
-    let body = let_at(&mut s.b, 82, "x", s.num, value, body);
-    let mix = s.b.define("mix", s.num, body);
-
-    let ty = s.takes_a_heap(s.num);
-    let names = global_at(&mut s.b, mix, 83);
-    let h = var(&mut s.b, 0);
-    let head = s.b.global(s.hold_num);
-    let call = s.b.app(head, &[names, h]);
-    let binder = s.b.binder(Mark::One, "h", s.heap);
-    let body = s.b.lam(&[binder], call);
-    let runner = s.b.define("runner", ty, body);
+    let sum = s.b.app(head, &[x, mention]);
+    let inner = s.hold_any_under(1, sum);
+    let body = let_at(&mut s.b, 82, "x", s.num, value, inner);
+    let body = s.tried_lam(body);
+    let ty = s.tried_type();
+    let mix = s.b.define("mix", ty, body);
+    let mention = global_at(&mut s.b, mix, 83);
+    let runner = s.runner(mention);
 
     let fact = s.fact;
     let other = s.other;
@@ -857,42 +1151,31 @@ fn the_chain_names_the_first_mention_of_the_source() {
         only(&answer, runner).related,
         vec![
             (Origin(80), "what makes it erased"),
-            (Origin(11), "the result that has a size"),
+            (Origin(11), "the parameter that has a size"),
         ]
     );
 }
 
 #[test]
-#[ignore = "LATER: K2b"]
 fn a_chain_that_ends_at_a_definition_of_a_type_counts_nothing_in_it() {
     let mut s = Setup::new();
     // `Holder: function (T: Type) -> Type = function (T) { held = Two; Two };`
     let sort = s.b.sort();
-    let t = s.b.binder(Mark::Erased, "T", sort);
+    let t = s.b.erased("T", sort);
     let sort = s.b.sort();
     let ty = pi_at(&mut s.b, 90, &[t], sort);
     let sort = s.b.sort();
     let body = let_in(&mut s.b, "held", sort, s.two_ty, s.two_ty);
     let sort = s.b.sort();
-    let t = s.b.binder(Mark::Erased, "T", sort);
+    let t = s.b.erased("T", sort);
     let body = s.b.lam(&[t], body);
     let holder = s.b.define("Holder", ty, body);
 
-    // `lemma: u64 = apply_type(Holder, 0);`
+    // `lemma` mentions `Holder` where the program runs.
     let mention = global_at(&mut s.b, holder, 91);
-    let zero = s.b.u64_lit(0);
-    let head = s.b.global(s.apply_type);
-    let body = s.b.app(head, &[mention, zero]);
-    let lemma = s.b.define("lemma", s.num, body);
-
-    let ty = s.takes_a_heap(s.num);
-    let names = global_at(&mut s.b, lemma, 92);
-    let h = var(&mut s.b, 0);
-    let head = s.b.global(s.hold_num);
-    let call = s.b.app(head, &[names, h]);
-    let binder = s.b.binder(Mark::One, "h", s.heap);
-    let body = s.b.lam(&[binder], call);
-    let runner = s.b.define("runner", ty, body);
+    let lemma = s.tried("lemma", mention);
+    let mention = global_at(&mut s.b, lemma, 92);
+    let runner = s.runner(mention);
 
     let mut run = Run::of(s);
     run.check(&[holder]);
@@ -915,13 +1198,14 @@ fn a_chain_that_ends_at_a_definition_of_a_type_counts_nothing_in_it() {
 #[test]
 fn a_definition_that_may_not_end_is_never_erased() {
     let mut s = Setup::new();
+    // `lemma: Fact = fact;` would be erased by its result.
     let body = global_at(&mut s.b, s.fact, 30);
-    let lemma = s.b.define("lemma", s.num, body);
+    let lemma = s.b.define("lemma", s.fact_ty, body);
     let fact = s.fact;
     let mut run = Run::of(s);
     run.check(&[fact]);
-    // `lang.md` 2.8: what may not end is never erased, so the mention is
-    // reported instead.
+    // `lang.md` 2.8: what may not end is never erased, so it runs and the
+    // mention is reported instead.
     run.may_not_end(lemma);
     let answer = run.check(&[lemma]);
     assert!(!run.erased(lemma));
@@ -930,26 +1214,37 @@ fn a_definition_that_may_not_end_is_never_erased() {
     assert_eq!(error.origin, Origin(30));
 }
 
+#[test]
+fn a_zero_function_that_may_not_end_is_never_erased() {
+    let mut s = Setup::new();
+    let n = s.b.written(Written::None, "n", s.num);
+    let ty = s.b.pi_of(&[n], s.num, PiClass::Zero);
+    let n = s.b.written(Written::None, "n", s.num);
+    let used = var(&mut s.b, 0);
+    let body = s.b.lam(&[n], used);
+    let pick = s.b.define("pick", ty, body);
+    let mut run = Run::of(s);
+    run.may_not_end(pick);
+    run.check(&[pick]);
+    assert!(!run.erased(pick));
+}
+
 // ---- a cycle -----------------------------------------------------------------
 
 #[test]
 fn a_cycle_is_counted_again_when_one_member_turns_erased() {
     let mut s = Setup::new();
-    // `ping: u64 = pong;` and `pong: u64 = apply_it(ping_taker, fact);` are a
-    // cycle of forward declarations. `pong` turns erased first, and `ping` is
-    // counted again and follows.
-    let ping =
-        s.b.declare_global("ping", s.num, None, Unfold::Transparent, GlobalKind::Def);
-    let pong =
-        s.b.declare_global("pong", s.num, None, Unfold::Transparent, GlobalKind::Def);
+    // `ping` mentions `pong`, and `pong` mentions `ping` and `fact`. `pong`
+    // turns erased first, and `ping` is counted again and follows.
+    let ping = s.tried_forward("ping");
+    let pong = s.tried_forward("pong");
     let mention = global_at(&mut s.b, pong, 60);
-    ok(s.b.signature.set_global_body(ping, mention));
-    // `pong` mentions `ping` and the axiom, and gives a `u64`.
-    let head = s.b.global(s.hold_num);
+    s.set_tried(ping, mention);
+    let head = s.b.global(s.both);
     let mention = global_at(&mut s.b, ping, 63);
     let fact_at = global_at(&mut s.b, s.fact, 64);
-    let body = s.b.app(head, &[fact_at, mention]);
-    ok(s.b.signature.set_global_body(pong, body));
+    let value = s.b.app(head, &[fact_at, mention]);
+    s.set_tried(pong, value);
     let fact = s.fact;
     let mut run = Run::of(s);
     run.check(&[fact]);
@@ -961,29 +1256,28 @@ fn a_cycle_is_counted_again_when_one_member_turns_erased() {
 }
 
 #[test]
-fn a_member_of_a_cycle_written_to_run_keeps_its_errors() {
+fn a_member_of_a_cycle_that_runs_keeps_its_errors() {
     let mut s = Setup::new();
-    // `runner: function (1 h: Heap) -> u64 = function (1 h) { hold_num(ghost, h) };`
-    // `ghost: u64 = apply_it(runner, fact);`
+    // `runner: function (h: Heap) -> u64 = function (h) { hold_num(ghost, h) };`
+    // `ghost = function (T, t) { hold_any(T, both(runner, fact), t) };`
     let ty = s.takes_a_heap(s.num);
     let runner =
         s.b.declare_global("runner", ty, None, Unfold::Transparent, GlobalKind::Def);
-    let ghost =
-        s.b.declare_global("ghost", s.num, None, Unfold::Transparent, GlobalKind::Def);
+    let ghost = s.tried_forward("ghost");
 
     let head = s.b.global(s.hold_num);
     let mention = global_at(&mut s.b, ghost, 70);
     let h = var(&mut s.b, 0);
     let call = s.b.app(head, &[mention, h]);
-    let binder = s.b.binder(Mark::One, "h", s.heap);
+    let binder = s.b.written(Written::None, "h", s.heap);
     let body = s.b.lam(&[binder], call);
     ok(s.b.signature.set_global_body(runner, body));
 
-    let head = s.b.global(s.apply_it);
+    let head = s.b.global(s.both);
     let mention = global_at(&mut s.b, runner, 71);
     let fact_at = global_at(&mut s.b, s.fact, 72);
-    let body = s.b.app(head, &[mention, fact_at]);
-    ok(s.b.signature.set_global_body(ghost, body));
+    let value = s.b.app(head, &[mention, fact_at]);
+    s.set_tried(ghost, value);
 
     let fact = s.fact;
     let mut run = Run::of(s);
@@ -998,69 +1292,9 @@ fn a_member_of_a_cycle_written_to_run_keeps_its_errors() {
         error.related,
         vec![
             (Origin(72), "what makes it erased"),
-            (Origin(10), "the result that has a size"),
+            (Origin(10), "the parameter that has a size"),
         ]
     );
-}
-
-// ---- a curried signature -----------------------------------------------------
-
-#[test]
-fn a_mark_in_a_later_function_type_says_the_definition_runs() {
-    let mut s = Setup::new();
-    // `runner: function (T: Type) -> function (1 h: Heap) -> Heap`, which calls
-    // an erased axiom.
-    let sort = s.b.sort();
-    let t = s.b.binder(Mark::Erased, "T", sort);
-    let inner = s.takes_a_heap(s.heap);
-    let ty = s.b.pi(&[t], inner);
-
-    let mention = global_at(&mut s.b, s.fact, 30);
-    let h = var(&mut s.b, 0);
-    let head = s.b.global(s.hold);
-    let call = s.b.app(head, &[mention, h]);
-    let binder = s.b.binder(Mark::One, "h", s.heap);
-    let body = s.b.lam(&[binder], call);
-    let sort = s.b.sort();
-    let t = s.b.binder(Mark::Erased, "T", sort);
-    let body = s.b.lam(&[t], body);
-    let runner = s.b.define("runner", ty, body);
-
-    let fact = s.fact;
-    let mut run = Run::of(s);
-    let answer = run.check(&[fact, runner]);
-    // The mark stands in the second function type, and a mark counts uses at
-    // runtime wherever it is written (`lang.md` 1.2).
-    assert!(!run.erased(runner));
-    assert_eq!(only(&answer, runner).origin, Origin(30));
-}
-
-#[test]
-fn a_copyable_parameter_says_the_definition_runs_as_much_as_an_owned_one() {
-    let mut s = Setup::new();
-    // `runner: function (T: Type) -> function (* n: u64) -> u64`.
-    let sort = s.b.sort();
-    let t = s.b.binder(Mark::Erased, "T", sort);
-    let n = s.b.binder(Mark::Many, "n", s.num);
-    let inner = s.b.pi(&[n], s.num);
-    let ty = s.b.pi(&[t], inner);
-
-    let mention = global_at(&mut s.b, s.fact, 30);
-    let n_use = var(&mut s.b, 0);
-    let head = s.b.global(s.both);
-    let call = s.b.app(head, &[mention, n_use]);
-    let n = s.b.binder(Mark::Many, "n", s.num);
-    let body = s.b.lam(&[n], call);
-    let sort = s.b.sort();
-    let t = s.b.binder(Mark::Erased, "T", sort);
-    let body = s.b.lam(&[t], body);
-    let runner = s.b.define("runner", ty, body);
-
-    let fact = s.fact;
-    let mut run = Run::of(s);
-    let answer = run.check(&[fact, runner]);
-    assert!(!run.erased(runner));
-    assert_eq!(only(&answer, runner).origin, Origin(30));
 }
 
 // ---- a name that stands for another ------------------------------------------
@@ -1068,10 +1302,10 @@ fn a_copyable_parameter_says_the_definition_runs_as_much_as_an_owned_one() {
 #[test]
 fn an_alias_that_one_branch_does_not_use_is_not_blamed_on_a_branch() {
     let mut s = Setup::new();
-    // `picky: function (1 h: Heap, * d: Two) -> Heap`, whose body is
+    // `picky: function (h: Heap, d: Two) -> Heap`, whose body is
     // `held = h; match d { one => hold(0, held), two(n) => fresh(n) }`.
-    let h = s.b.binder(Mark::One, "h", s.heap);
-    let d = s.b.binder(Mark::Many, "d", s.two_ty);
+    let h = s.b.written(Written::None, "h", s.heap);
+    let d = s.b.written(Written::None, "d", s.two_ty);
     let ty = s.b.pi(&[h, d], s.heap);
 
     let held = var_at(&mut s.b, 0, 41);
@@ -1099,8 +1333,8 @@ fn an_alias_that_one_branch_does_not_use_is_not_blamed_on_a_branch() {
     let body = match_on(&mut s.b, scrutinee, two, heap, &cases);
     let value = var_at(&mut s.b, 1, 44);
     let body = let_at(&mut s.b, 45, "held", s.heap, value, body);
-    let h = s.b.binder(Mark::One, "h", s.heap);
-    let d = s.b.binder(Mark::Many, "d", s.two_ty);
+    let h = s.b.written(Written::None, "h", s.heap);
+    let d = s.b.written(Written::None, "d", s.two_ty);
     let body = s.b.lam(&[h, d], body);
     let picky = s.b.define("picky", ty, body);
 
@@ -1118,7 +1352,7 @@ fn an_alias_that_one_branch_does_not_use_is_not_blamed_on_a_branch() {
 #[test]
 fn one_binding_is_named_when_aliases_stand_on_one_another() {
     let mut s = Setup::new();
-    // `twice: function (1 h: Heap) -> Heap = function (1 h) { a = h; b = a;
+    // `twice: function (h: Heap) -> Heap = function (h) { a = h; b = a;
     // join(b, b) };`
     let ty = s.takes_a_heap(s.heap);
     let first = var_at(&mut s.b, 0, 60);
@@ -1129,7 +1363,7 @@ fn one_binding_is_named_when_aliases_stand_on_one_another() {
     let body = let_at(&mut s.b, 51, "b", s.heap, alias, body);
     let value = var(&mut s.b, 0);
     let body = let_at(&mut s.b, 50, "a", s.heap, value, body);
-    let binder = s.b.binder(Mark::One, "h", s.heap);
+    let binder = s.b.written(Written::None, "h", s.heap);
     let body = s.b.lam(&[binder], body);
     let twice = s.b.define("twice", ty, body);
 
@@ -1148,18 +1382,20 @@ fn one_binding_is_named_when_aliases_stand_on_one_another() {
 #[test]
 fn a_parameter_whose_type_is_written_under_another_name_is_read_through() {
     let mut s = Setup::new();
-    // `Token: Type = Heap;` and `axiom pass: function (1 t: Token) -> Heap;`.
-    // `Token` is `Heap`, which has no size, so the axiom produces no code.
+    // `Token: Type = Heap;` and `extern pass: 0 function (t: Token) -> Heap;`.
+    // `Token` is `Heap`, which has no size, so the declaration produces no
+    // code.
     let sort = s.b.sort();
     let token = s.b.define("Token", sort, s.heap);
     let named = s.b.global(token);
-    let t = s.b.binder(Mark::One, "t", named);
-    let ty = s.b.pi(&[t], s.heap);
-    let pass = s.b.axiom("pass", ty);
+    let t = s.b.written(Written::None, "t", named);
+    let ty = s.b.pi_of(&[t], s.heap, PiClass::Zero);
+    let pass = s.b.declare("pass", ty);
     let mut run = Run::of(s);
     run.check(&[token]);
-    run.check(&[pass]);
+    let answer = run.check(&[pass]);
     assert!(!run.erased(pass));
+    assert!(errors_of(&answer, pass).is_empty());
 }
 
 // ---- errors that are no reason to erase --------------------------------------
@@ -1168,15 +1404,15 @@ fn a_parameter_whose_type_is_written_under_another_name_is_read_through() {
 fn an_erased_kind_beside_a_usage_error_is_reported() {
     let mut s = Setup::new();
     let spin = spinner(&mut s);
-    // `mixed: u64 = { x: Heap = spin(); both(fact, 0) };`. The binding is
-    // owned (`lang.md` 1.2) and nothing uses it.
+    // `mixed = function (T, t) { x: Heap = spin(); hold_any(T, fact, t) }`.
+    // The binding is owned (`lang.md` 1.2) and nothing uses it.
     let value = global_at(&mut s.b, spin, 95);
     let mention = global_at(&mut s.b, s.fact, 96);
-    let zero = s.b.u64_lit(0);
-    let head = s.b.global(s.both);
-    let body = s.b.app(head, &[mention, zero]);
-    let body = let_at(&mut s.b, 97, "x", s.heap, value, body);
-    let mixed = s.b.define("mixed", s.num, body);
+    let inner = s.hold_any_under(1, mention);
+    let body = let_at(&mut s.b, 97, "x", s.heap, value, inner);
+    let body = s.tried_lam(body);
+    let ty = s.tried_type();
+    let mixed = s.b.define("mixed", ty, body);
 
     let fact = s.fact;
     let mut run = Run::of(s);
@@ -1199,13 +1435,13 @@ fn an_erased_kind_beside_a_usage_error_is_reported() {
 fn what_may_not_end_in_an_erased_position_is_no_reason_to_erase() {
     let mut s = Setup::new();
     let spin = spinner(&mut s);
-    // `lemma: u64 = ghost(spin(), 0);`, whose first argument is an erased
-    // position (`lang.md` 2.8).
+    // `lemma = function (T, t) { hold_any(T, ghost(spin(), 0), t) }`, where
+    // the first argument of `ghost` is an erased position (`lang.md` 2.8).
     let mention = global_at(&mut s.b, spin, 98);
     let zero = s.b.u64_lit(0);
     let head = s.b.global(s.ghost);
-    let body = s.b.app(head, &[mention, zero]);
-    let lemma = s.b.define("lemma", s.num, body);
+    let value = s.b.app(head, &[mention, zero]);
+    let lemma = s.tried("lemma", value);
 
     let mut run = Run::of(s);
     run.ends(&[spin]);
@@ -1219,15 +1455,9 @@ fn what_may_not_end_in_an_erased_position_is_no_reason_to_erase() {
 #[test]
 fn a_definition_that_runs_is_left_alone() {
     let mut s = Setup::new();
-    // `clean: function (1 h: Heap) -> Heap = function (1 h) { hold(0, h) };`
-    let ty = s.takes_a_heap(s.heap);
+    // `clean: function (h: Heap) -> Heap = function (h) { hold(0, h) };`
     let zero = s.b.u64_lit(0);
-    let h = var(&mut s.b, 0);
-    let head = s.b.global(s.hold);
-    let call = s.b.app(head, &[zero, h]);
-    let binder = s.b.binder(Mark::One, "h", s.heap);
-    let body = s.b.lam(&[binder], call);
-    let clean = s.b.define("clean", ty, body);
+    let clean = s.runner(zero);
     let mut run = Run::of(s);
     let answer = run.check(&[clean]);
     assert!(!run.erased(clean));
@@ -1254,7 +1484,7 @@ fn a_global_the_signature_does_not_hold_is_an_error_and_not_a_crash() {
     assert_eq!(run.run(&[missing]).err(), Some(CoreError::BadId));
 }
 
-// ---- the marks of a callee under binders -------------------------------------
+// ---- the classes of a callee under binders -----------------------------------
 
 #[test]
 fn the_binders_of_a_callee_are_read_at_the_depth_it_was_found() {
@@ -1262,7 +1492,7 @@ fn the_binders_of_a_callee_are_read_at_the_depth_it_was_found() {
     let ty = s.takes_a_heap(s.num);
     let run = Run::of(s);
     let value = ok(eval_at(&run.cx, &Env::empty(), ty, 0));
-    // `1 h: Heap` is `1` whatever the argument is.
+    // `h: Heap` is `1` whatever the argument is.
     let args = [Value::U64(0)];
     let locals = Locals::new();
     assert_eq!(
@@ -1285,15 +1515,15 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
 
 // ---- a hypothesis that says a type has no size -------------------------------
 
-/// `axiom NoSize: function (T: Type) -> Type;`, and the term that names it.
-/// The signature has to know it, because the pass reads a binder of that type
-/// as a hypothesis (`lang.md` 3.3, the last rule).
+/// `extern NoSize: function (T: Type) -> 0 Type;`, and the term that names
+/// it. The signature has to know it, because the pass reads a binder of that
+/// type as a hypothesis (`lang.md` 3.3, the last rule).
 fn with_no_size(s: &mut Setup) -> TermId {
     let sort = s.b.sort();
-    let t = s.b.binder(Mark::Erased, "T", sort);
-    let sort = s.b.sort();
+    let t = s.b.erased("T", sort);
+    let sort = s.b.sort_of(SortClass::Zero);
     let ty = s.b.pi(&[t], sort);
-    let id = s.b.axiom("NoSize", ty);
+    let id = s.b.declare("NoSize", ty);
     s.b.signature.builtins_mut().no_size = Some(id);
     s.b.global(id)
 }
@@ -1302,15 +1532,16 @@ fn with_no_size(s: &mut Setup) -> TermId {
 fn a_hypothesis_before_a_parameter_says_its_type_has_no_size() {
     let mut s = Setup::new();
     let head = with_no_size(&mut s);
-    // `axiom take: function (flat: NoSize(u64), 1 x: u64) -> Heap;`
+    // `extern take: 0 function (flat: NoSize(u64), x: u64) -> Heap;`
     let said = s.b.app(head, &[s.num]);
-    let flat = s.b.binder(Mark::Erased, "flat", said);
-    let x = s.b.binder(Mark::One, "x", s.num);
-    let ty = s.b.pi(&[flat, x], s.heap);
-    let take = s.b.axiom("take", ty);
+    let flat = s.b.written(Written::None, "flat", said);
+    let x = s.b.written(Written::None, "x", s.num);
+    let ty = s.b.pi_of(&[flat, x], s.heap, PiClass::Zero);
+    let take = s.b.declare("take", ty);
     let mut run = Run::of(s);
-    run.check(&[take]);
+    let answer = run.check(&[take]);
     assert!(!run.erased(take));
+    assert!(errors_of(&answer, take).is_empty());
 }
 
 #[test]
@@ -1320,10 +1551,10 @@ fn a_hypothesis_after_the_parameter_it_speaks_of_is_read() {
     let mut s = Setup::new();
     let head = with_no_size(&mut s);
     let said = s.b.app(head, &[s.num]);
-    let x = s.b.binder(Mark::One, "x", s.num);
-    let flat = s.b.binder(Mark::Erased, "flat", said);
-    let ty = s.b.pi(&[x, flat], s.heap);
-    let take = s.b.axiom("take", ty);
+    let x = s.b.written(Written::None, "x", s.num);
+    let flat = s.b.written(Written::None, "flat", said);
+    let ty = s.b.pi_of(&[x, flat], s.heap, PiClass::Zero);
+    let take = s.b.declare("take", ty);
     let mut run = Run::of(s);
     let answer = run.check(&[take]);
     assert!(!run.erased(take));
@@ -1332,42 +1563,44 @@ fn a_hypothesis_after_the_parameter_it_speaks_of_is_read() {
 
 #[test]
 fn a_hypothesis_in_an_earlier_list_is_read_in_a_later_one() {
-    // `axiom take: function (flat: NoSize(u64)) -> function (1 x: u64) -> Heap;`
+    // `extern take: 0 function (flat: NoSize(u64)) -> function (x: u64) ->
+    // Heap;`
     let mut s = Setup::new();
     let head = with_no_size(&mut s);
     let said = s.b.app(head, &[s.num]);
-    let x = s.b.binder(Mark::One, "x", s.num);
+    let x = s.b.written(Written::None, "x", s.num);
     let inner = s.b.pi(&[x], s.heap);
-    let flat = s.b.binder(Mark::Erased, "flat", said);
-    let ty = s.b.pi(&[flat], inner);
-    let take = s.b.axiom("take", ty);
+    let flat = s.b.written(Written::None, "flat", said);
+    let ty = s.b.pi_of(&[flat], inner, PiClass::Zero);
+    let take = s.b.declare("take", ty);
     let mut run = Run::of(s);
-    run.check(&[take]);
+    let answer = run.check(&[take]);
     assert!(!run.erased(take));
+    assert!(errors_of(&answer, take).is_empty());
 }
 
-/// `axiom take: function (F: function (n: u64) -> Type, k: u64, 1 x: F(k),
+/// `extern take: 0 function (F: function (n: u64) -> Type, k: u64, x: F(k),
 /// flat: function (n: u64) -> NoSize(S)) -> Heap;`, where `subject` writes
 /// `S` under every binder before it and `n`.
-fn family_axiom(s: &mut Setup, subject: impl Fn(&mut Builder) -> TermId) -> GlobalId {
+fn family_declaration(s: &mut Setup, subject: impl Fn(&mut Builder) -> TermId) -> GlobalId {
     let head = with_no_size(s);
-    let n = s.b.binder(Mark::Erased, "n", s.num);
-    let sort = s.b.sort();
+    let n = s.b.erased("n", s.num);
+    let sort = s.b.sort_of(SortClass::One);
     let former = s.b.pi(&[n], sort);
-    let f = s.b.binder(Mark::Erased, "F", former);
-    let k = s.b.binder(Mark::Erased, "k", s.num);
+    let f = s.b.erased("F", former);
+    let k = s.b.erased("k", s.num);
     // Under `F` and `k`, `F(k)` is `#1(#0)`.
     let (f_here, k_here) = (s.b.var(1), s.b.var(0));
     let applied = s.b.app(f_here, &[k_here]);
-    let x = s.b.binder(Mark::One, "x", applied);
+    let x = s.b.written(Written::None, "x", applied);
     // The hypothesis stands under `F`, `k` and `x`, and its own `n`.
     let said_of = subject(&mut s.b);
     let said = s.b.app(head, &[said_of]);
-    let n = s.b.binder(Mark::Erased, "n", s.num);
+    let n = s.b.erased("n", s.num);
     let family = s.b.pi(&[n], said);
-    let flat = s.b.binder(Mark::Erased, "flat", family);
-    let ty = s.b.pi(&[f, k, x, flat], s.heap);
-    s.b.axiom("take", ty)
+    let flat = s.b.written(Written::None, "flat", family);
+    let ty = s.b.pi_of(&[f, k, x, flat], s.heap, PiClass::Zero);
+    s.b.declare("take", ty)
 }
 
 #[test]
@@ -1376,7 +1609,7 @@ fn a_hypothesis_about_a_family_covers_the_member_a_match_finds() {
     // matching `F(n)` against `F(k)` finds `n = k` (`lang.md` 3.3). It stands
     // after `x`, which it speaks of, and is read all the same.
     let mut s = Setup::new();
-    let take = family_axiom(&mut s, |b| {
+    let take = family_declaration(&mut s, |b| {
         // Under `F`, `k`, `x` and `n`, `F(n)` is `#3(#0)`.
         let f = b.var(3);
         let n = b.var(0);
@@ -1392,9 +1625,9 @@ fn a_hypothesis_about_a_family_covers_the_member_a_match_finds() {
 fn a_hypothesis_whose_parameter_the_match_leaves_unbound_says_nothing() {
     // `flat: function (n: u64) -> NoSize(F(k))` names no `n` in its subject,
     // so no match can say which `n` it is, and it covers nothing: `x` has a
-    // size, and the axiom is refused.
+    // size, and the declaration is refused.
     let mut s = Setup::new();
-    let take = family_axiom(&mut s, |b| {
+    let take = family_declaration(&mut s, |b| {
         // Under `F`, `k`, `x` and `n`, `F(k)` is `#3(#2)`.
         let f = b.var(3);
         let k = b.var(2);
@@ -1403,31 +1636,27 @@ fn a_hypothesis_whose_parameter_the_match_leaves_unbound_says_nothing() {
     let mut run = Run::of(s);
     let answer = run.check(&[take]);
     assert!(!run.erased(take));
-    assert_eq!(
-        only(&answer, take).code,
-        CheckCode::AxiomHandlesAValueWithASize
-    );
+    assert_eq!(only(&answer, take).code, CheckCode::HandlesAValueWithASize);
 }
 
 #[test]
 fn a_hypothesis_in_a_later_list_is_not_read_in_an_earlier_one() {
-    // `axiom take: function (1 x: u64) -> function (flat: NoSize(u64)) -> Heap;`
-    // A call of the first list gives `x` before any `flat` is given, so the
-    // hypothesis says nothing of it (`lang.md` 2.2): `x` has a size.
+    // `extern take: 0 function (x: u64) -> function (flat: NoSize(u64)) ->
+    // Heap;` A call of the first list gives `x` before any `flat` is given,
+    // so the hypothesis says nothing of it (`lang.md` 2.2): `x` has a size.
     let mut s = Setup::new();
     let head = with_no_size(&mut s);
     let said = s.b.app(head, &[s.num]);
-    let flat = s.b.binder(Mark::Erased, "flat", said);
+    let flat = s.b.written(Written::None, "flat", said);
     let inner = s.b.pi(&[flat], s.heap);
-    let x = s.b.binder(Mark::One, "x", s.num);
-    let ty = s.b.pi(&[x], inner);
-    let take = s.b.axiom("take", ty);
+    let x = s.b.written(Written::None, "x", s.num);
+    let ty = s.b.pi_of(&[x], inner, PiClass::Zero);
+    let take = s.b.declare("take", ty);
     let mut run = Run::of(s);
     let answer = run.check(&[take]);
     let error = only(&answer, take);
-    assert_eq!(error.code, CheckCode::AxiomHandlesAValueWithASize);
-    let keys: Vec<&str> = error.data.iter().map(|(key, _)| *key).collect();
-    assert_eq!(keys, ["parameter", "type", "reason"]);
+    assert_eq!(error.code, CheckCode::HandlesAValueWithASize);
+    assert_eq!(keys(error), ["parameter", "type", "reason"]);
 }
 
 #[test]
@@ -1435,10 +1664,25 @@ fn a_hypothesis_before_the_result_says_the_result_has_no_size() {
     let mut s = Setup::new();
     let head = with_no_size(&mut s);
     let said = s.b.app(head, &[s.num]);
-    let flat = s.b.binder(Mark::Erased, "flat", said);
-    let ty = s.b.pi(&[flat], s.num);
-    let give = s.b.axiom("give", ty);
+    let flat = s.b.written(Written::None, "flat", said);
+    let ty = s.b.pi_of(&[flat], s.num, PiClass::Zero);
+    let give = s.b.declare("give", ty);
     let mut run = Run::of(s);
-    run.check(&[give]);
+    let answer = run.check(&[give]);
     assert!(!run.erased(give));
+    assert!(errors_of(&answer, give).is_empty());
+}
+
+#[test]
+fn a_mark_that_is_no_prefix_of_a_parameter_is_read_from_its_type() {
+    // `Mark` stands for what the builder writes on a binder, and the pass
+    // reads the class of the type: a `1` on a `u64` still hands over eight
+    // bytes (`lang.md` 1.2).
+    let mut s = Setup::new();
+    let x = s.b.binder(Mark::One, "x", s.num);
+    let ty = s.b.pi_of(&[x], s.heap, PiClass::Zero);
+    let take = s.b.declare("take", ty);
+    let mut run = Run::of(s);
+    let answer = run.check(&[take]);
+    assert_eq!(only(&answer, take).code, CheckCode::HandlesAValueWithASize);
 }

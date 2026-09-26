@@ -611,7 +611,7 @@ fn stuck(fx: &mut Fx) -> Stuck {
     let nat = fx.nat_ty();
     let x = fx.many("x", nat);
     let f_ty = fx.b.pi(&[x], nat);
-    let f = fx.b.axiom("f", f_ty);
+    let f = fx.b.declare("f", f_ty);
     let i = fx.erased("i", nat);
     let j = fx.erased("j", nat);
     let ty = fx.b.declare_type("U", &[], &[i, j]);

@@ -138,12 +138,12 @@ impl Fixture {
         // f, f2: function (n: Nat) -> Nat; g: function (a: Nat, b: Nat) -> Nat;
         let n = b.binder(Mark::Many, "n", nat);
         let one_to_one = b.pi(&[n], nat);
-        let f = b.axiom("f", one_to_one);
-        let f2 = b.axiom("f2", one_to_one);
+        let f = b.declare("f", one_to_one);
+        let f2 = b.declare("f2", one_to_one);
         let first = b.binder(Mark::Many, "a", nat);
         let second = b.binder(Mark::Many, "b", nat);
         let ty = b.pi(&[first, second], nat);
-        let g = b.axiom("g", ty);
+        let g = b.declare("g", ty);
 
         // Below = type Below(n: Nat) { below; };
         let n = b.binder(Mark::Many, "n", nat);
@@ -159,7 +159,7 @@ impl Fixture {
         let below_of_n = b.app(head, &[under_n]);
         let proof_of = b.binder(Mark::Erased, "below", below_of_n);
         let ty = b.pi(&[n, proof_of], nat);
-        let pick = b.axiom("pick", ty);
+        let pick = b.declare("pick", ty);
 
         // hold: function (acc: Nat, n: Nat, below: Below(n)) -> Nat;
         // Nothing depends on `acc` and on `below`, and `n` is between them, so
@@ -171,7 +171,7 @@ impl Fixture {
         let below_of_n = b.app(head, &[under_n]);
         let proof_of = b.binder(Mark::Erased, "below", below_of_n);
         let ty = b.pi(&[acc, n, proof_of], nat);
-        let hold = b.axiom("hold", ty);
+        let hold = b.declare("hold", ty);
 
         // Vec = type Vec(T: Type, n: Nat) { vec(item: T, len: Nat, fits: Below(len)); };
         let sort = b.sort();
@@ -431,7 +431,7 @@ fn declare_sym(b: &mut Builder, eq: TypeConId) -> GlobalId {
     let head = b.type_con(eq);
     let result = b.app(head, &[ty, left, right]);
     let ty = b.pi(&[t, a, second, hypothesis], result);
-    b.axiom("sym", ty)
+    b.declare("sym", ty)
 }
 
 /// `trans = function (T: Type, a: T, b: T, c: T, ab: Eq(T, a, b), bc: Eq(T, b, c)) -> Eq(T, a, c);`
@@ -456,7 +456,7 @@ fn declare_trans(b: &mut Builder, eq: TypeConId) -> GlobalId {
     let head = b.type_con(eq);
     let result = b.app(head, &[ty, left, right]);
     let ty = b.pi(&[t, a, second, third, ab, bc], result);
-    b.axiom("trans", ty)
+    b.declare("trans", ty)
 }
 
 /// `cong = function (A: Type, B: Type, f: function (x: A) -> B, a: A, b: A, eq: Eq(A, a, b))
@@ -486,7 +486,7 @@ fn declare_cong(b: &mut Builder, eq: TypeConId) -> GlobalId {
     let head = b.type_con(eq);
     let result = b.app(head, &[ty, applied_left, applied_right]);
     let ty = b.pi(&[a_type, b_type, family, a, second, hypothesis], result);
-    b.axiom("cong", ty)
+    b.declare("cong", ty)
 }
 
 /// The pieces of the library the types of the locals are written with.

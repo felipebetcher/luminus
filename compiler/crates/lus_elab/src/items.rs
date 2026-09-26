@@ -10,7 +10,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use lus_core::signature::GlobalKind;
 use lus_diag::codes::{
     ENTRY_NOT_WRITTEN_AS_ASKED, FORWARD_DECLARATION_HAS_NO_DEFINITION, NAME_DEFINED_TWICE,
     NAME_NOT_PUB, PUB_DISAGREES, STATEMENT_NOT_ALLOWED, UNKNOWN_NAME,
@@ -28,10 +27,9 @@ use crate::session::{Bound, Module, ModuleId, ModuleState, Session};
 pub enum ItemKind {
     /// `name = value;`, with or without a forward declaration.
     Def,
-    /// `extern name: ty;`, which exists at runtime.
+    /// `extern name: ty;`: whether it exists at runtime is the class of its
+    /// type (`lang.md` 2.2).
     Extern,
-    /// An `extern` whose type says it exists for the checker only.
-    Axiom,
 }
 
 /// One top-level name of a module: where it is written, whether it is
@@ -328,12 +326,8 @@ impl<'a> Collector<'a> {
                     self.definition(stmt, name, is_pub, at);
                 }
             }
-            Stmt::Extern { is_pub, name, ty } => {
-                let kind = match crate::top::extern_kind(&self.me.ast, ty).0 {
-                    GlobalKind::Axiom => ItemKind::Axiom,
-                    _ => ItemKind::Extern,
-                };
-                self.declared_name(stmt, name, is_pub, at, kind);
+            Stmt::Extern { is_pub, name, .. } => {
+                self.declared_name(stmt, name, is_pub, at, ItemKind::Extern);
             }
             Stmt::Let {
                 pat,

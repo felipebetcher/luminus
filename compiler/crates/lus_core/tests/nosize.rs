@@ -102,26 +102,34 @@ fn two_ctors(reason: &SizeReason) -> &UnifyingCtors {
 fn extern_type(b: &mut Builder, name: &str) -> (GlobalId, TermId) {
     let sort = b.sort();
     let id = b.declare_global(name, sort, None, Unfold::Transparent, GlobalKind::Extern);
+    // It stands where `u64` does in the backend's table, so it has a size
+    // (`lang.md` 3.3).
+    b.signature.builtins_mut().u64_type = Some(id);
     let ty = b.global(id);
     (id, ty)
 }
 
-/// `axiom name: Type;`, and the term that names it.
-fn axiom_type(b: &mut Builder, name: &str) -> (GlobalId, TermId) {
+/// `extern name: 1 Type;`, which is in no table of the backend, and the term
+/// that names it.
+fn token_type(b: &mut Builder, name: &str) -> (GlobalId, TermId) {
     let sort = b.sort();
-    let id = b.axiom(name, sort);
+    let id = b.declare(name, sort);
     let ty = b.global(id);
     (id, ty)
 }
 
-/// `axiom name: function (T: Type) -> Type;`, as `CellPerm` of `memory.lus`
-/// is one, and `extern` when `kind` says so, as `Ptr` is.
-fn one_parameter(b: &mut Builder, name: &str, kind: GlobalKind) -> GlobalId {
+/// `extern name: function (T: Type) -> Type;`, as `CellPerm` of `memory.lus`
+/// is one, and in the backend's table when `in_table` says so, as `Ptr` is.
+fn one_parameter(b: &mut Builder, name: &str, in_table: bool) -> GlobalId {
     let sort = b.sort();
     let param = b.erased("T", sort);
     let result = b.sort();
     let ty = b.pi(&[param], result);
-    b.declare_global(name, ty, None, Unfold::Transparent, kind)
+    let id = b.declare_global(name, ty, None, Unfold::Transparent, GlobalKind::Extern);
+    if in_table {
+        b.signature.builtins_mut().ptr = Some(id);
+    }
+    id
 }
 
 /// `List(T)` with `nil` and `cons(1 head: T, 1 tail: List(T))`.
@@ -185,24 +193,25 @@ fn chain(p: &mut Prelude) -> (TypeConId, CtorId, CtorId) {
 // ---- rule 1: a declared type ------------------------------------------------
 
 #[test]
-fn a_type_declared_with_axiom_has_no_size() {
+fn a_declared_type_in_no_table_has_no_size() {
     let mut b = Builder::new();
-    let (_, heap) = axiom_type(&mut b, "Heap");
-    let cell_perm = one_parameter(&mut b, "CellPerm", GlobalKind::Axiom);
+    let (_, heap) = token_type(&mut b, "Heap");
+    let cell_perm = one_parameter(&mut b, "CellPerm", false);
     let (_, u64_ty) = extern_type(&mut b, "u64");
     let head = b.global(cell_perm);
     let applied = b.app(head, &[u64_ty]);
     let (mut cx, mut levels, values) = settle(b, &[heap, applied], 0);
-    // Applied or not, an `axiom` type has no size (`lang.md` 2.2 and 3.3).
+    // Applied or not, a declared type the backend does not lay out has no
+    // size (`lang.md` 2.2 and 3.3).
     assert!(judge(&mut cx, &mut levels, 0, &at(&values, 0)).is_yes());
     assert!(judge(&mut cx, &mut levels, 0, &at(&values, 1)).is_yes());
 }
 
 #[test]
-fn a_type_declared_with_extern_has_a_size() {
+fn a_declared_type_in_the_table_has_a_size() {
     let mut b = Builder::new();
     let (u64_id, u64_ty) = extern_type(&mut b, "u64");
-    let ptr = one_parameter(&mut b, "Ptr", GlobalKind::Extern);
+    let ptr = one_parameter(&mut b, "Ptr", true);
     let head = b.global(ptr);
     let applied = b.app(head, &[u64_ty]);
     let (mut cx, mut levels, values) = settle(b, &[u64_ty, applied], 0);
@@ -230,7 +239,7 @@ fn a_definition_that_never_unfolds_says_nothing() {
 #[test]
 fn a_tuple_with_a_runtime_field_that_has_a_size_has_one() {
     let mut b = Builder::new();
-    let (_, heap) = axiom_type(&mut b, "Heap");
+    let (_, heap) = token_type(&mut b, "Heap");
     let (u64_id, u64_ty) = extern_type(&mut b, "u64");
     let token = b.written(Written::Once, "token", heap);
     let value = b.written(Written::Once, "value", u64_ty);
@@ -247,7 +256,7 @@ fn a_tuple_with_a_runtime_field_that_has_a_size_has_one() {
 #[test]
 fn a_tuple_whose_sized_fields_are_erased_has_no_size() {
     let mut b = Builder::new();
-    let (_, heap) = axiom_type(&mut b, "Heap");
+    let (_, heap) = token_type(&mut b, "Heap");
     let (_, u64_ty) = extern_type(&mut b, "u64");
     // Only a runtime field counts (`lang.md` 3.3), and an unmarked binder is
     // erased.
@@ -269,7 +278,7 @@ fn a_tuple_of_no_fields_has_no_size() {
 #[test]
 fn a_field_of_a_tuple_stands_under_the_fields_before_it() {
     let mut b = Builder::new();
-    let ptr = one_parameter(&mut b, "Ptr", GlobalKind::Extern);
+    let ptr = one_parameter(&mut b, "Ptr", true);
     let sort = b.sort();
     // `tuple (T: Type, 1 p: Ptr(T))`: the second field reads the first.
     let param = b.written(Written::Ghost, "T", sort);
@@ -455,7 +464,7 @@ fn a_runtime_field_with_a_size_is_what_is_blamed_first() {
 fn a_list_of_a_type_with_no_size_still_takes_a_tag() {
     // Every field passes, and then `nil` and `cons` have one result type.
     let mut b = Builder::new();
-    let (_, heap) = axiom_type(&mut b, "Heap");
+    let (_, heap) = token_type(&mut b, "Heap");
     let (id, nil, cons) = list(&mut b);
     let former = b.type_con(id);
     let applied = b.app(former, &[heap]);
@@ -521,8 +530,9 @@ fn a_former_that_does_not_hold_every_argument_says_nothing() {
 fn declared_with_classes(b: &mut Builder) -> (TermId, TermId) {
     let many = b.sort_of(SortClass::Many);
     let num = b.declare_global("u64", many, None, Unfold::Transparent, GlobalKind::Extern);
+    b.signature.builtins_mut().u64_type = Some(num);
     let one = b.sort_of(SortClass::One);
-    let heap = b.axiom("Heap", one);
+    let heap = b.declare("Heap", one);
     (b.global(num), b.global(heap))
 }
 
@@ -643,7 +653,7 @@ fn a_former_that_is_assumed_counts_as_having_no_size() {
 #[test]
 fn a_function_type_has_a_size() {
     let mut b = Builder::new();
-    let (_, heap) = axiom_type(&mut b, "Heap");
+    let (_, heap) = token_type(&mut b, "Heap");
     let token = b.written(Written::Once, "token", heap);
     let ty = b.pi(&[token], heap);
     let (mut cx, mut levels, values) = settle(b, &[ty], 0);
@@ -705,7 +715,7 @@ fn a_type_that_never_stops_unfolding_is_too_deep_and_not_a_hang() {
 #[test]
 fn a_caller_that_has_gone_deep_enough_gets_an_error() {
     let mut b = Builder::new();
-    let (_, heap) = axiom_type(&mut b, "Heap");
+    let (_, heap) = token_type(&mut b, "Heap");
     let (mut cx, mut levels, values) = settle(b, &[heap], 0);
     let ty = at(&values, 0);
     assert!(
@@ -768,7 +778,7 @@ fn no_size_axiom(b: &mut Builder) -> TermId {
     let param = b.erased("T", sort);
     let result = b.sort();
     let ty = b.pi(&[param], result);
-    let id = b.axiom("NoSize", ty);
+    let id = b.declare("NoSize", ty);
     b.signature.builtins_mut().no_size = Some(id);
     b.global(id)
 }
@@ -794,7 +804,7 @@ fn a_hypothesis_about_another_type_says_nothing() {
     let mut b = Builder::new();
     let head = no_size_axiom(&mut b);
     let (_, block) = extern_type(&mut b, "Block");
-    let (_, other) = extern_type(&mut b, "World");
+    let (_, other) = token_type(&mut b, "World");
     let said = b.app(head, &[other]);
     let (mut cx, mut levels, values) = settle(b, &[block, said], 0);
     let ty = at(&values, 0);
@@ -829,6 +839,8 @@ fn family() -> Family {
     let ty = p.b.pi(&[a], sort);
     let one =
         p.b.declare_global("Q", ty, None, Unfold::Transparent, GlobalKind::Extern);
+    // `Q` stands where `Ptr` does in the backend's table, so it has a size.
+    p.b.signature.builtins_mut().ptr = Some(one);
     Family {
         p,
         no_size,

@@ -42,8 +42,10 @@
 use std::collections::BTreeMap;
 
 use lus_core::check::CheckInfo;
+use lus_core::check::erased::is_zero_function;
 use lus_core::check::memory::{Memory, memory_of};
 use lus_core::check::typing::type_of_at;
+use lus_core::class::{Class4, Locals, class_of};
 use lus_core::error::MAX_DEPTH;
 use lus_core::eval::{Cx, close_body, eval, force};
 use lus_core::ids::TermId;
@@ -1218,8 +1220,13 @@ impl<'a> Lowering<'a> {
             .global(global)
             .ok_or_else(|| internal(origin, "a global the signature does not hold"))?;
         let ty = self.eval_closed(decl.ty, origin)?;
+        // A declaration of class `0` produces nothing (`lang.md` 2.2).
+        let nothing = decl.kind == GlobalKind::Extern
+            && class_of(self.cx, Locals::closed(), &ty)
+                .map_err(|error| core_error(origin, error))?
+                == Class4::Zero;
         match (decl.kind, &ty) {
-            (GlobalKind::Axiom, _) => self.finish_value(w, tail, Vec::new(), origin),
+            _ if nothing => self.finish_value(w, tail, Vec::new(), origin),
             (GlobalKind::Def, _) if self.erased(global) => {
                 self.finish_value(w, tail, Vec::new(), origin)
             }
@@ -1295,8 +1302,8 @@ impl<'a> Lowering<'a> {
         }
     }
 
-    /// A call of a global: an instance of a definition, an extern, or an
-    /// axiom or an erased definition, which produce nothing.
+    /// A call of a global: an instance of a definition, an extern, or a
+    /// `0 function` or an erased definition, which produce nothing.
     fn call_global(
         &mut self,
         w: &mut Walk<'_>,
@@ -1314,9 +1321,11 @@ impl<'a> Lowering<'a> {
             .global(global)
             .map(|decl| decl.kind)
             .ok_or_else(|| internal(origin, "a global the signature does not hold"))?;
+        let no_code = kind == GlobalKind::Extern
+            && is_zero_function(self.cx, global).map_err(|error| core_error(origin, error))?;
         match kind {
+            GlobalKind::Extern if no_code => self.call_nothing(w, global, args, origin, tail, rec),
             GlobalKind::Extern => self.call_extern(w, global, args, origin, tail, rec),
-            GlobalKind::Axiom => self.call_nothing(w, global, args, origin, tail, rec),
             GlobalKind::Def if self.erased(global) => {
                 self.finish_value(w, tail, Vec::new(), origin)
             }
@@ -1324,7 +1333,7 @@ impl<'a> Lowering<'a> {
         }
     }
 
-    /// A call of an axiom: it produces nothing (`lang.md` 5), and its
+    /// A call of a `0 function`: it produces nothing (`lang.md` 5), and its
     /// arguments are lowered for what they do.
     fn call_nothing(
         &mut self,

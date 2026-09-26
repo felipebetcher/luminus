@@ -101,7 +101,7 @@ fn a_mention_without_a_call_is_enough() {
     // the name alone counts.
     let mut p = Prelude::new(false);
     let spin = define_spinner(&mut p.b, "spin", p.nat_ty, Origin(10));
-    let apply = p.b.axiom("apply", p.nat_ty);
+    let apply = p.b.declare("apply", p.nat_ty);
     let head = p.b.global(apply);
     let name = p.b.global(spin);
     let body = p.b.app(head, &[name]);
@@ -174,7 +174,7 @@ fn a_global_with_no_body_ends() {
         Unfold::Transparent,
         GlobalKind::Extern,
     );
-    let stated = p.b.axiom("absurd", p.nat_ty);
+    let stated = p.b.declare("absurd", p.nat_ty);
     let later = forward(&mut p.b, "later", p.nat_ty);
     let info = run(
         &p.b.store,
@@ -326,7 +326,7 @@ fn a_mention_in_an_erased_argument_is_found() {
     let spin = define_spinner(&mut p.b, "spin", p.nat_ty, Origin(10));
     let erased = p.b.erased("x", p.nat_ty);
     let ty = p.b.pi(&[erased], p.nat_ty);
-    let proof = p.b.axiom("proof", ty);
+    let proof = p.b.declare("proof", ty);
     let head = p.b.global(proof);
     let name = p.b.global(spin);
     let it_body = p.b.app(head, &[name]);

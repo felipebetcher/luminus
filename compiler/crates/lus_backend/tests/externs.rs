@@ -149,7 +149,7 @@ impl Lib<'_> {
             ty: term,
             body: None,
             unfold: Unfold::Opaque,
-            kind: GlobalKind::Axiom,
+            kind: GlobalKind::Extern,
         });
         Value::Rigid(Head::Global(id), Vec::new())
     }

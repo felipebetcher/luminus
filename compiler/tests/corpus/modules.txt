@@ -63,7 +63,7 @@ module std.prelude
   item pub drop_replicate def after 57
   item pub take_past def after 58
   item pub drop_past def after 59
-  item pub Place axiom after 60
+  item pub Place extern after 60
   item pub Cell def after 61
   item pub cells def after 62
   item pub cell_at def after 63
@@ -102,13 +102,13 @@ module std.memory
   state ok
   reaches std.prelude silent
   reaches std.machine silent
-  item pub Region axiom after 0
-  item pub heap axiom after 1
-  item pub Heap axiom after 2
+  item pub Region extern after 0
+  item pub heap extern after 1
+  item pub Heap extern after 2
   item pub Whole def after 3
   item pub part_of def after 4
   item pub Ptr extern after 5
-  item pub array_len axiom after 6
+  item pub array_len extern after 6
   item pub Allocator def after 7
   item pub alloc extern after 8
   item pub alloc_array extern after 9
@@ -120,11 +120,11 @@ module std.memory
   item pub join extern after 15
   item pub whole extern after 16
   item pub move_array extern after 17
-  item pub stack axiom after 18
+  item pub stack extern after 18
   item pub alloca extern after 19
-  item pub libc axiom after 20
+  item pub libc extern after 20
   item pub free_libc extern after 21
-  item pub static axiom after 22
+  item pub static extern after 22
 module std.chain
   path std/chain.lus
   state ok
@@ -150,11 +150,11 @@ module std.effects
   reaches std.machine silent
   reaches std.memory
   item Heap def after 0
-  item pub Host axiom after 1
+  item pub Host extern after 1
   item pub Str extern after 2
   item pub puts extern after 3
-  item pub open_heap axiom after 4
-  item pub close_heap axiom after 5
+  item pub open_heap extern after 4
+  item pub close_heap extern after 5
   item pub exit extern after 6
   item pub abort def after 7
 module std.ord

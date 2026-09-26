@@ -13,25 +13,25 @@ use crate::term::{Range, Unfold};
 pub enum GlobalKind {
     /// A definition written in Luminus.
     Def,
-    /// Something that exists when the program runs and is implemented outside.
+    /// A declaration: a name with a type and no body. Whether it produces
+    /// code is the class of its type, and whether a declared type has a size
+    /// is the backend's table (`lang.md` 2.2).
     Extern,
-    /// Something only the checker sees. It produces no code.
-    Axiom,
 }
 
-/// A definition, an `extern` or an `axiom`.
+/// A definition or a declaration.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct GlobalDecl {
     /// The name, for printing only.
     pub name: Name,
     /// Its type, closed.
     pub ty: TermId,
-    /// Its body. `None` for an `extern`, an `axiom`, or a declaration whose
+    /// Its body. `None` for an `extern`, or a forward declaration whose
     /// definition has not come yet.
     pub body: Option<TermId>,
     /// `Opaque` for what may not end.
     pub unfold: Unfold,
-    /// Which of the three it is.
+    /// Which of the two it is.
     pub kind: GlobalKind,
 }
 
@@ -155,11 +155,11 @@ pub struct Builtins {
     pub not: Option<GlobalId>,
     /// `Lex` of the prelude, a `type`.
     pub lex: Option<TypeConId>,
-    /// `NoSize` of the prelude, an `axiom`.
+    /// `NoSize` of the prelude, a declared type former.
     pub no_size: Option<GlobalId>,
     /// `Ptr` of `memory.lus`, an `extern`.
     pub ptr: Option<GlobalId>,
-    /// `CellPerm` of `memory.lus`, an `axiom`.
+    /// `CellPerm` of `memory.lus`, a declared type former.
     pub cell_perm: Option<GlobalId>,
     /// `CellState` of `memory.lus`, the state of a cell (`lang.md` 2.10).
     pub cell_state: Option<TypeConId>,
@@ -167,7 +167,8 @@ pub struct Builtins {
     pub uninit: Option<CtorId>,
     /// The constructor of a full cell, of `CellState`.
     pub init: Option<CtorId>,
-    /// `ArrayPerm` of `memory.lus`, an `axiom`: a permission with no paths.
+    /// `ArrayPerm` of `memory.lus`, a declared type former: a permission
+    /// with no paths.
     pub array_perm: Option<GlobalId>,
 }
 
@@ -227,7 +228,7 @@ impl Signature {
 
     // ---- globals -----------------------------------------------------------
 
-    /// Adds a definition, an `extern` or an `axiom`.
+    /// Adds a definition or a declaration.
     pub fn add_global(&mut self, decl: GlobalDecl) -> GlobalId {
         let id = GlobalId::new(count(self.globals.len()));
         self.globals.push(decl);
@@ -528,11 +529,11 @@ mod tests {
             ty,
             body: None,
             unfold: Unfold::Transparent,
-            kind: GlobalKind::Axiom,
+            kind: GlobalKind::Extern,
         });
         let decl = signature.global(id);
         assert_eq!(decl.map(|d| d.name), Some(Name(1)));
-        assert_eq!(decl.map(|d| d.kind), Some(GlobalKind::Axiom));
+        assert_eq!(decl.map(|d| d.kind), Some(GlobalKind::Extern));
         assert_eq!(decl.and_then(|d| d.body), None);
         assert_eq!(signature.global_count(), 1);
     }

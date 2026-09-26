@@ -624,7 +624,7 @@ fn a_literal_has_the_type_the_checker_knows_by_name() {
     let u64_type =
         p.b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
     let sort = p.b.sort();
-    let str_type = p.b.axiom("Str", sort);
+    let str_type = p.b.declare("Str", sort);
     p.b.signature.builtins_mut().u64_type = Some(u64_type);
     p.b.signature.builtins_mut().str_type = Some(str_type);
     let three = p.b.nat_lit(3);
@@ -1153,7 +1153,7 @@ fn machine(p: &mut Prelude) -> Machine {
     let num = p.b.global(num_id);
     let one = p.b.sort_of(SortClass::One);
     let heap_id =
-        p.b.declare_global("Heap", one, None, Unfold::Transparent, GlobalKind::Axiom);
+        p.b.declare_global("Heap", one, None, Unfold::Transparent, GlobalKind::Extern);
     let heap = p.b.global(heap_id);
     let sort = p.b.sort();
     let t = p.b.written(Written::None, "T", sort);
@@ -1166,7 +1166,7 @@ fn machine(p: &mut Prelude) -> Machine {
     // Under [T, x, y, z]: `T` is index 3.
     let result = p.b.var(3);
     let ty = p.b.pi(&[t, x, y, z], result);
-    let pick = p.b.axiom("pick", ty);
+    let pick = p.b.declare("pick", ty);
     Machine { num, heap, pick }
 }
 

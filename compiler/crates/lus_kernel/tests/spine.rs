@@ -33,10 +33,10 @@ impl Fixture {
         let a = p.b.binder(Mark::Many, "a", nat);
         let b = p.b.binder(Mark::Many, "b", nat);
         let two = p.b.pi(&[a, b], nat);
-        let sub = p.b.axiom("sub", two);
+        let sub = p.b.declare("sub", two);
         let n = p.b.binder(Mark::Many, "n", nat);
         let one = p.b.pi(&[n], nat);
-        let half = p.b.axiom("half", one);
+        let half = p.b.declare("half", one);
         let sort = p.b.sort_of(SortClass::Many);
         let machine =
             p.b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
@@ -462,7 +462,7 @@ fn a_function_is_its_own_eta_expansion() {
     let nat = f.nat();
     let x = f.b().binder(Mark::Many, "x", nat);
     let ty = f.b().pi(&[x], nat);
-    let fun = f.b().axiom("fun", ty);
+    let fun = f.b().declare("fun", ty);
     let head = f.b().global(fun);
     let var = f.b().var(0);
     let body = f.b().app(head, &[var]);
@@ -686,7 +686,7 @@ fn a_global_has_its_declared_type_and_one_with_no_body_is_refused() {
     let later = f
         .b()
         .declare_global("later", nat, None, Unfold::Transparent, GlobalKind::Def);
-    let assumed = f.b().axiom("assumed", nat);
+    let assumed = f.b().declare("assumed", nat);
     let (defined, later, assumed) = (
         f.b().global(defined),
         f.b().global(later),
@@ -1196,7 +1196,7 @@ fn memory(f: &mut Fixture) -> Memory {
     let part = b.erased("part", fraction_ty);
     let sort = b.sort();
     let perm_ty = b.pi(&[t, at, state, part], sort);
-    let cell_perm = b.axiom("CellPerm", perm_ty);
+    let cell_perm = b.declare("CellPerm", perm_ty);
 
     let builtins = b.signature.builtins_mut();
     builtins.ptr = Some(ptr);
@@ -1778,7 +1778,7 @@ fn nat_of_a_call_whose_value_is_a_machine_literal_is_that_literal() {
     let machine_ty = f.b().global(machine);
     let x = f.b().binder(Mark::Many, "x", machine_ty);
     let ty = f.b().pi(&[x], nat);
-    let nat_of = f.b().axiom("nat", ty);
+    let nat_of = f.b().declare("nat", ty);
     f.b().signature.builtins_mut().nat_of_u64 = Some(nat_of);
     // same(x) = x, a function with a parameter: not a constant.
     let machine_ty = f.b().global(machine);

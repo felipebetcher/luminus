@@ -103,7 +103,6 @@ fn kind(kind: ItemKind) -> &'static str {
     match kind {
         ItemKind::Def => "def",
         ItemKind::Extern => "extern",
-        ItemKind::Axiom => "axiom",
     }
 }
 
@@ -115,7 +114,6 @@ mod tests {
     fn a_kind_is_the_word_that_declares_it() {
         assert_eq!(kind(ItemKind::Def), "def");
         assert_eq!(kind(ItemKind::Extern), "extern");
-        assert_eq!(kind(ItemKind::Axiom), "axiom");
     }
 
     #[test]

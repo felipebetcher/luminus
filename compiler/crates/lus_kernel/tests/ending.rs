@@ -180,7 +180,7 @@ fn a_self_name_passed_as_a_value_is_refused() {
     let g = p.b.binder(Mark::Many, "g", fn_ty);
     let n = p.b.binder(Mark::Many, "n", p.nat_ty);
     let apply_ty = p.b.pi(&[g, n], p.nat_ty);
-    let apply = p.b.axiom("apply", apply_ty);
+    let apply = p.b.declare("apply", apply_ty);
     let id = declare(&mut p, "f");
     let itself = p.b.add_at(Term::Global(id), Origin(6));
     let n = p.b.var(0);
@@ -672,7 +672,7 @@ fn an_erased_definition_is_never_true() {
 #[test]
 fn a_global_with_no_body_ends() {
     let mut p = Prelude::new(false);
-    let id = p.b.axiom("opaque", p.nat_ty);
+    let id = p.b.declare("opaque", p.nat_ty);
     assert_eq!(check(&p, &Table::default(), &[id], id), Ok(()));
     let table = Table {
         may_not_end: vec![id],
@@ -710,7 +710,7 @@ fn a_mention_is_enough_without_a_call() {
     let looped = spin(&mut p, Origin(21));
     let hold = p.b.binder(Mark::Many, "x", p.nat_ty);
     let hold_ty = p.b.pi(&[hold], p.nat_ty);
-    let keep = p.b.axiom("keep", hold_ty);
+    let keep = p.b.declare("keep", hold_ty);
     let mention = p.b.global(looped);
     let body = p.call(keep, &[mention]);
     let id = p.b.define("hand", p.nat_ty, body);

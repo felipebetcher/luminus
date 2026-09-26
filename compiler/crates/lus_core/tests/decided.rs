@@ -371,7 +371,7 @@ fn a_decided_hole_that_holds_a_spinner_in_its_goal_still_ends() {
     // term around it and never inside it.
     let mut b = Builder::new();
     let sort = b.sort();
-    let spinner = b.axiom("spin", sort);
+    let spinner = b.declare("spin", sort);
     let goal = b.global(spinner);
     let hole = b.decided(goal);
     let mut may_not_end = vec![false; spinner.index() as usize + 1];

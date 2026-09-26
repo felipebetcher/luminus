@@ -43,10 +43,13 @@ pub struct CheckInfo {
 pub enum CheckCode {
     /// LUS4001: usage does not match the class of the type.
     Usage,
-    /// LUS4002: an erased definition or an axiom is used at runtime.
+    /// LUS4002: an erased definition is used at runtime, or a `0 function`
+    /// is used as a value there.
     ErasedDefinitionAtRuntime,
     /// LUS4003: a runtime match on an erased value.
     RuntimeMatchOnErased,
+    /// LUS4004: a lambda or a local function captures a runtime variable.
+    CapturesARuntimeVariable,
     /// LUS5001: recursion is not structural.
     NotStructural,
     /// LUS5002: the loop name is not in tail position.
@@ -55,8 +58,8 @@ pub enum CheckCode {
     MayNotEndInErasedPosition,
     /// LUS5004: a type mentions itself where it is not strictly positive.
     NotStrictlyPositive,
-    /// LUS6001: an axiom written to run handles a value with a size.
-    AxiomHandlesAValueWithASize,
+    /// LUS6001: a `0 function` written to run handles a value with a size.
+    HandlesAValueWithASize,
 }
 
 impl CheckCode {
@@ -66,11 +69,12 @@ impl CheckCode {
             CheckCode::Usage => 4001,
             CheckCode::ErasedDefinitionAtRuntime => 4002,
             CheckCode::RuntimeMatchOnErased => 4003,
+            CheckCode::CapturesARuntimeVariable => 4004,
             CheckCode::NotStructural => 5001,
             CheckCode::NotInTailPosition => 5002,
             CheckCode::MayNotEndInErasedPosition => 5003,
             CheckCode::NotStrictlyPositive => 5004,
-            CheckCode::AxiomHandlesAValueWithASize => 6001,
+            CheckCode::HandlesAValueWithASize => 6001,
         }
     }
 }
@@ -156,8 +160,9 @@ mod tests {
     #[test]
     fn a_code_has_the_number_of_its_row() {
         assert_eq!(CheckCode::Usage.number(), 4001);
+        assert_eq!(CheckCode::CapturesARuntimeVariable.number(), 4004);
         assert_eq!(CheckCode::NotStrictlyPositive.number(), 5004);
-        assert_eq!(CheckCode::AxiomHandlesAValueWithASize.number(), 6001);
+        assert_eq!(CheckCode::HandlesAValueWithASize.number(), 6001);
     }
 
     #[test]

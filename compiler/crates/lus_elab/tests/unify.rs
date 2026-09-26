@@ -236,7 +236,7 @@ fn a_meta_applied_to_a_variable_is_the_identity() {
 #[test]
 fn a_meta_whose_solution_uses_no_argument_is_a_constant() {
     let mut p = Prelude::new(true);
-    let c = p.b.axiom("c", p.nat_ty);
+    let c = p.b.declare("c", p.nat_ty);
     let c = p.b.global(c);
     let mut run = Run::of(p);
     let c = run.value(c, 0);
@@ -253,7 +253,7 @@ fn a_solution_may_stand_under_binders_of_its_own() {
     let x = p.b.binder(Mark::Many, "x", p.nat_ty);
     let y = p.b.binder(Mark::Many, "y", p.nat_ty);
     let ty = p.b.pi(&[x, y], p.nat_ty);
-    let f = p.b.axiom("f", ty);
+    let f = p.b.declare("f", ty);
     // function (y: Nat) { f(x, y); }, with `x` the one variable of the context.
     let head = p.b.global(f);
     let outer = p.b.var(1);

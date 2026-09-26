@@ -334,16 +334,15 @@ impl Scope {
 
 // ---- the judgments -----------------------------------------------------------
 
-/// Whether a global exists at runtime: an `extern` always, an `axiom` never,
-/// and a definition when the checker did not find it erased (`lang.md` 1.2
-/// and 5). A global the signature does not hold does not.
+/// Whether a global exists at runtime: an `extern` always, and a definition
+/// when the checker did not find it erased (`lang.md` 1.2 and 5). A global
+/// the signature does not hold does not.
 pub fn global_exists(info: &CheckInfo, signature: &Signature, id: GlobalId) -> bool {
     let Some(decl) = signature.global(id) else {
         return false;
     };
     match decl.kind {
         GlobalKind::Extern => true,
-        GlobalKind::Axiom => false,
         GlobalKind::Def => !info
             .erased
             .get(id.index() as usize)

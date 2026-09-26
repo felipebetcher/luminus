@@ -398,9 +398,9 @@ impl Builder {
         self.declare_global(name, ty, Some(body), Unfold::Transparent, GlobalKind::Def)
     }
 
-    /// Declares an `axiom`: a type with no body, stuck when it is applied.
-    pub fn axiom(&mut self, name: &str, ty: TermId) -> GlobalId {
-        self.declare_global(name, ty, None, Unfold::Transparent, GlobalKind::Axiom)
+    /// Declares an `extern`: a type with no body, stuck when it is applied.
+    pub fn declare(&mut self, name: &str, ty: TermId) -> GlobalId {
+        self.declare_global(name, ty, None, Unfold::Transparent, GlobalKind::Extern)
     }
 
     /// Declares a global of any kind.

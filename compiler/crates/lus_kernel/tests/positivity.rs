@@ -206,7 +206,7 @@ fn a_declared_former_is_positive_in_its_type_parameters_only() {
     let t = types.b.erased("T", sort);
     let result = types.b.sort();
     let ptr_ty = types.b.pi(&[t], result);
-    let ptr = types.b.axiom("Ptr", ptr_ty);
+    let ptr = types.b.declare("Ptr", ptr_ty);
     let node = types.b.declare_type("Node", &[], &[]);
     let head = types.b.global(ptr);
     let itself = types.b.type_con(node);
@@ -225,7 +225,7 @@ fn a_declared_former_is_positive_in_its_type_parameters_only() {
     let f = types.b.erased("f", family);
     let result = types.b.sort();
     let pool_ty = types.b.pi(&[f], result);
-    let pool = types.b.axiom("Pool", pool_ty);
+    let pool = types.b.declare("Pool", pool_ty);
     let shared = types.b.declare_type("Shared", &[], &[]);
     let nat = types.b.type_con(types.nat);
     let n = types.b.binder(Mark::Many, "n", nat);

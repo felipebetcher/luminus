@@ -162,7 +162,7 @@ fn unbound_arrow(broken: bool) -> (Case, CtorId) {
         "use_it",
         use_ty,
         None,
-        lus_core::signature::GlobalKind::Axiom,
+        lus_core::signature::GlobalKind::Extern,
         false,
     );
     let info = fx.info();

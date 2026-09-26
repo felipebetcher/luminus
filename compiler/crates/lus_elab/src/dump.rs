@@ -48,7 +48,6 @@ pub fn print_module(run: &mut Elaboration, module: ModuleId) -> String {
         let ty = written(run, ty);
         let word = match kind {
             GlobalKind::Extern => "extern ",
-            GlobalKind::Axiom => "axiom ",
             GlobalKind::Def => "",
         };
         let found = inferred(run, global);

@@ -81,7 +81,7 @@ fn a_later_field_names_an_earlier_one_bare() {
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
-        "axiom sized : 0 (len: Nat, items: Vec(Nat, len))\n"
+        "extern sized : 0 (len: Nat, items: Vec(Nat, len))\n"
     );
 }
 
@@ -109,7 +109,7 @@ fn the_level_of_a_tuple_type_is_at_least_the_level_of_every_field() {
     // nothing here closes a cycle.
     let out = written("extern holder: 0 (what: Type, value: Nat);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(out.dump, "axiom holder : 0 (what: Type, value: Nat)\n");
+    assert_eq!(out.dump, "extern holder : 0 (what: Type, value: Nat)\n");
 }
 
 #[test]
@@ -268,7 +268,7 @@ fn a_tuple_value_may_stand_where_a_dependent_field_needs_it() {
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
-        "axiom empty : Vec(Nat, one)\n\
+        "extern empty : Vec(Nat, one)\n\
          sized : tuple self (* len: Nat, 1 items: Vec(Nat, self.len))\n\
          sized = (one, empty)\n"
     );
@@ -1273,7 +1273,7 @@ fn a_zero_function_is_an_erased_callee_whatever_its_result() {
     let out = classes("extern h: 0 function (x: u64) -> u64;\n");
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert_eq!(out.roles, "h(x positional)\n");
-    assert!(out.dump.starts_with("axiom h : "), "{}", out.dump);
+    assert!(out.dump.starts_with("extern h : "), "{}", out.dump);
 }
 
 #[test]
@@ -1409,7 +1409,7 @@ fn a_declaration_writes_the_class_of_what_it_declares() {
 fn a_declared_value_is_read_by_the_class_of_its_type() {
     let out = classes("extern r: Region;\nextern k: u64;\n");
     assert!(out.errors.is_empty(), "{:?}", out.errors);
-    assert_eq!(out.dump, "axiom r : Region\nextern k : u64\n");
+    assert_eq!(out.dump, "extern r : Region\nextern k : u64\n");
     assert_eq!(code_of("extern h: Heap;\n"), Some("LUS2031".to_string()));
 }
 

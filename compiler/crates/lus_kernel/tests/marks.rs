@@ -53,7 +53,7 @@ impl Fx {
         let sort = b.sort_of(SortClass::Many);
         let u64 = b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
         let sort = b.sort_of(SortClass::One);
-        let token = b.axiom("Token", sort);
+        let token = b.declare("Token", sort);
         // Unit = * type { unit; }; Bool = * type { yes; no; }; Empty = type { };
         let unit = b.declare_type_of("Unit", &[], &[], Some(Class::Many));
         let unit_value = b.declare_ctor(unit, "unit", &[], &[]);

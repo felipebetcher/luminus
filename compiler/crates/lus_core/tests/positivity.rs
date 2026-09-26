@@ -498,7 +498,7 @@ fn rule_6_a_type_argument_of_a_declared_former_passes() {
     let t = b.erased("T", sort);
     let sort = b.sort();
     let ptr_ty = b.pi(&[t], sort);
-    let ptr = b.axiom("Ptr", ptr_ty);
+    let ptr = b.declare("Ptr", ptr_ty);
     let ptr_term = b.global(ptr);
     let id = b.declare_type("Node", &[], &[]);
     let ty = b.type_con(id);
@@ -520,7 +520,7 @@ fn rule_6_an_argument_that_is_not_a_type_fails() {
     let t = b.erased("T", sort);
     let sort = b.sort();
     let tagged_ty = b.pi(&[tag, t], sort);
-    let tagged = b.axiom("Tagged", tagged_ty);
+    let tagged = b.declare("Tagged", tagged_ty);
     let tagged_term = b.global(tagged);
     let id = b.declare_type("Bad", &[], &[]);
     let ty = b.type_con(id);
@@ -549,7 +549,7 @@ fn rule_6_self_inside_a_lambda_argument_fails() {
     let f = b.erased("f", inner);
     let sort = b.sort();
     let share_ty = b.pi(&[region, f], sort);
-    let share = b.axiom("Share", share_ty);
+    let share = b.declare("Share", share_ty);
     let share_term = b.global(share);
     let id = b.declare_type("Pool", &[], &[]);
     let ty = b.type_con(id);

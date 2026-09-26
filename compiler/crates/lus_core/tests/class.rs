@@ -43,18 +43,18 @@ impl Fixture {
         let u64_id = b.declare_global("u64", many, None, Unfold::Transparent, GlobalKind::Extern);
         let u64 = b.global(u64_id);
         let one = b.sort_of(SortClass::One);
-        let heap_id = b.axiom("Heap", one);
+        let heap_id = b.declare("Heap", one);
         let heap_ty = b.global(heap_id);
         let zero = b.sort_of(SortClass::Zero);
-        let region_id = b.axiom("Region", zero);
+        let region_id = b.declare("Region", zero);
         let region = b.global(region_id);
-        let heap = b.axiom("heap", region);
-        let static_region = b.axiom("static", region);
+        let heap = b.declare("heap", region);
+        let static_region = b.declare("static", region);
         let a = b.binder(Mark::Many, "a", u64);
         let second = b.binder(Mark::Many, "b", u64);
         let proof = b.sort_of(SortClass::Zero);
         let lt_ty = b.pi(&[a, second], proof);
-        let lt = b.axiom("Lt", lt_ty);
+        let lt = b.declare("Lt", lt_ty);
         let item = b.sort_of(SortClass::One);
         let t = b.erased("T", item);
         let id = b.erased("id", region);
@@ -739,11 +739,11 @@ fn a_declared_former_has_the_class_of_its_result_sort() {
     let t = f.b.erased("T", item);
     let many = f.b.sort_of(SortClass::Many);
     let boxed_ty = f.b.pi(&[t], many);
-    let boxed = f.b.axiom("Box", boxed_ty);
+    let boxed = f.b.declare("Box", boxed_ty);
     let head = f.b.global(boxed);
     let applied = f.b.app(head, &[f.heap_ty]);
     let sort = f.b.sort();
-    let bare = f.b.axiom("Bare", sort);
+    let bare = f.b.declare("Bare", sort);
     let bare_ty = f.b.global(bare);
     let mut b = f.b;
     let cx = b.take_cx();
@@ -885,7 +885,7 @@ fn a_type_nested_past_the_limit_is_an_error_and_not_a_crash() {
     let text = lus_testkit::with_big_stack(|| {
         let mut b = Builder::new();
         let many = b.sort_of(SortClass::Many);
-        let base = b.axiom("u64", many);
+        let base = b.declare("u64", many);
         let mut ty = b.global(base);
         for _ in 0..(lus_core::error::MAX_DEPTH + 10) {
             let x = b.binder(Mark::Many, "x", ty);
@@ -938,7 +938,7 @@ fn a_body_given_to_a_global_forgets_a_kept_formula() {
     // `F` all the same still reaches `A`.
     let mut f = Fixture::new();
     let sort = f.b.sort();
-    let later = f.b.axiom("F", sort);
+    let later = f.b.declare("F", sort);
     let later_ty = f.b.global(later);
     let (holder, ty) = holder(&mut f.b, later_ty);
     let body = f.u64;
@@ -959,7 +959,7 @@ fn a_new_type_of_a_global_changes_the_class_of_a_former_that_names_it() {
     // `G: Type` becomes `G: * Type`.
     let mut f = Fixture::new();
     let sort = f.b.sort();
-    let later = f.b.axiom("G", sort);
+    let later = f.b.declare("G", sort);
     let later_ty = f.b.global(later);
     let (holder, ty) = holder(&mut f.b, later_ty);
     let many = f.b.sort_of(SortClass::Many);
@@ -1017,7 +1017,7 @@ fn a_field_of_an_unsolved_type_is_not_kept() {
     // is found, `A` has its class.
     let mut b = Builder::new();
     let many = b.sort_of(SortClass::Many);
-    let word = b.axiom("u64", many);
+    let word = b.declare("u64", many);
     let word_ty = b.global(word);
     let unknown = b.meta(0);
     let (holder, ty) = holder(&mut b, unknown);

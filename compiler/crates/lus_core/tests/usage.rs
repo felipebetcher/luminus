@@ -46,6 +46,11 @@ fn call(b: &mut Builder, id: GlobalId, args: &[TermId]) -> TermId {
     b.app(head, args)
 }
 
+fn lam_at(b: &mut Builder, origin: u32, binders: &[Binder], body: TermId) -> TermId {
+    let telescope = b.telescope(binders);
+    b.add_at(Term::Lam(telescope, body), Origin(origin))
+}
+
 fn proj_at(b: &mut Builder, origin: u32, base: TermId, field: u32, name: &str) -> TermId {
     let name = b.name(name);
     b.add_at(Term::Proj(base, field, name), Origin(origin))
@@ -216,7 +221,7 @@ impl Setup {
     fn new() -> Setup {
         let mut b = Builder::new();
         let sort = b.sort_of(SortClass::One);
-        let heap_id = b.axiom("Heap", sort);
+        let heap_id = b.declare("Heap", sort);
         let heap = b.global(heap_id);
         let sort = b.sort_of(SortClass::Many);
         let num_id = b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
@@ -345,7 +350,7 @@ impl Setup {
         let n = b.written(Written::Ghost, "n", num);
         let sort = b.sort();
         let ty = b.pi(&[n], sort);
-        let wrap = b.axiom("Wrap", ty);
+        let wrap = b.declare("Wrap", ty);
 
         let left = b.written(Written::None, "a", heap);
         let right = b.written(Written::None, "b", heap);
@@ -1753,50 +1758,143 @@ fn owned_bindings_nothing_reads_in_a_neutral_block_still_run_their_values() {
 
 // ---- lambdas and local functions ---------------------------------------------
 
+/// What LUS4004 shows: the variable, and the function that captures it when
+/// the source wrote one.
+fn captured(run: &mut Run, error: &UsageError, name: &str, by: Option<u32>) {
+    assert_eq!(shows(error, "variable"), &run.path(name, &[]));
+    let related: Vec<(Origin, &str)> = by
+        .map(|at| (Origin(at), "the function that captures it"))
+        .into_iter()
+        .collect();
+    assert_eq!(error.error.related, related);
+    assert_eq!(error.error.notes.len(), 1);
+}
+
+/// `function (h: Heap, x: u64) { run_many(function (y) { h }, x) }`: the
+/// lambda mentions `h` at runtime, and a function value holds nothing
+/// (`lang.md` 2.5). The capture is the one error: it is not counted again as
+/// `h` used many times.
 #[test]
-fn a_copyable_lambda_captures_an_owned_name_many_times() {
+fn a_lambda_that_mentions_an_owned_name_outside_it_is_refused() {
     let mut s = Setup::new();
     let h = s.b.written(Written::None, "h", s.heap);
     let x = s.b.written(Written::None, "x", s.num);
-    let captured = var(&mut s.b, 2, 2);
+    let captured_h = var(&mut s.b, 2, 2);
     let y = s.b.written(Written::None, "y", s.num);
-    let lambda = s.b.lam(&[y], captured);
+    let lambda = s.b.lam(&[y], captured_h);
     let count = var(&mut s.b, 0, 3);
     let body = call(&mut s.b, s.run_many, &[lambda, count]);
     let body = s.b.lam(&[h, x], body);
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 2, None);
-    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
+    refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
+    captured(&mut run, error, "h", None);
 }
 
+/// A copyable name is a runtime variable too: `x` has bits, and the lambda
+/// would have to hold them.
 #[test]
-fn an_owned_lambda_captures_an_owned_name_once() {
+fn a_lambda_that_mentions_a_copyable_name_outside_it_is_refused() {
     let mut s = Setup::new();
     let h = s.b.written(Written::None, "h", s.heap);
     let x = s.b.written(Written::None, "x", s.num);
-    let captured = var(&mut s.b, 2, 2);
+    // f = function (y) { plus(x, y) }; keep(h)
     let y = s.b.written(Written::None, "y", s.num);
-    let lambda = s.b.lam(&[y], captured);
+    let first = var(&mut s.b, 1, 2);
+    let second = var(&mut s.b, 0, 3);
+    let sum = call(&mut s.b, s.plus, &[first, second]);
+    let lambda = lam_at(&mut s.b, 50, &[y], sum);
+    let y = s.b.written(Written::None, "y", s.num);
+    let fty = s.b.pi(&[y], s.num);
+    let kept = var(&mut s.b, 2, 4);
+    let rest = call(&mut s.b, s.keep, &[kept]);
+    let body = let_at(&mut s.b, 5, "f", fty, lambda, rest);
+    let body = s.b.lam(&[h, x], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
+    captured(&mut run, error, "x", Some(50));
+}
+
+/// Passed where it runs once, a lambda still holds nothing: the rule is on
+/// the lambda, not on how often it is called.
+#[test]
+fn a_lambda_passed_where_it_runs_once_still_captures_nothing() {
+    let mut s = Setup::new();
+    let h = s.b.written(Written::None, "h", s.heap);
+    let x = s.b.written(Written::None, "x", s.num);
+    let captured_h = var(&mut s.b, 2, 2);
+    let y = s.b.written(Written::None, "y", s.num);
+    let lambda = s.b.lam(&[y], captured_h);
     let count = var(&mut s.b, 0, 3);
     let body = call(&mut s.b, s.run_one, &[lambda, count]);
     let body = s.b.lam(&[h, x], body);
     let mut run = Run::of(s);
+    let errors = run.errors(body);
+    refused(only(&errors), CheckCode::CapturesARuntimeVariable, 2, None);
+}
+
+/// A lambda may mention a variable outside it in an erased position: a `0`
+/// capture costs nothing (`lang.md` 2.5).
+#[test]
+fn a_lambda_may_mention_a_name_outside_it_where_it_is_erased() {
+    let mut s = Setup::new();
+    let x = s.b.written(Written::None, "x", s.num);
+    // f = function (y) { ignore_num(x, y) }; f(x)
+    let y = s.b.written(Written::None, "y", s.num);
+    let ghost = var(&mut s.b, 1, 2);
+    let read = var(&mut s.b, 0, 3);
+    let inner = call(&mut s.b, s.ignore_num, &[ghost, read]);
+    let lambda = s.b.lam(&[y], inner);
+    let y = s.b.written(Written::None, "y", s.num);
+    let fty = s.b.pi(&[y], s.num);
+    let f = var(&mut s.b, 0, 4);
+    let given = var(&mut s.b, 1, 5);
+    let rest = s.b.app(f, &[given]);
+    let body = let_at(&mut s.b, 6, "f", fty, lambda, rest);
+    let body = s.b.lam(&[x], body);
+    let mut run = Run::of(s);
     assert_eq!(run.errors(body), Vec::new());
 }
 
+/// A lambda inside a lambda that mentions a name outside both is one mistake,
+/// reported once, where the inner one mentions it.
 #[test]
-fn a_local_function_that_calls_itself_captures_many_times() {
+fn a_capture_through_two_lambdas_is_reported_once() {
     let mut s = Setup::new();
     let h = s.b.written(Written::None, "h", s.heap);
     let x = s.b.written(Written::None, "x", s.num);
-    // rec(* y: u64) -> Heap { join(h, rec(y)); }
-    let captured = var(&mut s.b, 3, 2);
+    // run_many(function (a) { run_many(function (c) { h }, a) }, x)
+    let captured_h = var(&mut s.b, 3, 2);
+    let c = s.b.written(Written::None, "c", s.num);
+    let inner = s.b.lam(&[c], captured_h);
+    let a_here = var(&mut s.b, 0, 3);
+    let inner_call = call(&mut s.b, s.run_many, &[inner, a_here]);
+    let a = s.b.written(Written::None, "a", s.num);
+    let outer = s.b.lam(&[a], inner_call);
+    let count = var(&mut s.b, 0, 4);
+    let body = call(&mut s.b, s.run_many, &[outer, count]);
+    let body = s.b.lam(&[h, x], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    refused(only(&errors), CheckCode::CapturesARuntimeVariable, 2, None);
+}
+
+/// A local function holds nothing either, and one that calls itself is
+/// refused the same way: the capture is the error, not the count.
+#[test]
+fn a_local_function_that_mentions_a_name_outside_it_is_refused() {
+    let mut s = Setup::new();
+    let h = s.b.written(Written::None, "h", s.heap);
+    let x = s.b.written(Written::None, "x", s.num);
+    // rec(y: u64) -> Heap { join(h, rec(y)); }
+    let captured_h = var(&mut s.b, 3, 2);
     let itself = var(&mut s.b, 0, 3);
     let argument = var(&mut s.b, 1, 4);
     let again = s.b.app(itself, &[argument]);
-    let inner = call(&mut s.b, s.join, &[captured, again]);
+    let inner = call(&mut s.b, s.join, &[captured_h, again]);
     let y = s.b.written(Written::None, "y", s.num);
     let function = fix_at(
         &mut s.b,
@@ -1813,21 +1911,21 @@ fn a_local_function_that_calls_itself_captures_many_times() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 2, None);
-    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
+    refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
+    captured(&mut run, error, "h", Some(40));
 }
 
-/// A lambda bound to a copyable name is used each time the name is, so what
-/// it captures is used as many times: `f = function (y: u64) -> Heap { h };
-/// join(f(x), f(x))` uses `h` more than once (`lang.md` 1.1).
+/// A lambda bound to a name is a value like any other: it is counted once
+/// where it is written, and the binding is copyable, as a function type is
+/// `*` (`lang.md` 2.5). What it captures is the error.
 #[test]
-fn a_lambda_bound_to_a_copyable_name_captures_many_times() {
+fn a_lambda_bound_to_a_name_is_refused_for_its_capture_alone() {
     let mut s = Setup::new();
     let h = s.b.written(Written::None, "h", s.heap);
     let x = s.b.written(Written::None, "x", s.num);
     let y = s.b.written(Written::None, "y", s.num);
-    let captured = var(&mut s.b, 2, 2);
-    let lambda = s.b.lam(&[y], captured);
+    let captured_h = var(&mut s.b, 2, 2);
+    let lambda = s.b.lam(&[y], captured_h);
     let y = s.b.written(Written::None, "y", s.num);
     let fty = s.b.pi(&[y], s.heap);
     let f = var(&mut s.b, 0, 3);
@@ -1842,22 +1940,20 @@ fn a_lambda_bound_to_a_copyable_name_captures_many_times() {
     let mut run = Run::of(s);
     let errors = run.errors(body);
     let error = only(&errors);
-    refused(error, CheckCode::Usage, 2, None);
-    let path = run.path("h", &[]);
-    assert_eq!(shows(error, "path"), &path);
-    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
+    refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
+    captured(&mut run, error, "h", None);
     assert_eq!(run.let_mark(0), Some(Mark::Many));
 }
 
 /// The same with a local function that does not call itself.
 #[test]
-fn a_local_function_bound_to_a_copyable_name_captures_many_times() {
+fn a_local_function_bound_to_a_name_is_refused_for_its_capture_alone() {
     let mut s = Setup::new();
     let h = s.b.written(Written::None, "h", s.heap);
     let x = s.b.written(Written::None, "x", s.num);
     let y = s.b.written(Written::None, "y", s.num);
     // Under the function's own name and `y`, `h` is index 3.
-    let captured = var(&mut s.b, 3, 2);
+    let captured_h = var(&mut s.b, 3, 2);
     let function = fix_at(
         &mut s.b,
         40,
@@ -1865,7 +1961,7 @@ fn a_local_function_bound_to_a_copyable_name_captures_many_times() {
         (FixKind::Function, Unfold::Transparent),
         &[y],
         s.heap,
-        captured,
+        captured_h,
     );
     let y = s.b.written(Written::None, "y", s.num);
     let fty = s.b.pi(&[y], s.heap);
@@ -1880,9 +1976,132 @@ fn a_local_function_bound_to_a_copyable_name_captures_many_times() {
     let body = s.b.lam(&[h, x], body);
     let mut run = Run::of(s);
     let errors = run.errors(body);
+    refused(only(&errors), CheckCode::CapturesARuntimeVariable, 2, None);
+}
+
+/// A lambda inside a local function may call that function: its name is a
+/// code address, and a code address is no capture (`lang.md` 2.5).
+#[test]
+fn a_lambda_may_call_the_local_function_it_stands_in() {
+    let mut s = Setup::new();
+    let x = s.b.written(Written::None, "x", s.num);
+    // rec(y: u64) -> Heap { run_many(function (z) { rec(z) }, y) }
+    let itself = var(&mut s.b, 1, 2);
+    let z_here = var(&mut s.b, 0, 3);
+    let again = s.b.app(itself, &[z_here]);
+    let z = s.b.written(Written::None, "z", s.num);
+    let lambda = s.b.lam(&[z], again);
+    let y_here = var(&mut s.b, 1, 4);
+    let inner = call(&mut s.b, s.run_many, &[lambda, y_here]);
+    let y = s.b.written(Written::None, "y", s.num);
+    let function = fix_at(
+        &mut s.b,
+        40,
+        "rec",
+        (FixKind::Function, Unfold::Transparent),
+        &[y],
+        s.heap,
+        inner,
+    );
+    let given = var(&mut s.b, 0, 5);
+    let body = s.b.app(function, &[given]);
+    let body = s.b.lam(&[x], body);
+    let mut run = Run::of(s);
+    assert_eq!(run.errors(body), Vec::new());
+}
+
+/// A `loop` keeps its rule: its body runs where it is written, so it may
+/// read a name outside it, and an owned one is then used many times
+/// (`lang.md` 2.14).
+#[test]
+fn a_loop_that_reads_an_owned_name_outside_it_uses_it_many_times() {
+    let mut s = Setup::new();
+    let h = s.b.written(Written::None, "h", s.heap);
+    let x = s.b.written(Written::None, "x", s.num);
+    // loop go(i = x) { keep(h) }
+    let index = s.b.written(Written::None, "i", s.num);
+    let captured_h = var(&mut s.b, 3, 2);
+    let inner = call(&mut s.b, s.keep, &[captured_h]);
+    let go = fix_at(
+        &mut s.b,
+        40,
+        "go",
+        (FixKind::Loop, Unfold::Transparent),
+        &[index],
+        s.heap,
+        inner,
+    );
+    let start = var(&mut s.b, 0, 3);
+    let body = s.b.app(go, &[start]);
+    let body = s.b.lam(&[h, x], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
     let error = only(&errors);
     refused(error, CheckCode::Usage, 2, None);
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
+}
+
+// ---- a `0 function` as a value -----------------------------------------------
+
+/// `extern proof: function (x: u64) -> Unit;`, a `0 function`: its result is
+/// of class `0` (`lang.md` 2.5).
+fn zero_function(s: &mut Setup) -> GlobalId {
+    let x = s.b.written(Written::None, "x", s.num);
+    let ty = s.b.pi(&[x], s.unit_ty);
+    s.b.declare("proof", ty)
+}
+
+/// It produces no code, so it has no address to hand over as a value at
+/// runtime (`lang.md` 2.2).
+#[test]
+fn a_zero_function_used_as_a_value_at_runtime_has_no_address() {
+    let mut s = Setup::new();
+    let proof = zero_function(&mut s);
+    let x = s.b.written(Written::None, "x", s.num);
+    let value = global_at(&mut s.b, proof, 2);
+    let count = var(&mut s.b, 0, 3);
+    let body = call(&mut s.b, s.run_many, &[value, count]);
+    let body = s.b.lam(&[x], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(
+        error,
+        CheckCode::ErasedDefinitionAtRuntime,
+        2,
+        Some(ErasedKind::ErasedDefinition),
+    );
+    assert_eq!(shows(error, "definition"), &Datum::Global(proof));
+    assert_eq!(error.error.notes.len(), 1);
+}
+
+/// A call of it is nothing, and runtime code may make it when its sizes
+/// allow, which is the declaration's check (`lang.md` 2.2).
+#[test]
+fn a_zero_function_called_at_runtime_is_no_value() {
+    let mut s = Setup::new();
+    let proof = zero_function(&mut s);
+    let x = s.b.written(Written::None, "x", s.num);
+    let head = global_at(&mut s.b, proof, 2);
+    let given = var(&mut s.b, 0, 3);
+    let body = s.b.app(head, &[given]);
+    let body = s.b.lam(&[x], body);
+    let mut run = Run::of(s);
+    assert_eq!(run.errors(body), Vec::new());
+}
+
+/// In an erased position it is allowed as a value.
+#[test]
+fn a_zero_function_as_a_value_in_an_erased_position_is_allowed() {
+    let mut s = Setup::new();
+    let proof = zero_function(&mut s);
+    let x = s.b.written(Written::None, "x", s.num);
+    let value = global_at(&mut s.b, proof, 2);
+    let given = var(&mut s.b, 0, 3);
+    let body = call(&mut s.b, s.ignore_num, &[value, given]);
+    let body = s.b.lam(&[x], body);
+    let mut run = Run::of(s);
+    assert_eq!(run.errors(body), Vec::new());
 }
 
 // ---- tuples ------------------------------------------------------------------
@@ -1995,46 +2214,50 @@ fn a_runtime_match_on_an_erased_value_of_two_constructors_is_the_first_kind() {
     assert_eq!(shows(only(&errors), "type"), &Datum::TypeCon(two));
 }
 
-/// A tuple has no type former to name, so `lang.md` section 8 shows the type
-/// of the value in words.
+/// A tuple type has one constructor, so a runtime `match` on an erased tuple
+/// is allowed: it binds the fields as ghosts, whatever their class, and reads
+/// nothing (rule 5 of `lang.md` 1.3). A runtime use of a field is then the
+/// use of a ghost at runtime.
 #[test]
-fn a_runtime_match_on_an_erased_tuple_says_it_is_a_tuple() {
-    let mut s = Setup::new();
-    let first = s.b.written(Written::None, "a", s.heap);
-    let second = s.b.written(Written::None, "b", s.num);
-    let held_ty = s.b.tuple_ty(&[first, second]);
-    let held = s.b.written(Written::Ghost, "t", held_ty);
-    let x = s.b.written(Written::None, "x", s.num);
-    let scrutinee = var(&mut s.b, 1, 2);
-    // The branch stands under both fields, and uses neither: they are erased
-    // with the tuple they come from.
-    let count = var(&mut s.b, 2, 3);
-    let body = match_at(
-        &mut s.b,
-        30,
-        scrutinee,
-        None,
-        s.num,
-        &[Case {
-            ctor: None,
-            names: &["a", "b"],
-            body: count,
-        }],
-        None,
-    );
-    let body = s.b.lam(&[held, x], body);
-    let mut run = Run::of(s);
-    let errors = run.errors(body);
+fn a_runtime_match_on_an_erased_tuple_binds_its_fields_as_ghosts() {
+    let matched = |use_field: bool| {
+        let mut s = Setup::new();
+        let first = s.b.written(Written::None, "a", s.heap);
+        let second = s.b.written(Written::None, "b", s.num);
+        let held_ty = s.b.tuple_ty(&[first, second]);
+        let held = s.b.written(Written::Ghost, "t", held_ty);
+        let x = s.b.written(Written::None, "x", s.num);
+        let scrutinee = var(&mut s.b, 1, 2);
+        // The branch stands under both fields: `b` is index 0 and `x` index 2.
+        let body = match use_field {
+            true => var(&mut s.b, 0, 4),
+            false => var(&mut s.b, 2, 3),
+        };
+        let body = match_at(
+            &mut s.b,
+            30,
+            scrutinee,
+            None,
+            s.num,
+            &[Case {
+                ctor: None,
+                names: &["a", "b"],
+                body,
+            }],
+            None,
+        );
+        let body = s.b.lam(&[held, x], body);
+        let mut run = Run::of(s);
+        let errors = run.errors(body);
+        let path = run.path("b", &[]);
+        (errors, path)
+    };
+    let (errors, _) = matched(false);
+    assert_eq!(errors, Vec::new());
+    let (errors, path) = matched(true);
     let error = only(&errors);
-    refused(
-        error,
-        CheckCode::RuntimeMatchOnErased,
-        30,
-        Some(ErasedKind::MatchOnErased),
-    );
-    let path = run.path("t", &[]);
-    assert_eq!(shows(only(&errors), "value"), &path);
-    assert_eq!(shows(error, "type"), &Datum::Text("a tuple"));
+    refused(error, CheckCode::Usage, 4, Some(ErasedKind::ErasedPath));
+    assert_eq!(shows(error, "path"), &path);
 }
 
 #[test]
@@ -2124,43 +2347,78 @@ fn a_runtime_match_on_an_owned_value_of_one_empty_constructor_uses_it() {
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
 }
 
-/// `match t { (value) => x }` on `t: (value: T)`: when every field is of
-/// class `0` at this instance the `match` reads nothing (rule 5 of `lang.md`
-/// 1.3). Under `T: 0 Type` it is allowed; under bare `Type`, with `t` written
-/// `0`, the field may be there, and the `match` is the first erased kind.
+/// `function (y: 0 Box, x: u64) -> u64 { match y { box(heap, tag) => x } }`:
+/// one constructor fits, so the `match` binds `heap` and `tag` as ghosts
+/// though a `Heap` is of class `1` and a `u64` of class `*` (rule 5 of
+/// `lang.md` 1.3). An owned field bound as a ghost owes nothing, and a
+/// runtime use of `tag` is the use of a ghost at runtime.
 #[test]
-fn a_runtime_match_on_an_erased_record_reads_its_fields_at_the_instance() {
-    let matched = |class: SortClass, written: Written| {
+fn a_runtime_match_on_an_erased_record_binds_its_fields_as_ghosts() {
+    let matched = |use_field: bool| {
         let mut s = Setup::new();
-        let sort = s.b.sort_of(class);
-        let t = s.b.written(Written::None, "T", sort);
-        let t_in_value = s.b.var(0);
-        let value = s.b.written(Written::None, "value", t_in_value);
-        let held_ty = s.b.tuple_ty(&[value]);
-        let held = s.b.written(written, "t", held_ty);
+        let y = s.b.written(Written::Ghost, "y", s.box_ty);
         let x = s.b.written(Written::None, "x", s.num);
         let scrutinee = var(&mut s.b, 1, 2);
-        // The branch stands under the field: `x` is index 1.
-        let count = var(&mut s.b, 1, 3);
+        // The branch stands under both fields: `tag` is index 0 and `x`
+        // index 2.
+        let body = match use_field {
+            true => var(&mut s.b, 0, 4),
+            false => var(&mut s.b, 2, 3),
+        };
         let body = match_at(
             &mut s.b,
             30,
             scrutinee,
-            None,
+            Some(s.boxed),
             s.num,
             &[Case {
-                ctor: None,
-                names: &["value"],
-                body: count,
+                ctor: Some(s.box_of),
+                names: &["heap", "tag"],
+                body,
             }],
             None,
         );
-        let body = s.b.lam(&[t, held, x], body);
+        let body = s.b.lam(&[y, x], body);
         let mut run = Run::of(s);
-        run.errors(body)
+        let errors = run.errors(body);
+        let path = run.path("tag", &[]);
+        (errors, path)
     };
-    assert_eq!(matched(SortClass::Zero, Written::None), Vec::new());
-    let errors = matched(SortClass::Any, Written::Ghost);
+    let (errors, _) = matched(false);
+    assert_eq!(errors, Vec::new());
+    let (errors, path) = matched(true);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 4, Some(ErasedKind::ErasedPath));
+    assert_eq!(shows(error, "path"), &path);
+}
+
+/// A catch-all stands for at least two constructors (`lang.md` 2.6), so a
+/// runtime `match` on an erased value with one is outside rule 5 of
+/// `lang.md` 1.3.
+#[test]
+fn a_runtime_match_on_an_erased_value_with_a_catch_all_is_the_first_kind() {
+    let mut s = Setup::new();
+    let d = s.b.written(Written::Ghost, "d", s.two_ty);
+    let x = s.b.written(Written::None, "x", s.num);
+    let scrutinee = var(&mut s.b, 1, 2);
+    let left = var(&mut s.b, 0, 3);
+    let rest = var(&mut s.b, 0, 4);
+    let body = match_at(
+        &mut s.b,
+        30,
+        scrutinee,
+        Some(s.two),
+        s.num,
+        &[Case {
+            ctor: Some(s.one_of),
+            names: &[],
+            body: left,
+        }],
+        Some(rest),
+    );
+    let body = s.b.lam(&[d, x], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
     refused(
         only(&errors),
         CheckCode::RuntimeMatchOnErased,

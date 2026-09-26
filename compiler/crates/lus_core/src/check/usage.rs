@@ -17,6 +17,11 @@
 //! carry an [`ErasedKind`], because they are dropped when the whole
 //! definition is found to be erased and reported when it is not.
 //!
+//! A lambda or a local function captures erased variables only (`lang.md`
+//! 2.5): a runtime mention in its body of a variable of class `1` or `*`
+//! bound outside it is LUS4004. A `loop` is neither: its body runs where it
+//! is written, and a capture there is counted as used many times.
+//!
 //! The class of each binding and of each state of a loop is also written to
 //! [`CheckInfo`], as the mark it stands for, for the code that reads it there.
 //!
@@ -27,10 +32,11 @@
 
 use super::count::{Count, How, Limit, Tree, Uses, class_times};
 use super::ends::{runtime_may_not_end_at, term_may_not_end_at};
+use super::erased::is_zero_function;
 use super::memory;
 use super::typing::type_of_at;
 use super::typing::{
-    Locals, callee_binders_at, class_above, class_at, enter_branch_at, field_type_at, leave_branch,
+    Locals, callee_binders_at, class_at, enter_branch_at, field_type_at, leave_branch,
 };
 use super::{CheckCode, CheckError, CheckInfo, Datum};
 use crate::error::{CoreError, MAX_DEPTH};
@@ -38,7 +44,7 @@ use crate::eval::{Cx, eval_at, force_at, open_telescope, project_at};
 use crate::ids::{Class, FixId, GlobalId, JoinId, LetId, Lvl, Mark, MatchId, Name, Origin};
 use crate::ids::{TelescopeId, TermId};
 use crate::level::LevelGraph;
-use crate::term::{Binder, BranchData, FixData, FixKind, MatchData, PiClass, Range, Term, Written};
+use crate::term::{BranchData, FixData, FixKind, MatchData, PiClass, Range, Term, Written};
 use crate::value::{Env, Value};
 
 /// The three errors that only mean "this definition is erased" (`lang.md` 1.2).
@@ -47,8 +53,8 @@ pub enum ErasedKind {
     /// E1: a runtime `match` on an erased value outside rule 5 of `lang.md`
     /// 1.3. Reported as LUS4003.
     MatchOnErased,
-    /// E2: a runtime mention of an erased definition or axiom. Reported as
-    /// LUS4002.
+    /// E2: a runtime mention of an erased definition, or of a `0 function`
+    /// as a value. Reported as LUS4002.
     ErasedDefinition,
     /// E3: a runtime use of a path of class `0`. Reported as LUS4001.
     ErasedPath,
@@ -84,6 +90,17 @@ impl UsageError {
 /// mentions (`lang.md` section 8, LUS4002).
 const DEFINITION: &str = "definition";
 
+/// What LUS4002 says of a `0 function` used as a value (`lang.md` 2.2).
+const NO_ADDRESS: &str = "a `0 function` produces no code, so it has no address to be a value \
+     at runtime";
+
+/// What LUS4004 says (`lang.md` 2.5 and 4.5).
+const PASS_AS_STATE: &str = "a function value is a code address and holds nothing: pass it as \
+     state, an argument the function takes and gives back";
+
+/// What LUS4004 calls the function that captures.
+const CAPTURED_BY: &str = "the function that captures it";
+
 /// Counts the body of one definition, under no binder, at scale `*`.
 ///
 /// It reads `erased` and `may_not_end` as they stand and writes `let_marks`
@@ -115,6 +132,9 @@ struct Slot {
     /// Where it is bound, which is where an error about a count of `Zero`
     /// goes.
     origin: Origin,
+    /// Whether it is the name a local function calls itself by: a code
+    /// address, which a lambda inside may mention (`lang.md` 2.5).
+    code: bool,
 }
 
 /// Whether a term can be reached past. A `match` with no branch never lets
@@ -204,6 +224,7 @@ impl<'a> Walk<'a> {
             class,
             name,
             origin,
+            code: false,
         });
         level
     }
@@ -223,6 +244,7 @@ impl<'a> Walk<'a> {
             class,
             name,
             origin,
+            code: false,
         });
         level
     }
@@ -319,6 +341,7 @@ impl<'a> Walk<'a> {
             }
             Term::Global(id) => {
                 self.mention(id, scale, origin);
+                self.no_address(id, scale, origin)?;
                 Ok(Flow::Normal)
             }
             // A constructor with no field, a type former, a literal, a
@@ -521,6 +544,23 @@ impl<'a> Walk<'a> {
         });
     }
 
+    /// A `0 function` that stands as a value in a runtime position: it has
+    /// no address, which is LUS4002 (`lang.md` 2.2). An erased one is already
+    /// that error through [`Walk::mention`]. A call of one is no value, and
+    /// [`Walk::app`] does not come here for its callee.
+    fn no_address(&mut self, id: GlobalId, scale: Class, origin: Origin) -> Result<(), CoreError> {
+        if scale == Class::Zero || erased_global(self.info, id) || !is_zero_function(self.cx, id)? {
+            return Ok(());
+        }
+        self.push_error(UsageError {
+            error: CheckError::new(origin, CheckCode::ErasedDefinitionAtRuntime)
+                .with(DEFINITION, Datum::Global(id))
+                .note(NO_ADDRESS),
+            kind: Some(ErasedKind::ErasedDefinition),
+        });
+        Ok(())
+    }
+
     // ---- calls, tuples -----------------------------------------------------
 
     /// A call. The callee stands at the scale of the call, and argument `i` at
@@ -536,7 +576,17 @@ impl<'a> Walk<'a> {
         rec: u32,
     ) -> Result<Flow, CoreError> {
         let args = self.cx.store().terms(args).to_vec();
-        self.count(fun, scale, rec)?;
+        // A top-level callee is a call and no value: a `0 function` may be
+        // called where its sizes allow it (`lang.md` 2.2).
+        match self.cx.store().term(fun).ok_or(CoreError::BadId)? {
+            Term::Global(id) => {
+                let origin = self.origin_of(fun);
+                self.mention(id, scale, origin);
+            }
+            _ => {
+                self.count(fun, scale, rec)?;
+            }
+        }
         // A call with no argument has no binder to read: a function of no
         // parameter, or a loop of no state, which is called where it is
         // written and whose name stands for its result.
@@ -615,12 +665,12 @@ impl<'a> Walk<'a> {
     /// 1.1 at the binding.
     ///
     /// Its value runs once where it is written and is counted once, or not at
-    /// all when the binding is of class `0` (`lang.md` 2.7). Two values do
-    /// not run but flow into the binder, and are counted at its class by the
-    /// tables of `lang.md` 1.1: a path, so that `y: u64 = z` with `z: 1 u64`
-    /// is two uses of `z` when `y` is copied (`lang.md` 2.7); and a function
-    /// value, a lambda or a local function, whose captures are used each time
-    /// the binder is.
+    /// all when the binding is of class `0` (`lang.md` 2.7). A path does not
+    /// run but flows into the binder, and is counted at its class by the
+    /// tables of `lang.md` 1.1, so that `y: u64 = z` with `z: 1 u64` is two
+    /// uses of `z` when `y` is copied (`lang.md` 2.7). A lambda or a local
+    /// function captures nothing at runtime (LUS4004), so it is counted once
+    /// like any other value.
     ///
     /// A value that may not end runs whatever the class (`lang.md` 2.8) and
     /// is counted once then too. When the binding is written `0` and the
@@ -687,21 +737,12 @@ impl<'a> Walk<'a> {
     }
 
     /// Whether the value of a binding flows into its binder rather than runs
-    /// where it is written: a path, or a value of function type, which a
-    /// lambda is and a local function is unless it is a `loop` of no state,
-    /// called where it is written (`lang.md` 2.14).
+    /// where it is written: a path.
     fn flows_into_binder(&self, value: TermId, rec: u32) -> Result<bool, CoreError> {
         let node = self.cx.store().term(value).ok_or(CoreError::BadId)?;
         match node {
             Term::Var(_) | Term::Global(_) | Term::Proj(_, _, _) => {
                 Ok(self.read_path(value, rec)?.is_some())
-            }
-            Term::Lam(_, _) => Ok(true),
-            Term::Fix(id) => {
-                let data = self.cx.store().fix_data(id).ok_or(CoreError::BadId)?;
-                let called_here = data.kind == FixKind::Loop
-                    && self.cx.store().telescope_len(data.telescope) == 0;
-                Ok(!called_here)
             }
             _ => Ok(false),
         }
@@ -850,8 +891,8 @@ impl<'a> Walk<'a> {
     ///
     /// A body that control never gets past satisfies the check for a value it
     /// drops (`lang.md` 2.6), but not for one it used twice: the code before
-    /// the empty `match` is what runs if the axiom that made the `Empty` was
-    /// wrong.
+    /// the empty `match` is what runs if the declaration that made the
+    /// `Empty` was wrong.
     fn check_binder(
         &mut self,
         at: usize,
@@ -909,8 +950,9 @@ impl<'a> Walk<'a> {
     // ---- functions ---------------------------------------------------------
 
     /// A lambda: its body is counted apart with the binders at the classes of
-    /// its telescope, each binder is checked, and what the body used of the
-    /// binders outside is added times the scale (`lang.md` 1.1).
+    /// its telescope, each binder is checked, a runtime mention of a binder
+    /// outside is LUS4004, and what the body used of the binders outside is
+    /// added times the scale (`lang.md` 1.1, 2.5).
     fn lam(
         &mut self,
         telescope: TelescopeId,
@@ -929,7 +971,77 @@ impl<'a> Walk<'a> {
         self.shrink(here);
         let delta = self.take_trees(here);
         self.put_trees(saved);
-        self.merge(delta, scale, rec)
+        let (delta, captured) = self.captures(delta, origin, rec)?;
+        self.merge(delta, scale, rec)?;
+        self.count_captures(&captured, rec)
+    }
+
+    /// Counts each capture LUS4004 reported as one use of the variable,
+    /// whatever the scale of the function that holds it.
+    fn count_captures(&mut self, captured: &[Capture], rec: u32) -> Result<(), CoreError> {
+        for (at, stands) in captured {
+            let slot = self.slots.get_mut(*at).ok_or(CoreError::BadId)?;
+            slot.tree
+                .add_at(&[], &Uses::once(Count::One, *stands, &[]), rec)?;
+        }
+        Ok(())
+    }
+
+    /// LUS4004 for each variable bound outside a lambda or a local function
+    /// that its body mentions at runtime, at a path of class `1` or `*`
+    /// (`lang.md` 2.5). `delta` is what the body used of each binder outside,
+    /// by level. It comes back with each capture taken out, and the captures
+    /// by level and place, which [`Walk::count_captures`] counts as one use
+    /// each: the one mistake is reported once, and not again as a count that
+    /// does not fit, nor again by a lambda around this one. The name of an
+    /// enclosing function is a code address and no capture.
+    fn captures(
+        &mut self,
+        mut delta: Vec<Tree>,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<(Vec<Tree>, Vec<Capture>), CoreError> {
+        let mut captured = Vec::new();
+        for (at, tree) in delta.iter_mut().enumerate() {
+            if tree.is_empty() {
+                continue;
+            }
+            let slot = self.slots.get(at).cloned().ok_or(CoreError::BadId)?;
+            if slot.code || slot.class == Class::Zero {
+                continue;
+            }
+            let level = Lvl(count(at));
+            let ty = self.locals.ty(level).cloned().ok_or(CoreError::BadId)?;
+            let leaves = self.leaves_of(tree, level, &ty, rec)?;
+            let used = leaves.iter().find(|leaf| {
+                class_times(slot.class, leaf.fields_class) != Class::Zero
+                    && !matches!(leaf.uses.count, Count::Zero | Count::Excused)
+            });
+            let Some(leaf) = used else {
+                continue;
+            };
+            let stands = leaf.uses.first.unwrap_or(origin);
+            // A lambda inside another one reported this use already, and the
+            // outer one meets it again as its own.
+            let seen = self.errors.iter().any(|found| {
+                found.error.code == CheckCode::CapturesARuntimeVariable
+                    && found.error.origin == stands
+            });
+            if !seen {
+                let mut error = CheckError::new(stands, CheckCode::CapturesARuntimeVariable)
+                    .with("variable", Datum::Path(slot.name, leaf.names.clone()));
+                if !origin.is_checker() {
+                    error = error.at(origin, CAPTURED_BY);
+                }
+                self.push_error(UsageError {
+                    error: error.note(PASS_AS_STATE),
+                    kind: None,
+                });
+            }
+            *tree = Tree::new();
+            captured.push((at, stands));
+        }
+        Ok((delta, captured))
     }
 
     /// Brings the binders of a telescope into scope, each at the class of its
@@ -993,10 +1105,11 @@ impl<'a> Walk<'a> {
 
     /// The body of a local function or of a loop: a lambda that also has its
     /// own name in scope. Each binder, a parameter or a state of the loop,
-    /// counts at the class of its type (`lang.md` 1.2 and 2.14). A body that
-    /// calls itself runs many times, and a loop's body does, so its captures
-    /// are multiplied by `*` first (`lang.md` 1.1). It gives the class of
-    /// each binder.
+    /// counts at the class of its type (`lang.md` 1.2 and 2.14). A local
+    /// function captures erased variables only, as a lambda does (LUS4004).
+    /// A body that calls itself runs many times, and a loop's body does, so
+    /// what it uses outside is multiplied by `*` first (`lang.md` 1.1). It
+    /// gives the class of each binder.
     fn fix_body(
         &mut self,
         data: &FixData,
@@ -1009,6 +1122,9 @@ impl<'a> Walk<'a> {
         let here = self.locals.len();
         let classes = self.open_telescope(data.telescope, origin, rec)?;
         let self_level = self.push_binder(self_ty, Class::Many, data.name, origin);
+        if let Some(slot) = self.slots.get_mut(self_level.0 as usize) {
+            slot.code = true;
+        }
         let saved = self.take_trees(here);
         let flow = self.count(data.body, Class::One, rec)?;
         let repeats = data.kind == FixKind::Loop
@@ -1022,12 +1138,17 @@ impl<'a> Walk<'a> {
         self.shrink(here);
         let delta = self.take_trees(here);
         self.put_trees(saved);
+        let (delta, captured) = match data.kind {
+            FixKind::Function => self.captures(delta, origin, rec)?,
+            FixKind::Loop => (delta, Vec::new()),
+        };
         let factor = if repeats {
             class_times(Class::Many, scale)
         } else {
             scale
         };
         self.merge(delta, factor, rec)?;
+        self.count_captures(&captured, rec)?;
         Ok(classes)
     }
 
@@ -1070,11 +1191,12 @@ impl<'a> Walk<'a> {
     ) -> Result<Flow, CoreError> {
         // A runtime `match` on a runtime value is a use of it, whatever its
         // constructors (`lang.md` 2.6). Rule 5 of `lang.md` 1.3 is about an
-        // erased value only: a `match` on an erased subsingleton binds
-        // nothing at runtime and compiles to the branch body, so it reads
-        // nothing. An erased scrutinee is never counted, so a `match` outside
-        // the rule is the one error and not two.
-        let reads = class != Class::Zero || !self.subsingleton(data, rec)?;
+        // erased value only: a `match` on it where at most one constructor
+        // fits binds the fields of that one as ghosts, whatever their class,
+        // and compiles to the branch body, so it reads nothing. An erased
+        // scrutinee is never counted, so a `match` outside the rule is the
+        // one error and not two.
+        let reads = class != Class::Zero || !at_most_one_fits(data);
         if class == Class::Zero && reads {
             let mut error = CheckError::new(origin, CheckCode::RuntimeMatchOnErased).with(
                 "value",
@@ -1164,6 +1286,7 @@ impl<'a> Walk<'a> {
                 class: class_times(taking.class, *field_class),
                 name: names.get(at).copied().unwrap_or(Name(0)),
                 origin: taking.origin,
+                code: false,
             });
         }
         if taking.reads && taking.class != Class::Zero {
@@ -1210,77 +1333,11 @@ impl<'a> Walk<'a> {
             .map(|(at, binder)| written.get(at).copied().unwrap_or(binder.name))
             .collect())
     }
-
-    /// Whether the type of a scrutinee has at most one constructor and every
-    /// field of it is of class `0` at this instance, which is what rule 5 of
-    /// `lang.md` 1.3 allows a runtime `match` on an erased value to be. It is
-    /// asked of an erased scrutinee only.
-    ///
-    /// A `match` with no branch and no catch-all is a refutation: it looks at
-    /// nothing, so nothing of the value is read and the rule is met whatever
-    /// the type has. The other half of rule 5, a type with no size whose
-    /// constructors the checker has to count, waits on `lang.md` 3.3.
-    fn subsingleton(&mut self, data: &MatchData, rec: u32) -> Result<bool, CoreError> {
-        if data.branches.is_empty() && data.default.is_none() {
-            return Ok(true);
-        }
-        let ty = type_of_at(self.cx, self.levels, &mut self.locals, data.scrutinee, rec)?;
-        let (binders, env) = match force_at(self.cx, ty, rec)? {
-            Value::TupleTy(closure, _) => (closure.telescope, closure.env),
-            Value::TypeCon(id, args) => {
-                let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-                let params = self.cx.store().telescope_len(decl.params) as usize;
-                match decl.ctors.as_slice() {
-                    [] => return Ok(true),
-                    [only] => {
-                        let fields = self
-                            .cx
-                            .signature()
-                            .ctor(*only)
-                            .ok_or(CoreError::BadId)?
-                            .fields;
-                        // The fields stand under the parameters of the type,
-                        // which the scrutinee's type holds first.
-                        let given = args.get(..params).ok_or(CoreError::Malformed)?.to_vec();
-                        (fields, Env::empty().extend(given))
-                    }
-                    _ => return Ok(false),
-                }
-            }
-            _ => return Err(CoreError::Malformed),
-        };
-        let binders = self
-            .cx
-            .store()
-            .telescope(binders)
-            .ok_or(CoreError::BadId)?
-            .to_vec();
-        self.every_field_erased(&binders, env, rec)
-    }
-
-    /// Whether every field of a list is of class `0` where the list is opened
-    /// on `env`, each field over fresh variables for the ones before it.
-    fn every_field_erased(
-        &mut self,
-        binders: &[Binder],
-        mut env: Env,
-        rec: u32,
-    ) -> Result<bool, CoreError> {
-        let depth = self.locals.depth();
-        let mut above: Vec<Value> = Vec::with_capacity(binders.len());
-        for binder in binders {
-            let ty = eval_at(self.cx, &env, binder.ty, rec)?;
-            let class = class_above(self.cx, &self.locals, &above, binder.written, &ty)?;
-            if class != Class::Zero {
-                return Ok(false);
-            }
-            let level = Lvl(depth.0.saturating_add(count(above.len())));
-            env = env.push(Value::var(level));
-            above.push(ty);
-        }
-        Ok(true)
-    }
 }
+
+/// A capture LUS4004 reported: the level of the variable, and where the
+/// function mentions it.
+type Capture = (usize, Origin);
 
 /// What a branch needs to know about the value it takes apart.
 struct Taking<'p> {
@@ -1288,11 +1345,20 @@ struct Taking<'p> {
     path: &'p Path,
     /// Its class.
     class: Class,
-    /// Whether taking it apart reads it, which an erased subsingleton does
-    /// not (rule 5 of `lang.md` 1.3).
+    /// Whether taking it apart reads it, which an erased value that at most
+    /// one constructor fits does not (rule 5 of `lang.md` 1.3).
     reads: bool,
     /// Where the `match` stands.
     origin: Origin,
+}
+
+/// Whether at most one constructor fits the type of a scrutinee, which is
+/// what rule 5 of `lang.md` 1.3 asks of a runtime `match` on an erased value.
+/// A constructor that cannot fit has no branch (`lang.md` 2.6), so the
+/// branches are the constructors that fit, and a catch-all stands for at
+/// least two more. No branch is the refutation: it looks at nothing.
+fn at_most_one_fits(data: &MatchData) -> bool {
+    data.default.is_none() && data.branches.len() <= 1
 }
 
 // ---- the tables the pass writes and reads ------------------------------------
@@ -1380,7 +1446,8 @@ fn either(left: Flow, right: Flow) -> Flow {
 /// is excused and nothing else: a value the body did not use, which is a count
 /// of `Zero` against a class of `1` (`lang.md` 2.6). A leaf that was used
 /// stands as it would anywhere, because the code before the empty `match` is
-/// what runs if the axiom that made the `Empty` was wrong (`lang.md` 2.6).
+/// what runs if the declaration that made the `Empty` was wrong (`lang.md`
+/// 2.6).
 fn keep_of(leaves: Vec<Leaf>, flow: Flow) -> Vec<Leaf> {
     match flow {
         Flow::Normal => leaves,

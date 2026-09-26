@@ -1218,7 +1218,7 @@ mod tests {
         let answer = b.define("answer", fun_ty, fun);
         let head = b.global(answer);
         let call = b.app(head, &[]);
-        let loose = b.axiom("loose", fun_ty);
+        let loose = b.declare("loose", fun_ty);
         let loose_head = b.global(loose);
         let loose_call = b.app(loose_head, &[]);
         let cx = b.take_cx();

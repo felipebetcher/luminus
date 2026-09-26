@@ -77,7 +77,7 @@ impl Prelude {
         let u64_ty = b.global(u64_global);
         let x = b.binder(Mark::Many, "x", u64_ty);
         let nat_of_u64_ty = b.pi(&[x], nat_ty);
-        let nat_of_u64 = b.axiom("nat", nat_of_u64_ty);
+        let nat_of_u64 = b.declare("nat", nat_of_u64_ty);
 
         // Pair = type Pair(A: Type, B: Type) { pair(first: A, second: B); };
         // One constructor whose result is the type applied to its parameters,

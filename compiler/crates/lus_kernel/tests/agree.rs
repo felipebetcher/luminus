@@ -365,7 +365,7 @@ fn literals(p: &mut Prelude) {
     let u64_type =
         p.b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
     let sort = p.b.sort();
-    let str_type = p.b.axiom("Str", sort);
+    let str_type = p.b.declare("Str", sort);
     p.b.signature.builtins_mut().u64_type = Some(u64_type);
     p.b.signature.builtins_mut().str_type = Some(str_type);
 }
@@ -438,7 +438,7 @@ fn typing(findings: &mut Findings) {
         let n_in_result = p.b.var(1);
         let applied = p.b.app(head, &[a_in_result, n_in_result]);
         let ty = p.b.pi(&[a, n, value], applied);
-        let replicate = p.b.axiom("replicate", ty);
+        let replicate = p.b.declare("replicate", ty);
         let nat = p.b.type_con(p.nat);
         let three = p.b.nat_lit(3);
         let zero = p.b.ctor(p.zero);

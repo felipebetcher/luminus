@@ -2,8 +2,8 @@
 //! nothing at runtime.
 //!
 //! The five rules are read in the order 3.3 writes them, on the forced type. A
-//! type declared with `axiom` has no size and one declared with `extern` has
-//! one; a tuple type has no size when every runtime field has none; a `type`
+//! declared type has a size when it is in the backend's table, `u64` and
+//! `Ptr`, and none otherwise; a tuple type has no size when every runtime field has none; a `type`
 //! has no size when every runtime field of every constructor has none and no
 //! two constructors have result types that unify; a function type has a size;
 //! anything else is unknown, which counts as having a size.
@@ -76,7 +76,7 @@ impl NoSize {
 /// section 8 name.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum SizeReason {
-    /// A type declared with `extern`: the backend gives it a layout.
+    /// A declared type in the backend's table, which gives it a layout.
     Extern(GlobalId),
     /// A function type.
     FunctionType,
@@ -225,7 +225,7 @@ fn judge(
     }
     match force_at(cx, ty.clone(), rec)? {
         // Rule 1: a declared type, applied or not.
-        // Rule 1 speaks of the type an `axiom` or an `extern` declares. A
+        // Rule 1 speaks of the type an `extern` declares. A
         // `match` waiting on such a value is not that type: it is a type
         // stuck on an erased value, which the rules cannot read.
         Value::Rigid(Head::Global(id), spine)
@@ -656,15 +656,23 @@ impl Matcher {
     }
 }
 
-/// Rule 1: `axiom` has no size, `extern` has one. A definition that is stuck
-/// never unfolds, so nothing of it can be read.
+/// Rule 1: a declared type has a size when it is in the backend's table,
+/// `u64` and `Ptr`, and none otherwise (`lang.md` 2.2, 3.3). `Str` is not in
+/// it: its bytes have no size of their own, and a lend of it has one. A
+/// definition that is stuck never unfolds, so nothing of it can be read.
 fn declared(cx: &Cx, id: GlobalId) -> Result<NoSize, CoreError> {
     let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
     Ok(match decl.kind {
-        GlobalKind::Axiom => NoSize::Yes,
-        GlobalKind::Extern => NoSize::No(SizeReason::Extern(id)),
+        GlobalKind::Extern if in_table(cx, id) => NoSize::No(SizeReason::Extern(id)),
+        GlobalKind::Extern => NoSize::Yes,
         GlobalKind::Def => NoSize::No(SizeReason::Unknown),
     })
+}
+
+/// Whether a declared type is one the backend lays out (`lang.md` 2.2).
+pub fn in_table(cx: &Cx, id: GlobalId) -> bool {
+    let builtins = cx.signature().builtins();
+    builtins.u64_type == Some(id) || builtins.ptr == Some(id)
 }
 
 /// Rule 2: a tuple type has no size when every runtime field has none. A
