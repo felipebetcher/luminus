@@ -58,7 +58,7 @@ pub trans = function (T: Type, a: T, b: T, c: T, ab: Eq(a, b), bc: Eq(b, c)) -> 
 pub cong = function (
     A: Type,
     B: Type,
-    f: function (x: A) -> B,
+    f: 0 function (x: A) -> B,
     a: A,
     b: A,
     eq: Eq(a, b),

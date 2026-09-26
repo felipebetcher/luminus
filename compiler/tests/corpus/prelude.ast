@@ -148,12 +148,13 @@
         (type)))
     (binder f
       (type
-        (function
-          (binder x
-            (type
-              (name A)))
-          (result
-            (name B)))))
+        (mark 0
+          (function
+            (binder x
+              (type
+                (name A)))
+            (result
+              (name B))))))
     (binder a
       (type
         (name A)))
