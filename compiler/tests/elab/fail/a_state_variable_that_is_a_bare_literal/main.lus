@@ -1,5 +1,5 @@
 // A state with no `: T` takes the type of its first value as that value
-// stands (calls.md C4), and a literal takes its type from where it is used
+// stands (lang.md 2.3), and a literal takes its type from where it is used
 // (lang.md 2.11), so `index = 0` says nothing about which number it is: such a
 // state is written `index: u64 = 0`. The marker is on the loop, where the
 // first value stands.

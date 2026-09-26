@@ -4,7 +4,7 @@
 // The two holes are one per branch, each read under the refined type:
 // `Le(0, length(.Nil))` in the first, `Le(length(tail), length(.Cons(head,
 // tail)))` in the second. Both come from computation alone. `size` occurs in
-// the type of `ok`, so each tuple names it after the hole (labels.md N4).
+// the type of `ok`, so each tuple names it after the hole (lang.md 2.3).
 
 pub trim = function (items: List(u64)) -> Nat {
     got: (size: Nat, ok: Le(size, length(items))) = match items {

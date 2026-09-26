@@ -5,7 +5,7 @@
 // `main`. `call0` takes a function of no parameter and calls it, and `e`,
 // which the call leaves out, asks `h()` to be 5: the argument is the function
 // that gives 5, not the number 5. A call of no argument depends on nothing,
-// so it is written `const` and the checker runs its body (const.md K4); what
+// so it is written `const` and the checker runs its body (lang.md 2.15); what
 // reaches the code is the number, an immediate. `say` then compares that
 // number at runtime.
 //

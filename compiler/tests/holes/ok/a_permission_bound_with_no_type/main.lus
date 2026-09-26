@@ -1,6 +1,6 @@
 // `push` of a `Vec` written with `split` and `join`, with the fact that the
 // last `join` gives bound with no type: the type stays a comment, and the
-// checker has to find it (cells.md C7).
+// checker has to find it (lang.md 2.10).
 // The block is cut before the first empty cell and again after it, the item
 // is stored in the piece of one cell, and the three pieces are joined back and
 // made whole. Two things make the last fact work. The content of each piece is

@@ -1,12 +1,12 @@
 // Function values in a record field, called through the field.
 //
 // In a runtime field a function type is a code address, and a lambda
-// captures nothing that runs (marks.md R1), so a named function or any lambda
+// captures nothing that runs (lang.md 1.3), so a named function or any lambda
 // may go there (lang.md 5). `Step` holds one. The first record holds the named
 // function `halve_it`, the second a lambda. `step.apply(x = ..)` reads the
 // field by path and makes an indirect call through it (lang.md 5). The number
 // comes in as an argument of `run`, so the calls are the machine's
-// (const.md K4).
+// (lang.md 2.15).
 //
 // 20 / 2 is 10 and 20 / 2 / 2 is 5. It prints `ten` then `five`, and exits
 // with 0.

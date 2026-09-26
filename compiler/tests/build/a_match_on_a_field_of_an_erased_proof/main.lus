@@ -1,12 +1,12 @@
 // A runtime `match` on a field of an erased record of proofs.
 //
 // `Both` has only proofs in its fields, so it is of class `0` and `pr` is
-// erased, and so is every field of it (marks.md R1). `Eq` has one constructor
+// erased, and so is every field of it (lang.md 1.3). `Eq` has one constructor
 // and no runtime field, so runtime code may take `pr.same` apart: the `match`
 // looks at nothing and compiles to its branch (lang.md 1.3, rule 5). Nothing
 // of `pr` exists at runtime, so `pick` takes one u64 and gives it back. The
 // number comes in as an argument of `run`, so the call is the machine's
-// (const.md K4).
+// (lang.md 2.15).
 //
 // It prints `picked` and exits with 0.
 

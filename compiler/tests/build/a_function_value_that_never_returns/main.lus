@@ -5,7 +5,7 @@
 // which mentions it. At runtime `apply` calls that lambda, and the lambda
 // never returns: `abort` calls `exit`. So whether a function returns depends
 // on what it calls, and `apply`, which calls through a code address, is not
-// known to. Neither has a result, so both run (marks.md R1). The lambda
+// known to. Neither has a result, so both run (lang.md 1.3). The lambda
 // captures nothing: the host comes in as its argument.
 //
 // It prints `before` and exits with 3.

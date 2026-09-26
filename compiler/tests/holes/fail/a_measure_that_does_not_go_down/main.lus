@@ -1,5 +1,5 @@
 // The classic way to hang a binary search: the half that keeps the midpoint
-// hands `mid` to the next turn where it owes `mid + 1` (recursion.md S5).
+// hands `mid` to the next turn where it owes `mid + 1` (lang.md 2.8).
 // The width of the range is the first measure the checker tries, from the
 // test that leaves, and the call does not make it smaller: with lower = 0 and
 // upper = 1 the midpoint is 0 again and the width stays 1. That assignment is

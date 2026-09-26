@@ -1,5 +1,5 @@
 // `heap` is a state of the loop, and a state has the class of its type
-// (marks.md R6): a `Heap` is used exactly once. It has to be used on every path
+// (lang.md 1.3): a `Heap` is used exactly once. It has to be used on every path
 // that leaves, and the branch that leaves does not use it. The error names the
 // exit, so the marker is on that branch.
 

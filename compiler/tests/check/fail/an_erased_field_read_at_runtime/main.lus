@@ -1,5 +1,5 @@
 // `spec` is written `0 u64`, so it is erased: nothing of it is there at
-// runtime (marks.md R2). Moving the record it belongs to is no read of it, but
+// runtime (lang.md 1.3). Moving the record it belongs to is no read of it, but
 // `r.spec` names it, and here it names it where a `u64` runs. The count of
 // that path is one against a class of `0`, which is the usage error of
 // lang.md 1.1. The marker is on the path.

@@ -1,7 +1,7 @@
 // Each call goes down on one parameter and stands still on the other, so
 // neither is a parameter every call passes a piece of (lang.md 2.8), and
 // neither measure the checker tries, `a` then `b`, goes down at both calls
-// (recursion.md S5). The error stands at the first call that fails for the
+// (lang.md 2.8). The error stands at the first call that fails for the
 // last measure tried, which is `b`: `self(b1, b)` passes `b` itself at `b`'s
 // position.
 

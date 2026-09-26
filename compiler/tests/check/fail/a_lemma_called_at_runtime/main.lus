@@ -1,5 +1,5 @@
 // `twice` is written `0 function`, so it is erased whatever its result and has
-// no code (marks.md R5, extern.md E1). `use` takes a function value that runs,
+// no code (lang.md 1.3, lang.md 2.2). `use` takes a function value that runs,
 // and a function value is a code address, so handing it `twice` in a runtime
 // position is LUS4002: a `0 function` has no address. `bad` answers a `u64`,
 // so it runs and the error is reported. The marker is on the mention.

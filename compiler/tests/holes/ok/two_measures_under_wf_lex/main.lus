@@ -1,8 +1,8 @@
 // Two measures, the first counting more, and every call owes `Lex`, which a
 // hole decides as its two cases (lang.md 2.8 and 3.1). No single measure of
-// the list of recursion.md S5 goes down at both calls, so the loop writes its
+// the list of lang.md 2.8 goes down at both calls, so the loop writes its
 // fuel as a state, `wf_lex(wf_nat, wf_nat)` over the pair of widths, and hands
-// each call a piece of it (recursion.md S6).
+// each call a piece of it (lang.md 2.8).
 // This walks a grid row by row and has one call of each shape: the row call
 // makes the first measure go down, and the column call leaves it as it is and
 // makes the second go down.

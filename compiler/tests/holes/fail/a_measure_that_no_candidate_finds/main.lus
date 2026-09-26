@@ -1,4 +1,4 @@
-// The checker tries a fixed and finite list of measures (recursion.md S5): a
+// The checker tries a fixed and finite list of measures (lang.md 2.8): a
 // test `a < b` with a side that leaves, a `u64` state, a `Nat` state, a
 // `List` state. This loop has no test and one `u64` state that it passes on
 // as it is, so the only candidate is `nat(n)` and it stays where it was. Every

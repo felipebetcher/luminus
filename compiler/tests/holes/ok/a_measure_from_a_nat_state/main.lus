@@ -1,4 +1,4 @@
-// The third entry of the list of recursion.md S5 is `x` for a `Nat` state.
+// The third entry of the list of lang.md 2.8 is `x` for a `Nat` state.
 // There is no test and no `u64` state here, so the first two entries give
 // nothing and the state `n` is the measure.
 // The one hole: the call owes `Lt(k, n)` in the branch where `n` is

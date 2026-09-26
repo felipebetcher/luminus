@@ -4,7 +4,7 @@
 // `.Yes` and the refutation in `.No` are erased, so at runtime a `Dec` is one
 // tag (lang.md 5) and the `match` is a jump on it. The two numbers come in as
 // arguments of `say`, so the test is the machine's and not the checker's
-// (const.md K4).
+// (lang.md 2.15).
 //
 // 3 < 5 holds and 5 < 3 does not, so it prints `less` then `not less`, and
 // exits with 0.

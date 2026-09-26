@@ -4,7 +4,7 @@
 // recursion has to be structural (lang.md 2.8), and a u64 is not a structure,
 // so each function takes an erased `fuel: Acc(Lt, nat(n))` and hands the
 // other a piece of it: `fuel.below(_)` at n - 1, where the hole reads
-// n - 1 < n from the equation of `-` (recursion.md S6). `Acc` has one
+// n - 1 < n from the equation of `-` (lang.md 2.8). `Acc` has one
 // constructor and only erased fields, so reaching its field is no
 // instruction (lang.md 1.3, rule 5), and `main` starts it with `wf_nat()`.
 //

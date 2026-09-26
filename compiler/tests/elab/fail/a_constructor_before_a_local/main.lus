@@ -1,8 +1,8 @@
 // The dot says that `.Some` is a constructor of the expected type, whatever
-// the locals are named (match.md M5): the parameter `Some` would have fit, and
+// the locals are named (lang.md 2.6): the parameter `Some` would have fit, and
 // the dot does not reach it. `.Some` has one runtime field, `value`, which a
 // call names and never leaves out, so the bare constructor is the error
-// "missing `value = ...`" (labels.md N3). The marker is on the use.
+// "missing `value = ...`" (lang.md 2.3). The marker is on the use.
 
 bad = function (Some: Option(u64)) -> Option(u64) {
     .Some   //~ ERROR LUS2020

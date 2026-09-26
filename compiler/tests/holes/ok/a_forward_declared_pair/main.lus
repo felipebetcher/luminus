@@ -4,7 +4,7 @@
 // Each function has one hole, the bound it hands to the other: in the branch
 // where `n` is `.Succ(k)` the hypothesis `fits` reads `Le(.Succ(k), limit)`
 // and the goal is `Le(k, limit)`. `n` and `limit` occur in the type of `fits`,
-// so a call finds them or names them (labels.md N4), and it names them here,
+// so a call finds them or names them (lang.md 2.3), and it names them here,
 // since the hole beside them cannot give them.
 
 odd: function (n: Nat, limit: Nat, fits: Le(n, limit)) -> Nat;

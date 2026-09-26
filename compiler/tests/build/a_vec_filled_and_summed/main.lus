@@ -2,8 +2,8 @@
 //
 // This is the block under a Vec, worked with memory.lus alone. `alloc_array`
 // gives a `Ptr` to three cells, and its fact says that each is empty
-// (cells.md C6). `buf[i] = e` writes the cell at `i` through the pointer and
-// `buf[i]` reads it (cells.md C2): each is one store or one load at an offset
+// (lang.md 2.10). `buf[i] = e` writes the cell at `i` through the pointer and
+// `buf[i]` reads it (lang.md 2.10): each is one store or one load at an offset
 // from the address, and each index owes that it is below 3, which the checker
 // decides. The checker keeps the content of the block, so it knows each value
 // that is read, and the holes of `+` read it (lang.md 3.1): the adds need no

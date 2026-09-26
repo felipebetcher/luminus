@@ -1,7 +1,7 @@
 // The rule holds for a local function as much as for a global: `self` in `go`
 // is `go`, and `go` calls itself on `m`, the parameter itself, which is no
 // piece of it (lang.md 2.8). The measure `m` does not go down either, so it
-// cannot prove that `go` ends (recursion.md S5). The marker is on the call
+// cannot prove that `go` ends (lang.md 2.8). The marker is on the call
 // inside `go`; the outer definition is correct.
 
 bad = function (n: Nat) -> Nat {

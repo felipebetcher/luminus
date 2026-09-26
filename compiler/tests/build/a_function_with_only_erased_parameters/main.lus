@@ -5,7 +5,7 @@
 // `u64`, which has a size. A lend of the host has no size, so at runtime each
 // is a function of no parameter (lang.md 5): the call is a `call`, and nothing
 // is worked out ahead of it. The lend is what makes each call depend on
-// something, so the checker does not compute it (const.md K4). `spin` never
+// something, so the checker does not compute it (lang.md 2.15). `spin` never
 // ends: its loop is `unbounded` (lang.md 2.14), and `main` calls it only in
 // the branch that is not taken. Were the call worked out where it is written,
 // or the function run once in advance because it takes nothing, the program

@@ -1,5 +1,5 @@
 // `unused` is written `0 Heap`, so the binding is erased and its value is
-// counted at `Erased`, which counts nothing (marks.md R4, lang.md 1.1). So the
+// counted at `Erased`, which counts nothing (lang.md 1.3, lang.md 1.1). So the
 // only mention of `heap` is not a use, and `heap` ends at `Zero`, which does
 // not fit `1`. A binding that goes away cannot consume a resource. The error
 // stands at the binder, and the marker is on that line.

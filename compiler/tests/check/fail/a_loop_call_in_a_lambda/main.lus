@@ -1,5 +1,5 @@
 // Inside a lambda in a loop, `self` is the loop, and the body of a lambda is
-// never in tail position (recursion.md S3). The loop is not a value either: a
+// never in tail position (lang.md 2.8). The loop is not a value either: a
 // lambda that calls it would carry the back edge away from the loop. The
 // marker is on the call inside the lambda.
 

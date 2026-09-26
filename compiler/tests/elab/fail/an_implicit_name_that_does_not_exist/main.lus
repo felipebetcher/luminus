@@ -1,4 +1,4 @@
-// A binder given by name has to be a binder of the callee (labels.md N4).
+// A binder given by name has to be a binder of the callee (lang.md 2.3).
 // `length` has `T` and `items`, and `U` is neither, so LUS2009 says that `U`
 // is not a binder of `length`. The positional argument is right, so this is
 // the only mistake. The marker is on the call.

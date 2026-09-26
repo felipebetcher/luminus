@@ -30,6 +30,6 @@ pub Not = function (P: Type) -> Type {
 };
 
 // An impossible branch: `absurd()`. The checker decides the `Empty` it needs
-// from the hypotheses in scope, which contradict each other (match.md M3). It
+// from the hypotheses in scope, which contradict each other (lang.md 2.6). It
 // runs, as a `match` with no branch does, and compiles to nothing.
 pub absurd = function (T: Type, e: Empty) -> T { match e { } };

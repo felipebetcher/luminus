@@ -1,4 +1,4 @@
-// A constructor takes its type from where it is used (match.md M5). This
+// A constructor takes its type from where it is used (lang.md 2.6). This
 // definition declares no type, so there is nothing to look `.Red` up in, and
 // two types in this file have a constructor of that name. LUS2025 says to
 // write `Color.Red` or `Fruit.Red`, or to declare the type. The marker is on

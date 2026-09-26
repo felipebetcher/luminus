@@ -1,5 +1,5 @@
 // A write to a path writes a cell, and the name before the dot has to be a
-// local of the block (cells.md C2). `origin` is a definition, which no
+// local of the block (lang.md 2.10). `origin` is a definition, which no
 // statement writes, and no local carries that name. The marker is on the name
 // the write looks for.
 

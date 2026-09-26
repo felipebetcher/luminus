@@ -2,11 +2,11 @@
 //
 // `.Step(apply = h) = named;` takes the record apart, and `h` is its field of
 // function type. In a field a function type is a code address (lang.md 5),
-// so `h` is one. A lambda captures nothing that runs (marks.md R1), so the
+// so `h` is one. A lambda captures nothing that runs (lang.md 1.3), so the
 // lambda takes `h` as its first argument, and `apply` passes it on as the
 // state it was given: the lambda is a code address too, and it calls `h`
 // through its address. The number comes in as an argument of `run`, so the
-// calls are the machine's (const.md K4).
+// calls are the machine's (lang.md 2.15).
 //
 // halve_it(40) / 2 is 10. It prints `ten` and exits with 0.
 

@@ -1,4 +1,4 @@
-// The list of recursion.md S5 can be empty: this loop has no test `a < b`,
+// The list of lang.md 2.8 can be empty: this loop has no test `a < b`,
 // and its one state is a `Switch`, which is none of `u64`, `Nat` and `List`.
 // So no candidate is tried, and the error says that the list is empty.
 // The marker is on the loop.

@@ -1,5 +1,5 @@
 // A loop is a runtime callee, and `self` gives each state that runs by its
-// name (labels.md N7). `fuel` is no state of this loop, so LUS2009 says that
+// name (lang.md 2.3). `fuel` is no state of this loop, so LUS2009 says that
 // `fuel` is not a binder of it. The marker is on the call.
 
 bad = function (n: u64) -> u64 {

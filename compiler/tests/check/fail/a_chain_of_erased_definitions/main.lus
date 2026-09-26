@@ -1,6 +1,6 @@
 // A chain of two. The result of `inner` is a bare `T`, whose class is not
 // known, so it is tried in runtime mode, and its only error is the `match` on
-// the erased `n`, an error of an erased kind: it is erased (marks.md R5).
+// the erased `n`, an error of an erased kind: it is erased (lang.md 1.3).
 // `outer` is erased the same way, because its only error is a runtime mention
 // of `inner`. Neither has an error of its own. `bad` answers a `u64`, so it
 // runs, and its mention of `outer` is kind E2: LUS4002 follows the chain down

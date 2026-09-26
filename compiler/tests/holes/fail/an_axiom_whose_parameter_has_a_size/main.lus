@@ -1,4 +1,4 @@
-// A `0 function` declaration has no code (extern.md E1). One whose result is
+// A `0 function` declaration has no code (lang.md 2.2). One whose result is
 // of class `1` or `*` was written to run, and may be called in runtime code
 // only when its runtime parameters and its result all have no size: then it
 // produces nothing, and the checker verifies that, so "this is not an

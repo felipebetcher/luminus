@@ -1,5 +1,5 @@
 // `lost` is written `0 function`, so it is erased whatever its result
-// (marks.md R5): its `match` on an erased `Nat` and its use of `x` are no
+// (lang.md 1.3): its `match` on an erased `Nat` and its use of `x` are no
 // errors in it. `bad` answers a `u64`, so it runs, and its mention of an erased
 // definition is kind E2 and is reported. The marker is on the use, not on
 // `lost`.

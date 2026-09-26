@@ -1,6 +1,6 @@
 // `half` is interpreted: a hole reads `half(t)` as an unknown `h` with
 // `t - 2h >= 0` and `2h + 1 - t >= 0`, and no case (lang.md 3.1).
-// The one hole is `smaller`, which the call leaves out (labels.md N6). Its
+// The one hole is `smaller`, which the call leaves out (lang.md 2.3). Its
 // goal is `Lt(half(nat(n)), nat(n))` and it reads the hypothesis `positive`,
 // which is what rules out `n` being zero.
 

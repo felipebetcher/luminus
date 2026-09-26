@@ -1,6 +1,6 @@
 // The value of `spun` is an `unbounded` loop, so it runs where it is written,
 // whatever its class (lang.md 2.8), and the binding has the class of its type
-// (marks.md R6): a `Heap` is used exactly once. Nothing ever mentions `spun`,
+// (lang.md 1.3): a `Heap` is used exactly once. Nothing ever mentions `spun`,
 // so its count is `Zero`, which does not fit, like any owned value that is
 // dropped. The error stands at the binding, and the marker is on that line.
 

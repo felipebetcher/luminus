@@ -6,7 +6,7 @@
 // `.Error` is erased, and the `Result` is a variant of two constructors
 // (lang.md 5). The `match` jumps on its tag, and the sum that comes out is
 // compared with `==`, which is another jump. The two numbers come in as
-// arguments of `run`, so the sum is the machine's (const.md K4).
+// arguments of `run`, so the sum is the machine's (lang.md 2.15).
 //
 // 2 + 3 fits, so it prints `some` then `five`, and exits with 0.
 

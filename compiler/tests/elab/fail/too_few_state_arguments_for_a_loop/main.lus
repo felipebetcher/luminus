@@ -1,5 +1,5 @@
 // A loop is a runtime callee, and `self` gives every state that runs by its
-// name, and never leaves one out (labels.md N7). This loop carries two states
+// name, and never leaves one out (lang.md 2.3). This loop carries two states
 // and the call gives one, so LUS2020 says "missing `b = ...`". The marker is
 // on the call.
 

@@ -1,4 +1,4 @@
-// `T: * Type` is the set of types of class `*` (marks.md R3), and `twice` may
+// `T: * Type` is the set of types of class `*` (lang.md 1.3), and `twice` may
 // use its `x` any number of times. The call finds `T` from `heap`, and `Heap`
 // is of class `1`: a caller cannot promise that a value it owns may be used any
 // number of times, so the class argument does not fit and the call is LUS2019.

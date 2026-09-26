@@ -1,5 +1,5 @@
 // An inner loop that is bound to a name is not in tail position: code after
-// it waits for its value (recursion.md S4). So a call of the outer loop's
+// it waits for its value (lang.md 2.8). So a call of the outer loop's
 // label from inside it is no jump, and it is not in tail position of the
 // outer loop. The marker is on the call to `outer`.
 

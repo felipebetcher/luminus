@@ -10,7 +10,7 @@
 //
 // `spin` passes the argument it was given, which is no piece of it, and the
 // one measure the checker can try, `n`, does not go down either, so it cannot
-// prove that `spin` ends (recursion.md S5). That error is the first marker.
+// prove that `spin` ends (lang.md 2.8). That error is the first marker.
 
 spin = function (n: Nat) -> Nat {
     self(n)   //~ ERROR LUS5005

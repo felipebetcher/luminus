@@ -1,5 +1,5 @@
 // The checker takes the first measure of its list that goes down at every
-// call, in order (recursion.md S5). The test `n < limit` leaves on its `.No`
+// call, in order (lang.md 2.8). The test `n < limit` leaves on its `.No`
 // side, so `sub(nat(limit), nat(n))` is tried first; `n / 2` makes that width
 // grow, and its counterexample rules it out. The `u64` state `n` comes next,
 // and `nat(n)` goes down.

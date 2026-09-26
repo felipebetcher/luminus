@@ -6,7 +6,7 @@
 // word, and `Option(u64)`, a tag and a word. Nothing tells the checker what
 // `T` is from a literal or from `.None`, so both calls name it (lang.md 2.3).
 // The two values come in as arguments of `show`, so the calls are the
-// machine's (const.md K4).
+// machine's (lang.md 2.15).
 //
 // It prints `forty two` then `null`, and exits with 0.
 

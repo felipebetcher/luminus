@@ -1,4 +1,4 @@
-// `self` is the function around it (recursion.md S1), and a call of it is
+// `self` is the function around it (lang.md 2.8), and a call of it is
 // checked as any call. This one passes the `u64` where the `Nat` it recurses
 // on belongs. The marker is on the call, whose first argument is the `u64`.
 

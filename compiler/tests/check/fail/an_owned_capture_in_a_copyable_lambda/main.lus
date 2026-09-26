@@ -1,6 +1,6 @@
 // A lambda captures erased variables only: a function value is a code address,
 // with no struct of captures, and what it needs at runtime is passed to it as
-// state (marks.md R1). `heap` is a runtime variable bound outside the lambda,
+// state (lang.md 1.3). `heap` is a runtime variable bound outside the lambda,
 // so its mention in the body is LUS4004, which says to pass it as state. The
 // marker is on the lambda that captures it.
 

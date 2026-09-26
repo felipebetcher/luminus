@@ -30,7 +30,7 @@ pub Not = function (P: Type) -> Type {
 };
 
 // An impossible branch: `absurd()`. The checker decides the `Empty` it needs
-// from the hypotheses in scope, which contradict each other (match.md M3). It
+// from the hypotheses in scope, which contradict each other (lang.md 2.6). It
 // runs, as a `match` with no branch does, and compiles to nothing.
 pub absurd = function (T: Type, e: Empty) -> T { match e { } };
 
@@ -263,7 +263,7 @@ pub sub_succ = function (len: Nat, cap: Nat, has_room: Lt(len, cap))
 // `fuel: Acc(less, measure)` and calls itself with `fuel.below(smaller)`
 // recurses structurally on `fuel`, which is the only recursion the core knows
 // (lang.md 2.8). When no parameter goes down structurally, the checker infers
-// the measure and adds such a fuel itself (recursion.md S5). Acc has one
+// the measure and adds such a fuel itself (lang.md 2.8). Acc has one
 // constructor and only erased fields, so runtime code may take it apart, and
 // nothing of it reaches the binary.
 

@@ -1,5 +1,5 @@
 // The expected type has one binder and the lambda lists two. A lambda's
-// parameters are matched to the binders by position (labels.md N7). The marker
+// parameters are matched to the binders by position (lang.md 2.3). The marker
 // is on the lambda.
 
 bad: function (a: Nat) -> Nat = function (a, b) { a };   //~ ERROR LUS2008

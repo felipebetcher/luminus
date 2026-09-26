@@ -1,5 +1,5 @@
 // A loop writes no result type: its result is the type its place expects
-// (recursion.md S7). This binding declares no type and the loop never leaves,
+// (lang.md 2.8). This binding declares no type and the loop never leaves,
 // so nothing at all says what the loop answers. The marker is on the loop.
 
 bad = function (n: u64) -> u64 {

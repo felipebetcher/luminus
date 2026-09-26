@@ -1,6 +1,6 @@
 // The recursive call passes `n`, the parameter itself, which is no piece of
 // it (lang.md 2.8), and the measure `n` stays where it is, so it cannot prove
-// that `bad` ends (recursion.md S5). The marker is on the call.
+// that `bad` ends (lang.md 2.8). The marker is on the call.
 
 bad = function (n: Nat) -> Nat {
     match n {

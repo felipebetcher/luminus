@@ -2,7 +2,7 @@
 // neither the parameter nor a piece of it, and a projection is a piece only
 // when its base is (lang.md 2.8). The measure `n` sees through the tuple, and
 // `held.first` is `n` itself, so it does not go down either, and it cannot
-// prove that `bad` ends (recursion.md S5). The marker is on the recursive
+// prove that `bad` ends (lang.md 2.8). The marker is on the recursive
 // call.
 
 bad = function (n: Nat) -> Nat {

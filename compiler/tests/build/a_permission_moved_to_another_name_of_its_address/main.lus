@@ -2,7 +2,7 @@
 //
 // `through` takes the cell lent to write, and moves the lend to another name,
 // `other`: `cell` is not mentioned again, and the lend lives on under the new
-// name (lends.md L5). A write through `other` is a write to the cell that
+// name (lang.md 4.6). A write through `other` is a write to the cell that
 // `cell` lent, so when the lend dies the cell holds 5, and `main` reads 5
 // back through the `Ptr` that owns it. Both names reach the one cell, so a
 // `mut` says nothing about what other names of its address the function

@@ -2,7 +2,7 @@
 // application does not count as one (lang.md 2.8): a piece that went into a
 // constructor and came back is not a piece. The measure `n` does not go down
 // either, since `.Succ(n1)` is `n`, so it cannot prove that `bad` ends
-// (recursion.md S5). The marker is on the call.
+// (lang.md 2.8). The marker is on the call.
 
 bad = function (n: Nat) -> Nat {
     match n {

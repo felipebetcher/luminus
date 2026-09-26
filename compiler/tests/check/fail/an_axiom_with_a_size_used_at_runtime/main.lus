@@ -1,7 +1,7 @@
-// `double` is declared `0 function`, so it produces no code (extern.md E1).
+// `double` is declared `0 function`, so it produces no code (lang.md 2.2).
 // Its result is a `u64`, of class `*`, so it was written to run, and a runtime
 // binder of it with a size is an error at the declaration: LUS6001, with the
-// binder that has a size (extern.md E5). The declaration is then read as if
+// binder that has a size (lang.md 2.2). The declaration is then read as if
 // it produced no code: it keeps its declared type. `bad` calls it at runtime
 // and is checked against that type, which it meets, so the call owes nothing
 // and the declaration holds the only error.

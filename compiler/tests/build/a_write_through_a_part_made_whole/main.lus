@@ -1,12 +1,12 @@
 // A piece of an allocation, written through, joined back and made whole.
 //
 // `split` cuts a block of two cells in two pieces, each a `Ptr` that says it
-// is a part of the allocation and where it starts (cells.md C7). `overwrite`
+// is a part of the allocation and where it starts (lang.md 2.10). `overwrite`
 // takes a piece whose part is a variable and writes 2 through it: a piece is
 // written as any `Ptr` is, and what it says it holds after the write is in its
 // result. `join` takes the two pieces back into one, and `whole` gives back
 // the right to free once the piece is the whole allocation. `split` is one
-// addition, `join` and `whole` are nothing (cells.md C9). `main` writes 1 in
+// addition, `join` and `whole` are nothing (lang.md 2.10). `main` writes 1 in
 // both cells, lets `overwrite` write the second, and reads the cell back
 // through the whole block.
 //

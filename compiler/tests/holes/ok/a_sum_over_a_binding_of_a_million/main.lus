@@ -3,7 +3,7 @@
 // with the equation of the first `+`, and `nat(first)` as the number
 // 1000000: `add(1000000, x)` is never unfolded into a million `.Succ`.
 // Each sum is written with `const`: it depends on nothing, so the checker
-// computes it (const.md K4), and the holes of its operators are decided first.
+// computes it (lang.md 2.15), and the holes of its operators are decided first.
 
 pub sum = function (start: u64) -> u64 {
     const {

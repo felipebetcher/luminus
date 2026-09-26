@@ -1,10 +1,10 @@
 // An `Option(u64)` taken apart and its payload compared twice.
 //
-// `Option(u64)` has the class of `u64`, `*` (marks.md R1), so the field that
+// `Option(u64)` has the class of `u64`, `*` (lang.md 1.3), so the field that
 // `.Some(value)` binds is copied, and `value` may be read twice: `==` reads
 // it once for 3 and once for 4. The class comes from the type, and nothing
 // about the uses has to be inferred. The number comes in as an argument of
-// `run`, so the calls are the machine's (const.md K4).
+// `run`, so the calls are the machine's (lang.md 2.15).
 //
 // `pick(n = 3)` is `.Some(value = 3)`, so it prints `three` then `not four`,
 // and exits with 0.

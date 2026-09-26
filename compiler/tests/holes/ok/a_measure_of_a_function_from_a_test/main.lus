@@ -1,5 +1,5 @@
 // The measure of a `function` is inferred as the measure of a loop is
-// (recursion.md S5): the parameters stand for the state, and a call of `self`
+// (lang.md 2.8): the parameters stand for the state, and a call of `self`
 // owes the decrease. The test `index < upper` leaves on its `.No` side, so the
 // measure is `sub(nat(upper), nat(index))`.
 // The holes: the sum `index + 1`, which `more` bounds, and the decrease, which

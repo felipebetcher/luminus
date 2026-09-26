@@ -7,7 +7,7 @@
 // `nat(x)` is below 0, and no constructor of `Le` fits that type, so its match
 // has no branch and compiles to `unreachable` (lang.md 2.6). `run` calls it
 // in the branch where `first < 0` holds, which no run takes. The number comes
-// in as an argument of `run`, so the calls are the machine's (const.md K4).
+// in as an argument of `run`, so the calls are the machine's (lang.md 2.15).
 //
 // A match on an erased `Dec` where both constructors fit is refused
 // (LUS4003): the runtime has no tag to jump on.

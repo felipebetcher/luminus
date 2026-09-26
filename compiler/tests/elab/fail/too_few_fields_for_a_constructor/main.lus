@@ -1,5 +1,5 @@
 // `.Succ(pred: Nat)` has one positional field (prelude.lus). A constructor's
-// fields are matched like the arguments of a call (labels.md N4), so `.Succ()`
+// fields are matched like the arguments of a call (lang.md 2.3), so `.Succ()`
 // is a missing field and not a constructor written bare. The marker is on the
 // constructor.
 

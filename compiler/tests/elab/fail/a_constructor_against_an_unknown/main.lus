@@ -1,8 +1,8 @@
-// `T` of `same` is implicit: it occurs in the type of `x` (labels.md N4).
+// `T` of `same` is implicit: it occurs in the type of `x` (lang.md 2.3).
 // This definition declares no type, so nothing fixes `T` when the argument is
 // checked, and `.Unit` stands against an unknown. A constructor is looked up
 // in the type it is expected at, and an unknown has no constructors to look
-// in, so LUS2025 answers: nothing gives `.Unit` its type (match.md M5). The
+// in, so LUS2025 answers: nothing gives `.Unit` its type (lang.md 2.6). The
 // marker is on the argument.
 
 same = 0 function (T: Type, x: T) -> T { x };

@@ -1,5 +1,5 @@
 // `add` has two positional binders (prelude.lus) and this call gives one. A
-// call gives its positional arguments in declaration order (labels.md N4), so
+// call gives its positional arguments in declaration order (lang.md 2.3), so
 // the checker reports LUS2008 with the binders by name. The marker is on the
 // call.
 

@@ -8,7 +8,7 @@
 // nothing (lang.md 5). `run` then reads each field by path and tests it with
 // `==`: the changed one holds the new value and the other two are as they
 // were. The numbers come in as arguments of `run`, so the calls are the
-// machine's (const.md K4).
+// machine's (lang.md 2.15).
 //
 // It prints `changed` and exits with 0.
 

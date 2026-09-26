@@ -1,4 +1,4 @@
-// A binding has the class of its type (marks.md R6): `held` is a `Heap`, so it
+// A binding has the class of its type (lang.md 1.3): `held` is a `Heap`, so it
 // is used exactly once. It is used twice here. A binding whose value is a path
 // stands for that path, so the error stands at the use that broke it, the
 // second `held`, and carries a note at the first use and one at the binding.

@@ -1,5 +1,5 @@
 // `T` is implicit: it occurs in the type of `tag`, as an argument of a type
-// (labels.md N4). `.Tag` fits `Tag(T)` whatever `T` is, so the call leaves `T`
+// (lang.md 2.3). `.Tag` fits `Tag(T)` whatever `T` is, so the call leaves `T`
 // open and nothing else fixes it (lang.md 2.3, at the end of the definition).
 // The marker is on the call, where the unknown was made.
 

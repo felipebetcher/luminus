@@ -1,4 +1,4 @@
-// The checker tries the list of recursion.md S5 in order and reports each
+// The checker tries the list of lang.md 2.8 in order and reports each
 // candidate it tried. Here the test `n < limit` leaves on its `.No` side, so
 // `sub(nat(limit), nat(n))` comes first, and the `u64` state `n` gives
 // `nat(n)` after it. The call passes `n` on as it is, so neither goes down,

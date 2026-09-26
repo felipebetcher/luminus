@@ -6,7 +6,7 @@
 // in their index, and `nat(sum)` against 5 is arithmetic from the equation
 // that `+` leaves behind (lang.md 2.12) and those two facts. So the checker
 // proves the two indices equal and inserts the `cast` (lang.md 3.4). The two
-// numbers come in as arguments, so the sum is the machine's (const.md K4).
+// numbers come in as arguments, so the sum is the machine's (lang.md 2.15).
 //
 // A `cast` compiles to its argument, since a layout cannot depend on an erased
 // value (lang.md 5): `Sized(nat(sum))` and `Sized(5)` are the same one word,

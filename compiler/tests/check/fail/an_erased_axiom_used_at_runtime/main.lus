@@ -1,5 +1,5 @@
 // `seed` is declared with the class `0`, so it is a ghost constant: a value the
-// checker reasons about and that has no bits (extern.md E4). `bad` answers a
+// checker reasons about and that has no bits (lang.md 2.2). `bad` answers a
 // `u64`, so it runs, and it returns `seed` at runtime: the second of the three
 // kinds (lang.md 1.2). The marker is on the mention.
 

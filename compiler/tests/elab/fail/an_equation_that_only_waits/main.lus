@@ -1,5 +1,5 @@
 // `f` of `cong` occurs in the result only applied, where unification cannot
-// find it, so it is positional (labels.md N4), and this call leaves it to the
+// find it, so it is positional (lang.md 2.3), and this call leaves it to the
 // checker with `_`. The equation is then `f(.Zero) = .Zero`, an unknown applied
 // to something that is not a variable, which pattern unification can only
 // leave waiting (lang.md 2.3). An equation that still waits when the

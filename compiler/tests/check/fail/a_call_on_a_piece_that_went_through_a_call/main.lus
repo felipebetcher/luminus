@@ -2,7 +2,7 @@
 // does not make `same(n1)` a piece: a piece that went into a call and came
 // back is not a piece (lang.md 2.8). Nothing is known of what `same` gives
 // back, so the measure `n` cannot be shown to go down either, and it cannot
-// prove that `bad` ends (recursion.md S5). The marker is on the recursive
+// prove that `bad` ends (lang.md 2.8). The marker is on the recursive
 // call.
 
 extern same: function (n: Nat) -> Nat;

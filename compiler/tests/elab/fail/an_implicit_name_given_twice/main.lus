@@ -1,5 +1,5 @@
 // An implicit argument is written once, by name, after the positional ones
-// (labels.md N4). Both values here are the one the checker would have inferred,
+// (lang.md 2.3). Both values here are the one the checker would have inferred,
 // so the repeated name is the only mistake, and LUS2020 says that `T` is
 // written twice. The marker is on the call.
 
