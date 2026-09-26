@@ -3662,6 +3662,13 @@ context to be consistent, and that rests on the externs: their types have to
 be true of the machine, all together (section 2.2). That is what makes proofs
 free.
 
+A generic definition is compiled once per instance, and at an instance a
+binder has the presence its class gives there. A body that matches on,
+reads or stores a binder that the instance erases is refused at that
+instance, naming the definition, the argument and the binder: give the
+type parameter the class `*` or `1`, or match on a type with a tag.
+`Option(Lt(i, n))` has no tag; `Maybe(Lt(i, n))` has one.
+
 ## 6. System library
 
 All of it is `extern` declarations plus definitions. The library is in
