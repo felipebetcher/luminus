@@ -451,13 +451,13 @@ records the WP's state in section 7 with its commit.
 | F3 | done |
 | R1 | done |
 | K2a | done; three check/fail expectations change (a_binding_that_is_needed_many_times, a_catch_all_name_used_twice, an_owned_name_passed_to_a_copyable_parameter) at the merge that un-LATERs them |
-| K3 | K3b staged in its worktree, merged after K2b (the kernel now refuses a "runs" entry on an erased type, which the checker's table gives until K2b); a second cache of class formulas in the kernel is accepted; `Unknown` fits `1 Type` (a fix owed) |
+| K3 | done; a second cache of class formulas in the kernel is accepted; `Unknown` fits `1 Type` (a fix owed) |
 | M1 | done; every message prints `vec.Vec` is E2's (print.rs); the other `LATER: M1` tags went to E2 (old-syntax elab tests) and B3 (build tests) |
 | B2 | reviewed, fixes owed by B2b; `CheckInfo.let_marks`/`loop_marks` are deleted after K2b lands (writers: `usage.rs`, `lus_elab/src/dump.rs`, kernel tests, `lus_backend/tests/body.rs`); the export of the root module's `pub` definitions as C symbols is B3's |
 | E1b | done; a one-entry tuple value is a shim over the old matcher until E2; `(got = g) = u` waits for E3a |
-| E3a | committed without the hypotheses (E3b builds them with their readers); 83 old tests owed by E3a-b |
+| E3a | reviewed; the old tests respelled; fixes owed by E3a-c (refinement of a name or a path, `Type.name`, an unused `as`, a left-out field by path, runtime by the class of the matched type, defaulted fields in patterns, a name twice, abstraction under binders, messages); the source prelude's `Zero`/`Succ`/`Acc`/`Uninit`/`Init` are not found by `builtins()` (lowercase names): E1a-b |
 | E2 | committed in part (the matcher on roles, defaults at the call, C3's cycles, loop states); the rest owed by E2b |
-| K2b | running |
+| K2b | committed, in review |
 | E1a | reviewed, fixes owed by E1a-b (findability through declared formers only, Self in a field function type, fits everywhere, `1 ref T`, tuple marks, binding marks, the 68 old tests respelled); LUS3001 at `cell_at_update_other` is E3b's; the printer still prints the shim mark before the binder name (E1b moves it onto the type and re-blesses); `1 T` with `T: Type` is accepted as `Once`; `0` on a class-`0` type is accepted; a default that is a form with no type of its own is checked against the binder's type; `lus check` on the tree: 26 LUS9001 (15 ME1b, 7 E1b, 4 ME1a), 40 LUS4003, 13 LUS4001, 4 LUS2008, 2 LUS2009, 2 LUS2001, 1 LUS3001 |
 | D8 | 44 findings, fixed by D9 |
 | K1 | done; `GlobalKind::Axiom` stays until K2b; tuple classes convert like `PiClass`; defaults are evaluated when a telescope opens (E1a to keep in mind); the kernel and the backend ignore `PiClass` until K3 and B2 |
