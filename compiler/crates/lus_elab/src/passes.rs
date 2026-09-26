@@ -642,7 +642,7 @@ fn code_of(code: CheckCode) -> Code {
         CheckCode::NotInTailPosition => codes::LOOP_NAME_NOT_IN_TAIL_POSITION,
         CheckCode::MayNotEndInErasedPosition => codes::MAY_NOT_END_IN_ERASED_POSITION,
         CheckCode::NotStrictlyPositive => codes::TYPE_NOT_STRICTLY_POSITIVE,
-        CheckCode::HandlesAValueWithASize => codes::AXIOM_HANDLES_A_VALUE_WITH_A_SIZE,
+        CheckCode::HandlesAValueWithASize => codes::ZERO_FUNCTION_HANDLES_A_VALUE_WITH_A_SIZE,
     }
 }
 

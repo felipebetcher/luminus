@@ -1743,7 +1743,7 @@ pub(crate) fn why_it_has_a_size(
         None => "?".to_string(),
     };
     match reason {
-        SizeReason::Extern(id) => format!("`{}` is declared with `extern`", global(*id)),
+        SizeReason::Extern(id) => format!("`{}` is in the backend's table", global(*id)),
         SizeReason::FunctionType => "a function type has a size".to_string(),
         SizeReason::Field(field) => {
             let name = text_of(field.name);

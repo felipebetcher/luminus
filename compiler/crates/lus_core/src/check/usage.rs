@@ -31,9 +31,10 @@
 //! `MAX_DEPTH` is `CoreError::TooDeep` and never a deep stack.
 
 use super::count::{Count, How, Limit, Tree, Uses, class_times};
-use super::ends::{runtime_may_not_end_at, term_may_not_end_at};
+use super::ends::{global_may_not_end, runtime_may_not_end_at, term_may_not_end_at};
 use super::erased::is_zero_function;
 use super::memory;
+use super::nosize::{is_hypothesis, no_size_at};
 use super::typing::type_of_at;
 use super::typing::{
     Locals, callee_binders_at, class_at, enter_branch_at, field_type_at, leave_branch,
@@ -93,6 +94,11 @@ const DEFINITION: &str = "definition";
 /// What LUS4002 says of a `0 function` used as a value (`lang.md` 2.2).
 const NO_ADDRESS: &str = "a `0 function` produces no code, so it has no address to be a value \
      at runtime";
+
+/// What LUS4003 says of an owned value of a type with no size (`lang.md` 1.3
+/// rule 5).
+const NO_TAG: &str = "a value of a type with no size has no tag to tell its constructors \
+     apart: runtime code may take it apart only where one constructor fits its type";
 
 /// What LUS4004 says (`lang.md` 2.5 and 4.5).
 const PASS_AS_STATE: &str = "a function value is a code address and holds nothing: pass it as \
@@ -197,6 +203,11 @@ struct Walk<'a> {
     /// The nearest place the source wrote around where the walk stands. An
     /// error about a term the checker wrote again points here.
     standing: Origin,
+    /// One frame for each loop whose body the walk stands in, innermost
+    /// last: where its binders start, and the captures of variables bound
+    /// outside it that a function in its body made. Those are counted once,
+    /// after the loop's body is multiplied by `*`, and not with it.
+    loops: Vec<(usize, Vec<Capture>)>,
 }
 
 impl<'a> Walk<'a> {
@@ -210,6 +221,7 @@ impl<'a> Walk<'a> {
             slots: Vec::new(),
             errors: Vec::new(),
             standing: Origin::CHECKER,
+            loops: Vec::new(),
         }
     }
 
@@ -547,9 +559,15 @@ impl<'a> Walk<'a> {
     /// A `0 function` that stands as a value in a runtime position: it has
     /// no address, which is LUS4002 (`lang.md` 2.2). An erased one is already
     /// that error through [`Walk::mention`]. A call of one is no value, and
-    /// [`Walk::app`] does not come here for its callee.
+    /// [`Walk::app`] does not come here for its callee. A definition that may
+    /// not end runs whatever its type says (`lang.md` 1.2, 2.8), so it has
+    /// code and an address.
     fn no_address(&mut self, id: GlobalId, scale: Class, origin: Origin) -> Result<(), CoreError> {
-        if scale == Class::Zero || erased_global(self.info, id) || !is_zero_function(self.cx, id)? {
+        if scale == Class::Zero
+            || erased_global(self.info, id)
+            || global_may_not_end(self.info, id)
+            || !is_zero_function(self.cx, id)?
+        {
             return Ok(());
         }
         self.push_error(UsageError {
@@ -977,12 +995,21 @@ impl<'a> Walk<'a> {
     }
 
     /// Counts each capture LUS4004 reported as one use of the variable,
-    /// whatever the scale of the function that holds it.
+    /// whatever the scale of the function that holds it and of the loops
+    /// around that function: the one mistake is reported once, and not again
+    /// as a count that does not fit. A capture of a variable bound outside the
+    /// innermost loop waits for that loop's body to be multiplied by `*`.
     fn count_captures(&mut self, captured: &[Capture], rec: u32) -> Result<(), CoreError> {
-        for (at, stands) in captured {
-            let slot = self.slots.get_mut(*at).ok_or(CoreError::BadId)?;
+        for &(at, stands) in captured {
+            if let Some((start, waiting)) = self.loops.last_mut()
+                && at < *start
+            {
+                waiting.push((at, stands));
+                continue;
+            }
+            let slot = self.slots.get_mut(at).ok_or(CoreError::BadId)?;
             slot.tree
-                .add_at(&[], &Uses::once(Count::One, *stands, &[]), rec)?;
+                .add_at(&[], &Uses::once(Count::One, stands, &[]), rec)?;
         }
         Ok(())
     }
@@ -1126,7 +1153,15 @@ impl<'a> Walk<'a> {
             slot.code = true;
         }
         let saved = self.take_trees(here);
-        let flow = self.count(data.body, Class::One, rec)?;
+        if data.kind == FixKind::Loop {
+            self.loops.push((here, Vec::new()));
+        }
+        let counted = self.count(data.body, Class::One, rec);
+        let waiting = match data.kind {
+            FixKind::Loop => self.loops.pop().map(|(_, waiting)| waiting),
+            FixKind::Function => None,
+        };
+        let flow = counted?;
         let repeats = data.kind == FixKind::Loop
             || self
                 .slots
@@ -1149,6 +1184,7 @@ impl<'a> Walk<'a> {
         };
         self.merge(delta, factor, rec)?;
         self.count_captures(&captured, rec)?;
+        self.count_captures(&waiting.unwrap_or_default(), rec)?;
         Ok(classes)
     }
 
@@ -1197,6 +1233,29 @@ impl<'a> Walk<'a> {
         // scrutinee is never counted, so a `match` outside the rule is the
         // one error and not two.
         let reads = class != Class::Zero || !at_most_one_fits(data);
+        // The other half of the rule: an owned value of a type with no size
+        // has no tag, so runtime code may take it apart only where one
+        // constructor fits (`lang.md` 1.3 rule 5, 3.3). It is no reason for
+        // the definition to be erased: the value is not.
+        if class != Class::Zero && !at_most_one_fits(data) && self.no_tag(data, rec)? {
+            let error = CheckError::new(origin, CheckCode::RuntimeMatchOnErased)
+                .with(
+                    "value",
+                    Datum::Path(
+                        self.base_name(path),
+                        path.fields.iter().map(|(_, name)| *name).collect(),
+                    ),
+                )
+                .with("class", Datum::Mark(mark_of(class)));
+            let error = match data.type_con {
+                Some(id) => error.with("type", Datum::TypeCon(id)),
+                None => error.with("type", Datum::Text("a tuple")),
+            };
+            self.push_error(UsageError {
+                error: error.note(NO_TAG),
+                kind: None,
+            });
+        }
         if class == Class::Zero && reads {
             let mut error = CheckError::new(origin, CheckCode::RuntimeMatchOnErased).with(
                 "value",
@@ -1306,6 +1365,25 @@ impl<'a> Walk<'a> {
         let delta = self.take_trees(width);
         self.put_trees(saved);
         Ok((delta, flow))
+    }
+
+    /// Whether the scrutinee of a `match` has a type with no size (`lang.md`
+    /// 3.3), with every hypothesis in scope counted, so that nothing at
+    /// runtime tells its constructors apart.
+    fn no_tag(&mut self, data: &MatchData, rec: u32) -> Result<bool, CoreError> {
+        let ty = type_of_at(self.cx, self.levels, &mut self.locals, data.scrutinee, rec)?;
+        let mut known = Vec::new();
+        for at in 0..self.locals.len() {
+            let Some(bound) = self.locals.ty(Lvl(count(at))).cloned() else {
+                continue;
+            };
+            let bound = force_at(self.cx, bound, rec)?;
+            if is_hypothesis(self.cx, &bound, rec)? {
+                known.push(bound);
+            }
+        }
+        let depth = self.locals.depth();
+        Ok(no_size_at(self.cx, self.levels, depth, &ty, &[], &known, rec)?.is_yes())
     }
 
     /// The name of each field of a branch: the one the pattern wrote, or the

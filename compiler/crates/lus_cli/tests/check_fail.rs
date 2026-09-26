@@ -55,11 +55,9 @@ const LATER: &[&str] = &[
     "a_call_on_the_parameter_itself",                      // E4
     "a_caller_of_a_function_whose_body_failed",            // E2
     "a_catch_all_name_used_twice",                         // E3a
-    "a_chain_of_erased_definitions",                       // K2b
     "a_cycle_whose_call_does_not_go_down",                 // E4
     "a_definition_that_may_not_end_in_an_erased_position", // E4
     "a_heap_closed_before_a_branch_that_never_returns_and_in_it", // ML1
-    "a_lemma_called_at_runtime",                           // K2b
     "a_local_function_that_calls_itself_on_its_parameter", // E4
     "a_loop_call_before_a_later_statement",                // E4
     "a_loop_call_in_a_lambda",                             // E4
@@ -70,12 +68,9 @@ const LATER: &[&str] = &[
     "a_runtime_match_on_an_erased_nat",                    // E2, re-bless
     "a_type_whose_bad_occurrence_needs_a_second_unfolding", // E2
     "a_value_consumed_before_a_branch_that_never_returns_and_in_it", // ML1
-    "an_axiom_with_a_size_used_at_runtime",                // K2b
-    "an_erased_axiom_used_at_runtime",                     // K2b
-    "an_erased_definition_used_at_runtime",                // K2b
     "an_erased_field_read_at_runtime",                     // E2, re-bless
-    "an_owned_capture_in_a_copyable_lambda",               // K2b
-    "an_owned_capture_in_a_local_function",                // K2b
+    "an_owned_capture_in_a_copyable_lambda",               // ME1a, ME1b
+    "an_owned_capture_in_a_local_function",                // ME1a, ME1b
     "an_owned_field_dropped_by_a_pattern_binding",         // E3a
     "an_owned_field_that_no_path_reaches",                 // E2, re-bless
     "an_owned_name_only_used_in_a_binding_that_is_erased", // E2

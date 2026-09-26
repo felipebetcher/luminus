@@ -1,10 +1,14 @@
-// `seed` is declared with the class `0`, so it is a ghost constant: a value the
-// checker reasons about and that has no bits (lang.md 2.2). `bad` answers a
-// `u64`, so it runs, and it returns `seed` at runtime: the second of the three
-// kinds (lang.md 1.2). The marker is on the mention.
+// `seed` is declared with a type of class `0`, so it is a ghost constant: a
+// value the checker reasons about and that has no bits (lang.md 2.2). `bad`
+// answers a `u64`, so it runs, and it looks at `seed` at runtime: a mention of
+// an erased definition, the second of the three kinds (lang.md 1.2). The
+// marker is on the mention.
 
-extern seed: 0 u64;
+extern seed: Nat;
 
 bad = function (x: u64) -> u64 {
-    seed   //~ ERROR LUS4002
+    match seed {   //~ ERROR LUS4002
+        .Zero { x }
+        .Succ(pred) { x }
+    }
 };

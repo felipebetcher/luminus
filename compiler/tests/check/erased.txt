@@ -7,7 +7,7 @@ std/prelude.lus
   sym: erased
   trans: erased
   cong: erased
-  cast: not erased, LUS4001
+  cast: not erased
   Option: erased
   Result: erased
   Dec: erased

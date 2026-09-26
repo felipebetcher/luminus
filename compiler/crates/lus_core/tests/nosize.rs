@@ -525,7 +525,7 @@ fn a_former_that_does_not_hold_every_argument_says_nothing() {
 
 // ---- a runtime field is one whose class is not `0` ----------------------------
 
-/// `u64 : * Type`, an extern, and `Heap : 1 Type`, an axiom: the classes the
+/// `u64 : * Type` and `Heap : 1 Type`, both declared: the classes the
 /// library declares them with.
 fn declared_with_classes(b: &mut Builder) -> (TermId, TermId) {
     let many = b.sort_of(SortClass::Many);
@@ -771,9 +771,9 @@ fn a_fit_leaves_the_definitions_as_it_found_them() {
 
 // ---- a hypothesis in scope ---------------------------------------------------
 
-/// `axiom NoSize: function (T: Type) -> Type;`, known to the signature as the
-/// one of the prelude, and the term that names it.
-fn no_size_axiom(b: &mut Builder) -> TermId {
+/// `NoSize: function (T: Type) -> Type`, known to the signature as the one of
+/// the prelude, and the term that names it.
+fn no_size_former(b: &mut Builder) -> TermId {
     let sort = b.sort();
     let param = b.erased("T", sort);
     let result = b.sort();
@@ -789,7 +789,7 @@ fn a_type_a_hypothesis_speaks_of_has_no_size() {
     // occupies nothing, whatever the five rules would read of it. Here the
     // type is an `extern`, which by rule 1 has a size.
     let mut b = Builder::new();
-    let head = no_size_axiom(&mut b);
+    let head = no_size_former(&mut b);
     let (_, block) = extern_type(&mut b, "Block");
     let said = b.app(head, &[block]);
     let (mut cx, mut levels, values) = settle(b, &[block, said], 0);
@@ -802,7 +802,7 @@ fn a_type_a_hypothesis_speaks_of_has_no_size() {
 #[test]
 fn a_hypothesis_about_another_type_says_nothing() {
     let mut b = Builder::new();
-    let head = no_size_axiom(&mut b);
+    let head = no_size_former(&mut b);
     let (_, block) = extern_type(&mut b, "Block");
     let (_, other) = token_type(&mut b, "World");
     let said = b.app(head, &[other]);
@@ -826,7 +826,7 @@ struct Family {
 
 fn family() -> Family {
     let mut p = Prelude::new(true);
-    let no_size = no_size_axiom(&mut p.b);
+    let no_size = no_size_former(&mut p.b);
     let nat = p.nat_ty;
     let a = p.b.erased("a", nat);
     let c = p.b.erased("b", nat);

@@ -151,9 +151,9 @@ fn fix_at(
 /// with no size, records over it, and functions that take it at each class.
 struct Setup {
     b: Builder,
-    /// The type `Heap`, an axiom of `1 Type`.
+    /// The type `Heap`, declared of `1 Type`.
     heap: TermId,
-    /// The type `u64`, an extern of `* Type`.
+    /// The type `u64`, declared of `* Type`.
     num: TermId,
     /// `Box = type { box(heap: Heap, tag: u64); };`, of class `1`.
     boxed: TypeConId,
@@ -208,7 +208,7 @@ struct Setup {
     join_opt: GlobalId,
     /// `lemma: function(x: u64) -> u64;`, which a test marks erased.
     lemma: GlobalId,
-    /// `axiom Wrap: function (n: 0 u64) -> Type;`, to write a type that holds
+    /// `extern Wrap: function (n: 0 u64) -> Type;`, to write a type that holds
     /// a term.
     wrap: GlobalId,
     /// `drain: function(a: Heap, b: Heap, n: u64) -> Empty;`
@@ -2041,6 +2041,196 @@ fn a_loop_that_reads_an_owned_name_outside_it_uses_it_many_times() {
     assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
 }
 
+/// A lambda in the body of a loop that mentions an owned name outside the
+/// loop is one mistake: the capture, reported once, and not again as a count
+/// the loop multiplies by `*` (`lang.md` 2.5, 2.14).
+#[test]
+fn a_capture_in_the_body_of_a_loop_is_reported_once_and_counted_once() {
+    let mut s = Setup::new();
+    let h = s.b.written(Written::None, "h", s.heap);
+    let x = s.b.written(Written::None, "x", s.num);
+    // loop go(i = x) { run_many(function (y) { h }, i) }
+    // In the lambda: h, x, i, go, y, so `h` is index 4.
+    let captured_h = var(&mut s.b, 4, 2);
+    let y = s.b.written(Written::None, "y", s.num);
+    let lambda = lam_at(&mut s.b, 50, &[y], captured_h);
+    let index = var(&mut s.b, 1, 3);
+    let inner = call(&mut s.b, s.run_many, &[lambda, index]);
+    let state = s.b.written(Written::None, "i", s.num);
+    let go = fix_at(
+        &mut s.b,
+        40,
+        "go",
+        (FixKind::Loop, Unfold::Transparent),
+        &[state],
+        s.heap,
+        inner,
+    );
+    let start = var(&mut s.b, 0, 4);
+    let body = s.b.app(go, &[start]);
+    let body = s.b.lam(&[h, x], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
+    captured(&mut run, error, "h", Some(50));
+}
+
+/// The capture is counted as one use and no more, so a second use of the
+/// owned name after the loop is still two uses.
+#[test]
+fn a_capture_in_the_body_of_a_loop_and_a_use_after_it_are_two_uses() {
+    let mut s = Setup::new();
+    let h = s.b.written(Written::None, "h", s.heap);
+    let x = s.b.written(Written::None, "x", s.num);
+    // join(loop go(i = x) { run_many(function (y) { h }, i) }, h)
+    let captured_h = var(&mut s.b, 4, 2);
+    let y = s.b.written(Written::None, "y", s.num);
+    let lambda = lam_at(&mut s.b, 50, &[y], captured_h);
+    let index = var(&mut s.b, 1, 3);
+    let inner = call(&mut s.b, s.run_many, &[lambda, index]);
+    let state = s.b.written(Written::None, "i", s.num);
+    let go = fix_at(
+        &mut s.b,
+        40,
+        "go",
+        (FixKind::Loop, Unfold::Transparent),
+        &[state],
+        s.heap,
+        inner,
+    );
+    let start = var(&mut s.b, 0, 4);
+    let looped = s.b.app(go, &[start]);
+    let again = var(&mut s.b, 1, 5);
+    let body = call(&mut s.b, s.join, &[looped, again]);
+    let body = s.b.lam(&[h, x], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    let codes: Vec<CheckCode> = errors.iter().map(|found| found.error.code).collect();
+    assert_eq!(
+        codes,
+        vec![CheckCode::CapturesARuntimeVariable, CheckCode::Usage],
+        "{errors:#?}"
+    );
+    let usage = errors
+        .iter()
+        .find(|found| found.error.code == CheckCode::Usage)
+        .unwrap_or_else(|| panic!("no usage error: {errors:#?}"));
+    assert_eq!(shows(usage, "count"), &Datum::Text("more than once"));
+}
+
+/// A loop inside a lambda runs where the lambda runs, so what its body reads
+/// outside the lambda is a capture of the lambda, reported once
+/// (`lang.md` 2.5).
+#[test]
+fn a_capture_through_a_loop_inside_a_lambda_is_reported_once() {
+    let mut s = Setup::new();
+    let h = s.b.written(Written::None, "h", s.heap);
+    let x = s.b.written(Written::None, "x", s.num);
+    // run_many(function (a) { loop go(i = a) { keep(h) } }, x)
+    // In the loop's body: h, x, a, i, go, so `h` is index 4.
+    let captured_h = var(&mut s.b, 4, 2);
+    let inner = call(&mut s.b, s.keep, &[captured_h]);
+    let state = s.b.written(Written::None, "i", s.num);
+    let go = fix_at(
+        &mut s.b,
+        40,
+        "go",
+        (FixKind::Loop, Unfold::Transparent),
+        &[state],
+        s.heap,
+        inner,
+    );
+    let start = var(&mut s.b, 0, 3);
+    let looped = s.b.app(go, &[start]);
+    let a = s.b.written(Written::None, "a", s.num);
+    let lambda = lam_at(&mut s.b, 50, &[a], looped);
+    let count = var(&mut s.b, 0, 4);
+    let body = call(&mut s.b, s.run_many, &[lambda, count]);
+    let body = s.b.lam(&[h, x], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
+    captured(&mut run, error, "h", Some(50));
+}
+
+/// The state of a loop is a runtime variable like any other: a local function
+/// in the loop's body may not mention it (`lang.md` 2.5).
+#[test]
+fn a_local_function_that_mentions_the_state_of_a_loop_is_refused() {
+    let mut s = Setup::new();
+    let x = s.b.written(Written::None, "x", s.num);
+    // loop go(i = x) { g = function (n: u64) -> u64 { i }; g(i) }
+    // In `g`: x, i, go, n, g, so `i` is index 3.
+    let captured_i = var(&mut s.b, 3, 2);
+    let n = s.b.written(Written::None, "n", s.num);
+    let function = fix_at(
+        &mut s.b,
+        60,
+        "g",
+        (FixKind::Function, Unfold::Transparent),
+        &[n],
+        s.num,
+        captured_i,
+    );
+    let n = s.b.written(Written::None, "n", s.num);
+    let gty = s.b.pi(&[n], s.num);
+    // Under the binding: x, i, go, g.
+    let g = var(&mut s.b, 0, 3);
+    let index = var(&mut s.b, 2, 4);
+    let rest = s.b.app(g, &[index]);
+    let inner = let_at(&mut s.b, 5, "g", gty, function, rest);
+    let state = s.b.written(Written::None, "i", s.num);
+    let go = fix_at(
+        &mut s.b,
+        40,
+        "go",
+        (FixKind::Loop, Unfold::Transparent),
+        &[state],
+        s.num,
+        inner,
+    );
+    let start = var(&mut s.b, 0, 6);
+    let body = s.b.app(go, &[start]);
+    let body = s.b.lam(&[x], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
+    captured(&mut run, error, "i", Some(60));
+}
+
+/// A variable whose type is a `T: Type` counts as `1` (`lang.md` 1.3, rule
+/// 2), so it is a runtime variable, and a lambda may not mention it.
+#[test]
+fn a_lambda_that_mentions_a_variable_of_a_type_variable_is_refused() {
+    let mut s = Setup::new();
+    let sort = s.b.sort();
+    let t = s.b.written(Written::None, "T", sort);
+    let t_in_x = s.b.var(0);
+    let x = s.b.written(Written::None, "x", t_in_x);
+    let n = s.b.written(Written::None, "n", s.num);
+    // f: function (y: u64) -> T = function (y) { x }; f(n)
+    // In the lambda: T, x, n, y, so `x` is index 2.
+    let captured_x = var(&mut s.b, 2, 2);
+    let y = s.b.written(Written::None, "y", s.num);
+    let lambda = lam_at(&mut s.b, 50, &[y], captured_x);
+    let y = s.b.written(Written::None, "y", s.num);
+    let t_in_result = s.b.var(3);
+    let fty = s.b.pi(&[y], t_in_result);
+    let f = var(&mut s.b, 0, 3);
+    let given = var(&mut s.b, 1, 4);
+    let rest = s.b.app(f, &[given]);
+    let body = let_at(&mut s.b, 5, "f", fty, lambda, rest);
+    let body = s.b.lam(&[t, x, n], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
+    captured(&mut run, error, "x", Some(50));
+}
+
 // ---- a `0 function` as a value -----------------------------------------------
 
 /// `extern proof: function (x: u64) -> Unit;`, a `0 function`: its result is
@@ -2100,6 +2290,178 @@ fn a_zero_function_as_a_value_in_an_erased_position_is_allowed() {
     let given = var(&mut s.b, 0, 3);
     let body = call(&mut s.b, s.ignore_num, &[value, given]);
     let body = s.b.lam(&[x], body);
+    let mut run = Run::of(s);
+    assert_eq!(run.errors(body), Vec::new());
+}
+
+/// A definition that may not end runs whatever its type says (`lang.md` 1.2,
+/// 2.8), so it has code and an address, and is a value at runtime.
+#[test]
+fn a_zero_function_that_may_not_end_is_a_value_at_runtime() {
+    let mut s = Setup::new();
+    let proof = zero_function(&mut s);
+    let x = s.b.written(Written::None, "x", s.num);
+    let value = global_at(&mut s.b, proof, 2);
+    let count = var(&mut s.b, 0, 3);
+    let body = call(&mut s.b, s.run_many, &[value, count]);
+    let body = s.b.lam(&[x], body);
+    let mut run = Run::of(s);
+    let at = proof.index() as usize;
+    run.info.may_not_end = (0..=at).map(|index| index == at).collect();
+    assert_eq!(run.errors(body), Vec::new());
+}
+
+// ---- a value with no tag -------------------------------------------------------
+
+/// `Tag = type { a; b; }` and `V = type (t: Tag) { va(x: Heap): V(a);
+/// vb(y: Heap): V(b); }`: an owned type with no size, since its fields have
+/// none and the results of its constructors do not unify (`lang.md` 3.3).
+struct Tagged {
+    tag_ty: TermId,
+    a: CtorId,
+    v: TypeConId,
+    va: CtorId,
+    vb: CtorId,
+}
+
+fn tagged(s: &mut Setup) -> Tagged {
+    let tag = s.b.declare_type("Tag", &[], &[]);
+    let tag_ty = s.b.type_con(tag);
+    let a = s.b.declare_ctor(tag, "a", &[], &[]);
+    let b = s.b.declare_ctor(tag, "b", &[], &[]);
+    let index = s.b.written(Written::Ghost, "t", tag_ty);
+    let v = s.b.declare_type("V", &[], &[index]);
+    let x = s.b.written(Written::None, "x", s.heap);
+    let at_a = s.b.ctor(a);
+    let va = s.b.declare_ctor(v, "va", &[x], &[at_a]);
+    let y = s.b.written(Written::None, "y", s.heap);
+    let at_b = s.b.ctor(b);
+    let vb = s.b.declare_ctor(v, "vb", &[y], &[at_b]);
+    Tagged {
+        tag_ty,
+        a,
+        v,
+        va,
+        vb,
+    }
+}
+
+/// `function (t: 0 Tag, v: V(t)) { match v { va(x) { keep(x) } vb(y) {
+/// keep(y) } } }`: `v` is owned and runs, but its type has no size, so there
+/// is no tag to tell `va` from `vb` (`lang.md` 1.3 rule 5). The value is not
+/// erased, so this is no reason for the definition to be.
+#[test]
+fn a_runtime_match_on_an_owned_value_with_no_tag_is_refused() {
+    let mut s = Setup::new();
+    let tagged = tagged(&mut s);
+    let t = s.b.written(Written::Ghost, "t", tagged.tag_ty);
+    let former = s.b.type_con(tagged.v);
+    let t_here = s.b.var(0);
+    let v_ty = s.b.app(former, &[t_here]);
+    let v = s.b.written(Written::None, "v", v_ty);
+    let scrutinee = var(&mut s.b, 0, 3);
+    let x_here = var(&mut s.b, 0, 4);
+    let left = call(&mut s.b, s.keep, &[x_here]);
+    let y_here = var(&mut s.b, 0, 5);
+    let right = call(&mut s.b, s.keep, &[y_here]);
+    let body = match_at(
+        &mut s.b,
+        35,
+        scrutinee,
+        Some(tagged.v),
+        s.heap,
+        &[
+            Case {
+                ctor: Some(tagged.va),
+                names: &["x"],
+                body: left,
+            },
+            Case {
+                ctor: Some(tagged.vb),
+                names: &["y"],
+                body: right,
+            },
+        ],
+        None,
+    );
+    let body = s.b.lam(&[t, v], body);
+    let mut run = Run::of(s);
+    let errors = run.errors(body);
+    let error = only(&errors);
+    refused(error, CheckCode::RuntimeMatchOnErased, 35, None);
+    let path = run.path("v", &[]);
+    assert_eq!(shows(error, "value"), &path);
+    assert_eq!(shows(error, "class"), &Datum::Mark(Mark::One));
+    assert_eq!(shows(error, "type"), &Datum::TypeCon(tagged.v));
+    assert_eq!(error.error.notes.len(), 1);
+}
+
+/// Where its index leaves one constructor, the same value is taken apart with
+/// nothing to look at, and that is allowed (`lang.md` 1.3 rule 5).
+#[test]
+fn a_runtime_match_on_an_owned_value_with_no_tag_and_one_constructor_is_allowed() {
+    let mut s = Setup::new();
+    let tagged = tagged(&mut s);
+    let former = s.b.type_con(tagged.v);
+    let at_a = s.b.ctor(tagged.a);
+    let v_ty = s.b.app(former, &[at_a]);
+    let v = s.b.written(Written::None, "v", v_ty);
+    let scrutinee = var(&mut s.b, 0, 3);
+    let x_here = var(&mut s.b, 0, 4);
+    let left = call(&mut s.b, s.keep, &[x_here]);
+    let body = match_at(
+        &mut s.b,
+        35,
+        scrutinee,
+        Some(tagged.v),
+        s.heap,
+        &[Case {
+            ctor: Some(tagged.va),
+            names: &["x"],
+            body: left,
+        }],
+        None,
+    );
+    let body = s.b.lam(&[v], body);
+    let mut run = Run::of(s);
+    assert_eq!(run.errors(body), Vec::new());
+}
+
+/// A type with a size has a tag: `Opt`'s two constructors have the same
+/// result type, so a runtime `match` on it with both is a test.
+#[test]
+fn a_runtime_match_on_an_owned_value_with_a_tag_is_allowed() {
+    let mut s = Setup::new();
+    let o = s.b.written(Written::None, "o", s.opt_ty);
+    let h = s.b.written(Written::None, "h", s.heap);
+    // match o { none { keep(h) } some(value) { join(value, h) } }
+    let scrutinee = var(&mut s.b, 1, 3);
+    let h_here = var(&mut s.b, 0, 4);
+    let none_body = call(&mut s.b, s.keep, &[h_here]);
+    let value = var(&mut s.b, 0, 5);
+    let h_here = var(&mut s.b, 1, 6);
+    let some_body = call(&mut s.b, s.join, &[value, h_here]);
+    let body = match_at(
+        &mut s.b,
+        35,
+        scrutinee,
+        Some(s.opt),
+        s.heap,
+        &[
+            Case {
+                ctor: Some(s.none),
+                names: &[],
+                body: none_body,
+            },
+            Case {
+                ctor: Some(s.some),
+                names: &["value"],
+                body: some_body,
+            },
+        ],
+        None,
+    );
+    let body = s.b.lam(&[o, h], body);
     let mut run = Run::of(s);
     assert_eq!(run.errors(body), Vec::new());
 }

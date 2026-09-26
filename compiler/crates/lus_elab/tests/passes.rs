@@ -288,7 +288,6 @@ fn a_group_runs_after_the_definitions_it_calls() {
 const LIBRARY: &[&str] = &["std/prelude.lus", "std/machine.lus"];
 
 #[test]
-#[ignore = "LATER: E2"]
 fn the_library_says_which_of_its_definitions_are_erased() {
     let made = with_big_stack(erased_table);
     snapshot(&repo_root().join("compiler/tests/check/erased.txt"), &made);

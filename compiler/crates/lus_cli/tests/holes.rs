@@ -87,8 +87,8 @@ const LATER: &[&str] = &[
     "a_measure_that_two_candidates_miss",             // E4
     "a_no_size_of_a_type_stuck_on_an_axiom_value",    // E3a
     "a_record_nested_in_itself_has_a_size",           // E3a
-    "an_axiom_whose_parameter_has_a_size",            // K2b
-    "an_axiom_whose_result_has_a_size",               // K2b
+    "an_axiom_whose_parameter_has_a_size",            // ME1a, ME1b
+    "an_axiom_whose_result_has_a_size",               // ME1a, ME1b
     "an_equality_at_a_dependent_position",            // E3a
     "an_equality_that_needs_a_lemma",                 // E3a
     "an_equation_a_cast_cannot_prove",                // E3a

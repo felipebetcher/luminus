@@ -184,7 +184,7 @@ codes! {
     CANNOT_PROVE_THAT_IT_ENDS = 5005, "cannot prove that it ends";
     /// A `0 function` declaration written to run, whose runtime binder or
     /// result has a size.
-    AXIOM_HANDLES_A_VALUE_WITH_A_SIZE = 6001, "a `0 function` written to run handles a value with a size";
+    ZERO_FUNCTION_HANDLES_A_VALUE_WITH_A_SIZE = 6001, "a `0 function` written to run handles a value with a size";
     /// A binder that stays at runtime and whose type has no layout.
     RUNTIME_BINDER_HAS_NO_LAYOUT = 6002, "a runtime binder has no layout";
     /// A definition whose call to itself asks for an instance that holds the

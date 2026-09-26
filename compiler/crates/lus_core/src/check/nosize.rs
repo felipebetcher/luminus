@@ -658,8 +658,9 @@ impl Matcher {
 
 /// Rule 1: a declared type has a size when it is in the backend's table,
 /// `u64` and `Ptr`, and none otherwise (`lang.md` 2.2, 3.3). `Str` is not in
-/// it: its bytes have no size of their own, and a lend of it has one. A
-/// definition that is stuck never unfolds, so nothing of it can be read.
+/// it: it has no size of its own, and its bytes are held behind a lend or a
+/// `Ptr`. A definition that is stuck never unfolds, so nothing of it can be
+/// read.
 fn declared(cx: &Cx, id: GlobalId) -> Result<NoSize, CoreError> {
     let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
     Ok(match decl.kind {

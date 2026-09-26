@@ -1,8 +1,8 @@
-error[LUS3003]: `NoSize` fails: `u64` has a size: `u64` is declared with `extern`
+error[LUS3003]: `NoSize` fails: `u64` has a size: `u64` is in the backend's table
  --> compiler/tests/holes/fail/no_size_of_an_extern_type/main.lus:8:21
   |
 8 | flat: NoSize(u64) = _;   //~ ERROR LUS3003
   |                     ^
   = type: u64
-  = reason: `u64` is declared with `extern`
+  = reason: `u64` is in the backend's table
 1 error

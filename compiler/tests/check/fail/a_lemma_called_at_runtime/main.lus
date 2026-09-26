@@ -1,17 +1,13 @@
-// `twice` is written `0 function`, so it is erased whatever its result and has
-// no code (lang.md 1.3, lang.md 2.2). `use` takes a function value that runs,
-// and a function value is a code address, so handing it `twice` in a runtime
-// position is LUS4002: a `0 function` has no address. `bad` answers a `u64`,
-// so it runs and the error is reported. The marker is on the mention.
-
-use = function (f: function (n: u64) -> u64, x: u64) -> u64 {
-    f(n = x)
-};
+// `twice` is written `0 function`, so it produces no code (lang.md 2.2). Its
+// runtime binder `n` is a `u64`, which has a size, so it may stand in erased
+// positions only, as a lemma does, and it is erased (lang.md 1.2). `bad`
+// answers a `u64`, so it runs, and its call of `twice` in runtime code is
+// LUS4002. The marker is on the call.
 
 twice = 0 function (n: u64) -> u64 {
     n
 };
 
 bad = function (x: u64) -> u64 {
-    use(f = twice, x)   //~ ERROR LUS4002
+    twice(x)   //~ ERROR LUS4002
 };
