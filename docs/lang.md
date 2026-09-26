@@ -3509,7 +3509,8 @@ every erased definition:
   a variable of the program mentions an erased value the layout cannot
   depend on, so two instances that differ only there are one. A binder
   whose type is of class `0` once the instance is known is erased there,
-  and a runtime use of it in the generic body is nothing. From `main`
+  and a runtime use of it in the generic body is refused at that instance
+  (LUS6008, the paragraph below). From `main`
   outwards: `main` is `function (host: ref Host)`, with no value, and
   anything else is an error (LUS6005). It is the C `main` of the program:
   the lend of a token has no leaf, so it receives nothing, and it returns
@@ -3667,7 +3668,8 @@ binder has the presence its class gives there. A body that matches on,
 reads or stores a binder that the instance erases is refused at that
 instance, naming the definition, the argument and the binder: give the
 type parameter the class `*` or `1`, or match on a type with a tag.
-`Option(Lt(i, n))` has no tag; `Maybe(Lt(i, n))` has one.
+`Option(Lt(i, n))` has no tag; `Maybe(Lt(i, n))` has one. The error is
+LUS6008.
 
 ## 6. System library
 
@@ -3858,6 +3860,7 @@ has keeps its row, marked retired, with what it was.
 | LUS6005 | `main` has the wrong type | Its type, and the one it has to have: `function (host: ref Host)`, with no value. |
 | LUS6006 | an `extern` symbol has two C types | The two declarations, or the two instances of one generic `extern`, and the C types each gives the symbol. A `0 function` and an instruction of the backend's table are no symbols. |
 | LUS6007 | retired | Was "a function value with captures is stored or returned". A function value is a code address (section 5). |
+| LUS6008 | an instance erases a binder the generic body reads or matches on | The definition, the argument and the binder: "give `T` the class `*` or `1`, or match on a type with a tag". |
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
 | LUS9001 | this compiler cannot check this yet | What is not built. The row goes away when the compiler is complete. |
 | LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. |
