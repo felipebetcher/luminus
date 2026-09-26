@@ -17,7 +17,7 @@ use std::rc::Rc;
 use lus_core::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, JoinId, LetId, Lvl, MatchId};
 use lus_core::ids::{Origin, TelescopeId, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, FixKind, PiClass, Range, SortClass, Term, Unfold};
+use lus_core::term::{Binder, FixKind, PiClass, Range, SortClass, Term, Unfold, Written};
 
 use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf, whnf_term};
 use crate::level::Level;
@@ -48,6 +48,22 @@ pub enum Position {
     Erased,
 }
 
+/// How a local stands to the rule of closed terms (`lang.md` 2.15): whether
+/// it is a runtime variable, which the argument of a key may not mention.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Closedness {
+    /// By the class of its type: a runtime variable unless the type is of
+    /// class `0`. A parameter, a loop state.
+    ByType,
+    /// Never a runtime variable: a key, a binder written `0`, or the name a
+    /// local function calls itself by, which is a code address.
+    Closed,
+    /// Closed when this term, read among the locals below this level, is: a
+    /// binding of that value, which is transparent (`lang.md` 2.7), or a name
+    /// a pattern binds from that scrutinee.
+    As(TermId, Lvl),
+}
+
 /// The locals in scope, the first bound first, and the kind of position the
 /// walk stands in. A local's de Bruijn level is its place in the list.
 #[derive(Clone, Debug, Default)]
@@ -57,6 +73,9 @@ pub struct Context {
     /// variable of its level. Terms under this context evaluate in it.
     env: Env,
     position: Position,
+    /// How each local stands to the rule of closed terms, the first bound
+    /// first.
+    closedness: Vec<Closedness>,
 }
 
 impl Context {
@@ -73,11 +92,46 @@ impl Context {
         };
         let mut locals = self.locals.clone();
         locals.push(Rc::new(local));
+        let mut closedness = self.closedness.clone();
+        closedness.push(Closedness::ByType);
         Context {
             locals,
             env: self.env.push(value),
             position: self.position,
+            closedness,
         }
+    }
+
+    /// This context with one more local, bound last, that stands to the rule
+    /// of closed terms as `closedness` says.
+    pub fn push_as(&self, local: Local, closedness: Closedness) -> Self {
+        let mut cx = self.push(local);
+        if let Some(last) = cx.closedness.last_mut() {
+            *last = closedness;
+        }
+        cx
+    }
+
+    /// How the local at `lvl` stands to the rule of closed terms. A level out
+    /// of scope is read by its type, which then refuses it.
+    pub fn closedness(&self, lvl: Lvl) -> Closedness {
+        self.closedness
+            .get(lvl.0 as usize)
+            .copied()
+            .unwrap_or(Closedness::ByType)
+    }
+
+    /// This context, with each of its locals standing to the rule of closed
+    /// terms as the one at the same level of `other` does: what a context
+    /// read again under new definitions keeps.
+    pub fn closedness_of(&self, other: &Context) -> Self {
+        let mut cx = self.clone();
+        for (at, closedness) in cx.closedness.iter_mut().enumerate() {
+            if let Some(&found) = other.closedness.get(at) {
+                *closedness = found;
+            }
+        }
+        cx
     }
 
     /// How many locals are in scope: the level the next one gets.
@@ -423,10 +477,17 @@ fn open_telescope(
             &ty,
             place(kernel, binder.ty),
         )?;
-        inner = inner.push(Local {
+        // A key and a ghost are no runtime variables (`lang.md` 2.15).
+        let closedness = if binder.key || binder.written == Written::Ghost {
+            Closedness::Closed
+        } else {
+            Closedness::ByType
+        };
+        let local = Local {
             ty,
             definition: None,
-        });
+        };
+        inner = inner.push_as(local, closedness);
     }
     Ok((inner, levels))
 }
@@ -595,8 +656,20 @@ fn app_type(
     let mut values = Vec::with_capacity(args.len());
     for (binder, &arg) in list.iter().zip(args) {
         let expected = binder_type(kernel, telescope, binder, &values)?;
-        let class = class::counting(kernel, cx, binder.written, &expected)?;
+        // A key is erased at the call: nothing is passed, and the value is
+        // chosen (`lang.md` 2.15).
+        let class = if binder.key {
+            Class::Zero
+        } else {
+            class::counting(kernel, cx, binder.written, &expected)?
+        };
         check(kernel, &cx.under(class), arg, &expected)?;
+        // What a key is given in code that runs is closed (`lang.md` 2.3,
+        // 2.15). In a type or a proof every variable counts `0`, and `const`
+        // is not looked at there.
+        if binder.key && cx.position() == Position::Runtime && !is_closed(kernel, cx, arg)? {
+            return Err(kernel.refuse_at(arg, Why::Key));
+        }
         values.push(eval(kernel, cx.env(), arg)?);
     }
     if let Some(id) = hole {
@@ -620,10 +693,13 @@ fn let_type(kernel: &mut Kernel, cx: &Context, id: LetId, at: Origin) -> Result<
     let class = binding_scale(kernel, cx, data.written, &ty, data.value)?;
     check(kernel, &cx.under(class), data.value, &ty)?;
     let value = eval(kernel, cx.env(), data.value)?;
-    let inner = cx.push(Local {
+    let local = Local {
         ty,
         definition: Some(value),
-    });
+    };
+    // A binding is transparent, so a name bound to a closed term is closed
+    // (`lang.md` 2.7, 2.15).
+    let inner = cx.push_as(local, Closedness::As(data.value, cx.depth()));
     type_of(kernel, &inner, data.body)
 }
 
@@ -705,6 +781,60 @@ pub(crate) fn may_not_end(kernel: &Kernel, term: TermId) -> bool {
         }
     }
     false
+}
+
+/// True when `term`, in `cx`, is closed: it mentions no runtime variable
+/// (`lang.md` 2.15). A local of class `0`, a key, a ghost, and the name of a
+/// local function are none; a binding is closed when its value is, and a name
+/// a pattern binds when its scrutinee is. The parts of a decided hole are
+/// closed on their own. A term the store does not hold is not closed.
+pub fn is_closed(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool, Refusal> {
+    let store = kernel.store;
+    let signature = kernel.signature;
+    // Each entry is a term, how many locals of `cx` it stands among, and how
+    // many binders of its own are around it. The walk keeps its own list, so
+    // a deep term costs no stack.
+    let mut todo: Vec<(TermId, Lvl, u32)> = vec![(term, cx.depth(), 0)];
+    let mut read: std::collections::BTreeSet<Lvl> = std::collections::BTreeSet::new();
+    while let Some((at, depth, under)) = todo.pop() {
+        let Some(node) = store.term(at) else {
+            return Ok(false);
+        };
+        if let Term::Var(ix) = node {
+            let Some(outer) = ix.0.checked_sub(under) else {
+                continue;
+            };
+            let Some(lvl) = Lvl::of_index(depth, Ix(outer)) else {
+                return Err(kernel.refuse_at(at, Why::Malformed));
+            };
+            if !read.insert(lvl) {
+                continue;
+            }
+            match cx.closedness(lvl) {
+                Closedness::Closed => {}
+                Closedness::As(value, below) => todo.push((value, below, 0)),
+                Closedness::ByType => {
+                    let Some(local) = cx.at_level(lvl) else {
+                        return Err(kernel.refuse_at(at, Why::Malformed));
+                    };
+                    let ty = local.ty.clone();
+                    if class::class_of(kernel, cx, &ty)? != class::Class4::Zero {
+                        return Ok(false);
+                    }
+                }
+            }
+            continue;
+        }
+        let Some(parts) = ending::parts(store, signature, node) else {
+            return Ok(false);
+        };
+        for part in parts {
+            if part.edge != ending::Edge::Closed {
+                todo.push((part.term, depth, under.saturating_add(part.under)));
+            }
+        }
+    }
+    Ok(true)
 }
 
 /// A tuple: its type term is a type whose normal form is a tuple type of as
@@ -1092,10 +1222,17 @@ fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<
         PiClass::Computed,
     ));
     let result = eval(kernel, inner.env(), data.result)?;
-    let body_cx = inner.push(Local {
+    // A local function captures no runtime variable (`lang.md` 2.5), so its
+    // name is a code address; a loop's name stands for the loop running.
+    let closedness = match data.kind {
+        FixKind::Function => Closedness::Closed,
+        FixKind::Loop => Closedness::ByType,
+    };
+    let local = Local {
         ty: pi.clone(),
         definition: None,
-    });
+    };
+    let body_cx = inner.push_as(local, closedness);
     check(kernel, &body_cx, data.body, &result)?;
     if data.unfold == Unfold::Opaque {
         let global = kernel.global;

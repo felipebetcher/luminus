@@ -980,7 +980,12 @@ impl<'k, 'a> Walk<'k, 'a> {
         let mut classes = Vec::with_capacity(args.len());
         for (binder, &arg) in list.iter().zip(args) {
             let ty = binder_type(self.kernel, telescope, binder, &values)?;
-            classes.push(self.counting(&scope.typing, binder, &ty)?);
+            // A key is erased at the call (`lang.md` 2.15).
+            classes.push(if binder.key {
+                Class::Zero
+            } else {
+                self.counting(&scope.typing, binder, &ty)?
+            });
             values.push(eval(self.kernel, scope.typing.env(), arg)?);
         }
         Ok(classes)

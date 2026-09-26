@@ -14,7 +14,7 @@ use lus_core::term::{BranchData, MatchData, Term};
 use num_bigint::BigUint;
 
 use crate::eval::{self, binders, ctor_shape, enter, eval, fresh, leave, whnf};
-use crate::typing::{self, Context, Local};
+use crate::typing::{self, Closedness, Context, Local};
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
@@ -238,10 +238,12 @@ fn ctor_branch(
         let ty = eval(kernel, &env.extend(before), binder.ty)?;
         let ty = eval::substitute(kernel, &ty, &map)?;
         let lvl = Lvl(depth.0.saturating_add(count(at_field)));
-        inner = inner.push(Local {
+        let local = Local {
             ty,
             definition: map.get(&lvl).cloned(),
-        });
+        };
+        // A pattern on a closed value binds closed names (`lang.md` 2.15).
+        inner = inner.push_as(local, Closedness::As(data.scrutinee, depth));
     }
     typing::check(kernel, &inner, branch.body, &expected)
 }
@@ -282,10 +284,11 @@ fn tuple_match(
         let before = fields.get(..at_field).unwrap_or(&[]);
         let ty = eval::binder_type(kernel, telescope, binder, before)?;
         let ty = eval::substitute(kernel, &ty, &map)?;
-        inner = inner.push(Local {
+        let local = Local {
             ty,
             definition: None,
-        });
+        };
+        inner = inner.push_as(local, Closedness::As(data.scrutinee, depth));
     }
     typing::check(kernel, &inner, branch.body, &expected)
 }
@@ -361,7 +364,7 @@ fn refine(
         };
         refined = refined.push(Local { ty, definition });
     }
-    Ok(refined)
+    Ok(refined.closedness_of(cx))
 }
 
 // ---- the unification ------------------------------------------------------------

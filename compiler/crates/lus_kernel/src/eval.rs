@@ -1,7 +1,9 @@
 //! Evaluation: a term under an environment becomes a value, and a value
 //! becomes its weak head normal form. Evaluation is structural; a call of a
 //! transparent global or `Fix` unfolds, a `match` on a constructor or a `Nat`
-//! literal takes its branch, and everything else is stuck.
+//! literal takes its branch, a machine extern of `machine.lus` on literals
+//! reduces to the value its equation names (`lang.md` 2.15), and everything
+//! else is stuck.
 //!
 //! `eval` never unfolds a global or a `Fix`: a call of one is kept as a head
 //! and a spine, and `whnf` unfolds it when its head matters. So conversion
@@ -819,7 +821,8 @@ pub fn whnf(kernel: &mut Kernel, value: &Value) -> Result<Value, Refusal> {
 }
 
 /// True when `whnf` could change the head of `value`: a call of a transparent
-/// global with a body, a call of a builtin that a literal rule computes, or a
+/// global with a body, a call of a builtin that a literal rule computes or of
+/// a machine extern that has an equation, or a
 /// transparent `Fix` that is called or is a loop with no binder. Conversion
 /// never calls two such values different without unfolding them.
 pub fn reducible(kernel: &Kernel, value: &Value) -> bool {
@@ -828,6 +831,9 @@ pub fn reducible(kernel: &Kernel, value: &Value) -> bool {
             unfoldable(kernel, *id)
                 || (literal_arity(kernel, *id).is_some()
                     && matches!(spine.first(), Some(Elim::App(_))))
+                || (machine(kernel, *id).is_some()
+                    && matches!(spine.first(), Some(Elim::App(_)))
+                    && !opaque_proof(spine.get(1..).unwrap_or(&[])))
         }
         ValueKind::Fix(id, _, spine) => {
             kernel
@@ -868,7 +874,9 @@ fn unfold_head(kernel: &mut Kernel, value: Value) -> Result<Value, Refusal> {
     loop {
         let next = match value.kind() {
             ValueKind::Global(id, spine) => {
-                if let Some(computed) = literal_rule(kernel, *id, spine)? {
+                if let Some(computed) = machine_rule(kernel, *id, spine)? {
+                    computed
+                } else if let Some(computed) = literal_rule(kernel, *id, spine)? {
                     computed
                 } else {
                     match unfold_global(kernel, *id, spine)? {
@@ -1115,6 +1123,378 @@ fn constant(kernel: &Kernel, id: GlobalId, spine: &[Elim]) -> bool {
         _ => false,
     };
     bare && unfoldable(kernel, id)
+}
+
+// ---- the equations of the machine externs ------------------------------------
+
+/// The externs of `machine.lus` that reduce on literals to the value their
+/// equation names (`lang.md` 2.11, 2.15). Every other extern has no equation
+/// and never reduces.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Machine {
+    /// `add_u64(a, b, no_overflow)`: the sum and `.Refl`.
+    Add,
+    /// `sub_u64(a, b, no_underflow)`: the difference and `.Refl`.
+    Sub,
+    /// `half_u64(x)`: the half and `.Refl`.
+    Half,
+    /// `succ_u64(x, no_overflow)`: the next number and `.Refl`.
+    Succ,
+    /// `lt_u64(a, b)`: `.Yes` or `.No`.
+    Lt,
+    /// `eq_u64(a, b)`: `.Yes` or `.No`.
+    Eq,
+    /// `add_u64_checked(a, b)`: `.Ok` of the sum and `.Refl`, or `.Error`.
+    AddChecked,
+}
+
+impl Machine {
+    /// How many arguments a call gives, and how many of the first ones are
+    /// machine integers. The rest are proofs, which the equation never reads.
+    fn arity(self) -> (usize, usize) {
+        match self {
+            Machine::Add | Machine::Sub => (3, 2),
+            Machine::Half => (1, 1),
+            Machine::Succ => (2, 1),
+            Machine::Lt | Machine::Eq | Machine::AddChecked => (2, 2),
+        }
+    }
+}
+
+/// The field a proof in an equation's value stands at: past every field a
+/// type can have. The proof is the call itself with this projection waiting
+/// on it, which no rule reduces, so it is opaque, and two proofs of one call
+/// on the same literals are equal.
+pub const OPAQUE_PROOF: u32 = u32::MAX;
+
+/// Which machine extern this global is, when the library named it.
+pub fn machine(kernel: &Kernel, id: GlobalId) -> Option<Machine> {
+    let builtins = kernel.signature.builtins();
+    let known = [
+        (builtins.add_u64, Machine::Add),
+        (builtins.sub_u64, Machine::Sub),
+        (builtins.half_u64, Machine::Half),
+        (builtins.lt_u64, Machine::Lt),
+        (builtins.eq_u64, Machine::Eq),
+    ];
+    known
+        .iter()
+        .find(|(global, _)| *global == Some(id))
+        .map(|&(_, which)| which)
+}
+
+/// True when a spine, after the call of a machine extern, starts with the
+/// projection of its opaque proof.
+fn opaque_proof(rest: &[Elim]) -> bool {
+    matches!(rest.first(), Some(Elim::Proj(OPAQUE_PROOF)))
+}
+
+/// A call of a machine extern whose integers read as literals, reduced to the
+/// value its equation names, with the rest of the spine run on it. `None`
+/// when the global is no such extern, or the call has no equation that
+/// applies: an integer that is not a literal, or a precondition that the
+/// literals break.
+fn machine_rule(
+    kernel: &mut Kernel,
+    id: GlobalId,
+    spine: &[Elim],
+) -> Result<Option<Value>, Refusal> {
+    let Some(which) = machine(kernel, id) else {
+        return Ok(None);
+    };
+    let Some((Elim::App(args), rest)) = spine.split_first() else {
+        return Ok(None);
+    };
+    if opaque_proof(rest) {
+        return Ok(None);
+    }
+    let Some(value) = equation(kernel, which, id, args)? else {
+        return Ok(None);
+    };
+    step(kernel, Origin::CHECKER)?;
+    replay(kernel, value, rest, Origin::CHECKER).map(Some)
+}
+
+/// The value the equation of the machine extern `id`, which is `which`,
+/// names on `args` (`lang.md` 2.15), or `None` when an integer does not read
+/// as a literal or the literals break the precondition, which only an
+/// impossible branch can give.
+///
+/// The value is built from the extern's own result type at the arguments,
+/// so it is of that type by construction: `.Refl` has the parameters its
+/// type asks for, and it is built only when its sides convert. `.Yes` is the
+/// constructor of the decision whose field is the proposition itself, and
+/// `.Ok` the one of the result whose field is a pair; the other constructor
+/// of each is the other answer. Whether a call reduces is read off
+/// signatures, never off a body.
+pub fn equation(
+    kernel: &mut Kernel,
+    which: Machine,
+    id: GlobalId,
+    args: &[Value],
+) -> Result<Option<Value>, Refusal> {
+    let (arity, numbers) = which.arity();
+    if args.len() != arity {
+        return Ok(None);
+    }
+    let mut literals = Vec::with_capacity(numbers);
+    for arg in args.iter().take(numbers) {
+        match closed_u64(kernel, arg)? {
+            Some(number) => literals.push(number),
+            None => return Ok(None),
+        }
+    }
+    let Some(result) = result_type(kernel, id, args)? else {
+        return Ok(None);
+    };
+    let proof = || {
+        Value::new(ValueKind::Global(
+            id,
+            vec![Elim::App(args.to_vec()), Elim::Proj(OPAQUE_PROOF)],
+        ))
+    };
+    match (which, literals.as_slice()) {
+        (Machine::Add, [a, b]) => match a.checked_add(*b) {
+            Some(sum) => refl_pair(kernel, &result, sum),
+            None => Ok(None),
+        },
+        (Machine::Sub, [a, b]) => match a.checked_sub(*b) {
+            Some(diff) => refl_pair(kernel, &result, diff),
+            None => Ok(None),
+        },
+        (Machine::Half, [x]) => refl_pair(kernel, &result, x >> 1),
+        (Machine::Succ, [x]) => match x.checked_add(1) {
+            Some(next) => refl_pair(kernel, &result, next),
+            None => Ok(None),
+        },
+        (Machine::Lt, [a, b]) => decide(kernel, &result, a < b, proof()),
+        (Machine::Eq, [a, b]) => decide(kernel, &result, a == b, proof()),
+        (Machine::AddChecked, [a, b]) => checked(kernel, &result, a.checked_add(*b), proof()),
+        _ => Ok(None),
+    }
+}
+
+/// The result type of the extern `id` at `args`, in weak head normal form, or
+/// `None` when its type is not a function of that many binders.
+fn result_type(
+    kernel: &mut Kernel,
+    id: GlobalId,
+    args: &[Value],
+) -> Result<Option<Value>, Refusal> {
+    let Some(decl) = kernel.signature.global(id) else {
+        return Ok(None);
+    };
+    let ty = eval(kernel, &Env::new(), decl.ty)?;
+    let ty = whnf(kernel, &ty)?;
+    let ValueKind::Pi(telescope, closure, _) = ty.kind() else {
+        return Ok(None);
+    };
+    if binders(kernel, telescope, Origin::CHECKER)?.len() != args.len() {
+        return Ok(None);
+    }
+    let result = open(kernel, closure, args, Origin::CHECKER)?;
+    whnf(kernel, &result).map(Some)
+}
+
+/// The pair of `number` and `.Refl`, when `ty` is a tuple type of two fields
+/// whose second, at `number`, is an equality whose sides convert.
+fn refl_pair(kernel: &mut Kernel, ty: &Value, number: u64) -> Result<Option<Value>, Refusal> {
+    let ValueKind::TupleTy(telescope, _) = ty.kind() else {
+        return Ok(None);
+    };
+    let list = binders(kernel, telescope, Origin::CHECKER)?;
+    let [_, second] = list.as_slice() else {
+        return Ok(None);
+    };
+    let first = Value::new(ValueKind::U64(number));
+    let equality = binder_type(kernel, telescope, second, std::slice::from_ref(&first))?;
+    let equality = whnf(kernel, &equality)?;
+    Ok(refl_of(kernel, &equality)?.map(|refl| Value::new(ValueKind::Tuple(vec![first, refl]))))
+}
+
+/// `.Refl` of the equality `ty`, when `ty` is the prelude's `Eq` and its one
+/// constructor, at the parameters of `ty`, has the indices of `ty`: the sides
+/// convert.
+fn refl_of(kernel: &mut Kernel, ty: &Value) -> Result<Option<Value>, Refusal> {
+    let ValueKind::TypeCon(eq, args) = ty.kind() else {
+        return Ok(None);
+    };
+    if kernel.signature.builtins().eq != Some(*eq) {
+        return Ok(None);
+    }
+    let Some(decl) = kernel.signature.type_con(*eq) else {
+        return Ok(None);
+    };
+    let &[refl] = decl.ctors.as_slice() else {
+        return Ok(None);
+    };
+    let params = kernel.store.telescope_len(decl.params) as usize;
+    let Some(ctor) = kernel.signature.ctor(refl).copied() else {
+        return Ok(None);
+    };
+    if kernel.store.telescope_len(ctor.fields) != 0 {
+        return Ok(None);
+    }
+    let (Some(taken), Some(indices)) = (args.get(..params), args.get(params..)) else {
+        return Ok(None);
+    };
+    let wanted = kernel.store.terms(ctor.result_indices);
+    if wanted.len() != indices.len() {
+        return Ok(None);
+    }
+    let env = Env::new().extend(taken);
+    for (&index, given) in wanted.iter().zip(indices) {
+        let index = eval(kernel, &env, index)?;
+        if !crate::conv::conv(kernel, Lvl(0), &index, given)? {
+            return Ok(None);
+        }
+    }
+    Ok(Some(Value::new(ValueKind::Ctor(refl, taken.to_vec()))))
+}
+
+/// One constructor of one field, with the type of that field at the
+/// parameters, in weak head normal form.
+type Answer = (CtorId, Value);
+
+/// A type former of two constructors of one field each and no index, applied
+/// in `ty`: its parameters as given, and each constructor with its field's
+/// type at them.
+fn two_answers(
+    kernel: &mut Kernel,
+    ty: &Value,
+) -> Result<Option<(Vec<Value>, Answer, Answer)>, Refusal> {
+    let ValueKind::TypeCon(former, args) = ty.kind() else {
+        return Ok(None);
+    };
+    let Some(decl) = kernel.signature.type_con(*former) else {
+        return Ok(None);
+    };
+    let params = kernel.store.telescope_len(decl.params) as usize;
+    let indices = kernel.store.telescope_len(decl.indices);
+    let (&[one, other], 0) = (decl.ctors.as_slice(), indices) else {
+        return Ok(None);
+    };
+    let Some(taken) = args.get(..params) else {
+        return Ok(None);
+    };
+    let env = Env::new().extend(taken);
+    let mut answers = Vec::with_capacity(2);
+    for ctor in [one, other] {
+        let field = kernel
+            .signature
+            .ctor(ctor)
+            .and_then(|decl| kernel.store.telescope(decl.fields))
+            .and_then(|list| match list {
+                [field] => Some(*field),
+                _ => None,
+            });
+        let Some(field) = field else {
+            return Ok(None);
+        };
+        let field_ty = eval(kernel, &env, field.ty)?;
+        answers.push((ctor, whnf(kernel, &field_ty)?));
+    }
+    let mut answers = answers.into_iter();
+    match (answers.next(), answers.next()) {
+        (Some(first), Some(second)) => Ok(Some((taken.to_vec(), first, second))),
+        _ => Ok(None),
+    }
+}
+
+/// `.Yes(proof)` when `holds`, `.No(proof)` otherwise, of the decision `ty`:
+/// `.Yes` is the constructor whose field is the proposition, the one
+/// parameter of `ty`.
+fn decide(
+    kernel: &mut Kernel,
+    ty: &Value,
+    holds: bool,
+    proof: Value,
+) -> Result<Option<Value>, Refusal> {
+    let Some((params, first, second)) = two_answers(kernel, ty)? else {
+        return Ok(None);
+    };
+    let [proposition] = params.as_slice() else {
+        return Ok(None);
+    };
+    let first_says = crate::conv::conv(kernel, Lvl(0), &first.1, proposition)?;
+    let second_says = crate::conv::conv(kernel, Lvl(0), &second.1, proposition)?;
+    let (yes, no) = match (first_says, second_says) {
+        (true, false) => (first.0, second.0),
+        (false, true) => (second.0, first.0),
+        _ => return Ok(None),
+    };
+    let ctor = if holds { yes } else { no };
+    let mut all = params;
+    all.push(proof);
+    Ok(Some(Value::new(ValueKind::Ctor(ctor, all))))
+}
+
+/// `.Ok((sum, .Refl))` when the sum fits, `.Error(proof)` otherwise, of the
+/// result `ty`: `.Ok` is the constructor whose field is a pair.
+fn checked(
+    kernel: &mut Kernel,
+    ty: &Value,
+    sum: Option<u64>,
+    proof: Value,
+) -> Result<Option<Value>, Refusal> {
+    let Some((params, first, second)) = two_answers(kernel, ty)? else {
+        return Ok(None);
+    };
+    let pair = |value: &Value| matches!(value.kind(), ValueKind::TupleTy(..));
+    let (ok, error) = match (pair(&first.1), pair(&second.1)) {
+        (true, false) => (first, second.0),
+        (false, true) => (second, first.0),
+        _ => return Ok(None),
+    };
+    let (ctor, field) = match sum {
+        Some(sum) => match refl_pair(kernel, &ok.1, sum)? {
+            Some(value) => (ok.0, value),
+            None => return Ok(None),
+        },
+        None => (error, proof),
+    };
+    let mut all = params;
+    all.push(field);
+    Ok(Some(Value::new(ValueKind::Ctor(ctor, all))))
+}
+
+// ---- for the strict evaluator -----------------------------------------------------
+
+/// Runs `run` with a count of steps of its own, from zero, and puts the count
+/// that was running back after it. The strict evaluator counts its steps
+/// against its own limit and calls the rules of this module for single
+/// steps, which would otherwise add up to one count across its whole run.
+pub(crate) fn apart<'a, T>(
+    kernel: &mut Kernel<'a>,
+    run: impl FnOnce(&mut Kernel<'a>) -> Result<T, Refusal>,
+) -> Result<T, Refusal> {
+    let (steps, busy) = (kernel.cache.steps, kernel.cache.busy);
+    kernel.cache.busy = 0;
+    begin(kernel);
+    let done = run(kernel);
+    kernel.cache.steps = steps;
+    kernel.cache.busy = busy;
+    done
+}
+
+/// A call of `add`, `sub`, `half` or `nat` on arguments that read as closed
+/// numbers, computed in binary, or `None` when the global is none of those or
+/// an argument does not read so (`lang.md` 2.11).
+pub(crate) fn literal_call(
+    kernel: &mut Kernel,
+    id: GlobalId,
+    args: &[Value],
+) -> Result<Option<Value>, Refusal> {
+    let Some(which) = builtin(kernel, id) else {
+        return Ok(None);
+    };
+    Ok(compute(kernel, which, args)?.map(|number| Value::new(ValueKind::Nat(number))))
+}
+
+/// True when a literal rule computes calls of this global: `add`, `sub`,
+/// `half` or `nat`.
+pub(crate) fn is_literal_builtin(kernel: &Kernel, id: GlobalId) -> bool {
+    builtin(kernel, id).is_some()
 }
 
 #[cfg(test)]

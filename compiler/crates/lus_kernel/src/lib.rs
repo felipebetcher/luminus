@@ -20,6 +20,7 @@ pub mod marks;
 pub mod matching;
 pub mod positivity;
 pub mod size;
+pub mod strict;
 pub mod typing;
 pub mod value;
 
@@ -123,6 +124,9 @@ pub enum Why {
     /// A lambda or a local function mentions at runtime a variable of class
     /// `1` or `*` bound outside it (`lang.md` 2.5).
     Capture,
+    /// A key is given, at a call that runs, a term that mentions a runtime
+    /// variable (`lang.md` 2.3, 2.15).
+    Key,
 }
 
 impl fmt::Display for Why {
@@ -152,6 +156,7 @@ impl fmt::Display for Why {
             }
             Why::Class => "a class written on a type does not fit the type",
             Why::Capture => "a function mentions a runtime variable from outside it",
+            Why::Key => "a key is given a term that is not closed",
         };
         out.write_str(text)
     }
@@ -549,6 +554,7 @@ mod tests {
             Why::Erased,
             Why::Class,
             Why::Capture,
+            Why::Key,
         ];
         let mut counted = 0;
         for why in &all {
@@ -574,10 +580,11 @@ mod tests {
                 | Why::ErasedMatch
                 | Why::Erased
                 | Why::Class
-                | Why::Capture => 1,
+                | Why::Capture
+                | Why::Key => 1,
             };
         }
-        assert_eq!(counted, 22);
+        assert_eq!(counted, 23);
         all
     }
 
