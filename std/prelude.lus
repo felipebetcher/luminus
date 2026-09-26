@@ -73,8 +73,8 @@ pub cong = function (
 // runtime code. It compiles to `value`.
 pub cast = function (
     T: Type,
-    from: T,
-    to: T,
+    from: 0 T,
+    to: 0 T,
     Family: function (x: T) -> Type,
     value: Family(from),
     eq: Eq(from, to),
