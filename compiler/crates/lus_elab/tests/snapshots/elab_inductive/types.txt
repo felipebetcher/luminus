@@ -5,13 +5,31 @@ Empty = Empty
 Nat : Type
 Nat = Nat
 Eq : function (T: Type, left: T, right: T) -> Type
+roles Eq(T implicit, left positional, right positional)
 Eq = function (T: Type, left: T, right: T) { Eq(T, left, right); }
 Le : function (m: Nat, n: Nat) -> Type
+roles Le(m positional, n positional)
 Le = function (m: Nat, n: Nat) { Le(m, n); }
 Option : function (T: Type) -> Type
+roles Option(T positional)
 Option = function (T: Type) { Option(T); }
 List : function (T: Type) -> Type
+roles List(T positional)
 List = function (T: Type) { List(T); }
 Vec : function (T: Type, n: Nat) -> Type
+roles Vec(T positional, n positional)
 Vec = function (T: Type, n: Nat) { Vec(T, n); }
-axiom add : function (* a: Nat, * b: Nat) -> Nat
+extern add : function (a: Nat, b: Nat) -> Nat
+roles add(a positional, b positional)
+roles Unit.Unit()
+roles Nat.Zero()
+roles Nat.Succ(pred positional)
+roles Eq.Refl()
+roles Le.LeRefl()
+roles Le.LeStep(k implicit, rest positional)
+roles Option.None()
+roles Option.Some(value named)
+roles List.Nil()
+roles List.Cons(head named, tail named)
+roles Vec.VNil()
+roles Vec.VCons(k implicit, head named, tail named)

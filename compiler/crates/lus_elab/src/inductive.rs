@@ -39,7 +39,7 @@ use crate::call::{Binders, match_arguments};
 use crate::ctx::{CtorInfo, Ctx, Position, SelfFunction, TypeInfo};
 use crate::error::{Elab, ElabError};
 use crate::expr::infer;
-use crate::function::{elab_binder, plain_prefix_error};
+use crate::function::{elab_binder, elab_binder_waiting, plain_prefix_error};
 use crate::items::ItemRef;
 use crate::roles::{self, Callee, Entry};
 use crate::top::{self, Builtin};
@@ -76,6 +76,9 @@ struct Made {
     args: Vec<TermId>,
     /// Where the default of each field is written, when it has one.
     defaults: Vec<Option<Loc>>,
+    /// The first error a default of a field gave, which waits for the roles
+    /// (`lang.md` 2.3).
+    pending: Option<ElabError>,
 }
 
 /// `type Self(params) { ctors }`: the type former, its constructors, and the
@@ -152,7 +155,10 @@ fn type_def(
         );
         Some(global)
     } else {
-        None
+        // A definition declared ahead, `T: 1 Type;`, names itself by that
+        // global: a field that mentions `T` is the recursive occurrence, and
+        // the global gets its body here, before the class is read through it.
+        item.and_then(|_| ctx.definition().and_then(|definition| definition.global))
     };
     // Which of the declared parameters stay parameters, and which are indices
     // Only the parameters are in scope in a constructor, because
@@ -200,6 +206,11 @@ fn type_def(
     declared_class(ctx, expr, type_con, class)?;
     let defaults: Vec<Vec<Option<Loc>>> = made.iter().map(|one| one.defaults.clone()).collect();
     roles::constructor_roles(ctx, type_con, &defaults)?;
+    // A default that failed is reported once no field's role is the error
+    // first.
+    if let Some(error) = made.into_iter().find_map(|one| one.pending) {
+        return Err(error);
+    }
     let is_pub = item.is_some_and(|item| item_is_pub(ctx, item));
     let module = ctx.module();
     builtins(ctx, type_con, &ctors);
@@ -260,10 +271,12 @@ fn constructor(
     let outer = ctx.locals_len();
     let mut fields = Vec::with_capacity(written.len());
     let mut defaults = Vec::with_capacity(written.len());
+    let mut pending = None;
     for binder in &written {
         // The level of a type is at least the level of every field
         // (`lang.md` 1.4).
-        let made = elab_binder(ctx, binder, Some(level))?;
+        let mut made = elab_binder_waiting(ctx, binder, Some(level))?;
+        pending = pending.or(made.pending.take());
         let mark = made.mark();
         ctx.push_bound(
             Some(binder.name.sym),
@@ -289,6 +302,7 @@ fn constructor(
         field_count,
         args,
         defaults,
+        pending,
     })
 }
 
@@ -626,31 +640,31 @@ fn item_is_pub(ctx: &Ctx, item: ItemRef) -> bool {
         .is_some_and(|found| found.is_pub)
 }
 
-/// Fills `Builtins` for `Nat`, `Acc` and `CellState` and their constructors
-/// (`lang.md` 2.11, 2.8 and 2.10).
+/// Fills `Builtins` for `Nat`, `Acc` and `Cell` and their constructors
+/// (`lang.md` 2.11, 2.8 and 2.10), by the names the prelude writes them with.
 ///
 /// `top::note_builtin` reads the name of the definition, which is the name of
-/// the type; a constructor has no definition of its own, so its arm can never
-/// fire and the constructors are set here, behind the same test: the type
-/// former this run made is the builtin type.
+/// the type; a constructor has no definition of its own, so the constructors
+/// are set here, behind the same test: the type former this run made is the
+/// builtin type.
 fn builtins(ctx: &mut Ctx, type_con: TypeConId, ctors: &[CtorInfo]) {
     top::note_builtin(ctx, Builtin::Type(type_con));
     let known = *ctx.cx().signature().builtins();
     let of_nat = known.nat == Some(type_con);
     let of_acc = known.acc_type == Some(type_con);
-    let of_cell_state = known.cell_state == Some(type_con);
-    if !of_nat && !of_acc && !of_cell_state {
+    let of_cell = known.cell == Some(type_con) || known.cell_state == Some(type_con);
+    if !of_nat && !of_acc && !of_cell {
         return;
     }
     for ctor in ctors {
         let text = ctx.text(ctor.sym).to_string();
         let builtins = ctx.cx_mut().signature_mut().builtins_mut();
-        match (text.as_str(), of_nat, of_acc) {
-            ("zero", true, _) => builtins.zero = Some(ctor.ctor),
-            ("succ", true, _) => builtins.succ = Some(ctor.ctor),
-            ("acc", _, true) => builtins.acc = Some(ctor.ctor),
-            ("uninit", false, false) => builtins.uninit = Some(ctor.ctor),
-            ("init", false, false) => builtins.init = Some(ctor.ctor),
+        match (text.as_str(), of_nat, of_acc, of_cell) {
+            ("Zero", true, _, _) => builtins.zero = Some(ctor.ctor),
+            ("Succ", true, _, _) => builtins.succ = Some(ctor.ctor),
+            ("Acc", _, true, _) => builtins.acc = Some(ctor.ctor),
+            ("Uninit", _, _, true) => builtins.uninit = Some(ctor.ctor),
+            ("Init", _, _, true) => builtins.init = Some(ctor.ctor),
             _ => {}
         }
     }

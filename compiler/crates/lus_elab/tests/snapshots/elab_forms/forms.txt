@@ -1,11 +1,14 @@
-axiom sized : tuple self (* len: Nat, 1 items: Vec(Nat, self.len))
-both : tuple (* first: Nat, * second: Nat)
+extern sized : 0 (len: Nat, items: Vec(Nat, len))
+both : (first: u64, second: u64)
 both = (one, one)
 v : Vec(Nat, sized.len)
 v = sized.items
-head : Nat
-head = { _: tuple (* first: Nat, * second: Nat) = pair(one); _.first; }
-f : function (T: Type, 1 x: T) -> T
-f = function (T: Type, 1 x: T) { x; }
-n : Nat
-n = { g: function (1 a: Nat) -> Nat = function g(1 a: Nat) -> Nat { g(a); }; g(one); }
+head : function (a: u64) -> u64
+roles head(a named)
+head = function (a: u64) { { _: (first: u64, second: u64) = pair(a); _.first; }; }
+f : function (T: * Type, x: T) -> T
+roles f(T implicit, x named)
+f = function (T: * Type, x: T) { x; }
+g : function (a: u64) -> u64
+roles g(a named)
+g = function (a: u64) { { h: function (a'1: u64) -> u64 = function h(a'1: u64) -> u64 { h(a'1); }; h(a); }; }

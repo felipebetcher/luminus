@@ -12,7 +12,7 @@ use lus_core::check::CheckInfo;
 use lus_core::class::{Class4, Locals, class_of, fits};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{PiClass, SortClass};
+use lus_core::term::{PiClass, SortClass, Written};
 use lus_core::value::{Env, Head, Value};
 use lus_core::zonk::{zonk, zonk_type_con};
 use lus_diag::codes;
@@ -422,7 +422,7 @@ fn define(
     if expected.is_none()
         && let Some(written) = declared
     {
-        let ty = a_type(ctx, written)?;
+        let ty = definition_type(ctx, written)?;
         let global = ctx.declare_item(item, name, ty, GlobalKind::Def);
         ctx.set_definition_global(global);
         expected = Some(crate::expr::global_type(ctx, global)?);
@@ -464,10 +464,11 @@ fn define(
     Ok(())
 }
 
-/// Checks by class every argument the definition gave to a binder of type
-/// `c Type`, now that its holes are decided: `T: * Type` takes a type of
-/// class `*`, `T: 1 Type` one of class `1` or `*`, `T: 0 Type` one of class
-/// `0` (`lang.md` 1.3). A `Ptr(T, static)` takes a `T` of class `*`
+/// Checks by class every type the definition put where a sort with a class
+/// is expected, an argument given to a binder of type `c Type` or any other
+/// place, now that its holes are decided: `* Type` takes a type of class `*`,
+/// `1 Type` one of class `1` or `*` or not known, `0 Type` one of class `0`
+/// (`lang.md` 1.3). A `Ptr(T, static)` takes a `T` of class `*`
 /// (`lang.md` 2.10). A mismatch is LUS2019.
 fn check_classes(ctx: &mut Ctx) -> Elab<()> {
     let static_region = ctx.cx().signature().builtins().static_region;
@@ -502,9 +503,7 @@ fn check_classes(ctx: &mut Ctx) -> Elab<()> {
                 "a static cell is shared by every mention, so `{text}` has to be of class `*`, and it is of class `{found}`"
             )
         } else {
-            format!(
-                "`{text}` is of class `{found}`, and this binder takes a type of `{wanted} Type`"
-            )
+            format!("`{text}` is of class `{found}`, and a type of `{wanted} Type` stands here")
         };
         return Err(ElabError::of(
             Diagnostic::new(codes::CLASS_ARGUMENT_DOES_NOT_FIT, check.loc, message)
@@ -623,6 +622,27 @@ fn elaborate_value(
     }
 }
 
+/// The declared type of a top-level definition, and the mark at its head
+/// (`lang.md` 1.2): `1` makes a value of class `1`, which the top level has
+/// none of (LUS2031, `lang.md` 2.2), and a ghost has no place in the
+/// signature yet.
+fn definition_type(ctx: &mut Ctx, written: ExprId) -> Elab<TermId> {
+    let (ty, mark) = function::binding_type(ctx, written)?;
+    match mark {
+        Written::None => Ok(ty),
+        Written::Once => {
+            let value = ctx.eval(ty)?;
+            let loc = ctx.definition_loc();
+            Err(value_of_class_one(ctx, &value, loc))
+        }
+        Written::Ghost => Err(ElabError::not_implemented(
+            ctx.expr_loc(written),
+            "a ghost top-level definition",
+            "E1a",
+        )),
+    }
+}
+
 /// An expression that has to be a type: its own type is `Type` at a level of
 /// its own.
 fn a_type(ctx: &mut Ctx, ty: ExprId) -> Elab<TermId> {
@@ -661,8 +681,6 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
     let builtins = ctx.cx_mut().signature_mut().builtins_mut();
     match (module.as_str(), name.as_str(), what) {
         ("std.prelude", "Nat", Builtin::Type(id)) => builtins.nat = Some(id),
-        ("std.prelude", "zero", Builtin::Ctor(id)) => builtins.zero = Some(id),
-        ("std.prelude", "succ", Builtin::Ctor(id)) => builtins.succ = Some(id),
         ("std.prelude", "add", Builtin::Global(id)) => builtins.add = Some(id),
         ("std.prelude", "sub", Builtin::Global(id)) => builtins.sub = Some(id),
         ("std.prelude", "half", Builtin::Global(id)) => builtins.half = Some(id),
@@ -695,7 +713,7 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         // The type of a string literal (`lang.md` 2.11).
         ("std.effects", "Str", Builtin::Global(id)) => builtins.str_type = Some(id),
         // The token `main` takes and gives back (`lang.md` 5).
-        ("std.effects", "World", Builtin::Global(id)) => builtins.host = Some(id),
+        ("std.effects", "Host", Builtin::Global(id)) => builtins.host = Some(id),
         // The type of what gives no value.
         ("std.prelude", "Unit", Builtin::Type(id)) => builtins.unit = Some(id),
         // A record in memory is its fields in memory, and these are the two
@@ -703,6 +721,13 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.memory", "Ptr", Builtin::Global(id)) => builtins.ptr = Some(id),
         // The region whose pointers are copyable (`lang.md` 2.10).
         ("std.memory", "static", Builtin::Global(id)) => builtins.static_region = Some(id),
+        ("std.memory", "heap", Builtin::Global(id)) => builtins.heap = Some(id),
+        ("std.memory", "stack", Builtin::Global(id)) => builtins.stack = Some(id),
+        ("std.memory", "array_len", Builtin::Global(id)) => builtins.array_len = Some(id),
+        // The content of a cell and of an array (`lang.md` 2.10).
+        ("std.prelude", "Cell", Builtin::Type(id)) => builtins.cell = Some(id),
+        ("std.prelude", "cells", Builtin::Global(id)) => builtins.cells = Some(id),
+        ("std.prelude", "Place", Builtin::Global(id)) => builtins.place = Some(id),
         ("std.memory", "CellPerm", Builtin::Global(id)) => builtins.cell_perm = Some(id),
         ("std.memory", "CellState", Builtin::Type(id)) => builtins.cell_state = Some(id),
         ("std.memory", "ArrayPerm", Builtin::Global(id)) => builtins.array_perm = Some(id),

@@ -7,8 +7,9 @@
 //! is where it is answered once.
 
 use lus_core::class::Class4;
+use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
-use lus_core::ids::{GlobalId, LevelId, Mark, Name, TelescopeId, TermId, TypeConId};
+use lus_core::ids::{GlobalId, LevelId, Lvl, Mark, Name, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::signature::{GlobalDecl, GlobalKind};
 use lus_core::term::{Binder, PiClass, Role, SortClass, Term, Unfold, Written};
 use lus_core::value::{Env, Head, Value};
@@ -238,7 +239,7 @@ pub fn signature_of_class(
     let was = ctx.set_position(Position::Erased);
     let made = binders_and_result(ctx, expr, &list, data.result, level, written);
     ctx.set_position(was);
-    let (mut binders, entries, locals, result, result_ty, class) = made?;
+    let (mut binders, entries, locals, result, result_ty, class, pending) = made?;
     let callee = match class {
         PiClass::Zero => Callee::Erased,
         PiClass::Runs => Callee::Runtime,
@@ -246,6 +247,9 @@ pub fn signature_of_class(
     };
     let found = roles::findable(ctx, &binders, &[result]);
     roles::assign(ctx, callee, &mut binders, &entries, &found)?;
+    if let Some(error) = pending {
+        return Err(error);
+    }
     let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
     let pi = ctx.add(Term::Pi(telescope, result, class), origin);
     Ok(FunctionSignature {
@@ -260,8 +264,8 @@ pub fn signature_of_class(
 }
 
 /// What [`binders_and_result`] gives: the binders, what their roles are read
-/// from, the binders as locals, the result and its value, and the class of
-/// the function type.
+/// from, the binders as locals, the result and its value, the class of the
+/// function type, and the first error of a default.
 type Signed = (
     Vec<Binder>,
     Vec<Entry>,
@@ -269,6 +273,7 @@ type Signed = (
     TermId,
     Value,
     PiClass,
+    Option<ElabError>,
 );
 
 /// The binders of a signature, each pushed as it is read, and the result.
@@ -285,8 +290,10 @@ fn binders_and_result(
     let mut entries = Vec::with_capacity(list.len());
     let mut locals = Vec::with_capacity(list.len());
     let mut writes = false;
+    let mut pending = None;
     for binder in list {
-        let made = elab_binder(ctx, binder, Some(level))?;
+        let mut made = elab_binder_waiting(ctx, binder, Some(level))?;
+        pending = pending.or(made.pending.take());
         writes = writes || made.writes;
         let name = made.binder.name;
         let mark = made.mark();
@@ -315,7 +322,7 @@ fn binders_and_result(
         PiClass::Computed if writes => PiClass::Runs,
         other => other,
     };
-    Ok((binders, entries, locals, result, result_ty, class))
+    Ok((binders, entries, locals, result, result_ty, class, pending))
 }
 
 /// Brings the binders of a signature back into scope, as they were.
@@ -392,16 +399,18 @@ pub struct MadeBinder {
     pub entry: Entry,
     /// True when its type is a `mut` lend: the function writes, so it runs.
     pub writes: bool,
+    /// The error its default gave, which waits for the role: a default on a
+    /// binder the call cannot leave out is that error first (`lang.md` 2.3).
+    pub pending: Option<ElabError>,
 }
 
 impl MadeBinder {
-    /// The mark the context keeps for the binder: the class it counts at.
+    /// The mark the context keeps for the binder: what is written on it. The
+    /// type of an unknown made under the binder carries it, and a written
+    /// `1` stands only on a type of class `*` (`lang.md` 1.2), so the class
+    /// itself is never put there.
     pub fn mark(&self) -> Mark {
-        match self.entry.class {
-            Class4::Zero => Mark::Erased,
-            Class4::Many => Mark::Many,
-            Class4::One | Class4::Unknown => Mark::One,
-        }
+        self.binder.written.to_mark()
     }
 }
 
@@ -410,6 +419,20 @@ impl MadeBinder {
 /// scope and it is not pushed. `within` is the level of the whole, which the
 /// binder's type is at most.
 pub fn elab_binder(
+    ctx: &mut Ctx,
+    written: &AstBinder,
+    within: Option<LevelId>,
+) -> Elab<MadeBinder> {
+    let mut made = elab_binder_waiting(ctx, written, within)?;
+    match made.pending.take() {
+        Some(error) => Err(error),
+        None => Ok(made),
+    }
+}
+
+/// The same, with the error of the default kept in [`MadeBinder::pending`]
+/// for the caller to give once the roles are known.
+pub fn elab_binder_waiting(
     ctx: &mut Ctx,
     written: &AstBinder,
     within: Option<LevelId>,
@@ -429,7 +452,7 @@ pub fn elab_binder(
     let class = roles::class_here(ctx, &value)?;
     let written_mark = mark_on(ctx, &prefix, &value, class)?;
     if let Some(key) = prefix.key
-        && holds_a_cell(ctx, &value, 0, &mut Vec::new())?
+        && holds_a_cell(ctx, &value)?
     {
         return Err(prefix_error(
             ctx,
@@ -439,12 +462,23 @@ pub fn elab_binder(
             "a cell is allocated, never known",
         ));
     }
-    let (default, default_at) = match written.default {
-        Some(default) => (
-            Some(elab_default(ctx, default, &value)?),
-            Some(ctx.expr_loc(default)),
-        ),
-        None => (None, None),
+    let (default, default_at, pending) = match written.default {
+        Some(default) => {
+            let at = Some(ctx.expr_loc(default));
+            let locals = ctx.locals_len();
+            let position = ctx.position();
+            match elab_default(ctx, default, &value) {
+                Ok(term) => (Some(term), at, None),
+                Err(error) => {
+                    // What the failed default left in scope goes, so the
+                    // binders after it are read where they stand.
+                    ctx.truncate_locals(locals);
+                    ctx.set_position(position);
+                    (None, at, Some(error))
+                }
+            }
+        }
+        None => (None, None, None),
     };
     let name = ctx.name(written.name.sym);
     let binder = Binder {
@@ -466,7 +500,46 @@ pub fn elab_binder(
             ty: value,
         },
         writes: matches!(prefix.lend, Some((true, _))),
+        pending,
     })
+}
+
+/// The declared type of a binding, of a block or of the top level, and the
+/// mark written at its head (`lang.md` 1.2): `x: 0 Option(Heap) = e;` is a
+/// ghost, `1` before a type of class `*` counts the value once, and `*` fits
+/// no type of a value. `const`, a lend and a mark inside the type are the
+/// type's own and are elaborated with it.
+pub fn binding_type(ctx: &mut Ctx, declared: ExprId) -> Elab<(TermId, Written)> {
+    let Some(ast) = ctx.ast() else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let prefix = match *ast.expr(declared) {
+        Expr::Marked { mark, inner } if !is_class_form(ast, mark, inner) => Prefix {
+            mark: Some((mark, declared)),
+            lend: None,
+            key: None,
+            ty: inner,
+        },
+        _ => Prefix {
+            mark: None,
+            lend: None,
+            key: None,
+            ty: declared,
+        },
+    };
+    before_the_type(ctx, &prefix)?;
+    let level = ctx.fresh_level();
+    let was = ctx.set_position(Position::Erased);
+    let ty = check(ctx, prefix.ty, &Value::Sort(level, SortClass::Any));
+    ctx.set_position(was);
+    let ty = ty?;
+    if prefix.mark.is_none() {
+        return Ok((ty, Written::None));
+    }
+    let value = ctx.eval(ty)?;
+    let class = roles::class_here(ctx, &value)?;
+    let written = mark_on(ctx, &prefix, &value, class)?;
+    Ok((ty, written))
 }
 
 /// The errors of the prefixes that the type itself has no part in
@@ -488,10 +561,13 @@ fn before_the_type(ctx: &mut Ctx, prefix: &Prefix) -> Elab<()> {
     let Some((mark, at)) = prefix.mark else {
         return Ok(());
     };
-    if prefix.lend.is_some() {
+    if let Some((writes, _)) = prefix.lend {
         let why = match mark {
             AstMark::Zero => return Ok(()),
-            AstMark::One => "a lend is used once already: the `1` says nothing",
+            // `1 ref T` counts a copyable lend once, as `1 u64` counts a
+            // `u64` (`lang.md` 4.6).
+            AstMark::One if !writes => return Ok(()),
+            AstMark::One => "a `mut` lend is used once already: the `1` says nothing",
             AstMark::Many => "a lend is `*` by itself or cannot be",
         };
         return Err(plain_prefix_error(ctx, at, why));
@@ -574,7 +650,26 @@ pub fn plain_prefix_error(ctx: &Ctx, at: ExprId, why: &str) -> ElabError {
 /// Whether a type is a `Ptr` or holds one in a field, through its
 /// constructors and its tuple fields (`lang.md` 2.15): a cell is allocated,
 /// so no key names one.
-fn holds_a_cell(ctx: &mut Ctx, ty: &Value, rec: u32, seen: &mut Vec<TypeConId>) -> Elab<bool> {
+fn holds_a_cell(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
+    let depth = ctx.depth().0;
+    holds_a_cell_at(ctx, ty, depth, 0, &mut Vec::new())
+}
+
+/// An instance of a type former the walk of [`holds_a_cell`] went into
+/// already: the former and its arguments.
+type Instance = (TypeConId, Vec<Value>);
+
+/// The walk of [`holds_a_cell`]. `depth` is the first level no variable of
+/// `ty` has: the fields of a constructor are opened from there. A former is
+/// gone into once for each instance, since one instance may hold a `Ptr` that
+/// another does not: `Option(u64)` and `Option(Ptr(u64))`.
+fn holds_a_cell_at(
+    ctx: &mut Ctx,
+    ty: &Value,
+    depth: u32,
+    rec: u32,
+    seen: &mut Vec<Instance>,
+) -> Elab<bool> {
     if rec >= MAX_WALK {
         return Ok(false);
     }
@@ -583,19 +678,20 @@ fn holds_a_cell(ctx: &mut Ctx, ty: &Value, rec: u32, seen: &mut Vec<TypeConId>) 
     match ctx.force(ty)? {
         Value::Rigid(Head::Global(global), _) => Ok(Some(global) == ptr),
         Value::TupleTy(closure, _) => {
-            let (_, types) = roles::open(ctx, &closure.env, closure.telescope, &[])?;
+            let (types, depth) = open_from(ctx, &closure.env, closure.telescope, depth)?;
             for field in &types {
-                if holds_a_cell(ctx, field, next, seen)? {
+                if holds_a_cell_at(ctx, field, depth, next, seen)? {
                     return Ok(true);
                 }
             }
             Ok(false)
         }
         Value::TypeCon(type_con, args) => {
-            if seen.contains(&type_con) {
+            let args: Vec<Value> = args.iter().cloned().collect();
+            if seen_already(ctx, seen, type_con, &args, depth)? {
                 return Ok(false);
             }
-            seen.push(type_con);
+            seen.push((type_con, args.clone()));
             let Some(decl) = ctx.cx().signature().type_con(type_con) else {
                 return Ok(false);
             };
@@ -605,9 +701,9 @@ fn holds_a_cell(ctx: &mut Ctx, ty: &Value, rec: u32, seen: &mut Vec<TypeConId>) 
                 let Some(fields) = ctx.cx().signature().ctor(ctor).map(|found| found.fields) else {
                     continue;
                 };
-                let (_, types) = roles::open(ctx, &env, fields, &[])?;
+                let (types, depth) = open_from(ctx, &env, fields, depth)?;
                 for field in &types {
-                    if holds_a_cell(ctx, field, next, seen)? {
+                    if holds_a_cell_at(ctx, field, depth, next, seen)? {
                         return Ok(true);
                     }
                 }
@@ -616,6 +712,59 @@ fn holds_a_cell(ctx: &mut Ctx, ty: &Value, rec: u32, seen: &mut Vec<TypeConId>) 
         }
         _ => Ok(false),
     }
+}
+
+/// Whether the walk went into this instance of the former already: the same
+/// former at arguments that convert, with no unknown solved.
+fn seen_already(
+    ctx: &mut Ctx,
+    seen: &[Instance],
+    type_con: TypeConId,
+    args: &[Value],
+    depth: u32,
+) -> Elab<bool> {
+    let at = ConvAt {
+        depth: Lvl(depth),
+        mode: ConvMode::Full,
+        origin: Origin::CHECKER,
+    };
+    for (former, earlier) in seen {
+        if *former != type_con || earlier.len() != args.len() {
+            continue;
+        }
+        let mut same = true;
+        for (one, two) in earlier.iter().zip(args) {
+            let (cx, levels) = ctx.core_mut();
+            if !convert(cx, levels, at, one, two, &mut NoSolving)?.is_equal() {
+                same = false;
+                break;
+            }
+        }
+        if same {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The types of a telescope under `env`, each binder a fresh variable from
+/// level `depth` on, and the first level left free after them.
+fn open_from(ctx: &Ctx, env: &Env, telescope: TelescopeId, depth: u32) -> Elab<(Vec<Value>, u32)> {
+    let binders = ctx
+        .cx()
+        .store()
+        .telescope(telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let mut env = env.clone();
+    let mut types = Vec::with_capacity(binders.len());
+    let mut level = depth;
+    for binder in &binders {
+        types.push(ctx.eval_in(&env, binder.ty)?);
+        env = env.push(Value::var(Lvl(level)));
+        level = level.saturating_add(1);
+    }
+    Ok((types, level))
 }
 
 /// A default, elaborated under the binders before it (`lang.md` 2.3). Its

@@ -13,7 +13,7 @@
 //! a `match`, which `pattern.rs` builds.
 
 use lus_core::ids::{Name, Origin, TermId, TypeConId};
-use lus_core::term::{LetData, SortClass, Term, Written};
+use lus_core::term::{LetData, Term, Written};
 use lus_core::value::Value;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -322,7 +322,7 @@ fn one_statement(
                 crate::names::bind_module(ctx, pat, value, target)?;
                 return statements(ctx, block, rest, tail, expected);
             }
-            let (scrutinee, scrutinee_ty) = binding(ctx, ty, value)?;
+            let (scrutinee, scrutinee_ty, written) = binding(ctx, ty, value)?;
             binding_of_no_value(ctx, value, &scrutinee_ty)?;
             // `v.f = e;` rebinds a field and opens the record (`lang.md` 2.10).
             // With an `else` it is a `match` like any other pattern, and the
@@ -339,6 +339,14 @@ fn one_statement(
                 Pat::Name(name) if exits.is_none() => Some(name),
                 _ => None,
             };
+            if name.is_none() && written != Written::None {
+                let loc = ctx.loc(origin);
+                return Err(ElabError::not_implemented(
+                    loc,
+                    "a mark on a pattern binding",
+                    "E3a",
+                ));
+            }
             let Some(bound) = name else {
                 // Any other pattern, and any `else`, is a `match` around the
                 // rest of the block.
@@ -358,7 +366,9 @@ fn one_statement(
             let made = ctx.eval(scrutinee)?;
             ctx.push_defined(Some(bound.sym), text, scrutinee_ty, made);
             let body = statements(ctx, block, rest, tail, expected)?;
-            Ok(binding_term(ctx, text, ty, scrutinee, body, origin))
+            Ok(binding_term(
+                ctx, text, ty, written, scrutinee, body, origin,
+            ))
         }
         // A statement is never the value of its block: that is the tail
         // (`lang.md` 2.1).
@@ -369,7 +379,15 @@ fn one_statement(
             let name = ctx.no_name();
             ctx.push_defined(None, name, ty, made);
             let body = statements(ctx, block, rest, tail, expected)?;
-            Ok(binding_term(ctx, name, ty_term, term, body, origin))
+            Ok(binding_term(
+                ctx,
+                name,
+                ty_term,
+                Written::None,
+                term,
+                body,
+                origin,
+            ))
         }
         // The parser leaves nothing else in a block, and a file it could not
         // read is not checked.
@@ -388,6 +406,7 @@ fn binding_term(
     ctx: &mut Ctx,
     name: Name,
     ty: TermId,
+    written: Written,
     value: TermId,
     body: TermId,
     origin: Origin,
@@ -395,7 +414,7 @@ fn binding_term(
     let id = ctx.cx_mut().store_mut().add_let(LetData {
         name,
         ty,
-        written: Written::None,
+        written,
         twin_of: None,
         value,
         body,
@@ -403,17 +422,24 @@ fn binding_term(
     ctx.add(Term::Let(id), origin)
 }
 
-/// The value of a binding and its type: with a declared type the type comes
-/// first and the value is checked against it.
-fn binding(ctx: &mut Ctx, ty: Option<ExprId>, value: ExprId) -> Elab<(TermId, Value)> {
+/// The value of a binding, its type and the mark written on it: with a
+/// declared type the type comes first and the value is checked against it.
+/// The value of a ghost binding is not in the running program (`lang.md`
+/// 1.2).
+fn binding(ctx: &mut Ctx, ty: Option<ExprId>, value: ExprId) -> Elab<(TermId, Value, Written)> {
     let Some(declared) = ty else {
-        return infer(ctx, value);
+        let (term, ty) = infer(ctx, value)?;
+        return Ok((term, ty, Written::None));
     };
-    let level = ctx.fresh_level();
-    let was = ctx.set_position(Position::Erased);
-    let ty = check(ctx, declared, &Value::Sort(level, SortClass::Any));
-    ctx.set_position(was);
-    let ty = ctx.eval(ty?)?;
-    let term = check(ctx, value, &ty)?;
-    Ok((term, ty))
+    let (ty, written) = crate::function::binding_type(ctx, declared)?;
+    let ty = ctx.eval(ty)?;
+    let was = match written {
+        Written::Ghost => Some(ctx.set_position(Position::Erased)),
+        _ => None,
+    };
+    let term = check(ctx, value, &ty);
+    if let Some(was) = was {
+        ctx.set_position(was);
+    }
+    Ok((term?, ty, written))
 }

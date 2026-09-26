@@ -389,7 +389,7 @@ fn a_branch_the_indices_rule_out_is_unreachable() {
     let out = main(source);
     assert_eq!(out.codes(), vec!["LUS2003"]);
     // The index is shown as the program wrote it, not as `up` unfolds.
-    assert_eq!(out.field("indices"), vec!["up(n)", "Zero"]);
+    assert_eq!(out.field("indices"), vec!["up(n)", "0"]);
     assert_eq!(out.line(source), 3);
 }
 
@@ -411,7 +411,6 @@ fn a_match_on_an_impossible_proof_needs_no_branch_at_all() {
 /// (`lang.md` 2.6), so `0` rules out both constructors of `Le` as `.Zero`
 /// does above.
 #[test]
-#[ignore = "LATER: E1a-b"]
 fn a_closed_number_in_an_index_counts_as_a_constructor() {
     let out = main(
         "f = function (n: Nat, p: Le(up(n), 0)) -> Nat {\n\
@@ -471,7 +470,7 @@ fn a_nil_branch_on_a_vector_of_succ_is_unreachable() {
                   };\n";
     let out = main(source);
     assert_eq!(out.codes(), vec!["LUS2003"]);
-    assert_eq!(out.field("indices"), vec!["Zero", "up(n)"]);
+    assert_eq!(out.field("indices"), vec!["0", "up(n)"]);
     assert_eq!(out.line(source), 3);
 }
 

@@ -18,7 +18,7 @@ use lus_syntax::intern::Symbol;
 
 use crate::block;
 use crate::call;
-use crate::ctx::{Ctx, DeferredCast};
+use crate::ctx::{ClassCheck, Ctx, DeferredCast};
 use crate::equal_types::{self, Cast};
 use crate::error::{CastFailure, Elab, ElabError};
 use crate::function::{self, SelfAs};
@@ -34,7 +34,37 @@ use crate::tuple;
 use crate::unify::Mismatch;
 
 /// Elaborates an expression against the type its place asks for.
+///
+/// A type checked against a sort with a class is noted, to be checked by
+/// class once the holes of the definition are decided (`lang.md` 1.3): a
+/// type of class `1` is no member of `0 Type`, wherever it stands.
 pub fn check(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
+    let term = check_form(ctx, expr, expected)?;
+    if let Value::Sort(_, sort) = ctx.force(expected)?
+        && sort != SortClass::Any
+    {
+        let loc = ctx.expr_loc(expr);
+        let types = ctx
+            .locals()
+            .iter()
+            .filter(|local| local.kind.binds())
+            .map(|local| local.ty.clone())
+            .collect();
+        let names = ctx.names().to_vec();
+        ctx.note_class_check(ClassCheck {
+            loc,
+            arg: term,
+            sort,
+            types,
+            names,
+            when_static: None,
+        });
+    }
+    Ok(term)
+}
+
+/// [`check`] by the form of the expression.
+fn check_form(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
     match ctx.expr(expr) {
         Expr::Hole => {
             let origin = ctx.origin_of_expr(expr);

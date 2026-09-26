@@ -9,7 +9,7 @@ use lus_core::check::typing::{Locals, type_of};
 use lus_core::error::CoreError;
 use lus_core::ids::{Lvl, Origin, TelescopeId, TermId};
 use lus_core::term::{Binder, Role, Term};
-use lus_core::value::{Closure, Env, Value};
+use lus_core::value::{Closure, Env, Head, Value};
 use lus_core::zonk::zonk;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -1009,7 +1009,9 @@ fn note_class_checks(
 /// check waits for the end of the definition with the rest.
 fn static_pointer(ctx: &mut Ctx, fun: TermId, matched: &Matched, origin: Origin) {
     let ptr = ctx.cx().signature().builtins().ptr;
-    let is_ptr = matches!(ctx.cx().store().term(fun), Some(Term::Global(id)) if Some(id) == ptr);
+    // The head is read through what it stands for: `Ptr = memory.Ptr;` is `Ptr`.
+    let head = ctx.eval(fun).and_then(|head| ctx.force(&head)).ok();
+    let is_ptr = matches!(head, Some(Value::Rigid(Head::Global(id), ref spine)) if Some(id) == ptr && spine.is_empty());
     if !is_ptr {
         return;
     }

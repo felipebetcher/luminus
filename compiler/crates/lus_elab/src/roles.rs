@@ -11,7 +11,7 @@
 use lus_core::class::{Class4, Locals, class_of};
 use lus_core::ids::{Class, Ix, TelescopeId, TermId, TypeConId};
 use lus_core::signature::GlobalDecl;
-use lus_core::term::{Binder, Role, Term, Written};
+use lus_core::term::{Binder, PiClass, Role, Term, Written};
 use lus_core::value::{Env, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -199,19 +199,21 @@ fn telescope_occurs(ctx: &Ctx, telescope: TelescopeId, target: u32, depth: u32) 
 }
 
 /// Whether a global is a type former unification sees through: a
-/// declaration with no body, or a definition whose body is a `type`.
+/// declaration with no body whose type ends in a sort, or a definition whose
+/// body is a `type` (`lang.md` 2.3). A declared function that gives a value,
+/// `nat(k)`, is no former, whether its body is to come or never comes.
 fn is_former(ctx: &Ctx, global: lus_core::ids::GlobalId, rec: u32) -> bool {
     if rec >= MAX_WALK {
         return false;
     }
     let signature = ctx.cx().signature();
-    let Some(GlobalDecl { body, .. }) = signature.global(global) else {
+    let Some(GlobalDecl { body, ty, .. }) = signature.global(global) else {
         return false;
     };
-    let Some(mut body) = *body else {
-        return true;
-    };
     let store = ctx.cx().store();
+    let Some(mut body) = *body else {
+        return ends_in_sort(ctx, *ty);
+    };
     if let Some(Term::Lam(_, inner)) = store.term(body) {
         body = inner;
     }
@@ -221,6 +223,21 @@ fn is_former(ctx: &Ctx, global: lus_core::ids::GlobalId, rec: u32) -> bool {
         Some(Term::Global(other)) => is_former(ctx, other, rec.saturating_add(1)),
         _ => false,
     }
+}
+
+/// Whether a type, read through the results of its function types, ends in
+/// a sort: the type of a type or of a type former.
+fn ends_in_sort(ctx: &Ctx, ty: TermId) -> bool {
+    let store = ctx.cx().store();
+    let mut at = ty;
+    for _ in 0..MAX_WALK {
+        match store.term(at) {
+            Some(Term::Sort(..)) => return true,
+            Some(Term::Pi(_, result, _)) => at = result,
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// The class of a type former at its own parameters: its declared class, or
@@ -343,7 +360,10 @@ pub fn constructor_roles(
         let mut entries = Vec::with_capacity(fields.len());
         let mut here_env = env.clone();
         let mut here_types = types.clone();
-        for (at, field) in fields.iter().enumerate() {
+        for (at, field) in fields.iter_mut().enumerate() {
+            // A function type in a field was read while its `Self` had no
+            // class yet: it is read again now that the type has one.
+            field.ty = function_type_again(ctx, field.ty, &here_env, &here_types, 0)?;
             let ty = ctx.eval_in(&here_env, field.ty)?;
             let class = class_of(ctx.cx(), Locals::Types(&here_types), &ty)?;
             entries.push(Entry {
@@ -365,6 +385,65 @@ pub fn constructor_roles(
         )?;
     }
     Ok(())
+}
+
+/// A function type written in a field, with the roles of its binders given
+/// again by the classes the type being declared has now. While the fields
+/// were read, the type's own former had no body, so a result `Self(..)` was
+/// stuck and counted as `1`; here the former has its declared class, or its
+/// structural one with each recursive occurrence starting at `0`
+/// (`lang.md` 2.3 and 2.4). Any other type is given back as it is.
+fn function_type_again(
+    ctx: &mut Ctx,
+    term: TermId,
+    env: &Env,
+    types: &[Value],
+    rec: u32,
+) -> Elab<TermId> {
+    if rec >= MAX_WALK {
+        return Ok(term);
+    }
+    let Some(Term::Pi(telescope, result, class)) = ctx.cx().store().term(term) else {
+        return Ok(term);
+    };
+    let mut binders = ctx
+        .cx()
+        .store()
+        .telescope(telescope)
+        .ok_or(lus_core::error::CoreError::BadId)?
+        .to_vec();
+    let mut env = env.clone();
+    let mut types = types.to_vec();
+    let mut entries = Vec::with_capacity(binders.len());
+    for binder in &mut binders {
+        binder.ty = function_type_again(ctx, binder.ty, &env, &types, rec.saturating_add(1))?;
+        let ty = ctx.eval_in(&env, binder.ty)?;
+        let of_binder = class_of(ctx.cx(), Locals::Types(&types), &ty)?;
+        let default_at = binder.default.map(|default| {
+            let origin = ctx.cx().store().origin(default).unwrap_or_default();
+            ctx.loc(origin)
+        });
+        entries.push(Entry {
+            class: effective(binder.written, of_binder),
+            default_at,
+            ty: ty.clone(),
+        });
+        env = env.push(Value::var(lus_core::ids::Lvl(to_u32(types.len()))));
+        types.push(ty);
+    }
+    let callee = match class {
+        PiClass::Zero => Callee::Erased,
+        PiClass::Runs => Callee::Runtime,
+        PiClass::Computed => {
+            let result_ty = ctx.eval_in(&env, result)?;
+            Callee::of_class(class_of(ctx.cx(), Locals::Types(&types), &result_ty)?)
+        }
+    };
+    let found = findable(ctx, &binders, &[result]);
+    assign(ctx, callee, &mut binders, &entries, &found)?;
+    let origin = ctx.cx().store().origin(term).unwrap_or_default();
+    let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
+    Ok(ctx.add(Term::Pi(telescope, result, class), origin))
 }
 
 /// A class as a message writes it.
