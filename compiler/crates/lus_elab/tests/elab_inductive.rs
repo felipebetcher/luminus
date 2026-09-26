@@ -511,7 +511,6 @@ fn two_types_may_share_a_constructor_name_and_the_expected_type_chooses() {
 }
 
 #[test]
-#[ignore = "LATER: E3a"]
 fn a_constructor_with_no_expected_type_is_ambiguous() {
     let out = run(&[
         ("lib/prelude.lus", ""),
@@ -526,7 +525,6 @@ fn a_constructor_with_no_expected_type_is_ambiguous() {
 }
 
 #[test]
-#[ignore = "LATER: E3a"]
 fn a_constructor_applied_with_no_expected_type_is_ambiguous_too() {
     let out = main("pub bad = .Some(value = .Zero);\n");
     assert_eq!(out.codes(), vec!["LUS2025"]);
@@ -551,7 +549,6 @@ fn a_type_with_no_parameters_that_is_called_is_no_function() {
 // ---- visibility ------------------------------------------------------------
 
 #[test]
-#[ignore = "LATER: E3a"]
 fn a_constructor_that_is_not_pub_is_not_seen_from_another_module() {
     let files = &[
         ("lib/prelude.lus", "pub Color = type { pub Red, Green };\n"),
@@ -565,10 +562,11 @@ fn a_constructor_that_is_not_pub_is_not_seen_from_another_module() {
         ("lib/prelude.lus", "pub Color = type { pub Red, Green };\n"),
         ("main.lus", "pub bad: Color = .Green;\n"),
     ]);
-    // A constructor nothing can see is a name that is not in scope, so the
-    // error names it and offers what is near.
-    assert_eq!(hidden.codes(), vec!["LUS1004"]);
+    // A constructor nothing can see here is no constructor of the type here,
+    // so the error names it with the ones that can be seen (`lang.md` 2.9).
+    assert_eq!(hidden.codes(), vec!["LUS2024"]);
     assert_eq!(hidden.field("name"), vec!["Green"]);
+    assert_eq!(hidden.field("constructors"), vec!["Red"]);
 }
 
 #[test]

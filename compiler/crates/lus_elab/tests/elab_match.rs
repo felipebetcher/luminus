@@ -249,7 +249,7 @@ fn a_scrutinee_that_is_a_call_is_bound_by_a_binding_first() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
     assert!(
-        body.contains("{ _: Nat = add(a, b); match _ as _'1 return Nat {"),
+        body.contains("{ add(a, b): Nat = add(a, b); match add(a, b) as _ return Nat {"),
         "{body}"
     );
 }
@@ -577,7 +577,7 @@ fn an_implicit_field_left_out_is_still_bound() {
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
-    assert!(body.contains("LeStep(rest, _: _) => m"), "{body}");
+    assert!(body.contains("LeStep(rest, p.k: p.k) => m"), "{body}");
 }
 
 #[test]
@@ -790,7 +790,7 @@ fn a_tuple_pattern_of_one_entry_binds_that_field_alone() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
     assert!(
-        body.contains("match u as _ return Heap { (g, _) => g, }"),
+        body.contains("match u as _ return Heap { (g, u.left) => g, }"),
         "{body}"
     );
     // `name = name` is allowed there, since `(got)` is no pattern.
@@ -1240,9 +1240,10 @@ fn a_wildcard_on_a_field_is_never_a_catch_all_of_one_constructor() {
 
 #[test]
 fn as_names_the_whole_value_the_pattern_takes_apart() {
+    // A use of the name is the value it names, written where the use stands.
     let out = on_nat(".Zero { .Zero }\n.Succ(p) as whole { whole }");
     assert!(out.codes().is_empty(), "{:?}", out.errors);
-    assert!(out.dump.contains("whole"), "{}", out.dump);
+    assert!(out.dump.contains("Succ(p) => Succ(p)"), "{}", out.dump);
     let out = typed(
         "f = function (c: Color) -> Color {\n    match c {\n        .Red { .Red }\n        _ as other { other }\n    }\n};\n",
     );
@@ -1266,7 +1267,7 @@ fn an_entry_of_a_runtime_value_not_written_as_asked_is_an_error() {
         ("value = _", "LUS2020", "leave it out"),
         ("value = value", "LUS2020", "write `value`"),
         ("_", "LUS2020", "name = pattern"),
-        ("v", "LUS2009", "`v` is not a field"),
+        ("v", "LUS2020", "write `value = v`"),
     ] {
         let out = on_option(&format!(".None {{ .Zero }}\n.Some({entry}) {{ .Zero }}"));
         assert_eq!(out.codes(), vec![code], "{entry}");
@@ -1340,4 +1341,454 @@ fn an_index_no_rule_settles_leaves_the_branch_required() {
     assert!(out.codes().is_empty(), "{:?}", out.errors);
     let out = typed(&format!("{text}        .IsZero {{ .Zero }}\n    }}\n}};\n"));
     assert_eq!(out.codes(), vec!["LUS2014"]);
+}
+
+// ---- refinement, the class of a pattern, and the messages -------------------
+
+/// `main.lus` over [`TYPES`] with the files of `extra` beside it, elaborated
+/// and then read by the passes, which report the usage errors.
+/// The prelude has `Unit` too, which a function with no result returns.
+fn checked_with(text: &str, extra: &[(&str, &str)]) -> elab_lib::Out {
+    let prelude = format!("{TYPES}pub Unit = * type {{ pub Unit }};\n");
+    let mut files = vec![("lib/prelude.lus", prelude.as_str()), ("main.lus", text)];
+    files.extend_from_slice(extra);
+    elab_lib::as_written(&files)
+}
+
+/// The same with no other file.
+fn checked(text: &str) -> elab_lib::Out {
+    checked_with(text, &[])
+}
+
+/// The code of every error, the elaborator's and then the passes'.
+fn all_codes(out: &elab_lib::Out) -> Vec<String> {
+    let mut codes = out.codes();
+    codes.extend(out.pass_codes());
+    codes
+}
+
+#[test]
+fn a_path_scrutinee_is_refined_in_the_expected_type() {
+    let out = typed(
+        "R = 0 type { pub R(len: Nat) };\n\
+         f = 0 function (v: R) -> Is(v.len) {\n\
+         \x20   match v.len {\n\
+         \x20       .Zero { .IsZero }\n\
+         \x20       .Succ(k) { .IsSucc(k = k) }\n\
+         \x20   }\n\
+         };\n",
+    );
+    assert!(out.codes().is_empty(), "{:?}", out.errors);
+}
+
+#[test]
+fn a_name_bound_to_a_value_is_refined_in_the_expected_type() {
+    let out = typed(
+        "f = 0 function (a: Nat, b: Nat) -> Nat {\n\
+         \x20   x = add(a, b);\n\
+         \x20   p: Is(x) = match x {\n\
+         \x20       .Zero { .IsZero }\n\
+         \x20       .Succ(k) { .IsSucc(k = k) }\n\
+         \x20   };\n\
+         \x20   .Zero\n\
+         };\n",
+    );
+    assert!(out.codes().is_empty(), "{:?}", out.errors);
+    // Refined, the branch is checked against its constructor.
+    let out = typed(
+        "f = 0 function (a: Nat, b: Nat) -> Nat {\n\
+         \x20   x = add(a, b);\n\
+         \x20   p: Is(x) = match x {\n\
+         \x20       .Zero { .IsSucc(k = .Zero) }\n\
+         \x20       .Succ(k) { .IsSucc(k = k) }\n\
+         \x20   };\n\
+         \x20   .Zero\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS2001"]);
+}
+
+#[test]
+fn the_scrutinee_is_abstracted_under_the_binders_of_the_expected_type() {
+    // In a tuple type and in a function type the scrutinee stands under
+    // binders of its own.
+    let out = typed(
+        "f = 0 function (a: Nat, b: Nat) -> (k: Nat, p: Is(add(a, b))) {\n\
+         \x20   match add(a, b) {\n\
+         \x20       .Zero { (.Zero, .IsZero) }\n\
+         \x20       .Succ(j) { (.Zero, .IsSucc(k = j)) }\n\
+         \x20   }\n\
+         };\n",
+    );
+    assert!(out.codes().is_empty(), "{:?}", out.errors);
+    let out = typed(
+        "f = 0 function (a: Nat, b: Nat) -> Nat {\n\
+         \x20   g: function (u: Nat) -> Is(add(a, b)) = match add(a, b) {\n\
+         \x20       .Zero { function (u) { .IsZero } }\n\
+         \x20       .Succ(j) { function (u) { .IsSucc(k = j) } }\n\
+         \x20   };\n\
+         \x20   .Zero\n\
+         };\n",
+    );
+    assert!(out.codes().is_empty(), "{:?}", out.errors);
+    // The branches are still checked against their own constructor.
+    let out = typed(
+        "f = 0 function (a: Nat, b: Nat) -> Nat {\n\
+         \x20   g: function (u: Nat) -> Is(add(a, b)) = match add(a, b) {\n\
+         \x20       .Zero { function (u) { .IsSucc(k = .Zero) } }\n\
+         \x20       .Succ(j) { function (u) { .IsZero } }\n\
+         \x20   };\n\
+         \x20   .Zero\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS2001"]);
+    let out = typed(
+        "f = 0 function (a: Nat, b: Nat) -> Nat {\n\
+         \x20   g: (k: Nat, p: Is(add(a, b))) = match add(a, b) {\n\
+         \x20       .Zero { (.Zero, .IsSucc(k = .Zero)) }\n\
+         \x20       .Succ(j) { (.Zero, .IsZero) }\n\
+         \x20   };\n\
+         \x20   .Zero\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS2001"]);
+}
+
+#[test]
+fn a_mismatch_in_a_branch_prints_the_scrutinee_it_refined() {
+    let out = typed(
+        "f = 0 function (a: Nat, b: Nat) -> Is(add(a, b)) {\n\
+         \x20   match add(a, b) {\n\
+         \x20       .Zero { .IsSucc(k = .Zero) }\n\
+         \x20       .Succ(k) { .IsSucc(k = k) }\n\
+         \x20   }\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS2001"]);
+    assert!(
+        out.message().contains("expected `Is(add(a, b))`"),
+        "{}",
+        out.message()
+    );
+}
+
+#[test]
+fn a_mismatch_where_the_expected_type_keeps_the_scrutinee_says_so() {
+    // `Eq(i, i)` with `i: Is(add(a, b))` does not check with `add(a, b)` read
+    // as a constructor, so it keeps the scrutinee.
+    let out = checked(
+        "f = 0 function (a: Nat, b: Nat, i: Is(add(a, b))) -> Eq(i, i) {\n\
+         \x20   match add(a, b) {\n\
+         \x20       .Zero { a }\n\
+         \x20       .Succ(k) { .Refl }\n\
+         \x20   }\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS2001"], "{:?}", out.messages());
+    let notes: Vec<&str> = out
+        .only()
+        .notes
+        .iter()
+        .map(|note| note.message.as_str())
+        .collect();
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("the expected type keeps this scrutinee")),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn a_type_and_one_of_its_constructors_is_that_constructor() {
+    for text in [
+        "x = Color.Red;\n",
+        "y: Color = Color.Red;\n",
+        "w = Option.Some(value = Color.Red);\n",
+        "v: Option(Color) = Option.Some(value = .Red);\n",
+        "u: Option(Color) = Option.None;\n",
+    ] {
+        let out = typed(text);
+        assert!(out.codes().is_empty(), "{text}: {:?}", out.errors);
+    }
+    // The constructor comes with its type: a field of the wrong type is the
+    // ordinary mismatch.
+    let out = typed("x: Option(Nat) = Option.Some(value = Color.Red);\n");
+    assert_eq!(out.codes(), vec!["LUS2001"]);
+    let out = typed("x = Color.Rde;\n");
+    assert_eq!(out.codes(), vec!["LUS2024"]);
+    assert!(out.message().contains("`.Red`"), "{}", out.message());
+}
+
+#[test]
+fn the_full_name_a_missing_type_asks_for_is_one_that_works() {
+    let out = typed("x = .Pear;\n");
+    assert_eq!(out.codes(), vec!["LUS2025"]);
+    assert!(out.message().contains("`Fruit.Pear`"), "{}", out.message());
+    let out = typed("x = Fruit.Pear;\n");
+    assert!(out.codes().is_empty(), "{:?}", out.errors);
+}
+
+/// A type of another module is named by its module, and a program writes it
+/// by its path from the root (`lang.md` 2.9).
+#[test]
+fn a_type_of_another_module_is_named_by_its_module() {
+    let shade = [(
+        "lib/shade.lus",
+        "pub Shade = * type { pub Dark, pub Light };\n",
+    )];
+    let out = checked_with("x: std.shade.Shade = .Drak;\n", &shade);
+    assert_eq!(out.codes(), vec!["LUS2024"], "{:?}", out.messages());
+    assert!(
+        out.only().message.contains("`shade.Shade`"),
+        "{}",
+        out.only().message
+    );
+    // The file reads the module, so its types are in the run.
+    let out = checked_with("x: std.shade.Shade = .Dark;\ny = .Dark;\n", &shade);
+    assert_eq!(out.codes(), vec!["LUS2025"], "{:?}", out.messages());
+    assert!(
+        out.only().message.contains("`std.shade.Shade.Dark`"),
+        "{}",
+        out.only().message
+    );
+    let out = checked_with("y = std.shade.Shade.Dark;\n", &shade);
+    assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
+    let out = checked_with(
+        "f = function (s: std.shade.Shade) -> Nat {\n\
+         \x20   match s {\n\
+         \x20       .Lihgt { .Zero }\n\
+         \x20       _ { .Zero }\n\
+         \x20   }\n\
+         };\n",
+        &shade,
+    );
+    assert_eq!(out.codes(), vec!["LUS2024"], "{:?}", out.messages());
+    assert!(
+        out.only().message.contains("`shade.Shade`"),
+        "{}",
+        out.only().message
+    );
+}
+
+#[test]
+fn an_unused_name_of_as_is_no_use_of_the_fields() {
+    let text = "extern drop_heap: function (h: Heap);\n\
+                f = function (o: Option(Heap)) -> Option(Heap) {\n\
+                \x20   match o {\n\
+                \x20       .None { .None }\n\
+                \x20       .Some(value) as whole { drop_heap(h = value); .None }\n\
+                \x20   }\n\
+                };\n";
+    let out = checked(text);
+    assert_eq!(
+        all_codes(&out),
+        Vec::<String>::new(),
+        "{:?} {:?}",
+        out.messages(),
+        out.passes
+    );
+    // Used alone, the name is one use of every field.
+    let out = checked(
+        "f = function (o: Option(Heap)) -> Option(Heap) {\n\
+         \x20   match o {\n\
+         \x20       .None { .None }\n\
+         \x20       .Some(value) as whole { whole }\n\
+         \x20   }\n\
+         };\n",
+    );
+    assert_eq!(
+        all_codes(&out),
+        Vec::<String>::new(),
+        "{:?} {:?}",
+        out.messages(),
+        out.passes
+    );
+}
+
+#[test]
+fn a_match_on_the_name_of_as_takes_the_value_apart_once() {
+    let out = checked(
+        "f = function (o: Option(Heap)) -> Option(Heap) {\n\
+         \x20   match o {\n\
+         \x20       .None { .None }\n\
+         \x20       .Some(value) as whole {\n\
+         \x20           match whole {\n\
+         \x20               .None { .None }\n\
+         \x20               .Some(value = v) { .Some(value = v) }\n\
+         \x20           }\n\
+         \x20       }\n\
+         \x20   }\n\
+         };\n",
+    );
+    assert_eq!(
+        all_codes(&out),
+        Vec::<String>::new(),
+        "{:?} {:?}",
+        out.messages(),
+        out.passes
+    );
+}
+
+#[test]
+fn a_field_used_by_itself_and_through_the_name_of_as_is_used_twice() {
+    let out = checked(
+        "extern drop_heap: function (h: Heap);\n\
+         f = function (o: Option(Heap)) -> Option(Heap) {\n\
+         \x20   match o {\n\
+         \x20       .None { .None }\n\
+         \x20       .Some(value) as whole { drop_heap(h = value); whole }\n\
+         \x20   }\n\
+         };\n",
+    );
+    assert_eq!(all_codes(&out), vec!["LUS4001"], "{:?}", out.passes);
+    let passes = &out.passes;
+    assert_eq!(elab_lib::field(&passes[0], "path"), vec!["value"]);
+}
+
+#[test]
+fn a_field_left_out_of_a_pattern_on_a_path_is_reached_by_the_path() {
+    let out = checked(
+        "f = function (p: Pair) -> Heap {\n\
+         \x20   .Pair(n = m) = p;\n\
+         \x20   p.h\n\
+         };\n",
+    );
+    assert_eq!(
+        all_codes(&out),
+        Vec::<String>::new(),
+        "{:?} {:?}",
+        out.messages(),
+        out.passes
+    );
+    // Left in the value and never used, it is lost: the error names its path.
+    let out = checked(
+        "extern make: function () -> Heap;\n\
+         f = function (p: Pair) -> Heap {\n\
+         \x20   .Pair(n = m) = p;\n\
+         \x20   make()\n\
+         };\n",
+    );
+    assert_eq!(all_codes(&out), vec!["LUS4001"], "{:?}", out.passes);
+    assert_eq!(elab_lib::field(&out.passes[0], "path"), vec!["p.h"]);
+}
+
+#[test]
+fn a_field_left_out_of_a_pattern_on_a_call_is_an_error_at_the_binding() {
+    let text = "extern make: function () -> Heap;\n\
+                extern pair: function () -> Pair;\n\
+                f = function () -> Heap {\n\
+                \x20   .Pair(n = m) = pair();\n\
+                \x20   make()\n\
+                };\n";
+    let out = checked(text);
+    assert_eq!(all_codes(&out), vec!["LUS4001"], "{:?}", out.passes);
+    let error = &out.passes[0];
+    assert_eq!(elab_lib::field(error, "path"), vec!["h"]);
+    // It stands at the binding.
+    let at = error.loc.span.start as usize;
+    assert!(
+        text.get(at..)
+            .is_some_and(|rest| rest.starts_with(".Pair(n = m)")),
+        "{}",
+        text.get(at..).unwrap_or("")
+    );
+}
+
+/// `Maybe` is `*` and its one field is erased: a pattern on it names the
+/// field, as a call does (`lang.md` 2.3 and 2.6).
+#[test]
+fn a_pattern_follows_the_class_of_the_type_it_takes_apart() {
+    let maybe = "Maybe = * type (P: 0 Type) { Yes(proof: P), No };\n";
+    let branches = |yes: &str| {
+        format!(
+            "{maybe}f = function (P: 0 Type, m: Maybe(P)) -> Nat {{\n\
+             \x20   match m {{\n\
+             \x20       {yes} {{ .Zero }}\n\
+             \x20       .No {{ .Zero }}\n\
+             \x20   }}\n\
+             }};\n"
+        )
+    };
+    let out = typed(&branches(".Yes(proof = p)"));
+    assert!(out.codes().is_empty(), "{:?}", out.errors);
+    let out = typed(&branches(".Yes"));
+    assert!(out.codes().is_empty(), "{:?}", out.errors);
+    let out = typed(&branches(".Yes(proof)"));
+    assert_eq!(out.codes(), vec!["LUS2020"]);
+    assert!(
+        out.message().contains("write `proof = proof`"),
+        "{}",
+        out.message()
+    );
+    let out = typed(&branches(".Yes(p)"));
+    assert_eq!(out.codes(), vec!["LUS2020"]);
+    assert!(out.message().contains("missing"), "{}", out.message());
+}
+
+#[test]
+fn a_defaulted_field_of_an_erased_value_is_positional_too() {
+    let text = |pattern: &str| {
+        format!(
+            "D = 0 type {{ D(a: Nat, b: Nat = .Zero) }};\n\
+             f = 0 function (d: D) -> Nat {{\n\
+             \x20   {pattern} = d;\n\
+             \x20   .Zero\n\
+             }};\n"
+        )
+    };
+    for pattern in [".D(x, y)", ".D(x, b = y)", ".D(x)"] {
+        let out = typed(&text(pattern));
+        assert!(out.codes().is_empty(), "{pattern}: {:?}", out.errors);
+    }
+    let out = typed(&text(".D(x, y, z)"));
+    assert_eq!(out.codes(), vec!["LUS2008"]);
+    let out = typed(&text(".D(b = y, x)"));
+    assert_eq!(out.codes(), vec!["LUS2020"]);
+}
+
+#[test]
+fn a_name_bound_twice_in_one_pattern_is_an_error() {
+    let out = typed(
+        "f = function (p: Pair) -> Heap {\n\
+         \x20   .Pair(h = x, n = x) = p;\n\
+         \x20   x\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS1007"]);
+    assert!(out.message().contains("`x`"), "{}", out.message());
+    // `as` and a nested pattern are part of the one pattern.
+    let out = on_option(".None { .Zero }\n.Some(value = y) as y { .Zero }");
+    assert_eq!(out.codes(), vec!["LUS1007"]);
+}
+
+#[test]
+fn a_branch_covered_by_one_with_as_is_named_once() {
+    let out = typed(
+        "f = function (o: Option(Option(Nat))) -> Nat {\n\
+         \x20   match o {\n\
+         \x20       .None { .Zero }\n\
+         \x20       .Some as b { .Zero }\n\
+         \x20       .Some(value = .None) { .Zero }\n\
+         \x20   }\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS2003"]);
+    assert!(
+        out.message().contains("`.Some as b` already covers it"),
+        "{}",
+        out.message()
+    );
+}
+
+#[test]
+fn a_lent_scrutinee_or_a_binding_that_lends_is_not_checked_yet() {
+    let out = typed(
+        "f = function (o: Option(Nat)) -> Nat {\n    match mut o {\n        .None { .Zero }\n        .Some { .Zero }\n    }\n};\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS9001"]);
+    let out = typed(
+        "f = function (o: Option(Nat)) -> Nat {\n    .Some(value) = ref o else { .None { .Zero } };\n    .Zero\n};\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS9001"]);
 }

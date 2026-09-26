@@ -102,6 +102,10 @@ fn call(
         let term = inductive::check_constructor(ctx, expr, ctor, args, expected)?;
         return Ok((term, expected.clone()));
     }
+    // 1a. `Type.name(args)`: that constructor of that type (`lang.md` 2.3).
+    if let Some(made) = crate::names::type_constructor(ctx, expr, callee, args, expected)? {
+        return Ok(made);
+    }
     // 1b. The name of the enclosing `loop` is only legal as a callee, and its
     // call owes the decrease of the measure (`lang.md` 2.8).
     if calls_a_loop(ctx, callee) {

@@ -67,6 +67,11 @@ pub fn infer_path(
     base: ExprId,
     field: Ident,
 ) -> Elab<(TermId, Value)> {
+    // `Type.name` is a constructor and no field (`lang.md` 2.3).
+    let none = lus_syntax::ast::Range::EMPTY;
+    if let Some(made) = names::type_constructor(ctx, expr, expr, none, None)? {
+        return Ok(made);
+    }
     read_path(ctx, expr, base, field, Read::Value(None))
 }
 
@@ -80,6 +85,10 @@ pub fn check_path(
     field: Ident,
     expected: &Value,
 ) -> Elab<(TermId, Value)> {
+    let none = lus_syntax::ast::Range::EMPTY;
+    if let Some(made) = names::type_constructor(ctx, expr, expr, none, Some(expected))? {
+        return Ok(made);
+    }
     read_path(ctx, expr, base, field, Read::Value(Some(expected)))
 }
 

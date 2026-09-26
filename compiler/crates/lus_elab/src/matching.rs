@@ -26,12 +26,17 @@ use lus_core::check::typing::{Locals, type_of};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use lus_core::error::CoreError;
 use lus_core::eval::{Unfolding, eval, force, force_at_with};
-use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, MetaId, Name, Origin, TermId, TypeConId};
+use lus_core::ids::{
+    CtorId, GlobalId, Ix, Lvl, MatchId, MetaId, Name, Origin, TelescopeId, TermId, TypeConId,
+};
 use lus_core::index_unify::{Indices, unify_indices};
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, BranchData, LetData, MatchData, Role, Term, Written};
+use lus_core::term::{
+    Binder, BranchData, FixData, JoinData, LetData, MatchData, Range as TermRange, Role, Term,
+    Written,
+};
 use lus_core::value::{Closure, Env, Head, Lazy, Value};
 use lus_core::zonk::has_unsolved_meta;
 use lus_diag::codes;
@@ -40,7 +45,7 @@ use lus_diag::span::Span;
 use lus_syntax::ast::{Branch, Expr, ExprId, FieldPat, Ident, Pat, PatId, Range, Step};
 
 use crate::closest::closest;
-use crate::ctx::Ctx;
+use crate::ctx::{Ctx, Opened as CtxOpened, OpenedField};
 use crate::error::{Elab, ElabError};
 use crate::expr::check;
 use crate::hoist;
@@ -162,6 +167,13 @@ pub(crate) fn run(
     expected: Option<&Value>,
     rest: Rest<'_, '_>,
 ) -> Elab<(TermId, Value)> {
+    // A nested pattern is part of the one its field stands in, which was
+    // looked at whole.
+    if !subject.from_field {
+        for case in cases {
+            names_once(ctx, case.pat)?;
+        }
+    }
     let outer = ctx.locals_len();
     let defs = ctx.cx().def_count();
     let made = walk(ctx, subject, cases, at, expected, rest);
@@ -185,12 +197,35 @@ fn walk(
     // binding, because both stand outside it.
     let env_outer = ctx.env().clone();
     let outer_value = ctx.eval(subject.term)?;
+    // A variable nothing has defined, written as that variable, learns its
+    // constructor in each branch, and every entry of the context that
+    // mentions it with it. A name bound to it, `y = x;`, is refined as a name
+    // bound to any value is: the kernel defines the name, not what it holds.
+    let learns = match ctx.cx().store().term(subject.term) {
+        Some(Term::Var(ix)) => undefined_variable(ctx, &outer_value)
+            .filter(|level| Lvl::of_index(ctx.depth(), ix) == Some(*level)),
+        _ => None,
+    };
     let outer_ty = ctx.quote(&subject.ty)?;
-    let bound = if is_path(ctx, subject.term, 0) {
+    // The scrutinee as the source wrote it: the name of the binding of a call,
+    // which a mismatch in a branch prints, and the head of the path of a field
+    // a pattern on a path leaves out.
+    let names = ctx.names();
+    let text = ctx.print(subject.term, &names);
+    let path = is_path(ctx, subject.term, 0);
+    let bound_name = if path {
+        ctx.no_name()
+    } else {
+        ctx.made_name(&text)
+    };
+    // In scope the binding has no name: what it holds is in scope by other
+    // names already, and no hole reads it as a fact of its own (`lang.md`
+    // 3.1). Its text goes into the core term and into a mismatch.
+    let bound = if path {
         None
     } else {
-        let name = ctx.no_name();
-        Some(ctx.push_bound(None, name, subject.ty.clone(), None))
+        let nameless = ctx.no_name();
+        Some(ctx.push_bound(None, nameless, subject.ty.clone(), None))
     };
     let scrutinee = match bound {
         Some(level) => {
@@ -224,7 +259,10 @@ fn walk(
     };
     let before_motive = ctx.locals_len();
     ctx.push_bound(None, motive_name, subject.ty.clone(), None);
-    let written = motive(ctx, &result_ty, bound.is_some().then_some(&outer_value));
+    // Anything but a variable that learns its constructor, a name bound to a
+    // value, a path or a call, is read as the motive's binder where it occurs
+    // in the expected type (`lang.md` 2.6).
+    let written = motive(ctx, &result_ty, learns.is_none().then_some(&outer_value));
     ctx.truncate_locals(before_motive);
     let (motive_term, unrefined) = written?;
     let result_ty = ctx.eval_in(&env_runtime.push(outer_value.clone()), motive_term)?;
@@ -232,6 +270,11 @@ fn walk(
     let shape = Shape {
         scrutinee,
         subject: &subject,
+        // A variable with no name of the source, the field of an outer
+        // pattern, is no path the program can write.
+        text: (path && text != "_").then_some(text),
+        bound_name,
+        learns,
         bound,
         inner_value,
         outer_ty,
@@ -249,6 +292,63 @@ fn walk(
     Ok((term, result_ty))
 }
 
+/// LUS1007 when one pattern binds a name twice, nested patterns and `as`
+/// included: the second would hide the first, and a pattern binds each of its
+/// variables once.
+fn names_once(ctx: &mut Ctx, pat: PatId) -> Elab<()> {
+    let mut bound: Vec<Ident> = Vec::new();
+    names_of(ctx, pat, &mut bound, 0);
+    for (at, name) in bound.iter().enumerate() {
+        let first = bound
+            .get(..at)
+            .unwrap_or(&[])
+            .iter()
+            .find(|earlier| earlier.sym == name.sym);
+        if let Some(first) = first {
+            let text = ctx.text(name.sym).to_string();
+            let loc = ctx.loc_of_span(name.span);
+            let before = ctx.loc_of_span(first.span);
+            return Err(ElabError::of(
+                Diagnostic::new(
+                    codes::NAME_DEFINED_TWICE,
+                    loc,
+                    format!(
+                        "`{text}` is bound twice in this pattern: give each variable its own name"
+                    ),
+                )
+                .with_data("name", Data::str(text.clone()))
+                .with_note(before, format!("`{text}` is first bound here")),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The names a pattern binds, in the order of the source.
+fn names_of(ctx: &Ctx, pat: PatId, out: &mut Vec<Ident>, rec: u32) {
+    if rec >= MAX_PATH {
+        return;
+    }
+    let next = rec.saturating_add(1);
+    match ctx.pat(pat) {
+        Pat::Name(name) => out.push(name),
+        Pat::As { pat: inner, name } => {
+            names_of(ctx, inner, out, next);
+            out.push(name);
+        }
+        Pat::Ctor { fields, .. } | Pat::Tuple(fields) => {
+            let written = ctx
+                .ast()
+                .map_or(Vec::new(), |ast| ast.field_pats(fields).to_vec());
+            for field in written {
+                names_of(ctx, field.pat, out, next);
+            }
+        }
+        // A path rebinds a field of a record in scope and binds no name.
+        Pat::Wildcard | Pat::Path { .. } | Pat::Error => {}
+    }
+}
+
 /// The motive under its binder, which is the last local: the result type
 /// written out, with the occurrences of `scrutinee` read as the binder when
 /// it is given and the abstracted type still checks (`lang.md` 2.6). The flag
@@ -261,14 +361,14 @@ fn motive(ctx: &mut Ctx, result: &Value, scrutinee: Option<&Value>) -> Elab<(Ter
     };
     let depth = ctx.depth();
     let target_term = quote(ctx.cx_mut(), depth, target, QuoteMode::Folded)?;
-    let Some(key) = key_of(ctx, target_term) else {
+    let Some(key) = key_of(ctx, target_term, 0) else {
         return Ok((written, false));
     };
-    let (abstracted, changed) = abstract_in(ctx, written, key, target, 0)?;
+    let (abstracted, changed) = abstract_in(ctx, written, key, target, 0, 0)?;
     if !changed {
         return Ok((written, false));
     }
-    if args_fit(ctx, abstracted, 0)? {
+    if args_fit(ctx, abstracted)? {
         Ok((abstracted, false))
     } else {
         Ok((written, true))
@@ -291,28 +391,34 @@ enum Key {
     Proj(u32),
 }
 
-/// The key of a term: the head of an application, or the term itself.
-fn key_of(ctx: &Ctx, term: TermId) -> Option<Key> {
+/// The key of a term that stands under `under` binders of its own: the head of
+/// an application, or the term itself. A local is keyed by its index where
+/// the motive stands, and one of those binders has no key.
+fn key_of(ctx: &Ctx, term: TermId, under: u32) -> Option<Key> {
     match ctx.cx().store().term(term)? {
-        Term::App(head, _) => key_of(ctx, head),
+        Term::App(head, _) => key_of(ctx, head, under),
         Term::Global(global) => Some(Key::Global(global)),
         Term::Ctor(ctor) => Some(Key::Ctor(ctor)),
         Term::TypeCon(type_con) => Some(Key::TypeCon(type_con)),
-        Term::Var(ix) => Some(Key::Var(ix)),
+        Term::Var(ix) => ix.0.checked_sub(under).map(|outer| Key::Var(Ix(outer))),
         Term::Proj(_, field, _) => Some(Key::Proj(field)),
         _ => None,
     }
 }
 
 /// `term` with every subterm that has the key and converts with `target`
-/// replaced by the innermost variable, and whether anything was replaced.
-/// The walk stays out of binders: what stands under one cannot be the
-/// scrutinee, which is a value of the context outside them.
+/// replaced by the motive's binder, and whether anything was replaced.
+/// `under` counts the binders of `term` the walk has entered, so the binder
+/// is the variable `under` there. The scrutinee is a value of the context
+/// outside them, and occurs under them as often as outside: in a tuple type
+/// or a function type of the result (`lang.md` 2.6). A `match` or a local
+/// function is taken as it is.
 fn abstract_in(
     ctx: &mut Ctx,
     term: TermId,
     key: Key,
     target: &Value,
+    under: u32,
     rec: u32,
 ) -> Elab<(TermId, bool)> {
     if rec >= MAX_PATH {
@@ -323,42 +429,150 @@ fn abstract_in(
         return Err(ElabError::Core(CoreError::BadId));
     };
     let origin = ctx.cx().store().origin(term).unwrap_or(Origin::CHECKER);
-    if key_of(ctx, term) == Some(key) && is_scrutinee(ctx, term, target)? {
-        return Ok((ctx.add(Term::Var(Ix(0)), origin), true));
+    if key_of(ctx, term, under) == Some(key) && is_scrutinee(ctx, term, target, under)? {
+        return Ok((ctx.add(Term::Var(Ix(under)), origin), true));
     }
-    match node {
+    let made = match node {
         Term::App(head, args) => {
-            let (head, mut changed) = abstract_in(ctx, head, key, target, next)?;
-            let written = ctx.cx().store().terms(args).to_vec();
-            let mut made = Vec::with_capacity(written.len());
-            for arg in written {
-                let (arg, one) = abstract_in(ctx, arg, key, target, next)?;
-                changed |= one;
-                made.push(arg);
-            }
-            if !changed {
-                return Ok((term, false));
-            }
-            let range = ctx.cx_mut().store_mut().add_terms(&made);
-            Ok((ctx.add(Term::App(head, range), origin), true))
+            let (head, head_changed) = abstract_in(ctx, head, key, target, under, next)?;
+            let (args, args_changed) = abstract_terms(ctx, args, key, target, under, next)?;
+            (head_changed || args_changed).then_some(Term::App(head, args))
         }
         Term::Proj(base, field, name) => {
-            let (base, changed) = abstract_in(ctx, base, key, target, next)?;
-            if !changed {
-                return Ok((term, false));
-            }
-            Ok((ctx.add(Term::Proj(base, field, name), origin), true))
+            let (base, changed) = abstract_in(ctx, base, key, target, under, next)?;
+            changed.then_some(Term::Proj(base, field, name))
         }
-        _ => Ok((term, false)),
+        Term::Pi(telescope, result, class) => {
+            let (telescope, bound, one) =
+                abstract_telescope(ctx, telescope, key, target, under, next)?;
+            let (result, other) = abstract_in(ctx, result, key, target, bound, next)?;
+            (one || other).then_some(Term::Pi(telescope, result, class))
+        }
+        Term::Lam(telescope, body) => {
+            let (telescope, bound, one) =
+                abstract_telescope(ctx, telescope, key, target, under, next)?;
+            let (body, other) = abstract_in(ctx, body, key, target, bound, next)?;
+            (one || other).then_some(Term::Lam(telescope, body))
+        }
+        Term::TupleTy(telescope, class) => {
+            let (telescope, _, changed) =
+                abstract_telescope(ctx, telescope, key, target, under, next)?;
+            changed.then_some(Term::TupleTy(telescope, class))
+        }
+        Term::Tuple(ty, fields) => {
+            let (ty, one) = abstract_in(ctx, ty, key, target, under, next)?;
+            let (fields, other) = abstract_terms(ctx, fields, key, target, under, next)?;
+            (one || other).then_some(Term::Tuple(ty, fields))
+        }
+        Term::Let(id) => {
+            let Some(data) = ctx.cx().store().let_data(id) else {
+                return Err(ElabError::Core(CoreError::BadId));
+            };
+            let (ty, one) = abstract_in(ctx, data.ty, key, target, under, next)?;
+            let (value, two) = abstract_in(ctx, data.value, key, target, under, next)?;
+            let (body, three) =
+                abstract_in(ctx, data.body, key, target, under.saturating_add(1), next)?;
+            if one || two || three {
+                let made = ctx.cx_mut().store_mut().add_let(LetData {
+                    ty,
+                    value,
+                    body,
+                    ..data
+                });
+                Some(Term::Let(made))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+    match made {
+        Some(node) => Ok((ctx.add(node, origin), true)),
+        None => Ok((term, false)),
     }
 }
 
-/// Whether a subterm of the motive is the scrutinee, by conversion. Nothing
-/// unknown is solved by the question.
-fn is_scrutinee(ctx: &mut Ctx, term: TermId, target: &Value) -> Elab<bool> {
-    let value = ctx.eval(term)?;
+/// [`abstract_in`] on each term of a range that stands where the range does.
+fn abstract_terms(
+    ctx: &mut Ctx,
+    range: TermRange<TermId>,
+    key: Key,
+    target: &Value,
+    under: u32,
+    rec: u32,
+) -> Elab<(TermRange<TermId>, bool)> {
+    let written = ctx.cx().store().terms(range).to_vec();
+    let mut made = Vec::with_capacity(written.len());
+    let mut changed = false;
+    for term in written {
+        let (term, one) = abstract_in(ctx, term, key, target, under, rec)?;
+        changed |= one;
+        made.push(term);
+    }
+    if !changed {
+        return Ok((range, false));
+    }
+    Ok((ctx.cx_mut().store_mut().add_terms(&made), true))
+}
+
+/// [`abstract_in`] on the binders of a telescope, the type and the default of
+/// binder `i` under `i` more binders; and the count of binders after all of
+/// them, which is where a body under the telescope stands.
+fn abstract_telescope(
+    ctx: &mut Ctx,
+    telescope: TelescopeId,
+    key: Key,
+    target: &Value,
+    under: u32,
+    rec: u32,
+) -> Elab<(TelescopeId, u32, bool)> {
+    let Some(written) = ctx
+        .cx()
+        .store()
+        .telescope(telescope)
+        .map(<[Binder]>::to_vec)
+    else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let mut made = Vec::with_capacity(written.len());
+    let mut changed = false;
+    let mut here = under;
+    for binder in written {
+        let (ty, one) = abstract_in(ctx, binder.ty, key, target, here, rec)?;
+        let default = match binder.default {
+            Some(default) => {
+                let (default, other) = abstract_in(ctx, default, key, target, here, rec)?;
+                changed |= other;
+                Some(default)
+            }
+            None => None,
+        };
+        changed |= one;
+        made.push(Binder {
+            ty,
+            default,
+            ..binder
+        });
+        here = here.saturating_add(1);
+    }
+    if !changed {
+        return Ok((telescope, here, false));
+    }
+    Ok((ctx.cx_mut().store_mut().add_telescope(&made), here, true))
+}
+
+/// Whether a subterm of the motive, under `under` binders of its own, is the
+/// scrutinee, by conversion. The binders stand for fresh variables, which the
+/// scrutinee never mentions. Nothing unknown is solved by the question.
+fn is_scrutinee(ctx: &mut Ctx, term: TermId, target: &Value, under: u32) -> Elab<bool> {
+    let depth = ctx.depth();
+    let mut env = ctx.env().clone();
+    for at in 0..under {
+        env = env.push(Value::var(Lvl(depth.0.saturating_add(at))));
+    }
+    let value = ctx.eval_in(&env, term)?;
     let at = ConvAt {
-        depth: ctx.depth(),
+        depth: Lvl(depth.0.saturating_add(under)),
         mode: ConvMode::Full,
         origin: Origin::CHECKER,
     };
@@ -376,32 +590,117 @@ fn is_scrutinee(ctx: &mut Ctx, term: TermId, target: &Value) -> Elab<bool> {
     Ok(answer.is_ok_and(|conv| conv.is_equal()))
 }
 
-/// Whether every argument of every application outside a binder has the type
-/// its parameter asks for: the check that the abstracted motive still types
-/// (`lang.md` 2.6). An answer the checker cannot give counts as no.
-fn args_fit(ctx: &mut Ctx, term: TermId, rec: u32) -> Elab<bool> {
+/// Whether every argument of every application has the type its parameter
+/// asks for, under binders too: the check that the abstracted motive still
+/// types (`lang.md` 2.6). An answer the checker cannot give counts as no.
+fn args_fit(ctx: &mut Ctx, term: TermId) -> Elab<bool> {
+    let mut locals = ctx.scope_locals();
+    let mut levels = std::mem::replace(ctx.levels_mut(), LevelGraph::new());
+    let answer = fits_in(ctx, &mut levels, &mut locals, term, 0);
+    *ctx.levels_mut() = levels;
+    Ok(answer.unwrap_or(false))
+}
+
+/// [`args_fit`] on one term that stands under `locals`.
+fn fits_in(
+    ctx: &mut Ctx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    term: TermId,
+    rec: u32,
+) -> Result<bool, CoreError> {
     if rec >= MAX_PATH {
         return Ok(false);
     }
     let next = rec.saturating_add(1);
-    let Some(Term::App(head, args)) = ctx.cx().store().term(term) else {
-        return Ok(true);
-    };
-    let written = ctx.cx().store().terms(args).to_vec();
-    if !args_fit(ctx, head, next)? {
-        return Ok(false);
+    let node = ctx.cx().store().term(term).ok_or(CoreError::BadId)?;
+    match node {
+        Term::App(head, args) => {
+            let written = ctx.cx().store().terms(args).to_vec();
+            if !fits_in(ctx, levels, locals, head, next)? {
+                return Ok(false);
+            }
+            for arg in &written {
+                if !fits_in(ctx, levels, locals, *arg, next)? {
+                    return Ok(false);
+                }
+            }
+            let depth = locals.depth();
+            fits_its_binders(ctx, levels, locals, depth, head, &written)
+        }
+        Term::Proj(base, ..) => fits_in(ctx, levels, locals, base, next),
+        Term::Tuple(ty, fields) => {
+            let written = ctx.cx().store().terms(fields).to_vec();
+            if !fits_in(ctx, levels, locals, ty, next)? {
+                return Ok(false);
+            }
+            for field in &written {
+                if !fits_in(ctx, levels, locals, *field, next)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+        Term::Pi(telescope, body, _) | Term::Lam(telescope, body) => {
+            let here = locals.len();
+            let answer = binders_fit(ctx, levels, locals, telescope, next).and_then(|fit| {
+                if fit {
+                    fits_in(ctx, levels, locals, body, next)
+                } else {
+                    Ok(false)
+                }
+            });
+            locals.truncate(here);
+            answer
+        }
+        Term::TupleTy(telescope, _) => {
+            let here = locals.len();
+            let answer = binders_fit(ctx, levels, locals, telescope, next);
+            locals.truncate(here);
+            answer
+        }
+        Term::Let(id) => {
+            let data = ctx.cx().store().let_data(id).ok_or(CoreError::BadId)?;
+            if !fits_in(ctx, levels, locals, data.ty, next)?
+                || !fits_in(ctx, levels, locals, data.value, next)?
+            {
+                return Ok(false);
+            }
+            let ty = eval(ctx.cx(), locals.env(), data.ty)?;
+            let value = eval(ctx.cx(), locals.env(), data.value)?;
+            let here = locals.len();
+            locals.push_defined(ty, value);
+            let answer = fits_in(ctx, levels, locals, data.body, next);
+            locals.truncate(here);
+            answer
+        }
+        _ => Ok(true),
     }
-    for arg in &written {
-        if !args_fit(ctx, *arg, next)? {
+}
+
+/// [`fits_in`] on the type of each binder of a telescope, each one brought
+/// into scope after its type is read. The caller takes them out again.
+fn binders_fit(
+    ctx: &mut Ctx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    telescope: TelescopeId,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    let binders = ctx
+        .cx()
+        .store()
+        .telescope(telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    for binder in &binders {
+        if !fits_in(ctx, levels, locals, binder.ty, rec)? {
             return Ok(false);
         }
+        let ty = eval(ctx.cx(), locals.env(), binder.ty)?;
+        locals.push_bound(ty);
     }
-    let mut locals = ctx.scope_locals();
-    let depth = ctx.depth();
-    let mut levels = std::mem::replace(ctx.levels_mut(), LevelGraph::new());
-    let answer = fits_its_binders(ctx, &mut levels, &mut locals, depth, head, &written);
-    *ctx.levels_mut() = levels;
-    Ok(answer.unwrap_or(false))
+    Ok(true)
 }
 
 /// The arguments of one application against the binders of its head's type.
@@ -450,6 +749,16 @@ struct Shape<'a> {
     scrutinee: TermId,
     /// The scrutinee as the caller gave it.
     subject: &'a Subject,
+    /// The text of a scrutinee that is a path, which names the fields a
+    /// pattern leaves out in it (`lang.md` 2.10). `None` for any other
+    /// scrutinee: a field left out there stays in the binding with no name.
+    text: Option<String>,
+    /// The name of the binding the checker makes for a scrutinee that is not
+    /// a path: the text of the scrutinee, which no source name reaches.
+    bound_name: Name,
+    /// The level of a scrutinee that is a variable nothing has defined, which
+    /// each branch defines as its constructor.
+    learns: Option<Lvl>,
     /// The level of the binding the checker made, when it made one.
     bound: Option<Lvl>,
     /// The scrutinee as a value, where the `Match` stands.
@@ -471,10 +780,7 @@ impl Shape<'_> {
     /// The level of the scrutinee when it is a variable nothing has defined
     /// yet, which is the one that learns what a branch says it is.
     fn variable(&self) -> Option<Lvl> {
-        match &self.inner_value {
-            Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(*level),
-            _ => None,
-        }
+        self.learns.or(self.bound)
     }
 
     /// The type of one branch: the motive applied to the scrutinee as that
@@ -484,15 +790,27 @@ impl Shape<'_> {
     }
 }
 
+/// The level of a value that is a bare variable with no definition in force:
+/// one a branch can define as its constructor.
+fn undefined_variable(ctx: &Ctx, value: &Value) -> Option<Lvl> {
+    match value {
+        Value::Rigid(Head::Var(level), spine)
+            if spine.is_empty() && ctx.cx().def(*level).is_none() =>
+        {
+            Some(*level)
+        }
+        _ => None,
+    }
+}
+
 /// Wraps the `Match` in the binding the checker made for the scrutinee, when
 /// it made one.
 fn close_binding(ctx: &mut Ctx, shape: &Shape<'_>, term: TermId) -> Elab<TermId> {
     if shape.bound.is_none() {
         return Ok(term);
     }
-    let name = ctx.no_name();
     let id = ctx.cx_mut().store_mut().add_let(LetData {
-        name,
+        name: shape.bound_name,
         ty: shape.outer_ty,
         written: Written::None,
         twin_of: None,
@@ -862,7 +1180,9 @@ fn branch(
             return Err(write_bare(ctx, pat, name));
         }
         let env = Env::empty().extend(params.iter().cloned());
-        let opened = open_fields(ctx, &binders, env, &pats, pat, Shown::Ctor(ctor))?;
+        let path = shape.text.as_deref();
+        let opened = open_fields(ctx, &binders, env, &pats, pat, (Shown::Ctor(ctor), path))?;
+        keep_left_out(ctx, shape, &opened.left)?;
         let answer = index_answer(
             ctx,
             ctor,
@@ -892,7 +1212,7 @@ fn branch(
         let body = open_nested(ctx, &opened.nested, &expected, &mut |ctx| {
             body_of(ctx, shape, case, &expected, &mut *rest)
         })?;
-        let body = close_as(ctx, named, body);
+        let body = close_as(ctx, named, body)?;
         Ok((opened.names, body))
     })(ctx);
     ctx.cx_mut().truncate_defs(defs);
@@ -906,6 +1226,116 @@ fn branch(
         hypotheses,
         body,
     })
+}
+
+/// The fields a pattern on a path leaves out stay in the value, and the path
+/// reaches them (`lang.md` 2.10): `p.h` after `.Pair(n = m) = p;` reads the
+/// variable the branch bound `h` to, which is one use of it. The fields the
+/// pattern names are moved out, and a path to one of them is still the
+/// projection of the value that was taken apart. Only a record has paths, so
+/// a value of a type with more constructors keeps nothing reachable.
+fn keep_left_out(ctx: &mut Ctx, shape: &Shape<'_>, left: &[(usize, Lvl)]) -> Elab<()> {
+    if left.is_empty() || shape.text.is_none() {
+        return Ok(());
+    }
+    let Some((root, chain)) = path_chain(ctx, shape.scrutinee, Lvl(shape.env_match.len()), 0)
+    else {
+        return Ok(());
+    };
+    let Some(root_ty) = ctx
+        .locals()
+        .iter()
+        .rev()
+        .find(|local| local.kind.binds() && local.level == root)
+        .map(|local| local.ty.clone())
+    else {
+        return Ok(());
+    };
+    // The width of each record on the way down, and of the one the pattern
+    // took apart, which a record that no rebind opened yet starts out as.
+    let mut ty = root_ty;
+    let mut value = Value::var(root);
+    let mut widths: Vec<usize> = Vec::with_capacity(chain.len().saturating_add(1));
+    for number in &chain {
+        let forced = ctx.force(&ty)?;
+        let Some(fields) = crate::path::fields_of(ctx, &forced, &value)? else {
+            return Ok(());
+        };
+        let Some(field) = fields.iter().find(|field| field.number == *number).cloned() else {
+            return Ok(());
+        };
+        widths.push(fields.len());
+        value = lus_core::eval::project(ctx.cx(), value, field.number, field.name)?;
+        ty = field.ty;
+    }
+    let forced = ctx.force(&ty)?;
+    let Some(fields) = crate::path::fields_of(ctx, &forced, &value)? else {
+        return Ok(());
+    };
+    widths.push(fields.len());
+    let current = ctx.opened_record(root).cloned();
+    let made = with_left_out(current, root, &chain, &widths, left);
+    ctx.open_record(made);
+    Ok(())
+}
+
+/// The local a path term starts at and the numbers of the fields it goes
+/// through, the one nearest the root first. The term stands at `depth`.
+fn path_chain(ctx: &Ctx, term: TermId, depth: Lvl, rec: u32) -> Option<(Lvl, Vec<u32>)> {
+    if rec >= MAX_PATH {
+        return None;
+    }
+    match ctx.cx().store().term(term)? {
+        Term::Var(ix) => Some((Lvl::of_index(depth, ix)?, Vec::new())),
+        Term::Proj(base, number, _) => {
+            let (root, mut chain) = path_chain(ctx, base, depth, rec.saturating_add(1))?;
+            chain.push(number);
+            Some((root, chain))
+        }
+        _ => None,
+    }
+}
+
+/// The opened record of `root` with each field of `left` at the end of
+/// `chain` held by its variable. `widths` has the width of each record on the
+/// way and then of the last one. What an outer scope opened is copied, not
+/// changed, so leaving the branch puts it back.
+fn with_left_out(
+    current: Option<CtxOpened>,
+    root: Lvl,
+    chain: &[u32],
+    widths: &[usize],
+    left: &[(usize, Lvl)],
+) -> CtxOpened {
+    let width = widths.first().copied().unwrap_or(0);
+    let mut fields = match current {
+        Some(opened) if opened.fields.len() == width => opened.fields,
+        _ => vec![OpenedField::Original; width],
+    };
+    match chain.split_first() {
+        None => {
+            for (at, level) in left {
+                if let Some(slot) = fields.get_mut(*at) {
+                    *slot = OpenedField::Rebound(*level);
+                }
+            }
+        }
+        Some((number, rest)) => {
+            let at = usize::try_from(*number).unwrap_or(usize::MAX);
+            if let Some(slot) = fields.get_mut(at) {
+                let inner = match slot {
+                    OpenedField::Nested(opened) => Some(opened.clone()),
+                    _ => None,
+                };
+                let deeper = widths.get(1..).unwrap_or(&[]);
+                *slot = OpenedField::Nested(with_left_out(inner, root, rest, deeper, left));
+            }
+        }
+    }
+    CtxOpened {
+        local: root,
+        fields,
+    }
 }
 
 /// A `Bound` scrutinee that nothing has defined learns what this branch says
@@ -922,50 +1352,503 @@ fn define_scrutinee(ctx: &mut Ctx, shape: &Shape<'_>, applied: Value) -> Value {
 }
 
 /// The name of `pattern as name`, bound to the whole value the pattern took
-/// apart (`lang.md` 2.6): what the core `Let` needs, written where it stands.
+/// apart (`lang.md` 2.6), while the body that may use it is elaborated.
 struct Named {
     /// The name.
     name: Name,
     /// Its type, written out.
     ty: TermId,
+    /// Its type.
+    ty_value: Value,
     /// Its value: the constructor applied to the fields, or the scrutinee.
-    value: TermId,
+    whole: Value,
+    /// The level of its binder.
+    level: Lvl,
     /// Where `as` is written.
     origin: Origin,
 }
 
-/// Brings the name of an `as` into scope as a transparent binding of `whole`.
-/// Its uses are uses of every field the value holds, which is what makes a
-/// field used both through the name and by itself used twice.
+/// Brings the name of an `as` into scope as a transparent binding of `whole`
+/// for the body to use.
 fn bind_as(ctx: &mut Ctx, name: Ident, ty: &Value, whole: &Value) -> Elab<Named> {
     let ty_term = ctx.quote(ty)?;
-    let depth = ctx.depth();
-    let value = quote(ctx.cx_mut(), depth, whole, QuoteMode::Folded)?;
     let text = ctx.name(name.sym);
-    ctx.push_defined(Some(name.sym), text, ty.clone(), whole.clone());
+    let level = ctx.push_defined(Some(name.sym), text, ty.clone(), whole.clone());
     let origin = ctx.origin_of_span(name.span);
     Ok(Named {
         name: text,
         ty: ty_term,
-        value,
+        ty_value: ty.clone(),
+        whole: whole.clone(),
+        level,
         origin,
     })
 }
 
-/// The `Let` of an `as` around the body, when there was one.
-fn close_as(ctx: &mut Ctx, named: Option<Named>, body: TermId) -> TermId {
+/// The body with the name of an `as` gone: each use of it is the value it
+/// names, written again where the use stands. Using the name is so one use
+/// of every field the value holds, and a name the body never uses is no use
+/// of anything (`lang.md` 2.6). A field used both through the name and by
+/// itself is then used twice, which the usage pass reports at the field.
+///
+/// A body with a binder that is the twin of a cell keeps the name as a
+/// binding: a twin names its cell by index, and those are not moved here.
+fn close_as(ctx: &mut Ctx, named: Option<Named>, body: TermId) -> Elab<TermId> {
     let Some(named) = named else {
-        return body;
+        return Ok(body);
     };
+    let depth = Lvl(named.level.0.saturating_add(1));
+    let inline = Inline {
+        level: named.level,
+        whole: &named.whole,
+        ty: &named.ty_value,
+        name: named.name,
+    };
+    if let Some(made) = inline.term(ctx, body, depth, Mode::Inline, 0)? {
+        return Ok(made);
+    }
+    let value = quote(ctx.cx_mut(), named.level, &named.whole, QuoteMode::Folded)?;
     let id = ctx.cx_mut().store_mut().add_let(LetData {
         name: named.name,
         ty: named.ty,
         written: Written::None,
         twin_of: None,
-        value: named.value,
+        value,
         body,
     });
-    ctx.add(Term::Let(id), named.origin)
+    Ok(ctx.add(Term::Let(id), named.origin))
+}
+
+/// A walk that puts the value of one binder in place of each use of it, and
+/// takes the binder out of the term.
+struct Inline<'v> {
+    /// The level of the binder.
+    level: Lvl,
+    /// Its value, which stands where the binder does.
+    whole: &'v Value,
+    /// Its type.
+    ty: &'v Value,
+    /// Its name.
+    name: Name,
+}
+
+/// Where a part of the term stands for [`Inline`].
+#[derive(Clone, Copy)]
+enum Mode {
+    /// The binder is gone, and a use of it is its value.
+    Inline,
+    /// Inside a `match` on the binder, which needs a path: the value is bound
+    /// once around that `match`, at the level one below this depth, and a use
+    /// of the binder is that variable.
+    Bound(Lvl),
+}
+
+impl Inline<'_> {
+    /// The depth a part that stood at `depth` stands at once rewritten.
+    fn depth(mode: Mode, depth: Lvl) -> Lvl {
+        match mode {
+            Mode::Inline => Lvl(depth.0.saturating_sub(1)),
+            Mode::Bound(_) => depth,
+        }
+    }
+
+    /// A variable at `depth`, rewritten.
+    fn var(&self, ctx: &mut Ctx, ix: Ix, depth: Lvl, mode: Mode, origin: Origin) -> Elab<TermId> {
+        let Some(level) = Lvl::of_index(depth, ix) else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        let now = Inline::depth(mode, depth);
+        let moved = match mode {
+            Mode::Inline if level == self.level => {
+                let value = quote(ctx.cx_mut(), now, self.whole, QuoteMode::Folded)?;
+                return placed(ctx, value, origin, 0);
+            }
+            Mode::Inline if level > self.level => Lvl(level.0.saturating_sub(1)),
+            Mode::Bound(top) if level == self.level => Lvl(top.0.saturating_sub(1)),
+            Mode::Bound(top) if level > self.level && level < top => Lvl(level.0.saturating_sub(1)),
+            _ => level,
+        };
+        let Some(ix) = moved.to_index(now) else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        Ok(ctx.add(Term::Var(ix), origin))
+    }
+
+    /// Whether a term at `depth` is the binder or a path on it.
+    fn on_binder(&self, ctx: &Ctx, term: TermId, depth: Lvl, rec: u32) -> bool {
+        if rec >= MAX_PATH {
+            return false;
+        }
+        match ctx.cx().store().term(term) {
+            Some(Term::Var(ix)) => Lvl::of_index(depth, ix) == Some(self.level),
+            Some(Term::Proj(base, ..)) => self.on_binder(ctx, base, depth, rec.saturating_add(1)),
+            _ => false,
+        }
+    }
+
+    /// `term`, which stands under `depth` binders, the one taken out among
+    /// them, as it reads once rewritten. `None` when it holds a twin.
+    fn term(
+        &self,
+        ctx: &mut Ctx,
+        term: TermId,
+        depth: Lvl,
+        mode: Mode,
+        rec: u32,
+    ) -> Elab<Option<TermId>> {
+        if rec >= MAX_PATH {
+            return Ok(None);
+        }
+        let next = rec.saturating_add(1);
+        let Some(node) = ctx.cx().store().term(term) else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        let origin = ctx.cx().store().origin(term).unwrap_or(Origin::CHECKER);
+        let made = match node {
+            Term::Var(ix) => return Ok(Some(self.var(ctx, ix, depth, mode, origin)?)),
+            Term::Global(_)
+            | Term::TypeCon(_)
+            | Term::Ctor(_)
+            | Term::Meta(_)
+            | Term::Sort(..)
+            | Term::Nat(_)
+            | Term::U64(_)
+            | Term::Str(_)
+            // The goal of a decided hole and what it read are closed.
+            | Term::Decided(_) => return Ok(Some(term)),
+            Term::App(head, args) => {
+                let Some(head) = self.term(ctx, head, depth, mode, next)? else {
+                    return Ok(None);
+                };
+                let Some(args) = self.terms(ctx, args, depth, mode, next)? else {
+                    return Ok(None);
+                };
+                Term::App(head, args)
+            }
+            Term::Pi(telescope, result, class) => {
+                let Some((telescope, under)) = self.telescope(ctx, telescope, depth, mode, next)?
+                else {
+                    return Ok(None);
+                };
+                let Some(result) = self.term(ctx, result, under, mode, next)? else {
+                    return Ok(None);
+                };
+                Term::Pi(telescope, result, class)
+            }
+            Term::Lam(telescope, body) => {
+                let Some((telescope, under)) = self.telescope(ctx, telescope, depth, mode, next)?
+                else {
+                    return Ok(None);
+                };
+                let Some(body) = self.term(ctx, body, under, mode, next)? else {
+                    return Ok(None);
+                };
+                Term::Lam(telescope, body)
+            }
+            Term::TupleTy(telescope, class) => {
+                let Some((telescope, _)) = self.telescope(ctx, telescope, depth, mode, next)? else {
+                    return Ok(None);
+                };
+                Term::TupleTy(telescope, class)
+            }
+            Term::Tuple(ty, fields) => {
+                let Some(ty) = self.term(ctx, ty, depth, mode, next)? else {
+                    return Ok(None);
+                };
+                let Some(fields) = self.terms(ctx, fields, depth, mode, next)? else {
+                    return Ok(None);
+                };
+                Term::Tuple(ty, fields)
+            }
+            Term::Proj(base, field, name) => {
+                let Some(base) = self.term(ctx, base, depth, mode, next)? else {
+                    return Ok(None);
+                };
+                Term::Proj(base, field, name)
+            }
+            Term::Let(id) => {
+                let Some(data) = ctx.cx().store().let_data(id) else {
+                    return Err(ElabError::Core(CoreError::BadId));
+                };
+                if data.twin_of.is_some() {
+                    return Ok(None);
+                }
+                let (Some(ty), Some(value)) = (
+                    self.term(ctx, data.ty, depth, mode, next)?,
+                    self.term(ctx, data.value, depth, mode, next)?,
+                ) else {
+                    return Ok(None);
+                };
+                let Some(body) = self.term(ctx, data.body, one_more(depth), mode, next)? else {
+                    return Ok(None);
+                };
+                let made = ctx.cx_mut().store_mut().add_let(LetData {
+                    ty,
+                    value,
+                    body,
+                    ..data
+                });
+                Term::Let(made)
+            }
+            Term::Match(id) => return self.match_term(ctx, id, depth, mode, origin, next),
+            Term::Fix(id) => {
+                let Some(data) = ctx.cx().store().fix_data(id) else {
+                    return Err(ElabError::Core(CoreError::BadId));
+                };
+                let Some((telescope, under)) =
+                    self.telescope(ctx, data.telescope, depth, mode, next)?
+                else {
+                    return Ok(None);
+                };
+                let Some(result) = self.term(ctx, data.result, under, mode, next)? else {
+                    return Ok(None);
+                };
+                // The body stands under the parameters and the function itself.
+                let Some(body) = self.term(ctx, data.body, one_more(under), mode, next)? else {
+                    return Ok(None);
+                };
+                let made = ctx.cx_mut().store_mut().add_fix(FixData {
+                    telescope,
+                    result,
+                    body,
+                    ..data
+                });
+                Term::Fix(made)
+            }
+            Term::Join(id) => {
+                let Some(data) = ctx.cx().store().join_data(id) else {
+                    return Err(ElabError::Core(CoreError::BadId));
+                };
+                let (Some(record), Some(ptr), Some(state)) = (
+                    self.term(ctx, data.record, depth, mode, next)?,
+                    self.term(ctx, data.ptr, depth, mode, next)?,
+                    self.term(ctx, data.state, depth, mode, next)?,
+                ) else {
+                    return Ok(None);
+                };
+                let Some(perms) = self.terms(ctx, data.perms, depth, mode, next)? else {
+                    return Ok(None);
+                };
+                let made = ctx.cx_mut().store_mut().add_join(JoinData {
+                    record,
+                    ptr,
+                    state,
+                    perms,
+                    cells: data.cells,
+                });
+                Term::Join(made)
+            }
+        };
+        Ok(Some(ctx.add(made, origin)))
+    }
+
+    /// A `match`. One on the binder, where the binder is gone, gets the value
+    /// bound once around it: the `Match` of the core takes a path apart, and
+    /// taking the value apart is one use of it.
+    fn match_term(
+        &self,
+        ctx: &mut Ctx,
+        id: MatchId,
+        depth: Lvl,
+        mode: Mode,
+        origin: Origin,
+        rec: u32,
+    ) -> Elab<Option<TermId>> {
+        let Some(data) = ctx.cx().store().match_data(id) else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        let wrap = matches!(mode, Mode::Inline) && self.on_binder(ctx, data.scrutinee, depth, 0);
+        if !wrap {
+            return Ok(self
+                .matching(ctx, id, depth, mode, rec)?
+                .map(|made| ctx.add(Term::Match(made), origin)));
+        }
+        let outside = Lvl(depth.0.saturating_sub(1));
+        let Some(made) = self.matching(ctx, id, depth, Mode::Bound(depth), rec)? else {
+            return Ok(None);
+        };
+        let value = quote(ctx.cx_mut(), outside, self.whole, QuoteMode::Folded)?;
+        let value = placed(ctx, value, origin, 0)?;
+        let ty = quote(ctx.cx_mut(), outside, self.ty, QuoteMode::Folded)?;
+        let body = ctx.add(Term::Match(made), origin);
+        let bound = ctx.cx_mut().store_mut().add_let(LetData {
+            name: self.name,
+            ty,
+            written: Written::None,
+            twin_of: None,
+            value,
+            body,
+        });
+        Ok(Some(ctx.add(Term::Let(bound), origin)))
+    }
+
+    /// [`Inline::term`] on each term of a range.
+    fn terms(
+        &self,
+        ctx: &mut Ctx,
+        range: TermRange<TermId>,
+        depth: Lvl,
+        mode: Mode,
+        rec: u32,
+    ) -> Elab<Option<TermRange<TermId>>> {
+        let written = ctx.cx().store().terms(range).to_vec();
+        let mut made = Vec::with_capacity(written.len());
+        for term in written {
+            let Some(term) = self.term(ctx, term, depth, mode, rec)? else {
+                return Ok(None);
+            };
+            made.push(term);
+        }
+        Ok(Some(ctx.cx_mut().store_mut().add_terms(&made)))
+    }
+
+    /// [`Inline::term`] on the binders of a telescope, and the depth under all
+    /// of them.
+    fn telescope(
+        &self,
+        ctx: &mut Ctx,
+        telescope: TelescopeId,
+        depth: Lvl,
+        mode: Mode,
+        rec: u32,
+    ) -> Elab<Option<(TelescopeId, Lvl)>> {
+        let Some(written) = ctx
+            .cx()
+            .store()
+            .telescope(telescope)
+            .map(<[Binder]>::to_vec)
+        else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        let mut made = Vec::with_capacity(written.len());
+        let mut here = depth;
+        for binder in written {
+            if binder.twin_of.is_some() {
+                return Ok(None);
+            }
+            let Some(ty) = self.term(ctx, binder.ty, here, mode, rec)? else {
+                return Ok(None);
+            };
+            let default = match binder.default {
+                Some(default) => match self.term(ctx, default, here, mode, rec)? {
+                    Some(default) => Some(default),
+                    None => return Ok(None),
+                },
+                None => None,
+            };
+            made.push(Binder {
+                ty,
+                default,
+                ..binder
+            });
+            here = one_more(here);
+        }
+        Ok(Some((ctx.cx_mut().store_mut().add_telescope(&made), here)))
+    }
+
+    /// [`Inline::term`] on the parts of a `match`: the scrutinee where it
+    /// stands, the motive under one binder, each branch under its fields and
+    /// then its hypotheses, the catch-all under none.
+    fn matching(
+        &self,
+        ctx: &mut Ctx,
+        id: MatchId,
+        depth: Lvl,
+        mode: Mode,
+        rec: u32,
+    ) -> Elab<Option<MatchId>> {
+        let Some(data) = ctx.cx().store().match_data(id) else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        let (Some(scrutinee), Some(motive)) = (
+            self.term(ctx, data.scrutinee, depth, mode, rec)?,
+            self.term(ctx, data.motive, one_more(depth), mode, rec)?,
+        ) else {
+            return Ok(None);
+        };
+        let written = ctx.cx().store().branches(data.branches).to_vec();
+        let mut branches = Vec::with_capacity(written.len());
+        for branch in written {
+            let fields = match branch.ctor {
+                Some(ctor) => match ctx.cx().signature().ctor(ctor) {
+                    Some(decl) => ctx.cx().store().telescope_len(decl.fields),
+                    None => return Err(ElabError::Core(CoreError::BadId)),
+                },
+                None => {
+                    u32::try_from(ctx.cx().store().names(branch.names).len()).unwrap_or(u32::MAX)
+                }
+            };
+            let under_fields = Lvl(depth.0.saturating_add(fields));
+            let Some((hypotheses, under)) =
+                self.telescope(ctx, branch.hypotheses, under_fields, mode, rec)?
+            else {
+                return Ok(None);
+            };
+            let Some(body) = self.term(ctx, branch.body, under, mode, rec)? else {
+                return Ok(None);
+            };
+            branches.push(BranchData {
+                hypotheses,
+                body,
+                ..branch
+            });
+        }
+        let default = match data.default {
+            Some(default) => match self.term(ctx, default, depth, mode, rec)? {
+                Some(default) => Some(default),
+                None => return Ok(None),
+            },
+            None => None,
+        };
+        let range = ctx.cx_mut().store_mut().add_branches(&branches);
+        Ok(Some(ctx.cx_mut().store_mut().add_match(MatchData {
+            scrutinee,
+            motive,
+            branches: range,
+            default,
+            ..data
+        })))
+    }
+}
+
+/// A term the checker wrote, with every node of its applications and tuples
+/// placed at `origin`: the value of an `as` name stands where the name is
+/// used, so a usage error about a field it holds points at that use.
+fn placed(ctx: &mut Ctx, term: TermId, origin: Origin, rec: u32) -> Elab<TermId> {
+    if rec >= MAX_PATH {
+        return Ok(term);
+    }
+    let next = rec.saturating_add(1);
+    let Some(node) = ctx.cx().store().term(term) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let node = match node {
+        Term::App(head, args) => {
+            let head = placed(ctx, head, origin, next)?;
+            let written = ctx.cx().store().terms(args).to_vec();
+            let mut made = Vec::with_capacity(written.len());
+            for arg in written {
+                made.push(placed(ctx, arg, origin, next)?);
+            }
+            Term::App(head, ctx.cx_mut().store_mut().add_terms(&made))
+        }
+        Term::Tuple(ty, fields) => {
+            let written = ctx.cx().store().terms(fields).to_vec();
+            let mut made = Vec::with_capacity(written.len());
+            for field in written {
+                made.push(placed(ctx, field, origin, next)?);
+            }
+            Term::Tuple(ty, ctx.cx_mut().store_mut().add_terms(&made))
+        }
+        Term::Proj(base, field, name) => Term::Proj(placed(ctx, base, origin, next)?, field, name),
+        other => other,
+    };
+    Ok(ctx.add(node, origin))
+}
+
+/// One binder more.
+fn one_more(depth: Lvl) -> Lvl {
+    Lvl(depth.0.saturating_add(1))
 }
 
 /// The body of a branch: the expression the source wrote, or the rest of the
@@ -992,6 +1875,18 @@ fn body_of(
             // one.
             None => Err(ElabError::Core(CoreError::BadId)),
         },
+    };
+    let made = match (made, shape.bound) {
+        (Err(ElabError::Mismatch(mut mismatch)), Some(level)) => {
+            // The binding of the scrutinee is printed as the scrutinee.
+            let mut names = mismatch.at.names.to_vec();
+            if let Some(slot) = names.get_mut(level.0 as usize) {
+                *slot = shape.bound_name;
+            }
+            mismatch.at.names = names.into();
+            Err(ElabError::Mismatch(mismatch))
+        }
+        (other, _) => other,
     };
     match made {
         Err(error @ ElabError::Mismatch(_)) if shape.unrefined => {
@@ -1096,7 +1991,7 @@ fn catch_all(ctx: &mut Ctx, shape: &Shape<'_>, case: &Case, rest: Rest<'_, '_>) 
         let known = shape.inner_value.clone();
         let expected = shape.expected(ctx, &known)?;
         let body = body_of(ctx, shape, case, &expected, rest)?;
-        Ok((name, ty, close_as(ctx, named, body)))
+        Ok((name, ty, close_as(ctx, named, body)?))
     })(ctx);
     ctx.truncate_locals(here);
     let (name, ty, body) = made?;
@@ -1192,8 +2087,9 @@ fn tuple_branch(
             closure.env.clone(),
             &written,
             pat,
-            Shown::Tuple,
+            (Shown::Tuple, shape.text.as_deref()),
         )?;
+        keep_left_out(ctx, shape, &opened.left)?;
         let ty = shape.subject.ty.clone();
         let fields: Rc<[Value]> = opened.values.clone().into();
         let applied = Value::Tuple(Lazy::ready(ty), fields);
@@ -1206,7 +2102,7 @@ fn tuple_branch(
         let body = open_nested(ctx, &opened.nested, &expected, &mut |ctx| {
             body_of(ctx, shape, case, &expected, &mut *rest)
         })?;
-        Ok((opened.names, close_as(ctx, named, body)))
+        Ok((opened.names, close_as(ctx, named, body)?))
     })(ctx);
     ctx.cx_mut().truncate_defs(defs);
     ctx.truncate_locals(here);
@@ -1316,6 +2212,9 @@ struct Opened {
     names: Vec<Name>,
     /// The fields whose pattern goes on into a nested match.
     nested: Vec<Nested>,
+    /// The fields the pattern leaves out: the number of each and the level of
+    /// the variable it stays in.
+    left: Vec<(usize, Lvl)>,
 }
 
 /// What the entries of a pattern belong to, for the messages.
@@ -1337,20 +2236,35 @@ fn open_fields(
     outer: Env,
     written: &[FieldPat],
     pat: PatId,
-    shown: Shown,
+    how: (Shown, Option<&str>),
 ) -> Elab<Opened> {
+    let (shown, path) = how;
     let slots = match_fields(ctx, binders, written, pat, shown)?;
     let mut env = outer;
     let mut values = Vec::with_capacity(binders.len());
     let mut names = Vec::with_capacity(binders.len());
     let mut nested: Vec<Nested> = Vec::new();
     let mut rebinds: Vec<(PatId, Lvl)> = Vec::new();
+    let mut left: Vec<(usize, Lvl)> = Vec::new();
     for (at, binder) in binders.iter().enumerate() {
         let ty = ctx.eval_in(&env, binder.ty)?;
         let found = slots.get(at).copied().flatten();
         let bound = match found {
             Some(pat) => field_name(ctx, pat),
-            None => BoundAs::Variable(None, ctx.no_name()),
+            // A field left out stays in the value (`lang.md` 2.6). No name of
+            // the source reaches it, and a usage error about it names the
+            // field: by its path when the value is a path, by its own name
+            // when the value is the binding with no name.
+            None => {
+                let name = match path {
+                    Some(path) => {
+                        let field = ctx.text_of(binder.name);
+                        ctx.made_name(&format!("{path}.{field}"))
+                    }
+                    None => binder.name,
+                };
+                BoundAs::Variable(None, name)
+            }
         };
         let (sym, name) = match bound {
             BoundAs::Variable(sym, name) => (sym, name),
@@ -1372,6 +2286,9 @@ fn open_fields(
         env = env.push(value.clone());
         values.push(value);
         names.push(name);
+        if found.is_none() {
+            left.push((at, level));
+        }
         match bound {
             BoundAs::Nested(inner) => {
                 // The level, not an index: `open_nested` writes the variable
@@ -1396,6 +2313,7 @@ fn open_fields(
         values,
         names,
         nested,
+        left,
     })
 }
 
@@ -1454,22 +2372,34 @@ fn match_fields(
     shown: Shown,
 ) -> Elab<Vec<Option<PatId>>> {
     let alone = written.len() == 1 && matches!(ctx.pat(pat), Pat::Tuple(_));
-    // A value of a runtime type names its fields; an erased one takes them by
-    // position (`lang.md` 2.6).
-    let runtime = binders.iter().any(|binder| binder.role == Role::Named);
+    // A pattern follows the class of the type it takes apart, read at the
+    // declaration as a call reads its callee's: a runtime value names its
+    // fields, an erased one takes them by position (`lang.md` 2.3 and 2.6).
+    let runtime = match shown {
+        Shown::Ctor(ctor) => {
+            let Some(decl) = ctx.cx().signature().ctor(ctor) else {
+                return Err(ElabError::Core(CoreError::BadId));
+            };
+            let class = crate::roles::former_class(ctx, decl.type_con)?;
+            crate::roles::Callee::of_class(class) == crate::roles::Callee::Runtime
+        }
+        // A tuple type gave its fields their roles by its own class.
+        Shown::Tuple => binders.iter().any(|binder| binder.role == Role::Named),
+    };
     let mut slots: Vec<Option<PatId>> = vec![None; binders.len()];
+    // Of an erased value a field with a default is positional too: written in
+    // its place, by name, or left out (`lang.md` 2.3).
     let mut positional = binders
         .iter()
         .enumerate()
-        .filter(|(_, binder)| must_be_written(binder))
+        .filter(|(_, binder)| !runtime && matches!(binder.role, Role::Positional | Role::Defaulted))
         .map(|(at, _)| at);
-    let wanted = binders
-        .iter()
-        .filter(|binder| must_be_written(binder))
-        .count();
     let mut plain = 0usize;
-    // The last field an entry took, to check the order.
+    let mut too_many = false;
+    // The last field an entry took, to check the order, and the last one an
+    // entry took by name, after which no entry is positional.
     let mut last: Option<usize> = None;
+    let mut by_label: Option<usize> = None;
     for field in written {
         let entry = match (field.name, ctx.pat(field.pat)) {
             (Some(label), _) => Some((label, field.pat)),
@@ -1481,23 +2411,29 @@ fn match_fields(
         let Some((label, inner)) = entry else {
             // An entry with no name takes the next positional field.
             plain = plain.saturating_add(1);
-            if let Some(at) = last
-                && binders.get(at).is_some_and(by_name)
-            {
+            if let Some(at) = by_label {
                 return Err(positional_after_name(ctx, field.pat, binders, at));
             }
             // With no positional field left the entry is one too many,
             // which the count below reports.
-            if let Some(at) = positional.next() {
-                if let Some(slot) = slots.get_mut(at) {
-                    *slot = Some(field.pat);
+            match positional.next() {
+                Some(at) => {
+                    if let Some(slot) = slots.get_mut(at) {
+                        *slot = Some(field.pat);
+                    }
+                    last = Some(at);
                 }
-                last = Some(at);
+                None => too_many = true,
             }
             continue;
         };
         let text = ctx.name(label.sym);
         let Some(at) = binders.iter().position(|binder| binder.name == text) else {
+            // A bare name on a runtime value is the pun on a field of that
+            // name, and there is none: the field it was meant for is missing.
+            if field.name.is_none() {
+                return Err(pun_on_no_field(ctx, label, binders, &slots, shown));
+            }
             return Err(no_field(ctx, label, binders, shown));
         };
         let Some(binder) = binders.get(at) else {
@@ -1535,11 +2471,50 @@ fn match_fields(
             *slot = Some(inner);
         }
         last = Some(at);
+        by_label = Some(at);
     }
-    if plain != wanted {
+    // Every positional field of an erased value takes an entry; one with a
+    // default may be left out.
+    let missing = binders
+        .iter()
+        .zip(&slots)
+        .any(|(binder, slot)| !runtime && binder.role == Role::Positional && slot.is_none());
+    if too_many || missing {
         return Err(wrong_count(ctx, pat, binders, plain, shown));
     }
     Ok(slots)
+}
+
+/// LUS2020: a bare name on a runtime value that names no field. It is the pun
+/// of a named entry, so the field it was meant for is missing its
+/// `name = pattern`; with one field left to name, the message names it.
+fn pun_on_no_field(
+    ctx: &mut Ctx,
+    label: Ident,
+    binders: &[Binder],
+    slots: &[Option<PatId>],
+    shown: Shown,
+) -> ElabError {
+    let text = ctx.text(label.sym).to_string();
+    let what = match shown {
+        Shown::Ctor(ctor) => format!("`.{}`", ctor_text(ctx, ctor)),
+        Shown::Tuple => "this tuple".to_string(),
+    };
+    let free: Vec<String> = binders
+        .iter()
+        .zip(slots)
+        .filter(|(binder, slot)| slot.is_none() && by_name(binder))
+        .map(|(binder, _)| ctx.text_of(binder.name))
+        .collect();
+    let message = match free.as_slice() {
+        [only] => {
+            format!("{what} has no field `{text}`: missing `{only} = ...`; write `{only} = {text}`")
+        }
+        _ => format!(
+            "{what} has no field `{text}`: missing `name = ...`; a field is taken by its name"
+        ),
+    };
+    entry_error(ctx, label.span, message, "missing `name = ...`")
 }
 
 /// Whether the field at `at` may not come after the one at `before`: the
@@ -1754,7 +2729,7 @@ fn pattern_text(ctx: &Ctx, pat: PatId) -> String {
         Pat::Name(name) => ctx.text(name.sym).to_string(),
         Pat::Ctor { name, .. } => format!(".{}", ctx.text(name.sym)),
         Pat::Tuple(_) => "a tuple pattern".to_string(),
-        Pat::As { name, .. } => format!("a pattern `as {}`", ctx.text(name.sym)),
+        Pat::As { pat, name } => format!("{} as {}", pattern_text(ctx, pat), ctx.text(name.sym)),
         // A path names the field it rebinds, so the whole path is the pattern
         // and its head alone would name another value (`lang.md` 2.10).
         Pat::Path { base, steps } => {
@@ -1779,12 +2754,7 @@ fn pattern_text(ctx: &Ctx, pat: PatId) -> String {
 /// with the constructors it has (`lang.md` 2.6).
 fn no_such_constructor(ctx: &mut Ctx, type_con: TypeConId, name: Ident) -> ElabError {
     let text = ctx.text(name.sym).to_string();
-    let named = ctx
-        .cx()
-        .signature()
-        .type_con(type_con)
-        .map(|decl| decl.name);
-    let owner = named.map_or_else(|| "the type".to_string(), |name| ctx.text_of(name));
+    let owner = crate::names::type_name(ctx, type_con).shown;
     let candidates = crate::names::visible_ctors(ctx, type_con);
     let borrowed: Vec<&str> = candidates.iter().map(String::as_str).collect();
     let near = closest(&text, &borrowed);

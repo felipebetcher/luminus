@@ -43,7 +43,8 @@ pub enum Indices {
         right: Value,
     },
     /// No rule of `lang.md` 2.6 fits, so the answer is neither yes nor no.
-    /// The two values are what LUS2005 shows.
+    /// The two values are the equation that stops the unification, which the
+    /// branch keeps as a hypothesis.
     Open {
         /// The left side of the equation that no rule fits.
         left: Value,
