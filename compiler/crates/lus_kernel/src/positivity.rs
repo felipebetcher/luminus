@@ -293,6 +293,9 @@ impl Walker<'_, '_> {
                 for branch in store.branches(data.branches) {
                     let count = branch_fields(store, self.kernel.signature, branch)
                         .ok_or_else(|| self.malformed(term))?;
+                    // The body stands after the hypotheses too, which are
+                    // read as the motive is: not at all (`lang.md` 2.6).
+                    let count = count.saturating_add(store.telescope_len(branch.hypotheses));
                     if self.occurs_term(env, local.saturating_add(count), branch.body)? {
                         return Ok(true);
                     }
@@ -421,6 +424,7 @@ impl Walker<'_, '_> {
                     for branch in store.branches(data.branches) {
                         let count =
                             branch_fields(store, self.kernel.signature, branch).ok_or(malformed)?;
+                        let count = count.saturating_add(store.telescope_len(branch.hypotheses));
                         if self.occurs_term(env, count, branch.body)? {
                             found = true;
                             break;

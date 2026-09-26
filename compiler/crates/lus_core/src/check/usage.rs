@@ -1326,7 +1326,9 @@ impl<'a> Walk<'a> {
     /// their own class at the instance the scrutinee's type gives, and each
     /// is checked on the way out. The error of a field that nothing uses
     /// points at the `match`, since the type it is declared with is written
-    /// somewhere else.
+    /// somewhere else. The hypotheses of the branch come after the fields,
+    /// erased: each is a binder at `0`, owed nothing, and its type is an
+    /// erased position (`lang.md` 2.6).
     fn branch(
         &mut self,
         data: &MatchData,
@@ -1344,6 +1346,22 @@ impl<'a> Walk<'a> {
                 tree: Tree::new(),
                 class: class_times(taking.class, *field_class),
                 name: names.get(at).copied().unwrap_or(Name(0)),
+                origin: taking.origin,
+                code: false,
+            });
+        }
+        let hypotheses = self
+            .cx
+            .store()
+            .telescope(branch.hypotheses)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        for binder in &hypotheses {
+            self.erased_position(binder.ty, rec)?;
+            self.slots.push(Slot {
+                tree: Tree::new(),
+                class: Class::Zero,
+                name: binder.name,
                 origin: taking.origin,
                 code: false,
             });

@@ -25,7 +25,7 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, close_body, eval_at, force_at, open_telescope, project_at};
 use crate::ids::{Class, CtorId, GlobalId, Ix, JoinId, Lvl, Origin, TelescopeId};
 use crate::ids::{TermId, TypeConId};
-use crate::index_unify::{Indices, unify_indices_at};
+use crate::index_unify::{Indices, as_constructor, unify_indices_at};
 use crate::level::LevelGraph;
 use crate::quote::{QuoteMode, quote_at};
 use crate::term::{
@@ -715,6 +715,10 @@ pub struct Entered {
     /// The level the scrutinee's own definition was pushed at, when the branch
     /// gave it one.
     pub scrutinee: Option<Lvl>,
+    /// The hypotheses of the branch, after its fields, in order. Each is an
+    /// `Eq`, erased, of class `Zero`, and bound with no definition (`lang.md`
+    /// 2.6).
+    pub hypotheses: Vec<Lvl>,
 }
 
 /// Goes into one branch of a `match`: its fields come into scope with their
@@ -727,11 +731,16 @@ pub struct Entered {
 /// definitions index unification found, then the scrutinee's own,
 /// last, when the scrutinee is a variable that nothing has defined yet. The
 /// equations are the constructor's result indices against the indices of the
-/// scrutinee's type.
+/// scrutinee's type. The hypotheses of the branch come into scope after all
+/// of that, each an erased `Eq` with no definition.
 ///
-/// Every branch in the term was already checked to fit, so a `No` or an `Open`
-/// here is a term that cannot be: `CoreError::Malformed`. Nothing is left
-/// pushed on any error path.
+/// Every branch in the term was already checked to fit, so a `No` here is a
+/// term that cannot be: `CoreError::Malformed`. An `Open` is one only for a
+/// branch with no hypothesis, since the equation it stops at is what a
+/// hypothesis holds; the scrutinee then keeps no definition, as it and the
+/// constructor have types with different indices. A hypothesis whose type is
+/// not an `Eq` is `CoreError::Malformed` too. Nothing is left pushed on any
+/// error path.
 ///
 /// A catch-all is not a branch: `default` stands under no binder and takes no
 /// definition (`lang.md` 2.6), so a caller types it where the
@@ -765,6 +774,7 @@ pub fn enter_branch_at(
         locals: locals.len(),
         fields: Vec::new(),
         scrutinee: None,
+        hypotheses: Vec::new(),
     };
     match open_branch(cx, levels, locals, &data, &branch, &mut entered, rec) {
         Ok(()) => Ok(entered),
@@ -828,19 +838,60 @@ fn open_branch(
     };
     let applied = match branch.ctor {
         Some(_) => ctor_branch(cx, levels, locals, &subject, branch, entered, rec)?,
-        None => tuple_branch(cx, locals, &subject, branch, entered, rec)?,
+        None => Some(tuple_branch(cx, locals, &subject, branch, entered, rec)?),
     };
-    if let Some(level) = variable
+    if let (Some(level), Some(applied)) = (variable, applied)
         && cx.def(level).is_none()
     {
         cx.push_def(level, applied);
         entered.scrutinee = Some(level);
     }
+    branch_hypotheses(cx, levels, locals, branch.hypotheses, entered, rec)
+}
+
+/// The hypotheses of a branch come into scope after its fields, each under
+/// the fields and the hypotheses before it (`lang.md` 2.6). Each has to be a
+/// type, and that type an `Eq`: evaluation gives each the proof `.Refl` when
+/// a constructor reaches the branch, which only an `Eq` has. A hypothesis is
+/// a proof, erased, so it is bound with no definition and nothing runs it.
+fn branch_hypotheses(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    hypotheses: TelescopeId,
+    entered: &mut Entered,
+    rec: u32,
+) -> Result<(), CoreError> {
+    let binders = cx
+        .store()
+        .telescope(hypotheses)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    if binders.is_empty() {
+        return Ok(());
+    }
+    let eq = cx.signature().builtins().eq.ok_or(CoreError::Malformed)?;
+    for binder in &binders {
+        let sort = type_of_at(cx, levels, locals, binder.ty, rec)?;
+        if !matches!(force_at(cx, sort, rec)?, Value::Sort(..)) {
+            return Err(CoreError::Malformed);
+        }
+        let env = locals.env().clone();
+        let ty = eval_at(cx, &env, binder.ty, rec)?;
+        match force_at(cx, ty.clone(), rec)? {
+            Value::TypeCon(id, args) if id == eq && args.len() == 3 => {}
+            _ => return Err(CoreError::Malformed),
+        }
+        let level = locals.push_bound(ty);
+        entered.hypotheses.push(level);
+    }
     Ok(())
 }
 
 /// The branch of a constructor: its fields, and then the equations between its
-/// result indices and the indices of the scrutinee's type.
+/// result indices and the indices of the scrutinee's type. It gives the
+/// constructor applied to the parameters and the fields, which the scrutinee
+/// is in the branch, or nothing when an equation stayed open.
 fn ctor_branch(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -849,7 +900,7 @@ fn ctor_branch(
     branch: &BranchData,
     entered: &mut Entered,
     rec: u32,
-) -> Result<Value, CoreError> {
+) -> Result<Option<Value>, CoreError> {
     let (Value::TypeCon(type_con, applied), Some(ctor)) = (&subject.forced, branch.ctor) else {
         return Err(CoreError::Malformed);
     };
@@ -905,16 +956,64 @@ fn ctor_branch(
         equations.push((eval_at(cx, &env, *term, rec)?, index.clone()));
     }
     let depth = locals.depth();
-    match unify_indices_at(cx, levels, depth, subject.origin, &equations, rec)? {
-        Indices::Yes(_) => {}
-        // The constructor was already checked to fit, and the same question
-        // is asked again here, so the two answers cannot differ.
-        Indices::No { .. } | Indices::Open { .. } => return Err(CoreError::Malformed),
+    // The equations go one at a time, and two applications of one
+    // constructor are split into their fields here, so that what the
+    // equations before an open one solved stays in force for the branch, as
+    // the kernel keeps it (`lang.md` 2.6).
+    let mut queue: std::collections::VecDeque<(Value, Value)> = equations.into();
+    let mut steps: u32 = rec;
+    while let Some((left, right)) = queue.pop_front() {
+        steps = steps.saturating_add(1);
+        if steps >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        if let Some(pairs) = same_constructor(cx, &left, &right, rec)? {
+            for pair in pairs.into_iter().rev() {
+                queue.push_front(pair);
+            }
+            continue;
+        }
+        let one = [(left, right)];
+        match unify_indices_at(cx, levels, depth, subject.origin, &one, rec)? {
+            Indices::Yes(_) => {}
+            // An equation no rule decides is what the branch's hypotheses
+            // hold (`lang.md` 2.6): a branch with none cannot have met one.
+            Indices::Open { .. } if cx.store().telescope_len(branch.hypotheses) > 0 => {
+                return Ok(None);
+            }
+            // The constructor was already checked to fit, and the same
+            // question is asked again here, so the two answers cannot differ.
+            Indices::No { .. } | Indices::Open { .. } => return Err(CoreError::Malformed),
+        }
     }
 
     let mut whole = params;
     whole.extend(fields);
-    Ok(Value::Ctor(ctor, Args::from(whole)))
+    Ok(Some(Value::Ctor(ctor, Args::from(whole))))
+}
+
+/// The equations of the fields when both sides are one constructor applied to
+/// all its fields; a closed number counts as `zero` or `succ` against a
+/// constructor, and two closed numbers are left to the unifier, which
+/// compares them in one step. `None` for anything else.
+fn same_constructor(
+    cx: &Cx,
+    left: &Value,
+    right: &Value,
+    rec: u32,
+) -> Result<Option<Vec<(Value, Value)>>, CoreError> {
+    let left = force_at(cx, left.clone(), rec)?;
+    let right = force_at(cx, right.clone(), rec)?;
+    if matches!((&left, &right), (Value::Nat(_), Value::Nat(_))) {
+        return Ok(None);
+    }
+    let (Some(one), Some(other)) = (as_constructor(cx, &left), as_constructor(cx, &right)) else {
+        return Ok(None);
+    };
+    if one.ctor != other.ctor || one.fields.len() != other.fields.len() {
+        return Ok(None);
+    }
+    Ok(Some(one.fields.into_iter().zip(other.fields).collect()))
 }
 
 /// The one branch of a tuple: every field comes into scope, and the scrutinee

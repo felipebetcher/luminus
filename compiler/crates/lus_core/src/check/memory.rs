@@ -814,6 +814,12 @@ fn mentions(
                     None => count(cx.store().names(branch.names).len()),
                 };
                 let under = skip.saturating_add(bound);
+                // The hypotheses stand after the fields, and the body after
+                // them (`lang.md` 2.6).
+                if let Some(found) = in_telescope(cx, branch.hypotheses, under, how_many, next)? {
+                    return Ok(Some(found));
+                }
+                let under = under.saturating_add(cx.store().telescope_len(branch.hypotheses));
                 if let Some(found) = mentions(cx, branch.body, under, how_many, next)? {
                     return Ok(Some(found));
                 }

@@ -198,8 +198,9 @@ impl Scope {
     }
 
     /// Goes into one branch of a `match`: its fields come into scope, each
-    /// with what it is at runtime, and what the branch teaches about the
-    /// indices is in force until [`Scope::leave_branch`] (`lang.md` 2.6).
+    /// with what it is at runtime, then its hypotheses, which are erased,
+    /// and what the branch teaches about the indices is in force until
+    /// [`Scope::leave_branch`] (`lang.md` 2.6).
     pub fn enter_branch(
         &mut self,
         cx: &mut Cx,
@@ -229,6 +230,15 @@ impl Scope {
                     return Err(core_error(origin, error));
                 }
             }
+        }
+        // The core brought the hypotheses into scope after the fields. Each
+        // is an `Eq`, of class `0`: nothing at runtime, and no runtime
+        // position names it (`lang.md` 2.6).
+        for _ in &entered.hypotheses {
+            self.slots.push(Slot {
+                presence: Presence::Erased,
+                mark: Some(Mark::Erased),
+            });
         }
         Ok(entered)
     }

@@ -1,4 +1,5 @@
 hole compiler/tests/holes/ok/a_hole_that_reads_a_fact_a_pattern_leaves_out/main.lus:10:5
   goal Lt(add(nat(lower), 1), pow2_64)
   hypothesis the `proof` that `.Yes` leaves out at line 9: Lt(nat(lower), nat(upper))
+  hypothesis the hypothesis of the branch `.Yes` at line 9: Eq(lt_u64(a = lower, b = upper), Yes)
   decided

@@ -1108,7 +1108,15 @@ impl Conversion<'_> {
             {
                 return Ok(self.different(here.0, here.1));
             }
-            let fresh = fresh_values(at.depth, fields);
+            // The body stands under the hypotheses of its branch after the
+            // fields (`lang.md` 2.6): one more variable for each. Their types
+            // are erased and settled by the branch, so only the count is read.
+            let hypotheses = self.cx.store().telescope_len(left_branch.hypotheses);
+            if hypotheses != self.cx.store().telescope_len(right_branch.hypotheses) {
+                return Ok(self.different(here.0, here.1));
+            }
+            let bound = fields.saturating_add(hypotheses);
+            let fresh = fresh_values(at.depth, bound);
             let left_body = eval_at(
                 self.cx,
                 &left.1.extend(fresh.iter().cloned()),
@@ -1121,13 +1129,14 @@ impl Conversion<'_> {
                 right_branch.body,
                 at.rec,
             )?;
-            // A branch body stands under the fields it binds, and under the
-            // motive's binder it does not: that one is the scrutinee, which
-            // this branch took apart.
-            let names = self.field_names(left_branch, fields);
+            // A branch body stands under the fields it binds and its
+            // hypotheses, and under the motive's binder it does not: that one
+            // is the scrutinee, which this branch took apart.
+            let mut names = self.field_names(left_branch, fields);
+            names.extend(self.telescope_names(left_branch.hypotheses));
             let answer = self.beneath(&names, |run| {
                 run.step(Step::Branch(index(place)), |run| {
-                    run.values(at.under(fields), &left_body, &right_body)
+                    run.values(at.under(bound), &left_body, &right_body)
                 })
             })?;
             if let Some(settled) = places.add(answer) {

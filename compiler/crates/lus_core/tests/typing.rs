@@ -12,9 +12,11 @@
 
 use lus_core::check::typing::{Entered, Locals, callee_binders, enter_branch, enter_branch_at};
 use lus_core::check::typing::{class_above, class_at, field_type, leave_branch, type_of};
+use lus_core::check::usage::check_body;
+use lus_core::check::{CheckCode, CheckInfo};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Name, Origin, TermId, TypeConId};
+use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Mark, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
@@ -945,6 +947,52 @@ fn a_branch_that_index_unification_cannot_settle_is_malformed() {
 }
 
 #[test]
+fn a_branch_that_index_unification_cannot_settle_opens_with_its_hypothesis() {
+    // match v { vnil with (h: Eq(Nat, add(a, b), zero)) => 0; } on
+    // v: Vect(T, add(a, b)): the open equation is what the hypothesis holds,
+    // and the scrutinee is not refined to `vnil`.
+    let mut w = with_eq();
+    let vect = declare_vect(&mut w.p);
+    let nat_ty = w.p.nat_ty;
+    let sort = w.p.b.sort();
+    let head = w.p.b.type_con(vect.type_con);
+    let a_in_ty = w.p.b.var(1);
+    let b_in_ty = w.p.b.var(0);
+    let sum = w.p.call(w.p.add, &[a_in_ty, b_in_ty]);
+    let t_in_ty = w.p.b.var(2);
+    let v_ty = w.p.b.app(head, &[t_in_ty, sum]);
+    let scrutinee = w.p.b.var(0);
+    let body = w.p.b.ctor(w.p.zero);
+    let term =
+        w.p.b
+            .match_on(scrutinee, vect.type_con, nat_ty, &[(vect.vnil, body)]);
+    // Under [T, a, b, v]: `a` is index 2 and `b` is index 1.
+    let a_in_h = w.p.b.var(2);
+    let b_in_h = w.p.b.var(1);
+    let sum_in_h = w.p.call(w.p.add, &[a_in_h, b_in_h]);
+    let zero = w.p.b.ctor(w.p.zero);
+    let h_ty = w.eq_of(nat_ty, sum_in_h, zero);
+    let h = w.p.b.erased("h", h_ty);
+    let term = w.p.b.with_hypotheses(term, 0, &[h]);
+
+    let mut run = Run::of(w.p);
+    run.bind("T", sort);
+    run.bind("a", nat_ty);
+    run.bind("b", nat_ty);
+    run.bind("v", v_ty);
+    let entered = run.enter(term, 0, &["h"]);
+    assert!(entered.fields.is_empty());
+    assert_eq!(entered.hypotheses.len(), 1);
+    assert_eq!(entered.scrutinee, None);
+    let Some(&h) = entered.hypotheses.first() else {
+        panic!("the branch lost its hypothesis");
+    };
+    let h_use = run.at(h);
+    assert_eq!(run.type_text(h_use), "Eq(Nat, add(a, b), 0)");
+    run.leave(entered);
+}
+
+#[test]
 fn the_branch_of_a_tuple_binds_every_field_and_tells_the_scrutinee() {
     let mut p = Prelude::new(true);
     let vect = declare_vect(&mut p);
@@ -1131,6 +1179,253 @@ fn going_into_a_branch_stops_at_the_depth_limit() {
     // At depth zero the same branch opens.
     let entered = run.enter(term, 1, &["k", "head", "tail"]);
     run.leave(entered);
+}
+
+// ---- the hypotheses of a branch ----------------------------------------------
+
+/// The prelude with `Eq` as the builtin, and a `* type Word` with one
+/// constructor of no field: a value that runs and may be used any number of
+/// times.
+struct WithEq {
+    p: Prelude,
+    eq: TypeConId,
+    refl: CtorId,
+    word: TypeConId,
+}
+
+fn with_eq() -> WithEq {
+    let mut p = Prelude::new(true);
+    // Eq = type Eq(T: Type, left: T, right: T) { refl: Eq(T, left, left); };
+    let sort = p.b.sort();
+    let t_param = p.b.erased("T", sort);
+    let t_var = p.b.var(0);
+    let left = p.b.erased("left", t_var);
+    let t_again = p.b.var(1);
+    let right = p.b.erased("right", t_again);
+    let eq = p.b.declare_type("Eq", &[t_param, left], &[right]);
+    let left_in_result = p.b.var(0);
+    let refl = p.b.declare_ctor(eq, "refl", &[], &[left_in_result]);
+    p.b.signature.builtins_mut().eq = Some(eq);
+    let word = p.b.declare_type_of("Word", &[], &[], Some(Class::Many));
+    p.b.declare_ctor(word, "word", &[], &[]);
+    WithEq { p, eq, refl, word }
+}
+
+impl WithEq {
+    /// `Eq(T, left, right)`.
+    fn eq_of(&mut self, of: TermId, left: TermId, right: TermId) -> TermId {
+        let head = self.p.b.type_con(self.eq);
+        self.p.b.app(head, &[of, left, right])
+    }
+
+    /// `Eq(Nat, n, succ(m))` under `[n, m]` and `depth` more binders.
+    fn n_is_succ_m(&mut self, depth: u32) -> TermId {
+        let nat_ty = self.p.nat_ty;
+        let n = self.p.b.var(depth.saturating_add(1));
+        let m = self.p.b.var(depth);
+        let succ_m = self.p.successor(m);
+        self.eq_of(nat_ty, n, succ_m)
+    }
+
+    /// `match n { zero => zero_body, succ(m) with hypotheses => body }` with
+    /// motive `motive`, under `[.., n]`.
+    fn on_n(
+        &mut self,
+        motive: TermId,
+        zero_body: Option<TermId>,
+        body: TermId,
+        hypotheses: &[Binder],
+    ) -> TermId {
+        let n = self.p.b.var(0);
+        let (zero, succ, nat) = (self.p.zero, self.p.succ, self.p.nat);
+        let mut arms = Vec::new();
+        if let Some(zero_body) = zero_body {
+            arms.push((zero, zero_body));
+        }
+        arms.push((succ, body));
+        let at = arms.len().saturating_sub(1);
+        let term = self.p.b.match_on(n, nat, motive, &arms);
+        self.p.b.with_hypotheses(term, at, hypotheses)
+    }
+}
+
+#[test]
+fn a_hypothesis_is_bound_after_the_fields_at_its_eq() {
+    let mut w = with_eq();
+    let nat_ty = w.p.nat_ty;
+    // `h: Eq(Nat, n, succ(m))` under [n, m], and a second one that names
+    // the first: `k: Eq(Eq(Nat, n, succ(m)), h, h)` under [n, m, h].
+    let h_ty = w.n_is_succ_m(0);
+    let h = w.p.b.erased("h", h_ty);
+    let of = w.n_is_succ_m(1);
+    let h_again = w.p.b.var(0);
+    let h_once_more = w.p.b.var(0);
+    let k_ty = w.eq_of(of, h_again, h_once_more);
+    let k = w.p.b.erased("k", k_ty);
+    // The body is `h` itself, where the motive asks for its `Eq`.
+    let body = w.p.b.var(1);
+    let zero_body = w.p.b.nat_lit(0);
+    let motive = w.n_is_succ_m(0);
+    let term = w.on_n(motive, Some(zero_body), body, &[h, k]);
+
+    let mut run = Run::of(w.p);
+    run.bind("n", nat_ty);
+    let entered = run.enter(term, 1, &["m", "h", "k"]);
+    assert_eq!(entered.fields.len(), 1);
+    assert_eq!(entered.hypotheses.len(), 2);
+    let (Some(&(m, _)), Some(&h), Some(&k)) = (
+        entered.fields.first(),
+        entered.hypotheses.first(),
+        entered.hypotheses.get(1),
+    ) else {
+        panic!("the branch lost a binder");
+    };
+    // The hypotheses stand right after the fields, in order.
+    assert_eq!(h.0, m.0 + 1);
+    assert_eq!(k.0, m.0 + 2);
+    // Each is a variable: it has no definition, and nothing runs it.
+    assert!(run.locals.definition(h).is_none());
+    assert!(run.locals.definition(k).is_none());
+    let h_use = run.at(h);
+    assert_eq!(run.type_text(h_use), "Eq(Nat, n, succ(m))");
+    let k_use = run.at(k);
+    assert_eq!(run.type_text(k_use), "Eq(Eq(Nat, n, succ(m)), h, h)");
+    // The body is typed under both.
+    assert_eq!(
+        run.type_text_under_defs(body_of(&run, term, 1)),
+        "Eq(Nat, succ(m), succ(m))"
+    );
+    run.leave(entered);
+    assert_eq!(run.locals.len(), 1);
+}
+
+/// The body of the branch at `at` of a `match`.
+fn body_of(run: &Run, term: TermId, at: usize) -> TermId {
+    let (_, branches) = run.parts(term);
+    match branches.get(at) {
+        Some(branch) => branch.body,
+        None => panic!("the match has no branch there"),
+    }
+}
+
+#[test]
+fn a_hypothesis_whose_type_is_not_a_type_or_not_an_eq_is_refused() {
+    for which in 0..2 {
+        let mut w = with_eq();
+        let nat_ty = w.p.nat_ty;
+        // `h: m`, a number, or `h: Nat`, a type that is no `Eq`.
+        let ty = match which {
+            0 => w.p.b.var(0),
+            _ => w.p.b.type_con(w.p.nat),
+        };
+        let h = w.p.b.erased("h", ty);
+        let body = w.p.b.var(1);
+        let zero_body = w.p.b.nat_lit(0);
+        let term = w.on_n(nat_ty, Some(zero_body), body, &[h]);
+        let mut run = Run::of(w.p);
+        run.bind("n", nat_ty);
+        let (locals, defs) = (run.locals.len(), run.cx.def_count());
+        assert_eq!(run.try_enter(term, 1).err(), Some(CoreError::Malformed));
+        // Nothing is left pushed.
+        assert_eq!(run.locals.len(), locals);
+        assert_eq!(run.cx.def_count(), defs);
+    }
+}
+
+#[test]
+fn a_constructor_that_reaches_a_branch_gives_each_hypothesis_refl() {
+    let mut w = with_eq();
+    let nat_ty = w.p.nat_ty;
+    let h_ty = w.n_is_succ_m(0);
+    let h = w.p.b.erased("h", h_ty);
+    // The body is the hypothesis: under [n, m, h], `h`.
+    let body = w.p.b.var(0);
+    let zero_body = w.p.b.nat_lit(0);
+    let term = w.on_n(nat_ty, Some(zero_body), body, &[h]);
+    let three = w.p.b.nat_lit(3);
+    let (refl, nat) = (w.refl, w.p.nat);
+    let cx = w.p.b.take_cx();
+    let n = ok(eval(&cx, &lus_core::value::Env::empty(), three));
+    let taken = ok(eval(&cx, &lus_core::value::Env::empty().push(n), term));
+    // `refl(Nat, 3)`: the constructor applied to the two parameters of the
+    // `Eq`, its type and its left side.
+    let Value::Ctor(ctor, args) = taken else {
+        panic!("the branch did not give its proof");
+    };
+    assert_eq!(ctor, refl);
+    assert_eq!(args.len(), 2);
+    assert!(matches!(args.first(), Some(Value::TypeCon(id, _)) if *id == nat));
+    assert!(matches!(args.get(1), Some(Value::Nat(value)) if *value == 3u32.into()));
+}
+
+#[test]
+fn a_branch_whose_hypothesis_is_no_eq_is_not_taken_by_evaluation() {
+    let mut w = with_eq();
+    let nat_ty = w.p.nat_ty;
+    let h = w.p.b.erased("h", nat_ty);
+    let body = w.p.b.var(1);
+    let zero_body = w.p.b.nat_lit(0);
+    let term = w.on_n(nat_ty, Some(zero_body), body, &[h]);
+    let three = w.p.b.nat_lit(3);
+    let cx = w.p.b.take_cx();
+    let n = ok(eval(&cx, &lus_core::value::Env::empty(), three));
+    let taken = eval(&cx, &lus_core::value::Env::empty().push(n), term);
+    assert_eq!(taken.err(), Some(CoreError::Malformed));
+}
+
+/// `function (w: Word, 0 n: Nat) -> Word { match n { succ(m) with (h:
+/// Eq(Nat, n, succ(m))) => body } }`, counted by the usage pass. The one
+/// branch takes the erased `n` apart where one constructor is written, which
+/// reads nothing (`lang.md` 1.3, rule 5).
+fn usage_of(make_body: impl FnOnce(&mut WithEq) -> TermId) -> Vec<CheckCode> {
+    let mut w = with_eq();
+    let word_ty = w.p.b.type_con(w.word);
+    let nat_ty = w.p.nat_ty;
+    let body = make_body(&mut w);
+    let h_ty = w.n_is_succ_m(0);
+    let h = w.p.b.erased("h", h_ty);
+    let word_again = w.p.b.type_con(w.word);
+    let term = w.on_n(word_again, None, body, &[h]);
+    let w_binder = w.p.b.binder(Mark::Many, "w", word_ty);
+    let n_binder = w.p.b.erased("n", nat_ty);
+    let lam = w.p.b.lam(&[w_binder, n_binder], term);
+    let mut run = Run::of(w.p);
+    let mut info = CheckInfo::default();
+    let errors = ok(check_body(&mut run.cx, &mut run.levels, &mut info, lam));
+    errors.iter().map(|error| error.error.code).collect()
+}
+
+#[test]
+fn a_body_that_ignores_its_hypothesis_owes_nothing_for_it() {
+    // Under [w, n, m, h] the body is `w`.
+    let codes = usage_of(|w| w.p.b.var(3));
+    assert!(codes.is_empty(), "{codes:?}");
+}
+
+#[test]
+fn a_hypothesis_is_used_in_an_erased_position_and_not_at_runtime() {
+    // `pick(h, w)` with `pick: function (0 e: Eq(Nat, zero, zero), w: Word)
+    // -> Word`: the hypothesis stands where the parameter is erased.
+    let codes = usage_of(|w| {
+        let nat_ty = w.p.nat_ty;
+        let zero = w.p.b.nat_lit(0);
+        let zero_again = w.p.b.nat_lit(0);
+        let e_ty = w.eq_of(nat_ty, zero, zero_again);
+        let e = w.p.b.erased("e", e_ty);
+        let word_ty = w.p.b.type_con(w.word);
+        let x = w.p.b.binder(Mark::Many, "x", word_ty);
+        let result = w.p.b.type_con(w.word);
+        let pick_ty = w.p.b.pi(&[e, x], result);
+        let pick = w.p.b.declare("pick", pick_ty);
+        let h = w.p.b.var(0);
+        let word = w.p.b.var(3);
+        w.p.call(pick, &[h, word])
+    });
+    assert!(codes.is_empty(), "{codes:?}");
+    // The hypothesis itself where the program runs is a use of what is
+    // erased.
+    let codes = usage_of(|w| w.p.b.var(0));
+    assert_eq!(codes, vec![CheckCode::Usage]);
 }
 
 // ---- the classes the other passes read ---------------------------------------

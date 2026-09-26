@@ -6,16 +6,19 @@
 //! in order, then the facts of the negated goal, then the bound of each atom
 //! `nat(x)`; an unknown is numbered when it is first met, the two facts of a
 //! `half` are stated right then, and `Eq(a, b)` is `a - b >= 0` then
-//! `b - a >= 0`. The certificates below are written against that numbering.
+//! `b - a >= 0`. The goal `Empty` has no negation, and its problem is the
+//! facts of the hypotheses alone (`lang.md` 3.1). The certificates below are
+//! written against that numbering.
 
 #[allow(dead_code)]
 #[path = "refuse/fixture.rs"]
 mod fixture;
 
-use fixture::{Fx, HERE};
+use fixture::{Fx, HERE, shift};
 use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_core::arith::linear::{BigInt, Linear, Unknown};
 use lus_core::ids::{GlobalId, Mark, Origin, TermId};
+use lus_core::signature::GlobalKind;
 use lus_core::store::{Evidence, LexCase};
 use lus_elab::{DiskFiles, collect, load};
 use lus_kernel::typing::check_global;
@@ -755,6 +758,9 @@ fn a_hole_applied_in_a_branch_is_checked_with_the_refinements_of_the_branch() {
         motive,
         &[(at_zero, zero_body), (at_succ, succ_body)],
     );
+    // The hypothesis of each branch stands after its fields.
+    let c_ty_there = shift(&mut fx.b, c_ty, 1);
+    let body = fx.with_eq(body, c_ty_there);
     let value = fx.b.lam(&[n, c], body);
     let global = fx.define("in_branch", ty, value, false);
     ar.accepted(global);
@@ -763,6 +769,128 @@ fn a_hole_applied_in_a_branch_is_checked_with_the_refinements_of_the_branch() {
     let goal = below_goal(&mut closed.fx);
     let lemma = closed.lemma(goal, &[], Some(Evidence::Arithmetic(ends_at(0))));
     closed.refused(lemma, Why::Evidence);
+}
+
+// ---- the goal `Empty` ------------------------------------------------------------
+
+/// `f: function (x: Nat) -> Nat` with no body, `Two = type Two(i: Nat, j:
+/// Nat) { mk(c: Nat): Two(succ(c), 1); }`, and `function (k: Nat, * t:
+/// Two(f(k), zero)) -> Nat { match t { mk(c) => match absurd { } } }`. The
+/// equation `f(k) = succ(c)` is open, so the branch is required, with it and
+/// `zero = 1` as its hypotheses `h` and `same` (`lang.md` 2.6). `absurd` is a
+/// hole of `Empty` under [k, t, c, h, same], decided from the hypotheses
+/// alone (3.1): there is no goal to negate.
+///
+/// With `both`, the hole reads `h` and `same`: facts 0 and 1 are `f(k) -
+/// c - 1 >= 0` and `c + 1 - f(k) >= 0`, facts 2 and 3 are `-1 >= 0` and
+/// `1 >= 0`, and the certificate ends at fact 2. Without it, the hole reads
+/// `h` alone, which a model satisfies, and the certificate ends at fact 0,
+/// which is no negative constant.
+fn refuted_branch(both: bool) -> (Arith, GlobalId) {
+    let mut ar = arith();
+    let fx = &mut ar.fx;
+    let nat = fx.nat_ty();
+    let x = fx.many("x", nat);
+    let f_ty = fx.b.pi(&[x], nat);
+    let f = fx.declare("f", f_ty, None, GlobalKind::Extern, true);
+    let i = fx.erased("i", nat);
+    let j = fx.erased("j", nat);
+    let two = fx.b.declare_type("Two", &[], &[i, j]);
+    let c = fx.erased("c", nat);
+    let c_var = fx.var(0);
+    let succ_c = fx.succ_of(c_var);
+    let one = fx.lit(1);
+    let mk = fx.b.declare_ctor(two, "mk", &[c], &[succ_c, one]);
+    let zero = fx.ctor(fx.zero);
+
+    // The binders the hole stands under, each under the ones before it:
+    // [k, t, c, h, same].
+    let k = fx.erased("k", nat);
+    let k_in_t = fx.var(0);
+    let f_k = fx.call(f, &[k_in_t]);
+    let t_ty = fx.type_app(two, &[f_k, zero]);
+    let t = fx.many("t", t_ty);
+    let k_in_h = fx.var(2);
+    let f_k_h = fx.call(f, &[k_in_h]);
+    let c_in_h = fx.var(0);
+    let succ_c_h = fx.succ_of(c_in_h);
+    let open = fx.eq_of(nat, f_k_h, succ_c_h);
+    let h = fx.erased("h", open);
+    let after = fx.eq_of(nat, zero, one);
+    let same = fx.erased("same", after);
+    let empty = fx.b.type_con(fx.empty);
+    let goal = fx.b.pi(&[k, t, c, h, same], empty);
+    let (hypotheses, end) = if both {
+        (vec![fx.var(1), fx.var(0)], 2)
+    } else {
+        (vec![fx.var(1)], 0)
+    };
+    let hole = fx.decided(goal, &hypotheses, Some(Evidence::Arithmetic(ends_at(end))));
+    let hole = fx.here(hole);
+    // The branch, under [k, t, c, h, same].
+    let args: Vec<TermId> = (0..5u32).rev().map(|ix| fx.var(ix)).collect();
+    let absurd = fx.b.app(hole, &args);
+    let branch =
+        fx.b.match_full(absurd, Some(fx.empty), "absurd", nat, &[], None);
+    let scrutinee = fx.var(0);
+    let body = fx.b.match_on(scrutinee, two, nat, &[(mk, branch)]);
+    let body = fx.b.with_hypotheses(body, 0, &[h, same]);
+    let ty = fx.b.pi(&[k, t], nat);
+    let value = fx.b.lam(&[k, t], body);
+    let global = fx.define("refuted", ty, value, true);
+    (ar, global)
+}
+
+#[test]
+fn a_hole_of_empty_is_decided_from_the_hypotheses_alone() {
+    let (ar, global) = refuted_branch(true);
+    ar.accepted(global);
+}
+
+#[test]
+fn a_certificate_of_empty_that_does_not_refute_the_hypotheses_is_refused() {
+    let (ar, global) = refuted_branch(false);
+    ar.refused(global, Why::Evidence);
+}
+
+/// `lemma: function (a: Nat, h: Le(a, a)) -> G = hole(a, h)`, the hole
+/// reading `h`, fact 0, `a - a >= 0`, with a certificate that ends at fact 1.
+/// With `G = Le(a, a)`, fact 1 is the negated goal `a - a - 1 >= 0`, which is
+/// `-1 >= 0`. With `G = Empty` there is no goal to negate and no fact 1: the
+/// problem is the hypotheses alone, which say nothing false.
+fn empty_under(goal_is_empty: bool) -> (Arith, GlobalId) {
+    let mut ar = arith();
+    let nat = ar.fx.nat_ty();
+    let a = ar.fx.erased("a", nat);
+    let a_in_h = ar.fx.var(0);
+    let le = ar.fx.le_of(a_in_h, a_in_h);
+    let h = ar.fx.erased("h", le);
+    let conclusion = if goal_is_empty {
+        ar.fx.b.type_con(ar.fx.empty)
+    } else {
+        let a_in_goal = ar.fx.var(1);
+        ar.fx.le_of(a_in_goal, a_in_goal)
+    };
+    let goal = ar.fx.b.pi(&[a, h], conclusion);
+    let h_in_hole = ar.fx.var(0);
+    let hole = ar
+        .fx
+        .decided(goal, &[h_in_hole], Some(Evidence::Arithmetic(ends_at(1))));
+    let hole = ar.fx.here(hole);
+    let a_arg = ar.fx.var(1);
+    let h_arg = ar.fx.var(0);
+    let body = ar.fx.b.app(hole, &[a_arg, h_arg]);
+    let value = ar.fx.b.lam(&[a, h], body);
+    let global = ar.fx.define("lemma", goal, value, true);
+    (ar, global)
+}
+
+#[test]
+fn a_certificate_of_empty_has_no_fact_for_a_goal() {
+    let (ar, global) = empty_under(false);
+    ar.accepted(global);
+    let (ar, global) = empty_under(true);
+    ar.refused(global, Why::Evidence);
 }
 
 // ---- a hole of function type under locals -----------------------------------------
@@ -880,21 +1008,21 @@ fn through_the_checker(name: &str, text: &str) -> Result<(), Vec<Refusal>> {
 fn a_hole_of_function_type_is_checked_with_the_certificate_the_checker_stores() {
     let with_h = "\
 use_it = function (a: Nat, b: Nat, f: function (c: Nat) -> Le(a, add(a, c))) -> u64 {
-    0;
+    0
 };
 
 pub probe = function (a: Nat, b: Nat, h: Le(a, b)) -> u64 {
-    use_it(a: a, b, _);
+    use_it(a = a, b = b)
 };
 ";
     assert_eq!(through_the_checker("function-hole", with_h), Ok(()));
     let alone = "\
 use_it = function (a: Nat, b: Nat, f: function (c: Nat) -> Le(a, add(a, c))) -> u64 {
-    0;
+    0
 };
 
 pub probe = function (a: Nat, b: Nat) -> u64 {
-    use_it(a: a, b, _);
+    use_it(a = a, b = b)
 };
 ";
     assert_eq!(through_the_checker("function-hole-alone", alone), Ok(()));
@@ -908,19 +1036,19 @@ fn every_atom_whose_normal_form_is_nat_is_bounded() {
     // as `len_nat(x)`, in the hypothesis, and then as `nat(x)`.
     let text = "\
 needlt = function (m: Nat, n: Nat, p: Lt(m, n)) -> u64 {
-    0;
+    0
 };
 
 len_nat = function (x: u64) -> Nat {
-    nat(x);
+    nat(x)
 };
 
-pub through_a_definition = function (* x: u64) -> u64 {
-    needlt(m: len_nat(x), n: pow2_64, _);
+pub through_a_definition = function (x: u64) -> u64 {
+    needlt(m = len_nat(x), n = pow2_64)
 };
 
-pub met_twice = function (* x: u64, h: Le(len_nat(x), len_nat(x))) -> u64 {
-    needlt(m: nat(x), n: pow2_64, _);
+pub met_twice = function (x: u64, h: Le(len_nat(x), len_nat(x))) -> u64 {
+    needlt(m = nat(x), n = pow2_64)
 };
 ";
     assert_eq!(through_the_checker("nat-bound", text), Ok(()));
@@ -934,19 +1062,19 @@ fn the_arguments_of_half_and_sub_are_numbered_before_an_earlier_one_is_found() {
     // numbered there. The same holds of `sub`.
     let text = "\
 need = function (m: Nat, n: Nat, p: Le(m, n)) -> u64 {
-    0;
+    0
 };
 
 len2 = function (a: Nat, b: Nat) -> Nat {
-    add(a, b);
+    add(a, b)
 };
 
 pub halves = function (a: Nat, b: Nat, c: Nat) -> u64 {
-    need(m: half(add(a, b)), n: add(half(len2(a, b)), c), _);
+    need(m = half(add(a, b)), n = add(half(len2(a, b)), c))
 };
 
 pub subs = function (a: Nat, b: Nat, c: Nat, e: Nat) -> u64 {
-    need(m: sub(add(a, b), c), n: add(sub(len2(a, b), c), e), _);
+    need(m = sub(add(a, b), c), n = add(sub(len2(a, b), c), e))
 };
 ";
     assert_eq!(through_the_checker("reuse", text), Ok(()));

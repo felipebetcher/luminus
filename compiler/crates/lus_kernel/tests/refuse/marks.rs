@@ -108,6 +108,7 @@ fn one_branch(broken: bool) -> Case {
         motive,
         &[(fx.yes, yes_body), (fx.no, no_body)],
     );
+    let body = fx.with_eq(body, bool_ty);
     let f = function(&mut fx, "f", &[x, c], u64, body, false);
     let info = fx.info();
     fx.case(info, f)
@@ -275,6 +276,7 @@ fn erased_match(broken: bool) -> Case {
         motive,
         &[(left, left_body), (right, right_body)],
     );
+    let body = fx.with_eq(body, choice_ty);
     let body = fx.here(body);
     let f = function(&mut fx, "f", &[c], u64, body, false);
     let info = fx.info();
@@ -309,6 +311,7 @@ fn a_runtime_match_on_a_value_of_a_type_of_class_zero_is_refused() {
         motive,
         &[(fx.zero, zero_body), (fx.succ, succ_body)],
     );
+    let body = fx.with_eq(body, nat);
     let body = fx.here(body);
     let u64 = fx.u64_ty();
     let f = function(&mut fx, "f", &[n], u64, body, false);
@@ -521,6 +524,7 @@ fn excused(broken: bool) -> Case {
         motive,
         &[(fx.yes, yes_body), (fx.no, no_body)],
     );
+    let body = fx.with_eq(body, bool_ty);
     let f = function(&mut fx, "f", &[x, e, c], u64, body, false);
     let info = fx.info();
     fx.case(info, f)
@@ -555,7 +559,8 @@ fn taken_apart(broken: bool) -> Case {
     } else {
         let scrutinee = fx.var(0);
         let motive = fx.u64_ty();
-        fx.b.match_on(scrutinee, seal_type, motive, &[(seal, zero)])
+        let body = fx.b.match_on(scrutinee, seal_type, motive, &[(seal, zero)]);
+        fx.with_eq(body, seal_ty)
     };
     let ty = fx.b.pi(&[s], u64);
     let value = fx.b.lam(&[s], body);

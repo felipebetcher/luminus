@@ -510,10 +510,10 @@ impl Run<'_> {
     }
 
     /// The first occurrence in the branches of a `match` that waits on a stuck
-    /// value. A branch body stands under the fields of its constructor, so it
-    /// is evaluated under a fresh variable for each of them. The motive is the
-    /// type of the `match` and not part of what it stands for, so it is not
-    /// read.
+    /// value. A branch body stands under the fields of its constructor and
+    /// then its hypotheses, so it is evaluated under a fresh variable for each
+    /// of them. The motive is the type of the `match` and not part of what it
+    /// stands for, so it is not read, and neither are the hypotheses' types.
     fn occurs_in_match(&self, id: MatchId, env: &Env, at: At) -> Result<Option<Hit>, CoreError> {
         let at = at.deeper()?;
         let data = self.cx.store().match_data(id).ok_or(CoreError::BadId)?;
@@ -528,6 +528,8 @@ impl Run<'_> {
                 // its pattern wrote are what says how many there are.
                 None => count(self.cx.store().names(branch.names).len()),
             };
+            // The hypotheses stand after the fields (`lang.md` 2.6).
+            let bound = bound.saturating_add(self.cx.store().telescope_len(branch.hypotheses));
             let mut inner = env.clone();
             for _ in 0..bound {
                 inner = inner.push(Value::var(inner.level()));

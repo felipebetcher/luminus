@@ -2314,6 +2314,20 @@ impl<'a> Lowering<'a> {
                 None => self.binder_names.remove(&level.0),
             };
         }
+        // The hypotheses after the fields are erased (`lang.md` 2.6): they
+        // hold no leaves, whatever a level they reuse held before.
+        let hypotheses: Vec<Name> = self
+            .cx
+            .store()
+            .telescope(branch.hypotheses)
+            .map(|binders| binders.iter().map(|binder| binder.name).collect())
+            .unwrap_or_default();
+        for (level, name) in entered.hypotheses.iter().zip(hypotheses) {
+            self.binder_names.insert(level.0, name);
+            if !w.planning() {
+                w.bind(*level, None);
+            }
+        }
         let result = self.branch_body(w, &fields, leaves, branch.body, origin, tail, rec);
         self.scope.leave_branch(self.cx, entered);
         result

@@ -1,0 +1,5 @@
+hole compiler/tests/holes/ok/a_binding_whose_index_is_a_stuck_call/main.lus:8:30
+  goal Le(add(a, b), 0)
+  hypothesis eq: Eq(0, add(a, b))
+  hypothesis the hypothesis of the branch `.Refl` at line 7: Eq(add(a, b), 0)
+  decided

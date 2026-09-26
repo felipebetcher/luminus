@@ -870,14 +870,11 @@ fn collect_in_match(cx: &Cx, id: MatchId, rec: u32, found: &mut Vec<MetaId>) {
     };
     collect_metas(cx, data.scrutinee, rec, found);
     collect_metas(cx, data.motive, rec, found);
-    for body in cx
-        .store()
-        .branches(data.branches)
-        .iter()
-        .map(|branch| branch.body)
-        .collect::<Vec<_>>()
-    {
-        collect_metas(cx, body, rec, found);
+    for branch in cx.store().branches(data.branches).to_vec() {
+        // An unknown in the type of a hypothesis is one the equation waits
+        // on too (`lang.md` 2.6).
+        collect_in_telescope(cx, branch.hypotheses, rec, found);
+        collect_metas(cx, branch.body, rec, found);
     }
     if let Some(body) = data.default {
         collect_metas(cx, body, rec, found);

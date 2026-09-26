@@ -626,8 +626,16 @@ fn mentions(cx: &Cx, term: TermId, ix: u32, rec: u32) -> Result<bool, CoreError>
                 return Ok(true);
             }
             for branch in cx.store().branches(data.branches).to_vec() {
-                let bound = branch_binders(cx, &branch)?;
-                if mentions(cx, branch.body, ix.saturating_add(bound), next)? {
+                // The hypotheses stand under the fields, and the body under
+                // both (`lang.md` 2.6).
+                let fields = branch_binders(cx, &branch)?;
+                let under_fields = ix.saturating_add(fields);
+                if mentions_telescope(cx, branch.hypotheses, under_fields, next)? {
+                    return Ok(true);
+                }
+                let hypotheses = cx.store().telescope_len(branch.hypotheses);
+                let bound = under_fields.saturating_add(hypotheses);
+                if mentions(cx, branch.body, bound, next)? {
                     return Ok(true);
                 }
             }
@@ -700,8 +708,9 @@ fn mentions_telescope(
     Ok(false)
 }
 
-/// How many variables a branch binds: the fields its constructor declares, or,
-/// for the branch of a tuple, the names the pattern wrote.
+/// How many fields a branch binds: the fields its constructor declares, or,
+/// for the branch of a tuple, the names the pattern wrote. Its hypotheses
+/// come after these.
 fn branch_binders(cx: &Cx, branch: &BranchData) -> Result<u32, CoreError> {
     match branch.ctor {
         Some(ctor) => cx
@@ -1413,5 +1422,54 @@ fn family_binder(run: &Proofs<'_>) -> (Mark, Name, bool) {
     {
         Some(binder) => (binder.mark_shim(), binder.name, binder.implicit),
         None => fallback,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lus_core::testing::Builder;
+
+    /// `match s { .Box(x) { body } }` on `Box = type { Box(x: Type) }`,
+    /// with one hypothesis of type `hypothesis` after the field, and the
+    /// scrutinee at index 5 so that it mentions none of the indices asked.
+    fn boxed(b: &mut Builder, hypothesis: TermId, body: TermId) -> TermId {
+        let boxed = b.declare_type("Box", &[], &[]);
+        let sort = b.sort();
+        let x = b.binder(Mark::Many, "x", sort);
+        let ctor = b.declare_ctor(boxed, "Box", &[x], &[]);
+        let scrutinee = b.var(5);
+        let motive = b.sort();
+        let taken = b.match_on(scrutinee, boxed, motive, &[(ctor, body)]);
+        let h = b.erased("h", hypothesis);
+        b.with_hypotheses(taken, 0, &[h])
+    }
+
+    /// Whether the term mentions the variable at `ix`.
+    fn asks(b: &mut Builder, term: TermId, ix: u32) -> bool {
+        let cx = b.take_cx();
+        mentions(&cx, term, ix, 0) == Ok(true)
+    }
+
+    #[test]
+    fn the_type_of_a_hypothesis_stands_under_the_fields() {
+        // Under [x], index 1 is index 0 outside.
+        let mut b = Builder::new();
+        let hypothesis = b.var(1);
+        let body = b.var(0);
+        let term = boxed(&mut b, hypothesis, body);
+        assert!(asks(&mut b, term, 0));
+    }
+
+    #[test]
+    fn the_body_of_a_branch_stands_under_its_hypotheses() {
+        // Under [x, h], index 3 is index 1 outside, and not index 0.
+        for (ix, expected) in [(1, true), (0, false)] {
+            let mut b = Builder::new();
+            let hypothesis = b.var(0);
+            let body = b.var(3);
+            let term = boxed(&mut b, hypothesis, body);
+            assert_eq!(asks(&mut b, term, ix), expected, "index {ix}");
+        }
     }
 }

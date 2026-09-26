@@ -1,0 +1,12 @@
+// `absurd()` asks 3.1 for `Empty` from the hypotheses of its branch alone
+// (lang.md 2.6, 3.1). The hypothesis of `.LeRefl` says that `add(a, b)` is
+// one, which nothing contradicts, so the hole fails and its error lists the
+// hypothesis by the branch it comes from.
+// The marker is on the branch whose hole fails.
+
+pub maybe = function (a: Nat, b: Nat, proof: Le(.Succ(.Zero), add(a, b))) -> Nat {
+    match proof {
+        .LeRefl { absurd() }   //~ ERROR LUS3001
+        .LeStep(rest) { .Zero }
+    }
+};

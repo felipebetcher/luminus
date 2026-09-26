@@ -15,8 +15,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::ids::TermId;
 use crate::ids::{CtorId, DecidedId, FixId, GlobalId, JoinId, Lvl, Mark, MatchId, MetaId, Name};
+use crate::ids::{TelescopeId, TermId};
 use crate::meta::MetaStore;
 use crate::nat::{self, BigUint};
 use crate::signature::Signature;
@@ -1153,12 +1153,13 @@ fn take_branch(
 ) -> Result<Value, CoreError> {
     let branches: Vec<BranchData> = cx.store.branches(data.branches).to_vec();
     match branches.iter().find(|branch| branch.ctor == ctor) {
-        // The hypotheses of a branch are what index unification left open
-        // (`lang.md` 2.6). A constructor that reached the branch settles them,
-        // but no value is at hand for their proofs, so evaluation takes only
-        // a branch that binds none.
-        Some(branch) if cx.store.telescope_len(branch.hypotheses) > 0 => Err(CoreError::Malformed),
-        Some(branch) => eval_at(cx, &env.extend(fields), branch.body, depth),
+        // The body stands under the fields and then the hypotheses of its
+        // branch (`lang.md` 2.6).
+        Some(branch) => {
+            let env = env.extend(fields);
+            let env = branch_proofs(cx, &env, branch.hypotheses, depth)?;
+            eval_at(cx, &env, branch.body, depth)
+        }
         // A catch-all stands under no binder: its name is the scrutinee.
         None => match data.default {
             Some(body) => eval_at(cx, env, body, depth),
@@ -1167,6 +1168,34 @@ fn take_branch(
             None => Err(CoreError::Malformed),
         },
     }
+}
+
+/// `env`, the environment of a `match` with the fields of the branch taken
+/// after it, extended with the proofs of the branch's hypotheses. A value
+/// that reduced to the constructor is equal to it, and its indices are the
+/// constructor's, so each proof is `.Refl` of its `Eq` (`lang.md` 2.6). A
+/// hypothesis whose type is not an `Eq` is a term that cannot be.
+pub(crate) fn branch_proofs(
+    cx: &Cx,
+    env: &Env,
+    hypotheses: TelescopeId,
+    depth: u32,
+) -> Result<Env, CoreError> {
+    let binders: Vec<TermId> = cx
+        .store
+        .telescope(hypotheses)
+        .ok_or(CoreError::BadId)?
+        .iter()
+        .map(|binder| binder.ty)
+        .collect();
+    let mut env = env.clone();
+    for ty in binders {
+        // Each hypothesis's type stands under the ones before it.
+        let ty = eval_at(cx, &env, ty, depth)?;
+        let proof = refl_of(cx, &ty, depth)?.ok_or(CoreError::Malformed)?;
+        env = env.push(proof);
+    }
+    Ok(env)
 }
 
 // ---- forcing ---------------------------------------------------------------

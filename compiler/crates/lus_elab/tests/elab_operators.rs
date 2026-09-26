@@ -96,18 +96,25 @@ fn at(text: &str, needle: &str) -> usize {
 /// The core term of `mid = lower + { upper - lower } / 2;`: the three bindings
 /// of `lang.md` 2.12, in that order. Each one is a `Let` for the call, whose
 /// scrutinee a `match` with one branch takes apart into the value and the
-/// equation. The value of the last one is `mid` itself, as 2.12 writes it, so
+/// equation. The branch carries its hypothesis, that the call is that pair
+/// (`lang.md` 2.6). The value of the last one is `mid` itself, as 2.12 writes it, so
 /// the statement of the source leaves no binding of its own. The block
 /// `{ upper - lower }` has no statement, so its operator is bound in front of
 /// the statement it stands in, first of the three.
 const MID: &str = "\
     function (lower: u64, upper: u64, ok: Le(nat(lower), nat(upper))) { \
     { _: (diff: u64, eq: Eq(Nat, nat(diff), sub(nat(upper), nat(lower)))) = \
-    sub_u64(upper, lower, _); match _ as _'1 return u64 { (diff, eq) => \
-    { _'1: (h: u64, eq'1: Eq(Nat, nat(h), half(nat(diff)))) = half_u64(diff); \
-    match _'1 as _'2 return u64 { (h, eq'1) => { _'2: (sum: u64, \
+    sub_u64(upper, lower, _); match _ as _'1 return u64 { (diff, eq) with \
+    (_'1: 0 Eq((diff'1: u64, eq'1: Eq(Nat, nat(diff'1), sub(nat(upper), nat(lower)))), \
+    _, (diff, eq))) => \
+    { _'2: (h: u64, eq'1: Eq(Nat, nat(h), half(nat(diff)))) = half_u64(diff); \
+    match _'2 as _'3 return u64 { (h, eq'1) with \
+    (_'3: 0 Eq((h'1: u64, eq'2: Eq(Nat, nat(h'1), half(nat(diff)))), _'2, (h, eq'1))) => \
+    { _'4: (sum: u64, \
     eq'2: Eq(Nat, nat(sum), add(nat(lower), nat(h)))) = add_u64(lower, h, _); \
-    match _'2 as _'3 return u64 { (mid, eq'2) => mid, }; }, }; }, }; }; }";
+    match _'4 as _'5 return u64 { (mid, eq'2) with \
+    (_'5: 0 Eq((sum: u64, eq'3: Eq(Nat, nat(sum), add(nat(lower), nat(h)))), _'4, (mid, eq'2))) => \
+    mid, }; }, }; }, }; }; }";
 
 #[test]
 fn the_mid_point_of_a_range_is_the_three_bindings_of_the_reference() {
@@ -157,7 +164,13 @@ pub grow = function (a: u64, b: u64) -> u64 {
     // The tuple is taken apart by a `match` with one branch, so the value and
     // the equation are both binders of the term (`lang.md` 2.12).
     assert!(body.contains("add_u64(a, b, _)"), "{body}");
-    assert!(body.contains("(sum, eq) =>"), "{body}");
+    assert!(
+        body.contains(concat!(
+            "(sum, eq) with (_'1: 0 Eq((sum'1: u64, eq'1: Eq(Nat, nat(sum'1), ",
+            "add(nat(a), nat(b)))), _, (sum, eq))) =>"
+        )),
+        "{body}"
+    );
 }
 
 // ---- the name of the value --------------------------------------------------
@@ -176,7 +189,13 @@ pub grow = function (a: u64, b: u64) -> u64 {
 ");
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "grow");
-    assert!(body.contains("(total, eq) => total"), "{body}");
+    assert!(
+        body.contains(concat!(
+            "(total, eq) with (_'1: 0 Eq((sum: u64, eq'1: Eq(Nat, nat(sum), ",
+            "add(nat(a), nat(b)))), _, (total, eq))) => total"
+        )),
+        "{body}"
+    );
     assert!(!body.contains("total: u64 ="), "{body}");
 }
 
@@ -191,7 +210,13 @@ pub use_it = function (a: u64, b: u64) -> u64 {
 ");
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "use_it");
-    assert!(body.contains("(sum, eq) =>"), "{body}");
+    assert!(
+        body.contains(concat!(
+            "(sum, eq) with (_'1: 0 Eq((sum'1: u64, eq'1: Eq(Nat, nat(sum'1), ",
+            "add(nat(a), nat(b)))), _, (sum, eq))) =>"
+        )),
+        "{body}"
+    );
     assert!(body.contains("total: u64 = twice(sum)"), "{body}");
 }
 
@@ -250,7 +275,13 @@ pub two: u64 = one + one;
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "two");
     assert!(body.contains("add_u64(one, one, _)"), "{body}");
-    assert!(body.contains("(sum, eq) =>"), "{body}");
+    assert!(
+        body.contains(concat!(
+            "(sum, eq) with (_'1: 0 Eq((sum'1: u64, eq'1: Eq(Nat, nat(sum'1), ",
+            "add(nat(one), nat(one)))), _, (sum, eq))) =>"
+        )),
+        "{body}"
+    );
 }
 
 #[test]
@@ -263,7 +294,14 @@ pub two = one + one;
 ");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(out.dump.contains("two : u64"), "{}", out.dump);
-    assert!(body(&out, "two").contains("(sum, eq) =>"), "{}", out.dump);
+    assert!(
+        body(&out, "two").contains(concat!(
+            "(sum, eq) with (_'1: 0 Eq((sum'1: u64, eq'1: Eq(Nat, nat(sum'1), ",
+            "add(nat(one), nat(one)))), _, (sum, eq))) =>"
+        )),
+        "{}",
+        out.dump
+    );
 }
 
 #[test]

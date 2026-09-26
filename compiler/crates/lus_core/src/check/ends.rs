@@ -180,6 +180,11 @@ pub fn term_may_not_end_at(
                 return Err(CoreError::BadId);
             }
             for branch in branches {
+                // A mention in the type of a hypothesis counts as one in any
+                // other type (`lang.md` 2.6, 2.8).
+                if let Some(origin) = in_telescope(store, info, branch.hypotheses, next)? {
+                    return Ok(Some(origin));
+                }
                 if let Some(origin) = term_may_not_end_at(store, info, branch.body, next)? {
                     return Ok(Some(origin));
                 }
@@ -306,6 +311,8 @@ pub fn runtime_may_not_end_at(
             if count(branches.len()) != data.branches.len() {
                 return Err(CoreError::BadId);
             }
+            // The hypotheses of a branch are erased (`lang.md` 2.6): only the
+            // body runs.
             for branch in branches {
                 if let Some(origin) =
                     runtime_may_not_end_at(store, signature, info, branch.body, next)?

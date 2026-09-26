@@ -119,9 +119,18 @@ pub(crate) fn parts(store: &TermStore, signature: &Signature, term: Term) -> Opt
             out.push(plain(data.scrutinee, 0));
             out.push(plain(data.motive, 1));
             for branch in store.branches(data.branches) {
+                // The hypotheses stand after the fields, and the body after
+                // them (`lang.md` 2.6).
+                let fields = branch_fields(store, signature, branch)?;
+                let hypotheses = store.telescope(branch.hypotheses)?;
+                let mut under = fields;
+                for hypothesis in hypotheses {
+                    out.push(plain(hypothesis.ty, under));
+                    under = under.saturating_add(1);
+                }
                 out.push(Part {
                     term: branch.body,
-                    under: branch_fields(store, signature, branch)?,
+                    under,
                     edge: Edge::Tail,
                 });
             }
@@ -1049,10 +1058,18 @@ impl<'w> Pieces<'w> {
                 for branch in self.store.branches(data.branches) {
                     let count =
                         branch_fields(self.store, self.signature, branch).ok_or(malformed)?;
+                    let hypotheses = self.store.telescope(branch.hypotheses).ok_or(malformed)?;
                     let base = self.kinds.len();
                     self.kinds.extend((0..count).map(|_| field));
                     self.refine(branch.body, base);
-                    let walked = self.walk(branch.body);
+                    // The hypotheses stand after the fields, erased, and are
+                    // no piece of anything (`lang.md` 2.6).
+                    let mut walked = Ok(());
+                    for hypothesis in hypotheses {
+                        walked = walked.and_then(|()| self.walk(hypothesis.ty));
+                        self.kinds.push(Kind::Other);
+                    }
+                    let walked = walked.and_then(|()| self.walk(branch.body));
                     self.kinds.truncate(base);
                     walked?;
                 }

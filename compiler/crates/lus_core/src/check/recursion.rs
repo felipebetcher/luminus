@@ -1058,6 +1058,28 @@ impl<'a> Walk<'a> {
         for _ in 0..fields {
             self.push(field);
         }
+        // The hypotheses stand after the fields (`lang.md` 2.6). They are
+        // erased proofs, no piece of anything, and each type stands under the
+        // fields and the hypotheses before it. The replay already put every
+        // hypothesis in its scope, which is deeper than any one of those
+        // types, so the types are read with no scope, as a walk that could not
+        // replay reads them.
+        let hypotheses = self
+            .cx
+            .store()
+            .telescope(branch.hypotheses)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let held = self.locals.take();
+        for binder in &hypotheses {
+            let origin = self.cx.store().origin(binder.ty).unwrap_or_default();
+            if let Err(error) = self.term(binder.ty, Tail::No(origin), depth) {
+                self.locals = held;
+                return Err(error);
+            }
+            self.push(Rank::Plain);
+        }
+        self.locals = held;
         if replayed.is_some() {
             self.refine();
         }

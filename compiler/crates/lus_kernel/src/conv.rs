@@ -564,6 +564,16 @@ fn matches(
                 x.names.len() as usize
             }
         };
+        // The body stands under the hypotheses of its branch after the
+        // fields (`lang.md` 2.6): one more variable for each.
+        let (mine, theirs) = (
+            store.telescope_len(x.hypotheses),
+            store.telescope_len(y.hypotheses),
+        );
+        if mine != theirs {
+            return Ok(Answer::Different);
+        }
+        let count = count.saturating_add(mine as usize);
         let vars = fresh(depth, count);
         let body = eval::eval(kernel, &e.extend(&vars), x.body)?;
         let other_body = eval::eval(kernel, &f.extend(&vars), y.body)?;

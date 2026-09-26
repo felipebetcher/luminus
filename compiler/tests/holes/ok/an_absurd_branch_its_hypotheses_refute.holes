@@ -1,0 +1,13 @@
+hole compiler/tests/holes/ok/an_absurd_branch_its_hypotheses_refute/main.lus:13:19
+  goal Empty
+  hypothesis none: Eq(add(a, b), 0)
+  hypothesis proof: Le(1, add(a, b))
+  hypothesis the hypothesis of the branch `.LeRefl` at line 13: Eq(add(a, b), 1)
+  decided
+hole compiler/tests/holes/ok/an_absurd_branch_its_hypotheses_refute/main.lus:14:25
+  goal Empty
+  hypothesis none: Eq(add(a, b), 0)
+  hypothesis proof: Le(1, add(a, b))
+  hypothesis rest: Le(1, proof.k)
+  hypothesis the hypothesis of the branch `.LeStep(rest)` at line 14: Eq(add(a, b), Succ(proof.k))
+  decided

@@ -902,7 +902,7 @@ impl Decide<'_> {
             }
         };
         facts.extend(differ);
-        let first = match translate(cx, levels, scope.depth, goal, &facts)? {
+        let first = match translate_goal(cx, levels, scope.depth, goal, &facts)? {
             Ok(found) => found,
             Err(NotInFragment::Goal(reason)) => {
                 return Ok(Refuted::Failed(
@@ -919,7 +919,7 @@ impl Decide<'_> {
             true => first,
             false => {
                 facts.extend(added);
-                match translate(cx, levels, scope.depth, goal, &facts)? {
+                match translate_goal(cx, levels, scope.depth, goal, &facts)? {
                     Ok(found) => found,
                     // The second reading gave nothing, so the certificate is
                     // about the first problem and only the facts that problem
@@ -945,7 +945,7 @@ impl Decide<'_> {
         goal: &Value,
         facts: Facts,
     ) -> Result<Refuted, CoreError> {
-        match translate(cx, levels, scope.depth, goal, &facts)? {
+        match translate_goal(cx, levels, scope.depth, goal, &facts)? {
             Ok(translated) => self.settle(cx, scope, goal, &translated, facts),
             Err(NotInFragment::Goal(reason)) => Ok(Refuted::Failed(
                 self.not_arithmetic(cx, scope, goal, reason)?,
@@ -983,7 +983,14 @@ impl Decide<'_> {
         translated: &Translated,
         facts: Facts,
     ) -> Result<Refuted, CoreError> {
-        let hint = goal_facts(translated);
+        // `Empty` has no goal of its own: every group of hypotheses is read
+        // for a contradiction alike (`lang.md` 3.1).
+        let refuting = is_empty_type(cx, &force(cx, goal.clone())?);
+        let hint = if refuting {
+            Vec::new()
+        } else {
+            goal_facts(translated)
+        };
         match decide(&translated.problem, &hint) {
             Decision::Proved(certificate) => {
                 // The checker of a certificate is the trusted side, so what is
@@ -1401,7 +1408,10 @@ impl Decide<'_> {
             let text = self.show(cx, scope, value)?;
             lines.push((text, number.to_string()));
         }
-        let shared = self.shared_with_the_goal(cx, scope, translated)?;
+        // For `Empty` every hypothesis is read, and the numbers are a model of
+        // them all (`lang.md` 3.1).
+        let refuting = is_empty_type(cx, &force(cx, goal.clone())?);
+        let shared = self.shared_with_the_goal(cx, scope, translated, refuting)?;
         let mut data = vec![
             ("goal", Data::str(shown.clone())),
             (
@@ -1412,9 +1422,14 @@ impl Decide<'_> {
         // A goal of closed numbers has no atom, so there is no assignment to
         // show: it is false as it is written and an empty list would say
         // nothing (`lang.md` 3.1).
-        let message = match lines.is_empty() {
-            true => format!("this hole has to prove `{shown}`, which is false as it stands"),
-            false => {
+        let message = match (lines.is_empty(), refuting) {
+            (true, true) => format!(
+                "this hole has to prove `{shown}`, and the hypotheses do not contradict each other"
+            ),
+            (true, false) => {
+                format!("this hole has to prove `{shown}`, which is false as it stands")
+            }
+            (false, _) => {
                 data.push((
                     "counterexample",
                     Data::Map(
@@ -1424,7 +1439,14 @@ impl Decide<'_> {
                             .collect(),
                     ),
                 ));
-                format!("this hole has to prove `{shown}`, and these numbers break it")
+                if refuting {
+                    format!(
+                        "this hole has to prove `{shown}`, and these numbers satisfy every \
+                         hypothesis"
+                    )
+                } else {
+                    format!("this hole has to prove `{shown}`, and these numbers break it")
+                }
             }
         };
         Ok(Box::new(HoleError {
@@ -1435,7 +1457,9 @@ impl Decide<'_> {
         }))
     }
 
-    /// The hypotheses that share an unknown with the goal, by name or path.
+    /// The hypotheses that share an unknown with the goal, by name or path;
+    /// with `every`, each hypothesis that states a fact, which is what the
+    /// goal `Empty` reads.
     ///
     /// Two hypotheses may carry one name: the three equations that the
     /// operators of one expression leave behind are all `eq`
@@ -1446,6 +1470,7 @@ impl Decide<'_> {
         cx: &mut Cx,
         scope: &Scope,
         translated: &Translated,
+        every: bool,
     ) -> Result<Vec<String>, CoreError> {
         let goal: Vec<u32> = goal_facts(translated);
         let mut wanted: Vec<lus_core::arith::linear::Unknown> = Vec::new();
@@ -1464,15 +1489,24 @@ impl Decide<'_> {
             let Some(Some(from)) = translated.facts.get(at) else {
                 continue;
             };
-            if !fact
-                .terms
-                .iter()
-                .any(|(unknown, _)| wanted.contains(unknown))
+            if !every
+                && !fact
+                    .terms
+                    .iter()
+                    .any(|(unknown, _)| wanted.contains(unknown))
             {
                 continue;
             }
             if !found.contains(from) {
                 found.push(*from);
+            }
+        }
+        // A `Not(Eq)` states a difference and no fact, and `Empty` reads it too.
+        if every {
+            for from in translated.differ_from.iter().flatten() {
+                if !found.contains(from) {
+                    found.push(*from);
+                }
             }
         }
         let names: Vec<String> = found
@@ -2495,11 +2529,72 @@ pub(crate) fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
         }
     }
     match force_at_with(cx, ty.clone(), 0, Unfolding::Yes).ok()? {
+        // `Empty` is decided from the hypotheses alone (`lang.md` 3.1).
+        ref forced @ Value::TypeCon(..) if is_empty_type(cx, forced) => Some(GoalKind::Arithmetic),
         Value::TypeCon(id, _) => type_con_kind(&builtins, id),
         // `NoSize` is an `axiom`, so it has no body and stays stuck.
         Value::Rigid(Head::Global(id), _) if builtins.no_size == Some(id) => Some(GoalKind::Layout),
         _ => None,
     }
+}
+
+/// True when a forced type is `Empty`: a type former with no argument and no
+/// constructor. What a hole of it decides is that the hypotheses contradict
+/// each other (`lang.md` 3.1). The type is known by its shape, as the kernel
+/// knows it, and not by a name.
+pub(crate) fn is_empty_type(cx: &Cx, forced: &Value) -> bool {
+    match forced {
+        Value::TypeCon(id, args) => {
+            args.is_empty()
+                && cx
+                    .signature()
+                    .type_con(*id)
+                    .is_some_and(|decl| decl.ctors.is_empty())
+        }
+        _ => false,
+    }
+}
+
+/// The problem of a goal of 3.1 under `facts`, as `translate` reads it. The
+/// goal `Empty` has nothing to negate, and its problem is the hypotheses
+/// alone (`lang.md` 3.1). `translate` always states a negated goal, so it is
+/// given `Eq(Nat, 0, 1)`: its negation is the difference `0 - 1 != 0`, the
+/// last one the reading states, which holds of every number and is taken out
+/// again. The problem left is the facts of the hypotheses and the bound of
+/// each atom, numbered as the kernel numbers the problem of `Empty`.
+fn translate_goal(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    goal: &Value,
+    facts: &[(TermId, Value)],
+) -> Result<Result<Translated, NotInFragment>, CoreError> {
+    let forced = force_at_with(cx, goal.clone(), 0, Unfolding::Yes)?;
+    if !is_empty_type(cx, &forced) {
+        return translate(cx, levels, depth, goal, facts);
+    }
+    let builtins = *cx.signature().builtins();
+    let (Some(eq), Some(nat)) = (builtins.eq, builtins.nat) else {
+        return Ok(Err(NotInFragment::Goal(
+            "the program has no `Eq` over `Nat` to read hypotheses with".to_owned(),
+        )));
+    };
+    let nat = Value::TypeCon(nat, Vec::new().into());
+    let zero = Value::Nat(BigUint::from(0u32));
+    let one = Value::Nat(BigUint::from(1u32));
+    let stand_in = Value::TypeCon(eq, vec![nat, zero, one].into());
+    let mut translated = match translate(cx, levels, depth, &stand_in, facts)? {
+        Ok(found) => found,
+        Err(why) => return Ok(Err(why)),
+    };
+    let last = translated.problem.differ.pop();
+    let from = translated.differ_from.pop();
+    let is_stand_in =
+        last.is_some_and(|term| term.terms.is_empty() && term.constant == (-1).into());
+    if !is_stand_in || from != Some(None) {
+        return Err(CoreError::Malformed);
+    }
+    Ok(Ok(translated))
 }
 
 /// The kind of a goal whose head is an inductive type.
@@ -2557,6 +2652,9 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
         }
     }
     let forced = force_at_with(cx, ty.clone(), 0, Unfolding::Yes)?;
+    if is_empty_type(cx, &forced) {
+        return Ok(Some(Shape::Arithmetic));
+    }
     match forced {
         Value::TypeCon(id, args) => {
             if builtins.le == Some(id) {

@@ -20,14 +20,15 @@
 //! the scrutinee being a path: the value is taken apart at the mark of the
 //! path, and a catch-all names the same value and does not compute it again.
 
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert_at};
-use lus_core::error::CoreError;
+use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Unfolding, eval, force, force_at_with};
 use lus_core::ids::{
-    CtorId, GlobalId, Ix, Lvl, MatchId, MetaId, Name, Origin, TelescopeId, TermId, TypeConId,
+    CtorId, GlobalId, Ix, Lvl, Mark, MatchId, MetaId, Name, Origin, TelescopeId, TermId, TypeConId,
 };
 use lus_core::index_unify::{Indices, unify_indices};
 use lus_core::level::LevelGraph;
@@ -277,6 +278,7 @@ fn walk(
         learns,
         bound,
         inner_value,
+        value: outer_value.clone(),
         outer_ty,
         env_match,
         motive_name,
@@ -763,6 +765,10 @@ struct Shape<'a> {
     bound: Option<Lvl>,
     /// The scrutinee as a value, where the `Match` stands.
     inner_value: Value,
+    /// The value the scrutinee had before the `match`: the call itself for
+    /// one that is not a path, which the hypothesis of a branch speaks of
+    /// (`lang.md` 2.6).
+    value: Value,
     /// Its type, written out where the binding stands.
     outer_ty: TermId,
     /// The environment the `Match` stands in.
@@ -1018,7 +1024,7 @@ fn probe(
         Ok(match answer {
             Answer::Yes => Probed::Yes,
             Answer::No(left, right) => Probed::No(written(ctx, &left)?.0, written(ctx, &right)?.0),
-            Answer::Open(left, right) => {
+            Answer::Open(left, right, _) => {
                 let (left, one) = written(ctx, &left)?;
                 let (right, other) = written(ctx, &right)?;
                 Probed::Open(left, right, one.or(other))
@@ -1101,17 +1107,34 @@ enum Answer {
     Yes,
     /// Two indices clash.
     No(Value, Value),
-    /// An equation no rule settles. What the equations before it solved is in
-    /// force; this one and the ones after it are not.
-    Open(Value, Value),
+    /// An equation no rule settles, as the unifier held it (the constructor's
+    /// side first), and then the equations the branch keeps as hypotheses:
+    /// that one and every one after it (`lang.md` 2.6). What the equations
+    /// before it solved is in force; these are not.
+    Open(Value, Value, Vec<OpenEquation>),
+}
+
+/// One equation of indices, as a branch whose unification stopped keeps it:
+/// `Eq(ty, scrutinee, ctor)`.
+#[derive(Clone)]
+struct OpenEquation {
+    /// The side of the scrutinee's type.
+    scrutinee: Value,
+    /// The side of the constructor's result type.
+    ctor: Value,
+    /// The type both sides have.
+    ty: Value,
 }
 
 /// Index unification between the constructor's result indices, under its
 /// fields, and the indices of the scrutinee's type.
 ///
 /// The equations are taken one at a time, left to right, so that the ones
-/// before an open equation stay solved (`lang.md` 2.6). Every definition made
-/// here is the caller's to pop.
+/// before an open equation stay solved (`lang.md` 2.6). Two applications of
+/// one constructor are split here into the equations of their fields, so
+/// that an open field leaves the fields before it solved and the ones after
+/// it kept, as the rule of 2.6 reads them. Every definition made here is the
+/// caller's to pop.
 fn index_answer(
     ctx: &mut Ctx,
     ctor: CtorId,
@@ -1123,22 +1146,129 @@ fn index_answer(
     let Some(decl) = ctx.cx().signature().ctor(ctor) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
+    let Some(owner) = ctx.cx().signature().type_con(decl.type_con) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
     let written = ctx.cx().store().terms(decl.result_indices).to_vec();
-    if written.len() != indices.len() {
+    let Some(index_binders) = ctx
+        .cx()
+        .store()
+        .telescope(owner.indices)
+        .map(<[Binder]>::to_vec)
+    else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    if written.len() != indices.len() || index_binders.len() != indices.len() {
         return Err(ElabError::Core(CoreError::Malformed));
     }
     let env = Env::empty()
         .extend(params.iter().cloned())
         .extend(fields.iter().cloned());
-    for (term, index) in written.iter().zip(indices.iter()) {
-        let equation = (ctx.eval_in(&env, *term)?, index.clone());
-        match unify_in(ctx, origin, &[equation])? {
+    let mut type_env = Env::empty().extend(params.iter().cloned());
+    let mut queue: VecDeque<OpenEquation> = VecDeque::new();
+    for ((term, index), binder) in written.iter().zip(indices.iter()).zip(&index_binders) {
+        // The type of an index is read at the indices of the scrutinee's
+        // type before it, where the telescope of the type former puts it.
+        let ty = ctx.eval_in(&type_env, binder.ty)?;
+        type_env = type_env.push(index.clone());
+        queue.push_back(OpenEquation {
+            scrutinee: index.clone(),
+            ctor: ctx.eval_in(&env, *term)?,
+            ty,
+        });
+    }
+    let mut steps: u32 = 0;
+    while let Some(equation) = queue.pop_front() {
+        steps = steps.saturating_add(1);
+        if steps >= MAX_DEPTH {
+            return Err(ElabError::Core(CoreError::TooDeep));
+        }
+        if let Some(pairs) = same_constructor(ctx, &equation)? {
+            for pair in pairs.into_iter().rev() {
+                queue.push_front(pair);
+            }
+            continue;
+        }
+        let pair = (equation.ctor.clone(), equation.scrutinee.clone());
+        match unify_in(ctx, origin, &[pair])? {
             Indices::Yes(_) => {}
             Indices::No { left, right } => return Ok(Answer::No(left, right)),
-            Indices::Open { left, right } => return Ok(Answer::Open(left, right)),
+            Indices::Open { left, right } => {
+                let mut kept = vec![equation];
+                kept.extend(queue);
+                return Ok(Answer::Open(left, right, kept));
+            }
         }
     }
     Ok(Answer::Yes)
+}
+
+/// The equations of the fields when both sides of `equation` are one
+/// constructor applied to all its fields, each with the type of its field; a
+/// closed number counts as `zero` or `succ` (`lang.md` 2.6). `None` for
+/// anything else, which the unifier then reads whole.
+fn same_constructor(ctx: &mut Ctx, equation: &OpenEquation) -> Elab<Option<Vec<OpenEquation>>> {
+    let scrutinee = ctx.force(&equation.scrutinee)?;
+    let other = ctx.force(&equation.ctor)?;
+    let builtins = *ctx.cx().signature().builtins();
+    match (&scrutinee, &other) {
+        (Value::Ctor(one, mine), Value::Ctor(two, theirs)) if one == two => {
+            let Some(decl) = ctx.cx().signature().ctor(*one) else {
+                return Ok(None);
+            };
+            let Some(owner) = ctx.cx().signature().type_con(decl.type_con) else {
+                return Ok(None);
+            };
+            let params = ctx.cx().store().telescope_len(owner.params) as usize;
+            let Some(binders) = ctx
+                .cx()
+                .store()
+                .telescope(decl.fields)
+                .map(<[Binder]>::to_vec)
+            else {
+                return Ok(None);
+            };
+            let whole = params.saturating_add(binders.len());
+            if mine.len() != whole || theirs.len() != whole {
+                return Ok(None);
+            }
+            let mut env = Env::empty().extend(mine.iter().take(params).cloned());
+            let mut pairs = Vec::with_capacity(binders.len());
+            let fields = mine.iter().skip(params).zip(theirs.iter().skip(params));
+            for (binder, (left, right)) in binders.iter().zip(fields) {
+                let ty = ctx.eval_in(&env, binder.ty)?;
+                env = env.push(left.clone());
+                pairs.push(OpenEquation {
+                    scrutinee: left.clone(),
+                    ctor: right.clone(),
+                    ty,
+                });
+            }
+            Ok(Some(pairs))
+        }
+        (Value::Nat(number), Value::Ctor(id, args))
+        | (Value::Ctor(id, args), Value::Nat(number))
+            if builtins.succ == Some(*id) =>
+        {
+            let (Some(before), Some(nat), [inner]) =
+                (lus_core::nat::pred(number), builtins.nat, args.as_ref())
+            else {
+                return Ok(None);
+            };
+            let before = Value::Nat(before);
+            let (left, right) = if matches!(scrutinee, Value::Nat(_)) {
+                (before, inner.clone())
+            } else {
+                (inner.clone(), before)
+            };
+            Ok(Some(vec![OpenEquation {
+                scrutinee: left,
+                ctor: right,
+                ty: Value::TypeCon(nat, Rc::from(Vec::new())),
+            }]))
+        }
+        _ => Ok(None),
+    }
 }
 
 /// Index unification needs the terms and the universe levels at once, and
@@ -1195,16 +1325,37 @@ fn branch(
         whole.extend(params.iter().cloned());
         whole.extend(opened.values.iter().cloned());
         let applied = Value::Ctor(ctor, whole.into());
-        let known = match answer {
-            Answer::Yes => define_scrutinee(ctx, shape, applied.clone()),
+        let (known, owed) = match answer {
+            Answer::Yes => {
+                let known = define_scrutinee(ctx, shape, applied.clone());
+                let owed = Owed {
+                    ty: shape.subject.ty.clone(),
+                    left: shape.value.clone(),
+                    right: applied.clone(),
+                };
+                (known, vec![owed])
+            }
             // The probe asked the same question, and its answer was that the
             // constructor fits.
             Answer::No(..) => return Err(ElabError::Core(CoreError::Malformed)),
             // A branch whose unification stopped does not refine the
-            // scrutinee to its constructor (`lang.md` 2.6).
-            Answer::Open(..) => shape.inner_value.clone(),
+            // scrutinee to its constructor, and its hypotheses are the
+            // equations left open, not `Eq(e, .C(fields))`, which would equate
+            // values of two different types (`lang.md` 2.6).
+            Answer::Open(_, _, kept) => {
+                let owed = kept
+                    .into_iter()
+                    .map(|equation| Owed {
+                        ty: equation.ty,
+                        left: equation.scrutinee,
+                        right: equation.ctor,
+                    })
+                    .collect();
+                (shape.inner_value.clone(), owed)
+            }
         };
         let expected = shape.expected(ctx, &known)?;
+        let hypotheses = push_hypotheses(ctx, &owed, case.pat)?;
         let named = match as_name {
             Some(name) => Some(bind_as(ctx, name, &shape.subject.ty, &applied)?),
             None => None,
@@ -1213,13 +1364,13 @@ fn branch(
             body_of(ctx, shape, case, &expected, &mut *rest)
         })?;
         let body = close_as(ctx, named, body)?;
-        Ok((opened.names, body))
+        Ok((opened.names, hypotheses, body))
     })(ctx);
     ctx.cx_mut().truncate_defs(defs);
     ctx.truncate_locals(here);
-    let (names, body) = made?;
+    let (names, hypotheses, body) = made?;
     let names = ctx.cx_mut().store_mut().add_names(&names);
-    let hypotheses = ctx.cx_mut().store_mut().add_telescope(&[]);
+    let hypotheses = ctx.cx_mut().store_mut().add_telescope(&hypotheses);
     Ok(BranchData {
         ctor: Some(ctor),
         names,
@@ -1349,6 +1500,42 @@ fn define_scrutinee(ctx: &mut Ctx, shape: &Shape<'_>, applied: Value) -> Value {
         ctx.cx_mut().push_def(level, applied);
     }
     Value::var(level)
+}
+
+/// One hypothesis a branch has: `Eq(ty, left, right)`.
+struct Owed {
+    ty: Value,
+    left: Value,
+    right: Value,
+}
+
+/// Brings the hypotheses of a branch into scope after its fields, as erased
+/// locals with no name the program can write, and gives their binders for
+/// the core term (`lang.md` 2.6). A hole reads each one, and an error lists
+/// it by the pattern of its branch (`lang.md` 3.1). A program with no `Eq`
+/// can state none, and its branches have none.
+///
+/// The left side of `Eq(e, .C(fields))` is the value the scrutinee had where
+/// the `match` stands, not the name the branch refines: the hypothesis speaks
+/// of that value (`lang.md` 2.6), and for a scrutinee that is not a path it is
+/// the call itself, which is what a hole needs to read.
+fn push_hypotheses(ctx: &mut Ctx, owed: &[Owed], pat: PatId) -> Elab<Vec<Binder>> {
+    let Some(eq) = ctx.cx().signature().builtins().eq else {
+        return Ok(Vec::new());
+    };
+    let origin = ctx.origin_of_pat(pat);
+    let at = ctx.loc(origin);
+    let mut binders = Vec::with_capacity(owed.len());
+    for one in owed {
+        let args = vec![one.ty.clone(), one.left.clone(), one.right.clone()];
+        let ty = Value::TypeCon(eq, Rc::from(args));
+        let term = ctx.quote(&ty)?;
+        let name = ctx.no_name();
+        ctx.push_bound(None, name, ty, Some(Mark::Erased));
+        ctx.set_anonymous(Anonymous::Branch(at));
+        binders.push(Binder::new(name, term, Written::Ghost, false));
+    }
+    Ok(binders)
 }
 
 /// The name of `pattern as name`, bound to the whole value the pattern took
@@ -2095,6 +2282,12 @@ fn tuple_branch(
         let applied = Value::Tuple(Lazy::ready(ty), fields);
         let known = define_scrutinee(ctx, shape, applied.clone());
         let expected = shape.expected(ctx, &known)?;
+        let owed = Owed {
+            ty: shape.subject.ty.clone(),
+            left: shape.value.clone(),
+            right: applied.clone(),
+        };
+        let hypotheses = push_hypotheses(ctx, &[owed], case.pat)?;
         let named = match as_name {
             Some(name) => Some(bind_as(ctx, name, &shape.subject.ty, &applied)?),
             None => None,
@@ -2102,13 +2295,13 @@ fn tuple_branch(
         let body = open_nested(ctx, &opened.nested, &expected, &mut |ctx| {
             body_of(ctx, shape, case, &expected, &mut *rest)
         })?;
-        Ok((opened.names, close_as(ctx, named, body)?))
+        Ok((opened.names, hypotheses, close_as(ctx, named, body)?))
     })(ctx);
     ctx.cx_mut().truncate_defs(defs);
     ctx.truncate_locals(here);
-    let (names, body) = made?;
+    let (names, hypotheses, body) = made?;
     let names = ctx.cx_mut().store_mut().add_names(&names);
-    let hypotheses = ctx.cx_mut().store_mut().add_telescope(&[]);
+    let hypotheses = ctx.cx_mut().store_mut().add_telescope(&hypotheses);
     Ok(BranchData {
         ctor: None,
         names,

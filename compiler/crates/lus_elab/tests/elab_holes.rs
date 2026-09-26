@@ -706,7 +706,14 @@ pub probe = function (a: Nat, b: Nat) -> u64 {{
     ));
     assert!(named.is_clean(), "{:#?}", named.shown());
     assert!(named.all_decided(), "{:?}", named.goals());
-    assert_eq!(named.hypotheses(0), vec!["small: Le(a, b)".to_string()]);
+    assert_eq!(
+        named.hypotheses(0),
+        vec![
+            "small: Le(a, b)".to_string(),
+            "the hypothesis of the branch `.Yes(proof = small)` at line 5: Eq(decide_le(), Yes)"
+                .to_string(),
+        ]
+    );
 
     let nameless = run(&format!(
         "{A_DECISION}
@@ -720,7 +727,10 @@ pub probe = function (a: Nat, b: Nat) -> u64 {{
     assert!(nameless.all_decided(), "{:?}", nameless.goals());
     assert_eq!(
         nameless.hypotheses(0),
-        vec!["the `proof` that `.Yes` leaves out at line 5: Le(a, b)".to_string()]
+        vec![
+            "the `proof` that `.Yes` leaves out at line 5: Le(a, b)".to_string(),
+            "the hypothesis of the branch `.Yes` at line 5: Eq(decide_le(), Yes)".to_string(),
+        ]
     );
 }
 
@@ -745,6 +755,8 @@ pub use_it = function (a: Nat, b: Nat) -> u64 {{
         vec![
             "the `low` bound by `_` at line 5: Le(a, b)".to_string(),
             "high: Le(b, a)".to_string(),
+            "the hypothesis of the branch `(_, high)` at line 5: Eq(both(), (_'1, high))"
+                .to_string(),
         ]
     );
 }

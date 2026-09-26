@@ -7,7 +7,7 @@ use lus_core::ids::{CtorId, GlobalId, Mark, TypeConId};
 use lus_core::term::{FixKind, Unfold, Written};
 use lus_kernel::Why;
 
-use crate::fixture::{Case, Fx};
+use crate::fixture::{Case, Fx, shift};
 
 /// `function f(* n: Nat) -> Nat { match n { zero => zero, succ(p) => tail } }`
 /// with the `succ` branch a test writes, under [n, f, p].
@@ -26,6 +26,7 @@ fn recursive(fx: &mut Fx, succ_body: impl FnOnce(&mut Fx) -> lus_core::ids::Term
         motive,
         &[(fx.zero, zero_body), (fx.succ, succ_body)],
     );
+    let body = fx.with_eq(body, nat);
     let value =
         fx.b.fix_of_kind("f", FixKind::Function, &[n], nat, body, Unfold::Transparent);
     fx.define("f", ty, value, false)
@@ -179,6 +180,7 @@ fn view(fx: &mut Fx) -> (TypeConId, CtorId, CtorId, GlobalId) {
         motive,
         &[(fx.zero, zero_body), (fx.succ, succ_body)],
     );
+    let body = fx.with_eq(body, nat);
     let value = fx.b.lam(&[n], body);
     let global = fx.define("view", ty, value, false);
     (view, at_zero, at_succ, global)
@@ -239,6 +241,9 @@ fn on_fuel(broken: bool) -> Case {
     // v: View(i) = view(i), under [i, fuel, l, below].
     let i_in_v = fx.var(3);
     let v_ty = fx.type_app(view_ty, &[i_in_v]);
+    // The type of `v` where it is matched, under [i, fuel, l, below, v].
+    let v_ty_there = shift(&mut fx.b, v_ty, 1);
+    let on_view = fx.with_eq(on_view, v_ty_there);
     let i_arg = fx.var(3);
     let v_value = fx.call(view, &[i_arg]);
     let with_v = fx.b.let_in("v", v_ty, v_value, on_view);
@@ -247,6 +252,9 @@ fn on_fuel(broken: bool) -> Case {
     let motive = fx.nat_ty();
     let body =
         fx.b.match_on(fuel_use, fx.acc_type, motive, &[(fx.acc, with_v)]);
+    // The type of `fuel` where it is matched, under [i, fuel, l].
+    let fuel_ty_there = shift(&mut fx.b, fuel_ty, 2);
+    let body = fx.with_eq(body, fuel_ty_there);
 
     let fix = fx.loop_fix("l", &[i, fuel], nat, body, Unfold::Transparent);
     // The first values, under [n, f0].

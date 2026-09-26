@@ -28,7 +28,7 @@ use std::collections::BTreeMap;
 use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId};
 use lus_core::term::{Binder, BranchData, LetData, MatchData, Term, Written};
-use lus_core::value::{Closure, Value};
+use lus_core::value::{Closure, Lazy, Value};
 use lus_diag::span::Loc;
 use lus_syntax::ast::{Ast, BinOp, Expr, ExprId, Ident};
 
@@ -193,6 +193,8 @@ enum How {
         motive: TermId,
         /// One name for each field, in order.
         names: Vec<Name>,
+        /// The hypothesis of the branch, after the fields.
+        hypotheses: Vec<Binder>,
     },
 }
 
@@ -205,9 +207,10 @@ fn wrap(ctx: &mut Ctx, binding: &Binding, rest: TermId) -> Elab<TermId> {
             motive_name,
             motive,
             names,
+            hypotheses,
         } => {
             let names = ctx.cx_mut().store_mut().add_names(names);
-            let hypotheses = ctx.cx_mut().store_mut().add_telescope(&[]);
+            let hypotheses = ctx.cx_mut().store_mut().add_telescope(hypotheses);
             let branch = BranchData {
                 ctor: None,
                 names,
@@ -370,6 +373,7 @@ fn tuple_of_value_and_equation(
     let list = binders_of(ctx, &fields)?;
     let mut env = fields.env.clone();
     let mut names: Vec<Name> = Vec::with_capacity(list.len());
+    let mut fields: Vec<Value> = Vec::with_capacity(list.len());
     let mut value: Option<Lvl> = None;
     for binder in &list {
         let ty = ctx.eval_in(&env, binder.ty)?;
@@ -397,6 +401,7 @@ fn tuple_of_value_and_equation(
             });
         }
         env = env.push(Value::var(level));
+        fields.push(Value::var(level));
         names.push(name);
         if value.is_none() {
             value = Some(level);
@@ -406,11 +411,28 @@ fn tuple_of_value_and_equation(
         return Err(ElabError::Core(CoreError::Malformed));
     };
     ctx.set_operator(expr, level);
+    // The branch that takes the tuple apart has the hypothesis
+    // `Eq(v, (value, equation))` after its fields, as every branch has
+    // (`lang.md` 2.6). What it says is in scope by the fields already, so it
+    // is no fact a hole lists.
+    let hypotheses = match ctx.cx().signature().builtins().eq {
+        Some(eq) => {
+            let tuple = Value::Tuple(Lazy::ready(result.clone()), fields.into());
+            let args = vec![result.clone(), Value::var(bound), tuple];
+            let ty = Value::TypeCon(eq, args.into());
+            let term = ctx.quote(&ty)?;
+            let name = ctx.no_name();
+            ctx.push_bound(None, name, ty, Some(Mark::Erased));
+            vec![Binder::new(name, term, Written::Ghost, false)]
+        }
+        None => Vec::new(),
+    };
     Ok(How::Tuple {
         scrutinee,
         motive_name,
         motive,
         names,
+        hypotheses,
     })
 }
 

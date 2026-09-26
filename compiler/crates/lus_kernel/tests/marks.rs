@@ -12,6 +12,10 @@ use lus_kernel::marks::check_marks;
 use lus_kernel::typing::check_global;
 use lus_kernel::{Kernel, Refusal, Why};
 
+#[allow(dead_code)]
+#[path = "refuse/fixture.rs"]
+mod fixture;
+
 /// The place of the term a refusal has to name.
 const HERE: Origin = Origin(9);
 
@@ -232,12 +236,14 @@ impl Fx {
 
     /// A `match` on a `Bool`.
     fn by_cases(&mut self, scrutinee: TermId, result: TermId, yes: TermId, no: TermId) -> TermId {
-        self.b.match_on(
+        let matched = self.b.match_on(
             scrutinee,
             self.boolean,
             result,
             &[(self.yes, yes), (self.no, no)],
-        )
+        );
+        let bool_ty = self.b.type_con(self.boolean);
+        fixture::with_eq(&mut self.b, matched, bool_ty)
     }
 
     /// `name: ty = value; body`, with `written` at the head of `ty`.
@@ -569,6 +575,7 @@ fn option_twice(owned: bool) -> (Fx, GlobalId) {
         result,
         &[(fx.none, none_body), (fx.some, some_body)],
     );
+    let body = fixture::with_eq(&mut fx.b, body, option_ty);
     let f = fx.function("f", &[o, e], result, body);
     (fx, f)
 }
@@ -927,6 +934,7 @@ fn taken_apart(second: u32) -> (Fx, GlobalId) {
     let motive = fx.pair_ty();
     let body =
         fx.b.match_on(scrutinee, fx.pair, motive, &[(fx.pair_of, branch)]);
+    let body = fixture::with_eq(&mut fx.b, body, pair);
     let f = fx.function("f", &[p], pair, body);
     (fx, f)
 }
@@ -1025,6 +1033,7 @@ fn a_runtime_match_on_an_erased_equality_passes() {
     let branch = fx.var(0);
     let scrutinee = fx.var(1);
     let body = fx.b.match_on(scrutinee, fx.eq, u64, &[(fx.refl, branch)]);
+    let body = fixture::with_eq(&mut fx.b, body, proof_ty);
     let f = fx.function("f", &[e, n], u64, body);
     assert_eq!(fx.check(f), Ok(()));
 }
@@ -1073,6 +1082,7 @@ fn a_runtime_match_on_specification_data_is_refused() {
         u64,
         &[(fx.zero, zero_body), (fx.succ, succ_body)],
     );
+    let body = fixture::with_eq(&mut fx.b, body, nat);
     let body = fx.at(body, HERE);
     let f = fx.function("f", &[n], u64, body);
     assert_eq!(fx.check(f), refused(f, Why::ErasedMatch));

@@ -703,17 +703,33 @@ fn open_fuel(
     let fields = field_binders(ctx, ctor)?;
     let mut env = Env::empty().extend(params.iter().cloned());
     let mut names = Vec::with_capacity(fields.len());
+    let mut whole: Vec<Value> = params.iter().cloned().collect();
     for field in &fields {
         let ty = ctx.eval_in(&env, field.ty)?;
         let level = ctx.push_bound(None, field.name, ty, Some(field.mark_shim()));
         env = env.push(Value::var(level));
+        whole.push(Value::var(level));
         names.push(field.name);
     }
+    // The branch has the hypothesis `Eq(fuel, .Acc(below))` after its field,
+    // as every branch has (`lang.md` 2.6). It says nothing a hole reads.
+    let hypotheses = match ctx.cx().signature().builtins().eq {
+        Some(eq) => {
+            let taken = Value::Ctor(ctor, whole.into());
+            let args = vec![fuel_ty.clone(), Value::var(fuel), taken];
+            let ty = Value::TypeCon(eq, args.into());
+            let term = ctx.quote(&ty)?;
+            let name = ctx.no_name();
+            ctx.push_bound(None, name, ty, Some(Mark::Erased));
+            vec![Binder::new(name, term, Written::Ghost, false)]
+        }
+        None => Vec::new(),
+    };
     let body = check(ctx, plan.body, result);
     ctx.truncate_locals(before);
     let body = body?;
     let names = ctx.cx_mut().store_mut().add_names(&names);
-    let hypotheses = ctx.cx_mut().store_mut().add_telescope(&[]);
+    let hypotheses = ctx.cx_mut().store_mut().add_telescope(&hypotheses);
     let branches = ctx.cx_mut().store_mut().add_branches(&[BranchData {
         ctor: Some(ctor),
         names,

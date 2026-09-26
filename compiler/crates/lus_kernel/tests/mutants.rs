@@ -26,6 +26,10 @@ use lus_kernel::conv::conv;
 use lus_kernel::eval::eval;
 use lus_kernel::value::Env;
 
+#[allow(dead_code)]
+#[path = "refuse/fixture.rs"]
+mod fixture;
+
 // ---- the mutations ------------------------------------------------------------
 
 /// Whether a mutation breaks a rule the kernel checks.
@@ -48,6 +52,7 @@ enum Mutation {
     OpaqueToTransparent,
     DropPositive,
     MayNotEndFalse,
+    DropHypothesisOfBranch,
     SwapArgs,
     OtherBranchBody,
     OtherCertificate,
@@ -56,9 +61,10 @@ enum Mutation {
     OtherVar,
     MarkUp,
     TransparentToOpaque,
+    OpenEquationKept,
 }
 
-const ALL: [Mutation; 16] = [
+const ALL: [Mutation; 18] = [
     Mutation::DropBranch,
     Mutation::DropCell,
     Mutation::OneToZero,
@@ -67,6 +73,7 @@ const ALL: [Mutation; 16] = [
     Mutation::OpaqueToTransparent,
     Mutation::DropPositive,
     Mutation::MayNotEndFalse,
+    Mutation::DropHypothesisOfBranch,
     Mutation::SwapArgs,
     Mutation::OtherBranchBody,
     Mutation::OtherCertificate,
@@ -75,6 +82,7 @@ const ALL: [Mutation; 16] = [
     Mutation::OtherVar,
     Mutation::MarkUp,
     Mutation::TransparentToOpaque,
+    Mutation::OpenEquationKept,
 ];
 
 impl Mutation {
@@ -87,7 +95,8 @@ impl Mutation {
             | Mutation::LoopToZero
             | Mutation::OpaqueToTransparent
             | Mutation::DropPositive
-            | Mutation::MayNotEndFalse => Class::MustRefuse,
+            | Mutation::MayNotEndFalse
+            | Mutation::DropHypothesisOfBranch => Class::MustRefuse,
             Mutation::SwapArgs
             | Mutation::OtherBranchBody
             | Mutation::OtherCertificate
@@ -95,7 +104,8 @@ impl Mutation {
             | Mutation::NatSucc
             | Mutation::OtherVar
             | Mutation::MarkUp
-            | Mutation::TransparentToOpaque => Class::MayAccept,
+            | Mutation::TransparentToOpaque
+            | Mutation::OpenEquationKept => Class::MayAccept,
         }
     }
 
@@ -109,6 +119,7 @@ impl Mutation {
             Mutation::OpaqueToTransparent => "an opaque loop transparent",
             Mutation::DropPositive => "drop a positive parameter",
             Mutation::MayNotEndFalse => "an unbounded loop said to end",
+            Mutation::DropHypothesisOfBranch => "drop a hypothesis of a branch",
             Mutation::SwapArgs => "swap two arguments",
             Mutation::OtherBranchBody => "another branch's body",
             Mutation::OtherCertificate => "another hole's certificate",
@@ -117,6 +128,7 @@ impl Mutation {
             Mutation::OtherVar => "another variable of the type",
             Mutation::MarkUp => "a mark upward",
             Mutation::TransparentToOpaque => "a transparent loop opaque",
+            Mutation::OpenEquationKept => "a branch's equation reversed",
         }
     }
 }
@@ -138,6 +150,8 @@ enum Slot {
     LetBody,
     Scrutinee,
     Motive,
+    /// The type of a hypothesis of a branch: the branch, then the hypothesis.
+    Hypothesis(usize, usize),
     Branch(usize),
     Default,
     FixResult,
@@ -177,6 +191,8 @@ enum Make {
     BranchBody(usize, usize),
     Certificate(CertificateId),
     DropHypothesis(usize),
+    DropBranchHypothesis(usize, usize),
+    SwapEquation(usize, usize),
     NatSucc,
     Var(Ix),
 }
@@ -348,11 +364,14 @@ fn parts(store: &TermStore, term: Term) -> Vec<(Slot, TermId, Vec<Option<TermId>
                 out.push((Slot::Scrutinee, data.scrutinee, Vec::new()));
                 out.push((Slot::Motive, data.motive, vec![None]));
                 for (at, branch) in store.branches(data.branches).iter().enumerate() {
-                    out.push((
-                        Slot::Branch(at),
-                        branch.body,
-                        vec![None; fields(store, branch)],
-                    ));
+                    // The hypotheses stand after the fields, and the body
+                    // after them (`lang.md` 2.6).
+                    let mut under = vec![None; fields(store, branch)];
+                    for (number, hypothesis) in tel(branch.hypotheses).iter().enumerate() {
+                        out.push((Slot::Hypothesis(at, number), hypothesis.ty, under.clone()));
+                        under.push(Some(hypothesis.ty));
+                    }
+                    out.push((Slot::Branch(at), branch.body, under));
                 }
                 if let Some(default) = data.default {
                     out.push((Slot::Default, default, Vec::new()));
@@ -588,6 +607,17 @@ impl Finder<'_> {
                         if at != other {
                             let make = Make::BranchBody(at, other);
                             self.node(Mutation::OtherBranchBody, path, term, make);
+                        }
+                    }
+                }
+                for (at, branch) in store.branches(data.branches).iter().enumerate() {
+                    let hypotheses = store.telescope(branch.hypotheses).unwrap_or(&[]);
+                    for (number, hypothesis) in hypotheses.iter().enumerate() {
+                        let make = Make::DropBranchHypothesis(at, number);
+                        self.node(Mutation::DropHypothesisOfBranch, path, term, make);
+                        if equation(store, hypothesis.ty).is_some() {
+                            let make = Make::SwapEquation(at, number);
+                            self.node(Mutation::OpenEquationKept, path, term, make);
                         }
                     }
                 }
@@ -832,6 +862,21 @@ fn mentions(store: &TermStore, term: TermId, type_con: TypeConId) -> bool {
             .any(|(_, part, _)| mentions(store, part, type_con))
 }
 
+/// The head and the three arguments of a hypothesis written `Eq(A, l, r)`,
+/// an application of a type former to three arguments.
+fn equation(store: &TermStore, ty: TermId) -> Option<(TermId, [TermId; 3])> {
+    let Some(Term::App(head, args)) = store.term(ty) else {
+        return None;
+    };
+    if !matches!(store.term(head), Some(Term::TypeCon(_))) {
+        return None;
+    }
+    match store.terms(args) {
+        [a, l, r] => Some((head, [*a, *l, *r])),
+        _ => None,
+    }
+}
+
 // ---- making a mutant ------------------------------------------------------------
 
 /// A copy of a node with one part replaced, added to the store. A new `let`
@@ -898,6 +943,11 @@ fn replaced(
                 Slot::Branch(at) => {
                     let mut branches = store.branches(data.branches).to_vec();
                     branches[at].body = part;
+                    data.branches = store.add_branches(&branches);
+                }
+                Slot::Hypothesis(at, number) => {
+                    let mut branches = store.branches(data.branches).to_vec();
+                    branches[at].hypotheses = with_binder(store, branches[at].hypotheses, number);
                     data.branches = store.add_branches(&branches);
                 }
                 _ => panic!("no such part of a match"),
@@ -971,6 +1021,34 @@ fn made(store: &mut TermStore, info: &mut CheckInfo, at: TermId, make: Make) -> 
             let mut data = store.match_data(id).unwrap_or_else(|| panic!("no match"));
             let mut branches = store.branches(data.branches).to_vec();
             branches.remove(drop);
+            data.branches = store.add_branches(&branches);
+            Term::Match(store.add_match(data))
+        }
+        (Term::Match(id), Make::DropBranchHypothesis(at, drop)) => {
+            let mut data = store.match_data(id).unwrap_or_else(|| panic!("no match"));
+            let mut branches = store.branches(data.branches).to_vec();
+            let mut binders = store
+                .telescope(branches[at].hypotheses)
+                .unwrap_or(&[])
+                .to_vec();
+            binders.remove(drop);
+            branches[at].hypotheses = store.add_telescope(&binders);
+            data.branches = store.add_branches(&branches);
+            Term::Match(store.add_match(data))
+        }
+        (Term::Match(id), Make::SwapEquation(at, number)) => {
+            let mut data = store.match_data(id).unwrap_or_else(|| panic!("no match"));
+            let mut branches = store.branches(data.branches).to_vec();
+            let mut binders = store
+                .telescope(branches[at].hypotheses)
+                .unwrap_or(&[])
+                .to_vec();
+            let Some((head, [ty, left, right])) = equation(store, binders[number].ty) else {
+                panic!("the hypothesis is no equation");
+            };
+            let swapped = store.add_terms(&[ty, right, left]);
+            binders[number].ty = store.add(Term::App(head, swapped), origin);
+            branches[at].hypotheses = store.add_telescope(&binders);
             data.branches = store.add_branches(&branches);
             Term::Match(store.add_match(data))
         }
@@ -1180,4 +1258,61 @@ fn every_mutant_that_breaks_a_rule_is_refused() {
         );
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// `function (n: Nat, k: Nat) -> Nat { match n { zero => k, succ(p) => p }
+/// }`, each branch with its hypothesis, as a program of its own: every
+/// hypothesis dropped is refused, and every equation read the other way is
+/// judged.
+#[test]
+fn the_hypotheses_of_a_branch_are_mutated() {
+    let mut fx = fixture::Fx::new();
+    let nat = fx.nat_ty();
+    let n = fx.many("n", nat);
+    let k = fx.many("k", nat);
+    let ty = fx.b.pi(&[n, k], nat);
+    // `zero` under [n, k], `succ` under [n, k, p].
+    let k_in_zero = fx.var(0);
+    let p = fx.var(0);
+    let scrutinee = fx.var(1);
+    let matched = fx.b.match_on(
+        scrutinee,
+        fx.nat,
+        nat,
+        &[(fx.zero, k_in_zero), (fx.succ, p)],
+    );
+    let matched = fx.with_eq(matched, nat);
+    let value = fx.b.lam(&[n, k], matched);
+    let global = fx.define("f", ty, value, true);
+    let info = fx.info();
+    assert_eq!(fx.run(&info), Ok(()));
+    let globals: Vec<GlobalId> = (0..fx.b.signature.global_count())
+        .map(GlobalId::new)
+        .collect();
+    let program = Program {
+        store: fx.b.store.clone(),
+        signature: fx.b.signature.clone(),
+        info,
+        globals,
+        targets: vec![global],
+        formers: Vec::new(),
+    };
+    SIGNATURE.with(|slot| *slot.borrow_mut() = Some(program.signature.clone()));
+    let mut store = program.store.clone();
+    let mut dropped = 0;
+    let mut swapped = 0;
+    for mutant in mutants(&program) {
+        match mutant.mutation {
+            Mutation::DropHypothesisOfBranch => {
+                dropped += 1;
+                assert_eq!(judge(&program, &mut store, &mutant), Verdict::Refused);
+            }
+            Mutation::OpenEquationKept => {
+                swapped += 1;
+                let _ = judge(&program, &mut store, &mutant);
+            }
+            _ => {}
+        }
+    }
+    assert_eq!((dropped, swapped), (2, 2));
 }

@@ -431,7 +431,7 @@ fn fits(
 
 /// The level of `term` as a type: its type is a `Sort` (`Why::Mismatch`
 /// else).
-fn is_type(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<Level, Refusal> {
+pub(crate) fn is_type(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<Level, Refusal> {
     let ty = type_of(kernel, cx, term)?;
     match whnf(kernel, &ty)?.kind() {
         ValueKind::Sort(level, _) => Ok(*level),
@@ -1137,9 +1137,22 @@ fn mentions_term(
                             .map(|fields| u32::try_from(fields.len()).unwrap_or(u32::MAX)),
                         None => Some(branch.names.len()),
                     };
-                    found = match bound {
-                        None => true,
-                        Some(bound) => mentions(kernel, branch.body, count, deeper(bound))?,
+                    // The hypotheses stand after the fields, and the body
+                    // after them (`lang.md` 2.6).
+                    found = match (bound, store.telescope(branch.hypotheses)) {
+                        (Some(bound), Some(list)) => {
+                            let mut found = false;
+                            for (at, binder) in (0u32..).zip(list) {
+                                let under = deeper(bound).saturating_add(at);
+                                if mentions(kernel, binder.ty, count, under)? {
+                                    found = true;
+                                    break;
+                                }
+                            }
+                            let under = deeper(bound).saturating_add(count_of(list.len()));
+                            found || mentions(kernel, branch.body, count, under)?
+                        }
+                        _ => true,
                     };
                 }
                 if let (false, Some(default)) = (found, data.default) {
@@ -1169,6 +1182,11 @@ fn mentions_term(
         },
     };
     Ok(found)
+}
+
+/// A length as a count of binders. No telescope is `u32::MAX` long.
+fn count_of(length: usize) -> u32 {
+    u32::try_from(length).unwrap_or(u32::MAX)
 }
 
 fn any(kernel: &mut Kernel, terms: &[TermId], count: u32, depth: u32) -> Result<bool, Refusal> {

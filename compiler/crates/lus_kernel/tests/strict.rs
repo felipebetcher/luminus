@@ -1039,9 +1039,9 @@ fn a_pattern_binds_closed_names_from_a_closed_value_only() {
             let first = if runtime { fx.b.var(2) } else { fx.lit(3) };
             let second = if runtime { fx.b.var(2) } else { fx.lit(4) };
             let pair = fx.b.tuple(ty, &[first, second]);
-            // In the branch: [x, k, g, a, c].
-            let x = fx.b.var(4);
-            let c = fx.b.var(0);
+            // In the branch: [x, k, g, a, c, same].
+            let x = fx.b.var(5);
+            let c = fx.b.var(1);
             let c = here(fx, c);
             let body = scan(fx, x, c);
             let motive = fx.word();
@@ -1050,7 +1050,22 @@ fn a_pattern_binds_closed_names_from_a_closed_value_only() {
                 names: &["a", "c"],
                 body,
             }];
-            fx.b.match_full(pair, None, "pair", motive, &arms, None)
+            let matched = fx.b.match_full(pair, None, "pair", motive, &arms, None);
+            // The branch has the hypothesis `Eq(pair, (a, c))` after its
+            // fields (`lang.md` 2.6), under [x, k, g, a, c].
+            let first = if runtime { fx.b.var(4) } else { fx.lit(3) };
+            let second = if runtime { fx.b.var(4) } else { fx.lit(4) };
+            let pair = fx.b.tuple(ty, &[first, second]);
+            let a = fx.b.var(1);
+            let c = fx.b.var(0);
+            let fields = fx.b.tuple(ty, &[a, c]);
+            let Some(eq) = fx.b.signature.builtins().eq else {
+                panic!("the prelude has Eq");
+            };
+            let eq = fx.b.type_con(eq);
+            let same = fx.b.app(eq, &[ty, pair, fields]);
+            let same = fx.b.erased("same", same);
+            fx.b.with_hypotheses(matched, 0, &[same])
         });
         let found = typed(&fx, term).err().map(|r| r.why);
         let wanted = if runtime { Some(Why::Key) } else { None };

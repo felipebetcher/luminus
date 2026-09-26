@@ -419,7 +419,10 @@ fn free_in(
                     }
                     None => count(store.names(branch.names).len()),
                 };
-                free_in(cx, branch.body, bound.saturating_add(fields), found, next)?;
+                // Its hypotheses stand under the fields, and the body under
+                // both (`lang.md` 2.6).
+                let inner = telescope(branch.hypotheses, bound.saturating_add(fields), found)?;
+                free_in(cx, branch.body, inner, found, next)?;
             }
             match data.default {
                 Some(body) => free_in(cx, body, bound, found, next),
@@ -518,7 +521,10 @@ pub(crate) fn children(
         Term::Match(id) => {
             let data = store.match_data(id).ok_or(CoreError::BadId)?;
             todo.extend([data.scrutinee, data.motive]);
-            todo.extend(store.branches(data.branches).iter().map(|one| one.body));
+            for branch in store.branches(data.branches) {
+                telescope(branch.hypotheses, todo)?;
+                todo.push(branch.body);
+            }
             todo.extend(data.default);
         }
         Term::Fix(id) => {

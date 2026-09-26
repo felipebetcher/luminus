@@ -12,11 +12,15 @@
 //! the line it stands on.
 
 use lus_core::check::CheckInfo;
-use lus_core::ids::{Class, CtorId, GlobalId, LevelId, Mark, Origin, TermId, TypeConId};
+use lus_core::ids::{
+    Class, CtorId, GlobalId, Ix, LevelId, Mark, Origin, TelescopeId, TermId, TypeConId,
+};
 use lus_core::signature::GlobalKind;
 use lus_core::store::Evidence;
 use lus_core::term::Written;
-use lus_core::term::{Binder, DecidedData, FixKind, JoinData, LetData, SortClass, Term, Unfold};
+use lus_core::term::{
+    Binder, DecidedData, FixKind, JoinData, LetData, MatchData, Range, SortClass, Term, Unfold,
+};
 use lus_core::testing::Builder;
 use lus_kernel::class::erased_by_type;
 use lus_kernel::eval::eval;
@@ -499,6 +503,14 @@ impl Fx {
         self.ctor_app(self.succ, &[term])
     }
 
+    /// `Eq(ty, a, b)`.
+    pub fn eq_of(&mut self, ty: TermId, a: TermId, b: TermId) -> TermId {
+        let Some(eq) = self.b.signature.builtins().eq else {
+            panic!("the fixture has Eq");
+        };
+        self.type_app(eq, &[ty, a, b])
+    }
+
     /// `Le(a, b)`.
     pub fn le_of(&mut self, a: TermId, b: TermId) -> TermId {
         self.type_app(self.le, &[a, b])
@@ -728,5 +740,221 @@ impl Case {
     /// The kernel says yes.
     pub fn accepted(&self) {
         assert_eq!(self.fx.run(&self.info), Ok(()));
+    }
+}
+
+// ---- the hypothesis of a branch --------------------------------------------
+
+/// The same `match` with every branch given its hypothesis, the `Eq` between
+/// the scrutinee and what the branch takes it apart into (`lang.md` 2.6):
+/// `Eq(T, e, c(params, fields))`, or the tuple of the fields for the branch
+/// of a tuple. `scrutinee_ty` is `T`, the type of the scrutinee where the
+/// `match` stands, a type former applied to its arguments or bare. Each body
+/// was written under the fields alone and is read again under the
+/// hypothesis too. Every term keeps its place.
+pub fn with_eq(b: &mut Builder, term: TermId, scrutinee_ty: TermId) -> TermId {
+    let Some(Term::Match(id)) = b.store.term(term) else {
+        panic!("with_eq takes a match");
+    };
+    let Some(data) = b.store.match_data(id) else {
+        panic!("the store does not hold that match");
+    };
+    let Some(eq) = b.signature.builtins().eq else {
+        panic!("with_eq needs Eq");
+    };
+    let origin = b.store.origin(term).unwrap_or(Origin::CHECKER);
+    let (head, args) = match b.store.term(scrutinee_ty) {
+        Some(Term::App(head, args)) => (head, b.store.terms(args).to_vec()),
+        _ => (scrutinee_ty, Vec::new()),
+    };
+    let params = match b.store.term(head) {
+        Some(Term::TypeCon(type_con)) => b
+            .signature
+            .type_con(type_con)
+            .map_or(0, |decl| b.store.telescope_len(decl.params)),
+        _ => 0,
+    };
+    let params: Vec<TermId> = args.into_iter().take(params as usize).collect();
+    let mut branches = b.store.branches(data.branches).to_vec();
+    for branch in &mut branches {
+        let fields = match branch.ctor {
+            Some(ctor) => b
+                .signature
+                .ctor(ctor)
+                .map_or(0, |decl| b.store.telescope_len(decl.fields)),
+            None => b.store.names(branch.names).len() as u32,
+        };
+        let ty = shift(b, scrutinee_ty, fields);
+        let left = shift(b, data.scrutinee, fields);
+        let vars: Vec<TermId> = (0..fields).rev().map(|ix| b.var(ix)).collect();
+        let right = match branch.ctor {
+            Some(ctor) => {
+                let mut list: Vec<TermId> = params
+                    .iter()
+                    .map(|&param| shift(b, param, fields))
+                    .collect();
+                list.extend(vars);
+                let head = b.ctor(ctor);
+                if list.is_empty() {
+                    head
+                } else {
+                    b.app(head, &list)
+                }
+            }
+            None => b.tuple(ty, &vars),
+        };
+        let eq_head = b.type_con(eq);
+        let same = b.app(eq_head, &[ty, left, right]);
+        let binder = b.erased("same", same);
+        branch.hypotheses = b.telescope(&[binder]);
+        branch.body = shift(b, branch.body, 1);
+    }
+    let branches = b.store.add_branches(&branches);
+    let made = b.store.add_match(MatchData { branches, ..data });
+    b.add_at(Term::Match(made), origin)
+}
+
+/// `term` read under `by` more binders, bound inside every binder it was
+/// written under: each variable free in it moves out by `by`. Every node
+/// keeps its place.
+pub fn shift(b: &mut Builder, term: TermId, by: u32) -> TermId {
+    shift_from(b, term, by, 0)
+}
+
+/// [`shift`] of the variables at `cutoff` and above, the ones free in `term`
+/// once `cutoff` binders of its own are passed.
+fn shift_from(b: &mut Builder, term: TermId, by: u32, cutoff: u32) -> TermId {
+    let Some(node) = b.store.term(term) else {
+        panic!("the store does not hold that term");
+    };
+    let origin = b.store.origin(term).unwrap_or(Origin::CHECKER);
+    let made = match node {
+        Term::Var(ix) if ix.0 >= cutoff => Term::Var(Ix(ix.0 + by)),
+        Term::Var(_)
+        | Term::Global(_)
+        | Term::TypeCon(_)
+        | Term::Ctor(_)
+        | Term::Meta(_)
+        | Term::Sort(..)
+        | Term::Nat(_)
+        | Term::U64(_)
+        | Term::Str(_)
+        // A decided hole is closed.
+        | Term::Decided(_) => return term,
+        Term::Pi(telescope, body, class) => {
+            let (telescope, len) = shift_telescope(b, telescope, by, cutoff);
+            Term::Pi(telescope, shift_from(b, body, by, cutoff + len), class)
+        }
+        Term::Lam(telescope, body) => {
+            let (telescope, len) = shift_telescope(b, telescope, by, cutoff);
+            Term::Lam(telescope, shift_from(b, body, by, cutoff + len))
+        }
+        Term::TupleTy(telescope, class) => {
+            Term::TupleTy(shift_telescope(b, telescope, by, cutoff).0, class)
+        }
+        Term::App(head, args) => {
+            let head = shift_from(b, head, by, cutoff);
+            let args = shift_list(b, args, by, cutoff);
+            Term::App(head, args)
+        }
+        Term::Tuple(ty, fields) => {
+            let ty = shift_from(b, ty, by, cutoff);
+            Term::Tuple(ty, shift_list(b, fields, by, cutoff))
+        }
+        Term::Proj(base, field, name) => Term::Proj(shift_from(b, base, by, cutoff), field, name),
+        Term::Let(id) => {
+            let Some(mut data) = b.store.let_data(id) else {
+                panic!("the store does not hold that let");
+            };
+            data.ty = shift_from(b, data.ty, by, cutoff);
+            data.value = shift_from(b, data.value, by, cutoff);
+            data.body = shift_from(b, data.body, by, cutoff + 1);
+            Term::Let(b.store.add_let(data))
+        }
+        Term::Match(id) => {
+            let Some(mut data) = b.store.match_data(id) else {
+                panic!("the store does not hold that match");
+            };
+            data.scrutinee = shift_from(b, data.scrutinee, by, cutoff);
+            data.motive = shift_from(b, data.motive, by, cutoff + 1);
+            let mut branches = b.store.branches(data.branches).to_vec();
+            for branch in &mut branches {
+                let fields = match branch.ctor {
+                    Some(ctor) => b
+                        .signature
+                        .ctor(ctor)
+                        .map_or(0, |decl| b.store.telescope_len(decl.fields)),
+                    None => b.store.names(branch.names).len() as u32,
+                };
+                let (hypotheses, len) =
+                    shift_telescope(b, branch.hypotheses, by, cutoff + fields);
+                branch.hypotheses = hypotheses;
+                branch.body = shift_from(b, branch.body, by, cutoff + fields + len);
+            }
+            data.branches = b.store.add_branches(&branches);
+            data.default = data
+                .default
+                .map(|default| shift_from(b, default, by, cutoff));
+            Term::Match(b.store.add_match(data))
+        }
+        Term::Fix(id) => {
+            let Some(mut data) = b.store.fix_data(id) else {
+                panic!("the store does not hold that local function");
+            };
+            let (telescope, len) = shift_telescope(b, data.telescope, by, cutoff);
+            data.telescope = telescope;
+            data.result = shift_from(b, data.result, by, cutoff + len);
+            data.body = shift_from(b, data.body, by, cutoff + len + 1);
+            Term::Fix(b.store.add_fix(data))
+        }
+        Term::Join(id) => {
+            let Some(mut data) = b.store.join_data(id) else {
+                panic!("the store does not hold that join");
+            };
+            data.record = shift_from(b, data.record, by, cutoff);
+            data.ptr = shift_from(b, data.ptr, by, cutoff);
+            data.state = shift_from(b, data.state, by, cutoff);
+            data.perms = shift_list(b, data.perms, by, cutoff);
+            Term::Join(b.store.add_join(data))
+        }
+    };
+    b.add_at(made, origin)
+}
+
+fn shift_list(b: &mut Builder, list: Range<TermId>, by: u32, cutoff: u32) -> Range<TermId> {
+    let terms = b.store.terms(list).to_vec();
+    let terms: Vec<TermId> = terms
+        .into_iter()
+        .map(|term| shift_from(b, term, by, cutoff))
+        .collect();
+    b.store.add_terms(&terms)
+}
+
+/// A telescope shifted, each binder under the ones before it, and its
+/// length.
+fn shift_telescope(
+    b: &mut Builder,
+    telescope: TelescopeId,
+    by: u32,
+    cutoff: u32,
+) -> (TelescopeId, u32) {
+    let Some(list) = b.store.telescope(telescope) else {
+        panic!("the store does not hold that telescope");
+    };
+    let mut list = list.to_vec();
+    for (at, binder) in (0u32..).zip(list.iter_mut()) {
+        binder.ty = shift_from(b, binder.ty, by, cutoff + at);
+        binder.default = binder
+            .default
+            .map(|default| shift_from(b, default, by, cutoff + at));
+    }
+    let len = list.len() as u32;
+    (b.store.add_telescope(&list), len)
+}
+
+impl Fx {
+    /// [`with_eq`] on the fixture's program.
+    pub fn with_eq(&mut self, term: TermId, scrutinee_ty: TermId) -> TermId {
+        with_eq(&mut self.b, term, scrutinee_ty)
     }
 }

@@ -13,16 +13,16 @@ roles Eq(T implicit, left positional, right positional)
 Eq = function (T: Type, left: T, right: T) { Eq(T, left, right); }
 sym erased : function (T: Type, a: T, b: T, eq: Eq(T, a, b)) -> Eq(T, b, a)
 roles sym(T implicit, a implicit, b implicit, eq positional)
-sym = function (T: Type, a: T, b: T, eq: Eq(T, a, b)) { match eq as _ return Eq(T, b, a) { Refl => Refl(T, b), }; }
+sym = function (T: Type, a: T, b: T, eq: Eq(T, a, b)) { match eq as _ return Eq(T, b, a) { Refl with (_: 0 Eq(Eq(T, a, b), eq, Refl(T, a))) => Refl(T, b), }; }
 trans erased : function (T: Type, a: T, b: T, c: T, ab: Eq(T, a, b), bc: Eq(T, b, c)) -> Eq(T, a, c)
 roles trans(T implicit, a implicit, b implicit, c implicit, ab positional, bc positional)
-trans = function (T: Type, a: T, b: T, c: T, ab: Eq(T, a, b), bc: Eq(T, b, c)) { match bc as _ return Eq(T, a, c) { Refl => ab, }; }
+trans = function (T: Type, a: T, b: T, c: T, ab: Eq(T, a, b), bc: Eq(T, b, c)) { match bc as _ return Eq(T, a, c) { Refl with (_: 0 Eq(Eq(T, b, c), bc, Refl(T, b))) => ab, }; }
 cong erased : function (A: Type, B: Type, f: 0 function (x: A) -> B, a: A, b: A, eq: Eq(A, a, b)) -> Eq(B, f(a), f(b))
 roles cong(A implicit, B implicit, f positional, a implicit, b implicit, eq positional)
-cong = function (A: Type, B: Type, f: 0 function (x: A) -> B, a: A, b: A, eq: Eq(A, a, b)) { match eq as _ return Eq(B, f(a), f(b)) { Refl => Refl(B, f(a)), }; }
+cong = function (A: Type, B: Type, f: 0 function (x: A) -> B, a: A, b: A, eq: Eq(A, a, b)) { match eq as _ return Eq(B, f(a), f(b)) { Refl with (_: 0 Eq(Eq(A, a, b), eq, Refl(A, a))) => Refl(B, f(a)), }; }
 cast : function (T: Type, from: 0 T, to: 0 T, Family: function (x: T) -> Type, value: Family(from), eq: Eq(T, from, to)) -> Family(to)
 roles cast(T implicit, from implicit, to implicit, Family implicit, value named, eq implicit)
-cast = function (T: Type, from: 0 T, to: 0 T, Family: function (x: T) -> Type, value: Family(from), eq: Eq(T, from, to)) { match eq as _ return Family(to) { Refl => value, }; }
+cast = function (T: Type, from: 0 T, to: 0 T, Family: function (x: T) -> Type, value: Family(from), eq: Eq(T, from, to)) { match eq as _ return Family(to) { Refl with (_: 0 Eq(Eq(T, from, to), eq, Refl(T, from))) => value, }; }
 Option erased : function (T: Type) -> Type
 roles Option(T positional)
 Option = function (T: Type) { Option(T); }

@@ -5,12 +5,13 @@
 
 use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_core::ids::{CtorId, GlobalId, TermId, TypeConId};
+use lus_core::signature::GlobalKind;
 use lus_core::store::{Evidence, LexCase};
 use lus_core::testing::Arm;
 use lus_kernel::Why;
 use num_bigint::BigUint;
 
-use crate::fixture::{Case, Fx};
+use crate::fixture::{Case, Fx, shift};
 
 /// The certificate of a closed goal whose negation is one fact with no
 /// unknown and a constant below zero: `Lt(2, 3)` is negated as
@@ -42,6 +43,7 @@ fn on_nat(fx: &mut Fx, branches: &[CtorId]) -> GlobalId {
     // The motive stands under [n, scrutinee].
     let motive = fx.nat_ty();
     let body = fx.b.match_on(scrutinee, fx.nat, motive, &arms);
+    let body = fx.with_eq(body, nat);
     let body = fx.here(body);
     let value = fx.b.lam(&[n], body);
     fx.define("f", ty, value, false)
@@ -111,6 +113,11 @@ fn not_fitting(broken: bool) -> (Case, CtorId) {
     let scrutinee = fx.var(0);
     let motive = fx.nat_ty();
     let body = fx.b.match_on(scrutinee, count, motive, &arms);
+    // The scrutinee's type stands under [n, c].
+    let n_in_type = fx.var(1);
+    let succ_n = fx.succ_of(n_in_type);
+    let scrutinee_ty = fx.type_app(count, &[succ_n]);
+    let body = fx.with_eq(body, scrutinee_ty);
     let body = fx.here(body);
     let value = fx.b.lam(&[n, c], body);
     let f = fx.define("f", ty, value, false);
@@ -191,6 +198,7 @@ fn catch_all(broken: bool) -> (Case, CtorId) {
     let motive = fx.b.type_con(boolean);
     let body =
         fx.b.match_full(scrutinee, Some(boolean), "b", motive, &arms, Some(other));
+    let body = fx.with_eq(body, bool_ty);
     let body = fx.here(body);
     let value = fx.b.lam(&[b], body);
     let f = fx.define("f", ty, value, false);
@@ -244,6 +252,7 @@ fn branch_type(broken: bool) -> Case {
         motive,
         &[(fx.zero, zero_body), (fx.succ, succ_body)],
     );
+    let body = fx.with_eq(body, nat);
     let value = fx.b.lam(&[n], body);
     let f = fx.define("f", ty, value, false);
     let info = fx.info();
@@ -258,6 +267,204 @@ fn a_branch_that_has_not_the_motive_at_its_constructor_is_refused() {
 #[test]
 fn a_branch_that_has_the_motive_at_its_constructor_passes() {
     branch_type(false).accepted();
+}
+
+// ---- a branch has the hypothesis of its constructor --------------------------
+
+/// What the `succ` branch of [`hypothesis`] has as hypotheses.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Given {
+    /// `Eq(Nat, n, succ(pred))`, its own.
+    Own,
+    /// `Eq(Nat, n, zero)`, the one of the other constructor.
+    OtherCtor,
+    /// `Eq(Nat, pred, succ(pred))`, about another value than the scrutinee.
+    OtherValue,
+    /// None.
+    Nothing,
+    /// Its own, twice.
+    Twice,
+}
+
+/// `function (* n: Nat) -> Nat { match n { zero => zero, succ(pred) => pred }
+/// }` with the `zero` branch given its own hypothesis and the `succ` branch
+/// given what `given` says. Every branch has the hypothesis `Eq(e,
+/// .C(fields))` between the scrutinee and its constructor (`lang.md` 2.6).
+/// The hypothesis a test breaks is at `HERE`, and so is the `match`.
+fn hypothesis(given: Given) -> Case {
+    let mut fx = Fx::new();
+    let nat = fx.nat_ty();
+    let n = fx.many("n", nat);
+    let ty = fx.b.pi(&[n], nat);
+    let zero = fx.ctor(fx.zero);
+    // Under [n, pred, same].
+    let pred = fx.var(1);
+    let scrutinee = fx.var(0);
+    let body =
+        fx.b.match_on(scrutinee, fx.nat, nat, &[(fx.zero, zero), (fx.succ, pred)]);
+    // The hypothesis of `zero`, under [n].
+    let n_in_zero = fx.var(0);
+    let own_zero = fx.eq_of(nat, n_in_zero, zero);
+    let own_zero = fx.erased("same", own_zero);
+    let body = fx.b.with_hypotheses(body, 0, &[own_zero]);
+    // The hypotheses of `succ`, under [n, pred], and a second one under
+    // [n, pred, same].
+    let n_in_succ = fx.var(1);
+    let pred_in_succ = fx.var(0);
+    let succ_pred = fx.succ_of(pred_in_succ);
+    let own = fx.eq_of(nat, n_in_succ, succ_pred);
+    let list = match given {
+        Given::Own => vec![fx.erased("same", own)],
+        Given::OtherCtor => {
+            let other = fx.eq_of(nat, n_in_succ, zero);
+            let other = fx.here(other);
+            vec![fx.erased("same", other)]
+        }
+        Given::OtherValue => {
+            let other = fx.eq_of(nat, pred_in_succ, succ_pred);
+            let other = fx.here(other);
+            vec![fx.erased("same", other)]
+        }
+        Given::Nothing => Vec::new(),
+        Given::Twice => {
+            let n_later = fx.var(2);
+            let pred_later = fx.var(1);
+            let succ_later = fx.succ_of(pred_later);
+            let again = fx.eq_of(nat, n_later, succ_later);
+            vec![fx.erased("same", own), fx.erased("again", again)]
+        }
+    };
+    let body = fx.b.with_hypotheses(body, 1, &list);
+    // With one hypothesis fewer, `pred` is index 0.
+    let body = if given == Given::Nothing {
+        let pred = fx.var(0);
+        let zero = fx.ctor(fx.zero);
+        let n_in_zero = fx.var(0);
+        let own_zero = fx.eq_of(nat, n_in_zero, zero);
+        let own_zero = fx.erased("same", own_zero);
+        let scrutinee = fx.var(0);
+        let bare =
+            fx.b.match_on(scrutinee, fx.nat, nat, &[(fx.zero, zero), (fx.succ, pred)]);
+        fx.b.with_hypotheses(bare, 0, &[own_zero])
+    } else {
+        body
+    };
+    let body = fx.here(body);
+    let value = fx.b.lam(&[n], body);
+    let f = fx.define("f", ty, value, false);
+    let info = fx.info();
+    fx.case(info, f)
+}
+
+#[test]
+fn a_branch_with_the_hypothesis_of_its_constructor_passes() {
+    hypothesis(Given::Own).accepted();
+}
+
+#[test]
+fn a_branch_whose_hypothesis_names_another_constructor_is_refused() {
+    hypothesis(Given::OtherCtor).refused(Why::Mismatch);
+}
+
+#[test]
+fn a_branch_whose_hypothesis_is_about_another_value_is_refused() {
+    hypothesis(Given::OtherValue).refused(Why::Mismatch);
+}
+
+#[test]
+fn a_branch_with_no_hypothesis_is_refused() {
+    hypothesis(Given::Nothing).refused(Why::Malformed);
+}
+
+#[test]
+fn a_branch_with_a_hypothesis_too_many_is_refused() {
+    hypothesis(Given::Twice).refused(Why::Malformed);
+}
+
+// ---- an open equation is a hypothesis --------------------------------------
+
+/// What the branch of [`open_equation`] has as hypotheses.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Open {
+    /// The open equation and the one after it.
+    Kept,
+    /// The `Eq` between the scrutinee and the constructor, which would
+    /// equate values of two types, in the place of the open equation.
+    CtorEq,
+    /// The open equation alone.
+    Dropped,
+}
+
+/// `f: function (x: Nat) -> Nat` with no body, `Two = type Two(i: Nat, j:
+/// Nat) { mk(c: Nat): Two(succ(c), 1); }`, and `function (k: Nat, * t:
+/// Two(f(k), zero)) -> Nat { match t { mk(c) => zero } }`. `f(k) = succ(c)`
+/// is open, so the branch is required and its hypotheses are that equation
+/// and `zero = 1` after it, not the `Eq` of the scrutinee and `mk(c)`
+/// (`lang.md` 2.6).
+fn open_equation(given: Open) -> Case {
+    let mut fx = Fx::new();
+    let nat = fx.nat_ty();
+    let x = fx.many("x", nat);
+    let f_ty = fx.b.pi(&[x], nat);
+    let f = fx.declare("f", f_ty, None, GlobalKind::Extern, true);
+    let i = fx.erased("i", nat);
+    let j = fx.erased("j", nat);
+    let two = fx.b.declare_type("Two", &[], &[i, j]);
+    let c = fx.erased("c", nat);
+    let c_var = fx.var(0);
+    let succ_c = fx.succ_of(c_var);
+    let one = fx.lit(1);
+    let mk = fx.b.declare_ctor(two, "mk", &[c], &[succ_c, one]);
+
+    let k = fx.erased("k", nat);
+    let k_in_t = fx.var(0);
+    let f_k = fx.call(f, &[k_in_t]);
+    let zero = fx.ctor(fx.zero);
+    let t_ty = fx.type_app(two, &[f_k, zero]);
+    let t = fx.many("t", t_ty);
+    let ty = fx.b.pi(&[k, t], nat);
+    let scrutinee = fx.var(0);
+    let body = fx.b.match_on(scrutinee, two, nat, &[(mk, zero)]);
+    // Under [k, t, c], then [k, t, c, h].
+    let k_in_branch = fx.var(2);
+    let f_k_branch = fx.call(f, &[k_in_branch]);
+    let c_in_branch = fx.var(0);
+    let succ_c_branch = fx.succ_of(c_in_branch);
+    let open = fx.eq_of(nat, f_k_branch, succ_c_branch);
+    let after = fx.eq_of(nat, zero, one);
+    let list = match given {
+        Open::Kept => vec![fx.erased("h", open), fx.erased("same", after)],
+        Open::Dropped => vec![fx.erased("h", open)],
+        Open::CtorEq => {
+            let t_in_branch = fx.var(1);
+            let t_ty_branch = shift(&mut fx.b, t_ty, 2);
+            let taken = fx.ctor_app(mk, &[c_in_branch]);
+            let taken = fx.here(taken);
+            let whole = fx.eq_of(t_ty_branch, t_in_branch, taken);
+            vec![fx.erased("whole", whole), fx.erased("same", after)]
+        }
+    };
+    let body = fx.b.with_hypotheses(body, 0, &list);
+    let body = fx.here(body);
+    let value = fx.b.lam(&[k, t], body);
+    let g = fx.define("g", ty, value, false);
+    let info = fx.info();
+    fx.case(info, g)
+}
+
+#[test]
+fn a_branch_with_the_open_equation_and_the_ones_after_it_passes() {
+    open_equation(Open::Kept).accepted();
+}
+
+#[test]
+fn a_branch_that_drops_an_equation_after_the_open_one_is_refused() {
+    open_equation(Open::Dropped).refused(Why::Malformed);
+}
+
+#[test]
+fn a_branch_whose_equation_stayed_open_with_the_eq_of_its_constructor_is_refused() {
+    open_equation(Open::CtorEq).refused(Why::Mismatch);
 }
 
 // ---- a decided hole carries evidence ----------------------------------------

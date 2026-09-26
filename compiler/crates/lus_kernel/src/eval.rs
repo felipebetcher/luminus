@@ -473,7 +473,7 @@ pub fn take_apart(
             branches
                 .iter()
                 .find(|branch| branch.ctor == Some(*ctor))
-                .map(|branch| (branch.body, fields.to_vec()))
+                .map(|branch| (branch.body, branch.hypotheses, fields.to_vec()))
         }
         ValueKind::Nat(number) => {
             let builtins = kernel.signature.builtins();
@@ -486,12 +486,12 @@ pub fn take_apart(
             branches
                 .iter()
                 .find(|branch| ctor.is_some() && branch.ctor == ctor)
-                .map(|branch| (branch.body, fields))
+                .map(|branch| (branch.body, branch.hypotheses, fields))
         }
         ValueKind::Tuple(fields) => branches
             .iter()
             .find(|branch| branch.ctor.is_none())
-            .map(|branch| (branch.body, fields.clone())),
+            .map(|branch| (branch.body, branch.hypotheses, fields.clone())),
         _ => {
             return match push_elim(scrutinee, Elim::Match(id, env.clone())) {
                 Some(value) => Ok(value),
@@ -500,9 +500,13 @@ pub fn take_apart(
         }
     };
     match (taken, data.default) {
-        (Some((body, fields)), _) => {
+        (Some((body, hypotheses, fields)), _) => {
             step(kernel, at)?;
-            eval(kernel, &env.extend(&fields), body)
+            // The body stands under the fields and then the hypotheses of
+            // its branch (`lang.md` 2.6).
+            let env = env.extend(&fields);
+            let proofs = crate::matching::proofs(kernel, &env, hypotheses, at)?;
+            eval(kernel, &env.extend(&proofs), body)
         }
         (None, Some(default)) => {
             step(kernel, at)?;

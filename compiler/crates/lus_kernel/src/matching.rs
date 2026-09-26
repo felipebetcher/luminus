@@ -6,10 +6,15 @@
 //! The unification is also the one `lang.md` 3.3 asks whether two
 //! constructors have result types that unify, so `size.rs` calls it with the
 //! fields of both constructors as the only variables it may solve.
+//!
+//! Every branch stands under its hypotheses, erased binders after its fields
+//! (`lang.md` 2.6): the `Eq` between the scrutinee and the constructor it
+//! took, or, where the unification stopped, the equation that stopped it and
+//! every one after it. The kernel checks that they are exactly those.
 
 use std::collections::{BTreeMap, HashSet};
 
-use lus_core::ids::{CtorId, Lvl, MatchId, Origin, TermId, TypeConId};
+use lus_core::ids::{CtorId, Lvl, MatchId, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::term::{BranchData, MatchData, Term};
 use num_bigint::BigUint;
 
@@ -35,6 +40,32 @@ pub enum Fit {
 /// parameters and indices. The fields of the constructor are the variables
 /// at the levels right after the context, as a branch binds them.
 pub fn fits(kernel: &mut Kernel, cx: &Context, ty: &Value, ctor: CtorId) -> Result<Fit, Refusal> {
+    Ok(match unify_ctor(kernel, cx, ty, ctor)? {
+        Some(solution) => Fit::Fits(solution.bindings),
+        None => Fit::NoFit,
+    })
+}
+
+/// What the unification of a constructor that fits leaves.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Solution {
+    /// Each variable the unification bound, by level, and what it was bound
+    /// to, as [`Fit::Fits`] gives them.
+    pub(crate) bindings: Vec<(Lvl, Value)>,
+    /// The first equation no rule decided and every equation after it, in
+    /// order, each as the scrutinee's side and then the constructor's, with
+    /// the bindings applied. Empty when every equation was decided.
+    pub(crate) open: Vec<(Value, Value)>,
+}
+
+/// The unification of `ctor` against a scrutinee of type `ty`, as [`fits`]
+/// does it: `None` when the constructor does not fit.
+fn unify_ctor(
+    kernel: &mut Kernel,
+    cx: &Context,
+    ty: &Value,
+    ctor: CtorId,
+) -> Result<Option<Solution>, Refusal> {
     let ValueKind::TypeCon(type_con, args) = ty.kind() else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
@@ -46,8 +77,8 @@ pub fn fits(kernel: &mut Kernel, cx: &Context, ty: &Value, ctor: CtorId) -> Resu
     let limit = depth.0.saturating_add(count(shape.fields));
     let solvable = |lvl: Lvl| lvl.0 < limit;
     match unify(kernel, Lvl(limit), equations, &solvable)? {
-        Unified::Solved(bindings) => Ok(Fit::Fits(bindings)),
-        Unified::Clash => Ok(Fit::NoFit),
+        Unified::Solved(solution) => Ok(Some(solution)),
+        Unified::Clash => Ok(None),
     }
 }
 
@@ -101,10 +132,10 @@ fn ctor_match(
     else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    let mut fitting: Vec<(CtorId, Vec<(Lvl, Value)>)> = Vec::new();
+    let mut fitting: Vec<(CtorId, Solution)> = Vec::new();
     for &ctor in &ctors {
-        if let Fit::Fits(bindings) = fits(kernel, cx, ty, ctor)? {
-            fitting.push((ctor, bindings));
+        if let Some(solution) = unify_ctor(kernel, cx, ty, ctor)? {
+            fitting.push((ctor, solution));
         }
     }
     let branches = kernel.store.branches(data.branches).to_vec();
@@ -155,14 +186,19 @@ fn ctor_match(
         None => return Err(kernel.refuse(at, Why::Malformed)),
     };
     for branch in &branches {
-        let Some(bindings) = branch
+        let Some(solution) = branch
             .ctor
             .and_then(|ctor| fitting.iter().find(|(each, _)| *each == ctor))
-            .map(|(_, bindings)| bindings.clone())
+            .map(|(_, solution)| solution.clone())
         else {
             return Err(kernel.refuse(at, Why::Malformed));
         };
-        ctor_branch(kernel, cx, data, branch, &params, scrutinee, bindings, at)?;
+        let taking = Taking {
+            params: &params,
+            scrutinee,
+            ty,
+        };
+        ctor_branch(kernel, cx, data, branch, &taking, solution, at)?;
     }
     if let Some(default) = data.default {
         // The catch-all takes the scrutinee as it is and refines nothing
@@ -173,20 +209,36 @@ fn ctor_match(
     Ok(())
 }
 
-/// One branch of a constructor: its body, under the fields and with the
-/// context refined by what the unification bound, against the motive at the
-/// constructor applied to the parameters and the fields.
-#[allow(clippy::too_many_arguments)]
+/// What every branch of one `match` on a constructor takes apart.
+struct Taking<'t> {
+    /// The parameters of the scrutinee's type.
+    params: &'t [Value],
+    /// The scrutinee, in the context of the `match`.
+    scrutinee: &'t Value,
+    /// Its type in weak head normal form.
+    ty: &'t Value,
+}
+
+/// One branch of a constructor: its body, under the fields and its
+/// hypotheses, with the context refined by what the unification bound,
+/// against the motive at the constructor applied to the parameters and the
+/// fields. Where the unification stopped at an open equation, the scrutinee
+/// is not refined to the constructor, and the body has the motive at the
+/// scrutinee (`lang.md` 2.6).
 fn ctor_branch(
     kernel: &mut Kernel,
     cx: &Context,
     data: &MatchData,
     branch: &BranchData,
-    params: &[Value],
-    scrutinee: &Value,
-    bindings: Vec<(Lvl, Value)>,
+    taking: &Taking<'_>,
+    solution: Solution,
     at: Origin,
 ) -> Result<(), Refusal> {
+    let Taking {
+        params,
+        scrutinee,
+        ty,
+    } = *taking;
     let Some(ctor) = branch.ctor else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
@@ -201,9 +253,10 @@ fn ctor_branch(
     }
     let depth = cx.depth();
     let mut map: BTreeMap<Lvl, Value> = BTreeMap::new();
-    for (lvl, value) in bindings {
+    for (lvl, value) in solution.bindings {
         map.insert(lvl, value);
     }
+    let stuck = !solution.open.is_empty();
     let fields: Vec<Value> = fresh(depth, field_binders.len())
         .into_iter()
         .enumerate()
@@ -226,11 +279,24 @@ fn ctor_branch(
     )?;
     // The scrutinee is this constructor for the extent of the branch, when it
     // is a variable of the context: a binding teaches the checker that `v` is
-    // its constructor applied to its fields (`lang.md` 2.10).
-    define_scrutinee(kernel, cx, data, scrutinee, &taken, &mut map)?;
+    // its constructor applied to its fields (`lang.md` 2.10). Not where an
+    // equation stayed open: the two have types with different indices.
+    if !stuck {
+        define_scrutinee(kernel, cx, data, scrutinee, &taken, &mut map)?;
+    }
     learned(kernel, branch.body, depth, &map);
     let outer = refine(kernel, cx, &map)?;
-    let expected = eval(kernel, &outer.env().push(taken), data.motive)?;
+    let scrutinee_now = eval::substitute(kernel, scrutinee, &map)?;
+    let at_motive = if stuck {
+        scrutinee_now.clone()
+    } else {
+        taken.clone()
+    };
+    let expected = eval(kernel, &outer.env().push(at_motive), data.motive)?;
+    // The scrutinee is read as the value it had, or as the branch reads it:
+    // a name the branch refines is the constructor there, and a hypothesis
+    // that names it says so (`lang.md` 2.6).
+    let as_named = eval(kernel, outer.env(), data.scrutinee)?;
     let mut inner = outer;
     let env = Env::new().extend(&params_now);
     for (at_field, binder) in field_binders.iter().enumerate() {
@@ -245,7 +311,146 @@ fn ctor_branch(
         // A pattern on a closed value binds closed names (`lang.md` 2.15).
         inner = inner.push_as(local, Closedness::As(data.scrutinee, depth));
     }
+    let owed: Vec<Owed> = if stuck {
+        solution
+            .open
+            .into_iter()
+            .map(|(left, right)| Owed {
+                ty: None,
+                left: vec![left],
+                right,
+            })
+            .collect()
+    } else {
+        vec![Owed {
+            ty: Some(eval::substitute(kernel, ty, &map)?),
+            left: vec![scrutinee_now, as_named],
+            right: taken,
+        }]
+    };
+    let inner = hypotheses(kernel, &inner, branch.hypotheses, owed, at)?;
     typing::check(kernel, &inner, branch.body, &expected)
+}
+
+/// One hypothesis a branch owes: `Eq(ty, left, right)`, with `left` one of
+/// the values it lists. An index equation leaves the type out; its sides
+/// decide it, since the hypothesis is typed.
+struct Owed {
+    ty: Option<Value>,
+    left: Vec<Value>,
+    right: Value,
+}
+
+/// The context `cx` of a branch's body with its hypotheses bound after it,
+/// erased binders with no definition, once each is exactly the `Eq` the
+/// branch owes, in order (`lang.md` 2.6). A hypothesis of another type is
+/// `Why::Mismatch` at its type; one too many or too few is `Why::Malformed`
+/// at `at`.
+fn hypotheses(
+    kernel: &mut Kernel,
+    cx: &Context,
+    telescope: TelescopeId,
+    owed: Vec<Owed>,
+    at: Origin,
+) -> Result<Context, Refusal> {
+    let Some(list) = kernel.store.telescope(telescope) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let list = list.to_vec();
+    // With no `Eq` in the program no hypothesis can be stated, and a branch
+    // owes none.
+    let Some(eq) = kernel.signature.builtins().eq else {
+        if list.is_empty() {
+            return Ok(cx.clone());
+        }
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    if list.len() != owed.len() {
+        return Err(kernel.refuse(at, Why::Malformed));
+    }
+    let mut inner = cx.clone();
+    for (binder, owed) in list.iter().zip(owed) {
+        typing::is_type(kernel, &inner.erased(), binder.ty)?;
+        let ty = eval(kernel, inner.env(), binder.ty)?;
+        let normal = whnf(kernel, &ty)?;
+        let depth = inner.depth();
+        let holds = match normal.kind() {
+            ValueKind::TypeCon(id, args) if *id == eq => match args.as_slice() {
+                [of, left, right] => {
+                    let same_type = match &owed.ty {
+                        Some(expected) => crate::conv::conv(kernel, depth, of, expected)?,
+                        None => true,
+                    };
+                    let mut same_left = false;
+                    for each in &owed.left {
+                        if crate::conv::conv(kernel, depth, left, each)? {
+                            same_left = true;
+                            break;
+                        }
+                    }
+                    same_type && same_left && crate::conv::conv(kernel, depth, right, &owed.right)?
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        if !holds {
+            return Err(kernel.refuse_at(binder.ty, Why::Mismatch));
+        }
+        inner = inner.push(Local {
+            ty,
+            definition: None,
+        });
+    }
+    Ok(inner)
+}
+
+/// The proofs a branch taken on a constructor gives its hypotheses, under
+/// `env`, the environment of the `match` with the fields after it: each is
+/// `refl`, since a value that reduced to the constructor is equal to it,
+/// and its type's indices are the constructor's. A hypothesis whose type is
+/// not an `Eq` is `Why::Malformed` at `at`.
+pub(crate) fn proofs(
+    kernel: &mut Kernel,
+    env: &Env,
+    telescope: TelescopeId,
+    at: Origin,
+) -> Result<Vec<Value>, Refusal> {
+    let store = kernel.store;
+    let Some(list) = store.telescope(telescope) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    if list.is_empty() {
+        return Ok(Vec::new());
+    }
+    let eq = kernel.signature.builtins().eq;
+    let refl = eq
+        .and_then(|eq| kernel.signature.type_con(eq))
+        .and_then(|decl| decl.ctors.first().copied());
+    let (Some(eq), Some(refl)) = (eq, refl) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    // `refl` takes the type and the left side, its two parameters, and no
+    // field.
+    if ctor_shape(kernel, refl) != Some((2, 0)) {
+        return Err(kernel.refuse(at, Why::Malformed));
+    }
+    let mut env = env.clone();
+    let mut out = Vec::with_capacity(list.len());
+    for binder in list {
+        let ty = eval(kernel, &env, binder.ty)?;
+        let ty = whnf(kernel, &ty)?;
+        let proof = match ty.kind() {
+            ValueKind::TypeCon(id, args) if *id == eq => match args.as_slice() {
+                [of, left, _] => Value::new(ValueKind::Ctor(refl, vec![of.clone(), left.clone()])),
+                _ => return Err(kernel.refuse(at, Why::Malformed)),
+            },
+            _ => return Err(kernel.refuse(at, Why::Malformed)),
+        };
+        env = env.push(proof.clone());
+        out.push(proof);
+    }
+    Ok(out)
 }
 
 /// A `match` on a tuple: one branch, which binds every field, checked against
@@ -278,7 +483,13 @@ fn tuple_match(
     define_scrutinee(kernel, cx, data, scrutinee, &tuple, &mut map)?;
     learned(kernel, branch.body, depth, &map);
     let outer = refine(kernel, cx, &map)?;
-    let expected = eval(kernel, &outer.env().push(tuple), data.motive)?;
+    let expected = eval(kernel, &outer.env().push(tuple.clone()), data.motive)?;
+    let as_named = eval(kernel, outer.env(), data.scrutinee)?;
+    let owed = vec![Owed {
+        ty: Some(eval::substitute(kernel, ty, &map)?),
+        left: vec![eval::substitute(kernel, scrutinee, &map)?, as_named],
+        right: tuple,
+    }];
     let mut inner = outer;
     for (at_field, binder) in list.iter().enumerate() {
         let before = fields.get(..at_field).unwrap_or(&[]);
@@ -290,6 +501,7 @@ fn tuple_match(
         };
         inner = inner.push_as(local, Closedness::As(data.scrutinee, depth));
     }
+    let inner = hypotheses(kernel, &inner, branch.hypotheses, owed, at)?;
     typing::check(kernel, &inner, branch.body, &expected)
 }
 
@@ -374,8 +586,9 @@ fn refine(
 pub(crate) enum Unified {
     /// No equation clashed before the first open one, if any. The variables
     /// bound before that point, each with its value; an equation no rule
-    /// decides binds nothing, and the ones after it are not read.
-    Solved(Vec<(Lvl, Value)>),
+    /// decides binds nothing, and it and the ones after it are kept as they
+    /// are, not read.
+    Solved(Solution),
     /// Two different constructors met, or a variable met a term that holds it
     /// under constructors: the two sides can never be equal.
     Clash,
@@ -389,7 +602,8 @@ pub(crate) enum Unified {
 /// constructors clashes; two equal sides are dropped. A closed `Nat` counts as
 /// `zero` or `succ`. An equation no rule fits is left open, and the
 /// unification stops there with "may unify": a clash after it is not read
-/// (`lang.md` 2.6, 3.3). `depth` is above every variable the values mention,
+/// (`lang.md` 2.6, 3.3), and it and the equations after it are what a branch
+/// has as hypotheses. `depth` is above every variable the values mention,
 /// for the conversions it asks.
 pub(crate) fn unify(
     kernel: &mut Kernel,
@@ -403,6 +617,7 @@ pub(crate) fn unify(
     // constructors give are taken before the ones after them.
     let mut work: Vec<(Value, Value)> = equations.into_iter().rev().collect();
     let mut steps: u64 = 0;
+    let mut open: Vec<(Value, Value)> = Vec::new();
     while let Some((left, right)) = work.pop() {
         steps += 1;
         if steps > eval::MAX_STEPS {
@@ -435,15 +650,25 @@ pub(crate) fn unify(
         }
         match split(kernel, &left, &right)? {
             Split::Clash => return Ok(Unified::Clash),
-            Split::Open => break,
+            Split::Open => {
+                open.push((left, right));
+                break;
+            }
             Split::Pairs(pairs) => work.extend(pairs.into_iter().rev()),
         }
     }
-    let solved = order
+    // The equations after the open one were never read: the bindings are
+    // applied to them as they were to the ones before.
+    while let Some((left, right)) = work.pop() {
+        let left = eval::substitute(kernel, &left, &map)?;
+        let right = eval::substitute(kernel, &right, &map)?;
+        open.push((left, right));
+    }
+    let bindings = order
         .into_iter()
         .filter_map(|lvl| map.get(&lvl).map(|value| (lvl, value.clone())))
         .collect();
-    Ok(Unified::Solved(solved))
+    Ok(Unified::Solved(Solution { bindings, open }))
 }
 
 /// The level of a value that is a bare variable the unification may solve.

@@ -1,0 +1,4 @@
+hole compiler/tests/holes/ok/a_stuck_index_after_one_that_unifies/main.lus:13:38
+  goal Lt(x, add(a, b))
+  hypothesis the hypothesis of the branch `.Up` at line 12: Eq(add(a, b), Succ(x))
+  decided

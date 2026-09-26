@@ -162,7 +162,7 @@ fn a_match_on_nat_takes_both_branches() {
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body("f"),
-        "function (n: Nat) { match n as _ return Nat { Zero => n, Succ(p) => p, }; }"
+        "function (n: Nat) { match n as _ return Nat { Zero with (_: 0 Eq(Nat, n, Zero)) => n, Succ(p) with (_: 0 Eq(Nat, n, Succ(p))) => p, }; }"
     );
 }
 
@@ -181,7 +181,7 @@ fn the_branches_of_the_term_are_in_declaration_order() {
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body("f"),
-        "function (n: Nat) { match n as _ return Nat { Zero => n, Succ(p) => p, }; }"
+        "function (n: Nat) { match n as _ return Nat { Zero with (_: 0 Eq(Nat, n, Zero)) => n, Succ(p) with (_: 0 Eq(Nat, n, Succ(p))) => p, }; }"
     );
 }
 
@@ -200,7 +200,7 @@ fn a_catch_all_by_name_takes_the_constructors_that_are_left() {
     // transparent binding and computes nothing a second time.
     assert_eq!(
         out.body("f"),
-        "function (c: Color) { match c as _ return Color { Red => c, _ => { rest: Color = c; rest; }, }; }"
+        "function (c: Color) { match c as _ return Color { Red with (_: 0 Eq(Color, c, Red)) => c, _ => { rest: Color = c; rest; }, }; }"
     );
 }
 
@@ -217,7 +217,7 @@ fn a_catch_all_by_underscore_binds_nothing() {
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body("f"),
-        "function (c: Color) { match c as _ return Color { Red => Green, _ => c, }; }"
+        "function (c: Color) { match c as _ return Color { Red with (_: 0 Eq(Color, c, Red)) => Green, _ => c, }; }"
     );
 }
 
@@ -562,7 +562,10 @@ fn an_implicit_field_is_left_out_of_a_pattern_and_may_be_bound_by_name() {
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
-    assert!(body.contains("LeStep(rest, j: j) => j"), "{body}");
+    assert!(
+        body.contains("LeStep(rest, j: j) with (_: 0 Eq(Le(m, n), p, LeStep(m, j, rest))) => j"),
+        "{body}"
+    );
 }
 
 #[test]
@@ -577,7 +580,12 @@ fn an_implicit_field_left_out_is_still_bound() {
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
-    assert!(body.contains("LeStep(rest, p.k: p.k) => m"), "{body}");
+    assert!(
+        body.contains(
+            "LeStep(rest, p.k: p.k) with (_: 0 Eq(Le(m, n), p, LeStep(m, p.k, rest))) => m"
+        ),
+        "{body}"
+    );
 }
 
 #[test]
@@ -609,7 +617,10 @@ fn a_nested_pattern_is_a_match_around_the_branch_body() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
     assert!(
-        body.contains("Some(_) => match _ as _'1 return Nat { Refl => a, }"),
+        body.contains(concat!(
+            "Some(_) with (_'1: 0 Eq(Option(Eq(Nat, a, b)), o, Some(Eq(Nat, a, b), _))) => ",
+            "match _ as _'2 return Nat { Refl with (_'2: 0 Eq(Eq(Nat, a, b), _, Refl(Nat, a))) => a, }"
+        )),
         "{body}"
     );
 }
@@ -646,7 +657,7 @@ fn a_binding_that_is_the_only_case_takes_the_value_apart() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
     assert!(
-        body.contains("match e as _ return Eq(Nat, a, b) { Refl => same(Nat, a), }"),
+        body.contains("match e as _ return Eq(Nat, a, b) { Refl with (_: 0 Eq(Eq(Nat, a, b), e, Refl(Nat, a))) => same(Nat, a), }"),
         "{body}"
     );
 }
@@ -676,7 +687,7 @@ fn a_binding_with_an_else_covers_the_other_constructors() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
     assert!(
-        body.contains("match n as _ return Nat { Zero => 0, Succ(p) => p, }"),
+        body.contains("match n as _ return Nat { Zero with (_: 0 Eq(Nat, n, Zero)) => 0, Succ(p) with (_: 0 Eq(Nat, n, Succ(p))) => p, }"),
         "{body}"
     );
 }
@@ -759,7 +770,7 @@ fn a_match_on_a_tuple_binds_every_field() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
     assert!(
-        body.contains("match p as _ return Nat { (a, b) => a, }"),
+        body.contains("match p as _ return Nat { (a, b) with (_: 0 Eq((a'1: Nat, b'1: Nat), p, (a, b))) => a, }"),
         "{body}"
     );
 }
@@ -790,7 +801,7 @@ fn a_tuple_pattern_of_one_entry_binds_that_field_alone() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
     assert!(
-        body.contains("match u as _ return Heap { (g, u.left) => g, }"),
+        body.contains("match u as _ return Heap { (g, u.left) with (_: 0 Eq((got: Heap, left: Heap), u, (g, u.left))) => g, }"),
         "{body}"
     );
     // `name = name` is allowed there, since `(got)` is no pattern.
@@ -1243,7 +1254,12 @@ fn as_names_the_whole_value_the_pattern_takes_apart() {
     // A use of the name is the value it names, written where the use stands.
     let out = on_nat(".Zero { .Zero }\n.Succ(p) as whole { whole }");
     assert!(out.codes().is_empty(), "{:?}", out.errors);
-    assert!(out.dump.contains("Succ(p) => Succ(p)"), "{}", out.dump);
+    assert!(
+        out.dump
+            .contains("Succ(p) with (_: 0 Eq(Nat, n, Succ(p))) => Succ(p)"),
+        "{}",
+        out.dump
+    );
     let out = typed(
         "f = function (c: Color) -> Color {\n    match c {\n        .Red { .Red }\n        _ as other { other }\n    }\n};\n",
     );

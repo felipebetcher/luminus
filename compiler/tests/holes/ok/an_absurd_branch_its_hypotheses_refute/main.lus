@@ -1,0 +1,16 @@
+// A branch whose index equation stays open is required, and the equation is
+// a hypothesis of the branch (lang.md 2.6). Here each one says that
+// `add(a, b)` is a successor, while `none` says it is zero: `absurd()` closes
+// both branches, deciding `Empty` from the hypotheses alone (lang.md 3.1).
+
+pub never = function (
+    a: Nat,
+    b: Nat,
+    none: Eq(add(a, b), .Zero),
+    proof: Le(.Succ(.Zero), add(a, b)),
+) -> Nat {
+    match proof {
+        .LeRefl { absurd() }
+        .LeStep(rest) { absurd() }
+    }
+};

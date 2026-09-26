@@ -6,7 +6,7 @@
 #[path = "refuse/fixture.rs"]
 mod fixture;
 
-use fixture::{Fx, HERE};
+use fixture::{Fx, HERE, shift};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
 use lus_core::testing::Arm;
 use lus_kernel::matching::{Fit, fits};
@@ -267,6 +267,8 @@ fn tail(with_nil: bool) -> (Fx, GlobalId, CtorId) {
     arms.push((vec.cons, body));
     let scrutinee = fx.var(0);
     let matched = fx.b.match_on(scrutinee, vec.ty, motive, &arms);
+    let v_ty_there = shift(&mut fx.b, v_ty, 1);
+    let matched = fx.with_eq(matched, v_ty_there);
     let matched = fx.here(matched);
     let value = fx.b.lam(&[t, n, v], matched);
     let global = fx.define("tail", ty, value, false);
@@ -324,6 +326,8 @@ fn rebuild(wrong: bool) -> (Fx, GlobalId) {
         motive,
         &[(count.at_zero, zero_body), (count.at_succ, succ_body)],
     );
+    let c_ty_there = shift(&mut fx.b, c_ty, 1);
+    let body = fx.with_eq(body, c_ty_there);
     let value = fx.b.lam(&[n, c], body);
     let global = fx.define("rebuild", ty, value, false);
     (fx, global)
@@ -378,6 +382,8 @@ fn on_count(arms: &[usize], default: bool) -> (Fx, GlobalId, Count) {
         &branches,
         catch_all,
     );
+    let c_ty_there = shift(&mut fx.b, c_ty, 1);
+    let body = fx.with_eq(body, c_ty_there);
     let body = fx.here(body);
     let value = fx.b.lam(&[n, c], body);
     let global = fx.define("on_count", ty, value, false);
@@ -458,6 +464,8 @@ fn same_as_itself(wrong: bool) -> (Fx, GlobalId) {
         motive,
         &[(fx.zero, zero_body), (fx.succ, succ_body)],
     );
+    let nat = fx.nat_ty();
+    let body = fx.with_eq(body, nat);
     let value = fx.b.lam(&[x], body);
     let global = fx.define("same_as_itself", ty, value, true);
     (fx, global)
@@ -501,6 +509,7 @@ fn second(names: &'static [&'static str]) -> (Fx, GlobalId) {
         }],
         None,
     );
+    let matched = fx.with_eq(matched, pair_ty);
     let matched = fx.here(matched);
     let value = fx.b.lam(&[pair], matched);
     let global = fx.define("second", ty, value, false);
@@ -526,6 +535,7 @@ fn a_match_on_nat_has_a_branch_for_zero_and_for_succ() {
     let pred = fx.var(0);
     let whole: TermId =
         fx.b.match_on(three, fx.nat, nat, &[(fx.zero, zero_body), (fx.succ, pred)]);
+    let whole = fx.with_eq(whole, nat);
     let nat = fx.nat_ty();
     let global = fx.define("pred_of_three", nat, whole, false);
     accepted(&fx, global);
@@ -585,6 +595,7 @@ fn a_scrutinee_bound_by_a_let_is_its_constructor_in_the_branch() {
         motive,
         &[(fx.zero, zero_body), (fx.succ, succ_body)],
     );
+    let matched = fx.with_eq(matched, nat);
     // The binding stands under [x].
     let x_in_value = fx.var(0);
     let value = fx.succ_of(x_in_value);
@@ -663,9 +674,29 @@ fn a_constructor_whose_first_equation_is_open_fits_whatever_follows() {
     }
 }
 
+/// What the branches of the `match` of [`on_stuck`] have as hypotheses.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Hyps {
+    /// The open equation and the one after it, as the unification left them.
+    Open,
+    /// The open equation alone: the one after it is dropped.
+    FirstOnly,
+    /// The open equation with its sides the other way round.
+    Swapped,
+    /// None at all.
+    Nothing,
+    /// The equation after the open one first.
+    OutOfOrder,
+}
+
 /// `function (k: Nat, * u: U(f(k), zero)) -> Nat { match u { d1(a) => zero,
-/// d2(c) => zero } }`, or with the `d1` branch alone.
-fn on_stuck(both: bool) -> (Fx, GlobalId, CtorId) {
+/// d2(c) => zero } }`, or with the `d1` branch alone. The first equation of
+/// each is open, so each branch has it and the one after it as hypotheses:
+/// `Eq(Nat, f(k), f(a))` and `Eq(Nat, zero, zero)` for `d1`,
+/// `Eq(Nat, f(k), succ(c))` and `Eq(Nat, zero, 1)` for `d2` (`lang.md` 2.6).
+/// `hyps` says what the `d2` branch has instead; the `d1` branch always has
+/// its own.
+fn on_stuck(both: bool, hyps: Hyps) -> (Fx, GlobalId, CtorId) {
     let mut fx = Fx::new();
     let stuck = stuck(&mut fx);
     let nat = fx.nat_ty();
@@ -683,6 +714,51 @@ fn on_stuck(both: bool) -> (Fx, GlobalId, CtorId) {
     }
     let scrutinee = fx.var(0);
     let body = fx.b.match_on(scrutinee, stuck.ty, nat, &arms);
+    // The hypotheses of `d1`: the first under [k, u, a], the second under
+    // [k, u, a, h].
+    let k_in_first = fx.var(2);
+    let f_k_first = fx.call(stuck.f, &[k_in_first]);
+    let a = fx.var(0);
+    let f_a = fx.call(stuck.f, &[a]);
+    let first = fx.eq_of(nat, f_k_first, f_a);
+    let first = fx.erased("h", first);
+    let second = fx.eq_of(nat, zero, zero);
+    let second = fx.erased("same", second);
+    let body = fx.b.with_hypotheses(body, 0, &[first, second]);
+    let body = if both {
+        // The hypotheses of `d2`, under [k, u, c] and then [k, u, c, h].
+        let k_in_first = fx.var(2);
+        let f_k_first = fx.call(stuck.f, &[k_in_first]);
+        let c = fx.var(0);
+        let succ_c = fx.succ_of(c);
+        let open = if hyps == Hyps::Swapped {
+            fx.eq_of(nat, succ_c, f_k_first)
+        } else {
+            fx.eq_of(nat, f_k_first, succ_c)
+        };
+        let open = fx.here(open);
+        let one = fx.lit(1);
+        let after = fx.eq_of(nat, zero, one);
+        let after = fx.here(after);
+        let list = match hyps {
+            Hyps::Open | Hyps::Swapped => vec![fx.erased("h", open), fx.erased("same", after)],
+            Hyps::FirstOnly => vec![fx.erased("h", open)],
+            Hyps::Nothing => Vec::new(),
+            Hyps::OutOfOrder => {
+                // `Eq(Nat, zero, 1)` under [k, u, c], and the open one under
+                // [k, u, c, h], where `k` is one further out.
+                let k_later = fx.var(3);
+                let f_k_later = fx.call(stuck.f, &[k_later]);
+                let c_later = fx.var(1);
+                let succ_later = fx.succ_of(c_later);
+                let open_later = fx.eq_of(nat, f_k_later, succ_later);
+                vec![fx.erased("same", after), fx.erased("h", open_later)]
+            }
+        };
+        fx.b.with_hypotheses(body, 1, &list)
+    } else {
+        body
+    };
     let body = fx.here(body);
     let value = fx.b.lam(&[k, u], body);
     let global = fx.define("on_stuck", ty, value, false);
@@ -691,8 +767,182 @@ fn on_stuck(both: bool) -> (Fx, GlobalId, CtorId) {
 
 #[test]
 fn a_match_keeps_the_branch_of_a_constructor_whose_first_equation_is_open() {
-    let (fx, global, _) = on_stuck(true);
+    let (fx, global, _) = on_stuck(true, Hyps::Open);
     accepted(&fx, global);
-    let (fx, global, d2) = on_stuck(false);
+    let (fx, global, d2) = on_stuck(false, Hyps::Open);
     refused(&fx, global, Why::Coverage(d2));
+}
+
+#[test]
+fn the_open_equation_and_the_ones_after_it_are_the_hypotheses_of_the_branch() {
+    // One too few, or none, is a list of the wrong length.
+    let (fx, global, _) = on_stuck(true, Hyps::FirstOnly);
+    refused(&fx, global, Why::Malformed);
+    let (fx, global, _) = on_stuck(true, Hyps::Nothing);
+    refused(&fx, global, Why::Malformed);
+    // The right number, but not the equations the unification left, or not
+    // in their order.
+    let (fx, global, _) = on_stuck(true, Hyps::Swapped);
+    refused(&fx, global, Why::Mismatch);
+    let (fx, global, _) = on_stuck(true, Hyps::OutOfOrder);
+    refused(&fx, global, Why::Mismatch);
+}
+
+/// `function (k: Nat, * u: U(f(k), zero)) -> Eq(U(f(k), zero), u, u) {
+/// match u as s return Eq(U(f(k), zero), s, s) { d1(a) => refl(.., u),
+/// d2(c) => refl(.., u) } }`. The first equation of each constructor is open,
+/// so the scrutinee is not refined in its branch, and each body has the
+/// motive at the scrutinee itself (`lang.md` 2.6), which `refl(.., u)` has.
+#[test]
+fn a_branch_whose_equation_stayed_open_has_the_motive_at_the_scrutinee() {
+    let mut fx = Fx::new();
+    let stuck = stuck(&mut fx);
+    let Some(refl) = refl_of(&fx) else {
+        panic!("Eq has refl");
+    };
+    let nat = fx.nat_ty();
+    let k = fx.erased("k", nat);
+    let zero = fx.ctor(fx.zero);
+    // `u` stands under [k].
+    let k_in_u = fx.var(0);
+    let f_k = fx.call(stuck.f, &[k_in_u]);
+    let u_ty = fx.type_app(stuck.ty, &[f_k, zero]);
+    let u = fx.many("u", u_ty);
+    // The result stands under [k, u].
+    let u_ty_result = shift(&mut fx.b, u_ty, 1);
+    let u_in_result = fx.var(0);
+    let result = fx.eq_of(u_ty_result, u_in_result, u_in_result);
+    let ty = fx.b.pi(&[k, u], result);
+    // The motive stands under [k, u, s].
+    let u_ty_motive = shift(&mut fx.b, u_ty, 2);
+    let s = fx.var(0);
+    let motive = fx.eq_of(u_ty_motive, s, s);
+    // Each body stands under [k, u, field, h, same].
+    let u_ty_body = shift(&mut fx.b, u_ty, 4);
+    let u_in_body = fx.var(3);
+    let body = fx.ctor_app(refl, &[u_ty_body, u_in_body]);
+    let scrutinee = fx.var(0);
+    let matched = fx.b.match_on(
+        scrutinee,
+        stuck.ty,
+        motive,
+        &[(stuck.d1, body), (stuck.d2, body)],
+    );
+    // The hypotheses, under [k, u, field] and then [k, u, field, h].
+    let k_in_first = fx.var(2);
+    let f_k_first = fx.call(stuck.f, &[k_in_first]);
+    let field = fx.var(0);
+    let f_a = fx.call(stuck.f, &[field]);
+    let first = fx.eq_of(nat, f_k_first, f_a);
+    let first = fx.erased("h", first);
+    let second = fx.eq_of(nat, zero, zero);
+    let second = fx.erased("same", second);
+    let matched = fx.b.with_hypotheses(matched, 0, &[first, second]);
+    let succ_c = fx.succ_of(field);
+    let first = fx.eq_of(nat, f_k_first, succ_c);
+    let first = fx.erased("h", first);
+    let one = fx.lit(1);
+    let second = fx.eq_of(nat, zero, one);
+    let second = fx.erased("same", second);
+    let matched = fx.b.with_hypotheses(matched, 1, &[first, second]);
+    let value = fx.b.lam(&[k, u], matched);
+    let global = fx.define("at_the_scrutinee", ty, value, true);
+    accepted(&fx, global);
+}
+
+// ---- the hypothesis of a branch ------------------------------------------------
+
+/// `refl`, the one constructor of `Eq`.
+fn refl_of(fx: &Fx) -> Option<CtorId> {
+    let eq = fx.b.signature.builtins().eq?;
+    fx.b.signature
+        .type_con(eq)
+        .and_then(|decl| decl.ctors.first().copied())
+}
+
+/// `function (x: Nat) -> Eq(Nat, f(x), f(x)) { match f(x) as s return
+/// Eq(Nat, f(x), s) { zero => h, succ(p) => h } }`, where `h` is the
+/// hypothesis of each branch, `Eq(Nat, f(x), zero)` and `Eq(Nat, f(x),
+/// succ(p))`: the scrutinee is no name, so nothing is refined, and what the
+/// branch knows of it is its hypothesis (`lang.md` 2.6).
+#[test]
+fn a_branch_reads_its_hypothesis() {
+    let mut fx = Fx::new();
+    let stuck = stuck(&mut fx);
+    let nat = fx.nat_ty();
+    let x = fx.erased("x", nat);
+    // The result stands under [x].
+    let x_in_result = fx.var(0);
+    let f_x = fx.call(stuck.f, &[x_in_result]);
+    let result = fx.eq_of(nat, f_x, f_x);
+    let ty = fx.b.pi(&[x], result);
+    // The motive stands under [x, s].
+    let x_in_motive = fx.var(1);
+    let f_x_motive = fx.call(stuck.f, &[x_in_motive]);
+    let s = fx.var(0);
+    let motive = fx.eq_of(nat, f_x_motive, s);
+    // Each body is its hypothesis, the last binder.
+    let h = fx.var(0);
+    let scrutinee = fx.call(stuck.f, &[x_in_result]);
+    let matched =
+        fx.b.match_on(scrutinee, fx.nat, motive, &[(fx.zero, h), (fx.succ, h)]);
+    // The hypothesis of `zero` under [x], of `succ` under [x, p].
+    let zero = fx.ctor(fx.zero);
+    let own = fx.eq_of(nat, f_x, zero);
+    let own = fx.erased("same", own);
+    let matched = fx.b.with_hypotheses(matched, 0, &[own]);
+    let x_in_succ = fx.var(1);
+    let f_x_succ = fx.call(stuck.f, &[x_in_succ]);
+    let p = fx.var(0);
+    let succ_p = fx.succ_of(p);
+    let own = fx.eq_of(nat, f_x_succ, succ_p);
+    let own = fx.erased("same", own);
+    let matched = fx.b.with_hypotheses(matched, 1, &[own]);
+    let value = fx.b.lam(&[x], matched);
+    let global = fx.define("reads", ty, value, true);
+    accepted(&fx, global);
+}
+
+/// `match 3 as s return Eq(Nat, 3, s) { zero => h, succ(p) => h }`: taken on
+/// its constructor, the `match` gives each hypothesis `refl`, since the value
+/// it took apart is the constructor.
+#[test]
+fn a_match_that_computes_gives_its_hypothesis_refl() {
+    let mut fx = Fx::new();
+    let Some(refl) = refl_of(&fx) else {
+        panic!("Eq has refl");
+    };
+    let nat = fx.nat_ty();
+    let three = fx.lit(3);
+    let s = fx.var(0);
+    let motive = fx.eq_of(nat, three, s);
+    let h = fx.var(0);
+    let whole =
+        fx.b.match_on(three, fx.nat, motive, &[(fx.zero, h), (fx.succ, h)]);
+    // The hypothesis of `zero`, and of `succ` under [p].
+    let zero = fx.ctor(fx.zero);
+    let own = fx.eq_of(nat, three, zero);
+    let own = fx.erased("same", own);
+    let whole = fx.b.with_hypotheses(whole, 0, &[own]);
+    let p = fx.var(0);
+    let succ_p = fx.succ_of(p);
+    let own = fx.eq_of(nat, three, succ_p);
+    let own = fx.erased("same", own);
+    let whole = fx.b.with_hypotheses(whole, 1, &[own]);
+    let ty = fx.eq_of(nat, three, three);
+    let global = fx.define("three_is_three", ty, whole, true);
+    accepted(&fx, global);
+    let info = fx.info();
+    let mut kernel = Kernel::new(&fx.b.store, &fx.b.signature, &info);
+    let value = lus_kernel::eval::eval(&mut kernel, &Env::new(), whole)
+        .and_then(|value| lus_kernel::eval::whnf(&mut kernel, &value));
+    match value.as_ref().map(Value::kind) {
+        Ok(ValueKind::Ctor(ctor, args)) => {
+            assert_eq!(*ctor, refl);
+            assert!(
+                matches!(args.as_slice(), [_, n] if matches!(n.kind(), ValueKind::Nat(n) if *n == 3u32.into()))
+            );
+        }
+        other => panic!("the match gives {other:?}"),
+    }
 }

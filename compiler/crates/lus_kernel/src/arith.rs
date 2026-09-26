@@ -1,8 +1,9 @@
 //! The evidence of a decided hole (`lang.md` section 3). An arithmetic goal
 //! is translated into a problem of 3.1 by the kernel's own translation, and
 //! its certificate is run on the negation of the goal by the kernel's own
-//! checker of certificates. A `Lex` case owes what it says (2.8), and a
-//! `NoSize` goal holds by the judgment of 3.3.
+//! checker of certificates; the goal `Empty` has no negation, and its
+//! certificate is run on the hypotheses alone. A `Lex` case owes what it
+//! says (2.8), and a `NoSize` goal holds by the judgment of 3.3.
 
 use std::collections::BTreeMap;
 
@@ -181,8 +182,16 @@ fn negation(kernel: &mut Kernel, ty: &Value) -> Result<Option<Value>, Refusal> {
     let premise = binder_type(kernel, telescope, binder, &[])?;
     let proof = kernel.cache.placeholders(1);
     let result = open(kernel, closure, &fresh(proof, 1), Origin::CHECKER)?;
-    let result = whnf(kernel, &result)?;
-    let empty = match result.kind() {
+    let empty = is_empty(kernel, &result)?;
+    Ok(empty.then_some(premise))
+}
+
+/// True when `ty` is a type with no constructor and no argument, which is
+/// what `Empty` is: the goal that says the hypotheses contradict each other
+/// (`lang.md` 3.1).
+fn is_empty(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
+    let normal = whnf(kernel, ty)?;
+    Ok(match normal.kind() {
         ValueKind::TypeCon(id, args) => {
             args.is_empty()
                 && kernel
@@ -191,8 +200,7 @@ fn negation(kernel: &mut Kernel, ty: &Value) -> Result<Option<Value>, Refusal> {
                     .is_some_and(|decl| decl.ctors.is_empty())
         }
         _ => false,
-    };
-    Ok(empty.then_some(premise))
+    })
 }
 
 /// True when `value` is a call of `Not` of the prelude.
@@ -439,7 +447,8 @@ struct Translation {
 
 /// The problem of `goal` under the hypotheses of `scope`, or `None` when the
 /// goal is not of the fragment. A hypothesis that is not of the fragment
-/// states nothing.
+/// states nothing. The goal `Empty` has nothing to negate: its problem is the
+/// hypotheses alone, and a certificate of it refutes them (`lang.md` 3.1).
 fn translate(kernel: &mut Kernel, scope: &Scope, goal: &Value) -> Result<Option<Problem>, Refusal> {
     let mut work = Translation {
         problem: Problem::default(),
@@ -452,14 +461,16 @@ fn translate(kernel: &mut Kernel, scope: &Scope, goal: &Value) -> Result<Option<
             work.state(kernel, &prop)?;
         }
     }
-    let Some(prop) = proposition(kernel, goal)? else {
-        return Ok(None);
-    };
-    let negated = match prop {
-        Prop::Not(inner) => *inner,
-        other => Prop::Not(Box::new(other)),
-    };
-    work.state(kernel, &negated)?;
+    if !is_empty(kernel, goal)? {
+        let Some(prop) = proposition(kernel, goal)? else {
+            return Ok(None);
+        };
+        let negated = match prop {
+            Prop::Not(inner) => *inner,
+            other => Prop::Not(Box::new(other)),
+        };
+        work.state(kernel, &negated)?;
+    }
     let top = (BigInt::from(1u32) << 64u32) - 1u32;
     // Unknowns are numbered as the atoms are met, so their order is the
     // order the atoms were met.

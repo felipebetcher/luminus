@@ -1676,6 +1676,25 @@ fn a_state_of_class_zero_of_a_loop_has_no_parameter() {
 /// `main` of `pk = .Pack(Proof, .Mk, 5); r = match pk { .Pack(P, proof, n)
 /// { branch } }; world`. `branch` stands under [world, pk, P, proof, n].
 fn main_over_a_pack(bare: &mut Bare, branch: TermId) -> GlobalId {
+    main_over_a_pack_knowing(bare, branch, false)
+}
+
+/// The same, and with `knowing` the branch has the hypothesis `h: Eq(Pack,
+/// pk, .Pack(P, proof, n))` after its fields (`lang.md` 2.6), so `branch`
+/// stands under [world, pk, P, proof, n, h]. `Eq` is declared either way,
+/// so both programs have the same signature.
+fn main_over_a_pack_knowing(bare: &mut Bare, branch: TermId, knowing: bool) -> GlobalId {
+    let any = bare.b.sort();
+    let a = bare.b.written(Written::None, "A", any);
+    let av = bare.b.var(0);
+    let left = bare.b.written(Written::None, "a", av);
+    let av = bare.b.var(1);
+    let right = bare.b.written(Written::None, "b", av);
+    let eq = bare
+        .b
+        .declare_type_of("Eq", &[a, left, right], &[], Some(Class::Zero));
+    bare.b.declare_ctor(eq, "Refl", &[], &[]);
+    bare.b.signature.builtins_mut().eq = Some(eq);
     let (proof_ty, mk) = bare.proof();
     let pack = bare.b.declare_type("Pack", &[], &[]);
     let zero = bare.b.sort_of(SortClass::Zero);
@@ -1695,12 +1714,49 @@ fn main_over_a_pack(bare: &mut Bare, branch: TermId) -> GlobalId {
     let taken = bare
         .b
         .match_on(scrutinee, pack, motive, &[(pack_ctor, branch)]);
+    let taken = if knowing {
+        // Under [world, pk, P, proof, n]: pk is 3.
+        let head = bare.b.type_con(eq);
+        let of = bare.b.type_con(pack);
+        let pk = bare.b.var(3);
+        let ctor = bare.b.ctor(pack_ctor);
+        let fields = [bare.b.var(2), bare.b.var(1), bare.b.var(0)];
+        let taken_apart = bare.b.app(ctor, &fields);
+        let ty = bare.b.app(head, &[of, pk, taken_apart]);
+        let h = bare.b.erased("h", ty);
+        bare.b.with_hypotheses(taken, 0, &[h])
+    } else {
+        taken
+    };
     let world = bare.b.var(2);
     let word = bare.word();
     let rest = bare.b.let_in("r", word, taken, world);
     let ty = bare.b.type_con(pack);
     let body = bare.b.let_in("pk", ty, value, rest);
     bare.main(body)
+}
+
+#[test]
+fn a_hypothesis_of_a_branch_is_erased_and_moves_its_fields_by_one() {
+    // `r = match pk { .Pack(P, proof, n) { m = n; m } }`, once with no
+    // hypothesis and once with `h` after the fields: `n` is index 0, then
+    // index 1, `m` is bound past `h`, and the two lower to the same program
+    // (`lang.md` 2.6).
+    let lower_with = |knowing: bool| {
+        with_big_stack(move || {
+            let mut bare = Bare::new();
+            let n = bare.b.var(u32::from(knowing));
+            let m = bare.b.var(0);
+            let word = bare.word();
+            let branch = bare.b.let_in("m", word, n, m);
+            let main = main_over_a_pack_knowing(&mut bare, branch, knowing);
+            print_program(&lowered(bare.lower(main)))
+        })
+    };
+    let plain = lower_with(false);
+    let knowing = lower_with(true);
+    assert!(plain.contains("hand_dmain"), "{plain}");
+    assert_eq!(plain, knowing);
 }
 
 #[test]

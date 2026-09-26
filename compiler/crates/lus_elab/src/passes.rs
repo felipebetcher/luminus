@@ -424,7 +424,10 @@ fn children(store: &TermStore, term: &Term, todo: &mut Vec<TermId>) {
         Term::Match(id) => {
             if let Some(data) = store.match_data(id) {
                 todo.extend([data.scrutinee, data.motive]);
-                todo.extend(store.branches(data.branches).iter().map(|one| one.body));
+                for branch in store.branches(data.branches) {
+                    telescope(branch.hypotheses, todo);
+                    todo.push(branch.body);
+                }
                 todo.extend(data.default);
             }
         }
@@ -856,7 +859,7 @@ fn telescope_scope(
 }
 
 /// The parts of a `match`: the scrutinee and the motive, and each branch under
-/// the fields it binds.
+/// the fields it binds and then its hypotheses.
 fn match_scope(
     ctx: &Ctx,
     id: lus_core::ids::MatchId,
@@ -880,7 +883,17 @@ fn match_scope(
             break;
         }
         scope.extend(field_names(ctx, &branch));
-        hit = in_scope(ctx, branch.body, wanted, scope, found, depth);
+        // The hypotheses stand under the fields, and the body under both
+        // (`lang.md` 2.6).
+        hit = telescope_scope(
+            ctx,
+            branch.hypotheses,
+            Some(branch.body),
+            wanted,
+            scope,
+            found,
+            depth,
+        );
         scope.truncate(mark);
     }
     // The catch-all stands under no binder (`lang.md` 2.6).

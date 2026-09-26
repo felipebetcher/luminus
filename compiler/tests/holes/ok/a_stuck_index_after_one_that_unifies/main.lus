@@ -1,0 +1,17 @@
+// Index unification goes left to right and stops at the first equation no
+// rule settles (lang.md 2.6). Here `k = x` is solved first, and then
+// `add(a, b) = .Succ(k)` stays open: it is the hypothesis of the branch, read
+// with `k` as `x`, and the hole reads it (lang.md 3.1).
+
+Step = type (low: Nat, high: Nat) {
+    Up(k: Nat): Self(k, .Succ(k)),
+};
+
+below = function (x: Nat, a: Nat, b: Nat, step: Step(x, add(a, b))) -> Nat {
+    match step {
+        .Up {
+            fact: Lt(x, add(a, b)) = _;
+            x
+        }
+    }
+};

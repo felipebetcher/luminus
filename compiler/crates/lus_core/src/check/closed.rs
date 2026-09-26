@@ -217,7 +217,10 @@ fn mentions(cx: &Cx, term: TermId) -> Result<(Vec<GlobalId>, bool), CoreError> {
             Term::Match(id) => {
                 let data = store.match_data(id).ok_or(CoreError::BadId)?;
                 todo.extend([data.scrutinee, data.motive]);
-                todo.extend(store.branches(data.branches).iter().map(|one| one.body));
+                for branch in store.branches(data.branches) {
+                    telescope(branch.hypotheses, &mut todo)?;
+                    todo.push(branch.body);
+                }
                 todo.extend(data.default);
             }
             Term::Fix(id) => {
@@ -651,21 +654,15 @@ impl Walk<'_> {
             let len = self.locals.len();
             let entered =
                 enter_branch_at(self.cx, self.levels, &mut self.locals, data, branch, rec)?;
-            // The fields came into `locals`; their flags follow, and the
-            // hypotheses of the branch are erased.
+            // The fields and the hypotheses came into `locals`; their flags
+            // follow. A hypothesis is erased, of class `Zero` (`lang.md` 2.6).
             for (_, class) in &entered.fields {
                 self.runtime.push(bound_runtime && *class != Class::Zero);
                 self.ghost.push(*class == Class::Zero);
             }
-            let hypotheses = self
-                .cx
-                .store()
-                .telescope(branch.hypotheses)
-                .ok_or(CoreError::BadId)?
-                .to_vec();
-            for binder in hypotheses {
-                let ty = eval_at(self.cx, self.locals.env(), binder.ty, rec)?;
-                self.push_bound(ty, false);
+            for _ in &entered.hypotheses {
+                self.runtime.push(false);
+                self.ghost.push(true);
             }
             let info = self.visit(branch.body, rec);
             leave_branch(self.cx, &mut self.locals, entered);

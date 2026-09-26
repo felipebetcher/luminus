@@ -1329,10 +1329,11 @@ impl<'k, 'a> Walk<'k, 'a> {
                 .iter()
                 .find(|(ctor, _, _)| *ctor == branch.ctor)
                 .map(|(_, inner, classes)| (inner.clone(), classes.clone()));
-            let Some((inner, classes)) = opened else {
+            let Some((inner, mut classes)) = opened else {
                 return Err(self.refuse(at, Why::Malformed));
             };
             let base = scope.depth();
+            let inner = self.open_hypotheses(&inner, branch.hypotheses, &mut classes)?;
             let mut flow = self.count(&inner, branch.body, scale)?;
             self.check_binders(&mut flow, base, &classes, at)?;
             if takes_apart && let Root::Path(lvl, path) = &root {
@@ -1369,6 +1370,26 @@ impl<'k, 'a> Walk<'k, 'a> {
             inner = inner.push(ty, None, Bound::Value(class));
         }
         Ok((inner, classes))
+    }
+
+    /// The hypotheses of a branch, opened after its fields: erased binders,
+    /// each counted at `0` (`lang.md` 2.6). Their classes join `classes`.
+    fn open_hypotheses(
+        &mut self,
+        scope: &Scope,
+        hypotheses: TelescopeId,
+        classes: &mut Vec<Class>,
+    ) -> Result<Scope, Refusal> {
+        let Some(list) = self.kernel.store.telescope(hypotheses) else {
+            return Err(self.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        let mut inner = scope.clone();
+        for binder in list {
+            let ty = eval(self.kernel, inner.typing.env(), binder.ty)?;
+            classes.push(Class::Zero);
+            inner = inner.push(ty, None, Bound::Value(Class::Zero));
+        }
+        Ok(inner)
     }
 
     /// Whether a constructor with no branch of its own fits the scrutinee's
@@ -1717,9 +1738,22 @@ impl<'k, 'a> Walk<'k, 'a> {
                                 .map(|decl| store.telescope_len(decl.fields)),
                             None => Some(branch.names.len()),
                         };
+                        // The hypotheses stand after the fields, and the
+                        // body after them (`lang.md` 2.6).
                         found = match bound {
                             None => true,
-                            Some(bound) => self.mentions(branch.body, count, deeper(bound))?,
+                            Some(bound) => match self.telescope_mentions(
+                                branch.hypotheses,
+                                count,
+                                deeper(bound),
+                            )? {
+                                None => true,
+                                Some(len) => self.mentions(
+                                    branch.body,
+                                    count,
+                                    deeper(bound).saturating_add(len),
+                                )?,
+                            },
                         };
                     }
                     if let (false, Some(default)) = (found, data.default) {

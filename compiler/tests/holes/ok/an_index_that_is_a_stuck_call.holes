@@ -1,0 +1,11 @@
+hole compiler/tests/holes/ok/an_index_that_is_a_stuck_call/main.lus:9:38
+  goal Le(add(a, b), 0)
+  hypothesis proof: Le(0, add(a, b))
+  hypothesis the hypothesis of the branch `.LeRefl` at line 8: Eq(add(a, b), 0)
+  decided
+hole compiler/tests/holes/ok/an_index_that_is_a_stuck_call/main.lus:13:38
+  goal Lt(0, add(a, b))
+  hypothesis proof: Le(0, add(a, b))
+  hypothesis rest: Le(0, proof.k)
+  hypothesis the hypothesis of the branch `.LeStep(rest)` at line 12: Eq(add(a, b), Succ(proof.k))
+  decided

@@ -2,4 +2,5 @@ hole compiler/tests/holes/ok/a_hole_that_reads_a_fact_matched_with_an_underscore
   goal Le(a, c)
   hypothesis the `low` bound by `_` at line 10: Le(a, b)
   hypothesis high: Le(b, c)
+  hypothesis the hypothesis of the branch `(_, high)` at line 10: Eq(bounds(), (_'1, high))
   decided

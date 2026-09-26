@@ -597,12 +597,13 @@ impl<'c, 's> Run<'c, 's> {
         let branches = self.cx.store().branches(data.branches).to_vec();
         match branches.iter().find(|branch| branch.ctor == ctor) {
             Some(branch) => {
-                let mut body_env = env.extend(fields);
                 // What a branch knows past its fields is erased and never
-                // read by what runs; a placeholder stands for each.
-                for _ in 0..self.cx.store().telescope_len(branch.hypotheses) {
-                    body_env = body_env.push(Value::U64(0));
-                }
+                // read by what runs, but an erased part of the value form is
+                // written back as a term: each hypothesis is given its
+                // proof, `.Refl`, as the lazy evaluator gives it (`lang.md`
+                // 2.6).
+                let body_env = env.extend(fields);
+                let body_env = eval::branch_proofs(self.cx, &body_env, branch.hypotheses, 0)?;
                 Ok((body_env, branch.body))
             }
             None => match data.default {
