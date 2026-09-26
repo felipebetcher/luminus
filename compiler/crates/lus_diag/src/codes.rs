@@ -195,6 +195,8 @@ codes! {
     /// An `extern` symbol that two declarations, or two instances of one
     /// generic declaration, give different C types.
     EXTERN_SYMBOL_HAS_TWO_C_TYPES = 6006, "an `extern` symbol has two C types";
+    /// `LUS6008`: a generic body reads or matches on a binder an instance erases.
+    ERASED_AT_AN_INSTANCE = 6008, "an instance erases a binder the generic body reads or matches on";
     /// A definition the checker accepted and the kernel, the second checker
     /// over the core, refused. It is a bug in the compiler.
     KERNEL_REFUSES_A_DEFINITION = 7001, "the kernel refuses a definition the checker accepted";
