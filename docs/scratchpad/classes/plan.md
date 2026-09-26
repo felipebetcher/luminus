@@ -160,6 +160,7 @@ Decided while C0 was written, from the writers' questions:
 | `1 T` with `T: Type` (class not known) | Accepted as `Once` in the checker and the kernel: the instance may be `*`. |
 | A variable of bare `Type` against `c Type` | Everything fits `1 Type`; `Unknown` fits `1 Type` and bare `Type` only. The guarantee of 1.3 rule 2 for a cell of a ghost type then holds at the instance. |
 | Rule 5 of 1.3 in the checker: `plan.md` 3.2's "every field is `Zero` at this instance" against `lang.md`'s "one fitting constructor binds its fields, which are erased" | `lang.md`: a runtime `match` on an erased value with at most one fitting constructor binds its fields as ghosts, whatever their class at the instance; a runtime use of one is the ordinary error. The checker follows (K2b). |
+| A generic body that matches on `o: Option(T)` at an instance where `T` is class `0` (`Option(Lt(..))` is erased there) | Refused at the instance by the backend (LUS9003 reworded: the definition, the argument, the binder; "give `T` the class `*` or `1`, or match on a type with a tag"). `lang.md` 5 says so. |
 | "The root module" of `extern.md` E2 | The file named on the command line of `lus build` or `lus run`, the one that holds `main`. |
 | `ord.max` with `T: * Type`; `Cell`'s constructors `pub`; `Sorted` non-strict; `hello.lus` keeps today's body; `binary_search`'s `main` ends with `clear`, `free`, `close_heap`, `exit` | All confirmed. |
 
@@ -452,7 +453,7 @@ records the WP's state in section 7 with its commit.
 | K2a | done; three check/fail expectations change (a_binding_that_is_needed_many_times, a_catch_all_name_used_twice, an_owned_name_passed_to_a_copyable_parameter) at the merge that un-LATERs them |
 | K3 | K3b staged in its worktree, merged after K2b (the kernel now refuses a "runs" entry on an erased type, which the checker's table gives until K2b); a second cache of class formulas in the kernel is accepted; `Unknown` fits `1 Type` (a fix owed) |
 | M1 | done; every message prints `vec.Vec` is E2's (print.rs); the other `LATER: M1` tags went to E2 (old-syntax elab tests) and B3 (build tests) |
-| B2 | committed, in review; `CheckInfo.let_marks`/`loop_marks` are deleted after K2b lands (writers: `usage.rs`, `lus_elab/src/dump.rs`, kernel tests, `lus_backend/tests/body.rs`); the export of the root module's `pub` definitions as C symbols is B3's |
+| B2 | reviewed, fixes owed by B2b; `CheckInfo.let_marks`/`loop_marks` are deleted after K2b lands (writers: `usage.rs`, `lus_elab/src/dump.rs`, kernel tests, `lus_backend/tests/body.rs`); the export of the root module's `pub` definitions as C symbols is B3's |
 | E1b | done; a one-entry tuple value is a shim over the old matcher until E2; `(got = g) = u` waits for E3a |
 | E3a | committed without the hypotheses (E3b builds them with their readers); 83 old tests owed by E3a-b |
 | K2b E2 | running |
