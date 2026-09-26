@@ -770,7 +770,7 @@ fn a_constructor_of_a_type_that_was_given_by_hand_is_checked() {
     // prelude, which is what this helper built while the parser was a stub. A
     // constructor of it takes the same walk as one of a `type` of the source,
     // since both read the signature and the side tables and nothing else.
-    let out = elab_lib::main("pub n: Nat = zero;\npub m: Nat = succ(zero);\n");
+    let out = elab_lib::main("pub n: Nat = .zero;\npub m: Nat = .succ(.zero);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(out.dump, "n : Nat\nn = zero\nm : Nat\nm = succ(zero)\n");
 }

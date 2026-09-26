@@ -1,9 +1,10 @@
-//! What a name of an expression reaches: a constructor of the
-//! expected type, a local, a global, or an error.
+//! What a name of an expression reaches: a local, a global, or an error; and
+//! what a constructor `.name` reaches in the type its place gives.
 //!
-//! The six rules are tried in order. The constructor comes first, so that
-//! `half(part)` where a `Fraction` is expected is the constructor and not the
-//! definition of the prelude (`lang.md` 2.3).
+//! A bare name is never a constructor (`lang.md` 2.3): the locals are tried
+//! first, then the top level, then the roots, which are no value. A
+//! constructor is written `.name` and is looked up in the expected or matched
+//! type only, with no look-through.
 
 use lus_core::ids::{CtorId, GlobalId, TypeConId};
 use lus_core::value::Value;
@@ -27,8 +28,6 @@ pub enum Resolved {
     Local(usize),
     /// A top-level definition, an `extern` or an `axiom`.
     Global(GlobalId),
-    /// A constructor of the expected type (rule 1).
-    Ctor(CtorId),
 }
 
 /// What the head of a path stands for: a module, or whatever a bare name
@@ -40,9 +39,9 @@ pub enum PathHead {
     Value(Resolved),
 }
 
-/// The constructor of the expected type that a name reaches, if any (rule 1).
-/// The expected type has to force to an inductive type with a constructor of
-/// that name that is visible here.
+/// The constructor `.name` reaches in the type its place gives, if any. The
+/// type has to force to an inductive type with a constructor of that name that
+/// is visible here (`lang.md` 2.3).
 pub fn constructor_of(ctx: &mut Ctx, expected: &Value, sym: Symbol) -> Elab<Option<CtorId>> {
     let forced = ctx.force(expected)?;
     let Value::TypeCon(type_con, _) = forced else {
@@ -57,16 +56,9 @@ pub fn constructor_of(ctx: &mut Ctx, expected: &Value, sym: Symbol) -> Elab<Opti
     Ok(Some(ctor))
 }
 
-/// What a name of an expression reaches. `expected` is the type the place asks
-/// for in `check`, and `None` in `infer`.
-pub fn resolve(ctx: &mut Ctx, name: Ident, expected: Option<&Value>) -> Elab<Resolved> {
-    // 1. A constructor of the expected type.
-    if let Some(expected) = expected
-        && let Some(ctor) = constructor_of(ctx, expected, name.sym)?
-    {
-        return Ok(Resolved::Ctor(ctor));
-    }
-    // 2. The locals, the innermost first.
+/// What a name of an expression reaches: a local, then a name of the top
+/// level. A bare name is never a constructor (`lang.md` 2.3).
+pub fn resolve(ctx: &mut Ctx, name: Ident) -> Elab<Resolved> {
     if let Some(at) = ctx.lookup_local(name.sym) {
         return match local_module_name(ctx, at) {
             Some(FromModule::Global(global)) => Ok(Resolved::Global(global)),
@@ -74,37 +66,18 @@ pub fn resolve(ctx: &mut Ctx, name: Ident, expected: Option<&Value>) -> Elab<Res
             None => Ok(Resolved::Local(at)),
         };
     }
-    // 3. The top level, after locals have been checked: the names of the
-    // file, then those of the prelude (`lang.md` 2.9).
+    // The top level, after locals have been checked: the names of the file,
+    // then those of the prelude (`lang.md` 2.9).
     let module = ctx.module();
     match ctx.session().lookup(module, ctx.statement(), name.sym) {
         Some(Head::Item(item)) => return global_of(ctx, item),
         Some(Head::Module(target)) => return Err(module_has_no_type(ctx, name.span, target)),
         None => {}
     }
-    // 4. A constructor of some type whose constructors are visible here. In
-    // `check` against a type that has constructors and not this one, the name
-    // is a mismatch and no unknown name; anywhere else the expected type is
-    // what would have told the types apart.
-    let found: Vec<TypeConId> = ctx
-        .types_with_ctor(name.sym)
-        .iter()
-        .filter(|(type_con, ctor)| ctx.ctor_is_visible(*type_con, *ctor))
-        .map(|(type_con, _)| *type_con)
-        .collect();
-    if !found.is_empty() {
-        if let Some(expected) = expected
-            && matches!(ctx.force(expected)?, Value::TypeCon(..))
-        {
-            return Err(of_another_type(ctx, name, expected, &found));
-        }
-        return Err(ambiguous(ctx, name, &found));
-    }
-    // 5. A root, which nothing of the file hides here and which is no value.
+    // A root, which nothing of the file hides here and which is no value.
     if ctx.session().is_root(ctx.text(name.sym)) {
         return Err(root_as_value(ctx, name));
     }
-    // 6. Nothing.
     Err(unknown(ctx, name))
 }
 
@@ -202,26 +175,114 @@ pub fn module_has_no_type(ctx: &Ctx, span: Span, target: ModuleId) -> ElabError 
     )
 }
 
-/// The error of `.Name` where the type the place asks for has no constructor
-/// of that name: LUS2001 when that type is known, and LUS2002 when nothing
-/// says which type it is (`lang.md` 2.3).
+/// The error of `.name` where the type its place gives has no constructor of
+/// that name: LUS2024 with the constructors of that type, and LUS2025 when
+/// nothing gives the type (`lang.md` 2.3).
 pub fn no_constructor(ctx: &mut Ctx, name: Ident, expected: &Value) -> ElabError {
-    let known = matches!(ctx.force(expected), Ok(Value::TypeCon(..)));
-    let loc = ctx.loc_of_span(name.span);
-    if !known {
-        return ElabError::cannot_infer(loc, "a constructor takes its type from where it is used");
-    }
+    let forced = match ctx.force(expected) {
+        Ok(forced) => forced,
+        Err(error) => return error,
+    };
     let text = ctx.text(name.sym).to_string();
+    let loc = ctx.loc_of_span(name.span);
     let names = ctx.names();
-    let shown = ctx.show(expected, &names);
+    let shown = ctx.show(&forced, &names);
+    let (message, ctors) = match &forced {
+        Value::TypeCon(type_con, _) => {
+            let ctors = visible_ctors(ctx, *type_con);
+            let listed = ctors
+                .iter()
+                .map(|ctor| format!("`.{ctor}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let message = if ctors.is_empty() {
+                format!("`.{text}` is no constructor of `{shown}`, which has none")
+            } else {
+                format!("`.{text}` is no constructor of `{shown}`: it has {listed}")
+            };
+            (message, ctors)
+        }
+        Value::TupleTy(..) => (
+            format!(
+                "`.{text}` stands where the tuple type `{shown}` is expected, and a tuple type has no constructors"
+            ),
+            Vec::new(),
+        ),
+        Value::Flex(..) => return nothing_gives_its_type(ctx, name),
+        _ => (
+            format!("`.{text}` stands where `{shown}` is expected, which has no constructors"),
+            Vec::new(),
+        ),
+    };
+    let near = {
+        let borrowed: Vec<&str> = ctors.iter().map(String::as_str).collect();
+        closest(&text, &borrowed)
+    };
+    let mut diagnostic = Diagnostic::new(codes::UNKNOWN_CONSTRUCTOR, loc, message)
+        .with_data("name", Data::str(text))
+        .with_data("expected", Data::str(shown))
+        .with_data(
+            "constructors",
+            Data::List(ctors.into_iter().map(Data::Str).collect()),
+        );
+    if !near.is_empty() {
+        diagnostic = diagnostic.with_data(
+            "closest",
+            Data::List(near.into_iter().map(Data::Str).collect()),
+        );
+    }
+    ElabError::of(diagnostic)
+}
+
+/// The names of the constructors of a type that are visible here, in the
+/// order of the declaration.
+pub fn visible_ctors(ctx: &Ctx, type_con: TypeConId) -> Vec<String> {
+    let Some(info) = ctx.type_info(type_con) else {
+        return Vec::new();
+    };
+    info.ctors
+        .iter()
+        .filter(|found| ctx.ctor_is_visible(type_con, found.ctor))
+        .map(|found| ctx.text(found.sym).to_string())
+        .collect()
+}
+
+/// LUS2025: `.name` where nothing gives its type: no expected type, or one
+/// that is still unknown. The message offers `Type.name` for each type in
+/// scope that has a constructor of that name (`lang.md` 2.3).
+pub fn nothing_gives_its_type(ctx: &mut Ctx, name: Ident) -> ElabError {
+    let text = ctx.text(name.sym).to_string();
+    let loc = ctx.loc_of_span(name.span);
+    let found: Vec<TypeConId> = ctx
+        .types_with_ctor(name.sym)
+        .iter()
+        .filter(|(type_con, ctor)| ctx.ctor_is_visible(*type_con, *ctor))
+        .map(|(type_con, _)| *type_con)
+        .collect();
+    let owners = type_names(ctx, &found);
+    let full: Vec<String> = owners
+        .iter()
+        .map(|owner| format!("`{owner}.{text}`"))
+        .collect();
+    let message = if full.is_empty() {
+        format!("nothing here gives `.{text}` its type: declare the type of the binding")
+    } else {
+        format!(
+            "nothing here gives `.{text}` its type: write {}, or declare the type of the binding",
+            full.join(" or ")
+        )
+    };
     ElabError::of(
         Diagnostic::new(
-            codes::TYPE_MISMATCH,
+            codes::CONSTRUCTOR_WITH_NOTHING_TO_GIVE_ITS_TYPE,
             loc,
-            format!("`.{text}` is no constructor of `{shown}`"),
+            message,
         )
-        .with_data("expected", Data::str(shown))
-        .with_data("name", Data::str(text)),
+        .with_data("name", Data::str(text))
+        .with_data(
+            "types",
+            Data::List(owners.into_iter().map(Data::Str).collect()),
+        ),
     )
 }
 
@@ -276,29 +337,6 @@ fn global_of(ctx: &mut Ctx, item: ItemRef) -> Elab<Resolved> {
     }
 }
 
-/// LUS2001: a constructor of another type where a value of this one belongs.
-/// `add(zero, unit)` is a mismatch and no unknown name.
-fn of_another_type(ctx: &mut Ctx, name: Ident, expected: &Value, types: &[TypeConId]) -> ElabError {
-    let text = ctx.text(name.sym).to_string();
-    let loc = ctx.loc_of_span(name.span);
-    let names = ctx.names();
-    let expected = ctx.show(expected, &names);
-    let owners = type_names(ctx, types);
-    ElabError::of(
-        Diagnostic::new(
-            codes::TYPE_MISMATCH,
-            loc,
-            format!("`{text}` is no constructor of `{expected}`"),
-        )
-        .with_data("expected", Data::str(expected))
-        .with_data("name", Data::str(text))
-        .with_data(
-            "types",
-            Data::List(owners.into_iter().map(Data::Str).collect()),
-        ),
-    )
-}
-
 /// The names of the types that have a constructor, without repeats.
 fn type_names(ctx: &Ctx, types: &[TypeConId]) -> Vec<String> {
     let mut names: Vec<String> = types
@@ -308,36 +346,6 @@ fn type_names(ctx: &Ctx, types: &[TypeConId]) -> Vec<String> {
         .collect();
     names.dedup();
     names
-}
-
-/// LUS2004: a name that is a constructor of one or more types in scope and
-/// that no expected type tells apart.
-///
-/// With one type the name is not ambiguous between types; what is missing is
-/// the type of the place. The message says that, and both forms say what to
-/// write (`lang.md` 2.3).
-fn ambiguous(ctx: &mut Ctx, name: Ident, types: &[TypeConId]) -> ElabError {
-    let text = ctx.text(name.sym).to_string();
-    let loc = ctx.loc_of_span(name.span);
-    let names = type_names(ctx, types);
-    let message = match names.as_slice() {
-        [only] => format!(
-            "`{text}` is a constructor of `{only}`, and nothing here says which type is expected"
-        ),
-        _ => format!("`{text}` is a constructor of more than one type here"),
-    };
-    ElabError::of(
-        Diagnostic::new(codes::Code(2004), loc, message)
-            .with_data("name", Data::str(text))
-            .with_data(
-                "types",
-                Data::List(names.into_iter().map(Data::Str).collect()),
-            )
-            .with_note(
-                loc,
-                "declare the type of the binding, or give the argument by name",
-            ),
-    )
 }
 
 /// LUS1004 for a bare name.

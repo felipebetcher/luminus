@@ -1046,32 +1046,33 @@ fn a_lambda_and_a_tuple_take_their_type_from_where_they_are_used() {
 
 #[test]
 fn a_constructor_of_the_expected_type_is_the_constructor() {
-    // The expected type selects the constructor; this used to be a stub.
-    let out = main("pub n: Nat = zero;\n");
+    // The expected type selects the constructor (`lang.md` 2.3).
+    let out = main("pub n: Nat = .zero;\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(out.dump, "n : Nat\nn = zero\n");
     // A definition with no self name is not in scope in its own body.
-    let out = main("pub n: Nat = succ(n);\n");
+    let out = main("pub n: Nat = .succ(n);\n");
+    assert_eq!(out.codes(), vec!["LUS1004"]);
+    // A bare name is never a constructor.
+    let out = main("pub n: Nat = zero;\n");
     assert_eq!(out.codes(), vec!["LUS1004"]);
 }
 
 #[test]
-fn a_constructor_with_no_expected_type_is_ambiguous() {
-    // The decided constructor lookup rules (`lang.md` 2.3) leave no type to
-    // tell the constructors apart in `infer`.
-    let out = main("pub n = zero;\n");
-    assert_eq!(out.codes(), vec!["LUS2004"]);
+fn a_constructor_with_no_expected_type_has_nothing_to_give_its_type() {
+    // Nothing gives `.zero` its type in `infer` (`lang.md` 2.3).
+    let out = main("pub n = .zero;\n");
+    assert_eq!(out.codes(), vec!["LUS2025"]);
     assert_eq!(out.field("types"), vec!["Nat"]);
 }
 
 #[test]
-fn a_constructor_of_another_type_is_a_mismatch_and_no_unknown_name() {
-    // The decided constructor lookup rules (`lang.md` 2.3) reject this in
-    // `check` against a type that has no such constructor.
-    let out = main("pub x: Nat = unit;\n");
-    assert_eq!(out.codes(), vec!["LUS2001"]);
+fn a_constructor_of_another_type_is_unknown_in_the_expected_type() {
+    // `.name` is looked up in the expected type only (`lang.md` 2.3).
+    let out = main("pub x: Nat = .unit;\n");
+    assert_eq!(out.codes(), vec!["LUS2024"]);
     assert_eq!(out.field("expected"), vec!["Nat"]);
-    assert_eq!(out.field("types"), vec!["Unit"]);
+    assert_eq!(out.field("constructors"), vec!["zero", "succ"]);
 }
 
 // ---- the same input twice ---------------------------------------------------

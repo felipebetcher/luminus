@@ -28,6 +28,44 @@ pub fn bind_pattern(
     expected: &Value,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
+    bind(
+        ctx,
+        scrutinee,
+        ty,
+        pat,
+        else_branches,
+        expected,
+        false,
+        body,
+    )
+}
+
+/// The same for the pattern written on a field of an outer pattern, which
+/// takes that field apart. A catch-all there is never LUS2026: a `_` on a
+/// field keeps what `.C` would refine (`lang.md` 2.6).
+pub(crate) fn bind_field(
+    ctx: &mut Ctx,
+    scrutinee: TermId,
+    ty: &Value,
+    pat: PatId,
+    expected: &Value,
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
+    bind(ctx, scrutinee, ty, pat, None, expected, true, body)
+}
+
+/// The one walk behind both.
+#[allow(clippy::too_many_arguments)]
+fn bind(
+    ctx: &mut Ctx,
+    scrutinee: TermId,
+    ty: &Value,
+    pat: PatId,
+    else_branches: Option<Range<Branch>>,
+    expected: &Value,
+    from_field: bool,
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
     let origin = ctx.origin_of_pat(pat);
     // The one branch has no expression: its body is the rest of the block,
     // which the caller runs.
@@ -39,6 +77,7 @@ pub fn bind_pattern(
         term: scrutinee,
         ty: ty.clone(),
         origin,
+        from_field,
     };
     let (term, _) = matching::run(
         ctx,
@@ -46,7 +85,6 @@ pub fn bind_pattern(
         &cases,
         origin,
         Some(expected),
-        None,
         &mut Some(body),
     )?;
     Ok(term)

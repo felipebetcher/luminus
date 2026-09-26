@@ -76,10 +76,10 @@ fn an_index_a_list_and_an_array_are_not_elaborated_yet() {
 }
 
 #[test]
-fn as_on_a_pattern_is_not_elaborated_yet() {
+fn as_on_a_pattern_names_the_whole_value() {
     assert_eq!(
-        owed("pub f = function (n: Nat) -> Nat { match n { .succ(p) as m { m } _ { n } } };\n"),
-        one("LUS9001", "E3a")
+        owed("pub f = function (n: Nat) -> Nat { match n { .succ(p) as m { m } .zero { n } } };\n"),
+        Vec::new()
     );
 }
 
@@ -102,8 +102,8 @@ fn a_constructor_is_found_in_the_type_the_place_asks_for() {
 }
 
 #[test]
-fn a_constructor_the_type_does_not_have_is_a_mismatch() {
-    assert_eq!(owed("pub two: Nat = .none;\n"), one("LUS2001", ""));
+fn a_constructor_the_type_does_not_have_is_unknown() {
+    assert_eq!(owed("pub two: Nat = .none;\n"), one("LUS2024", ""));
 }
 
 #[test]
@@ -345,13 +345,9 @@ fn a_module_bound_by_a_pattern_at_the_top_level_binds_its_names() {
 }
 
 #[test]
-fn a_constructor_with_no_expected_type_cannot_be_inferred() {
+fn a_constructor_with_no_expected_type_has_nothing_to_give_its_type() {
     let out = main("pub a = .zero;\n");
-    assert_eq!(out.codes(), vec!["LUS2002"]);
-    assert_eq!(
-        out.messages(),
-        vec!["a constructor takes its type from where it is used"]
-    );
+    assert_eq!(out.codes(), vec!["LUS2025"]);
 }
 
 #[test]

@@ -276,7 +276,7 @@ fn an_error_of_the_first_attempt_is_gone_after_the_rewind() {
     // constructor is not one of it: the first attempt fails.
     let wrong = unit(ctx, &session);
     let failed = attempt(ctx, &two, Some(&wrong)).expect_err("the first attempt fails");
-    assert_eq!(failed.code.to_string(), "LUS2001");
+    assert_eq!(failed.code.to_string(), "LUS2024");
     assert_ne!(trace(ctx), at);
     ctx.rewind(checkpoint);
     assert_eq!(trace(ctx), at);

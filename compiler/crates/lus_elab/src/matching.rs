@@ -12,38 +12,44 @@
 //! fields and an equation postponed inside it keeps the definitions;
 //! neither needs anything from here but that they stand while the body runs.
 //!
-//! **The scrutinee is always a path.** One that is not is bound by a `Let`
-//! with no surface name, and the `Match` is on that variable. Resource checking
-//! relies on this:
-//! the value is taken apart at the mark of the path, and a catch-all names the
-//! same value and does not compute it again.
+//! **The motive.** It is the expected type, or an unknown made outside the
+//! `match` when there is none (`lang.md` 2.6). A scrutinee that is not a path
+//! is bound by a `Let` with no surface name, and the `Match` is on that
+//! variable; its occurrences in the expected type are read as the motive's
+//! binder where the abstracted type still checks. Resource checking relies on
+//! the scrutinee being a path: the value is taken apart at the mark of the
+//! path, and a catch-all names the same value and does not compute it again.
 
 use std::rc::Rc;
 
+use lus_core::check::typing::{Locals, type_of};
+use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use lus_core::error::CoreError;
-use lus_core::eval::{Unfolding, force_at_with};
-use lus_core::ids::{CtorId, Lvl, MetaId, Name, Origin, TermId, TypeConId};
+use lus_core::eval::{Unfolding, eval, force, force_at_with};
+use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, MetaId, Name, Origin, TermId, TypeConId};
 use lus_core::index_unify::{Indices, unify_indices};
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, BranchData, LetData, MatchData, SortClass, Term, Written};
+use lus_core::term::{Binder, BranchData, LetData, MatchData, Role, Term, Written};
 use lus_core::value::{Closure, Env, Head, Lazy, Value};
 use lus_core::zonk::has_unsolved_meta;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
-use lus_syntax::ast::{Branch, ExprId, FieldPat, Ident, Pat, PatId, Range, Step};
+use lus_diag::span::Span;
+use lus_syntax::ast::{Branch, Expr, ExprId, FieldPat, Ident, Pat, PatId, Range, Step};
 
 use crate::closest::closest;
-use crate::ctx::{Ctx, Position};
+use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
 use crate::expr::check;
 use crate::hoist;
 use crate::opened;
 use crate::pattern;
 
-/// How deep a chain of projections a scrutinee may be. The parser stops far
-/// below this, so nothing real reaches it.
+/// How deep a chain of projections a scrutinee may be, and how deep the walk
+/// that abstracts it goes. The parser stops far below this, so nothing real
+/// reaches it.
 const MAX_PATH: u32 = 256;
 
 /// The body of the one branch of a binding, which is the rest of the block
@@ -70,12 +76,16 @@ pub(crate) struct Subject {
     pub term: TermId,
     /// Its type.
     pub ty: Value,
-    /// Where it is written. LUS2005 and LUS2013 point here.
+    /// Where it is written. LUS2013 points here.
     pub origin: Origin,
+    /// True when the scrutinee is a field of an outer pattern, taken apart by
+    /// the pattern written on that field. A catch-all there is never LUS2026
+    /// (`lang.md` 2.6).
+    pub from_field: bool,
 }
 
 /// `match e { branches }` against the type its place asks for, which is the
-/// motive when the source wrote none.
+/// motive.
 pub fn check_match(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -111,6 +121,15 @@ fn elaborate_match(
     let Some(ast) = ctx.ast() else {
         return Err(ElabError::Core(CoreError::BadId));
     };
+    // `match ref path` and `match mut path` lend the scrutinee (`lang.md`
+    // 2.6 and 4.6), which the checker does not type yet.
+    if let Expr::Ref(_) | Expr::Mut { .. } = ctx.expr(scrutinee) {
+        return Err(ElabError::not_implemented(
+            ctx.expr_loc(scrutinee),
+            "a lent scrutinee, `match ref` or `match mut`",
+            "ME1b",
+        ));
+    }
     let cases: Vec<Case> = ast
         .branches(branches)
         .iter()
@@ -122,25 +141,29 @@ fn elaborate_match(
     let at = ctx.origin_of_expr(expr);
     let origin = ctx.origin_of_expr(scrutinee);
     let (term, ty) = crate::expr::infer(ctx, scrutinee)?;
-    let subject = Subject { term, ty, origin };
-    run(ctx, subject, &cases, at, expected, None, &mut None)
+    let subject = Subject {
+        term,
+        ty,
+        origin,
+        from_field: false,
+    };
+    run(ctx, subject, &cases, at, expected, &mut None)
 }
 
 /// The walk from the scrutinee to the term. `expected` is the type the
-/// place asks for, `motive` the `as x return T` of the source, and `rest` the
-/// body of the one branch that has no expression of its own.
+/// place asks for, and `rest` the body of the one branch that has no
+/// expression of its own.
 pub(crate) fn run(
     ctx: &mut Ctx,
     subject: Subject,
     cases: &[Case],
     at: Origin,
     expected: Option<&Value>,
-    motive: Option<(Ident, ExprId)>,
     rest: Rest<'_, '_>,
 ) -> Elab<(TermId, Value)> {
     let outer = ctx.locals_len();
     let defs = ctx.cx().def_count();
-    let made = walk(ctx, subject, cases, at, expected, motive, rest);
+    let made = walk(ctx, subject, cases, at, expected, rest);
     // Each branch pops its own, so this only says that nothing can leak past
     // an error path that a later branch may add.
     ctx.cx_mut().truncate_defs(defs);
@@ -155,7 +178,6 @@ fn walk(
     cases: &[Case],
     at: Origin,
     expected: Option<&Value>,
-    motive: Option<(Ident, ExprId)>,
     rest: Rest<'_, '_>,
 ) -> Elab<(TermId, Value)> {
     // 1. The scrutinee. Its value and the type term are taken before the
@@ -191,38 +213,20 @@ fn walk(
         None => env_outer,
     };
 
-    // 2. The motive, under one binder: the scrutinee.
-    let (motive_name, motive_sym) = match motive {
-        Some((name, _)) => (ctx.name(name.sym), Some(name.sym)),
-        None => (ctx.no_name(), None),
-    };
-    // In `infer` with no `as`, the type of the whole match is an unknown, and
-    // it is made before the binder because it is no function of it.
-    let fallback = match (expected, motive) {
-        (Some(value), _) => Some(value.clone()),
-        (None, None) => Some(ctx.fresh_type_meta(at)?.1),
-        (None, Some(_)) => None,
+    // 2. The motive, under one binder: the scrutinee. With no expected type
+    // it is an unknown made before the binder, because it is no function of
+    // it (`lang.md` 2.6).
+    let motive_name = ctx.no_name();
+    let result_ty = match expected {
+        Some(value) => value.clone(),
+        None => ctx.fresh_type_meta(at)?.1,
     };
     let before_motive = ctx.locals_len();
-    ctx.push_bound(motive_sym, motive_name, subject.ty.clone(), None);
-    let written = match (motive, &fallback) {
-        (Some((_, ty)), _) => a_type(ctx, ty),
-        (None, Some(value)) => ctx.quote(value),
-        // One of the two is always there: `fallback` is set whenever the
-        // source wrote no motive.
-        (None, None) => Err(ElabError::Core(CoreError::Malformed)),
-    };
+    ctx.push_bound(None, motive_name, subject.ty.clone(), None);
+    let written = motive(ctx, &result_ty, bound.is_some().then_some(&outer_value));
     ctx.truncate_locals(before_motive);
-    let motive_term = written?;
+    let (motive_term, unrefined) = written?;
     let result_ty = ctx.eval_in(&env_runtime.push(outer_value.clone()), motive_term)?;
-    // A motive the source wrote has to give what the place asks for. A motive
-    // that is the same former at arguments that differ is a cast of
-    // `lang.md` 3.4 around the whole `match`, so the mismatch is not the
-    // answer until the term is built.
-    let mut owes_a_cast = crate::expr::Owed::Nothing;
-    if let (Some(expected), Some(_)) = (expected, motive) {
-        owes_a_cast = crate::expr::check_result(ctx, at, &result_ty, expected)?;
-    }
 
     let shape = Shape {
         scrutinee,
@@ -233,6 +237,7 @@ fn walk(
         env_match,
         motive_name,
         motive_term,
+        unrefined,
     };
     let term = match ctx.force(&subject.ty)? {
         Value::TypeCon(type_con, args) => inductive(ctx, &shape, type_con, &args, cases, at, rest)?,
@@ -240,11 +245,202 @@ fn walk(
         other => return Err(no_constructors(ctx, &other, subject.origin)),
     };
     let term = close_binding(ctx, &shape, term)?;
-    let term = match expected {
-        Some(expected) => crate::expr::owed_cast(ctx, owes_a_cast, term, &result_ty, expected, at)?,
-        None => term,
-    };
     Ok((term, result_ty))
+}
+
+/// The motive under its binder, which is the last local: the result type
+/// written out, with the occurrences of `scrutinee` read as the binder when
+/// it is given and the abstracted type still checks (`lang.md` 2.6). The flag
+/// says that an abstraction was tried and did not check, so the expected type
+/// keeps the scrutinee.
+fn motive(ctx: &mut Ctx, result: &Value, scrutinee: Option<&Value>) -> Elab<(TermId, bool)> {
+    let written = ctx.quote(result)?;
+    let Some(target) = scrutinee else {
+        return Ok((written, false));
+    };
+    let depth = ctx.depth();
+    let target_term = quote(ctx.cx_mut(), depth, target, QuoteMode::Folded)?;
+    let Some(key) = key_of(ctx, target_term) else {
+        return Ok((written, false));
+    };
+    let (abstracted, changed) = abstract_in(ctx, written, key, target, 0)?;
+    if !changed {
+        return Ok((written, false));
+    }
+    if args_fit(ctx, abstracted, 0)? {
+        Ok((abstracted, false))
+    } else {
+        Ok((written, true))
+    }
+}
+
+/// What a term is headed by, which an occurrence of the scrutinee has to be
+/// headed by too. It keeps the walk from comparing every subterm.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Key {
+    /// A definition, an `extern` or an `axiom`.
+    Global(GlobalId),
+    /// A constructor.
+    Ctor(CtorId),
+    /// A type former.
+    TypeCon(TypeConId),
+    /// A local, by its index where the motive stands.
+    Var(Ix),
+    /// A projection of that field.
+    Proj(u32),
+}
+
+/// The key of a term: the head of an application, or the term itself.
+fn key_of(ctx: &Ctx, term: TermId) -> Option<Key> {
+    match ctx.cx().store().term(term)? {
+        Term::App(head, _) => key_of(ctx, head),
+        Term::Global(global) => Some(Key::Global(global)),
+        Term::Ctor(ctor) => Some(Key::Ctor(ctor)),
+        Term::TypeCon(type_con) => Some(Key::TypeCon(type_con)),
+        Term::Var(ix) => Some(Key::Var(ix)),
+        Term::Proj(_, field, _) => Some(Key::Proj(field)),
+        _ => None,
+    }
+}
+
+/// `term` with every subterm that has the key and converts with `target`
+/// replaced by the innermost variable, and whether anything was replaced.
+/// The walk stays out of binders: what stands under one cannot be the
+/// scrutinee, which is a value of the context outside them.
+fn abstract_in(
+    ctx: &mut Ctx,
+    term: TermId,
+    key: Key,
+    target: &Value,
+    rec: u32,
+) -> Elab<(TermId, bool)> {
+    if rec >= MAX_PATH {
+        return Ok((term, false));
+    }
+    let next = rec.saturating_add(1);
+    let Some(node) = ctx.cx().store().term(term) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let origin = ctx.cx().store().origin(term).unwrap_or(Origin::CHECKER);
+    if key_of(ctx, term) == Some(key) && is_scrutinee(ctx, term, target)? {
+        return Ok((ctx.add(Term::Var(Ix(0)), origin), true));
+    }
+    match node {
+        Term::App(head, args) => {
+            let (head, mut changed) = abstract_in(ctx, head, key, target, next)?;
+            let written = ctx.cx().store().terms(args).to_vec();
+            let mut made = Vec::with_capacity(written.len());
+            for arg in written {
+                let (arg, one) = abstract_in(ctx, arg, key, target, next)?;
+                changed |= one;
+                made.push(arg);
+            }
+            if !changed {
+                return Ok((term, false));
+            }
+            let range = ctx.cx_mut().store_mut().add_terms(&made);
+            Ok((ctx.add(Term::App(head, range), origin), true))
+        }
+        Term::Proj(base, field, name) => {
+            let (base, changed) = abstract_in(ctx, base, key, target, next)?;
+            if !changed {
+                return Ok((term, false));
+            }
+            Ok((ctx.add(Term::Proj(base, field, name), origin), true))
+        }
+        _ => Ok((term, false)),
+    }
+}
+
+/// Whether a subterm of the motive is the scrutinee, by conversion. Nothing
+/// unknown is solved by the question.
+fn is_scrutinee(ctx: &mut Ctx, term: TermId, target: &Value) -> Elab<bool> {
+    let value = ctx.eval(term)?;
+    let at = ConvAt {
+        depth: ctx.depth(),
+        mode: ConvMode::Full,
+        origin: Origin::CHECKER,
+    };
+    let mut levels = std::mem::replace(ctx.levels_mut(), LevelGraph::new());
+    let answer = convert_at(
+        ctx.cx_mut(),
+        &mut levels,
+        at,
+        &value,
+        target,
+        &mut NoSolving,
+        0,
+    );
+    *ctx.levels_mut() = levels;
+    Ok(answer.is_ok_and(|conv| conv.is_equal()))
+}
+
+/// Whether every argument of every application outside a binder has the type
+/// its parameter asks for: the check that the abstracted motive still types
+/// (`lang.md` 2.6). An answer the checker cannot give counts as no.
+fn args_fit(ctx: &mut Ctx, term: TermId, rec: u32) -> Elab<bool> {
+    if rec >= MAX_PATH {
+        return Ok(false);
+    }
+    let next = rec.saturating_add(1);
+    let Some(Term::App(head, args)) = ctx.cx().store().term(term) else {
+        return Ok(true);
+    };
+    let written = ctx.cx().store().terms(args).to_vec();
+    if !args_fit(ctx, head, next)? {
+        return Ok(false);
+    }
+    for arg in &written {
+        if !args_fit(ctx, *arg, next)? {
+            return Ok(false);
+        }
+    }
+    let mut locals = ctx.scope_locals();
+    let depth = ctx.depth();
+    let mut levels = std::mem::replace(ctx.levels_mut(), LevelGraph::new());
+    let answer = fits_its_binders(ctx, &mut levels, &mut locals, depth, head, &written);
+    *ctx.levels_mut() = levels;
+    Ok(answer.unwrap_or(false))
+}
+
+/// The arguments of one application against the binders of its head's type.
+fn fits_its_binders(
+    ctx: &mut Ctx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    depth: Lvl,
+    head: TermId,
+    args: &[TermId],
+) -> Result<bool, CoreError> {
+    let callee = type_of(ctx.cx_mut(), levels, locals, head)?;
+    let Value::Pi(closure, _) = force(ctx.cx(), callee)? else {
+        return Ok(false);
+    };
+    let binders = ctx
+        .cx()
+        .store()
+        .telescope(closure.telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    if binders.len() != args.len() {
+        return Ok(false);
+    }
+    let at = ConvAt {
+        depth,
+        mode: ConvMode::Full,
+        origin: Origin::CHECKER,
+    };
+    let mut env = closure.env.clone();
+    for (binder, arg) in binders.iter().zip(args) {
+        let wanted = eval(ctx.cx(), &env, binder.ty)?;
+        let found = type_of(ctx.cx_mut(), levels, locals, *arg)?;
+        if !convert_at(ctx.cx_mut(), levels, at, &found, &wanted, &mut NoSolving, 0)?.is_equal() {
+            return Ok(false);
+        }
+        let value = eval(ctx.cx(), locals.env(), *arg)?;
+        env = env.push(value);
+    }
+    Ok(true)
 }
 
 /// What every step past the motive needs about the scrutinee and the motive.
@@ -265,6 +461,9 @@ struct Shape<'a> {
     motive_name: Name,
     /// The motive, under that binder.
     motive_term: TermId,
+    /// True when the expected type keeps the scrutinee because the abstracted
+    /// type does not check (`lang.md` 2.6), which a mismatch in a branch says.
+    unrefined: bool,
 }
 
 impl Shape<'_> {
@@ -306,7 +505,8 @@ fn close_binding(ctx: &mut Ctx, shape: &Shape<'_>, term: TermId) -> Elab<TermId>
 
 /// What one constructor of the matched type turned out to be.
 enum Fit {
-    /// Index unification says it can fit, so it needs a branch.
+    /// Index unification says it fits, or stops at an equation no rule
+    /// settles; either way it needs a branch (`lang.md` 2.6).
     Yes,
     /// It cannot fit. The two texts are the indices that clash, written out
     /// while the constructor's fields were still in scope.
@@ -356,13 +556,14 @@ fn inductive(
     let mut taken: Vec<Taken> = vec![Taken::Free; ctors.len()];
     let mut default: Option<usize> = None;
     for (place, case) in cases.iter().enumerate() {
-        match kind(ctx, case.pat, type_con)? {
+        let (pat, _) = without_as(ctx, case.pat);
+        match kind(ctx, pat, type_con)? {
             Kind::Ctor(ctor) => {
                 let Some(position) = ctors.iter().position(|found| *found == ctor) else {
                     return Err(ElabError::Core(CoreError::BadId));
                 };
                 if let Some(covered) = covered_by(&taken, position) {
-                    return Err(unreachable(ctx, cases, case.pat, covered, Some(type_con)));
+                    return Err(unreachable(ctx, cases, case.pat, covered));
                 }
                 if let Some(Fit::No(left, right)) = fits.get(position) {
                     let (left, right) = (left.clone(), right.clone());
@@ -384,11 +585,18 @@ fn inductive(
                     // branch yet; with none left it can never be taken. With
                     // no earlier branch to blame, nothing fits at all.
                     return match last_branch(&taken) {
-                        Some(covered) => {
-                            Err(unreachable(ctx, cases, case.pat, covered, Some(type_con)))
-                        }
+                        Some(covered) => Err(unreachable(ctx, cases, case.pat, covered)),
                         None => Err(nothing_fits(ctx, case.pat)),
                     };
+                }
+                // A catch-all of one constructor says less than the
+                // constructor would, and a `_` on a field is never this error
+                // (`lang.md` 2.6).
+                if let [only] = free[..]
+                    && !shape.subject.from_field
+                    && let Some(ctor) = ctors.get(only).copied()
+                {
+                    return Err(one_constructor(ctx, case.pat, ctor));
                 }
                 for position in free {
                     if let Some(slot) = taken.get_mut(position) {
@@ -489,35 +697,34 @@ fn probe(
         // The two values mention the fields, which go out of scope below, so
         // they are written out here.
         Ok(match answer {
-            Indices::Yes(_) => Answer::Yes,
-            Indices::No { left, right } => {
-                Answer::No(written(ctx, &left)?.0, written(ctx, &right)?.0)
-            }
-            Indices::Open { left, right } => {
+            Answer::Yes => Probed::Yes,
+            Answer::No(left, right) => Probed::No(written(ctx, &left)?.0, written(ctx, &right)?.0),
+            Answer::Open(left, right) => {
                 let (left, one) = written(ctx, &left)?;
                 let (right, other) = written(ctx, &right)?;
-                Answer::Open(left, right, one.or(other))
+                Probed::Open(left, right, one.or(other))
             }
         })
     })(ctx);
     ctx.cx_mut().truncate_defs(defs);
     ctx.truncate_locals(here);
     match made? {
-        Answer::Yes => Ok(Fit::Yes),
-        Answer::No(left, right) => Ok(Fit::No(left, right)),
-        // What the checker cannot decide is the unknown, not the constructor
-        // rather than the constructor.
-        Answer::Open(left, right, Some(meta)) => {
+        Probed::Yes => Ok(Fit::Yes),
+        Probed::No(left, right) => Ok(Fit::No(left, right)),
+        // What the checker cannot decide is the unknown, not the constructor.
+        Probed::Open(left, right, Some(meta)) => {
             Err(cannot_infer_index(ctx, meta, left, right, origin))
         }
-        // No branch is read yet, so LUS2005 stands at the scrutinee.
-        Answer::Open(left, right, None) => Err(may_not_fit(ctx, ctor, left, right, origin)),
+        // An equation no rule settles leaves the constructor in: its branch
+        // is required, and the equation is what the branch knows
+        // (`lang.md` 2.6).
+        Probed::Open(_, _, None) => Ok(Fit::Yes),
     }
 }
 
 /// What the probe found, with the two values already written out, since they
 /// mention fields that go out of scope as soon as the probe ends.
-enum Answer {
+enum Probed {
     /// The constructor fits and needs a branch.
     Yes,
     /// It cannot fit: the two indices that clash.
@@ -569,8 +776,23 @@ fn field_binders(ctx: &Ctx, ctor: CtorId) -> Elab<Vec<Binder>> {
     Ok(binders.to_vec())
 }
 
+/// What index unification answered for a branch.
+enum Answer {
+    /// Every equation held, and what it solved is in force.
+    Yes,
+    /// Two indices clash.
+    No(Value, Value),
+    /// An equation no rule settles. What the equations before it solved is in
+    /// force; this one and the ones after it are not.
+    Open(Value, Value),
+}
+
 /// Index unification between the constructor's result indices, under its
 /// fields, and the indices of the scrutinee's type.
+///
+/// The equations are taken one at a time, left to right, so that the ones
+/// before an open equation stay solved (`lang.md` 2.6). Every definition made
+/// here is the caller's to pop.
 fn index_answer(
     ctx: &mut Ctx,
     ctor: CtorId,
@@ -578,7 +800,7 @@ fn index_answer(
     fields: &[Value],
     indices: &[Value],
     origin: Origin,
-) -> Elab<Indices> {
+) -> Elab<Answer> {
     let Some(decl) = ctx.cx().signature().ctor(ctor) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -589,11 +811,15 @@ fn index_answer(
     let env = Env::empty()
         .extend(params.iter().cloned())
         .extend(fields.iter().cloned());
-    let mut equations = Vec::with_capacity(written.len());
     for (term, index) in written.iter().zip(indices.iter()) {
-        equations.push((ctx.eval_in(&env, *term)?, index.clone()));
+        let equation = (ctx.eval_in(&env, *term)?, index.clone());
+        match unify_in(ctx, origin, &[equation])? {
+            Indices::Yes(_) => {}
+            Indices::No { left, right } => return Ok(Answer::No(left, right)),
+            Indices::Open { left, right } => return Ok(Answer::Open(left, right)),
+        }
     }
-    unify_in(ctx, origin, &equations)
+    Ok(Answer::Yes)
 }
 
 /// Index unification needs the terms and the universe levels at once, and
@@ -624,10 +850,18 @@ fn branch(
     let here = ctx.locals_len();
     let defs = ctx.cx().def_count();
     let made: Elab<_> = (|ctx: &mut Ctx| {
+        let (pat, as_name) = without_as(ctx, case.pat);
         let binders = field_binders(ctx, ctor)?;
-        let pats = fields_of(ctx, case.pat);
+        let pats = fields_of(ctx, pat);
+        if let Pat::Ctor { name, parens, .. } = ctx.pat(pat)
+            && parens
+            && pats.is_empty()
+            && binders.iter().all(|binder| !must_be_written(binder))
+        {
+            return Err(write_bare(ctx, pat, name));
+        }
         let env = Env::empty().extend(params.iter().cloned());
-        let opened = open_fields(ctx, &binders, env, &pats, case.pat, "this pattern")?;
+        let opened = open_fields(ctx, &binders, env, &pats, pat, Shown::Ctor(ctor))?;
         let answer = index_answer(
             ctx,
             ctor,
@@ -636,20 +870,28 @@ fn branch(
             indices,
             shape.subject.origin,
         )?;
-        if !answer.fits() {
-            // The constructor fits, and the same question is
-            // asked again here, so the two answers cannot differ.
-            return Err(ElabError::Core(CoreError::Malformed));
-        }
         let mut whole = Vec::with_capacity(params.len().saturating_add(opened.values.len()));
         whole.extend(params.iter().cloned());
         whole.extend(opened.values.iter().cloned());
         let applied = Value::Ctor(ctor, whole.into());
-        let known = define_scrutinee(ctx, shape, applied);
+        let known = match answer {
+            Answer::Yes => define_scrutinee(ctx, shape, applied.clone()),
+            // The probe asked the same question, and its answer was that the
+            // constructor fits.
+            Answer::No(..) => return Err(ElabError::Core(CoreError::Malformed)),
+            // A branch whose unification stopped does not refine the
+            // scrutinee to its constructor (`lang.md` 2.6).
+            Answer::Open(..) => shape.inner_value.clone(),
+        };
         let expected = shape.expected(ctx, &known)?;
+        let named = match as_name {
+            Some(name) => Some(bind_as(ctx, name, &shape.subject.ty, &applied)?),
+            None => None,
+        };
         let body = open_nested(ctx, &opened.nested, &expected, &mut |ctx| {
-            body_of(ctx, case, &expected, &mut *rest)
+            body_of(ctx, shape, case, &expected, &mut *rest)
         })?;
+        let body = close_as(ctx, named, body);
         Ok((opened.names, body))
     })(ctx);
     ctx.cx_mut().truncate_defs(defs);
@@ -678,21 +920,98 @@ fn define_scrutinee(ctx: &mut Ctx, shape: &Shape<'_>, applied: Value) -> Value {
     Value::var(level)
 }
 
+/// The name of `pattern as name`, bound to the whole value the pattern took
+/// apart (`lang.md` 2.6): what the core `Let` needs, written where it stands.
+struct Named {
+    /// The name.
+    name: Name,
+    /// Its type, written out.
+    ty: TermId,
+    /// Its value: the constructor applied to the fields, or the scrutinee.
+    value: TermId,
+    /// Where `as` is written.
+    origin: Origin,
+}
+
+/// Brings the name of an `as` into scope as a transparent binding of `whole`.
+/// Its uses are uses of every field the value holds, which is what makes a
+/// field used both through the name and by itself used twice.
+fn bind_as(ctx: &mut Ctx, name: Ident, ty: &Value, whole: &Value) -> Elab<Named> {
+    let ty_term = ctx.quote(ty)?;
+    let depth = ctx.depth();
+    let value = quote(ctx.cx_mut(), depth, whole, QuoteMode::Folded)?;
+    let text = ctx.name(name.sym);
+    ctx.push_defined(Some(name.sym), text, ty.clone(), whole.clone());
+    let origin = ctx.origin_of_span(name.span);
+    Ok(Named {
+        name: text,
+        ty: ty_term,
+        value,
+        origin,
+    })
+}
+
+/// The `Let` of an `as` around the body, when there was one.
+fn close_as(ctx: &mut Ctx, named: Option<Named>, body: TermId) -> TermId {
+    let Some(named) = named else {
+        return body;
+    };
+    let id = ctx.cx_mut().store_mut().add_let(LetData {
+        name: named.name,
+        ty: named.ty,
+        written: Written::None,
+        twin_of: None,
+        value: named.value,
+        body,
+    });
+    ctx.add(Term::Let(id), named.origin)
+}
+
 /// The body of a branch: the expression the source wrote, or the rest of the
-/// block that a binding gives.
-fn body_of(ctx: &mut Ctx, case: &Case, expected: &Value, rest: Rest<'_, '_>) -> Elab<TermId> {
-    if let Some(expr) = case.body {
-        // The body of a branch is a hoist point. A body that is a
-        // block is a hoist point at each of its statements, and `hoist` stops
-        // at the nearer point, so wrapping it again finds nothing.
-        let mut body = |ctx: &mut Ctx| check(ctx, expr, expected);
-        return hoist::point(ctx, &[expr], None, Some(expected), &mut body);
+/// block that a binding gives. A mismatch in a branch whose expected type
+/// kept the scrutinee says so (`lang.md` 2.6).
+fn body_of(
+    ctx: &mut Ctx,
+    shape: &Shape<'_>,
+    case: &Case,
+    expected: &Value,
+    rest: Rest<'_, '_>,
+) -> Elab<TermId> {
+    let made = match case.body {
+        Some(expr) => {
+            // The body of a branch is a hoist point. A body that is a block is
+            // a hoist point at each of its statements, and `hoist` stops at
+            // the nearer point, so wrapping it again finds nothing.
+            let mut body = |ctx: &mut Ctx| check(ctx, expr, expected);
+            hoist::point(ctx, &[expr], None, Some(expected), &mut body)
+        }
+        None => match rest {
+            Some(run) => run(ctx),
+            // Only a binding leaves the body out, and a binding always gives
+            // one.
+            None => Err(ElabError::Core(CoreError::BadId)),
+        },
+    };
+    match made {
+        Err(error @ ElabError::Mismatch(_)) if shape.unrefined => {
+            Err(kept_the_scrutinee(ctx, shape, error))
+        }
+        other => other,
     }
-    match rest {
-        Some(run) => run(ctx),
-        // Only a binding leaves the body out, and a binding always gives one.
-        None => Err(ElabError::Core(CoreError::BadId)),
-    }
+}
+
+/// LUS2001 in a branch whose expected type kept the scrutinee, with a note
+/// that names it: the entry of the context that stayed unrefined.
+fn kept_the_scrutinee(ctx: &mut Ctx, shape: &Shape<'_>, error: ElabError) -> ElabError {
+    let loc = ctx.loc(shape.subject.origin);
+    let Some(diagnostic) = ctx.diagnostic(&error, loc) else {
+        return error;
+    };
+    ElabError::of(diagnostic.with_note(
+        loc,
+        "the expected type keeps this scrutinee: read as the constructor of the branch, it does \
+         not check, so it is not refined",
+    ))
 }
 
 /// A field whose pattern is not a name is taken apart by a nested match on a
@@ -728,7 +1047,7 @@ fn open_nested(
     };
     let term = ctx.add(Term::Var(ix), origin);
     let mut inner = |ctx: &mut Ctx| open_nested(ctx, later, expected, body);
-    pattern::bind_pattern(ctx, term, &first.ty, first.pat, None, expected, &mut inner)
+    pattern::bind_field(ctx, term, &first.ty, first.pat, expected, &mut inner)
 }
 
 /// The catch-all: elaborated once, with its name a transparent binding equal
@@ -740,8 +1059,9 @@ fn open_nested(
 fn catch_all(ctx: &mut Ctx, shape: &Shape<'_>, case: &Case, rest: Rest<'_, '_>) -> Elab<TermId> {
     let here = ctx.locals_len();
     let made: Elab<_> = (|ctx: &mut Ctx| {
+        let (pat, as_name) = without_as(ctx, case.pat);
         let ty = ctx.quote(&shape.subject.ty)?;
-        let name = match ctx.pat(case.pat) {
+        let name = match ctx.pat(pat) {
             Pat::Name(found) => {
                 let name = ctx.name(found.sym);
                 ctx.push_defined(
@@ -762,15 +1082,20 @@ fn catch_all(ctx: &mut Ctx, shape: &Shape<'_>, case: &Case, rest: Rest<'_, '_>) 
                     shape.subject.ty.clone(),
                     shape.inner_value.clone(),
                 );
-                opened::bind_path(ctx, case.pat, level)?;
+                opened::bind_path(ctx, pat, level)?;
                 Some(name)
             }
             _ => None,
         };
+        // `_ as name` and `other as name` name the scrutinee as it is.
+        let named = match as_name {
+            Some(found) => Some(bind_as(ctx, found, &shape.subject.ty, &shape.inner_value)?),
+            None => None,
+        };
         let known = shape.inner_value.clone();
         let expected = shape.expected(ctx, &known)?;
-        let body = body_of(ctx, case, &expected, rest)?;
-        Ok((name, ty, body))
+        let body = body_of(ctx, shape, case, &expected, rest)?;
+        Ok((name, ty, close_as(ctx, named, body)))
     })(ctx);
     ctx.truncate_locals(here);
     let (name, ty, body) = made?;
@@ -805,13 +1130,14 @@ fn tuple(
         return Err(no_branch_for_tuple(ctx, at));
     };
     if let Some(second) = cases.get(1) {
-        return Err(unreachable(ctx, cases, second.pat, 0, None));
+        return Err(unreachable(ctx, cases, second.pat, 0));
     }
     let binders = match ctx.cx().store().telescope(closure.telescope) {
         Some(found) => found.to_vec(),
         None => return Err(ElabError::Core(CoreError::BadId)),
     };
-    let (branches, default) = match ctx.pat(case.pat) {
+    let (pat, _) = without_as(ctx, case.pat);
+    let (branches, default) = match ctx.pat(pat) {
         // A catch-all takes the tuple as it is and binds no field, and a path
         // rebinds a field of another record with it (`lang.md` 2.10).
         Pat::Wildcard | Pat::Name(_) | Pat::Path { .. } => {
@@ -821,12 +1147,10 @@ fn tuple(
             let made = tuple_branch(ctx, shape, closure, &binders, case, fields, &mut *rest)?;
             (vec![made], None)
         }
-        Pat::Ctor { .. } => {
-            return Err(not_this_pattern(ctx, case.pat, "a constructor pattern"));
-        }
-        Pat::As { .. } => return Err(as_pattern(ctx, case.pat)),
+        Pat::Ctor { name, .. } => return Err(no_constructor_of_a_tuple(ctx, name)),
+        Pat::As { .. } => return Err(as_on_as(ctx, pat)),
         Pat::Error => {
-            let origin = ctx.origin_of_pat(case.pat);
+            let origin = ctx.origin_of_pat(pat);
             let loc = ctx.loc(origin);
             return Err(ElabError::not_built_yet(loc, "this pattern"));
         }
@@ -857,6 +1181,7 @@ fn tuple_branch(
     let here = ctx.locals_len();
     let defs = ctx.cx().def_count();
     let made: Elab<_> = (|ctx: &mut Ctx| {
+        let (pat, as_name) = without_as(ctx, case.pat);
         let written = ctx
             .ast()
             .map_or(Vec::new(), |ast| ast.field_pats(pats).to_vec());
@@ -865,18 +1190,22 @@ fn tuple_branch(
             binders,
             closure.env.clone(),
             &written,
-            case.pat,
-            "this pattern",
+            pat,
+            Shown::Tuple,
         )?;
         let ty = shape.subject.ty.clone();
         let fields: Rc<[Value]> = opened.values.clone().into();
         let applied = Value::Tuple(Lazy::ready(ty), fields);
-        let known = define_scrutinee(ctx, shape, applied);
+        let known = define_scrutinee(ctx, shape, applied.clone());
         let expected = shape.expected(ctx, &known)?;
+        let named = match as_name {
+            Some(name) => Some(bind_as(ctx, name, &shape.subject.ty, &applied)?),
+            None => None,
+        };
         let body = open_nested(ctx, &opened.nested, &expected, &mut |ctx| {
-            body_of(ctx, case, &expected, &mut *rest)
+            body_of(ctx, shape, case, &expected, &mut *rest)
         })?;
-        Ok((opened.names, body))
+        Ok((opened.names, close_as(ctx, named, body)))
     })(ctx);
     ctx.cx_mut().truncate_defs(defs);
     ctx.truncate_locals(here);
@@ -898,11 +1227,20 @@ fn tuple_branch(
 enum Kind {
     /// A constructor of the matched type.
     Ctor(CtorId),
-    /// A bare name that is no constructor, or `_`: it takes the scrutinee as
-    /// it is (`lang.md` 2.6).
+    /// A bare name, a path or `_`: it takes the scrutinee as it is
+    /// (`lang.md` 2.6).
     CatchAll,
     /// A tuple pattern.
     Tuple,
+}
+
+/// The pattern an `as` stands on, and the name it gives the whole value. A
+/// pattern with no `as` is its own.
+fn without_as(ctx: &Ctx, pat: PatId) -> (PatId, Option<Ident>) {
+    match ctx.pat(pat) {
+        Pat::As { pat: inner, name } => (inner, Some(name)),
+        _ => (pat, None),
+    }
 }
 
 /// What a branch of a `match` on an inductive type matches.
@@ -918,7 +1256,7 @@ fn kind(ctx: &mut Ctx, pat: PatId, type_con: TypeConId) -> Elab<Kind> {
             None => Err(no_such_constructor(ctx, type_con, name)),
         },
         Pat::Tuple(_) => Ok(Kind::Tuple),
-        Pat::As { .. } => Err(as_pattern(ctx, pat)),
+        Pat::As { .. } => Err(as_on_as(ctx, pat)),
         // A path takes the whole value, as a variable does, and rebinds a
         // field of another record with it (`lang.md` 2.10).
         Pat::Path { .. } => Ok(Kind::CatchAll),
@@ -933,11 +1271,19 @@ fn kind(ctx: &mut Ctx, pat: PatId, type_con: TypeConId) -> Elab<Kind> {
     }
 }
 
-/// LUS9001 for `pattern as name`, which the checker does not bind yet.
-pub(crate) fn as_pattern(ctx: &mut Ctx, pat: PatId) -> ElabError {
+/// LUS2020: `as` on a pattern that already has one. One `as` stands on a
+/// pattern (`lang.md` 2.6).
+fn as_on_as(ctx: &mut Ctx, pat: PatId) -> ElabError {
     let origin = ctx.origin_of_pat(pat);
     let loc = ctx.loc(origin);
-    ElabError::not_implemented(loc, "`as` on a pattern", "E3a")
+    ElabError::of(
+        Diagnostic::new(
+            codes::ENTRY_NOT_WRITTEN_AS_ASKED,
+            loc,
+            "one `as` stands on a pattern: name the value once",
+        )
+        .with_data("rule", Data::str("one `as` on a pattern")),
+    )
 }
 
 /// The constructor of that name of that type, when it is visible here
@@ -971,20 +1317,28 @@ struct Opened {
     nested: Vec<Nested>,
 }
 
+/// What the entries of a pattern belong to, for the messages.
+#[derive(Clone, Copy)]
+enum Shown {
+    /// A constructor.
+    Ctor(CtorId),
+    /// A tuple.
+    Tuple,
+}
+
 /// Brings the fields of a constructor or of a tuple into scope as `Bound`
-/// locals, matched to the telescope as lambda parameters are: a
-/// plain pattern to the next explicit binder, `name: pattern` to the implicit
-/// binder of that name, and an implicit binder the pattern leaves out bound
-/// without a surface name.
+/// locals, matched to the telescope by [`match_fields`]. A field the pattern
+/// leaves out is still bound, to a local no name of the source reaches: it
+/// stays in the value (`lang.md` 2.6).
 fn open_fields(
     ctx: &mut Ctx,
     binders: &[Binder],
     outer: Env,
     written: &[FieldPat],
     pat: PatId,
-    what: &str,
+    shown: Shown,
 ) -> Elab<Opened> {
-    let slots = match_fields(ctx, binders, written, pat, what)?;
+    let slots = match_fields(ctx, binders, written, pat, shown)?;
     let mut env = outer;
     let mut values = Vec::with_capacity(binders.len());
     let mut names = Vec::with_capacity(binders.len());
@@ -994,10 +1348,8 @@ fn open_fields(
         let ty = ctx.eval_in(&env, binder.ty)?;
         let found = slots.get(at).copied().flatten();
         let bound = match found {
-            Some(field) => field_name(ctx, field)?,
-            // An implicit field the pattern leaves out is still bound,
-            // without a surface name.
-            None => BoundAs::Variable(None, binder.name),
+            Some(pat) => field_name(ctx, pat),
+            None => BoundAs::Variable(None, ctx.no_name()),
         };
         let (sym, name) = match bound {
             BoundAs::Variable(sym, name) => (sym, name),
@@ -1046,80 +1398,148 @@ enum BoundAs {
     Nested(PatId),
 }
 
-/// What a field pattern does: a bare name binds the field, and any other
-/// pattern but a path takes it apart (`lang.md` 2.6).
-fn field_name(ctx: &mut Ctx, field: FieldPat) -> Elab<BoundAs> {
-    match ctx.pat(field.pat) {
-        Pat::Wildcard => Ok(BoundAs::Variable(None, ctx.no_name())),
-        // A bare name is a variable, never a constructor (`lang.md` 2.1).
+/// What a field pattern does: a bare name binds the field, `_` binds it to a
+/// local no name reaches, and any other pattern but a path takes it apart
+/// (`lang.md` 2.6).
+fn field_name(ctx: &mut Ctx, pat: PatId) -> BoundAs {
+    match ctx.pat(pat) {
+        Pat::Wildcard => BoundAs::Variable(None, ctx.no_name()),
         Pat::Name(name) => {
             let text = ctx.name(name.sym);
-            Ok(BoundAs::Variable(Some(name.sym), text))
+            BoundAs::Variable(Some(name.sym), text)
         }
-        Pat::Path { .. } => Ok(BoundAs::Rebind(field.pat)),
-        _ => Ok(BoundAs::Nested(field.pat)),
+        Pat::Path { .. } => BoundAs::Rebind(pat),
+        _ => BoundAs::Nested(pat),
     }
 }
 
-/// Matches the fields of a pattern to a telescope, as call arguments match
-/// the arguments of a call: the names first (LUS2009), then the count of the
-/// plain ones (LUS2008).
+/// Whether a binder is one a pattern has to write: a positional field of an
+/// erased value.
+fn must_be_written(binder: &Binder) -> bool {
+    binder.role == Role::Positional
+}
+
+/// Whether a field is taken by its name in a pattern: a runtime field, and an
+/// implicit or defaulted one.
+fn by_name(binder: &Binder) -> bool {
+    binder.role != Role::Positional
+}
+
+/// Matches the entries of a pattern to the fields of a telescope, by the
+/// roles of the fields (`lang.md` 2.6): the pattern that each field takes,
+/// or `None` for a field left out.
 ///
-/// `call::match_arguments` does this for arguments, which are expressions it
-/// checks against the binder's type. A pattern binds instead of checking, so
-/// this is the same walk over `FieldPat`s and nothing more.
+/// On a runtime value every entry names its field, `name = pattern` or the
+/// bare `name`; the named fields come first and the implicit ones after, each
+/// in the order of the declaration, and any may be left out. On an erased
+/// value the positional fields take a pattern each, in order, and an implicit
+/// one is left out or written `name = pattern` after them.
 fn match_fields(
     ctx: &mut Ctx,
     binders: &[Binder],
     written: &[FieldPat],
     pat: PatId,
-    what: &str,
-) -> Elab<Vec<Option<FieldPat>>> {
-    let mut named: Vec<Option<FieldPat>> = vec![None; binders.len()];
-    let mut plain: Vec<FieldPat> = Vec::new();
+    shown: Shown,
+) -> Elab<Vec<Option<PatId>>> {
+    let alone = written.len() == 1 && matches!(ctx.pat(pat), Pat::Tuple(_));
+    // A value of a runtime type names its fields; an erased one takes them by
+    // position (`lang.md` 2.6).
+    let runtime = binders.iter().any(|binder| binder.role == Role::Named);
+    let mut slots: Vec<Option<PatId>> = vec![None; binders.len()];
+    let mut positional = binders
+        .iter()
+        .enumerate()
+        .filter(|(_, binder)| must_be_written(binder))
+        .map(|(at, _)| at);
+    let wanted = binders
+        .iter()
+        .filter(|binder| must_be_written(binder))
+        .count();
+    let mut plain = 0usize;
+    // The last field an entry took, to check the order.
+    let mut last: Option<usize> = None;
     for field in written {
-        let Some(name) = field.name else {
-            plain.push(*field);
+        let entry = match (field.name, ctx.pat(field.pat)) {
+            (Some(label), _) => Some((label, field.pat)),
+            // The bare `name` is the pun on the field of that name.
+            (None, Pat::Name(name)) if runtime => Some((name, field.pat)),
+            (None, _) if runtime => return Err(needs_a_name(ctx, field.pat)),
+            (None, _) => None,
+        };
+        let Some((label, inner)) = entry else {
+            // An entry with no name takes the next positional field.
+            plain = plain.saturating_add(1);
+            if let Some(at) = last
+                && binders.get(at).is_some_and(by_name)
+            {
+                return Err(positional_after_name(ctx, field.pat, binders, at));
+            }
+            // With no positional field left the entry is one too many,
+            // which the count below reports.
+            if let Some(at) = positional.next() {
+                if let Some(slot) = slots.get_mut(at) {
+                    *slot = Some(field.pat);
+                }
+                last = Some(at);
+            }
             continue;
         };
-        let wanted = ctx.name(name.sym);
-        let at = binders
-            .iter()
-            .position(|binder| binder.implicit && binder.name == wanted);
-        let Some(at) = at else {
-            return Err(no_implicit(ctx, name, binders));
+        let text = ctx.name(label.sym);
+        let Some(at) = binders.iter().position(|binder| binder.name == text) else {
+            return Err(no_field(ctx, label, binders, shown));
         };
-        if named.get(at).copied().flatten().is_some() {
-            let text = ctx.text(name.sym).to_string();
-            let loc = ctx.loc_of_span(name.span);
-            return Err(ElabError::of(
-                Diagnostic::new(
-                    codes::NO_IMPLICIT_PARAMETER,
-                    loc,
-                    format!("`{text}` is given twice"),
-                )
-                .with_data("name", Data::str(text)),
-            ));
+        let Some(binder) = binders.get(at) else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        if !by_name(binder) {
+            return Err(by_position(ctx, label, shown));
         }
-        if let Some(slot) = named.get_mut(at) {
-            *slot = Some(*field);
+        if slots.get(at).copied().flatten().is_some() {
+            return Err(given_twice(ctx, label));
         }
+        if let Pat::Wildcard = ctx.pat(inner) {
+            return Err(leave_it_out(ctx, label, field.pat));
+        }
+        // On a runtime value the bare `name` binds a named field, and an
+        // implicit field takes `name = pattern` (`lang.md` 2.6).
+        let named = binder.role == Role::Named;
+        if field.name.is_none() && !named {
+            return Err(write_it_out(ctx, label));
+        }
+        if field.name.is_some()
+            && named
+            && let Pat::Name(bound) = ctx.pat(inner)
+            && bound.sym == label.sym
+            && !alone
+        {
+            return Err(write_the_name(ctx, label, bound));
+        }
+        if let Some(before) = last
+            && out_of_order(binders, before, at)
+        {
+            return Err(comes_before(ctx, label, binders, before, at));
+        }
+        if let Some(slot) = slots.get_mut(at) {
+            *slot = Some(inner);
+        }
+        last = Some(at);
     }
-    let explicit = binders.iter().filter(|binder| !binder.implicit).count();
-    if explicit != plain.len() {
-        return Err(wrong_count(ctx, pat, binders, plain.len(), what));
-    }
-    let mut next = plain.into_iter();
-    let mut slots = Vec::with_capacity(binders.len());
-    for (at, binder) in binders.iter().enumerate() {
-        let found = named.get(at).copied().flatten();
-        slots.push(match found {
-            Some(field) => Some(field),
-            None if binder.implicit => None,
-            None => next.next(),
-        });
+    if plain != wanted {
+        return Err(wrong_count(ctx, pat, binders, plain, shown));
     }
     Ok(slots)
+}
+
+/// Whether the field at `at` may not come after the one at `before`: the
+/// runtime fields come first and the implicit ones after, each group in the
+/// order of the declaration (`lang.md` 2.6).
+fn out_of_order(binders: &[Binder], before: usize, at: usize) -> bool {
+    let group = |at: usize| match binders.get(at).map(|binder| binder.role) {
+        Some(Role::Named) => 0,
+        Some(Role::Positional) => 0,
+        _ => 1,
+    };
+    (group(at), at) < (group(before), before)
 }
 
 // ---- what a scrutinee looks like --------------------------------------------
@@ -1136,15 +1556,6 @@ fn is_path(ctx: &Ctx, term: TermId, depth: u32) -> bool {
         Some(Term::Proj(base, ..)) => is_path(ctx, base, depth.saturating_add(1)),
         _ => false,
     }
-}
-
-/// An expression that has to be a type, at a level of its own.
-fn a_type(ctx: &mut Ctx, ty: ExprId) -> Elab<TermId> {
-    let level = ctx.fresh_level();
-    let was = ctx.set_position(Position::Erased);
-    let made = check(ctx, ty, &Value::Sort(level, SortClass::Any));
-    ctx.set_position(was);
-    made
 }
 
 // ---- the errors -------------------------------------------------------------
@@ -1198,36 +1609,11 @@ fn what_it_is(ty: &Value) -> &'static str {
     }
 }
 
-/// LUS2005: no rule of `lang.md` 2.6 fits the indices of a constructor.
-fn may_not_fit(
-    ctx: &mut Ctx,
-    ctor: CtorId,
-    left: String,
-    right: String,
-    origin: Origin,
-) -> ElabError {
-    let name = ctor_text(ctx, ctor);
-    let loc = ctx.loc(origin);
-    let equation = format!("`{left}` = `{right}`");
-    ElabError::of(
-        Diagnostic::new(
-            codes::Code(2005),
-            loc,
-            format!(
-                "the checker cannot decide whether `{name}` fits: no rule settles {equation}; \
-                 move the `match` into a helper function that takes the index as a parameter"
-            ),
-        )
-        .with_data("constructor", Data::str(name))
-        .with_data("equation", Data::str(equation)),
-    )
-}
-
 /// LUS2002: index unification met an unknown, so what it cannot decide is
 /// that unknown and not the constructor.
 ///
-/// It stands at the scrutinee, as LUS2005 would, and the two indices are the
-/// equation that waits on the unknown.
+/// It stands at the scrutinee, and the two indices are the equation that
+/// waits on the unknown.
 fn cannot_infer_index(
     ctx: &mut Ctx,
     meta: MetaId,
@@ -1262,12 +1648,12 @@ fn cannot_infer_index(
 fn no_branch(ctx: &mut Ctx, missing: &[CtorId], at: Origin) -> ElabError {
     let names: Vec<String> = missing.iter().map(|ctor| ctor_text(ctx, *ctor)).collect();
     let loc = ctx.loc(at);
-    let list = names.join("`, `");
+    let list = names.join("`, `.");
     ElabError::of(
         Diagnostic::new(
             codes::CONSTRUCTOR_HAS_NO_BRANCH,
             loc,
-            format!("`{list}` fits here and has no branch"),
+            format!("`.{list}` fits here and has no branch"),
         )
         .with_data(
             "constructors",
@@ -1290,36 +1676,21 @@ fn no_branch_for_tuple(ctx: &mut Ctx, at: Origin) -> ElabError {
 }
 
 /// LUS2003: a branch that can never be taken because an earlier one covers it
-/// (`lang.md` section 8).
-///
-/// `covered` is that earlier branch. The message says "is a variable here"
-/// only when its pattern is a bare name that the matched type has no
-/// constructor of, which is what makes a misspelt constructor harmless
-/// (`lang.md` 2.6); a second branch for a real constructor says that the
-/// first already covers it.
-fn unreachable(
-    ctx: &mut Ctx,
-    cases: &[Case],
-    pat: PatId,
-    covered: usize,
-    type_con: Option<TypeConId>,
-) -> ElabError {
+/// (`lang.md` section 8). `covered` is that earlier branch.
+fn unreachable(ctx: &mut Ctx, cases: &[Case], pat: PatId, covered: usize) -> ElabError {
     let origin = ctx.origin_of_pat(pat);
     let loc = ctx.loc(origin);
     let earlier = cases.get(covered).map(|case| case.pat);
-    let (text, variable) = match earlier {
-        Some(found) => pattern_text(ctx, found, type_con),
-        None => ("an earlier branch".to_string(), None),
+    let text = match earlier {
+        Some(found) => pattern_text(ctx, found),
+        None => "an earlier branch".to_string(),
     };
-    let message = match &variable {
-        Some(name) => format!(
-            "this branch can never be taken: `{name}` is a variable here, because the type has \
-             no constructor of that name, so the branch before it covers every case"
-        ),
-        None => format!("this branch can never be taken: `{text}` already covers it"),
-    };
-    let mut diagnostic = Diagnostic::new(codes::UNREACHABLE_BRANCH, loc, message)
-        .with_data("covered_by", Data::str(text.clone()));
+    let mut diagnostic = Diagnostic::new(
+        codes::UNREACHABLE_BRANCH,
+        loc,
+        format!("this branch can never be taken: `{text}` already covers it"),
+    )
+    .with_data("covered_by", Data::str(text.clone()));
     if let Some(found) = earlier {
         let at = ctx.origin_of_pat(found);
         let where_ = ctx.loc(at);
@@ -1365,21 +1736,14 @@ fn nothing_fits(ctx: &mut Ctx, pat: PatId) -> ElabError {
     )
 }
 
-/// The text of a pattern, and the name it binds when it is a bare name that
-/// the matched type has no constructor of. A tuple has no constructor names,
-/// so every bare name there is a variable.
-fn pattern_text(ctx: &Ctx, pat: PatId, type_con: Option<TypeConId>) -> (String, Option<String>) {
+/// The text of a pattern, as an error names the branch it heads.
+fn pattern_text(ctx: &Ctx, pat: PatId) -> String {
     match ctx.pat(pat) {
-        Pat::Wildcard => ("_".to_string(), None),
-        Pat::Name(name) => {
-            let text = ctx.text(name.sym).to_string();
-            let is_ctor = type_con.is_some_and(|owner| visible_ctor(ctx, owner, name).is_some());
-            let variable = if is_ctor { None } else { Some(text.clone()) };
-            (text, variable)
-        }
-        Pat::Ctor { name, .. } => (format!(".{}", ctx.text(name.sym)), None),
-        Pat::Tuple(_) => ("a tuple pattern".to_string(), None),
-        Pat::As { name, .. } => (format!("a pattern `as {}`", ctx.text(name.sym)), None),
+        Pat::Wildcard => "_".to_string(),
+        Pat::Name(name) => ctx.text(name.sym).to_string(),
+        Pat::Ctor { name, .. } => format!(".{}", ctx.text(name.sym)),
+        Pat::Tuple(_) => "a tuple pattern".to_string(),
+        Pat::As { name, .. } => format!("a pattern `as {}`", ctx.text(name.sym)),
         // A path names the field it rebinds, so the whole path is the pattern
         // and its head alone would name another value (`lang.md` 2.10).
         Pat::Path { base, steps } => {
@@ -1394,14 +1758,14 @@ fn pattern_text(ctx: &Ctx, pat: PatId, type_con: Option<TypeConId>) -> (String, 
                     Step::Index(_) => text.push_str("[..]"),
                 }
             }
-            (text, None)
+            text
         }
-        Pat::Error => ("an earlier branch".to_string(), None),
+        Pat::Error => "an earlier branch".to_string(),
     }
 }
 
-/// LUS1004: a pattern with fields whose name is no constructor of the matched
-/// type. Without fields it would be a variable (`lang.md` 2.6).
+/// LUS2024: a pattern `.name` that is no constructor of the matched type,
+/// with the constructors it has (`lang.md` 2.6).
 fn no_such_constructor(ctx: &mut Ctx, type_con: TypeConId, name: Ident) -> ElabError {
     let text = ctx.text(name.sym).to_string();
     let named = ctx
@@ -1410,22 +1774,27 @@ fn no_such_constructor(ctx: &mut Ctx, type_con: TypeConId, name: Ident) -> ElabE
         .type_con(type_con)
         .map(|decl| decl.name);
     let owner = named.map_or_else(|| "the type".to_string(), |name| ctx.text_of(name));
-    let mut candidates: Vec<String> = Vec::new();
-    if let Some(info) = ctx.type_info(type_con) {
-        for ctor in &info.ctors {
-            candidates.push(ctx.text(ctor.sym).to_string());
-        }
-    }
+    let candidates = crate::names::visible_ctors(ctx, type_con);
     let borrowed: Vec<&str> = candidates.iter().map(String::as_str).collect();
     let near = closest(&text, &borrowed);
+    let listed = candidates
+        .iter()
+        .map(|ctor| format!("`.{ctor}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let message = if candidates.is_empty() {
+        format!("`.{text}` is no constructor of `{owner}`, which has none")
+    } else {
+        format!("`.{text}` is no constructor of `{owner}`: it has {listed}")
+    };
     let loc = ctx.loc_of_span(name.span);
-    let mut diagnostic = Diagnostic::new(
-        codes::UNKNOWN_NAME,
-        loc,
-        format!("`{text}` is no constructor of `{owner}`"),
-    )
-    .with_data("name", Data::str(text))
-    .with_data("where", Data::str(owner));
+    let mut diagnostic = Diagnostic::new(codes::UNKNOWN_CONSTRUCTOR, loc, message)
+        .with_data("name", Data::str(text))
+        .with_data("expected", Data::str(owner))
+        .with_data(
+            "constructors",
+            Data::List(candidates.iter().cloned().map(Data::Str).collect()),
+        );
     if !near.is_empty() {
         diagnostic = diagnostic.with_data(
             "closest",
@@ -1433,6 +1802,21 @@ fn no_such_constructor(ctx: &mut Ctx, type_con: TypeConId, name: Ident) -> ElabE
         );
     }
     ElabError::of(diagnostic)
+}
+
+/// LUS2024: a constructor pattern on a tuple, which has no constructors.
+fn no_constructor_of_a_tuple(ctx: &mut Ctx, name: Ident) -> ElabError {
+    let text = ctx.text(name.sym).to_string();
+    let loc = ctx.loc_of_span(name.span);
+    ElabError::of(
+        Diagnostic::new(
+            codes::UNKNOWN_CONSTRUCTOR,
+            loc,
+            format!("`.{text}` takes apart a tuple, and a tuple type has no constructors"),
+        )
+        .with_data("name", Data::str(text))
+        .with_data("constructors", Data::List(Vec::new())),
+    )
 }
 
 /// LUS2001: a pattern of a shape the matched type cannot take.
@@ -1449,49 +1833,245 @@ fn not_this_pattern(ctx: &mut Ctx, pat: PatId, what: &str) -> ElabError {
     )
 }
 
-/// LUS2009: a field by name that names no implicit field.
-fn no_implicit(ctx: &Ctx, name: Ident, binders: &[Binder]) -> ElabError {
-    let implicit: Vec<Data> = binders
+/// LUS2026: a catch-all that covers exactly one constructor, with the pattern
+/// to write instead (`lang.md` 2.6).
+fn one_constructor(ctx: &mut Ctx, pat: PatId, ctor: CtorId) -> ElabError {
+    let origin = ctx.origin_of_pat(pat);
+    let loc = ctx.loc(origin);
+    let (inner, as_name) = without_as(ctx, pat);
+    let written = pattern_text(ctx, inner);
+    let fields = field_binders(ctx, ctor).unwrap_or_default();
+    let positional = fields
         .iter()
-        .filter(|binder| binder.implicit)
+        .filter(|binder| must_be_written(binder))
+        .count();
+    let mut pattern = format!(".{}", ctor_text(ctx, ctor));
+    if positional > 0 {
+        pattern.push('(');
+        pattern.push_str(&vec!["_"; positional].join(", "));
+        pattern.push(')');
+    }
+    let name = match (ctx.pat(inner), as_name) {
+        (_, Some(name)) => Some(ctx.text(name.sym).to_string()),
+        (Pat::Name(name), None) => Some(ctx.text(name.sym).to_string()),
+        _ => None,
+    };
+    let write = match name {
+        Some(name) => format!("{pattern} as {name}"),
+        None => pattern.clone(),
+    };
+    ElabError::of(
+        Diagnostic::new(
+            codes::CATCH_ALL_OF_ONE_CONSTRUCTOR,
+            loc,
+            format!(
+                "`{written}` covers only `.{}`; write `{write}`",
+                ctor_text(ctx, ctor)
+            ),
+        )
+        .with_data("catch_all", Data::str(written))
+        .with_data("constructor", Data::str(ctor_text(ctx, ctor)))
+        .with_data("write", Data::str(write)),
+    )
+}
+
+/// LUS2020 at an entry of a pattern, with the rule it breaks.
+fn entry_error(ctx: &mut Ctx, span: Span, message: String, rule: &str) -> ElabError {
+    let loc = ctx.loc_of_span(span);
+    ElabError::of(
+        Diagnostic::new(codes::ENTRY_NOT_WRITTEN_AS_ASKED, loc, message)
+            .with_data("rule", Data::str(rule)),
+    )
+}
+
+/// The span of a pattern as the source wrote it.
+fn pat_span(ctx: &Ctx, pat: PatId) -> Span {
+    ctx.ast()
+        .map_or_else(|| Span::empty(0), |ast| ast.pat_span(pat))
+}
+
+/// LUS2020: `.Yes()` where every field is left out: a pattern with no entry
+/// is written bare, as a value is (`lang.md` 2.6).
+fn write_bare(ctx: &mut Ctx, pat: PatId, name: Ident) -> ElabError {
+    let text = ctx.text(name.sym).to_string();
+    let span = pat_span(ctx, pat);
+    entry_error(
+        ctx,
+        span,
+        format!("a pattern with no entry is written bare: write `.{text}`"),
+        &format!("write `.{text}`"),
+    )
+}
+
+/// LUS2020: an entry on a runtime value with neither a name nor a pun.
+fn needs_a_name(ctx: &mut Ctx, pat: PatId) -> ElabError {
+    let span = pat_span(ctx, pat);
+    entry_error(
+        ctx,
+        span,
+        "a runtime field is taken by its name: write `name = pattern`, or leave it out".to_string(),
+        "missing `name = ...`",
+    )
+}
+
+/// LUS2020: a positional entry after one given by name. The implicit fields
+/// come after the positional ones.
+fn positional_after_name(ctx: &mut Ctx, pat: PatId, binders: &[Binder], at: usize) -> ElabError {
+    let span = pat_span(ctx, pat);
+    let named = binders
+        .get(at)
+        .map_or_else(String::new, |binder| ctx.text_of(binder.name));
+    entry_error(
+        ctx,
+        span,
+        format!("`{named}` is implicit; write it after the fields taken by position"),
+        &format!("`{named}` is implicit; write it after the positional fields"),
+    )
+}
+
+/// LUS2009: an entry that names no field of what is matched.
+fn no_field(ctx: &mut Ctx, label: Ident, binders: &[Binder], shown: Shown) -> ElabError {
+    let fields: Vec<Data> = binders
+        .iter()
         .map(|binder| Data::Str(ctx.text_of(binder.name)))
         .collect();
-    let text = ctx.text(name.sym);
-    let loc = ctx.loc_of_span(name.span);
+    let text = ctx.text(label.sym).to_string();
+    let what = match shown {
+        Shown::Ctor(ctor) => format!("`.{}`", ctor_text(ctx, ctor)),
+        Shown::Tuple => "this tuple".to_string(),
+    };
+    let loc = ctx.loc_of_span(label.span);
     ElabError::of(
         Diagnostic::new(
             codes::NO_IMPLICIT_PARAMETER,
             loc,
-            format!("`{text}` is no implicit field of what is matched"),
+            format!("`{text}` is not a field of {what}"),
         )
         .with_data("name", Data::str(text))
-        .with_data("implicit", Data::List(implicit)),
+        .with_data("fields", Data::List(fields)),
     )
 }
 
-/// LUS2008: too few or too many fields in a pattern.
+/// LUS2020: a field of an erased value given by name that is taken by
+/// position.
+fn by_position(ctx: &mut Ctx, label: Ident, shown: Shown) -> ElabError {
+    let text = ctx.text(label.sym).to_string();
+    let what = match shown {
+        Shown::Ctor(ctor) => format!("`.{}`", ctor_text(ctx, ctor)),
+        Shown::Tuple => "this tuple".to_string(),
+    };
+    entry_error(
+        ctx,
+        label.span,
+        format!("{what} takes `{text}` by position: write the pattern alone, in its place"),
+        &format!("{what} takes its fields by position"),
+    )
+}
+
+/// LUS2009: one field given twice.
+fn given_twice(ctx: &mut Ctx, label: Ident) -> ElabError {
+    let text = ctx.text(label.sym).to_string();
+    let loc = ctx.loc_of_span(label.span);
+    ElabError::of(
+        Diagnostic::new(
+            codes::NO_IMPLICIT_PARAMETER,
+            loc,
+            format!("`{text}` is given twice"),
+        )
+        .with_data("name", Data::str(text)),
+    )
+}
+
+/// LUS2020: `name = _`, which binds nothing: the field is left out.
+fn leave_it_out(ctx: &mut Ctx, label: Ident, pat: PatId) -> ElabError {
+    let text = ctx.text(label.sym).to_string();
+    let span = label.span.join(pat_span(ctx, pat));
+    entry_error(
+        ctx,
+        span,
+        format!("`{text} = _` binds nothing: leave it out"),
+        "leave it out",
+    )
+}
+
+/// LUS2020: `name = name`, which the pun says once.
+fn write_the_name(ctx: &mut Ctx, label: Ident, bound: Ident) -> ElabError {
+    let text = ctx.text(label.sym).to_string();
+    entry_error(
+        ctx,
+        label.span.join(bound.span),
+        format!("`{text} = {text}` names the field twice: write `{text}`"),
+        &format!("write `{text}`"),
+    )
+}
+
+/// LUS2020: the bare `name` on an implicit field, which is written
+/// `name = pattern` or left out.
+fn write_it_out(ctx: &mut Ctx, label: Ident) -> ElabError {
+    let text = ctx.text(label.sym).to_string();
+    entry_error(
+        ctx,
+        label.span,
+        format!("`{text}` is implicit: write `{text} = {text}`, or leave it out"),
+        &format!("write `{text} = {text}`"),
+    )
+}
+
+/// LUS2020: an entry out of the order of the declaration.
+fn comes_before(
+    ctx: &mut Ctx,
+    label: Ident,
+    binders: &[Binder],
+    before: usize,
+    at: usize,
+) -> ElabError {
+    let this = binders
+        .get(at)
+        .map_or_else(String::new, |binder| ctx.text_of(binder.name));
+    let other = binders
+        .get(before)
+        .map_or_else(String::new, |binder| ctx.text_of(binder.name));
+    let later_is_implicit = binders
+        .get(before)
+        .is_some_and(|binder| !matches!(binder.role, Role::Named | Role::Positional));
+    let at_is_named = binders
+        .get(at)
+        .is_some_and(|binder| matches!(binder.role, Role::Named | Role::Positional));
+    let rule = if later_is_implicit && at_is_named {
+        format!("`{other}` is erased; write it after `{this}`")
+    } else {
+        format!("`{this}` comes before `{other}`")
+    };
+    entry_error(ctx, label.span, rule.clone(), &rule)
+}
+
+/// LUS2008: too few or too many fields taken by position.
 fn wrong_count(
     ctx: &mut Ctx,
     pat: PatId,
     binders: &[Binder],
     found: usize,
-    what: &str,
+    shown: Shown,
 ) -> ElabError {
-    let explicit: Vec<Data> = binders
+    let positional: Vec<Data> = binders
         .iter()
-        .filter(|binder| !binder.implicit)
+        .filter(|binder| must_be_written(binder))
         .map(|binder| Data::Str(ctx.text_of(binder.name)))
         .collect();
-    let wanted = crate::error::counted(explicit.len(), "field");
+    let wanted = crate::error::counted(positional.len(), "field");
+    let what = match shown {
+        Shown::Ctor(ctor) => format!("`.{}`", ctor_text(ctx, ctor)),
+        Shown::Tuple => "this tuple".to_string(),
+    };
     let origin = ctx.origin_of_pat(pat);
     let loc = ctx.loc(origin);
     ElabError::of(
         Diagnostic::new(
             codes::WRONG_NUMBER_OF_ARGUMENTS,
             loc,
-            format!("{what} takes {wanted} and got {found}"),
+            format!("{what} takes {wanted} by position and got {found}"),
         )
-        .with_data("parameters", Data::List(explicit))
+        .with_data("parameters", Data::List(positional))
         .with_data("found", Data::str(found.to_string())),
     )
 }

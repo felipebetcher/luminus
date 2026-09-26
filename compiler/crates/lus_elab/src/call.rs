@@ -88,22 +88,11 @@ fn call(
     // nothing else (`lang.md` 2.3).
     if let Expr::Ctor(name) = ctx.expr(callee) {
         let Some(expected) = expected else {
-            return Err(ElabError::cannot_infer(
-                ctx.expr_loc(callee),
-                "a constructor takes its type from where it is used",
-            ));
+            return Err(crate::names::nothing_gives_its_type(ctx, name));
         };
         let Some(ctor) = constructor_of(ctx, expected, name.sym)? else {
             return Err(crate::names::no_constructor(ctx, name, expected));
         };
-        let term = inductive::check_constructor(ctx, expr, ctor, args, expected)?;
-        return Ok((term, expected.clone()));
-    }
-    // A bare name that the expected type makes a constructor.
-    if let Expr::Name(name) = ctx.expr(callee)
-        && let Some(expected) = expected
-        && let Some(ctor) = constructor_of(ctx, expected, name.sym)?
-    {
         let term = inductive::check_constructor(ctx, expr, ctor, args, expected)?;
         return Ok((term, expected.clone()));
     }

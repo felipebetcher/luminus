@@ -320,10 +320,7 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
             scrutinee,
             branches,
         } => matching::infer_match(ctx, expr, scrutinee, branches),
-        Expr::Ctor(_) => Err(ElabError::cannot_infer(
-            ctx.expr_loc(expr),
-            "a constructor takes its type from where it is used",
-        )),
+        Expr::Ctor(name) => Err(names::nothing_gives_its_type(ctx, name)),
         // A mark before `Type`, `type`, `function` or a tuple type is part of
         // that type; anywhere else it stands inside a larger type, since the
         // head of a binder's type reads its own (`lang.md` 1.2 and 4.6).
@@ -423,21 +420,11 @@ fn check_number(ctx: &mut Ctx, expr: ExprId, digits: Symbol, expected: &Value) -
     }
 }
 
-/// A name in `check`: the expected type may make it a constructor
-/// (`lang.md` 2.3).
+/// A name in `check`. A bare name is never a constructor (`lang.md` 2.3).
 fn check_name(ctx: &mut Ctx, expr: ExprId, name: Ident, expected: &Value) -> Elab<TermId> {
-    let resolved = names::resolve(ctx, name, Some(expected))?;
-    if let Resolved::Ctor(ctor) = resolved {
-        return inductive::check_constructor(
-            ctx,
-            expr,
-            ctor,
-            lus_syntax::ast::Range::EMPTY,
-            expected,
-        );
-    }
+    let resolved = names::resolve(ctx, name)?;
     let origin = ctx.origin_of_expr(expr);
-    let (term, found) = value_of(ctx, origin, name, resolved, Some(expected))?;
+    let (term, found) = value_of(ctx, origin, resolved, Some(expected))?;
     check_against(ctx, term, &found, expected, origin)
 }
 
@@ -482,9 +469,9 @@ fn infer_self(ctx: &mut Ctx, expr: ExprId, of_type: bool) -> Elab<(TermId, Value
 
 /// A name in `infer`.
 fn infer_name(ctx: &mut Ctx, expr: ExprId, name: Ident) -> Elab<(TermId, Value)> {
-    let resolved = names::resolve(ctx, name, None)?;
+    let resolved = names::resolve(ctx, name)?;
     let origin = ctx.origin_of_expr(expr);
-    value_of(ctx, origin, name, resolved, None)
+    value_of(ctx, origin, resolved, None)
 }
 
 /// The value a name stands for where no expression of the source holds it: the
@@ -500,9 +487,9 @@ pub fn value_of_bare_name(
     name: Ident,
     expected: Option<&Value>,
 ) -> Elab<(TermId, Value)> {
-    let resolved = names::resolve(ctx, name, None)?;
+    let resolved = names::resolve(ctx, name)?;
     let origin = ctx.origin_of_span(name.span);
-    value_of(ctx, origin, name, resolved, expected)
+    value_of(ctx, origin, resolved, expected)
 }
 
 /// The term and the type of a name that is not a constructor. `expected` is
@@ -511,7 +498,6 @@ pub fn value_of_bare_name(
 fn value_of(
     ctx: &mut Ctx,
     origin: Origin,
-    name: Ident,
     resolved: Resolved,
     expected: Option<&Value>,
 ) -> Elab<(TermId, Value)> {
@@ -521,16 +507,6 @@ fn value_of(
             let term = ctx.add(Term::Global(global), origin);
             let ty = global_type(ctx, global)?;
             Ok((term, ty))
-        }
-        // A constructor with no expected type never gets here: `names` reports
-        // it as LUS2004.
-        Resolved::Ctor(ctor) => {
-            let loc = ctx.loc_of_span(name.span);
-            let _ = ctor;
-            Err(ElabError::cannot_infer(
-                loc,
-                "a constructor takes its type from where it is used",
-            ))
         }
     }
 }
@@ -563,7 +539,7 @@ fn infer_path(ctx: &mut Ctx, expr: ExprId, base: ExprId, field: Ident) -> Elab<(
         let resolved = names::member(ctx, target, field)?;
         // A name of a module is a global, which no rebind reaches.
         let origin = ctx.origin_of_expr(expr);
-        return value_of(ctx, origin, field, resolved, None);
+        return value_of(ctx, origin, resolved, None);
     }
     path::infer_path(ctx, expr, base, field)
 }
@@ -583,7 +559,7 @@ fn check_path(
     let (term, found) = if let Some(target) = names::module_of(ctx, base)? {
         let resolved = names::member(ctx, target, field)?;
         let origin = ctx.origin_of_expr(expr);
-        value_of(ctx, origin, field, resolved, Some(expected))?
+        value_of(ctx, origin, resolved, Some(expected))?
     } else {
         path::check_path(ctx, expr, base, field, expected)?
     };
