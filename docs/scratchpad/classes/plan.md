@@ -374,6 +374,7 @@ LUS2007, LUS3004, LUS6003, LUS6007. New codes:
 | LUS4015 | a lend of something that is not a cell of the right kind: a call, a literal, an operator, a ghost, `ref ref`, `mut mut`, `mut` of a reader (`lends.md` L1) |
 | LUS4016 | the `U` of a `mut T -> U` does not fit the cell of `T` (L6) |
 | LUS5005 | cannot prove that it ends: what was tried, the counterexample, the two ways out (S5) |
+| LUS6008 | an instance erases a binder the generic body reads or matches on (`lang.md` 5) |
 | LUS9004 | `ref const` of anything but a string literal has no emitter yet |
 | LUS9005 | the evaluation of a `const` was cut short |
 | LUS9006 | the normalization of a content split more than eight times (`cells.md` C4) |
