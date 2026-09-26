@@ -14,6 +14,9 @@ to 3, with the deltas of section 1 below. Read that file first.
 the milestone files, briefs the agents, runs `compiler/check.sh` and the
 acceptance commands, reads every diff, and commits. Delta to rule 7 of
 the protocol's cycle: the commits of this round go on the branch `main`.
+Every commit subject, those of `docs(scratchpad)` commits included, speaks
+of the language and the code, never of a WP: the status table of section
+7 is where a WP is named.
 
 **An implementer** is an agent with one work package (WP). It is
 briefed with section 2 of the compiler protocol word for word, plus the
@@ -45,11 +48,17 @@ Every implementer also gets these rules, word for word:
     the multiplicity of a type; a "cell" is a binder with a size; a
     "lend" is a `ref` or a `mut`; a "key" is a `const` binder; a
     "twin" is the erased content of a cell. Use them in code and comments.
-12. A fixture that the WP cannot make pass yet goes into the `LATER`
-    list of its harness with the name of the WP that owes it. A `LATER`
-    list only shrinks after `c1.md` S4, and only the orchestrator edits
-    one, in the merge commit of the WP that owes the entries, from the
-    WP's report. No harness is deleted.
+12. A fixture or a test that the WP cannot make pass yet is ignored with
+    the reason written in the words of the language, never with the name
+    of a WP: `#[ignore = "waits for lends (lang.md 2.10)"]`, a `LATER`
+    list entry commented `// waits for the ending check`. The reason names
+    the feature the test needs, and the orchestrator maps it to the WP
+    that owes it through the milestone files. A `LATER` list only
+    shrinks after `c1.md` S4, and only the orchestrator edits one, in the
+    merge commit of the WP that owes the entries, from the WP's report.
+    No harness is deleted. No code, comment, test, fixture or commit
+    message names a WP, a wave or a milestone; the messages of LUS9001
+    say what is not built in the same words.
 13. Every rule cited in a comment is cited as `lang.md` section and, when
     the text of `lang.md` is not written yet, as the rule of the
     proposal file, `cells.md C4`, which the orchestrator replaces by the
@@ -433,7 +442,7 @@ read. The milestone files are written now, so no gate waits on a wave.
 
 ## 6. What every WP reports
 
-What it built, what it tested, the `LATER` names it removed, anything the
+What it built, what it tested, the ignored tests it makes pass, anything the
 milestone file got wrong, and every place it was unsure. The orchestrator
 records the WP's state in section 7 with its commit.
 
