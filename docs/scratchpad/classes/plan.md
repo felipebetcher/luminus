@@ -458,6 +458,7 @@ records the WP's state in section 7 with its commit.
 | E3a | reviewed; the old tests respelled; fixes owed by E3a-c (refinement of a name or a path, `Type.name`, an unused `as`, a left-out field by path, runtime by the class of the matched type, defaulted fields in patterns, a name twice, abstraction under binders, messages); the source prelude's `Zero`/`Succ`/`Acc`/`Uninit`/`Init` are not found by `builtins()` (lowercase names): E1a-b |
 | E2 | committed in part (the matcher on roles, defaults at the call, C3's cycles, loop states); the rest owed by E2b |
 | K2b | committed, in review |
+| E3a-c K5 K7 H1 | running |
 | E1a | reviewed, fixes owed by E1a-b (findability through declared formers only, Self in a field function type, fits everywhere, `1 ref T`, tuple marks, binding marks, the 68 old tests respelled); LUS3001 at `cell_at_update_other` is E3b's; the printer still prints the shim mark before the binder name (E1b moves it onto the type and re-blesses); `1 T` with `T: Type` is accepted as `Once`; `0` on a class-`0` type is accepted; a default that is a form with no type of its own is checked against the binder's type; `lus check` on the tree: 26 LUS9001 (15 ME1b, 7 E1b, 4 ME1a), 40 LUS4003, 13 LUS4001, 4 LUS2008, 2 LUS2009, 2 LUS2001, 1 LUS3001 |
 | D8 | 44 findings, fixed by D9 |
 | K1 | done; `GlobalKind::Axiom` stays until K2b; tuple classes convert like `PiClass`; defaults are evaluated when a telescope opens (E1a to keep in mind); the kernel and the backend ignore `PiClass` until K3 and B2 |
