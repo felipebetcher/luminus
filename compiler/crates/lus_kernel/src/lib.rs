@@ -108,14 +108,17 @@ pub enum Why {
     /// A `match` at runtime takes apart an erased value, and rule 5 of
     /// `lang.md` 1.3 does not allow it.
     ErasedMatch,
-    /// The table calls a definition erased when the class of its type says it
-    /// runs, or the other way round, or calls erased a definition that may
-    /// not end (`lang.md` 1.2, 2.8).
+    /// The table of erased definitions does not follow the type: it calls
+    /// erased a definition whose type says it runs or that may not end, or it
+    /// says a definition runs whose type says it is erased (a result of class
+    /// `0` or a type, or a `0 function`) and that ends (`lang.md` 1.2, 2.8).
     Erased,
     /// A class written in the core does not fit the type it stands on: `1 T`
-    /// on a type that is not copyable, `* type` over an owned field, a type
-    /// given for `c Type` that is not of class `c`, or a function type said
-    /// to run with no `mut` parameter (`lang.md` 1.2, 1.3, 2.4, 2.5).
+    /// on a type of class `0` or `1`, `* type` over an owned field, a tuple
+    /// type written other than `0`, a type given for `c Type` that is not of
+    /// class `c` (the body of a lambda included), a `Ptr` into static memory
+    /// over a content that is not copyable, or a function type said to run
+    /// with no `mut` parameter (`lang.md` 1.2, 1.3, 2.4, 2.5, 2.10, 2.13).
     Class,
     /// A lambda or a local function mentions at runtime a variable of class
     /// `1` or `*` bound outside it (`lang.md` 2.5).

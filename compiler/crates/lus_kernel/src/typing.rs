@@ -186,7 +186,12 @@ fn type_of_term(
         Term::Lam(telescope, body) => lam_type(kernel, cx, telescope, body, at),
         Term::App(fun, args) => app_type(kernel, cx, fun, args, at),
         Term::Let(id) => let_type(kernel, cx, id, at),
-        Term::TupleTy(telescope, _) => {
+        Term::TupleTy(telescope, written) => {
+            // The only class a mark may state on a tuple type is `0`
+            // (`lang.md` 2.13).
+            if written.is_some_and(|class| class != Class::Zero) {
+                return Err(kernel.refuse(at, Why::Class));
+            }
             // The self name binds nothing in the core: a field that names an
             // earlier one through it is that field's variable (`lang.md`
             // 2.13), so the telescope is an ordinary one.
@@ -232,17 +237,83 @@ pub fn check(
     if !fits(kernel, cx.depth(), &found, expected, at)? {
         return Err(kernel.refuse(at, Why::Mismatch));
     }
+    class_fits(kernel, cx, term, expected)
+}
+
+/// Checks the class of a type given where a sort with a class is expected
+/// (`lang.md` 1.3, rule 2; 1.4): `term`, already of type `expected`, is of
+/// class `c` when `c Type` is expected. A function written in place is
+/// checked so on its body, against the result the expected function type
+/// asks for: a lambda whose expected result is `0 Type` gives a type of class
+/// `0`. Conversion compares sorts by level alone, so this is the only place
+/// the class is read.
+fn class_fits(
+    kernel: &mut Kernel,
+    cx: &Context,
+    term: TermId,
+    expected: &Value,
+) -> Result<(), Refusal> {
+    let at = place(kernel, term);
+    enter(kernel, at)?;
+    let fitted = class_fits_step(kernel, cx, term, expected, at);
+    leave(kernel);
+    fitted
+}
+
+fn class_fits_step(
+    kernel: &mut Kernel,
+    cx: &Context,
+    term: TermId,
+    expected: &Value,
+    at: Origin,
+) -> Result<(), Refusal> {
     let expected = whnf(kernel, expected)?;
-    if let ValueKind::Sort(_, sort) = expected.kind()
-        && *sort != SortClass::Any
-    {
-        let given = eval(kernel, cx.env(), term)?;
-        let class = class::class_of(kernel, cx, &given)?;
-        if !class::fits(class, *sort) {
-            return Err(kernel.refuse(at, Why::Class));
+    match expected.kind() {
+        ValueKind::Sort(_, sort) if *sort != SortClass::Any => {
+            let given = eval(kernel, cx.env(), term)?;
+            let class = class::class_of(kernel, cx, &given)?;
+            if !class::fits(class, *sort) {
+                return Err(kernel.refuse(at, Why::Class));
+            }
+            Ok(())
         }
+        ValueKind::Pi(_, closure, _) => {
+            let store = kernel.store;
+            let (telescope, fix, body) = match store.term(term) {
+                Some(Term::Lam(telescope, body)) => (telescope, None, body),
+                Some(Term::Fix(id)) => match store.fix_data(id) {
+                    Some(data) if data.kind == FixKind::Function => {
+                        (data.telescope, Some(id), data.body)
+                    }
+                    _ => return Ok(()),
+                },
+                _ => return Ok(()),
+            };
+            let own = Telescope::of_term(cx.env().clone(), telescope);
+            let (mut inner, vars) = class::open_binders(kernel, cx, &own)?;
+            let result = open(kernel, closure, &vars, at)?;
+            if let Some(id) = fix {
+                // The body of a local function stands under its own name too.
+                let Some(data) = store.fix_data(id) else {
+                    return Err(kernel.refuse(at, Why::Malformed));
+                };
+                let itself = Value::new(ValueKind::Pi(
+                    own.clone(),
+                    Closure::Term {
+                        env: cx.env().clone(),
+                        term: data.result,
+                    },
+                    PiClass::Computed,
+                ));
+                inner = inner.push(Local {
+                    ty: itself,
+                    definition: None,
+                });
+            }
+            class_fits(kernel, &inner, body, &result)
+        }
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// The type of a function written in place, a lambda or a local function,
@@ -556,9 +627,13 @@ fn let_type(kernel: &mut Kernel, cx: &Context, id: LetId, at: Origin) -> Result<
     type_of(kernel, &inner, data.body)
 }
 
-/// The scale the value of a binding stands at: the class of the binding, or
-/// `1` when the value may not end, since such a binding runs where it is
-/// written whatever its class (`lang.md` 1.2, 2.8).
+/// The scale the value of a binding is counted at (`lang.md` 2.7). The value
+/// runs once and is counted once, and its result belongs to the binder, used
+/// at the binder's class. A variable, a path, a lambda or a local function
+/// as the value is no computation: it flows into the binder, and is counted
+/// at the binder's class. A binding of class `0` does not run, so its value
+/// stands in an erased position, unless the value may not end: such a
+/// binding runs where it is written whatever its class (1.2, 2.8).
 pub fn binding_scale(
     kernel: &mut Kernel,
     cx: &Context,
@@ -567,16 +642,43 @@ pub fn binding_scale(
     value: TermId,
 ) -> Result<Class, Refusal> {
     let class = class::counting(kernel, cx, written, ty)?;
-    if class == Class::Zero && may_not_end(kernel, value) {
-        return Ok(Class::One);
+    if class == Class::Zero {
+        return Ok(if may_not_end(kernel, value) {
+            Class::One
+        } else {
+            Class::Zero
+        });
     }
-    Ok(class)
+    Ok(if flows_in(kernel, value) {
+        class
+    } else {
+        Class::One
+    })
+}
+
+/// True when the value of a binding flows into the binder as it is: a
+/// variable, a path of one, a lambda or a local function (`lang.md` 2.7).
+fn flows_in(kernel: &Kernel, value: TermId) -> bool {
+    let store = kernel.store;
+    let mut current = value;
+    loop {
+        match store.term(current) {
+            Some(Term::Proj(base, _, _)) => current = base,
+            Some(Term::Var(_)) => return true,
+            Some(Term::Lam(..)) => return current == value,
+            Some(Term::Fix(id)) => {
+                return current == value
+                    && store.fix_data(id).map(|data| data.kind) == Some(FixKind::Function);
+            }
+            _ => return false,
+        }
+    }
 }
 
 /// True when a term holds an `unbounded` loop or mentions a definition that
 /// may not end (`lang.md` 2.8: a mention is enough). A term the store does
 /// not hold counts as one that may not end.
-fn may_not_end(kernel: &Kernel, term: TermId) -> bool {
+pub(crate) fn may_not_end(kernel: &Kernel, term: TermId) -> bool {
     let store = kernel.store;
     let table = &kernel.info.may_not_end;
     let mut todo = vec![term];

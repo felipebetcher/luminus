@@ -16,11 +16,11 @@ use lus_core::check::typing::{Locals, type_of as core_type_of};
 use lus_core::conv::{Conv, ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval as core_eval};
-use lus_core::ids::{CtorId, FixId, GlobalId, LetId, Lvl, Mark, Origin, TermId, TypeConId};
+use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{FixKind, Term, Unfold};
+use lus_core::term::{FixKind, PiClass, SortClass, Term, Unfold};
 use lus_core::testing::{Arm, Prelude};
 use lus_core::value::{Env as CoreEnv, Value as CoreValue};
 use lus_kernel::conv::conv;
@@ -76,27 +76,6 @@ const KNOWN: &[(&str, &str)] = &[
         "a_tuple_type",
         "the checker types it, the kernel refuses with Class",
     ),
-    // The table these programs give says the prelude's `add` runs, and its
-    // result is a `Nat`, of class `0` (`lang.md` 4.3), so it is erased
-    // (1.2). Checked at runtime as the table says, its `match` on a `Nat`
-    // looks at an erased value. The checker's pass runs on the other
-    // definition only. The kernel is right about the table it is given.
-    (
-        "a_runtime_mention_of_a_definition_that_runs",
-        "the checker accepts, the kernel refuses with ErasedMatch",
-    ),
-    (
-        "a_call_on_a_piece_of_the_parameter",
-        "the checker accepts, the kernel refuses with ErasedMatch",
-    ),
-    (
-        "an_unbounded_loop_in_the_table",
-        "the checker accepts, the kernel refuses with ErasedMatch",
-    ),
-    (
-        "a_type_as_the_result_of_a_function_in_its_own_field",
-        "the checker accepts, the kernel refuses with ErasedMatch",
-    ),
 ];
 
 // ---- the two checkers side by side -------------------------------------------
@@ -112,28 +91,20 @@ struct Run {
     scope: Vec<(TermId, Mark)>,
 }
 
-/// The answers the kernel reads that no test here gives: every binding at
-/// `*`, and the state of every loop at the mark of its binder.
-fn answers(cx: &Cx) -> CheckInfo {
-    let store = cx.store();
-    let mut info = CheckInfo::default();
-    while store
-        .let_data(LetId::new(info.let_marks.len() as u32))
-        .is_some()
-    {
-        info.let_marks.push(Mark::Many);
-    }
-    while let Some(fix) = store.fix_data(FixId::new(info.loop_marks.len() as u32)) {
-        let marks = match fix.kind {
-            FixKind::Function => Vec::new(),
-            FixKind::Loop => store
-                .telescope(fix.telescope)
-                .unwrap_or(&[])
-                .iter()
-                .map(|binder| binder.mark_shim())
-                .collect(),
-        };
-        info.loop_marks.push(marks);
+/// The answers of the checker the kernel reads here: the table of erased
+/// definitions and the one of what may not end, over every global. Every
+/// entry is `false`, but the one of the prelude's `add`, which returns a
+/// `Nat`, of class `0` (`lang.md` 4.3), and is erased (1.2). A test changes
+/// the entries of its own definitions.
+fn answers(cx: &Cx, add: GlobalId) -> CheckInfo {
+    let count = cx.signature().global_count() as usize;
+    let mut info = CheckInfo {
+        erased: vec![false; count],
+        may_not_end: vec![false; count],
+        ..CheckInfo::default()
+    };
+    if let Some(entry) = info.erased.get_mut(add.index() as usize) {
+        *entry = true;
     }
     info
 }
@@ -201,7 +172,7 @@ impl Run {
                 .unwrap_or_else(|error| panic!("the checker cannot quote: {error}"))),
             Err(error) => Err(error),
         };
-        let info = answers(&self.cx);
+        let info = answers(&self.cx, self.p.add);
         let mut kernel = Kernel::new(self.cx.store(), self.cx.signature(), &info);
         let kcx = match context(&mut kernel, &self.scope) {
             Ok(kcx) => kcx,
@@ -248,7 +219,7 @@ impl Run {
             }
             Err(error) => Err(error),
         };
-        let info = answers(&self.cx);
+        let info = answers(&self.cx, self.p.add);
         let mut kernel = Kernel::new(self.cx.store(), self.cx.signature(), &info);
         let env = vars(depth);
         let found = eval(&mut kernel, &env, left).and_then(|l| {
@@ -274,7 +245,7 @@ impl Run {
             let forced = lus_core::eval::force(&self.cx, value)?;
             quote(&mut self.cx, Lvl(0), &forced, QuoteMode::Unfolded)
         });
-        let info = answers(&self.cx);
+        let info = answers(&self.cx, self.p.add);
         let mut kernel = Kernel::new(self.cx.store(), self.cx.signature(), &info);
         let found =
             eval(&mut kernel, &Env::new(), term).and_then(|value| whnf(&mut kernel, &value));
@@ -950,25 +921,75 @@ fn refused_by_both(
     }
 }
 
-/// `function (m x: Nat) -> Nat { body }` as the global `f`, with the body
+/// The runtime data of the programs below: `u64`, a declared `* Type`, and
+/// `plus: function (a: u64, b: u64) -> u64`, which uses each argument once.
+/// A `Nat` is of class `0` (`lang.md` 4.3) and is no runtime data.
+struct Words {
+    word: GlobalId,
+    plus: GlobalId,
+}
+
+fn words(p: &mut Prelude) -> Words {
+    let sort = p.b.sort_of(SortClass::Many);
+    let word =
+        p.b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
+    p.b.signature.builtins_mut().u64_type = Some(word);
+    let word_ty = p.b.global(word);
+    let a = p.b.binder(Mark::Many, "a", word_ty);
+    let b = p.b.binder(Mark::Many, "b", word_ty);
+    let plus_ty = p.b.pi(&[a, b], word_ty);
+    let plus = p.b.declare_global(
+        "plus",
+        plus_ty,
+        None,
+        Unfold::Transparent,
+        GlobalKind::Extern,
+    );
+    Words { word, plus }
+}
+
+/// `function (m x: u64) -> u64 { body }` as the global `f`, with the body
 /// written by `body` under [x].
 fn one_function(
     mark: Mark,
-    body: impl FnOnce(&mut Prelude) -> TermId,
+    body: impl FnOnce(&mut Prelude, &Words) -> TermId,
 ) -> (Prelude, GlobalId, Vec<GlobalId>) {
     let mut p = Prelude::new(true);
-    let nat_ty = p.nat_ty;
-    let x = p.b.binder(mark, "x", nat_ty);
-    let ty = p.b.pi(&[x], nat_ty);
-    let inner = body(&mut p);
+    let words = words(&mut p);
+    let word_ty = p.b.global(words.word);
+    let x = p.b.binder(mark, "x", word_ty);
+    let ty = p.b.pi(&[x], word_ty);
+    let inner = body(&mut p, &words);
     let value = p.b.lam(&[x], inner);
     let f = p.b.define("f", ty, value);
     let globals = vec![p.add, f];
     (p, f, globals)
 }
 
-fn passes(findings: &mut Findings) {
+/// The checker's usage pass over the bodies of `globals` that run: true when
+/// it refuses one. An erased body is not counted at runtime (`lang.md` 1.2).
+fn usage_refuses(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    info: &mut CheckInfo,
+    globals: &[GlobalId],
+) -> bool {
     use lus_core::check::usage::check_body;
+    let mut refuses = false;
+    for id in globals {
+        if info.erased.get(id.index() as usize) == Some(&true) {
+            continue;
+        }
+        let Some(body) = cx.signature().global(*id).and_then(|decl| decl.body) else {
+            continue;
+        };
+        let errors = check_body(cx, levels, info, body).unwrap_or_else(|error| panic!("{error}"));
+        refuses |= !errors.is_empty();
+    }
+    refuses
+}
+
+fn passes(findings: &mut Findings) {
     // Usage: an owned parameter used twice, once, and not at all.
     let cases: [(&str, Mark, u32); 4] = [
         ("an_owned_name_used_twice", Mark::One, 2),
@@ -977,110 +998,94 @@ fn passes(findings: &mut Findings) {
         ("a_copyable_name_used_twice", Mark::Many, 2),
     ];
     for (case, mark, uses) in cases {
-        let (mut p, f, globals) = one_function(mark, |p| match uses {
-            0 => p.b.ctor(p.zero),
+        let (mut p, _, globals) = one_function(mark, |p, words| match uses {
+            0 => p.b.u64_lit(0),
             1 => p.b.var(0),
             _ => {
                 let a = p.b.var(0);
                 let b = p.b.var(0);
-                p.call(p.add, &[a, b])
+                p.call(words.plus, &[a, b])
             }
         });
-        let levels = p.b.level_graph();
+        let add = p.add;
+        let mut levels = p.b.level_graph();
         let mut cx = p.b.take_cx();
-        let mut levels = levels;
-        let mut info = answers(&cx);
-        info.erased = vec![false; cx.signature().global_count() as usize];
-        info.may_not_end = vec![false; cx.signature().global_count() as usize];
-        let mut core_refuses = false;
-        for id in &globals {
-            let Some(body) = cx.signature().global(*id).and_then(|decl| decl.body) else {
-                continue;
-            };
-            let errors = check_body(&mut cx, &mut levels, &mut info, body)
-                .unwrap_or_else(|error| panic!("{error}"));
-            core_refuses |= !errors.is_empty();
-        }
-        let _ = f;
+        let mut info = answers(&cx, add);
+        let core_refuses = usage_refuses(&mut cx, &mut levels, &mut info, &globals);
         refused_by_both(findings, case, &cx, &info, &globals, core_refuses);
     }
 
-    // Usage of what is erased: a runtime `match` on an erased number of two
-    // constructors, and a runtime mention of an erased definition, against
-    // the same at `*` and with the definition running.
+    // Usage of what is erased: a runtime `match` on a ghost boolean, which
+    // has two constructors, against the same on a runtime one.
     for (case, erased) in [
-        ("a_runtime_match_on_an_erased_number", true),
-        ("a_runtime_match_on_a_copyable_number", false),
+        ("a_runtime_match_on_an_erased_boolean", true),
+        ("a_runtime_match_on_a_copyable_boolean", false),
     ] {
+        let mut p = Prelude::new(true);
+        let words = words(&mut p);
+        let boolean = p.b.declare_type_of("Bool", &[], &[], Some(Class::Many));
+        let yes = p.b.declare_ctor(boolean, "yes", &[], &[]);
+        let no = p.b.declare_ctor(boolean, "no", &[], &[]);
         let mark = if erased { Mark::Erased } else { Mark::Many };
-        let (mut p, _, globals) = one_function(mark, |p| {
-            let scrutinee = p.b.var(0);
-            let nat_ty = p.nat_ty;
-            let zero_body = p.b.ctor(p.zero);
-            let succ_body = p.b.var(0);
-            p.b.match_on(
-                scrutinee,
-                p.nat,
-                nat_ty,
-                &[(p.zero, zero_body), (p.succ, succ_body)],
-            )
-        });
+        let bool_ty = p.b.type_con(boolean);
+        let x = p.b.binder(mark, "x", bool_ty);
+        let word_ty = p.b.global(words.word);
+        let ty = p.b.pi(&[x], word_ty);
+        let scrutinee = p.b.var(0);
+        let yes_body = p.b.u64_lit(0);
+        let no_body = p.b.u64_lit(1);
+        let body = p.b.match_on(
+            scrutinee,
+            boolean,
+            word_ty,
+            &[(yes, yes_body), (no, no_body)],
+        );
+        let value = p.b.lam(&[x], body);
+        let f = p.b.define("f", ty, value);
+        let globals = [p.add, f];
+        let add = p.add;
         let mut levels = p.b.level_graph();
         let mut cx = p.b.take_cx();
-        let count = cx.signature().global_count() as usize;
-        let mut info = answers(&cx);
-        info.erased = vec![false; count];
-        info.may_not_end = vec![false; count];
-        let mut core_refuses = false;
-        for id in &globals {
-            let Some(body) = cx.signature().global(*id).and_then(|decl| decl.body) else {
-                continue;
-            };
-            let errors = check_body(&mut cx, &mut levels, &mut info, body)
-                .unwrap_or_else(|error| panic!("{error}"));
-            core_refuses |= !errors.is_empty();
-        }
+        let mut info = answers(&cx, add);
+        let core_refuses = usage_refuses(&mut cx, &mut levels, &mut info, &globals);
         refused_by_both(findings, case, &cx, &info, &globals, core_refuses);
     }
     for (case, erased) in [
         ("a_runtime_mention_of_an_erased_definition", true),
         ("a_runtime_mention_of_a_definition_that_runs", false),
     ] {
+        // `e = <0> function (y: u64) -> u64 { y };` and `f = function (x:
+        // u64) -> u64 { e(x) }`: a `0 function` is erased (`lang.md` 1.2).
         let mut p = Prelude::new(true);
-        let nat_ty = p.nat_ty;
-        let zero = p.b.ctor(p.zero);
-        let e = p.b.define("e", nat_ty, zero);
-        let x = p.b.binder(Mark::Many, "x", nat_ty);
-        let ty = p.b.pi(&[x], nat_ty);
-        let body = p.b.global(e);
+        let words = words(&mut p);
+        let word_ty = p.b.global(words.word);
+        let y = p.b.binder(Mark::Many, "y", word_ty);
+        let class = if erased {
+            PiClass::Zero
+        } else {
+            PiClass::Computed
+        };
+        let e_ty = p.b.pi_of(&[y], word_ty, class);
+        let y_use = p.b.var(0);
+        let e_value = p.b.lam(&[y], y_use);
+        let e = p.b.define("e", e_ty, e_value);
+        let x = p.b.binder(Mark::Many, "x", word_ty);
+        let ty = p.b.pi(&[x], word_ty);
+        let x_use = p.b.var(0);
+        let body = p.call(e, &[x_use]);
         let value = p.b.lam(&[x], body);
         let f = p.b.define("f", ty, value);
+        let add = p.add;
         let mut levels = p.b.level_graph();
         let mut cx = p.b.take_cx();
-        let count = cx.signature().global_count() as usize;
-        let mut info = answers(&cx);
-        info.erased = vec![false; count];
+        let mut info = answers(&cx, add);
         info.erased[e.index() as usize] = erased;
-        info.may_not_end = vec![false; count];
-        let body = cx
-            .signature()
-            .global(f)
-            .and_then(|decl| decl.body)
-            .unwrap_or_else(|| panic!("no body"));
-        let errors = check_body(&mut cx, &mut levels, &mut info, body)
-            .unwrap_or_else(|error| panic!("{error}"));
-        refused_by_both(
-            findings,
-            case,
-            &cx,
-            &info,
-            &[p.add, e, f],
-            !errors.is_empty(),
-        );
+        let core_refuses = usage_refuses(&mut cx, &mut levels, &mut info, &[f]);
+        refused_by_both(findings, case, &cx, &info, &[add, e, f], core_refuses);
     }
 
     // Recursion: `f(x) = f(x)` is not structural, `f(x) = match x { zero =>
-    // zero, succ(k) => f(k) }` is.
+    // zero, succ(k) => f(k) }` is. `f` returns a `Nat`, so it is erased.
     for (case, structural) in [
         ("a_call_on_the_parameter_itself", false),
         ("a_call_on_a_piece_of_the_parameter", true),
@@ -1113,9 +1118,8 @@ fn passes(findings: &mut Findings) {
         let mut levels = levels;
         let errors = lus_core::check::recursion::check_globals(&mut cx, &mut levels, &[f])
             .unwrap_or_else(|error| panic!("{error}"));
-        let mut info = answers(&cx);
-        info.erased = vec![false; cx.signature().global_count() as usize];
-        info.may_not_end = vec![false; cx.signature().global_count() as usize];
+        let mut info = answers(&cx, p.add);
+        info.erased[f.index() as usize] = true;
         refused_by_both(findings, case, &cx, &info, &[p.add, f], !errors.is_empty());
     }
 
@@ -1126,20 +1130,19 @@ fn passes(findings: &mut Findings) {
         ("an_unbounded_loop_said_to_end", true),
     ] {
         let mut p = Prelude::new(true);
-        let nat_ty = p.nat_ty;
-        let i = p.b.binder(Mark::Many, "i", nat_ty);
+        let words = words(&mut p);
+        let word_ty = p.b.global(words.word);
+        let i = p.b.binder(Mark::Many, "i", word_ty);
         let itself = p.b.var(0);
         let i_use = p.b.var(1);
         let body = p.b.app(itself, &[i_use]);
         let fix =
-            p.b.fix_of_kind("spin", FixKind::Loop, &[i], nat_ty, body, Unfold::Opaque);
-        let zero = p.b.ctor(p.zero);
+            p.b.fix_of_kind("spin", FixKind::Loop, &[i], word_ty, body, Unfold::Opaque);
+        let zero = p.b.u64_lit(0);
         let value = p.b.app(fix, &[zero]);
-        let g = p.b.define("g", nat_ty, value);
+        let g = p.b.define("g", word_ty, value);
         let cx = p.b.take_cx();
-        let mut info = answers(&cx);
-        info.erased = vec![false; cx.signature().global_count() as usize];
-        info.may_not_end = vec![false; cx.signature().global_count() as usize];
+        let mut info = answers(&cx, p.add);
         lus_core::check::ends::fill_may_not_end(cx.store(), cx.signature(), &[p.add], &mut info)
             .unwrap_or_else(|error| panic!("{error}"));
         lus_core::check::ends::fill_may_not_end(cx.store(), cx.signature(), &[g], &mut info)
@@ -1177,10 +1180,8 @@ fn passes(findings: &mut Findings) {
         let body = p.b.type_con(own);
         let g = p.b.define("Own", sort, body);
         let cx = p.b.take_cx();
-        let mut info = answers(&cx);
-        info.erased = vec![false; cx.signature().global_count() as usize];
+        let mut info = answers(&cx, p.add);
         info.erased[g.index() as usize] = true;
-        info.may_not_end = vec![false; cx.signature().global_count() as usize];
         let mut errors = lus_core::check::positivity::check(&cx, &[p.nat], &mut info)
             .unwrap_or_else(|error| panic!("{error}"));
         errors.extend(

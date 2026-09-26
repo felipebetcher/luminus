@@ -696,12 +696,14 @@ impl<'k, 'a> Walk<'k, 'a> {
 
     /// A definition runs or is erased by the class of its type (`lang.md`
     /// 1.2), and one that may not end runs whatever its type (2.8). The table
-    /// of erased definitions may not call erased a definition that runs: its
-    /// body would not be counted and its code would run. A definition the
-    /// table says runs is counted at runtime, which is the stricter check:
-    /// what passes there passes erased too (1.2). An erased body stands in
-    /// an erased position, where nothing is counted; any other runs, and is
-    /// counted at `*`. A declaration has no body to count.
+    /// of erased definitions follows that both ways: it may not call erased a
+    /// definition that runs, whose body would not be counted and whose code
+    /// would run, nor say that one whose type is erased and that ends runs.
+    /// Where the type leaves the class open, the table decides, and a
+    /// definition it says runs is counted at runtime, which is the stricter
+    /// check: what passes there passes erased too (1.2). An erased body
+    /// stands in an erased position, where nothing is counted; any other
+    /// runs, and is counted at `*`. A declaration has no body to count.
     fn global(&mut self, id: GlobalId) -> Result<(), Refusal> {
         let signature = self.kernel.signature;
         let info = self.kernel.info;
@@ -711,13 +713,20 @@ impl<'k, 'a> Walk<'k, 'a> {
         let Some(body) = decl.body else {
             return Ok(());
         };
-        if info.erased.get(id.index() as usize) != Some(&true) {
-            return self.count(&Scope::default(), body, Class::Many).map(|_| ());
-        }
         let place = self.origin(body);
         let may_not_end = info.may_not_end.get(id.index() as usize) == Some(&true);
         let ty = eval(self.kernel, &Env::new(), decl.ty)?;
-        if may_not_end || class::erased_by_type(self.kernel, &ty)? == Some(false) {
+        let by_type = class::erased_by_type(self.kernel, &ty)?;
+        if info.erased.get(id.index() as usize) != Some(&true) {
+            // A definition whose type says it is erased, and that ends, is
+            // erased: a table that says it runs would give code to a value
+            // that has none.
+            if by_type == Some(true) && !may_not_end {
+                return Err(self.refuse(place, Why::Erased));
+            }
+            return self.count(&Scope::default(), body, Class::Many).map(|_| ());
+        }
+        if may_not_end || by_type == Some(false) {
             return Err(self.refuse(place, Why::Erased));
         }
         Ok(())
@@ -878,8 +887,19 @@ impl<'k, 'a> Walk<'k, 'a> {
                 };
                 let ty = eval(self.kernel, scope.typing.env(), data.ty)?;
                 let class = class::counting(self.kernel, &scope.typing, data.written, &ty)?;
-                // A value that may not end runs where it is written, whatever
-                // the class of the binding (`lang.md` 2.8).
+                // A binding written `0` whose value may not end runs, and an
+                // owned value it returns has no binder to go to: it is
+                // dropped (`lang.md` 2.7).
+                if class == Class::Zero
+                    && typing::may_not_end(self.kernel, data.value)
+                    && class::class_of(self.kernel, &scope.typing, &ty)?.counted() == Class::One
+                {
+                    return Err(self.refuse(at, Why::Marks));
+                }
+                // The value runs once and is counted once, unless it flows
+                // into the binder as it is (`lang.md` 2.7); one that may not
+                // end runs where it is written, whatever the class of the
+                // binding (2.8).
                 let runs = typing::binding_scale(
                     self.kernel,
                     &scope.typing,

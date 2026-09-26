@@ -464,7 +464,8 @@ fn a_zero_function_over_tokens_alone_is_called_at_runtime() {
 /// `extern ghost: 0 function (u: u64) -> u64;` and `alias: 0 function (u:
 /// u64) -> u64 = ghost;` with the table saying `alias` runs, against the
 /// table saying it is erased. A `0 function` has no address, so it is no
-/// value at runtime (`lang.md` 2.2).
+/// value at runtime (`lang.md` 2.2), and a definition of that type is erased
+/// whatever the table says (1.2): the table is refused first.
 fn declared_value(broken: bool) -> Case {
     let mut fx = Fx::new();
     let u64 = fx.u64_ty();
@@ -480,7 +481,7 @@ fn declared_value(broken: bool) -> Case {
 
 #[test]
 fn a_zero_function_as_a_value_at_runtime_is_refused() {
-    declared_value(true).refused(Why::ErasedUse);
+    declared_value(true).refused(Why::Erased);
 }
 
 #[test]

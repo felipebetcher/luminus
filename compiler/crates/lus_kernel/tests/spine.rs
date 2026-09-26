@@ -1898,3 +1898,87 @@ fn a_type_given_for_a_marked_sort_has_its_class() {
     let refused = expected.and_then(|expected| check(&mut k, &Context::new(), nat, &expected));
     assert_eq!(why(refused), Some(Why::Class));
 }
+
+#[test]
+fn a_type_of_class_zero_given_for_one_type_is_refused() {
+    // `1 Type` holds the types of class `1` or `*`, and `Nat` is of class
+    // `0` (`lang.md` 1.3, rule 2).
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    let word = f.word();
+    let one = f.b().sort_of(SortClass::One);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(has_type(&mut k, word, one));
+    let expected = eval(&mut k, &Env::new(), one);
+    let refused = expected.and_then(|expected| check(&mut k, &Context::new(), nat, &expected));
+    assert_eq!(why(refused), Some(Why::Class));
+}
+
+#[test]
+fn a_lambda_whose_expected_result_is_a_marked_sort_gives_a_type_of_that_class() {
+    // `function (a) { <body> }` against `function (a: u64) -> 0 Type`: the
+    // body is a type given for `0 Type`, so `Nat` fits and `u64` does not
+    // (`lang.md` 1.3, rule 2), though conversion says `Type` for each.
+    let mut f = Fixture::new();
+    let word = f.word();
+    let a = f.b().binder(Mark::Many, "a", word);
+    let zero = f.b().sort_of(SortClass::Zero);
+    let relation = f.b().pi(&[a], zero);
+    let nat = f.nat();
+    let ghost = f.b().lam(&[a], nat);
+    let word_body = f.word();
+    let runtime = f.b().lam(&[a], word_body);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(has_type(&mut k, ghost, relation));
+    let expected = eval(&mut k, &Env::new(), relation);
+    let refused = expected.and_then(|expected| check(&mut k, &Context::new(), runtime, &expected));
+    assert_eq!(why(refused), Some(Why::Class));
+}
+
+#[test]
+fn a_local_function_whose_expected_result_is_a_marked_sort_gives_a_type_of_that_class() {
+    // The same with a local function written `-> Type`, whose own result
+    // says no class: the result the expected type asks for decides.
+    let mut f = Fixture::new();
+    let word = f.word();
+    let a = f.b().binder(Mark::Many, "a", word);
+    let zero = f.b().sort_of(SortClass::Zero);
+    let relation = f.b().pi(&[a], zero);
+    let any = f.b().sort();
+    let word_body = f.word();
+    let local = f.b().fix("rel", &[a], any, word_body, Unfold::Transparent);
+    let nat_body = f.nat();
+    let any = f.b().sort();
+    let ghost = f.b().fix("rel", &[a], any, nat_body, Unfold::Transparent);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(has_type(&mut k, ghost, relation));
+    let expected = eval(&mut k, &Env::new(), relation);
+    let refused = expected.and_then(|expected| check(&mut k, &Context::new(), local, &expected));
+    assert_eq!(why(refused), Some(Why::Class));
+}
+
+#[test]
+fn a_tuple_type_is_written_zero_or_nothing() {
+    // A mark in front of a tuple type may state `0` only (`lang.md` 2.13).
+    let mut f = Fixture::new();
+    let word = f.word();
+    let a = f.b().binder(Mark::Many, "a", word);
+    let b = f.b().binder(Mark::Many, "b", word);
+    let ghost = f.b().tuple_ty_of(&[a, b], Some(Class::Zero));
+    let once = f.b().tuple_ty_of(&[a, b], Some(Class::One));
+    let many = f.b().tuple_ty_of(&[a, b], Some(Class::Many));
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(type_of(&mut k, &Context::new(), ghost).is_ok());
+    assert_eq!(
+        why(type_of(&mut k, &Context::new(), once)),
+        Some(Why::Class)
+    );
+    assert_eq!(
+        why(type_of(&mut k, &Context::new(), many)),
+        Some(Why::Class)
+    );
+}

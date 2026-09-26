@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use lus_core::ids::{Class, GlobalId, Lvl, Origin, TypeConId};
 use lus_core::term::{Binder, PiClass, SortClass, Written};
 
-use crate::eval::{binder_type, binders, open, whnf};
+use crate::eval::{binder_type, binders, enter, leave, open, whnf};
 use crate::typing::{Context, Local};
 use crate::value::{Elim, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
@@ -67,12 +67,14 @@ impl Class4 {
 /// True when a type of class `class` is a member of `c Type` (`lang.md`
 /// 1.3, rule 2): `* Type` holds the types of class `*`, `1 Type` those of
 /// class `1` or `*`, `0 Type` those of class `0`, and `Type` every type. A
-/// class not known is a member of `Type` only.
+/// class not known is a member of `1 Type` and of `Type` only: it counts as
+/// `1`, and the type that stands for it is checked where that type is
+/// given.
 pub fn fits(class: Class4, sort: SortClass) -> bool {
     match sort {
         SortClass::Any => true,
         SortClass::Zero => class == Class4::Zero,
-        SortClass::One => matches!(class, Class4::One | Class4::Many),
+        SortClass::One => matches!(class, Class4::One | Class4::Many | Class4::Unknown),
         SortClass::Many => class == Class4::Many,
     }
 }
@@ -106,9 +108,10 @@ pub fn counting(
 }
 
 /// Checks what is written at the head of a binder's type against the type
-/// (`lang.md` 1.2): `1 T` fits a type of class `*` only, since on a type of
-/// class `1` it says what the type says, and on any other it says what the
-/// type cannot be. `0 T` fits every type.
+/// (`lang.md` 1.2): `1 T` fits a type of class `*`, or of a class not known,
+/// whose instance may be `*`; on a type of class `1` it says what the type
+/// says, and on one of class `0` what the type cannot be. `0 T` fits every
+/// type.
 pub fn check_written(
     kernel: &mut Kernel,
     cx: &Context,
@@ -120,8 +123,8 @@ pub fn check_written(
         return Ok(());
     }
     match class_of(kernel, cx, ty)? {
-        Class4::Many => Ok(()),
-        _ => Err(kernel.refuse(at, Why::Class)),
+        Class4::Many | Class4::Unknown => Ok(()),
+        Class4::Zero | Class4::One => Err(kernel.refuse(at, Why::Class)),
     }
 }
 
@@ -262,9 +265,18 @@ pub enum Formula {
     /// A function type whose result has that class: `0` when the result is
     /// `0`, `*` otherwise (`lang.md` 2.5).
     Runs(Box<Formula>),
-    /// A `Ptr` whose region is the argument at that position: copyable in
-    /// static memory, owned anywhere else (`lang.md` 2.10).
-    Region(usize),
+    /// A `Ptr` whose region is the argument at position `region`: copyable
+    /// in static memory, where its content `item` must be copyable too, and
+    /// owned anywhere else (`lang.md` 2.10).
+    Region {
+        /// The position of the region among the arguments.
+        region: usize,
+        /// The class of what the `Ptr` points to.
+        item: Box<Formula>,
+    },
+    /// A `Ptr` into static memory whose content has that class: `*`, and
+    /// refused when the content is not copyable (`lang.md` 2.10).
+    Static(Box<Formula>),
 }
 
 /// The walk of one question: the formers whose formula is being computed, the
@@ -280,7 +292,16 @@ impl Walk<'_, '_> {
         self.kernel.refuse(Origin::CHECKER, why)
     }
 
+    /// The class of `ty` in `cx`, one step deeper: a type nested past the
+    /// kernel's depth is `Why::Limit`, as everywhere else.
     fn class_of(&mut self, cx: &Context, ty: &Value) -> Result<Class4, Refusal> {
+        enter(self.kernel, Origin::CHECKER)?;
+        let class = self.class_of_type(cx, ty);
+        leave(self.kernel);
+        class
+    }
+
+    fn class_of_type(&mut self, cx: &Context, ty: &Value) -> Result<Class4, Refusal> {
         let ty = whnf(self.kernel, ty)?;
         let builtins = *self.kernel.signature.builtins();
         match ty.kind() {
@@ -300,7 +321,12 @@ impl Walk<'_, '_> {
                     })
                 }
             },
-            ValueKind::TupleTy(_, Some(class)) => Ok(Class4::of(*class)),
+            // A mark in front of a tuple type states another class, and the
+            // only one it may state is `0` (`lang.md` 2.13): a tuple type
+            // written `1` or `*` would count its fields at a class they do
+            // not have.
+            ValueKind::TupleTy(_, Some(Class::Zero)) => Ok(Class4::Zero),
+            ValueKind::TupleTy(_, Some(_)) => Err(self.refuse(Why::Class)),
             ValueKind::TupleTy(telescope, None) => {
                 let list = binders(self.kernel, telescope, Origin::CHECKER)?;
                 let mut inner = cx.clone();
@@ -333,7 +359,7 @@ impl Walk<'_, '_> {
                     return Ok(Class4::Many);
                 }
                 if Some(*id) == builtins.ptr && self.in_static(spine)? {
-                    return Ok(Class4::Many);
+                    return self.static_pointer(cx, spine);
                 }
                 self.global(*id, spine)
             }
@@ -372,6 +398,30 @@ impl Walk<'_, '_> {
             return Ok(false);
         };
         self.is_static(region)
+    }
+
+    /// A `Ptr` into static memory is copied, so what it points to must be
+    /// copyable too (`lang.md` 2.10): two copies would move one owned value
+    /// out twice.
+    fn static_pointer(&mut self, cx: &Context, spine: &[Elim]) -> Result<Class4, Refusal> {
+        let item = match spine {
+            [Elim::App(args)] => args.first().cloned(),
+            _ => None,
+        };
+        let Some(item) = item else {
+            return Err(self.refuse(Why::Malformed));
+        };
+        let class = self.class_of(cx, &item)?;
+        self.copied_through_static(class)
+    }
+
+    /// The class of a `Ptr` into static memory whose content is of class
+    /// `item`: `*`, or `Why::Class` when the content is not copyable.
+    fn copied_through_static(&self, item: Class4) -> Result<Class4, Refusal> {
+        match item {
+            Class4::Many => Ok(Class4::Many),
+            Class4::Zero | Class4::One | Class4::Unknown => Err(self.refuse(Why::Class)),
+        }
     }
 
     fn is_static(&mut self, region: &Value) -> Result<bool, Refusal> {
@@ -519,6 +569,18 @@ impl Walk<'_, '_> {
     /// The formula of the type `ty` of a field, under the `params` first
     /// locals of `cx`, which are the parameters of the former.
     fn formula_of(&mut self, cx: &Context, ty: &Value, params: usize) -> Result<Formula, Refusal> {
+        enter(self.kernel, Origin::CHECKER)?;
+        let formula = self.formula_of_type(cx, ty, params);
+        leave(self.kernel);
+        formula
+    }
+
+    fn formula_of_type(
+        &mut self,
+        cx: &Context,
+        ty: &Value,
+        params: usize,
+    ) -> Result<Formula, Refusal> {
         let ty = whnf(self.kernel, ty)?;
         let builtins = *self.kernel.signature.builtins();
         let param = |lvl: Lvl| (lvl.0 as usize) < params;
@@ -572,14 +634,18 @@ impl Walk<'_, '_> {
             }
             ValueKind::Global(id, spine) if Some(*id) == builtins.ptr => {
                 if let [Elim::App(args)] = spine.as_slice()
-                    && let Some(region) = args.get(1)
+                    && let (Some(item), Some(region)) = (args.first(), args.get(1))
                 {
                     let region = whnf(self.kernel, region)?;
                     if let ValueKind::Var(lvl, inner) = region.kind()
                         && inner.is_empty()
                         && param(*lvl)
                     {
-                        return Ok(Formula::Region(lvl.0 as usize));
+                        let item = self.formula_of(cx, item, params)?;
+                        return Ok(Formula::Region {
+                            region: lvl.0 as usize,
+                            item: Box::new(item),
+                        });
                     }
                 }
                 Ok(Formula::Constant(self.class_of(cx, &ty)?))
@@ -591,6 +657,19 @@ impl Walk<'_, '_> {
     /// The formula of an inner former's instance, `inner` at `args`, as a
     /// formula over the `params` parameters of the outer one.
     fn substitute(
+        &mut self,
+        cx: &Context,
+        inner: &Formula,
+        args: &[Value],
+        params: usize,
+    ) -> Result<Formula, Refusal> {
+        enter(self.kernel, Origin::CHECKER)?;
+        let formula = self.substitute_in(cx, inner, args, params);
+        leave(self.kernel);
+        formula
+    }
+
+    fn substitute_in(
         &mut self,
         cx: &Context,
         inner: &Formula,
@@ -613,24 +692,46 @@ impl Walk<'_, '_> {
             Formula::Runs(result) => simplify(Formula::Runs(Box::new(
                 self.substitute(cx, result, args, params)?,
             ))),
-            Formula::Region(at) => {
+            Formula::Region { region: at, item } => {
                 let Some(region) = args.get(*at) else {
                     return Err(self.refuse(Why::Malformed));
                 };
                 let region = whnf(self.kernel, region)?;
                 match region.kind() {
                     ValueKind::Var(lvl, spine) if spine.is_empty() && (lvl.0 as usize) < params => {
-                        Formula::Region(lvl.0 as usize)
+                        let item = self.substitute(cx, item, args, params)?;
+                        Formula::Region {
+                            region: lvl.0 as usize,
+                            item: Box::new(item),
+                        }
                     }
-                    _ if self.is_static(&region)? => Formula::Constant(Class4::Many),
+                    _ if self.is_static(&region)? => {
+                        let item = self.substitute(cx, item, args, params)?;
+                        simplify(Formula::Static(Box::new(item)))
+                    }
                     _ => Formula::Constant(Class4::One),
                 }
             }
+            Formula::Static(item) => simplify(Formula::Static(Box::new(
+                self.substitute(cx, item, args, params)?,
+            ))),
         })
     }
 
     /// The class a formula gives at the arguments `args`, which stand in `cx`.
     fn evaluate(
+        &mut self,
+        cx: &Context,
+        formula: &Formula,
+        args: &[Value],
+    ) -> Result<Class4, Refusal> {
+        enter(self.kernel, Origin::CHECKER)?;
+        let class = self.evaluate_at(cx, formula, args);
+        leave(self.kernel);
+        class
+    }
+
+    fn evaluate_at(
         &mut self,
         cx: &Context,
         formula: &Formula,
@@ -653,14 +754,18 @@ impl Walk<'_, '_> {
                 Class4::Zero => Class4::Zero,
                 _ => Class4::Many,
             }),
-            Formula::Region(at) => match args.get(*at) {
-                Some(region) => Ok(if self.is_static(region)? {
-                    Class4::Many
-                } else {
-                    Class4::One
-                }),
+            Formula::Region { region: at, item } => match args.get(*at) {
+                Some(region) if self.is_static(region)? => {
+                    let item = self.evaluate(cx, item, args)?;
+                    self.copied_through_static(item)
+                }
+                Some(_) => Ok(Class4::One),
                 None => Err(self.refuse(Why::Malformed)),
             },
+            Formula::Static(item) => {
+                let item = self.evaluate(cx, item, args)?;
+                self.copied_through_static(item)
+            }
         }
     }
 }
@@ -694,6 +799,16 @@ fn simplify(formula: Formula) -> Formula {
             Formula::Constant(Class4::Zero) => Formula::Constant(Class4::Zero),
             Formula::Constant(_) => Formula::Constant(Class4::Many),
             other => Formula::Runs(Box::new(other)),
+        },
+        // A content known to be copyable leaves nothing to check at the
+        // instance; any other is checked, and refused, where it is evaluated.
+        Formula::Static(item) => match simplify(*item) {
+            Formula::Constant(Class4::Many) => Formula::Constant(Class4::Many),
+            other => Formula::Static(Box::new(other)),
+        },
+        Formula::Region { region, item } => Formula::Region {
+            region,
+            item: Box::new(simplify(*item)),
         },
         other => other,
     }
@@ -738,7 +853,10 @@ mod tests {
         assert!(fits(Zero, SortClass::Zero) && !fits(Many, SortClass::Zero));
         // A copyable value may be used once, so `1 Type` holds `*` types.
         assert!(fits(One, SortClass::One) && fits(Many, SortClass::One));
-        assert!(!fits(Zero, SortClass::One) && !fits(Unknown, SortClass::One));
+        // Everything fits `1 Type` but a ghost: a class not known fits it,
+        // and bare `Type`, and nothing else.
+        assert!(!fits(Zero, SortClass::One) && fits(Unknown, SortClass::One));
+        assert!(!fits(Unknown, SortClass::Zero));
         assert!(fits(Many, SortClass::Many) && !fits(One, SortClass::Many));
         assert!(!fits(Unknown, SortClass::Many));
     }
@@ -1004,6 +1122,53 @@ mod rules {
     }
 
     #[test]
+    fn a_pointer_into_static_memory_needs_a_copyable_content() {
+        // `Ptr(Token, static)` is refused, directly and as the field of
+        // `Holder = type (T: 1 Type, id: Region) { hold(p: Ptr(T, id)) }` at
+        // those arguments (`lang.md` 2.10).
+        let mut fx = Fx::new();
+        let sort = fx.b.sort_of(SortClass::One);
+        let t = fx.b.erased("T", sort);
+        // `Region`, the declared type of `static`.
+        let Some(region) = fx.b.signature.global(fx.static_region).map(|decl| decl.ty) else {
+            panic!("`static` is not declared");
+        };
+        let id = fx.b.erased("id", region);
+        let holder = fx.b.declare_type("Holder", &[t, id], &[]);
+        let head = fx.b.global(fx.ptr);
+        let t_in_p = fx.b.var(1);
+        let id_in_p = fx.b.var(0);
+        let pointer = fx.b.app(head, &[t_in_p, id_in_p]);
+        let p = fx.b.written(Written::None, "p", pointer);
+        let _ = fx.b.declare_ctor(holder, "hold", &[p], &[]);
+        let answer = |fx: &mut Fx, owned: bool, region: GlobalId| {
+            let content = if owned { fx.token_ty() } else { fx.u64_ty() };
+            let place = fx.b.global(region);
+            let head = fx.b.type_con(holder);
+            let held = fx.b.app(head, &[content, place]);
+            let head = fx.b.global(fx.ptr);
+            let content = if owned { fx.token_ty() } else { fx.u64_ty() };
+            let place = fx.b.global(region);
+            let direct = fx.b.app(head, &[content, place]);
+            let info = CheckInfo::default();
+            let mut kernel = Kernel::new(&fx.b.store, &fx.b.signature, &info);
+            let mut class = |ty: TermId| {
+                eval(&mut kernel, &Env::new(), ty)
+                    .and_then(|ty| class_of(&mut kernel, &Context::new(), &ty))
+                    .map_err(|refusal| refusal.why)
+            };
+            (class(held), class(direct))
+        };
+        let (static_region, heap) = (fx.static_region, fx.heap);
+        let copied = Ok(Class4::Many);
+        assert_eq!(answer(&mut fx, false, static_region), (copied, copied));
+        let refused = Err(Why::Class);
+        assert_eq!(answer(&mut fx, true, static_region), (refused, refused));
+        let owned = Ok(Class4::One);
+        assert_eq!(answer(&mut fx, true, heap), (owned, owned));
+    }
+
+    #[test]
     fn a_type_has_the_class_of_its_fields_at_its_arguments() {
         let mut fx = Fx::new();
         let nat = fx.b.type_con(fx.nat);
@@ -1151,6 +1316,27 @@ mod rules {
         // A field of class `0` is no runtime field: `* type` stands on a
         // type whose structural class is `0`, as `Dec` does.
         assert_eq!(answer(false), Ok(()));
+    }
+
+    #[test]
+    fn a_type_nested_past_the_depth_limit_is_refused() {
+        // `Option(Option(..(u64)))`, deeper than the kernel goes: the class
+        // is read down the arguments, one step deeper each time.
+        let mut fx = Fx::new();
+        let u64 = fx.u64_ty();
+        let info = CheckInfo::default();
+        let refused = lus_testkit::with_big_stack(|| {
+            let mut kernel = Kernel::new(&fx.b.store, &fx.b.signature, &info);
+            let mut ty = match eval(&mut kernel, &Env::new(), u64) {
+                Ok(ty) => ty,
+                Err(refusal) => panic!("u64 does not evaluate: {refusal:?}"),
+            };
+            for _ in 0..crate::eval::MAX_DEPTH {
+                ty = Value::new(ValueKind::TypeCon(fx.option, vec![ty]));
+            }
+            class_of(&mut kernel, &Context::new(), &ty).map_err(|refusal| refusal.why)
+        });
+        assert_eq!(refused, Err(Why::Limit));
     }
 
     #[test]

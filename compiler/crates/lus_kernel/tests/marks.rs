@@ -460,23 +460,62 @@ fn an_erased_parameter_used_at_runtime_is_refused_at_the_use() {
     assert_eq!(fx.check(f), refused(f, Why::Marks));
 }
 
-/// `function (e: Eq(u64, 0, 0), x: u64) -> Eq(..) { e }` run as the table
-/// says: a proof has class `0` with nothing written, so returning it at
-/// runtime is a use of an erased binder (`lang.md` 4.3).
+/// `f = function (n: u64) -> Eq(u64, n, n) { refl }`: a proof has class `0`
+/// with nothing written (`lang.md` 4.3), so `f` is erased by its type
+/// (1.2), and a table that says it runs is refused, since it ends. Erased,
+/// it passes, and a runtime caller that binds its result at class `0` does
+/// not run it.
 #[test]
-fn a_value_of_a_type_of_class_zero_used_at_runtime_is_refused() {
+fn a_definition_whose_type_is_erased_said_to_run_is_refused() {
     let mut fx = Fx::new();
     let u64 = fx.u64_ty();
-    let zero = fx.lit(0);
-    let proof_ty = fx.eq_of(u64, zero, zero);
-    let e = fx.plain("e", proof_ty);
-    let body = fx.var(0);
-    let body = fx.at(body, HERE);
-    let f = fx.function("f", &[e], proof_ty, body);
-    assert_eq!(fx.check(f), refused(f, Why::Marks));
-    // Erased, as the class of its result says, it passes.
+    let n = fx.plain("n", u64);
+    let left = fx.var(0);
+    let right = fx.var(0);
+    let proof_ty = fx.eq_of(u64, left, right);
+    let ty = fx.b.pi(&[n], proof_ty);
+    let refl = fx.b.ctor(fx.refl);
+    let n_use = fx.var(0);
+    let body = fx.b.app(refl, &[u64, n_use]);
+    let value = fx.b.lam(&[n], body);
+    let value = fx.at(value, HERE);
+    let f = fx.b.define("f", ty, value);
+    // `g = function (m: u64) -> u64 { y: Eq(u64, m, m) = f(m); m }`.
+    let m = fx.plain("m", u64);
+    let head = fx.b.global(f);
+    let m_use = fx.var(0);
+    let call = fx.b.app(head, &[m_use]);
+    let left = fx.var(0);
+    let right = fx.var(0);
+    let bound_ty = fx.eq_of(u64, left, right);
+    let rest = fx.var(1);
+    let body = fx.binding(Written::None, bound_ty, call, rest);
+    let g = fx.function("g", &[m], u64, body);
+    assert_eq!(fx.check(f), refused(f, Why::Erased));
     fx.erased.push(f);
     assert_eq!(fx.check(f), Ok(()));
+    assert_eq!(fx.check(g), Ok(()));
+    // A definition that may not end runs whatever its type (`lang.md` 2.8).
+    fx.erased.clear();
+    fx.may_not_end.push(f);
+    assert_eq!(why(fx.check(f)), None);
+}
+
+/// `lemma = 0 function (x: u64) -> u64 { x }` with the table saying it runs:
+/// a `0 function` is erased whatever its result (`lang.md` 1.2).
+#[test]
+fn a_zero_function_said_to_run_is_refused() {
+    let mut fx = Fx::new();
+    let u64 = fx.u64_ty();
+    let x = fx.plain("x", u64);
+    let ty = fx.b.pi_of(&[x], u64, PiClass::Zero);
+    let body = fx.var(0);
+    let value = fx.b.lam(&[x], body);
+    let value = fx.at(value, HERE);
+    let lemma = fx.b.define("lemma", ty, value);
+    assert_eq!(fx.check(lemma), refused(lemma, Why::Erased));
+    fx.erased.push(lemma);
+    assert_eq!(fx.check(lemma), Ok(()));
 }
 
 /// `keep = function (n: 0 u64, k: u64) -> u64 { k };` and `function (x: 0
@@ -670,14 +709,17 @@ fn an_owned_binding_nothing_uses_is_refused_at_the_binding() {
     assert_eq!(fx.check(f), refused(f, Why::Marks));
 }
 
-/// `function (t: Token) -> u64 { y: 0 Token = loop again(a: Token = t)
-/// unbounded { again(a) }; 0 }`: a binding whose value may not end runs where
-/// it is written, whatever its class (`lang.md` 2.8), so its value takes `t`.
-#[test]
-fn a_ghost_binding_whose_value_may_not_end_runs() {
+/// `function (t: Token) -> u64 { y: 0 <ty> = loop again(a: Token = t)
+/// unbounded { again(a) }; 0 }`, the loop giving `<ty>`: a binding whose value
+/// may not end runs where it is written, whatever its class (`lang.md` 2.8),
+/// so its value takes `t`. Written `0`, it gives its result to no one: an
+/// owned result is dropped, which is refused at the binding (2.7), and a
+/// copyable one is not.
+fn ghost_binding_that_runs(owned: bool) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
     let token = fx.token_ty();
     let u64 = fx.u64_ty();
+    let result = if owned { token } else { u64 };
     let t = fx.plain("t", token);
     let a = fx.plain("a", token);
     // Under [t, a, again].
@@ -685,11 +727,24 @@ fn a_ghost_binding_whose_value_may_not_end_runs() {
     let passed = fx.var(1);
     let loop_body = fx.b.app(itself, &[passed]);
     let first = fx.var(0);
-    let value = fx.run_loop(&[a], token, loop_body, &[first]);
+    let value = fx.run_loop(&[a], result, loop_body, &[first]);
     let rest = fx.lit(0);
-    let body = fx.binding(Written::Ghost, token, value, rest);
+    let body = fx.binding(Written::Ghost, result, value, rest);
+    let body = fx.at(body, HERE);
     let f = fx.function("f", &[t], u64, body);
     fx.may_not_end.push(f);
+    (fx, f)
+}
+
+#[test]
+fn a_ghost_binding_whose_value_may_not_end_and_is_owned_is_refused() {
+    let (fx, f) = ghost_binding_that_runs(true);
+    assert_eq!(fx.check(f), refused(f, Why::Marks));
+}
+
+#[test]
+fn a_ghost_binding_whose_value_may_not_end_runs() {
+    let (fx, f) = ghost_binding_that_runs(false);
     assert_eq!(fx.check(f), Ok(()));
 }
 
@@ -1180,4 +1235,411 @@ fn an_erased_definition_that_may_not_end_is_refused() {
     assert_eq!(fx.check(f), Ok(()));
     fx.may_not_end.push(f);
     assert_eq!(fx.check(f), refused(f, Why::Erased));
+}
+
+// ---- the value of a binding (`lang.md` 2.7) -------------------------------------
+
+/// `function (t: Token) -> tuple (a: u64, b: u64) { y: u64 = eat(t); (y, y)
+/// }`: the value of a binding runs once and is counted once, and its result
+/// is used at the class of the binder.
+#[test]
+fn a_call_bound_at_a_copyable_type_runs_once() {
+    let mut fx = Fx::new();
+    let token = fx.token_ty();
+    let u64 = fx.u64_ty();
+    let two = fx.two(u64);
+    let t = fx.plain("t", token);
+    let eat = fx.b.global(fx.eat);
+    let t_use = fx.var(0);
+    let value = fx.b.app(eat, &[t_use]);
+    let first = fx.var(0);
+    let second = fx.var(0);
+    let rest = fx.b.tuple(two, &[first, second]);
+    let body = fx.binding(Written::None, u64, value, rest);
+    let f = fx.function("f", &[t], two, body);
+    assert_eq!(fx.check(f), Ok(()));
+}
+
+/// `function (x: u64) -> u64 { g: function (u: u64) -> u64 = function (u) {
+/// x }; apply(g, 0) }`: a lambda bound to a name is still a function value,
+/// and mentions no runtime variable from outside it (`lang.md` 4.5).
+#[test]
+fn a_lambda_bound_to_a_name_captures_no_runtime_variable() {
+    let mut fx = Fx::new();
+    let apply = apply(&mut fx);
+    let u64 = fx.u64_ty();
+    let x = fx.plain("x", u64);
+    let u = fx.plain("u", u64);
+    let g_ty = fx.b.pi(&[u], u64);
+    // The lambda stands under [x, u].
+    let inner = fx.var(1);
+    let inner = fx.at(inner, HERE);
+    let lambda = fx.b.lam(&[u], inner);
+    // The rest stands under [x, g].
+    let head = fx.b.global(apply);
+    let g_use = fx.var(0);
+    let zero = fx.lit(0);
+    let rest = fx.b.app(head, &[g_use, zero]);
+    let body = fx.binding(Written::None, g_ty, lambda, rest);
+    let f = fx.function("f", &[x], u64, body);
+    assert_eq!(fx.check(f), refused(f, Why::Capture));
+}
+
+// ---- more of the class of the instance -------------------------------------------
+
+/// `pass = function (T: 1 Type, x: T) -> T { x };` and `function (v: <ty>)
+/// -> tuple (a: <ty>, b: <ty>) { (pass(<ty>, v), pass(<ty>, v)) }`: each call
+/// takes `v` at the class of its instance.
+fn pass_twice(owned: bool) -> (Fx, GlobalId, GlobalId) {
+    let mut fx = Fx::new();
+    let sort = fx.b.sort_of(SortClass::One);
+    let t = fx.ghost("T", sort);
+    let t_in_x = fx.var(0);
+    let x = fx.plain("x", t_in_x);
+    let result = fx.var(1);
+    let body = fx.var(0);
+    let pass = fx.function("pass", &[t, x], result, body);
+    let ty = if owned { fx.token_ty() } else { fx.u64_ty() };
+    let v = fx.plain("v", ty);
+    let two = fx.two(ty);
+    let head = fx.b.global(pass);
+    let v_use = fx.var(0);
+    let first = fx.b.app(head, &[ty, v_use]);
+    let head = fx.b.global(pass);
+    let v_use = fx.var(0);
+    let v_use = fx.at(v_use, HERE);
+    let second = fx.b.app(head, &[ty, v_use]);
+    let body = fx.b.tuple(two, &[first, second]);
+    let f = fx.function("f", &[v], two, body);
+    (fx, pass, f)
+}
+
+#[test]
+fn a_generic_function_takes_its_argument_at_the_class_of_the_instance() {
+    let (fx, pass, f) = pass_twice(false);
+    assert_eq!(fx.check(pass), Ok(()));
+    assert_eq!(fx.check(f), Ok(()));
+    let (fx, _, f) = pass_twice(true);
+    assert_eq!(fx.check(f), refused(f, Why::Marks));
+}
+
+/// `function (T: * Type, x: 1 T) -> tuple (a: T, b: T) { (x, x) }`: `1`
+/// before a copyable type uses the value once (`lang.md` 1.2).
+#[test]
+fn a_copyable_generic_value_written_once_used_twice_is_refused() {
+    let mut fx = Fx::new();
+    let sort = fx.b.sort_of(SortClass::Many);
+    let t = fx.ghost("T", sort);
+    let t_in_x = fx.var(0);
+    let x = fx.once("x", t_in_x);
+    let t_in_a = fx.var(1);
+    let a = fx.plain("a", t_in_a);
+    let t_in_b = fx.var(2);
+    let b = fx.plain("b", t_in_b);
+    let result = fx.b.tuple_ty(&[a, b]);
+    let first = fx.var(0);
+    let second = fx.var(0);
+    let second = fx.at(second, HERE);
+    let body = fx.b.tuple(result, &[first, second]);
+    let f = fx.function("f", &[t, x], result, body);
+    assert_eq!(fx.check(f), refused(f, Why::Marks));
+}
+
+/// `function (t: Token, b: Bool) -> u64 { loop again(a: Token = t) unbounded
+/// { match b { yes => eat(a), no => again(a) } } }`: the state is used once
+/// on each path, by a call or by the next turn.
+#[test]
+fn a_loop_state_used_on_one_branch_and_passed_on_the_other_passes() {
+    let mut fx = Fx::new();
+    let token = fx.token_ty();
+    let u64 = fx.u64_ty();
+    let bool_ty = fx.b.type_con(fx.boolean);
+    let t = fx.plain("t", token);
+    let c = fx.plain("b", bool_ty);
+    let a = fx.plain("a", token);
+    // Under [t, b, a, again].
+    let eat = fx.b.global(fx.eat);
+    let a_use = fx.var(1);
+    let yes = fx.b.app(eat, &[a_use]);
+    let itself = fx.var(0);
+    let a_use = fx.var(1);
+    let no = fx.b.app(itself, &[a_use]);
+    let scrutinee = fx.var(2);
+    let body = fx.by_cases(scrutinee, u64, yes, no);
+    let first = fx.var(1);
+    let value = fx.run_loop(&[a], u64, body, &[first]);
+    let f = fx.function("f", &[t, c], u64, value);
+    fx.may_not_end.push(f);
+    assert_eq!(fx.check(f), Ok(()));
+}
+
+/// `function (T: 0 Type, g: function (x: u64) -> T, n: u64) -> T { g(n) }`:
+/// a function to a type of class `0` is a lemma (`lang.md` 2.5), so `f` is
+/// erased by its result, and the table must say so.
+#[test]
+fn a_function_to_a_ghost_type_is_erased() {
+    let mut fx = Fx::new();
+    let sort = fx.b.sort_of(SortClass::Zero);
+    let t = fx.ghost("T", sort);
+    let u64 = fx.u64_ty();
+    let x = fx.plain("x", u64);
+    let result = fx.var(1);
+    let g_ty = fx.b.pi(&[x], result);
+    let g = fx.plain("g", g_ty);
+    let n = fx.plain("n", u64);
+    let head = fx.var(1);
+    let n_use = fx.var(0);
+    let body = fx.b.app(head, &[n_use]);
+    let result = fx.var(2);
+    let ty = fx.b.pi(&[t, g, n], result);
+    let value = fx.b.lam(&[t, g, n], body);
+    let value = fx.at(value, HERE);
+    let f = fx.b.define("f", ty, value);
+    assert_eq!(fx.check(f), refused(f, Why::Erased));
+    fx.erased.push(f);
+    assert_eq!(fx.check(f), Ok(()));
+}
+
+/// `Holder = type { hold(h: 0 Token, n: u64) }` is copyable: a ghost field
+/// adds nothing (`lang.md` 2.4). A tuple type with a field written `1 u64` is
+/// owned.
+#[test]
+fn a_ghost_field_adds_nothing_and_a_field_written_once_makes_the_whole_owned() {
+    let mut fx = Fx::new();
+    let token = fx.token_ty();
+    let u64 = fx.u64_ty();
+    let h = fx.ghost("h", token);
+    let n = fx.plain("n", u64);
+    let holder = fx.b.declare_type("Holder", &[], &[]);
+    let _ = fx.b.declare_ctor(holder, "hold", &[h, n], &[]);
+    let holder_ty = fx.b.type_con(holder);
+    let x = fx.plain("x", holder_ty);
+    let two = fx.two(holder_ty);
+    let first = fx.var(0);
+    let second = fx.var(0);
+    let body = fx.b.tuple(two, &[first, second]);
+    let f = fx.function("f", &[x], two, body);
+    assert_eq!(fx.check(f), Ok(()));
+    let a = fx.once("a", u64);
+    let b = fx.plain("b", u64);
+    let pair = fx.b.tuple_ty(&[a, b]);
+    let y = fx.plain("y", pair);
+    let two = fx.two(pair);
+    let first = fx.var(0);
+    let second = fx.var(0);
+    let second = fx.at(second, HERE);
+    let body = fx.b.tuple(two, &[first, second]);
+    let g = fx.function("g", &[y], two, body);
+    assert_eq!(fx.check(g), refused(g, Why::Marks));
+}
+
+// ---- classes written in the core -------------------------------------------------
+
+/// What typing says of `id`, with no table read.
+fn typed(fx: &Fx, id: GlobalId) -> Result<(), Refusal> {
+    let info = fx.info();
+    let mut kernel = Kernel::new(&fx.b.store, &fx.b.signature, &info);
+    check_global(&mut kernel, id)
+}
+
+/// `rel = function (less: function (a: u64, b: u64) -> 0 Type, p: less(0, 0))
+/// -> u64 { 0 };` and `function (t: Token) -> u64 { rel(function (a, b) {
+/// <body> }, t) }`: the body of the lambda is a type given for `0 Type`
+/// (`lang.md` 1.3, rule 2). `Token` is owned, and would make `p` a `Token`
+/// that `rel` never uses.
+fn relation_given(owned: bool) -> (Fx, GlobalId, GlobalId) {
+    let mut fx = Fx::new();
+    let u64 = fx.u64_ty();
+    let a = fx.plain("a", u64);
+    let b = fx.plain("b", u64);
+    let zero_sort = fx.b.sort_of(SortClass::Zero);
+    let less_ty = fx.b.pi(&[a, b], zero_sort);
+    let less = fx.plain("less", less_ty);
+    let head = fx.var(0);
+    let zero = fx.lit(0);
+    let p_ty = fx.b.app(head, &[zero, zero]);
+    let p = fx.plain("p", p_ty);
+    let body = fx.lit(0);
+    let rel = fx.function("rel", &[less, p], u64, body);
+    // The argument for `p` is of type `less(0, 0)` at the lambda given.
+    let (arg_ty, lam_body) = if owned {
+        let token = fx.token_ty();
+        (token, fx.token_ty())
+    } else {
+        let zero = fx.lit(0);
+        let proof = fx.eq_of(u64, zero, zero);
+        // The body stands under [t, a, b].
+        let left = fx.var(1);
+        let right = fx.var(0);
+        (proof, fx.eq_of(u64, left, right))
+    };
+    let t = fx.plain("t", arg_ty);
+    let lam_body = fx.at(lam_body, HERE);
+    let lambda = fx.b.lam(&[a, b], lam_body);
+    let head = fx.b.global(rel);
+    let t_use = fx.var(0);
+    let call = fx.b.app(head, &[lambda, t_use]);
+    let f = fx.function("f", &[t], u64, call);
+    (fx, rel, f)
+}
+
+#[test]
+fn a_lambda_whose_expected_result_is_zero_type_gives_a_ghost_type() {
+    let (fx, rel, f) = relation_given(true);
+    assert_eq!(fx.check(rel), Ok(()));
+    assert_eq!(typed(&fx, f), refused(f, Why::Class));
+    // `Eq(u64, a, b)` is of class `0`: it fits, and `p` is a proof.
+    let (fx, _, f) = relation_given(false);
+    assert_eq!(typed(&fx, f), Ok(()));
+}
+
+/// `pass = function (T: 1 Type, x: T) -> u64 { .. }` called with a `T: Type`
+/// of its caller: a class not known fits `1 Type`, since its instance is `1`
+/// or `*` (`lang.md` 1.3, rule 2).
+#[test]
+fn a_type_of_a_class_not_known_is_given_for_one_type() {
+    let mut fx = Fx::new();
+    let one = fx.b.sort_of(SortClass::One);
+    let t = fx.ghost("T", one);
+    let t_in_x = fx.var(0);
+    let x = fx.plain("x", t_in_x);
+    let u64 = fx.u64_ty();
+    let body = fx.lit(0);
+    let pass = fx.function("pass", &[t, x], u64, body);
+    let any = fx.b.sort();
+    let t = fx.ghost("T", any);
+    let t_in_x = fx.var(0);
+    let x = fx.plain("x", t_in_x);
+    let head = fx.b.global(pass);
+    let t_use = fx.var(1);
+    let x_use = fx.var(0);
+    let call = fx.b.app(head, &[t_use, x_use]);
+    let f = fx.function("f", &[t, x], u64, call);
+    assert_eq!(typed(&fx, f), Ok(()));
+    // Given for `0 Type`, it is refused: its instance may run.
+    let zero = fx.b.sort_of(SortClass::Zero);
+    let t = fx.ghost("T", zero);
+    let body = fx.lit(0);
+    let ghost = fx.function("ghost", &[t], u64, body);
+    let any = fx.b.sort();
+    let t = fx.ghost("T", any);
+    let head = fx.b.global(ghost);
+    let t_use = fx.var(0);
+    let t_use = fx.at(t_use, HERE);
+    let call = fx.b.app(head, &[t_use]);
+    let g = fx.function("g", &[t], u64, call);
+    assert_eq!(typed(&fx, g), refused(g, Why::Class));
+}
+
+/// `function (T: Type, x: 1 T) -> T { x }`: `1` before a type of a class not
+/// known is accepted, since its instance may be `*` (`lang.md` 1.2).
+#[test]
+fn once_before_a_type_of_a_class_not_known_is_accepted() {
+    let mut fx = Fx::new();
+    let any = fx.b.sort();
+    let t = fx.ghost("T", any);
+    let t_in_x = fx.var(0);
+    let x = fx.once("x", t_in_x);
+    let result = fx.var(1);
+    let body = fx.var(0);
+    let f = fx.function("f", &[t, x], result, body);
+    assert_eq!(fx.check(f), Ok(()));
+}
+
+/// `Box = type (T: 0 Type) { box(v: T) }` and `function (b: Box(Token)) ->
+/// u64 { 0 }`: `Token` is owned, and not a member of `0 Type`.
+#[test]
+fn an_owned_type_given_for_zero_type_is_refused() {
+    let mut fx = Fx::new();
+    let sort = fx.b.sort_of(SortClass::Zero);
+    let t = fx.ghost("T", sort);
+    let boxed = fx.b.declare_type("Box", &[t], &[]);
+    let t_in_v = fx.var(0);
+    let v = fx.plain("v", t_in_v);
+    let _ = fx.b.declare_ctor(boxed, "box", &[v], &[]);
+    let head = fx.b.type_con(boxed);
+    let token = fx.token_ty();
+    let token = fx.at(token, HERE);
+    let box_ty = fx.b.app(head, &[token]);
+    let b = fx.plain("b", box_ty);
+    let u64 = fx.u64_ty();
+    let zero = fx.lit(0);
+    let f = fx.function("f", &[b], u64, zero);
+    assert_eq!(typed(&fx, f), refused(f, Why::Class));
+}
+
+/// `function (p: <mark> (a: Token, b: Token)) -> tuple (x: .., y: ..) { (p,
+/// p) }`: a tuple type written `*` or `1` is refused (`lang.md` 2.13), and
+/// one written `0` is a ghost.
+#[test]
+fn a_tuple_type_written_other_than_zero_is_refused() {
+    for (written, expected) in [(Class::Many, Why::Class), (Class::One, Why::Class)] {
+        let mut fx = Fx::new();
+        let token = fx.token_ty();
+        let a = fx.plain("a", token);
+        let b = fx.plain("b", token);
+        let pair = fx.b.tuple_ty_of(&[a, b], Some(written));
+        let pair = fx.at(pair, HERE);
+        let p = fx.plain("p", pair);
+        let u64 = fx.u64_ty();
+        let zero = fx.lit(0);
+        let f = fx.function("f", &[p], u64, zero);
+        assert_eq!(why(typed(&fx, f)), Some(expected));
+    }
+    let mut fx = Fx::new();
+    let token = fx.token_ty();
+    let a = fx.plain("a", token);
+    let b = fx.plain("b", token);
+    let pair = fx.b.tuple_ty_of(&[a, b], Some(Class::Zero));
+    let p = fx.plain("p", pair);
+    let u64 = fx.u64_ty();
+    let zero = fx.lit(0);
+    let f = fx.function("f", &[p], u64, zero);
+    assert_eq!(fx.check(f), Ok(()));
+}
+
+/// `Ptr = function (T: 1 Type, id: Region) -> 1 Type` declared, and
+/// `function (p: Ptr(<ty>, static)) -> tuple (a: .., b: ..) { (p, p) }`: a
+/// pointer into static memory is copied, and needs a copyable content
+/// (`lang.md` 2.10).
+fn static_pointer(owned: bool) -> (Fx, GlobalId) {
+    let mut fx = Fx::new();
+    let zero = fx.b.sort_of(SortClass::Zero);
+    let region = fx.b.declare("Region", zero);
+    let region_ty = fx.b.global(region);
+    let static_region = fx.b.declare("static", region_ty);
+    let one = fx.b.sort_of(SortClass::One);
+    let t = fx.ghost("T", one);
+    let region_ty = fx.b.global(region);
+    let id = fx.plain("id", region_ty);
+    let one = fx.b.sort_of(SortClass::One);
+    let ptr_ty = fx.b.pi(&[t, id], one);
+    let ptr =
+        fx.b.declare_global("Ptr", ptr_ty, None, Unfold::Transparent, GlobalKind::Extern);
+    let builtins = fx.b.signature.builtins_mut();
+    builtins.ptr = Some(ptr);
+    builtins.static_region = Some(static_region);
+    let head = fx.b.global(ptr);
+    let content = if owned { fx.token_ty() } else { fx.u64_ty() };
+    let place = fx.b.global(static_region);
+    let pointer = fx.b.app(head, &[content, place]);
+    let pointer = fx.at(pointer, HERE);
+    let p = fx.plain("p", pointer);
+    let two = fx.two(pointer);
+    let first = fx.var(0);
+    let second = fx.var(0);
+    let body = fx.b.tuple(two, &[first, second]);
+    let f = fx.function("f", &[p], two, body);
+    (fx, f)
+}
+
+#[test]
+fn a_pointer_into_static_memory_over_an_owned_content_is_refused() {
+    let (fx, f) = static_pointer(true);
+    let info = fx.info();
+    let mut kernel = Kernel::new(&fx.b.store, &fx.b.signature, &info);
+    let checked = check_global(&mut kernel, f).and_then(|()| check_marks(&mut kernel, f));
+    assert_eq!(why(checked), Some(Why::Class));
+    let (fx, f) = static_pointer(false);
+    assert_eq!(fx.check(f), Ok(()));
 }

@@ -4,7 +4,7 @@
 //! the rule of 2.8.
 
 use lus_core::ids::{CtorId, GlobalId, Mark, TypeConId};
-use lus_core::term::{FixKind, Unfold};
+use lus_core::term::{FixKind, Unfold, Written};
 use lus_kernel::Why;
 
 use crate::fixture::{Case, Fx};
@@ -365,47 +365,45 @@ fn set(table: &mut [bool], global: GlobalId, value: bool) {
 
 // ---- what may not end stays out of erased positions --------------------------
 
-/// `g: u64 = { x: u64 = loop l(i: u64 = 0) -> u64 unbounded { l(i); }; x; }`
-/// with the binding at `*`, against the same binding at `0`. The loop runs
-/// where it is written, so a binding of it is never `0` (`lang.md` 2.8), and
-/// at `0` its value stands in an erased position. The body of a definition
-/// with no parameter is counted at `*`, so the binding that runs is at `*`.
-fn erased_binding(broken: bool) -> Case {
+/// `g: u64 = { x: 0 <ty> = loop l(i: u64 = 0) -> <ty> unbounded { l(i) }; 0 }`
+/// with `<ty>` the owned `Token`, against the copyable `u64`. A binding whose
+/// value may not end runs where it is written, whatever its class (`lang.md`
+/// 2.8). Written `0`, it gives the result to no binder: an owned result is
+/// dropped, which is a usage error at the binding (2.7), and a copyable one
+/// is not.
+fn ghost_binding_of_a_loop(owned: bool) -> Case {
     let mut fx = Fx::new();
-    let nat = fx.u64_ty();
-    let i = fx.many("i", nat);
+    let word = fx.u64_ty();
+    let i = fx.many("i", word);
     let itself = fx.var(0);
     let i_use = fx.var(1);
     let body = fx.b.app(itself, &[i_use]);
-    let fix = fx.loop_fix("l", &[i], nat, body, Unfold::Opaque);
-    let fix = fx.here(fix);
+    let result = if owned {
+        fx.b.global(fx.token)
+    } else {
+        fx.u64_ty()
+    };
+    let fix = fx.loop_fix("l", &[i], result, body, Unfold::Opaque);
     let zero = fx.u64_lit(0);
     let value = fx.b.app(fix, &[zero]);
-    // At `0` the body cannot use `x` at runtime, so it gives `0`.
-    let rest = if broken { fx.u64_lit(0) } else { fx.var(0) };
-    let nat = fx.u64_ty();
-    let bound = fx.b.let_in("x", nat, value, rest);
-    let nat = fx.u64_ty();
-    let g = fx.define("g", nat, bound, false);
+    let rest = fx.u64_lit(0);
+    let bound = fx.binding("x", Written::Ghost, result, value, rest);
+    let bound = fx.here(bound);
+    let word = fx.u64_ty();
+    let g = fx.define("g", word, bound, false);
     let mut info = fx.info();
     set(&mut info.may_not_end, g, true);
-    if let Some(mark) = info.let_marks.first_mut() {
-        *mark = if broken { Mark::Erased } else { Mark::Many };
-    }
     fx.case(info, g)
 }
 
 #[test]
-#[ignore = "LATER: K6"]
-fn a_binding_at_zero_of_an_unbounded_loop_is_refused() {
-    let case = erased_binding(true);
-    let g = case.global;
-    case.refused(Why::Ending(g));
+fn a_ghost_binding_of_an_unbounded_loop_that_gives_an_owned_value_is_refused() {
+    ghost_binding_of_a_loop(true).refused(Why::Marks);
 }
 
 #[test]
-fn a_binding_at_many_of_an_unbounded_loop_passes() {
-    erased_binding(false).accepted();
+fn a_ghost_binding_of_an_unbounded_loop_that_gives_a_copyable_value_passes() {
+    ghost_binding_of_a_loop(false).accepted();
 }
 
 /// `spin: u64` a definition that may not end, `f = function (x: 0 u64) -> u64
