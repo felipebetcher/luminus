@@ -454,7 +454,8 @@ records the WP's state in section 7 with its commit.
 | M1 | done; every message prints `vec.Vec` is E2's (print.rs); the other `LATER: M1` tags went to E2 (old-syntax elab tests) and B3 (build tests) |
 | B2 | committed, in review; `CheckInfo.let_marks`/`loop_marks` are deleted after K2b lands (writers: `usage.rs`, `lus_elab/src/dump.rs`, kernel tests, `lus_backend/tests/body.rs`); the export of the root module's `pub` definitions as C symbols is B3's |
 | E1b | done; a one-entry tuple value is a shim over the old matcher until E2; `(got = g) = u` waits for E3a |
-| K2b E2 E3a | running |
+| E3a | committed without the hypotheses (E3b builds them with their readers); 83 old tests owed by E3a-b |
+| K2b E2 | running |
 | E1a | reviewed, fixes owed by E1a-b (findability through declared formers only, Self in a field function type, fits everywhere, `1 ref T`, tuple marks, binding marks, the 68 old tests respelled); LUS3001 at `cell_at_update_other` is E3b's; the printer still prints the shim mark before the binder name (E1b moves it onto the type and re-blesses); `1 T` with `T: Type` is accepted as `Once`; `0` on a class-`0` type is accepted; a default that is a form with no type of its own is checked against the binder's type; `lus check` on the tree: 26 LUS9001 (15 ME1b, 7 E1b, 4 ME1a), 40 LUS4003, 13 LUS4001, 4 LUS2008, 2 LUS2009, 2 LUS2001, 1 LUS3001 |
 | D8 | 44 findings, fixed by D9 |
 | K1 | done; `GlobalKind::Axiom` stays until K2b; tuple classes convert like `PiClass`; defaults are evaluated when a telescope opens (E1a to keep in mind); the kernel and the backend ignore `PiClass` until K3 and B2 |
