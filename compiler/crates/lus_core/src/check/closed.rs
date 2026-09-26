@@ -1,0 +1,723 @@
+//! What the checker can compute, and what it has to be told to (`lang.md`
+//! 2.15).
+//!
+//! **The table.** A definition never reduces when it mentions an `extern`
+//! function with no equation or a definition that may not end, itself or
+//! through what it mentions. It is read off the terms as they are written,
+//! like the table of what may not end (`lang.md` 2.8): a mention is enough,
+//! because whether a call reduces is read off signatures and never off a
+//! run. The table is filled on demand, while definitions are still being
+//! elaborated, so a definition that is not written yet reads as one that
+//! reduces.
+//!
+//! **Closed computations.** A maximal subterm of runtime code, of class `1`
+//! or `*`, that mentions no runtime variable, is not a value form and
+//! reaches nothing that never reduces is a closed computation: without
+//! `const` it is LUS2028. The walk finds each one. A runtime variable is a
+//! parameter, a loop state or a name a pattern binds from a value that is not
+//! closed, of a class that is not `0`; a key and an erased binder are not
+//! one, and a binding of a closed value is closed.
+
+use std::collections::BTreeMap;
+
+use crate::check::typing::{
+    Locals, callee_binders_at, class_at, enter_branch_at, leave_branch, type_of_at,
+};
+use crate::class::{Class4, Locals as ClassLocals, class_of};
+use crate::error::{CoreError, MAX_DEPTH};
+use crate::eval::{Cx, eval_at, force_at, open_telescope};
+use crate::ids::{Class, GlobalId, Origin, TermId};
+use crate::level::LevelGraph;
+use crate::signature::GlobalKind;
+use crate::term::{FixKind, Term, Unfold, Written};
+use crate::value::{Env, Value};
+
+/// Why a definition never reduces.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Blocker {
+    /// It reaches an `extern` function with no equation.
+    Extern(GlobalId),
+    /// It reaches a definition that may not end.
+    MayNotEnd(GlobalId),
+}
+
+/// What is known of one global.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Facts {
+    /// It may not end (`lang.md` 2.8).
+    may_not_end: bool,
+    /// What stops it from reducing, when something does.
+    blocker: Option<Blocker>,
+}
+
+/// The table of what never reduces, by global, filled as it is asked.
+#[derive(Clone, Default, Debug)]
+pub struct Table {
+    facts: BTreeMap<GlobalId, Facts>,
+}
+
+impl Table {
+    /// An empty table.
+    pub fn new() -> Table {
+        Table::default()
+    }
+
+    /// Forgets every answer: a body was set or changed.
+    pub fn clear(&mut self) {
+        self.facts.clear();
+    }
+
+    /// Whether the global may not end: its body holds an `unbounded` loop or
+    /// mentions what may not end (`lang.md` 2.8).
+    pub fn may_not_end(&mut self, cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
+        Ok(self.facts(cx, id)?.may_not_end)
+    }
+
+    /// What stops the global from reducing, when something does: an `extern`
+    /// with no equation or a definition that may not end, that it mentions or
+    /// is.
+    pub fn blocker(&mut self, cx: &Cx, id: GlobalId) -> Result<Option<Blocker>, CoreError> {
+        Ok(self.facts(cx, id)?.blocker)
+    }
+
+    fn facts(&mut self, cx: &Cx, id: GlobalId) -> Result<Facts, CoreError> {
+        if let Some(facts) = self.facts.get(&id) {
+            return Ok(*facts);
+        }
+        // A global in the middle of being read, a cycle of forward
+        // declarations, is the least answer: it reduces.
+        self.facts.insert(
+            id,
+            Facts {
+                may_not_end: false,
+                blocker: None,
+            },
+        );
+        let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
+        let facts = match (decl.kind, decl.body) {
+            (GlobalKind::Extern, _) => Facts {
+                may_not_end: false,
+                blocker: if no_equation(cx, id)? {
+                    Some(Blocker::Extern(id))
+                } else {
+                    None
+                },
+            },
+            (GlobalKind::Def, None) => Facts {
+                may_not_end: decl.unfold == Unfold::Opaque,
+                blocker: None,
+            },
+            (GlobalKind::Def, Some(body)) => {
+                let (mentioned, opaque) = mentions(cx, body)?;
+                let mut may_not_end = opaque || decl.unfold == Unfold::Opaque;
+                let mut blocker = None;
+                for other in mentioned {
+                    if other == id {
+                        continue;
+                    }
+                    let found = self.facts(cx, other)?;
+                    may_not_end = may_not_end || found.may_not_end;
+                    blocker = blocker.or(found.blocker);
+                }
+                if may_not_end {
+                    blocker = Some(Blocker::MayNotEnd(id));
+                }
+                Facts {
+                    may_not_end,
+                    blocker,
+                }
+            }
+        };
+        self.facts.insert(id, facts);
+        Ok(facts)
+    }
+}
+
+/// True for an `extern` that runs and has no equation: a function that is
+/// not a `0 function` and not one of the externs the checker computes
+/// (`lang.md` 2.11 and 2.15), or a declared value of a class that runs,
+/// whose value only the linker knows.
+pub fn no_equation(cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
+    let builtins = cx.signature().builtins();
+    let computed = [
+        builtins.add_u64,
+        builtins.sub_u64,
+        builtins.half_u64,
+        builtins.succ_u64,
+        builtins.lt_u64,
+        builtins.eq_u64,
+        builtins.add_u64_checked,
+        builtins.nat_of_u64,
+    ];
+    if computed.contains(&Some(id)) {
+        return Ok(false);
+    }
+    let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
+    let ty = force_at(cx, eval_at(cx, &Env::empty(), decl.ty, 0)?, 0)?;
+    // A declared value that runs is a symbol the linker resolves: nothing
+    // could compute with it, as with a function that has no equation.
+    if matches!(ty, Value::Sort(..)) {
+        return Ok(false);
+    }
+    Ok(class_of(cx, ClassLocals::closed(), &ty)? != Class4::Zero)
+}
+
+/// Every global a term mentions, and whether it holds an `unbounded` loop.
+/// The walk keeps its own stack, so a deep term is no deep recursion.
+fn mentions(cx: &Cx, term: TermId) -> Result<(Vec<GlobalId>, bool), CoreError> {
+    let store = cx.store();
+    let mut found = Vec::new();
+    let mut opaque = false;
+    let mut todo = vec![term];
+    let telescope = |id, todo: &mut Vec<TermId>| -> Result<(), CoreError> {
+        for binder in store.telescope(id).ok_or(CoreError::BadId)? {
+            todo.push(binder.ty);
+            todo.extend(binder.default);
+        }
+        Ok(())
+    };
+    while let Some(term) = todo.pop() {
+        match store.term(term).ok_or(CoreError::BadId)? {
+            Term::Global(id) => {
+                if !found.contains(&id) {
+                    found.push(id);
+                }
+            }
+            Term::Var(_)
+            | Term::TypeCon(_)
+            | Term::Ctor(_)
+            | Term::Meta(_)
+            | Term::Sort(..)
+            | Term::Nat(_)
+            | Term::U64(_)
+            | Term::Str(_)
+            | Term::Decided(_) => {}
+            Term::Pi(tele, result, _) => {
+                telescope(tele, &mut todo)?;
+                todo.push(result);
+            }
+            Term::Lam(tele, body) => {
+                telescope(tele, &mut todo)?;
+                todo.push(body);
+            }
+            Term::App(fun, args) => {
+                todo.push(fun);
+                todo.extend(store.terms(args));
+            }
+            Term::Let(id) => {
+                let data = store.let_data(id).ok_or(CoreError::BadId)?;
+                todo.extend([data.ty, data.value, data.body]);
+            }
+            Term::TupleTy(tele, _) => telescope(tele, &mut todo)?,
+            Term::Tuple(ty, fields) => {
+                todo.push(ty);
+                todo.extend(store.terms(fields));
+            }
+            Term::Proj(base, _, _) => todo.push(base),
+            Term::Match(id) => {
+                let data = store.match_data(id).ok_or(CoreError::BadId)?;
+                todo.extend([data.scrutinee, data.motive]);
+                todo.extend(store.branches(data.branches).iter().map(|one| one.body));
+                todo.extend(data.default);
+            }
+            Term::Fix(id) => {
+                let data = store.fix_data(id).ok_or(CoreError::BadId)?;
+                opaque = opaque || data.unfold == Unfold::Opaque;
+                telescope(data.telescope, &mut todo)?;
+                todo.extend([data.result, data.body]);
+            }
+            Term::Join(id) => {
+                let data = store.join_data(id).ok_or(CoreError::BadId)?;
+                todo.extend([data.record, data.ptr, data.state]);
+                todo.extend(store.terms(data.perms));
+            }
+        }
+    }
+    Ok((found, opaque))
+}
+
+// ---- closed computations ------------------------------------------------------
+
+/// A closed computation written without `const` (LUS2028).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Computation {
+    /// The subterm.
+    pub term: TermId,
+    /// Where it is written.
+    pub origin: Origin,
+}
+
+/// What one subterm is, for the rule of `lang.md` 2.15.
+#[derive(Clone, Default)]
+struct Info {
+    /// The lowest level of a runtime variable it mentions, when it mentions
+    /// one. A variable bound inside it has a level past its depth and is
+    /// dropped when its binder is left.
+    free: Option<u32>,
+    /// It is a value form: nothing in it computes.
+    form: bool,
+    /// It reaches what never reduces, so it runs as written.
+    reaches: bool,
+    /// It reads an erased variable where it runs: closed, and still no
+    /// value, so a pattern on it binds nothing known.
+    ghostly: bool,
+    /// The closed computations inside it, when it is not one itself.
+    found: Vec<Computation>,
+}
+
+impl Info {
+    fn leaf(form: bool) -> Info {
+        Info {
+            free: None,
+            form,
+            reaches: false,
+            ghostly: false,
+            found: Vec::new(),
+        }
+    }
+
+    fn closed(&self) -> bool {
+        self.free.is_none()
+    }
+
+    /// Drops the variables bound at `depth` or past it.
+    fn leave(mut self, depth: u32) -> Info {
+        self.free = self.free.filter(|level| *level < depth);
+        self
+    }
+}
+
+/// The closed computations of the runtime code of a definition's value. The
+/// value stands in no scope; `runs` says whether it is itself in a runtime
+/// position, which a value of class `0` is not. `skip` names the origins of
+/// what `const` already gave a value.
+pub fn closed_computations(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    table: &mut Table,
+    value: TermId,
+    skip: &dyn Fn(Origin) -> bool,
+) -> Result<Vec<Computation>, CoreError> {
+    let mut walk = Walk {
+        cx,
+        levels,
+        table,
+        locals: Locals::new(),
+        runtime: Vec::new(),
+        ghost: Vec::new(),
+        skip,
+    };
+    let info = walk.visit(value, 0)?;
+    walk.finish(value, info)
+}
+
+struct Walk<'a> {
+    cx: &'a mut Cx,
+    levels: &'a mut LevelGraph,
+    table: &'a mut Table,
+    locals: Locals,
+    /// For each level, whether it is a runtime variable.
+    runtime: Vec<bool>,
+    /// For each level, whether it is an erased variable.
+    ghost: Vec<bool>,
+    skip: &'a dyn Fn(Origin) -> bool,
+}
+
+impl Walk<'_> {
+    fn depth(&self) -> u32 {
+        self.locals.depth().0
+    }
+
+    fn push_bound(&mut self, ty: Value, runtime: bool) {
+        self.locals.push_bound(ty);
+        self.runtime.push(runtime);
+        self.ghost.push(false);
+    }
+
+    fn push_defined(&mut self, ty: Value, value: Value, runtime: bool) {
+        self.locals.push_defined(ty, value);
+        self.runtime.push(runtime);
+        self.ghost.push(false);
+    }
+
+    fn truncate(&mut self, len: usize) {
+        self.locals.truncate(len);
+        self.runtime.truncate(len);
+        self.ghost.truncate(len);
+    }
+
+    fn origin(&self, term: TermId) -> Origin {
+        self.cx.store().origin(term).unwrap_or(Origin::CHECKER)
+    }
+
+    /// The closed computations a runtime subterm gives where it stands: its
+    /// own when it is one, the ones inside it otherwise.
+    fn finish(&mut self, term: TermId, info: Info) -> Result<Vec<Computation>, CoreError> {
+        // A ghost read where the program runs is the error of usage, and no
+        // value the checker could compute.
+        if !info.closed() || info.reaches || info.form || info.ghostly {
+            return Ok(info.found);
+        }
+        let origin = self.origin(term);
+        if (self.skip)(origin) {
+            return Ok(info.found);
+        }
+        let ty = type_of_at(self.cx, self.levels, &mut self.locals, term, 0)?;
+        if class_at(self.cx, &self.locals, Written::None, &ty)? == Class::Zero {
+            return Ok(Vec::new());
+        }
+        Ok(vec![Computation { term, origin }])
+    }
+
+    /// A node whose runtime parts are `parts`: closed when they all are,
+    /// reaching when one does, and holding the computations of the parts
+    /// that are not subsumed by the node itself.
+    fn combine(&mut self, parts: Vec<(TermId, Info)>, form: bool) -> Result<Info, CoreError> {
+        let free = parts.iter().filter_map(|(_, info)| info.free).min();
+        let reaches = parts.iter().any(|(_, info)| info.reaches);
+        let ghostly = parts.iter().any(|(_, info)| info.ghostly);
+        let all_forms = parts.iter().all(|(_, info)| info.form);
+        let mut info = Info {
+            free,
+            form: form && all_forms,
+            reaches,
+            ghostly,
+            found: Vec::new(),
+        };
+        if info.closed() && !info.reaches && !info.form && !info.ghostly {
+            // The node is a closed computation itself: what is inside it is
+            // part of it.
+            return Ok(info);
+        }
+        for (term, part) in parts {
+            let found = self.finish(term, part)?;
+            info.found.extend(found);
+        }
+        Ok(info)
+    }
+
+    fn visit(&mut self, term: TermId, rec: u32) -> Result<Info, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        match self.cx.store().term(term).ok_or(CoreError::BadId)? {
+            Term::Var(ix) => {
+                let level =
+                    crate::ids::Lvl::of_index(self.locals.depth(), ix).ok_or(CoreError::BadId)?;
+                let runtime = self.runtime.get(level.0 as usize).copied().unwrap_or(false);
+                let ghostly = self.ghost.get(level.0 as usize).copied().unwrap_or(false);
+                Ok(Info {
+                    free: runtime.then_some(level.0),
+                    ghostly,
+                    ..Info::leaf(true)
+                })
+            }
+            Term::Global(id) => {
+                let reaches = self.table.blocker(self.cx, id)?.is_some();
+                Ok(Info {
+                    reaches,
+                    ..Info::leaf(true)
+                })
+            }
+            Term::TypeCon(_)
+            | Term::Ctor(_)
+            | Term::Meta(_)
+            | Term::Sort(..)
+            | Term::Pi(..)
+            | Term::TupleTy(..)
+            | Term::Nat(_)
+            | Term::U64(_)
+            | Term::Str(_)
+            | Term::Decided(_)
+            | Term::Join(_) => Ok(Info::leaf(true)),
+            Term::Lam(telescope, body) => {
+                let inner = self.function(telescope, None, body, next)?;
+                Ok(Info {
+                    form: true,
+                    ..inner
+                })
+            }
+            Term::Fix(id) => {
+                let data = self.cx.store().fix_data(id).ok_or(CoreError::BadId)?;
+                let stateless = data.kind == FixKind::Loop
+                    && self.cx.store().telescope_len(data.telescope) == 0;
+                let inner = self.function(data.telescope, Some(data.result), data.body, next)?;
+                let reaches = inner.reaches || data.unfold == Unfold::Opaque;
+                Ok(Info {
+                    form: !stateless,
+                    reaches,
+                    ..inner
+                })
+            }
+            Term::App(fun, args) => self.app(term, fun, args, next),
+            Term::Let(id) => {
+                let data = self.cx.store().let_data(id).ok_or(CoreError::BadId)?;
+                let ty = eval_at(self.cx, self.locals.env(), data.ty, next)?;
+                let class = class_at(self.cx, &self.locals, data.written, &ty)?;
+                let value_info = if class == Class::Zero {
+                    Info::leaf(true)
+                } else {
+                    self.visit(data.value, next)?
+                };
+                let value = eval_at(self.cx, self.locals.env(), data.value, next)?;
+                let len = self.locals.len();
+                let depth = self.depth();
+                self.push_defined(ty, value, !value_info.closed() && class != Class::Zero);
+                let body_info = self.visit(data.body, next);
+                self.truncate(len);
+                let body_info = body_info?.leave(depth);
+                let mut parts = Vec::new();
+                if class != Class::Zero {
+                    parts.push((data.value, value_info));
+                }
+                parts.push((data.body, body_info));
+                self.combine(parts, true)
+            }
+            Term::Tuple(ty, fields) => {
+                let ty = eval_at(self.cx, self.locals.env(), ty, next)?;
+                let terms = self.cx.store().terms(fields).to_vec();
+                let values = terms
+                    .iter()
+                    .map(|field| eval_at(self.cx, self.locals.env(), *field, next))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let Value::TupleTy(closure, _) = force_at(self.cx, ty, next)? else {
+                    return Err(CoreError::Malformed);
+                };
+                let opened = open_telescope(self.cx, &closure, &values, next)?;
+                let mut parts = Vec::new();
+                for (binder, field) in opened.iter().zip(terms) {
+                    if class_at(self.cx, &self.locals, binder.written, &binder.ty)? == Class::Zero {
+                        continue;
+                    }
+                    let info = self.visit(field, next)?;
+                    parts.push((field, info));
+                }
+                self.combine(parts, true)
+            }
+            Term::Proj(base, _, _) => {
+                let info = self.visit(base, next)?;
+                // A field of a path is a path (`lang.md` 2.15).
+                let form = info.form;
+                self.combine(vec![(base, info)], form)
+            }
+            Term::Match(id) => self.matching(id, next),
+        }
+    }
+
+    /// The body of a function or a loop: a runtime position of its own, under
+    /// its binders, each a runtime variable unless it is a key or erased.
+    fn function(
+        &mut self,
+        telescope: crate::ids::TelescopeId,
+        fix_result: Option<TermId>,
+        body: TermId,
+        rec: u32,
+    ) -> Result<Info, CoreError> {
+        let binders = self
+            .cx
+            .store()
+            .telescope(telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let len = self.locals.len();
+        let depth = self.depth();
+        let before = self.locals.env().clone();
+        let outcome = (|| {
+            for binder in &binders {
+                let ty = eval_at(self.cx, self.locals.env(), binder.ty, rec)?;
+                let class = class_at(self.cx, &self.locals, binder.written, &ty)?;
+                self.push_bound(ty, !binder.key && class != Class::Zero);
+                if !binder.key
+                    && class == Class::Zero
+                    && let Some(last) = self.ghost.last_mut()
+                {
+                    *last = true;
+                }
+            }
+            if let Some(result) = fix_result {
+                // The body of a local function stands under the function
+                // itself. A call of it is a jump back or a recursion, never
+                // a value to compute apart, so it counts as what runs.
+                let ty = Value::Pi(
+                    crate::value::Closure {
+                        env: before.clone(),
+                        telescope,
+                        body: result,
+                    },
+                    crate::term::PiClass::Computed,
+                );
+                self.push_bound(ty, true);
+            }
+            let info = self.visit(body, rec)?;
+            let found = self.finish(body, info.clone())?;
+            Ok(Info { found, ..info })
+        })();
+        self.truncate(len);
+        Ok(outcome?.leave(depth))
+    }
+
+    fn app(
+        &mut self,
+        _term: TermId,
+        fun: TermId,
+        args: crate::term::Range<TermId>,
+        rec: u32,
+    ) -> Result<Info, CoreError> {
+        let terms = self.cx.store().terms(args).to_vec();
+        let node = self.cx.store().term(fun).ok_or(CoreError::BadId)?;
+        if let Term::TypeCon(_) = node {
+            return Ok(Info::leaf(true));
+        }
+        let head_ty = type_of_at(self.cx, self.levels, &mut self.locals, fun, rec)?;
+        let values = terms
+            .iter()
+            .map(|arg| eval_at(self.cx, self.locals.env(), *arg, rec))
+            .collect::<Result<Vec<_>, _>>()?;
+        let classes = match callee_binders_at(self.cx, &self.locals, &head_ty, &values, rec) {
+            Ok(classes) => classes,
+            // A callee whose binders cannot be read here is left alone.
+            Err(CoreError::Malformed) => {
+                return Ok(Info {
+                    reaches: true,
+                    ..Info::leaf(false)
+                });
+            }
+            Err(other) => return Err(other),
+        };
+        // A constructor's parameters are erased, and its type takes them
+        // before its fields; `callee_binders` counts the type's parameters as
+        // binders of the constructor's type, so the classes line up.
+        let is_ctor = matches!(node, Term::Ctor(_));
+        let result_zero = self.result_is_zero(&head_ty, &values, rec)?;
+        let mut parts = Vec::new();
+        if !is_ctor {
+            let info = self.visit(fun, rec)?;
+            parts.push((fun, info));
+        }
+        for (arg, class) in terms.iter().zip(classes) {
+            if class == Class::Zero {
+                continue;
+            }
+            let info = self.visit(*arg, rec)?;
+            parts.push((*arg, info));
+        }
+        if result_zero {
+            // A call whose value is erased never runs, whatever it reads.
+            return Ok(Info::leaf(true));
+        }
+        self.combine(parts, is_ctor)
+    }
+
+    /// True when the result of the call is a type or of class `0`.
+    fn result_is_zero(
+        &mut self,
+        head_ty: &Value,
+        args: &[Value],
+        rec: u32,
+    ) -> Result<bool, CoreError> {
+        let Value::Pi(closure, _) = force_at(self.cx, head_ty.clone(), rec)? else {
+            return Ok(false);
+        };
+        let result = crate::eval::close_body(self.cx, &closure, args, rec)?;
+        Ok(class_at(self.cx, &self.locals, Written::None, &result)? == Class::Zero)
+    }
+
+    fn matching(&mut self, id: crate::ids::MatchId, rec: u32) -> Result<Info, CoreError> {
+        let data = self.cx.store().match_data(id).ok_or(CoreError::BadId)?;
+        if data.branches.is_empty() && data.default.is_none() {
+            // A `match` with no branch is code that is never reached: it has
+            // nothing to compute (`lang.md` 2.6).
+            return Ok(Info::leaf(true));
+        }
+        let ty = type_of_at(self.cx, self.levels, &mut self.locals, data.scrutinee, rec)?;
+        let erased = class_at(self.cx, &self.locals, Written::None, &ty)? == Class::Zero;
+        let scrutinee = if erased {
+            Info::leaf(true)
+        } else {
+            self.visit(data.scrutinee, rec)?
+        };
+        // A pattern on a closed value binds closed names; one on an erased
+        // value knows nothing of it, so what it binds is no constant.
+        let bound_runtime = erased || scrutinee.ghostly || !scrutinee.closed();
+        let mut parts = Vec::new();
+        if !erased {
+            let found = self.finish(data.scrutinee, scrutinee.clone())?;
+            parts.push((data.scrutinee, Info { found, ..scrutinee }));
+        }
+        let branches = self.cx.store().branches(data.branches).to_vec();
+        let depth = self.depth();
+        for branch in branches {
+            let len = self.locals.len();
+            let entered =
+                enter_branch_at(self.cx, self.levels, &mut self.locals, data, branch, rec)?;
+            // The fields came into `locals`; their flags follow, and the
+            // hypotheses of the branch are erased.
+            for (_, class) in &entered.fields {
+                self.runtime.push(bound_runtime && *class != Class::Zero);
+                self.ghost.push(*class == Class::Zero);
+            }
+            let hypotheses = self
+                .cx
+                .store()
+                .telescope(branch.hypotheses)
+                .ok_or(CoreError::BadId)?
+                .to_vec();
+            for binder in hypotheses {
+                let ty = eval_at(self.cx, self.locals.env(), binder.ty, rec)?;
+                self.push_bound(ty, false);
+            }
+            let info = self.visit(branch.body, rec);
+            leave_branch(self.cx, &mut self.locals, entered);
+            self.locals.truncate(len);
+            self.runtime.truncate(len);
+            self.ghost.truncate(len);
+            let info = info?.leave(depth);
+            let found = self.finish(branch.body, info.clone())?;
+            parts.push((branch.body, Info { found, ..info }));
+        }
+        if let Some(default) = data.default {
+            let info = self.visit(default, rec)?;
+            let found = self.finish(default, info.clone())?;
+            parts.push((default, Info { found, ..info }));
+        }
+        let mut info = self.combine_branches(parts)?;
+        info.form = false;
+        // A `match` on an erased value where the program runs reads a ghost:
+        // the error of usage, and nothing the checker computes.
+        info.ghostly = info.ghostly || erased;
+        Ok(info)
+    }
+
+    /// A `match`: like [`Walk::combine`], but a branch body already gave its
+    /// own computations where it stands, under its fields.
+    fn combine_branches(&mut self, parts: Vec<(TermId, Info)>) -> Result<Info, CoreError> {
+        let free = parts.iter().filter_map(|(_, info)| info.free).min();
+        let reaches = parts.iter().any(|(_, info)| info.reaches);
+        let mut info = Info {
+            free,
+            form: false,
+            reaches,
+            ghostly: parts.iter().any(|(_, info)| info.ghostly),
+            found: Vec::new(),
+        };
+        if info.closed() && !info.reaches && !info.ghostly {
+            return Ok(info);
+        }
+        for (_, part) in parts {
+            info.found.extend(part.found);
+        }
+        Ok(info)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_table_knows_nothing_yet() {
+        let table = Table::new();
+        assert!(table.facts.is_empty());
+    }
+}

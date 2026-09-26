@@ -15,7 +15,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::ids::{CtorId, FixId, GlobalId, JoinId, Lvl, Mark, MatchId, MetaId, Name, TermId};
+use crate::ids::TermId;
+use crate::ids::{CtorId, DecidedId, FixId, GlobalId, JoinId, Lvl, Mark, MatchId, MetaId, Name};
 use crate::meta::MetaStore;
 use crate::nat::{self, BigUint};
 use crate::signature::Signature;
@@ -670,6 +671,18 @@ fn numbers_now(
     Ok(Some((value, rest.to_vec())))
 }
 
+/// The value of a call of a global the checker knows, when a rule of
+/// `lang.md` 2.11 or an equation of 2.15 fires on these arguments. The strict
+/// evaluator of `const` asks this before it looks at a body.
+pub fn reduce_builtin(
+    cx: &Cx,
+    id: GlobalId,
+    args: &[Value],
+    depth: u32,
+) -> Result<Option<Value>, CoreError> {
+    builtin_call(cx, id, args, depth)
+}
+
 /// The rules of `lang.md` 2.11 for the globals the checker knows: on closed
 /// numbers they compute in binary.
 ///
@@ -718,7 +731,270 @@ fn builtin_call(
             _ => None,
         });
     }
-    Ok(None)
+    machine_call(cx, id, args, depth)
+}
+
+// ---- the equations of the machine externs ----------------------------------
+
+/// The equations of `lang.md` 2.15: an extern of `machine.lus` applied to
+/// literals is the value its type names. `add_u64(4000, 96, p)` is
+/// `(4096, .Refl)`, `lt_u64(3, 4)` is `.Yes` of a proof, and
+/// `add_u64_checked` is `.Ok` of the sum when it fits and `.Error` of the
+/// refutation when not.
+///
+/// A proof the equation gives and no term holds is the decided hole of
+/// [`Equations`](crate::signature::Equations) applied to the literals. When an
+/// argument is no literal, or a type the rule needs is not the one
+/// `machine.lus` declares, no rule fires and the call stays stuck.
+fn machine_call(
+    cx: &Cx,
+    id: GlobalId,
+    args: &[Value],
+    depth: u32,
+) -> Result<Option<Value>, CoreError> {
+    let builtins = cx.signature.builtins();
+    let is = |slot: Option<GlobalId>| slot == Some(id);
+    if !(is(builtins.add_u64)
+        || is(builtins.sub_u64)
+        || is(builtins.half_u64)
+        || is(builtins.succ_u64)
+        || is(builtins.lt_u64)
+        || is(builtins.eq_u64)
+        || is(builtins.add_u64_checked))
+    {
+        return Ok(None);
+    }
+    // Every rule reads its first one or two arguments as literals; a proof
+    // argument after them is never read.
+    let first = match args.first() {
+        Some(value) => literal(cx, value, depth)?,
+        None => None,
+    };
+    let second = match args.get(1) {
+        Some(value) => literal(cx, value, depth)?,
+        None => None,
+    };
+    let equations = builtins.equations;
+    if is(builtins.half_u64) {
+        let Some(x) = first else {
+            return Ok(None);
+        };
+        return with_equality(cx, id, args, x / 2, depth);
+    }
+    if is(builtins.succ_u64) {
+        let Some(sum) = first.and_then(|x| x.checked_add(1)) else {
+            return Ok(None);
+        };
+        return with_equality(cx, id, args, sum, depth);
+    }
+    let (Some(a), Some(b)) = (first, second) else {
+        return Ok(None);
+    };
+    if is(builtins.add_u64) {
+        let Some(sum) = a.checked_add(b) else {
+            return Ok(None);
+        };
+        return with_equality(cx, id, args, sum, depth);
+    }
+    if is(builtins.sub_u64) {
+        let Some(diff) = a.checked_sub(b) else {
+            return Ok(None);
+        };
+        return with_equality(cx, id, args, diff, depth);
+    }
+    if is(builtins.lt_u64) {
+        let proof = if a < b {
+            Proof::Held(equations.lt_yes)
+        } else {
+            Proof::Refuted(equations.lt_no)
+        };
+        return decision(cx, id, args, proof, depth);
+    }
+    if is(builtins.eq_u64) {
+        let proof = if a == b {
+            Proof::Same
+        } else {
+            Proof::Refuted(equations.eq_no)
+        };
+        return decision(cx, id, args, proof, depth);
+    }
+    checked_sum(cx, id, args, a.checked_add(b), depth)
+}
+
+/// What a `Dec` of an equation holds.
+enum Proof {
+    /// `.Yes` of the decided hole applied to the literals.
+    Held(Option<DecidedId>),
+    /// `.Yes(.Refl)`: the proposition is an equality of two equal literals.
+    Same,
+    /// `.No` of the decided hole applied to the literals.
+    Refuted(Option<DecidedId>),
+}
+
+/// A value as a machine integer literal, when it is one now.
+fn literal(cx: &Cx, value: &Value, depth: u32) -> Result<Option<u64>, CoreError> {
+    Ok(match force_at(cx, value.clone(), depth)? {
+        Value::U64(number) => Some(number),
+        _ => None,
+    })
+}
+
+/// The result type of a global applied to these arguments, as its declared
+/// type says, forced.
+fn result_type(cx: &Cx, id: GlobalId, args: &[Value], depth: u32) -> Result<Value, CoreError> {
+    let decl = cx.signature.global(id).ok_or(CoreError::BadId)?;
+    let ty = force_at(cx, eval_at(cx, &Env::empty(), decl.ty, depth)?, depth)?;
+    let Value::Pi(closure, _) = ty else {
+        return Err(CoreError::Malformed);
+    };
+    let result = close_body(cx, &closure, args, depth)?;
+    force_at(cx, result, depth)
+}
+
+/// A proof of the decided hole `id` of an equation at these arguments.
+fn decided_proof(id: Option<DecidedId>, args: &[Value]) -> Option<Value> {
+    let id = id?;
+    Some(Value::Rigid(
+        Head::Decided(id),
+        vec![Elim::App(Args::from(args.to_vec()))],
+    ))
+}
+
+/// `.Refl` of an equality type, when the type is `Eq` of the prelude.
+fn refl_of(cx: &Cx, ty: &Value, depth: u32) -> Result<Option<Value>, CoreError> {
+    let builtins = cx.signature.builtins();
+    let Value::TypeCon(id, applied) = force_at(cx, ty.clone(), depth)? else {
+        return Ok(None);
+    };
+    if builtins.eq != Some(id) {
+        return Ok(None);
+    }
+    let decl = cx.signature.type_con(id).ok_or(CoreError::BadId)?;
+    let Some(&refl) = decl.ctors.first() else {
+        return Ok(None);
+    };
+    let params = cx.store.telescope_len(decl.params) as usize;
+    let held: Vec<Value> = applied.iter().take(params).cloned().collect();
+    if held.len() != params {
+        return Ok(None);
+    }
+    Ok(Some(Value::Ctor(refl, Args::from(held))))
+}
+
+/// A pair of a value and the `.Refl` its second field asks for, of this tuple
+/// type: `(sum, .Refl)` of `(sum: u64, eq: Eq(nat(sum), ...))`. The equality
+/// holds by computation once the value is a literal, which is what the
+/// equation says.
+fn pair_with_refl(
+    cx: &Cx,
+    ty: &Value,
+    value: Value,
+    depth: u32,
+) -> Result<Option<Value>, CoreError> {
+    let Value::TupleTy(closure, _) = force_at(cx, ty.clone(), depth)? else {
+        return Ok(None);
+    };
+    if cx.store.telescope_len(closure.telescope) != 2 {
+        return Ok(None);
+    }
+    // The second value is never read: no binder stands under the last one.
+    let opened = open_telescope(cx, &closure, &[value.clone(), Value::U64(0)], depth)?;
+    let Some(second) = opened.get(1) else {
+        return Ok(None);
+    };
+    let Some(refl) = refl_of(cx, &second.ty, depth)? else {
+        return Ok(None);
+    };
+    Ok(Some(Value::Tuple(
+        Lazy::ready(ty.clone()),
+        Args::from(vec![value, refl]),
+    )))
+}
+
+/// `(value, .Refl)` of the result type of the extern at these arguments.
+fn with_equality(
+    cx: &Cx,
+    id: GlobalId,
+    args: &[Value],
+    value: u64,
+    depth: u32,
+) -> Result<Option<Value>, CoreError> {
+    let ty = result_type(cx, id, args, depth)?;
+    pair_with_refl(cx, &ty, Value::U64(value), depth)
+}
+
+/// The two constructors of a type of two, in declaration order, with the
+/// arguments of the type: `Dec` and `Result` of the prelude.
+fn two_ctors(cx: &Cx, ty: &Value) -> Option<(CtorId, CtorId, Args)> {
+    let Value::TypeCon(id, applied) = ty else {
+        return None;
+    };
+    let decl = cx.signature.type_con(*id)?;
+    match decl.ctors.as_slice() {
+        [first, second] => Some((*first, *second, applied.clone())),
+        _ => None,
+    }
+}
+
+/// `.Yes` or `.No` of the `Dec` the extern returns.
+fn decision(
+    cx: &Cx,
+    id: GlobalId,
+    args: &[Value],
+    proof: Proof,
+    depth: u32,
+) -> Result<Option<Value>, CoreError> {
+    let ty = result_type(cx, id, args, depth)?;
+    let Some((yes, no, applied)) = two_ctors(cx, &ty) else {
+        return Ok(None);
+    };
+    let Some(proposition) = applied.first().cloned() else {
+        return Ok(None);
+    };
+    let (ctor, field) = match proof {
+        Proof::Held(hole) => (yes, decided_proof(hole, args)),
+        Proof::Same => (yes, refl_of(cx, &proposition, depth)?),
+        Proof::Refuted(hole) => (no, decided_proof(hole, args)),
+    };
+    let Some(field) = field else {
+        return Ok(None);
+    };
+    Ok(Some(Value::Ctor(
+        ctor,
+        Args::from(vec![proposition, field]),
+    )))
+}
+
+/// `.Ok((sum, .Refl))` when the sum fits and `.Error` of the refutation when
+/// it does not, of the `Result` `add_u64_checked` returns.
+fn checked_sum(
+    cx: &Cx,
+    id: GlobalId,
+    args: &[Value],
+    sum: Option<u64>,
+    depth: u32,
+) -> Result<Option<Value>, CoreError> {
+    let ty = result_type(cx, id, args, depth)?;
+    let Some((ok, error, applied)) = two_ctors(cx, &ty) else {
+        return Ok(None);
+    };
+    let [held, reason] = applied.as_ref() else {
+        return Ok(None);
+    };
+    let (ctor, field) = match sum {
+        Some(sum) => (ok, pair_with_refl(cx, held, Value::U64(sum), depth)?),
+        None => (
+            error,
+            decided_proof(cx.signature.builtins().equations.no_room, args),
+        ),
+    };
+    let Some(field) = field else {
+        return Ok(None);
+    };
+    Ok(Some(Value::Ctor(
+        ctor,
+        Args::from(vec![held.clone(), reason.clone(), field]),
+    )))
 }
 
 /// One field of a tuple or of a one-constructor value, by its number. The name

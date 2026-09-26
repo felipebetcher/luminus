@@ -18,6 +18,7 @@ pub mod print;
 pub mod quote;
 pub mod signature;
 pub mod store;
+pub mod strict;
 pub mod term;
 pub mod value;
 pub mod zonk;

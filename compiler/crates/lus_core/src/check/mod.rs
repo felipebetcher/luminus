@@ -5,6 +5,7 @@
 //! infers goes into [`CheckInfo`]. What it refuses is a [`CheckError`], which
 //! is data: `lus_elab` knows spans and names and makes the diagnostic.
 
+pub mod closed;
 pub mod count;
 pub mod ends;
 pub mod erased;

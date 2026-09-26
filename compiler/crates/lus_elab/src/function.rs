@@ -327,8 +327,19 @@ fn binders_and_result(
 
 /// Brings the binders of a signature back into scope, as they were.
 pub fn open_signature(ctx: &mut Ctx, signature: &FunctionSignature) {
-    for local in &signature.locals {
-        ctx.push_bound(local.sym, local.name, local.ty.clone(), Some(local.mark));
+    // A key is closed inside the body (`lang.md` 2.15), so the local keeps
+    // what the binder says.
+    let keys: Vec<bool> = ctx
+        .cx()
+        .store()
+        .telescope(signature.telescope)
+        .map(|binders| binders.iter().map(|binder| binder.key).collect())
+        .unwrap_or_default();
+    for (at, local) in signature.locals.iter().enumerate() {
+        let level = ctx.push_bound(local.sym, local.name, local.ty.clone(), Some(local.mark));
+        if keys.get(at).copied().unwrap_or(false) {
+            ctx.set_key(level);
+        }
     }
 }
 

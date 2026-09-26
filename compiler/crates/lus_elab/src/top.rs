@@ -9,6 +9,7 @@
 use std::collections::BTreeSet;
 
 use lus_core::check::CheckInfo;
+use lus_core::check::closed::Table;
 use lus_core::class::{Class4, Locals, class_of, fits};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
@@ -79,6 +80,9 @@ pub struct Elaboration<'s> {
     declared: Vec<Declared>,
     failed: BTreeSet<ItemRef>,
     check: CheckInfo,
+    /// What never reduces, filled as `const` and the rule of closed
+    /// computations ask (`lang.md` 2.15).
+    closed: Table,
 }
 
 impl<'s> Elaboration<'s> {
@@ -153,6 +157,7 @@ pub fn elaborate_with(session: &Session, prepare: impl FnOnce(&mut Ctx)) -> Elab
         declared: Vec::new(),
         failed: BTreeSet::new(),
         check: CheckInfo::default(),
+        closed: Table::new(),
     };
     prepare(&mut run.ctx);
     for module in session.modules() {
@@ -234,7 +239,7 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
     let first_new_type = run.ctx.cx().signature().type_con_count();
     let outcome = match made {
         Made::Declared(ty, kind) => declare(&mut run.ctx, item, text, ty, kind),
-        Made::Defined(ty, value) => define(&mut run.ctx, item, text, ty, value),
+        Made::Defined(ty, value) => define(&mut run.ctx, &mut run.closed, item, text, ty, value),
     }
     .and_then(|()| zonk_new_types(&mut run.ctx, first_new_type));
     if let Err(error) = outcome {
@@ -388,8 +393,12 @@ fn declare(ctx: &mut Ctx, item: ItemRef, name: Name, ty: ExprId, kind: GlobalKin
     }
     let loc = ctx.expr_loc(ty);
     let ty = a_type(ctx, ty)?;
+    // A type holds no `const` that runs, but one written there is still
+    // refused or computed as it would be anywhere.
+    crate::constant::settle(ctx, &mut Table::new())?;
     ctx.end_of_definition()?;
     check_classes(ctx)?;
+    crate::constant::check_keys(ctx)?;
     let ty = zonked(ctx, ty)?;
     let kind = if is_extern {
         value_kind(ctx, ty, kind, loc)?
@@ -409,6 +418,7 @@ fn declare(ctx: &mut Ctx, item: ItemRef, name: Name, ty: ExprId, kind: GlobalKin
 /// `name [: T] = value;`.
 fn define(
     ctx: &mut Ctx,
+    closed: &mut Table,
     item: ItemRef,
     name: Name,
     declared: Option<ExprId>,
@@ -428,9 +438,18 @@ fn define(
         expected = Some(crate::expr::global_type(ctx, global)?);
     }
     let (term, ty) = value_of_definition(ctx, value, expected.as_ref())?;
+    // A `const` is run before the holes are decided: its unknown is one of
+    // the definition's, and what it runs never reads a proof.
+    let skipped = crate::constant::settle(ctx, closed)?;
     ctx.end_of_definition()?;
     check_classes(ctx)?;
+    crate::constant::check_keys(ctx)?;
     let term = zonked(ctx, term)?;
+    // A definition of class `0`, a `0 function` among them, has no runtime
+    // code, so nothing in it is a closed computation (`lang.md` 2.15).
+    if roles::class_here(ctx, &ty)? != Class4::Zero {
+        crate::constant::closed_computations(ctx, closed, term, &skipped)?;
+    }
     let global = match ctx.global_of_item(item) {
         Some(global) => global,
         None => {
@@ -678,6 +697,10 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
     };
     let module = ctx.session().name_of(ctx.module()).to_string();
     let name = ctx.text(definition.sym).to_string();
+    let global = match what {
+        Builtin::Global(id) => Some(id),
+        _ => None,
+    };
     let builtins = ctx.cx_mut().signature_mut().builtins_mut();
     match (module.as_str(), name.as_str(), what) {
         ("std.prelude", "Nat", Builtin::Type(id)) => builtins.nat = Some(id),
@@ -710,6 +733,12 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.machine", "half_u64", Builtin::Global(id)) => builtins.half_u64 = Some(id),
         ("std.machine", "lt_u64", Builtin::Global(id)) => builtins.lt_u64 = Some(id),
         ("std.machine", "eq_u64", Builtin::Global(id)) => builtins.eq_u64 = Some(id),
+        // The two externs that reduce on literals and no operator stands for
+        // (`lang.md` 2.15).
+        ("std.machine", "succ_u64", Builtin::Global(id)) => builtins.succ_u64 = Some(id),
+        ("std.machine", "add_u64_checked", Builtin::Global(id)) => {
+            builtins.add_u64_checked = Some(id);
+        }
         // The type of a string literal (`lang.md` 2.11).
         ("std.effects", "Str", Builtin::Global(id)) => builtins.str_type = Some(id),
         // The token `main` takes and gives back (`lang.md` 5).
@@ -733,6 +762,87 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.memory", "ArrayPerm", Builtin::Global(id)) => builtins.array_perm = Some(id),
         _ => {}
     }
+    if module == "std.machine"
+        && let Some(id) = global
+    {
+        // A failure here leaves the proofs unset, and then the rules that
+        // need them do not fire: the call stays stuck, as with no equation.
+        let _ = note_equations(ctx, &name, id);
+    }
+}
+
+/// The decided holes the equations of `lang.md` 2.15 give their proofs by:
+/// for `lt_u64` the proposition of its `Dec` and its negation, for `eq_u64`
+/// the negation, for `add_u64_checked` the refutation its `.Error` carries.
+/// Each goal is the extern's own parameters over that part of its result
+/// type, so it is read off the declaration and never written twice.
+fn note_equations(ctx: &mut Ctx, name: &str, id: GlobalId) -> Elab<()> {
+    use lus_core::term::{DecidedData, Range, Term};
+    let not = ctx.cx().signature().builtins().not;
+    let Some(ty) = ctx.cx().signature().global(id).map(|decl| decl.ty) else {
+        return Ok(());
+    };
+    let Some(Term::Pi(telescope, result, _)) = ctx.cx().store().term(ty) else {
+        return Ok(());
+    };
+    let Some(Term::App(_, parts)) = ctx.cx().store().term(result) else {
+        return Ok(());
+    };
+    let parts = ctx.cx().store().terms(parts).to_vec();
+    let origin = lus_core::ids::Origin::CHECKER;
+    let negated = |ctx: &mut Ctx, body: TermId| -> Option<TermId> {
+        let not = not?;
+        let store = ctx.cx_mut().store_mut();
+        let head = store.add(Term::Global(not), origin);
+        let args = store.add_terms(&[body]);
+        Some(store.add(Term::App(head, args), origin))
+    };
+    let decided = |ctx: &mut Ctx, goal: TermId| {
+        ctx.cx_mut().store_mut().add_decided(DecidedData {
+            goal,
+            hypotheses: Range::empty(),
+            certificate: None,
+        })
+    };
+    let pi = |ctx: &mut Ctx, body: TermId| {
+        ctx.cx_mut()
+            .store_mut()
+            .add(Term::Pi(telescope, body, PiClass::Computed), origin)
+    };
+    match (name, parts.as_slice()) {
+        ("lt_u64", [proposition]) => {
+            let held = pi(ctx, *proposition);
+            let yes = decided(ctx, held);
+            let no = match negated(ctx, *proposition) {
+                Some(body) => {
+                    let refuted = pi(ctx, body);
+                    Some(decided(ctx, refuted))
+                }
+                None => None,
+            };
+            let equations = &mut ctx.cx_mut().signature_mut().builtins_mut().equations;
+            equations.lt_yes = Some(yes);
+            equations.lt_no = no;
+        }
+        ("eq_u64", [proposition]) => {
+            if let Some(body) = negated(ctx, *proposition) {
+                let refuted = pi(ctx, body);
+                let no = decided(ctx, refuted);
+                ctx.cx_mut().signature_mut().builtins_mut().equations.eq_no = Some(no);
+            }
+        }
+        ("add_u64_checked", [_, reason]) => {
+            let refuted = pi(ctx, *reason);
+            let no_room = decided(ctx, refuted);
+            ctx.cx_mut()
+                .signature_mut()
+                .builtins_mut()
+                .equations
+                .no_room = Some(no_room);
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 /// The item a top-level statement declares, when phase 1 kept it.

@@ -56,10 +56,12 @@ fn a_key_and_a_default_are_elaborated() {
 }
 
 #[test]
-fn const_as_an_expression_is_not_elaborated_yet() {
+fn const_as_an_expression_is_elaborated() {
+    // A `Nat` is the checker's already, so the `const` says nothing
+    // (`lang.md` 2.15).
     assert_eq!(
         owed("pub f = function (n: Nat) -> Nat { const n };\n"),
-        one("LUS9001", "E5")
+        one("LUS2018", "")
     );
 }
 

@@ -5,7 +5,8 @@ use std::sync::OnceLock;
 
 use crate::class::ClassFormula;
 use crate::error::CoreError;
-use crate::ids::{Class, CtorId, GlobalId, LevelId, Name, TelescopeId, TermId, TypeConId};
+use crate::ids::TypeConId;
+use crate::ids::{Class, CtorId, DecidedId, GlobalId, LevelId, Name, TelescopeId, TermId};
 use crate::term::{Range, Unfold};
 
 /// What kind of top-level thing a global is.
@@ -100,6 +101,15 @@ pub struct Builtins {
     pub lt_u64: Option<GlobalId>,
     /// `eq_u64` of `machine.lus`, what `a == b` stands for.
     pub eq_u64: Option<GlobalId>,
+    /// `succ_u64` of `machine.lus`, which reduces on a literal (`lang.md`
+    /// 2.15).
+    pub succ_u64: Option<GlobalId>,
+    /// `add_u64_checked` of `machine.lus`, which reduces on literals to one
+    /// side of its `Result` (`lang.md` 2.15).
+    pub add_u64_checked: Option<GlobalId>,
+    /// The proofs the equations of the machine externs give on literals,
+    /// which no term of the program holds (`lang.md` 2.15).
+    pub equations: Equations,
     /// `Acc` of the prelude, the type of the fuel of a `decreases`
     /// (`lang.md` 2.8).
     pub acc_type: Option<TypeConId>,
@@ -170,6 +180,23 @@ pub struct Builtins {
     /// `ArrayPerm` of `memory.lus`, a declared type former: a permission
     /// with no paths.
     pub array_perm: Option<GlobalId>,
+}
+
+/// The proofs the equations of `lang.md` 2.15 put in a `Dec` or a `Result`
+/// of a machine extern applied to literals. Each is a decided hole whose goal
+/// is a function of the extern's parameters, so the proof at one call is it
+/// applied to the literals: the equation is part of what the `extern`
+/// asserts, as its type is.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct Equations {
+    /// `lt_u64(a, b)` is `.Yes` of this when `a < b`.
+    pub lt_yes: Option<DecidedId>,
+    /// `lt_u64(a, b)` is `.No` of this when `a >= b`.
+    pub lt_no: Option<DecidedId>,
+    /// `eq_u64(a, b)` is `.No` of this when `a != b`.
+    pub eq_no: Option<DecidedId>,
+    /// `add_u64_checked(a, b)` is `.Error` of this when the sum does not fit.
+    pub no_room: Option<DecidedId>,
 }
 
 /// What an entry older than the newest mark was before a change, which a

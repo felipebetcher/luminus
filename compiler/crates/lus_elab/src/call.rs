@@ -512,6 +512,28 @@ pub fn match_entries(
         ctx.hole_for_left_out(&meta, origin);
     }
     drain_casts(ctx, waiting)?;
+    // The argument of a key has to be closed, which is known once the holes
+    // of the definition are decided (`lang.md` 2.15).
+    for (at, binder) in list.iter().enumerate() {
+        if !binder.key {
+            continue;
+        }
+        let (Some(value), Ok(ty)) = (
+            metas.get(at).cloned(),
+            binder_type(ctx, binders, &metas, at, *binder),
+        ) else {
+            continue;
+        };
+        let loc = ctx.loc(origin);
+        let name = ctx.text_of(binder.name);
+        ctx.note_key(crate::ctx::KeySite {
+            scope: ctx.scope(),
+            loc,
+            name,
+            value,
+            ty,
+        });
+    }
     if let Some((at, hole)) = plan.runtime_holes.first() {
         return Err(runtime_hole(ctx, &list, &metas, *at, *hole));
     }

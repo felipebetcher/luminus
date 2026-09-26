@@ -193,6 +193,9 @@ pub struct Local {
     /// Where a local with no name comes from, when it holds a fact a hole
     /// reads (`lang.md` 3.1). A binding the checker made for itself has none.
     pub anonymous: Option<Anonymous>,
+    /// True for a parameter that is a key (`lang.md` 2.15): closed, though
+    /// it is a variable.
+    pub key: bool,
     /// The environment as it was before this local. Leaving a scope puts it
     /// back, which costs one pointer copy.
     env_before: Env,
@@ -212,6 +215,42 @@ pub struct Scope {
     depth: Lvl,
     defs: SavedDefs,
     position: Position,
+}
+
+/// A `const e` of the definition being elaborated (`lang.md` 2.15). The
+/// checker runs `e` once the holes of the definition are decided, and the
+/// unknown that stands for it meanwhile is solved with the value form.
+#[derive(Clone)]
+pub struct ConstSite {
+    /// The scope `e` stands in.
+    pub scope: Scope,
+    /// Where the `const` is written.
+    pub loc: Loc,
+    /// The origin of `e`, which the rule of closed computations skips.
+    pub inner: Origin,
+    /// The term of `e`.
+    pub term: TermId,
+    /// The unknown that stands for the value, applied to the binders in
+    /// scope.
+    pub stands_for: Value,
+    /// The type of `e`.
+    pub ty: Value,
+}
+
+/// An argument given to a key at a call (`lang.md` 2.15): it has to be
+/// closed.
+#[derive(Clone)]
+pub struct KeySite {
+    /// The scope of the call.
+    pub scope: Scope,
+    /// Where the call is written.
+    pub loc: Loc,
+    /// The name of the key.
+    pub name: String,
+    /// The value given, as an unknown the call solved.
+    pub value: Value,
+    /// The type of the key at the call.
+    pub ty: Value,
 }
 
 /// A cast of `lang.md` 3.4 that waits for an unknown to be solved.
@@ -405,6 +444,8 @@ pub struct Checkpoint {
     /// A search gains the sites of its loop's calls, so they are kept whole.
     searches: Vec<Search>,
     class_checks: usize,
+    const_sites: usize,
+    key_sites: usize,
     /// A slot a call left out is named by its metavariable, so the table is
     /// kept whole.
     left_out: BTreeMap<MetaId, LeftOut>,
@@ -474,6 +515,14 @@ pub struct Ctx<'s> {
     /// being elaborated, checked by class once its holes are decided
     /// (`lang.md` 1.3).
     class_checks: Vec<ClassCheck>,
+    /// The `const` expressions of the definition being elaborated, run by the
+    /// checker once its holes are decided (`lang.md` 2.15).
+    const_sites: Vec<ConstSite>,
+    /// The arguments given to keys in the definition being elaborated,
+    /// checked to be closed once its holes are decided (`lang.md` 2.15).
+    key_sites: Vec<KeySite>,
+    /// How many `const` the expression being elaborated stands inside.
+    inside_const: u32,
     /// The binders calls left out, by the metavariable that stands for each.
     left_out: BTreeMap<MetaId, LeftOut>,
     operators: BTreeMap<ExprId, Lvl>,
@@ -522,6 +571,9 @@ impl<'s> Ctx<'s> {
             deferred: Vec::new(),
             searches: Vec::new(),
             class_checks: Vec::new(),
+            const_sites: Vec::new(),
+            key_sites: Vec::new(),
+            inside_const: 0,
             left_out: BTreeMap::new(),
             operators: BTreeMap::new(),
             opened: Vec::new(),
@@ -899,6 +951,7 @@ impl<'s> Ctx<'s> {
             mark,
             kind: LocalKind::Bound,
             anonymous: None,
+            key: false,
             env_before: self.env.clone(),
         });
         level
@@ -922,6 +975,7 @@ impl<'s> Ctx<'s> {
             mark: None,
             kind: LocalKind::Defined(value),
             anonymous: None,
+            key: false,
             env_before: self.env.clone(),
         });
         level
@@ -944,6 +998,7 @@ impl<'s> Ctx<'s> {
             mark: None,
             kind: LocalKind::SelfFunction(what),
             anonymous: None,
+            key: false,
             env_before: self.env.clone(),
         });
         level
@@ -968,6 +1023,7 @@ impl<'s> Ctx<'s> {
             mark: None,
             kind: LocalKind::SelfLoop(data),
             anonymous: None,
+            key: false,
             env_before: self.env.clone(),
         });
         level
@@ -985,6 +1041,7 @@ impl<'s> Ctx<'s> {
             mark: None,
             kind: LocalKind::FromModule(target),
             anonymous: None,
+            key: false,
             env_before: self.env.clone(),
         });
     }
@@ -1585,6 +1642,49 @@ impl<'s> Ctx<'s> {
         std::mem::take(&mut self.class_checks)
     }
 
+    /// Notes a `const` the checker runs at the end of the definition.
+    pub fn note_const(&mut self, site: ConstSite) {
+        self.const_sites.push(site);
+    }
+
+    /// The `const` sites of the definition, taken off the context.
+    pub fn take_const_sites(&mut self) -> Vec<ConstSite> {
+        std::mem::take(&mut self.const_sites)
+    }
+
+    /// Notes an argument given to a key, checked to be closed at the end of
+    /// the definition.
+    pub fn note_key(&mut self, site: KeySite) {
+        self.key_sites.push(site);
+    }
+
+    /// The key sites of the definition, taken off the context.
+    pub fn take_key_sites(&mut self) -> Vec<KeySite> {
+        std::mem::take(&mut self.key_sites)
+    }
+
+    /// Enters or leaves a `const`, and gives how many it stood inside before.
+    pub fn set_inside_const(&mut self, count: u32) -> u32 {
+        std::mem::replace(&mut self.inside_const, count)
+    }
+
+    /// How many `const` the expression being elaborated stands inside.
+    pub fn inside_const(&self) -> u32 {
+        self.inside_const
+    }
+
+    /// Marks the local at that level as a key.
+    pub fn set_key(&mut self, level: Lvl) {
+        if let Some(local) = self
+            .locals
+            .iter_mut()
+            .rev()
+            .find(|local| local.level == level)
+        {
+            local.key = true;
+        }
+    }
+
     /// Registers the search for the measure of a `decreases _` and gives its
     /// place, which the calls of its loop name it by.
     pub fn register_search(&mut self, search: Search) -> u32 {
@@ -1839,6 +1939,8 @@ impl<'s> Ctx<'s> {
             deferred: self.deferred.clone(),
             searches: self.searches.clone(),
             class_checks: self.class_checks.len(),
+            const_sites: self.const_sites.len(),
+            key_sites: self.key_sites.len(),
             left_out: self.left_out.clone(),
             operators: self.operators.clone(),
             absent: self.absent.clone(),
@@ -1877,6 +1979,8 @@ impl<'s> Ctx<'s> {
             deferred,
             searches,
             class_checks,
+            const_sites,
+            key_sites,
             left_out,
             operators,
             absent,
@@ -1926,6 +2030,8 @@ impl<'s> Ctx<'s> {
         self.deferred = deferred;
         self.searches = searches;
         self.class_checks.truncate(class_checks);
+        self.const_sites.truncate(const_sites);
+        self.key_sites.truncate(key_sites);
         self.left_out = left_out;
         self.operators = operators;
         self.absent = absent;

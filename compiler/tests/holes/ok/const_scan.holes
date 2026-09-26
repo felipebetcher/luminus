@@ -1,0 +1,3 @@
+hole compiler/tests/holes/ok/const_scan/main.lus:27:17
+  goal Lt(4096, pow2_64)
+  decided

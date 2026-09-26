@@ -1510,7 +1510,7 @@ fn an_implicit_binder_nothing_fixes_names_the_binder() {
 fn a_default_is_put_in_and_checked_at_the_call() {
     let fits = called(
         "pub d = function (n: u64, m: 0 Nat = .Zero) -> u64 { n };\n\
-         pub g: u64 = d(n = one);\n",
+         pub g: u64 = const d(n = one);\n",
     );
     assert_eq!(fits.codes(), Vec::<String>::new(), "{:?}", fits.messages());
     let (code, message) = one_error(&called(

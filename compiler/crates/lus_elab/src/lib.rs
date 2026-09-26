@@ -15,6 +15,7 @@
 pub mod block;
 pub mod call;
 pub mod closest;
+pub mod constant;
 pub mod ctx;
 pub mod dump;
 pub mod equal_types;

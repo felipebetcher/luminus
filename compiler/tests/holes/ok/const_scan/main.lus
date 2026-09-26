@@ -1,0 +1,40 @@
+// A step of a checksum, run by the checker where its input is a constant
+// and by the machine where it is not (lang.md 2.15).
+
+// How many rounds are left: a tag that runs, so a runtime `match` reads it.
+Rounds = * type {
+    Done,
+    More(rest: Self),
+};
+
+rounds = function (left: Rounds, crc: u64) -> u64 {
+    match left {
+        .Done { crc }
+        .More(rest) { self(left = rest, crc = half_u64(x = crc).h) }
+    }
+};
+
+eight: Rounds = .More(
+    rest = .More(rest = .More(rest = .More(rest = .More(rest = .More(rest = .More(rest = .More(rest = .Done))))))),
+);
+
+crc_step = function (crc: u64) -> u64 {
+    rounds(left = eight, crc)
+};
+
+seed = const crc_step(crc = 255);
+
+limit = const { 4000 + 96 };
+
+scan = function (input: u64, n: const u64) -> u64 {
+    step = const crc_step(crc = 255);
+    next = crc_step(crc = input);
+    match next < step {
+        .Yes { next }
+        .No { const crc_step(crc = n) }
+    }
+};
+
+run = function (x: u64) -> u64 {
+    scan(input = x, n = 8)
+};

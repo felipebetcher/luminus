@@ -98,6 +98,7 @@ fn check_form(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
         }
         Expr::Loop(id) => loops::check_loop(ctx, expr, id, expected),
         Expr::TupleType(binders) => tuple::check_tuple_type(ctx, expr, binders, expected),
+        Expr::Const(inner) => Ok(constant(ctx, expr, inner, Some(expected))?.0),
         _ => {
             let (term, found) = infer(ctx, expr)?;
             let origin = ctx.origin_of_expr(expr);
@@ -363,11 +364,7 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
             "a lend",
             "ME1b",
         )),
-        Expr::Const(_) => Err(ElabError::not_implemented(
-            ctx.expr_loc(expr),
-            "`const`",
-            "E5",
-        )),
+        Expr::Const(inner) => constant(ctx, expr, inner, None),
         Expr::Index { .. } => Err(ElabError::not_implemented(
             ctx.expr_loc(expr),
             "an index",
@@ -619,4 +616,80 @@ pub fn global_type(ctx: &mut Ctx, global: GlobalId) -> Elab<Value> {
         .ok_or(CoreError::BadId)?
         .ty;
     ctx.eval_in(&Env::empty(), ty)
+}
+
+/// `const e`: `e` is elaborated as any expression, and the checker runs it
+/// once the holes of the definition are decided (`lang.md` 2.15). An unknown
+/// stands for the value meanwhile, and the value form solves it.
+///
+/// What adds nothing is LUS2018 (`lang.md` 2.15): `const` inside `const`, and
+/// `const` on a literal, a string, a lambda or a constructor with nothing
+/// given, which are value forms already. A `const` on a term of class `0` is
+/// found once its type is known, at the end of the definition.
+fn constant(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    inner: ExprId,
+    expected: Option<&Value>,
+) -> Elab<(TermId, Value)> {
+    if ctx.inside_const() > 0 {
+        return Err(function::plain_prefix_error(
+            ctx,
+            expr,
+            "a `const` inside a `const` adds nothing: the outer one computes all of it",
+        ));
+    }
+    if matches!(
+        ctx.expr(inner),
+        Expr::Number(_) | Expr::Str(_) | Expr::Lambda { .. } | Expr::Ctor(_)
+    ) {
+        return Err(function::plain_prefix_error(
+            ctx,
+            expr,
+            "a value form has nothing to compute: write it without `const`",
+        ));
+    }
+    let was = ctx.set_inside_const(ctx.inside_const().saturating_add(1));
+    let made = constant_body(ctx, inner, expected);
+    ctx.set_inside_const(was);
+    let (term, ty) = made?;
+    let origin = ctx.origin_of_expr(expr);
+    let (stands_for, value) = ctx.fresh_term_meta(&ty, origin)?;
+    let loc = ctx.expr_loc(expr);
+    let inner_origin = ctx.origin_of_expr(inner);
+    ctx.note_const(crate::ctx::ConstSite {
+        scope: ctx.scope(),
+        loc,
+        inner: inner_origin,
+        term,
+        stands_for: value,
+        ty: ty.clone(),
+    });
+    Ok((stands_for, ty))
+}
+
+/// The expression under a `const`. It is a point operators are bound in
+/// front of (`lang.md` 2.12), so that what the checker runs holds them: a
+/// `const { 4000 + 96 }` computes its own sum.
+fn constant_body(ctx: &mut Ctx, inner: ExprId, expected: Option<&Value>) -> Elab<(TermId, Value)> {
+    let goal = match expected {
+        Some(expected) => Some(expected.clone()),
+        None if crate::hoist::has_operator(ctx, inner) => {
+            let origin = ctx.origin_of_expr(inner);
+            Some(ctx.fresh_type_meta(origin)?.1)
+        }
+        None => None,
+    };
+    let mut found: Option<Value> = None;
+    let mut body = |ctx: &mut Ctx| {
+        let (term, ty) = match &goal {
+            Some(goal) => (check(ctx, inner, goal)?, goal.clone()),
+            None => infer(ctx, inner)?,
+        };
+        found = Some(ty);
+        Ok(term)
+    };
+    let term = crate::hoist::point(ctx, &[inner], None, goal.as_ref(), &mut body)?;
+    let ty = found.ok_or(ElabError::Core(CoreError::BadId))?;
+    Ok((term, ty))
 }
