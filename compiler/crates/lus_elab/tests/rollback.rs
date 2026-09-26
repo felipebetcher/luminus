@@ -25,11 +25,12 @@ use lus_syntax::ast::{ExprId, Stmt};
 use lus_syntax::intern::Symbol;
 
 /// The functions the definitions below call: `id` has an implicit argument,
-/// which each call leaves to an unknown, and `first` an explicit one, which a
+/// which each call leaves to an unknown, and `first`, an erased callee, a
+/// positional one, which a
 /// `_` can stand for.
 const FUNCTIONS: &str = "\
 pub id = function (T: Type, x: T) -> T { x };
-pub first = function (T: Type, n: Nat) -> Nat { n };
+pub first = 0 function (T: Type, n: Nat) -> Nat { n };
 ";
 
 /// The names of the constructors of `Nat` and `Unit`, which nothing of the
@@ -234,7 +235,7 @@ fn type_named(ctx: &mut Ctx, session: &Session, name: &str) -> Value {
 #[test]
 fn a_definition_elaborated_twice_from_one_checkpoint_gives_the_same_core() {
     let (session, ctors) = session(&format!(
-        "{FUNCTIONS}pub two = function (n: Nat) -> Nat {{ id(.succ(id(.succ(n)))) }};\n"
+        "{FUNCTIONS}pub two = function (n: Nat) -> Nat {{ id(x = .succ(id(x = .succ(n)))) }};\n"
     ));
     let mut run = elaborated(&session, &ctors);
     assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
@@ -264,7 +265,9 @@ fn a_definition_elaborated_twice_from_one_checkpoint_gives_the_same_core() {
 
 #[test]
 fn an_error_of_the_first_attempt_is_gone_after_the_rewind() {
-    let (session, ctors) = session(&format!("{FUNCTIONS}pub two: Nat = id(.succ(.zero));\n"));
+    let (session, ctors) = session(&format!(
+        "{FUNCTIONS}pub two: Nat = id(x = .succ(.zero));\n"
+    ));
     let mut run = elaborated(&session, &ctors);
     assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
     let two = target(&session, "two");
@@ -300,8 +303,8 @@ fn an_error_of_the_first_attempt_is_gone_after_the_rewind() {
 fn a_definition_after_a_rewind_finds_no_trace_of_the_one_before() {
     let (session, ctors) = session(&format!(
         "{FUNCTIONS}\
-pub bad: Nat = first(_, id(.zero));
-pub good: Nat = id(.succ(.zero));
+pub bad: Nat = first(_, id(x = .zero));
+pub good: Nat = id(x = .succ(.zero));
 "
     ));
     let mut run = elaborated(&session, &ctors);
@@ -348,7 +351,9 @@ pub good: Nat = id(.succ(.zero));
 
 #[test]
 fn a_rewind_takes_back_a_global_and_the_type_given_to_an_older_one() {
-    let (session, ctors) = session(&format!("{FUNCTIONS}pub two: Nat = id(.succ(.zero));\n"));
+    let (session, ctors) = session(&format!(
+        "{FUNCTIONS}pub two: Nat = id(x = .succ(.zero));\n"
+    ));
     let mut run = elaborated(&session, &ctors);
     assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
     let two = target(&session, "two");

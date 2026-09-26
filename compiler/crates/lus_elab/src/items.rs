@@ -17,7 +17,7 @@ use lus_diag::codes::{
 };
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::{Loc, Span};
-use lus_syntax::ast::{ExprId, FieldPat, Ident, Pat, PatId, Stmt, StmtId};
+use lus_syntax::ast::{Ast, Expr, ExprId, FieldPat, Ident, NodeId, Pat, PatId, Stmt, StmtId};
 use lus_syntax::intern::Symbol;
 
 use crate::lookup::{Head, MemberError, Scoped, module_of_path};
@@ -52,6 +52,12 @@ pub struct Item {
     /// The index of the top-level statement it is in scope after: its forward
     /// declaration when it has one, and its definition when it has none.
     pub in_scope_after: u32,
+    /// The cycle of forward declarations the item is in, by the index of its
+    /// first item, when it is in one: the items whose definitions mention
+    /// each other, read off the text before anything is elaborated
+    /// (`lang.md` 2.2). A call inside the cycle asks the checker for a
+    /// default it leaves out (2.3).
+    pub cycle: Option<u32>,
 }
 
 /// One item of one module, which is what a lookup gives back.
@@ -83,6 +89,123 @@ pub fn collect(session: &mut Session) {
         }
     }
     session.sort_diagnostics();
+}
+
+/// Gives every item that is in a cycle of mentions the index of the first
+/// item of its cycle (`lang.md` 2.2). A name is only in scope after its
+/// definition or its forward declaration, so a cycle always goes through a
+/// forward declaration, and an item that mentions itself is a cycle of one.
+/// The walk reads names as written: a local that hides a top-level name
+/// counts as a mention, which only makes a cycle larger.
+fn cycles(ast: &Ast, items: &mut [Item]) {
+    let by_name: BTreeMap<Symbol, usize> = items
+        .iter()
+        .enumerate()
+        .map(|(at, item)| (item.name.sym, at))
+        .collect();
+    let edges: Vec<Vec<usize>> = items
+        .iter()
+        .map(|item| {
+            let mut found = BTreeSet::new();
+            mentions(ast, NodeId::Stmt(item.definition), &by_name, &mut found);
+            found.into_iter().collect()
+        })
+        .collect();
+    let count = items.len();
+    // Tarjan's walk, without recursion: a file may hold many items.
+    let mut index = vec![usize::MAX; count];
+    let mut low = vec![0usize; count];
+    let mut on_stack = vec![false; count];
+    let mut stack: Vec<usize> = Vec::new();
+    let mut next = 0usize;
+    let mut cycle_of: Vec<Option<u32>> = vec![None; count];
+    for root in 0..count {
+        if index.get(root).copied() != Some(usize::MAX) {
+            continue;
+        }
+        let mut work: Vec<(usize, usize)> = vec![(root, 0)];
+        while let Some((node, edge)) = work.pop() {
+            if edge == 0 {
+                set(&mut index, node, next);
+                set(&mut low, node, next);
+                next = next.saturating_add(1);
+                stack.push(node);
+                set(&mut on_stack, node, true);
+            }
+            let targets = edges.get(node).map_or(&[][..], Vec::as_slice);
+            if let Some(&target) = targets.get(edge) {
+                work.push((node, edge.saturating_add(1)));
+                if index.get(target).copied() == Some(usize::MAX) {
+                    work.push((target, 0));
+                } else if on_stack.get(target).copied().unwrap_or(false) {
+                    let lowest = get(&low, node).min(get(&index, target));
+                    set(&mut low, node, lowest);
+                }
+                continue;
+            }
+            // Every edge of `node` is walked: its parent learns its low link.
+            if let Some(&(parent, _)) = work.last() {
+                let lowest = get(&low, parent).min(get(&low, node));
+                set(&mut low, parent, lowest);
+            }
+            if get(&low, node) != get(&index, node) {
+                continue;
+            }
+            let mut members = Vec::new();
+            while let Some(member) = stack.pop() {
+                set(&mut on_stack, member, false);
+                members.push(member);
+                if member == node {
+                    break;
+                }
+            }
+            let recursive = members.len() > 1
+                || edges
+                    .get(node)
+                    .is_some_and(|targets| targets.contains(&node));
+            if !recursive {
+                continue;
+            }
+            let first = members.iter().copied().min().unwrap_or(node);
+            for member in members {
+                if let Some(slot) = cycle_of.get_mut(member) {
+                    *slot = u32::try_from(first).ok();
+                }
+            }
+        }
+    }
+    for (item, cycle) in items.iter_mut().zip(cycle_of) {
+        item.cycle = cycle;
+    }
+}
+
+fn get(list: &[usize], at: usize) -> usize {
+    list.get(at).copied().unwrap_or(usize::MAX)
+}
+
+fn set<T>(list: &mut [T], at: usize, value: T) {
+    if let Some(slot) = list.get_mut(at) {
+        *slot = value;
+    }
+}
+
+/// The items a node of the tree names, bare, anywhere under it.
+fn mentions(
+    ast: &Ast,
+    node: NodeId,
+    by_name: &BTreeMap<Symbol, usize>,
+    found: &mut BTreeSet<usize>,
+) {
+    let mut work = vec![node];
+    while let Some(node) = work.pop() {
+        if let NodeId::Expr(expr) = node
+            && let Expr::Name(name) = ast.expr(expr)
+            && let Some(at) = by_name.get(&name.sym)
+        {
+            found.insert(*at);
+        }
+        work.extend(ast.children(node));
+    }
 }
 
 /// Where an error of this phase sits: one top-level statement, and, for an
@@ -172,6 +295,7 @@ impl<'a> Collector<'a> {
             collector.statement(stmt, at);
         }
         collector.declarations_with_no_definition();
+        cycles(&me.ast, &mut collector.out.items);
         collector.out
     }
 
@@ -457,6 +581,7 @@ impl<'a> Collector<'a> {
                 declaration: Some(declaration),
                 definition: stmt,
                 in_scope_after: scope,
+                cycle: None,
             });
             self.set_state(name.sym, State::Taken);
             return;
@@ -493,6 +618,7 @@ impl<'a> Collector<'a> {
             declaration: None,
             definition: stmt,
             in_scope_after: at,
+            cycle: None,
         });
         self.slots.insert(
             name.sym,

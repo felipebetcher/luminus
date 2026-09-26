@@ -167,7 +167,7 @@ fn a_tuple_value_that_leaves_out_a_runtime_field_is_an_error() {
          \x20   (got = x)\n\
          };\n",
     );
-    assert_eq!(out.codes(), vec!["LUS2008"]);
+    assert_eq!(out.codes(), vec!["LUS2020"]);
 }
 
 #[test]
@@ -1440,4 +1440,182 @@ fn a_static_pointer_holds_a_copyable_type() {
         let out = classes_with(&[("lib/memory.lus", MEMORY)], &source);
         assert_eq!(out.codes().first().map(String::as_str), code, "{ty}");
     }
+}
+
+// ---- calls on the roles of the callee -----------------------------------------
+
+/// Functions whose calls the tests below write, over [`WRITTEN`].
+const CALLEES: &str = "pub f = function (a: u64, b: u64) -> u64 { a };\n\
+     pub h = function (T: Type, a: T) -> T { a };\n\
+     pub k = function (T: Type, n: u64) -> u64 { n };\n\
+     pub e = function (a: Nat, b: Nat) -> Eq(a, a) { .Refl };\n";
+
+/// A run of [`CALLEES`] and one more definition, which writes the call.
+fn called(text: &str) -> Out {
+    written(&format!("{CALLEES}{text}"))
+}
+
+/// The one error of a run, with its code and its message.
+fn one_error(out: &Out) -> (String, String) {
+    assert_eq!(out.codes().len(), 1, "{:?}", out.messages());
+    (out.codes()[0].clone(), out.messages()[0].clone())
+}
+
+#[test]
+fn a_runtime_callee_takes_its_named_binders_by_name_or_as_puns() {
+    let out = called("pub g = function (a: u64, x: u64) -> u64 { f(a, b = x) };\n");
+    assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
+}
+
+#[test]
+fn a_named_binder_left_out_is_missing() {
+    let (code, message) = one_error(&called("pub g = function (x: u64) -> u64 { f(a = x) };\n"));
+    assert_eq!(code, "LUS2020");
+    assert!(message.contains("missing `b = ...`"), "{message}");
+}
+
+#[test]
+fn a_name_given_its_own_variable_is_written_as_the_name() {
+    let (code, message) = one_error(&called(
+        "pub g = function (a: u64, b: u64) -> u64 { f(a = a, b) };\n",
+    ));
+    assert_eq!(code, "LUS2020");
+    assert!(message.contains("write `a`"), "{message}");
+}
+
+#[test]
+fn named_entries_come_in_the_order_of_the_declaration() {
+    let (code, message) = one_error(&called(
+        "pub g = function (a: u64, b: u64) -> u64 { f(b, a) };\n",
+    ));
+    assert_eq!(code, "LUS2020");
+    assert!(message.contains("`a` comes before `b`"), "{message}");
+}
+
+#[test]
+fn a_runtime_callee_takes_no_entry_by_position() {
+    let (code, message) = one_error(&called(
+        "pub g = function (x: u64) -> u64 { f(x, b = x) };\n",
+    ));
+    assert_eq!(code, "LUS2020");
+    assert!(
+        message.contains("`f` takes its arguments by name: write `a = x`"),
+        "{message}"
+    );
+}
+
+#[test]
+fn an_erased_entry_comes_after_the_named_ones() {
+    let (code, message) = one_error(&called(
+        "pub g = function (x: u64) -> u64 { h(T = u64, a = x) };\n",
+    ));
+    assert_eq!(code, "LUS2020");
+    assert!(
+        message.contains("`T` is erased; write it after `a`"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_hole_for_an_erased_entry_of_a_runtime_callee_is_left_out() {
+    let (code, message) = one_error(&called(
+        "pub g = function (x: u64) -> u64 { h(a = x, T = _) };\n",
+    ));
+    assert_eq!(code, "LUS2020");
+    assert!(message.contains("leave it out"), "{message}");
+}
+
+#[test]
+fn a_hole_for_a_named_entry_shows_the_value_to_write() {
+    let (code, _) = one_error(&called(
+        "pub g = function (x: u64) -> u64 { f(a = _, b = x) };\n",
+    ));
+    assert_eq!(code, "LUS2021");
+}
+
+#[test]
+fn a_name_that_is_no_binder_lists_the_binders() {
+    let out = called("pub g = function (x: u64) -> u64 { f(a = x, c = x) };\n");
+    assert_eq!(out.codes(), vec!["LUS2009"]);
+    assert_eq!(out.field("binders"), vec!["a", "b"]);
+}
+
+#[test]
+fn an_erased_callee_takes_its_positional_binders_by_position() {
+    let out = called("pub g = function (m: Nat) -> Eq(m, m) { e(m) };\n");
+    assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
+    let (code, message) = one_error(&called(
+        "pub g = function (m: Nat) -> Eq(m, m) { e(b = m) };\n",
+    ));
+    assert_eq!(code, "LUS2020");
+    assert!(
+        message.contains("takes its arguments by position"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_constructor_with_every_entry_left_out_is_written_bare() {
+    let (code, message) = one_error(&written("pub r: Eq(one, one) = .Refl();\n"));
+    assert_eq!(code, "LUS2020");
+    assert!(message.contains("write `.Refl`"), "{message}");
+}
+
+#[test]
+fn an_implicit_binder_nothing_fixes_names_the_binder() {
+    let (code, message) = one_error(&called("pub g: u64 = k(n = one);\n"));
+    assert_eq!(code, "LUS2002");
+    assert!(
+        message.contains("cannot infer `T`; write `T = ...`"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_default_is_put_in_and_checked_at_the_call() {
+    let fits = called(
+        "pub d = function (n: u64, m: 0 Nat = .Zero) -> u64 { n };\n\
+         pub g: u64 = d(n = one);\n",
+    );
+    assert_eq!(fits.codes(), Vec::<String>::new(), "{:?}", fits.messages());
+    let (code, message) = one_error(&called(
+        "pub d = function (T: Type, x: 0 T = one) -> Unit { .Unit };\n\
+         pub g: Unit = d(T = Nat);\n",
+    ));
+    assert_eq!(code, "LUS2022");
+    assert!(message.contains("the default of `x`"), "{message}");
+}
+
+#[test]
+fn a_loop_names_its_runtime_states_and_finds_its_erased_ones() {
+    let out = written(
+        "pub g = function (n: u64) -> u64 {\n\
+         \x20   loop (i: u64 = n, m: 0 Nat = .Zero) unbounded { self(i, m = m) }\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
+    let (code, message) = one_error(&written(
+        "pub g = function (n: u64) -> u64 {\n\
+         \x20   loop (i: u64 = n) unbounded { self(i = i) }\n\
+         };\n",
+    ));
+    assert_eq!(code, "LUS2020");
+    assert!(message.contains("write `i`"), "{message}");
+    let (code, message) = one_error(&written(
+        "pub g = function (n: u64) -> u64 {\n\
+         \x20   loop (i: u64 = n, m: 0 Nat = .Zero) unbounded { self(i, m) }\n\
+         };\n",
+    ));
+    assert_eq!(code, "LUS2020");
+    assert!(message.contains("`m` is erased"), "{message}");
+}
+
+#[test]
+fn a_many_mark_on_a_state_is_an_error() {
+    let (code, _) = one_error(&written(
+        "pub g = function (n: u64) -> u64 {\n\
+         \x20   loop (i: * u64 = n) unbounded { self(i) }\n\
+         };\n",
+    ));
+    assert_eq!(code, "LUS2018");
 }

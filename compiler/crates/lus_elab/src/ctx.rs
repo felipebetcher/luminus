@@ -402,9 +402,22 @@ pub struct Checkpoint {
     /// A search gains the sites of its loop's calls, so they are kept whole.
     searches: Vec<Search>,
     class_checks: usize,
+    /// A slot a call left out is named by its metavariable, so the table is
+    /// kept whole.
+    left_out: BTreeMap<MetaId, LeftOut>,
     operators: BTreeMap<ExprId, Lvl>,
     absent: BTreeMap<ItemRef, ()>,
     replaced: usize,
+}
+
+/// A binder a call left out, by the metavariable that stands for it: what
+/// "cannot infer" names and what it says to write (`lang.md` 2.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftOut {
+    /// The name of the binder.
+    pub name: String,
+    /// What the message says to write: `name = ...`, or the piece of a fuel.
+    pub write: String,
 }
 
 /// An entry of a side table that a later declaration put another value in
@@ -458,6 +471,8 @@ pub struct Ctx<'s> {
     /// being elaborated, checked by class once its holes are decided
     /// (`lang.md` 1.3).
     class_checks: Vec<ClassCheck>,
+    /// The binders calls left out, by the metavariable that stands for each.
+    left_out: BTreeMap<MetaId, LeftOut>,
     operators: BTreeMap<ExprId, Lvl>,
     /// Each opened record with the number of locals there were when it was
     /// opened, so that `truncate_locals` drops the ones a scope made.
@@ -504,6 +519,7 @@ impl<'s> Ctx<'s> {
             deferred: Vec::new(),
             searches: Vec::new(),
             class_checks: Vec::new(),
+            left_out: BTreeMap::new(),
             operators: BTreeMap::new(),
             opened: Vec::new(),
             types: BTreeMap::new(),
@@ -1233,7 +1249,25 @@ impl<'s> Ctx<'s> {
         let made = self.fresh_meta(ty, origin);
         self.set_position(was);
         let (term, value) = made?;
-        if let Value::Flex(meta, _) = &value {
+        self.note_hole_site(&value, origin, asked_by, decides);
+        Ok((term, value))
+    }
+
+    /// Makes an unknown a call made for a binder it left out a hole of the
+    /// checker, once the other entries told that its type is a goal form
+    /// (`lang.md` 2.3). The scope is the one the unknown was made in.
+    pub fn hole_for_left_out(&mut self, value: &Value, origin: Origin) {
+        self.note_hole_site(value, origin, None, true);
+    }
+
+    fn note_hole_site(
+        &mut self,
+        value: &Value,
+        origin: Origin,
+        asked_by: Option<AskedBy>,
+        decides: bool,
+    ) {
+        if let Value::Flex(meta, _) = value {
             let abstraction = self.abstraction();
             let mut site = HoleSite {
                 meta: *meta,
@@ -1260,7 +1294,6 @@ impl<'s> Ctx<'s> {
             }
             self.hole_sites.push(site);
         }
-        Ok((term, value))
     }
 
     /// Whether a type is one of the propositions the checker decides
@@ -1518,6 +1551,17 @@ impl<'s> Ctx<'s> {
     /// Notes an argument whose class is checked at the end of the definition.
     pub fn note_class_check(&mut self, check: ClassCheck) {
         self.class_checks.push(check);
+    }
+
+    /// Notes the binder a call left out that a metavariable stands for.
+    pub fn note_left_out(&mut self, meta: MetaId, left_out: LeftOut) {
+        self.left_out.insert(meta, left_out);
+    }
+
+    /// The binder a call left out that a metavariable stands for, when it
+    /// stands for one.
+    pub fn left_out(&self, meta: MetaId) -> Option<&LeftOut> {
+        self.left_out.get(&meta)
     }
 
     /// The class checks of the definition, taken off the context.
@@ -1779,6 +1823,7 @@ impl<'s> Ctx<'s> {
             deferred: self.deferred.clone(),
             searches: self.searches.clone(),
             class_checks: self.class_checks.len(),
+            left_out: self.left_out.clone(),
             operators: self.operators.clone(),
             absent: self.absent.clone(),
             replaced: self.replaced.len(),
@@ -1816,6 +1861,7 @@ impl<'s> Ctx<'s> {
             deferred,
             searches,
             class_checks,
+            left_out,
             operators,
             absent,
             replaced,
@@ -1864,6 +1910,7 @@ impl<'s> Ctx<'s> {
         self.deferred = deferred;
         self.searches = searches;
         self.class_checks.truncate(class_checks);
+        self.left_out = left_out;
         self.operators = operators;
         self.absent = absent;
         self.forget_side_tables(replaced);

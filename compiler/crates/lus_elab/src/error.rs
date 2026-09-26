@@ -240,13 +240,20 @@ impl Ctx<'_> {
             _ => at,
         };
         let text = self.hole_type(meta);
-        let mut diagnostic = Diagnostic::new(
-            codes::CANNOT_INFER,
-            loc,
-            format!("the checker cannot work out `{}`", self.meta_text(meta)),
-        )
-        .with_data("type", Data::str(text))
-        .with_data("unknown", Data::str(self.meta_text(meta)));
+        // A binder a call left out is named by its name, and the message says
+        // what the call writes to give it (`lang.md` 2.3).
+        let message = match self.left_out(meta) {
+            Some(slot) => format!("cannot infer `{}`; write `{}`", slot.name, slot.write),
+            None => format!("the checker cannot work out `{}`", self.meta_text(meta)),
+        };
+        let mut diagnostic = Diagnostic::new(codes::CANNOT_INFER, loc, message)
+            .with_data("type", Data::str(text))
+            .with_data("unknown", Data::str(self.meta_text(meta)));
+        if let Some(slot) = self.left_out(meta).cloned() {
+            diagnostic = diagnostic
+                .with_data("binder", Data::str(slot.name))
+                .with_data("write", Data::str(slot.write));
+        }
         let waiting = self.unifier().waiting_on(meta);
         if waiting.is_empty() {
             return diagnostic;

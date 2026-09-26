@@ -5,22 +5,26 @@
 
 use std::cell::Cell;
 
+use lus_core::check::typing::{Locals, type_of};
 use lus_core::error::CoreError;
-use lus_core::ids::{Origin, TelescopeId, TermId};
-use lus_core::term::{Binder, Term};
+use lus_core::ids::{Lvl, Origin, TelescopeId, TermId};
+use lus_core::term::{Binder, Role, Term};
 use lus_core::value::{Closure, Env, Value};
+use lus_core::zonk::zonk;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
 use lus_syntax::ast::{Arg, Expr, ExprId, Range};
+use lus_syntax::intern::Symbol;
 
-use crate::ctx::{ClassCheck, Ctx, LocalKind, Position};
+use crate::ctx::{ClassCheck, Ctx, LeftOut, LocalKind, Position};
 use crate::equal_types::{self, Settle, Settled};
 use crate::error::{Elab, ElabError};
 use crate::expr::{Owed, check, check_result, infer, owed_cast};
 use crate::inductive;
 use crate::loops;
 use crate::names::constructor_of;
+use crate::roles::Callee;
 
 /// What runs between binder allocation and argument checking: it is where the expected
 /// type of a call meets the result type, before the arguments are checked.
@@ -93,6 +97,7 @@ fn call(
         let Some(ctor) = constructor_of(ctx, expected, name.sym)? else {
             return Err(crate::names::no_constructor(ctx, name, expected));
         };
+        bare_constructor(ctx, ctor, name, args)?;
         let term = inductive::check_constructor(ctx, expr, ctor, args, expected)?;
         return Ok((term, expected.clone()));
     }
@@ -108,6 +113,12 @@ fn call(
     };
     let written = ctx.args(args);
     let binders = Binders::of(&closure);
+    let call = Call {
+        callee: Some(Callee::of_class(crate::roles::class_here(ctx, &fun_ty)?)),
+        name: callee_name(ctx, callee),
+        inside: from_inside(ctx, callee, fun),
+        one_entry: false,
+    };
     // Whether the result type differs from the one the place asks for at an
     // argument of one and the same former, which is a cast of `lang.md` 3.4
     // around the whole call.
@@ -125,16 +136,17 @@ fn call(
                 differs.set(check_result(ctx, origin, &result, &expected)?);
                 Ok(())
             };
-            match_arguments(
+            match_entries(
                 ctx,
                 &binders,
                 &written,
                 origin,
                 "this call",
+                &call,
                 Some(&mut between),
             )?
         }
-        None => match_arguments(ctx, &binders, &written, origin, "this call", None)?,
+        None => match_entries(ctx, &binders, &written, origin, "this call", &call, None)?,
     };
     static_pointer(ctx, fun, &matched, origin);
     let range = ctx.cx_mut().store_mut().add_terms(&matched.terms);
@@ -150,6 +162,86 @@ fn call(
         None => ctx.close(&closure, &matched.values)?,
     };
     Ok((term, result))
+}
+
+/// `.Yes()`: a constructor whose entries are all left out is written bare,
+/// as `.None` is (`lang.md` 2.3).
+fn bare_constructor(
+    ctx: &mut Ctx,
+    ctor: lus_core::ids::CtorId,
+    name: lus_syntax::ast::Ident,
+    args: Range<Arg>,
+) -> Elab<()> {
+    if !ctx.args(args).is_empty() {
+        return Ok(());
+    }
+    let Some(decl) = ctx.cx().signature().ctor(ctor) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let fields = ctx.cx().store().telescope(decl.fields).unwrap_or(&[]);
+    let written = fields
+        .iter()
+        .any(|field| matches!(field.role, Role::Named | Role::Positional));
+    if written {
+        return Ok(());
+    }
+    let text = ctx.text(name.sym).to_string();
+    let loc = ctx.loc_of_span(name.span);
+    Err(entry_error(
+        loc,
+        &format!(".{text}"),
+        format!("write `.{text}`: a constructor whose entries are all left out is written bare"),
+        "write it bare",
+    ))
+}
+
+/// The name of what is called, for the messages: a name, the last field of
+/// a path, or `self`.
+fn callee_name(ctx: &Ctx, callee: ExprId) -> Option<String> {
+    match ctx.expr(callee) {
+        Expr::Name(name) => Some(ctx.text(name.sym).to_string()),
+        Expr::Path { field, .. } => Some(ctx.text(field.sym).to_string()),
+        Expr::SelfFn => Some("self".to_string()),
+        _ => None,
+    }
+}
+
+/// Whether a call stands inside the body of what it calls: through `self`,
+/// a label, or a name of the definition's cycle of forward declarations
+/// (`lang.md` 2.2 and 2.3). Such a call asks the checker for a default it
+/// leaves out.
+fn from_inside(ctx: &Ctx, callee: ExprId, fun: TermId) -> bool {
+    let local = match ctx.expr(callee) {
+        Expr::SelfFn => return true,
+        Expr::Name(name) => ctx.lookup_local(name.sym),
+        _ => None,
+    };
+    if let Some(at) = local
+        && let Some(found) = ctx.local(at)
+    {
+        return matches!(
+            found.kind,
+            LocalKind::SelfFunction(_) | LocalKind::SelfLoop(_)
+        );
+    }
+    let Some(Term::Global(global)) = ctx.cx().store().term(fun) else {
+        return false;
+    };
+    let Some(definition) = ctx.definition() else {
+        return false;
+    };
+    if definition.global == Some(global) {
+        return true;
+    }
+    let Some(item) = ctx.item_of_global(global) else {
+        return false;
+    };
+    if item.module != definition.item.module {
+        return false;
+    }
+    let items = ctx.session().items(item.module);
+    let cycle_of = |at: u32| items.get(at as usize).and_then(|one| one.cycle);
+    cycle_of(item.index).is_some() && cycle_of(item.index) == cycle_of(definition.item.index)
 }
 
 /// Puts in the casts of `lang.md` 3.4 that the arguments put off.
@@ -196,24 +288,61 @@ fn calls_a_loop(ctx: &Ctx, callee: ExprId) -> bool {
         .is_some_and(|local| matches!(local.kind, LocalKind::SelfLoop(_)))
 }
 
-/// Matches arguments to a telescope.
-///
-/// First, the binders are walked left to right and each gets a fresh
-/// metavariable, named or not, implicit or explicit. `between` then runs,
-/// which is where a call unifies its result type with the expected one and a
-/// constructor its result indices. Named arguments are checked in the order
-/// they were written, then positional ones; each one is
-/// made equal to the metavariable that stood for it.
-///
-/// The arguments are checked only after `between`, so that an argument that
-/// takes its type from where it is used knows everything the expected type
-/// can tell. One that would still have to guess there waits for the others.
+/// How a call reads its entries, beyond the binders it matches them to.
+#[derive(Clone, Debug, Default)]
+pub struct Call {
+    /// Whether what is called runs, which decides how its entries are
+    /// written. `None` reads it off the roles: a telescope with a named
+    /// binder is a runtime callee's, any other an erased callee's.
+    pub callee: Option<Callee>,
+    /// The name of what is called, for the messages.
+    pub name: Option<String>,
+    /// True for a call from inside the definition's own body: through `self`,
+    /// a label or a name of its cycle of forward declarations. A binder with
+    /// a default it leaves out is asked of the checker (`lang.md` 2.3).
+    pub inside: bool,
+    /// True for a tuple of one written entry, where `name = name` is allowed
+    /// since a bare `(name)` is a grouping (`lang.md` 2.3).
+    pub one_entry: bool,
+}
+
+/// Matches arguments to a telescope, with what the roles alone tell.
 pub fn match_arguments(
     ctx: &mut Ctx,
     binders: &Binders,
     args: &[Arg],
     origin: Origin,
     what: &str,
+    between: Option<Between<'_>>,
+) -> Elab<Matched> {
+    let call = Call {
+        one_entry: what == "this tuple" && args.len() == 1,
+        ..Call::default()
+    };
+    match_entries(ctx, binders, args, origin, what, &call, between)
+}
+
+/// Matches the entries of a call to a telescope, by the role each binder
+/// took where the telescope was written (`lang.md` 2.3).
+///
+/// First the entries are read: of a runtime callee, a named binder is
+/// written `name = e`, as the bare `name`, or as `ref name` or `mut name`,
+/// and a binder that is left out may be written `name = e` after them; of an
+/// erased callee, the positional binders and the ones with a default take
+/// the entries by position, and a binder that is left out may be written by
+/// name after them. Then every binder takes a fresh metavariable; `between`
+/// runs, which is where a call meets the expected type; the entries by name
+/// of binders that may be left out are checked first, then the others in the
+/// order of the declaration. An entry that takes its type from where it
+/// stands waits for the others. Last, a binder with a default that the call
+/// left out takes its default, checked against its type at this call.
+pub fn match_entries(
+    ctx: &mut Ctx,
+    binders: &Binders,
+    args: &[Arg],
+    origin: Origin,
+    what: &str,
+    call: &Call,
     between: Option<Between<'_>>,
 ) -> Elab<Matched> {
     let list = ctx
@@ -225,70 +354,34 @@ pub fn match_arguments(
     // A cast of `lang.md` 3.4 that one of these arguments puts off is drained
     // at the end; the ones that waited before belong to what is outside this.
     let waiting = ctx.deferred_casts();
-    // The arguments by name, in the order they were written, the binder each
-    // one goes to, and where each argument stands in the source, which is the
-    // order the ones that wait are checked in.
-    let mut by_name: Vec<(usize, Written)> = Vec::new();
-    // Where the argument of each binder is written, for the class check.
-    let mut given_at: Vec<Option<ExprId>> = vec![None; list.len()];
-    let mut positional: Vec<Written> = Vec::new();
-    for (place, arg) in args.iter().enumerate() {
-        let written = Written {
-            expr: arg.value,
-            place,
-        };
-        let Some(name) = arg.name else {
-            positional.push(written);
-            continue;
-        };
-        let wanted = ctx.name(name.sym);
-        let at = list
-            .iter()
-            .position(|binder| binder.implicit && binder.name == wanted);
-        let Some(at) = at else {
-            let loc = ctx.loc_of_span(name.span);
-            return Err(no_implicit(
-                ctx,
-                loc,
-                ctx.text(name.sym),
-                &list,
-                "what is called",
-            ));
-        };
-        if by_name.iter().any(|(taken, _)| *taken == at) {
-            let loc = ctx.loc_of_span(name.span);
-            return Err(given_twice(ctx, loc, ctx.text(name.sym), &list));
-        }
-        by_name.push((at, written));
-        if let Some(slot) = given_at.get_mut(at) {
-            *slot = Some(written.expr);
-        }
-    }
-    let explicit = list.iter().filter(|binder| !binder.implicit).count();
-    if explicit != positional.len() {
-        let loc = ctx.loc(origin);
-        return Err(wrong_count(
-            ctx,
-            loc,
-            &list,
-            positional.len(),
-            what,
-            "argument",
-        ));
-    }
+    let plan = read_entries(ctx, &list, args, origin, what, call)?;
 
-    // Every binder takes a fresh metavariable, named or not. An
-    // erased binder makes an `Erased` one, which is every implicit binder and
-    // so every one an argument by name goes to.
+    // Every binder takes a fresh metavariable. A binder the call leaves out
+    // and the checker finds is a hole of 3.1 to 3.3 when its type is a goal
+    // form (`lang.md` 2.3), and its metavariable is named after it.
     let mut values: Vec<Value> = Vec::with_capacity(list.len());
     let mut terms: Vec<Option<TermId>> = Vec::with_capacity(list.len());
     let mut metas: Vec<Value> = Vec::with_capacity(list.len());
-    for binder in &list {
+    for (at, binder) in list.iter().enumerate() {
         let env = binders.env.extend(values.iter().cloned());
         let ty = ctx.eval_in(&env, binder.ty)?;
-        let was = position_of(ctx, *binder, &ty)?;
-        let (term, value) = ctx.fresh_meta(&ty, origin)?;
+        let left_out = plan.given.get(at).copied().flatten().is_none();
+        let asked = left_out
+            && (binder.role == Role::Implicit || (binder.role == Role::Defaulted && call.inside));
+        // A binder the checker finds is erased: of a runtime callee it is of
+        // class `0` or a key, and an erased callee's are all erased
+        // (`lang.md` 2.3). Its class may still wait on an unknown here.
+        let was = match asked {
+            true => ctx.set_position(Position::Erased),
+            false => position_of(ctx, *binder, &ty)?,
+        };
+        let made = ctx.fresh_meta(&ty, origin);
         ctx.set_position(was);
+        let (term, value) = made?;
+        if asked && let Value::Flex(meta, _) = &value {
+            let slot = left_out_slot(ctx, binder, &ty, call.inside)?;
+            ctx.note_left_out(*meta, slot);
+        }
         terms.push(Some(term));
         metas.push(value.clone());
         values.push(value);
@@ -302,12 +395,28 @@ pub fn match_arguments(
     // Hold back an argument that would have to guess its type,
     // with the binder it goes to.
     let mut later: Vec<(usize, Written)> = Vec::new();
-
-    // Check named arguments in the order they were written.
-    for (at, written) in by_name {
+    // The entries by name of binders a call may leave out come first, in the
+    // order they were written, so that what they fix is known to the others;
+    // then the others, in the order of the declaration.
+    let mut sequence: Vec<(usize, Written)> = plan.first.clone();
+    for (at, written) in plan.given.iter().enumerate() {
+        let Some(written) = written else {
+            continue;
+        };
+        if plan.first.iter().any(|(first, _)| *first == at) {
+            continue;
+        }
+        sequence.push((at, *written));
+    }
+    for (at, written) in sequence {
         let Some(binder) = list.get(at).copied() else {
             return Err(ElabError::Core(CoreError::BadId));
         };
+        // A `_` given to a binder that runs is reported once the others
+        // told what it would be.
+        if plan.runtime_holes.iter().any(|(hole, _)| *hole == at) {
+            continue;
+        }
         if waits(ctx, binders, &metas, at, written.expr, binder)? {
             later.push((at, written));
             continue;
@@ -315,29 +424,8 @@ pub fn match_arguments(
         given(ctx, binders, &metas, at, written.expr, &mut terms, binder)?;
     }
 
-    // Check positional arguments left to right.
-    let mut next = 0;
-    for (at, binder) in list.iter().enumerate() {
-        if binder.implicit {
-            continue;
-        }
-        let Some(written) = positional.get(next).copied() else {
-            break;
-        };
-        next += 1;
-        if let Some(slot) = given_at.get_mut(at) {
-            *slot = Some(written.expr);
-        }
-        if waits(ctx, binders, &metas, at, written.expr, *binder)? {
-            later.push((at, written));
-            continue;
-        }
-        given(ctx, binders, &metas, at, written.expr, &mut terms, *binder)?;
-    }
-
-    // Finally, check the ones that waited, in the order they were written, against
-    // the binder types as the other arguments left them. One whose type is
-    // still unknown takes the ordinary path and is checked normally.
+    // Then the ones that waited, in the order they were written, against the
+    // binder types as the other arguments left them.
     later.sort_by_key(|(_, written)| written.place);
     for (at, written) in later {
         let Some(binder) = list.get(at).copied() else {
@@ -345,13 +433,534 @@ pub fn match_arguments(
         };
         given(ctx, binders, &metas, at, written.expr, &mut terms, binder)?;
     }
+
+    // A default the call left out is put in once the other entries are
+    // known, and checked against its binder's type at this call.
+    if !call.inside {
+        for (at, binder) in list.iter().enumerate() {
+            let (Some(default), None) = (binder.default, plan.given.get(at).copied().flatten())
+            else {
+                continue;
+            };
+            let value = default_here(ctx, binders, &list, &metas, at, default, origin)?;
+            if let Some(meta) = metas.get(at) {
+                ctx.unify(origin, &value, meta)?;
+            }
+        }
+    }
+    // A slot the entries left open whose type is a goal form, now that the
+    // other entries fixed what they fix, is decided by 3.1 to 3.3 as a hole
+    // is (`lang.md` 2.3).
+    for (at, binder) in list.iter().enumerate() {
+        let asked =
+            binder.role == Role::Implicit || (binder.role == Role::Defaulted && call.inside);
+        if !asked || plan.given.get(at).copied().flatten().is_some() {
+            continue;
+        }
+        let Some(meta) = metas.get(at) else {
+            continue;
+        };
+        if !matches!(ctx.force(meta)?, Value::Flex(..)) {
+            continue;
+        }
+        let ty = binder_type(ctx, binders, &metas, at, *binder)?;
+        if crate::holes::decides_a_hole(ctx.cx(), &ty, 0).is_none() {
+            continue;
+        }
+        let meta = meta.clone();
+        ctx.hole_for_left_out(&meta, origin);
+    }
     drain_casts(ctx, waiting)?;
+    if let Some((at, hole)) = plan.runtime_holes.first() {
+        return Err(runtime_hole(ctx, &list, &metas, *at, *hole));
+    }
+    let given_at: Vec<Option<ExprId>> = plan
+        .given
+        .iter()
+        .map(|written| written.map(|written| written.expr))
+        .collect();
     note_class_checks(ctx, binders, &list, &metas, &terms, &given_at, origin)?;
     let terms = terms.into_iter().flatten().collect::<Vec<TermId>>();
     if terms.len() != list.len() {
         return Err(ElabError::Core(CoreError::Arity));
     }
     Ok(Matched { terms, values })
+}
+
+/// What the entries of a call give: the entry of each binder, the entries
+/// by name of binders that may be left out, and the `_` given to binders
+/// that run.
+struct Plan {
+    /// For each binder, the entry that gives it, when one does.
+    given: Vec<Option<Written>>,
+    /// The entries by name of binders a call may leave out, in the order they
+    /// were written: they are checked first.
+    first: Vec<(usize, Written)>,
+    /// A `_` given by name to a binder that runs, with the binder.
+    runtime_holes: Vec<(usize, ExprId)>,
+}
+
+/// Reads the entries of a call against the roles of the binders, and
+/// reports the first one that is not written as the callee asks
+/// (`lang.md` 2.3).
+fn read_entries(
+    ctx: &mut Ctx,
+    list: &[Binder],
+    args: &[Arg],
+    origin: Origin,
+    what: &str,
+    call: &Call,
+) -> Elab<Plan> {
+    let kind =
+        call.callee.unwrap_or_else(
+            || match list.iter().any(|binder| binder.role == Role::Named) {
+                true => Callee::Runtime,
+                false => Callee::Erased,
+            },
+        );
+    let callee = match &call.name {
+        Some(name) => format!("`{name}`"),
+        None => what.to_string(),
+    };
+    let mut plan = Plan {
+        given: vec![None; list.len()],
+        first: Vec::new(),
+        runtime_holes: Vec::new(),
+    };
+    // The entries in the order they were written, each with its binder,
+    // whether it went by name, and where it is written.
+    let mut order: Vec<(usize, bool, Loc)> = Vec::new();
+    let mut next_by_position = 0usize;
+    for (place, arg) in args.iter().enumerate() {
+        let written = Written {
+            expr: arg.value,
+            place,
+        };
+        let is_hole = matches!(ctx.expr(arg.value), Expr::Hole);
+        if let Some(name) = arg.name {
+            let wanted = ctx.name(name.sym);
+            let loc = ctx.loc_of_span(name.span);
+            let text = ctx.text(name.sym).to_string();
+            let Some(at) = list.iter().position(|binder| binder.name == wanted) else {
+                return Err(no_binder(ctx, loc, &text, list, &callee));
+            };
+            if plan.given.get(at).copied().flatten().is_some() {
+                return Err(given_twice(ctx, loc, &text, list));
+            }
+            let role = list.get(at).map_or(Role::Named, |binder| binder.role);
+            match (kind, role) {
+                (Callee::Erased, Role::Positional) => {
+                    return Err(entry_error(
+                        loc,
+                        &text,
+                        format!(
+                            "{callee} takes its arguments by position: write the value of `{text}` in its place"
+                        ),
+                        "by position",
+                    ));
+                }
+                (_, Role::Named) | (Callee::Runtime, Role::Positional) => {
+                    let pun =
+                        matches!(ctx.expr(arg.value), Expr::Name(value) if value.sym == name.sym);
+                    if pun && !call.one_entry {
+                        return Err(entry_error(
+                            loc,
+                            &text,
+                            format!("write `{text}`: a bare name fills the binder of its name"),
+                            "write the name",
+                        ));
+                    }
+                    if is_hole {
+                        plan.runtime_holes.push((at, arg.value));
+                    }
+                }
+                (Callee::Runtime, Role::Implicit | Role::Defaulted) if is_hole => {
+                    return Err(entry_error(
+                        loc,
+                        &text,
+                        format!("`{text}` is found by the checker: leave it out"),
+                        "leave it out",
+                    ));
+                }
+                _ => plan.first.push((at, written)),
+            }
+            if let Some(slot) = plan.given.get_mut(at) {
+                *slot = Some(written);
+            }
+            order.push((at, true, loc));
+            continue;
+        }
+        let loc = ctx.expr_loc(arg.value);
+        match kind {
+            Callee::Runtime => {
+                if is_hole {
+                    return Err(entry_error(
+                        loc,
+                        "_",
+                        format!(
+                            "{callee} takes no `_`: leave the entry out, or write its value by name"
+                        ),
+                        "leave it out",
+                    ));
+                }
+                let found = match pun_of(ctx, arg.value) {
+                    Some(sym) => {
+                        let wanted = ctx.name(sym);
+                        list.iter()
+                            .position(|binder| binder.name == wanted)
+                            .map(|at| (at, sym))
+                    }
+                    None => None,
+                };
+                match found {
+                    Some((at, sym))
+                        if list
+                            .get(at)
+                            .is_some_and(|binder| binder.role == Role::Named) =>
+                    {
+                        if plan.given.get(at).copied().flatten().is_some() {
+                            return Err(given_twice(ctx, loc, ctx.text(sym), list));
+                        }
+                        if let Some(slot) = plan.given.get_mut(at) {
+                            *slot = Some(written);
+                        }
+                        order.push((at, false, loc));
+                    }
+                    Some((_, sym)) => {
+                        let text = ctx.text(sym).to_string();
+                        return Err(entry_error(
+                            loc,
+                            &text,
+                            format!(
+                                "`{text}` is erased, and a bare name never fills it: write `{text} = {text}`"
+                            ),
+                            "by name",
+                        ));
+                    }
+                    None => {
+                        let wanted = list
+                            .iter()
+                            .enumerate()
+                            .find(|(at, binder)| {
+                                binder.role == Role::Named
+                                    && plan.given.get(*at).copied().flatten().is_none()
+                            })
+                            .map(|(_, binder)| ctx.text_of(binder.name));
+                        let value = source_of(ctx, arg.value).unwrap_or_else(|| "...".to_string());
+                        let hint = match wanted {
+                            Some(name) => format!("write `{name} = {value}`"),
+                            None => "no binder is left for it".to_string(),
+                        };
+                        return Err(entry_error(
+                            loc,
+                            &value,
+                            format!("{callee} takes its arguments by name: {hint}"),
+                            "by name",
+                        ));
+                    }
+                }
+            }
+            Callee::Erased => {
+                if let Some((before, _, _)) = order.iter().find(|(_, by_name, _)| *by_name) {
+                    let name = list
+                        .get(*before)
+                        .map(|binder| ctx.text_of(binder.name))
+                        .unwrap_or_default();
+                    return Err(entry_error(
+                        loc,
+                        &name,
+                        format!(
+                            "the entries by position come first: write `{name} = ...` after them"
+                        ),
+                        "order",
+                    ));
+                }
+                let slot = list
+                    .iter()
+                    .enumerate()
+                    .skip(next_by_position)
+                    .find(|(_, binder)| binder.role != Role::Implicit)
+                    .map(|(at, _)| at);
+                let Some(at) = slot else {
+                    let found = args.iter().filter(|arg| arg.name.is_none()).count();
+                    let loc = ctx.loc(origin);
+                    return Err(wrong_count(ctx, loc, list, found, what, "argument"));
+                };
+                next_by_position = at.saturating_add(1);
+                if let Some(slot) = plan.given.get_mut(at) {
+                    *slot = Some(written);
+                }
+                order.push((at, false, loc));
+            }
+        }
+    }
+    check_order(ctx, list, &order, kind)?;
+    // What a call has to write and did not.
+    for (at, binder) in list.iter().enumerate() {
+        if plan.given.get(at).copied().flatten().is_some() {
+            continue;
+        }
+        match binder.role {
+            Role::Named => {
+                let name = ctx.text_of(binder.name);
+                let loc = ctx.loc(origin);
+                return Err(entry_error(
+                    loc,
+                    &name,
+                    format!("missing `{name} = ...`"),
+                    "missing",
+                ));
+            }
+            Role::Positional => {
+                let found = args.iter().filter(|arg| arg.name.is_none()).count();
+                let loc = ctx.loc(origin);
+                return Err(wrong_count(ctx, loc, list, found, what, "argument"));
+            }
+            Role::Implicit | Role::Defaulted => {}
+        }
+    }
+    Ok(plan)
+}
+
+/// The order of the entries (`lang.md` 2.3): the named or positional ones
+/// first, in the order of the declaration, then the ones a call may leave
+/// out, in the order of the declaration too.
+fn check_order(ctx: &Ctx, list: &[Binder], order: &[(usize, bool, Loc)], kind: Callee) -> Elab<()> {
+    let may_leave_out = |at: usize| {
+        list.get(at).is_some_and(|binder| match kind {
+            Callee::Runtime => binder.role != Role::Named,
+            Callee::Erased => matches!(binder.role, Role::Implicit | Role::Defaulted),
+        })
+    };
+    let name_of = |at: usize| {
+        list.get(at)
+            .map(|binder| ctx.text_of(binder.name))
+            .unwrap_or_default()
+    };
+    // The last binder of each of the two groups, the entries a call has to
+    // write and the ones it may leave out.
+    let mut last: [Option<usize>; 2] = [None, None];
+    let mut first_left_out: Option<usize> = None;
+    for (at, by_name, loc) in order {
+        let name = name_of(*at);
+        // An entry by position of an erased callee is read in order, so only
+        // an entry by name can stand before one that comes first.
+        let left_out = *by_name && may_leave_out(*at);
+        match (left_out, first_left_out) {
+            (false, Some(erased)) => {
+                let erased = name_of(erased);
+                return Err(entry_error(
+                    *loc,
+                    &erased,
+                    format!("`{erased}` is erased; write it after `{name}`"),
+                    "order",
+                ));
+            }
+            (true, None) => first_left_out = Some(*at),
+            _ => {}
+        }
+        let group = usize::from(left_out);
+        if let Some(before) = last.get(group).copied().flatten()
+            && *at < before
+        {
+            let later = name_of(before);
+            return Err(entry_error(
+                *loc,
+                &name,
+                format!("`{name}` comes before `{later}`"),
+                "order",
+            ));
+        }
+        if let Some(slot) = last.get_mut(group) {
+            *slot = Some(*at);
+        }
+    }
+    Ok(())
+}
+
+/// The name an entry with no name fills: `x`, `ref x` or `mut x` is the
+/// pun on the binder named `x` (`lang.md` 2.3).
+fn pun_of(ctx: &Ctx, expr: ExprId) -> Option<Symbol> {
+    match ctx.expr(expr) {
+        Expr::Name(name) => Some(name.sym),
+        Expr::Ref(inner) | Expr::Mut { inner, .. } => match ctx.expr(inner) {
+            Expr::Name(name) => Some(name.sym),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The text of an expression as the source wrote it, for a message that
+/// says how to write it again.
+fn source_of(ctx: &Ctx, expr: ExprId) -> Option<String> {
+    let loc = ctx.expr_loc(expr);
+    let text = ctx.session().sources.text(loc.file);
+    let found = text.get(loc.span.start as usize..loc.span.end as usize)?;
+    Some(found.to_string())
+}
+
+/// What "cannot infer" says of a binder a call left out: its name, and what
+/// to write. A fuel asked of the checker inside its own definition is a
+/// piece of the fuel there (`lang.md` 2.3).
+fn left_out_slot(ctx: &Ctx, binder: &Binder, ty: &Value, inside: bool) -> Elab<LeftOut> {
+    let name = ctx.text_of(binder.name);
+    let acc = ctx.cx().signature().builtins().acc_type;
+    let fuel = inside
+        && binder.default.is_some()
+        && matches!(ctx.force(ty)?, Value::TypeCon(found, _) if Some(found) == acc);
+    let write = match fuel {
+        true => format!("{name} = {name}.below(p)"),
+        false => format!("{name} = ..."),
+    };
+    Ok(LeftOut { name, write })
+}
+
+/// The default of a binder the call left out, under the arguments before
+/// it, checked against the binder's type at this call (`lang.md` 2.3). One
+/// that does not fit is LUS2022, which names the binder and the value.
+fn default_here(
+    ctx: &mut Ctx,
+    binders: &Binders,
+    list: &[Binder],
+    metas: &[Value],
+    at: usize,
+    default: TermId,
+    origin: Origin,
+) -> Elab<Value> {
+    let before = metas.get(..at).unwrap_or_default().to_vec();
+    let env = binders.env.extend(before);
+    let value = ctx.eval_in(&env, default)?;
+    let Some(binder) = list.get(at).copied() else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let wanted = binder_type(ctx, binders, metas, at, binder)?;
+    let Some(found) = type_of_default(ctx, binders, list, metas, at, default)? else {
+        return Ok(value);
+    };
+    match ctx.unify(origin, &found, &wanted) {
+        Ok(()) => Ok(value),
+        Err(ElabError::Mismatch(_)) => {
+            let names = ctx.names();
+            let shown = ctx.show(&value, &names);
+            let wanted = ctx.show(&wanted, &names);
+            let found = ctx.show(&found, &names);
+            let name = ctx.text_of(binder.name);
+            let loc = ctx.loc(origin);
+            Err(ElabError::of(
+                Diagnostic::new(
+                    codes::DEFAULT_THE_CALL_CANNOT_LEAVE_OUT,
+                    loc,
+                    format!(
+                        "the default of `{name}`, `{shown}`, does not fit here: `{name}` is a `{wanted}` and the default a `{found}`; write `{name} = ...`"
+                    ),
+                )
+                .with_data("binder", Data::str(name))
+                .with_data("value", Data::str(shown))
+                .with_data("expected", Data::str(wanted))
+                .with_data("found", Data::str(found)),
+            ))
+        }
+        Err(other) => Err(other),
+    }
+}
+
+/// The type of a default under the arguments before its binder. A default
+/// was elaborated at the declaration with its type inferred there, and that
+/// type may mention the binders before it, which the call now gives. Only a
+/// telescope that stands on nothing is read so; the default of a local
+/// function type is checked with the rest of the term.
+fn type_of_default(
+    ctx: &mut Ctx,
+    binders: &Binders,
+    list: &[Binder],
+    metas: &[Value],
+    at: usize,
+    default: TermId,
+) -> Elab<Option<Value>> {
+    if !binders.env.is_empty() {
+        return Ok(None);
+    }
+    let mut locals = Locals::new();
+    for (before, binder) in list.iter().enumerate().take(at) {
+        let ty = binder_type(ctx, binders, metas, before, *binder)?;
+        let Some(value) = metas.get(before) else {
+            return Ok(None);
+        };
+        locals.push_defined(ty, value.clone());
+    }
+    let depth = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
+    let (cx, levels) = ctx.core_mut();
+    let Ok(term) = zonk(cx, depth, default) else {
+        return Ok(None);
+    };
+    Ok(type_of(cx, levels, &mut locals, term).ok())
+}
+
+/// LUS2021: a `_` given to a binder that runs, with the value unification
+/// gave it (`lang.md` 2.3): a value that runs is always written.
+fn runtime_hole(
+    ctx: &mut Ctx,
+    list: &[Binder],
+    metas: &[Value],
+    at: usize,
+    hole: ExprId,
+) -> ElabError {
+    let names = ctx.names();
+    let name = list
+        .get(at)
+        .map(|binder| ctx.text_of(binder.name))
+        .unwrap_or_default();
+    let shown = match metas.get(at).map(|value| ctx.force(value)) {
+        Some(Ok(Value::Flex(..))) | Some(Err(_)) | None => None,
+        Some(Ok(value)) => Some(ctx.show(&value, &names)),
+    };
+    let loc = ctx.expr_loc(hole);
+    let message = match &shown {
+        Some(value) => {
+            format!("`{name}` runs, and a value that runs is written: write `{value}` here")
+        }
+        None => format!("`{name}` runs, and a value that runs is written: write it here"),
+    };
+    let mut diagnostic = Diagnostic::new(codes::HOLE_IN_A_RUNTIME_POSITION, loc, message)
+        .with_data("binder", Data::str(name));
+    if let Some(value) = shown {
+        diagnostic = diagnostic.with_data("value", Data::str(value));
+    }
+    ElabError::of(diagnostic)
+}
+
+/// LUS2020: an entry that is not written as the callee asks, with the rule
+/// it broke (`lang.md` 2.3).
+pub(crate) fn entry_error(loc: Loc, entry: &str, message: String, rule: &str) -> ElabError {
+    ElabError::of(
+        Diagnostic::new(codes::ENTRY_NOT_WRITTEN_AS_ASKED, loc, message)
+            .with_data("entry", Data::str(entry))
+            .with_data("rule", Data::str(rule)),
+    )
+}
+
+/// LUS2009: a name that is no binder of what is called, with its binders.
+pub(crate) fn no_binder(
+    ctx: &Ctx,
+    at: Loc,
+    name: &str,
+    list: &[Binder],
+    callee: &str,
+) -> ElabError {
+    let binders: Vec<Data> = list
+        .iter()
+        .map(|binder| Data::Str(ctx.text_of(binder.name)))
+        .collect();
+    ElabError::of(
+        Diagnostic::new(
+            codes::NO_IMPLICIT_PARAMETER,
+            at,
+            format!("`{name}` is not a binder of {callee}"),
+        )
+        .with_data("name", Data::str(name))
+        .with_data("binders", Data::List(binders)),
+    )
 }
 
 /// Notes every argument given to a binder of type `c Type` with a class, to
@@ -473,7 +1082,13 @@ fn waits(
 /// name that has both readings).
 fn takes_its_type(ctx: &Ctx, expr: ExprId) -> bool {
     match ctx.expr(expr) {
-        Expr::Number(_) | Expr::Lambda { .. } | Expr::Tuple(_) | Expr::Ctor(_) => true,
+        Expr::Number(_)
+        | Expr::Lambda { .. }
+        | Expr::Tuple(_)
+        | Expr::Ctor(_)
+        | Expr::Match { .. }
+        | Expr::Loop(_) => true,
+        Expr::Call { head, .. } => matches!(ctx.expr(head), Expr::Ctor(_)),
         Expr::Name(name) => ctx
             .types_with_ctor(name.sym)
             .iter()

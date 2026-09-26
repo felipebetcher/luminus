@@ -8,9 +8,9 @@
 //! from the type its place asks for, so only `check` exists.
 
 use lus_core::class::Class4;
-use lus_core::ids::{Class, LevelId, Name, TermId};
+use lus_core::ids::{Class, LevelId, TermId};
 use lus_core::term::{Binder, SortClass, Term};
-use lus_core::value::{Closure, Value};
+use lus_core::value::Value;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::{Arg, Binder as AstBinder, ExprId, Range};
@@ -110,7 +110,6 @@ pub fn check_tuple(
         ));
     };
     let written = ctx.args(elems);
-    let written = runtime_fields_in_place(ctx, &closure, written);
     let binders = Binders::of(&closure);
     let matched = match_arguments(ctx, &binders, &written, origin, "this tuple", None)?;
     // Every core term has a type that can be read off it, so the tuple keeps
@@ -118,46 +117,6 @@ pub fn check_tuple(
     let ty = ctx.quote(expected)?;
     let range = ctx.cx_mut().store_mut().add_terms(&matched.terms);
     Ok(ctx.add(Term::Tuple(ty, range), origin))
-}
-
-/// The entries of a tuple value with each runtime field written `name = e`
-/// taken as the entry at its place. A tuple value writes its runtime fields
-/// in the order of the declaration, by name, and may write one entry alone,
-/// `(got = e)`, when the fields it leaves out are found (`lang.md` 2.13).
-/// An entry that names a runtime field out of that order keeps its name, and
-/// the matching of the entries says what is wrong with it.
-fn runtime_fields_in_place(ctx: &mut Ctx, closure: &Closure, written: Vec<Arg>) -> Vec<Arg> {
-    let names: Vec<Option<Name>> = written
-        .iter()
-        .map(|arg| arg.name.map(|name| ctx.name(name.sym)))
-        .collect();
-    let Some(binders) = ctx.cx().store().telescope(closure.telescope) else {
-        return written;
-    };
-    let mut runtime = binders.iter().filter(|binder| !binder.implicit);
-    written
-        .into_iter()
-        .zip(names)
-        .map(|(arg, named)| {
-            let Some(named) = named else {
-                runtime.next();
-                return arg;
-            };
-            let is_runtime = binders
-                .iter()
-                .any(|binder| binder.name == named && !binder.implicit);
-            if !is_runtime {
-                return arg;
-            }
-            match runtime.next() {
-                Some(next) if next.name == named => Arg {
-                    name: None,
-                    value: arg.value,
-                },
-                _ => arg,
-            }
-        })
-        .collect()
 }
 
 /// `(name: T, ...)` against the type its place asks for. A list of binders is

@@ -185,7 +185,7 @@ fn an_operator_inside_a_larger_value_keeps_the_name_of_its_extern() {
     let out = run("\
 pub twice = function (a: u64) -> u64 { a };
 pub use_it = function (a: u64, b: u64) -> u64 {
-    total = twice(a + b);
+    total = twice(a = a + b);
     total
 };
 ");
@@ -232,7 +232,7 @@ fn an_operator_in_a_call_argument_is_bound_in_front_of_the_statement() {
     let out = run("\
 pub twice = function (a: u64) -> u64 { a };
 pub use_it = function (a: u64, b: u64) -> u64 {
-    twice(a + b)
+    twice(a = a + b)
 };
 ");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -343,7 +343,7 @@ fn a_block_with_no_statement_is_bound_in_front_of_the_statement_it_stands_in() {
     let out = run("\
 pub twice = function (a: u64) -> u64 { a };
 pub use_it = function (a: u64, b: u64) -> u64 {
-    total = twice({ a + b });
+    total = twice(a = { a + b });
     total
 };
 ");
@@ -365,7 +365,7 @@ fn a_block_with_a_statement_is_a_hoist_point_of_its_own() {
     let out = run("\
 pub twice = function (a: u64) -> u64 { a };
 pub use_it = function (a: u64, b: u64) -> u64 {
-    total = twice({ c = b; a + c });
+    total = twice(a = { c = b; a + c });
     total
 };
 ");
@@ -401,7 +401,7 @@ fn an_operator_in_an_erased_argument_cannot_be_used() {
     let out = run("\
 pub lemma = function (x: 0 u64, y: u64) -> u64 { y };
 pub bad = function (a: u64) -> u64 {
-    lemma(a, x = a + a)
+    lemma(y = a, x = a + a)
 };
 ");
     assert_eq!(out.codes(), vec!["LUS2016"]);
@@ -497,7 +497,7 @@ fn the_equation_of_a_sum_is_a_hypothesis_of_every_later_hole() {
 pub lemma = function (x: u64, proof: Lt(nat(x), nat(x))) -> u64 { x };
 pub use_it = function (a: u64, b: u64) -> u64 {
     sum = a + b;
-    lemma(sum)
+    lemma(x = sum)
 };
 ");
     assert_eq!(out.codes(), Vec::<String>::new());

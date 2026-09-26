@@ -28,7 +28,7 @@ use lus_syntax::ast::{Arg, Expr, ExprId, FunctionId, Ident};
 use lus_syntax::ast::{LoopData, LoopId, LoopState, Range};
 use lus_syntax::intern::Symbol;
 
-use crate::call::{self, Binders, Matched};
+use crate::call::{self, Binders, Call, Matched};
 use crate::ctx::{Ctx, LocalKind, Position, SelfLoopData};
 use crate::error::{Elab, ElabError};
 use crate::expr::{check, infer, value_of_bare_name};
@@ -36,6 +36,10 @@ use crate::function;
 use crate::holes::AskedBy;
 use crate::measure::{self, Built};
 use crate::measure_search::{self, Head};
+use crate::roles::Callee;
+use lus_core::class::Class4;
+use lus_core::term::Role;
+use lus_syntax::ast::Mark as AstMark;
 
 /// One binder of the function a `loop` or a `decreases` stands for: how it is
 /// written, and its type under the binders before it.
@@ -129,37 +133,57 @@ fn loop_term(
     for state in &states {
         ctx.truncate_locals(outer);
         let name = ctx.name(state.name.sym);
-        let (ty, first) = match state.ty {
+        let (ty, first, written, class) = match state.ty {
             Some(written) => {
+                // The prefix at the head of a state's type is what it
+                // writes, as on any binder (`lang.md` 1.2 and 2.14).
+                let (mark, written) = state_prefix(ctx, written)?;
                 open_binders(ctx, &base, &declared)?;
-                let ty = a_type(ctx, written, level, origin)?;
+                let made = a_type(ctx, written, level, origin).and_then(|ty| {
+                    let value = ctx.eval(ty)?;
+                    Ok((ty, crate::roles::class_here(ctx, &value)?))
+                });
                 ctx.truncate_locals(outer);
+                let (ty, class) = made?;
+                let class = crate::roles::effective(mark, class);
                 // The first value stands outside the loop, so the type it is
                 // checked against is the declared one at the first values of
                 // the state before it (`lang.md` 2.14).
                 let env = base.extend(first_values.iter().cloned());
                 let at_firsts = ctx.eval_in(&env, ty)?;
-                let first = first_value(ctx, state, Some(&at_firsts))?;
-                (ty, first)
+                let first = match (state.start, class) {
+                    // A state of class `0` with no start value is found by
+                    // the checker at the entry (`lang.md` 2.14).
+                    (None, Class4::Zero) => found_at_entry(ctx, state, &at_firsts, origin)?,
+                    _ => first_value(ctx, state, Some(&at_firsts))?,
+                };
+                (ty, first, mark, class)
             }
             None => {
                 // With no type, the type is the type of the first value as it
                 // stands, which cannot mention the state.
                 let (first, found) = first_value_of(ctx, state, None)?;
+                let class = crate::roles::class_here(ctx, &found)?;
                 open_binders(ctx, &base, &declared)?;
                 let ty = ctx.quote(&found)?;
                 ctx.truncate_locals(outer);
-                (ty, first)
+                (ty, first, Written::None, class)
             }
         };
         let value = ctx.eval(first)?;
         firsts.push(first);
         first_values.push(value);
+        // A loop is a runtime callee wherever it stands: a state that runs
+        // is named at every `self`, and a state of class `0` is found or
+        // given by name (`lang.md` 2.3 and 2.14).
+        let mut binder = Binder::new(name, ty, written, class == Class4::Zero);
+        binder.role = match class {
+            Class4::Zero => Role::Implicit,
+            _ => Role::Named,
+        };
         declared.push(Declared {
             sym: Some(state.name.sym),
-            // State carries no mark: the usage pass infers it
-            // (`lang.md` 1.2), and `FixKind::Loop` is what tells it so.
-            binder: Binder::new(name, ty, Written::from_mark(Mark::Erased), false),
+            binder,
         });
     }
 
@@ -381,34 +405,6 @@ pub fn call_of_self(
     Ok((term, result))
 }
 
-/// The mark an argument of a call of a loop stands at: erased when the state
-/// variable holds a proof, and `*` otherwise, which leaves the position where
-/// the caller stands (`lang.md` 1.2 and section 3).
-///
-/// A state variable of a function type to a proposition holds a proof too: it
-/// is one proof for every value of its parameters, so it is erased as well
-/// (`lang.md` section 3), which is the same rule a `_` of that type is decided
-/// under.
-///
-/// The type of a binder stands under the binders before it, and the head of
-/// a proposition is no function of them, so fresh variables stand in for
-/// them here.
-fn mark_for(ctx: &mut Ctx, env: &Env, state: &[Binder], at: usize) -> Elab<Mark> {
-    let Some(binder) = state.get(at) else {
-        return Err(ElabError::Core(CoreError::BadId));
-    };
-    let before = (0..at).map(|which| {
-        Value::var(Lvl(env
-            .len()
-            .saturating_add(u32::try_from(which).unwrap_or(u32::MAX))))
-    });
-    let ty = ctx.eval_in(&env.extend(before), binder.ty)?;
-    match crate::holes::decides_a_hole(ctx.cx(), &ty, 0).is_some() {
-        true => Ok(Mark::Erased),
-        false => Ok(Mark::Many),
-    }
-}
-
 /// The arguments of a call of the name, split as `call.rs` splits them: the
 /// state by position and by name, and `decreases: p` apart. Any other name
 /// has to be an implicit binder of the state, as for any call
@@ -427,13 +423,6 @@ fn arguments_of(
             continue;
         };
         if ctx.text(name.sym) != "decreases" {
-            let wanted = ctx.text(name.sym).to_string();
-            let known = state
-                .iter()
-                .any(|binder| binder.implicit && ctx.text_of(binder.name) == wanted);
-            if !known {
-                return Err(not_a_name_of_a_call(ctx, name, state, has_fuel));
-            }
             written.push(arg);
             continue;
         }
@@ -453,9 +442,9 @@ fn arguments_of(
 
 /// The state of the next turn: the arguments matched to the state binders.
 ///
-/// An argument of a call of the loop stands where the program runs: the marks
-/// of the state are not inferred yet (`lang.md` 1.2), so the stricter of the
-/// two positions is the one that holds.
+/// A loop is a runtime callee wherever it stands; a `function` with a
+/// measure is the callee its roles say (`lang.md` 2.3 and 2.14). The call is
+/// from inside, so a default it leaves out is asked of the checker.
 fn state_arguments(
     ctx: &mut Ctx,
     env: &Env,
@@ -464,36 +453,28 @@ fn state_arguments(
     kind: FixKind,
     origin: Origin,
 ) -> Elab<Matched> {
-    // The marks of a `function` are declared, so an erased parameter takes
-    // its argument in an erased position as at any call (`lang.md` 2.3). The
-    // marks of loop state are placeholders, so its arguments take the
-    // stricter position, which is where the program runs; a state variable
-    // that holds a proof is the exception, since a proof is erased wherever
-    // it stands (`lang.md` section 3).
-    let list: Vec<Binder> = match kind {
-        FixKind::Loop => {
-            let mut list = Vec::with_capacity(state.len());
-            for (at, binder) in state.iter().enumerate() {
-                list.push(Binder {
-                    written: Written::from_mark(mark_for(ctx, env, state, at)?),
-                    ..*binder
-                });
-            }
-            list
-        }
-        FixKind::Function => state.to_vec(),
-    };
     let binders = Binders {
         env: env.clone(),
-        telescope: ctx.cx_mut().store_mut().add_telescope(&list),
+        telescope: ctx.cx_mut().store_mut().add_telescope(state),
     };
-    let was = match kind {
-        FixKind::Loop => ctx.set_position(Position::Runtime),
-        FixKind::Function => ctx.position(),
+    let call = Call {
+        callee: match kind {
+            FixKind::Loop => Some(Callee::Runtime),
+            FixKind::Function => None,
+        },
+        name: None,
+        inside: true,
+        one_entry: false,
     };
-    let made = call::match_arguments(ctx, &binders, written, origin, "this call", None);
-    ctx.set_position(was);
-    made
+    call::match_entries(
+        ctx,
+        &binders,
+        written,
+        origin,
+        "this call of the loop",
+        &call,
+        None,
+    )
 }
 
 // ---- the `Fix` --------------------------------------------------------------
@@ -768,6 +749,46 @@ fn a_measure(
     Ok((made?, None))
 }
 
+/// The mark at the head of a state's type, and the type under it. `*` there
+/// says what the class of the type says already, and is LUS2018
+/// (`lang.md` 1.2).
+fn state_prefix(ctx: &Ctx, written: ExprId) -> Elab<(Written, ExprId)> {
+    let Some(ast) = ctx.ast() else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let prefix = function::read_prefix(ast, written);
+    let Some((mark, at)) = prefix.mark else {
+        return Ok((Written::None, written));
+    };
+    match mark {
+        AstMark::Zero => Ok((Written::Ghost, prefix.ty)),
+        AstMark::One => Ok((Written::Once, prefix.ty)),
+        AstMark::Many => Err(function::plain_prefix_error(
+            ctx,
+            at,
+            "`*` at the head of a state's type says what its class says already: leave it out",
+        )),
+    }
+}
+
+/// A state of class `0` with no start value: the checker finds it at the
+/// entry, as an implicit binder of a call is found (`lang.md` 2.14).
+fn found_at_entry(ctx: &mut Ctx, state: &LoopState, ty: &Value, origin: Origin) -> Elab<TermId> {
+    let was = ctx.set_position(Position::Erased);
+    let made = ctx.fresh_meta(ty, origin);
+    ctx.set_position(was);
+    let (term, value) = made?;
+    if let Value::Flex(meta, _) = &value {
+        let name = ctx.text(state.name.sym).to_string();
+        let write = format!("{name} = ...");
+        ctx.note_left_out(*meta, crate::ctx::LeftOut { name, write });
+        if crate::holes::decides_a_hole(ctx.cx(), ty, 0).is_some() {
+            ctx.hole_for_left_out(&value, origin);
+        }
+    }
+    Ok(term)
+}
+
 /// The first value of a state variable, against its declared type when it has
 /// one.
 fn first_value(ctx: &mut Ctx, state: &LoopState, ty: Option<&Value>) -> Elab<TermId> {
@@ -875,30 +896,6 @@ fn next_fuel(
 }
 
 // ---- the errors -------------------------------------------------------------
-
-/// LUS2009: a name that is neither `decreases` nor an implicit binder of the
-/// state. A call of a loop gives the state and owes the decrease, and knows
-/// no other name (`lang.md` 2.14).
-fn not_a_name_of_a_call(ctx: &Ctx, name: Ident, state: &[Binder], has_fuel: bool) -> ElabError {
-    let text = ctx.text(name.sym);
-    let mut known: Vec<Data> = state
-        .iter()
-        .filter(|binder| binder.implicit)
-        .map(|binder| Data::Str(ctx.text_of(binder.name)))
-        .collect();
-    if has_fuel {
-        known.push(Data::str("decreases"));
-    }
-    ElabError::of(
-        Diagnostic::new(
-            codes::NO_IMPLICIT_PARAMETER,
-            ctx.loc_of_span(name.span),
-            format!("`{text}` is no implicit parameter of this call of a `loop`"),
-        )
-        .with_data("name", Data::str(text))
-        .with_data("implicit", Data::List(known)),
-    )
-}
 
 /// LUS2009: `decreases` on a loop that owes no decrease (`lang.md` 2.14).
 fn no_decrease_to_give(ctx: &Ctx, name: Ident) -> ElabError {
