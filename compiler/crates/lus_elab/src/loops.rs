@@ -18,7 +18,8 @@
 use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, LevelId, Lvl, Mark, Name, Origin, TermId};
 use lus_core::term::{
-    Binder, BranchData, FixData, FixKind, MatchData, PiClass, SortClass, Term, Unfold, Written,
+    Binder, BranchData, FixData, FixKind, LetData, MatchData, PiClass, SortClass, Term, Unfold,
+    Written,
 };
 use lus_core::value::{Env, Value};
 use lus_diag::codes;
@@ -126,14 +127,16 @@ fn loop_term(
         .map_or(Vec::new(), |ast| ast.loop_states(data.states).to_vec());
 
     // 1. The state, left to right: each type with the state before it in
-    // scope, each first value in the scope outside the loop.
+    // scope as binders, each start value with the states before it in scope
+    // as the variables their start values make (`lang.md` 2.14).
     let mut declared: Vec<Declared> = Vec::with_capacity(states.len());
     let mut firsts: Vec<TermId> = Vec::with_capacity(states.len());
     let mut first_values: Vec<Value> = Vec::with_capacity(states.len());
+    let mut starts: Vec<Start> = Vec::with_capacity(states.len());
     for state in &states {
         ctx.truncate_locals(outer);
         let name = ctx.name(state.name.sym);
-        let (ty, first, written, class) = match state.ty {
+        let (ty, first, written, class, at_firsts) = match state.ty {
             Some(written) => {
                 // The prefix at the head of a state's type is what it
                 // writes, as on any binder (`lang.md` 1.2 and 2.14).
@@ -146,31 +149,45 @@ fn loop_term(
                 ctx.truncate_locals(outer);
                 let (ty, class) = made?;
                 let class = crate::roles::effective(mark, class);
-                // The first value stands outside the loop, so the type it is
-                // checked against is the declared one at the first values of
-                // the state before it (`lang.md` 2.14).
+                // The first value sees the states before it at their first
+                // values, so the type it is checked against is the declared
+                // one there (`lang.md` 2.14).
                 let env = base.extend(first_values.iter().cloned());
                 let at_firsts = ctx.eval_in(&env, ty)?;
+                push_starts(ctx, &starts);
                 let first = match (state.start, class) {
                     // A state of class `0` with no start value is found by
                     // the checker at the entry (`lang.md` 2.14).
                     (None, Class4::Zero) => found_at_entry(ctx, state, &at_firsts, origin)?,
                     _ => first_value(ctx, state, Some(&at_firsts))?,
                 };
-                (ty, first, mark, class)
+                (ty, first, mark, class, at_firsts)
             }
             None => {
                 // With no type, the type is the type of the first value as it
-                // stands, which cannot mention the state.
+                // stands, under the start values before it.
+                push_starts(ctx, &starts);
                 let (first, found) = first_value_of(ctx, state, None)?;
                 let class = crate::roles::class_here(ctx, &found)?;
+                ctx.truncate_locals(outer);
                 open_binders(ctx, &base, &declared)?;
                 let ty = ctx.quote(&found)?;
                 ctx.truncate_locals(outer);
-                (ty, first, Written::None, class)
+                push_starts(ctx, &starts);
+                (ty, first, Written::None, class, found)
             }
         };
         let value = ctx.eval(first)?;
+        // The variable the start value makes, whose type stands under the
+        // ones before it.
+        let let_ty = ctx.quote(&at_firsts)?;
+        starts.push(Start {
+            sym: state.name.sym,
+            name,
+            ty: at_firsts,
+            ty_term: let_ty,
+            value: value.clone(),
+        });
         firsts.push(first);
         first_values.push(value);
         // A loop is a runtime callee wherever it stands: a state that runs
@@ -233,11 +250,63 @@ fn loop_term(
         search,
         body: data.body,
     };
-    // A `loop` stands where its first values do, so its `Fix` stands there
-    // too.
-    let at_fix = base.clone();
+    // The `Fix` stands under the variables the start values make, and is
+    // entered with them, in order (`lang.md` 2.14).
+    let levels = push_starts(ctx, &starts);
+    let at_fix = ctx.env().clone();
     let made = assemble(ctx, &plan, &base)?;
-    applied_fix(ctx, &plan, &base, &at_fix, &made, &firsts, &first_values)
+    let mut entry = Vec::with_capacity(starts.len());
+    for level in levels {
+        let Some(ix) = level.to_index(ctx.depth()) else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        entry.push(ctx.add(Term::Var(ix), origin));
+    }
+    let (mut term, ty) = applied_fix(ctx, &plan, &base, &at_fix, &made, &entry, &first_values)?;
+    ctx.truncate_locals(outer);
+    for (start, first) in starts.iter().zip(firsts.iter()).rev() {
+        let id = ctx.cx_mut().store_mut().add_let(LetData {
+            name: start.name,
+            ty: start.ty_term,
+            written: Written::None,
+            twin_of: None,
+            value: *first,
+            body: term,
+        });
+        term = ctx.add(Term::Let(id), origin);
+    }
+    Ok((term, ty))
+}
+
+/// The variable one start value makes: the states after it see it in their
+/// start values, and the `Fix` is entered with it (`lang.md` 2.14).
+struct Start {
+    /// The name of the state.
+    sym: Symbol,
+    /// The same, for printing.
+    name: Name,
+    /// Its type, under the start values before it.
+    ty: Value,
+    /// The same, written under those variables.
+    ty_term: TermId,
+    /// The start value.
+    value: Value,
+}
+
+/// Brings the variables of the start values into scope, in order, and
+/// gives their levels.
+fn push_starts(ctx: &mut Ctx, starts: &[Start]) -> Vec<Lvl> {
+    starts
+        .iter()
+        .map(|start| {
+            ctx.push_defined(
+                Some(start.sym),
+                start.name,
+                start.ty.clone(),
+                start.value.clone(),
+            )
+        })
+        .collect()
 }
 
 /// A `function` with a measure `decreases` (`lang.md` 2.8): the declared

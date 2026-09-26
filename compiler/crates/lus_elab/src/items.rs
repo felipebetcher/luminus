@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use lus_diag::codes::{
-    ENTRY_NOT_WRITTEN_AS_ASKED, FORWARD_DECLARATION_HAS_NO_DEFINITION, NAME_DEFINED_TWICE,
+    self, ENTRY_NOT_WRITTEN_AS_ASKED, FORWARD_DECLARATION_HAS_NO_DEFINITION, NAME_DEFINED_TWICE,
     NAME_NOT_PUB, PUB_DISAGREES, STATEMENT_NOT_ALLOWED, UNKNOWN_NAME,
 };
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -206,6 +206,91 @@ fn mentions(
     }
 }
 
+/// LUS1012 for every label that nothing in its scope mentions (`lang.md`
+/// 2.2, 2.5 and 2.14). A label is in scope in the body only: the constructors
+/// of a `type`, the body of a `function`, the body of a `loop`. A mention is
+/// read off the text, as the cycles are, so a local that hides the label and
+/// is named counts too: that only lets a label pass, never refuses one.
+fn labels_never_mentioned(
+    session: &Session,
+    ast: &Ast,
+    file: lus_diag::span::FileId,
+) -> Vec<Diagnostic> {
+    let mut found = Vec::new();
+    let mut work: Vec<NodeId> = ast
+        .stmt_list(ast.top)
+        .iter()
+        .map(|stmt| NodeId::Stmt(*stmt))
+        .collect();
+    while let Some(node) = work.pop() {
+        work.extend(ast.children(node));
+        let NodeId::Expr(expr) = node else {
+            continue;
+        };
+        let (label, scope, what, own): (Ident, Vec<NodeId>, &str, &str) = match *ast.expr(expr) {
+            Expr::Function(id) => {
+                let Some(data) = ast.function(id) else {
+                    continue;
+                };
+                let (Some(label), Some(body)) = (data.label, data.body) else {
+                    continue;
+                };
+                (label, vec![NodeId::Expr(body)], "function", "self")
+            }
+            Expr::Loop(id) => {
+                let Some(data) = ast.loop_data(id) else {
+                    continue;
+                };
+                let Some(label) = data.label else {
+                    continue;
+                };
+                (label, vec![NodeId::Expr(data.body)], "loop", "self")
+            }
+            Expr::TypeDef(id) => {
+                let Some(label) = ast.type_def(id).and_then(|data| data.label) else {
+                    continue;
+                };
+                let ctors = ast
+                    .children(node)
+                    .filter(|child| matches!(child, NodeId::Ctor(_)))
+                    .collect();
+                (label, ctors, "type", "Self")
+            }
+            _ => continue,
+        };
+        if names_anywhere(ast, scope, label.sym) {
+            continue;
+        }
+        let text = session.interner.get(label.sym).to_string();
+        found.push(
+            Diagnostic::new(
+                codes::LABEL_NEVER_MENTIONED,
+                Loc::new(file, label.span),
+                format!(
+                    "`{text}` names this `{what}`, and nothing mentions it; `{own}` names the innermost one: drop the label"
+                ),
+            )
+            .with_data("label", Data::str(text))
+            .with_data("names", Data::str(what)),
+        );
+    }
+    found
+}
+
+/// Whether a bare name `sym` stands anywhere under the nodes.
+fn names_anywhere(ast: &Ast, mut work: Vec<NodeId>, sym: Symbol) -> bool {
+    while let Some(node) = work.pop() {
+        if let NodeId::Expr(expr) = node
+            && let Expr::Name(name) = ast.expr(expr)
+            && name.sym == sym
+        {
+            return true;
+        }
+        work.extend(ast.children(node));
+    }
+    false
+}
+
 /// Where an error of this phase sits: one top-level statement, and, for an
 /// entry of a pattern on a module, its place in the pattern. Each entry is a
 /// cause of its own, so each one is told.
@@ -294,6 +379,8 @@ impl<'a> Collector<'a> {
         }
         collector.declarations_with_no_definition();
         cycles(&me.ast, &mut collector.out.items);
+        let unmentioned = labels_never_mentioned(session, &me.ast, me.file);
+        collector.out.diags.extend(unmentioned);
         collector.out
     }
 

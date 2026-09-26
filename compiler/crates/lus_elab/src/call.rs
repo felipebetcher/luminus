@@ -1,7 +1,8 @@
 //! Calls and implicit arguments.
 //!
-//! [`match_arguments`] performs binder allocation and argument checking. A
-//! lambda, a tuple value, and a constructor use the same telescope matching.
+//! [`match_entries`] performs binder allocation and argument checking. A
+//! call, a tuple value, a constructor and a call of a loop use the same
+//! telescope matching.
 
 use std::cell::Cell;
 
@@ -306,20 +307,52 @@ pub struct Call {
     pub one_entry: bool,
 }
 
-/// Matches arguments to a telescope, with what the roles alone tell.
-pub fn match_arguments(
+/// Matches the fields of a constructor to its entries. What they write is
+/// decided by the class of the constructor's type at its own parameters, as
+/// its roles were (`lang.md` 2.3 and 2.4): `.Yes(proof = p)` of a `* type`
+/// is a runtime callee's entry although every field is implicit.
+pub fn match_constructor(
     ctx: &mut Ctx,
+    type_con: lus_core::ids::TypeConId,
     binders: &Binders,
     args: &[Arg],
     origin: Origin,
-    what: &str,
     between: Option<Between<'_>>,
 ) -> Elab<Matched> {
     let call = Call {
-        one_entry: what == "this tuple" && args.len() == 1,
+        callee: Some(Callee::of_class(crate::roles::former_class(ctx, type_con)?)),
         ..Call::default()
     };
-    match_entries(ctx, binders, args, origin, what, &call, between)
+    match_entries(
+        ctx,
+        binders,
+        args,
+        origin,
+        "this constructor",
+        &call,
+        between,
+    )
+}
+
+/// Matches the entries of a tuple value to its tuple type. A tuple type with a
+/// written class is the callee of that class; otherwise a runtime field makes
+/// it a runtime callee, whose runtime fields are named (`lang.md` 2.3 and
+/// 2.13).
+pub fn match_tuple(
+    ctx: &mut Ctx,
+    class: Option<lus_core::ids::Class>,
+    binders: &Binders,
+    args: &[Arg],
+    origin: Origin,
+) -> Elab<Matched> {
+    let call = Call {
+        callee: class.map(|class| Callee::of_class(class.into())),
+        // `(got = e)` is the one tuple of one entry, since `(e)` is a
+        // grouping (`lang.md` 2.3).
+        one_entry: args.len() == 1,
+        ..Call::default()
+    };
+    match_entries(ctx, binders, args, origin, "this tuple", &call, None)
 }
 
 /// Matches the entries of a call to a telescope, by the role each binder
@@ -358,7 +391,11 @@ pub fn match_entries(
 
     // Every binder takes a fresh metavariable. A binder the call leaves out
     // and the checker finds is a hole of 3.1 to 3.3 when its type is a goal
-    // form (`lang.md` 2.3), and its metavariable is named after it.
+    // form (`lang.md` 2.3), and its metavariable is named after it. The
+    // metavariable of a binder that runs is made in a runtime position: it
+    // never takes the extra step of unification, and it is solved only by
+    // what holds where the call stands, never by what a branch of an
+    // argument taught (`lang.md` 2.3).
     let mut values: Vec<Value> = Vec::with_capacity(list.len());
     let mut terms: Vec<Option<TermId>> = Vec::with_capacity(list.len());
     let mut metas: Vec<Value> = Vec::with_capacity(list.len());
@@ -544,9 +581,7 @@ fn read_entries(
             let Some(at) = list.iter().position(|binder| binder.name == wanted) else {
                 return Err(no_binder(ctx, loc, &text, list, &callee));
             };
-            if plan.given.get(at).copied().flatten().is_some() {
-                return Err(given_twice(ctx, loc, &text, list));
-            }
+            let twice = plan.given.get(at).copied().flatten().is_some();
             let role = list.get(at).map_or(Role::Named, |binder| binder.role);
             match (kind, role) {
                 (Callee::Erased, Role::Positional) => {
@@ -583,6 +618,11 @@ fn read_entries(
                     ));
                 }
                 _ => plan.first.push((at, written)),
+            }
+            // How the entry breaks the rule of its binder says more than
+            // that it is given twice, so it is told first.
+            if twice {
+                return Err(given_twice(ctx, loc, &text, list));
             }
             if let Some(slot) = plan.given.get_mut(at) {
                 *slot = Some(written);
@@ -867,9 +907,10 @@ fn default_here(
 
 /// The type of a default under the arguments before its binder. A default
 /// was elaborated at the declaration with its type inferred there, and that
-/// type may mention the binders before it, which the call now gives. Only a
-/// telescope that stands on nothing is read so; the default of a local
-/// function type is checked with the rest of the term.
+/// type may mention the binders before it, which the call now gives. The
+/// default of a telescope that stands on nothing is typed under those
+/// binders; one that stands on the scope, a local function type's, is typed
+/// at its value in the scope of the call (`lang.md` 2.3).
 fn type_of_default(
     ctx: &mut Ctx,
     binders: &Binders,
@@ -879,7 +920,18 @@ fn type_of_default(
     default: TermId,
 ) -> Elab<Option<Value>> {
     if !binders.env.is_empty() {
-        return Ok(None);
+        let before = metas.get(..at).unwrap_or_default().to_vec();
+        let value = ctx.eval_in(&binders.env.extend(before), default)?;
+        let Ok(term) = ctx.quote(&value) else {
+            return Ok(None);
+        };
+        let depth = ctx.depth();
+        let mut locals = ctx.scope_locals();
+        let (cx, levels) = ctx.core_mut();
+        let Ok(term) = zonk(cx, depth, term) else {
+            return Ok(None);
+        };
+        return Ok(type_of(cx, levels, &mut locals, term).ok());
     }
     let mut locals = Locals::new();
     for (before, binder) in list.iter().enumerate().take(at) {
@@ -1171,16 +1223,17 @@ fn not_a_function(ctx: &mut Ctx, callee: ExprId, ty: &Value) -> ElabError {
     )
 }
 
-/// LUS2009: one implicit binder given twice. It shows the implicit names as
-/// the other LUS2009 does (`lang.md` section 8).
+/// LUS2020: one binder given twice: an entry is written once
+/// (`lang.md` 2.3 and section 8).
 pub(crate) fn given_twice(ctx: &Ctx, at: Loc, name: &str, list: &[Binder]) -> ElabError {
     ElabError::of(
         Diagnostic::new(
-            codes::NO_IMPLICIT_PARAMETER,
+            codes::ENTRY_NOT_WRITTEN_AS_ASKED,
             at,
-            format!("`{name}` is given twice"),
+            format!("`{name}` is given twice: write it once"),
         )
-        .with_data("name", Data::str(name))
+        .with_data("entry", Data::str(name))
+        .with_data("rule", Data::str("once"))
         .with_data("implicit", Data::List(implicit_names(ctx, list))),
     )
 }
@@ -1191,27 +1244,6 @@ fn implicit_names(ctx: &Ctx, list: &[Binder]) -> Vec<Data> {
         .filter(|binder| binder.implicit)
         .map(|binder| Data::Str(ctx.text_of(binder.name)))
         .collect()
-}
-
-/// LUS2009: a name that is no implicit binder of what it is given to. A call
-/// and a lambda both raise it, so it takes the place and the words and no
-/// node of the tree.
-pub(crate) fn no_implicit(
-    ctx: &Ctx,
-    at: Loc,
-    name: &str,
-    list: &[Binder],
-    what: &str,
-) -> ElabError {
-    ElabError::of(
-        Diagnostic::new(
-            codes::NO_IMPLICIT_PARAMETER,
-            at,
-            format!("`{name}` is no implicit parameter of {what}"),
-        )
-        .with_data("name", Data::str(name))
-        .with_data("implicit", Data::List(implicit_names(ctx, list))),
-    )
 }
 
 /// LUS2008: too few or too many of what comes by position. `places` is what one

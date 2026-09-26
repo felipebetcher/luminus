@@ -416,13 +416,16 @@ fn a_lambda_takes_the_types_of_its_parameters_from_the_expected_type() {
 
 #[test]
 fn a_lambda_may_name_its_parameters_as_it_likes() {
+    // The body reads the names the lambda wrote; the binders keep the names
+    // of the type, so that a call through the lambda is written as a call
+    // through its type (`lang.md` 2.3).
     let out = forms("pub f: function (a: u64, b: u64) -> u64 = function (x, y) { y };\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
         "f : function (a: u64, b: u64) -> u64\n\
          roles f(a named, b named)\n\
-         f = function (x: u64, y: u64) { y; }\n"
+         f = function (a: u64, b: u64) { b; }\n"
     );
 }
 
@@ -434,7 +437,7 @@ fn a_parameter_written_as_a_wildcard_is_bound_with_no_name() {
         out.dump,
         "f : function (a: u64, b: u64) -> u64\n\
          roles f(a named, b named)\n\
-         f = function (_: u64, y: u64) { y; }\n"
+         f = function (a: u64, b: u64) { b; }\n"
     );
 }
 
@@ -454,13 +457,14 @@ fn a_lambda_against_a_dependent_function_type_checks_its_body_under_the_binders(
 
 #[test]
 fn a_lambda_binds_an_implicit_parameter_by_name() {
-    let out = forms("pub f: function (T: * Type, x: T) -> T = function (x, T = U) { x };\n");
+    let out =
+        forms("pub f: function (T: * Type, x: T) -> T = function (y, T = U) { z: U = y; z };\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
         "f : function (T: * Type, x: T) -> T\n\
          roles f(T implicit, x named)\n\
-         f = function (U: * Type, x: U) { x; }\n"
+         f = function (T: * Type, x: T) { { z: T = x; z; }; }\n"
     );
 }
 
@@ -513,7 +517,11 @@ fn a_lambda_that_names_something_that_is_no_implicit_parameter_is_an_error() {
     let out = forms("pub bad: function (T: * Type, x: T) -> T = function (x, U = V) { x };\n");
     assert_eq!(out.codes(), vec!["LUS2009"]);
     assert_eq!(out.field("name"), vec!["U"]);
-    assert_eq!(out.field("implicit"), vec!["T"]);
+    assert_eq!(out.field("binders"), vec!["T"]);
+    // A binder the list takes by its place is never bound by name.
+    let out = forms("pub bad: function (T: * Type, x: T) -> T = function (x = y) { y };\n");
+    assert_eq!(out.codes(), vec!["LUS2009"]);
+    assert_eq!(out.field("name"), vec!["x"]);
 }
 
 #[test]
@@ -532,7 +540,6 @@ fn the_name_of_a_parameter_is_read_before_the_count_of_the_plain_ones() {
 }
 
 #[test]
-#[ignore = "LATER: E2"]
 fn a_lambda_against_an_unknown_takes_its_type_from_nowhere() {
     // The expected type is a metavariable that nothing has fixed, so there is
     // no telescope to match the parameters to. Nothing fixes it here: the
@@ -547,7 +554,6 @@ fn a_lambda_against_an_unknown_takes_its_type_from_nowhere() {
 }
 
 #[test]
-#[ignore = "LATER: E2"]
 fn a_lambda_against_a_type_that_is_no_function_type_is_a_mismatch() {
     // Here the expected type of the call fixes the implicit parameter to
     // `u64` before the argument is checked, so the type is known and a lambda
@@ -665,7 +671,6 @@ fn a_local_function_whose_result_does_not_fit_is_a_mismatch() {
 }
 
 #[test]
-#[ignore = "LATER: E2"]
 fn the_label_of_a_local_function_hides_a_parameter_of_that_name() {
     // The body of a `Fix` stands under the binders and then the function
     // so the label is the innermost of the two. At the top

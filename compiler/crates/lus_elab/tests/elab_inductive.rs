@@ -178,7 +178,7 @@ fn a_type_with_one_constructor_and_no_field_is_a_type_former() {
 fn a_type_with_no_constructor_is_a_type_former_all_the_same() {
     let out = run(&[
         ("lib/prelude.lus", ""),
-        ("main.lus", "pub Empty = type Empty { };\n"),
+        ("main.lus", "pub Empty = type { };\n"),
     ]);
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(out.dump, "Empty : Type\nEmpty = Empty\n");
@@ -296,10 +296,7 @@ fn a_constructor_of_a_type_with_indices_writes_its_result() {
 fn a_type_with_no_constructor_keeps_every_parameter() {
     let out = run(&[
         ("lib/prelude.lus", ""),
-        (
-            "main.lus",
-            "pub Nothing = type Nothing(T: Type, U: Type) { };\n",
-        ),
+        ("main.lus", "pub Nothing = type (T: Type, U: Type) { };\n"),
     ]);
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(out.type_of("Nothing"), Some((2, 0)));
@@ -359,7 +356,6 @@ fn a_constructor_with_no_field_is_written_bare() {
 }
 
 #[test]
-#[ignore = "LATER: E2"]
 fn the_parameters_of_a_constructor_come_from_the_expected_type() {
     // `.None` takes the parameter of `Option` from where it stands
     // (lang.md 2.3).

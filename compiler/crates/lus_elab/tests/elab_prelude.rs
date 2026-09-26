@@ -159,7 +159,6 @@ fn the_names_the_checker_knows_are_found_in_the_library() {
 }
 
 #[test]
-#[ignore = "LATER: E2"]
 fn the_prelude_and_the_machine_module_elaborate_with_no_error() {
     lus_testkit::with_big_stack(|| {
         let found = diagnostics_of(&["prelude.lus", "machine.lus"]);
@@ -224,4 +223,90 @@ fn an_argument_by_name_waits_for_the_one_that_types_it() {
         let found = diagnostics_of_source(NAMED_OUT_OF_ORDER);
         assert!(found.is_empty(), "{:#?}", shown(&found));
     });
+}
+
+/// The codes of the errors a file beside `std/` gives.
+fn codes_of_source(text: &str) -> Vec<String> {
+    lus_testkit::with_big_stack(|| {
+        diagnostics_of_source(text)
+            .iter()
+            .map(|diag| diag.code.to_string())
+            .collect()
+    })
+}
+
+#[test]
+fn a_runtime_constructor_takes_its_runtime_field_by_name_or_pun() {
+    // `Option` is a runtime callee, so `value` is named (`lang.md` 2.3).
+    let by_name = "pub f = function (x: u64) -> Option(u64) { .Some(value = x) };\n";
+    assert_eq!(codes_of_source(by_name), Vec::<String>::new());
+    let pun = "pub f = function (value: u64) -> Option(u64) { .Some(value) };\n";
+    assert_eq!(codes_of_source(pun), Vec::<String>::new());
+    let bare = "pub f = function (x: u64) -> Option(u64) { .Some(x) };\n";
+    assert_eq!(codes_of_source(bare), vec!["LUS2020"]);
+}
+
+#[test]
+fn a_runtime_constructor_with_only_implicit_fields_takes_no_hole() {
+    // `Dec` is a `* type`: `proof` is implicit, found or given by name, and
+    // `_` in its place is "leave it out", even though no field is named
+    // (`lang.md` 2.3).
+    let given = "pub f = function (x: u64) -> Dec(Eq(x, x)) { .Yes(proof = .Refl) };\n";
+    assert_eq!(codes_of_source(given), Vec::<String>::new());
+    let hole = "pub f = function (x: u64) -> Dec(Eq(x, x)) { .Yes(proof = _) };\n";
+    assert_eq!(codes_of_source(hole), vec!["LUS2020"]);
+    let bare_hole = "pub f = function (x: u64) -> Dec(Eq(x, x)) { .Yes(_) };\n";
+    assert_eq!(codes_of_source(bare_hole), vec!["LUS2020"]);
+}
+
+#[test]
+fn a_label_that_nothing_mentions_is_an_error() {
+    // `self` names the innermost one, so a label is for what is not
+    // innermost (`lang.md` 2.2, 2.5 and 2.14).
+    let function = "pub f = function f(x: u64) -> u64 { x };\n";
+    assert_eq!(codes_of_source(function), vec!["LUS1012"]);
+    let former = "pub T = type T { pub A(x: u64) };\n";
+    assert_eq!(codes_of_source(former), vec!["LUS1012"]);
+    let inner = "pub f = function (x: u64) -> u64 {\n    loop outer(x) unbounded { x }\n};\n";
+    assert_eq!(codes_of_source(inner), vec!["LUS1012"]);
+    let used =
+        "pub f = function f(x: u64) -> u64 {\n    loop (y: u64 = x) unbounded { f(x = y) }\n};\n";
+    assert!(!codes_of_source(used).contains(&"LUS1012".to_string()));
+}
+
+#[test]
+fn a_lambda_binds_a_left_out_binder_by_name() {
+    // `y` of `below` occurs in the type of `smaller`: the lambda lists
+    // `smaller` and binds `y` by name (`lang.md` 2.3).
+    let text = "\
+pub step = function (n: Nat, fuel: Acc(Lt, n)) -> Acc(Lt, n) {
+    .Acc(function (smaller, y = m) { fuel.below(smaller) })
+};
+";
+    assert_eq!(codes_of_source(text), Vec::<String>::new());
+    let wrong = "\
+pub step = function (n: Nat, fuel: Acc(Lt, n)) -> Acc(Lt, n) {
+    .Acc(function (smaller, z = m) { fuel.below(smaller) })
+};
+";
+    assert_eq!(codes_of_source(wrong), vec!["LUS2009"]);
+}
+
+#[test]
+fn the_default_of_a_local_function_type_is_checked_at_the_call() {
+    // A default is typed where it is written and checked against its binder
+    // at each call that leaves it out; one that does not fit is LUS2022
+    // there (`lang.md` 2.3).
+    let text = "\
+pub f = function (g: function (x: u64, k: 0 Nat = .Zero) -> u64) -> u64 {
+    g(x = 1)
+};
+";
+    assert_eq!(codes_of_source(text), Vec::<String>::new());
+    let wrong = "\
+pub f = function (g: function (x: u64, k: 0 Nat = x) -> u64) -> u64 {
+    g(x = 1)
+};
+";
+    assert_eq!(codes_of_source(wrong), vec!["LUS2022"]);
 }

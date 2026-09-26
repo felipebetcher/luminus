@@ -300,10 +300,11 @@ pub pick = function (a: u64, b: u64, c: u64) -> u64 {
 #[test]
 fn an_operator_in_the_first_value_of_a_loop_state_belongs_to_the_statement() {
     // The first value stands outside the loop, so its operator is bound in
-    // front of the statement the loop is, and the loop starts at that value.
+    // front of the statement the loop is, and the loop starts at the
+    // variable that value makes (`lang.md` 2.14).
     let out = run("\
 pub walk = function (a: u64, b: u64) -> u64 {
-    loop go(upper: u64 = a + b) unbounded {
+    loop (upper: u64 = a + b) unbounded {
         upper
     }
 };
@@ -311,8 +312,9 @@ pub walk = function (a: u64, b: u64) -> u64 {
     assert_eq!(out.codes(), Vec::<String>::new());
     let made = body(&out, "walk");
     assert!(made.contains("add_u64(a, b, _)"), "{made}");
-    assert!(at(&made, "add_u64") < at(&made, "loop go"), "{made}");
-    assert!(made.contains(")(sum)"), "{made}");
+    assert!(at(&made, "add_u64") < at(&made, "loop _"), "{made}");
+    assert!(made.contains("upper: u64 = sum;"), "{made}");
+    assert!(made.contains(")(upper)"), "{made}");
 }
 
 // ---- the last expression of a block -----------------------------------------

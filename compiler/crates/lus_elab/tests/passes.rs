@@ -475,3 +475,28 @@ fn the_names_around_an_error_are_read_from_a_nested_tuple_type_at_once() {
         "{shown:?}"
     );
 }
+
+#[test]
+fn a_loop_state_of_class_one_used_twice_is_refused() {
+    // A state has the class of its type, whatever it was written with, and a
+    // `Heap` is counted once in the body as anywhere else (`lang.md` 1.1 and
+    // 2.14).
+    for state in ["h", "k: Heap = h", "k = h"] {
+        let used = state.split(':').next().unwrap_or(state);
+        let used = used.split('=').next().unwrap_or(used).trim();
+        let out = main_file(&format!(
+            "pub extern Heap: 1 Type;\n\
+             keep = function (a: Heap, b: Heap) -> (a: Heap, b: Heap) {{ (a, b) }};\n\
+             bad = function (h: Heap) -> (a: Heap, b: Heap) {{\n\
+             \x20   loop ({state}) unbounded {{ keep(a = {used}, b = {used}) }}\n\
+             }};\n"
+        ));
+        let error = only(&out);
+        assert_eq!(error.code.to_string(), "LUS4001", "{state}");
+        assert!(
+            error.message.contains(&format!("`{used}`")),
+            "{}",
+            error.message
+        );
+    }
+}

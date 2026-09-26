@@ -106,7 +106,8 @@ fn run(text: &str) -> Out {
         let mut diagnostics: Vec<Diagnostic> = session.diagnostics().to_vec();
         let mut elaboration = top::elaborate(&session);
         diagnostics.extend(elaboration.diagnostics().iter().cloned());
-        let dump = match session.module_by_name("one_loop_of_a_test") {
+        // The file stands under the root `std`, which names its module.
+        let dump = match session.module_by_name("std.one_loop_of_a_test") {
             Some(module) => dump::print_module(&mut elaboration, module),
             None => String::new(),
         };
@@ -146,7 +147,7 @@ pub walk = function (* n: Nat) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E2"]
+#[ignore = "LATER: E4"]
 fn a_loop_is_a_fix_applied_to_the_first_values_and_the_first_fuel() {
     let out = run(ONE_MEASURE);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -197,31 +198,6 @@ fn a_call_that_gives_the_proof_by_name_owes_nothing() {
 
 // ---- the state --------------------------------------------------------------
 
-/// State with a type left out, state with a first value left out, and a state
-/// type that mentions an earlier state variable (`lang.md` 2.14).
-const WHAT_MAY_BE_LEFT_OUT: &str = "\
-pub together = function (* count: Nat, * other: Nat) -> Nat {
-    loop go(x = count, other, same: Eq(Nat, x, x) = refl) -> Nat decreases x {
-        match x {
-            zero => other,
-            succ(j) => go(j, other, refl),
-        };
-    };
-};
-";
-
-#[test]
-#[ignore = "LATER: E2"]
-fn state_may_leave_out_its_type_its_first_value_and_may_speak_of_the_state_before_it() {
-    let out = run(WHAT_MAY_BE_LEFT_OUT);
-    assert!(out.is_clean(), "{:#?}", out.shown());
-    let body = body_of(&out, "together");
-    // `other` takes the value of the name outside the loop, and the third
-    // state variable speaks of the first.
-    assert!(body.contains("})(count, other, refl"), "{body}");
-    assert!(body.contains("Eq(Nat, x, x)"), "{body}");
-}
-
 /// A state variable with no `= e` whose record a rebind opened before the
 /// loop (`lang.md` 2.10 and 2.14).
 const A_REBOUND_RECORD_AS_A_FIRST_VALUE: &str = "\
@@ -265,14 +241,13 @@ fn a_loop_takes_the_type_its_place_asks_for() {
 /// A loop with an exit and no `-> R`, whose value is bound: the type comes
 /// from the exit.
 const INFERRED: &str = "\
-pub walk = function (* n: Nat) -> Nat {
-    found = loop go(k = n) decreases k { k; };
-    found;
+pub walk = function (n: u64) -> u64 {
+    found = loop (k = n) unbounded { k };
+    found
 };
 ";
 
 #[test]
-#[ignore = "LATER: E2"]
 fn a_loop_with_an_exit_and_no_result_type_is_inferred() {
     let out = run(INFERRED);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -310,7 +285,7 @@ pub walk = function (* n: Nat, * m: Nat) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E2"]
+#[ignore = "LATER: E4"]
 fn a_pair_of_measures_is_a_fuel_over_lex_that_starts_as_wf_lex() {
     let out = run(TWO_MEASURES);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -710,7 +685,7 @@ pub outer = function (* n: Nat) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E2"]
+#[ignore = "LATER: E4"]
 fn a_loop_inside_a_local_function_reads_its_scope() {
     let out = run(A_LOOP_INSIDE_A_LOCAL_FUNCTION);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -741,7 +716,7 @@ fn library(inputs: &[&str]) -> Vec<String> {
 }
 
 #[test]
-#[ignore = "LATER: E2"]
+#[ignore = "LATER: ME1b"]
 fn the_unbounded_loop_of_the_library_elaborates() {
     assert_eq!(library(&["effects.lus"]), Vec::<String>::new());
 }
@@ -811,8 +786,86 @@ pub walk = function (* n: Nat, * w: u64) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E2"]
+#[ignore = "LATER: E4"]
 fn an_argument_at_a_state_variable_of_a_function_type_to_a_proof_is_erased() {
     let out = run(A_PROOF_OF_EVERY_VALUE);
     assert_eq!(out.codes(), vec!["LUS2016"], "{:#?}", out.shown());
+}
+
+// ---- start values -------------------------------------------------------------
+
+/// A start value sees the states before it, and a state with no `= e`
+/// starts from the variable of its name outside (`lang.md` 2.14).
+const STARTS: &str = "\
+pub walk = function (n: u64, other: u64) -> u64 {
+    loop (i: u64 = n, j = i, other) unbounded {
+        match i < j {
+            .Yes { other }
+            .No { self(i, j, other) }
+        }
+    }
+};
+";
+
+#[test]
+fn a_start_value_sees_the_states_before_it() {
+    let out = run(STARTS);
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    let body = body_of(&out, "walk");
+    // Each start value is a binding around the entry, in order, and the
+    // loop is entered with the variables they make.
+    assert!(body.contains("i: u64 = n;"), "{body}");
+    assert!(body.contains("j: u64 = i;"), "{body}");
+    assert!(body.contains("other'1: u64 = other;"), "{body}");
+    assert!(body.contains(")(i, j, other'1)"), "{body}");
+}
+
+/// A state's own name in its start value is the one outside the loop.
+const OWN_NAME: &str = "\
+pub walk = function (x: u64) -> u64 {
+    loop (x: u64 = x, y: u64 = x) unbounded {
+        x
+    }
+};
+";
+
+#[test]
+fn a_state_s_own_name_in_its_start_value_is_the_outer_one() {
+    let out = run(OWN_NAME);
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    let body = body_of(&out, "walk");
+    assert!(body.contains("x'1: u64 = x;"), "{body}");
+    assert!(body.contains("y: u64 = x'1;"), "{body}");
+}
+
+/// A state of class `0` with no start value is found at the entry and at
+/// every `self` (`lang.md` 2.14).
+const FOUND_STATE: &str = "\
+pub walk = function (count: u64, other: u64) -> u64 {
+    loop (x = count, other, same: Eq(x, x)) unbounded {
+        match x < other {
+            .Yes { x }
+            .No { self(x, other) }
+        }
+    }
+};
+";
+
+#[test]
+fn a_ghost_state_with_no_start_value_is_found_at_the_entry_and_at_self() {
+    let out = run(FOUND_STATE);
+    assert!(out.is_clean(), "{:#?}", out.shown());
+}
+
+/// A label on a loop that nothing mentions (`lang.md` 2.14).
+const LABEL_NEVER_MENTIONED: &str = "\
+pub walk = function (n: u64) -> u64 {
+    loop go(n) unbounded { n }
+};
+";
+
+#[test]
+fn a_label_on_a_loop_that_nothing_mentions_is_an_error() {
+    let out = run(LABEL_NEVER_MENTIONED);
+    assert_eq!(out.codes(), vec!["LUS1012"], "{:#?}", out.shown());
 }

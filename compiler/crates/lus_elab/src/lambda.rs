@@ -2,17 +2,20 @@
 //!
 //! A lambda has no type of its own: its parameter types and its marks come
 //! from the function type its place asks for (`lang.md` 2.5), so only `check`
-//! exists. The parameters are matched to the binders as the arguments of a
-//! call are: a plain one to the next explicit binder, `name: pattern` to the
-//! implicit binder of that name, and an implicit binder the lambda does not
-//! name is still bound, with no surface name.
+//! exists. The parameter list is positional (`lang.md` 2.3): a plain
+//! parameter takes the next binder the type does not leave out, `name =
+//! pattern` binds the left-out binder of that name, and a left-out binder the
+//! lambda does not name is still bound, with no surface name. The binders of
+//! the lambda keep the names and the roles of the type's, so that a call
+//! through it is written as a call through the type.
 
 use lus_core::error::CoreError;
 use lus_core::ids::{Origin, TelescopeId, TermId};
-use lus_core::term::{Binder, Term};
+use lus_core::term::{Binder, Role, Term};
 use lus_core::value::{Closure, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
+use lus_diag::span::Loc;
 use lus_syntax::ast::{ExprId, FieldPat, Ident, Pat, PatId, Range};
 
 use crate::call;
@@ -73,16 +76,10 @@ pub fn check_lambda(
         let wanted = ctx.name(name.sym);
         let at = list
             .iter()
-            .position(|binder| binder.implicit && binder.name == wanted);
+            .position(|binder| left_out(binder) && binder.name == wanted);
         let Some(at) = at else {
             let loc = ctx.loc_of_span(name.span);
-            return Err(call::no_implicit(
-                ctx,
-                loc,
-                ctx.text(name.sym),
-                &list,
-                "this type",
-            ));
+            return Err(no_left_out(ctx, loc, ctx.text(name.sym), &list));
         };
         if named.get(at).copied().flatten().is_some() {
             return Err(given_twice(ctx, name));
@@ -91,8 +88,8 @@ pub fn check_lambda(
             *slot = Some(parameter.pat);
         }
     }
-    let explicit = list.iter().filter(|binder| !binder.implicit).count();
-    if explicit != plain.len() {
+    let listed = list.iter().filter(|binder| !left_out(binder)).count();
+    if listed != plain.len() {
         // It points at the lambda, which is what the reader has to change.
         let loc = ctx.expr_loc(expr);
         return Err(call::wrong_count(
@@ -143,7 +140,7 @@ fn binders(
         };
         let pat = match named.get(at).copied().flatten() {
             Some(pat) => Some(pat),
-            None if binder.implicit => None,
+            None if left_out(binder) => None,
             None => {
                 let found = plain.get(next).copied();
                 next = next.saturating_add(1);
@@ -154,19 +151,17 @@ fn binders(
             Some(Pat::Name(written)) => (Some(written.sym), ctx.name(written.sym), false),
             // `_` binds a parameter that the body never names.
             Some(Pat::Wildcard) => (None, ctx.no_name(), false),
-            // An implicit binder the lambda does not name is still bound, with
+            // A left-out binder the lambda does not name is still bound, with
             // no surface name; it keeps the name of the type for printing.
             None => (None, binder.name, false),
             Some(_) => (None, binder.name, true),
         };
         let level = ctx.push_bound(sym, name, ty.clone(), Some(binder.mark_shim()));
         values.push(Value::var(level));
-        made.push(
-            binder
-                .with_name(name)
-                .with_ty(written)
-                .with_default(default),
-        );
+        // The binder keeps the name and the role the type gave it: a call
+        // through the lambda writes its entries as a call through the type
+        // does (`lang.md` 2.3).
+        made.push(binder.with_ty(written).with_default(default));
         if let Some(pat) = pat.filter(|_| takes_apart) {
             let place = ctx.locals_len().saturating_sub(1);
             let (scrutinee, _) = ctx.local_use(place, origin)?;
@@ -200,6 +195,31 @@ fn take_apart(
         None,
         expected,
         &mut rest,
+    )
+}
+
+/// Whether a call through the type leaves the binder out, so that a lambda
+/// binds it by name and not by its place in the list (`lang.md` 2.3).
+fn left_out(binder: &Binder) -> bool {
+    matches!(binder.role, Role::Implicit | Role::Defaulted)
+}
+
+/// LUS2009: a name that is no binder the lambda may bind by name, with the
+/// binders it may.
+fn no_left_out(ctx: &Ctx, at: Loc, name: &str, list: &[Binder]) -> ElabError {
+    let binders: Vec<Data> = list
+        .iter()
+        .filter(|binder| left_out(binder))
+        .map(|binder| Data::Str(ctx.text_of(binder.name)))
+        .collect();
+    ElabError::of(
+        Diagnostic::new(
+            codes::NO_IMPLICIT_PARAMETER,
+            at,
+            format!("`{name}` is not a binder this lambda may bind by name"),
+        )
+        .with_data("name", Data::str(name))
+        .with_data("binders", Data::List(binders)),
     )
 }
 

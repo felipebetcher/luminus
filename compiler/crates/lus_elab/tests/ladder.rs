@@ -110,7 +110,6 @@ fn every_step_is_a_prefix_of_the_prelude_it_was_cut_from() {
 }
 
 #[test]
-#[ignore = "LATER: E2"]
 fn the_same_step_gives_the_same_bytes_twice() {
     with_big_stack(|| {
         let text = text_of("step7_lex");

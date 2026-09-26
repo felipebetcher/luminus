@@ -35,7 +35,7 @@ use lus_syntax::ast::{Arg, Ast, Binder as AstBinder, CtorDecl as AstCtor, Expr, 
 use lus_syntax::ast::{NodeId, Range, Stmt, TypeDefData, TypeDefId};
 use lus_syntax::intern::Symbol;
 
-use crate::call::{Binders, match_arguments};
+use crate::call::{Binders, match_constructor};
 use crate::ctx::{CtorInfo, Ctx, Position, SelfFunction, TypeInfo};
 use crate::error::{Elab, ElabError};
 use crate::expr::infer;
@@ -776,12 +776,12 @@ pub fn check_constructor(
         }
         Ok(())
     };
-    let matched = match_arguments(
+    let matched = match_constructor(
         ctx,
+        decl.type_con,
         &binders,
         &written,
         origin,
-        "this constructor",
         Some(&mut between),
     )?;
     let head = ctx.add(Term::Ctor(ctor), origin);

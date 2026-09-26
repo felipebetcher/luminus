@@ -15,7 +15,7 @@ use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::{Arg, Binder as AstBinder, ExprId, Range};
 
-use crate::call::{Binders, match_arguments};
+use crate::call::{Binders, match_tuple};
 use crate::ctx::{Ctx, Position};
 use crate::error::{Elab, ElabError};
 use crate::expr::check_against;
@@ -98,7 +98,7 @@ pub fn check_tuple(
     expected: &Value,
 ) -> Elab<TermId> {
     let origin = ctx.origin_of_expr(expr);
-    let Value::TupleTy(closure, _) = ctx.force(expected)? else {
+    let Value::TupleTy(closure, class) = ctx.force(expected)? else {
         // A tuple takes its marks and its field types from the type its place
         // asks for, so anything else leaves it without one (`lang.md` 2.13).
         let loc = ctx.expr_loc(expr);
@@ -111,7 +111,7 @@ pub fn check_tuple(
     };
     let written = ctx.args(elems);
     let binders = Binders::of(&closure);
-    let matched = match_arguments(ctx, &binders, &written, origin, "this tuple", None)?;
+    let matched = match_tuple(ctx, class, &binders, &written, origin)?;
     // Every core term has a type that can be read off it, so the tuple keeps
     // the type it was checked against, as it was written.
     let ty = ctx.quote(expected)?;
