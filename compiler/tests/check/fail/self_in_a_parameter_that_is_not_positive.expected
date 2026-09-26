@@ -1,8 +1,8 @@
 error[LUS5004]: a type mentions itself where it is not strictly positive
   --> compiler/tests/check/fail/self_in_a_parameter_that_is_not_positive/main.lus:12:12
    |
-12 |     bad(x: Neg(Bad));   //~ ERROR LUS5004
-   |            ^^^^^^^^
+12 |     Bad(x: Neg(Self)),   //~ ERROR LUS5004
+   |            ^^^^^^^^^
    = field: x
    = occurrence: Bad
    = rule: in parameter `p` of `D`, which `D` does not use positively

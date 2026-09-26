@@ -1,6 +1,9 @@
-axiom Vec : function (T: Type, n: Nat) -> Type
-axiom empty : function (T: Type) -> Vec(T, one)
-first : function (T: Type, 1 v: Vec(T, one)) -> T
-first = function (T: Type, 1 v: Vec(T, one)) { first(T, v); }
+extern Vec : function (T: Type, n: Nat) -> 1 Type
+roles Vec(T positional, n positional)
+extern empty : function (T: Type) -> Vec(T, one)
+roles empty(T implicit)
+first : function (T: Type, v: Vec(T, one)) -> T
+roles first(T implicit, v named)
+first = function (T: Type, v: Vec(T, one)) { first(T, v); }
 n : Nat
 n = { x: Nat = twice(one, one); twice(x, one); }

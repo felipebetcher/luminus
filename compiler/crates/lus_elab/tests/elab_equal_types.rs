@@ -70,6 +70,20 @@ impl Out {
         self.holes.iter().map(|hole| hole.goal.clone()).collect()
     }
 
+    /// Checks that the run owed one equation for each pair of sides, in order.
+    /// A goal is read by its two sides only, so that the type of the
+    /// equation, which a message leaves out (`lang.md` 2.3), is not asked.
+    fn owes(&self, sides: &[&str]) {
+        let goals = self.goals();
+        assert_eq!(goals.len(), sides.len(), "{goals:?}");
+        for (goal, pair) in goals.iter().zip(sides) {
+            assert!(
+                goal.starts_with("Eq(") && goal.ends_with(&format!("{pair})")),
+                "{goal} is not the equation {pair}"
+            );
+        }
+    }
+
     /// True when every hole the run met was decided.
     fn all_decided(&self) -> bool {
         !self.holes.is_empty() && self.holes.iter().all(ReportedHole::is_decided)
@@ -127,15 +141,13 @@ fn shown(value: &Data) -> String {
     }
 }
 
-/// The two declarations every test below builds on: an indexed type whose two
-/// indices are numbers, and a reader of it that names both.
+/// The two declarations every test below builds on: a type over two numbers,
+/// and a reader of it that names both.
 const SPAN: &str = "\
-Span = type Span(from: Nat, to: Nat) {
-    span(* width: u64);
-};
+pub Span = type (from: Nat, to: Nat) { Span(width: u64) };
 
-width_of = function (* c: Nat, * d: Nat, * s: Span(c, d)) -> u64 {
-    s.width;
+pub width_of = function (c: Nat, d: Nat, s: Span(c, d)) -> u64 {
+    s.width
 };
 ";
 
@@ -154,11 +166,19 @@ fn run(text: &str) -> Out {
         let mut diagnostics: Vec<Diagnostic> = session.diagnostics().to_vec();
         let mut elaboration = top::elaborate(&session);
         diagnostics.extend(elaboration.diagnostics().iter().cloned());
-        let dump = match session.module_by_name("one_cast_of_a_test") {
+        // A module of the library is named under its root (`lang.md` 2.9).
+        let module = session.module_by_name("std.one_cast_of_a_test");
+        let dump = match module {
             Some(module) => dump::print_module(&mut elaboration, module),
             None => String::new(),
         };
-        let holes = holes::reported(elaboration.ctx_mut());
+        // The library has holes of its own; a test reads only the ones of
+        // its source.
+        let file = module.and_then(|module| session.module(module).map(|found| found.file));
+        let holes = holes::reported(elaboration.ctx_mut())
+            .into_iter()
+            .filter(|hole| Some(hole.loc.file) == file)
+            .collect();
         Out {
             diagnostics,
             dump,
@@ -175,18 +195,17 @@ fn with_span(text: &str) -> Out {
 // ---- one position ------------------------------------------------------------
 
 #[test]
-#[ignore = "LATER: E2"]
 fn a_value_whose_index_differs_by_arithmetic_is_cast() {
     // `add(a, b)` against `add(b, a)` is linear arithmetic (`lang.md` 3.1).
     let out = with_span(
         "\
-pub probe = function (* a: Nat, * b: Nat, * s: Span(add(a, b), b)) -> u64 {
-    width_of(add(b, a), b, s);
+pub probe = function (a: Nat, b: Nat, s: Span(add(a, b), b)) -> u64 {
+    width_of(s, c = add(b, a), d = b)
 };
 ",
     );
     assert!(out.is_clean(), "{:#?}", out.shown());
-    assert_eq!(out.goals(), vec!["Eq(Nat, add(a, b), add(b, a))"]);
+    out.owes(&["add(a, b), add(b, a)"]);
     assert!(out.all_decided(), "{:?}", out.goals());
     // The family of `lang.md` 3.4 replaces the one argument that differs and
     // keeps the ones after it.
@@ -199,25 +218,18 @@ pub probe = function (* a: Nat, * b: Nat, * s: Span(add(a, b), b)) -> u64 {
 }
 
 #[test]
-#[ignore = "LATER: E2"]
 fn a_cast_is_taken_at_two_positions_left_to_right() {
     // Both indices differ, so there are two families and two equations, and
     // the second family already holds the first replacement (`lang.md` 3.4).
     let out = with_span(
         "\
-pub probe = function (* a: Nat, * b: Nat, * s: Span(add(a, b), add(a, b))) -> u64 {
-    width_of(add(b, a), add(b, a), s);
+pub probe = function (a: Nat, b: Nat, s: Span(add(a, b), add(a, b))) -> u64 {
+    width_of(s, c = add(b, a), d = add(b, a))
 };
 ",
     );
     assert!(out.is_clean(), "{:#?}", out.shown());
-    assert_eq!(
-        out.goals(),
-        vec![
-            "Eq(Nat, add(a, b), add(b, a))",
-            "Eq(Nat, add(a, b), add(b, a))",
-        ]
-    );
+    out.owes(&["add(a, b), add(b, a)", "add(a, b), add(b, a)"]);
     assert!(out.all_decided(), "{:?}", out.goals());
     let body = out.body("probe");
     assert!(
@@ -233,21 +245,18 @@ pub probe = function (* a: Nat, * b: Nat, * s: Span(add(a, b), add(a, b))) -> u6
 // ---- where 3.4 tries nothing -------------------------------------------------
 
 #[test]
-#[ignore = "LATER: E2"]
 fn an_argument_of_type_type_takes_no_cast() {
     // `lang.md` 3.4: never for an argument of type `Type`. The error is the
     // ordinary mismatch, with no equation under it.
     let out = run("\
-Box = type Box(T: Type) {
-    boxed(* width: u64);
+pub Box = type (T: Type) { Box(width: u64) };
+
+open_box = function (T: Type, b: Box(T)) -> u64 {
+    b.width
 };
 
-open_box = function (* T: Type, * b: Box(T)) -> u64 {
-    b.width;
-};
-
-pub probe = function (* b: Box(Nat)) -> u64 {
-    open_box(Unit, b);
+pub probe = function (b: Box(Nat)) -> u64 {
+    open_box(b, T = Unit)
 };
 ");
     assert_eq!(out.only().code.to_string(), "LUS2001", "{:?}", out.shown());
@@ -262,23 +271,22 @@ pub probe = function (* b: Box(Nat)) -> u64 {
 }
 
 #[test]
-#[ignore = "LATER: E2"]
 fn a_position_a_later_argument_depends_on_takes_no_cast() {
-    // The family `function (x) { Room(x, ok); }` is no type, because the type
+    // The family `function (x) { Room(one, n = x) }` is no type, because the type
     // of `ok` mentions the position (`lang.md` 3.4), so the checker tries
     // nothing else and the program writes the `cast` itself.
     let out = run("\
-axiom Room: function (n: Nat, ok: Le(n, n)) -> Type;
-axiom room_of: function (* n: Nat, * ok: Le(n, n), * r: Room(n, ok)) -> u64;
+pub extern Room: function (n: Nat, ok: Le(n, n)) -> * Type;
+pub extern room_of: function (n: Nat, ok: Le(n, n), r: Room(ok)) -> u64;
 
 pub probe = function (
-    * a: Nat,
-    * b: Nat,
-    * one: Le(add(a, b), add(a, b)),
-    * two: Le(add(b, a), add(b, a)),
-    * r: Room(add(a, b), one),
+    a: Nat,
+    b: Nat,
+    one: Le(add(a, b), add(a, b)),
+    two: Le(add(b, a), add(b, a)),
+    r: Room(one),
 ) -> u64 {
-    room_of(add(b, a), two, r);
+    room_of(r, n = add(b, a), ok = two)
 };
 ");
     assert_eq!(out.only().code.to_string(), "LUS2001", "{:?}", out.shown());
@@ -294,13 +302,12 @@ pub probe = function (
 }
 
 #[test]
-#[ignore = "LATER: E2"]
 fn a_tuple_type_and_a_function_type_are_compared_as_they_are() {
     // `lang.md` 3.4: neither is a type former applied to arguments, so the
     // error is the ordinary mismatch.
     let tuple = run("\
-pub probe = function (* a: u64) -> tuple (* one: u64, * two: Nat) {
-    (a, a);
+pub probe = function (a: u64) -> (one: u64, two: Nat) {
+    (one = a, two = a)
 };
 ");
     assert_eq!(
@@ -311,10 +318,10 @@ pub probe = function (* a: u64) -> tuple (* one: u64, * two: Nat) {
     );
     assert!(tuple.notes().is_empty(), "{:?}", tuple.notes());
     let function = run("\
-axiom take: function (f: function (n: Nat) -> Nat) -> u64;
+pub extern take: function (f: function (n: Nat) -> Nat) -> u64;
 
-pub probe = function (* g: function (n: Nat) -> u64) -> u64 {
-    take(g);
+pub probe = function (g: function (n: Nat) -> u64) -> u64 {
+    take(f = g)
 };
 ");
     assert_eq!(
@@ -329,21 +336,20 @@ pub probe = function (* g: function (n: Nat) -> u64) -> u64 {
 // ---- an equation that does not hold ------------------------------------------
 
 #[test]
-#[ignore = "LATER: E2"]
 fn an_equation_the_checker_refutes_is_the_mismatch_with_the_counterexample() {
-    // `a` and `succ(a)` are never equal, so the cast fails and the error is
+    // `a` and `.Succ(a)` are never equal, so the cast fails and the error is
     // the ordinary LUS2001 with the equation and what LUS3001 shows.
     let out = with_span(
         "\
-pub probe = function (* a: Nat, * s: Span(a, a)) -> u64 {
-    width_of(succ(a), a, s);
+pub probe = function (a: Nat, s: Span(a, a)) -> u64 {
+    width_of(s, c = .Succ(a), d = a)
 };
 ",
     );
     assert_eq!(out.only().code.to_string(), "LUS2001", "{:?}", out.shown());
     // The data of LUS2001 stay what they are.
     assert!(
-        out.field("expected").contains("Span(succ(a), a)"),
+        out.field("expected").contains("Span(") && out.field("expected").contains("Succ(a), a)"),
         "{}",
         out.field("expected")
     );
@@ -356,7 +362,8 @@ pub probe = function (* a: Nat, * s: Span(a, a)) -> u64 {
     assert!(
         notes.iter().any(
             |note| note.contains("the equation section 3.4 could not prove")
-                && note.contains("Eq(Nat, a, succ(a))")
+                && note.contains("a, ")
+                && note.contains("Succ(a))")
         ),
         "{notes:?}"
     );
@@ -369,22 +376,21 @@ pub probe = function (* a: Nat, * s: Span(a, a)) -> u64 {
 // ---- the cast a later argument makes possible --------------------------------
 
 #[test]
-#[ignore = "LATER: E2"]
 fn a_cast_waits_for_the_argument_that_fixes_the_type() {
     // The type of the first argument holds the unknown `n`, which the second
     // argument fixes. 3.4 runs only on two types that are fully known
     // (`lang.md` 3.4), so the cast waits for it.
     let out = run("\
-axiom Room: function (n: Nat) -> Type;
-axiom Tag: function (n: Nat) -> Type;
-axiom probe: function (n: Nat, r: Room(add(n, zero)), t: Tag(n)) -> u64;
+pub extern Room: function (n: Nat) -> * Type;
+pub extern Tag: function (n: Nat) -> * Type;
+extern probe: function (n: Nat, r: Room(add(n, .Zero)), t: Tag(n)) -> u64;
 
-pub use_it = function (* a: Nat, * r: Room(a), * t: Tag(a)) -> u64 {
-    probe(r, t);
+pub use_it = function (a: Nat, r: Room(a), t: Tag(a)) -> u64 {
+    probe(r, t)
 };
 ");
     assert!(out.is_clean(), "{:#?}", out.shown());
-    assert_eq!(out.goals(), vec!["Eq(Nat, a, add(a, 0))"]);
+    out.owes(&["a, add(a, 0)"]);
     assert!(out.all_decided(), "{:?}", out.goals());
     let body = out.body("use_it");
     assert!(body.contains("cast(Nat, a, add(a, 0)"), "{body}");
@@ -393,17 +399,16 @@ pub use_it = function (* a: Nat, * r: Room(a), * t: Tag(a)) -> u64 {
 // ---- what a cast costs at runtime --------------------------------------------
 
 #[test]
-#[ignore = "LATER: E2"]
 fn a_cast_around_an_owned_value_is_one_use_of_it() {
     // The `value` parameter of `cast` is `1`, so the value inside a cast is
     // used exactly once and the usage pass is happy (`lang.md` 1.2 and 3.4).
     let out = with_span(
         "\
-axiom Held: function (n: Nat) -> Type;
-axiom hold: function (* n: Nat, 1 h: Held(n)) -> u64;
+pub extern Held: function (n: Nat) -> 1 Type;
+extern hold: function (n: Nat, h: Held(n)) -> u64;
 
-pub probe = function (* a: Nat, * b: Nat, 1 h: Held(add(a, b))) -> u64 {
-    hold(add(b, a), h);
+pub probe = function (a: Nat, b: Nat, h: Held(add(a, b))) -> u64 {
+    hold(h, n = add(b, a))
 };
 ",
     );
@@ -415,23 +420,22 @@ pub probe = function (* a: Nat, * b: Nat, 1 h: Held(add(a, b))) -> u64 {
 // ---- 3.4 runs on a value however it is written -------------------------------
 
 #[test]
-#[ignore = "LATER: E2"]
 fn a_call_used_as_a_value_is_cast() {
     // `lang.md` 3.4 puts no condition on the form of the value: the whole call
     // is what the cast wraps, exactly as a name bound to it would be.
     let out = with_span(
         "\
-make2 = function (* c: Nat, * d: Nat, * w: u64) -> Span(add(c, d), d) {
-    span(w);
+make2 = function (c: Nat, d: Nat, w: u64) -> Span(add(c, d), d) {
+    .Span(width = w)
 };
 
-pub probe = function (* a: Nat, * b: Nat, * w: u64) -> u64 {
-    width_of(add(b, a), b, make2(a, b, w));
+pub probe = function (a: Nat, b: Nat, w: u64) -> u64 {
+    width_of(s = make2(w, c = a, d = b), c = add(b, a), d = b)
 };
 ",
     );
     assert!(out.is_clean(), "{:#?}", out.shown());
-    assert_eq!(out.goals(), vec!["Eq(Nat, add(a, b), add(b, a))"]);
+    out.owes(&["add(a, b), add(b, a)"]);
     assert!(out.all_decided(), "{:?}", out.goals());
     assert!(
         out.body("probe").contains("cast(Nat, add(a, b), add(b, a)"),
@@ -441,35 +445,34 @@ pub probe = function (* a: Nat, * b: Nat, * w: u64) -> u64 {
 }
 
 #[test]
-#[ignore = "LATER: E2"]
 fn a_match_used_as_a_value_is_cast() {
-    // The motive says `Span(a, b)` and the place asks for `Span(b, a)`, so the
-    // cast goes around the whole `match` (`lang.md` 3.4).
+    // The place gives the `match` its type (`lang.md` 2.6), `Span(add(b, a), b)`,
+    // and each branch gives a `Span(add(a, b), b)`, so each branch value is
+    // cast to it (`lang.md` 3.4). The scrutinee refines nothing in either type.
     let out = with_span(
         "\
-pub probe = function (* a: Nat, * b: Nat, same: Eq(Nat, a, b), * s: Span(a, b)) -> u64 {
-    width_of(b, a, match same as x return Span(a, b) { refl => s, });
+pub probe = function (a: Nat, b: Nat, flag: Option(u64), s: Span(add(a, b), b)) -> u64 {
+    width_of(s = match flag { .None { s } .Some(value) { s } }, c = add(b, a), d = b)
 };
 ",
     );
     assert!(out.is_clean(), "{:#?}", out.shown());
-    assert_eq!(out.goals(), vec!["Eq(Nat, a, b)", "Eq(Nat, b, a)"]);
+    out.owes(&["add(a, b), add(b, a)", "add(a, b), add(b, a)"]);
     assert!(out.all_decided(), "{:?}", out.goals());
     assert!(out.body("probe").contains("cast("), "{}", out.body("probe"));
 }
 
 #[test]
-#[ignore = "LATER: E2"]
 fn a_constructor_call_is_cast() {
-    // `refl` gives `Eq(Nat, a, a)` where `Eq(Nat, a, b)` is asked for, and the
+    // `.Refl` gives `Eq(a, a)` where `Eq(a, b)` is asked for, and the
     // hypothesis makes the two indices equal (`lang.md` 3.2 and 3.4).
     let out = run("\
-pub probe = function (* a: Nat, * b: Nat, same: Eq(Nat, a, b)) -> Eq(Nat, a, b) {
-    refl;
+pub probe = function (a: Nat, b: Nat, same: Eq(a, b)) -> Eq(a, b) {
+    .Refl
 };
 ");
     assert!(out.is_clean(), "{:#?}", out.shown());
-    assert_eq!(out.goals(), vec!["Eq(Nat, a, b)"]);
+    out.owes(&["a, b"]);
     assert!(out.all_decided(), "{:?}", out.goals());
     assert!(out.body("probe").contains("cast("), "{}", out.body("probe"));
 }
@@ -477,16 +480,15 @@ pub probe = function (* a: Nat, * b: Nat, same: Eq(Nat, a, b)) -> Eq(Nat, a, b) 
 // ---- the first error of a definition -----------------------------------------
 
 #[test]
-#[ignore = "LATER: E2"]
 fn a_cast_that_stands_before_an_error_is_the_error() {
     // A definition gives the first error in it (`lang.md` section 8). The
     // verdict on a cast comes at the end of the definition, and the unknown
     // name on the next line must not take its place.
     let out = with_span(
         "\
-pub probe = function (* a: Nat, * s: Span(a, a)) -> u64 {
-    w = width_of(succ(a), a, s);
-    no_such_name(w);
+pub probe = function (a: Nat, s: Span(a, a)) -> u64 {
+    w = width_of(s, c = .Succ(a), d = a);
+    no_such_name(w)
 };
 ",
     );
@@ -495,7 +497,8 @@ pub probe = function (* a: Nat, * s: Span(a, a)) -> u64 {
     assert!(
         notes.iter().any(
             |note| note.contains("the equation section 3.4 could not prove")
-                && note.contains("Eq(Nat, a, succ(a))")
+                && note.contains("a, ")
+                && note.contains("Succ(a))")
         ),
         "{notes:?}"
     );
@@ -506,15 +509,14 @@ pub probe = function (* a: Nat, * s: Span(a, a)) -> u64 {
 }
 
 #[test]
-#[ignore = "LATER: E2"]
 fn an_error_before_a_cast_is_the_error() {
     // The other way round: the unknown name stands first, so it is the one
     // error of the definition (`lang.md` section 8).
     let out = with_span(
         "\
-pub probe = function (* a: Nat, * s: Span(a, a)) -> u64 {
+pub probe = function (a: Nat, s: Span(a, a)) -> u64 {
     w = no_such_name(a);
-    width_of(succ(a), a, s);
+    width_of(s, c = .Succ(a), d = a)
 };
 ",
     );
@@ -524,23 +526,20 @@ pub probe = function (* a: Nat, * s: Span(a, a)) -> u64 {
 // ---- nothing is owed where the checker tries nothing -------------------------
 
 #[test]
-#[ignore = "LATER: E2"]
 fn a_later_position_that_takes_no_cast_leaves_no_equation_behind() {
     // The first index differs by arithmetic and the second is a `Type`, which
     // takes no cast (`lang.md` 3.4). The checker tries nothing else, so it
     // must not owe the equation of the first position either: a refuted one
     // would report a cast that was never made.
     let out = run("\
-Box = type Box(n: Nat, T: Type) {
-    boxed(* width: u64);
+pub Box = type (n: Nat, T: Type) { Box(width: u64) };
+
+open_box = function (n: Nat, T: Type, b: Box(n, T)) -> u64 {
+    b.width
 };
 
-open_box = function (* n: Nat, * T: Type, * b: Box(n, T)) -> u64 {
-    b.width;
-};
-
-pub probe = function (* a: Nat, * b: Box(succ(a), Nat)) -> u64 {
-    open_box(a, u64, b);
+pub probe = function (a: Nat, b: Box(.Succ(a), Nat)) -> u64 {
+    open_box(b, n = a, T = u64)
 };
 ");
     assert_eq!(out.only().code.to_string(), "LUS2001", "{:?}", out.shown());

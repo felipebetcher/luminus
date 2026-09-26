@@ -8,8 +8,9 @@ use std::path::PathBuf;
 
 use lus_core::ids::{Class, CtorId, GlobalId, Mark, Name, TermId, TypeConId};
 use lus_core::nat::BigUint;
-use lus_core::print::{PrintOptions, print_open_term};
-use lus_core::term::{FixKind, Unfold};
+use lus_core::print::print_open_term_hooked;
+use lus_core::print::{Hooks, ModulePaths, PrintOptions, print_open_pair, print_open_term};
+use lus_core::term::{Binder, FixKind, Role, Unfold};
 use lus_core::testing::{Arm, Builder};
 
 /// What one snapshot file holds: a label and the text for each case.
@@ -1029,5 +1030,231 @@ fn a_mark_of_the_context_does_not_take_another_name() {
     assert_eq!(
         print_under(b, &["world", "heap", "world"], term),
         "add(world'1, add(heap, world))"
+    );
+}
+
+// ---- calls as the source writes them (`lang.md` 2.3) -------------------------
+
+/// A binder with the role and the default a call reads.
+fn with_role(binder: Binder, role: Role, default: Option<TermId>) -> Binder {
+    Binder {
+        role,
+        implicit: role == Role::Implicit,
+        default,
+        ..binder
+    }
+}
+
+/// `Vec = type (T: * Type, items: List(T))`, whose `T` occurs in the type of
+/// `items` and so is implicit.
+fn declare_vec(prelude: &mut Prelude) -> TypeConId {
+    let b = &mut prelude.builder;
+    let sort = b.sort();
+    let t_param = b.implicit(Mark::Erased, "T", sort);
+    let list_head = b.type_con(prelude.list);
+    let t_under_list = b.var(0);
+    let list_t = b.app(list_head, &[t_under_list]);
+    let items_param = b.erased("items", list_t);
+    b.declare_type("Vec", &[t_param, items_param], &[])
+}
+
+#[test]
+fn a_type_former_leaves_its_implicit_parameters_out() {
+    let mut prelude = Prelude::new();
+    let vec = declare_vec(&mut prelude);
+    let b = &mut prelude.builder;
+    let head = b.type_con(vec);
+    let nat_ty = b.type_con(prelude.nat);
+    let items = b.var(0);
+    let term = b.app(head, &[nat_ty, items]);
+    assert_eq!(print_under(b, &["items"], term), "Vec(items)");
+    // The dump shows everything the term holds.
+    let names = vec![b.name("items")];
+    let shown = print_open_term(
+        &b.store,
+        &b.signature,
+        &|name| b.text(name),
+        &names,
+        term,
+        PrintOptions::verbose(),
+    );
+    assert_eq!(shown, "Vec(Nat, items)");
+}
+
+/// `Ptr = type (T: * Type, id: Nat = heap, whole: Nat = id)`: two defaulted
+/// binders, the second one's default under the first.
+fn declare_ptr(prelude: &mut Prelude) -> (TypeConId, GlobalId, GlobalId) {
+    let b = &mut prelude.builder;
+    let nat_ty = b.type_con(prelude.nat);
+    let heap = b.declare("heap", nat_ty);
+    let other = b.declare("other", nat_ty);
+    let sort = b.sort();
+    let t_param = b.erased("T", sort);
+    let heap_term = b.global(heap);
+    let id_binder = b.erased("id", nat_ty);
+    let id_param = with_role(id_binder, Role::Defaulted, Some(heap_term));
+    let id_var = b.var(0);
+    let whole_binder = b.erased("whole", nat_ty);
+    let whole_param = with_role(whole_binder, Role::Defaulted, Some(id_var));
+    let ptr = b.declare_type("Ptr", &[t_param, id_param, whole_param], &[]);
+    (ptr, heap, other)
+}
+
+#[test]
+fn a_default_that_stands_is_left_out_and_every_later_entry_is_named() {
+    let mut prelude = Prelude::new();
+    let (ptr, heap, other) = declare_ptr(&mut prelude);
+    let b = &mut prelude.builder;
+    let head = b.type_con(ptr);
+    let nat_ty = b.type_con(prelude.nat);
+    let heap = b.global(heap);
+    let other = b.global(other);
+    let mut cases = Vec::new();
+    for (id, whole) in [(heap, heap), (other, other), (other, heap), (heap, other)] {
+        let term = b.app(head, &[nat_ty, id, whole]);
+        cases.push(b.print(term));
+    }
+    assert_eq!(
+        cases,
+        vec![
+            // Both are their defaults.
+            "Ptr(Nat)",
+            // `whole` is its default, which is `id` whatever `id` is.
+            "Ptr(Nat, other)",
+            // `whole` is not `id`, and `id` is written, so `whole` is by
+            // position.
+            "Ptr(Nat, other, heap)",
+            // `id` is left out, so `whole` comes by name.
+            "Ptr(Nat, whole = other)",
+        ]
+    );
+}
+
+#[test]
+fn a_named_argument_is_written_by_name_and_a_variable_of_its_name_is_a_pun() {
+    let mut prelude = Prelude::new();
+    let b = &mut prelude.builder;
+    let nat_ty = b.type_con(prelude.nat);
+    let vector_binder = b.binder(Mark::Many, "vector", nat_ty);
+    let vector = with_role(vector_binder, Role::Named, None);
+    let index_binder = b.binder(Mark::Many, "index", nat_ty);
+    let index = with_role(index_binder, Role::Named, None);
+    let get_ty = b.pi(&[vector, index], nat_ty);
+    let get = b.declare("get", get_ty);
+    let head = b.global(get);
+    let vector_var = b.var(0);
+    let one = b.nat_lit(1);
+    let term = b.app(head, &[vector_var, one]);
+    assert_eq!(print_under(b, &["vector"], term), "get(vector, index = 1)");
+    assert_eq!(print_under(b, &["v"], term), "get(vector = v, index = 1)");
+}
+
+/// The modules of a test: the type former `Vec` and the global `push` come
+/// from the module `vec`, and nothing else is written behind one.
+struct VecModule {
+    vec: TypeConId,
+    push: GlobalId,
+}
+
+impl ModulePaths for VecModule {
+    fn of_global(&self, id: GlobalId) -> Option<String> {
+        (id == self.push).then(|| "vec".to_string())
+    }
+
+    fn of_type_con(&self, id: TypeConId) -> Option<String> {
+        (id == self.vec).then(|| "vec".to_string())
+    }
+}
+
+#[test]
+fn a_definition_of_another_module_is_written_behind_its_module() {
+    let mut prelude = Prelude::new();
+    let vec = declare_vec(&mut prelude);
+    let b = &mut prelude.builder;
+    let nat_ty = b.type_con(prelude.nat);
+    let push = b.declare("push", nat_ty);
+    // `Vec = vec.Vec;` in the file: a renaming, written as what it renames.
+    let vec_head = b.type_con(vec);
+    let sort = b.sort();
+    let renaming = b.define("Vec", sort, vec_head);
+    let modules = VecModule { vec, push };
+    let hooks = Hooks {
+        modules: &modules,
+        ..Hooks::none()
+    };
+    let items = b.var(0);
+    let through = b.global(renaming);
+    let push_term = b.global(push);
+    let add_term = b.global(prelude.add);
+    let direct = b.app(vec_head, &[nat_ty, items]);
+    let renamed = b.app(through, &[nat_ty, items]);
+    let names = vec![b.name("items")];
+    let print = |term: TermId| {
+        print_open_term_hooked(
+            &b.store,
+            &b.signature,
+            &|name| b.text(name),
+            &names,
+            term,
+            PrintOptions::default(),
+            hooks,
+        )
+    };
+    assert_eq!(print(direct), "vec.Vec(items)");
+    assert_eq!(print(through), "vec.Vec");
+    assert_eq!(print(push_term), "vec.push");
+    // A name of the file itself is written bare.
+    assert_eq!(print(add_term), "add");
+    // With no hook every name is bare, which is what a dump writes.
+    assert_eq!(print_under(b, &["items"], renamed), "Vec(Nat, items)");
+}
+
+#[test]
+fn a_mismatch_that_reads_the_same_names_the_first_argument_that_differs() {
+    let mut prelude = Prelude::new();
+    let vec = declare_vec(&mut prelude);
+    let b = &mut prelude.builder;
+    let unit = b.declare_type("Unit", &[], &[]);
+    let unit_ty = b.type_con(unit);
+    let nat_ty = b.type_con(prelude.nat);
+    let head = b.type_con(vec);
+    let items = b.var(0);
+    let left = b.app(head, &[nat_ty, items]);
+    let right = b.app(head, &[unit_ty, items]);
+    let list_head = b.type_con(prelude.list);
+    let outer_left = b.app(list_head, &[left]);
+    let outer_right = b.app(list_head, &[right]);
+    let other = b.app(list_head, &[nat_ty]);
+    let names = vec![b.name("items")];
+    let pair = |left: TermId, right: TermId| {
+        print_open_pair(
+            &b.store,
+            &b.signature,
+            &|name| b.text(name),
+            &names,
+            (left, right),
+            PrintOptions::default(),
+            Hooks::none(),
+        )
+    };
+    assert_eq!(
+        pair(left, right),
+        (
+            "Vec(items, T = Nat)".to_string(),
+            "Vec(items, T = Unit)".to_string()
+        )
+    );
+    // The difference may stand inside an argument that is written.
+    assert_eq!(
+        pair(outer_left, outer_right),
+        (
+            "List(Vec(items, T = Nat))".to_string(),
+            "List(Vec(items, T = Unit))".to_string()
+        )
+    );
+    // Two sides that read apart are written as they are.
+    assert_eq!(
+        pair(left, other),
+        ("Vec(items)".to_string(), "List(Nat)".to_string())
     );
 }

@@ -1,8 +1,8 @@
-error[LUS2008]: wrong number of arguments: this constructor takes 1 argument and got 0
- --> compiler/tests/elab/fail/a_constructor_before_a_local/main.lus:7:5
+error[LUS2020]: an entry is not written as the callee asks: missing `value = ...`
+ --> compiler/tests/elab/fail/a_constructor_before_a_local/main.lus:8:5
   |
-7 |     some;   //~ ERROR LUS2008
-  |     ^^^^
-  = parameters: value
-  = found: 0
+8 |     .Some   //~ ERROR LUS2020
+  |     ^^^^^
+  = entry: value
+  = rule: missing
 1 error

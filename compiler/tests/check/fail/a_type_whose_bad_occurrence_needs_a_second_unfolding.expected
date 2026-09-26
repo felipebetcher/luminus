@@ -1,8 +1,8 @@
 error[LUS5004]: a type mentions itself where it is not strictly positive
-  --> compiler/tests/check/fail/a_type_whose_bad_occurrence_needs_a_second_unfolding/main.lus:15:12
+  --> compiler/tests/check/fail/a_type_whose_bad_occurrence_needs_a_second_unfolding/main.lus:18:12
    |
-15 |     bad(f: neg(k, Bad(k), Nat));   //~ ERROR LUS5004
-   |            ^^^^^^^^^^^^^^^^^^^
+18 |     Bad(f: neg(k, Self(k), Nat)),   //~ ERROR LUS5004
+   |            ^^^^^^^^^^^^^^^^^^^^
    = field: f
    = occurrence: Bad
    = rule: under a term that is stuck, so the checker cannot see where it stands

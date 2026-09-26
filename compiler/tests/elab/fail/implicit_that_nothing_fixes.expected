@@ -1,8 +1,10 @@
-error[LUS2002]: cannot infer: the checker cannot work out `?0`
+error[LUS2002]: cannot infer: cannot infer `T`; write `T = ...`
   --> compiler/tests/elab/fail/implicit_that_nothing_fixes/main.lus:10:12
    |
-10 | bad: Nat = size(zero);   //~ ERROR LUS2002
+10 | bad: Nat = size(.Tag);   //~ ERROR LUS2002
    |            ^^^^^^^^^^
    = type: Type
    = unknown: ?0
+   = binder: T
+   = write: T = ...
 1 error

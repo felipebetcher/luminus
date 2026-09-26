@@ -24,31 +24,19 @@ use lus_testkit::{repo_root, snapshot, with_big_stack};
 
 /// The eight steps of the prelude, in order, with what each one adds.
 const LADDER: &[(&str, &str)] = &[
-    ("step1_unit", "Unit, Empty, Not"),
+    ("step1_unit", "Unit, Empty, Not, absurd"),
     ("step2_equality", "Eq, sym, trans, cong, cast"),
-    (
-        "step3_option",
-        "Option, Result, Dec, Copy, Many, to_many, NoSize",
-    ),
+    ("step3_option", "Option, Result, Dec, Maybe, NoSize"),
     ("step4_nat", "Nat, add, sub, half"),
     ("step5_le", "Le, Lt and the lemmas up to sub_succ"),
     ("step6_acc", "Acc, acc_below, wf_nat"),
     ("step7_lex", "Lex, lex_acc, wf_lex"),
-    ("step8_list", "List and its lemmas"),
+    ("step8_list", "List and its lemmas, and the cells"),
 ];
 
-/// The steps skipped until the elaborator checks the prelude written in the
-/// grammar of `lang.md` 2.1, each with what it waits for.
-const LATER: &[&str] = &[
-    "step1_unit",     // E2
-    "step2_equality", // E2
-    "step3_option",   // E2
-    "step4_nat",      // E2
-    "step5_le",       // E2
-    "step6_acc",      // E2
-    "step7_lex",      // E2
-    "step8_list",     // E2
-];
+/// The steps skipped until the elaborator checks what they add, each with
+/// what it waits for.
+const LATER: &[&str] = &[];
 
 /// The steps of [`LADDER`] that are not [`LATER`].
 fn steps() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
@@ -121,14 +109,13 @@ fn the_same_step_gives_the_same_bytes_twice() {
 /// call leaves a solved metavariable for the `T` of `length` and of `append`,
 /// which the end of the definition has to write out.
 const IMPLICIT_IN_A_FIELD: &str = "
-pub Sized = type Sized(T: Type, n: Nat) {
-    pub sized(* items: List(T), same: Eq(Nat, length(items), length(items))): Sized(T, length(items));
-    pub joined(* left: List(T), * right: List(T)): Sized(T, length(append(left, right)));
+pub Sized = 0 type (T: Type, n: Nat) {
+    pub Whole(items: List(T), same: Eq(length(items), length(items))): Self(T, length(items)),
+    pub Joined(left: List(T), right: List(T)): Self(T, length(append(left, right))),
 };
 ";
 
 #[test]
-#[ignore = "LATER: E2"]
 fn what_a_type_stores_holds_no_metavariable_when_its_definition_ends() {
     with_big_stack(|| {
         let mut text = text_of("step8_list");

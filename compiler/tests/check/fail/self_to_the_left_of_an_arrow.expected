@@ -1,8 +1,8 @@
 error[LUS5004]: a type mentions itself where it is not strictly positive
  --> compiler/tests/check/fail/self_to_the_left_of_an_arrow/main.lus:8:12
   |
-8 |     bad(f: function (x: Bad) -> Nat);   //~ ERROR LUS5004
-  |            ^^^^^^^^^^^^^^^^^^^^^^^^
+8 |     Bad(f: function (x: Self) -> Nat),   //~ ERROR LUS5004
+  |            ^^^^^^^^^^^^^^^^^^^^^^^^^
   = field: f
   = occurrence: Bad
   = rule: to the left of an arrow

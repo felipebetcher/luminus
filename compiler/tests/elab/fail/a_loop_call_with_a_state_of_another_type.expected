@@ -1,8 +1,8 @@
 error[LUS2001]: type mismatch: expected `u64`, found `Nat`
- --> compiler/tests/elab/fail/a_loop_call_with_a_state_of_another_type/main.lus:8:14
+ --> compiler/tests/elab/fail/a_loop_call_with_a_state_of_another_type/main.lus:8:18
   |
-8 |         spin(total);   //~ ERROR LUS2001
-  |              ^^^^^
+8 |         self(n = total)   //~ ERROR LUS2001
+  |                  ^^^^^
   = expected: u64
   = found: Nat
   = difference: at = the whole type, expected = u64, found = Nat

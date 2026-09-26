@@ -1,7 +1,7 @@
 error[LUS5004]: a type mentions itself where it is not strictly positive
   --> compiler/tests/check/fail/two_types_in_a_cycle_one_negative/main.lus:10:13
    |
-10 |     even(f: function (x: Odd) -> Nat);   //~ ERROR LUS5004
+10 |     Even(f: function (x: Odd) -> Nat),   //~ ERROR LUS5004
    |             ^^^^^^^^^^^^^^^^^^^^^^^^
    = field: f
    = occurrence: Odd

@@ -1,7 +1,7 @@
 error[LUS2002]: cannot infer: the checker cannot work out `?0`
- --> compiler/tests/elab/fail/a_hole_that_nothing_fixes/main.lus:6:12
+ --> compiler/tests/elab/fail/a_hole_that_nothing_fixes/main.lus:5:12
   |
-6 | bad: Nat = _;   //~ ERROR LUS2002
+5 | bad: Nat = _;   //~ ERROR LUS2002
   |            ^
   = type: Nat
   = unknown: ?0

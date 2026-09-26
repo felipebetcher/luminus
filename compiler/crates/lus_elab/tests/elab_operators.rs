@@ -523,34 +523,33 @@ pub use_it = function (a: u64, b: u64) -> u64 {
 // ---- string literals --------------------------------------------------------
 
 #[test]
-#[ignore = "LATER: E2"]
+#[ignore = "LATER: ME1b"]
 fn a_string_literal_has_the_type_str_of_the_module_effects() {
     let out = run("\
-import effects (Str);
+Str = std.effects.Str;
 
-pub greeting: Str = \"hello\";
+pub greeting: ref Str = \"hello\";
 ");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(body(&out, "greeting"), "\"hello\"");
 }
 
 #[test]
-#[ignore = "LATER: E2"]
+#[ignore = "LATER: ME1b"]
 fn the_escapes_of_a_string_literal_are_resolved() {
     let out = run("\
-import effects (Str);
+Str = std.effects.Str;
 
-pub lines: Str = \"a\\nb\\t\\\\\\\"\\x41\\0\";
+pub lines: ref Str = \"a\\nb\\t\\\\\\\"\\x41\\0\";
 ");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(body(&out, "lines"), "\"a\\nb\\t\\\\\\\"A\\0\"");
 }
 
 #[test]
-#[ignore = "LATER: E2"]
 fn a_string_literal_where_a_machine_integer_is_expected_is_a_type_mismatch() {
     let out = run("\
-import effects (Str);
+Str = std.effects.Str;
 
 pub bad: u64 = \"hello\";
 ");

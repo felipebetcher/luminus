@@ -1,8 +1,8 @@
 error[LUS5004]: a type mentions itself where it is not strictly positive
- --> compiler/tests/check/fail/self_in_a_parameter_of_itself/main.lus:9:18
+ --> compiler/tests/check/fail/self_in_a_parameter_of_itself/main.lus:9:16
   |
-9 |     node(* kids: Rose(Rose(T)));   //~ ERROR LUS5004
-  |                  ^^^^^^^^^^^^^
+9 |     Node(kids: Self(Self(T))),   //~ ERROR LUS5004
+  |                ^^^^^^^^^^^^^
   = field: kids
   = occurrence: Rose
   = rule: in a parameter of `D`, which is being defined

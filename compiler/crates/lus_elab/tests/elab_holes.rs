@@ -482,16 +482,18 @@ pub deep = function (other: List(Nat), big: Eq(other, replicate(16384, 0)))
 // ---- no size (lang.md 3.3) ---------------------------------------------------
 
 #[test]
-#[ignore = "LATER: E2"]
-fn a_hole_of_no_size_of_a_type_declared_with_axiom_is_decided() {
+fn a_hole_of_no_size_of_a_declared_type_is_decided() {
     let out = run("\
-import memory (Heap);
+pub extern Heap: 1 Type;
 
 pub flat: NoSize(Heap) = _;
 ");
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
-    assert_eq!(out.goals(), vec!["NoSize(Heap)"]);
+    // The library decides holes of its own; this file adds one goal to them.
+    let mut expected = run("").goals();
+    expected.push("NoSize(Heap)".to_string());
+    assert_eq!(out.goals(), expected);
 }
 
 #[test]
@@ -961,7 +963,7 @@ pub read_twice = function (
     );
     assert_eq!(
         out.field("lemma"),
-        "Eq(u64, nth(items, i, fi), nth(items, j, fj))"
+        "Eq(nth(items, i, fi), nth(items, j, fj))"
     );
 }
 
@@ -1020,7 +1022,7 @@ pub use_it = function (m: Nat, n: Nat, one: Le(m, n), two: Le(n, m)) -> u64 {{
     assert!(body_of(&out, "use_it").contains("cong("), "{}", out.dump);
     assert_eq!(
         out.decided,
-        vec!["function (m: Nat, n: Nat, one: Le(m, n), two: Le(n, m)) -> Eq(Nat, m, n)"]
+        vec!["function (m: Nat, n: Nat, one: Le(m, n), two: Le(n, m)) -> Eq(m, n)"]
     );
 }
 
@@ -1256,8 +1258,8 @@ pub use_it = function (n: u64, differ: Not(Eq(n, 0))) -> Nat {
     assert_eq!(
         found,
         vec![(
-            "function (_: 0 Eq(Nat, nat(n), nat(0))) { differ(nat_inj(_)); }".to_string(),
-            Some("function (_: 0 Eq(Nat, nat(n), 0)) -> Empty".to_string()),
+            "function (_: 0 Eq(nat(n), nat(0))) { differ(nat_inj(_)); }".to_string(),
+            Some("function (_: 0 Eq(nat(n), 0)) -> Empty".to_string()),
         )]
     );
 }

@@ -46,55 +46,44 @@ const WAITS: &[(&str, &str)] = &[];
 /// is owned" where it said "its binder says `1`". That snapshot is blessed
 /// again when the case runs.
 const LATER: &[&str] = &[
-    "a_binding_that_is_needed_many_times",                 // E2
-    "a_binding_that_may_not_end_and_is_never_used",        // E4
-    "a_call_on_a_binding_that_is_not_a_piece",             // E4
-    "a_call_on_a_piece_rebuilt_with_a_constructor",        // E4
-    "a_call_on_a_piece_that_went_through_a_call",          // E4
-    "a_call_on_a_piece_that_went_through_a_tuple",         // E4
-    "a_call_on_the_parameter_itself",                      // E4
-    "a_caller_of_a_function_whose_body_failed",            // E2
-    "a_catch_all_name_used_twice",                         // E3a
-    "a_cycle_whose_call_does_not_go_down",                 // E4
+    "a_binding_that_is_needed_many_times",          // ME1a, ME1b
+    "a_binding_that_may_not_end_and_is_never_used", // E4
+    "a_call_on_a_binding_that_is_not_a_piece",      // E4
+    "a_call_on_a_piece_rebuilt_with_a_constructor", // E4
+    "a_call_on_a_piece_that_went_through_a_call",   // E4
+    "a_call_on_a_piece_that_went_through_a_tuple",  // E4
+    "a_call_on_the_parameter_itself",               // E4
+    "a_catch_all_name_used_twice",                  // E3a
+    "a_cycle_whose_call_does_not_go_down",          // E4
     "a_definition_that_may_not_end_in_an_erased_position", // E4
     "a_heap_closed_before_a_branch_that_never_returns_and_in_it", // ML1
     "a_local_function_that_calls_itself_on_its_parameter", // E4
-    "a_loop_call_before_a_later_statement",                // E4
-    "a_loop_call_in_a_lambda",                             // E4
-    "a_loop_call_in_an_inner_loop",                        // E4
-    "a_loop_call_under_an_argument",                       // E4
-    "a_loop_that_drops_an_owned_state_on_an_exit",         // E4
-    "a_runtime_match_on_a_record_with_a_runtime_field",    // E2, re-bless
-    "a_runtime_match_on_an_erased_nat",                    // E2, re-bless
-    "a_type_whose_bad_occurrence_needs_a_second_unfolding", // E2
+    "a_loop_call_before_a_later_statement",         // E4
+    "a_loop_call_in_a_lambda",                      // E4
+    "a_loop_call_in_an_inner_loop",                 // E4
+    "a_loop_call_under_an_argument",                // E4
+    "a_loop_that_drops_an_owned_state_on_an_exit",  // E4
+    "a_runtime_match_on_a_record_with_a_runtime_field", // K2b, re-bless
     "a_value_consumed_before_a_branch_that_never_returns_and_in_it", // ML1
-    "an_erased_field_read_at_runtime",                     // E2, re-bless
-    "an_owned_capture_in_a_copyable_lambda",               // ME1a, ME1b
-    "an_owned_capture_in_a_local_function",                // ME1a, ME1b
-    "an_owned_field_dropped_by_a_pattern_binding",         // E3a
-    "an_owned_field_that_no_path_reaches",                 // E2, re-bless
-    "an_owned_name_only_used_in_a_binding_that_is_erased", // E2
-    "an_owned_name_passed_to_a_copyable_parameter",        // E2
-    "an_owned_name_that_is_not_used",                      // E2, re-bless
-    "an_owned_name_used_in_one_branch_only",               // E3a
-    "an_owned_name_used_twice",                            // E2
-    "an_owned_path_read_twice",                            // E2
-    "an_owned_path_that_is_not_put_back",                  // E2
-    "an_owned_tuple_field_that_no_path_reaches",           // E2, re-bless
-    "an_owned_value_passed_to_an_erased_parameter",        // E2
-    "an_unbounded_loop_as_an_erased_argument",             // E4
-    "an_unbounded_loop_in_a_type",                         // E4
-    "an_underscore_catch_all_on_an_owned_scrutinee",       // E2, re-bless
-    "no_parameter_that_every_call_goes_down_on",           // E4
-    "self_in_a_parameter_of_itself",                       // E2
-    "self_in_a_parameter_that_is_not_positive",            // E2
-    "self_in_an_argument_that_is_not_a_type",              // E2
-    "self_in_an_index",                                    // E2
-    "self_through_a_former_that_unfolds",                  // E2
-    "self_to_the_left_of_an_arrow",                        // E2
-    "self_under_a_variable_that_is_applied",               // E2
-    "the_self_name_as_a_value",                            // E4
-    "two_types_in_a_cycle_one_negative",                   // E2
+    "an_owned_capture_in_a_copyable_lambda",        // ME1a, ME1b
+    "an_owned_capture_in_a_local_function",         // ME1a, ME1b
+    "an_owned_field_dropped_by_a_pattern_binding",  // E3a
+    "an_owned_field_that_no_path_reaches",          // ME1a, ME1b, re-bless
+    "an_owned_name_only_used_in_a_binding_that_is_erased", // ME1a, ME1b
+    "an_owned_name_passed_to_a_copyable_parameter", // ME1a, ME1b
+    "an_owned_name_that_is_not_used",               // ME1a, ME1b, re-bless
+    "an_owned_name_used_in_one_branch_only",        // E3a
+    "an_owned_name_used_twice",                     // ME1a, ME1b
+    "an_owned_path_read_twice",                     // ME1a, ME1b
+    "an_owned_path_that_is_not_put_back",           // ME1a, ME1b
+    "an_owned_tuple_field_that_no_path_reaches",    // ME1a, ME1b, re-bless
+    "an_owned_value_passed_to_an_erased_parameter", // ME1a, ME1b
+    "an_unbounded_loop_as_an_erased_argument",      // E4
+    "an_unbounded_loop_in_a_type",                  // E4
+    "an_underscore_catch_all_on_an_owned_scrutinee", // ME1a, ME1b, re-bless
+    "no_parameter_that_every_call_goes_down_on",    // E4
+    "self_in_an_argument_that_is_not_a_type",       // ME1a, ME1b
+    "the_self_name_as_a_value",                     // E4
 ];
 
 #[test]

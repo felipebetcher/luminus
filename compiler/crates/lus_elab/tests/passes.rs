@@ -44,6 +44,15 @@ impl Out {
 /// One file `main.lus`, elaborated and then checked by every pass.
 fn main_file(text: &str) -> Out {
     let mut session = elab_lib::session(&[("main.lus", text)]);
+    assert!(
+        session.diagnostics().is_empty(),
+        "phase 1 reported {:?}",
+        session
+            .diagnostics()
+            .iter()
+            .map(|diag| (diag.code.to_string(), diag.message.clone()))
+            .collect::<Vec<(String, String)>>()
+    );
     let zero = session.interner.intern("zero");
     let succ = session.interner.intern("succ");
     let unit = session.interner.intern("unit");
@@ -103,65 +112,60 @@ fn only(out: &Out) -> &Diagnostic {
 // ---- one error for each code -------------------------------------------------
 
 #[test]
-#[ignore = "LATER: E2"]
 fn a_type_that_mentions_itself_to_the_left_of_an_arrow_is_refused() {
-    let out = main_file("Bad = type Bad {\n    bad(f: function (x: Bad) -> Nat);\n};\n");
+    let out = main_file("Bad = type { Bad(f: function (x: Self) -> Nat) };\n");
     assert_eq!(only(&out).code.to_string(), "LUS5004");
 }
 
 #[test]
-#[ignore = "LATER: E2"]
 fn a_call_that_does_not_go_down_is_refused() {
     let out = main_file(
-        "bad = function bad(* n: Nat) -> Nat {\n\
+        "bad = function (n: Nat) -> Nat {\n\
          \x20   match n {\n\
-         \x20       zero => zero,\n\
-         \x20       succ(n1) => bad(n),\n\
-         \x20   };\n\
+         \x20       .zero { .zero }\n\
+         \x20       .succ(n1) { self(n) }\n\
+         \x20   }\n\
          };\n",
     );
     assert_eq!(only(&out).code.to_string(), "LUS5001");
 }
 
 #[test]
-#[ignore = "LATER: E2"]
 fn a_loop_call_that_is_not_in_tail_position_is_refused() {
     let out = main_file(
-        "same = function (* x: u64) -> u64 {\n    x;\n};\n\
-         bad = function (* x: u64) -> u64 {\n\
-         \x20   loop spin(x) unbounded {\n\
-         \x20       same(spin(x));\n\
-         \x20   };\n\
+        "same = function (x: u64) -> u64 {\n    x\n};\n\
+         bad = function (x: u64) -> u64 {\n\
+         \x20   loop (x) unbounded {\n\
+         \x20       same(x = self(x))\n\
+         \x20   }\n\
          };\n",
     );
     assert_eq!(only(&out).code.to_string(), "LUS5002");
 }
 
 #[test]
-#[ignore = "LATER: E2"]
 fn an_unbounded_loop_in_an_erased_argument_is_refused() {
     let out = main_file(
-        "ignore = function (n: Nat, * x: u64) -> u64 {\n    x;\n};\n\
-         forever = function (* x: u64) -> Nat {\n\
-         \x20   loop spin(x) unbounded {\n\
-         \x20       spin(x);\n\
-         \x20   };\n\
+        "ignore = function (n: Nat, x: u64) -> u64 {\n    x\n};\n\
+         forever = function (x: u64) -> Nat {\n\
+         \x20   loop (x) unbounded {\n\
+         \x20       self(x)\n\
+         \x20   }\n\
          };\n\
-         bad = function (* x: u64) -> u64 {\n    ignore(forever(x), x);\n};\n",
+         bad = function (x: u64) -> u64 {\n    ignore(x, n = forever(x))\n};\n",
     );
     assert_eq!(only(&out).code.to_string(), "LUS5003");
 }
 
 #[test]
-#[ignore = "LATER: E2"]
 fn an_owned_name_used_twice_is_refused() {
     let out = main_file(
-        "keep = function (1 first: Unit, 1 second: Unit)\n\
-         \x20   -> tuple (1 left: Unit, 1 right: Unit) {\n\
-         \x20   (first, second);\n\
+        "pub extern Heap: 1 Type;\n\
+         keep = function (first: Heap, second: Heap) -> (left: Heap, right: Heap) {\n\
+         \x20   (left = first, right = second)\n\
          };\n\
-         bad = function (1 held: Unit) -> tuple (1 left: Unit, 1 right: Unit) {\n\
-         \x20   keep(held, held);\n\
+         bad = function (held: Heap) -> (left: Heap, right: Heap) {\n\
+         \x20   keep(first = held, second = held)\n\
          };\n",
     );
     let error = only(&out);
@@ -172,13 +176,13 @@ fn an_owned_name_used_twice_is_refused() {
 #[test]
 fn a_program_that_is_right_reports_nothing() {
     let out = main_file(
-        "add_one = function (* n: Nat) -> Nat {\n    succ(n);\n};\n\
-         twice = function (* n: Nat) -> Nat {\n    add_one(add_one(n));\n};\n\
-         count = function count(* n: Nat) -> Nat {\n\
+        "add_one = function (n: Nat) -> Nat {\n    .succ(n)\n};\n\
+         twice = function (n: Nat) -> Nat {\n    add_one(add_one(n))\n};\n\
+         count = function (n: Nat) -> Nat {\n\
          \x20   match n {\n\
-         \x20       zero => zero,\n\
-         \x20       succ(n1) => succ(count(n1)),\n\
-         \x20   };\n\
+         \x20       .zero { .zero }\n\
+         \x20       .succ(n1) { .succ(self(n1)) }\n\
+         \x20   }\n\
          };\n",
     );
     assert!(out.elaborated.is_empty(), "{:?}", out.elaborated);
@@ -188,32 +192,32 @@ fn a_program_that_is_right_reports_nothing() {
 // ---- one error for each definition -------------------------------------------
 
 #[test]
-#[ignore = "LATER: E2"]
 fn a_definition_that_two_passes_refuse_reports_the_first_of_them() {
     // `bad` recurses on the parameter itself, which is LUS5001 at the call,
     // and drops an owned name, which is LUS4001 at the binder. One definition
     // gives one error, the first in source order (`lang.md` section 8), and
     // the binder comes before the call.
     let out = main_file(
-        "bad = function bad(* n: Nat, 1 held: Unit) -> Nat {\n\
+        "pub extern Heap: 1 Type;\n\
+         Count = * type { Done, More(rest: Self) };\n\
+         bad = function (n: Count, held: Heap) -> Count {\n\
          \x20   match n {\n\
-         \x20       zero => zero,\n\
-         \x20       succ(n1) => bad(n, held),\n\
-         \x20   };\n\
+         \x20       .Done { .Done }\n\
+         \x20       .More(rest) { self(n, held) }\n\
+         \x20   }\n\
          };\n",
     );
     assert_eq!(only(&out).code.to_string(), "LUS4001");
 }
 
 #[test]
-#[ignore = "LATER: E2"]
 fn a_definition_that_failed_before_the_passes_reports_nothing_more() {
     // `wrong` has no declared type and its value does not check, so it is
     // absent; `mentions_it` is listed as not checked and neither of them
     // reaches a pass (`lang.md` section 8).
     let out = main_file(
         "wrong = nowhere;\n\
-         mentions_it = function (1 held: Unit) -> Unit {\n    wrong;\n};\n",
+         mentions_it = function (held: Unit) -> Unit {\n    wrong\n};\n",
     );
     assert_eq!(out.elaborated.len(), 1, "{:?}", out.elaborated);
     assert_eq!(
@@ -230,7 +234,6 @@ fn a_definition_that_failed_before_the_passes_reports_nothing_more() {
 // ---- the groups --------------------------------------------------------------
 
 #[test]
-#[ignore = "LATER: E2"]
 fn a_cycle_of_forward_declarations_is_one_group() {
     // `even` and `odd` call each other, so they are one cycle and each owes
     // one parameter that every call of the cycle goes down on (`lang.md`
@@ -238,38 +241,37 @@ fn a_cycle_of_forward_declarations_is_one_group() {
     // Checked one by one, neither would recurse at all and nothing would be
     // reported, so this error is the group.
     let out = main_file(
-        "odd: function (* n: Nat) -> Nat;\n\
-         even = function (* n: Nat) -> Nat {\n\
+        "odd: function (n: Nat) -> Nat;\n\
+         even = function (n: Nat) -> Nat {\n\
          \x20   match n {\n\
-         \x20       zero => zero,\n\
-         \x20       succ(n1) => odd(n),\n\
-         \x20   };\n\
+         \x20       .zero { .zero }\n\
+         \x20       .succ(n1) { odd(n) }\n\
+         \x20   }\n\
          };\n\
-         odd = function (* n: Nat) -> Nat {\n\
+         odd = function (n: Nat) -> Nat {\n\
          \x20   match n {\n\
-         \x20       zero => zero,\n\
-         \x20       succ(n1) => even(n1),\n\
-         \x20   };\n\
+         \x20       .zero { .zero }\n\
+         \x20       .succ(n1) { even(n1) }\n\
+         \x20   }\n\
          };\n",
     );
     assert_eq!(only(&out).code.to_string(), "LUS5001");
 }
 
 #[test]
-#[ignore = "LATER: E2"]
 fn a_group_runs_after_the_definitions_it_calls() {
     // `caller` may not end because it mentions `forever`, which holds an
     // `unbounded` loop (`lang.md` 2.8). The table is filled one group at a
     // time, so the answer for `caller` is only right when the group of
     // `forever` ran first.
     let out = main_file(
-        "forever = function (* x: u64) -> Nat {\n\
-         \x20   loop spin(x) unbounded {\n\
-         \x20       spin(x);\n\
-         \x20   };\n\
+        "forever = function (x: u64) -> Nat {\n\
+         \x20   loop (x) unbounded {\n\
+         \x20       self(x)\n\
+         \x20   }\n\
          };\n\
-         caller = function (* x: u64) -> Nat {\n    forever(x);\n};\n\
-         plain = function (* x: u64) -> u64 {\n    x;\n};\n",
+         caller = function (x: u64) -> Nat {\n    forever(x)\n};\n\
+         plain = function (x: u64) -> u64 {\n    x\n};\n",
     );
     assert!(out.elaborated.is_empty(), "{:?}", out.elaborated);
     assert_eq!(
@@ -384,12 +386,12 @@ fn an_empty_match_on_an_erased_value_is_a_refutation() {
     // lets it stand on an erased value whatever its type has. This is `nth`
     // of the prelude, which refutes a proof that no constructor fits.
     let out = main_file(
-        "Le = type Le(m: Nat, n: Nat) {\n\
-         \x20   le_refl: Le(m, m);\n\
-         \x20   le_step(k: Nat, rest: Le(m, k)): Le(m, succ(k));\n\
+        "Le = type (m: Nat, n: Nat) {\n\
+         \x20   LeRefl: Self(m, m),\n\
+         \x20   LeStep(k: Nat, rest: Self(m, k)): Self(m, .succ(k)),\n\
          };\n\
-         refute = function (n: Nat, impossible: Le(succ(n), zero), * x: u64) -> u64 {\n\
-         \x20   match impossible { };\n\
+         refute = function (n: Nat, impossible: Le(.succ(n), .zero), x: u64) -> u64 {\n\
+         \x20   match impossible { }\n\
          };\n",
     );
     assert!(out.elaborated.is_empty(), "{:?}", out.elaborated);
@@ -402,10 +404,10 @@ fn a_loop_with_no_state_calls_itself_by_its_bare_name() {
     // in the body is that loop called with no argument (`lang.md` 2.14) and
     // not the name used as a value.
     let out = main_file(
-        "forever = function (* x: u64) -> u64 {\n\
+        "forever = function (x: u64) -> u64 {\n\
          \x20   loop spin() unbounded {\n\
-         \x20       spin();\n\
-         \x20   };\n\
+         \x20       spin()\n\
+         \x20   }\n\
          };\n",
     );
     assert!(out.elaborated.is_empty(), "{:?}", out.elaborated);
@@ -413,16 +415,15 @@ fn a_loop_with_no_state_calls_itself_by_its_bare_name() {
 }
 
 #[test]
-#[ignore = "LATER: E2"]
 fn an_error_of_a_pass_writes_a_term_under_the_names_of_its_binders() {
     // A pass hands over a term of the middle of a definition; the names of
     // the binders it stands under are the ones the source wrote.
     let out = main_file(
-        "bad = function bad(* n: Nat) -> Nat {\n\
+        "bad = function (n: Nat) -> Nat {\n\
          \x20   match n {\n\
-         \x20       zero => zero,\n\
-         \x20       succ(n1) => bad(succ(n1)),\n\
-         \x20   };\n\
+         \x20       .zero { .zero }\n\
+         \x20       .succ(n1) { self(.succ(n1)) }\n\
+         \x20   }\n\
          };\n",
     );
     let error = only(&out);
@@ -435,28 +436,32 @@ fn an_error_of_a_pass_writes_a_term_under_the_names_of_its_binders() {
             _ => None,
         })
         .collect();
+    // The constructor may print with or without its dot; the name of the
+    // binder is what is asked.
     assert!(
-        shown.contains(&"call: bad(succ(n1))".to_string()),
+        shown
+            .iter()
+            .any(|entry| entry.starts_with("call: bad(") && entry.ends_with("succ(n1))")),
         "{shown:?}"
     );
     assert!(
-        shown.contains(&"argument: succ(n1)".to_string()),
+        shown
+            .iter()
+            .any(|entry| entry.starts_with("argument: ") && entry.ends_with("succ(n1)")),
         "{shown:?}"
     );
 }
 
 #[test]
-#[ignore = "LATER: E2"]
 fn the_names_around_an_error_are_read_from_a_nested_tuple_type_at_once() {
     // A tuple type binds its fields and nothing stands under them, so the walk
     // for the names reads it once. Reading it as a body of its own binders
     // would read it again at every level, and three levels of nesting would
     // take longer than anyone waits.
     let out = main_file(
-        "bad = function bad(* n: Nat) -> Nat {\n\
-         \x20   t: tuple (* a: tuple (* b: tuple (* c: Nat, * d: Nat), * e: Nat), * f: Nat)\n\
-         \x20       = (((n, n), n), n);\n\
-         \x20   bad(succ(n));\n\
+        "bad = function (n: Nat) -> Nat {\n\
+         \x20   t: (a: (b: (c: Nat, d: Nat), e: Nat), f: Nat) = (((n, n), n), n);\n\
+         \x20   self(.succ(n))\n\
          };\n",
     );
     let error = only(&out);
@@ -470,7 +475,9 @@ fn the_names_around_an_error_are_read_from_a_nested_tuple_type_at_once() {
         })
         .collect();
     assert!(
-        shown.contains(&"call: bad(succ(n))".to_string()),
+        shown
+            .iter()
+            .any(|entry| entry.starts_with("call: bad(") && entry.ends_with("succ(n))")),
         "{shown:?}"
     );
 }

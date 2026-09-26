@@ -1,8 +1,8 @@
 error[LUS5004]: a type mentions itself where it is not strictly positive
   --> compiler/tests/check/fail/self_in_an_index/main.lus:12:12
    |
-12 |     bad(h: Holds(Bad));   //~ ERROR LUS5004
-   |            ^^^^^^^^^^
+12 |     Bad(h: Holds(Self)),   //~ ERROR LUS5004
+   |            ^^^^^^^^^^^
    = field: h
    = occurrence: Bad
    = rule: in an index of `D`

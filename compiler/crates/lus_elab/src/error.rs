@@ -7,8 +7,9 @@
 use lus_core::conv::Step;
 use lus_core::error::CoreError;
 use lus_core::eval::{Unfolding, close_body, force_at_with};
-use lus_core::ids::{FixId, LetId, Lvl, Mark, MetaId, Name, TermId};
-use lus_core::print::{InferredMarks, PrintOptions, print_open_term_with_marks};
+use lus_core::ids::{Lvl, MetaId, Name, TermId};
+use lus_core::print::print_open_term_hooked;
+use lus_core::print::{Hooks, InferredMarks, PrintOptions, print_open_pair};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::value::Value;
 use lus_diag::codes::{self, Code};
@@ -17,6 +18,7 @@ use lus_diag::span::Loc;
 
 use crate::ctx::Ctx;
 use crate::items::ItemRef;
+use crate::print::ModulePrefixes;
 use crate::session::ModuleId;
 use crate::unify::Mismatch;
 use lus_syntax::intern::Symbol;
@@ -380,26 +382,31 @@ impl Ctx<'_> {
         under: &[Name],
         options: PrintOptions,
     ) -> String {
-        let mut scope: Vec<Name> = names.to_vec();
-        scope.extend_from_slice(under);
+        let scope = scope_of(names, under);
+        let Some(term) = self.written_term(value, &scope) else {
+            return "?".to_string();
+        };
+        self.print_with(term, &scope, options)
+    }
+
+    /// A value as a term, forced as far as a glued call and quoted with every
+    /// call kept as it was written, under `scope`.
+    fn written_term(&mut self, value: &Value, scope: &[Name]) -> Option<TermId> {
         let depth = Lvl(u32::try_from(scope.len()).unwrap_or(u32::MAX));
         let forced = match force_at_with(self.cx(), value.clone(), 0, Unfolding::No) {
             Ok(forced) => forced,
             Err(_) => value.clone(),
         };
-        let Ok(term) = quote(self.cx_mut(), depth, &forced, QuoteMode::Folded) else {
-            return "?".to_string();
-        };
-        self.print_with(term, &scope, options)
+        quote(self.cx_mut(), depth, &forced, QuoteMode::Folded).ok()
     }
 
     /// The two sides of an equation, as the two texts an error shows.
     ///
     /// A type is written as the source would write it: a call leaves its
     /// implicit arguments out and a `match` leaves its motive out
-    /// (`lang.md` 2.3). Two types that differ only there would read the same,
-    /// and an error that shows one text twice tells a reader nothing, so both
-    /// are written again with everything the terms hold.
+    /// (`lang.md` 2.3). When the two would read the same, the first argument
+    /// that differs is written by name on both sides, as the core printer
+    /// does it.
     fn two_sides(
         &mut self,
         left: &Value,
@@ -407,16 +414,37 @@ impl Ctx<'_> {
         names: &[Name],
         under: &[Name],
     ) -> (String, String) {
-        let plain = PrintOptions::default();
-        let found = self.show_under_with(left, names, under, plain);
-        let expected = self.show_under_with(right, names, under, plain);
-        if found != expected {
-            return (found, expected);
-        }
-        let whole = PrintOptions::verbose();
-        (
-            self.show_under_with(left, names, under, whole),
-            self.show_under_with(right, names, under, whole),
+        let scope = scope_of(names, under);
+        let (Some(left), Some(right)) = (
+            self.written_term(left, &scope),
+            self.written_term(right, &scope),
+        ) else {
+            return ("?".to_string(), "?".to_string());
+        };
+        let options = PrintOptions {
+            meta_base: Some(self.meta_base()),
+            ..PrintOptions::default()
+        };
+        let texts = self.name_texts();
+        let text = |name: Name| {
+            texts
+                .get(name.0 as usize)
+                .cloned()
+                .unwrap_or_else(|| "_".to_string())
+        };
+        let modules = ModulePrefixes::new(self);
+        let hooks = Hooks {
+            modules: &modules,
+            ..Hooks::none()
+        };
+        print_open_pair(
+            self.cx().store(),
+            self.cx().signature(),
+            &text,
+            &scope,
+            (left, right),
+            options,
+            hooks,
         )
     }
 
@@ -425,24 +453,46 @@ impl Ctx<'_> {
         self.print_with(term, names, PrintOptions::default())
     }
 
-    /// The same, showing as much as the options ask for.
+    /// The same, showing as much as the options ask for. A definition of
+    /// another module is written behind its module (`lang.md` 2.9).
     ///
     /// An unknown is written with its number counted from the first one of the
     /// definition, unless the caller pinned a base of its own: a hole reported
     /// at the end of a run pins the base of the definition it was found in. So
     /// one and the same error reads the same whatever was elaborated before it.
     pub fn print_with(&self, term: TermId, names: &[Name], options: PrintOptions) -> String {
-        self.print_with_marks(term, names, options, &NoMarks)
+        let modules = ModulePrefixes::new(self);
+        let hooks = Hooks {
+            modules: &modules,
+            ..Hooks::none()
+        };
+        self.print_hooked(term, names, options, hooks)
     }
 
     /// The same, showing what the passes over the core inferred on the binders
-    /// the term carries no mark on. Only a dump asks for that.
+    /// the term carries no mark on. Only a dump asks for that, and a dump
+    /// writes every name bare: it is read one module at a time.
     pub fn print_with_marks(
         &self,
         term: TermId,
         names: &[Name],
         options: PrintOptions,
         marks: &dyn InferredMarks,
+    ) -> String {
+        let hooks = Hooks {
+            marks,
+            ..Hooks::none()
+        };
+        self.print_hooked(term, names, options, hooks)
+    }
+
+    /// A term under the names of a context, with what `hooks` hands over.
+    fn print_hooked(
+        &self,
+        term: TermId,
+        names: &[Name],
+        options: PrintOptions,
+        hooks: Hooks<'_>,
     ) -> String {
         let mut options = options;
         if options.meta_base.is_none() {
@@ -455,16 +505,24 @@ impl Ctx<'_> {
                 .cloned()
                 .unwrap_or_else(|| "_".to_string())
         };
-        print_open_term_with_marks(
+        print_open_term_hooked(
             self.cx().store(),
             self.cx().signature(),
             &text,
             names,
             term,
             options,
-            marks,
+            hooks,
         )
     }
+}
+
+/// The names of a context and of the binders a value stands under inside it,
+/// outermost first.
+fn scope_of(names: &[Name], under: &[Name]) -> Vec<Name> {
+    let mut scope: Vec<Name> = names.to_vec();
+    scope.extend_from_slice(under);
+    scope
 }
 
 /// One candidate measure of `decreases _` and the hole that ruled it out
@@ -540,19 +598,6 @@ pub fn cannot_infer_measure(loc: Loc, tried: &[RuledOut]) -> ElabError {
         "write the measure after `decreases`, or say `unbounded`",
     );
     ElabError::of(made)
-}
-
-/// What a caller that ran no pass knows about the inferred marks: nothing.
-struct NoMarks;
-
-impl InferredMarks for NoMarks {
-    fn let_mark(&self, _id: LetId) -> Option<Mark> {
-        None
-    }
-
-    fn loop_marks(&self, _id: FixId) -> Option<&[Mark]> {
-        None
-    }
 }
 
 /// LUS9002 for a term that is too deep, LUS9003 for anything else the core

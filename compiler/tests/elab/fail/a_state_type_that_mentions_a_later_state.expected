@@ -1,8 +1,8 @@
 error[LUS1004]: unknown name: `lower` is not a name in scope
  --> compiler/tests/elab/fail/a_state_type_that_mentions_a_later_state/main.lus:8:26
   |
-8 |         lower_ok: Le(nat(lower), nat(n)) = _,   //~ ERROR LUS1004
+8 |         lower_ok: Le(nat(lower), nat(n)),   //~ ERROR LUS1004
   |                          ^^^^^
   = name: lower
-  = where: main
+  = where: case.main
 1 error

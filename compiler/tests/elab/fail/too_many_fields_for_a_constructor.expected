@@ -1,8 +1,8 @@
 error[LUS2008]: wrong number of arguments: this constructor takes 1 argument and got 2
  --> compiler/tests/elab/fail/too_many_fields_for_a_constructor/main.lus:5:12
   |
-5 | bad: Nat = succ(zero, zero);   //~ ERROR LUS2008
-  |            ^^^^^^^^^^^^^^^^
+5 | bad: Nat = .Succ(.Zero, .Zero);   //~ ERROR LUS2008
+  |            ^^^^^^^^^^^^^^^^^^^
   = parameters: pred
   = found: 2
 1 error

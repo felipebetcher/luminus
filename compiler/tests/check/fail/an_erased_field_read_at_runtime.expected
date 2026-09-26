@@ -1,7 +1,7 @@
-error[LUS4001]: usage of `name` does not match its binder: `r.spec` is used once, and its binder says `0`
+error[LUS4001]: usage of `name` does not match its type: `r.spec` is used once, and its binder says `0`
   --> compiler/tests/check/fail/an_erased_field_read_at_runtime/main.lus:10:5
    |
-10 |     r.spec;   //~ ERROR LUS4001
+10 |     r.spec   //~ ERROR LUS4001
    |     ^^^^^^
    = path: r.spec
    = mark: 0

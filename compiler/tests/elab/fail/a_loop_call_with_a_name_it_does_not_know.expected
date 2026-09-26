@@ -1,8 +1,8 @@
-error[LUS2009]: no implicit parameter of that name: `fuel` is no implicit parameter of this call of a `loop`
- --> compiler/tests/elab/fail/a_loop_call_with_a_name_it_does_not_know/main.lus:8:17
+error[LUS2009]: no binder of that name: `fuel` is not a binder of this call of the loop
+ --> compiler/tests/elab/fail/a_loop_call_with_a_name_it_does_not_know/main.lus:7:17
   |
-8 |         spin(n, fuel: n);   //~ ERROR LUS2009
+7 |         self(n, fuel = n)   //~ ERROR LUS2009
   |                 ^^^^
   = name: fuel
-  = implicit: 
+  = binders: n
 1 error

@@ -1,8 +1,8 @@
 error[LUS2008]: wrong number of arguments: this call takes 2 arguments and got 3
  --> compiler/tests/elab/fail/too_many_arguments_for_a_function/main.lus:5:12
   |
-5 | bad: Nat = add(zero, zero, zero);   //~ ERROR LUS2008
-  |            ^^^^^^^^^^^^^^^^^^^^^
+5 | bad: Nat = add(.Zero, .Zero, .Zero);   //~ ERROR LUS2008
+  |            ^^^^^^^^^^^^^^^^^^^^^^^^
   = parameters: a, b
   = found: 3
 1 error

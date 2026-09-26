@@ -1,7 +1,7 @@
 error[LUS2002]: cannot infer: a literal takes its type from where it is used
- --> compiler/tests/elab/fail/a_state_variable_that_is_a_bare_literal/main.lus:8:26
+ --> compiler/tests/elab/fail/a_state_variable_that_is_a_bare_literal/main.lus:8:22
   |
-8 |     loop spin(n, index = 0) unbounded {   //~ ERROR LUS2002
-  |                          ^
+8 |     loop (n, index = 0) unbounded {   //~ ERROR LUS2002
+  |                      ^
   = reason: a literal takes its type from where it is used
 1 error

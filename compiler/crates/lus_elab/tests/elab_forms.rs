@@ -469,7 +469,6 @@ fn a_lambda_binds_an_implicit_parameter_by_name() {
 }
 
 #[test]
-#[ignore = "LATER: E2"]
 fn a_lambda_given_to_a_function_that_takes_a_function_is_checked_against_it() {
     let out = forms(
         "pub g = function (a: u64) -> u64 { apply(f = function (a) { twice(a, b = a) }, a) };\n",
@@ -478,12 +477,12 @@ fn a_lambda_given_to_a_function_that_takes_a_function_is_checked_against_it() {
     assert_eq!(
         out.dump,
         "g : function (a: u64) -> u64\n\
-         g = function (a: u64) { apply(function (a: u64) { twice(a, a); }, a); }\n"
+         roles g(a named)\n\
+         g = function (a: u64) { apply(function (a'1: u64) { twice(a'1, a'1); }, a); }\n"
     );
 }
 
 #[test]
-#[ignore = "LATER: E2"]
 fn a_lambda_given_to_a_function_whose_type_is_still_open_is_checked_once_it_is_fixed() {
     // `lift` has an implicit `T`, which the argument `x` fixes. The lambda
     // is checked after that, as required by application checking (lang.md 2.3).
@@ -492,7 +491,8 @@ fn a_lambda_given_to_a_function_whose_type_is_still_open_is_checked_once_it_is_f
     assert_eq!(
         out.dump,
         "g : function (x: u64) -> u64\n\
-         g = function (x: u64) { lift(u64, function (x: u64) { x; }, x); }\n"
+         roles g(x named)\n\
+         g = function (x: u64) { lift(u64, function (x'1: u64) { x'1; }, x); }\n"
     );
 }
 
@@ -642,17 +642,18 @@ fn a_local_function_that_is_not_unbounded_is_transparent() {
 }
 
 #[test]
-#[ignore = "LATER: E2"]
 fn a_local_function_may_stand_where_a_function_type_is_expected() {
     let out = forms(
         "pub g = function (x: u64) -> u64 {\n\
-         \x20   apply(f = function f(a: u64) -> u64 { twice(a, b = a) }, a = x)\n\
+         \x20   apply(f = function (a: u64) -> u64 { twice(a, b = a) }, a = x)\n\
          };\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
+    // A function with a declared type that never names itself has nothing
+    // to recurse on, so it is the same value as a lambda (`lang.md` 2.5).
     assert!(
         out.dump
-            .contains("apply(function f(a: u64) -> u64 { twice(a, a); }, x)"),
+            .contains("apply(function (a: u64) { twice(a, a); }, x)"),
         "{}",
         out.dump
     );

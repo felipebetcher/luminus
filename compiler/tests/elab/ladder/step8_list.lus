@@ -58,7 +58,7 @@ pub trans = function (T: Type, a: T, b: T, c: T, ab: Eq(a, b), bc: Eq(b, c)) -> 
 pub cong = function (
     A: Type,
     B: Type,
-    f: function (x: A) -> B,
+    f: 0 function (x: A) -> B,
     a: A,
     b: A,
     eq: Eq(a, b),
@@ -73,8 +73,8 @@ pub cong = function (
 // runtime code. It compiles to `value`.
 pub cast = function (
     T: Type,
-    from: T,
-    to: T,
+    from: 0 T,
+    to: 0 T,
     Family: function (x: T) -> Type,
     value: Family(from),
     eq: Eq(from, to),
@@ -263,7 +263,7 @@ pub sub_succ = function (len: Nat, cap: Nat, has_room: Lt(len, cap))
 // `fuel: Acc(less, measure)` and calls itself with `fuel.below(smaller)`
 // recurses structurally on `fuel`, which is the only recursion the core knows
 // (lang.md 2.8). When no parameter goes down structurally, the checker infers
-// the measure and adds such a fuel itself (lang.md 2.8). Acc has one
+// the measure and adds such a fuel itself (lang.md 2.14). Acc has one
 // constructor and only erased fields, so runtime code may take it apart, and
 // nothing of it reaches the binary.
 
@@ -523,15 +523,15 @@ pub length_take = function (
     T: Type,
     items: List(T),
     count: Nat,
-    in_bounds: Lt(count, length(items)),
+    fits: Le(count, length(items)),
 ) -> Eq(length(take(count, items)), count) {
     match count {
         .Zero { .Refl }
         .Succ(count1) {
             match items {
-                .Nil { match in_bounds { } }
+                .Nil { match fits { } }
                 .Cons(_, tail) {
-                    cong(function (n) { .Succ(n) }, self(tail, lt_pred(_, _, in_bounds)))
+                    cong(function (n) { .Succ(n) }, self(tail, le_pred_both(fits)))
                 }
             }
         }
@@ -684,7 +684,7 @@ pub drop_past = function (T: Type, list: List(T), n: Nat, item: T, past: Le(leng
 //
 // cell_at and update read and write one cell of a content. Both are total: out
 // of range cell_at is .Uninit and update changes nothing. The checker reduces
-// them in types and proofs with the steps of lang.md 2.10, and the lemmas after
+// them in types and proofs with the steps of lang.md 3.1, and the lemmas after
 // them are those steps, each with its conditions as hypotheses.
 
 // An abstract place: the hidden identity of an allocation or of a lent cell.

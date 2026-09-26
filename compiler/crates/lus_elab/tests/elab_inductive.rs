@@ -734,7 +734,6 @@ fn the_dump_of_the_types_of_the_prelude_is_pinned() {
 }
 
 #[test]
-#[ignore = "LATER: E2"]
 fn the_dump_of_constructors_is_pinned() {
     let out = main(
         "pub one: Nat = .Succ(.Zero);\n\

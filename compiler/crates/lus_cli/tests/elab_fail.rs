@@ -48,7 +48,6 @@ const LATER: &[&str] = &[
     "a_comparison_where_a_number_is_expected",             // E1b
     "a_constructor_against_an_unknown",                    // E3a
     "a_constructor_applied_with_no_expected_type",         // E3a
-    "a_constructor_before_a_local",                        // E2
     "a_constructor_of_another_type",                       // E3a
     "a_constructor_with_no_branch",                        // E3a
     "a_constructor_with_no_expected_type",                 // E3a
@@ -56,22 +55,14 @@ const LATER: &[&str] = &[
     "a_division_by_a_number_that_is_not_two",              // E1b
     "a_division_by_a_variable",                            // E1b
     "a_field_of_a_cell_that_no_longer_fits",               // ME1b
-    "a_field_on_a_type_that_refines_an_index",             // E2
+    "a_field_on_a_type_that_refines_an_index",             // E3a
     "a_field_on_a_type_with_two_constructors",             // E3a
-    "a_hole_that_nothing_fixes",                           // E2
-    "a_lambda_where_another_type_is_expected",             // E2
-    "a_lambda_with_no_expected_type",                      // E2
-    "a_local_before_a_definition",                         // E2
     "a_local_type_that_captures",                          // E1a
-    "a_loop_call_with_a_name_it_does_not_know",            // E2
-    "a_loop_call_with_a_state_of_another_type",            // E2
     "a_loop_whose_type_nothing_says",                      // E4
     "a_match_on_a_function",                               // E3a
     "a_match_on_an_axiom_type",                            // E3a
     "a_match_on_an_extern_type",                           // E3a
     "a_name_of_a_module_that_is_not_pub",                  // M1
-    "a_named_argument_before_a_positional_one",            // E2
-    "a_number_against_an_unknown",                         // E2
     "a_number_where_another_type_is_expected",             // E1a
     "a_number_with_no_expected_type",                      // E1a
     "a_rebind_of_a_field_of_a_definition",                 // ME1a
@@ -79,9 +70,6 @@ const LATER: &[&str] = &[
     "a_rebind_of_a_field_of_a_type_with_two_constructors", // ME1a
     "a_rebind_of_a_field_that_does_not_exist",             // ME1a
     "a_second_branch_for_one_constructor",                 // E3a
-    "a_self_call_with_an_argument_of_another_type",        // E2
-    "a_state_type_that_mentions_a_later_state",            // E2
-    "a_state_variable_that_is_a_bare_literal",             // E2
     "a_string_where_a_number_is_expected",                 // ME1a
     "a_string_with_no_effects_module",                     // ME1a
     "a_sum_where_a_nat_is_expected",                       // E1b
@@ -90,39 +78,21 @@ const LATER: &[&str] = &[
     "a_type_that_is_its_own_type",                         // E1b
     "a_type_with_no_parameters_called",                    // E1a
     "a_u64_literal_that_does_not_fit",                     // E1a
-    "a_value_that_is_not_a_function",                      // E2
     "a_whole_record_after_a_rebind_that_others_depend_on", // ME1b
-    "an_argument_after_a_result_type_with_an_unknown",     // E2
-    "an_equation_that_only_waits",                         // E2
-    "an_implicit_name_given_twice",                        // E2
-    "an_implicit_name_that_does_not_exist",                // E2
+    "an_equation_that_only_waits",                         // E3a
     "an_operand_that_is_a_nat",                            // E1b
     "an_operator_in_a_type",                               // E1b
     "an_operator_in_an_erased_argument",                   // E1b
     "an_operator_in_the_type_of_a_binding",                // E1b
     "an_unknown_name_in_an_expression",                    // E1a
     "an_unknown_name_of_a_module",                         // M1
-    "implicit_that_nothing_fixes",                         // E2
     "mismatch_in_a_branch_body",                           // E3a
     "mismatch_in_a_declared_binding",                      // E1a
     "mismatch_in_a_result",                                // E1a
-    "mismatch_in_an_argument",                             // E2
-    "mismatch_in_an_index",                                // E2
-    "mismatch_of_a_constructor_index",                     // E2
-    "no_such_field_on_a_record",                           // E2
+    "mismatch_of_a_constructor_index",                     // E3a
     "no_such_field_on_a_tuple",                            // E1b
     "one_error_for_each_definition",                       // E1a
-    "the_first_error_of_a_definition",                     // E2
-    "the_name_of_an_explicit_parameter",                   // E2
-    "the_result_type_before_the_arguments",                // E2
-    "too_few_arguments_for_a_function",                    // E2
-    "too_few_fields_for_a_constructor",                    // E2
-    "too_few_parameters_for_a_lambda",                     // E2
-    "too_few_state_arguments_for_a_loop",                  // E2
-    "too_many_arguments_for_a_function",                   // E2
-    "too_many_fields_for_a_constructor",                   // E2
     "too_many_fields_for_a_tuple",                         // E1b
-    "too_many_parameters_for_a_lambda",                    // E2
 ];
 
 #[test]

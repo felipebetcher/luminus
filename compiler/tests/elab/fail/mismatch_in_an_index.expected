@@ -1,13 +1,13 @@
 error[LUS2001]: type mismatch: expected `Le(0, 0)`, found `Le(0, 1)`
- --> compiler/tests/elab/fail/mismatch_in_an_index/main.lus:8:23
+ --> compiler/tests/elab/fail/mismatch_in_an_index/main.lus:8:25
   |
-8 | bad: Le(zero, zero) = step;   //~ ERROR LUS2001
-  |                       ^^^^
+8 | bad: Le(.Zero, .Zero) = step;   //~ ERROR LUS2001
+  |                         ^^^^
   = expected: Le(0, 0)
   = found: Le(0, 1)
   = difference: at = argument 1, expected = 0, found = 1
-note: the equation section 3.4 could not prove: `Eq(Nat, 1, 0)`
- --> compiler/tests/elab/fail/mismatch_in_an_index/main.lus:8:23
-note: this hole has to prove `Eq(Nat, 1, 0)`, which is false as it stands
- --> compiler/tests/elab/fail/mismatch_in_an_index/main.lus:8:23
+note: the equation section 3.4 could not prove: `Eq(1, 0)`
+ --> compiler/tests/elab/fail/mismatch_in_an_index/main.lus:8:25
+note: this hole has to prove `Eq(1, 0)`, which is false as it stands
+ --> compiler/tests/elab/fail/mismatch_in_an_index/main.lus:8:25
 1 error

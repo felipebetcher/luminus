@@ -1,7 +1,7 @@
 error[LUS2010]: a value that is not a function is called: this is not a function: its type is `Nat`
  --> compiler/tests/elab/fail/a_value_that_is_not_a_function/main.lus:7:12
   |
-7 | bad: Nat = count(zero);   //~ ERROR LUS2010
+7 | bad: Nat = count(.Zero);   //~ ERROR LUS2010
   |            ^^^^^
   = type: Nat
 1 error

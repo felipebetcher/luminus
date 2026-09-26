@@ -1,9 +1,9 @@
-error[LUS2011]: a value has no such field: this value has no field `content`: its type is `Many(Nat)`
- --> compiler/tests/elab/fail/no_such_field_on_a_record/main.lus:8:19
-  |
-8 | bad: Nat = holder.content;   //~ ERROR LUS2011
-  |                   ^^^^^^^
-  = name: content
-  = type: Many(Nat)
-  = fields: value
+error[LUS2011]: a value has no such field: this value has no field `content`: its type is `Holder(Nat)`
+  --> compiler/tests/elab/fail/no_such_field_on_a_record/main.lus:11:19
+   |
+11 | bad: Nat = holder.content;   //~ ERROR LUS2011
+   |                   ^^^^^^^
+   = name: content
+   = type: Holder(Nat)
+   = fields: value
 1 error

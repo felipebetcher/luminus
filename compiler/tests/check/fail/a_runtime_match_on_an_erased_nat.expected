@@ -1,7 +1,7 @@
 error[LUS4003]: a runtime match on an erased value
- --> compiler/tests/check/fail/a_runtime_match_on_an_erased_nat/main.lus:9:5
+ --> compiler/tests/check/fail/a_runtime_match_on_an_erased_nat/main.lus:8:5
   |
-9 |     match n {   //~ ERROR LUS4003
+8 |     match n {   //~ ERROR LUS4003
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = value: n
   = type: Nat

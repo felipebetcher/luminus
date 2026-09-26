@@ -1,17 +1,16 @@
-error[LUS2004]: ambiguous constructor: `nil` is a constructor of `List`, and nothing here says which type is expected
+error[LUS2001]: type mismatch: expected `u64`, found `Type`
   --> compiler/tests/check/fail/a_caller_of_a_function_whose_body_failed/main.lus:10:5
    |
-10 |     nil;   //~ ERROR LUS2004
-   |     ^^^
-   = name: nil
-   = types: List
-note: declare the type of the binding, or give the argument by name
-  --> compiler/tests/check/fail/a_caller_of_a_function_whose_body_failed/main.lus:10:5
+10 |     Unit   //~ ERROR LUS2001
+   |     ^^^^
+   = expected: u64
+   = found: Type
+   = difference: at = the whole type, expected = u64, found = Type
 
 error[LUS2001]: type mismatch: expected `Nat`, found `u64`
   --> compiler/tests/check/fail/a_caller_of_a_function_whose_body_failed/main.lus:14:5
    |
-14 |     broken(n);   //~ ERROR LUS2001
+14 |     broken(n)   //~ ERROR LUS2001
    |     ^^^^^^^^^
    = expected: Nat
    = found: u64

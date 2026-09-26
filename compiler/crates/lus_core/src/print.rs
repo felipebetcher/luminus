@@ -10,6 +10,13 @@
 //! A binder prints as the source writes it: `name: 0 T`, `name: 1 T`,
 //! `name: const T`, `name: T = default` (`lang.md` 1.2 and 2.3).
 //!
+//! A call writes what its source writes (`lang.md` 2.3): a named argument as
+//! `name = e`, or `name` when it is the variable of that name; an implicit
+//! argument left out; a defaulted one left out when it is the default, and
+//! every later one written by name once one is left out. A definition of
+//! another module is written behind its module, `vec.Vec`, when the caller
+//! hands over [`ModulePaths`] (`lang.md` 2.9).
+//!
 //! A fourth is written only when a caller hands over [`InferredMarks`]: the
 //! marks a body carries no mark for, those of a binding and of the state of a
 //! loop (`lang.md` 1.2). They are written where the source writes none, and
@@ -23,7 +30,8 @@ use crate::ids::{Class, CtorId, FixId, GlobalId, Ix, LetId, Mark, MatchId, MetaI
 use crate::ids::{TelescopeId, TermId, TypeConId};
 use crate::signature::Signature;
 use crate::store::TermStore;
-use crate::term::{Binder, BranchData, FixKind, MatchData, PiClass, Range, Term, Unfold, Written};
+use crate::term::Written;
+use crate::term::{Binder, BranchData, FixKind, MatchData, PiClass, Range, Role, Term, Unfold};
 
 /// What the printer shows beyond the plain surface form.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -68,6 +76,50 @@ pub trait InferredMarks {
 
 /// What a caller that ran no pass knows: nothing.
 struct NothingInferred;
+
+/// The module a definition of another module is written behind (`lang.md`
+/// 2.9). The core knows no module, so the caller says.
+pub trait ModulePaths {
+    /// The path written in front of a global, `vec` in `vec.push`, or
+    /// nothing when the global is written bare.
+    fn of_global(&self, id: GlobalId) -> Option<String>;
+
+    /// The same for a type former, `vec` in `vec.Vec`.
+    fn of_type_con(&self, id: TypeConId) -> Option<String>;
+}
+
+/// What a caller that knows no module says: every name is written bare.
+struct NoModules;
+
+impl ModulePaths for NoModules {
+    fn of_global(&self, _id: GlobalId) -> Option<String> {
+        None
+    }
+
+    fn of_type_con(&self, _id: TypeConId) -> Option<String> {
+        None
+    }
+}
+
+/// What a caller hands the printer beyond the term: the marks a pass
+/// inferred, and the module each definition is written behind.
+#[derive(Clone, Copy)]
+pub struct Hooks<'a> {
+    /// The marks of the binders the term carries no mark on.
+    pub marks: &'a dyn InferredMarks,
+    /// The module path of a definition of another module.
+    pub modules: &'a dyn ModulePaths,
+}
+
+impl Hooks<'static> {
+    /// No inferred mark, and every name bare.
+    pub fn none() -> Self {
+        Hooks {
+            marks: &NothingInferred,
+            modules: &NoModules,
+        }
+    }
+}
 
 impl InferredMarks for NothingInferred {
     fn let_mark(&self, _id: LetId) -> Option<Mark> {
@@ -166,32 +218,75 @@ pub fn print_open_term_with_marks(
     options: PrintOptions,
     marks: &dyn InferredMarks,
 ) -> String {
-    let mut printer = Printer {
-        store,
-        signature,
-        names,
-        options,
+    let hooks = Hooks {
         marks,
-        scope: Vec::new(),
-        out: String::new(),
+        modules: &NoModules,
     };
-    // The whole scope is known before the walk, so it is read from the inside
-    // out and the name goes to the entry that the source would reach. Inside
-    // the term the printer cannot do this: it writes a binder before it meets
-    // what hides it, so there the inner one takes the mark.
-    let mut texts: Vec<String> = Vec::with_capacity(scope.len());
-    for name in scope.iter().rev() {
-        let text = free_text(&names(*name), &texts);
-        texts.push(text);
-    }
-    texts.reverse();
-    for text in texts {
-        // A context variable is not a binder of the term, so nothing is known
-        // about its parameters: a call of it shows every argument.
-        printer.scope.push(Entry::plain(text, None));
-    }
+    print_open_term_hooked(store, signature, names, scope, term, options, hooks)
+}
+
+/// The same, with everything the caller hands over in `hooks`.
+pub fn print_open_term_hooked(
+    store: &TermStore,
+    signature: &Signature,
+    names: &dyn Fn(Name) -> String,
+    scope: &[Name],
+    term: TermId,
+    options: PrintOptions,
+    hooks: Hooks<'_>,
+) -> String {
+    let mut printer = Printer::new(store, signature, names, options, hooks, scope);
     printer.term(term, Place::Top, 0);
     printer.out
+}
+
+/// The two sides of a mismatch, `left` and `right`, as an error writes them
+/// (`lang.md` 2.3). Each is written as the source writes it. When the two
+/// would read the same, the first argument where they differ that a call
+/// leaves out is written by name on both sides, and nothing else:
+/// `Vec(items, T = u64)` and `Vec(items, T = Str)`. When there is no such
+/// argument, both are written with everything the terms hold.
+pub fn print_open_pair(
+    store: &TermStore,
+    signature: &Signature,
+    names: &dyn Fn(Name) -> String,
+    scope: &[Name],
+    (left, right): (TermId, TermId),
+    options: PrintOptions,
+    hooks: Hooks<'_>,
+) -> (String, String) {
+    let side = |term: TermId, reveal: Vec<(TermId, usize)>, options: PrintOptions| {
+        let mut printer = Printer::new(store, signature, names, options, hooks, scope);
+        printer.reveal = reveal;
+        printer.term(term, Place::Top, 0);
+        printer.out
+    };
+    let found = (
+        side(left, Vec::new(), options),
+        side(right, Vec::new(), options),
+    );
+    if found.0 != found.1 || options.implicits {
+        return found;
+    }
+    let mut walker = Printer::new(store, signature, names, options, hooks, scope);
+    if let Some((at_left, at_right, position)) = walker.first_hidden_difference(left, right, 0) {
+        let revealed = (
+            side(left, vec![(at_left, position)], options),
+            side(right, vec![(at_right, position)], options),
+        );
+        if revealed.0 != revealed.1 {
+            return revealed;
+        }
+    }
+    let whole = PrintOptions {
+        implicits: true,
+        motives: true,
+        ..options
+    };
+    (
+        side(left, Vec::new(), whole),
+        side(right, Vec::new(), whole),
+    )
 }
 
 /// Where a term stands, which decides whether it needs parentheses.
@@ -204,10 +299,14 @@ enum Place {
     Head,
 }
 
+/// How many renamings the printer follows from one name to what it renames.
+const MAX_RENAMINGS: u32 = 64;
+
 /// What a term that is nested past `MAX_DEPTH` prints as.
 const TOO_DEEP: &str = "...";
 
 /// One binder in scope.
+#[derive(Clone)]
 struct Entry {
     /// What it is written as, once the shadowing rule has had its say.
     text: String,
@@ -224,6 +323,58 @@ impl Entry {
     }
 }
 
+/// How a call writes one parameter (`lang.md` 2.3): its role, its name, and
+/// its default when it has one.
+#[derive(Clone, Copy)]
+struct Slot {
+    role: Role,
+    name: Name,
+    default: Option<TermId>,
+}
+
+impl Slot {
+    fn of(binder: &Binder) -> Slot {
+        // A binder made with `Binder::new` takes its role from `implicit`,
+        // so the two agree; the flag is read too so that an implicit binder
+        // is left out whatever made it.
+        let role = if binder.implicit && binder.role == Role::Positional {
+            Role::Implicit
+        } else {
+            binder.role
+        };
+        Slot {
+            role,
+            name: binder.name,
+            default: binder.default,
+        }
+    }
+
+    /// A parameter of a constructor's own type, which a call never writes.
+    fn hidden(binder: &Binder) -> Slot {
+        Slot {
+            role: Role::Implicit,
+            name: binder.name,
+            default: None,
+        }
+    }
+}
+
+/// How one argument of a call is written.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Shown {
+    /// Left out.
+    Hidden,
+    /// Written by its value, in its place.
+    ByValue,
+    /// Written `name = e`, or `name` when the value is the variable of that
+    /// name, in its place: a named binder of a runtime callee.
+    ByName(Name),
+    /// Written `name = e` after the entries written in their place: an
+    /// implicit or defaulted binder that is written, or one after a default
+    /// left out (`lang.md` 2.3).
+    After(Name),
+}
+
 struct Printer<'a> {
     store: &'a TermStore,
     signature: &'a Signature,
@@ -231,13 +382,82 @@ struct Printer<'a> {
     options: PrintOptions,
     /// What a pass inferred for the binders the term carries no mark on.
     marks: &'a dyn InferredMarks,
+    /// The module path a definition of another module is written behind.
+    modules: &'a dyn ModulePaths,
+    /// The arguments to write by name although a call leaves them out: the
+    /// call, and the place of the argument in it. A mismatch whose two sides
+    /// would read the same shows the first one that differs.
+    reveal: Vec<(TermId, usize)>,
     /// Each binder in scope, the outermost first. A de Bruijn index counts
     /// back from the end.
     scope: Vec<Entry>,
     out: String,
 }
 
-impl Printer<'_> {
+impl<'a> Printer<'a> {
+    /// A printer whose scope is the context `scope`, outermost first.
+    fn new(
+        store: &'a TermStore,
+        signature: &'a Signature,
+        names: &'a dyn Fn(Name) -> String,
+        options: PrintOptions,
+        hooks: Hooks<'a>,
+        scope: &[Name],
+    ) -> Self {
+        let mut printer = Printer {
+            store,
+            signature,
+            names,
+            options,
+            marks: hooks.marks,
+            modules: hooks.modules,
+            reveal: Vec::new(),
+            scope: Vec::new(),
+            out: String::new(),
+        };
+        // The whole scope is known before the walk, so it is read from the
+        // inside out and the name goes to the entry that the source would
+        // reach. Inside the term the printer cannot do this: it writes a
+        // binder before it meets what hides it, so there the inner one takes
+        // the mark.
+        let mut texts: Vec<String> = Vec::with_capacity(scope.len());
+        for name in scope.iter().rev() {
+            let text = free_text(&names(*name), &texts);
+            texts.push(text);
+        }
+        texts.reverse();
+        for text in texts {
+            // A context variable is not a binder of the term, so nothing is
+            // known about its parameters: a call of it shows every argument.
+            printer.scope.push(Entry::plain(text, None));
+        }
+        printer
+    }
+
+    /// A printer with other options, another scope and nothing to reveal,
+    /// for a text that is compared and never written.
+    fn aside(&self, options: PrintOptions, scope: Vec<Entry>) -> Printer<'a> {
+        Printer {
+            store: self.store,
+            signature: self.signature,
+            names: self.names,
+            options,
+            marks: self.marks,
+            modules: self.modules,
+            reveal: Vec::new(),
+            scope,
+            out: String::new(),
+        }
+    }
+
+    /// `id` written on its own under the current scope, without touching
+    /// what is written so far.
+    fn text_of(&mut self, id: TermId, depth: u32) -> String {
+        let around = std::mem::take(&mut self.out);
+        self.term(id, Place::Top, depth);
+        std::mem::replace(&mut self.out, around)
+    }
+
     // ---- terms -------------------------------------------------------------
 
     fn term(&mut self, id: TermId, place: Place, depth: u32) {
@@ -262,13 +482,13 @@ impl Printer<'_> {
         if wrap {
             self.out.push('(');
         }
-        self.node(term, depth);
+        self.node(id, term, depth);
         if wrap {
             self.out.push(')');
         }
     }
 
-    fn node(&mut self, term: Term, depth: u32) {
+    fn node(&mut self, id: TermId, term: Term, depth: u32) {
         let next = depth.saturating_add(1);
         match term {
             Term::Var(ix) => self.variable(ix),
@@ -306,7 +526,7 @@ impl Printer<'_> {
                 self.out.push_str("; }");
                 self.unbind(bound);
             }
-            Term::App(fun, args) => self.call(fun, args, next),
+            Term::App(fun, args) => self.call(id, fun, args, next),
             Term::Let(id) => self.binding(id, next),
             Term::TupleTy(telescope, class) => self.tuple_ty(telescope, class, next),
             Term::Tuple(ty, fields) => self.tuple(ty, fields, next),
@@ -356,9 +576,9 @@ impl Printer<'_> {
         }
     }
 
-    /// A call. Arguments a caller would leave out are left out too, unless the
-    /// options ask for them (`lang.md` 2.3).
-    fn call(&mut self, fun: TermId, args: Range<TermId>, depth: u32) {
+    /// A call, written as its source writes it (`lang.md` 2.3), or with every
+    /// argument in its place when the options ask for the implicit ones.
+    fn call(&mut self, id: TermId, fun: TermId, args: Range<TermId>, depth: u32) {
         // A decided hole is applied to the context it stood in, which its
         // goal already holds, so it prints as the `_` the source wrote and
         // nothing else.
@@ -367,54 +587,152 @@ impl Printer<'_> {
             return;
         }
         self.term(fun, Place::Head, depth);
-        let hidden = self.hidden_arguments(fun);
-        let shown: Vec<TermId> = self
-            .store
-            .terms(args)
+        let args = self.store.terms(args).to_vec();
+        let texts: Vec<String> = args.iter().map(|arg| self.text_of(*arg, depth)).collect();
+        let shown = self.shown(id, fun, &texts);
+        // The entries written in their place come first, then the ones
+        // written by name after them, each group in the order of the
+        // declaration (`lang.md` 2.3).
+        let in_place = |how: &Shown| matches!(how, Shown::ByValue | Shown::ByName(_));
+        let after = |how: &Shown| matches!(how, Shown::After(_));
+        let paired: Vec<(Shown, &String)> = shown.iter().copied().zip(&texts).collect();
+        let written: Vec<(Shown, &String)> = paired
             .iter()
-            .enumerate()
-            .filter(|(position, _)| {
-                self.options.implicits || !hidden.get(*position).copied().unwrap_or(false)
-            })
-            .map(|(_, argument)| *argument)
+            .filter(|(how, _)| in_place(how))
+            .chain(paired.iter().filter(|(how, _)| after(how)))
+            .copied()
             .collect();
         // A constructor with nothing left to write is written bare, and so is
         // a type former with no parameters. A function with no explicit
         // parameters keeps its empty parentheses (`lang.md` 2.3).
         let bare = matches!(self.store.term(fun), Some(Term::Ctor(_) | Term::TypeCon(_)));
-        if shown.is_empty() && bare {
+        if written.is_empty() && bare {
             return;
         }
         self.out.push('(');
-        for (position, argument) in shown.into_iter().enumerate() {
+        for (position, (how, text)) in written.into_iter().enumerate() {
             if position > 0 {
                 self.out.push_str(", ");
             }
-            self.term(argument, Place::Top, depth);
+            match how {
+                Shown::ByName(name) => {
+                    let name = (self.names)(name);
+                    // The pun: a named argument that is the variable of its
+                    // own name is written as that name alone.
+                    if *text != name {
+                        let _ = write!(self.out, "{name} = ");
+                    }
+                }
+                // An implicit binder has no pun: `k = k` is how it takes the
+                // variable of its own name.
+                Shown::After(name) => {
+                    let _ = write!(self.out, "{} = ", (self.names)(name));
+                }
+                Shown::ByValue | Shown::Hidden => {}
+            }
+            self.out.push_str(text);
         }
         self.out.push(')');
     }
 
-    /// For each argument of a call of `fun`, whether the source leaves it out.
-    /// An unknown callee hides nothing.
-    fn hidden_arguments(&self, fun: TermId) -> Vec<bool> {
+    /// How each argument of the call `id` of `fun` is written, given the text
+    /// of each argument.
+    fn shown(&self, id: TermId, fun: TermId, texts: &[String]) -> Vec<Shown> {
+        if self.options.implicits {
+            return vec![Shown::ByValue; texts.len()];
+        }
+        let slots = self.slots(fun);
+        // A runtime callee names its runtime binders, and an entry written
+        // after them is written by name too (`lang.md` 2.3).
+        let runtime = slots.iter().any(|slot| slot.role == Role::Named);
+        // Once a defaulted binder is left out, every later one is written by
+        // name.
+        let mut left_out = false;
+        let mut shown = Vec::with_capacity(texts.len());
+        for (position, text) in texts.iter().enumerate() {
+            let revealed = self.reveal.contains(&(id, position));
+            let Some(slot) = slots.get(position) else {
+                shown.push(Shown::ByValue);
+                continue;
+            };
+            let how = match slot.role {
+                Role::Named => Shown::ByName(slot.name),
+                Role::Positional if left_out => Shown::After(slot.name),
+                Role::Positional => Shown::ByValue,
+                Role::Implicit if revealed => Shown::After(slot.name),
+                Role::Implicit => Shown::Hidden,
+                Role::Defaulted => {
+                    let earlier = texts.get(..position).unwrap_or(&[]);
+                    if !revealed && self.is_default(slot, earlier, text) {
+                        left_out = true;
+                        Shown::Hidden
+                    } else if left_out || runtime || revealed {
+                        Shown::After(slot.name)
+                    } else {
+                        Shown::ByValue
+                    }
+                }
+            };
+            shown.push(how);
+        }
+        shown
+    }
+
+    /// True when `text`, the argument of `slot`, is what its default gives
+    /// under the arguments before it, whose texts are `earlier`. A default
+    /// stands under the binders before its own and nothing else, so it is
+    /// written with those names standing for the arguments given to them.
+    fn is_default(&self, slot: &Slot, earlier: &[String], text: &str) -> bool {
+        let Some(default) = slot.default else {
+            return false;
+        };
+        let scope = earlier
+            .iter()
+            .map(|text| Entry::plain(text.clone(), None))
+            .collect();
+        let mut aside = self.aside(self.options, scope);
+        aside.term(default, Place::Top, 0);
+        aside.out == text
+    }
+
+    /// For each argument of a call of `fun`, how a call writes it. A callee
+    /// the core cannot read has no slots, and every argument is written by
+    /// value.
+    fn slots(&self, fun: TermId) -> Vec<Slot> {
+        let of_telescope = |telescope: TelescopeId| -> Vec<Slot> {
+            self.store
+                .telescope(telescope)
+                .unwrap_or(&[])
+                .iter()
+                .map(Slot::of)
+                .collect()
+        };
         match self.store.term(fun) {
-            // A global's implicit parameters are the implicit binders of its
-            // type, when that type is a function type.
+            // A renaming takes the parameters of what it renames.
+            Some(Term::Global(id)) if self.alias_target(id).is_some() => self
+                .alias_target(id)
+                .map(|target| self.slots(target))
+                .unwrap_or_default(),
+            // A global's parameters are the binders of its type, when that
+            // type is a function type.
             Some(Term::Global(id)) => {
                 let Some(decl) = self.signature.global(id) else {
                     return Vec::new();
                 };
                 match self.store.term(decl.ty) {
-                    Some(Term::Pi(telescope, ..)) => self
-                        .store
-                        .telescope(telescope)
-                        .unwrap_or(&[])
-                        .iter()
-                        .map(|binder| binder.implicit)
-                        .collect(),
+                    Some(Term::Pi(telescope, ..)) => of_telescope(telescope),
                     _ => Vec::new(),
                 }
+            }
+            // A type former takes its parameters, then its indices, as an
+            // erased callee (`lang.md` 2.3).
+            Some(Term::TypeCon(id)) => {
+                let Some(decl) = self.signature.type_con(id) else {
+                    return Vec::new();
+                };
+                let mut slots = of_telescope(decl.params);
+                slots.extend(of_telescope(decl.indices));
+                slots
             }
             // A constructor takes the parameters of its type first, and those
             // are never written (`lang.md` 2.3), then its fields.
@@ -422,19 +740,16 @@ impl Printer<'_> {
                 let Some(decl) = self.signature.ctor(id) else {
                     return Vec::new();
                 };
-                let params = self
+                let mut slots: Vec<Slot> = self
                     .signature
                     .type_con(decl.type_con)
-                    .map_or(0, |owner| self.store.telescope_len(owner.params));
-                let mut hidden = vec![true; params as usize];
-                hidden.extend(
-                    self.store
-                        .telescope(decl.fields)
-                        .unwrap_or(&[])
-                        .iter()
-                        .map(|binder| binder.implicit),
-                );
-                hidden
+                    .and_then(|owner| self.store.telescope(owner.params))
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(Slot::hidden)
+                    .collect();
+                slots.extend(of_telescope(decl.fields));
+                slots
             }
             // A local function: a `Fix` calling itself, or a binder whose type
             // is a function type. The scope remembers its parameters.
@@ -445,20 +760,69 @@ impl Printer<'_> {
                     .and_then(|position| self.scope.get(position))
                     .and_then(|entry| entry.telescope);
                 match telescope {
-                    Some(telescope) => self
-                        .store
-                        .telescope(telescope)
-                        .unwrap_or(&[])
-                        .iter()
-                        .map(|binder| binder.implicit)
-                        .collect(),
+                    Some(telescope) => of_telescope(telescope),
                     None => Vec::new(),
                 }
             }
-            // A type former has no implicit parameters (`lang.md` 2.3), and
-            // anything else has a type the core cannot read from here.
+            // Anything else has a type the core cannot read from here.
             _ => Vec::new(),
         }
+    }
+
+    /// The first argument, walking the two terms side by side, where they
+    /// differ and that a call leaves out on either side: the call on the
+    /// left, the call on the right, and the place of the argument. The walk
+    /// goes through calls only, so both sides stand under the same scope.
+    fn first_hidden_difference(
+        &mut self,
+        left: TermId,
+        right: TermId,
+        depth: u32,
+    ) -> Option<(TermId, TermId, usize)> {
+        if depth >= MAX_DEPTH {
+            return None;
+        }
+        let (Some(Term::App(left_fun, left_args)), Some(Term::App(right_fun, right_args))) =
+            (self.store.term(left), self.store.term(right))
+        else {
+            return None;
+        };
+        let whole = PrintOptions {
+            implicits: true,
+            motives: true,
+            ..self.options
+        };
+        let mut aside = self.aside(whole, self.scope.clone());
+        if aside.text_of(left_fun, depth) != aside.text_of(right_fun, depth) {
+            return None;
+        }
+        let left_args = self.store.terms(left_args).to_vec();
+        let right_args = self.store.terms(right_args).to_vec();
+        if left_args.len() != right_args.len() {
+            return None;
+        }
+        let left_texts: Vec<String> = left_args
+            .iter()
+            .map(|arg| self.text_of(*arg, depth))
+            .collect();
+        let right_texts: Vec<String> = right_args
+            .iter()
+            .map(|arg| self.text_of(*arg, depth))
+            .collect();
+        let left_shown = self.shown(left, left_fun, &left_texts);
+        let right_shown = self.shown(right, right_fun, &right_texts);
+        let next = depth.saturating_add(1);
+        for (position, (left_arg, right_arg)) in left_args.iter().zip(&right_args).enumerate() {
+            if aside.text_of(*left_arg, depth) == aside.text_of(*right_arg, depth) {
+                continue;
+            }
+            let hidden = |shown: &[Shown]| shown.get(position) == Some(&Shown::Hidden);
+            if hidden(&left_shown) || hidden(&right_shown) {
+                return Some((left, right, position));
+            }
+            return self.first_hidden_difference(*left_arg, *right_arg, next);
+        }
+        None
     }
 
     /// The parameters of a binder whose type is a function type, so that a
@@ -773,8 +1137,21 @@ impl Printer<'_> {
     }
 
     fn global_name(&mut self, id: GlobalId) {
+        // A name that renames a definition of another module is written as
+        // the path of that definition (`lang.md` 2.9).
+        let id = match self
+            .alias_target(id)
+            .and_then(|target| self.store.term(target))
+        {
+            Some(Term::Global(target)) => target,
+            Some(Term::TypeCon(target)) => return self.type_con_name(target),
+            _ => id,
+        };
         match self.signature.global(id) {
             Some(decl) => {
+                if let Some(module) = self.modules.of_global(id) {
+                    let _ = write!(self.out, "{module}.");
+                }
                 let text = (self.names)(decl.name);
                 self.out.push_str(&text);
             }
@@ -784,9 +1161,41 @@ impl Printer<'_> {
         }
     }
 
+    /// What a global that renames a definition of another module stands
+    /// for: `pub Vec = std.vec.Vec;` has the body `std.vec.Vec`, a name
+    /// written behind its module. A renaming of a renaming is followed to
+    /// the end. Any other global is not a renaming.
+    fn alias_target(&self, id: GlobalId) -> Option<TermId> {
+        let mut at = id;
+        let mut found = None;
+        // A chain of renamings is as long as the modules it crosses, and no
+        // run holds a chain this long; the bound only keeps the walk total.
+        for _ in 0..MAX_RENAMINGS {
+            let Some(body) = self.signature.global(at).and_then(|decl| decl.body) else {
+                break;
+            };
+            match self.store.term(body) {
+                Some(Term::Global(target))
+                    if target != at && self.modules.of_global(target).is_some() =>
+                {
+                    found = Some(body);
+                    at = target;
+                }
+                Some(Term::TypeCon(target)) if self.modules.of_type_con(target).is_some() => {
+                    return Some(body);
+                }
+                _ => break,
+            }
+        }
+        found
+    }
+
     fn type_con_name(&mut self, id: TypeConId) {
         match self.signature.type_con(id) {
             Some(decl) => {
+                if let Some(module) = self.modules.of_type_con(id) {
+                    let _ = write!(self.out, "{module}.");
+                }
                 let text = (self.names)(decl.name);
                 self.out.push_str(&text);
             }

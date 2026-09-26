@@ -3,4 +3,9 @@ Unit = Unit
 Empty erased : Type
 Empty = Empty
 Not erased : function (P: Type) -> Type
+roles Not(P positional)
 Not = function (P: Type) { function (proof: P) -> Empty; }
+absurd : function (T: Type, e: Empty) -> T
+roles absurd(T implicit, e implicit)
+absurd = function (T: Type, e: Empty) { match e as _ return T { }; }
+roles Unit.Unit()
