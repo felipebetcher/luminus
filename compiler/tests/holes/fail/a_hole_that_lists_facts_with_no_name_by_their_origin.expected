@@ -1,0 +1,9 @@
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `Lt(nat(sum), nat(upper))`, and these numbers break it
+  --> compiler/tests/holes/fail/a_hole_that_lists_facts_with_no_name_by_their_origin/main.lus:14:39
+   |
+14 |     below: Lt(nat(sum), nat(upper)) = _;   //~ ERROR LUS3001
+   |                                       ^
+   = goal: Lt(nat(sum), nat(upper))
+   = hypotheses: the `proof` that `.Yes` leaves out at line 11, the `eq` of `lower + 1` at line 12, the fact `small(sum)` at line 13
+   = counterexample: nat(lower) = 0, nat(upper) = 1, nat(sum) = 1
+1 error

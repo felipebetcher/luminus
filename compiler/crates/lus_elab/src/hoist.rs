@@ -35,6 +35,7 @@ use lus_syntax::ast::{Ast, BinOp, Expr, ExprId, Ident};
 use crate::ctx::{Ctx, Position};
 use crate::error::{Elab, ElabError};
 use crate::expr::{check, global_type};
+use crate::hypotheses::Anonymous;
 use crate::operator;
 
 /// Elaborates a hoist point: every operator under `roots` is bound in front of
@@ -385,6 +386,16 @@ fn tuple_of_value_and_equation(
             None => binder.name,
         };
         let level = ctx.push_bound(written, name, ty, Some(binder.mark_shim()));
+        // The equation is a fact every later hole reads, and a program has
+        // no name for it, so an error names it by the operator
+        // (`lang.md` 2.12 and 3.1).
+        if written.is_none() {
+            let at = ctx.expr_loc(expr);
+            ctx.set_anonymous(Anonymous::Operator {
+                field: binder.name,
+                at,
+            });
+        }
         env = env.push(Value::var(level));
         names.push(name);
         if value.is_none() {

@@ -1,0 +1,16 @@
+// A fact with no name is a hypothesis as a named one is, and an error lists it
+// by where it comes from (lang.md 3.1): the proof a pattern left out, the
+// equation of an operator, the fact of a statement.
+// The goal is false: `sum` may be `upper`, so `sum < upper` does not follow.
+// The counterexample satisfies every fact the error lists.
+// The marker is on the hole.
+
+extern small: function (x: u64) -> Lt(nat(x), 100);
+
+pub probe = function (lower: u64, upper: u64) -> u64 {
+    .Yes = lower < upper else { .No { lower } };
+    sum = lower + 1;
+    small(sum);
+    below: Lt(nat(sum), nat(upper)) = _;   //~ ERROR LUS3001
+    sum
+};

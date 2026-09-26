@@ -1,0 +1,6 @@
+hole compiler/tests/holes/ok/a_hole_that_reads_the_fact_a_statement_leaves/main.lus:12:29
+  goal Le(a, add(b, 1))
+  hypothesis near: Le(add(a, 1), b)
+  hypothesis the fact `grows(a = a)` at line 10: Le(a, add(a, 1))
+  hypothesis the fact `grows(a = b)` at line 11: Le(b, add(b, 1))
+  decided

@@ -44,6 +44,7 @@ use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
 use crate::expr::check;
 use crate::hoist;
+use crate::hypotheses::Anonymous;
 use crate::opened;
 use crate::pattern;
 
@@ -1356,6 +1357,17 @@ fn open_fields(
             BoundAs::Rebind(_) | BoundAs::Nested(_) => (None, ctx.no_name()),
         };
         let level = ctx.push_bound(sym, name, ty.clone(), Some(binder.mark_shim()));
+        // A field matched with `_` or left out is still a fact a hole reads
+        // (`lang.md` 3.1), named by where the pattern is.
+        if let BoundAs::Variable(None, _) = &bound {
+            let at = ctx.origin_of_pat(found.unwrap_or(pat));
+            let at = ctx.loc(at);
+            ctx.set_anonymous(Anonymous::Pattern {
+                field: binder.name,
+                at,
+                left_out: found.is_none(),
+            });
+        }
         let value = Value::var(level);
         env = env.push(value.clone());
         values.push(value);

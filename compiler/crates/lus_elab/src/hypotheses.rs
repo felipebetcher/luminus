@@ -3,8 +3,11 @@
 //! The hypotheses of a hole are every erased local in scope whose type is a
 //! goal form, the erased fields of every record in scope reached by path
 //! (`lang.md` 2.10), and the equations that operators leave behind
-//! (`lang.md` 2.12), which are locals like any other. A variable bound with
-//! `_` binds no local, so it is not there.
+//! (`lang.md` 2.12), which are locals like any other. A fact with no name is
+//! there too: a field that a pattern matched with `_` or left out, the fact a
+//! statement `e;` leaves, and the equation of an operator (`lang.md` 2.6, 2.7
+//! and 3.1). It cannot be mentioned, so an error names it by where it comes
+//! from, which is its [`Anonymous`] origin.
 //!
 //! **When they are read.** A hole is decided at the end of the definition,
 //! after unification has fixed its type (`lang.md` 3.1, "When"), and by then
@@ -23,10 +26,11 @@
 //! marks of a context are mostly inferred and not written.
 
 use lus_core::eval::Cx;
-use lus_core::ids::{Lvl, TermId};
+use lus_core::ids::{Lvl, Name, TermId};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::Term;
 use lus_core::value::{Env, Value};
+use lus_diag::span::Loc;
 
 use crate::ctx::{Ctx, HoleSite, Local, LocalKind, SelfFunction};
 use crate::holes::decides_a_hole;
@@ -43,6 +47,115 @@ pub struct Hypothesis {
     pub term: TermId,
     /// What it proves, under the same binders.
     pub ty: TermId,
+}
+
+/// Where a local with no name comes from. A fact the program cannot name is
+/// still a hypothesis (`lang.md` 3.1), and an error lists it by this.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Anonymous {
+    /// A field of a pattern matched with `_`, or left out (`lang.md` 2.6).
+    Pattern {
+        /// The name of the field in its declaration.
+        field: Name,
+        /// Where the `_` stands, or the whole pattern when the field is left
+        /// out.
+        at: Loc,
+        /// Whether the pattern left the field out rather than writing `_`.
+        left_out: bool,
+    },
+    /// A field of what an operator gives, which a program cannot write
+    /// (`lang.md` 2.12).
+    Operator {
+        /// The name of the field in the result of the extern.
+        field: Name,
+        /// Where the operator is written.
+        at: Loc,
+    },
+    /// The value of a statement `e;`, or of `_ = e;` (`lang.md` 2.7), at the
+    /// place `e` is written.
+    Statement(Loc),
+    /// A hypothesis of a `match` branch (`lang.md` 2.6), at the place its
+    /// pattern is written.
+    Branch(Loc),
+    /// The erased content of a cell (`lang.md` 2.10), at the place the cell
+    /// is written.
+    Twin(Loc),
+}
+
+/// The longest source text an origin quotes. A longer one, or one of more than
+/// one line, is named by its line alone.
+const MAX_QUOTED: usize = 40;
+
+/// How an error lists a fact with no name (`lang.md` 3.1): "the `proof` bound
+/// by `_` at line 12".
+pub fn origin_text(ctx: &Ctx, origin: Anonymous) -> String {
+    match origin {
+        Anonymous::Pattern {
+            field,
+            at,
+            left_out: false,
+        } => {
+            let field = ctx.text_of(field);
+            format!("the `{field}` bound by `_` at line {}", line_of(ctx, at))
+        }
+        Anonymous::Pattern {
+            field,
+            at,
+            left_out: true,
+        } => {
+            let field = ctx.text_of(field);
+            let line = line_of(ctx, at);
+            match quoted(ctx, at) {
+                Some(text) => format!("the `{field}` that `{text}` leaves out at line {line}"),
+                None => format!("the `{field}` a pattern leaves out at line {line}"),
+            }
+        }
+        Anonymous::Operator { field, at } => {
+            let field = ctx.text_of(field);
+            let line = line_of(ctx, at);
+            match quoted(ctx, at) {
+                Some(text) => format!("the `{field}` of `{text}` at line {line}"),
+                None => format!("the `{field}` of the operator at line {line}"),
+            }
+        }
+        Anonymous::Statement(at) => {
+            let line = line_of(ctx, at);
+            match quoted(ctx, at) {
+                Some(text) => format!("the fact `{text}` at line {line}"),
+                None => format!("the fact of the statement at line {line}"),
+            }
+        }
+        Anonymous::Branch(at) => {
+            let line = line_of(ctx, at);
+            match quoted(ctx, at) {
+                Some(text) => format!("the hypothesis of the branch `{text}` at line {line}"),
+                None => format!("the hypothesis of the branch at line {line}"),
+            }
+        }
+        Anonymous::Twin(at) => {
+            let line = line_of(ctx, at);
+            match quoted(ctx, at) {
+                Some(text) => format!("the content of `{text}` at line {line}"),
+                None => format!("the content of the cell at line {line}"),
+            }
+        }
+    }
+}
+
+/// The 1-based line a place starts on.
+fn line_of(ctx: &Ctx, at: Loc) -> u32 {
+    ctx.session().sources.position(at.file, at.span.start).line
+}
+
+/// The source text of a place, when it is short and on one line.
+fn quoted(ctx: &Ctx, at: Loc) -> Option<String> {
+    let text = ctx.session().sources.text(at.file);
+    let found = text.get(at.span.start as usize..at.span.end as usize)?;
+    let found = found.trim();
+    if found.is_empty() || found.len() > MAX_QUOTED || found.contains('\n') {
+        return None;
+    }
+    Some(found.to_string())
 }
 
 /// How deep a record is looked into. A field of a field of a field is a path
@@ -90,12 +203,24 @@ pub fn in_scope(ctx: &mut Ctx, site: &HoleSite) -> InScope {
         let Some(local) = site.locals.get(at).cloned() else {
             continue;
         };
-        // A variable bound with `_` is not in scope (`lang.md` 3.1). It binds
-        // a local all the same, because the branch it stands in still takes
-        // the field, and that local carries the name a `_` prints as. The
-        // binding a hoisted operator makes carries it too, and its own fields
-        // are in scope under their names (`lang.md` 2.12), so nothing is lost
-        // by passing it over.
+        // A fact with no name is a hypothesis as a named one is, listed by
+        // where it comes from (`lang.md` 3.1). It is read only when it is a
+        // goal form: a record with no name has no path a reader could follow
+        // to its fields.
+        if let Some(origin) = local.anonymous {
+            if decides_a_hole(ctx.cx(), &local.ty, 0).is_none() {
+                continue;
+            }
+            let Some((term, value)) = root_of(ctx, site, &local) else {
+                continue;
+            };
+            let text = origin_text(ctx, origin);
+            gather(ctx, site, &mut found, (term, &value, &local.ty), text, 0);
+            continue;
+        }
+        // Any other local with no name is one the checker made, such as the
+        // tuple of an operator or the scrutinee of a `match`, and what it
+        // holds is in scope by other names already.
         if local.name == ctx.no_name() {
             continue;
         }

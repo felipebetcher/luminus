@@ -1,0 +1,14 @@
+// A statement `e;` whose value is a fact leaves that fact in scope with no
+// name: `grows(a = a);` is the instance of the lemma in scope (lang.md 2.7),
+// and `_ = grows(a = b);` is the same statement.
+// The hole: `far` needs `Le(a, add(b, 1))`, from the two instances and `near`;
+// each instance is listed by its statement.
+
+extern grows: function (a: Nat) -> Le(a, add(a, 1));
+
+pub use_it = function (a: Nat, b: Nat, near: Le(add(a, 1), b)) -> Nat {
+    grows(a = a);
+    _ = grows(a = b);
+    far: Le(a, add(b, 1)) = _;
+    a
+};

@@ -514,7 +514,9 @@ pub use_it = function (a: u64, b: u64) -> u64 {
     let later = out.open_holes.last().map(|hole| hole.hypotheses.clone());
     assert_eq!(
         later,
-        Some(vec!["eq: Eq(nat(sum), add(nat(a), nat(b)))".to_string()])
+        Some(vec![
+            "the `eq` of `a + b` at line 3: Eq(nat(sum), add(nat(a), nat(b)))".to_string()
+        ])
     );
 }
 

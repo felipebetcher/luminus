@@ -29,7 +29,7 @@ use lus_syntax::intern::Symbol;
 use crate::equal_types::Settle;
 use crate::error::{CastFailure, Elab, ElabError};
 use crate::holes::{AskedBy, Decide, FoundHole};
-use crate::hypotheses::Hypothesis;
+use crate::hypotheses::{Anonymous, Hypothesis};
 use crate::items::ItemRef;
 use crate::measure_search::Search;
 use crate::session::{ModuleId, Session};
@@ -190,6 +190,9 @@ pub struct Local {
     pub mark: Option<Mark>,
     /// What it is bound to.
     pub kind: LocalKind,
+    /// Where a local with no name comes from, when it holds a fact a hole
+    /// reads (`lang.md` 3.1). A binding the checker made for itself has none.
+    pub anonymous: Option<Anonymous>,
     /// The environment as it was before this local. Leaving a scope puts it
     /// back, which costs one pointer copy.
     env_before: Env,
@@ -895,6 +898,7 @@ impl<'s> Ctx<'s> {
             ty,
             mark,
             kind: LocalKind::Bound,
+            anonymous: None,
             env_before: self.env.clone(),
         });
         level
@@ -917,6 +921,7 @@ impl<'s> Ctx<'s> {
             ty,
             mark: None,
             kind: LocalKind::Defined(value),
+            anonymous: None,
             env_before: self.env.clone(),
         });
         level
@@ -938,6 +943,7 @@ impl<'s> Ctx<'s> {
             ty,
             mark: None,
             kind: LocalKind::SelfFunction(what),
+            anonymous: None,
             env_before: self.env.clone(),
         });
         level
@@ -961,6 +967,7 @@ impl<'s> Ctx<'s> {
             ty,
             mark: None,
             kind: LocalKind::SelfLoop(data),
+            anonymous: None,
             env_before: self.env.clone(),
         });
         level
@@ -977,8 +984,17 @@ impl<'s> Ctx<'s> {
             ty: Value::Sort(LevelId::new(0), SortClass::Any),
             mark: None,
             kind: LocalKind::FromModule(target),
+            anonymous: None,
             env_before: self.env.clone(),
         });
+    }
+
+    /// Says where the innermost local comes from, when it has no name and
+    /// holds a fact a hole may read (`lang.md` 3.1).
+    pub fn set_anonymous(&mut self, origin: Anonymous) {
+        if let Some(local) = self.locals.last_mut() {
+            local.anonymous = Some(origin);
+        }
     }
 
     /// Leaves a scope: every local past `len` goes away, and so does every

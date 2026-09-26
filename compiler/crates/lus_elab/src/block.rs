@@ -9,8 +9,12 @@
 //! value, which is `Unit`. A block that ends with `;`, a binding or nothing
 //! where a value is asked for is LUS2012, and a last expression that has a
 //! value where none is asked for is LUS2027 (`lang.md` 2.7). Only `x = e;` and
-//! `x: T = e;` are here: any other pattern, and any binding with an `else`, is
-//! a `match`, which `pattern.rs` builds.
+//! `x: T = e;` are here, and `_ = e;` of a fact, which is `e;`: any other
+//! pattern, and any binding with an `else`, is a `match`, which `pattern.rs`
+//! builds.
+//!
+//! A statement `e;` whose value is a fact of a goal form leaves it in scope
+//! with no name, and a hole reads it (`lang.md` 2.7 and 3.1).
 
 use lus_core::ids::{Name, Origin, TermId, TypeConId};
 use lus_core::term::{LetData, Term, Written};
@@ -24,6 +28,8 @@ use crate::ctx::{Ctx, Position};
 use crate::error::{Elab, ElabError};
 use crate::expr::{check, check_against, infer};
 use crate::hoist;
+use crate::holes::decides_a_hole;
+use crate::hypotheses::Anonymous;
 use crate::opened;
 use crate::operator;
 use crate::pattern;
@@ -324,6 +330,15 @@ fn one_statement(
             }
             let (scrutinee, scrutinee_ty, written) = binding(ctx, ty, value)?;
             binding_of_no_value(ctx, value, &scrutinee_ty)?;
+            if let Pat::Wildcard = ctx.pat(pat)
+                && exits.is_none()
+                && is_fact(ctx, &scrutinee_ty)
+            {
+                let value = (value, scrutinee, scrutinee_ty);
+                return fact_of_statement(ctx, value, origin, &mut |ctx| {
+                    statements(ctx, block, rest, tail, expected)
+                });
+            }
             // `v.f = e;` rebinds a field and opens the record (`lang.md` 2.10).
             // With an `else` it is a `match` like any other pattern, and the
             // path takes the whole value there.
@@ -374,20 +389,9 @@ fn one_statement(
         // (`lang.md` 2.1).
         Stmt::Expr(value) => {
             let (term, ty) = infer(ctx, value)?;
-            let ty_term = ctx.quote(&ty)?;
-            let made = ctx.eval(term)?;
-            let name = ctx.no_name();
-            ctx.push_defined(None, name, ty, made);
-            let body = statements(ctx, block, rest, tail, expected)?;
-            Ok(binding_term(
-                ctx,
-                name,
-                ty_term,
-                Written::None,
-                term,
-                body,
-                origin,
-            ))
+            fact_of_statement(ctx, (value, term, ty), origin, &mut |ctx| {
+                statements(ctx, block, rest, tail, expected)
+            })
         }
         // The parser leaves nothing else in a block, and a file it could not
         // read is not checked.
@@ -399,6 +403,42 @@ fn one_statement(
             ))
         }
     }
+}
+
+/// A statement `e;`: its value is bound with no name around the rest of the
+/// block. When the value is a fact of a goal form, that binding is the fact in
+/// scope, as `_ = e;` would be (`lang.md` 2.7 and 3.1), and an error names it
+/// by the statement.
+fn fact_of_statement(
+    ctx: &mut Ctx,
+    value: (ExprId, TermId, Value),
+    origin: Origin,
+    rest: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
+    let (expr, term, ty) = value;
+    let ty_term = ctx.quote(&ty)?;
+    let made = ctx.eval(term)?;
+    let name = ctx.no_name();
+    ctx.push_defined(None, name, ty, made);
+    let at = ctx.expr_loc(expr);
+    ctx.set_anonymous(Anonymous::Statement(at));
+    let body = rest(ctx)?;
+    Ok(binding_term(
+        ctx,
+        name,
+        ty_term,
+        Written::None,
+        term,
+        body,
+        origin,
+    ))
+}
+
+/// Whether `_ = e;` binds a fact: its value is of a goal form of 3.1. Such a
+/// value is erased, so the pattern takes nothing apart, and the statement is
+/// `e;` (`lang.md` 2.7).
+fn is_fact(ctx: &Ctx, ty: &Value) -> bool {
+    decides_a_hole(ctx.cx(), ty, 0).is_some()
 }
 
 /// One binding around the rest of the block.

@@ -5,5 +5,5 @@ hole compiler/tests/holes/ok/a_hole_that_uses_the_equation_of_an_operator/main.l
 hole compiler/tests/holes/ok/a_hole_that_uses_the_equation_of_an_operator/main.lus:9:35
   goal Le(nat(a), nat(sum))
   hypothesis fits: Lt(add(nat(a), nat(b)), pow2_64)
-  hypothesis eq: Eq(Nat, nat(sum), add(nat(a), nat(b)))
+  hypothesis the `eq` of `a + b` at line 8: Eq(nat(sum), add(nat(a), nat(b)))
   decided
