@@ -396,7 +396,7 @@ fn a_file_that_is_not_there_gives_one_line_and_status_two() {
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn a_file_that_is_not_utf8_gives_one_line_and_status_two() {
     let dir = scratch("not_utf8");
     write_lib(&dir);
@@ -521,7 +521,7 @@ fn a_path_is_printed_the_way_it_was_reached() {
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn check_on_files_that_read_prints_nothing_and_returns_zero() {
     let dir = scratch("clean");
     write_lib(&dir);
@@ -540,7 +540,7 @@ fn check_on_files_that_read_prints_nothing_and_returns_zero() {
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn timings_prints_the_time_of_each_phase_to_standard_error() {
     let dir = scratch("timings");
     write_lib(&dir);
@@ -572,7 +572,7 @@ fn timings_prints_the_time_of_each_phase_to_standard_error() {
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn the_json_form_is_one_object_on_each_line_and_the_text_form_is_not() {
     let dir = scratch("formats");
     write_lib(&dir);
@@ -601,7 +601,7 @@ fn the_json_form_is_one_object_on_each_line_and_the_text_form_is_not() {
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn the_count_of_errors_is_the_last_line_of_a_text_run() {
     let dir = scratch("count");
     write_lib(&dir);
@@ -659,7 +659,7 @@ fn dump_tokens_reports_the_errors_of_the_lexer_and_returns_one() {
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn dump_ast_prints_the_tree() {
     let dir = scratch("ast");
     let file = dir.join("small.lus");
@@ -694,7 +694,7 @@ fn without_the_machine(path: &Path, text: &str) -> String {
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn check_prints_the_errors_of_a_real_file_in_text_form() {
     let dir = scratch("end_to_end_text");
     write_lib(&dir);
@@ -714,7 +714,7 @@ fn check_prints_the_errors_of_a_real_file_in_text_form() {
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn check_prints_the_errors_of_a_real_file_in_json_form() {
     let dir = scratch("end_to_end_json");
     write_lib(&dir);
@@ -743,7 +743,7 @@ fn check_prints_the_errors_of_a_real_file_in_json_form() {
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn the_run_has_three_exit_statuses() {
     let dir = scratch("statuses");
     write_lib(&dir);
@@ -808,7 +808,7 @@ fn require_clang() {
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn build_of_a_file_with_no_main_is_lus6005_and_writes_nothing() {
     let dir = scratch("build_no_main");
     write_lib(&dir);
@@ -839,7 +839,7 @@ fn build_of_a_file_with_no_main_is_lus6005_and_writes_nothing() {
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn build_of_a_main_of_the_wrong_type_shows_its_type() {
     let dir = scratch("build_wrong_main");
     write_lib(&dir);
@@ -867,7 +867,7 @@ fn build_of_a_main_of_the_wrong_type_shows_its_type() {
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn build_of_a_file_with_a_check_error_prints_it_and_writes_nothing() {
     let dir = scratch("build_check_error");
     write_lib(&dir);
@@ -916,7 +916,7 @@ fn build_of_a_file_that_is_not_there_gives_status_two() {
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn dump_rir_prints_the_runtime_ir_of_hello() {
     let (std, hello) = example("hello.lus");
     let (status, out, err) = call(&["dump", "rir", "--root", &std, &hello]);
@@ -927,7 +927,7 @@ fn dump_rir_prints_the_runtime_ir_of_hello() {
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn build_for_x86_64_linux_on_another_machine_compiles_to_an_object() {
     require_clang();
     let dir = scratch("build_x86_64_linux");
@@ -951,7 +951,7 @@ fn build_for_x86_64_linux_on_another_machine_compiles_to_an_object() {
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn emit_ir_writes_the_llvm_ir_beside_the_output_and_nothing_else_does() {
     require_clang();
     let dir = scratch("build_emit_ir");
@@ -987,7 +987,7 @@ fn emit_ir_writes_the_llvm_ir_beside_the_output_and_nothing_else_does() {
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn timings_on_build_prints_the_phases_of_check_and_then_the_back_end() {
     require_clang();
     let dir = scratch("build_timings");
@@ -1066,7 +1066,7 @@ fn names_everything(err: &str) {
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn build_of_a_runtime_list_shows_its_type_by_name() {
     let err = refused_by_the_lowering(
         "build_runtime_list",
@@ -1098,7 +1098,7 @@ main = function (1 world: World) -> World {
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn build_of_a_definition_that_calls_itself_at_a_larger_type_shows_both_instances() {
     let err = refused_by_the_lowering(
         "build_larger_type",
@@ -1133,7 +1133,7 @@ main = function (1 world: World) -> World {
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn build_of_a_main_that_takes_no_world_shows_its_type() {
     let err = refused_by_the_lowering(
         "build_main_of_no_world",
@@ -1149,7 +1149,7 @@ fn build_of_a_main_that_takes_no_world_shows_its_type() {
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn build_of_two_externs_of_one_c_name_shows_both_c_types() {
     let err = refused_by_the_lowering(
         "build_one_c_name",

@@ -1,10 +1,8 @@
-error[LUS2004]: ambiguous constructor: `red` is a constructor of more than one type here
-  --> compiler/tests/elab/fail/a_constructor_with_no_expected_type/main.lus:10:7
+error[LUS2025]: a constructor with nothing to give its type: nothing here gives `.Red` its type: write `Color.Red` or `Fruit.Red`, or declare the type of the binding
+  --> compiler/tests/elab/fail/a_constructor_with_no_expected_type/main.lus:11:8
    |
-10 | bad = red;   //~ ERROR LUS2004
-   |       ^^^
-   = name: red
+11 | bad = .Red;   //~ ERROR LUS2025
+   |        ^^^
+   = name: Red
    = types: Color, Fruit
-note: declare the type of the binding, or give the argument by name
-  --> compiler/tests/elab/fail/a_constructor_with_no_expected_type/main.lus:10:7
 1 error

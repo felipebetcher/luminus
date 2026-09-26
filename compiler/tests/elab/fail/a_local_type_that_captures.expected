@@ -1,4 +1,4 @@
-error[LUS9001]: this compiler cannot check this yet: this compiler cannot check a `type` that mentions a name bound outside it yet
+error[LUS9001]: this compiler cannot check this yet: a `type` that mentions a name bound outside it
  --> compiler/tests/elab/fail/a_local_type_that_captures/main.lus:8:1
   |
 8 | wrapper = function (T: Type) -> Type {   //~ ERROR LUS9001

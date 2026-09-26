@@ -1,3 +1,3 @@
-hole compiler/tests/holes/ok/a_hole_that_needs_a_truncated_sub/main.lus:12:16
+hole compiler/tests/holes/ok/a_hole_that_needs_a_truncated_sub/main.lus:13:5
   goal Le(sub(nat(a), nat(b)), nat(a))
   decided

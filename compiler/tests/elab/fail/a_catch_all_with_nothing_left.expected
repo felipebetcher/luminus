@@ -1,9 +1,9 @@
-error[LUS2003]: unreachable branch: this branch can never be taken: `succ` already covers it
+error[LUS2003]: unreachable branch: this branch can never be taken: `.Succ` already covers it
  --> compiler/tests/elab/fail/a_catch_all_with_nothing_left/main.lus:9:9
   |
-9 |         rest => zero,   //~ ERROR LUS2003
+9 |         rest { .Zero }   //~ ERROR LUS2003
   |         ^^^^
-  = covered_by: succ
-note: `succ` covers it here
+  = covered_by: .Succ
+note: `.Succ` covers it here
  --> compiler/tests/elab/fail/a_catch_all_with_nothing_left/main.lus:8:9
 1 error

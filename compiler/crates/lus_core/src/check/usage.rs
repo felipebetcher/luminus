@@ -51,13 +51,13 @@ use crate::value::{Env, Value};
 /// The three errors that only mean "this definition is erased" (`lang.md` 1.2).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum ErasedKind {
-    /// E1: a runtime `match` on an erased value outside rule 5 of `lang.md`
+    /// A runtime `match` on an erased value outside rule 5 of `lang.md`
     /// 1.3. Reported as LUS4003.
     MatchOnErased,
-    /// E2: a runtime mention of an erased definition, or of a `0 function`
+    /// A runtime mention of an erased definition, or of a `0 function`
     /// as a value. Reported as LUS4002.
     ErasedDefinition,
-    /// E3: a runtime use of a path of class `0`. Reported as LUS4001.
+    /// A runtime use of a path of class `0`. Reported as LUS4001.
     ErasedPath,
 }
 
@@ -544,7 +544,7 @@ impl<'a> Walk<'a> {
     }
 
     /// A mention of a top-level name. Nothing is counted; a definition the
-    /// checker has already found to be erased is kind E2 (`lang.md` 1.2).
+    /// checker has already found to be erased is an `ErasedDefinition` (`lang.md` 1.2).
     fn mention(&mut self, id: GlobalId, scale: Class, origin: Origin) {
         if scale == Class::Zero || !erased_global(self.info, id) {
             return;

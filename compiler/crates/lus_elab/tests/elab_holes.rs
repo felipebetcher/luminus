@@ -1073,7 +1073,7 @@ pub probe = function (a: u64, b: u64, differ: Not(Eq(a, b))) -> u64 {
 }
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_loop_ends_because_two_numbers_differ() {
     // Without that reading this loop has nothing to show that it ends: the
     // decrease of `n - 1` holds only because `differ` says `nat(n)` is not
@@ -1171,7 +1171,7 @@ pub use_it = function (limit: Nat, box: One(limit)) -> u64 {{
 // ---- the library ------------------------------------------------------------
 
 #[test]
-#[ignore = "LATER: ME1b"]
+#[ignore = "waits for lends (lang.md 2.10)"]
 fn every_hole_of_the_binary_search_loop_is_decided() {
     let out = lus_testkit::with_big_stack(|| {
         let root = lus_testkit::repo_root();

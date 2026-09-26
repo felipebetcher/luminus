@@ -1,7 +1,7 @@
-error[LUS2003]: unreachable branch: this branch can never be taken: its index `succ(n)` and the scrutinee's `0` cannot be equal
+error[LUS2003]: unreachable branch: this branch can never be taken: its index `Succ(n)` and the scrutinee's `0` cannot be equal
  --> compiler/tests/elab/fail/a_branch_that_indices_rule_out/main.lus:9:9
   |
-9 |         le_refl => zero,   //~ ERROR LUS2003
+9 |         .LeRefl { .Zero }   //~ ERROR LUS2003
   |         ^^^^^^^
-  = indices: succ(n), 0
+  = indices: Succ(n), 0
 1 error

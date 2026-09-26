@@ -1,7 +1,7 @@
 error[LUS2001]: type mismatch: expected `Nat`, found `Type`
  --> compiler/tests/elab/fail/mismatch_in_a_branch_body/main.lus:8:20
   |
-8 |         succ(p) => Unit,   //~ ERROR LUS2001
+8 |         .Succ(p) { Unit }   //~ ERROR LUS2001
   |                    ^^^^
   = expected: Nat
   = found: Type

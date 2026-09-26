@@ -239,7 +239,7 @@ fn closed(cx: &Cx, term: TermId) -> Value {
 // ---- the instances of the library -------------------------------------------------
 
 #[test]
-#[ignore = "LATER: ME1b"]
+#[ignore = "waits for lends (lang.md 2.10)"]
 fn a_definition_at_two_types_is_two_instances_and_at_one_type_one() {
     with_run(LIBRARY, None, |lib| {
         let new = lib.def("std.vec", "new");
@@ -315,7 +315,7 @@ fn value_in(cx: &Cx, scope: &Scope, term: TermId) -> Value {
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn the_main_of_the_examples_has_the_right_type() {
     let inputs = &[
         "std/prelude.lus",
@@ -354,7 +354,7 @@ main = function () -> u64 {
 ";
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn a_main_that_takes_no_world_is_refused() {
     with_run(
         &["std/prelude.lus", "std/machine.lus"],
@@ -655,7 +655,7 @@ fn scope_of_two_lists(lib: &mut Lib) -> (Scope, Value, Value) {
 }
 
 #[test]
-#[ignore = "LATER: ME1b"]
+#[ignore = "waits for lends (lang.md 2.10)"]
 fn a_type_argument_that_names_a_variable_of_the_caller_is_folded() {
     with_run(LIBRARY, None, |lib| {
         let new = lib.def("std.vec", "new");
@@ -686,7 +686,7 @@ fn a_type_argument_that_names_a_variable_of_the_caller_is_folded() {
 }
 
 #[test]
-#[ignore = "LATER: ME1b"]
+#[ignore = "waits for lends (lang.md 2.10)"]
 fn a_family_binder_is_keyed_like_a_type_binder() {
     with_run(LIBRARY, None, |lib| {
         let cast = lib.def("std.prelude", "cast");
@@ -1011,7 +1011,7 @@ main = function (1 world: World) -> World {
 ";
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn a_main_over_a_world_of_its_own_is_refused() {
     with_run(
         &["std/prelude.lus", "std/machine.lus", "std/effects.lus"],

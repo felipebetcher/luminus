@@ -43,10 +43,11 @@ const C_FUNCTION: &str = "bsearch";
 /// The folder of the program under `compiler/tests/parity/`.
 const PROGRAM: &str = "binary_search";
 
-/// The programs of `compiler/tests/parity/` skipped until they are written in
-/// the grammar of `lang.md` 2.1, by the name of their folder.
+/// The programs of `compiler/tests/parity/` skipped until the compiler builds
+/// what they need, by the name of their folder, under what they wait for.
 const LATER: &[&str] = &[
-    "binary_search", // L1b
+    // waits for the corpus
+    "binary_search",
 ];
 
 #[test]

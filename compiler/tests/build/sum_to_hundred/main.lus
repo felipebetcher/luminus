@@ -1,8 +1,8 @@
 // A u64 loop that sums 1 to 100 and says whether it got 5050.
 //
 // The loop writes no measure: the checker infers the count of turns left,
-// last - i, from the test `i < last` whose `.No` side leaves (lang.md 2.8
-// S5), and every call to `self` owes that it goes down, which the test gives.
+// last - i, from the test `i < last` whose `.No` side leaves (lang.md
+// 2.8), and every call to `self` owes that it goes down, which the test gives.
 // `fits` says that `last` is 101, which the call decides. The bound comes in
 // as an argument of `run`, so the loop is the machine's (lang.md 2.15). Both
 // `+` compile with no check (lang.md 2.12), so the loop carries an invariant

@@ -31,34 +31,39 @@ use lus_testkit::{expectations, repo_root, snapshot};
 /// first error it gives. The test asserts this list is exact.
 const WAITS: &[(&str, &str)] = &[];
 
-/// The programs of this folder and of `fail/` skipped until they are written
-/// in the grammar of `lang.md` 2.1, by the name of their folder.
+/// The programs of this folder and of `fail/` skipped until the compiler
+/// builds what they need, by the name of their folder, under what they wait
+/// for.
 const LATER: &[&str] = &[
-    "a_cast_over_an_index",                              // B3
-    "a_cycle_of_two_functions",                          // B3
-    "a_function_of_no_parameter",                        // B3
-    "a_function_value_that_never_returns",               // B3
-    "a_function_with_only_erased_parameters",            // B3
-    "a_generic_at_two_types",                            // B3
-    "a_lambda_over_a_function_field",                    // B3
-    "a_lambda_with_a_capture",                           // B2
-    "a_lambda_with_no_capture_in_a_field",               // B3
-    "a_local_function_bound_as_a_value",                 // B3
-    "a_match_on_a_field_of_an_erased_proof",             // B3
-    "a_match_on_an_erased_value",                        // B3
-    "a_match_on_dec",                                    // B3
-    "a_match_with_no_branch_after_abort",                // B3
-    "a_permission_moved_to_another_name_of_its_address", // MB2a
-    "a_record_passed_and_returned",                      // B3
-    "a_value_read_only_before_an_abort",                 // B3
-    "a_vec_filled_and_summed",                           // MB2a
-    "a_write_through_a_part_made_whole",                 // MB2a
-    "an_option_made_and_taken_apart",                    // B3
-    "an_option_payload_compared_twice",                  // B3
-    "an_overflow_that_is_checked",                       // B3
-    "binary_search",                                     // MB2b
-    "hello",                                             // MB2b
-    "sum_to_hundred",                                    // B3
+    // waits for lends (lang.md 2.10)
+    "a_lambda_with_a_capture",
+    // waits for the build of a whole program
+    "a_cast_over_an_index",
+    "a_cycle_of_two_functions",
+    "a_function_of_no_parameter",
+    "a_function_value_that_never_returns",
+    "a_function_with_only_erased_parameters",
+    "a_generic_at_two_types",
+    "a_lambda_over_a_function_field",
+    "a_lambda_with_no_capture_in_a_field",
+    "a_local_function_bound_as_a_value",
+    "a_match_on_a_field_of_an_erased_proof",
+    "a_match_on_an_erased_value",
+    "a_match_on_dec",
+    "a_match_with_no_branch_after_abort",
+    "a_record_passed_and_returned",
+    "a_value_read_only_before_an_abort",
+    "an_option_made_and_taken_apart",
+    "an_option_payload_compared_twice",
+    "an_overflow_that_is_checked",
+    "sum_to_hundred",
+    // waits for lends and paths in the backend
+    "a_permission_moved_to_another_name_of_its_address",
+    "a_vec_filled_and_summed",
+    "a_write_through_a_part_made_whole",
+    // waits for the externs table of the backend
+    "binary_search",
+    "hello",
 ];
 
 #[test]
@@ -388,7 +393,7 @@ fn markers_of(name: &str) -> BTreeSet<Found> {
 }
 
 #[test]
-#[ignore = "LATER: B2"]
+#[ignore = "waits for programs that the build refuses, under tests/build/fail"]
 fn every_program_of_fail_is_refused_with_what_its_markers_say() {
     let dir = scratch("refused");
     let std = std_arg();
@@ -446,7 +451,7 @@ fn hello_and_binary_search_are_among_the_programs() {
 }
 
 #[test]
-#[ignore = "LATER: MB2b"]
+#[ignore = "waits for the externs table of the backend"]
 fn run_passes_the_output_and_the_status_of_the_program_on() {
     require_clang();
     let std = std_arg();
@@ -496,7 +501,7 @@ fn the_two_roots_name_no_module_twice_and_no_module_main() {
 }
 
 #[test]
-#[ignore = "LATER: MB2b"]
+#[ignore = "waits for the externs table of the backend"]
 fn the_examples_that_define_main_run() {
     require_clang();
     let repo = repo_root();

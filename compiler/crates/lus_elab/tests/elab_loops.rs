@@ -147,7 +147,7 @@ pub walk = function (* n: Nat) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_loop_is_a_fix_applied_to_the_first_values_and_the_first_fuel() {
     let out = run(ONE_MEASURE);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -163,7 +163,7 @@ fn a_loop_is_a_fix_applied_to_the_first_values_and_the_first_fuel() {
 }
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_call_with_no_proof_owes_that_the_measure_went_down() {
     let out = run(ONE_MEASURE);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -189,7 +189,7 @@ pub walk = function (* n: Nat) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_call_that_gives_the_proof_by_name_owes_nothing() {
     let out = run(PROOF_BY_NAME);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -210,7 +210,7 @@ pub walk = function (* start: Nat, * c: Counter) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_state_variable_with_no_value_reads_the_record_a_rebind_opened() {
     let out = run(A_REBOUND_RECORD_AS_A_FIRST_VALUE);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -231,7 +231,7 @@ pub walk = function (* n: Nat) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_loop_takes_the_type_its_place_asks_for() {
     let out = run(FROM_THE_PLACE);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -263,7 +263,7 @@ pub walk = function (* n: Nat) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_loop_with_no_exit_and_no_type_cannot_be_inferred() {
     let out = run(NO_EXIT_AND_NO_TYPE);
     assert_eq!(out.codes(), vec!["LUS2002"], "{:#?}", out.shown());
@@ -285,7 +285,7 @@ pub walk = function (* n: Nat, * m: Nat) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_pair_of_measures_is_a_fuel_over_lex_that_starts_as_wf_lex() {
     let out = run(TWO_MEASURES);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -310,7 +310,7 @@ pub walk = function (* n: Nat) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn an_unbounded_loop_has_no_fuel_and_is_opaque() {
     let out = run(UNBOUNDED);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -335,7 +335,7 @@ pub walk = function walk(* n: Nat) -> Nat decreases n {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_function_with_decreases_is_a_lambda_over_its_fix() {
     let out = run(TOP_LEVEL_FUNCTION);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -361,7 +361,7 @@ pub outer = function (* n: Nat) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_local_function_with_decreases_is_built_the_same_way() {
     let out = run(LOCAL_FUNCTION);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -377,7 +377,7 @@ pub walk = function (* n: Nat) -> Nat decreases n { n; };
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_decreases_with_no_self_name_is_no_error() {
     let out = run(NO_SELF_NAME);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -395,7 +395,7 @@ pub walk = function (* n: Nat) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_measure_the_checker_cannot_find_is_reported() {
     let out = run(INFERRED_MEASURE);
     assert_eq!(out.codes(), vec!["LUS3004"], "{:#?}", out.shown());
@@ -409,7 +409,7 @@ pub walk = function (* n: Nat) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn an_unbounded_loop_takes_no_proof_of_a_decrease() {
     let out = run(DECREASES_ON_UNBOUNDED);
     assert_eq!(out.codes(), vec!["LUS2009"], "{:#?}", out.shown());
@@ -423,7 +423,7 @@ pub walk = function (* n: Nat) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_call_of_a_loop_knows_no_other_name() {
     let out = run(ANOTHER_NAME);
     assert_eq!(out.codes(), vec!["LUS2009"], "{:#?}", out.shown());
@@ -437,7 +437,7 @@ pub walk = function (* n: Nat) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_call_of_a_loop_gives_every_state_variable() {
     let out = run(WRONG_COUNT);
     assert_eq!(out.codes(), vec!["LUS2008"], "{:#?}", out.shown());
@@ -451,7 +451,7 @@ pub walk = function (* n: Nat, items: List(Nat)) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn an_argument_of_the_wrong_type_is_a_mismatch() {
     let out = run(WRONG_TYPE);
     assert_eq!(out.codes(), vec!["LUS2001"], "{:#?}", out.shown());
@@ -465,7 +465,7 @@ pub walk = function (* n: Nat, items: List(Nat)) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_measure_that_is_no_nat_is_a_mismatch() {
     let out = run(MEASURE_IS_NO_NAT);
     assert_eq!(out.codes(), vec!["LUS2001"], "{:#?}", out.shown());
@@ -487,7 +487,7 @@ pub walk = function (items: List(Nat), * n: Nat) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_measure_may_be_a_call_on_the_state() {
     let out = run(OVER_A_LIST);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -513,7 +513,7 @@ pub walk = function (* n: Nat, * m: Nat, * o: Nat) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn measures_nest_in_pairs() {
     let out = run(NESTED_MEASURES);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -545,7 +545,7 @@ pub walk = function (* n: Nat, * m: Nat, * o: Nat) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_tuple_of_measures_is_a_pair_and_takes_no_name() {
     let named = run(NAMED_MEASURE);
     assert_eq!(named.codes(), vec!["LUS2009"], "{:#?}", named.shown());
@@ -572,7 +572,7 @@ pub walk = function (* n: Nat) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_hole_of_a_proposition_stays_open_wherever_it_is_written() {
     let out = run(HOLES_THAT_ARE_PROOFS);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -604,7 +604,7 @@ pub walk = function (* n: Nat) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_hole_that_is_no_proof_is_not_left_open() {
     let out = run(A_HOLE_THAT_IS_NO_PROOF);
     assert_eq!(out.codes(), vec!["LUS2002"], "{:#?}", out.shown());
@@ -634,7 +634,7 @@ pub walk = function walk(n: Nat, k: Nat, e: Eq(Nat, n, n)) -> Nat decreases k {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_self_call_counts_the_binders_a_caller_writes() {
     let positional = run(IMPLICIT_BINDERS);
     assert!(positional.is_clean(), "{:#?}", positional.shown());
@@ -659,7 +659,7 @@ pub outer = function (* m: Nat) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_measure_may_speak_of_a_binder_of_an_enclosing_scope() {
     let out = run(A_MEASURE_THAT_CAPTURES);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -685,7 +685,7 @@ pub outer = function (* n: Nat) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_loop_inside_a_local_function_reads_its_scope() {
     let out = run(A_LOOP_INSIDE_A_LOCAL_FUNCTION);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -716,13 +716,13 @@ fn library(inputs: &[&str]) -> Vec<String> {
 }
 
 #[test]
-#[ignore = "LATER: ME1b"]
+#[ignore = "waits for lends (lang.md 2.10)"]
 fn the_unbounded_loop_of_the_library_elaborates() {
     assert_eq!(library(&["effects.lus"]), Vec::<String>::new());
 }
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn the_loop_of_the_library_over_a_structure_elaborates() {
     // `free` walks a `Stack` with the length of what is left as its measure.
     // The paths on the pointer and on the permission check (`lang.md` 2.10),
@@ -734,7 +734,7 @@ fn the_loop_of_the_library_over_a_structure_elaborates() {
 // ---- a prelude that lacks what a `decreases` needs ---------------------------
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_decreases_names_what_the_prelude_does_not_define() {
     // The prelude of this run states `Nat` and nothing of `lang.md` 2.8, so
     // the measure has no order to go down in.
@@ -758,7 +758,7 @@ pub walk = function (* n: Nat) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_loop_with_no_state_and_no_fuel_is_the_fix_itself() {
     let out = run(NO_STATE);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -786,7 +786,7 @@ pub walk = function (* n: Nat, * w: u64) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn an_argument_at_a_state_variable_of_a_function_type_to_a_proof_is_erased() {
     let out = run(A_PROOF_OF_EVERY_VALUE);
     assert_eq!(out.codes(), vec!["LUS2016"], "{:#?}", out.shown());

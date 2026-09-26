@@ -561,7 +561,7 @@ pub use_it = function (a: u64, b: u64) -> u64 {
 // ---- string literals --------------------------------------------------------
 
 #[test]
-#[ignore = "LATER: ME1b"]
+#[ignore = "waits for lends (lang.md 2.10)"]
 fn a_string_literal_has_the_type_str_of_the_module_effects() {
     let out = run("\
 Str = std.effects.Str;
@@ -573,7 +573,7 @@ pub greeting: ref Str = \"hello\";
 }
 
 #[test]
-#[ignore = "LATER: ME1b"]
+#[ignore = "waits for lends (lang.md 2.10)"]
 fn the_escapes_of_a_string_literal_are_resolved() {
     let out = run("\
 Str = std.effects.Str;

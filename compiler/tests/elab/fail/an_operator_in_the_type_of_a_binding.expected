@@ -1,7 +1,7 @@
 error[LUS2016]: an operator cannot be used here: in a type or an erased argument, where there is no statement to put it in front of
-  --> compiler/tests/elab/fail/an_operator_in_the_type_of_a_binding/main.lus:11:16
-   |
-11 |     tag: Holds(a / 2) = holds;   //~ ERROR LUS2016
-   |                ^^^^^
-   = reason: in a type or an erased argument, where there is no statement to put it in front of
+ --> compiler/tests/elab/fail/an_operator_in_the_type_of_a_binding/main.lus:9:16
+  |
+9 |     tag: Holds(a / 2) = .Holds;   //~ ERROR LUS2016
+  |                ^^^^^
+  = reason: in a type or an erased argument, where there is no statement to put it in front of
 1 error

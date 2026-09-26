@@ -299,7 +299,7 @@ pub flip = function (* b: Bit) -> Bit {
     }
 
     #[test]
-    #[ignore = "LATER: B3"]
+    #[ignore = "waits for the build of a whole program"]
     fn the_kernel_runs_only_on_a_run_with_no_error_and_then_on_every_global() {
         // `wrong` fails in phase 2 and `unused` is refused by the count of the
         // uses, so the run compiles nothing and the kernel says nothing
@@ -346,7 +346,7 @@ pub flip = function (* b: Bit) -> Bit {
     }
 
     #[test]
-    #[ignore = "LATER: B3"]
+    #[ignore = "waits for the build of a whole program"]
     fn a_refusal_of_the_kernel_names_the_definition_and_asks_for_the_file() {
         let dir = written("kernel-refusal", BIT);
         let session = crate::session_of(&[], &[dir.to_string_lossy().into_owned()]);

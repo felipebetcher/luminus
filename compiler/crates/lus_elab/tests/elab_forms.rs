@@ -571,7 +571,6 @@ fn a_lambda_with_no_expected_type_at_all_takes_its_type_from_nowhere() {
 }
 
 #[test]
-#[ignore = "LATER: E3a"]
 fn a_parameter_that_is_a_pattern_opens_the_body_with_the_pattern_binding() {
     let out = forms(
         "pub f: function (p: (first: u64, second: u64)) -> u64\n\

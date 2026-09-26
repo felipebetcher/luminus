@@ -1,8 +1,8 @@
-error[LUS3003]: `NoSize` fails: `Box(Box(u64))` has a size: the field `value` of `boxed` has one, because the field `value` of `boxed` has one, because `u64` is in the backend's table
+error[LUS3003]: `NoSize` fails: `Box(Box(u64))` has a size: the field `value` of `Boxed` has one, because the field `value` of `Boxed` has one, because `u64` is in the backend's table
  --> compiler/tests/holes/fail/a_record_nested_in_itself_has_a_size/main.lus:8:36
   |
 8 | pub wrong: NoSize(Box(Box(u64))) = _;   //~ ERROR LUS3003
   |                                    ^
   = type: Box(Box(u64))
-  = reason: the field `value` of `boxed` has one, because the field `value` of `boxed` has one, because `u64` is in the backend's table
+  = reason: the field `value` of `Boxed` has one, because the field `value` of `Boxed` has one, because `u64` is in the backend's table
 1 error

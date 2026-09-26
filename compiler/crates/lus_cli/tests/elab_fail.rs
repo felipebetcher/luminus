@@ -40,59 +40,24 @@ const NEEDS_PART_C: &[(&str, &str)] = &[];
 /// The cases skipped until the checker builds the rules they need, by the
 /// name of their folder.
 const LATER: &[&str] = &[
-    "a_binding_that_is_not_the_only_case",                 // E3a
-    "a_block_that_ends_with_a_binding",                    // E1b
-    "a_branch_after_a_misspelled_constructor",             // E3a
-    "a_branch_that_indices_rule_out",                      // E3a
-    "a_catch_all_with_nothing_left",                       // E3a
-    "a_comparison_where_a_number_is_expected",             // E1b
-    "a_constructor_against_an_unknown",                    // E3a
-    "a_constructor_applied_with_no_expected_type",         // E3a
-    "a_constructor_of_another_type",                       // E3a
-    "a_constructor_with_no_branch",                        // E3a
-    "a_constructor_with_no_expected_type",                 // E3a
-    "a_definition_that_loops_when_it_is_forced",           // E4
-    "a_division_by_a_number_that_is_not_two",              // E1b
-    "a_division_by_a_variable",                            // E1b
-    "a_field_of_a_cell_that_no_longer_fits",               // ME1b
-    "a_field_on_a_type_that_refines_an_index",             // E3a
-    "a_field_on_a_type_with_two_constructors",             // E3a
-    "a_local_type_that_captures",                          // E1a
-    "a_loop_whose_type_nothing_says",                      // E4
-    "a_match_on_a_function",                               // E3a
-    "a_match_on_an_axiom_type",                            // E3a
-    "a_match_on_an_extern_type",                           // E3a
-    "a_name_of_a_module_that_is_not_pub",                  // M1
-    "a_number_where_another_type_is_expected",             // E1a
-    "a_number_with_no_expected_type",                      // E1a
-    "a_rebind_of_a_field_of_a_definition",                 // ME1a
-    "a_rebind_of_a_field_of_a_number",                     // ME1a
-    "a_rebind_of_a_field_of_a_type_with_two_constructors", // ME1a
-    "a_rebind_of_a_field_that_does_not_exist",             // ME1a
-    "a_second_branch_for_one_constructor",                 // E3a
-    "a_string_where_a_number_is_expected",                 // ME1a
-    "a_string_with_no_effects_module",                     // ME1a
-    "a_sum_where_a_nat_is_expected",                       // E1b
-    "a_tuple_where_another_type_is_expected",              // E1b
-    "a_tuple_with_no_expected_type",                       // E1b
-    "a_type_that_is_its_own_type",                         // E1b
-    "a_type_with_no_parameters_called",                    // E1a
-    "a_u64_literal_that_does_not_fit",                     // E1a
-    "a_whole_record_after_a_rebind_that_others_depend_on", // ME1b
-    "an_equation_that_only_waits",                         // E3a
-    "an_operand_that_is_a_nat",                            // E1b
-    "an_operator_in_a_type",                               // E1b
-    "an_operator_in_an_erased_argument",                   // E1b
-    "an_operator_in_the_type_of_a_binding",                // E1b
-    "an_unknown_name_in_an_expression",                    // E1a
-    "an_unknown_name_of_a_module",                         // M1
-    "mismatch_in_a_branch_body",                           // E3a
-    "mismatch_in_a_declared_binding",                      // E1a
-    "mismatch_in_a_result",                                // E1a
-    "mismatch_of_a_constructor_index",                     // E3a
-    "no_such_field_on_a_tuple",                            // E1b
-    "one_error_for_each_definition",                       // E1a
-    "too_many_fields_for_a_tuple",                         // E1b
+    // waits for `Nat.Zero` where the type is a bare parameter: `.Zero` there is
+    // LUS2025 (lang.md 2.3)
+    "a_field_on_a_type_that_refines_an_index",
+    "an_equation_that_only_waits",
+    "mismatch_of_a_constructor_index",
+    // waits for the ending check
+    "a_definition_that_loops_when_it_is_forced",
+    "a_loop_whose_type_nothing_says",
+    // waits for lends (lang.md 2.10)
+    "a_field_of_a_cell_that_no_longer_fits",
+    "a_whole_record_after_a_rebind_that_others_depend_on",
+    // waits for places, literals and allocation (lang.md 2.10)
+    "a_rebind_of_a_field_of_a_definition",
+    "a_rebind_of_a_field_of_a_number",
+    "a_rebind_of_a_field_of_a_type_with_two_constructors",
+    "a_rebind_of_a_field_that_does_not_exist",
+    "a_string_where_a_number_is_expected",
+    "a_string_with_no_effects_module",
 ];
 
 #[test]
@@ -207,7 +172,7 @@ const CODES: &[&str] = &[
 ];
 
 #[test]
-#[ignore = "LATER: ME1b"]
+#[ignore = "waits for lends (lang.md 2.10)"]
 fn every_error_code_has_a_failing_case() {
     let mut found = BTreeSet::new();
     for case in cases() {

@@ -1,4 +1,4 @@
-hole compiler/tests/holes/ok/a_hole_under_an_erased_field_of_a_record/main.lus:16:28
-  goal Lt(nat(box.value), succ(limit))
+hole compiler/tests/holes/ok/a_hole_under_an_erased_field_of_a_record/main.lus:17:5
+  goal Lt(nat(box.value), Succ(limit))
   hypothesis box.value_ok: Le(nat(box.value), limit)
   decided

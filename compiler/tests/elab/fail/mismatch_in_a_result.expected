@@ -1,7 +1,7 @@
 error[LUS2001]: type mismatch: expected `Nat`, found `Type`
  --> compiler/tests/elab/fail/mismatch_in_a_result/main.lus:7:5
   |
-7 |     Unit;   //~ ERROR LUS2001
+7 |     Unit   //~ ERROR LUS2001
   |     ^^^^
   = expected: Nat
   = found: Type

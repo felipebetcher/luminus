@@ -41,49 +41,60 @@ const WAITS: &[(&str, &str)] = &[];
 /// The cases skipped until the checker builds the rules they need, by the
 /// name of their folder.
 ///
-/// An entry marked `re-bless` has a `NAME.expected` written before the usage
-/// error took the wording of `lang.md` 1.1: "does not match its type, which
-/// is owned" where it said "its binder says `1`". That snapshot is blessed
-/// again when the case runs.
+/// An entry whose snapshot "is written again when it runs" has a
+/// `NAME.expected` written before the usage error took the wording of
+/// `lang.md` 1.1: "does not match its type, which is owned" where it said
+/// "its binder says `1`". That snapshot is blessed again when the case runs.
 const LATER: &[&str] = &[
-    "a_binding_that_is_needed_many_times",          // ME1a, ME1b
-    "a_binding_that_may_not_end_and_is_never_used", // E4
-    "a_call_on_a_binding_that_is_not_a_piece",      // E4
-    "a_call_on_a_piece_rebuilt_with_a_constructor", // E4
-    "a_call_on_a_piece_that_went_through_a_call",   // E4
-    "a_call_on_a_piece_that_went_through_a_tuple",  // E4
-    "a_call_on_the_parameter_itself",               // E4
-    "a_catch_all_name_used_twice",                  // E3a
-    "a_cycle_whose_call_does_not_go_down",          // E4
-    "a_definition_that_may_not_end_in_an_erased_position", // E4
-    "a_heap_closed_before_a_branch_that_never_returns_and_in_it", // ML1
-    "a_local_function_that_calls_itself_on_its_parameter", // E4
-    "a_loop_call_before_a_later_statement",         // E4
-    "a_loop_call_in_a_lambda",                      // E4
-    "a_loop_call_in_an_inner_loop",                 // E4
-    "a_loop_call_under_an_argument",                // E4
-    "a_loop_that_drops_an_owned_state_on_an_exit",  // E4
-    "a_runtime_match_on_a_record_with_a_runtime_field", // K2b, re-bless
-    "a_value_consumed_before_a_branch_that_never_returns_and_in_it", // ML1
-    "an_owned_capture_in_a_copyable_lambda",        // ME1a, ME1b
-    "an_owned_capture_in_a_local_function",         // ME1a, ME1b
-    "an_owned_field_dropped_by_a_pattern_binding",  // E3a
-    "an_owned_field_that_no_path_reaches",          // ME1a, ME1b, re-bless
-    "an_owned_name_only_used_in_a_binding_that_is_erased", // ME1a, ME1b
-    "an_owned_name_passed_to_a_copyable_parameter", // ME1a, ME1b
-    "an_owned_name_that_is_not_used",               // ME1a, ME1b, re-bless
-    "an_owned_name_used_in_one_branch_only",        // E3a
-    "an_owned_name_used_twice",                     // ME1a, ME1b
-    "an_owned_path_read_twice",                     // ME1a, ME1b
-    "an_owned_path_that_is_not_put_back",           // ME1a, ME1b
-    "an_owned_tuple_field_that_no_path_reaches",    // ME1a, ME1b, re-bless
-    "an_owned_value_passed_to_an_erased_parameter", // ME1a, ME1b
-    "an_unbounded_loop_as_an_erased_argument",      // E4
-    "an_unbounded_loop_in_a_type",                  // E4
-    "an_underscore_catch_all_on_an_owned_scrutinee", // ME1a, ME1b, re-bless
-    "no_parameter_that_every_call_goes_down_on",    // E4
-    "self_in_an_argument_that_is_not_a_type",       // ME1a, ME1b
-    "the_self_name_as_a_value",                     // E4
+    // waits for places, literals and allocation, and for lends (lang.md 2.10); its call is also
+    // LUS2028, a closed computation (lang.md 2.15)
+    "a_catch_all_name_used_twice",
+    // waits for places, literals and allocation, and for lends (lang.md 2.10); its `.Zero` at a
+    // bare parameter is also LUS2025 (lang.md 2.3)
+    "an_owned_name_used_in_one_branch_only",
+    // waits for a match on a record with a runtime field to report usage (lang.md 1.3); the
+    // snapshot beside it is written again when it runs
+    "a_runtime_match_on_a_record_with_a_runtime_field",
+    // waits for places, literals and allocation, and for lends (lang.md 2.10)
+    "a_binding_that_is_needed_many_times",
+    "an_owned_capture_in_a_copyable_lambda",
+    "an_owned_capture_in_a_local_function",
+    "an_owned_field_dropped_by_a_pattern_binding",
+    "an_owned_name_only_used_in_a_binding_that_is_erased",
+    "an_owned_name_passed_to_a_copyable_parameter",
+    "an_owned_name_used_twice",
+    "an_owned_path_read_twice",
+    "an_owned_path_that_is_not_put_back",
+    "an_owned_value_passed_to_an_erased_parameter",
+    "self_in_an_argument_that_is_not_a_type",
+    // waits for the ending check
+    "a_binding_that_may_not_end_and_is_never_used",
+    "a_call_on_a_binding_that_is_not_a_piece",
+    "a_call_on_a_piece_rebuilt_with_a_constructor",
+    "a_call_on_a_piece_that_went_through_a_call",
+    "a_call_on_a_piece_that_went_through_a_tuple",
+    "a_call_on_the_parameter_itself",
+    "a_cycle_whose_call_does_not_go_down",
+    "a_definition_that_may_not_end_in_an_erased_position",
+    "a_local_function_that_calls_itself_on_its_parameter",
+    "a_loop_call_before_a_later_statement",
+    "a_loop_call_in_a_lambda",
+    "a_loop_call_in_an_inner_loop",
+    "a_loop_call_under_an_argument",
+    "a_loop_that_drops_an_owned_state_on_an_exit",
+    "an_unbounded_loop_as_an_erased_argument",
+    "an_unbounded_loop_in_a_type",
+    "no_parameter_that_every_call_goes_down_on",
+    "the_self_name_as_a_value",
+    // waits for the lends pass
+    "a_heap_closed_before_a_branch_that_never_returns_and_in_it",
+    "a_value_consumed_before_a_branch_that_never_returns_and_in_it",
+    // waits for places, literals and allocation, and for lends (lang.md 2.10);
+    // the snapshot beside it is written again when it runs
+    "an_owned_field_that_no_path_reaches",
+    "an_owned_name_that_is_not_used",
+    "an_owned_tuple_field_that_no_path_reaches",
+    "an_underscore_catch_all_on_an_owned_scrutinee",
 ];
 
 #[test]
@@ -188,7 +199,7 @@ const CODES: &[&str] = &[
 ];
 
 #[test]
-#[ignore = "LATER: ML1"]
+#[ignore = "waits for the lends pass"]
 fn every_error_code_has_a_failing_case() {
     let mut found = BTreeSet::new();
     for case in cases() {

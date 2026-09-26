@@ -1,8 +1,8 @@
 error[LUS2001]: type mismatch: expected `Nat`, found a tuple
  --> compiler/tests/elab/fail/a_tuple_where_another_type_is_expected/main.lus:6:12
   |
-6 | bad: Nat = (zero, zero);   //~ ERROR LUS2001
-  |            ^^^^^^^^^^^^
+6 | bad: Nat = (.Zero, .Zero);   //~ ERROR LUS2001
+  |            ^^^^^^^^^^^^^^
   = expected: Nat
   = found: a tuple
 1 error

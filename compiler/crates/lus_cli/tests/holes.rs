@@ -44,55 +44,40 @@ const WAITS_OK: &[(&str, &str)] = &[];
 /// is seen here.
 const WAITS: &[(&str, &str)] = &[];
 
-/// The cases of `ok/` and of `fail/` skipped until they are written in the
-/// grammar of `lang.md` 2.1, by the name of their folder.
+/// The cases of `ok/` and of `fail/` skipped until the compiler builds what
+/// they need, by the name of their folder, under what they wait for.
 const LATER: &[&str] = &[
-    "a_forward_declared_pair",                                // E3a
-    "a_hole_over_a_call_with_no_argument",                    // E3a
-    "a_hole_that_needs_a_truncated_sub",                      // E3a
-    "a_hole_that_needs_half",                                 // E3a
-    "a_hole_that_uses_the_equation_of_an_operator",           // E3a
-    "a_hole_under_a_motive_that_names_a_call",                // E3a
-    "a_hole_under_a_motive_that_names_the_scrutinee",         // E3a
-    "a_hole_under_an_erased_field_of_a_record",               // E3a
-    "a_lex_whose_cases_read_different_facts",                 // E3a
-    "a_loop_that_ends_because_two_numbers_differ",            // E4
-    "a_measure_after_a_test_that_does_not_go_down",           // E4
-    "a_measure_from_a_list_state",                            // E4
-    "a_measure_from_a_nat_state",                             // E4
-    "a_measure_from_a_test_that_leaves",                      // E4
-    "a_measure_from_a_u64_state",                             // E4
-    "a_measure_from_the_second_of_two_tests",                 // E4
-    "a_measure_of_a_function_from_a_test",                    // E4
-    "a_permission_bound_with_no_type",                        // ME1b
-    "a_record_nested_in_itself_of_no_size",                   // E3a
-    "a_sum_over_a_binding_of_a_million",                      // E5
-    "an_equality_that_computes_beside_a_hypothesis_too_deep", // E3a
-    "an_equality_that_identifies_two_atoms",                  // E3a
-    "an_equality_whose_sides_compute_too_deep",               // E3a
-    "an_unknown_function_of_no_parameter_from_its_call",      // E5
-    "no_size_of_a_member_of_a_family",                        // E3a
-    "no_size_of_a_record_with_only_erased_fields",            // E3a
-    "no_size_of_an_axiom_type",                               // E3a
-    "two_indices_that_need_equal_types",                      // E3a
-    "two_measures_under_wf_lex",                              // E4
-    "a_cast_at_a_position_a_later_argument_needs",            // E3a
-    "a_goal_a_branch_makes_false",                            // E3a
-    "a_goal_outside_the_fragment",                            // E3a
-    "a_measure_that_does_not_go_down",                        // E4
-    "a_measure_that_no_candidate_finds",                      // E4
-    "a_measure_that_the_loop_gives_no_candidate",             // E4
-    "a_measure_that_two_candidates_miss",                     // E4
-    "a_no_size_of_a_type_stuck_on_an_axiom_value",            // E3a
-    "a_record_nested_in_itself_has_a_size",                   // E3a
-    "an_axiom_whose_parameter_has_a_size",                    // ME1a, ME1b
-    "an_axiom_whose_result_has_a_size",                       // ME1a, ME1b
-    "an_equality_at_a_dependent_position",                    // E3a
-    "an_equality_that_needs_a_lemma",                         // E3a
-    "an_equation_a_cast_cannot_prove",                        // E3a
-    "no_size_of_a_family_with_an_open_index_equation",        // E3a
-    "no_size_of_a_type_with_two_constructors",                // E3a
-    "no_size_of_an_extern_type",                              // E3a
+    // waits for `Room` called with the one argument it takes: LUS2008 (lang.md 2.3)
+    "a_cast_at_a_position_a_later_argument_needs",
+    // waits for `three` to be `pub`: a `pub` signature that mentions it is LUS1011 (lang.md 2.9)
+    "a_hole_over_a_call_with_no_argument",
+    // waits for the tuples of `Lex` written by name: LUS2020 (lang.md 2.13)
+    "a_lex_whose_cases_read_different_facts",
+    // waits for `List.Cons` where the type is a bare parameter: `.Cons` there
+    // is LUS2025 (lang.md 2.3)
+    "an_equality_whose_sides_compute_too_deep",
+    // waits for places, literals and allocation, and for lends (lang.md 2.10):
+    // `std.memory` is refused
+    "no_size_of_an_axiom_type",
+    // waits for the ending check
+    "a_loop_that_ends_because_two_numbers_differ",
+    "a_measure_after_a_test_that_does_not_go_down",
+    "a_measure_from_a_list_state",
+    "a_measure_from_a_nat_state",
+    "a_measure_from_a_test_that_leaves",
+    "a_measure_from_a_u64_state",
+    "a_measure_from_the_second_of_two_tests",
+    "a_measure_of_a_function_from_a_test",
+    "a_measure_that_does_not_go_down",
+    "a_measure_that_no_candidate_finds",
+    "a_measure_that_the_loop_gives_no_candidate",
+    "a_measure_that_two_candidates_miss",
+    "two_measures_under_wf_lex",
+    // waits for lends (lang.md 2.10)
+    "a_permission_bound_with_no_type",
+    // waits for places, literals and allocation, and for lends (lang.md 2.10)
+    "an_axiom_whose_parameter_has_a_size",
+    "an_axiom_whose_result_has_a_size",
 ];
 
 #[test]
@@ -318,7 +303,7 @@ fn a_case_of_ok_has_no_marker_and_a_case_of_fail_has_one() {
 const CODES: &[&str] = &["LUS3001", "LUS3002", "LUS3003", "LUS3004", "LUS6001"];
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn every_code_of_a_hole_has_a_failing_case() {
     let mut found = BTreeSet::new();
     for case in cases(&fail_dir()) {

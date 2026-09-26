@@ -1,10 +1,8 @@
-error[LUS2004]: ambiguous constructor: `some` is a constructor of `Option`, and nothing here says which type is expected
- --> compiler/tests/elab/fail/a_constructor_applied_with_no_expected_type/main.lus:6:7
+error[LUS2025]: a constructor with nothing to give its type: nothing here gives `.Some` its type: write `Option.Some`, or declare the type of the binding
+ --> compiler/tests/elab/fail/a_constructor_applied_with_no_expected_type/main.lus:6:8
   |
-6 | bad = some(zero);   //~ ERROR LUS2004
-  |       ^^^^
-  = name: some
+6 | bad = .Some(value = .Zero);   //~ ERROR LUS2025
+  |        ^^^^
+  = name: Some
   = types: Option
-note: declare the type of the binding, or give the argument by name
- --> compiler/tests/elab/fail/a_constructor_applied_with_no_expected_type/main.lus:6:7
 1 error

@@ -1,7 +1,8 @@
-error[LUS2012]: a block does not end with an expression: this block ends with a binding, so it has no value
+error[LUS2012]: a block has no value, and one is expected here: `Nat` is expected here: add an expression after the binding
  --> compiler/tests/elab/fail/a_block_that_ends_with_a_binding/main.lus:6:5
   |
-6 |     x: Nat = zero;   //~ ERROR LUS2012
-  |     ^^^^^^^^^^^^^^
-  = binding: x
+6 |     x: Nat = .Zero;   //~ ERROR LUS2012
+  |     ^^^^^^^^^^^^^^^
+  = expected: Nat
+  = fix: add an expression after the binding
 1 error

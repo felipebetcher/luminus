@@ -148,7 +148,7 @@ pub stall = function (* limit: u64, * items: List(u64)) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn the_candidates_come_in_the_order_of_the_list() {
     let out = run(EVERY_KIND);
     assert_eq!(
@@ -177,7 +177,7 @@ pub stall = function (* limit: u64) -> u64 {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_test_whose_sides_both_go_around_is_no_candidate() {
     let out = run(A_TEST_THAT_DOES_NOT_LEAVE);
     assert_eq!(out.tried(), vec!["nat(i)"]);
@@ -198,7 +198,7 @@ pub stall = function (* limit: u64) -> u64 {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_test_on_a_name_the_body_binds_is_no_candidate() {
     let out = run(A_TEST_ON_A_NAME_OF_THE_BODY);
     assert_eq!(out.tried(), vec!["nat(i)"]);
@@ -222,7 +222,7 @@ pub stall = function (* limit: u64) -> u64 {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_test_after_a_rebind_of_its_name_is_no_candidate() {
     let out = run(A_TEST_ON_A_REBOUND_STATE);
     assert_eq!(out.tried(), vec!["sub(nat(10), nat(i))", "nat(i)"]);
@@ -242,7 +242,7 @@ pub walk = function (* limit: u64) -> u64 {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_test_in_a_match_gives_the_width() {
     let out = run(A_TEST_IN_A_MATCH);
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
@@ -266,7 +266,7 @@ pub stall = function (* start: Unit) -> Unit {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_loop_with_no_candidate_is_an_empty_list() {
     let out = run(NO_CANDIDATE);
     assert_eq!(out.tried(), Vec::<String>::new());
@@ -284,7 +284,7 @@ fn a_loop_with_no_candidate_is_an_empty_list() {
 /// Each candidate comes with the counterexample that ruled it out, as LUS3001
 /// shows it.
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn each_candidate_comes_with_its_counterexample() {
     let out = run(A_TEST_THAT_DOES_NOT_LEAVE);
     let [diag] = out.diagnostics.as_slice() else {
@@ -323,7 +323,7 @@ pub count_items = function (items: List(u64)) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_candidate_that_failed_leaves_nothing_behind() {
     let out = run(A_CANDIDATE_TAKEN_BACK);
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
@@ -364,7 +364,7 @@ pub grid = function (* rows: u64, * cols: u64) -> u64 {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn two_loops_have_a_search_each() {
     let out = run(TWO_SEARCHES);
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
@@ -387,7 +387,7 @@ pub walk = function (* n: Nat) -> Nat {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_loop_with_no_call_takes_the_first_candidate() {
     let out = run(NO_CALL);
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
@@ -406,7 +406,7 @@ pub down = function down(n: Nat) -> Nat decreases _ {
 ";
 
 #[test]
-#[ignore = "LATER: E4"]
+#[ignore = "waits for the ending check"]
 fn a_function_asks_for_its_measure_as_a_loop_does() {
     let out = run(A_FUNCTION);
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());

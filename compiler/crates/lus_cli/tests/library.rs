@@ -22,18 +22,20 @@ use std::path::{Path, PathBuf};
 
 use lus_testkit::{repo_root, snapshot};
 
-/// The files of the library skipped until they are written in the grammar of
-/// `lang.md` 2.1, by their name without `.lus`.
+/// The files of the library skipped until the compiler checks what they
+/// need, by their name without `.lus`, under what they wait for.
 const LATER: &[&str] = &[
-    "binary_search", // L1a
-    "hello",         // L1a
-    "chain",         // L1a
-    "effects",       // L1a
-    "machine",       // E4
-    "memory",        // L1a
-    "ord",           // E4
-    "prelude",       // E4
-    "vec",           // L1a
+    // waits for the library ladder
+    "binary_search",
+    "chain",
+    "effects",
+    "hello",
+    "memory",
+    "vec",
+    // waits for the ending check
+    "machine",
+    "ord",
+    "prelude",
 ];
 
 #[test]

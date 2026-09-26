@@ -1582,7 +1582,7 @@ fn number_from_env(name: &str) -> Option<u64> {
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn the_core_and_the_runtime_ir_agree_on_generated_programs() {
     let seed = number_from_env("LUS_SEED").unwrap_or(SEED);
     let count = number_from_env("LUS_COUNT").unwrap_or(COUNT);
@@ -1692,7 +1692,7 @@ fn cases_dir() -> std::path::PathBuf {
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn every_program_of_the_suite_runs_with_its_facts_checked() {
     with_big_stack(|| {
         let mut names: Vec<String> = std::fs::read_dir(cases_dir())
@@ -1778,7 +1778,7 @@ leak = function (n: 0 u64, other: u64, known: Eq(n, n)) -> u64 {{
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn a_hole_at_runtime_solved_with_an_erased_variable_is_refused() {
     // `_` stands for `a`, which runs, and unification gives it `n`, which is
     // erased: a runtime use of an erased name (`lang.md` 1.3, 2.3).
@@ -1801,7 +1801,7 @@ choose = function (a: u64, decided: 0 Dec(Lt(nat(a), 10))) -> u64 {{
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn a_runtime_match_on_an_erased_value_of_two_constructors_is_refused() {
     // `Dec` has two constructors, so the match is not one rule 5 of `lang.md`
     // 1.3 allows, and there is no tag to jump on.
@@ -1825,7 +1825,7 @@ same: Eq(three(), 3) = .Refl;
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn a_call_with_no_argument_is_a_call_in_the_core() {
     // `three()` is a call of a function of no parameter, and the core runs
     // its body: it is 3, so `.Refl` proves the equation (`lang.md` 2.3).
@@ -1848,7 +1848,7 @@ sum = function (start: u64) -> u64 {{
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn a_sum_over_a_binding_of_two_thousand_checks() {
     // A closed `Nat` is binary (`lang.md` 2.11), so the size of the literal
     // costs nothing: the hole of `first + second` checks at 2000 as it does
@@ -1878,7 +1878,7 @@ count = function (start: u64) -> u64 {{
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn a_loop_state_mentioned_by_an_unused_binding_checks() {
     // `unused` is never read, so what it mentions is not a use at runtime,
     // and `total` is used on the way out and never on the way back to the
@@ -1912,7 +1912,7 @@ main = function (host: ref Host) {
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn a_loop_with_no_state_lowers() {
     // A loop of no state is called where it is written; the lowering once
     // reported `Internal` for it.

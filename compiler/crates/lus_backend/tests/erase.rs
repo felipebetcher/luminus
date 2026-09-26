@@ -420,7 +420,7 @@ fn found_in(lib: &mut Lib, module: &str, name: &str) -> Found {
 // ---- the tests -----------------------------------------------------------------
 
 #[test]
-#[ignore = "LATER: ME1b"]
+#[ignore = "waits for lends (lang.md 2.10)"]
 fn every_binder_of_every_signature_has_an_answer() {
     with_run(EVERYTHING, None, |lib| {
         let keys = TypeKeys::new();
@@ -453,7 +453,7 @@ fn every_binder_of_every_signature_has_an_answer() {
 }
 
 #[test]
-#[ignore = "LATER: ME1b"]
+#[ignore = "waits for lends (lang.md 2.10)"]
 fn tokens_proofs_and_permissions_do_not_exist_and_data_does() {
     with_run(EVERYTHING, None, |lib| {
         let u64_ty = Term::Global(lib.global("u64"));
@@ -499,7 +499,7 @@ fn tokens_proofs_and_permissions_do_not_exist_and_data_does() {
 }
 
 #[test]
-#[ignore = "LATER: ME1b"]
+#[ignore = "waits for lends (lang.md 2.10)"]
 fn a_token_is_named_at_runtime_and_holds_nothing() {
     with_run(EVERYTHING, None, |lib| {
         let world = Value::Rigid(
@@ -520,7 +520,7 @@ fn a_token_is_named_at_runtime_and_holds_nothing() {
 }
 
 #[test]
-#[ignore = "LATER: ME1b"]
+#[ignore = "waits for lends (lang.md 2.10)"]
 fn a_type_binder_does_not_exist() {
     with_run(EVERYTHING, None, |lib| {
         let level = lib.levels.fresh();
@@ -545,7 +545,7 @@ fn a_type_binder_does_not_exist() {
 }
 
 #[test]
-#[ignore = "LATER: ME1b"]
+#[ignore = "waits for lends (lang.md 2.10)"]
 fn the_signatures_of_the_library_say_what_runs() {
     with_run(EVERYTHING, None, |lib| {
         let presences = |lib: &mut Lib, global: GlobalId| {
@@ -587,7 +587,7 @@ fn open_body_or_signature(lib: &mut Lib, global: GlobalId) -> (Scope, Value) {
 }
 
 #[test]
-#[ignore = "LATER: ME1b"]
+#[ignore = "waits for lends (lang.md 2.10)"]
 fn a_definition_exists_unless_it_is_erased_and_a_declaration_when_it_makes_code_or_data() {
     with_run(EVERYTHING, None, |lib| {
         let puts = lib.global("puts");
@@ -615,7 +615,7 @@ fn a_definition_exists_unless_it_is_erased_and_a_declaration_when_it_makes_code_
 }
 
 #[test]
-#[ignore = "LATER: ME1b"]
+#[ignore = "waits for lends (lang.md 2.10)"]
 fn the_fuel_of_a_loop_does_not_exist_and_a_number_does() {
     with_run(EVERYTHING, None, |lib| {
         let found = found_in(lib, "binary_search", "binary_search");
@@ -646,7 +646,7 @@ fn the_fuel_of_a_loop_does_not_exist_and_a_number_does() {
 }
 
 #[test]
-#[ignore = "LATER: ME1b"]
+#[ignore = "waits for lends (lang.md 2.10)"]
 fn a_binding_marked_erased_does_not_exist() {
     with_run(EVERYTHING, None, |lib| {
         let found = found_in(lib, "binary_search", "binary_search");
@@ -672,7 +672,7 @@ fn a_binding_marked_erased_does_not_exist() {
 }
 
 #[test]
-#[ignore = "LATER: B3"]
+#[ignore = "waits for the build of a whole program"]
 fn the_matches_of_pop_are_a_switch_nothing_and_one_of() {
     with_run(EVERYTHING, None, |lib| {
         let found = found_in(lib, "std.chain", "pop");
@@ -726,7 +726,7 @@ fn a_match_with_no_branch_is_refuted() {
 }
 
 #[test]
-#[ignore = "LATER: ME1b"]
+#[ignore = "waits for lends (lang.md 2.10)"]
 fn the_fields_of_a_record_follow_their_marks_and_sizes() {
     with_run(EVERYTHING, None, |lib| {
         // vec(* base: Ptr(T), * len: u64, * cap: u64, len_ok, cap_ok,
@@ -751,7 +751,7 @@ fn the_fields_of_a_record_follow_their_marks_and_sizes() {
 }
 
 #[test]
-#[ignore = "LATER: ME1b"]
+#[ignore = "waits for lends (lang.md 2.10)"]
 fn every_runtime_body_of_the_library_and_the_examples_is_judged() {
     with_run(EVERYTHING, None, |lib| {
         let defs: Vec<((String, String), GlobalId)> = lib
@@ -851,7 +851,7 @@ fn a_binder_of_a_family_type_does_not_exist() {
 }
 
 #[test]
-#[ignore = "LATER: ME1b"]
+#[ignore = "waits for lends (lang.md 2.10)"]
 fn the_binders_of_a_callee_say_which_arguments_are_lowered() {
     with_run(EVERYTHING, None, |lib| {
         use Presence::{Empty, Erased, Leaves};

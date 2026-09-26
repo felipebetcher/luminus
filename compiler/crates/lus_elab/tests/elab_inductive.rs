@@ -610,7 +610,7 @@ fn a_type_that_would_hold_itself_makes_a_cycle_of_levels() {
 // ---- a `type` that is not the value of a definition ------------------------
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "waits for a `type` in a block to be built as the value of its binding (lang.md 2.4)"]
 fn a_type_in_a_block_is_named_after_its_binding() {
     let out = run(&[
         ("lib/prelude.lus", ""),
@@ -625,7 +625,7 @@ fn a_type_in_a_block_is_named_after_its_binding() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "waits for a `type` in a block to be built as the value of its binding (lang.md 2.4)"]
 fn a_constructor_of_a_local_type_is_reached_through_its_type() {
     let out = run(&[
         ("lib/prelude.lus", ""),
@@ -661,7 +661,7 @@ fn a_type_under_a_binder_that_it_mentions_is_not_built_yet() {
 }
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "waits for a `type` in a block to be built as the value of its binding (lang.md 2.4)"]
 fn a_type_under_a_binder_that_it_does_not_mention_is_built() {
     let out = main(
         "pub f = function (T: Type) -> Type {\n\
@@ -676,7 +676,7 @@ fn a_type_under_a_binder_that_it_does_not_mention_is_built() {
 // ---- what a definition that failed leaves ----------------------------------
 
 #[test]
-#[ignore = "LATER: E1a"]
+#[ignore = "waits for a constructor of a `type` that failed to be an unknown constructor, LUS2024"]
 fn a_type_that_failed_keeps_its_name_and_has_no_constructor() {
     // The definition keeps a type and no body, so what mentions it is still
     // checked (`lang.md` section 8), and its constructors are in no side

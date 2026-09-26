@@ -238,7 +238,7 @@ fn the_modules_of_the_library_are_the_corpus_snapshot() {
 }
 
 #[test]
-#[ignore = "LATER: L1a"]
+#[ignore = "waits for the library ladder"]
 fn check_on_the_prelude_and_machine_reports_only_the_counts_of_its_lemmas() {
     // `check` also checks the types, and the prelude and `machine.lus` pass
     // every pass: `lus check --root std=std std/prelude.lus

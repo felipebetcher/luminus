@@ -1,9 +1,9 @@
 error[LUS1004]: unknown name: `coutn` is not a name in scope
  --> compiler/tests/elab/fail/an_unknown_name_in_an_expression/main.lus:6:5
   |
-6 |     coutn;   //~ ERROR LUS1004
+6 |     coutn   //~ ERROR LUS1004
   |     ^^^^^
   = name: coutn
-  = where: main
+  = where: case.main
   = closest: count
 1 error

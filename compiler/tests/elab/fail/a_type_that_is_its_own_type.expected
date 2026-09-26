@@ -1,7 +1,7 @@
 error[LUS2006]: universe levels form a cycle: the universe levels of these definitions need each other around a cycle
  --> compiler/tests/elab/fail/a_type_that_is_its_own_type/main.lus:7:15
   |
-7 | bad = { Big = Type; same: Big = Big; same; };   //~ ERROR LUS2006
+7 | bad = { Big = Type; same: Big = Big; same };   //~ ERROR LUS2006
   |               ^^^^
   = definitions: bad
 note: `bad` needs a level above this one

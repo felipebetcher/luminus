@@ -1196,7 +1196,7 @@ fn judge(program: &Program, store: &mut TermStore, mutant: &Mutant) -> Verdict {
 // ---- the test --------------------------------------------------------------------
 
 #[test]
-#[ignore = "LATER: L1b"]
+#[ignore = "waits for the corpus"]
 fn every_mutant_that_breaks_a_rule_is_refused() {
     let table = lus_testkit::with_big_stack(|| {
         let mut seen = BTreeSet::new();

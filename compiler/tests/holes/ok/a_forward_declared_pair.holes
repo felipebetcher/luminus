@@ -1,8 +1,10 @@
-hole compiler/tests/holes/ok/a_forward_declared_pair/main.lus:13:34
+hole compiler/tests/holes/ok/a_forward_declared_pair/main.lus:15:24
   goal Le(k, limit)
-  hypothesis fits: Le(succ(k), limit)
+  hypothesis fits: Le(Succ(k), limit)
+  hypothesis the hypothesis of the branch `.Succ(k)` at line 15: Eq(Succ(k), Succ(k))
   decided
-hole compiler/tests/holes/ok/a_forward_declared_pair/main.lus:20:35
+hole compiler/tests/holes/ok/a_forward_declared_pair/main.lus:22:25
   goal Le(k, limit)
-  hypothesis fits: Le(succ(k), limit)
+  hypothesis fits: Le(Succ(k), limit)
+  hypothesis the hypothesis of the branch `.Succ(k)` at line 22: Eq(Succ(k), Succ(k))
   decided

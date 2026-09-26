@@ -1,10 +1,10 @@
-error[LUS1005]: a name is not pub: `hidden` is not `pub` in `aux`
+error[LUS1005]: a name is not pub: `hidden` is not `pub` in `case.aux`
  --> compiler/tests/elab/fail/a_name_of_a_module_that_is_not_pub/main.lus:7:16
   |
 7 | bad: Nat = aux.hidden;   //~ ERROR LUS1005
   |                ^^^^^^
   = name: hidden
-  = module: aux
+  = module: case.aux
 note: `hidden` is defined here without `pub`
  --> compiler/tests/elab/fail/a_name_of_a_module_that_is_not_pub/aux.lus:3:1
 1 error

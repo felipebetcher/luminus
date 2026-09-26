@@ -1,7 +1,7 @@
-error[LUS2014]: a constructor has no branch: `zero` fits here and has no branch
+error[LUS2014]: a constructor has no branch: `.Zero` fits here and has no branch
  --> compiler/tests/elab/fail/a_binding_that_is_not_the_only_case/main.lus:7:5
   |
-7 |     succ(p) = n;   //~ ERROR LUS2014
-  |     ^^^^^^^
-  = constructors: zero
+7 |     .Succ(p) = n;   //~ ERROR LUS2014
+  |     ^^^^^^^^
+  = constructors: Zero
 1 error
