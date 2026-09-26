@@ -34,19 +34,30 @@ use lus_core::check::nosize::no_size;
 use lus_core::check::typing::{
     Entered, Locals, class_above, class_at, enter_branch_at, leave_branch, type_of_at,
 };
-use lus_core::class::{self, class_of};
+use lus_core::class::{self, Class4, class_of};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, close_body, eval, force};
 use lus_core::ids::{Class, CtorId, GlobalId, LetId, Lvl, Mark, Origin};
 use lus_core::ids::{TelescopeId, TermId};
 use lus_core::index_unify::{Indices, unify_indices_at};
 use lus_core::level::LevelGraph;
-use lus_core::signature::{GlobalKind, Signature};
+use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, BranchData, MatchData, SortClass, Term, Written};
 use lus_core::value::{Closure, Env, Value};
 
 use super::types::{PLACEHOLDER, TypeKeys};
 use super::{Instance, InstanceArg, LowerError};
+
+/// What a generic body that matches on a binder its instance erases is told
+/// (`lang.md` 5).
+pub const ERASED_MATCH: &str = "a generic body matches on a binder that this instance erases, \
+     since its type argument is of class `0`: give the type parameter the class `*` or `1`, \
+     or match on a type with a tag";
+
+/// What a generic body that reads or stores a binder its instance erases is
+/// told (`lang.md` 5).
+pub const ERASED_READ: &str = "a generic body reads a binder that this instance erases, \
+     since its type argument is of class `0`: give the type parameter the class `*` or `1`";
 
 /// What a binder is at runtime.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -334,20 +345,42 @@ impl Scope {
 
 // ---- the judgments -----------------------------------------------------------
 
-/// Whether a global exists at runtime: an `extern` always, and a definition
-/// when the checker did not find it erased (`lang.md` 1.2 and 5). A global
-/// the signature does not hold does not.
-pub fn global_exists(info: &CheckInfo, signature: &Signature, id: GlobalId) -> bool {
-    let Some(decl) = signature.global(id) else {
-        return false;
+/// Whether a global exists at runtime: whether it produces code or data
+/// (`lang.md` 2.2 and 5). A definition exists when the checker did not find
+/// it erased (`lang.md` 1.2). A declaration exists when it is a symbol, a
+/// function type that is not of class `0`, or a data symbol, a value of
+/// class `*` whose type has a size. A `0 function`, a family, a declared
+/// type and a ghost constant do not, and neither does a global the
+/// signature does not hold.
+pub fn global_exists(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    info: &CheckInfo,
+    id: GlobalId,
+) -> Result<bool, LowerError> {
+    let Some(decl) = cx.signature().global(id).copied() else {
+        return Ok(false);
     };
     match decl.kind {
-        GlobalKind::Extern => true,
-        GlobalKind::Def => !info
+        GlobalKind::Def => Ok(!info
             .erased
             .get(id.index() as usize)
             .copied()
-            .unwrap_or(false),
+            .unwrap_or(false)),
+        GlobalKind::Extern => {
+            let origin = origin_of(cx, decl.ty);
+            let fail = |error| core_error(origin, error);
+            let ty = force(cx, eval(cx, &Env::empty(), decl.ty).map_err(fail)?).map_err(fail)?;
+            let found = class_of(cx, class::Locals::closed(), &ty).map_err(fail)?;
+            Ok(match (&ty, found) {
+                (_, Class4::Zero) => false,
+                (Value::Pi(..), _) => true,
+                (_, Class4::Many) => !no_size(cx, levels, Lvl(0), &ty, &[], &[])
+                    .map_err(fail)?
+                    .is_yes(),
+                _ => false,
+            })
+        }
     }
 }
 
@@ -435,14 +468,42 @@ pub struct Field {
 /// environment may mention. Each field's presence is asked above every field
 /// (see the module's header), from the class of its type there: a variable
 /// below the fields, whose type is not known here, is of unknown class, which
-/// counts as `1`. This is the one rule both erasure and layout read a field
-/// by.
+/// counts as `1`. [`open_fields_in`] knows the caller's variables. This is
+/// the one rule both erasure and layout read a field by.
 pub fn open_fields(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     telescope_id: TelescopeId,
     env: Env,
     depth: Lvl,
+) -> Result<Vec<Field>, CoreError> {
+    open_with(cx, levels, telescope_id, env, depth, &|_| None)
+}
+
+/// The same, over the caller's scope: a field whose type is a variable of
+/// the scope, or mentions one, is read by the type that variable has there.
+/// A field of type `P`, with `P: 0 Type` of the scope, is then erased, as
+/// the same type is for a binder (`lang.md` 1.3 rule 3).
+pub fn open_fields_in(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &Locals,
+    telescope_id: TelescopeId,
+    env: Env,
+) -> Result<Vec<Field>, CoreError> {
+    let outer = |level: Lvl| locals.ty(level).cloned();
+    open_with(cx, levels, telescope_id, env, locals.depth(), &outer)
+}
+
+/// The fields of a telescope, with `outer` giving the type of a variable
+/// below them.
+fn open_with(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    telescope_id: TelescopeId,
+    env: Env,
+    depth: Lvl,
+    outer: &dyn Fn(Lvl) -> Option<Value>,
 ) -> Result<Vec<Field>, CoreError> {
     let binders = cx
         .store()
@@ -460,11 +521,9 @@ pub fn open_fields(
     }
     let above = Lvl(base.saturating_add(count(binders.len())));
     let types: Vec<Value> = opened.iter().map(|(ty, _, _)| ty.clone()).collect();
-    let lookup = |level: Lvl| {
-        level
-            .0
-            .checked_sub(base)
-            .and_then(|at| types.get(at as usize).cloned())
+    let lookup = |level: Lvl| match level.0.checked_sub(base) {
+        Some(at) => types.get(at as usize).cloned(),
+        None => outer(level),
     };
     let mut fields = Vec::with_capacity(opened.len());
     for (ty, written, level) in opened {
@@ -487,12 +546,12 @@ pub fn open_fields(
 }
 
 /// What each field of a constructor is at runtime when its type's parameters
-/// are `params`. The fields are fresh variables from `depth` on, so each one's
-/// type sees the fields before it.
+/// are `params`, standing in the scope of `locals`. The fields are fresh
+/// variables above the scope, so each one's type sees the fields before it.
 pub fn ctor_fields(
     cx: &mut Cx,
     levels: &mut LevelGraph,
-    depth: Lvl,
+    locals: &Locals,
     ctor: CtorId,
     params: &[Value],
 ) -> Result<Vec<Presence>, LowerError> {
@@ -505,26 +564,27 @@ pub fn ctor_fields(
         ))?
         .fields;
     let env = Env::empty().extend(params.iter().cloned());
-    let opened = open_fields(cx, levels, fields, env, depth)
+    let opened = open_fields_in(cx, levels, locals, fields, env)
         .map_err(|error| core_error(Origin::CHECKER, error))?;
     Ok(opened.iter().map(|field| field.presence).collect())
 }
 
-/// What each field of a tuple type is at runtime. The fields are fresh
-/// variables above both the scope and the environment of the type.
+/// What each field of a tuple type is at runtime, the type standing in the
+/// scope of `locals`. The fields are fresh variables above both the scope
+/// and the environment of the type.
 pub fn tuple_fields(
     cx: &mut Cx,
     levels: &mut LevelGraph,
-    depth: Lvl,
+    locals: &Locals,
     closure: &Closure,
 ) -> Result<Vec<Presence>, LowerError> {
-    let opened = open_fields(cx, levels, closure.telescope, closure.env.clone(), depth)
+    let opened = open_fields_in(cx, levels, locals, closure.telescope, closure.env.clone())
         .map_err(|error| core_error(Origin::CHECKER, error))?;
     Ok(opened.iter().map(|field| field.presence).collect())
 }
 
 /// What is called at a call: an instance of a global, or a function value
-/// of this function type, standing under `depth` variables of the caller.
+/// of this function type, standing in the caller's scope.
 pub enum Callee<'a> {
     /// An instance of a global, its keys read in `keys`.
     Instance {
@@ -537,8 +597,8 @@ pub enum Callee<'a> {
     Function {
         /// The function type, a `Pi`.
         pi: &'a Closure,
-        /// How many variables the caller's scope holds.
-        depth: Lvl,
+        /// The caller's scope, which the type's variables name.
+        locals: &'a Locals,
     },
 }
 
@@ -555,8 +615,8 @@ pub fn call_presences(
             let (scope, _) = Scope::of_instance(cx, levels, keys, instance)?;
             Ok(scope.binder_presences())
         }
-        Callee::Function { pi, depth } => {
-            let opened = open_fields(cx, levels, pi.telescope, pi.env.clone(), *depth)
+        Callee::Function { pi, locals } => {
+            let opened = open_fields_in(cx, levels, locals, pi.telescope, pi.env.clone())
                 .map_err(|error| core_error(Origin::CHECKER, error))?;
             Ok(opened.iter().map(|field| field.presence).collect())
         }
@@ -627,18 +687,17 @@ pub fn match_kind(
     }
     let ty = type_of_at(cx, levels, &mut scope.locals, data.scrutinee, 0).map_err(fail)?;
     let forced = force(cx, ty).map_err(fail)?;
-    // A scrutinee in an erased binding holds nothing to read, so its type
-    // has no size, or the checker would have refused the match (`lang.md`
-    // 1.3 rule 5).
+    // A scrutinee in an erased binding holds nothing to read, so the checker
+    // let the match stand only when its type has no size (`lang.md` 1.3 rule
+    // 5). A generic body is checked once for every instance, and a binder it
+    // reads may be erased at one whose type argument is of class `0`: that
+    // instance is refused (`lang.md` 5).
     if erased_scrutinee(cx, scope, data.scrutinee)
         && !no_size(cx, levels, scope.depth(), &forced, &[], &[])
             .map_err(fail)?
             .is_yes()
     {
-        return Err(internal(
-            origin,
-            "a match reads an erased binding whose type has a size",
-        ));
+        return Err(internal(origin, ERASED_MATCH));
     }
     let (id, args) = match &forced {
         Value::TupleTy(..) => return Ok(MatchKind::OneBranch),
@@ -715,9 +774,10 @@ pub fn runtime_position_check(cx: &Cx, scope: &Scope, term: TermId) -> Result<()
                 .ok_or(internal(origin, "a variable past its scope"))?;
             match scope.presence(level) {
                 Some(Presence::Leaves | Presence::Empty) => Ok(()),
-                Some(Presence::Erased) => {
-                    Err(internal(origin, "an erased variable in a runtime position"))
-                }
+                // The checker refuses an erased variable in a runtime
+                // position, so this is a binder a generic body reads that its
+                // instance erases (`lang.md` 5).
+                Some(Presence::Erased) => Err(internal(origin, ERASED_READ)),
                 None => Err(internal(origin, "a variable past its scope")),
             }
         }

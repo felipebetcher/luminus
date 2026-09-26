@@ -17,21 +17,32 @@
 //! messages: two types can print alike and differ, or print apart and be
 //! convertible, so it is never what decides.
 //!
+//! **A variable of class `0` keeps its class.** The placeholder stands for
+//! values of any type, so a type that is the placeholder is of unknown class,
+//! which counts as `1`. A variable whose sort is `0 Type`, a branch field
+//! `P: 0 Type` of an existential, is of class `0`, and everything of it is
+//! erased (`lang.md` 1.3 rule 3). Before a type of such a scope is keyed or
+//! laid out, each such variable is replaced by one closed type of class `0`,
+//! `0 function (T: Type) -> T` (`lang.md` 2.5): no layout reads it, so one
+//! stands for all of them, and the class is kept. A family into `0 Type` is
+//! replaced by a function that gives that type.
+//!
 //! **Larger** is read on the quoted terms, as `lang.md` 5 reads it for a
 //! definition that calls itself at a larger type and for a type that holds
 //! itself at a larger type: one list of keys is larger than another when at
 //! every place it is the same key or strictly contains the other's term, and
 //! at one place strictly contains it.
 
+use lus_core::check::typing::Locals;
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::{CoreError, MAX_DEPTH};
-use lus_core::eval::{Cx, eval, force};
-use lus_core::ids::{Lvl, Name, Origin, TermId};
+use lus_core::eval::{Cx, close_body, eval, force};
+use lus_core::ids::{Ix, Lvl, Name, Origin, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::print::print_term;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::store::TermStore;
-use lus_core::term::{Range, Term};
+use lus_core::term::{Binder, PiClass, Range, SortClass, Term, Written};
 use lus_core::value::{Env, Value};
 use lus_core::zonk::has_unsolved_meta;
 
@@ -54,6 +65,9 @@ struct Entry {
 #[derive(Default)]
 pub struct TypeKeys {
     entries: Vec<Entry>,
+    /// The closed type of class `0` that a variable of class `0` is replaced
+    /// by, made the first time one is met.
+    erased: Option<TermId>,
 }
 
 impl TypeKeys {
@@ -61,7 +75,94 @@ impl TypeKeys {
     pub fn new() -> Self {
         TypeKeys {
             entries: Vec::new(),
+            erased: None,
         }
+    }
+
+    /// A type that stands under the binders of `locals` and then under
+    /// variables up to `depth`, with every variable of `locals` whose sort
+    /// is `0 Type`, or a family into `0 Type`, replaced by one closed type
+    /// of class `0` (see the module's header). A defined binder is left as
+    /// it is: its value is what a type sees. A scope with no such variable
+    /// gives the type back unchanged.
+    pub fn close_erased(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        locals: &Locals,
+        depth: Lvl,
+        ty: &Value,
+    ) -> Result<Value, CoreError> {
+        let outer = locals.depth().0;
+        let mut stand_ins: Vec<Option<Value>> = Vec::new();
+        for level in 0..outer {
+            let at = Lvl(level);
+            let found = match (locals.ty(at), locals.definition(at)) {
+                (Some(sort), None) => match zero_sort_arities(cx, sort, locals.depth())? {
+                    Some(arities) => Some(self.stand_in(cx, levels, &arities)?),
+                    None => None,
+                },
+                _ => None,
+            };
+            stand_ins.push(found);
+        }
+        if stand_ins.iter().all(Option::is_none) {
+            return Ok(ty.clone());
+        }
+        let forced = force(cx, ty.clone())?;
+        let written = quote(cx, depth, &forced, QuoteMode::Folded)?;
+        let mut env = Env::empty();
+        for level in 0..depth.0 {
+            let value = match stand_ins.get(level as usize) {
+                Some(Some(stand_in)) => stand_in.clone(),
+                Some(None) => {
+                    let ix = Ix(outer.saturating_sub(level).saturating_sub(1));
+                    locals
+                        .env()
+                        .lookup(ix)
+                        .cloned()
+                        .unwrap_or(Value::var(Lvl(level)))
+                }
+                None => Value::var(Lvl(level)),
+            };
+            env = env.push(value);
+        }
+        eval(cx, &env, written)
+    }
+
+    /// The closed type of class `0`, or for a family of these arities a
+    /// function that gives it whatever it is applied to.
+    fn stand_in(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        arities: &[u32],
+    ) -> Result<Value, CoreError> {
+        let erased = match self.erased {
+            Some(term) => term,
+            None => {
+                let level = levels.fresh();
+                let store = cx.store_mut();
+                let sort = store.add(Term::Sort(level, SortClass::Any), Origin::CHECKER);
+                // The printer has no text for this name and writes `_`.
+                let binder = Binder::new(Name(u32::MAX), sort, Written::None, false);
+                let telescope = store.add_telescope(&[binder]);
+                let var = store.add(Term::Var(Ix(0)), Origin::CHECKER);
+                let term = store.add(Term::Pi(telescope, var, PiClass::Zero), Origin::CHECKER);
+                self.erased = Some(term);
+                term
+            }
+        };
+        let mut term = erased;
+        for arity in arities.iter().rev() {
+            let binders: Vec<Binder> = (0..*arity)
+                .map(|_| Binder::new(Name(u32::MAX), erased, Written::None, false))
+                .collect();
+            let store = cx.store_mut();
+            let telescope = store.add_telescope(&binders);
+            term = store.add(Term::Lam(telescope, term), Origin::CHECKER);
+        }
+        eval(cx, &Env::empty(), term)
     }
 
     /// The key of a type that stands under `depth` variables of its scope,
@@ -189,6 +290,31 @@ impl TypeKeys {
     fn entry(&self, key: TypeKey) -> Option<&Entry> {
         self.entries.get(key.0 as usize)
     }
+}
+
+/// The arities of the function types a type goes through before it ends in
+/// `0 Type`: empty for `0 Type` itself, one for each layer of a family into
+/// it, and `None` for any other type. Fresh variables start at `depth`.
+fn zero_sort_arities(cx: &Cx, ty: &Value, depth: Lvl) -> Result<Option<Vec<u32>>, CoreError> {
+    let mut current = force(cx, ty.clone())?;
+    let mut depth = depth;
+    let mut arities = Vec::new();
+    for _ in 0..MAX_DEPTH {
+        match current {
+            Value::Sort(_, SortClass::Zero) => return Ok(Some(arities)),
+            Value::Pi(closure, _) => {
+                let arity = cx.store().telescope_len(closure.telescope);
+                let fresh: Vec<Value> = (0..arity)
+                    .map(|place| Value::var(Lvl(depth.0.saturating_add(place))))
+                    .collect();
+                depth = Lvl(depth.0.saturating_add(arity));
+                arities.push(arity);
+                current = force(cx, close_body(cx, &closure, &fresh, 0)?)?;
+            }
+            _ => return Ok(None),
+        }
+    }
+    Err(CoreError::TooDeep)
 }
 
 /// The number of the entry at `index`.

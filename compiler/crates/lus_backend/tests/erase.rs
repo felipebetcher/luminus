@@ -7,18 +7,18 @@
 //! program of its own.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use lus_backend::lower::erase::{
-    Callee, MatchKind, Presence, Scope, binder_exists, binder_presence, call_presences,
-    ctor_fields, erased_scrutinee, global_exists, let_presence, mark_of, match_kind, presence,
-    runtime_position_check,
+    Callee, ERASED_MATCH, ERASED_READ, MatchKind, Presence, Scope, binder_exists, binder_presence,
+    call_presences, ctor_fields, erased_scrutinee, global_exists, let_presence, mark_of,
+    match_kind, presence, runtime_position_check,
 };
+use lus_backend::lower::instance::Instances;
 use lus_backend::lower::types::TypeKeys;
 use lus_backend::lower::{Instance, InstanceArg, LowerError};
 use lus_core::check::CheckInfo;
 use lus_core::eval::{Cx, eval, force};
-use lus_core::ids::{Class, CtorId, GlobalId, Ix, LetId, Lvl, Mark, MetaId, Name, Origin, TermId};
+use lus_core::ids::{Class, CtorId, GlobalId, LetId, Lvl, Mark, Name, Origin, TermId};
 use lus_core::ids::{FixId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::signature::GlobalKind;
@@ -78,7 +78,13 @@ impl Lib<'_> {
     fn def(&self, module: &str, name: &str) -> GlobalId {
         match self.defs.get(&(module.to_string(), name.to_string())) {
             Some(id) => *id,
-            None => panic!("no definition {module}.{name}"),
+            None => panic!(
+                "no definition {module}.{name} among {:?}",
+                self.defs
+                    .keys()
+                    .filter(|(_, at)| at == name)
+                    .collect::<Vec<_>>()
+            ),
         }
     }
 
@@ -145,7 +151,8 @@ fn with_run<T: Send>(
             .iter()
             .map(|one| root.join(one).to_string_lossy().into_owned())
             .collect();
-        let at = Path::new(&std).join("..").join("main.lus");
+        // Beside the library, not under its root, so the module is `main`.
+        let at = root.join("main.lus");
         let at = at.to_string_lossy().into_owned();
         if main.is_some() {
             paths.push(at.clone());
@@ -219,6 +226,16 @@ const EVERYTHING: &[&str] = &[
     "examples/rc_main.lus",
     "examples/binary_search.lus",
 ];
+
+/// A scope of `count` variables of unknown class, each of type bare `Type`.
+fn variables(levels: &mut LevelGraph, count: u32) -> Scope {
+    let mut scope = Scope::new();
+    for _ in 0..count {
+        let sort = Value::Sort(levels.fresh(), SortClass::Any);
+        scope.bind(sort, Mark::Erased, Presence::Erased);
+    }
+    scope
+}
 
 /// The instance of a global that fixes nothing: every binder a variable.
 fn plain(cx: &Cx, global: GlobalId) -> Instance {
@@ -403,7 +420,7 @@ fn found_in(lib: &mut Lib, module: &str, name: &str) -> Found {
 // ---- the tests -----------------------------------------------------------------
 
 #[test]
-#[ignore = "LATER: B2"]
+#[ignore = "LATER: ME1b"]
 fn every_binder_of_every_signature_has_an_answer() {
     with_run(EVERYTHING, None, |lib| {
         let keys = TypeKeys::new();
@@ -426,7 +443,8 @@ fn every_binder_of_every_signature_has_an_answer() {
             };
             let arity = lib.cx.store().telescope_len(type_con.params);
             let params: Vec<Value> = (0..arity).map(|at| Value::var(Lvl(at))).collect();
-            if let Err(error) = ctor_fields(lib.cx, lib.levels, Lvl(arity), ctor, &params) {
+            let scope = variables(lib.levels, arity);
+            if let Err(error) = ctor_fields(lib.cx, lib.levels, scope.locals(), ctor, &params) {
                 panic!("constructor {index}: {error:?}");
             }
         }
@@ -435,7 +453,7 @@ fn every_binder_of_every_signature_has_an_answer() {
 }
 
 #[test]
-#[ignore = "LATER: B2"]
+#[ignore = "LATER: ME1b"]
 fn tokens_proofs_and_permissions_do_not_exist_and_data_does() {
     with_run(EVERYTHING, None, |lib| {
         let u64_ty = Term::Global(lib.global("u64"));
@@ -481,7 +499,7 @@ fn tokens_proofs_and_permissions_do_not_exist_and_data_does() {
 }
 
 #[test]
-#[ignore = "LATER: B2"]
+#[ignore = "LATER: ME1b"]
 fn a_token_is_named_at_runtime_and_holds_nothing() {
     with_run(EVERYTHING, None, |lib| {
         let world = Value::Rigid(
@@ -502,7 +520,7 @@ fn a_token_is_named_at_runtime_and_holds_nothing() {
 }
 
 #[test]
-#[ignore = "LATER: B2"]
+#[ignore = "LATER: ME1b"]
 fn a_type_binder_does_not_exist() {
     with_run(EVERYTHING, None, |lib| {
         let level = lib.levels.fresh();
@@ -515,7 +533,7 @@ fn a_type_binder_does_not_exist() {
         }
         // Level 0 is the placeholder of the instance. The `T` of `vec.new`
         // is a `Type` binder; the `heap` a token; the `cap` a number.
-        let new = lib.def("vec", "new");
+        let new = lib.def("std.vec", "new");
         let (scope, _) = open_body(lib, new);
         assert_eq!(scope.presence(Lvl(0)), Some(Presence::Erased));
         assert_eq!(scope.presence(Lvl(1)), Some(Presence::Erased));
@@ -527,7 +545,7 @@ fn a_type_binder_does_not_exist() {
 }
 
 #[test]
-#[ignore = "LATER: B2"]
+#[ignore = "LATER: ME1b"]
 fn the_signatures_of_the_library_say_what_runs() {
     with_run(EVERYTHING, None, |lib| {
         let presences = |lib: &mut Lib, global: GlobalId| {
@@ -543,7 +561,7 @@ fn the_signatures_of_the_library_say_what_runs() {
         let puts = lib.global("puts");
         assert_eq!(presences(lib, puts), vec![Some(Empty), Some(Leaves)]);
         // size(T: Type, items: List(T), 1 vector: Vec(T, items))
-        let size = lib.def("vec", "size");
+        let size = lib.def("std.vec", "size");
         assert_eq!(
             presences(lib, size),
             vec![Some(Erased), Some(Erased), Some(Leaves)]
@@ -569,29 +587,35 @@ fn open_body_or_signature(lib: &mut Lib, global: GlobalId) -> (Scope, Value) {
 }
 
 #[test]
-#[ignore = "LATER: B2"]
-fn a_definition_exists_unless_it_is_erased_and_an_axiom_never_does() {
+#[ignore = "LATER: ME1b"]
+fn a_definition_exists_unless_it_is_erased_and_a_declaration_when_it_makes_code_or_data() {
     with_run(EVERYTHING, None, |lib| {
-        let signature = lib.cx.signature();
         let puts = lib.global("puts");
         let open_heap = lib.global("open_heap");
-        let new = lib.def("vec", "new");
-        let trans = lib.def("prelude", "trans");
-        let sym = lib.def("prelude", "sym");
-        assert!(global_exists(&lib.info, signature, puts));
-        assert!(!global_exists(&lib.info, signature, open_heap));
-        assert!(global_exists(&lib.info, signature, new));
+        let heap = lib.global("heap");
+        let new = lib.def("std.vec", "new");
+        let trans = lib.def("std.prelude", "trans");
+        let sym = lib.def("std.prelude", "sym");
+        let exists =
+            |lib: &mut Lib, id: GlobalId| match global_exists(lib.cx, lib.levels, &lib.info, id) {
+                Ok(answer) => answer,
+                Err(error) => panic!("{error:?}"),
+            };
+        assert!(exists(lib, puts));
+        assert!(!exists(lib, open_heap));
+        assert!(!exists(lib, heap));
+        assert!(exists(lib, new));
         // `sym` passes in runtime mode, so it stays a definition that runs;
         // `trans` uses an erased name at runtime and is erased (`lang.md` 1.2).
-        assert!(global_exists(&lib.info, signature, sym));
-        assert!(!global_exists(&lib.info, signature, trans));
-        let past = GlobalId::new(signature.global_count());
-        assert!(!global_exists(&lib.info, signature, past));
+        assert!(exists(lib, sym));
+        assert!(!exists(lib, trans));
+        let past = GlobalId::new(lib.cx.signature().global_count());
+        assert!(!exists(lib, past));
     });
 }
 
 #[test]
-#[ignore = "LATER: B2"]
+#[ignore = "LATER: ME1b"]
 fn the_fuel_of_a_loop_does_not_exist_and_a_number_does() {
     with_run(EVERYTHING, None, |lib| {
         let found = found_in(lib, "binary_search", "binary_search");
@@ -622,7 +646,7 @@ fn the_fuel_of_a_loop_does_not_exist_and_a_number_does() {
 }
 
 #[test]
-#[ignore = "LATER: B2"]
+#[ignore = "LATER: ME1b"]
 fn a_binding_marked_erased_does_not_exist() {
     with_run(EVERYTHING, None, |lib| {
         let found = found_in(lib, "binary_search", "binary_search");
@@ -651,7 +675,7 @@ fn a_binding_marked_erased_does_not_exist() {
 #[ignore = "LATER: B3"]
 fn the_matches_of_pop_are_a_switch_nothing_and_one_of() {
     with_run(EVERYTHING, None, |lib| {
-        let found = found_in(lib, "chain", "pop");
+        let found = found_in(lib, "std.chain", "pop");
         let dec = lib.type_con("Dec");
         let eq = lib.type_con("Eq");
         let chain = lib.type_con("Chain");
@@ -677,15 +701,12 @@ fn the_matches_of_pop_are_a_switch_nothing_and_one_of() {
 }
 
 const REFUTED: &str = "
-import effects (World, abort);
-
-stop = function (1 world: World) -> u64 {
-    match abort(world, 1) { };
+stop = function (e: Empty) -> u64 {
+    match e { }
 };
 ";
 
 #[test]
-#[ignore = "LATER: B2"]
 fn a_match_with_no_branch_is_refuted() {
     with_run(
         &["std/prelude.lus", "std/machine.lus"],
@@ -705,63 +726,7 @@ fn a_match_with_no_branch_is_refuted() {
 }
 
 #[test]
-#[ignore = "LATER: B2"]
-fn an_unknown_or_an_erased_variable_is_refused_in_a_runtime_position() {
-    with_run(&["std/prelude.lus", "std/machine.lus"], None, |lib| {
-        let u64_value = Value::Rigid(lus_core::value::Head::Global(lib.global("u64")), Vec::new());
-        let mut scope = Scope::new();
-        scope.bind(u64_value.clone(), Mark::Erased, Presence::Erased);
-        scope.bind(u64_value.clone(), Mark::One, Presence::Empty);
-        scope.bind(u64_value, Mark::Many, Presence::Leaves);
-        // Index 2 is the first binder, index 0 the last.
-        let erased = lib.add(Term::Var(Ix(2)));
-        let empty = lib.add(Term::Var(Ix(1)));
-        let leaves = lib.add(Term::Var(Ix(0)));
-        let past = lib.add(Term::Var(Ix(3)));
-        let meta = lib.add(Term::Meta(MetaId::new(0)));
-        let number = lib.add(Term::U64(3));
-        let internal =
-            |result: Result<(), LowerError>| matches!(result, Err(LowerError::Internal { .. }));
-        assert!(internal(runtime_position_check(lib.cx, &scope, erased)));
-        assert!(internal(runtime_position_check(lib.cx, &scope, past)));
-        assert!(internal(runtime_position_check(lib.cx, &scope, meta)));
-        assert_eq!(runtime_position_check(lib.cx, &scope, empty), Ok(()));
-        assert_eq!(runtime_position_check(lib.cx, &scope, leaves), Ok(()));
-        assert_eq!(runtime_position_check(lib.cx, &scope, number), Ok(()));
-    });
-}
-
-#[test]
-#[ignore = "LATER: B2"]
-fn a_path_rooted_at_an_erased_binder_holds_nothing_to_read() {
-    with_run(&["std/prelude.lus", "std/machine.lus"], None, |lib| {
-        let u64_value = Value::Rigid(lus_core::value::Head::Global(lib.global("u64")), Vec::new());
-        let mut scope = Scope::new();
-        scope.bind(u64_value.clone(), Mark::Erased, Presence::Erased);
-        scope.bind(u64_value, Mark::Many, Presence::Leaves);
-        // Index 1 is the erased binder, index 0 the one that exists.
-        let erased = lib.add(Term::Var(Ix(1)));
-        let leaves = lib.add(Term::Var(Ix(0)));
-        let field = lib.add(Term::Proj(erased, 0, Name(0)));
-        let deeper = lib.add(Term::Proj(field, 1, Name(0)));
-        let args = lib.cx.store_mut().add_terms(&[leaves]);
-        let call = lib.add(Term::App(deeper, args));
-        let of_leaves = lib.add(Term::Proj(leaves, 0, Name(0)));
-        let args = lib.cx.store_mut().add_terms(&[erased]);
-        let over = lib.add(Term::App(leaves, args));
-        assert!(erased_scrutinee(lib.cx, &scope, erased));
-        assert!(erased_scrutinee(lib.cx, &scope, field));
-        assert!(erased_scrutinee(lib.cx, &scope, deeper));
-        assert!(erased_scrutinee(lib.cx, &scope, call));
-        assert!(!erased_scrutinee(lib.cx, &scope, leaves));
-        assert!(!erased_scrutinee(lib.cx, &scope, of_leaves));
-        // An erased argument is never lowered, so it says nothing of the call.
-        assert!(!erased_scrutinee(lib.cx, &scope, over));
-    });
-}
-
-#[test]
-#[ignore = "LATER: B2"]
+#[ignore = "LATER: ME1b"]
 fn the_fields_of_a_record_follow_their_marks_and_sizes() {
     with_run(EVERYTHING, None, |lib| {
         // vec(* base: Ptr(T), * len: u64, * cap: u64, len_ok, cap_ok,
@@ -769,7 +734,14 @@ fn the_fields_of_a_record_follow_their_marks_and_sizes() {
         let vec_ctor = lib.ctor("vec");
         let u64_value = Value::Rigid(lus_core::value::Head::Global(lib.global("u64")), Vec::new());
         let items = Value::var(Lvl(0));
-        let fields = ctor_fields(lib.cx, lib.levels, Lvl(1), vec_ctor, &[u64_value, items]);
+        let scope = variables(lib.levels, 1);
+        let fields = ctor_fields(
+            lib.cx,
+            lib.levels,
+            scope.locals(),
+            vec_ctor,
+            &[u64_value, items],
+        );
         use Presence::{Empty, Erased, Leaves};
         assert_eq!(
             fields,
@@ -779,7 +751,7 @@ fn the_fields_of_a_record_follow_their_marks_and_sizes() {
 }
 
 #[test]
-#[ignore = "LATER: B2"]
+#[ignore = "LATER: ME1b"]
 fn every_runtime_body_of_the_library_and_the_examples_is_judged() {
     with_run(EVERYTHING, None, |lib| {
         let defs: Vec<((String, String), GlobalId)> = lib
@@ -795,7 +767,8 @@ fn every_runtime_body_of_the_library_and_the_examples_is_judged() {
                 .signature()
                 .global(global)
                 .is_some_and(|decl| decl.body.is_some());
-            if !has_body || !global_exists(&lib.info, lib.cx.signature(), global) {
+            let runs = global_exists(lib.cx, lib.levels, &lib.info, global);
+            if !has_body || runs != Ok(true) {
                 continue;
             }
             let found = found_in(lib, &module, &name);
@@ -813,24 +786,23 @@ fn every_runtime_body_of_the_library_and_the_examples_is_judged() {
 }
 
 const BRANCH_FIELD: &str = "
-T = type T(n: Nat) {
-    a(p: Nat): T(p);
-    b: T(zero);
+T = * type (n: Nat) {
+    A(p: Nat): Self(p),
+    B: Self(.Zero),
 };
 
-W = type W(x: T(zero)) {
-    w(* t: T(zero)): W(t);
+W = * type (x: T(.Zero)) {
+    Wrap(t: T(.Zero)): Self(t),
 };
 
-get = function (* v: W(b)) -> T(zero) {
+get = function (v: W(.B)) -> T(.Zero) {
     match v {
-        w(t) => t,
-    };
+        .Wrap(t) { t }
+    }
 };
 ";
 
 #[test]
-#[ignore = "LATER: B2"]
 fn a_field_of_a_branch_is_asked_above_every_field() {
     with_run(
         &["std/prelude.lus", "std/machine.lus"],
@@ -838,7 +810,7 @@ fn a_field_of_a_branch_is_asked_above_every_field() {
         |lib| {
             let found = found_in(lib, "main", "get");
             assert!(found.errors.is_empty(), "{:?}", found.errors);
-            let w = lib.ctor("w");
+            let w = lib.ctor("Wrap");
             let fields: Vec<_> = found
                 .branches
                 .iter()
@@ -852,13 +824,12 @@ fn a_field_of_a_branch_is_asked_above_every_field() {
 }
 
 const FAMILY: &str = "
-fam = function (* F: function (* x: u64) -> Type, * n: u64) -> u64 {
-    n;
+fam = function (F: function (x: u64) -> Type, n: u64) -> u64 {
+    n
 };
 ";
 
 #[test]
-#[ignore = "LATER: B2"]
 fn a_binder_of_a_family_type_does_not_exist() {
     with_run(
         &["std/prelude.lus", "std/machine.lus"],
@@ -868,8 +839,8 @@ fn a_binder_of_a_family_type_does_not_exist() {
             let (scope, _) = open_body_or_signature(lib, fam);
             use Presence::{Erased, Leaves};
             assert_eq!(scope.binder_presences(), vec![Erased, Leaves]);
-            // `cast`'s `Family` is marked `0`, and is erased either way.
-            let cast = lib.def("prelude", "cast");
+            // `cast`'s `Family` is a family of types, and is erased too.
+            let cast = lib.def("std.prelude", "cast");
             let (scope, _) = open_body_or_signature(lib, cast);
             assert_eq!(
                 scope.binder_presences(),
@@ -880,7 +851,7 @@ fn a_binder_of_a_family_type_does_not_exist() {
 }
 
 #[test]
-#[ignore = "LATER: B2"]
+#[ignore = "LATER: ME1b"]
 fn the_binders_of_a_callee_say_which_arguments_are_lowered() {
     with_run(EVERYTHING, None, |lib| {
         use Presence::{Empty, Erased, Leaves};
@@ -905,16 +876,17 @@ fn the_binders_of_a_callee_say_which_arguments_are_lowered() {
         let Value::Pi(pi, _) = value else {
             panic!("puts is no function");
         };
+        let scope = variables(lib.levels, 3);
         let callee = Callee::Function {
             pi: &pi,
-            depth: Lvl(3),
+            locals: scope.locals(),
         };
         assert_eq!(
             call_presences(lib.cx, lib.levels, &callee),
             Ok(vec![Empty, Leaves])
         );
         // size(T: Type, items: List(T), 1 vector: Vec(T, items)).
-        let size = lib.def("vec", "size");
+        let size = lib.def("std.vec", "size");
         let instance = plain(lib.cx, size);
         let callee = Callee::Instance {
             keys: &keys,
@@ -925,51 +897,6 @@ fn the_binders_of_a_callee_say_which_arguments_are_lowered() {
             Ok(vec![Erased, Erased, Leaves])
         );
     });
-}
-
-#[test]
-#[ignore = "LATER: B2"]
-fn a_match_that_reads_an_erased_binding_with_a_size_is_an_error_of_the_compiler() {
-    with_run(EVERYTHING, None, |lib| {
-        // `match o { none => 0, some(x) => x }` on an erased `o: Option(u64)`.
-        let option = lib.type_con("Option");
-        let u64_global = lib.global("u64");
-        let u64_value = Value::Rigid(lus_core::value::Head::Global(u64_global), Vec::new());
-        let ty = Value::TypeCon(option, std::rc::Rc::from(vec![u64_value]));
-        let mut scope = Scope::new();
-        scope.bind(ty.clone(), Mark::Erased, Presence::Erased);
-        let found = match_on_var(lib, &mut scope, option);
-        assert!(
-            matches!(found, Err(LowerError::Internal { .. })),
-            "{found:?}"
-        );
-        // The same value at runtime is a switch.
-        let mut scope = Scope::new();
-        scope.bind(ty, Mark::Many, Presence::Leaves);
-        assert_eq!(match_on_var(lib, &mut scope, option), Ok(MatchKind::Switch));
-    });
-}
-
-/// The kind of a `match` with one catch-all branch on the variable at index
-/// 0 of the scope, whose type is of the former `type_con`.
-fn match_on_var(
-    lib: &mut Lib,
-    scope: &mut Scope,
-    type_con: TypeConId,
-) -> Result<MatchKind, LowerError> {
-    let scrutinee = lib.add(Term::Var(Ix(0)));
-    let zero = lib.add(Term::U64(0));
-    let level = lib.levels.fresh();
-    let motive = lib.add(Term::Sort(level, SortClass::Any));
-    let data = lus_core::term::MatchData {
-        scrutinee,
-        type_con: Some(type_con),
-        motive_name: Name(0),
-        motive,
-        branches: lib.cx.store_mut().add_branches(&[]),
-        default: Some(zero),
-    };
-    match_kind(lib.cx, lib.levels, scope, &data)
 }
 
 // ---- presence by class, on core terms from nothing ------------------------------
@@ -1063,4 +990,307 @@ fn a_binder_of_a_type_variable_is_present_by_the_class_of_the_instance() {
         at(&mut cx, &mut levels, &mut keys, word),
         vec![Presence::Erased, Presence::Leaves]
     );
+}
+
+#[test]
+fn a_declaration_exists_when_it_makes_code_or_data() {
+    // `lang.md` 2.2 and 5: a symbol, a function type not of class `0`, and a
+    // data symbol, a value of class `*` with a size, exist; a `0 function`, a
+    // declared type, a token and a ghost constant do not.
+    let (mut p, word, world) = by_class();
+    let x = p.b.written(Written::None, "x", word);
+    let code_ty = p.b.pi(&[x], word);
+    let code =
+        p.b.declare_global("code", code_ty, None, Unfold::Opaque, GlobalKind::Extern);
+    let x = p.b.written(Written::None, "x", word);
+    let ghost_ty = p.b.pi_of(&[x], word, PiClass::Zero);
+    let ghost_fn = p.b.declare_global(
+        "ghost_fn",
+        ghost_ty,
+        None,
+        Unfold::Opaque,
+        GlobalKind::Extern,
+    );
+    let counter =
+        p.b.declare_global("counter", word, None, Unfold::Opaque, GlobalKind::Extern);
+    let token =
+        p.b.declare_global("token", world, None, Unfold::Opaque, GlobalKind::Extern);
+    let nat = p.nat_ty;
+    let ghost =
+        p.b.declare_global("ghost", nat, None, Unfold::Opaque, GlobalKind::Extern);
+    let body = p.b.u64_lit(1);
+    let one = p.b.define("one", word, body);
+    let body = p.b.u64_lit(2);
+    let two = p.b.define("two", word, body);
+    let u64_type = p.b.signature.builtins().u64_type.expect("u64");
+    let mut levels = p.b.level_graph();
+    let mut cx = p.b.take_cx();
+    let mut erased = vec![false; two.index() as usize + 1];
+    erased[two.index() as usize] = true;
+    let info = CheckInfo {
+        erased,
+        ..CheckInfo::default()
+    };
+    let mut exists = |id: GlobalId| match global_exists(&mut cx, &mut levels, &info, id) {
+        Ok(answer) => answer,
+        Err(error) => panic!("{error:?}"),
+    };
+    assert!(exists(code));
+    assert!(exists(counter));
+    assert!(exists(one));
+    assert!(!exists(ghost_fn));
+    assert!(!exists(token));
+    assert!(!exists(ghost));
+    assert!(!exists(u64_type));
+    assert!(!exists(two));
+    assert!(!exists(GlobalId::new(9999)));
+}
+
+#[test]
+fn an_unknown_or_an_erased_variable_is_refused_in_a_runtime_position() {
+    let (mut p, word, _) = by_class();
+    let erased = p.b.var(2);
+    let empty = p.b.var(1);
+    let leaves = p.b.var(0);
+    let past = p.b.var(3);
+    let meta = p.b.meta(0);
+    let number = p.b.u64_lit(3);
+    let cx = p.b.take_cx();
+    let u64_value = match eval(&cx, Scope::new().env(), word) {
+        Ok(value) => value,
+        Err(error) => panic!("{error}"),
+    };
+    let mut scope = Scope::new();
+    scope.bind(u64_value.clone(), Mark::Erased, Presence::Erased);
+    scope.bind(u64_value.clone(), Mark::One, Presence::Empty);
+    scope.bind(u64_value, Mark::Many, Presence::Leaves);
+    let internal =
+        |result: Result<(), LowerError>| matches!(result, Err(LowerError::Internal { .. }));
+    // An erased variable read at runtime is a binder the instance erases
+    // (`lang.md` 5).
+    assert_eq!(
+        runtime_position_check(&cx, &scope, erased),
+        Err(LowerError::Internal {
+            origin: Origin::CHECKER,
+            what: ERASED_READ,
+        })
+    );
+    assert!(internal(runtime_position_check(&cx, &scope, past)));
+    assert!(internal(runtime_position_check(&cx, &scope, meta)));
+    assert_eq!(runtime_position_check(&cx, &scope, empty), Ok(()));
+    assert_eq!(runtime_position_check(&cx, &scope, leaves), Ok(()));
+    assert_eq!(runtime_position_check(&cx, &scope, number), Ok(()));
+}
+
+#[test]
+fn a_path_rooted_at_an_erased_binder_holds_nothing_to_read() {
+    let (mut p, word, _) = by_class();
+    // Index 1 is the erased binder, index 0 the one that exists.
+    let erased = p.b.var(1);
+    let leaves = p.b.var(0);
+    let field = p.b.proj(erased, 0, "a");
+    let deeper = p.b.proj(field, 1, "b");
+    let call = p.b.app(deeper, &[leaves]);
+    let of_leaves = p.b.proj(leaves, 0, "a");
+    let over = p.b.app(leaves, &[erased]);
+    let cx = p.b.take_cx();
+    let u64_value = match eval(&cx, Scope::new().env(), word) {
+        Ok(value) => value,
+        Err(error) => panic!("{error}"),
+    };
+    let mut scope = Scope::new();
+    scope.bind(u64_value.clone(), Mark::Erased, Presence::Erased);
+    scope.bind(u64_value, Mark::Many, Presence::Leaves);
+    assert!(erased_scrutinee(&cx, &scope, erased));
+    assert!(erased_scrutinee(&cx, &scope, field));
+    assert!(erased_scrutinee(&cx, &scope, deeper));
+    assert!(erased_scrutinee(&cx, &scope, call));
+    assert!(!erased_scrutinee(&cx, &scope, leaves));
+    assert!(!erased_scrutinee(&cx, &scope, of_leaves));
+    // An erased argument is never lowered, so it says nothing of the call.
+    assert!(!erased_scrutinee(&cx, &scope, over));
+}
+
+/// `use_it = function (P: 0 Type, proof: P, n: u64) -> u64 { n }`, and the
+/// fixture it is declared in.
+fn with_use_it() -> (Prelude, TermId, GlobalId) {
+    let (mut p, word, _) = by_class();
+    let binders = |p: &mut Prelude| {
+        let zero = p.b.sort_of(SortClass::Zero);
+        let pb = p.b.written(Written::None, "P", zero);
+        let pv = p.b.var(0);
+        let proof = p.b.written(Written::None, "proof", pv);
+        let n = p.b.written(Written::None, "n", word);
+        vec![pb, proof, n]
+    };
+    let own = binders(&mut p);
+    let ty = p.b.pi(&own, word);
+    let own = binders(&mut p);
+    let body = p.b.var(0);
+    let lam = p.b.lam(&own, body);
+    let use_it = p.b.define("use_it", ty, lam);
+    (p, word, use_it)
+}
+
+#[test]
+fn a_type_argument_that_is_a_variable_of_class_zero_keeps_its_class() {
+    // `use_it(P, proof, n)` called where `P: 0 Type` is a variable of the
+    // caller, a field of a branch: the key folds `P`, and `proof` stays
+    // erased at the instance, as it is at a closed type of class `0`. A
+    // variable of bare `Type` is of unknown class, which counts as `1`.
+    let (mut p, _, use_it) = with_use_it();
+    let nat = p.nat_ty;
+    let zero = p.b.sort_of(SortClass::Zero);
+    let any = p.b.sort();
+    let mut levels = p.b.level_graph();
+    let mut cx = p.b.take_cx();
+    let value = |cx: &Cx, term: TermId| match eval(cx, Scope::new().env(), term) {
+        Ok(value) => value,
+        Err(error) => panic!("{error}"),
+    };
+    let mut instances = match Instances::new(&cx) {
+        Ok(instances) => instances,
+        Err(error) => panic!("{error:?}"),
+    };
+    let mut presences = |cx: &mut Cx, levels: &mut LevelGraph, sort: Option<TermId>| {
+        let mut scope = Scope::new();
+        let arg = match sort {
+            Some(sort) => {
+                let sort = value(cx, sort);
+                Value::var(scope.bind(sort, Mark::Erased, Presence::Erased))
+            }
+            None => value(cx, nat),
+        };
+        let proof = Value::var(scope.bind(arg.clone(), Mark::Erased, Presence::Erased));
+        let args = [arg, proof, Value::U64(5)];
+        let instance = match instances.instance_of(cx, levels, &scope, use_it, &args) {
+            Ok(instance) => instance,
+            Err(error) => panic!("{error:?}"),
+        };
+        match Scope::of_instance(cx, levels, instances.keys(), &instance) {
+            Ok((scope, _)) => scope.binder_presences(),
+            Err(error) => panic!("{error:?}"),
+        }
+    };
+    use Presence::{Erased, Leaves};
+    assert_eq!(
+        presences(&mut cx, &mut levels, Some(zero)),
+        vec![Erased, Erased, Leaves]
+    );
+    assert_eq!(
+        presences(&mut cx, &mut levels, None),
+        vec![Erased, Erased, Leaves]
+    );
+    assert_eq!(
+        presences(&mut cx, &mut levels, Some(any)),
+        vec![Erased, Leaves, Leaves]
+    );
+}
+
+#[test]
+fn a_call_through_a_value_reads_a_type_of_the_scope_by_its_class() {
+    // `f(proof)` with `f: function (proof: P) -> u64` and `P: 0 Type` of the
+    // scope: the argument is erased, as the lambda's own binder is.
+    let (mut p, word, _) = by_class();
+    let pv = p.b.var(0);
+    let proof = p.b.written(Written::None, "proof", pv);
+    let fty = p.b.pi(&[proof], word);
+    let zero = p.b.sort_of(SortClass::Zero);
+    let mut levels = p.b.level_graph();
+    let mut cx = p.b.take_cx();
+    let mut scope = Scope::new();
+    let zero = match eval(&cx, scope.env(), zero) {
+        Ok(value) => value,
+        Err(error) => panic!("{error}"),
+    };
+    let at = scope.bind(zero, Mark::Erased, Presence::Erased);
+    let Ok(Value::Pi(pi, _)) = eval(&cx, scope.env(), fty) else {
+        panic!("no function type");
+    };
+    let callee = Callee::Function {
+        pi: &pi,
+        locals: scope.locals(),
+    };
+    assert_eq!(
+        call_presences(&mut cx, &mut levels, &callee),
+        Ok(vec![Presence::Erased])
+    );
+    let own = presence(
+        &mut cx,
+        &mut levels,
+        scope.locals(),
+        &[],
+        Written::None,
+        &Value::var(at),
+    );
+    assert_eq!(own, Ok((Class::Zero, Presence::Erased)));
+}
+
+#[test]
+fn a_generic_match_on_a_binder_its_instance_erases_is_refused_there() {
+    // f = function (T: Type, o: Option(T)) -> u64 {
+    //     match o { .None { 0 } .Some(v) { 1 } } }
+    // At `Nat`, of class `0`, `o` is erased and `Option(Nat)` has a tag to
+    // read: the instance is refused (`lang.md` 5). At `u64` it is a switch.
+    let (mut p, word, _) = by_class();
+    let sort = p.b.sort();
+    let tp = p.b.written(Written::None, "T", sort);
+    let option = p.b.declare_type("Option", &[tp], &[]);
+    let none = p.b.declare_ctor(option, "None", &[], &[]);
+    let tv = p.b.var(0);
+    let value = p.b.written(Written::None, "value", tv);
+    let some = p.b.declare_ctor(option, "Some", &[value], &[]);
+    let binders = |p: &mut Prelude| {
+        let sort = p.b.sort();
+        let t = p.b.written(Written::None, "T", sort);
+        let head = p.b.type_con(option);
+        let tv = p.b.var(0);
+        let ot = p.b.app(head, &[tv]);
+        let o = p.b.written(Written::None, "o", ot);
+        vec![t, o]
+    };
+    let own = binders(&mut p);
+    let ty = p.b.pi(&own, word);
+    let own = binders(&mut p);
+    let scrutinee = p.b.var(0);
+    let zero = p.b.u64_lit(0);
+    let one = p.b.u64_lit(1);
+    let found =
+        p.b.match_on(scrutinee, option, word, &[(none, zero), (some, one)]);
+    let lam = p.b.lam(&own, found);
+    let f = p.b.define("f", ty, lam);
+    let nat = p.nat_ty;
+    let mut levels = p.b.level_graph();
+    let mut cx = p.b.take_cx();
+    let mut keys = TypeKeys::new();
+    let Some(Term::Match(id)) = cx.store().term(found) else {
+        panic!("no match");
+    };
+    let Some(data) = cx.store().match_data(id) else {
+        panic!("no match");
+    };
+    let mut kind_at = |cx: &mut Cx, levels: &mut LevelGraph, ty: TermId| {
+        let value = match eval(cx, Scope::new().env(), ty) {
+            Ok(value) => value,
+            Err(error) => panic!("{error}"),
+        };
+        let key = match keys.key(cx, levels, Lvl(0), &value) {
+            Ok(key) => key,
+            Err(error) => panic!("{error}"),
+        };
+        let instance = Instance {
+            global: f,
+            args: vec![InstanceArg::Type(key), InstanceArg::Plain],
+        };
+        let (mut scope, _) = match Scope::of_instance(cx, levels, &keys, &instance) {
+            Ok(opened) => opened,
+            Err(error) => panic!("{error:?}"),
+        };
+        match_kind(cx, levels, &mut scope, &data)
+    };
+    match kind_at(&mut cx, &mut levels, nat) {
+        Err(LowerError::Internal { what, .. }) => assert_eq!(what, ERASED_MATCH),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(kind_at(&mut cx, &mut levels, word), Ok(MatchKind::Switch));
 }

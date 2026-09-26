@@ -10,6 +10,7 @@
 //! get the key of their argument, with every variable of the caller folded
 //! into one placeholder (`types.rs`): the layout cannot depend on an erased
 //! value, so `Vec(u64, items)` and `Vec(u64, other)` are one instance. A
+//! variable of the caller whose sort is `0 Type` keeps its class there. A
 //! parameter of function type fixes nothing: a function value is a code
 //! address whatever function it is, since a lambda captures erased variables
 //! only (`lang.md` 5).
@@ -175,7 +176,13 @@ impl Instances {
         for (binder, arg) in binders.iter().zip(args.iter()) {
             let binder_ty = force(cx, binder.ty.clone()).map_err(fail)?;
             let made = if is_type_or_family(cx, depth, &binder_ty).map_err(fail)? {
-                InstanceArg::Type(self.type_key(cx, levels, depth, arg, origin)?)
+                // A variable of the caller of class `0` keeps its class in
+                // the key (`types.rs`).
+                let arg = self
+                    .keys
+                    .close_erased(cx, levels, scope.locals(), depth, arg)
+                    .map_err(fail)?;
+                InstanceArg::Type(self.type_key(cx, levels, depth, &arg, origin)?)
             } else {
                 InstanceArg::Plain
             };
@@ -411,8 +418,9 @@ fn type_args(instance: &Instance) -> Vec<Option<TypeKey>> {
 /// Checks that `main` is a definition of type `function (1 world: World) ->
 /// World` (`lang.md` 5), or gives LUS6005.
 ///
-/// `World` is the `axiom` of `effects.lus`, which the elaborator records in
-/// the builtins; a `World` a program declares itself is another type. The
+/// `World` is the declared type the elaborator records in the builtins as
+/// the token `main` takes; a `World` a program declares itself is another
+/// type. The
 /// type is compared by conversion, so an alias of it is the same type. The
 /// error writes the type `main` has through `names`.
 pub fn main_of(
@@ -432,7 +440,7 @@ pub fn main_of(
         found: decl.ty,
         found_text: print_term(cx.store(), cx.signature(), names, decl.ty),
     };
-    if decl.kind != GlobalKind::Def || !global_exists(info, cx.signature(), main) {
+    if decl.kind != GlobalKind::Def || !global_exists(cx, levels, info, main)? {
         return Err(wrong);
     }
     let Some(world) = cx.signature().builtins().host else {

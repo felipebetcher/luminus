@@ -9,7 +9,6 @@
 //! by hand, since the library has none.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use lus_backend::lower::erase::{Presence, Scope};
 use lus_backend::lower::instance::{Instances, MAX_CHAIN, Printer, main_of};
@@ -155,7 +154,8 @@ fn with_run<T: Send>(
             .iter()
             .map(|one| root.join(one).to_string_lossy().into_owned())
             .collect();
-        let at = Path::new(&std).join("..").join("main.lus");
+        // Beside the library, not under its root, so the module is `main`.
+        let at = root.join("main.lus");
         let at = at.to_string_lossy().into_owned();
         if main.is_some() {
             paths.push(at.clone());
@@ -239,10 +239,10 @@ fn closed(cx: &Cx, term: TermId) -> Value {
 // ---- the instances of the library -------------------------------------------------
 
 #[test]
-#[ignore = "LATER: B2"]
+#[ignore = "LATER: ME1b"]
 fn a_definition_at_two_types_is_two_instances_and_at_one_type_one() {
     with_run(LIBRARY, None, |lib| {
-        let new = lib.def("vec", "new");
+        let new = lib.def("std.vec", "new");
         let u64_global = lib.global("u64");
         let ptr = lib.global("Ptr");
         let u64_term = lib
@@ -315,7 +315,7 @@ fn value_in(cx: &Cx, scope: &Scope, term: TermId) -> Value {
 }
 
 #[test]
-#[ignore = "LATER: B2"]
+#[ignore = "LATER: B3"]
 fn the_main_of_the_examples_has_the_right_type() {
     let inputs = &[
         "std/prelude.lus",
@@ -333,7 +333,7 @@ fn the_main_of_the_examples_has_the_right_type() {
             );
         }
         // A definition of another type is not a `main`.
-        let size = lib.def("vec", "size");
+        let size = lib.def("std.vec", "size");
         assert!(matches!(
             main_of(lib.cx, lib.levels, &lib.info, &no_name, size),
             Err(LowerError::WrongMain { .. })
@@ -354,7 +354,7 @@ main = function () -> u64 {
 ";
 
 #[test]
-#[ignore = "LATER: B2"]
+#[ignore = "LATER: B3"]
 fn a_main_that_takes_no_world_is_refused() {
     with_run(
         &["std/prelude.lus", "std/machine.lus"],
@@ -655,10 +655,10 @@ fn scope_of_two_lists(lib: &mut Lib) -> (Scope, Value, Value) {
 }
 
 #[test]
-#[ignore = "LATER: B2"]
+#[ignore = "LATER: ME1b"]
 fn a_type_argument_that_names_a_variable_of_the_caller_is_folded() {
     with_run(LIBRARY, None, |lib| {
-        let new = lib.def("vec", "new");
+        let new = lib.def("std.vec", "new");
         let (scope, items, other) = scope_of_two_lists(lib);
         let mut instances = ok(Instances::new(lib.cx));
         let mut at = |lib: &mut Lib, ty: &Value| {
@@ -686,10 +686,10 @@ fn a_type_argument_that_names_a_variable_of_the_caller_is_folded() {
 }
 
 #[test]
-#[ignore = "LATER: B2"]
+#[ignore = "LATER: ME1b"]
 fn a_family_binder_is_keyed_like_a_type_binder() {
     with_run(LIBRARY, None, |lib| {
-        let cast = lib.def("prelude", "cast");
+        let cast = lib.def("std.prelude", "cast");
         let (scope, _, _) = scope_of_two_lists(lib);
         let u64_term = lib.add(Term::Global(lib.global("u64")));
         let vec = lib.add(Term::TypeCon(lib.type_con("Vec")));
@@ -1011,7 +1011,7 @@ main = function (1 world: World) -> World {
 ";
 
 #[test]
-#[ignore = "LATER: B2"]
+#[ignore = "LATER: B3"]
 fn a_main_over_a_world_of_its_own_is_refused() {
     with_run(
         &["std/prelude.lus", "std/machine.lus", "std/effects.lus"],

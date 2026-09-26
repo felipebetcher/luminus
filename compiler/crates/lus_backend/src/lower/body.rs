@@ -32,7 +32,14 @@
 //! **Function values.** A lambda and a local function capture erased
 //! variables only (`lang.md` 2.5; the checker refuses any other capture), so
 //! each is a function of its own with its own parameters and nothing else,
-//! and a function value is one code leaf, its address (`lang.md` 5).
+//! and a function value is one code leaf, its address (`lang.md` 5). A
+//! runtime variable of the scope around, one with leaves or a token with
+//! none, is a capture, and a defect when it reaches the lowering.
+//!
+//! **`self` of a local function** is that function, closed like any other:
+//! inside its body, and inside a lambda written there (`lang.md` 2.5), a
+//! call of it is a direct call and its value is its address. It is known
+//! before its body is walked, so both passes read it alike.
 //!
 //! **Aliases.** A definition whose value is another global, as a re-export
 //! `pub Vec = std.vec.Vec;` is, is that global: a mention or a call of it is
@@ -58,7 +65,7 @@ use lus_core::value::{Closure, Env, Value};
 
 use super::erase::{
     Callee, MatchKind, Presence, Scope, call_presences, core_error, erased_scrutinee, let_presence,
-    mark_of, match_kind, open_fields, presence, runtime_position_check,
+    mark_of, match_kind, open_fields_in, presence, runtime_position_check,
 };
 use super::externs::{ExternArg, ExternCall, Externs, Plan, Row};
 use super::facts::{FactsOf, facts_of, total};
@@ -108,6 +115,7 @@ pub fn lower_program(
         self_types: BTreeMap::new(),
         lambdas: 0,
         local_cycles: 0,
+        local_selves: Vec::new(),
         current: main,
     };
     let origin = lowering.origin_of_global(main);
@@ -291,13 +299,23 @@ enum SelfCall {
         /// How many leaves each state has by its type.
         sizes: Vec<usize>,
     },
-    /// The name of a local function, inside its own body.
+    /// The name of a local function, inside its body and the lambdas written
+    /// there.
     Function {
-        func: Option<FuncId>,
+        func: FuncId,
         presences: Vec<Presence>,
         cycle: Option<u32>,
         results: Vec<Ty>,
     },
+}
+
+/// The name of a local function inside its body: the function a call of it
+/// calls, and the address its value is.
+#[derive(Clone, Debug)]
+struct LocalSelf {
+    level: Lvl,
+    call: SelfCall,
+    address: FuncId,
 }
 
 /// Which pass a walk is: the planning pass owns the table of leaves, the
@@ -542,8 +560,8 @@ impl<'b> Walk<'b> {
         Ok(params)
     }
 
-    /// Whether a variable with leaves is one of the scope around the
-    /// function: a runtime capture, which the checker refuses (LUS4004).
+    /// Whether a runtime variable is one of the scope around the function: a
+    /// runtime capture, which the checker refuses (LUS4004).
     fn captures(&self, level: Lvl) -> bool {
         level < self.base
     }
@@ -584,6 +602,9 @@ struct Lowering<'a> {
     lambdas: u32,
     /// How many local functions got a cycle of their own.
     local_cycles: u32,
+    /// The `self` of each local function whose body is being walked, by the
+    /// level its name has: a lambda written inside reaches it too.
+    local_selves: Vec<LocalSelf>,
     /// The global whose instance is being lowered.
     current: GlobalId,
 }
@@ -769,30 +790,9 @@ impl<'a> Lowering<'a> {
         };
         let presences: Vec<Presence> = binders.iter().map(|(_, _, presence)| *presence).collect();
 
-        let mut plan = Walk::new(Out::Plan(leaves), depth, results.clone(), cycle);
-        self.bind_binders(&binders, &names, origin);
-        if let Some((ty, name)) = &fix {
-            let level = self.scope.bind(ty.clone(), Mark::Many, Presence::Erased);
-            self.origins.insert(level.0, origin);
-            self.binder_names.insert(level.0, *name);
-            plan.selves.push((
-                level,
-                SelfCall::Function {
-                    func: None,
-                    presences: presences.clone(),
-                    cycle,
-                    results: results.clone(),
-                },
-            ));
-        }
-        let planned = self.lower(&mut plan, body, Tail::To(0), rec);
-        let tape = std::mem::take(&mut plan.tape);
-        drop(plan);
-        self.scope.truncate(len);
-        self.cx.truncate_defs(defs);
-        planned?;
-
-        let mut params: Vec<Ty> = Vec::new();
+        // The function is declared, and its address made, before its body is
+        // walked: a `self` in the body, or in a lambda written there, reads
+        // them in both passes.
         let mut own: Vec<Vec<Ty>> = Vec::with_capacity(binders.len());
         for (ty, _, presence) in &binders {
             own.push(if *presence == Presence::Leaves {
@@ -801,7 +801,7 @@ impl<'a> Lowering<'a> {
                 Vec::new()
             });
         }
-        params.extend(own.iter().flatten().copied());
+        let params: Vec<Ty> = own.iter().flatten().copied().collect();
         let enclosing = (self.global_name)(self.current);
         let name = rewrite(&format!("{enclosing}.lambda.{}", self.lambdas));
         self.lambdas = self.lambdas.saturating_add(1);
@@ -809,6 +809,42 @@ impl<'a> Lowering<'a> {
             .builder_mut()
             .declare_function(&name, results.clone())
             .map_err(|_| internal(origin, "the runtime IR refused a lambda's function"))?;
+        let address = match cycle {
+            Some(_) => self.wrapper(leaves, func, &params, &results, origin)?,
+            None => func,
+        };
+        let own_self = fix.as_ref().map(|(ty, name)| {
+            (
+                ty.clone(),
+                *name,
+                SelfCall::Function {
+                    func,
+                    presences: presences.clone(),
+                    cycle,
+                    results: results.clone(),
+                },
+            )
+        });
+        let selves = self.local_selves.len();
+
+        let mut plan = Walk::new(Out::Plan(leaves), depth, results.clone(), cycle);
+        self.bind_binders(&binders, &names, origin);
+        if let Some((ty, name, call)) = &own_self {
+            let level = self.bind_self(ty, origin);
+            self.binder_names.insert(level.0, *name);
+            self.local_selves.push(LocalSelf {
+                level,
+                call: call.clone(),
+                address,
+            });
+        }
+        let planned = self.lower(&mut plan, body, Tail::To(0), rec);
+        let tape = std::mem::take(&mut plan.tape);
+        drop(plan);
+        self.local_selves.truncate(selves);
+        self.scope.truncate(len);
+        self.cx.truncate_defs(defs);
+        planned?;
 
         // The emission pass.
         let function = leaves
@@ -840,29 +876,29 @@ impl<'a> Lowering<'a> {
             let size = own.get(place).map_or(0, Vec::len);
             emit.bind(level, split(&mut rest, size, *presence, origin)?);
         }
-        if let Some((ty, _)) = &fix {
-            let level = self.scope.bind(ty.clone(), Mark::Many, Presence::Erased);
-            emit.selves.push((
+        if let Some((ty, _, call)) = &own_self {
+            let level = self.bind_self(ty, origin);
+            self.local_selves.push(LocalSelf {
                 level,
-                SelfCall::Function {
-                    func: Some(func),
-                    presences: presences.clone(),
-                    cycle,
-                    results: results.clone(),
-                },
-            ));
+                call: call.clone(),
+                address,
+            });
         }
         let emitted = self.lower(&mut emit, body, Tail::To(0), rec);
+        self.local_selves.truncate(selves);
         self.scope.truncate(len);
         self.cx.truncate_defs(defs);
         emitted?;
         finish(emit, origin)?;
-
-        let address = match cycle {
-            Some(_) => self.wrapper(leaves, func, &params, &results, origin)?,
-            None => func,
-        };
         Ok(Closed { func, address })
+    }
+
+    /// Brings the name of a local function into scope inside its body. Its
+    /// value is its address, one code leaf.
+    fn bind_self(&mut self, ty: &Value, origin: Origin) -> Lvl {
+        let level = self.scope.bind(ty.clone(), Mark::Many, Presence::Leaves);
+        self.origins.insert(level.0, origin);
+        level
     }
 
     /// Brings the binders of a lambda or a local function into scope, with
@@ -893,6 +929,16 @@ impl<'a> Lowering<'a> {
             .telescope(telescope)
             .map(|binders| binders.iter().map(|binder| binder.name).collect())
             .ok_or_else(|| internal(origin, "a telescope the store does not hold"))
+    }
+
+    /// The local function whose `self` is at this level, when its body is
+    /// being walked.
+    fn local_self(&self, level: Lvl) -> Option<LocalSelf> {
+        self.local_selves
+            .iter()
+            .rev()
+            .find(|found| found.level == level)
+            .cloned()
     }
 
     /// The texts of the errors are written with the names the caller gave.
@@ -949,9 +995,9 @@ impl<'a> Lowering<'a> {
                 .ty(level)
                 .cloned()
                 .ok_or_else(|| internal(origin, "a binder past its scope"))?;
-            params.push(self.leaves_of(leaves, depth, &ty, origin)?);
+            params.push(self.leaves_raw(leaves, depth, &ty, origin)?);
         }
-        let results = self.leaves_of(leaves, depth, &result, origin)?;
+        let results = self.leaves_raw(leaves, depth, &result, origin)?;
         let name = self.instances.name(self.global_name, instance);
         let cycle = if self.recursive(instance.global, origin)? {
             self.instances.group_of(instance.global)
@@ -1185,12 +1231,17 @@ impl<'a> Lowering<'a> {
     ) -> Result<Vec<ValueId>, LowerError> {
         let level = Lvl::of_index(self.scope.depth(), ix)
             .ok_or_else(|| internal(origin, "a variable past its scope"))?;
+        // The `self` of a local function is its address, wherever it is read.
+        if let Some(found) = self.local_self(level) {
+            return w.one(Op::ConstCode(found.address), origin);
+        }
         let presence = self.scope.presence(level);
         if w.planning() {
-            if presence == Some(Presence::Leaves) && w.captures(level) {
+            let runtime = matches!(presence, Some(Presence::Leaves | Presence::Empty));
+            if runtime && w.captures(level) {
                 return Err(internal(
                     origin,
-                    "a lambda or a local function reads a runtime variable of the scope around it",
+                    "a lambda or a local function names a runtime variable of the scope around it",
                 ));
             }
             return Ok(Vec::new());
@@ -1293,7 +1344,10 @@ impl<'a> Lowering<'a> {
             Term::Var(ix) => {
                 let level = Lvl::of_index(self.scope.depth(), ix)
                     .ok_or_else(|| internal(origin, "a variable past its scope"))?;
-                match w.self_call(level) {
+                match w
+                    .self_call(level)
+                    .or_else(|| self.local_self(level).map(|found| found.call))
+                {
                     Some(call) => self.call_self(w, call, args, origin, tail, rec),
                     None => self.call_code(w, term, head, args, tail, rec),
                 }
@@ -1352,7 +1406,7 @@ impl<'a> Lowering<'a> {
                     self.levels,
                     &Callee::Function {
                         pi,
-                        depth: self.scope.depth(),
+                        locals: self.scope.locals(),
                     },
                 )?,
                 None => Vec::new(),
@@ -1498,8 +1552,9 @@ impl<'a> Lowering<'a> {
             let depth = self.scope.depth();
             let (presences, extern_args, result) = match &pi {
                 Some(pi) => {
+                    let locals = self.scope.locals();
                     let presences =
-                        call_presences(self.cx, self.levels, &Callee::Function { pi, depth })?;
+                        call_presences(self.cx, self.levels, &Callee::Function { pi, locals })?;
                     let opened = lus_core::eval::open_telescope(self.cx, pi, &values, 0)
                         .map_err(|error| core_error(origin, error))?;
                     let extern_args: Vec<ExternArg> = opened
@@ -1630,14 +1685,21 @@ impl<'a> Lowering<'a> {
                 return Err(internal(origin, "a call of a value that is no function"));
             };
             let depth = self.scope.depth();
+            let locals = self.scope.locals();
             let presences =
-                call_presences(self.cx, self.levels, &Callee::Function { pi: &pi, depth })?;
+                call_presences(self.cx, self.levels, &Callee::Function { pi: &pi, locals })?;
             let Out::Plan(leaves) = &mut w.out else {
                 return Err(disagree(origin));
             };
             let mut params: Vec<Ty> = Vec::new();
-            let fields = open_fields(self.cx, self.levels, pi.telescope, pi.env.clone(), depth)
-                .map_err(|error| core_error(origin, error))?;
+            let fields = open_fields_in(
+                self.cx,
+                self.levels,
+                self.scope.locals(),
+                pi.telescope,
+                pi.env.clone(),
+            )
+            .map_err(|error| core_error(origin, error))?;
             let above = fields
                 .last()
                 .map_or(depth, |last| Lvl(last.level.0.saturating_add(1)));
@@ -1761,7 +1823,6 @@ impl<'a> Lowering<'a> {
                     }
                     return self.finish_value(w, tail, Vec::new(), origin);
                 }
-                let func = func.ok_or_else(|| disagree(origin))?;
                 let flat: Vec<ValueId> = lowered.into_iter().flatten().collect();
                 if tail_call {
                     w.end(End::TailCall { func, args: flat }, origin)?;
@@ -1810,12 +1871,12 @@ impl<'a> Lowering<'a> {
             let params_terms = terms.get(..arity).unwrap_or(&[]);
             let params = self.values_here(params_terms, origin)?;
             let depth = self.scope.depth();
-            let fields = open_fields(
+            let fields = open_fields_in(
                 self.cx,
                 self.levels,
+                self.scope.locals(),
                 decl.fields,
                 Env::empty().extend(params),
-                depth,
             )
             .map_err(|error| core_error(origin, error))?;
             let presences: Vec<Presence> = fields.iter().map(|field| field.presence).collect();
@@ -1885,12 +1946,12 @@ impl<'a> Lowering<'a> {
                 return Err(internal(origin, "a tuple whose type is no tuple type"));
             };
             let depth = self.scope.depth();
-            let opened = open_fields(
+            let opened = open_fields_in(
                 self.cx,
                 self.levels,
+                self.scope.locals(),
                 closure.telescope,
                 closure.env.clone(),
-                depth,
             )
             .map_err(|error| core_error(origin, error))?;
             let presences: Vec<Presence> = opened.iter().map(|field| field.presence).collect();
@@ -1984,6 +2045,7 @@ impl<'a> Lowering<'a> {
         };
         match memory_of(self.cx, &ty) {
             Some(Memory::Pointer(record)) => {
+                let record = self.close_erased(depth, &record, origin)?;
                 let lay = leaves
                     .lay_of(self.cx, self.levels, self.names, depth, &record)
                     .map_err(|error| self.leaf_error(error, origin, depth, &record))?;
@@ -2000,7 +2062,7 @@ impl<'a> Lowering<'a> {
             }
             Some(Memory::Permission(_)) => Ok(Fact::NoField),
             None => {
-                let fields = self.record_fields(&ty, depth, origin)?;
+                let fields = self.record_fields(&ty, origin)?;
                 let above = fields
                     .last()
                     .map_or(depth, |last| Lvl(last.level.0.saturating_add(1)));
@@ -2045,21 +2107,20 @@ impl<'a> Lowering<'a> {
     }
 
     /// The fields of a record type, a tuple type or a type of one
-    /// constructor, opened over fresh variables.
+    /// constructor, opened over fresh variables above the scope.
     fn record_fields(
         &mut self,
         ty: &Value,
-        depth: Lvl,
         origin: Origin,
     ) -> Result<Vec<super::erase::Field>, LowerError> {
         let fail = |error| core_error(origin, error);
         match ty {
-            Value::TupleTy(closure, _) => open_fields(
+            Value::TupleTy(closure, _) => open_fields_in(
                 self.cx,
                 self.levels,
+                self.scope.locals(),
                 closure.telescope,
                 closure.env.clone(),
-                depth,
             )
             .map_err(fail),
             Value::TypeCon(id, args) => {
@@ -2082,12 +2143,12 @@ impl<'a> Lowering<'a> {
                     .ok_or_else(|| internal(origin, "a constructor the signature does not hold"))?
                     .fields;
                 let params = args.get(..arity).unwrap_or(&[]).to_vec();
-                open_fields(
+                open_fields_in(
                     self.cx,
                     self.levels,
+                    self.scope.locals(),
                     fields,
                     Env::empty().extend(params),
-                    depth,
                 )
                 .map_err(fail)
             }
@@ -2815,8 +2876,37 @@ impl<'a> Lowering<'a> {
         self.leaves_of(leaves, depth, &ty, origin)
     }
 
-    /// The leaves of a type standing under `depth` variables.
+    /// The leaves of a type standing in the scope and then under variables
+    /// up to `depth`, each variable of class `0` of the scope read as the
+    /// closed type of that class (`types.rs`).
     fn leaves_of(
+        &mut self,
+        leaves: &mut Leaves,
+        depth: Lvl,
+        ty: &Value,
+        origin: Origin,
+    ) -> Result<Vec<Ty>, LowerError> {
+        let ty = self.close_erased(depth, ty, origin)?;
+        self.leaves_raw(leaves, depth, &ty, origin)
+    }
+
+    /// A type of the scope with each of its variables of class `0` replaced
+    /// by the closed type of that class, which is what a layout reads.
+    fn close_erased(
+        &mut self,
+        depth: Lvl,
+        ty: &Value,
+        origin: Origin,
+    ) -> Result<Value, LowerError> {
+        self.instances
+            .keys_mut()
+            .close_erased(self.cx, self.levels, self.scope.locals(), depth, ty)
+            .map_err(|error| core_error(origin, error))
+    }
+
+    /// The leaves of a type standing under `depth` variables, as it is: one
+    /// of a scope other than the walk's.
+    fn leaves_raw(
         &mut self,
         leaves: &mut Leaves,
         depth: Lvl,
