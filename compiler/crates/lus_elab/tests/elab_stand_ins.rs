@@ -6,13 +6,13 @@ mod elab_lib;
 
 use elab_lib::main;
 
-/// The code and the `owed_by` of every error of a run, in order.
+/// The code and the `what` of every error of a run, in order.
 fn owed(text: &str) -> Vec<(String, String)> {
     let out = main(text);
     out.diagnostics
         .iter()
         .map(|diag| {
-            let by = elab_lib::field(diag, "owed_by").join(",");
+            let by = elab_lib::field(diag, "what").join(",");
             (diag.code.to_string(), by)
         })
         .collect()
@@ -26,7 +26,7 @@ fn one(code: &str, by: &str) -> Vec<(String, String)> {
 fn a_lend_is_not_elaborated_yet() {
     assert_eq!(
         owed("pub f = function (x: Nat) -> Nat { ref x };\n"),
-        one("LUS9001", "ME1b")
+        one("LUS9001", "a lend")
     );
 }
 
@@ -69,11 +69,11 @@ fn const_as_an_expression_is_elaborated() {
 fn an_index_a_list_and_an_array_are_not_elaborated_yet() {
     assert_eq!(
         owed("pub f = function (n: Nat) -> Nat { n[n] };\n"),
-        one("LUS9001", "ME1a")
+        one("LUS9001", "an index")
     );
     assert_eq!(
         owed("pub f = function (n: Nat) -> Nat { [n; n] };\n"),
-        one("LUS9001", "ME1a")
+        one("LUS9001", "a list or an array")
     );
 }
 
@@ -94,7 +94,7 @@ fn a_field_that_names_an_earlier_field_is_elaborated() {
 fn a_loop_that_is_not_unbounded_waits_for_its_measure() {
     assert_eq!(
         owed("pub f = function (n: Nat) -> Nat { loop (i: Nat = n) { i } };\n"),
-        one("LUS9001", "E4")
+        one("LUS9001", "a loop whose measure the checker finds")
     );
 }
 
@@ -222,7 +222,7 @@ fn star_on_a_type_that_is_not_type_is_a_prefix_that_does_not_fit() {
 #[test]
 fn a_not_implemented_error_says_what_it_is_once() {
     let out = main("pub f = function (x: Nat) -> Nat { ref x };\n");
-    assert_eq!(out.messages(), vec!["a lend (ME1b)"]);
+    assert_eq!(out.messages(), vec!["a lend"]);
 }
 
 /// The errors of a run whose prelude declares `Unit` as a `type`, so that a

@@ -134,7 +134,6 @@ fn elaborate_match(
         return Err(ElabError::not_implemented(
             ctx.expr_loc(scrutinee),
             "a lent scrutinee, `match ref` or `match mut`",
-            "ME1b",
         ));
     }
     let cases: Vec<Case> = ast

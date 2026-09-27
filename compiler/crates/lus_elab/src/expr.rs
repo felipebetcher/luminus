@@ -359,21 +359,14 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
         // The forms of lends, keys and arrays have no rule in the checker
         // yet, so each one says which part of it is missing (`lang.md` 2.10,
         // 2.15 and 4.6).
-        Expr::Ref(_) | Expr::Mut { .. } => Err(ElabError::not_implemented(
-            ctx.expr_loc(expr),
-            "a lend",
-            "ME1b",
-        )),
+        Expr::Ref(_) | Expr::Mut { .. } => {
+            Err(ElabError::not_implemented(ctx.expr_loc(expr), "a lend"))
+        }
         Expr::Const(inner) => constant(ctx, expr, inner, None),
-        Expr::Index { .. } => Err(ElabError::not_implemented(
-            ctx.expr_loc(expr),
-            "an index",
-            "ME1a",
-        )),
+        Expr::Index { .. } => Err(ElabError::not_implemented(ctx.expr_loc(expr), "an index")),
         Expr::List(_) | Expr::Repeat { .. } => Err(ElabError::not_implemented(
             ctx.expr_loc(expr),
             "a list or an array",
-            "ME1a",
         )),
         // A literal, a lambda and a tuple take their type from where they are
         // used (`lang.md` 2.3 and 2.13).

@@ -657,7 +657,6 @@ fn definition_type(ctx: &mut Ctx, written: ExprId) -> Elab<TermId> {
         Written::Ghost => Err(ElabError::not_implemented(
             ctx.expr_loc(written),
             "a ghost top-level definition",
-            "E1a",
         )),
     }
 }

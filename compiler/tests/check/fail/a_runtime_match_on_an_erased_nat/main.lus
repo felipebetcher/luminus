@@ -1,7 +1,7 @@
 // `Nat` is of class `0`, so `n` is erased, and `Nat` has two constructors and
 // a field that is not `0`. Rule 5 of lang.md 1.3 allows a runtime `match` on
 // an erased value only when its type has at most one constructor with every
-// field erased, so this is kind E1. `bad` answers a `u64`, so it runs and the
+// field erased, so the `match` is an error. `bad` answers a `u64`, so it runs and the
 // error is reported. The marker is on the `match`.
 
 bad = function (n: Nat, x: u64) -> u64 {

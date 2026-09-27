@@ -35,7 +35,7 @@ type Found = (String, u32, String);
 /// The test asserts that this is exactly the set of cases that disagree with
 /// their markers, so a case that starts passing, or one that breaks, is seen
 /// here.
-const NEEDS_PART_C: &[(&str, &str)] = &[];
+const WAITS_FOR_A_FORM: &[(&str, &str)] = &[];
 
 /// The cases skipped until the checker builds the rules they need, by the
 /// name of their folder.
@@ -113,13 +113,13 @@ fn every_failing_case_reports_what_its_markers_say() {
         }
         if !differs.is_empty() {
             disagreed.push(name.clone());
-            if !waits_for_part_c(&name) {
+            if !waits_for_a_form(&name) {
                 failures.push(format!("{name}:\n{differs}"));
             }
         }
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
-    let mut waiting: Vec<String> = NEEDS_PART_C
+    let mut waiting: Vec<String> = WAITS_FOR_A_FORM
         .iter()
         .map(|(name, _)| (*name).to_string())
         .collect();
@@ -137,7 +137,7 @@ fn the_text_output_of_every_failing_case_is_the_snapshot_beside_it() {
         // The forms these cases are written for are refused as not built yet,
         // so what comes out is that refusal and not the text the case shows.
         // It is not the output to keep, so no snapshot stands beside them.
-        if waits_for_part_c(&leaf(&case)) {
+        if waits_for_a_form(&leaf(&case)) {
             continue;
         }
         let (_, out, err) = check(&case, &[]);
@@ -195,8 +195,8 @@ fn a_case_is_run_the_same_way_twice() {
 }
 
 /// True when the case is one the list above says needs its forms elaborated first.
-fn waits_for_part_c(name: &str) -> bool {
-    NEEDS_PART_C.iter().any(|(case, _)| *case == name)
+fn waits_for_a_form(name: &str) -> bool {
+    WAITS_FOR_A_FORM.iter().any(|(case, _)| *case == name)
 }
 
 /// Where the failing files live.

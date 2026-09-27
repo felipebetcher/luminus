@@ -300,11 +300,7 @@ fn place_of(ctx: &mut Ctx, pat: PatId, origin: Origin) -> Elab<Place> {
     };
     let Some(written) = step_names(ctx, steps) else {
         let loc = ctx.loc(origin);
-        return Err(ElabError::not_implemented(
-            loc,
-            "a write through an index",
-            "ME1a",
-        ));
+        return Err(ElabError::not_implemented(loc, "a write through an index"));
     };
     let (mut term, mut value, mut ty) = head_of(ctx, base, origin)?;
     let mut place = Place {

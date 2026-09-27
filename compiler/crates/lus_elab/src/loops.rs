@@ -229,7 +229,6 @@ fn loop_term(
         return Err(ElabError::not_implemented(
             loc,
             "a loop whose measure the checker finds",
-            "E4",
         ));
     }
     let (fuel, search) = (None, None);

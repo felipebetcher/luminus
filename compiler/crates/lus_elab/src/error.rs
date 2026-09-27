@@ -106,13 +106,12 @@ impl ElabError {
     }
 
     /// LUS9001 for a form of the grammar of `lang.md` 2.1 that the checker
-    /// does not elaborate yet, with the name of the part of the checker that
-    /// will, so that a reader of the error knows which one it waits for.
-    pub fn not_implemented(loc: Loc, what: &str, owed_by: &str) -> ElabError {
+    /// does not elaborate yet. The message names the form, so that a reader
+    /// of the error knows what the compiler still lacks.
+    pub fn not_implemented(loc: Loc, what: &str) -> ElabError {
         ElabError::of(
-            Diagnostic::new(codes::NOT_BUILT_YET, loc, format!("{what} ({owed_by})"))
-                .with_data("what", Data::str(what))
-                .with_data("owed_by", Data::str(owed_by)),
+            Diagnostic::new(codes::NOT_BUILT_YET, loc, what.to_string())
+                .with_data("what", Data::str(what)),
         )
     }
 

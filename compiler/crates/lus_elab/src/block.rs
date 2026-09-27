@@ -359,7 +359,6 @@ fn one_statement(
                 return Err(ElabError::not_implemented(
                     loc,
                     "a mark on a pattern binding",
-                    "E3a",
                 ));
             }
             let Some(bound) = name else {
