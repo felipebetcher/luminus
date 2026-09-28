@@ -384,6 +384,8 @@ Each entry names the decision, then the reason, then what was rejected.
 
 **A key's argument is computed, not only closed.** A key is a value the checker knows, and each copy of the body is compiled for one value. A closed term that is stuck, a call of an extern with no equation bound to a name, has no value to compile for, and with a key of class `1` it let a token be spent at the call and again after it. So the argument is evaluated as `const` is, and one that is stuck is refused with the head that stopped it. Checking closedness alone was rejected for that reason.
 
+**A `const` over a key is computed per copy.** In the generic body a key has no value yet, so `const { n / 2 }` with `n` a key cannot be a value form there, and neither can a key argument `m = const { n / 2 }` passed on. Refusing them would make a key useless to compute with, which is what keys are for. Each copy has the value, so the copy computes it, with the same limit and the same stuck heads.
+
 ## 3. Proofs
 
 **Lemmas are proved, not assumed.** An unproved lemma is a declaration in disguise.

@@ -2484,7 +2484,10 @@ The definition is compiled once per value of its keys, together with its
 `Type` binders. Inside the body a key has the class of its type and is a
 closed value. It stands as an immediate. A `match` on a key of an inductive
 type is decided per instance and compiles to the branch taken. A key of
-`u64` is compared, `n == 0`, and the `Dec` is closed. A type stuck on a key
+`u64` is compared, `n == 0`, and the `Dec` is closed. A `const`, or a
+key's argument at a call, that is stuck only at keys of the definition is
+computed in each copy, once the keys have their values; one that is still
+stuck there is LUS2029 at that copy. A type stuck on a key
 has a layout. `T: Type` and a binder of a family of types are keys without
 the word. A key of class `*`, `n: const u64`, is Rust's `const N: usize`. A
 key of class `0` is a value the layout of a runtime binder may depend on. A

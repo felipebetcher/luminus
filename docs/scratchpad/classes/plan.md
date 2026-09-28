@@ -190,11 +190,15 @@ Decided while C0 was written, from the writers' questions:
 | The length of an array's content (MD1) | Not a step: the elaborator puts `array_len(T, n, a)` of every array content in scope among the hypotheses of a content question. |
 | Which instance a generic `pub` definition of the root module exports as a C symbol (B3) | None: it is not a symbol. `lang.md` 5 says so. |
 | B3's build programs need `main = function (host: ref Host)`, a lend, which the elaborator builds at ME1a and ME1b | The build of a whole program moves to B3b, wave 10, after the lends: `lends_host`, the build programs and `build/fail`, the differential generator, the C symbols (with exports in the runtime IR). |
-| A concrete place where a `Place` is expected (a type's hidden `Place` parameter filled by the place of a lend; MC1a found no term for it) | `Term::Place(PlaceId)`, a term of the prelude's `Place` that names a concrete place; conversion structural; typing needs the place to name a cell in scope. MC1b adds it. |
+| A concrete place where a `Place` is expected (a type's hidden `Place` parameter filled by the place of a lend; MC1a found no term for it) | `Term::Place(PlaceId)`, a term of the prelude's `Place` that names a concrete place; conversion structural; typing needs the place to name a cell in scope. MC1c adds it with its typing. |
 | "Passes every key unchanged" for a call to another member of the cycle (K7b) | The callee's key gets a key of the caller's own parameters, unchanged: the key values in a cycle are those a call from outside gave it. |
 | A binding whose value may not end, of class `0`, under `const` (K7b) | 2.8: it runs where it is written whatever its class, so it is not erased, and a `const` that reaches it is stuck there, in both evaluators. |
 | `List` and `Repeat` in the core carry their element type (MC1a) | Confirmed: `List(T, items)`, `Repeat(T, item, n)`. |
 | A `Const` quoted after evaluation keeps only its value form (MC1a) | Accepted: the elaborator writes the core by zonking, which keeps both; nothing quotes a `Const` the kernel must see. |
+| A `const` or a key argument stuck only at keys of the definition (K7c) | Computed in each copy (`lang.md` 2.15): the core keeps it as its plain term in the generic body; the kernel accepts as a key argument a value form, a `Const`, or a term whose free variables are keys of the caller (a projection of a key included); the backend computes it per instance with the strict evaluator, and one stuck there is LUS2029. |
+| `eq_nat` (MD1b) | A `0 function`: a runtime `match` on `Nat` is LUS4003, and a split uses it erased. |
+| A bare `Str` binder or field (MB1: erased silently by `no_size`) | Refused: `Str` has no layout (LUS6002); `nosize.rs` answers "no size" for `Str` and the backend refuses a bare `Str` wherever a layout is asked. MC1b and MB2a. |
+| `Builtins.empty` (E3c and K5b read `Empty` off `Not`) | A field `empty`, set where the other builtins are; `holes.rs` and the kernel's `arith.rs` read it. MC1c. |
 | `ord.max` with `T: * Type`; `Cell`'s constructors `pub`; `Sorted` non-strict; `hello.lus` keeps today's body; `binary_search`'s `main` ends with `clear`, `free`, `close_heap`, `exit` | All confirmed. |
 
 ### 3.2 The core
@@ -520,4 +524,11 @@ records the WP's state in section 7 with its commit.
 | MC1a | done (0bdef7f), with `Term::Const`; the review of MC1a runs |
 | K7b | done (673a7d9): findings 3 to 11 of `reviews/k7.md`; the core still counts a step per node visited (E5b aligns it); `Value` has no iterative drop (a deep value dropped in a failing run may recurse: owed in `value.rs`) |
 | F5 | done (c44f47d): 31 tests pass; 13 wait for lends; 11 assert a rule `lang.md` no longer has (F6 respells them on the rules of now); `an_owned_loop_state_dropped_on_a_path_stays_one_and_names_the_path` waits for the mark written on a loop state on its start value (`loops.rs`); `lus check --root case=.` prints "lus: : not found" (B3b); `erase.rs`'s `EVERYTHING` names deleted files (F6); seven `check.rs` tests still carry "waits for its program respelled" and need an inferred measure |
+| E3c | done (5132643) |
+| review MC1a | done: `reviews/mc1a.md`; MC1c fixes it |
+| E4 | done (9f01937); the review of E4 is owed; `library.rs`: `prelude` and `machine` check but their `tests/elab/dump` snapshots are stale; `ord` waited for the kernel's class (fixed by K7c) |
+| K7c | done (4d527bb) |
+| MB1 | done (17babd6); owed: LUS6002's wording (a `NoLayout` variant for a length that runs and for a bare `Str`, with its message in `lus_cli/src/lowering.rs`: MB2a); the 26 old `leaves.rs` tests wait for the library and their programs respelled |
+| MD1b | done (88d8a0b); `reach` finds the wanted constructor at a leaf syntactically, with no 3.2 closure per leaf |
+| K5b | done (bbf9b53); `EquationReversed` may accept when the scrutinee is a name; the corpus mutant test fails on "a used binding at `0`" mutants accepted (L1b) |
 | wave 5-6 | running: E4, E3c, MB1, MD1b, E5b, E5c, K7c, K5b, the review of MC1a. MC1b waits for E4 and E3c (it owns `check/{typing,usage,recursion}.rs`); F6 (the eleven CLI tests on the rules of now) waits for a slot. The tests need `clang` 21 on the path (`SUPPORTED_LLVM`); agents build with no debug info and no incremental cache, or the disk fills |
