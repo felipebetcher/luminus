@@ -83,11 +83,9 @@ fn snapshot_path(name: &str) -> PathBuf {
 /// A file with one character that starts no token, which the lexer reports.
 const ONE_LEXER_ERROR: &str = "x = @;\n";
 
-/// The text the token snapshot is taken from. It parses with no error. It
-/// does not check: `+` is an operator, which this compiler does not build
-/// yet, and the empty `machine` that `write_lib` writes has no `u64`. Only
-/// the dumps read it.
-const SMALL: &str = "pub double = function (* x: u64) -> u64 {\n    x + x;\n};\n";
+/// The text the token snapshot is taken from. It parses with no error. Only
+/// `dump tokens` reads it, so nothing checks it.
+const SMALL: &str = "pub double = function (x: u64) -> u64 {\n    x + x;\n};\n";
 
 /// A file that parses and checks with the empty `prelude` and `machine` that
 /// `write_lib` writes, or with no root at all: it brings its own type and
@@ -108,14 +106,16 @@ pub flip = function (b: Bit) -> Bit {
 /// The text `dump ast` prints the tree of. It parses with no error.
 const TREE: &str = "pub double = function (x: u64) -> u64 {\n    x + x\n};\n";
 
-/// A file with two errors of the parser, one on each of its last two lines:
-/// LUS0006 for the late import, with a note, and LUS0001 for the tuple of one.
+/// A file with two errors of names, one on each of its last two lines:
+/// LUS1007 for the name defined twice, with a note at the first definition,
+/// and LUS1004 for the unknown name. It brings its own type, so it needs no
+/// library.
 const TWO_ERRORS: &str = "\
 // two errors, one of each kind the command has to print.
-import memory;
-value = 1;
-import vec;
-other = (b,);
+Bit = * type { off, on };
+value: Bit = .on;
+value: Bit = .off;
+other: Bit = nowhere;
 ";
 
 #[test]
@@ -633,13 +633,16 @@ fn dump_tokens_prints_one_token_on_each_line() {
     let dir = scratch("tokens");
     let file = dir.join("small.lus");
     write(&file, SMALL.as_bytes());
+    let mut interner = Interner::new();
+    let (_, diags) = parse(FileId::new(0), SMALL, &mut interner);
+    assert!(diags.is_empty(), "{diags:?}");
 
     let (status, out, err) = call(&["dump", "tokens", &file.to_string_lossy()]);
     assert_eq!(status, 0, "{err}");
     assert!(err.is_empty(), "{err}");
     lus_testkit::snapshot(&snapshot_path("dump_tokens.txt"), &out);
     // The last token is always the end of the text.
-    assert!(out.ends_with("Eof 56..56 ``\n"), "{out}");
+    assert!(out.ends_with("Eof 54..54 ``\n"), "{out}");
 }
 
 #[test]
@@ -682,13 +685,6 @@ fn dump_ast_prints_the_tree() {
     assert_eq!(out, tree, "{out}");
 }
 
-/// Writes the two modules `TWO_ERRORS` imports, so that the run reports the
-/// two errors of the parser and no LUS1002 on top.
-fn write_imports_of_two_errors(dir: &Path) {
-    write(&dir.join("memory.lus"), b"");
-    write(&dir.join("vec.lus"), b"");
-}
-
 /// The output of a run with the path of this machine put back the way the
 /// snapshot writes it, so that the file is the same everywhere.
 fn without_the_machine(path: &Path, text: &str) -> String {
@@ -697,11 +693,9 @@ fn without_the_machine(path: &Path, text: &str) -> String {
 }
 
 #[test]
-#[ignore = "asserts LUS0006, which lang.md 8 retires: there is no `import` (lang.md 2.9)"]
 fn check_prints_the_errors_of_a_real_file_in_text_form() {
     let dir = scratch("end_to_end_text");
     write_lib(&dir);
-    write_imports_of_two_errors(&dir);
     let file = dir.join("two_errors.lus");
     write(&file, TWO_ERRORS.as_bytes());
     let path = file.to_string_lossy().into_owned();
@@ -717,11 +711,9 @@ fn check_prints_the_errors_of_a_real_file_in_text_form() {
 }
 
 #[test]
-#[ignore = "asserts LUS0006, which lang.md 8 retires: there is no `import` (lang.md 2.9)"]
 fn check_prints_the_errors_of_a_real_file_in_json_form() {
     let dir = scratch("end_to_end_json");
     write_lib(&dir);
-    write_imports_of_two_errors(&dir);
     let file = dir.join("two_errors.lus");
     write(&file, TWO_ERRORS.as_bytes());
     let path = file.to_string_lossy().into_owned();
@@ -741,7 +733,7 @@ fn check_prints_the_errors_of_a_real_file_in_json_form() {
             value["code"].as_str().unwrap_or_default().to_string()
         })
         .collect();
-    assert_eq!(codes, vec!["LUS0006", "LUS0001"], "{out}");
+    assert_eq!(codes, vec!["LUS1007", "LUS1004"], "{out}");
     lus_testkit::snapshot(&snapshot_path("check_two_errors.json"), &out);
 }
 
@@ -1066,24 +1058,29 @@ fn names_everything(err: &str) {
 }
 
 #[test]
-#[ignore = "asserts a runtime `List`, and lang.md 2.4 makes `List` a `0 type`: a runtime match on it is LUS4003"]
+#[ignore = "waits for lends (lang.md 4.6)"]
 fn build_of_a_runtime_list_shows_its_type_by_name() {
+    // The prelude's `List` is a `0 type` (`lang.md` 2.4), so the program
+    // declares a list that runs: `Items` holds its tail by value, not behind
+    // a `Ptr`, so a value of it has no layout (`lang.md` 5).
     let err = refused_by_the_lowering(
         "build_runtime_list",
         &[(
             "main.lus",
             "(Host, puts) = std.effects;
 
-count = function (items: List(u64)) -> u64 {
+Items = * type (T: * Type) { Nil, Cons(head: T, tail: Self(T)) };
+
+count = function (items: Items(u64)) -> u64 {
     match items {
         .Nil { 0 }
-        .Cons(_, _) { 1 }
+        .Cons { 1 }
     }
 };
 
 main = function (host: ref Host) {
-    items: List(u64) = .Cons(7, .Nil);
-    match count(items = items) == 1 {
+    items: Items(u64) = .Cons(head = 7, tail = .Nil);
+    match count(items) == 1 {
         .Yes { puts(ref host, text = \"one\"); }
         .No { puts(ref host, text = \"not one\"); }
     }
@@ -1092,8 +1089,8 @@ main = function (host: ref Host) {
         )],
     );
     assert!(err.starts_with("error[LUS6002]: "), "{err}");
-    assert!(err.contains("`List`"), "{err}");
-    assert!(err.contains("= type: List(u64)\n"), "{err}");
+    assert!(err.contains("`Items`"), "{err}");
+    assert!(err.contains("= type: Items(u64)\n"), "{err}");
     names_everything(&err);
 }
 

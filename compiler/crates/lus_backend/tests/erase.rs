@@ -220,10 +220,8 @@ const EVERYTHING: &[&str] = &[
     "std/effects.lus",
     "std/vec.lus",
     "std/chain.lus",
-    "std/pool.lus",
-    "std/rc.lus",
+    "std/ord.lus",
     "examples/hello.lus",
-    "examples/rc_main.lus",
     "examples/binary_search.lus",
 ];
 
@@ -676,23 +674,52 @@ fn a_binding_marked_erased_does_not_exist() {
 fn the_matches_of_pop_are_a_switch_nothing_and_one_of() {
     with_run(EVERYTHING, None, |lib| {
         let found = found_in(lib, "std.chain", "pop");
-        let dec = lib.type_con("Dec");
-        let eq = lib.type_con("Eq");
-        let chain = lib.type_con("Chain");
-        let chain_node = lib.ctor("chain_node");
-        let kind_of = |wanted: Option<TypeConId>| {
-            found
-                .matches
+        // `pop` matches only on types its module sees, so a name tells the
+        // type: `Holds` is the one of `std.chain`, not the one of an example.
+        let name_of = |lib: &Lib, id: TypeConId| {
+            lib.cx
+                .signature()
+                .type_con(id)
+                .map_or_else(|| "_".to_string(), |decl| lib.text(decl.name))
+        };
+        let named: Vec<(String, Result<MatchKind, LowerError>)> = found
+            .matches
+            .iter()
+            .map(|(type_con, kind)| {
+                let name = type_con.map_or_else(String::new, |id| name_of(lib, id));
+                (name, kind.clone())
+            })
+            .collect();
+        let kind_of = |wanted: &str| {
+            named
                 .iter()
-                .filter(|(type_con, _)| *type_con == wanted)
+                .filter(|(name, _)| name == wanted)
                 .map(|(_, kind)| kind.clone())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(kind_of(Some(dec)), vec![Ok(MatchKind::Switch)]);
-        assert_eq!(kind_of(Some(eq)), vec![Ok(MatchKind::OneBranch)]);
-        assert_eq!(kind_of(Some(chain)), vec![Ok(MatchKind::OneOf(chain_node))]);
-        let tuples = kind_of(None);
-        assert!(!tuples.is_empty());
+        // `head` is an `Option` of a `Ptr`, one word with a tag to test.
+        assert_eq!(kind_of("Option"), vec![Ok(MatchKind::Switch)]);
+        // `Stack` has one constructor: taking it apart is no instruction. A
+        // `Node` is read field by field, with no match.
+        assert_eq!(kind_of("Stack"), vec![Ok(MatchKind::OneBranch)]);
+        assert!(kind_of("Node").is_empty());
+        // `Holds` is erased: on the `.None` path no constructor fits, and
+        // after `.Some` only `.Cons` does.
+        let holds = kind_of("Holds");
+        assert_eq!(holds.len(), 2, "{holds:?}");
+        assert!(holds.contains(&Ok(MatchKind::Refuted)), "{holds:?}");
+        let one_of: Vec<String> =
+            holds
+                .iter()
+                .filter_map(|kind| match kind {
+                    Ok(MatchKind::OneOf(ctor)) => lib.cx.signature().ctor(*ctor).map(|decl| {
+                        format!("{}.{}", name_of(lib, decl.type_con), lib.text(decl.name))
+                    }),
+                    _ => None,
+                })
+                .collect();
+        assert_eq!(one_of, vec!["Holds.Cons".to_string()], "{holds:?}");
+        let tuples = kind_of("");
         assert!(tuples.iter().all(|kind| *kind == Ok(MatchKind::OneBranch)));
         for (type_con, kind) in &found.matches {
             assert!(kind.is_ok(), "{type_con:?}: {kind:?}");

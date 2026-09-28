@@ -1,14 +1,16 @@
-error[LUS0006]: an import after a definition: imports come before the first definition of a file
+error[LUS1007]: a name is defined twice: `value` is defined twice
  --> two_errors.lus:4:1
   |
-4 | import vec;
-  | ^^^^^^
-note: the first statement that is not an import
+4 | value: Bit = .off;
+  | ^^^^^
+  = name: value
+note: the first is here
  --> two_errors.lus:3:1
 
-error[LUS0001]: syntax error: there is no tuple of one
- --> two_errors.lus:5:9
+error[LUS1004]: unknown name: `nowhere` is not a name in scope
+ --> two_errors.lus:5:14
   |
-5 | other = (b,);
-  |         ^^^^
-  = found: `)`
+5 | other: Bit = nowhere;
+  |              ^^^^^^^
+  = name: nowhere
+  = where: two_errors

@@ -1,4 +1,6 @@
-flip erased : function (b: Bit) -> Bit
+flip erased : 0 function (b: Bit) -> Bit
+roles flip(b positional)
 flip = function (b: Bit) { match b as _ return Bit { off => on, on => off, }; }
-axiom always erased : Bit
+extern always : Bit
 extern outside : function (b: Bit) -> Bit
+roles outside(b named)

@@ -270,14 +270,13 @@ fn a_loop_state_that_a_match_reads_is_raised() {
 }
 
 #[test]
-#[ignore = "asserts a mark inferred from the uses, and lang.md 1.2 infers none"]
 fn a_loop_state_read_only_on_the_way_out_is_many() {
     let dir = scratch("check_loop_state_read_on_exit");
     write_lib(&dir);
     // `kept` is read once when the loop leaves and not at all when it goes
-    // around: exactly one use on every path is `1`, anything else is `*`
-    // (`lang.md` 1.2). `unused` is never used, so it is `0` and its value is
-    // not run, and the `match` in it is no use of `kept`.
+    // around. No mark is inferred from the uses: a state has the class of its
+    // type, and `Bit` is `*`, so any count is allowed (`lang.md` 1.2). The
+    // binding `unused` is never used, and it is a `Bit` too, so it is `*`.
     write(
         &dir.join("main.lus"),
         "pub last = function (b: Bit, c: Bit) -> Bit {\n    loop (b, kept: Bit = c) unbounded {\n        match b {\n            .off { kept }\n            .on {\n                unused = match kept {\n                    .off { b }\n                    .on { b }\n                };\n                self(b = .off, kept = .on)\n            }\n        }\n    }\n};\n",
@@ -290,8 +289,11 @@ fn a_loop_state_read_only_on_the_way_out_is_many() {
 
     let (status, out, err) = dump("core", &dir, "main.lus");
     assert_eq!(status, 0, "{err}");
-    assert!(out.contains("kept: * Bit"), "{out}");
-    assert!(out.contains("unused: 0 "), "{out}");
+    // The binding the state starts from, and the state itself, which the
+    // dump names apart from it.
+    assert!(out.contains("kept: * Bit = c"), "{out}");
+    assert!(out.contains("kept'1: * Bit)"), "{out}");
+    assert!(out.contains("unused: * Bit = "), "{out}");
 }
 
 #[test]
@@ -336,7 +338,6 @@ fn the_same_run_twice_gives_the_same_bytes() {
 }
 
 #[test]
-#[ignore = "asserts an erased declared value with a size, and lang.md 2.2 makes it a symbol"]
 fn dump_core_writes_every_definition_of_the_file() {
     let dir = scratch("dump_core");
     write_lib(&dir);
@@ -351,9 +352,10 @@ fn dump_core_writes_every_definition_of_the_file() {
     snapshot(&snapshot_path("dump_core.txt"), &out);
     // The two that have no body write their type alone, with the word that
     // declares them. `always` is a declared value of a type with a size, so
-    // it is erased and says so; `flip` is a `0 function`, erased whatever its
-    // result (`lang.md` 1.2).
-    assert!(out.contains("extern always erased : Bit\n"), "{out}");
+    // it is a symbol and is not erased (`lang.md` 2.2); `flip` is a
+    // `0 function`, erased whatever its result (`lang.md` 1.2).
+    assert!(out.contains("extern always : Bit\n"), "{out}");
+    assert!(!out.contains("always erased"), "{out}");
     assert!(out.contains("flip erased : "), "{out}");
     assert!(!out.contains("always ="), "{out}");
     assert!(out.contains("extern outside : "), "{out}");
@@ -602,15 +604,33 @@ fn dump_holes_gives_the_same_bytes_twice() {
 }
 
 #[test]
-#[ignore = "asserts no hole at all, and the library has holes the checker decides (lang.md 3.1)"]
 fn the_real_prelude_and_machine_leave_no_hole_open() {
+    // The library has holes, and the checker decides every one of them
+    // (`lang.md` 3.1): the last line of each hole `dump holes` writes is
+    // `decided`, where an open one has its error.
     let root = lus_testkit::repo_root();
     let library = library_root();
     for name in ["std/prelude.lus", "std/machine.lus"] {
         let file = root.join(name).to_string_lossy().into_owned();
         let (status, out, err) = call(&["dump", "holes", "--root", &library, &file]);
         assert_eq!(status, 0, "{name}: {err}");
-        assert!(out.is_empty(), "{name} has an open hole: {out}");
+        let mut holes = Vec::new();
+        for line in out.lines() {
+            if line.starts_with("hole ") {
+                holes.push(vec![line]);
+            } else if let Some(hole) = holes.last_mut() {
+                hole.push(line);
+            } else {
+                panic!("{name}: a line before the first hole: {out}");
+            }
+        }
+        for hole in &holes {
+            assert!(
+                hole.last() == Some(&"  decided"),
+                "{name} has an open hole: {}",
+                hole.join("\n")
+            );
+        }
     }
 }
 
@@ -837,11 +857,11 @@ run = function (host: ref Host, n: u64) {{
 }
 
 #[test]
-#[ignore = "asserts that a `*` field of a `1` value is `1`, and lang.md 2.4 makes it copyable"]
-fn a_payload_of_an_owned_parameter_read_twice_is_refused_at_the_field() {
-    // A parameter of type `1 Option(u64)` is taken apart at `1` and the
-    // payload arrives at `1` (`lang.md` 2.4 and 2.6). `==` reads it in a `*`
-    // position, and the error stands on the field.
+fn a_copyable_payload_of_an_owned_parameter_may_be_read_twice() {
+    // A parameter of type `1 Option(u64)` is taken apart at `1`, and its
+    // field of type `u64` comes into scope at `1 x *`, which is `*`: a `*`
+    // field of an owned value is copyable (`lang.md` 2.4 and 2.6). So `==`
+    // may read it in a `*` position.
     let text = "\
 check = function (x: 1 Option(u64)) -> u64 {
     match x {
@@ -856,21 +876,17 @@ check = function (x: 1 Option(u64)) -> u64 {
 };
 ";
     let (status, out, _) = check_on_the_library("pattern_parameter_payload", text);
-    assert_eq!(status, 1, "{out}");
-    assert!(
-        out.contains("`v` is used more than once, and its binder says `1`"),
-        "{out}"
-    );
-    assert!(out.contains("main.lus:4:19"), "{out}");
-    assert!(out.ends_with("1 error\n"), "{out}");
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
 }
 
 #[test]
-#[ignore = "asserts a mark inferred from the uses, and lang.md 1.2 infers none"]
-fn a_tuple_field_used_twice_makes_the_binding_many() {
-    // `(a, b) = pair(n = 4)` takes apart a binding with no name and no mark yet
-    // (`lang.md` 2.6 and 2.7). `a` is read twice, so that binding is `*`;
-    // `b` is used once on each path.
+fn a_tuple_field_of_class_one_read_twice_is_refused_at_the_second_read() {
+    // `(a, b) = pair(n)` takes apart a value of class `1`, and no mark is
+    // inferred from the uses (`lang.md` 1.2): `a` has the class its field
+    // writes, `1`. `a == a` reads it twice, and the error stands on the
+    // second read (`lang.md` 1.1). `b` is used once on each path, and `once`
+    // uses each field once, so they are no error.
     let text = "\
 pair = function (n: u64) -> (a: 1 u64, b: 1 u64) {
     (a = n, b = n)
@@ -890,26 +906,24 @@ once = function (n: u64) -> (a: 1 u64, b: 1 u64) {
     (a = keep(value = a), b = keep(value = b))
 };
 ";
-    let (status, out, dump) = check_on_the_library("pattern_tuple_field_twice", text);
-    assert_eq!(status, 0, "{out}");
-    assert!(out.is_empty(), "{out}");
+    let (status, out, _) = check_on_the_library("pattern_tuple_field_twice", text);
+    assert_eq!(status, 1, "{out}");
+    assert!(out.contains("error[LUS4001]"), "{out}");
     assert!(
-        dump.contains(": * (a: 1 u64, b: 1 u64) = pair(n)"),
-        "{dump}"
+        out.contains("`a` is used more than once, and its binder says `1`"),
+        "{out}"
     );
-    assert!(
-        dump.contains(": 1 (a: 1 u64, b: 1 u64) = pair(n)"),
-        "{dump}"
-    );
+    assert!(out.contains("main.lus:9:16"), "{out}");
+    assert!(out.ends_with("1 error\n"), "{out}");
 }
 
 #[test]
-#[ignore = "asserts a mark inferred from the uses, and lang.md 1.2 infers none"]
-fn a_nested_pattern_reaches_the_binding_through_its_inner_match() {
-    // `.Some(value = (index))` is a `match` on the payload inside the branch
-    // of `.Some` (`lang.md` 2.6). The payload is a field of `found`, so its
-    // own fields are paths of `found` too: `index` read twice makes `found`
-    // `*`, and read once leaves `kept` at `1`.
+fn a_nested_field_of_class_one_read_twice_is_refused_at_the_second_read() {
+    // `.Some(value = (index = index))` is a `match` on the payload inside the
+    // branch of `.Some` (`lang.md` 2.6). No mark is inferred from the uses
+    // (`lang.md` 1.2): `index` has the class its field writes, `1`, so
+    // `index == index` reads it twice and the error stands on the second
+    // read (`lang.md` 1.1). In `once` it is read once, which is no error.
     let text = "\
 make = function (n: u64) -> Option((index: 1 u64, other: u64)) {
     .Some(value = (index = n, other = n))
@@ -937,17 +951,15 @@ once = function (n: u64) -> u64 {
     }
 };
 ";
-    let (status, out, dump) = check_on_the_library("pattern_nested", text);
-    assert_eq!(status, 0, "{out}");
-    assert!(out.is_empty(), "{out}");
+    let (status, out, _) = check_on_the_library("pattern_nested", text);
+    assert_eq!(status, 1, "{out}");
+    assert!(out.contains("error[LUS4001]"), "{out}");
     assert!(
-        dump.contains("found: * Option((index: 1 u64, other: u64)) = make(n)"),
-        "{dump}"
+        out.contains("`index` is used more than once, and its binder says `1`"),
+        "{out}"
     );
-    assert!(
-        dump.contains("kept: 1 Option((index: 1 u64, other: u64)) = make(n)"),
-        "{dump}"
-    );
+    assert!(out.contains("main.lus:11:28"), "{out}");
+    assert!(out.ends_with("1 error\n"), "{out}");
 }
 
 #[test]
