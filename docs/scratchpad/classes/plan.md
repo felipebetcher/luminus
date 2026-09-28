@@ -42,7 +42,8 @@ general-purpose agent, by the orchestrator and by any agent that launches
 one, and works in its own git worktree. Its brief is
 `briefs/common.md` (the rules below with the deltas of this plan) plus a
 WP brief written by the orchestrator beside it, `briefs/<wp>.md`
-(`briefs/e3b.md` and `briefs/sweep.md` are the models). The
+(`briefs/e3b.md` and `briefs/sweep.md` are the models); a reviewer's
+is `briefs/review.md` plus `briefs/review-<wp>.md`. The
 orchestrator takes a finished worktree onto `main` with
 `briefs/take.sh <worktree>`, runs `compiler/check.sh`, commits, and
 pushes after every commit.
@@ -491,3 +492,4 @@ records the WP's state in section 7 with its commit.
 | D5 | done |
 | D3 | done; `lang.md` assembled from the four drafts |
 | D4 | done; sections 5, 6, 8 assembled into `lang.md` (LUS5001's cases and the JSON example of 8 wait for E4) |
+| wave 5 | running: E4, K6, B3, MC1a, MD1, and the reviews of E3b with K5, of E5 and of K7. The tests need `clang` 21 on the path (`SUPPORTED_LLVM`); agents build with no debug info and no incremental cache, or the disk fills |
