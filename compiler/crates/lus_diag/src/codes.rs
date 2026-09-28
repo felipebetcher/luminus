@@ -128,6 +128,20 @@ codes! {
     KEY_NOT_CLOSED = 2030, "a key given a term that is not closed";
     /// A declared or top-level value whose type is of class `1`.
     TOP_LEVEL_VALUE_OF_CLASS_ONE = 2031, "a declared or top-level value of class `1`";
+    /// A binding whose name is already bound in its scope: a change is
+    /// written `mut x = e`, and there is no shadowing.
+    NAME_ALREADY_BOUND = 2032, "a binding takes a name already in scope";
+    /// A function whose result is `Const` with a runtime binder that is not.
+    CHECKER_FUNCTION_WITH_A_RUNTIME_BINDER = 2033, "a function the checker runs has a runtime binder that is not `Const`";
+    /// A write to a constant, or a call of a function the checker runs,
+    /// under a `match` on a runtime value or inside a loop that runs.
+    CONSTANT_WRITTEN_ON_A_RUNTIME_PATH = 2034, "a write to a constant, or a call the checker runs, on a path that depends on the input";
+    /// A computed value that holds a token or a lend of the checker's
+    /// memory where runtime code receives it, or a lend of a constant in
+    /// runtime code.
+    COMPUTED_VALUE_CANNOT_REACH_RUNTIME = 2035, "a computed value that cannot reach runtime code";
+    /// A tuple value, a list of entries, where a type is expected.
+    TUPLE_VALUE_WHERE_A_TYPE_IS_EXPECTED = 2036, "a tuple value where a type is expected";
     /// An arithmetic goal that section 3.1 could not close.
     ARITHMETIC_HOLE_FAILS = 3001, "an arithmetic hole fails";
     /// An equality goal that section 3.2 could not close.
@@ -171,6 +185,9 @@ codes! {
     LEND_OF_NO_CELL = 4015, "a lend of something that is not a cell of the right kind";
     /// A `mut T -> U` whose `U` has another layout than `T`.
     MUT_TYPE_DOES_NOT_FIT = 4016, "the `U` of a `mut` does not fit the cell";
+    /// A result or a field of lend type whose operand is a type, where the
+    /// cell has to be named.
+    LEND_TYPE_NAMES_NO_CELL = 4017, "a lend type names no cell where it must";
     /// A recursive call that no argument makes smaller.
     RECURSION_NOT_STRUCTURAL = 5001, "recursion is not structural";
     /// A call to a loop that something runs after.
