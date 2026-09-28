@@ -185,6 +185,9 @@ Decided while C0 was written, from the writers' questions:
 | A stuck index equation followed by an index whose type mentions it: the later equation has two sides of two types (review of E3b) | Dropped, with every one after it: a hypothesis equates two values of one type. `lang.md` 2.6 says so; the elaborator and the kernel agree on the list (the open equations up to the first whose sides' types do not convert). |
 | How a `match` prints in an error (review of E3b: the core's dump syntax with `with (_: 0 Eq(..))`) | In an error, in the grammar of 2.1, with no hypothesis; `with (..)` stays for `lus dump core`. |
 | `Empty` as a goal: any type with no constructor (review of E3b) | The prelude's `Empty` only, as 3.1 lists it, in `holes.rs` and in the kernel's `arith.rs`. |
+| A split on an undecided index has no single proof term: joining the two sides needs a decision of `Eq` over `Nat` (MD1) | The prelude gains `pub eq_nat = function (a: Nat, b: Nat) -> Dec(Eq(a, b))`, proven by structural recursion; the proof of a split is an erased `match eq_nat(i, j)` whose two branches are the two sides under their branch hypotheses. A read whose value differs on the two sides has no single value and is not `full`. |
+| When `set_nth_append` applies (MD1) | Only to a write that no `cell_at` or `length` reads; under a read the read-over-write steps go first. |
+| The length of an array's content (MD1) | Not a step: the elaborator puts `array_len(T, n, a)` of every array content in scope among the hypotheses of a content question. |
 | `ord.max` with `T: * Type`; `Cell`'s constructors `pub`; `Sorted` non-strict; `hello.lus` keeps today's body; `binary_search`'s `main` ends with `clear`, `free`, `close_heap`, `exit` | All confirmed. |
 
 ### 3.2 The core
@@ -503,4 +506,7 @@ records the WP's state in section 7 with its commit.
 | F4 | done (8e7fa8b): seven respelled cases pass, the three `evidence.rs` probes too; `a_catch_all_name_used_twice` shows a bug of `closed.rs` (the `Let` arm drops the binding's runtime variable: `other = opt; id(x = other)` is LUS2028), owed with the review of E5 |
 | K6 | done (c079027); the inner `Fix` of a function fuel is of kind `Function` (E4 told) |
 | review K7 | done: `reviews/k7.md`; four decisions in 3.1; K7b fixes findings 3 to 11 in the kernel; 1, 2, 8 and the core side of 3 wait for `Term::Const` (asked of MC1a) and go to a core WP and a kernel WP in wave 6 |
+| MD1 | done (7400c7b); owed by MD1b after MC1a: `eq_nat` and the proof of a split, the hypotheses brought to normal form before the closure of `full_cell` (3.2), `CellNames` from `Builtins` (`cell_at`, `update`, `append`, `replicate`, `take`, `drop`, `length`, `set_nth`, `List` and its constructors, `Cell`'s own `Uninit`/`Init`, the sixteen lemmas) instead of names, a test against the real prelude |
+| review E3b/K5 | done: `reviews/e3b-k5.md`; three decisions in 3.1; E3c (elaborator and core) and K5b (kernel, after K7b) fix it |
+| review E5 | done: `reviews/e5.md`; E5b fixes it with the core side of the rows "review of K7" (after MC1a and E4) |
 | wave 5 | running: E4, K6, B3, MC1a, MD1, and the reviews of E3b with K5, of E5 and of K7. The tests need `clang` 21 on the path (`SUPPORTED_LLVM`); agents build with no debug info and no incremental cache, or the disk fills |
