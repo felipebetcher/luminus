@@ -2465,7 +2465,12 @@ stands on a value form is `ref const e`, where it makes the reader frozen.
 
 **Keys.** A binder `name: const T` is a **key**. At a call it is written as
 an implicit binder is: left out and found, or `name = e` (section 2.3). The
-term found or written has to be closed. One that mentions a runtime
+term found or written has to be closed, and the checker computes it as
+`const` computes: its value form is the key's value. A closed term that is
+stuck, `t = read(); scan(input = x, n = t)`, is an error at the call
+(LUS2029, naming the head), since no copy of the body could be compiled
+for it. So a key of class `1` is a constructor with no token inside, as a
+`const` of class `1` is. A term that mentions a runtime
 variable of the caller is an error at the call (LUS2030): "`n` is a key:
 give it a constant", and for an instance, "`ord` is a key: give it an
 instance, `ord = ord.of_u64`", with the instances of that type in scope

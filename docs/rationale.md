@@ -380,6 +380,8 @@ Each entry names the decision, then the reason, then what was rejected.
 
 **Precedents.** Rust's `const` is inlined wherever it is used and has no address; `static` is the other thing, a symbol with one address. Zig has a comptime-known `const`, `comptime` on an expression and on a parameter, and no code before `main`. C 6.6 and C23 `constexpr` evaluate a constant expression during translation. Go's untyped constants have arbitrary precision and overflow is a compile error. Ada's static expressions are "evaluated at compile time, exactly". In Lean a definition is a definition, and the kernel reduces it.
 
+**A key's argument is computed, not only closed.** A key is a value the checker knows, and each copy of the body is compiled for one value. A closed term that is stuck, a call of an extern with no equation bound to a name, has no value to compile for, and with a key of class `1` it let a token be spent at the call and again after it. So the argument is evaluated as `const` is, and one that is stuck is refused with the head that stopped it. Checking closedness alone was rejected for that reason.
+
 ## 3. Proofs
 
 **Lemmas are proved, not assumed.** An unproved lemma is a declaration in disguise.
