@@ -497,4 +497,7 @@ records the WP's state in section 7 with its commit.
 | D5 | done |
 | D3 | done; `lang.md` assembled from the four drafts |
 | D4 | done; sections 5, 6, 8 assembled into `lang.md` (LUS5001's cases and the JSON example of 8 wait for E4) |
+| F4 | done (8e7fa8b): seven respelled cases pass, the three `evidence.rs` probes too; `a_catch_all_name_used_twice` shows a bug of `closed.rs` (the `Let` arm drops the binding's runtime variable: `other = opt; id(x = other)` is LUS2028), owed with the review of E5 |
+| K6 | done (c079027); the inner `Fix` of a function fuel is of kind `Function` (E4 told) |
+| review K7 | done: `reviews/k7.md`; four decisions in 3.1; K7b fixes findings 3 to 11 in the kernel; 1, 2, 8 and the core side of 3 wait for `Term::Const` (asked of MC1a) and go to a core WP and a kernel WP in wave 6 |
 | wave 5 | running: E4, K6, B3, MC1a, MD1, and the reviews of E3b with K5, of E5 and of K7. The tests need `clang` 21 on the path (`SUPPORTED_LLVM`); agents build with no debug info and no incremental cache, or the disk fills |
