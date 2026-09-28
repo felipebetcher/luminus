@@ -849,7 +849,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             return Err(self.refuse(at, Why::Malformed));
         };
         match node {
-            // The memory terms of `lang.md` 2.10 and `const` are not checked here yet.
+            // The memory terms of `lang.md` 2.10 are not checked here yet.
             Term::Array(..)
             | Term::Ref(..)
             | Term::Mut(..)
@@ -858,8 +858,11 @@ impl<'k, 'a> Walk<'k, 'a> {
             | Term::Write(..)
             | Term::Val(_)
             | Term::List(..)
-            | Term::Repeat(..)
-            | Term::Const(..) => Err(self.refuse(at, Why::NotBuilt)),
+            | Term::Repeat(..) => Err(self.refuse(at, Why::NotBuilt)),
+            // The checker computes the term of a `const` and it never runs:
+            // it counts `0`, and what runs is the value form (`lang.md`
+            // 2.15).
+            Term::Const(_, form) => self.count(scope, form, scale),
             Term::Var(_) | Term::Proj(..) => match self.root(scope, term, at)? {
                 Root::Path(lvl, path) => {
                     let counts = self.use_path(scope, lvl, &path, Count::at(scale), at)?;
@@ -991,12 +994,11 @@ impl<'k, 'a> Walk<'k, 'a> {
         let mut classes = Vec::with_capacity(args.len());
         for (binder, &arg) in list.iter().zip(args) {
             let ty = binder_type(self.kernel, telescope, binder, &values)?;
-            // A key is erased at the call (`lang.md` 2.15).
-            classes.push(if binder.key {
-                Class::Zero
-            } else {
-                self.counting(&scope.typing, binder, &ty)?
-            });
+            // A key is erased at the call, but its value is used where the
+            // callee uses the key at runtime, so its argument counts at the
+            // class of its type: a value form, or a `const` whose term counts
+            // `0` (`lang.md` 2.15).
+            classes.push(self.counting(&scope.typing, binder, &ty)?);
             values.push(eval(self.kernel, scope.typing.env(), arg)?);
         }
         Ok(classes)
@@ -1703,7 +1705,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         };
         let deeper = |by: u32| depth.saturating_add(by);
         let found = match node {
-            // The memory terms of `lang.md` 2.10 and `const` are not checked here yet.
+            // The memory terms of `lang.md` 2.10 are not checked here yet.
             Term::Array(..)
             | Term::Ref(..)
             | Term::Mut(..)
@@ -1712,9 +1714,11 @@ impl<'k, 'a> Walk<'k, 'a> {
             | Term::Write(..)
             | Term::Val(_)
             | Term::List(..)
-            | Term::Repeat(..)
-            | Term::Const(..) => {
+            | Term::Repeat(..) => {
                 return Err(self.kernel.refuse_at(term, Why::NotBuilt));
+            }
+            Term::Const(written, form) => {
+                self.mentions(written, count, depth)? || self.mentions(form, count, depth)?
             }
             Term::Var(ix) => ix.0 >= depth && ix.0 - depth < count,
             Term::Global(_)
@@ -1876,6 +1880,9 @@ impl<'k, 'a> Walk<'k, 'a> {
                 }
                 open(self.kernel, closure, &values, at)
             }
+            // Typing checked that the value form has the type of the term,
+            // and reading it runs nothing again.
+            Term::Const(_, form) => self.type_of(scope, form),
             Term::Fix(id) => {
                 let Some(data) = store.fix_data(id) else {
                     return Err(self.refuse(at, Why::Malformed));

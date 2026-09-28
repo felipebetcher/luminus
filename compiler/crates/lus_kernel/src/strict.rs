@@ -13,7 +13,11 @@
 //! checker reads erased code, and it is not looked at again unless what runs
 //! takes it apart. A value made lazily that what runs needs is run by the
 //! machine itself, so a lazy rule never computes what the machine would
-//! refuse to.
+//! refuse to. A binding whose value may not end is not erased, whatever its
+//! class: it runs where it is written, and the machine is stuck there
+//! (`lang.md` 2.8).
+//!
+//! A `const` inside the term is its value form: typing checks the two apart.
 //!
 //! The machine stops at a head that does not reduce, wherever what runs
 //! needs it: a runtime variable, an extern with no equation or a machine
@@ -603,6 +607,12 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                 };
                 let ty = self.lazy(&env, data.ty)?;
                 if self.erased(data.written, data.ty, &ty)? {
+                    // A binding whose value may not end runs where it is
+                    // written whatever its class, so it is not erased, and
+                    // what reaches it is stuck there (`lang.md` 2.8).
+                    if let Some(stuck) = self.never_ends(data.value) {
+                        return Ok(Next::Stuck(stuck));
+                    }
                     let value = self.lazy(&env, data.value)?;
                     Control::Eval(data.body, env.push(value))
                 } else {
@@ -659,6 +669,9 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                     return Ok(Next::Stuck(Stuck::Unbounded(id)));
                 }
             }
+            // A `const` is its value form, which typing checked against its
+            // term (`lang.md` 2.15).
+            Term::Const(_, form) => Control::Eval(form, env),
             // The rest computes nothing: a type, a function, a literal, a
             // constructor with no argument yet, a hole, a permission.
             _ => Control::Return(self.lazy(&env, term)?),
@@ -793,6 +806,40 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                 .signature
                 .global(id)
                 .is_some_and(|decl| decl.kind == GlobalKind::Def && decl.unfold == Unfold::Opaque)
+    }
+
+    /// The first head in `term` that may not end, in the order its parts are
+    /// written: a mention of a definition that may not end, or an
+    /// `unbounded` loop (`lang.md` 2.8: a mention is enough). `None` when
+    /// the term has none. A term the store does not hold stops at no head of
+    /// its own.
+    fn never_ends(&self, term: TermId) -> Option<Stuck> {
+        let store = self.kernel.store;
+        let mut todo = vec![term];
+        let mut seen = BTreeSet::new();
+        while let Some(at) = todo.pop() {
+            if !seen.insert(at) {
+                continue;
+            }
+            let Some(node) = store.term(at) else {
+                return Some(Stuck::Other);
+            };
+            match node {
+                Term::Global(id) if self.may_not_end(id) => return Some(Stuck::MayNotEnd(id)),
+                Term::Fix(id)
+                    if store.fix_data(id).map(|data| data.unfold) != Some(Unfold::Transparent) =>
+                {
+                    return Some(Stuck::Unbounded(id));
+                }
+                _ => {}
+            }
+            let Some(parts) = crate::ending::parts(store, self.kernel.signature, node) else {
+                return Some(Stuck::Other);
+            };
+            // The first part written is taken up first.
+            todo.extend(parts.iter().rev().map(|part| part.term));
+        }
+        None
     }
 
     /// The declared type of a global, in weak head normal form.

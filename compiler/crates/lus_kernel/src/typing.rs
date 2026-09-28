@@ -22,7 +22,7 @@ use lus_core::term::{Binder, FixKind, PiClass, Range, SortClass, Term, Unfold, W
 use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf, whnf_term};
 use crate::level::Level;
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
-use crate::{Kernel, Refusal, Why, arith, class, ending, matching, size};
+use crate::{Kernel, Refusal, Why, arith, class, ending, matching, size, strict};
 
 /// One local in scope: its type, and its value when it is defined, as a
 /// `let` is or as a `match` defines the variables its unification bound
@@ -55,9 +55,12 @@ pub enum Closedness {
     /// By the class of its type: a runtime variable unless the type is of
     /// class `0`. A parameter, a loop state.
     ByType,
-    /// Never a runtime variable: a key, a binder written `0`, or the name a
-    /// local function calls itself by, which is a code address.
+    /// Never a runtime variable: a binder written `0`, or the name a local
+    /// function calls itself by, which is a code address.
     Closed,
+    /// A key: never a runtime variable, and a value form at each instance,
+    /// so another key may be given it (`lang.md` 2.15).
+    Key,
     /// Closed when this term, read among the locals below this level, is: a
     /// binding of that value, which is transparent (`lang.md` 2.7), or a name
     /// a pattern binds from that scrutinee.
@@ -209,7 +212,7 @@ fn type_of_term(
         return Err(kernel.refuse(at, Why::Malformed));
     };
     match node {
-        // The memory terms of `lang.md` 2.10 and `const` are not checked here yet.
+        // The memory terms of `lang.md` 2.10 are not checked here yet.
         Term::Array(..)
         | Term::Ref(..)
         | Term::Mut(..)
@@ -218,8 +221,8 @@ fn type_of_term(
         | Term::Write(..)
         | Term::Val(_)
         | Term::List(..)
-        | Term::Repeat(..)
-        | Term::Const(..) => Err(kernel.refuse(at, Why::NotBuilt)),
+        | Term::Repeat(..) => Err(kernel.refuse(at, Why::NotBuilt)),
+        Term::Const(written, form) => const_type(kernel, cx, written, form, at),
         Term::Var(ix) => match cx.at_index(ix) {
             Some(local) => Ok(local.ty.clone()),
             None => Err(kernel.refuse(at, Why::Malformed)),
@@ -489,7 +492,9 @@ fn open_telescope(
             place(kernel, binder.ty),
         )?;
         // A key and a ghost are no runtime variables (`lang.md` 2.15).
-        let closedness = if binder.key || binder.written == Written::Ghost {
+        let closedness = if binder.key {
+            Closedness::Key
+        } else if binder.written == Written::Ghost {
             Closedness::Closed
         } else {
             Closedness::ByType
@@ -670,19 +675,23 @@ fn app_type(
     let mut values = Vec::with_capacity(args.len());
     for (binder, &arg) in list.iter().zip(args) {
         let expected = binder_type(kernel, telescope, binder, &values)?;
-        // A key is erased at the call: nothing is passed, and the value is
-        // chosen (`lang.md` 2.15).
-        let class = if binder.key {
-            Class::Zero
-        } else {
-            class::counting(kernel, cx, binder.written, &expected)?
-        };
+        // A key is erased at the call, but its value is used where the
+        // callee uses the key at runtime, so the argument stands in the
+        // position of the class of its type (`lang.md` 2.15).
+        let class = class::counting(kernel, cx, binder.written, &expected)?;
         check(kernel, &cx.under(class), arg, &expected)?;
-        // What a key is given in code that runs is closed (`lang.md` 2.3,
-        // 2.15). In a type or a proof every variable counts `0`, and `const`
-        // is not looked at there.
-        if binder.key && cx.position() == Position::Runtime && !is_closed(kernel, cx, arg)? {
-            return Err(kernel.refuse_at(arg, Why::Key));
+        // What a key is given in code that runs is closed, and computed as
+        // `const` is: a value form, or a `const` that carries one
+        // (`lang.md` 2.3, 2.15). A token has no value form, so it is never
+        // given to a key of class `1`. In a type or a proof every variable
+        // counts `0`, and `const` is not looked at there.
+        if binder.key && cx.position() == Position::Runtime {
+            if !is_closed(kernel, cx, arg)? {
+                return Err(kernel.refuse_at(arg, Why::Key));
+            }
+            if !is_value_form(kernel, cx, arg, Forms::Key)? {
+                return Err(kernel.refuse_at(arg, Why::Const));
+            }
         }
         values.push(eval(kernel, cx.env(), arg)?);
     }
@@ -863,7 +872,7 @@ pub fn is_closed(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool
                 continue;
             }
             match cx.closedness(lvl) {
-                Closedness::Closed => {}
+                Closedness::Closed | Closedness::Key => {}
                 Closedness::As(value, below) => todo.push((value, below, 0)),
                 Closedness::ByType => {
                     let Some(local) = cx.at_level(lvl) else {
@@ -887,6 +896,199 @@ pub fn is_closed(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool
         }
     }
     Ok(true)
+}
+
+/// A `const` (`lang.md` 2.15): the term, typed in an erased position since it
+/// never runs, is closed; the value form has the type of the term and is a
+/// value form; and the strict evaluator computes the value form from the
+/// term. A term that is not closed, that is stuck or that computes to
+/// another value is `Why::Const`, and one cut short `Why::Limit`. The type
+/// is the type of the term.
+fn const_type(
+    kernel: &mut Kernel,
+    cx: &Context,
+    written: TermId,
+    form: TermId,
+    at: Origin,
+) -> Result<Value, Refusal> {
+    let ty = type_of(kernel, &cx.erased(), written)?;
+    check(kernel, cx, form, &ty)?;
+    if !is_closed(kernel, cx, written)? {
+        return Err(kernel.refuse(at, Why::Const));
+    }
+    if !is_value_form(kernel, cx, form, Forms::Written)? {
+        return Err(kernel.refuse(at, Why::Const));
+    }
+    if !strict::agrees(kernel, cx, written, form, &ty)? {
+        return Err(kernel.refuse(at, Why::Const));
+    }
+    Ok(ty)
+}
+
+/// What a value form may hold besides literals, strings, constructors and
+/// tuples of value forms, functions and types (`lang.md` 2.15).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Forms {
+    /// The value form a `const` carries: nothing else.
+    Written,
+    /// What a key is given at a call: also a key of the context, which is a
+    /// value form at each instance, a name bound to such a term, and a
+    /// `const`, which carries one.
+    Key,
+}
+
+/// True when `term`, in `cx`, is a value form (`lang.md` 2.15): a literal, a
+/// string, a constructor or a tuple whose runtime parts are value forms, a
+/// function (a lambda, a local function), a global, or a type; and what
+/// `forms` adds. An erased part is not looked at: a value form drops it. A
+/// term the store does not hold is none.
+pub fn is_value_form(
+    kernel: &mut Kernel,
+    cx: &Context,
+    term: TermId,
+    forms: Forms,
+) -> Result<bool, Refusal> {
+    let store = kernel.store;
+    // Each entry is a term and how many locals of `cx` it stands among. The
+    // walk goes under no binder, and keeps its own list, so a deep term costs
+    // no stack.
+    let mut todo: Vec<(TermId, Lvl)> = vec![(term, cx.depth())];
+    let mut read: std::collections::BTreeSet<Lvl> = std::collections::BTreeSet::new();
+    while let Some((at, depth)) = todo.pop() {
+        let Some(node) = store.term(at) else {
+            return Ok(false);
+        };
+        match node {
+            Term::U64(_)
+            | Term::Nat(_)
+            | Term::Str(_)
+            | Term::Lam(..)
+            | Term::Global(_)
+            | Term::Ctor(_)
+            | Term::TypeCon(_)
+            | Term::Sort(..)
+            | Term::Pi(..)
+            | Term::TupleTy(..) => {}
+            // A local function is a code address; a loop runs.
+            Term::Fix(id) => {
+                let function = store.fix_data(id).is_some_and(|data| {
+                    data.kind == FixKind::Function && data.unfold == Unfold::Transparent
+                });
+                if !function {
+                    return Ok(false);
+                }
+            }
+            Term::Const(..) if forms == Forms::Key => {}
+            Term::Var(ix) if forms == Forms::Key => {
+                let Some(lvl) = Lvl::of_index(depth, ix) else {
+                    return Err(kernel.refuse_at(at, Why::Malformed));
+                };
+                if !read.insert(lvl) {
+                    continue;
+                }
+                match cx.closedness(lvl) {
+                    Closedness::Key => {}
+                    Closedness::As(value, below) => todo.push((value, below)),
+                    Closedness::Closed | Closedness::ByType => return Ok(false),
+                }
+            }
+            Term::App(head, args) => {
+                let args = store.terms(args);
+                match store.term(head) {
+                    // A type former applied is a type.
+                    Some(Term::TypeCon(_)) => {}
+                    Some(Term::Ctor(ctor)) => {
+                        let Some((params, fields)) = eval::ctor_shape(kernel, ctor) else {
+                            return Err(kernel.refuse_at(at, Why::Malformed));
+                        };
+                        if args.len() != params + fields {
+                            return Ok(false);
+                        }
+                        let Some(telescope) = ctor_telescope(kernel, ctor) else {
+                            return Err(kernel.refuse_at(at, Why::Malformed));
+                        };
+                        let env = env_below(cx, depth);
+                        for part in runtime_parts(kernel, cx, &env, &telescope, args, at)? {
+                            todo.push((part, depth));
+                        }
+                    }
+                    _ => return Ok(false),
+                }
+            }
+            Term::Tuple(ty, fields) => {
+                let env = env_below(cx, depth);
+                let shape = whnf_term(kernel, &env, ty)?;
+                let ValueKind::TupleTy(telescope, _) = shape.kind() else {
+                    return Err(kernel.refuse_at(at, Why::Malformed));
+                };
+                let telescope = telescope.clone();
+                let fields = store.terms(fields);
+                for part in runtime_parts(kernel, cx, &env, &telescope, fields, at)? {
+                    todo.push((part, depth));
+                }
+            }
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
+/// The telescope of a constructor's type: the parameters of its former, read
+/// as erased, then its fields (`lang.md` 2.3).
+fn ctor_telescope(kernel: &Kernel, ctor: CtorId) -> Option<Telescope> {
+    let decl = kernel.signature.ctor(ctor)?;
+    let owner = kernel.signature.type_con(decl.type_con)?;
+    Some(Telescope {
+        env: Env::new(),
+        id: owner.params,
+        rest: Some(decl.fields),
+        implicit_first: true,
+    })
+}
+
+/// The environment of the first `depth` locals of `cx`: the one a term that
+/// stands among them evaluates in.
+fn env_below(cx: &Context, depth: Lvl) -> Env {
+    let mut env = cx.env().clone();
+    let mut extra = cx.depth().0.saturating_sub(depth.0);
+    while extra > 0 {
+        let Some((_, rest)) = env.split() else {
+            break;
+        };
+        let rest = rest.clone();
+        env = rest;
+        extra -= 1;
+    }
+    env
+}
+
+/// The arguments of `args`, given in `env` to the binders of `telescope`,
+/// whose binder runs: it is not written `0` and its type is not of class `0`
+/// (`lang.md` 1.1). A list of the wrong length is `Why::Arity`.
+fn runtime_parts(
+    kernel: &mut Kernel,
+    cx: &Context,
+    env: &Env,
+    telescope: &Telescope,
+    args: &[TermId],
+    at: TermId,
+) -> Result<Vec<TermId>, Refusal> {
+    let list = binders(kernel, telescope, place(kernel, at))?;
+    if list.len() != args.len() {
+        return Err(kernel.refuse_at(at, Why::Arity));
+    }
+    let mut values = Vec::with_capacity(args.len());
+    let mut parts = Vec::new();
+    for (binder, &arg) in list.iter().zip(args) {
+        if binder.written != Written::Ghost {
+            let ty = binder_type(kernel, telescope, binder, &values)?;
+            if class::class_of(kernel, cx, &ty)? != class::Class4::Zero {
+                parts.push(arg);
+            }
+        }
+        values.push(eval(kernel, env, arg)?);
+    }
+    Ok(parts)
 }
 
 /// A tuple: its type term is a type whose normal form is a tuple type of as
@@ -1142,7 +1344,7 @@ fn mentions_term(
         Ok(Some(u32::try_from(list.len()).unwrap_or(u32::MAX)))
     };
     let found = match node {
-        // The memory terms of `lang.md` 2.10 and `const` are not checked here yet.
+        // The memory terms of `lang.md` 2.10 are not checked here yet.
         Term::Array(..)
         | Term::Ref(..)
         | Term::Mut(..)
@@ -1151,9 +1353,11 @@ fn mentions_term(
         | Term::Write(..)
         | Term::Val(_)
         | Term::List(..)
-        | Term::Repeat(..)
-        | Term::Const(..) => {
+        | Term::Repeat(..) => {
             return Err(kernel.refuse_at(term, Why::NotBuilt));
+        }
+        Term::Const(written, form) => {
+            mentions(kernel, written, count, depth)? || mentions(kernel, form, count, depth)?
         }
         Term::Var(ix) => ix.0 >= depth && ix.0 - depth < count,
         Term::Global(_)

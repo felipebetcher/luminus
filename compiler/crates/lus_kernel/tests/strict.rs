@@ -1,7 +1,8 @@
 //! What the kernel computes for `const` (`lang.md` 2.11, 2.15): the
 //! equations of the machine externs in evaluation, conversion and typing; the
 //! strict evaluator of closed terms, its loops, what stops it and its limit;
-//! and the rule that a key is given a closed term at a call.
+//! a `const` checked against the value form it carries; and the rule that a
+//! key is given, at a call, a closed term that is a value form or a `const`.
 
 use lus_core::check::CheckInfo;
 use lus_core::ids::{Class, CtorId, DecidedId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
@@ -1112,19 +1113,58 @@ fn typed(fx: &Fx, term: TermId) -> Result<(), Refusal> {
     type_of(&mut kernel, &Context::new(), term).map(|_| ())
 }
 
+/// `half_u64(x = n).h`, which is `n / 2` on a literal.
+fn half(fx: &mut Fx, n: TermId) -> TermId {
+    let head = fx.b.global(fx.half_u64);
+    let call = fx.b.app(head, &[n]);
+    fx.b.proj(call, 0, "h")
+}
+
+/// `const half_u64(x = 10).h`, carrying the value form `form`.
+fn const_half(fx: &mut Fx, form: u64) -> TermId {
+    let ten = fx.lit(10);
+    let written = half(fx, ten);
+    let form = fx.lit(form);
+    fx.b.const_of(written, form)
+}
+
 #[test]
-fn a_key_takes_a_literal_a_key_and_a_ghost() {
+fn a_key_takes_a_literal_a_key_and_a_const() {
     let mut fx = Fx::new();
-    for pick in [None, Some(1), Some(0)] {
+    for pick in [None, Some(1), Some(9)] {
         let term = with_params(&mut fx, |fx| {
             let x = fx.b.var(2);
             let n = match pick {
                 None => fx.lit(8),
+                Some(9) => const_half(fx, 5),
                 Some(ix) => fx.b.var(ix),
             };
             scan(fx, x, n)
         });
         assert_eq!(typed(&fx, term), Ok(()), "{pick:?}");
+    }
+}
+
+#[test]
+fn a_key_given_a_ghost_or_a_closed_computation_is_refused() {
+    // A ghost is closed, but the checker has no value for it; a closed
+    // computation is computed only under `const` (`lang.md` 2.15).
+    let mut fx = Fx::new();
+    for ghost in [true, false] {
+        let term = with_params(&mut fx, |fx| {
+            let x = fx.b.var(2);
+            let n = if ghost {
+                fx.b.var(0)
+            } else {
+                let ten = fx.lit(10);
+                half(fx, ten)
+            };
+            let n = here(fx, n);
+            scan(fx, x, n)
+        });
+        let refusal = typed(&fx, term).err();
+        assert_eq!(refusal.map(|r| r.why), Some(Why::Const), "ghost: {ghost}");
+        assert_eq!(refusal.map(|r| r.origin), Some(HERE), "ghost: {ghost}");
     }
 }
 
@@ -1944,4 +1984,136 @@ down = function (n: Nat) -> Nat {
 pub both: (x: u64, p: 0 Nat) = const (x = 3, p = down(20000000));
 ";
     assert_eq!(through_the_checker("ghost-loop", text), Ok(()));
+}
+
+// ---- `const` ------------------------------------------------------------------------
+
+#[test]
+fn a_const_is_typed_by_its_term_and_read_as_its_value_form() {
+    let mut fx = Fx::new();
+    let constant = const_half(&mut fx, 5);
+    let five = fx.lit(5);
+    let info = CheckInfo::default();
+    let mut kernel = kernel(&fx.b, &info);
+    let ty = type_of(&mut kernel, &Context::new(), constant);
+    let word = Value::new(ValueKind::Global(fx.u64, Vec::new()));
+    let Ok(ty) = ty else {
+        panic!("the const is refused: {ty:?}");
+    };
+    assert_eq!(conv(&mut kernel, Lvl(0), &ty, &word), Ok(true));
+    let value = normal(&mut kernel, constant);
+    assert_eq!(value.as_ref().ok().and_then(word_of), Some(5));
+    assert!(convertible(&mut kernel, constant, five));
+    let outcome = strict::normalize(&mut kernel, &Context::new(), constant, &word);
+    assert!(
+        matches!(&outcome, Ok(Outcome::Value(value)) if word_of(value) == Some(5)),
+        "{outcome:?}"
+    );
+}
+
+#[test]
+fn a_const_whose_value_form_is_wrong_is_refused() {
+    let mut fx = Fx::new();
+    let constant = const_half(&mut fx, 4);
+    let constant = here(&mut fx, constant);
+    let refusal = typed(&fx, constant).err();
+    assert_eq!(refusal.map(|r| r.why), Some(Why::Const));
+    assert_eq!(refusal.map(|r| r.origin), Some(HERE));
+}
+
+#[test]
+fn a_const_whose_term_is_not_closed_or_is_stuck_is_refused() {
+    // Under [x, k, g]: `const half_u64(x).h`, `const half_u64(g).h`, and
+    // `const puts(3)`, each carrying a literal.
+    let mut fx = Fx::new();
+    for case in 0..3 {
+        let term = with_params(&mut fx, |fx| {
+            let written = match case {
+                0 => {
+                    let x = fx.b.var(2);
+                    half(fx, x)
+                }
+                1 => {
+                    let g = fx.b.var(0);
+                    half(fx, g)
+                }
+                _ => {
+                    let three = fx.lit(3);
+                    let head = fx.b.global(fx.puts);
+                    fx.b.app(head, &[three])
+                }
+            };
+            let form = fx.lit(3);
+            let constant = fx.b.const_of(written, form);
+            here(fx, constant)
+        });
+        let refusal = typed(&fx, term).err();
+        assert_eq!(refusal.map(|r| r.why), Some(Why::Const), "case {case}");
+        assert_eq!(refusal.map(|r| r.origin), Some(HERE), "case {case}");
+    }
+}
+
+#[test]
+fn a_const_that_carries_no_value_form_is_refused() {
+    // `const half_u64(x = 10).h` carrying itself.
+    let mut fx = Fx::new();
+    let ten = fx.lit(10);
+    let written = half(&mut fx, ten);
+    let constant = fx.b.const_of(written, written);
+    let constant = here(&mut fx, constant);
+    let refusal = typed(&fx, constant).err();
+    assert_eq!(refusal.map(|r| r.why), Some(Why::Const));
+    assert_eq!(refusal.map(|r| r.origin), Some(HERE));
+}
+
+#[test]
+fn a_binding_that_may_not_end_is_run_even_when_it_is_erased() {
+    // `0 y: u64 = spin(3); 5` is stuck at `spin` (`lang.md` 2.8), and
+    // `0 y: u64 = puts(3); 5` is `5`: an erased binding that ends is not run.
+    let mut fx = Fx::new();
+    let spin = spin(&mut fx);
+    let mut terms = Vec::new();
+    for head in [spin, fx.puts] {
+        let three = fx.lit(3);
+        let callee = fx.b.global(head);
+        let value = fx.b.app(callee, &[three]);
+        let body = fx.lit(5);
+        let ty = fx.word();
+        let name = fx.b.name("y");
+        let id = fx.b.store.add_let(LetData {
+            name,
+            ty,
+            written: Written::Ghost,
+            twin_of: None,
+            value,
+            body,
+        });
+        terms.push(fx.b.add(Term::Let(id)));
+    }
+    let info = may_not_end(&fx, &[spin]);
+    let mut kernel = kernel(&fx.b, &info);
+    let word = Value::new(ValueKind::Global(fx.u64, Vec::new()));
+    let cx = Context::new();
+    let outcome = strict::normalize(&mut kernel, &cx, terms[0], &word);
+    assert!(
+        matches!(outcome, Ok(Outcome::Stuck(Stuck::MayNotEnd(id))) if id == spin),
+        "{outcome:?}"
+    );
+    let outcome = strict::normalize(&mut kernel, &cx, terms[1], &word);
+    assert!(
+        matches!(&outcome, Ok(Outcome::Value(value)) if word_of(value) == Some(5)),
+        "{outcome:?}"
+    );
+}
+
+#[test]
+fn max_through_a_key_of_an_order_is_accepted() {
+    // `ord.less(a, b)` is of class `0`: the field `less` of `Ord(T)` gives a
+    // `0 Type`, and `Dec` asks for one (`lang.md` 4.7).
+    let text = "\
+pub pick = function (x: u64) -> u64 {
+    std.ord.max(a = x, b = 4, ord = std.ord.of_u64)
+};
+";
+    assert_eq!(through_the_checker("ord-max", text), Ok(()));
 }

@@ -9,6 +9,7 @@
 //! A wrong core never comes out of the elaborator on purpose, so these terms
 //! are the only place the refusals are seen.
 
+mod constant;
 mod ending;
 mod fixture;
 mod levels;

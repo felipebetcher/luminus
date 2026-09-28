@@ -445,7 +445,8 @@ impl Walk<'_, '_> {
             return Ok(Class4::One);
         }
         let ty = crate::eval::eval(self.kernel, &crate::value::Env::new(), decl.ty)?;
-        self.ending_sort(&ty, spine)
+        let head = Value::new(ValueKind::Global(id, Vec::new()));
+        self.ending_sort(&head, &ty, spine)
     }
 
     /// A variable at the head: the class of the sort its type ends in
@@ -455,29 +456,115 @@ impl Walk<'_, '_> {
         let Some(ty) = cx.at_level(lvl).map(|local| local.ty.clone()) else {
             return Ok(Class4::Unknown);
         };
-        self.ending_sort(&ty, spine)
+        self.ending_sort(&Value::var(lvl), &ty, spine)
     }
 
-    /// The class of the sort that the type `ty` of a head ends in once the
-    /// head is given the arguments of `spine`. A projection or a `match` on
-    /// the way is stuck, and owned; a type that ends in no sort is no type
-    /// family, and what stands there is stuck too.
-    fn ending_sort(&mut self, ty: &Value, spine: &[Elim]) -> Result<Class4, Refusal> {
+    /// The class of the sort that the type `ty` of the head `head` ends in
+    /// once the head is given the eliminations of `spine`. A call opens the
+    /// function type, and a projection takes the type of that field of a
+    /// tuple or a record: `ord.less(a, b)`, with `ord: Ord(T)`, is of the
+    /// class of the sort `less` gives (`lang.md` 4.7). A `match` on the way
+    /// is stuck, and owned; a type that ends in no sort is no type family,
+    /// and what stands there is stuck too.
+    fn ending_sort(&mut self, head: &Value, ty: &Value, spine: &[Elim]) -> Result<Class4, Refusal> {
         let mut ty = ty.clone();
+        let mut value = head.clone();
         for elim in spine {
-            let Elim::App(args) = elim else {
-                return Ok(Class4::One);
-            };
             let normal = whnf(self.kernel, &ty)?;
-            let ValueKind::Pi(_, closure, _) = normal.kind() else {
-                return Ok(Class4::One);
-            };
-            ty = open(self.kernel, closure, args, Origin::CHECKER)?;
+            match elim {
+                Elim::App(args) => {
+                    let ValueKind::Pi(_, closure, _) = normal.kind() else {
+                        return Ok(Class4::One);
+                    };
+                    ty = open(self.kernel, closure, args, Origin::CHECKER)?;
+                    value = crate::eval::apply(self.kernel, &value, args.clone(), Origin::CHECKER)?;
+                }
+                Elim::Proj(field) => {
+                    let Some(field_ty) = self.field_type(&normal, &value, *field)? else {
+                        return Ok(Class4::One);
+                    };
+                    ty = field_ty;
+                    value = crate::eval::project(self.kernel, &value, *field, Origin::CHECKER)?;
+                }
+                Elim::Match(..) => return Ok(Class4::One),
+            }
         }
         match whnf(self.kernel, &ty)?.kind() {
             ValueKind::Sort(_, sort) => Ok(of_sort(*sort)),
             _ => Ok(Class4::One),
         }
+    }
+
+    /// The type of the field `field` of `value`, whose type in weak head
+    /// normal form is `ty`: a field of a tuple type, or of a record, a type
+    /// of one constructor that refines no index, with the earlier fields
+    /// read off `value`. `None` for any other type.
+    fn field_type(
+        &mut self,
+        ty: &Value,
+        value: &Value,
+        field: u32,
+    ) -> Result<Option<Value>, Refusal> {
+        let at = Origin::CHECKER;
+        let (telescope, list) = match ty.kind() {
+            ValueKind::TupleTy(telescope, _) => {
+                (telescope.clone(), binders(self.kernel, telescope, at)?)
+            }
+            ValueKind::TypeCon(id, args) => {
+                let Some((telescope, list)) = self.record(*id, args)? else {
+                    return Ok(None);
+                };
+                (telescope, list)
+            }
+            _ => return Ok(None),
+        };
+        let Some(binder) = list.get(field as usize) else {
+            return Ok(None);
+        };
+        let mut earlier = Vec::with_capacity(field as usize);
+        for number in 0..field {
+            earlier.push(crate::eval::project(self.kernel, value, number, at)?);
+        }
+        Ok(Some(binder_type(
+            self.kernel,
+            &telescope,
+            binder,
+            &earlier,
+        )?))
+    }
+
+    /// The fields of the former `id` at the parameters `args`, as a telescope
+    /// over them, when it is a record: one constructor that refines no index.
+    fn record(
+        &mut self,
+        id: TypeConId,
+        args: &[Value],
+    ) -> Result<Option<(Telescope, Vec<Binder>)>, Refusal> {
+        let store = self.kernel.store;
+        let signature = self.kernel.signature;
+        let Some(decl) = signature.type_con(id) else {
+            return Err(self.refuse(Why::Malformed));
+        };
+        let [only] = decl.ctors.as_slice() else {
+            return Ok(None);
+        };
+        let Some(ctor) = signature.ctor(*only) else {
+            return Err(self.refuse(Why::Malformed));
+        };
+        let params = store.telescope_len(decl.params) as usize;
+        if !ctor.result_indices.is_empty() || args.len() != params {
+            return Ok(None);
+        }
+        let Some(list) = store.telescope(ctor.fields) else {
+            return Err(self.refuse(Why::Malformed));
+        };
+        let telescope = Telescope {
+            env: crate::value::Env::new().extend(args),
+            id: ctor.fields,
+            rest: None,
+            implicit_first: false,
+        };
+        Ok(Some((telescope, list.to_vec())))
     }
 
     // ---- the formula of a former ----------------------------------------

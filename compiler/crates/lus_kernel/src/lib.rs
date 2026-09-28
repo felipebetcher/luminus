@@ -127,6 +127,11 @@ pub enum Why {
     /// A key is given, at a call that runs, a term that mentions a runtime
     /// variable (`lang.md` 2.3, 2.15).
     Key,
+    /// A `const` whose term is not closed, is stuck, or does not compute to
+    /// the value form it carries; or a key given, at a call that runs, a
+    /// closed term that is neither a value form nor such a `const`
+    /// (`lang.md` 2.15).
+    Const,
 }
 
 impl fmt::Display for Why {
@@ -157,6 +162,7 @@ impl fmt::Display for Why {
             Why::Class => "a class written on a type does not fit the type",
             Why::Capture => "a function mentions a runtime variable from outside it",
             Why::Key => "a key is given a term that is not closed",
+            Why::Const => "a constant is not a value form its term computes to",
         };
         out.write_str(text)
     }
@@ -555,6 +561,7 @@ mod tests {
             Why::Class,
             Why::Capture,
             Why::Key,
+            Why::Const,
         ];
         let mut counted = 0;
         for why in &all {
@@ -581,10 +588,11 @@ mod tests {
                 | Why::Erased
                 | Why::Class
                 | Why::Capture
-                | Why::Key => 1,
+                | Why::Key
+                | Why::Const => 1,
             };
         }
-        assert_eq!(counted, 23);
+        assert_eq!(counted, 24);
         all
     }
 

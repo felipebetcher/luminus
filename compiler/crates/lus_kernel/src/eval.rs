@@ -193,7 +193,7 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
         return Err(kernel.refuse(at, Why::Malformed));
     };
     let value = match node {
-        // The memory terms of `lang.md` 2.10 and `const` are not checked here yet.
+        // The memory terms of `lang.md` 2.10 are not checked here yet.
         Term::Array(..)
         | Term::Ref(..)
         | Term::Mut(..)
@@ -202,8 +202,10 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
         | Term::Write(..)
         | Term::Val(_)
         | Term::List(..)
-        | Term::Repeat(..)
-        | Term::Const(..) => return Err(kernel.refuse(at, Why::NotBuilt)),
+        | Term::Repeat(..) => return Err(kernel.refuse(at, Why::NotBuilt)),
+        // A `const` is its value form: typing checked that the term computes
+        // to it, and the term itself never runs (`lang.md` 2.15).
+        Term::Const(_, form) => eval(kernel, env, form)?,
         Term::Var(ix) => match env.get(ix) {
             Some(value) => value.clone(),
             None => return Err(kernel.refuse(at, Why::Malformed)),
