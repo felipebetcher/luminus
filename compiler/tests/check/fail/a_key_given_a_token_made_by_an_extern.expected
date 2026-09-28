@@ -1,0 +1,9 @@
+error[LUS2029]: a `const` is stuck: `k` is a key, and the checker cannot compute what it is given: it is stuck at `make`, an extern with no equation
+  --> compiler/tests/check/fail/a_key_given_a_token_made_by_an_extern/main.lus:16:9
+   |
+16 |     a = use_key(x, k = t);   //~ ERROR LUS2029
+   |         ^^^^^^^^^^^^^^^^^
+   = head: make
+   = what: an extern with no equation
+   = key: k
+1 error

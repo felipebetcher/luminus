@@ -1,0 +1,29 @@
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: a value form has nothing to compute: write it without `const`
+ --> compiler/tests/check/fail/a_const_on_a_value_form_and_on_a_parameter/main.lus:7:26
+  |
+7 | pair: (a: u64, b: u64) = const (a = 1, b = 2);   //~ ERROR LUS2018
+  |                          ^^^^^^^^^^^^^^^^^^^^
+  = reason: a value form has nothing to compute: write it without `const`
+
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: a value form has nothing to compute: write it without `const`
+ --> compiler/tests/check/fail/a_const_on_a_value_form_and_on_a_parameter/main.lus:9:13
+  |
+9 | origin: P = const .P(x = 0, y = 0);   //~ ERROR LUS2018
+  |             ^^^^^^^^^^^^^^^^^^^^^^
+  = reason: a value form has nothing to compute: write it without `const`
+
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: a value form has nothing to compute: write it without `const`
+  --> compiler/tests/check/fail/a_const_on_a_value_form_and_on_a_parameter/main.lus:11:21
+   |
+11 | some: Option(u64) = const .Some(value = 3);   //~ ERROR LUS2018
+   |                     ^^^^^^^^^^^^^^^^^^^^^^
+   = reason: a value form has nothing to compute: write it without `const`
+
+error[LUS2029]: a `const` is stuck: this `const` is stuck at `x`, a parameter
+  --> compiler/tests/check/fail/a_const_on_a_value_form_and_on_a_parameter/main.lus:13:35
+   |
+13 | same = function (x: u64) -> u64 { const x };   //~ ERROR LUS2029
+   |                                   ^^^^^^^
+   = head: x
+   = what: a parameter
+4 errors

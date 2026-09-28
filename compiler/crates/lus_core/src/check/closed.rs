@@ -7,8 +7,9 @@
 //! like the table of what may not end (`lang.md` 2.8): a mention is enough,
 //! because whether a call reduces is read off signatures and never off a
 //! run. The table is filled on demand, while definitions are still being
-//! elaborated, so a definition that is not written yet reads as one that
-//! reduces.
+//! elaborated. A definition that is not written yet reads as one that
+//! reduces, and an answer that rests on it is worked out again the next time
+//! it is asked; a cycle of forward declarations is answered as a whole.
 //!
 //! **Closed computations.** A maximal subterm of runtime code, of class `1`
 //! or `*`, that mentions no runtime variable, is not a value form and
@@ -50,7 +51,8 @@ struct Facts {
     blocker: Option<Blocker>,
 }
 
-/// The table of what never reduces, by global, filled as it is asked.
+/// The table of what never reduces, by global, filled as it is asked. It
+/// keeps final answers only.
 #[derive(Clone, Default, Debug)]
 pub struct Table {
     facts: BTreeMap<GlobalId, Facts>,
@@ -80,57 +82,144 @@ impl Table {
         Ok(self.facts(cx, id)?.blocker)
     }
 
+    /// The answer for one global. Every global it reaches that has no final
+    /// answer is read once, and the answers over a cycle of forward
+    /// declarations are the least fixed point: a member never reduces when
+    /// some member reaches what never reduces. An answer that reaches a
+    /// definition with no body yet is not kept, since the body may change it.
     fn facts(&mut self, cx: &Cx, id: GlobalId) -> Result<Facts, CoreError> {
         if let Some(facts) = self.facts.get(&id) {
             return Ok(*facts);
         }
-        // A global in the middle of being read, a cycle of forward
-        // declarations, is the least answer: it reduces.
-        self.facts.insert(
-            id,
-            Facts {
-                may_not_end: false,
-                blocker: None,
-            },
-        );
+        let mut order: Vec<GlobalId> = Vec::new();
+        let mut index: BTreeMap<GlobalId, usize> = BTreeMap::new();
+        let mut nodes: Vec<Pending> = Vec::new();
+        let mut todo = vec![id];
+        while let Some(global) = todo.pop() {
+            if index.contains_key(&global) || self.facts.contains_key(&global) {
+                continue;
+            }
+            let node = self.pending(cx, global)?;
+            todo.extend(node.mentions.iter().rev().copied());
+            index.insert(global, nodes.len());
+            order.push(global);
+            nodes.push(node);
+        }
+        // Every answer starts from what the global is on its own and only
+        // grows, so the loop ends.
+        let mut current: Vec<(Facts, bool)> =
+            nodes.iter().map(|node| (node.own, node.open)).collect();
+        loop {
+            let mut changed = false;
+            for (at, node) in nodes.iter().enumerate() {
+                let mut facts = node.own;
+                let mut open = node.open;
+                for other in &node.mentions {
+                    let Some((found, other_open)) =
+                        index.get(other).and_then(|other| current.get(*other))
+                    else {
+                        continue;
+                    };
+                    facts.may_not_end = facts.may_not_end || found.may_not_end;
+                    facts.blocker = facts.blocker.or(found.blocker);
+                    open = open || *other_open;
+                }
+                if facts.may_not_end {
+                    facts.blocker = order.get(at).copied().map(Blocker::MayNotEnd);
+                }
+                if let Some(slot) = current.get_mut(at) {
+                    changed = changed
+                        || slot.0.may_not_end != facts.may_not_end
+                        || slot.0.blocker.is_some() != facts.blocker.is_some()
+                        || slot.1 != open;
+                    *slot = (facts, open);
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        for (global, (facts, open)) in order.iter().zip(&current) {
+            if !open {
+                self.facts.insert(*global, *facts);
+            }
+        }
+        index
+            .get(&id)
+            .and_then(|at| current.get(*at))
+            .map(|(facts, _)| *facts)
+            .ok_or(CoreError::BadId)
+    }
+
+    /// What one global is on its own, with the final answers of what it
+    /// mentions folded in, and what it mentions that has no final answer.
+    fn pending(&self, cx: &Cx, id: GlobalId) -> Result<Pending, CoreError> {
         let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
-        let facts = match (decl.kind, decl.body) {
-            (GlobalKind::Extern, _) => Facts {
-                may_not_end: false,
-                blocker: if no_equation(cx, id)? {
-                    Some(Blocker::Extern(id))
-                } else {
-                    None
+        let mut node = match (decl.kind, decl.body) {
+            (GlobalKind::Extern, _) => Pending {
+                own: Facts {
+                    may_not_end: false,
+                    blocker: if no_equation(cx, id)? {
+                        Some(Blocker::Extern(id))
+                    } else {
+                        None
+                    },
                 },
+                mentions: Vec::new(),
+                open: false,
             },
-            (GlobalKind::Def, None) => Facts {
-                may_not_end: decl.unfold == Unfold::Opaque,
-                blocker: None,
+            // A definition that failed, or a forward declaration whose body
+            // is not checked yet.
+            (GlobalKind::Def, None) => Pending {
+                own: Facts {
+                    may_not_end: decl.unfold == Unfold::Opaque,
+                    blocker: None,
+                },
+                mentions: Vec::new(),
+                open: true,
             },
             (GlobalKind::Def, Some(body)) => {
                 let (mentioned, opaque) = mentions(cx, body)?;
-                let mut may_not_end = opaque || decl.unfold == Unfold::Opaque;
-                let mut blocker = None;
+                let mut own = Facts {
+                    may_not_end: opaque || decl.unfold == Unfold::Opaque,
+                    blocker: None,
+                };
+                let mut rest = Vec::new();
                 for other in mentioned {
                     if other == id {
                         continue;
                     }
-                    let found = self.facts(cx, other)?;
-                    may_not_end = may_not_end || found.may_not_end;
-                    blocker = blocker.or(found.blocker);
+                    match self.facts.get(&other) {
+                        Some(found) => {
+                            own.may_not_end = own.may_not_end || found.may_not_end;
+                            own.blocker = own.blocker.or(found.blocker);
+                        }
+                        None => rest.push(other),
+                    }
                 }
-                if may_not_end {
-                    blocker = Some(Blocker::MayNotEnd(id));
-                }
-                Facts {
-                    may_not_end,
-                    blocker,
+                Pending {
+                    own,
+                    mentions: rest,
+                    open: false,
                 }
             }
         };
-        self.facts.insert(id, facts);
-        Ok(facts)
+        if node.own.may_not_end {
+            node.own.blocker = Some(Blocker::MayNotEnd(id));
+        }
+        Ok(node)
     }
+}
+
+/// One global of a question to the table that has no final answer yet.
+struct Pending {
+    /// What the global is on its own, with the final answers of what it
+    /// mentions folded in.
+    own: Facts,
+    /// The globals it mentions that have no final answer yet.
+    mentions: Vec<GlobalId>,
+    /// It is a definition with no body yet.
+    open: bool,
 }
 
 /// True for an `extern` that runs and has no equation: a function that is
@@ -177,8 +266,10 @@ fn mentions(cx: &Cx, term: TermId) -> Result<(Vec<GlobalId>, bool), CoreError> {
         Ok(())
     };
     while let Some(term) = todo.pop() {
-        match store.term(term).ok_or(CoreError::BadId)? {
-            // The memory terms of `lang.md` 2.10 and `const` are not checked here yet.
+        let node = store.term(term).ok_or(CoreError::BadId)?;
+        match node {
+            // A memory term or a `const` binds nothing: what it mentions is
+            // what its parts mention.
             Term::Array(..)
             | Term::Ref(..)
             | Term::Mut(..)
@@ -188,7 +279,7 @@ fn mentions(cx: &Cx, term: TermId) -> Result<(Vec<GlobalId>, bool), CoreError> {
             | Term::Val(_)
             | Term::List(..)
             | Term::Repeat(..)
-            | Term::Const(..) => return Err(CoreError::Malformed),
+            | Term::Const(..) => todo.extend(store.flat_parts(node).unwrap_or_default()),
             Term::Global(id) => {
                 if !found.contains(&id) {
                     found.push(id);
@@ -319,6 +410,7 @@ pub fn closed_computations(
         locals: Locals::new(),
         runtime: Vec::new(),
         ghost: Vec::new(),
+        reaching: Vec::new(),
         skip,
     };
     let info = walk.visit(value, 0)?;
@@ -334,6 +426,9 @@ struct Walk<'a> {
     runtime: Vec<bool>,
     /// For each level, whether it is an erased variable.
     ghost: Vec<bool>,
+    /// For each level, whether its value reaches what never reduces: the
+    /// checker knows no value of it, so what reads it runs as written.
+    reaching: Vec<bool>,
     skip: &'a dyn Fn(Origin) -> bool,
 }
 
@@ -344,20 +439,21 @@ impl Walk<'_> {
 
     fn push_bound(&mut self, ty: Value, runtime: bool) {
         self.locals.push_bound(ty);
-        self.runtime.push(runtime);
-        self.ghost.push(false);
+        self.push_flags(runtime, false, false);
     }
 
-    fn push_defined(&mut self, ty: Value, value: Value, runtime: bool) {
-        self.locals.push_defined(ty, value);
+    /// The flags of a binder `locals` took.
+    fn push_flags(&mut self, runtime: bool, ghost: bool, reaching: bool) {
         self.runtime.push(runtime);
-        self.ghost.push(false);
+        self.ghost.push(ghost);
+        self.reaching.push(reaching);
     }
 
     fn truncate(&mut self, len: usize) {
         self.locals.truncate(len);
         self.runtime.truncate(len);
         self.ghost.truncate(len);
+        self.reaching.truncate(len);
     }
 
     fn origin(&self, term: TermId) -> Origin {
@@ -416,7 +512,8 @@ impl Walk<'_> {
         }
         let next = rec.saturating_add(1);
         match self.cx.store().term(term).ok_or(CoreError::BadId)? {
-            // The memory terms of `lang.md` 2.10 and `const` are not checked here yet.
+            // A memory term needs a cell, which no constant has (`lang.md`
+            // 2.15): it runs as written.
             Term::Array(..)
             | Term::Ref(..)
             | Term::Mut(..)
@@ -425,16 +522,26 @@ impl Walk<'_> {
             | Term::Write(..)
             | Term::Val(_)
             | Term::List(..)
-            | Term::Repeat(..)
-            | Term::Const(..) => Err(CoreError::Malformed),
+            | Term::Repeat(..) => Ok(Info {
+                reaches: true,
+                ..Info::leaf(false)
+            }),
+            // The checker computed it already: its value form stands here.
+            Term::Const(..) => Ok(Info::leaf(true)),
             Term::Var(ix) => {
                 let level =
                     crate::ids::Lvl::of_index(self.locals.depth(), ix).ok_or(CoreError::BadId)?;
                 let runtime = self.runtime.get(level.0 as usize).copied().unwrap_or(false);
                 let ghostly = self.ghost.get(level.0 as usize).copied().unwrap_or(false);
+                let reaches = self
+                    .reaching
+                    .get(level.0 as usize)
+                    .copied()
+                    .unwrap_or(false);
                 Ok(Info {
                     free: runtime.then_some(level.0),
                     ghostly,
+                    reaches,
                     ..Info::leaf(true)
                 })
             }
@@ -488,27 +595,37 @@ impl Walk<'_> {
                 let value = eval_at(self.cx, self.locals.env(), data.value, next)?;
                 let len = self.locals.len();
                 let depth = self.depth();
-                self.push_defined(ty, value, !value_info.closed() && class != Class::Zero);
-                let body_info = self.visit(data.body, next);
+                // A name bound to a value that mentions a runtime variable is
+                // one too (`lang.md` 2.7 and 2.15), and one bound to a value
+                // nothing could compute has no value the checker knows.
+                self.locals.push_defined(ty, value);
+                self.push_flags(
+                    !value_info.closed() && class != Class::Zero,
+                    value_info.ghostly,
+                    value_info.reaches,
+                );
+                // The body gives its own computations where it stands, under
+                // the binding, so that its type is read with the binding in
+                // scope and a mention of the name counts where it is.
+                let body = self.visit(data.body, next).and_then(|info| {
+                    let found = self.finish(data.body, info.clone())?;
+                    Ok(Info { found, ..info })
+                });
                 self.truncate(len);
-                let body_info = body_info?;
-                // A body that reads a runtime binding depends on what the
-                // value of the binding depends on, which leaving the binding
-                // must not forget.
-                let reads_binding = body_info.free.is_some_and(|level| level >= depth);
-                let mut body_info = body_info.leave(depth);
-                if reads_binding {
-                    body_info.free = match (body_info.free, value_info.free) {
-                        (Some(a), Some(b)) => Some(a.min(b)),
-                        (a, b) => a.or(b),
-                    };
-                }
+                let body_info = body?.leave(depth);
                 let mut parts = Vec::new();
                 if class != Class::Zero {
-                    parts.push((data.value, value_info));
+                    let found = self.finish(data.value, value_info.clone())?;
+                    parts.push((
+                        data.value,
+                        Info {
+                            found,
+                            ..value_info
+                        },
+                    ));
                 }
                 parts.push((data.body, body_info));
-                self.combine(parts, true)
+                Ok(Walk::combine_finished(parts, true, false))
             }
             Term::Tuple(ty, fields) => {
                 let ty = eval_at(self.cx, self.locals.env(), ty, next)?;
@@ -689,65 +806,60 @@ impl Walk<'_> {
                 enter_branch_at(self.cx, self.levels, &mut self.locals, data, branch, rec)?;
             // The fields and the hypotheses came into `locals`; their flags
             // follow. A hypothesis is erased, of class `Zero` (`lang.md` 2.6).
+            // A field of a value nothing could compute has no value the
+            // checker knows either.
             for (_, class) in &entered.fields {
-                self.runtime.push(bound_runtime && *class != Class::Zero);
-                self.ghost.push(*class == Class::Zero);
+                self.push_flags(
+                    bound_runtime && *class != Class::Zero,
+                    *class == Class::Zero,
+                    scrutinee.reaches,
+                );
             }
             for _ in &entered.hypotheses {
-                self.runtime.push(false);
-                self.ghost.push(true);
+                self.push_flags(false, true, false);
             }
-            let info = self.visit(branch.body, rec);
+            // The body gives its own computations under its fields, so that
+            // its type is read where the fields are in scope.
+            let body = self.visit(branch.body, rec).and_then(|info| {
+                let found = self.finish(branch.body, info.clone())?;
+                Ok(Info { found, ..info })
+            });
             leave_branch(self.cx, &mut self.locals, entered);
-            self.locals.truncate(len);
-            self.runtime.truncate(len);
-            self.ghost.truncate(len);
-            let info = info?;
-            // A body that reads a runtime field depends on what the
-            // scrutinee depends on, which leaving the fields must not forget.
-            let reads_field = bound_runtime && info.free.is_some_and(|level| level >= depth);
-            let mut info = info.leave(depth);
-            if reads_field {
-                info.free = match (info.free, scrutinee.free) {
-                    (Some(a), Some(b)) => Some(a.min(b)),
-                    (a, b) => a.or(b),
-                };
-            }
-            let found = self.finish(branch.body, info.clone())?;
-            parts.push((branch.body, Info { found, ..info }));
+            self.truncate(len);
+            parts.push((branch.body, body?.leave(depth)));
         }
         if let Some(default) = data.default {
             let info = self.visit(default, rec)?;
             let found = self.finish(default, info.clone())?;
             parts.push((default, Info { found, ..info }));
         }
-        let mut info = self.combine_branches(parts)?;
-        info.form = false;
         // A `match` on an erased value where the program runs reads a ghost:
         // the error of usage, and nothing the checker computes.
-        info.ghostly = info.ghostly || erased;
-        Ok(info)
+        Ok(Walk::combine_finished(parts, false, erased))
     }
 
-    /// A `match`: like [`Walk::combine`], but a branch body already gave its
-    /// own computations where it stands, under its fields.
-    fn combine_branches(&mut self, parts: Vec<(TermId, Info)>) -> Result<Info, CoreError> {
+    /// A node that binds names, a `match` or a binding: like
+    /// [`Walk::combine`], but each part already gave its own computations
+    /// where it stands, under what it binds. `form` says whether the node is a
+    /// value form when its parts are, and `ghostly` whether it reads a ghost
+    /// of its own.
+    fn combine_finished(parts: Vec<(TermId, Info)>, form: bool, ghostly: bool) -> Info {
         let free = parts.iter().filter_map(|(_, info)| info.free).min();
         let reaches = parts.iter().any(|(_, info)| info.reaches);
         let mut info = Info {
             free,
-            form: false,
+            form: form && parts.iter().all(|(_, info)| info.form),
             reaches,
-            ghostly: parts.iter().any(|(_, info)| info.ghostly),
+            ghostly: ghostly || parts.iter().any(|(_, info)| info.ghostly),
             found: Vec::new(),
         };
-        if info.closed() && !info.reaches && !info.ghostly {
-            return Ok(info);
+        if info.closed() && !info.reaches && !info.ghostly && !info.form {
+            return info;
         }
         for (_, part) in parts {
             info.found.extend(part.found);
         }
-        Ok(info)
+        info
     }
 }
 

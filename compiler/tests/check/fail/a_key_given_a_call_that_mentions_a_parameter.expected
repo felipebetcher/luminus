@@ -1,0 +1,9 @@
+error[LUS2030]: a key given a term that is not closed: `n` is a key: give it a constant; it mentions `x`, which runs
+ --> compiler/tests/check/fail/a_key_given_a_call_that_mentions_a_parameter/main.lus:9:36
+  |
+9 | picks = function (x: u64) -> u64 { scan(input = x, n = pick(a = 8, b = x)) };   //~ ERROR LUS2030
+  |                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = key: n
+  = variable: x
+  = instances: 
+1 error

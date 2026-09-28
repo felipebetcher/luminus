@@ -1,0 +1,18 @@
+// `g` is declared before `f` reads it and defined after, and its body calls
+// an extern with no equation. So `g` never reduces, and `g(n = 3)` is no
+// closed computation: nothing could compute it, and it runs as written
+// (lang.md 2.15). What `f` read of `g` before its body was known does not
+// stay. The one hole: `limit` adds two literals, and the sum owes no
+// overflow.
+
+extern ticks: function (x: u64) -> u64;
+
+g: function (n: u64) -> u64;
+
+f = function (x: u64) -> u64 { g(n = x) };
+
+g = function (n: u64) -> u64 { ticks(x = n) };
+
+later = function () -> u64 { g(n = 3) };
+
+limit = const { 4000 + 96 };

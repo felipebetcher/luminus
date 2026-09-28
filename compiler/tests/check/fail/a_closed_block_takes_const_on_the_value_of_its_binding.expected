@@ -1,0 +1,7 @@
+error[LUS2028]: a closed computation without `const`: `rounds(left = two, crc = 8)` depends on nothing: write `const rounds(left = two, crc = 8)` for the checker to compute it, or give it an input
+  --> compiler/tests/check/fail/a_closed_block_takes_const_on_the_value_of_its_binding/main.lus:21:9
+   |
+21 |     z = rounds(left = two, crc = 8);   //~ ERROR LUS2028
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = term: rounds(left = two, crc = 8)
+1 error

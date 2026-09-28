@@ -1,0 +1,23 @@
+// A block whose binding and value depend on nothing is a closed computation
+// (lang.md 2.15). `const` is a prefix of an expression and never of a
+// statement, so the error stands at the value of the binding and says to
+// write `const` there.
+
+Rounds = * type {
+    Done,
+    More(rest: Self),
+};
+
+rounds = function (left: Rounds, crc: u64) -> u64 {
+    match left {
+        .Done { crc }
+        .More(rest) { self(left = rest, crc = half_u64(x = crc).h) }
+    }
+};
+
+two: Rounds = .More(rest = .More(rest = .Done));
+
+block = function (x: u64) -> u64 {
+    z = rounds(left = two, crc = 8);   //~ ERROR LUS2028
+    z
+};

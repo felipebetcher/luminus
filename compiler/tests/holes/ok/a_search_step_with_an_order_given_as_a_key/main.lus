@@ -1,0 +1,36 @@
+// One step of `binary_search` with no memory: the order is a key, the step
+// reads it through `eq` and `lt`, and the caller names the order of machine
+// integers (lang.md 2.15 and 4.7). The holes: `upper - lower` owes
+// `lower <= upper`, the sum `lower + half` and `mid + 1` owe no overflow,
+// all from `lower < upper`.
+
+ord = std.ord;
+Ord = std.ord.Ord;
+
+pub probe = function (
+    T: * Type,
+    at: function (i: u64) -> T,
+    lower: u64,
+    upper: u64,
+    key: T,
+    ord: const Ord(T),
+) -> Option(u64) {
+    .Yes = lower < upper else {
+        .No { .None }
+    };
+    mid = lower + { upper - lower } / 2;
+    found = at(i = mid);
+    match ord.eq(a = found, b = key) {
+        .Yes { .Some(value = mid) }
+        .No {
+            match ord.lt(a = key, b = found) {
+                .Yes { .Some(value = lower) }
+                .No { .Some(value = mid + 1) }
+            }
+        }
+    }
+};
+
+pub run = function (at: function (i: u64) -> u64, count: u64) -> Option(u64) {
+    probe(at, lower = 0, upper = count, key = 5, ord = ord.of_u64)
+};

@@ -1,0 +1,33 @@
+// A stuck `const` names the head that stopped it and what that head is
+// (lang.md 2.15): a name a pattern binds, a loop state, an `unbounded` loop
+// with no name by the line it stands on, the function the `const` stands in,
+// and a definition that failed.
+
+field = function (o: Option(u64)) -> u64 {
+    match o {
+        .Some(value) { const half_u64(x = value).h }   //~ ERROR LUS2029
+        .None { 0 }
+    }
+};
+
+state = function (x: u64) -> u64 {
+    loop (n: u64 = x) unbounded {
+        const half_u64(x = n).h   //~ ERROR LUS2029
+    }
+};
+
+spin = function (x: u64) -> u64 {
+    k: u64 = const loop (i: u64 = 0) unbounded { self(i) };   //~ ERROR LUS2029
+    k
+};
+
+itself = function (n: u64) -> u64 {
+    match n == 0 {
+        .Yes { 0 }
+        .No { const self(n = 3) }   //~ ERROR LUS2029
+    }
+};
+
+failed: function (x: u64) -> u64 = function (x: u64) -> u64 { nope };   //~ ERROR LUS1004
+
+after = function (x: u64) -> u64 { const failed(x = 3) };   //~ ERROR LUS2029

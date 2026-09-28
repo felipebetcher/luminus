@@ -1,0 +1,18 @@
+// A key's argument is computed as `const` computes it (lang.md 2.15). `t` is
+// bound to a call of an extern with no equation, so it is closed and still
+// has no value the checker knows: the key is stuck at `make`. So no token
+// reaches a key of class `1`, and none is spent twice through one.
+
+extern Tok: 1 Type;
+
+extern make: function () -> Tok;
+
+extern spend: function (t: Tok) -> u64;
+
+use_key = function (x: u64, k: const Tok) -> u64 { spend(t = k) };
+
+twice = function (x: u64) -> u64 {
+    t = make();
+    a = use_key(x, k = t);   //~ ERROR LUS2029
+    spend(t)
+};

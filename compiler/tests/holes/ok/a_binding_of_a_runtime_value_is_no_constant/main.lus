@@ -1,0 +1,56 @@
+// A name bound to a value that mentions a runtime variable is a runtime
+// variable too, so a call on it depends on something and runs (lang.md 2.7
+// and 2.15). None of these writes `const`, and none is a closed computation.
+// The one hole: `limit` adds two literals, and the sum owes no overflow.
+
+Rounds = * type {
+    Done,
+    More(rest: Self),
+};
+
+rounds = function (left: Rounds, crc: u64) -> u64 {
+    match left {
+        .Done { crc }
+        .More(rest) { self(left = rest, crc = half_u64(x = crc).h) }
+    }
+};
+
+two: Rounds = .More(rest = .More(rest = .Done));
+
+// `y` is half of a parameter, so the second half runs.
+halves = function (x: u64) -> u64 {
+    y = half_u64(x).h;
+    half_u64(x = y).h
+};
+
+// The same through a second binding, which is the value.
+bound_twice = function (x: u64) -> u64 {
+    y = half_u64(x).h;
+    z = half_u64(x = y).h;
+    z
+};
+
+// A name bound to the parameter itself.
+renamed = function (x: u64) -> u64 {
+    y = x;
+    rounds(left = two, crc = y)
+};
+
+// A `match` on a name bound to a parameter reads the parameter, so the
+// branch that uses the name runs.
+matched = function (r: Rounds) -> u64 {
+    s = r;
+    match s {
+        .Done { rounds(left = s, crc = 8) }
+        .More(rest) { 0 }
+    }
+};
+
+pass = function (x: Option(u64)) -> Option(u64) { x };
+
+passed_on = function (opt: Option(u64)) -> Option(u64) {
+    other = opt;
+    pass(x = other)
+};
+
+limit = const { 4000 + 96 };

@@ -1,0 +1,9 @@
+error[LUS2029]: a `const` is stuck: `n` is a key, and the checker cannot compute what it is given: it is stuck at `read`, an extern with no equation
+  --> compiler/tests/check/fail/a_key_given_a_binding_of_a_call_that_runs/main.lus:11:5
+   |
+11 |     scan(input = x, n = t)   //~ ERROR LUS2029
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   = head: read
+   = what: an extern with no equation
+   = key: n
+1 error

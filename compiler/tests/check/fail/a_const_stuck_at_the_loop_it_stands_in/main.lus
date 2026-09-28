@@ -1,0 +1,9 @@
+// Only a key may leave a `const` for each instance to compute (lang.md
+// 2.15). A call of the loop the `const` stands in has no value the checker
+// could know, so the `const` is stuck at it.
+
+turn = function (x: u64) -> u64 {
+    loop (n: u64 = x) unbounded {
+        const self(n = 3)   //~ ERROR LUS2029
+    }
+};

@@ -46,8 +46,7 @@ const WAITS: &[(&str, &str)] = &[];
 /// `lang.md` 1.1: "does not match its type, which is owned" where it said
 /// "its binder says `1`". That snapshot is blessed again when the case runs.
 const LATER: &[&str] = &[
-    // waits for places, literals and allocation, and for lends (lang.md 2.10), and for a name
-    // bound to a runtime variable to be no closed term (lang.md 2.15)
+    // waits for places, literals and allocation, and for lends (lang.md 2.10)
     "a_catch_all_name_used_twice",
     // waits for places, literals and allocation, and for lends (lang.md 2.10)
     "an_owned_name_used_in_one_branch_only",

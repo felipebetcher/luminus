@@ -1,0 +1,15 @@
+// A key given a term that mentions a runtime variable is refused, and the
+// message lists the definitions in scope of the key's own type (lang.md
+// 2.15): `one` is a `Box(u64)`, and `tag`, a `Box(Two)`, is not.
+
+Box = * type (T: * Type) { B(v: T) };
+
+Two = * type { A, Z };
+
+one: Box(u64) = .B(v = 1);
+
+tag: Box(Two) = .B(v = .A);
+
+take = function (x: u64, k: const Box(u64)) -> u64 { x };
+
+wrap = function (x: u64) -> u64 { take(x, k = .B(v = x)) };   //~ ERROR LUS2030

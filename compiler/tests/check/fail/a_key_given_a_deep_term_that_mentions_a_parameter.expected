@@ -1,0 +1,9 @@
+error[LUS2030]: a key given a term that is not closed: `k` is a key: give it a constant; it mentions `x`, which runs
+  --> compiler/tests/check/fail/a_key_given_a_deep_term_that_mentions_a_parameter/main.lus:10:5
+   |
+10 |     take(x, k =   //~ ERROR LUS2030
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = key: k
+   = variable: x
+   = instances: 
+1 error

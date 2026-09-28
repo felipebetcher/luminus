@@ -1,0 +1,8 @@
+error[LUS2029]: a `const` is stuck: this `const` is stuck at `self`, the loop this `const` stands in
+ --> compiler/tests/check/fail/a_const_stuck_at_the_loop_it_stands_in/main.lus:7:9
+  |
+7 |         const self(n = 3)   //~ ERROR LUS2029
+  |         ^^^^^^^^^^^^^^^^^
+  = head: self
+  = what: the loop this `const` stands in
+1 error

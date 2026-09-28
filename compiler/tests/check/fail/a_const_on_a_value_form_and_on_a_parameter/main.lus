@@ -1,0 +1,13 @@
+// A constructor or a tuple given value forms is a value form, and `const`
+// on it adds nothing (lang.md 2.15). A parameter is no value form: `const`
+// on it is computed, and is stuck at the parameter.
+
+P = * type { P(x: u64, y: u64) };
+
+pair: (a: u64, b: u64) = const (a = 1, b = 2);   //~ ERROR LUS2018
+
+origin: P = const .P(x = 0, y = 0);   //~ ERROR LUS2018
+
+some: Option(u64) = const .Some(value = 3);   //~ ERROR LUS2018
+
+same = function (x: u64) -> u64 { const x };   //~ ERROR LUS2029

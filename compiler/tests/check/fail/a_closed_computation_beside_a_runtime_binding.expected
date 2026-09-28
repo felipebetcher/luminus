@@ -1,0 +1,14 @@
+error[LUS2028]: a closed computation without `const`: `half_u64(x = 9).h` depends on nothing: write `const half_u64(x = 9).h` for the checker to compute it, or give it an input
+  --> compiler/tests/check/fail/a_closed_computation_beside_a_runtime_binding/main.lus:21:9
+   |
+21 |     s = half_u64(x = 9).h;   //~ ERROR LUS2028
+   |         ^^^^^^^^^^^^^^^^^
+   = term: half_u64(x = 9).h
+
+error[LUS2028]: a closed computation without `const`: `rounds(left = two, crc = 8)` depends on nothing: write `const rounds(left = two, crc = 8)` for the checker to compute it, or give it an input
+  --> compiler/tests/check/fail/a_closed_computation_beside_a_runtime_binding/main.lus:28:16
+   |
+28 |         .Yes { rounds(left = two, crc = 8) }   //~ ERROR LUS2028
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = term: rounds(left = two, crc = 8)
+2 errors

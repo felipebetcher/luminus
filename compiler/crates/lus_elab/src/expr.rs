@@ -616,9 +616,8 @@ pub fn global_type(ctx: &mut Ctx, global: GlobalId) -> Elab<Value> {
 /// stands for the value meanwhile, and the value form solves it.
 ///
 /// What adds nothing is LUS2018 (`lang.md` 2.15): `const` inside `const`, and
-/// `const` on a literal, a string, a lambda or a constructor with nothing
-/// given, which are value forms already. A `const` on a term of class `0` is
-/// found once its type is known, at the end of the definition.
+/// `const` on a value form as it is written. A `const` on a term of class `0`
+/// is found once its type is known, at the end of the definition.
 fn constant(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -632,10 +631,7 @@ fn constant(
             "a `const` inside a `const` adds nothing: the outer one computes all of it",
         ));
     }
-    if matches!(
-        ctx.expr(inner),
-        Expr::Number(_) | Expr::Str(_) | Expr::Lambda { .. } | Expr::Ctor(_)
-    ) {
+    if written_value_form(ctx, inner) {
         return Err(function::plain_prefix_error(
             ctx,
             expr,
@@ -659,6 +655,39 @@ fn constant(
         ty: ty.clone(),
     });
     Ok((stands_for, ty))
+}
+
+/// True when an expression is a value form as it is written (`lang.md`
+/// 2.15): a literal, a string, a lambda, a constructor or a tuple given value
+/// forms only, or a block that is one of these. A hole and a type stand for
+/// erased fields, which a value form drops. A name is left to the
+/// evaluation, which tells a variable from a constant.
+fn written_value_form(ctx: &Ctx, expr: ExprId) -> bool {
+    let mut todo = vec![expr];
+    while let Some(expr) = todo.pop() {
+        match ctx.expr(expr) {
+            Expr::Number(_)
+            | Expr::Str(_)
+            | Expr::Lambda { .. }
+            | Expr::Ctor(_)
+            | Expr::Hole
+            | Expr::Type
+            | Expr::TupleType(_) => {}
+            Expr::Call { head, args } => {
+                if !matches!(ctx.expr(head), Expr::Ctor(_)) {
+                    return false;
+                }
+                todo.extend(ctx.args(args).iter().map(|arg| arg.value));
+            }
+            Expr::Tuple(args) => todo.extend(ctx.args(args).iter().map(|arg| arg.value)),
+            Expr::Block {
+                stmts,
+                tail: Some(tail),
+            } if stmts.is_empty() => todo.push(tail),
+            _ => return false,
+        }
+    }
+    true
 }
 
 /// The expression under a `const`. It is a point operators are bound in
