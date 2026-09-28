@@ -1097,7 +1097,10 @@ and the question of 3.3.
 An equation that no rule fits, such as `add(a, b)` against `.Succ(n)`,
 stops the unification. The equations solved before it are applied as usual.
 That equation and every one after it are hypotheses of the branch, with no
-name: `Eq(add(a, b), .Succ(n))`. The branch is required, its fields
+name: `Eq(add(a, b), .Succ(n))`. A hypothesis equates two values of one
+type, so a later equation whose two sides have different types, because
+its type mentions an index still open, is dropped, and so is every one
+after it. The branch is required, its fields
 are bound, and the scrutinee is not refined to the constructor there. So
 coverage depends on unification alone: a constructor whose indices do not
 unify is omitted, and one whose indices unify or stop has a branch. A
