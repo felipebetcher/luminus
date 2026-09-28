@@ -1021,7 +1021,9 @@ explicit state: a record, and a function that takes the state and the input,
 as a `fold` or an `unwrap_or_else` would take it (section 4.5). So a lambda
 is a code address, as a named function is, and nothing stands behind a
 function value. A lambda captures no lend either: what its body reads
-through goes in as state (section 4.6).
+through goes in as state (section 4.6). A key is not a runtime variable
+(section 2.15), so a lambda may mention one: the definition is compiled
+once per value of its keys, and the lambda with it.
 
 Lambdas stay in runtime code because most of what a body uses in this language
 is erased context: indices, invariants, the facts a hole reads. A named

@@ -156,6 +156,8 @@ Each entry names the decision, then the reason, then what was rejected.
 
 **Lambdas stay in runtime code, and capture erased variables only.** Most of what a body uses in this language is erased context: indices, invariants, the facts a hole reads. A named function has to restate each of them in its signature. A lambda captures them, and a `0` capture costs nothing. What a lambda needs at runtime goes in as state (4.5).
 
+**A lambda may mention a key.** A key has one known value in each copy of the definition, so the lambda that mentions it is a code address in that copy, and nothing is captured. Refusing it would make `ord.less` unusable inside a lambda of a function generic over `ord: const Ord(T)`, the case keys exist for.
+
 **A lambda binds no `self`.** A lambda takes its type from context and does not recurse. Inside a lambda, `self` is the enclosing function, which is what every lambda of the library wants: `.Acc(function (lower) { self(n1, lower) })` in `acc_below`. A function that recurses on itself is written with a declared type.
 
 **A lambda's parameter list is positional, and a call through a value writes the names of its type.** A lambda has its types from the expected type beside it, and it names its binders as it likes. A call through a function value is a call to a runtime callee, and the names it writes are those of the type the value has where it is called: `f(acc, item = x)` for `f: function (acc: S, item: T) -> S`.

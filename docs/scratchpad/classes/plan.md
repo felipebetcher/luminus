@@ -177,6 +177,7 @@ Decided while C0 was written, from the writers' questions:
 | Rule 5 of 1.3 in the checker: `plan.md` 3.2's "every field is `Zero` at this instance" against `lang.md`'s "one fitting constructor binds its fields, which are erased" | `lang.md`: a runtime `match` on an erased value with at most one fitting constructor binds its fields as ghosts, whatever their class at the instance; a runtime use of one is the ordinary error. The checker follows (K2b). |
 | A generic body that matches on `o: Option(T)` at an instance where `T` is class `0` (`Option(Lt(..))` is erased there) | Refused at the instance by the backend (LUS9003 reworded: the definition, the argument, the binder; "give `T` the class `*` or `1`, or match on a type with a tag"). `lang.md` 5 says so. |
 | "The root module" of `extern.md` E2 | The file named on the command line of `lus build` or `lus run`, the one that holds `main`. |
+| A lambda that mentions a key (row K7: refused as a capture) | Allowed: a key is not a runtime variable (2.15); the lambda is compiled once per value of the key with its definition. `lang.md` 2.5 says so. |
 | `ord.max` with `T: * Type`; `Cell`'s constructors `pub`; `Sorted` non-strict; `hello.lus` keeps today's body; `binary_search`'s `main` ends with `clear`, `free`, `close_heap`, `exit` | All confirmed. |
 
 ### 3.2 The core
