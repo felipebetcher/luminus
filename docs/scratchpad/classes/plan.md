@@ -37,10 +37,15 @@ pass their WP twins (`m7.md`, "Why a second checker").
 **A fixture writer** is an agent for a WP of pure respelling of fixtures
 and tests, no decision.
 
-**Every agent of this round** is launched as the agent type
-`opus-medium` (`~/.claude/agents/opus-medium.md`: Opus, medium effort,
-no instructions of its own), by the orchestrator and by any agent that
-launches one.
+**Every agent of this round** is launched on the model Opus, the
+general-purpose agent, by the orchestrator and by any agent that launches
+one, and works in its own git worktree. Its brief is
+`briefs/common.md` (the rules below with the deltas of this plan) plus a
+WP brief written by the orchestrator beside it, `briefs/<wp>.md`
+(`briefs/e3b.md` and `briefs/sweep.md` are the models). The
+orchestrator takes a finished worktree onto `main` with
+`briefs/take.sh <worktree>`, runs `compiler/check.sh`, commits, and
+pushes after every commit.
 
 Every implementer also gets these rules, word for word:
 
