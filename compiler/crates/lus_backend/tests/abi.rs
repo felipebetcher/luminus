@@ -625,8 +625,17 @@ fn clang_ir(target: Target) -> String {
     }
     let out = folder.join(format!("prototypes.{}.ll", target.triple()));
     let compiler = clang();
+    // The prototypes need no C library: freestanding, `stdint.h` is clang's
+    // own, so no system headers of the foreign target are needed.
     let found = Command::new(&compiler)
-        .args(["-S", "-emit-llvm", "-O0", "-std=c17", "-target"])
+        .args([
+            "-S",
+            "-emit-llvm",
+            "-O0",
+            "-std=c17",
+            "-ffreestanding",
+            "-target",
+        ])
         .arg(target.triple())
         .arg("-o")
         .arg(&out)

@@ -744,6 +744,10 @@ mod tests {
                 assert_eq!(program, PathBuf::from("clang"));
                 assert!(!named);
             }
+            // A `clang` on the path outside the supported range was still found there.
+            Err(DriverError::Version { program, .. }) => {
+                assert_eq!(program, PathBuf::from("clang"));
+            }
             Err(error) => panic!("the error is {error:?}"),
         }
     }
