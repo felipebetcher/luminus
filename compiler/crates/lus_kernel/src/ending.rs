@@ -1,9 +1,12 @@
 //! Recursion and ending (`lang.md` 2.8, 2.14). A recursive call passes a
 //! piece of a parameter, a self name is never a value, a loop calls its name
-//! in tail position only, and a `decreases` loop recurses on a piece of its
-//! fuel. The table of what may not end is the least one closed under 2.8: an
-//! entry is true when its definition holds an `unbounded` loop or mentions a
-//! true entry, and an erased definition's entry is never true.
+//! in tail position only, and a loop with a fuel recurses on a piece of its
+//! fuel. A loop that stands in tail position of another loop's body may call
+//! the outer loop from its own tail positions: that jump is a call of the
+//! outer loop and owes the outer loop's decrease. The table of what may not
+//! end is the least one closed under 2.8: an entry is true when its
+//! definition holds an `unbounded` loop or mentions a true entry, and an
+//! erased definition's entry is never true.
 //!
 //! The cycles of globals are the strongly connected components of "the body
 //! of `a` mentions `b`". They are found once for the program, by `Cycles::of`,
@@ -554,8 +557,11 @@ struct FixFrame {
     arity: u32,
     /// Whether a `function` or a `loop` made it.
     kind: FixKind,
-    /// How many times its body calls it.
+    /// How many times its body calls it, the jumps of inner loops included.
     calls: u32,
+    /// For a loop, the loop in whose tail position it stands, if any: a tail
+    /// position of its body is one of that loop's body too (`lang.md` 2.14).
+    outer: Option<usize>,
 }
 
 /// The walk that checks every occurrence of a self name and the tail
@@ -607,8 +613,29 @@ impl Rules<'_> {
             .map(|(_, params)| *params)
     }
 
+    /// True when a term that stands in tail position of the body of `tail`
+    /// stands in tail position of the body of `fix`: `tail` is `fix`, or a
+    /// loop in tail position of a body that is (`lang.md` 2.14). An outer
+    /// loop is always met before the loops inside it, so the chain goes down
+    /// and ends.
+    fn tail_of(&self, tail: Option<usize>, fix: usize) -> bool {
+        let mut at = tail;
+        while let Some(here) = at {
+            if here == fix {
+                return true;
+            }
+            at = self
+                .fixes
+                .get(here)
+                .and_then(|frame| frame.outer)
+                .filter(|outer| *outer < here);
+        }
+        false
+    }
+
     /// A call of the local function or loop `fix` with `args` arguments at
-    /// `term`. `tail` is the loop for which the call stands in tail position.
+    /// `term`. `tail` is the innermost function or loop for which the call
+    /// stands in tail position of its body.
     fn call(
         &mut self,
         fix: usize,
@@ -626,7 +653,7 @@ impl Rules<'_> {
         if args != frame.arity {
             return Err(self.refuse(term, Why::Recursion));
         }
-        if frame.kind == FixKind::Loop && tail != Some(fix) {
+        if frame.kind == FixKind::Loop && !self.tail_of(tail, fix) {
             return Err(self.refuse(term, Why::Recursion));
         }
         if let Some(frame) = self.fixes.get_mut(fix) {
@@ -671,6 +698,9 @@ impl Rules<'_> {
                             return Err(self.refuse(term, Why::Recursion));
                         }
                     }
+                    // A loop applied to its first values runs where it is
+                    // written, so it keeps the tail position of the call.
+                    Term::Fix(id) => self.walk_fix(head, id, tail, count)?,
                     _ => self.walk(head, None)?,
                 }
                 for arg in args {
@@ -680,7 +710,8 @@ impl Rules<'_> {
                 }
                 Ok(())
             }
-            Term::Fix(id) => self.walk_fix(term, id),
+            // A loop with no state runs where it is written, bare.
+            Term::Fix(id) => self.walk_fix(term, id, tail, 0),
             _ => {
                 let parts = parts(self.store, self.signature, node).ok_or(malformed)?;
                 self.walk_parts(&parts, tail)
@@ -714,10 +745,19 @@ impl Rules<'_> {
         Ok(())
     }
 
-    /// A local function or loop: its binders and result, then its body with
-    /// its self name bound last, and then, when it is not opaque and calls
-    /// itself, the structural check of `lang.md` 2.8.
-    fn walk_fix(&mut self, term: TermId, id: lus_core::ids::FixId) -> Result<(), Refusal> {
+    /// A local function or loop, applied to `args` arguments where it stands:
+    /// its binders and result, then its body with its self name bound last,
+    /// and then, when it is not opaque and calls itself, the structural check
+    /// of `lang.md` 2.8. A loop given all its first values in tail position of
+    /// the body of `tail` runs there, so its body's tail positions are that
+    /// body's too (2.14).
+    fn walk_fix(
+        &mut self,
+        term: TermId,
+        id: lus_core::ids::FixId,
+        tail: Option<usize>,
+        args: u32,
+    ) -> Result<(), Refusal> {
         let malformed = self.refuse(term, Why::Malformed);
         let data = self.store.fix_data(id).ok_or(malformed)?;
         let binders = self.store.telescope(data.telescope).ok_or(malformed)?;
@@ -728,10 +768,13 @@ impl Rules<'_> {
         }
         self.walk(data.result, None)?;
         let fix = self.fixes.len();
+        let arity = binders.len() as u32;
+        let runs_here = data.kind == FixKind::Loop && args == arity;
         self.fixes.push(FixFrame {
-            arity: binders.len() as u32,
+            arity,
             kind: data.kind,
             calls: 0,
+            outer: if runs_here { tail } else { None },
         });
         self.scope.push(Bound::Fix(fix));
         let walked = self.walk(data.body, Some(fix));
@@ -739,11 +782,13 @@ impl Rules<'_> {
         walked?;
         let calls = self.fixes.get(fix).map_or(0, |frame| frame.calls);
         // An `unbounded` loop owes no measure (`lang.md` 2.14); every other
-        // recursion is structural, a `decreases` loop on its fuel.
+        // recursion is structural, a loop with a fuel on its fuel. The jumps
+        // of inner loops are calls of this one: the walk of the pieces meets
+        // them in the inner bodies, where the variables of this body are what
+        // they were at its entry, so they owe the same decrease as a `self`.
         if data.unfold == Unfold::Opaque || calls == 0 {
             return Ok(());
         }
-        let arity = binders.len() as u32;
         let mut failed = term;
         for param in 0..arity {
             let mut kinds = vec![Kind::Other; base];

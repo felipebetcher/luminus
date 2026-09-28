@@ -4,6 +4,7 @@
 //! the rule of 2.8.
 
 use lus_core::ids::{CtorId, GlobalId, Mark, TypeConId};
+use lus_core::signature::GlobalKind;
 use lus_core::term::{FixKind, Unfold, Written};
 use lus_kernel::Why;
 
@@ -145,7 +146,7 @@ fn a_loop_call_in_tail_position_passes() {
     tail(false).accepted();
 }
 
-// ---- a `decreases` loop recurses on its fuel ---------------------------------
+// ---- a loop with a fuel recurses on its fuel ---------------------------------
 
 /// `View = type View(n: Nat) { at_zero: View(zero); at_succ(* k: Nat):
 /// View(succ(k)); };` and `view = function (* n: Nat) -> View(n)`. Taking a
@@ -188,8 +189,8 @@ fn view(fx: &mut Fx) -> (TypeConId, CtorId, CtorId, GlobalId) {
 
 /// `g = function (* n: Nat, f0: Acc(Nat, Lt, n)) -> Nat { loop l(* i: Nat =
 /// n, fuel: Acc(Nat, Lt, i) = f0) -> Nat { acc(below) = fuel; v = view(i);
-/// match v { at_zero => zero, at_succ(k) => l(i, fuel) } } }`, the loop a
-/// `decreases i` is sugar for (`lang.md` 2.14), against the call
+/// match v { at_zero => zero, at_succ(k) => l(i, fuel) } } }`, a loop with
+/// its fuel written as a state (`lang.md` 2.14), against the call
 /// `l(k, below(k, le_refl(succ(k))))`. The fuel itself is no piece of the
 /// fuel; `below(..)` is.
 fn on_fuel(broken: bool) -> Case {
@@ -268,13 +269,209 @@ fn on_fuel(broken: bool) -> Case {
 }
 
 #[test]
-fn a_decreases_loop_that_passes_its_fuel_itself_is_refused() {
+fn a_loop_that_passes_its_fuel_itself_is_refused() {
     on_fuel(true).refused(Why::Recursion);
 }
 
 #[test]
-fn a_decreases_loop_that_passes_a_piece_of_its_fuel_passes() {
+fn a_loop_that_passes_a_piece_of_its_fuel_passes() {
     on_fuel(false).accepted();
+}
+
+// ---- a loop in tail position of a loop may jump to it ------------------------
+
+/// Where the call of the outer loop stands in the inner body, and what it
+/// passes.
+#[derive(Clone, Copy)]
+enum Jump {
+    /// `rows(k)`, in tail position of the inner body, on a piece.
+    Kept,
+    /// `succ(rows(k))`: under an argument.
+    UnderSucc,
+    /// `rows(n)`: the outer state itself.
+    OnItself,
+}
+
+/// `g: Nat = loop rows(* n: Nat = zero) -> Nat { match n { zero => zero,
+/// succ(k) => loop cols(* j: Nat = k) -> Nat { match j { zero => jump,
+/// succ(i) => cols(i) } } } };`, the jump as `how` says, at `HERE`
+/// (`lang.md` 2.14).
+fn nested(how: Jump) -> Case {
+    let mut fx = Fx::new();
+    let nat = fx.nat_ty();
+
+    // The jump, under [n, rows, k, j, cols].
+    let rows = fx.var(3);
+    let arg = match how {
+        Jump::OnItself => fx.var(4),
+        Jump::Kept | Jump::UnderSucc => fx.var(2),
+    };
+    let jump = fx.b.app(rows, &[arg]);
+    let jump = fx.here(jump);
+    let stop = match how {
+        Jump::UnderSucc => fx.succ_of(jump),
+        Jump::Kept | Jump::OnItself => jump,
+    };
+    // cols(i), under [n, rows, k, j, cols, i].
+    let cols = fx.var(1);
+    let i = fx.var(0);
+    let step = fx.b.app(cols, &[i]);
+    let scrutinee = fx.var(1);
+    let motive = fx.nat_ty();
+    let body = fx.b.match_on(
+        scrutinee,
+        fx.nat,
+        motive,
+        &[(fx.zero, stop), (fx.succ, step)],
+    );
+    let body = fx.with_eq(body, nat);
+    let j = fx.many("j", nat);
+    let cols = fx.loop_fix("cols", &[j], nat, body, Unfold::Transparent);
+    // The inner loop, under [n, rows, k].
+    let k = fx.var(0);
+    let inner = fx.b.app(cols, &[k]);
+
+    // The outer body, under [n, rows].
+    let zero = fx.ctor(fx.zero);
+    let scrutinee = fx.var(1);
+    let motive = fx.nat_ty();
+    let body = fx.b.match_on(
+        scrutinee,
+        fx.nat,
+        motive,
+        &[(fx.zero, zero), (fx.succ, inner)],
+    );
+    let body = fx.with_eq(body, nat);
+    let n = fx.many("n", nat);
+    let rows = fx.loop_fix("rows", &[n], nat, body, Unfold::Transparent);
+    let start = fx.ctor(fx.zero);
+    let value = fx.b.app(rows, &[start]);
+    let g = fx.define("g", nat, value, false);
+    let info = fx.info();
+    fx.case(info, g)
+}
+
+#[test]
+fn a_jump_to_the_outer_loop_in_tail_position_of_the_inner_body_passes() {
+    nested(Jump::Kept).accepted();
+}
+
+#[test]
+fn a_call_of_the_outer_loop_under_an_argument_of_the_inner_body_is_refused() {
+    nested(Jump::UnderSucc).refused(Why::Recursion);
+}
+
+#[test]
+fn a_jump_that_does_not_go_down_on_the_outer_measure_is_refused() {
+    nested(Jump::OnItself).refused(Why::Recursion);
+}
+
+// ---- the inner `Fix` of a fuel on a function ---------------------------------
+
+/// `extern wf_nat: function (* n: Nat) -> Acc(Nat, Lt, n);`, then `f =
+/// function f(* n: Nat) -> Nat { function g(* m: Nat, fuel: Acc(Nat, Lt, m))
+/// -> Nat { acc(below) = fuel; v = view(m); match v { at_zero => zero,
+/// at_succ(k) => call } }(n, wf_nat(n)) };`, the shape a fuel the checker
+/// infers on a function has (`lang.md` 2.14). The call is `g(k, below(k,
+/// le_refl(succ(k))))`, against `f(k)`: the outer `Fix` takes no fuel, and
+/// `k` is no piece of `n`.
+fn function_fuel(broken: bool) -> Case {
+    let mut fx = Fx::new();
+    let (view_ty, at_zero, at_succ, view) = view(&mut fx);
+    let nat = fx.nat_ty();
+    let less = fx.b.global(fx.lt);
+
+    let n = fx.many("n", nat);
+    let n_in_acc = fx.var(0);
+    let acc_n = fx.type_app(fx.acc_type, &[nat, less, n_in_acc]);
+    let wf_ty = fx.b.pi(&[n], acc_n);
+    let wf_nat = fx.declare("wf_nat", wf_ty, None, GlobalKind::Extern, true);
+    let ty = fx.b.pi(&[n], nat);
+
+    // The parameters of `g`: [m, fuel].
+    let m = fx.many("m", nat);
+    let m_in_fuel = fx.var(0);
+    let fuel_ty = fx.type_app(fx.acc_type, &[nat, less, m_in_fuel]);
+    let fuel = fx.erased("fuel", fuel_ty);
+
+    // The call, under [n, f, m, fuel, g, below, v, k].
+    let call = if broken {
+        let outer = fx.var(6);
+        let k = fx.var(0);
+        fx.b.app(outer, &[k])
+    } else {
+        let itself = fx.var(3);
+        let k = fx.var(0);
+        let succ_k = fx.succ_of(k);
+        let proof = fx.ctor_app(fx.le_refl, &[succ_k]);
+        let below = fx.var(2);
+        let next_fuel = fx.b.app(below, &[k, proof]);
+        fx.b.app(itself, &[k, next_fuel])
+    };
+    let call = fx.here(call);
+
+    // match v { at_zero => zero, at_succ(k) => call }, under [n, f, m, fuel,
+    // g, below, v].
+    let zero_body = fx.ctor(fx.zero);
+    let v_use = fx.var(0);
+    let motive = fx.nat_ty();
+    let on_view = fx.b.match_on(
+        v_use,
+        view_ty,
+        motive,
+        &[(at_zero, zero_body), (at_succ, call)],
+    );
+    // v: View(m) = view(m), under [n, f, m, fuel, g, below].
+    let m_in_v = fx.var(3);
+    let v_ty = fx.type_app(view_ty, &[m_in_v]);
+    let v_ty_there = shift(&mut fx.b, v_ty, 1);
+    let on_view = fx.with_eq(on_view, v_ty_there);
+    let m_arg = fx.var(3);
+    let v_value = fx.call(view, &[m_arg]);
+    let with_v = fx.b.let_in("v", v_ty, v_value, on_view);
+    // acc(below) = fuel, under [n, f, m, fuel, g].
+    let fuel_use = fx.var(1);
+    let motive = fx.nat_ty();
+    let body =
+        fx.b.match_on(fuel_use, fx.acc_type, motive, &[(fx.acc, with_v)]);
+    // The type of `fuel` where it is matched: it was written under [m].
+    let fuel_ty_there = shift(&mut fx.b, fuel_ty, 2);
+    let body = fx.with_eq(body, fuel_ty_there);
+    let inner = fx.b.fix_of_kind(
+        "g",
+        FixKind::Function,
+        &[m, fuel],
+        nat,
+        body,
+        Unfold::Transparent,
+    );
+
+    // g(n, wf_nat(n)), under [n, f].
+    let n_use = fx.var(1);
+    let n_again = fx.var(1);
+    let entry = fx.call(wf_nat, &[n_again]);
+    let entered = fx.b.app(inner, &[n_use, entry]);
+    let value = fx.b.fix_of_kind(
+        "f",
+        FixKind::Function,
+        &[n],
+        nat,
+        entered,
+        Unfold::Transparent,
+    );
+    let f = fx.define("f", ty, value, false);
+    let info = fx.info();
+    fx.case(info, f)
+}
+
+#[test]
+fn a_function_fuel_whose_self_call_goes_to_the_outer_fix_is_refused() {
+    function_fuel(true).refused(Why::Recursion);
+}
+
+#[test]
+fn a_function_fuel_whose_self_call_goes_to_the_inner_fix_passes() {
+    function_fuel(false).accepted();
 }
 
 // ---- the table of what may not end -------------------------------------------

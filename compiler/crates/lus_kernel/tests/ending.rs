@@ -374,8 +374,8 @@ fn a_loop_with_no_state_calls_itself_by_its_bare_name() {
     assert_eq!(check(&p, &table, &[id], id), Ok(()));
 }
 
-/// The type of the fuel of a `decreases` loop, as `Acc` of the prelude
-/// without its indices: `Fuel { fuel(below: function (m: Nat) -> Fuel) }`.
+/// The type of the fuel of a loop, as `Acc` of the prelude without its
+/// indices: `Fuel { fuel(below: function (m: Nat) -> Fuel) }`.
 fn fuel_type(p: &mut Prelude) -> (TypeConId, lus_core::ids::CtorId) {
     let fuel = p.b.declare_type("Fuel", &[], &[]);
     let m = p.b.binder(Mark::Many, "m", p.nat_ty);
@@ -410,7 +410,7 @@ fn decreasing(p: &mut Prelude, call: impl FnOnce(&mut Prelude) -> TermId) -> Glo
 }
 
 #[test]
-fn a_decreases_loop_whose_calls_take_a_piece_of_the_fuel_passes() {
+fn a_loop_whose_calls_take_a_piece_of_its_fuel_passes() {
     // walk(x, below(_)): the hole decides the measure goes down.
     let mut p = Prelude::new(false);
     let id = decreasing(&mut p, |p| {
@@ -426,7 +426,7 @@ fn a_decreases_loop_whose_calls_take_a_piece_of_the_fuel_passes() {
 }
 
 #[test]
-fn a_decreases_loop_may_take_a_proof_by_name() {
+fn a_loop_with_a_fuel_may_take_a_proof_by_name() {
     // walk(x, below(x)): `lang.md` 2.14 passes a proof outside the decided
     // fragment by name, and the fuel still goes down.
     let mut p = Prelude::new(false);
@@ -442,7 +442,7 @@ fn a_decreases_loop_may_take_a_proof_by_name() {
 }
 
 #[test]
-fn a_decreases_loop_whose_call_takes_no_decrease_is_refused() {
+fn a_loop_with_a_fuel_whose_call_takes_no_decrease_is_refused() {
     // walk(x, f): the fuel itself, with no `below(_)` and no decided hole.
     let mut p = Prelude::new(false);
     let id = decreasing(&mut p, |p| {
@@ -514,6 +514,414 @@ fn a_tuple_branch_in_tail_position_keeps_the_tail() {
         )
     });
     assert_eq!(check(&p, &Table::default(), &[id], id), Ok(()));
+}
+
+// ---- nested loops ----------------------------------------------------------------
+
+/// `loop cols(j: Nat = k) { match j { zero => stop, succ(i) => step } }` of
+/// the kind given, applied to `k`, made under `[n, rows, k]`: `stop` stands
+/// under `[n, rows, k, j, cols]` and `step` under `[n, rows, k, j, cols, i]`.
+fn columns(
+    p: &mut Prelude,
+    kind: FixKind,
+    stop: impl FnOnce(&mut Prelude) -> TermId,
+    step: impl FnOnce(&mut Prelude) -> TermId,
+) -> TermId {
+    let stop = stop(p);
+    let step = step(p);
+    let scrutinee = p.b.var(1);
+    let body = p.b.match_on(
+        scrutinee,
+        p.nat,
+        p.nat_ty,
+        &[(p.zero, stop), (p.succ, step)],
+    );
+    let j = p.b.binder(Mark::Many, "j", p.nat_ty);
+    let fix =
+        p.b.fix_of_kind("cols", kind, &[j], p.nat_ty, body, Unfold::Transparent);
+    let k = p.b.var(0);
+    p.b.app(fix, &[k])
+}
+
+/// `cols(i)` under `[n, rows, k, j, cols, i]`: the next turn of the inner
+/// loop, on a piece of its state.
+fn next_column(p: &mut Prelude) -> TermId {
+    let head = p.b.var(1);
+    let i = p.b.var(0);
+    p.b.app(head, &[i])
+}
+
+/// `rows(arg)` under `[n, rows, k, j, cols]`, standing at `at`: the jump to
+/// the outer loop, with `arg` the index of what it passes.
+fn jump(p: &mut Prelude, arg: u32, at: Origin) -> TermId {
+    let head = p.b.var(3);
+    let arg = p.b.var(arg);
+    let range = p.b.store.add_terms(&[arg]);
+    p.b.add_at(Term::App(head, range), at)
+}
+
+/// `loop mid(j = k) { loop cols(l = j) { match l { zero => rows(k), succ(i)
+/// => cols(i) } } }` made under `[n, rows, k]`, the jump at `at`.
+fn two_deep(p: &mut Prelude, at: Origin) -> TermId {
+    // The innermost body, under [n, rows, k, j, mid, l, cols].
+    let head = p.b.var(5);
+    let k = p.b.var(4);
+    let range = p.b.store.add_terms(&[k]);
+    let stop = p.b.add_at(Term::App(head, range), at);
+    let step = next_column(p);
+    let scrutinee = p.b.var(1);
+    let body = p.b.match_on(
+        scrutinee,
+        p.nat,
+        p.nat_ty,
+        &[(p.zero, stop), (p.succ, step)],
+    );
+    let l = p.b.binder(Mark::Many, "l", p.nat_ty);
+    let cols = p.b.fix_of_kind(
+        "cols",
+        FixKind::Loop,
+        &[l],
+        p.nat_ty,
+        body,
+        Unfold::Transparent,
+    );
+    // Under [n, rows, k, j, mid].
+    let j = p.b.var(1);
+    let inner = p.b.app(cols, &[j]);
+    let binder = p.b.binder(Mark::Many, "j", p.nat_ty);
+    let mid = p.b.fix_of_kind(
+        "mid",
+        FixKind::Loop,
+        &[binder],
+        p.nat_ty,
+        inner,
+        Unfold::Transparent,
+    );
+    let k = p.b.var(0);
+    p.b.app(mid, &[k])
+}
+
+#[test]
+fn a_loop_in_tail_position_of_a_loop_may_jump_to_it() {
+    // loop rows(n) { match n { zero => zero, succ(k) => loop cols(j = k) {
+    //     match j { zero => rows(k), succ(i) => cols(i) } } } }
+    let mut p = Prelude::new(false);
+    let id = looping(&mut p, Unfold::Transparent, |p| {
+        columns(p, FixKind::Loop, |p| jump(p, 2, Origin(5)), next_column)
+    });
+    assert_eq!(check(&p, &Table::default(), &[id], id), Ok(()));
+}
+
+#[test]
+fn a_jump_under_an_argument_of_the_inner_body_is_refused() {
+    // zero => succ(rows(k)): not in tail position of the inner body, so it
+    // is no jump.
+    let mut p = Prelude::new(false);
+    let id = looping(&mut p, Unfold::Transparent, |p| {
+        let stop = |p: &mut Prelude| {
+            let call = jump(p, 2, Origin(5));
+            p.successor(call)
+        };
+        columns(p, FixKind::Loop, stop, next_column)
+    });
+    let refused = check(&p, &Table::default(), &[id], id);
+    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(origin(refused), Some(Origin(5)));
+}
+
+#[test]
+fn a_jump_from_an_inner_loop_bound_to_a_name_is_refused() {
+    // succ(k) => { x = loop cols(j = k) {...}; x }: code after the inner loop
+    // waits for its value, so the inner loop is not in tail position.
+    let mut p = Prelude::new(false);
+    let id = looping(&mut p, Unfold::Transparent, |p| {
+        let inner = columns(p, FixKind::Loop, |p| jump(p, 2, Origin(5)), next_column);
+        let x = p.b.var(0);
+        let ty = p.nat_ty;
+        p.b.let_in("x", ty, inner, x)
+    });
+    let refused = check(&p, &Table::default(), &[id], id);
+    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(origin(refused), Some(Origin(5)));
+}
+
+#[test]
+fn a_jump_from_a_local_function_is_refused() {
+    // The same shape with `cols` a local function: only a loop runs where it
+    // is written, so only a loop's tail positions are the outer body's.
+    let mut p = Prelude::new(false);
+    let id = looping(&mut p, Unfold::Transparent, |p| {
+        columns(p, FixKind::Function, |p| jump(p, 2, Origin(5)), next_column)
+    });
+    let refused = check(&p, &Table::default(), &[id], id);
+    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(origin(refused), Some(Origin(5)));
+}
+
+#[test]
+fn a_jump_that_does_not_go_down_on_the_outer_state_is_refused() {
+    // zero => rows(n): a call of the outer loop owes its decrease, and `n` is
+    // no piece of `n`.
+    let mut p = Prelude::new(false);
+    let id = looping(&mut p, Unfold::Transparent, |p| {
+        columns(p, FixKind::Loop, |p| jump(p, 4, Origin(7)), next_column)
+    });
+    let refused = check(&p, &Table::default(), &[id], id);
+    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(origin(refused), Some(Origin(7)));
+}
+
+#[test]
+fn a_jump_is_not_a_turn_of_the_inner_loop() {
+    // loop cols(j = n) { rows(k) }: the inner loop never calls itself, and
+    // the jump owes it nothing.
+    let mut p = Prelude::new(false);
+    let id = looping(&mut p, Unfold::Transparent, |p| {
+        // Under [n, rows, k, j, cols].
+        let body = jump(p, 2, Origin(5));
+        let j = p.b.binder(Mark::Many, "j", p.nat_ty);
+        let fix = p.b.fix_of_kind(
+            "cols",
+            FixKind::Loop,
+            &[j],
+            p.nat_ty,
+            body,
+            Unfold::Transparent,
+        );
+        let n = p.b.var(2);
+        p.b.app(fix, &[n])
+    });
+    assert_eq!(check(&p, &Table::default(), &[id], id), Ok(()));
+}
+
+#[test]
+fn a_loop_with_no_state_in_tail_position_may_jump() {
+    // succ(k) => loop () { rows(k) }: the bare `Fix` runs where it stands.
+    let mut p = Prelude::new(false);
+    let id = looping(&mut p, Unfold::Transparent, |p| {
+        // Under [n, rows, k, again].
+        let head = p.b.var(2);
+        let k = p.b.var(1);
+        let body = p.b.app(head, &[k]);
+        p.b.fix_of_kind(
+            "again",
+            FixKind::Loop,
+            &[],
+            p.nat_ty,
+            body,
+            Unfold::Transparent,
+        )
+    });
+    assert_eq!(check(&p, &Table::default(), &[id], id), Ok(()));
+}
+
+#[test]
+fn a_jump_may_cross_two_loops() {
+    let mut p = Prelude::new(false);
+    let id = looping(&mut p, Unfold::Transparent, |p| two_deep(p, Origin(5)));
+    assert_eq!(check(&p, &Table::default(), &[id], id), Ok(()));
+}
+
+#[test]
+fn a_jump_across_a_loop_bound_to_a_name_is_refused() {
+    // succ(k) => { x = loop mid(j = k) {...}; x }: the chain of tail
+    // positions breaks at the binding.
+    let mut p = Prelude::new(false);
+    let id = looping(&mut p, Unfold::Transparent, |p| {
+        let value = two_deep(p, Origin(5));
+        let x = p.b.var(0);
+        let ty = p.nat_ty;
+        p.b.let_in("x", ty, value, x)
+    });
+    let refused = check(&p, &Table::default(), &[id], id);
+    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(origin(refused), Some(Origin(5)));
+}
+
+// ---- fuels -------------------------------------------------------------------------
+
+/// `below(_)`, with `below` the variable of index `below`: the fuel of the
+/// next call, its decrease decided by a hole.
+fn below_hole(p: &mut Prelude, below: u32) -> TermId {
+    let goal = p.b.type_con(p.nat);
+    let decided = p.b.decided(goal);
+    let below = p.b.var(below);
+    p.b.app(below, &[decided])
+}
+
+/// `wf_nat: function (n: Nat) -> Fuel`, where a fuel starts.
+fn wf_nat(p: &mut Prelude, fuel: TypeConId) -> GlobalId {
+    let n = p.b.binder(Mark::Many, "n", p.nat_ty);
+    let result = p.b.type_con(fuel);
+    let ty = p.b.pi(&[n], result);
+    p.b.declare("wf_nat", ty)
+}
+
+#[test]
+fn a_loop_with_a_fuel_state_passes() {
+    // loop walk(x: Nat = zero, fuel = wf_nat(zero)) { walk(x, fuel.below(_)) }:
+    // the path `fuel.below` applied is a piece of the fuel.
+    let mut p = Prelude::new(false);
+    let (fuel, _) = fuel_type(&mut p);
+    let entry = wf_nat(&mut p, fuel);
+    // Under [x, fuel, walk].
+    let head = p.b.var(0);
+    let x = p.b.var(2);
+    let state = p.b.var(1);
+    let below = p.b.proj(state, 0, "below");
+    let goal = p.b.type_con(p.nat);
+    let decided = p.b.decided(goal);
+    let smaller = p.b.app(below, &[decided]);
+    let body = p.b.app(head, &[x, smaller]);
+    let x = p.b.binder(Mark::Many, "x", p.nat_ty);
+    let fuel_ty = p.b.type_con(fuel);
+    let f = p.b.erased("fuel", fuel_ty);
+    let fix = p.b.fix_of_kind(
+        "walk",
+        FixKind::Loop,
+        &[x, f],
+        p.nat_ty,
+        body,
+        Unfold::Transparent,
+    );
+    let zero = p.b.ctor(p.zero);
+    let again = p.b.ctor(p.zero);
+    let start = p.call(entry, &[again]);
+    let value = p.b.app(fix, &[zero, start]);
+    let id = p.b.define("walked", p.nat_ty, value);
+    assert_eq!(check(&p, &Table::default(), &[entry, id], id), Ok(()));
+}
+
+/// `loop rows(i: Nat, f: Fuel) { match f { fuel(below) => loop cols(j: Nat =
+/// i) { match j { zero => jump, succ(l) => cols(l) } } } }`, the jump made
+/// under `[i, f, rows, below, j, cols]`.
+fn fueled_rows(p: &mut Prelude, jump: impl FnOnce(&mut Prelude) -> TermId) -> GlobalId {
+    let (fuel, ctor) = fuel_type(p);
+    let stop = jump(p);
+    let step = next_column(p);
+    let scrutinee = p.b.var(1);
+    let body = p.b.match_on(
+        scrutinee,
+        p.nat,
+        p.nat_ty,
+        &[(p.zero, stop), (p.succ, step)],
+    );
+    let j = p.b.binder(Mark::Many, "j", p.nat_ty);
+    let cols = p.b.fix_of_kind(
+        "cols",
+        FixKind::Loop,
+        &[j],
+        p.nat_ty,
+        body,
+        Unfold::Transparent,
+    );
+    // Under [i, f, rows, below].
+    let i = p.b.var(3);
+    let inner = p.b.app(cols, &[i]);
+    let scrutinee = p.b.var(1);
+    let body = p.b.match_on(scrutinee, fuel, p.nat_ty, &[(ctor, inner)]);
+    let i = p.b.binder(Mark::Many, "i", p.nat_ty);
+    let fuel_ty = p.b.type_con(fuel);
+    let f = p.b.erased("f", fuel_ty);
+    let fix = p.b.fix_of_kind(
+        "rows",
+        FixKind::Loop,
+        &[i, f],
+        p.nat_ty,
+        body,
+        Unfold::Transparent,
+    );
+    let ty = p.b.pi(&[i, f], p.nat_ty);
+    p.b.define("rows_all", ty, fix)
+}
+
+#[test]
+fn a_jump_takes_a_piece_of_the_outer_fuel() {
+    // zero => rows(i, below(_)): the decrease is the outer loop's, on the
+    // fuel it had at its last entry.
+    let mut p = Prelude::new(false);
+    let id = fueled_rows(&mut p, |p| {
+        let head = p.b.var(3);
+        let i = p.b.var(5);
+        let smaller = below_hole(p, 2);
+        let range = p.b.store.add_terms(&[i, smaller]);
+        p.b.add_at(Term::App(head, range), Origin(9))
+    });
+    assert_eq!(check(&p, &Table::default(), &[id], id), Ok(()));
+}
+
+#[test]
+fn a_jump_that_passes_the_outer_fuel_itself_is_refused() {
+    // zero => rows(i, f): the fuel of the outer loop does not go down.
+    let mut p = Prelude::new(false);
+    let id = fueled_rows(&mut p, |p| {
+        let head = p.b.var(3);
+        let i = p.b.var(5);
+        let f = p.b.var(4);
+        let range = p.b.store.add_terms(&[i, f]);
+        p.b.add_at(Term::App(head, range), Origin(9))
+    });
+    let refused = check(&p, &Table::default(), &[id], id);
+    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(origin(refused), Some(Origin(9)));
+}
+
+/// `f = function f(n: Nat) -> Nat { function g(m: Nat, fuel: Fuel) -> Nat {
+/// match fuel { fuel(below) => call } }(n, wf_nat(n)) }`, and `wf_nat`: the
+/// shape of a fuel the checker infers on a function (`lang.md` 2.14). The
+/// declared `Fix` keeps its parameter and never calls itself; the inner one
+/// takes the fuel. The call is made under `[n, f, m, fuel, g, below]`.
+fn function_fuel(
+    p: &mut Prelude,
+    call: impl FnOnce(&mut Prelude) -> TermId,
+) -> (GlobalId, GlobalId) {
+    let (fuel, ctor) = fuel_type(p);
+    let entry = wf_nat(p, fuel);
+    let call = call(p);
+    let scrutinee = p.b.var(1);
+    let body = p.b.match_on(scrutinee, fuel, p.nat_ty, &[(ctor, call)]);
+    let m = p.b.binder(Mark::Many, "m", p.nat_ty);
+    let fuel_ty = p.b.type_con(fuel);
+    let f = p.b.erased("fuel", fuel_ty);
+    let inner = p.b.fix("g", &[m, f], p.nat_ty, body, Unfold::Transparent);
+    // Under [n, f].
+    let n = p.b.var(1);
+    let again = p.b.var(1);
+    let start = p.call(entry, &[again]);
+    let body = p.b.app(inner, &[n, start]);
+    let n = p.b.binder(Mark::Many, "n", p.nat_ty);
+    let outer = p.b.fix("f", &[n], p.nat_ty, body, Unfold::Transparent);
+    let ty = nat_to_nat(p);
+    (p.b.define("f", ty, outer), entry)
+}
+
+#[test]
+fn the_inner_fix_of_a_function_fuel_passes() {
+    // g(m, below(_)): structural on the fuel, and the outer `Fix` never
+    // calls itself.
+    let mut p = Prelude::new(false);
+    let (id, entry) = function_fuel(&mut p, |p| {
+        let head = p.b.var(1);
+        let m = p.b.var(3);
+        let smaller = below_hole(p, 0);
+        p.b.app(head, &[m, smaller])
+    });
+    assert_eq!(check(&p, &Table::default(), &[entry, id], id), Ok(()));
+}
+
+#[test]
+fn a_function_fuel_whose_self_call_goes_to_the_outer_fix_is_refused() {
+    // f(m): the outer `Fix` takes no fuel, and `m` is no piece of `n`.
+    let mut p = Prelude::new(false);
+    let (id, entry) = function_fuel(&mut p, |p| {
+        let head = p.b.var(4);
+        let m = p.b.var(3);
+        let range = p.b.store.add_terms(&[m]);
+        p.b.add_at(Term::App(head, range), Origin(11))
+    });
+    let refused = check(&p, &Table::default(), &[entry, id], id);
+    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(origin(refused), Some(Origin(11)));
 }
 
 // ---- the table of what may not end ----------------------------------------------
