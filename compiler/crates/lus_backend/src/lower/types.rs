@@ -369,6 +369,17 @@ fn free_in(
         Ok(())
     };
     match store.term(term).ok_or(CoreError::BadId)? {
+        // The memory terms of `lang.md` 2.10 and `const` are not lowered yet.
+        Term::Array(..)
+        | Term::Ref(..)
+        | Term::Mut(..)
+        | Term::Lend(..)
+        | Term::Read(_)
+        | Term::Write(..)
+        | Term::Val(_)
+        | Term::List(..)
+        | Term::Repeat(..)
+        | Term::Const(..) => Err(CoreError::Malformed),
         Term::Var(ix) => {
             if let Some(outer) = ix.0.checked_sub(bound) {
                 found.push(outer);
@@ -491,6 +502,17 @@ pub(crate) fn children(
         todo.extend_from_slice(store.terms(range));
     };
     match *term {
+        // The memory terms of `lang.md` 2.10 and `const` are not lowered yet.
+        Term::Array(..)
+        | Term::Ref(..)
+        | Term::Mut(..)
+        | Term::Lend(..)
+        | Term::Read(_)
+        | Term::Write(..)
+        | Term::Val(_)
+        | Term::List(..)
+        | Term::Repeat(..)
+        | Term::Const(..) => return Err(CoreError::Malformed),
         Term::Var(_)
         | Term::Global(_)
         | Term::TypeCon(_)

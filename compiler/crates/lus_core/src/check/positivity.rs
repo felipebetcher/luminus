@@ -481,6 +481,8 @@ impl Run<'_> {
                 Ok(None)
             }
             Value::Sort(..) | Value::Nat(_) | Value::U64(_) | Value::Str(_) => Ok(None),
+            // The memory types of `lang.md` 2.10 are not checked here yet.
+            Value::Array(_) | Value::Lent(..) => Err(CoreError::Malformed),
         }
     }
 

@@ -38,8 +38,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, close_body, eval_at, force_at};
 use crate::ids::{Class, GlobalId, Lvl, TypeConId};
+use crate::nat::BigUint;
 use crate::signature::GlobalKind;
-use crate::term::{PiClass, SortClass, Written};
+use crate::term::{LendKind, PiClass, SortClass, Written};
 use crate::value::{Closure, Elim, Env, Head, Spine, Value};
 
 /// The class of a type, or `Unknown` when nothing says it: a variable whose
@@ -466,6 +467,20 @@ impl<'a, 'f> Walk<'a, 'f> {
             | Value::U64(_)
             | Value::Str(_)
             | Value::Join(_) => Ok(Sym::constant(Class4::One)),
+            // `[T; n]` is the class of `T`, and `*` when it holds nothing.
+            Value::Array(parts) => {
+                let (elem, len) = &*parts;
+                match force_at(self.cx, len.clone(), next)? {
+                    Value::Nat(len) if len == BigUint::from(0u32) => {
+                        Ok(Sym::constant(Class4::Many))
+                    }
+                    _ => self.class(elem.clone(), next),
+                }
+            }
+            // A reader is copied freely; the owner of a cell for a while is
+            // one (`lang.md` 4.6).
+            Value::Lent(LendKind::Ref, _) => Ok(Sym::constant(Class4::Many)),
+            Value::Lent(LendKind::Mut, _) => Ok(Sym::constant(Class4::One)),
         }
     }
 
@@ -628,7 +643,7 @@ impl<'a, 'f> Walk<'a, 'f> {
                 }
             }
             Head::Global(id) => self.global(id, spine, rec),
-            Head::Fix(..) | Head::Decided(_) => Ok(Sym::constant(Class4::One)),
+            Head::Fix(..) | Head::Decided(_) | Head::Memory(_) => Ok(Sym::constant(Class4::One)),
         }
     }
 

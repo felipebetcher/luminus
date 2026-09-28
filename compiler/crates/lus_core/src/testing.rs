@@ -11,15 +11,15 @@ use num_bigint::BigUint;
 
 use crate::eval::Cx;
 use crate::ids::{Class, CtorId, FixId, GlobalId, Ix, LetId, LevelId, Mark};
-use crate::ids::{MatchId, MetaId, Name, Origin, TelescopeId, TermId, TypeConId};
+use crate::ids::{MatchId, MetaId, Name, Origin, PlaceId, TelescopeId, TermId, TypeConId};
 use crate::level::LevelGraph;
 use crate::meta::MetaStore;
 use crate::print::{PrintOptions, print_term_with};
 use crate::signature::{CtorDecl, GlobalDecl, GlobalKind, Signature, TypeConDecl};
 use crate::store::TermStore;
 use crate::term::{
-    Binder, BranchData, DecidedData, FixData, FixKind, LetData, MatchData, PiClass, Range,
-    SortClass, Term, Unfold, Written,
+    Binder, BranchData, DecidedData, FixData, FixKind, LendKind, LetData, MatchData, PiClass,
+    Place, Range, SortClass, Term, Unfold, Written,
 };
 
 /// One branch of a `match` a test writes.
@@ -212,6 +212,113 @@ impl Builder {
             body,
         });
         self.add(Term::Let(id))
+    }
+
+    /// A binding that is the twin of `place`: the content of that cell from
+    /// here on. The body is under it.
+    pub fn twin_let(&mut self, place: Place, ty: TermId, value: TermId, body: TermId) -> TermId {
+        let name = self.name("twin");
+        let id = self.store.add_let(LetData {
+            name,
+            ty,
+            written: Written::Ghost,
+            twin_of: Some(place),
+            value,
+            body,
+        });
+        self.add(Term::Let(id))
+    }
+
+    /// An erased binder that is the twin of `place`.
+    pub fn twin(&mut self, name: &str, ty: TermId, place: Place) -> Binder {
+        Binder {
+            twin_of: Some(place),
+            ..self.written(Written::Ghost, name, ty)
+        }
+    }
+
+    // ---- places and the memory terms -------------------------------------
+
+    /// A place, stored so that a term or a larger place can name it.
+    pub fn place(&mut self, place: Place) -> PlaceId {
+        self.store.add_place(place)
+    }
+
+    /// The cell of the local or parameter at `ix`.
+    pub fn cell(&mut self, ix: u32) -> PlaceId {
+        self.place(Place::Cell(Ix(ix)))
+    }
+
+    /// The abstract place the variable at `ix` of type `Place` stands for.
+    pub fn abstract_place(&mut self, ix: u32) -> PlaceId {
+        self.place(Place::Abstract(Ix(ix)))
+    }
+
+    /// The cell the pointer in `pointer` points to.
+    pub fn val_place(&mut self, pointer: PlaceId) -> PlaceId {
+        self.place(Place::Val(pointer))
+    }
+
+    /// The field of that number of the record in `base`.
+    pub fn proj_place(&mut self, base: PlaceId, field: u32, name: &str) -> PlaceId {
+        let name = self.name(name);
+        self.place(Place::Proj(base, field, name))
+    }
+
+    /// The cell at `index` of the array in `base`.
+    pub fn index_place(&mut self, base: PlaceId, index: TermId) -> PlaceId {
+        self.place(Place::Index(base, index))
+    }
+
+    /// `[elem; len]` as a type.
+    pub fn array(&mut self, elem: TermId, len: TermId) -> TermId {
+        self.add(Term::Array(elem, len))
+    }
+
+    /// `ref ty` over the cell at `place`.
+    pub fn ref_ty(&mut self, ty: TermId, place: PlaceId) -> TermId {
+        self.add(Term::Ref(ty, place))
+    }
+
+    /// `mut ty` over the cell at `place`.
+    pub fn mut_ty(&mut self, ty: TermId, place: PlaceId) -> TermId {
+        self.add(Term::Mut(ty, place))
+    }
+
+    /// `ref place` or `mut place` as a value.
+    pub fn lend(&mut self, kind: LendKind, place: PlaceId) -> TermId {
+        self.add(Term::Lend(kind, place))
+    }
+
+    /// A runtime read of the cell at `place`.
+    pub fn read(&mut self, place: PlaceId) -> TermId {
+        self.add(Term::Read(place))
+    }
+
+    /// A write of `value` into the cell at `place`.
+    pub fn write(&mut self, place: PlaceId, value: TermId) -> TermId {
+        self.add(Term::Write(place, value))
+    }
+
+    /// The content of the cell the pointer in `pointer` points to.
+    pub fn val(&mut self, pointer: PlaceId) -> TermId {
+        self.add(Term::Val(pointer))
+    }
+
+    /// `[items]` with elements of type `elem`.
+    pub fn list(&mut self, elem: TermId, items: &[TermId]) -> TermId {
+        let range = self.store.add_terms(items);
+        self.add(Term::List(elem, range))
+    }
+
+    /// `[item; count]` with elements of type `elem`.
+    pub fn repeat(&mut self, elem: TermId, item: TermId, count: TermId) -> TermId {
+        self.add(Term::Repeat(elem, item, count))
+    }
+
+    /// `const written`, with the value form it computes to.
+    pub fn const_of(&mut self, written: TermId, value: TermId) -> TermId {
+        self.add(Term::Const(written, value))
     }
 
     /// A tuple type whose class comes from its fields.
@@ -668,4 +775,247 @@ fn define_add(
     );
     let value = b.fix("add", &[a, second], nat_ty, body, Unfold::Transparent);
     b.define("add", ty, value)
+}
+
+/// The declarations of `prelude.lus` and `memory.lus` that the memory terms
+/// are read against, each known to the checker by its name: `Nat`, `u64: *
+/// Type`, `Heap: 1 Type`, `Region` with `heap` and `static`, `Whole` with
+/// `whole`, `Place`, `Ptr(T, id, whole, alloc)` with its allocation as a
+/// fourth parameter, `Str`, `List(T)`, `Cell(T)`, and `replicate` and
+/// `cells` as externs, so that a call of either stays as it is written.
+pub struct Memory {
+    /// The builder the declarations live in.
+    pub b: Builder,
+    /// `Nat`, applied to nothing.
+    pub nat_ty: TermId,
+    /// `u64`, of class `*`.
+    pub u64_ty: TermId,
+    /// `Heap`, of class `1`.
+    pub heap_ty: TermId,
+    /// `Region`.
+    pub region_ty: TermId,
+    /// The region `heap`.
+    pub heap: GlobalId,
+    /// The region `static`.
+    pub static_region: GlobalId,
+    /// `whole`, the one value of `Whole` a test writes.
+    pub whole: GlobalId,
+    /// `Place`, the type of an allocation or a lent cell.
+    pub place_ty: TermId,
+    /// `Ptr`.
+    pub ptr: GlobalId,
+    /// `Str`.
+    pub str_type: GlobalId,
+    /// `List`.
+    pub list: TypeConId,
+    /// `.Nil`.
+    pub nil: CtorId,
+    /// `.Cons(head, tail)`.
+    pub cons: CtorId,
+    /// `Cell`.
+    pub cell: TypeConId,
+    /// `.Uninit`.
+    pub uninit: CtorId,
+    /// `.Init(value)`.
+    pub init: CtorId,
+    /// `replicate(T, count, item)`.
+    pub replicate: GlobalId,
+    /// `cells(T, items)`.
+    pub cells: GlobalId,
+}
+
+impl Default for Memory {
+    fn default() -> Self {
+        Memory::new()
+    }
+}
+
+impl Memory {
+    /// The fixture, with every builtin set.
+    pub fn new() -> Memory {
+        let mut b = Builder::new();
+        // Nat = type Nat { Zero; Succ(pred: Nat); };
+        let nat = b.declare_type("Nat", &[], &[]);
+        let nat_ty = b.type_con(nat);
+        let zero = b.declare_ctor(nat, "Zero", &[], &[]);
+        let pred = b.binder(Mark::Many, "pred", nat_ty);
+        let succ = b.declare_ctor(nat, "Succ", &[pred], &[]);
+
+        let many = b.sort_of(SortClass::Many);
+        let u64_id = b.declare_global("u64", many, None, Unfold::Transparent, GlobalKind::Extern);
+        let u64_ty = b.global(u64_id);
+        let one = b.sort_of(SortClass::One);
+        let heap_id = b.declare("Heap", one);
+        let heap_ty = b.global(heap_id);
+        let zero_sort = b.sort_of(SortClass::Zero);
+        let region_id = b.declare("Region", zero_sort);
+        let region_ty = b.global(region_id);
+        let heap = b.declare("heap", region_ty);
+        let static_region = b.declare("static", region_ty);
+        let zero_sort = b.sort_of(SortClass::Zero);
+        let whole_id = b.declare("Whole", zero_sort);
+        let whole_ty = b.global(whole_id);
+        let whole = b.declare("whole", whole_ty);
+        let zero_sort = b.sort_of(SortClass::Zero);
+        let place_id = b.declare("Place", zero_sort);
+        let place_ty = b.global(place_id);
+
+        // Ptr: function (T: 1 Type, id: Region, whole: Whole, alloc: Place) -> 1 Type
+        let item = b.sort_of(SortClass::One);
+        let t = b.erased("T", item);
+        let id = b.erased("id", region_ty);
+        let w = b.erased("whole", whole_ty);
+        let alloc = b.implicit(Mark::Erased, "alloc", place_ty);
+        let owned = b.sort_of(SortClass::One);
+        let ptr_ty = b.pi(&[t, id, w, alloc], owned);
+        let ptr = b.declare_global("Ptr", ptr_ty, None, Unfold::Transparent, GlobalKind::Extern);
+        let many = b.sort_of(SortClass::Many);
+        let str_type = b.declare_global("Str", many, None, Unfold::Transparent, GlobalKind::Extern);
+
+        // List = 0 type (T: Type) { Nil; Cons(head: T, tail: List(T)); };
+        let sort = b.sort();
+        let t = b.erased("T", sort);
+        let list = b.declare_type("List", &[t], &[]);
+        let nil = b.declare_ctor(list, "Nil", &[], &[]);
+        let head_ty = b.var(0);
+        let head = b.binder(Mark::Many, "head", head_ty);
+        let list_head = b.type_con(list);
+        let elem = b.var(1);
+        let tail_ty = b.app(list_head, &[elem]);
+        let tail = b.binder(Mark::Many, "tail", tail_ty);
+        let cons = b.declare_ctor(list, "Cons", &[head, tail], &[]);
+
+        // Cell = 0 type (T: Type) { Uninit; Init(value: T); };
+        let sort = b.sort();
+        let t = b.erased("T", sort);
+        let cell = b.declare_type("Cell", &[t], &[]);
+        let uninit = b.declare_ctor(cell, "Uninit", &[], &[]);
+        let value_ty = b.var(0);
+        let value = b.binder(Mark::Many, "value", value_ty);
+        let init = b.declare_ctor(cell, "Init", &[value], &[]);
+
+        // replicate: function (T: Type, count: Nat, item: T) -> List(T)
+        let sort = b.sort();
+        let t = b.implicit(Mark::Erased, "T", sort);
+        let count = b.binder(Mark::Many, "count", nat_ty);
+        let item_ty = b.var(1);
+        let item = b.binder(Mark::Many, "item", item_ty);
+        let list_head = b.type_con(list);
+        let elem = b.var(2);
+        let result = b.app(list_head, &[elem]);
+        let replicate_ty = b.pi(&[t, count, item], result);
+        let replicate = b.declare("replicate", replicate_ty);
+
+        // cells: function (T: Type, items: List(T)) -> List(Cell(T))
+        let sort = b.sort();
+        let t = b.implicit(Mark::Erased, "T", sort);
+        let list_head = b.type_con(list);
+        let elem = b.var(0);
+        let items_ty = b.app(list_head, &[elem]);
+        let items = b.binder(Mark::Many, "items", items_ty);
+        let cell_head = b.type_con(cell);
+        let elem = b.var(1);
+        let cell_of = b.app(cell_head, &[elem]);
+        let list_head = b.type_con(list);
+        let result = b.app(list_head, &[cell_of]);
+        let cells_ty = b.pi(&[t, items], result);
+        let cells = b.declare("cells", cells_ty);
+
+        let builtins = b.signature.builtins_mut();
+        builtins.nat = Some(nat);
+        builtins.zero = Some(zero);
+        builtins.succ = Some(succ);
+        builtins.u64_type = Some(u64_id);
+        builtins.ptr = Some(ptr);
+        builtins.static_region = Some(static_region);
+        builtins.heap = Some(heap);
+        builtins.place = Some(place_id);
+        builtins.str_type = Some(str_type);
+        builtins.list = Some(list);
+        builtins.nil = Some(nil);
+        builtins.cons = Some(cons);
+        builtins.cell = Some(cell);
+        builtins.uninit = Some(uninit);
+        builtins.init = Some(init);
+        builtins.replicate = Some(replicate);
+        builtins.cells = Some(cells);
+
+        Memory {
+            b,
+            nat_ty,
+            u64_ty,
+            heap_ty,
+            region_ty,
+            heap,
+            static_region,
+            whole,
+            place_ty,
+            ptr,
+            str_type,
+            list,
+            nil,
+            cons,
+            cell,
+            uninit,
+            init,
+            replicate,
+            cells,
+        }
+    }
+
+    /// `Ptr(elem, region, whole, alloc)`: a pointer into `region` of the
+    /// allocation `alloc`, a term of type `Place`.
+    pub fn ptr_of(&mut self, elem: TermId, region: GlobalId, alloc: TermId) -> TermId {
+        let head = self.b.global(self.ptr);
+        let region = self.b.global(region);
+        let whole = self.b.global(self.whole);
+        self.b.app(head, &[elem, region, whole, alloc])
+    }
+
+    /// `Cell(elem)`.
+    pub fn cell_of(&mut self, elem: TermId) -> TermId {
+        let head = self.b.type_con(self.cell);
+        self.b.app(head, &[elem])
+    }
+
+    /// `List(elem)`.
+    pub fn list_of(&mut self, elem: TermId) -> TermId {
+        let head = self.b.type_con(self.list);
+        self.b.app(head, &[elem])
+    }
+
+    /// `.Init(value)` at `Cell(elem)`.
+    pub fn init_of(&mut self, elem: TermId, value: TermId) -> TermId {
+        let head = self.b.ctor(self.init);
+        self.b.app(head, &[elem, value])
+    }
+
+    /// `.Uninit` at `Cell(elem)`.
+    pub fn uninit_of(&mut self, elem: TermId) -> TermId {
+        let head = self.b.ctor(self.uninit);
+        self.b.app(head, &[elem])
+    }
+
+    /// The list of `items` at `List(elem)`, written with its constructors.
+    pub fn list_ctors(&mut self, elem: TermId, items: &[TermId]) -> TermId {
+        let nil = self.b.ctor(self.nil);
+        let mut list = self.b.app(nil, &[elem]);
+        for item in items.iter().rev() {
+            let cons = self.b.ctor(self.cons);
+            list = self.b.app(cons, &[elem, *item, list]);
+        }
+        list
+    }
+
+    /// `replicate(elem, count, item)`.
+    pub fn replicate_of(&mut self, elem: TermId, count: TermId, item: TermId) -> TermId {
+        let head = self.b.global(self.replicate);
+        self.b.app(head, &[elem, count, item])
+    }
+
+    /// `cells(elem, items)`.
+    pub fn cells_of(&mut self, elem: TermId, items: TermId) -> TermId {
+        let head = self.b.global(self.cells);
+        self.b.app(head, &[elem, items])
+    }
 }

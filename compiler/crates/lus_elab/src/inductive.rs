@@ -640,8 +640,9 @@ fn item_is_pub(ctx: &Ctx, item: ItemRef) -> bool {
         .is_some_and(|found| found.is_pub)
 }
 
-/// Fills `Builtins` for `Nat`, `Acc` and `Cell` and their constructors
-/// (`lang.md` 2.11, 2.8 and 2.10), by the names the prelude writes them with.
+/// Fills `Builtins` for `Nat`, `Acc`, `Cell` and `List` and their
+/// constructors (`lang.md` 2.11, 2.8 and 2.10), by the names the prelude
+/// writes them with.
 ///
 /// `top::note_builtin` reads the name of the definition, which is the name of
 /// the type; a constructor has no definition of its own, so the constructors
@@ -653,7 +654,8 @@ fn builtins(ctx: &mut Ctx, type_con: TypeConId, ctors: &[CtorInfo]) {
     let of_nat = known.nat == Some(type_con);
     let of_acc = known.acc_type == Some(type_con);
     let of_cell = known.cell == Some(type_con) || known.cell_state == Some(type_con);
-    if !of_nat && !of_acc && !of_cell {
+    let of_list = known.list == Some(type_con);
+    if !of_nat && !of_acc && !of_cell && !of_list {
         return;
     }
     for ctor in ctors {
@@ -665,6 +667,8 @@ fn builtins(ctx: &mut Ctx, type_con: TypeConId, ctors: &[CtorInfo]) {
             ("Acc", _, true, _) => builtins.acc = Some(ctor.ctor),
             ("Uninit", _, _, true) => builtins.uninit = Some(ctor.ctor),
             ("Init", _, _, true) => builtins.init = Some(ctor.ctor),
+            ("Nil", _, _, _) if of_list => builtins.nil = Some(ctor.ctor),
+            ("Cons", _, _, _) if of_list => builtins.cons = Some(ctor.ctor),
             _ => {}
         }
     }

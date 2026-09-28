@@ -275,7 +275,20 @@ impl<'c, 's> Run<'c, 's> {
                 | Term::U64(_)
                 | Term::Str(_)
                 | Term::Decided(_)
-                | Term::Join(_) => return Ok(Next::Done(eval::eval(self.cx, &env, term)?)),
+                | Term::Join(_)
+                // A memory term evaluates as erased evaluation has it:
+                // `lang.md` 2.10 gives it no closed value of its own. A
+                // `const` is its value form.
+                | Term::Array(..)
+                | Term::Ref(..)
+                | Term::Mut(..)
+                | Term::Lend(..)
+                | Term::Read(_)
+                | Term::Write(..)
+                | Term::Val(_)
+                | Term::List(..)
+                | Term::Repeat(..)
+                | Term::Const(..) => return Ok(Next::Done(eval::eval(self.cx, &env, term)?)),
             }
         }
     }

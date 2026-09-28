@@ -147,6 +147,55 @@ pub enum Term {
     /// The permission over a record in a cell, from the permissions over its
     /// fields (`lang.md` 2.10). Its parts are in the store under the id.
     Join(JoinId),
+    /// The array type `[T; n]`: the element type, then the length, a `Nat`
+    /// (`lang.md` 2.10).
+    Array(TermId, TermId),
+    /// The type `ref T` of a reader of the cell at the place (`lang.md` 4.6).
+    Ref(TermId, PlaceId),
+    /// The type `mut T` of the owner for a while of the cell at the place. The
+    /// type it leaves there lives in the out twin (`lang.md` 4.6).
+    Mut(TermId, PlaceId),
+    /// `ref place` or `mut place` as a value.
+    Lend(LendKind, PlaceId),
+    /// A read of the cell at the place, at runtime. It has the type the cell
+    /// holds.
+    Read(PlaceId),
+    /// A write of the value into the cell at the place. It is the value of a
+    /// `Let` of type `Unit`.
+    Write(PlaceId, TermId),
+    /// The erased content of the cell a pointer or a lend in this place points
+    /// to: `p.val` in an erased position, of type `Cell(T)`, or `List(Cell(T))`
+    /// for an array.
+    Val(PlaceId),
+    /// `[a, b]`: the element type, then the elements. It is the prelude's
+    /// `List` of them.
+    List(TermId, Range<TermId>),
+    /// `[e; n]`: the element type, the element, then the count, a `Nat`. It is
+    /// the prelude's `replicate`.
+    Repeat(TermId, TermId, TermId),
+    /// `const e`, and the argument of a key: the term written, then its value
+    /// form. Evaluation, conversion and the backend read the value form; the
+    /// term is kept so that the kernel can compute it again.
+    Const(TermId, TermId),
+}
+
+/// Which lend a `Lend` makes (`lang.md` 4.6).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum LendKind {
+    /// `ref`: a reader. Any number of them may stand at once.
+    Ref,
+    /// `mut`: the owner for a while. It stands alone.
+    Mut,
+}
+
+impl LendKind {
+    /// The word the lend is written with.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LendKind::Ref => "ref",
+            LendKind::Mut => "mut",
+        }
+    }
 }
 
 /// The parts of a `Join`: a record in memory is its fields in memory
@@ -285,8 +334,9 @@ pub enum Place {
     Abstract(Ix),
     /// The cell a pointer in that place points to.
     Val(PlaceId),
-    /// A field of the record that place holds, by its number.
-    Proj(PlaceId, u32),
+    /// A field of the record that place holds, by its number. The name rides
+    /// along so that an error can write `p.len`, as it does on `Term::Proj`.
+    Proj(PlaceId, u32, Name),
     /// A cell of the array that place holds, at that index.
     Index(PlaceId, TermId),
 }
@@ -484,7 +534,7 @@ mod tests {
 
     #[test]
     fn a_place_is_as_small_as_a_term() {
-        assert!(size_of::<Place>() <= 12);
+        assert!(size_of::<Place>() <= size_of::<Term>());
     }
 
     #[test]

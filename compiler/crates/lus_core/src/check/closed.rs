@@ -178,6 +178,17 @@ fn mentions(cx: &Cx, term: TermId) -> Result<(Vec<GlobalId>, bool), CoreError> {
     };
     while let Some(term) = todo.pop() {
         match store.term(term).ok_or(CoreError::BadId)? {
+            // The memory terms of `lang.md` 2.10 and `const` are not checked here yet.
+            Term::Array(..)
+            | Term::Ref(..)
+            | Term::Mut(..)
+            | Term::Lend(..)
+            | Term::Read(_)
+            | Term::Write(..)
+            | Term::Val(_)
+            | Term::List(..)
+            | Term::Repeat(..)
+            | Term::Const(..) => return Err(CoreError::Malformed),
             Term::Global(id) => {
                 if !found.contains(&id) {
                     found.push(id);
@@ -405,6 +416,17 @@ impl Walk<'_> {
         }
         let next = rec.saturating_add(1);
         match self.cx.store().term(term).ok_or(CoreError::BadId)? {
+            // The memory terms of `lang.md` 2.10 and `const` are not checked here yet.
+            Term::Array(..)
+            | Term::Ref(..)
+            | Term::Mut(..)
+            | Term::Lend(..)
+            | Term::Read(_)
+            | Term::Write(..)
+            | Term::Val(_)
+            | Term::List(..)
+            | Term::Repeat(..)
+            | Term::Const(..) => Err(CoreError::Malformed),
             Term::Var(ix) => {
                 let level =
                     crate::ids::Lvl::of_index(self.locals.depth(), ix).ok_or(CoreError::BadId)?;

@@ -756,6 +756,17 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.prelude", "Cell", Builtin::Type(id)) => builtins.cell = Some(id),
         ("std.prelude", "cells", Builtin::Global(id)) => builtins.cells = Some(id),
         ("std.prelude", "Place", Builtin::Global(id)) => builtins.place = Some(id),
+        // What `[a, b]` and `[e; n]` are in an erased position, and the
+        // functions over the content of an array (`lang.md` 2.10).
+        ("std.prelude", "List", Builtin::Type(id)) => builtins.list = Some(id),
+        ("std.prelude", "cell_at", Builtin::Global(id)) => builtins.cell_at = Some(id),
+        ("std.prelude", "update", Builtin::Global(id)) => builtins.update = Some(id),
+        ("std.prelude", "take", Builtin::Global(id)) => builtins.take = Some(id),
+        ("std.prelude", "drop", Builtin::Global(id)) => builtins.drop = Some(id),
+        ("std.prelude", "append", Builtin::Global(id)) => builtins.append = Some(id),
+        ("std.prelude", "replicate", Builtin::Global(id)) => builtins.replicate = Some(id),
+        ("std.prelude", "set_nth", Builtin::Global(id)) => builtins.set_nth = Some(id),
+        ("std.prelude", "length", Builtin::Global(id)) => builtins.length = Some(id),
         ("std.memory", "CellPerm", Builtin::Global(id)) => builtins.cell_perm = Some(id),
         ("std.memory", "CellState", Builtin::Type(id)) => builtins.cell_state = Some(id),
         ("std.memory", "ArrayPerm", Builtin::Global(id)) => builtins.array_perm = Some(id),

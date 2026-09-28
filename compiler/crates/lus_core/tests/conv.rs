@@ -15,8 +15,8 @@ use lus_core::meta::MetaMode;
 use lus_core::nat::BigUint;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, FixKind, SortClass, Term, Unfold, Written};
-use lus_core::testing::{Arm, Prelude};
+use lus_core::term::{Binder, FixKind, LendKind, SortClass, Term, Unfold, Written};
+use lus_core::testing::{Arm, Memory, Prelude};
 use lus_core::value::{Args, Elim, Env, Head, Spine, UnfoldHead, Value};
 
 /// The value, or a test that fails saying why.
@@ -1875,4 +1875,185 @@ impl Cases {
             .join(format!("{name}.txt"));
         lus_testkit::snapshot(&path, &self.out);
     }
+}
+
+// ---- the memory terms ------------------------------------------------------
+
+/// Pairs of terms of the memory fixture under `depth` variables, each
+/// compared both ways: what each comparison gave.
+fn compare_memory(mut m: Memory, depth: u32, pairs: &[(TermId, TermId)]) -> Vec<&'static str> {
+    let mut levels = m.b.level_graph();
+    let mut cx = m.b.take_cx();
+    let mut found = Vec::new();
+    for &(left, right) in pairs {
+        let left = ok(eval(&cx, &context(depth), left));
+        let right = ok(eval(&cx, &context(depth), right));
+        let mut once = |one: &Value, other: &Value| {
+            ok(convert(
+                &mut cx,
+                &mut levels,
+                at(depth),
+                one,
+                other,
+                &mut NoSolving,
+            ))
+        };
+        let there = once(&left, &right);
+        let back = once(&right, &left);
+        assert_eq!(kind(&there), kind(&back), "the two directions do not agree");
+        found.push(kind(&there));
+    }
+    found
+}
+
+#[test]
+fn places_convert_by_their_structure() {
+    // In the scope [p, q]: p is index 1 and q is index 0.
+    let mut m = Memory::new();
+    let place_of_p = |m: &mut Memory| {
+        let p = m.b.cell(1);
+        m.b.val_place(p)
+    };
+    let p_val = place_of_p(&mut m);
+    let p_val_again = place_of_p(&mut m);
+    let q = m.b.cell(0);
+    let q_val = m.b.val_place(q);
+    let reads_p = m.b.ref_ty(m.u64_ty, p_val);
+    let reads_p_again = m.b.ref_ty(m.u64_ty, p_val_again);
+    let reads_q = m.b.ref_ty(m.u64_ty, q_val);
+    let owns_p = m.b.mut_ty(m.u64_ty, p_val);
+    let len = m.b.proj_place(p_val, 0, "len");
+    let len_again = m.b.proj_place(p_val_again, 0, "len");
+    let cap = m.b.proj_place(p_val, 1, "cap");
+    let reads_len = m.b.ref_ty(m.u64_ty, len);
+    let reads_len_again = m.b.ref_ty(m.u64_ty, len_again);
+    let reads_cap = m.b.ref_ty(m.u64_ty, cap);
+    let one = m.b.nat_lit(1);
+    let also_one = m.b.nat_lit(1);
+    let two = m.b.nat_lit(2);
+    let first = m.b.index_place(p_val, one);
+    let first_again = m.b.index_place(p_val_again, also_one);
+    let second = m.b.index_place(p_val, two);
+    let reads_first = m.b.ref_ty(m.u64_ty, first);
+    let reads_first_again = m.b.ref_ty(m.u64_ty, first_again);
+    let reads_second = m.b.ref_ty(m.u64_ty, second);
+    let answers = compare_memory(
+        m,
+        2,
+        &[
+            (reads_p, reads_p_again),
+            (reads_p, reads_q),
+            (reads_p, owns_p),
+            (reads_len, reads_len_again),
+            (reads_len, reads_cap),
+            (reads_first, reads_first_again),
+            (reads_first, reads_second),
+            (reads_p, reads_len),
+        ],
+    );
+    assert_eq!(
+        answers,
+        vec![
+            "equal",
+            "different",
+            "different",
+            "equal",
+            "different",
+            "equal",
+            "different",
+            "different",
+        ]
+    );
+}
+
+#[test]
+fn a_ptr_converts_with_its_allocation_as_any_index() {
+    // In the scope [a, b], both of type `Place`.
+    let mut m = Memory::new();
+    let a = m.b.var(1);
+    let into_a = m.ptr_of(m.u64_ty, m.heap, a);
+    let a_again = m.b.var(1);
+    let into_a_again = m.ptr_of(m.u64_ty, m.heap, a_again);
+    let b = m.b.var(0);
+    let into_b = m.ptr_of(m.u64_ty, m.heap, b);
+    let answers = compare_memory(m, 2, &[(into_a, into_a_again), (into_a, into_b)]);
+    assert_eq!(answers, vec!["equal", "different"]);
+}
+
+#[test]
+fn stuck_memory_operations_convert_by_their_place() {
+    // In the scope [p, q].
+    let mut m = Memory::new();
+    let p = m.b.cell(1);
+    let q = m.b.cell(0);
+    let p_content = m.b.val(p);
+    let p_content_again = m.b.val(p);
+    let q_content = m.b.val(q);
+    let p_val = m.b.val_place(p);
+    let q_val = m.b.val_place(q);
+    let read_p = m.b.read(p_val);
+    let read_q = m.b.read(q_val);
+    let one = m.b.u64_lit(1);
+    let two = m.b.u64_lit(2);
+    let write_one = m.b.write(p_val, one);
+    let write_two = m.b.write(p_val, two);
+    let reader = m.b.lend(LendKind::Ref, p_val);
+    let owner = m.b.lend(LendKind::Mut, p_val);
+    let answers = compare_memory(
+        m,
+        2,
+        &[
+            (p_content, p_content_again),
+            (p_content, q_content),
+            (read_p, read_q),
+            (write_one, write_two),
+            (reader, owner),
+            (p_content, read_p),
+        ],
+    );
+    assert_eq!(
+        answers,
+        vec![
+            "equal",
+            "different",
+            "different",
+            "different",
+            "different",
+            "different",
+        ]
+    );
+}
+
+#[test]
+fn arrays_lists_repeats_and_consts_convert_by_what_they_stand_for() {
+    let mut m = Memory::new();
+    let three = m.b.nat_lit(3);
+    let four = m.b.nat_lit(4);
+    let of_three = m.b.array(m.u64_ty, three);
+    let of_three_again = m.b.array(m.u64_ty, three);
+    let of_four = m.b.array(m.u64_ty, four);
+    let one = m.b.u64_lit(1);
+    let two = m.b.u64_lit(2);
+    let literal = m.b.list(m.u64_ty, &[one, two]);
+    let written = m.list_ctors(m.u64_ty, &[one, two]);
+    let shorter = m.list_ctors(m.u64_ty, &[one]);
+    let copies = m.b.repeat(m.u64_ty, one, three);
+    let call = m.replicate_of(m.u64_ty, three, one);
+    let computed = m.b.const_of(written, literal);
+    let answers = compare_memory(
+        m,
+        0,
+        &[
+            (of_three, of_three_again),
+            (of_three, of_four),
+            (literal, written),
+            (literal, shorter),
+            (copies, call),
+            (computed, written),
+        ],
+    );
+    assert_eq!(
+        answers,
+        vec!["equal", "different", "equal", "different", "equal", "equal"]
+    );
 }

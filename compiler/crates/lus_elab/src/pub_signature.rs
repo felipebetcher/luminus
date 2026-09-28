@@ -179,6 +179,22 @@ impl Mentioned {
             };
             let mut push = |term: TermId| stack.push((term, next));
             match node {
+                // A memory term or a `const` binds nothing, so its parts
+                // are walked as they are.
+                Term::Array(..)
+                | Term::Ref(..)
+                | Term::Mut(..)
+                | Term::Lend(..)
+                | Term::Read(_)
+                | Term::Write(..)
+                | Term::Val(_)
+                | Term::List(..)
+                | Term::Repeat(..)
+                | Term::Const(..) => {
+                    for term in store.flat_parts(node).unwrap_or_default() {
+                        push(term);
+                    }
+                }
                 Term::Global(global) => {
                     if self.seen_globals.insert(global) {
                         self.globals.push(global);

@@ -733,6 +733,10 @@ fn stuck(ask: &mut Ask<'_>, depth: Lvl, forced: &Value) -> Result<Option<NoLayou
         // A bare variable in a type stands for a `Type` a field binds.
         Head::Var(_) if spine.is_empty() => return Ok(Some(NoLayout::TypeInAField)),
         Head::Var(_) | Head::Fix(..) | Head::Decided(_) => true,
+        // The memory operations of `lang.md` 2.10 are not lowered yet.
+        Head::Memory(_) => {
+            return Err(LeafError::Internal("a memory operation stands in a type"));
+        }
         Head::Global(id) => {
             let decl = ask.cx.signature().global(*id).ok_or(CoreError::BadId)?;
             waits || decl.kind == GlobalKind::Def

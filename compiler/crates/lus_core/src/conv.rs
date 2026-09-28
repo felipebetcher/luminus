@@ -53,7 +53,8 @@ use crate::ids::{CtorId, FixId, Ix, LevelId, Lvl, MatchId, MetaId, Name, Origin,
 use crate::level::LevelGraph;
 use crate::nat::{self, BigUint};
 use crate::term::BranchData;
-use crate::value::{Args, Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
+use crate::value::Value;
+use crate::value::{Args, Closure, Elim, Env, Head, MemoryHead, PlaceValue, Spine, UnfoldHead};
 
 /// What a comparison says about two values.
 #[derive(Clone, Debug)]
@@ -829,6 +830,31 @@ impl Conversion<'_> {
             (Value::Str(left_id), Value::Str(right_id)) => {
                 Ok(self.answer(left_id == right_id, left, right))
             }
+            // `[T; n]` is the element type and the length, as `Array(T, n)`
+            // writes them.
+            (Value::Array(left_parts), Value::Array(right_parts)) => {
+                let mine = [left_parts.0.clone(), left_parts.1.clone()];
+                let theirs = [right_parts.0.clone(), right_parts.1.clone()];
+                self.list(at, (left, right), (&mine, &theirs), Step::Argument)
+            }
+            // A lend type is its kind, the type of its cell and the cell: two
+            // readers of different cells are different types (`lang.md` 4.6).
+            (Value::Lent(left_kind, left_parts), Value::Lent(right_kind, right_parts)) => {
+                if left_kind != right_kind {
+                    return Ok(self.different(left, right));
+                }
+                let mut places = Places::default();
+                let ty = self.step(Step::Argument(0), |run| {
+                    run.values(at, &left_parts.0, &right_parts.0)
+                })?;
+                if let Some(settled) = places.add(ty) {
+                    return Ok(settled);
+                }
+                let cell = self.step(Step::Argument(1), |run| {
+                    run.places(at, (left, right), &left_parts.1, &right_parts.1)
+                })?;
+                Ok(places.add(cell).unwrap_or_else(|| places.done()))
+            }
             _ => Ok(self.different(left, right)),
         }
     }
@@ -847,6 +873,10 @@ impl Conversion<'_> {
             // and conversion runs on values whose types already agree, so the
             // ids and the goals are not looked at.
             (Head::Decided(_), Head::Decided(_)) => Ok(Conv::Equal),
+            (Head::Memory(left_stuck), Head::Memory(right_stuck)) => {
+                let (bare_left, bare_right) = (bare(left), bare(right));
+                self.memory(at, (&bare_left, &bare_right), left_stuck, right_stuck)
+            }
             (Head::Fix(left_id, left_env), Head::Fix(right_id, right_env)) => {
                 let (bare_left, bare_right) = (bare(left), bare(right));
                 self.local_functions(
@@ -860,6 +890,80 @@ impl Conversion<'_> {
                 let (left, right) = (bare(left), bare(right));
                 Ok(self.different(&left, &right))
             }
+        }
+    }
+
+    /// Two stuck memory operations: the same operation on the same place, and
+    /// the same value for a write.
+    fn memory(
+        &mut self,
+        at: At,
+        here: (&Value, &Value),
+        left: &MemoryHead,
+        right: &MemoryHead,
+    ) -> Result<Conv, CoreError> {
+        match (left, right) {
+            (MemoryHead::Val(mine), MemoryHead::Val(theirs))
+            | (MemoryHead::Read(mine), MemoryHead::Read(theirs)) => {
+                self.places(at, here, mine, theirs)
+            }
+            (MemoryHead::Lend(left_kind, mine), MemoryHead::Lend(right_kind, theirs)) => {
+                if left_kind != right_kind {
+                    return Ok(self.different(here.0, here.1));
+                }
+                self.places(at, here, mine, theirs)
+            }
+            (MemoryHead::Write(mine, left_value), MemoryHead::Write(theirs, right_value)) => {
+                let mut places = Places::default();
+                let cell =
+                    self.step(Step::Argument(0), |run| run.places(at, here, mine, theirs))?;
+                if let Some(settled) = places.add(cell) {
+                    return Ok(settled);
+                }
+                let value = self.step(Step::Argument(1), |run| {
+                    run.values(at, left_value, right_value)
+                })?;
+                Ok(places.add(value).unwrap_or_else(|| places.done()))
+            }
+            _ => Ok(self.different(here.0, here.1)),
+        }
+    }
+
+    /// Two places, by their structure: the same path from binders that
+    /// convert, with indices that convert. `here` is what a difference is
+    /// reported on.
+    fn places(
+        &mut self,
+        at: At,
+        here: (&Value, &Value),
+        left: &PlaceValue,
+        right: &PlaceValue,
+    ) -> Result<Conv, CoreError> {
+        let at = at.deeper()?;
+        match (left, right) {
+            (PlaceValue::Cell(_, mine), PlaceValue::Cell(_, theirs))
+            | (PlaceValue::Abstract(mine), PlaceValue::Abstract(theirs)) => {
+                self.values(at, mine, theirs)
+            }
+            (PlaceValue::Val(mine), PlaceValue::Val(theirs)) => self.places(at, here, mine, theirs),
+            (PlaceValue::Proj(mine, left_field, _), PlaceValue::Proj(theirs, right_field, _)) => {
+                if left_field != right_field {
+                    return Ok(self.different(here.0, here.1));
+                }
+                self.places(at, here, mine, theirs)
+            }
+            (PlaceValue::Index(mine, left_index), PlaceValue::Index(theirs, right_index)) => {
+                let mut places = Places::default();
+                let base = self.places(at, here, mine, theirs)?;
+                if let Some(settled) = places.add(base) {
+                    return Ok(settled);
+                }
+                let index = self.step(Step::Argument(1), |run| {
+                    run.values(at, left_index, right_index)
+                })?;
+                Ok(places.add(index).unwrap_or_else(|| places.done()))
+            }
+            _ => Ok(self.different(here.0, here.1)),
         }
     }
 

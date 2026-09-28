@@ -82,6 +82,25 @@ pub(crate) fn parts(store: &TermStore, signature: &Signature, term: Term) -> Opt
     };
     let mut out = Vec::new();
     match term {
+        // A memory term or a `const` binds nothing, so each of its parts stands
+        // under no binder of it.
+        Term::Array(..)
+        | Term::Ref(..)
+        | Term::Mut(..)
+        | Term::Lend(..)
+        | Term::Read(_)
+        | Term::Write(..)
+        | Term::Val(_)
+        | Term::List(..)
+        | Term::Repeat(..)
+        | Term::Const(..) => {
+            out.extend(
+                store
+                    .flat_parts(term)?
+                    .into_iter()
+                    .map(|part| plain(part, 0)),
+            );
+        }
         Term::Var(_)
         | Term::Global(_)
         | Term::TypeCon(_)

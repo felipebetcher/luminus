@@ -849,6 +849,17 @@ impl<'k, 'a> Walk<'k, 'a> {
             return Err(self.refuse(at, Why::Malformed));
         };
         match node {
+            // The memory terms of `lang.md` 2.10 and `const` are not checked here yet.
+            Term::Array(..)
+            | Term::Ref(..)
+            | Term::Mut(..)
+            | Term::Lend(..)
+            | Term::Read(_)
+            | Term::Write(..)
+            | Term::Val(_)
+            | Term::List(..)
+            | Term::Repeat(..)
+            | Term::Const(..) => Err(self.refuse(at, Why::NotBuilt)),
             Term::Var(_) | Term::Proj(..) => match self.root(scope, term, at)? {
                 Root::Path(lvl, path) => {
                     let counts = self.use_path(scope, lvl, &path, Count::at(scale), at)?;
@@ -1692,6 +1703,19 @@ impl<'k, 'a> Walk<'k, 'a> {
         };
         let deeper = |by: u32| depth.saturating_add(by);
         let found = match node {
+            // The memory terms of `lang.md` 2.10 and `const` are not checked here yet.
+            Term::Array(..)
+            | Term::Ref(..)
+            | Term::Mut(..)
+            | Term::Lend(..)
+            | Term::Read(_)
+            | Term::Write(..)
+            | Term::Val(_)
+            | Term::List(..)
+            | Term::Repeat(..)
+            | Term::Const(..) => {
+                return Err(self.kernel.refuse_at(term, Why::NotBuilt));
+            }
             Term::Var(ix) => ix.0 >= depth && ix.0 - depth < count,
             Term::Global(_)
             | Term::TypeCon(_)

@@ -751,6 +751,17 @@ fn mentions(
     let next = rec.saturating_add(1);
     let node = cx.store().term(term).ok_or(CoreError::BadId)?;
     match node {
+        // The memory terms of `lang.md` 2.10 and `const` are not checked here yet.
+        Term::Array(..)
+        | Term::Ref(..)
+        | Term::Mut(..)
+        | Term::Lend(..)
+        | Term::Read(_)
+        | Term::Write(..)
+        | Term::Val(_)
+        | Term::List(..)
+        | Term::Repeat(..)
+        | Term::Const(..) => Err(CoreError::Malformed),
         Term::Var(Ix(ix)) => {
             let found = ix >= skip && ix < skip.saturating_add(how_many);
             Ok(found.then(|| ix.saturating_sub(skip)))

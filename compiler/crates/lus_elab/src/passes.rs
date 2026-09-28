@@ -393,6 +393,20 @@ fn children(store: &TermStore, term: &Term, todo: &mut Vec<TermId>) {
         todo.extend_from_slice(store.terms(range));
     };
     match *term {
+        // A memory term or a `const` binds nothing, so its parts are gathered
+        // as they are.
+        Term::Array(..)
+        | Term::Ref(..)
+        | Term::Mut(..)
+        | Term::Lend(..)
+        | Term::Read(_)
+        | Term::Write(..)
+        | Term::Val(_)
+        | Term::List(..)
+        | Term::Repeat(..)
+        | Term::Const(..) => {
+            todo.extend(store.flat_parts(*term).unwrap_or_default());
+        }
         Term::Var(_)
         | Term::Global(_)
         | Term::TypeCon(_)

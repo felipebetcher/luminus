@@ -975,6 +975,22 @@ fn metas_of_term(cx: &Cx, term: TermId, found: &mut Vec<MetaId>) {
             }
         }
         Term::Proj(base, _, _) => metas_of_term(cx, base, found),
+        // A memory term or a `const` binds nothing: its parts are part of the
+        // term.
+        Term::Array(..)
+        | Term::Ref(..)
+        | Term::Mut(..)
+        | Term::Lend(..)
+        | Term::Read(_)
+        | Term::Write(..)
+        | Term::Val(_)
+        | Term::List(..)
+        | Term::Repeat(..)
+        | Term::Const(..) => {
+            for part in cx.store().flat_parts(node).unwrap_or_default() {
+                metas_of_term(cx, part, found);
+            }
+        }
         // Every part of a permission over a record is part of the term.
         Term::Join(id) => {
             if let Some(data) = cx.store().join_data(id) {

@@ -839,6 +839,17 @@ impl<'a> Walk<'a> {
         // running once what stands there is done.
         let after = Tail::No(origin);
         match term {
+            // The memory terms of `lang.md` 2.10 and `const` are not checked here yet.
+            Term::Array(..)
+            | Term::Ref(..)
+            | Term::Mut(..)
+            | Term::Lend(..)
+            | Term::Read(_)
+            | Term::Write(..)
+            | Term::Val(_)
+            | Term::List(..)
+            | Term::Repeat(..)
+            | Term::Const(..) => return Err(CoreError::Malformed),
             Term::Var(ix) => {
                 if let Some(member) = self.var_self(ix) {
                     self.self_name(id, origin, member, tail);

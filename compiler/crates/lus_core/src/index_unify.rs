@@ -416,6 +416,11 @@ pub(crate) fn occurs(
             Ok(answer)
         }
         Value::Sort(..) | Value::Nat(_) | Value::U64(_) | Value::Str(_) => Ok(Occurs::Absent),
+        // Not built for the memory terms yet: an occurrence there is taken
+        // to be an occurrence elsewhere, which only keeps an index unsolved.
+        Value::Array(_) | Value::Lent(..) | Value::Rigid(Head::Memory(_), _) => {
+            Ok(Occurs::Elsewhere)
+        }
     }
 }
 

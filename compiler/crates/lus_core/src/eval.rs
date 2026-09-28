@@ -16,13 +16,15 @@ use std::rc::Rc;
 
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::ids::{CtorId, DecidedId, FixId, GlobalId, JoinId, Lvl, Mark, MatchId, MetaId, Name};
-use crate::ids::{TelescopeId, TermId};
+use crate::ids::{Ix, PlaceId, TelescopeId, TermId};
 use crate::meta::MetaStore;
 use crate::nat::{self, BigUint};
 use crate::signature::Signature;
 use crate::store::TermStore;
-use crate::term::{BranchData, FixKind, MatchData, Place, Role, Term, Unfold, Written};
-use crate::value::{Args, Closure, Elim, Env, Head, Joined, Lazy, Spine, UnfoldHead, Value};
+use crate::term::Written;
+use crate::term::{BranchData, FixKind, LendKind, MatchData, Place, Range, Role, Term, Unfold};
+use crate::value::{Args, Closure, Elim, Env, Head, Joined, Lazy, MemoryHead, PlaceValue, Spine};
+use crate::value::{UnfoldHead, Value};
 
 /// A variable that a `match` gave a definition.
 #[derive(Clone)]
@@ -291,7 +293,8 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
         Term::Let(id) => {
             let data = cx.store.let_data(id).ok_or(CoreError::BadId)?;
             let value = eval_at(cx, env, data.value, next)?;
-            eval_at(cx, &env.push(value), data.body, next)
+            let inner = bind(cx, env, value, data.twin_of, next)?;
+            eval_at(cx, &inner, data.body, next)
         }
         Term::TupleTy(telescope, class) => Ok(Value::TupleTy(
             Closure {
@@ -330,7 +333,247 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
         // spine, and a `match` on it is stuck.
         Term::Decided(id) => Ok(Value::Rigid(Head::Decided(id), Spine::new())),
         Term::Join(id) => join_value(cx, env, id, next),
+        Term::Array(elem, len) => Ok(Value::Array(Rc::new((
+            eval_at(cx, env, elem, next)?,
+            eval_at(cx, env, len, next)?,
+        )))),
+        Term::Ref(ty, place) => lent_value(cx, env, LendKind::Ref, ty, place, next),
+        Term::Mut(ty, place) => lent_value(cx, env, LendKind::Mut, ty, place, next),
+        Term::Val(pointer) => {
+            let pointer = Rc::new(eval_place(cx, env, pointer, next)?);
+            let place = PlaceValue::Val(Rc::clone(&pointer));
+            match env.twin(&place) {
+                Some(twin) => Ok(twin.clone()),
+                None => Ok(memory(MemoryHead::Val(PlaceValue::clone(&pointer)))),
+            }
+        }
+        Term::Read(place) => {
+            let place = eval_place(cx, env, place, next)?;
+            match full_content(cx, env, &place, next)? {
+                Some(value) => Ok(value),
+                None => Ok(memory(MemoryHead::Read(place))),
+            }
+        }
+        Term::Write(place, value) => Ok(memory(MemoryHead::Write(
+            eval_place(cx, env, place, next)?,
+            eval_at(cx, env, value, next)?,
+        ))),
+        Term::Lend(kind, place) => Ok(memory(MemoryHead::Lend(
+            kind,
+            eval_place(cx, env, place, next)?,
+        ))),
+        Term::List(elem, items) => list_value(cx, env, elem, items, next),
+        // The value form is what the written term computes to.
+        Term::Const(_, value) => eval_at(cx, env, value, next),
+        Term::Repeat(elem, item, count) => {
+            let replicate = cx
+                .signature
+                .builtins()
+                .replicate
+                .ok_or(CoreError::Malformed)?;
+            let head = global_value(cx, replicate)?;
+            let args = eval_list(cx, env, vec![elem, count, item], next)?;
+            apply_at(cx, head, args, next)
+        }
     }
+}
+
+/// A stuck memory operation as a value.
+fn memory(head: MemoryHead) -> Value {
+    Value::Rigid(Head::Memory(Rc::new(head)), Spine::new())
+}
+
+/// The environment with one more value, a twin of the place when the binder
+/// is one. The place is read under the environment before the binder, as its
+/// type is.
+fn bind(
+    cx: &Cx,
+    env: &Env,
+    value: Value,
+    twin_of: Option<Place>,
+    depth: u32,
+) -> Result<Env, CoreError> {
+    match twin_of {
+        Some(place) => {
+            let place = place_value(cx, env, place, depth)?;
+            Ok(env.push_twin(value, place))
+        }
+        None => Ok(env.push(value)),
+    }
+}
+
+/// The environment with the values of the binders of a telescope, in order,
+/// each a twin when its binder is one. What a call and an opened closure put
+/// under the binders goes through here, so the twin map sees the twins of a
+/// signature (`lang.md` 2.10).
+pub fn bind_telescope(
+    cx: &Cx,
+    env: &Env,
+    telescope: TelescopeId,
+    values: &[Value],
+    depth: u32,
+) -> Result<Env, CoreError> {
+    let binders = cx.store.telescope(telescope).ok_or(CoreError::BadId)?;
+    // Most telescopes have no twin, and then this is one pass over them.
+    if binders.iter().all(|binder| binder.twin_of.is_none()) {
+        return Ok(env.extend(values.iter().cloned()));
+    }
+    let places: Vec<Option<Place>> = binders.iter().map(|binder| binder.twin_of).collect();
+    let mut inner = env.clone();
+    for (index, value) in values.iter().enumerate() {
+        let twin_of = places.get(index).copied().flatten();
+        inner = bind(cx, &inner, value.clone(), twin_of, depth)?;
+    }
+    Ok(inner)
+}
+
+/// The place under `id`, evaluated.
+pub fn eval_place(cx: &Cx, env: &Env, id: PlaceId, depth: u32) -> Result<PlaceValue, CoreError> {
+    let place = cx.store.place(id).ok_or(CoreError::BadId)?;
+    place_value(cx, env, place, depth)
+}
+
+/// A place with its variables and its indices evaluated. A cell keeps the
+/// position of its binder, which the twin map compares, and the value
+/// there, which conversion compares.
+pub fn place_value(cx: &Cx, env: &Env, place: Place, depth: u32) -> Result<PlaceValue, CoreError> {
+    if depth >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = depth.saturating_add(1);
+    Ok(match place {
+        Place::Cell(ix) => {
+            let value = env.lookup(ix).cloned().ok_or(CoreError::BadId)?;
+            PlaceValue::Cell(slot(env, ix), value)
+        }
+        Place::Abstract(ix) => {
+            PlaceValue::Abstract(env.lookup(ix).cloned().ok_or(CoreError::BadId)?)
+        }
+        Place::Val(inner) => PlaceValue::Val(Rc::new(eval_place(cx, env, inner, next)?)),
+        Place::Proj(inner, field, name) => {
+            PlaceValue::Proj(Rc::new(eval_place(cx, env, inner, next)?), field, name)
+        }
+        Place::Index(inner, index) => PlaceValue::Index(
+            Rc::new(eval_place(cx, env, inner, next)?),
+            eval_at(cx, env, index, next)?,
+        ),
+    })
+}
+
+/// The position in the environment of the binder an index names.
+fn slot(env: &Env, ix: Ix) -> Lvl {
+    Lvl(env.len().saturating_sub(1).saturating_sub(ix.0))
+}
+
+/// The type `ref T` or `mut T` as a value.
+fn lent_value(
+    cx: &Cx,
+    env: &Env,
+    kind: LendKind,
+    ty: TermId,
+    place: PlaceId,
+    depth: u32,
+) -> Result<Value, CoreError> {
+    let ty = eval_at(cx, env, ty, depth)?;
+    let place = eval_place(cx, env, place, depth)?;
+    Ok(Value::Lent(kind, Rc::new((ty, place))))
+}
+
+/// What a read of the cell at the place gives in an erased position: the
+/// value inside `.Init` when the twin of the cell is full, and `None`
+/// otherwise. A cell of an array is read out of the twin of the whole array
+/// when its index is a closed number, as the prelude's `cell_at` would.
+fn full_content(
+    cx: &Cx,
+    env: &Env,
+    place: &PlaceValue,
+    depth: u32,
+) -> Result<Option<Value>, CoreError> {
+    let content = match place {
+        PlaceValue::Index(array, index) => {
+            let Some(twin) = env.twin(array) else {
+                return Ok(None);
+            };
+            let twin = twin.clone();
+            let Some(index) = number_of(cx, index.clone(), depth)? else {
+                return Ok(None);
+            };
+            match nth_item(cx, twin, &index, depth)? {
+                Some(content) => content,
+                None => return Ok(None),
+            }
+        }
+        _ => match env.twin(place) {
+            Some(twin) => twin.clone(),
+            None => return Ok(None),
+        },
+    };
+    let content = force_at(cx, content, depth)?;
+    let Value::Ctor(id, args) = &content else {
+        return Ok(None);
+    };
+    if cx.signature.builtins().init != Some(*id) {
+        return Ok(None);
+    }
+    // `.Init` holds the parameter of `Cell` and then the value.
+    Ok(match &args[..] {
+        [_, value] => Some(value.clone()),
+        _ => None,
+    })
+}
+
+/// The item at `index` of a `List` value, walking its `Cons` cells, or `None`
+/// when the list is not known that far.
+fn nth_item(cx: &Cx, list: Value, index: &BigUint, depth: u32) -> Result<Option<Value>, CoreError> {
+    let cons = cx.signature.builtins().cons;
+    let zero = BigUint::from(0u32);
+    let one = BigUint::from(1u32);
+    let mut current = list;
+    let mut left = index.clone();
+    let mut step = depth;
+    loop {
+        if step >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        step = step.saturating_add(1);
+        let forced = force_at(cx, current, step)?;
+        let Value::Ctor(id, args) = &forced else {
+            return Ok(None);
+        };
+        if cons != Some(*id) {
+            return Ok(None);
+        }
+        // `Cons` holds the parameter of `List`, then the head and the tail.
+        let [_, head, tail] = &args[..] else {
+            return Ok(None);
+        };
+        if left == zero {
+            return Ok(Some(head.clone()));
+        }
+        left -= &one;
+        current = tail.clone();
+    }
+}
+
+/// `[a, b]` as the prelude's list of its elements.
+fn list_value(
+    cx: &Cx,
+    env: &Env,
+    elem: TermId,
+    items: Range<TermId>,
+    depth: u32,
+) -> Result<Value, CoreError> {
+    let builtins = cx.signature.builtins();
+    let (Some(nil), Some(cons)) = (builtins.nil, builtins.cons) else {
+        return Err(CoreError::Malformed);
+    };
+    let elem = eval_at(cx, env, elem, depth)?;
+    let items = eval_list(cx, env, cx.store.terms(items).to_vec(), depth)?;
+    let mut list = Value::Ctor(nil, Args::from(vec![elem.clone()]));
+    for item in items.iter().rev() {
+        list = Value::Ctor(cons, Args::from(vec![elem.clone(), item.clone(), list]));
+    }
+    Ok(list)
 }
 
 /// Every term of a list, in order, as one shared run of values.
@@ -428,7 +671,7 @@ fn apply_fix(
         return Err(CoreError::Arity);
     }
     let itself = fix_value(cx, id, made_in, next)?;
-    let env = made_in.extend(args.iter().cloned()).push(itself);
+    let env = bind_telescope(cx, made_in, data.telescope, &args, next)?.push(itself);
     eval_at(cx, &env, data.body, next)
 }
 
@@ -561,7 +804,7 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Args, depth: u32) -> Result<Value, Co
             if binders != args.len() {
                 return Err(CoreError::Arity);
             }
-            let env = closure.env.extend(args.iter().cloned());
+            let env = bind_telescope(cx, &closure.env, closure.telescope, &args, next)?;
             eval_at(cx, &env, closure.body, next)
         }
         Value::Rigid(head, mut spine) => {
@@ -1307,6 +1550,8 @@ pub struct OpenBinder {
     pub default: Option<Value>,
     /// The place whose content this binder is, when it is a twin.
     pub twin_of: Option<Place>,
+    /// The same place, read under the values before it.
+    pub twin: Option<PlaceValue>,
     /// Its type, under the values before it.
     pub ty: Value,
 }
@@ -1338,6 +1583,10 @@ pub fn open_telescope(
             Some(default) => Some(eval_at(cx, &env, default, depth)?),
             None => None,
         };
+        let twin = match binder.twin_of {
+            Some(place) => Some(place_value(cx, &env, place, depth)?),
+            None => None,
+        };
         open.push(OpenBinder {
             mark: binder.mark_shim(),
             name: binder.name,
@@ -1347,9 +1596,13 @@ pub fn open_telescope(
             key: binder.key,
             default,
             twin_of: binder.twin_of,
+            twin: twin.clone(),
             ty,
         });
-        env = env.push(value.clone());
+        env = match twin {
+            Some(place) => env.push_twin(value.clone(), place),
+            None => env.push(value.clone()),
+        };
     }
     Ok(open)
 }
@@ -1368,7 +1621,12 @@ pub fn close_body(
     values: &[Value],
     depth: u32,
 ) -> Result<Value, CoreError> {
-    let env = closure.env.extend(values.iter().cloned());
+    // A local function is opened with one value more than its telescope,
+    // itself, which is no twin.
+    let binders = (cx.store.telescope_len(closure.telescope) as usize).min(values.len());
+    let (params, rest) = values.split_at(binders);
+    let env = bind_telescope(cx, &closure.env, closure.telescope, params, depth)?;
+    let env = env.extend(rest.iter().cloned());
     eval_at(cx, &env, closure.body, depth)
 }
 

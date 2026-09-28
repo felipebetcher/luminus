@@ -6,12 +6,15 @@
 
 use std::path::PathBuf;
 
-use lus_core::ids::{Class, CtorId, GlobalId, Mark, Name, TermId, TypeConId};
+use lus_core::eval::eval;
+use lus_core::ids::{Class, CtorId, GlobalId, Ix, Lvl, Mark, Name, TermId, TypeConId};
 use lus_core::nat::BigUint;
 use lus_core::print::print_open_term_hooked;
 use lus_core::print::{Hooks, ModulePaths, PrintOptions, print_open_pair, print_open_term};
-use lus_core::term::{Binder, FixKind, Role, Unfold};
-use lus_core::testing::{Arm, Builder};
+use lus_core::quote::{QuoteMode, quote};
+use lus_core::term::{Binder, FixKind, LendKind, Place, Role, Term, Unfold};
+use lus_core::testing::{Arm, Builder, Memory};
+use lus_core::value::{Env, Value};
 
 /// What one snapshot file holds: a label and the text for each case.
 #[derive(Default)]
@@ -1256,5 +1259,201 @@ fn a_mismatch_that_reads_the_same_names_the_first_argument_that_differs() {
     assert_eq!(
         pair(left, other),
         ("Vec(items)".to_string(), "List(Nat)".to_string())
+    );
+}
+
+// ---- the memory terms ------------------------------------------------------
+
+/// Writes `term` of the memory fixture under `scope`, with `options`.
+fn print_memory(m: &mut Memory, scope: &[&str], term: TermId, options: PrintOptions) -> String {
+    let names: Vec<Name> = scope.iter().map(|text| m.b.name(text)).collect();
+    print_open_term(
+        &m.b.store,
+        &m.b.signature,
+        &|name| m.b.text(name),
+        &names,
+        term,
+        options,
+    )
+}
+
+#[test]
+fn a_twin_is_written_as_its_place() {
+    let mut m = Memory::new();
+    // In the scope [p]: a twin of `p.val` bound, then the twin itself.
+    let cell_ty = m.cell_of(m.u64_ty);
+    let five = m.b.u64_lit(5);
+    let full = m.init_of(m.u64_ty, five);
+    let twin = m.b.var(0);
+    let p = m.b.cell(0);
+    let binding = m.b.twin_let(Place::Val(p), cell_ty, full, twin);
+    assert_eq!(
+        print_memory(&mut m, &["p"], binding, PrintOptions::default()),
+        "p.val"
+    );
+
+    // function (p: Ptr(u64, heap, whole, a), p_in: 0 Cell(u64)) -> Cell(u64),
+    // with p_in the twin of `p.val`, and the result naming it.
+    let alloc = m.b.var(0);
+    let ptr_ty = m.ptr_of(m.u64_ty, m.heap, alloc);
+    let p = m.b.binder(Mark::Many, "p", ptr_ty);
+    let cell_ty = m.cell_of(m.u64_ty);
+    let p_place = m.b.cell(0);
+    let p_in = m.b.twin("p_in", cell_ty, Place::Val(p_place));
+    let eq_head = m.b.global(m.replicate);
+    let twin = m.b.var(0);
+    let one = m.b.nat_lit(1);
+    let result = m.b.app(eq_head, &[cell_ty, one, twin]);
+    let function = m.b.pi(&[p, p_in], result);
+    assert_eq!(
+        print_memory(&mut m, &["a"], function, PrintOptions::default()),
+        "function (p: Ptr(u64, heap, whole)) -> replicate(1, p.val)"
+    );
+}
+
+#[test]
+fn a_twin_is_written_as_its_place_after_quoting() {
+    // The same function type, evaluated and quoted: `p.val` in the result
+    // is the twin binder once the telescope is opened.
+    let mut m = Memory::new();
+    let alloc = m.b.var(0);
+    let ptr_ty = m.ptr_of(m.u64_ty, m.heap, alloc);
+    let p = m.b.binder(Mark::Many, "p", ptr_ty);
+    let cell_ty = m.cell_of(m.u64_ty);
+    let p_place = m.b.cell(0);
+    let p_in = m.b.twin("p_in", cell_ty, Place::Val(p_place));
+    let p_later = m.b.cell(1);
+    let content = m.b.val(p_later);
+    let function = m.b.pi(&[p, p_in], content);
+    let name = m.b.name("a");
+    let mut cx = m.b.take_cx();
+    let env = Env::empty().push(Value::var(Lvl(0)));
+    let value = match eval(&cx, &env, function) {
+        Ok(value) => value,
+        Err(error) => panic!("the core said: {error}"),
+    };
+    let quoted = match quote(&mut cx, Lvl(1), &value, QuoteMode::Folded) {
+        Ok(term) => term,
+        Err(error) => panic!("the core said: {error}"),
+    };
+    let Some(Term::Pi(_, result, _)) = cx.store().term(quoted) else {
+        panic!("a function type is quoted as one");
+    };
+    // The content is the twin now, the binder right before the result.
+    assert_eq!(cx.store().term(result), Some(Term::Var(Ix(0))));
+    let text = print_open_term(
+        cx.store(),
+        cx.signature(),
+        &|name| m.b.text(name),
+        &[name],
+        quoted,
+        PrintOptions::default(),
+    );
+    assert_eq!(text, "function (p: Ptr(u64, heap, whole)) -> p.val");
+}
+
+#[test]
+fn the_coercions_are_written_as_their_value() {
+    let mut m = Memory::new();
+    // In the scope [x, xs].
+    let x = m.b.var(1);
+    let full = m.init_of(m.u64_ty, x);
+    let xs = m.b.var(0);
+    let content = m.cells_of(m.u64_ty, xs);
+    let empty = m.uninit_of(m.u64_ty);
+    let shown: Vec<String> = [full, content, empty]
+        .into_iter()
+        .map(|term| print_memory(&mut m, &["x", "xs"], term, PrintOptions::default()))
+        .collect();
+    assert_eq!(shown, vec!["x", "xs", "Uninit"]);
+}
+
+#[test]
+fn places_are_written_as_the_source_reaches_them() {
+    let mut m = Memory::new();
+    // In the scope [p, i, x].
+    let p = m.b.cell(2);
+    let p_val = m.b.val_place(p);
+    let len = m.b.proj_place(p_val, 1, "len");
+    let read_len = m.b.read(len);
+    let i = m.b.var(1);
+    let at_i = m.b.index_place(p_val, i);
+    let read_at_i = m.b.read(at_i);
+    let inner = m.b.val(p_val);
+    let five = m.b.u64_lit(5);
+    let write = m.b.write(p_val, five);
+    let x = m.b.cell(0);
+    let owner = m.b.lend(LendKind::Mut, x);
+    let reader = m.b.lend(LendKind::Ref, len);
+    let shown: Vec<String> = [read_len, read_at_i, inner, write, owner, reader]
+        .into_iter()
+        .map(|term| print_memory(&mut m, &["p", "i", "x"], term, PrintOptions::default()))
+        .collect();
+    assert_eq!(
+        shown,
+        vec![
+            "p.len",
+            "p[i]",
+            "p.val.val",
+            "p.val = 5",
+            "mut x",
+            "ref p.len"
+        ]
+    );
+}
+
+#[test]
+fn the_memory_types_and_literals_print() {
+    let mut m = Memory::new();
+    // In the scope [a, x], `a` of type `Place`.
+    let three = m.b.nat_lit(3);
+    let array = m.b.array(m.u64_ty, three);
+    let cell = m.b.abstract_place(1);
+    let reader = m.b.ref_ty(m.u64_ty, cell);
+    let owner = m.b.mut_ty(m.u64_ty, cell);
+    let one = m.b.u64_lit(1);
+    let two = m.b.u64_lit(2);
+    let list = m.b.list(m.u64_ty, &[one, two]);
+    let x = m.b.var(0);
+    let copies = m.b.repeat(m.u64_ty, x, three);
+    let sum = m.b.u64_lit(3);
+    let computed = m.b.const_of(x, sum);
+    let shown: Vec<String> = [array, reader, owner, list, copies, computed]
+        .into_iter()
+        .map(|term| print_memory(&mut m, &["a", "x"], term, PrintOptions::default()))
+        .collect();
+    assert_eq!(
+        shown,
+        vec![
+            "[u64; 3]", "ref u64", "mut u64", "[1, 2]", "[x; 3]", "const x"
+        ]
+    );
+}
+
+#[test]
+fn a_place_parameter_is_never_written() {
+    let mut m = Memory::new();
+    // Cursor = type (T: Type, P: Place) { ... }, the place hidden.
+    let sort = m.b.sort();
+    let t = m.b.erased("T", sort);
+    let p = m.b.erased("P", m.place_ty);
+    let cursor = m.b.declare_type("Cursor", &[t, p], &[]);
+    let head = m.b.type_con(cursor);
+    let a = m.b.var(0);
+    let applied = m.b.app(head, &[m.u64_ty, a]);
+    let alloc = m.b.var(0);
+    let ptr = m.ptr_of(m.u64_ty, m.heap, alloc);
+    let every = PrintOptions {
+        implicits: true,
+        ..PrintOptions::default()
+    };
+    assert_eq!(
+        print_memory(&mut m, &["a"], applied, PrintOptions::default()),
+        "Cursor(u64)"
+    );
+    assert_eq!(print_memory(&mut m, &["a"], applied, every), "Cursor(u64)");
+    assert_eq!(
+        print_memory(&mut m, &["a"], ptr, every),
+        "Ptr(u64, heap, whole)"
     );
 }

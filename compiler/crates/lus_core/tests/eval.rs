@@ -6,16 +6,17 @@
 
 use std::path::PathBuf;
 
+use lus_core::class::{Class4, Locals, class_of};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, apply, eval, force};
-use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, Mark, Origin, TermId, TypeConId};
 use lus_core::meta::MetaMode;
 use lus_core::nat::BigUint;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{FixKind, SortClass, Unfold};
-use lus_core::testing::{Arm, Builder};
-use lus_core::value::{Args, Elim, Env, Head, Value};
+use lus_core::term::{FixKind, LendKind, PiClass, Place, SortClass, Term, Unfold};
+use lus_core::testing::{Arm, Builder, Memory};
+use lus_core::value::{Args, Elim, Env, Head, MemoryHead, PlaceValue, Value};
 
 /// The value, or a test that fails saying why.
 fn ok<T>(result: Result<T, CoreError>) -> T {
@@ -1549,4 +1550,310 @@ fn succ_of_a_sum_of_numbers_is_a_number() {
         matches!(&value, Value::Nat(n) if *n == big(1_000_003)),
         "{value:?}"
     );
+}
+
+// ---- the memory terms ------------------------------------------------------
+
+/// The fixture moved into a context. Terms are built before this and read
+/// after.
+fn memory_cx(m: &mut Memory) -> Cx {
+    m.b.take_cx()
+}
+
+/// The value of a term under `depth` variables, forced.
+fn forced(cx: &Cx, depth: u32, term: TermId) -> Value {
+    let value = ok(eval(cx, &context(depth), term));
+    ok(force(cx, value))
+}
+
+/// The field of `.Init(v)` at `Cell(T)`, when the value is one.
+fn inside_init(m: &Memory, value: &Value) -> Option<Value> {
+    match value {
+        Value::Ctor(id, args) if *id == m.init => args.get(1).cloned(),
+        _ => None,
+    }
+}
+
+/// The memory operation a value is stuck on, when it is one.
+fn stuck_memory(value: &Value) -> Option<MemoryHead> {
+    match value {
+        Value::Rigid(Head::Memory(stuck), spine) if spine.is_empty() => {
+            Some(MemoryHead::clone(stuck))
+        }
+        _ => None,
+    }
+}
+
+#[test]
+fn the_content_of_a_pointer_is_its_twin() {
+    // In the scope [p]: `{ p.val = .Init(5); p.val }`, the twin a binding.
+    let mut m = Memory::new();
+    let cell_ty = m.cell_of(m.u64_ty);
+    let five = m.b.u64_lit(5);
+    let full = m.init_of(m.u64_ty, five);
+    let p = m.b.cell(1);
+    let content = m.b.val(p);
+    let p_before = m.b.cell(0);
+    let twin_of = Place::Val(p_before);
+    let term = m.b.twin_let(twin_of, cell_ty, full, content);
+    let cx = memory_cx(&mut m);
+    let value = forced(&cx, 1, term);
+    assert!(matches!(inside_init(&m, &value), Some(Value::U64(5))));
+}
+
+#[test]
+fn the_content_of_a_pointer_with_no_twin_is_stuck() {
+    let mut m = Memory::new();
+    let p = m.b.cell(0);
+    let content = m.b.val(p);
+    let mut cx = memory_cx(&mut m);
+    let value = forced(&cx, 1, content);
+    assert!(matches!(
+        stuck_memory(&value),
+        Some(MemoryHead::Val(PlaceValue::Cell(Lvl(0), _)))
+    ));
+    // It is written back as it was.
+    let back = ok(quote(&mut cx, Lvl(1), &value, QuoteMode::Folded));
+    let Some(Term::Val(place)) = cx.store().term(back) else {
+        panic!("the content is not written back as `p.val`");
+    };
+    assert_eq!(cx.store().place(place), Some(Place::Cell(Ix(0))));
+}
+
+#[test]
+fn the_innermost_twin_is_the_content_now() {
+    // In the scope [p]: `p.val` bound to `.Init(1)`, then to `.Init(2)`.
+    let mut m = Memory::new();
+    let cell_ty = m.cell_of(m.u64_ty);
+    let one = m.b.u64_lit(1);
+    let first = m.init_of(m.u64_ty, one);
+    let two = m.b.u64_lit(2);
+    let second = m.init_of(m.u64_ty, two);
+    let p_inner = m.b.cell(2);
+    let content = m.b.val(p_inner);
+    let p_middle = m.b.cell(1);
+    let inner = m.b.twin_let(Place::Val(p_middle), cell_ty, second, content);
+    let p_outer = m.b.cell(0);
+    let term = m.b.twin_let(Place::Val(p_outer), cell_ty, first, inner);
+    let cx = memory_cx(&mut m);
+    let value = forced(&cx, 1, term);
+    assert!(matches!(inside_init(&m, &value), Some(Value::U64(2))));
+}
+
+#[test]
+fn the_twin_of_another_pointer_is_not_this_content() {
+    // In the scope [p, q]: a twin of `q.val`, and then `p.val`.
+    let mut m = Memory::new();
+    let cell_ty = m.cell_of(m.u64_ty);
+    let one = m.b.u64_lit(1);
+    let full = m.init_of(m.u64_ty, one);
+    let p = m.b.cell(2);
+    let content = m.b.val(p);
+    let q = m.b.cell(0);
+    let term = m.b.twin_let(Place::Val(q), cell_ty, full, content);
+    let cx = memory_cx(&mut m);
+    let value = forced(&cx, 2, term);
+    assert!(matches!(
+        stuck_memory(&value),
+        Some(MemoryHead::Val(PlaceValue::Cell(Lvl(0), _)))
+    ));
+}
+
+#[test]
+fn a_twin_parameter_is_the_content_in_the_body() {
+    // function (p: Ptr(u64, heap, whole, a), p_in: 0 Cell(u64)) { p.val }
+    // in the scope [a], where p_in is the twin of `p.val`.
+    let mut m = Memory::new();
+    let alloc = m.b.var(0);
+    let ptr_ty = m.ptr_of(m.u64_ty, m.heap, alloc);
+    let p = m.b.binder(Mark::Many, "p", ptr_ty);
+    let cell_ty = m.cell_of(m.u64_ty);
+    let p_place = m.b.cell(0);
+    let p_in = m.b.twin("p_in", cell_ty, Place::Val(p_place));
+    let p_body = m.b.cell(1);
+    let body = m.b.val(p_body);
+    let function = m.b.lam(&[p, p_in], body);
+    let three = m.b.u64_lit(3);
+    let full = m.init_of(m.u64_ty, three);
+    let address = m.b.u64_lit(64);
+    let call = m.b.app(function, &[address, full]);
+    let cx = memory_cx(&mut m);
+    let value = forced(&cx, 1, call);
+    assert!(matches!(inside_init(&m, &value), Some(Value::U64(3))));
+}
+
+#[test]
+fn a_read_of_a_full_twin_is_the_value_inside() {
+    let mut m = Memory::new();
+    let cell_ty = m.cell_of(m.u64_ty);
+    let seven = m.b.u64_lit(7);
+    let full = m.init_of(m.u64_ty, seven);
+    let p = m.b.cell(1);
+    let content = m.b.val_place(p);
+    let read = m.b.read(content);
+    let p_before = m.b.cell(0);
+    let term = m.b.twin_let(Place::Val(p_before), cell_ty, full, read);
+    let cx = memory_cx(&mut m);
+    assert!(matches!(forced(&cx, 1, term), Value::U64(7)));
+}
+
+#[test]
+fn a_read_of_an_empty_twin_is_stuck() {
+    let mut m = Memory::new();
+    let cell_ty = m.cell_of(m.u64_ty);
+    let empty = m.uninit_of(m.u64_ty);
+    let p = m.b.cell(1);
+    let content = m.b.val_place(p);
+    let read = m.b.read(content);
+    let p_before = m.b.cell(0);
+    let term = m.b.twin_let(Place::Val(p_before), cell_ty, empty, read);
+    let cx = memory_cx(&mut m);
+    assert!(matches!(
+        stuck_memory(&forced(&cx, 1, term)),
+        Some(MemoryHead::Read(PlaceValue::Val(_)))
+    ));
+}
+
+#[test]
+fn a_read_of_an_array_cell_reads_the_twin_of_the_array() {
+    // In the scope [p]: `p.val` bound to `[.Init(1), .Init(2)]`, then `p[1]`.
+    let mut m = Memory::new();
+    let cell_ty = m.cell_of(m.u64_ty);
+    let content_ty = m.list_of(cell_ty);
+    let one = m.b.u64_lit(1);
+    let first = m.init_of(m.u64_ty, one);
+    let two = m.b.u64_lit(2);
+    let second = m.init_of(m.u64_ty, two);
+    let cells = m.list_ctors(cell_ty, &[first, second]);
+    let p = m.b.cell(1);
+    let array = m.b.val_place(p);
+    let index = m.b.nat_lit(1);
+    let at = m.b.index_place(array, index);
+    let read = m.b.read(at);
+    let p_before = m.b.cell(0);
+    let term = m.b.twin_let(Place::Val(p_before), content_ty, cells, read);
+    let cx = memory_cx(&mut m);
+    assert!(matches!(forced(&cx, 1, term), Value::U64(2)));
+}
+
+#[test]
+fn a_write_and_a_lend_are_stuck_and_written_back() {
+    let mut m = Memory::new();
+    let p = m.b.cell(0);
+    let content = m.b.val_place(p);
+    let five = m.b.u64_lit(5);
+    let write = m.b.write(content, five);
+    let lend = m.b.lend(LendKind::Mut, content);
+    let mut cx = memory_cx(&mut m);
+    let written = forced(&cx, 1, write);
+    assert!(matches!(
+        stuck_memory(&written),
+        Some(MemoryHead::Write(_, Value::U64(5)))
+    ));
+    let lent = forced(&cx, 1, lend);
+    assert!(matches!(
+        stuck_memory(&lent),
+        Some(MemoryHead::Lend(LendKind::Mut, _))
+    ));
+    let back = ok(quote(&mut cx, Lvl(1), &written, QuoteMode::Folded));
+    assert!(matches!(cx.store().term(back), Some(Term::Write(..))));
+    let back = ok(quote(&mut cx, Lvl(1), &lent, QuoteMode::Folded));
+    assert!(matches!(
+        cx.store().term(back),
+        Some(Term::Lend(LendKind::Mut, _))
+    ));
+}
+
+#[test]
+fn a_list_literal_is_the_list_of_the_prelude() {
+    let mut m = Memory::new();
+    let one = m.b.u64_lit(1);
+    let two = m.b.u64_lit(2);
+    let literal = m.b.list(m.u64_ty, &[one, two]);
+    let cx = memory_cx(&mut m);
+    let value = forced(&cx, 0, literal);
+    let Value::Ctor(first, outer) = &value else {
+        panic!("a list literal is no constructor");
+    };
+    assert_eq!(*first, m.cons);
+    assert!(matches!(outer.get(1), Some(Value::U64(1))));
+    let Some(Value::Ctor(second, inner)) = outer.get(2) else {
+        panic!("the tail is no constructor");
+    };
+    assert_eq!(*second, m.cons);
+    assert!(matches!(inner.get(1), Some(Value::U64(2))));
+    assert!(matches!(inner.get(2), Some(Value::Ctor(id, _)) if *id == m.nil));
+}
+
+#[test]
+fn a_repeat_literal_is_replicate() {
+    let mut m = Memory::new();
+    let nine = m.b.u64_lit(9);
+    let three = m.b.nat_lit(3);
+    let literal = m.b.repeat(m.u64_ty, nine, three);
+    let cx = memory_cx(&mut m);
+    let value = forced(&cx, 0, literal);
+    let Value::Rigid(Head::Global(id), spine) = &value else {
+        panic!("`replicate` is an extern here, so its call stays");
+    };
+    assert_eq!(*id, m.replicate);
+    let [Elim::App(args)] = spine.as_slice() else {
+        panic!("one call of `replicate`");
+    };
+    assert!(matches!(args.get(1), Some(Value::Nat(count)) if *count == big(3)));
+    assert!(matches!(args.get(2), Some(Value::U64(9))));
+}
+
+#[test]
+fn a_const_is_its_value_form() {
+    let mut m = Memory::new();
+    let written = m.b.u64_lit(2);
+    let value_form = m.b.u64_lit(5);
+    let term = m.b.const_of(written, value_form);
+    let cx = memory_cx(&mut m);
+    assert!(matches!(forced(&cx, 0, term), Value::U64(5)));
+}
+
+/// The class of a type under one variable of type `Place`.
+fn class_under_a_place(cx: &Cx, m: &Memory, ty: TermId) -> Class4 {
+    let place = ok(eval(cx, &Env::empty(), m.place_ty));
+    let value = ok(eval(cx, &context(1), ty));
+    ok(class_of(cx, Locals::Types(&[place]), &value))
+}
+
+#[test]
+fn the_class_of_each_memory_type() {
+    let mut m = Memory::new();
+    let three = m.b.nat_lit(3);
+    let none = m.b.nat_lit(0);
+    let u64_array = m.b.array(m.u64_ty, three);
+    let heap_array = m.b.array(m.heap_ty, three);
+    let empty_heap_array = m.b.array(m.heap_ty, none);
+    let cell = m.b.abstract_place(0);
+    let reader = m.b.ref_ty(m.heap_ty, cell);
+    let owner = m.b.mut_ty(m.heap_ty, cell);
+    let alloc = m.b.var(0);
+    let into_static = m.ptr_of(m.u64_ty, m.static_region, alloc);
+    let into_heap = m.ptr_of(m.u64_ty, m.heap, alloc);
+    let string = m.b.global(m.str_type);
+    let proof = m.b.sort_of(SortClass::Zero);
+    let x = m.b.binder(Mark::Many, "x", m.u64_ty);
+    let writes = m.b.pi_of(&[x], proof, PiClass::Runs);
+    let cx = memory_cx(&mut m);
+    let class = |ty| class_under_a_place(&cx, &m, ty);
+    assert_eq!(class(u64_array), Class4::Many);
+    assert_eq!(class(heap_array), Class4::One);
+    assert_eq!(class(empty_heap_array), Class4::Many);
+    assert_eq!(class(reader), Class4::Many);
+    assert_eq!(class(owner), Class4::One);
+    assert_eq!(class(into_static), Class4::Many);
+    assert_eq!(class(into_heap), Class4::One);
+    assert_eq!(class(string), Class4::Many);
+    assert_eq!(class(writes), Class4::Many);
+}
+
+#[test]
+fn a_term_stays_sixteen_bytes_with_the_memory_terms() {
+    assert_eq!(size_of::<Term>(), 16);
+    assert!(size_of::<Place>() <= size_of::<Term>());
 }

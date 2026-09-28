@@ -173,10 +173,35 @@ pub struct Builtins {
     pub cell_perm: Option<GlobalId>,
     /// `CellState` of `memory.lus`, the state of a cell (`lang.md` 2.10).
     pub cell_state: Option<TypeConId>,
-    /// The constructor of an empty cell, of `CellState`.
+    /// `.Uninit`, the constructor of an empty cell, of `Cell`.
     pub uninit: Option<CtorId>,
-    /// The constructor of a full cell, of `CellState`.
+    /// `.Init`, the constructor of a full cell, of `Cell`. A value where a
+    /// `Cell` is expected is its `.Init`.
     pub init: Option<CtorId>,
+    /// `List` of the prelude, what `[a, b]` is in an erased position.
+    pub list: Option<TypeConId>,
+    /// Its `Nil` constructor.
+    pub nil: Option<CtorId>,
+    /// Its `Cons` constructor.
+    pub cons: Option<CtorId>,
+    /// `cell_at` of the prelude, which reads one cell of the content of an
+    /// array.
+    pub cell_at: Option<GlobalId>,
+    /// `update` of the prelude, which writes one cell of the content of an
+    /// array.
+    pub update: Option<GlobalId>,
+    /// `take` of the prelude, the content of the left piece of a `split`.
+    pub take: Option<GlobalId>,
+    /// `drop` of the prelude, the content of the right piece of a `split`.
+    pub drop: Option<GlobalId>,
+    /// `append` of the prelude, the content of what `join` gives.
+    pub append: Option<GlobalId>,
+    /// `replicate` of the prelude, what `[e; n]` is.
+    pub replicate: Option<GlobalId>,
+    /// `set_nth` of the prelude.
+    pub set_nth: Option<GlobalId>,
+    /// `length` of the prelude, the length of a content.
+    pub length: Option<GlobalId>,
     /// `ArrayPerm` of `memory.lus`, a declared type former: a permission
     /// with no paths.
     pub array_perm: Option<GlobalId>,

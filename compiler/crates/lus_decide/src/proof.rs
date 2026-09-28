@@ -578,6 +578,17 @@ fn mentions(cx: &Cx, term: TermId, ix: u32, rec: u32) -> Result<bool, CoreError>
     let node = cx.store().term(term).ok_or(CoreError::BadId)?;
     match node {
         Term::Var(found) => Ok(found.0 == ix),
+        // The memory terms of `lang.md` 2.10 and `const` are not read here yet.
+        Term::Array(..)
+        | Term::Ref(..)
+        | Term::Mut(..)
+        | Term::Lend(..)
+        | Term::Read(_)
+        | Term::Write(..)
+        | Term::Val(_)
+        | Term::List(..)
+        | Term::Repeat(..)
+        | Term::Const(..) => Err(CoreError::Malformed),
         // The goal of a decided hole is closed (`lang.md` 3.1), so it mentions
         // nothing of the scope it stands in.
         Term::Global(_)

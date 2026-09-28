@@ -301,6 +301,57 @@ impl TermStore {
         self.places.get(id.index() as usize).copied()
     }
 
+    /// The terms a place holds: the index of each array cell on its path,
+    /// the outermost first. A place the store does not hold, or one nested
+    /// deeper than the store has places, gives what was found up to there.
+    pub fn place_terms(&self, id: PlaceId) -> Vec<TermId> {
+        let mut found = Vec::new();
+        let mut current = id;
+        // A place is built on places added before it, so a walk takes at most
+        // as many steps as there are places.
+        for _ in 0..=self.places.len() {
+            match self.place(current) {
+                Some(Place::Val(inner)) | Some(Place::Proj(inner, ..)) => current = inner,
+                Some(Place::Index(inner, index)) => {
+                    found.push(index);
+                    current = inner;
+                }
+                Some(Place::Cell(_)) | Some(Place::Abstract(_)) | None => break,
+            }
+        }
+        found.reverse();
+        found
+    }
+
+    /// The terms a memory term or a `Const` holds, a place's indices among
+    /// them, in the order they are written; `None` for any other term. None
+    /// of these binds a variable, so a walk over terms reads their parts here
+    /// with nothing to shift.
+    pub fn flat_parts(&self, term: Term) -> Option<Vec<TermId>> {
+        Some(match term {
+            Term::Const(written, value) => vec![written, value],
+            Term::Array(elem, len) => vec![elem, len],
+            Term::Ref(ty, place) | Term::Mut(ty, place) => {
+                let mut found = vec![ty];
+                found.extend(self.place_terms(place));
+                found
+            }
+            Term::Lend(_, place) | Term::Read(place) | Term::Val(place) => self.place_terms(place),
+            Term::Write(place, value) => {
+                let mut found = self.place_terms(place);
+                found.push(value);
+                found
+            }
+            Term::List(elem, items) => {
+                let mut found = vec![elem];
+                found.extend_from_slice(self.terms(items));
+                found
+            }
+            Term::Repeat(elem, item, count) => vec![elem, item, count],
+            _ => return None,
+        })
+    }
+
     // ---- literals ----------------------------------------------------------
 
     /// Adds a closed natural number. Equal numbers are not shared: closed

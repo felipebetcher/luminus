@@ -347,6 +347,17 @@ impl<'a> Walk<'a> {
         let node = self.cx.store().term(term).ok_or(CoreError::BadId)?;
         let origin = self.origin_of(term);
         match node {
+            // The memory terms of `lang.md` 2.10 and `const` are not checked here yet.
+            Term::Array(..)
+            | Term::Ref(..)
+            | Term::Mut(..)
+            | Term::Lend(..)
+            | Term::Read(_)
+            | Term::Write(..)
+            | Term::Val(_)
+            | Term::List(..)
+            | Term::Repeat(..)
+            | Term::Const(..) => Err(CoreError::Malformed),
             Term::Var(_) | Term::Proj(_, _, _) => {
                 self.use_path(term, scale, next)?;
                 Ok(Flow::Normal)

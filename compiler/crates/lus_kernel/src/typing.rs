@@ -209,6 +209,17 @@ fn type_of_term(
         return Err(kernel.refuse(at, Why::Malformed));
     };
     match node {
+        // The memory terms of `lang.md` 2.10 and `const` are not checked here yet.
+        Term::Array(..)
+        | Term::Ref(..)
+        | Term::Mut(..)
+        | Term::Lend(..)
+        | Term::Read(_)
+        | Term::Write(..)
+        | Term::Val(_)
+        | Term::List(..)
+        | Term::Repeat(..)
+        | Term::Const(..) => Err(kernel.refuse(at, Why::NotBuilt)),
         Term::Var(ix) => match cx.at_index(ix) {
             Some(local) => Ok(local.ty.clone()),
             None => Err(kernel.refuse(at, Why::Malformed)),
@@ -1090,6 +1101,19 @@ fn mentions_term(
         Ok(Some(u32::try_from(list.len()).unwrap_or(u32::MAX)))
     };
     let found = match node {
+        // The memory terms of `lang.md` 2.10 and `const` are not checked here yet.
+        Term::Array(..)
+        | Term::Ref(..)
+        | Term::Mut(..)
+        | Term::Lend(..)
+        | Term::Read(_)
+        | Term::Write(..)
+        | Term::Val(_)
+        | Term::List(..)
+        | Term::Repeat(..)
+        | Term::Const(..) => {
+            return Err(kernel.refuse_at(term, Why::NotBuilt));
+        }
         Term::Var(ix) => ix.0 >= depth && ix.0 - depth < count,
         Term::Global(_)
         | Term::TypeCon(_)

@@ -126,6 +126,10 @@ impl Rename {
         }
         let next = rec.saturating_add(1);
         match value {
+            // The memory terms of `lang.md` 2.10 are not renamed yet.
+            Value::Array(_) | Value::Lent(..) | Value::Rigid(Head::Memory(_), _) => {
+                Err(CoreError::Malformed.into())
+            }
             Value::Rigid(Head::Var(level), spine) => self.variable(cx, depth, *level, spine, next),
             Value::Rigid(Head::Global(id), spine) => {
                 let base = add(cx, Term::Global(*id));

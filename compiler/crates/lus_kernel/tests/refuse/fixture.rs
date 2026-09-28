@@ -830,6 +830,16 @@ fn shift_from(b: &mut Builder, term: TermId, by: u32, cutoff: u32) -> TermId {
     let origin = b.store.origin(term).unwrap_or(Origin::CHECKER);
     let made = match node {
         Term::Var(ix) if ix.0 >= cutoff => Term::Var(Ix(ix.0 + by)),
+        Term::Array(..)
+        | Term::Ref(..)
+        | Term::Mut(..)
+        | Term::Lend(..)
+        | Term::Read(_)
+        | Term::Write(..)
+        | Term::Val(_)
+        | Term::List(..)
+        | Term::Repeat(..)
+        | Term::Const(..) => panic!("no fixture shifts a memory term or a const yet"),
         Term::Var(_)
         | Term::Global(_)
         | Term::TypeCon(_)
