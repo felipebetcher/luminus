@@ -897,6 +897,41 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.memory", "CellPerm", Builtin::Global(id)) => builtins.cell_perm = Some(id),
         ("std.memory", "CellState", Builtin::Type(id)) => builtins.cell_state = Some(id),
         ("std.memory", "ArrayPerm", Builtin::Global(id)) => builtins.array_perm = Some(id),
+        // The decision a split on an index is a `match` on, and the lemmas
+        // the steps of the contents are (`lang.md` 3.1).
+        ("std.prelude", "eq_nat", Builtin::Global(id)) => builtins.eq_nat = Some(id),
+        ("std.prelude", "cell_at_update_same", Builtin::Global(id)) => {
+            builtins.cell_at_update_same = Some(id);
+        }
+        ("std.prelude", "cell_at_update_other", Builtin::Global(id)) => {
+            builtins.cell_at_update_other = Some(id);
+        }
+        ("std.prelude", "cell_at_append_left", Builtin::Global(id)) => {
+            builtins.cell_at_append_left = Some(id);
+        }
+        ("std.prelude", "cell_at_append_right", Builtin::Global(id)) => {
+            builtins.cell_at_append_right = Some(id);
+        }
+        ("std.prelude", "cell_at_replicate", Builtin::Global(id)) => {
+            builtins.cell_at_replicate = Some(id);
+        }
+        ("std.prelude", "cell_at_cells", Builtin::Global(id)) => builtins.cell_at_cells = Some(id),
+        ("std.prelude", "cell_at_take", Builtin::Global(id)) => builtins.cell_at_take = Some(id),
+        ("std.prelude", "cell_at_drop", Builtin::Global(id)) => builtins.cell_at_drop = Some(id),
+        ("std.prelude", "length_update", Builtin::Global(id)) => builtins.length_update = Some(id),
+        ("std.prelude", "length_append", Builtin::Global(id)) => builtins.length_append = Some(id),
+        ("std.prelude", "length_take", Builtin::Global(id)) => builtins.length_take = Some(id),
+        ("std.prelude", "length_drop", Builtin::Global(id)) => builtins.length_drop = Some(id),
+        ("std.prelude", "length_cells", Builtin::Global(id)) => builtins.length_cells = Some(id),
+        ("std.prelude", "length_replicate", Builtin::Global(id)) => {
+            builtins.length_replicate = Some(id);
+        }
+        ("std.prelude", "length_set_nth", Builtin::Global(id)) => {
+            builtins.length_set_nth = Some(id);
+        }
+        ("std.prelude", "set_nth_append", Builtin::Global(id)) => {
+            builtins.set_nth_append = Some(id);
+        }
         _ => {}
     }
     if module == "std.machine"

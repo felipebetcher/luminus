@@ -81,6 +81,8 @@ struct Sig {
     cells: GlobalId,
     cell_at: GlobalId,
     update: GlobalId,
+    dec: TypeConId,
+    eq_nat: GlobalId,
 }
 
 impl Sig {
@@ -166,14 +168,14 @@ impl Sig {
         let sort = b.sort();
         let t_param = b.erased("T", sort);
         let list = b.declare_type("List", &[t_param], &[]);
-        b.declare_ctor(list, "Nil", &[], &[]);
+        let nil = b.declare_ctor(list, "Nil", &[], &[]);
         let t_var = b.var(0);
         let head = b.binder(Mark::Many, "head", t_var);
         let list_head = b.type_con(list);
         let t_var = b.var(1);
         let list_t = b.app(list_head, &[t_var]);
         let tail = b.binder(Mark::Many, "tail", list_t);
-        b.declare_ctor(list, "Cons", &[head, tail], &[]);
+        let cons = b.declare_ctor(list, "Cons", &[head, tail], &[]);
         let sort = b.sort();
         let t_param = b.erased("T", sort);
         let cell = b.declare_type("Cell", &[t_param], &[]);
@@ -205,6 +207,8 @@ impl Sig {
             cells: GlobalId::new(0),
             cell_at: GlobalId::new(0),
             update: GlobalId::new(0),
+            dec: nat,
+            eq_nat: GlobalId::new(0),
         };
         let natt = || T(nat, vec![]);
         s.add = s.declare("add", pi(&[("a", natt()), ("b", natt())], natt()));
@@ -221,6 +225,18 @@ impl Sig {
             pi(&[("proof", V("P"))], T(empty, vec![])),
         ));
         s.not = s.b.define("Not", not_ty, not_body);
+        // Dec(P) { Yes(proof: P), No(refutation: Not(P)) }
+        let sort = s.b.sort();
+        let p_param = s.b.erased("P", sort);
+        s.dec = s.b.declare_type("Dec", &[p_param], &[]);
+        let p_var = s.b.var(0);
+        let proof = s.b.binder(Mark::Erased, "proof", p_var);
+        s.b.declare_ctor(s.dec, "Yes", &[proof], &[]);
+        let not_head = s.b.global(s.not);
+        let p_var = s.b.var(0);
+        let not_p = s.b.app(not_head, &[p_var]);
+        let refutation = s.b.binder(Mark::Erased, "refutation", not_p);
+        s.b.declare_ctor(s.dec, "No", &[refutation], &[]);
         let eqt = |t: E, a: E, b: E| T(eq, vec![t, a, b]);
         let sym = s.declare(
             "sym",
@@ -276,6 +292,14 @@ impl Sig {
             s.b.pi(&made, result)
         };
         let cong = s.b.declare("cong", cong_ty);
+        let dec = s.dec;
+        s.eq_nat = s.declare(
+            "eq_nat",
+            pi(
+                &[("a", natt()), ("b", natt())],
+                T(dec, vec![eqt(natt(), V("a"), V("b"))]),
+            ),
+        );
 
         let listt = |t: E| T(list, vec![t]);
         let cellt = |t: E| T(cell, vec![t]);
@@ -383,10 +407,25 @@ impl Sig {
         builtins.cong = Some(cong);
         builtins.cell = Some(cell);
         builtins.cells = Some(s.cells);
+        builtins.uninit = Some(uninit);
+        builtins.init = Some(init);
+        builtins.list = Some(list);
+        builtins.nil = Some(nil);
+        builtins.cons = Some(cons);
+        builtins.cell_at = Some(s.cell_at);
+        builtins.update = Some(s.update);
+        builtins.append = Some(s.append);
+        builtins.replicate = Some(s.replicate);
+        builtins.take = Some(s.take);
+        builtins.drop = Some(s.drop);
+        builtins.length = Some(s.length);
+        builtins.set_nth = Some(s.set_nth);
+        builtins.eq_nat = Some(s.eq_nat);
         s
     }
 
-    /// The sixteen lemmas, with the types the prelude gives them.
+    /// The sixteen lemmas, with the types the prelude gives them, each set
+    /// as the builtin of its name.
     fn lemmas(&mut self) {
         let (nat, le, eq, list, cell) = (self.nat, self.le, self.eq, self.list, self.cell);
         let (lt, not, length, add, sub) = (self.lt, self.not, self.length, self.add, self.sub);
@@ -631,8 +670,31 @@ impl Sig {
                 ),
             ),
         ];
+        let mut ids = Vec::new();
         for (name, binders, result) in lemmas {
-            self.declare(name, pi(&binders, result));
+            ids.push(self.declare(name, pi(&binders, result)));
+        }
+        let builtins = self.b.signature.builtins_mut();
+        let slots: [&mut Option<GlobalId>; 16] = [
+            &mut builtins.cell_at_update_same,
+            &mut builtins.cell_at_update_other,
+            &mut builtins.cell_at_append_left,
+            &mut builtins.cell_at_append_right,
+            &mut builtins.cell_at_replicate,
+            &mut builtins.cell_at_cells,
+            &mut builtins.cell_at_take,
+            &mut builtins.cell_at_drop,
+            &mut builtins.length_update,
+            &mut builtins.length_append,
+            &mut builtins.length_take,
+            &mut builtins.length_drop,
+            &mut builtins.length_cells,
+            &mut builtins.length_replicate,
+            &mut builtins.length_set_nth,
+            &mut builtins.set_nth_append,
+        ];
+        for (slot, id) in slots.into_iter().zip(ids) {
+            *slot = Some(id);
         }
     }
 }
@@ -662,8 +724,8 @@ impl Fx {
         }
         let levels = s.b.level_graph();
         let cx = s.b.take_cx();
-        let names = CellNames::from_signature(cx.signature(), &|name| s.b.text(name))
-            .unwrap_or_else(|| panic!("the names of the steps are not all declared"));
+        let names = CellNames::from_builtins(cx.signature().builtins())
+            .unwrap_or_else(|| panic!("the names of the steps are not all set"));
         let mut locals = Locals::new();
         for ty in &types {
             let value = ok(eval(&cx, locals.env(), *ty));
@@ -884,6 +946,7 @@ struct W {
     update: GlobalId,
     add: GlobalId,
     sub: GlobalId,
+    eq_nat: GlobalId,
 }
 
 impl W {
@@ -909,6 +972,7 @@ impl W {
             update: s.update,
             add: s.add,
             sub: s.sub,
+            eq_nat: s.eq_nat,
         }
     }
     fn nat(&self) -> E {
@@ -1003,6 +1067,7 @@ fn every_name_of_the_steps_is_read_from_the_signature() {
     assert_eq!(fx.names.init, w.init);
     assert_eq!(fx.names.uninit, w.uninit);
     assert_eq!(fx.names.list, w.list);
+    assert_eq!(fx.names.eq_nat, w.eq_nat);
     for lemma in Lemma::ALL {
         let id = fx.names.lemma(lemma);
         let decl = fx.cx.signature().global(id).map(|decl| decl.name);
@@ -1014,7 +1079,10 @@ fn every_name_of_the_steps_is_read_from_the_signature() {
 #[test]
 fn a_signature_without_the_lemmas_gives_no_names() {
     let b = Builder::new();
-    assert!(CellNames::from_signature(&b.signature, &|name| b.text(name)).is_none());
+    assert!(CellNames::from_builtins(b.signature.builtins()).is_none());
+    let (mut s, _) = start();
+    s.b.signature.builtins_mut().length_drop = None;
+    assert!(CellNames::from_builtins(s.b.signature.builtins()).is_none());
 }
 
 // ---- a read over a write ------------------------------------------------------------
@@ -1199,7 +1267,7 @@ fn a_swap_of_two_cells_is_full_at_both_by_a_split() {
     let read_i = fx.value(&w.at(swapped.clone(), V("i")));
     let init = w.init;
     let answer = fx.scoped(|cx, scope| reach(cx, scope, &read_i, init));
-    let Reach::Holds(tree) = answer else {
+    let Reach::Holds { tree, .. } = answer else {
         panic!("the swap is not full at i: {answer:?}");
     };
     let Tree::Split { same, other, .. } = &tree else {
@@ -1216,7 +1284,11 @@ fn a_swap_of_two_cells_is_full_at_both_by_a_split() {
 
     let read_j = fx.value(&w.at(swapped, V("j")));
     let answer = fx.scoped(|cx, scope| reach(cx, scope, &read_j, init));
-    let Reach::Holds(Tree::Leaf { normal, .. }) = answer else {
+    let Reach::Holds {
+        tree: Tree::Leaf { normal, .. },
+        ..
+    } = answer
+    else {
         panic!("a[j] is read without a split: {answer:?}");
     };
     assert!(fx.same(&normal.term, &a));
@@ -1413,9 +1485,11 @@ fn get_after_set_at_another_index_reads_the_item() {
             Rule::Lemma(Lemma::CellAtCells),
         ]
     );
+    // The printer hides `.Init` (`lang.md` 2.10), so the head is read off
+    // the value.
     let shown = fx.show(&normal.term);
     assert!(
-        shown.starts_with("Init(") && shown.contains("nth("),
+        matches!(normal.term, Value::Ctor(id, _) if id == w.init) && shown.starts_with("nth("),
         "{shown}"
     );
     fx.steps_typed(&normal);
@@ -1694,7 +1768,7 @@ fn splits_of(tree: &Tree) -> u32 {
 fn eight_splits_are_allowed() {
     let (mut fx, read, init) = many_writes(MAX_SPLITS as usize);
     let answer = fx.scoped(|cx, scope| reach(cx, scope, &read, init));
-    let Reach::Holds(tree) = answer else {
+    let Reach::Holds { tree, .. } = answer else {
         panic!("eight splits are refused: {answer:?}");
     };
     assert_eq!(splits_of(&tree), MAX_SPLITS);
@@ -1785,4 +1859,317 @@ fn a_proof_is_not_taken_for_another_equation() {
     if let Some(proof) = proof {
         fx.typed(proof, &normal.from, &v);
     }
+}
+
+// ---- the proof of a split -----------------------------------------------------------------
+
+/// `.Init(v)` as a value of the test, for a value `v` of the scope.
+fn init_of(fx: &mut Fx, w: &W, v: &Value) -> Value {
+    let t = fx.value(&V("T"));
+    let d = fx.locals.depth();
+    let head = fx
+        .cx
+        .store_mut()
+        .add(lus_core::term::Term::Ctor(w.init), Origin::CHECKER);
+    let args = [
+        ok(quote(&mut fx.cx, d, &t, QuoteMode::Folded)),
+        ok(quote(&mut fx.cx, d, v, QuoteMode::Folded)),
+    ];
+    let range = fx.cx.store_mut().add_terms(&args);
+    let term = fx
+        .cx
+        .store_mut()
+        .add(lus_core::term::Term::App(head, range), Origin::CHECKER);
+    ok(eval(&fx.cx, fx.locals.env(), term))
+}
+
+fn is_match(fx: &Fx, proof: TermId) -> bool {
+    matches!(
+        fx.cx.store().term(proof),
+        Some(lus_core::term::Term::Match(_))
+    )
+}
+
+#[test]
+fn a_split_whose_sides_agree_has_one_proof_typed_by_the_core() {
+    let (s, w) = start();
+    let mut fx = Fx::with(
+        s,
+        &[
+            ("T", Sort, false),
+            ("c", w.cells_ty(), false),
+            ("i", w.nat(), false),
+            ("j", w.nat(), false),
+            ("a", V("T"), false),
+            ("hi", w.lt(V("i"), w.length(w.cell(V("T")), V("c"))), true),
+        ],
+    );
+    // a[i] = a; a[j] = a; then a[i] is `a` whether or not `i` is `j`.
+    let twice = w.update(
+        w.update(V("c"), V("i"), w.init(V("a"))),
+        V("j"),
+        w.init(V("a")),
+    );
+    let read = fx.value(&w.at(twice, V("i")));
+    let init = w.init;
+    let answer = fx.scoped(|cx, scope| reach(cx, scope, &read, init));
+    let Reach::Holds {
+        tree,
+        joined: Some(joined),
+    } = answer
+    else {
+        panic!("the two sides do not join: {answer:?}");
+    };
+    assert_eq!(splits_of(&tree), 1);
+    let init_a = fx.value(&w.init(V("a")));
+    assert!(fx.same(&joined.term, &init_a), "{}", fx.show(&joined.term));
+    assert!(is_match(&fx, joined.proof));
+    fx.typed(joined.proof, &read, &init_a);
+
+    let got = fx.scoped(|cx, scope| full_cell(cx, scope, &read));
+    let Some((value, proof)) = got else {
+        panic!("the cell is not full");
+    };
+    let a = fx.value(&V("a"));
+    assert!(fx.same(&value, &a));
+    fx.typed(proof, &read, &init_a);
+}
+
+#[test]
+fn a_split_whose_sides_differ_has_no_single_value() {
+    let (s, w) = start();
+    let mut fx = Fx::with(
+        s,
+        &[
+            ("T", Sort, false),
+            ("c", w.cells_ty(), false),
+            ("i", w.nat(), false),
+            ("j", w.nat(), false),
+            ("a", V("T"), false),
+            ("b", V("T"), false),
+            ("hi", w.lt(V("i"), w.length(w.cell(V("T")), V("c"))), true),
+        ],
+    );
+    let swapped = w.update(
+        w.update(V("c"), V("i"), w.init(V("b"))),
+        V("j"),
+        w.init(V("a")),
+    );
+    let read = fx.value(&w.at(swapped, V("i")));
+    let init = w.init;
+    let answer = fx.scoped(|cx, scope| reach(cx, scope, &read, init));
+    let Reach::Holds { joined, .. } = answer else {
+        panic!("a side is not full: {answer:?}");
+    };
+    assert!(joined.is_none());
+    let got = fx.scoped(|cx, scope| full_cell(cx, scope, &read));
+    assert!(got.is_none());
+}
+
+#[test]
+fn a_read_after_a_swap_at_an_index_undecided_against_both() {
+    let (s, w) = start();
+    let len = w.length(V("T"), V("items"));
+    let mut fx = Fx::with(
+        s,
+        &[
+            ("T", Sort, false),
+            ("items", w.list(V("T")), false),
+            ("i", w.nat(), false),
+            ("j", w.nat(), false),
+            ("k", w.nat(), false),
+            ("a", V("T"), false),
+            ("b", V("T"), false),
+            ("hk", w.lt(V("k"), len), true),
+        ],
+    );
+    // a[i] and a[j] swapped, holding `b` and `a`; a[k] is one of the two or
+    // what it was, and each side is full with a value of its own.
+    let swapped = w.update(
+        w.update(w.cells(V("items")), V("i"), w.init(V("b"))),
+        V("j"),
+        w.init(V("a")),
+    );
+    let read = fx.value(&w.at(swapped.clone(), V("k")));
+    let init = w.init;
+    let answer = fx.scoped(|cx, scope| reach(cx, scope, &read, init));
+    let Reach::Holds { tree, joined } = answer else {
+        panic!("a side is not full: {answer:?}");
+    };
+    assert_eq!(splits_of(&tree), 2);
+    assert!(joined.is_none());
+    assert_eq!(leaves_typed(&mut fx, &w, &tree), 3);
+    let (content, k) = (fx.value(&swapped), fx.value(&V("k")));
+    let got = fx.scoped(|cx, scope| full(cx, scope, &content, &k));
+    assert!(got.is_none(), "a read with three values is full");
+}
+
+#[test]
+fn a_swap_of_equal_cells_read_at_an_undecided_index_is_full() {
+    let (s, w) = start();
+    let mut fx = Fx::with(
+        s,
+        &[
+            ("T", Sort, false),
+            ("n", w.nat(), false),
+            ("i", w.nat(), false),
+            ("j", w.nat(), false),
+            ("k", w.nat(), false),
+            ("a", V("T"), false),
+            ("hi", w.lt(V("i"), V("n")), true),
+            ("hk", w.lt(V("k"), V("n")), true),
+        ],
+    );
+    let content = w.update(
+        w.update(w.replicate(V("n"), w.init(V("a"))), V("i"), w.init(V("a"))),
+        V("j"),
+        w.init(V("a")),
+    );
+    let read = fx.value(&w.at(content.clone(), V("k")));
+    let (content, k) = (fx.value(&content), fx.value(&V("k")));
+    let got = fx.scoped(|cx, scope| full(cx, scope, &content, &k));
+    let Some((value, proof)) = got else {
+        panic!("the cell is not full");
+    };
+    let a = fx.value(&V("a"));
+    assert!(fx.same(&value, &a), "{}", fx.show(&value));
+    assert!(is_match(&fx, proof));
+    let init_a = fx.value(&w.init(V("a")));
+    fx.typed(proof, &read, &init_a);
+}
+
+#[test]
+fn a_value_read_and_written_at_an_undecided_index_is_read_again() {
+    // x = a[k]; a[i] = x; a[k] is x on both sides of `i == k`: the bound of
+    // the read under `i != k` is decided without the split, so it is the
+    // bound of the first read.
+    let (s, w) = start();
+    let len = || w.length(V("T"), V("items"));
+    let mut fx = Fx::with(
+        s,
+        &[
+            ("T", Sort, false),
+            ("items", w.list(V("T")), false),
+            ("k", w.nat(), false),
+            ("hk", w.lt(V("k"), len()), true),
+            ("i", w.nat(), false),
+            ("hi", w.lt(V("i"), len()), true),
+        ],
+    );
+    let (parent, k) = (fx.value(&w.cells(V("items"))), fx.value(&V("k")));
+    let first = fx.scoped(|cx, scope| full(cx, scope, &parent, &k));
+    let Some((x, _)) = first else {
+        panic!("a[k] is not full");
+    };
+    let init_x = init_of(&mut fx, &w, &x);
+    let written = {
+        let d = fx.locals.depth();
+        let cell = ok(quote(&mut fx.cx, d, &init_x, QuoteMode::Folded));
+        let (t, c, i) = (
+            fx.term(&V("T")),
+            fx.term(&w.cells(V("items"))),
+            fx.term(&V("i")),
+        );
+        let head = fx
+            .cx
+            .store_mut()
+            .add(lus_core::term::Term::Global(w.update), Origin::CHECKER);
+        let range = fx.cx.store_mut().add_terms(&[t, c, i, cell]);
+        let term = fx
+            .cx
+            .store_mut()
+            .add(lus_core::term::Term::App(head, range), Origin::CHECKER);
+        ok(eval(&fx.cx, fx.locals.env(), term))
+    };
+    let again = fx.scoped(|cx, scope| full(cx, scope, &written, &k));
+    let Some((back, proof)) = again else {
+        panic!("a[k] is not full after the write");
+    };
+    assert!(fx.same(&back, &x), "{}", fx.show(&back));
+    assert!(is_match(&fx, proof));
+    let read = {
+        let d = fx.locals.depth();
+        let content = ok(quote(&mut fx.cx, d, &written, QuoteMode::Folded));
+        let (t, k) = (fx.term(&V("T")), fx.term(&V("k")));
+        let head = fx
+            .cx
+            .store_mut()
+            .add(lus_core::term::Term::Global(w.cell_at), Origin::CHECKER);
+        let range = fx.cx.store_mut().add_terms(&[t, content, k]);
+        let term = fx
+            .cx
+            .store_mut()
+            .add(lus_core::term::Term::App(head, range), Origin::CHECKER);
+        ok(eval(&fx.cx, fx.locals.env(), term))
+    };
+    fx.typed(proof, &read, &init_x);
+}
+
+// ---- the hypotheses in normal form ---------------------------------------------------------
+
+#[test]
+fn full_cell_reads_a_hypothesis_brought_to_normal_form() {
+    let (s, w) = start();
+    let mut fx = Fx::with(
+        s,
+        &[
+            ("T", Sort, false),
+            ("items", w.list(V("T")), false),
+            ("i", w.nat(), false),
+            ("hi", w.lt(V("i"), w.length(V("T"), V("items"))), true),
+            ("x", w.cell(V("T")), false),
+            (
+                "h",
+                w.eq(w.cell(V("T")), V("x"), w.at(w.cells(V("items")), V("i"))),
+                true,
+            ),
+        ],
+    );
+    // `x` is `cell_at(cells(items), i)`, which is full only after a step.
+    let x = fx.value(&V("x"));
+    let got = fx.scoped(|cx, scope| full_cell(cx, scope, &x));
+    let Some((value, proof)) = got else {
+        panic!("the cell the hypothesis states is not full");
+    };
+    assert!(is_nth(&mut fx, &value), "{}", fx.show(&value));
+    let init = init_of(&mut fx, &w, &value);
+    fx.typed(proof, &x, &init);
+}
+
+#[test]
+fn full_cell_reads_a_hypothesis_whose_left_side_takes_a_step() {
+    let (s, w) = start();
+    let mut fx = Fx::with(
+        s,
+        &[
+            ("T", Sort, false),
+            ("c", w.cells_ty(), false),
+            ("i", w.nat(), false),
+            ("hi", w.lt(V("i"), w.length(w.cell(V("T")), V("c"))), true),
+            ("v", w.cell(V("T")), false),
+            ("y", w.cell(V("T")), false),
+            ("a", V("T"), false),
+            (
+                "h",
+                w.eq(
+                    w.cell(V("T")),
+                    w.at(w.update(V("c"), V("i"), V("v")), V("i")),
+                    w.init(V("a")),
+                ),
+                true,
+            ),
+            ("same", w.eq(w.cell(V("T")), V("y"), V("v")), true),
+        ],
+    );
+    // `h` says the cell written is `.Init(a)`; its left side is `v` after a
+    // step, so `y`, which is `v`, is full.
+    let y = fx.value(&V("y"));
+    let got = fx.scoped(|cx, scope| full_cell(cx, scope, &y));
+    let Some((value, proof)) = got else {
+        panic!("the cell is not full");
+    };
+    let a = fx.value(&V("a"));
+    assert!(fx.same(&value, &a), "{}", fx.show(&value));
+    let init_a = fx.value(&w.init(V("a")));
+    fx.typed(proof, &y, &init_a);
 }

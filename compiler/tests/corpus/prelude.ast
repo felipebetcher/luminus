@@ -994,6 +994,173 @@
                                 (name le_pred_both)
                                 (arg
                                   (name has_room))))))))))))))))))
+(def eq_succ
+  (mark 0
+    (function
+      (binder a
+        (type
+          (name Nat)))
+      (binder b
+        (type
+          (name Nat)))
+      (binder known
+        (type
+          (call
+            (name Dec)
+            (arg
+              (call
+                (name Eq)
+                (arg
+                  (name a))
+                (arg
+                  (name b)))))))
+      (result
+        (call
+          (name Dec)
+          (arg
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (path
+                    (name Nat)
+                    Succ)
+                  (arg
+                    (name a))))
+              (arg
+                (call
+                  (path
+                    (name Nat)
+                    Succ)
+                  (arg
+                    (name b))))))))
+      (body
+        (block
+          (tail
+            (match
+              (name known)
+              (branch
+                (ctor Yes
+                  (fields
+                    (field_pat proof
+                      (name same))))
+                (block
+                  (tail
+                    (ctor Yes))))
+              (branch
+                (ctor No
+                  (fields
+                    (field_pat refutation
+                      (name differ))))
+                (block
+                  (tail
+                    (call
+                      (ctor No)
+                      (arg refutation
+                        (lambda
+                          (field_pat
+                            (name same))
+                          (body
+                            (block
+                              (tail
+                                (call
+                                  (name absurd))))))))))))))))))
+(def (pub) eq_nat
+  (mark 0
+    (function
+      (binder a
+        (type
+          (name Nat)))
+      (binder b
+        (type
+          (name Nat)))
+      (result
+        (call
+          (name Dec)
+          (arg
+            (call
+              (name Eq)
+              (arg
+                (name a))
+              (arg
+                (name b))))))
+      (body
+        (block
+          (tail
+            (match
+              (name a)
+              (branch
+                (ctor Zero)
+                (block
+                  (tail
+                    (match
+                      (name b)
+                      (branch
+                        (ctor Zero)
+                        (block
+                          (tail
+                            (call
+                              (ctor Yes)
+                              (arg proof
+                                (ctor Refl))))))
+                      (branch
+                        (ctor Succ
+                          (fields
+                            (field_pat
+                              (name b1))))
+                        (block
+                          (tail
+                            (call
+                              (ctor No)
+                              (arg refutation
+                                (lambda
+                                  (field_pat
+                                    (name same))
+                                  (body
+                                    (block
+                                      (tail
+                                        (call
+                                          (name absurd)))))))))))))))
+              (branch
+                (ctor Succ
+                  (fields
+                    (field_pat
+                      (name a1))))
+                (block
+                  (tail
+                    (match
+                      (name b)
+                      (branch
+                        (ctor Zero)
+                        (block
+                          (tail
+                            (call
+                              (ctor No)
+                              (arg refutation
+                                (lambda
+                                  (field_pat
+                                    (name same))
+                                  (body
+                                    (block
+                                      (tail
+                                        (call
+                                          (name absurd)))))))))))
+                      (branch
+                        (ctor Succ
+                          (fields
+                            (field_pat
+                              (name b1))))
+                        (block
+                          (tail
+                            (call
+                              (name eq_succ)
+                              (arg
+                                (call
+                                  (self_fn)
+                                  (arg a
+                                    (name a1))
+                                  (arg b
+                                    (name b1)))))))))))))))))))
 (def (pub) Acc
   (mark 0
     (type_def

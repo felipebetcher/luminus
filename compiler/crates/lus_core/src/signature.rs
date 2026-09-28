@@ -204,6 +204,42 @@ pub struct Builtins {
     /// `ArrayPerm` of `memory.lus`, a declared type former: a permission
     /// with no paths.
     pub array_perm: Option<GlobalId>,
+    /// `eq_nat` of the prelude, the decision a split on an index of a content
+    /// is a `match` on (`lang.md` 3.1).
+    pub eq_nat: Option<GlobalId>,
+    /// `cell_at_update_same` of the prelude, a step of the contents
+    /// (`lang.md` 3.1).
+    pub cell_at_update_same: Option<GlobalId>,
+    /// `cell_at_update_other` of the prelude, a step of the contents.
+    pub cell_at_update_other: Option<GlobalId>,
+    /// `cell_at_append_left` of the prelude, a step of the contents.
+    pub cell_at_append_left: Option<GlobalId>,
+    /// `cell_at_append_right` of the prelude, a step of the contents.
+    pub cell_at_append_right: Option<GlobalId>,
+    /// `cell_at_replicate` of the prelude, a step of the contents.
+    pub cell_at_replicate: Option<GlobalId>,
+    /// `cell_at_cells` of the prelude, a step of the contents.
+    pub cell_at_cells: Option<GlobalId>,
+    /// `cell_at_take` of the prelude, a step of the contents.
+    pub cell_at_take: Option<GlobalId>,
+    /// `cell_at_drop` of the prelude, a step of the contents.
+    pub cell_at_drop: Option<GlobalId>,
+    /// `length_update` of the prelude, a step of the contents.
+    pub length_update: Option<GlobalId>,
+    /// `length_append` of the prelude, a step of the contents.
+    pub length_append: Option<GlobalId>,
+    /// `length_take` of the prelude, a step of the contents.
+    pub length_take: Option<GlobalId>,
+    /// `length_drop` of the prelude, a step of the contents.
+    pub length_drop: Option<GlobalId>,
+    /// `length_cells` of the prelude, a step of the contents.
+    pub length_cells: Option<GlobalId>,
+    /// `length_replicate` of the prelude, a step of the contents.
+    pub length_replicate: Option<GlobalId>,
+    /// `length_set_nth` of the prelude, a step of the contents.
+    pub length_set_nth: Option<GlobalId>,
+    /// `set_nth_append` of the prelude, a step of the contents.
+    pub set_nth_append: Option<GlobalId>,
 }
 
 /// The proofs the equations of `lang.md` 2.15 put in a `Dec` or a `Result`

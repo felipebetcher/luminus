@@ -28,6 +28,8 @@ std/prelude.lus
   succ_lt_of_lt_lt: erased
   le_of_lt: erased
   sub_succ: erased
+  eq_succ: erased
+  eq_nat: erased
   Acc: erased
   acc_below: erased
   wf_nat: erased

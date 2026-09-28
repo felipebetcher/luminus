@@ -257,6 +257,35 @@ pub sub_succ = function (len: Nat, cap: Nat, has_room: Lt(len, cap))
     }
 };
 
+// A decision about a and b is one about their successors.
+eq_succ = 0 function (a: Nat, b: Nat, known: Dec(Eq(a, b))) -> Dec(Eq(Nat.Succ(a), Nat.Succ(b))) {
+    match known {
+        .Yes(proof = same) { .Yes }
+        .No(refutation = differ) { .No(refutation = function (same) { absurd() }) }
+    }
+};
+
+// Whether two numbers are equal. Recursion is on a; each `absurd()` and each
+// proof left out is decided from the equations of the branches (lang.md 3.1).
+// The steps of the contents split on an equality of two indices with it
+// (lang.md 3.1).
+pub eq_nat = 0 function (a: Nat, b: Nat) -> Dec(Eq(a, b)) {
+    match a {
+        .Zero {
+            match b {
+                .Zero { .Yes(proof = .Refl) }
+                .Succ(b1) { .No(refutation = function (same) { absurd() }) }
+            }
+        }
+        .Succ(a1) {
+            match b {
+                .Zero { .No(refutation = function (same) { absurd() }) }
+                .Succ(b1) { eq_succ(self(a = a1, b = b1)) }
+            }
+        }
+    }
+};
+
 // ---- Termination -----------------------------------------------------------
 // Acc(less, x): every chain x > y1 > y2 > ... under `less` is finite. To hold an
 // Acc of x is to hold an Acc of every y below x. A function that takes
